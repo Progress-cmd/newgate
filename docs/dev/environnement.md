@@ -101,4 +101,6 @@ curl --cacert infra/compose/.local/caddy-root.crt \
 
 **Un service reste « unhealthy ».** `pnpm dev:infra:check` désigne le service en échec. Ensuite : `docker compose -f infra/compose/dev.yml logs <service>`. Keycloak est le plus lent à démarrer (jusqu'à une minute la première fois).
 
+**Après un changement de branche git, la page d'attente renvoie 404 ou Caddy est « unhealthy ».** Le changement de branche a supprimé puis recréé un dossier monté dans un conteneur (`infra/services/...`), qui reste attaché à l'ancien. Recréer les conteneurs : `docker compose -f infra/compose/dev.yml up -d --wait --force-recreate`.
+
 **Le port 443 est déjà pris.** Utiliser `NEWGATE_HTTPS_PORT` (voir Prérequis). Note : le client `newgate-web` n'accepte que les redirections vers `https://newgate.localhost/*`, sans port. Il faudra l'adapter le jour où l'interface web (phase 0.5) tournera sur un autre port.
