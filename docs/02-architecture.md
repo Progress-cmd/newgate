@@ -93,7 +93,7 @@ Une offre gratuite avec mail attire spam, phishing et hébergement de fichiers i
 ## 3. Identité et authentification
 
 - **Keycloak, un seul realm** `newgate` avec la fonction *Organizations* : 1 organisation Keycloak = 1 tenant. Pas un realm par tenant : ça ne passe pas à l'échelle au-delà de quelques centaines.
-- Le SPA s'authentifie en **OIDC Authorization Code + PKCE**. Les appels API portent un **jeton d'accès court** (5 min), renouvelé silencieusement.
+- Le SPA s'authentifie en **OIDC Authorization Code + PKCE** (client public `newgate-web`, `oidc-client-ts`). Les appels API portent un **jeton d'accès court** (5 min), renouvelé silencieusement par jeton de rafraîchissement (avec rotation). Les jetons restent **en mémoire** ; au chargement, la session est restaurée par une iframe `prompt=none` (D-38).
 - `core` valide le jeton (signature asymétrique via JWKS obtenues par découverte OIDC, `iss` exact, audience `newgate-api`, `typ = Bearer`, `exp`) et en tire le `sub` et le `tenant_id` (D-35). **Le tenant ne vient jamais d'un paramètre client.** Le claim `tenant_id` provient d'un attribut utilisateur Keycloak (`newgate_tenant_id`) que seul un administrateur peut lire ou modifier (D-30) : aucune recherche du tenant hors contexte RLS.
 - Le compte `identity` est créé à la première requête authentifiée, à partir du jeton (`sub`, `email`, `name`), dans le tenant du jeton. Un tenant, lui, n'est jamais créé à la volée (D-35).
 - Les clients d'entreprise branchent leur propre annuaire (SAML/OIDC fédéré, LDAP) via Keycloak, avec le provisioning SCIM géré par `identity`.
@@ -264,14 +264,27 @@ exemples :
 ## 10. Frontend
 
 ```
-apps/web/src/
-├── shell/          # Lanceur d'applis, recherche globale, notifications, compte, routing racine
-├── apps/           # drive/ office/ pages/ mail/ calendar/ contacts/ chat/ meet/ admin/ …
-│                   # 1 appli = 1 route chargée à la demande ; pas d'import direct entre applis
-└── lib/            # Auth OIDC, client API, connexion realtime, store minimal
+apps/web/
+├── csp.ts          # CSP de l'interface (stricte en preview et en production, assouplie en dev)
+├── index.html, silent-renew.html
+├── e2e/            # Parcours Playwright (pnpm e2e)
+└── src/
+    ├── shell/      # Accueil, shell, lanceur d'applis, menu de compte, pages publiques
+    ├── apps/       # drive/ office/ pages/ mail/ calendar/ contacts/ chat/ meet/ admin/ …
+    │               # 1 appli = 1 route chargée à la demande ; pas d'import direct entre applis
+    ├── lib/        # Auth OIDC, client API, session, i18n, configuration
+    ├── locales/    # fr.json, en.json (mêmes clés, test)
+    └── router.tsx  # Routes déclarées en code (TanStack Router)
 ```
 
-Une appli n'importe jamais une autre appli : elle passe par `packages/*` ou par des liens et événements du shell (ex. « ouvrir dans Docs »).
+Une appli n'importe jamais une autre appli : elle passe par `packages/*` ou par des liens et événements du shell (ex. « ouvrir dans Docs »). `apps/web` et `packages/ui` n'importent ni les modules ni `@newgate/platform` : ils ne connaissent que l'API HTTP (règle `web-not-backend`).
+
+- **Routes** : `/` (shell si connecté, sinon accueil public), `/auth/callback` (retour de Keycloak), `/source` (code source et licence, publique), page introuvable. Chaque route a son titre de document.
+- **Design system** (`packages/ui`) : jetons CSS (`tokens.css`, thèmes clair et sombre, contraste AA testé), thème Tailwind 4 (`theme.css`), composants accessibles sur Radix. Aucun texte en dur : les libellés viennent de l'appli.
+- **i18n** : i18next, français par défaut, anglais complet ; la langue suit le navigateur, puis le choix de l'utilisateur (mémorisé), et `<html lang>` suit la langue. Keycloak reçoit la langue (`ui_locales`).
+- **CSP** : `script-src 'self'` et `style-src 'self'` sans `unsafe-*` sur la version construite ; seule origine externe : l'émetteur OIDC (`connect-src`, `frame-src`, `form-action`). Les tests E2E échouent sur toute violation (D-37, D-39).
+- **Erreurs** : une erreur de l'API est affichée par un message traduit choisi selon son `type` RFC 9457, jamais par son texte brut.
+- **Accessibilité** : lien d'évitement, repères, focus visible, tout au clavier ; axe sans violation (WCAG 2.2 AA) en tests de composants et en E2E.
 
 ---
 

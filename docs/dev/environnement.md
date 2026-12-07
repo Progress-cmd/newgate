@@ -23,6 +23,7 @@ La pile locale fait tourner les services tiers de NewGate (base de données, cac
 | `pnpm dev:core` | Lance l'API (`apps/core`) sur `http://127.0.0.1:3000`, rechargée à chaque modification. |
 | `pnpm dev:worker` | Lance le worker (`apps/worker`), qui lit l'outbox de chaque module. |
 | `pnpm dev:web` | Lance l'interface web (`apps/web`, Vite) sur `127.0.0.1:5173`, servie par Caddy sur `https://newgate.localhost`, avec rechargement à chaud. |
+| `pnpm e2e` | Construit l'interface et lance les parcours Playwright (`apps/web/e2e/`) contre la pile : connexion, shell, langue, clavier, déconnexion, accessibilité (axe), CSP. Démarre `core` et `vite preview` s'ils ne tournent pas déjà. Prérequis : `pnpm dev:infra`, et une fois `pnpm --filter @newgate/web exec playwright install chromium`. Arrêter `pnpm dev:web` avant : sinon le serveur de dev (CSP assouplie) est réutilisé et le test de CSP échoue. |
 | `pnpm dev:realm:reset` | Supprime le realm `newgate`, redémarre Keycloak (qui réimporte `realm-newgate.json`), puis relance `pnpm db:seed`. Les autres données sont conservées. |
 
 ### Remise à zéro
@@ -100,6 +101,21 @@ curl -s -H "authorization: Bearer $TOKEN" http://127.0.0.1:3000/api/v1/me
 ```
 
 Le jeton expire après 5 minutes. La description OpenAPI de l'API est sur `http://127.0.0.1:3000/api/v1/openapi.json`. L'API est aussi servie par Caddy, sur `https://newgate.localhost/api/v1/…`, comme le voit l'interface web.
+
+## Interface web
+
+1. `pnpm dev:infra` (une fois), puis `pnpm dev:core` et `pnpm dev:web` dans deux terminaux.
+2. Ouvrir https://newgate.localhost, cliquer « Se connecter » : Keycloak demande l'identifiant (`alice@acme.test`), puis le mot de passe (`dev-alice-password`).
+
+Les identifiants de la pile peuvent être rassemblés dans un fichier `.env` à la racine (ignoré par git, lu par aucun outil : `set -a; source .env; set +a` pour les charger dans un terminal).
+
+Variables de build de l'interface (`apps/web/.env.local`, facultatif) :
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `VITE_OIDC_ISSUER` | `https://auth.newgate.localhost/realms/newgate` | Émetteur OIDC (`https:` obligatoire) |
+| `VITE_OIDC_CLIENT_ID` | `newgate-web` | Client OIDC public |
+| `VITE_NEWGATE_SOURCE_URL` | (aucune) | URL du dépôt public, affichée sur `/source` (`https:` obligatoire) |
 
 ## Faire confiance à la CA de Caddy dans le navigateur
 

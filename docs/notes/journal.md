@@ -4,6 +4,35 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-07 — Session 8 : phase 0.5 (apps/web et packages/ui)
+
+**Fait** (branche `feat/phase-0.5-web` ; plan `docs/plans/2026-12-07-phase-0.5-web.md`)
+- Décisions D-37 (interface web), D-38 (authentification de la SPA : jetons en mémoire, restauration silencieuse, BFF reporté) et D-39 (Caddy en réseau hôte en dev).
+- `@newgate/ui` : jetons CSS (thèmes clair et sombre, contraste AA testé), thème Tailwind 4, `Button`, `Menu`, `SkipLink`, `Spinner`, `Alert` ; tests de composants avec axe.
+- `apps/web` : Vite 8, React 19, TanStack Router et Query, i18next FR/EN ; accueil public, shell (lanceur vide, menu de compte, langue, déconnexion), page `/source`, page introuvable ; client API validé par contrat ; erreurs traduites selon leur type RFC 9457.
+- Connexion OIDC + PKCE (`oidc-client-ts`) : jetons en mémoire, restauration par iframe `prompt=none`, renouvellement avec rotation, un seul renouvellement sur 401.
+- CSP stricte en preview (`apps/web/csp.ts`), assouplie en dev pour le rechargement à chaud.
+- Pile de dev : Caddy en réseau hôte, `https://newgate.localhost/api/*` → `core`, le reste → Vite ; realm en FR/EN avec rotation des jetons de rafraîchissement ; `dev:infra:check` passe à 17 vérifications ; `pnpm dev:web`.
+- `pnpm e2e` : 9 parcours Playwright (connexion d'Alice et de Bob, jetons hors du stockage, rechargement, langue, clavier seul jusqu'à la déconnexion, retour d'erreur, page source), axe sans violation, échec sur toute violation de CSP.
+- Modèle de menace : `docs/securite/interface-web.md`.
+- `.env` local (ignoré par git) avec les identifiants de la pile de dev, à la demande de Francis.
+
+**Appris**
+- La sonde `new Function` de Zod 4 déclenche une violation de CSP même rattrapée : `z.config({ jitless: true })`.
+- Le menu modal de Radix injecte une balise `<style>` (blocage du défilement) : refusée par `style-src 'self'`, d'où un menu non modal.
+- Avec les organisations activées, Keycloak demande l'identifiant puis le mot de passe sur deux écrans.
+- `eslint-plugin-jsx-a11y` 6.10 fonctionne avec ESLint 10 malgré sa dépendance paire (vérifié par une sonde).
+- pnpm 12 demande l'autorisation d'installer les « skills » d'agent livrées par certains paquets (`@tanstack/react-router`) : refusée.
+
+**Reste à faire**
+1. Phase 0.6 : CI/CD (dont `pnpm e2e`), dépôt GitHub (+ Codeberg), images signées, SBOM, en-têtes de production par Caddy (CSP stricte), limitation de débit (A1).
+2. URL du dépôt public dans `VITE_NEWGATE_SOURCE_URL` dès sa création.
+3. Faire valider les valeurs des offres (agent `produit`).
+4. BFF (W1) à réexaminer avant l'ouverture publique.
+5. Points mineurs reportés des revues 0.4 et 0.5.
+
+---
+
 ## 2026-12-07 — Session 7 : phase 0.4 (apps/core et apps/worker)
 
 **Fait** (branche `feat/phase-0.4-apps`, fusionnée dans `main` ; plan `docs/plans/2026-12-07-phase-0.4-core-worker.md`)
