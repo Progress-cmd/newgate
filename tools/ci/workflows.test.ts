@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import { ROOT } from '../devstack/dev-env.ts';
 import { checkWorkflow } from './workflows.ts';
 
@@ -110,6 +111,31 @@ describe('checkWorkflow', () => {
     ]);
   });
 
+  it('rejects write permissions at the workflow level', () => {
+    expect(rules(workflow({ permissions: '{ contents: write }' }))).toEqual(['unguarded-write']);
+    expect(rules(workflow({ permissions: 'write-all' }))).toEqual(['unguarded-write']);
+  });
+
+  it('rejects job write permissions unless the job only runs on push to main', () => {
+    const job = (condition: string) => `name: ci
+on: { pull_request: {}, push: { branches: [main] } }
+permissions: {}
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+${condition}    permissions:
+      contents: read
+      packages: write
+    steps:
+      - run: pnpm images:publish
+`;
+    expect(rules(job(''))).toEqual(['unguarded-write']);
+    expect(rules(job("    if: github.event_name == 'push'\n"))).toEqual(['unguarded-write']);
+    expect(
+      rules(job("    if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n")),
+    ).toEqual([]);
+  });
+
   it('names the job and the file in each issue', () => {
     expect(checkWorkflow(workflow({ steps: '      - run: npm test' }), 'ci.yml')).toEqual([
       { file: 'ci.yml', job: 'check', rule: 'non-portable-run', detail: 'npm test' },
@@ -123,6 +149,24 @@ describe('repository workflows', () => {
 
   it('exist', () => {
     expect(files.length).toBeGreaterThan(0);
+  });
+
+  it('publish job has id-token and packages write only on push to main', () => {
+    const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
+      jobs: Record<string, { if?: string; permissions?: Record<string, string> }>;
+    };
+    expect(doc.jobs.publish?.permissions).toEqual({
+      contents: 'read',
+      packages: 'write',
+      'id-token': 'write',
+    });
+    expect(doc.jobs.publish?.if).toBe(
+      "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+    );
+    const writers = Object.entries(doc.jobs)
+      .filter(([, job]) => Object.values(job.permissions ?? {}).includes('write'))
+      .map(([name]) => name);
+    expect(writers).toEqual(['publish']);
   });
 
   it.each(files)('%s has no issues', (file) => {
