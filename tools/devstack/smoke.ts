@@ -15,6 +15,8 @@ import { type Check, runChecks } from './checks.ts';
 import { caddyRootCa, dev, localhostLookup, postgresUrl, publicUrl } from './dev-env.ts';
 
 const REALM_ISSUER = publicUrl('auth', '/realms/newgate');
+/** Client réservé au realm de développement (password grant) : n'existe nulle part ailleurs. */
+const DEVTOOLS = { id: 'newgate-devtools', secret: 'dev-devtools-secret' };
 
 let agent: Agent | undefined;
 function httpsAgent(): Agent {
@@ -27,6 +29,59 @@ async function getText(url: string): Promise<string> {
   const body = await response.text();
   if (!response.ok) throw new Error(`${url} → HTTP ${String(response.status)}`);
   return body;
+}
+
+/** Password grant sur le realm de dev ; renvoie le corps JSON et le statut HTTP. */
+async function passwordGrant(
+  client: { id: string; secret?: string },
+  user: { username: string; password: string },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const form = new URLSearchParams({
+    grant_type: 'password',
+    client_id: client.id,
+    username: user.username,
+    password: user.password,
+    scope: 'openid',
+  });
+  if (client.secret !== undefined) form.set('client_secret', client.secret);
+  const response = await fetch(`${REALM_ISSUER}/protocol/openid-connect/token`, {
+    method: 'POST',
+    body: form,
+    dispatcher: httpsAgent(),
+  });
+  return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+
+/** Organisations du claim `organization` (liste d'alias ou objet indexé par alias). Signature non vérifiée : check de dev. */
+function tokenOrganizations(accessToken: unknown): string[] {
+  if (typeof accessToken !== 'string') throw new Error('pas de access_token');
+  const payload = accessToken.split('.')[1] ?? '';
+  const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+    organization?: unknown;
+  };
+  const org = claims.organization;
+  if (Array.isArray(org)) return org.map(String);
+  if (org !== null && typeof org === 'object') return Object.keys(org);
+  throw new Error('claim organization absent');
+}
+
+function userTokenCheck(
+  username: string,
+  password: string,
+  expected: string,
+  other: string,
+): Check {
+  return {
+    name: `keycloak: ${username.split('@')[0] ?? ''} gets a token for organization ${expected}`,
+    run: async () => {
+      const { status, body } = await passwordGrant(DEVTOOLS, { username, password });
+      if (status !== 200) throw new Error(`HTTP ${String(status)} ${JSON.stringify(body)}`);
+      const orgs = tokenOrganizations(body.access_token);
+      if (!orgs.includes(expected) || orgs.includes(other)) {
+        throw new Error(`organisations du jeton : ${JSON.stringify(orgs)}`);
+      }
+    },
+  };
 }
 
 async function withOwner<R>(fn: (client: pg.Client) => Promise<R>): Promise<R> {
@@ -150,6 +205,20 @@ const checks: Check[] = [
       ) as { issuer?: unknown };
       if (discovery.issuer !== REALM_ISSUER) {
         throw new Error(`issuer ${String(discovery.issuer)} ≠ ${REALM_ISSUER}`);
+      }
+    },
+  },
+  userTokenCheck('alice@acme.test', 'dev-alice-password', 'acme', 'globex'),
+  userTokenCheck('bob@globex.test', 'dev-bob-password', 'globex', 'acme'),
+  {
+    name: 'keycloak: newgate-web refuses password grant',
+    run: async () => {
+      const { status, body } = await passwordGrant(
+        { id: 'newgate-web' },
+        { username: 'alice@acme.test', password: 'dev-alice-password' },
+      );
+      if (!['unauthorized_client', 'invalid_client'].includes(String(body.error))) {
+        throw new Error(`HTTP ${String(status)} ${JSON.stringify(body)}`);
       }
     },
   },

@@ -61,7 +61,10 @@ services:
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2
-    command: [start-dev]
+    # Le realm n'est importé que s'il n'existe pas encore (voir docs/dev/environnement.md pour le réimporter).
+    command: [start-dev, --import-realm]
+    volumes:
+      - ../services/keycloak:/opt/keycloak/data/import:ro
     environment:
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak

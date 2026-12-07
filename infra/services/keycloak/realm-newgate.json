@@ -1,0 +1,101 @@
+{
+  "realm": "newgate",
+  "displayName": "NewGate (développement)",
+  "enabled": true,
+  "organizationsEnabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "bruteForceProtected": true,
+  "passwordPolicy": "length(12) and notUsername and notEmail",
+  "accessTokenLifespan": 300,
+  "clients": [
+    {
+      "clientId": "newgate-web",
+      "name": "NewGate (interface web)",
+      "protocol": "openid-connect",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["https://newgate.localhost/*"],
+      "webOrigins": ["https://newgate.localhost"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://newgate.localhost/*"
+      },
+      "defaultClientScopes": [
+        "basic",
+        "profile",
+        "email",
+        "roles",
+        "web-origins",
+        "acr",
+        "organization"
+      ]
+    },
+    {
+      "clientId": "newgate-devtools",
+      "name": "Outils de développement (password grant, réservé au realm de dev)",
+      "description": "Ne doit jamais exister hors du realm de développement.",
+      "protocol": "openid-connect",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "dev-devtools-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "defaultClientScopes": [
+        "basic",
+        "profile",
+        "email",
+        "roles",
+        "web-origins",
+        "acr",
+        "organization"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "alice@acme.test",
+      "email": "alice@acme.test",
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Acme",
+      "enabled": true,
+      "credentials": [{ "type": "password", "value": "dev-alice-password", "temporary": false }]
+    },
+    {
+      "username": "bob@globex.test",
+      "email": "bob@globex.test",
+      "emailVerified": true,
+      "firstName": "Bob",
+      "lastName": "Globex",
+      "enabled": true,
+      "credentials": [{ "type": "password", "value": "dev-bob-password", "temporary": false }]
+    }
+  ],
+  "organizations": [
+    {
+      "name": "Acme",
+      "alias": "acme",
+      "enabled": true,
+      "domains": [{ "name": "acme.test", "verified": true }],
+      "members": [{ "username": "alice@acme.test" }]
+    },
+    {
+      "name": "Globex",
+      "alias": "globex",
+      "enabled": true,
+      "domains": [{ "name": "globex.test", "verified": true }],
+      "members": [{ "username": "bob@globex.test" }]
+    }
+  ]
+}
