@@ -63,7 +63,8 @@ base-uri 'none'; form-action 'self' <émetteur>; object-src 'none'
 `infra/docker/web.Dockerfile`, `infra/services/caddy/web.Caddyfile`. Caddy, utilisateur non-root, port 8080, derrière le Caddy de bord qui porte le TLS. Contrôlé par `pnpm images:check web` :
 
 - en-têtes sur toutes les réponses : CSP stricte, `Strict-Transport-Security: max-age=63072000; includeSubDomains`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy` (caméra, micro, géolocalisation, paiement, USB refusés), `Cross-Origin-Opener-Policy: same-origin`, sans en-tête `Server` ;
-- `/assets/*` immuables (noms par empreinte), et une ressource absente reste une 404 : jamais `index.html` à la place d'un script ;
+- `/assets/*` immuables (noms par empreinte) s'ils existent ; une ressource absente reste une 404, jamais `index.html` à la place d'un script ;
+- réponses d'erreur (404, 405…) : mêmes en-têtes de sécurité, `Cache-Control: no-store`, pas d'en-tête `Server` (une 404 mise en cache un an bloquerait l'appli après un déploiement) ;
 - les autres chemins renvoient `index.html` en `no-cache` (routes de la SPA) ;
 - l'image ne contient que `dist/` : ni sources, ni `.env`, ni fichier de test.
 

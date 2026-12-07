@@ -6,6 +6,7 @@ import { ROOT } from '../devstack/dev-env.ts';
 import {
   type CheckResult,
   checkConfigErrorExit,
+  checkMissingAsset,
   checkForbiddenPaths,
   checkNonRoot,
   checkStatus,
@@ -98,7 +99,7 @@ async function webChecks(image: ImageSpec, files: readonly string[]): Promise<Ch
         ok: spaRoute.headers.get('content-type')?.startsWith('text/html') === true,
         detail: `content-type ${String(spaRoute.headers.get('content-type'))}`,
       },
-      checkStatus('ressource /assets absente', missingAsset.status, 404),
+      checkMissingAsset(missingAsset.status, Object.fromEntries(missingAsset.headers), expectedCsp),
       {
         name: 'ressources /assets immuables',
         ok: assetResponse?.headers.get('cache-control')?.includes('immutable') === true,

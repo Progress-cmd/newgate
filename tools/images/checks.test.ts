@@ -153,3 +153,44 @@ describe('checkStatus', () => {
     });
   });
 });
+
+describe('checkMissingAsset', () => {
+  const csp = "default-src 'self'";
+  const secure = {
+    'content-security-policy': csp,
+    'strict-transport-security': 'max-age=63072000; includeSubDomains',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+    'cross-origin-opener-policy': 'same-origin',
+    'permissions-policy': 'camera=()',
+  };
+
+  it('accepts a 404 with the security headers and no long-lived cache', async () => {
+    const { checkMissingAsset } = await import('./checks.ts');
+    expect(checkMissingAsset(404, { ...secure, 'cache-control': 'no-store' }, csp).ok).toBe(true);
+  });
+
+  it('rejects a 404 cached as immutable (a deploy race would stick for a year)', async () => {
+    const { checkMissingAsset } = await import('./checks.ts');
+    const result = checkMissingAsset(
+      404,
+      { ...secure, 'cache-control': 'public, max-age=31536000, immutable' },
+      csp,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.detail).toContain('immutable');
+  });
+
+  it('rejects an error response without the security headers', async () => {
+    const { checkMissingAsset } = await import('./checks.ts');
+    const result = checkMissingAsset(404, { server: 'Caddy' }, csp);
+    expect(result.ok).toBe(false);
+    expect(result.detail).toContain('content-security-policy');
+    expect(result.detail).toContain('server');
+  });
+
+  it('rejects a status other than 404', async () => {
+    const { checkMissingAsset } = await import('./checks.ts');
+    expect(checkMissingAsset(200, secure, csp).detail).toContain('statut 200');
+  });
+});

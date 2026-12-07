@@ -99,3 +99,22 @@ export function checkStatus(name: string, actual: number, expected: number): Che
     actual === expected ? [] : [`statut ${String(actual)} au lieu de ${String(expected)}`],
   );
 }
+
+/**
+ * Une ressource absente sous /assets : 404, mêmes en-têtes de sécurité que le reste, et jamais
+ * mise en cache longue durée (pendant un déploiement, la 404 resterait collée un an).
+ */
+export function checkMissingAsset(
+  status: number,
+  headers: Readonly<Record<string, string | undefined>>,
+  expectedCsp: string,
+): CheckResult {
+  const problems: string[] = [];
+  if (status !== 404) problems.push(`statut ${String(status)} au lieu de 404`);
+  const secure = checkWebHeaders(headers, expectedCsp);
+  if (!secure.ok) problems.push(secure.detail);
+  if (headers['cache-control']?.includes('immutable') === true) {
+    problems.push(`cache-control ${headers['cache-control']} : une 404 ne doit pas être immutable`);
+  }
+  return result('ressource /assets absente', problems);
+}
