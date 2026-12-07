@@ -6,7 +6,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ## 2026-12-07 — Session 6 : phase 0.3 (modules socle)
 
-**Fait** (branche `feat/phase-0.3-modules-socle`, plan `docs/plans/2026-12-07-phase-0.3-modules-socle.md`)
+**Fait** (branche `feat/phase-0.3-modules-socle`, fusionnée dans `main` ; plan `docs/plans/2026-12-07-phase-0.3-modules-socle.md`)
 - Décisions D-30 à D-34 acceptées : tenant dans le jeton, outbox par module, catalogue des offres dans le code, `authz` v1 en SQL récursif, migrations de données en TypeScript.
 - `@newgate/platform` : `newId()` (UUIDv7), `@newgate/platform/testing` (`startModuleTestDatabase`), outbox par module (`publishEvent`, `createOutboxRelay`) avec rôle relais `ngr_<module>` limité à cette table.
 - Modules `tenancy` (tenants, offres provisoires, droits d'usage), `identity` (utilisateurs liés à Keycloak, groupes, limite de membres), `authz` (relations, héritage, groupes imbriqués, `check`, `listObjects`). Chacun testé sur deux tenants : un objet d'un autre tenant est introuvable.
@@ -20,10 +20,9 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Les fonctions de `pg_catalog` (dont `pg_advisory_xact_lock`) restent exécutables par les rôles de module : seul `set_config` a été retiré.
 
 **Reste à faire**
-1. Fusionner `feat/phase-0.3-modules-socle` dans `main` (au choix de Francis).
-2. Phase 0.4 (`apps/core`, `apps/worker`) : validation JWT, claim `tenant_id` dans Keycloak (D-30), worker qui lit les outbox.
-3. Faire valider les valeurs des offres (agent `produit`).
-4. Lien « Code source » de la page d'attente et dépôt GitHub (+ Codeberg) avant 0.6.
+1. Phase 0.4 (`apps/core`, `apps/worker`) : validation JWT, claim `tenant_id` dans Keycloak (D-30), worker qui lit les outbox.
+2. Faire valider les valeurs des offres (agent `produit`).
+3. Lien « Code source » de la page d'attente et dépôt GitHub (+ Codeberg) avant 0.6.
 
 ---
 

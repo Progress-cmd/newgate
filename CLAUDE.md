@@ -12,6 +12,7 @@ Stack : TypeScript 6.0 partout (Node ≥ 22.12, cible 24, pnpm, Turborepo, React
 ## À faire en fin de session
 - Ajouter une entrée en haut de `docs/notes/journal.md` (fait / appris / reste).
 - Mettre à jour `docs/decisions.md` si une décision a été prise.
+- Fin de phase : fusionner la branche dans `main` en local (`git merge --no-ff -s`), sans demander, tant que le projet n'est pas sur GitHub. Ensuite, passer par des pull requests.
 
 ## Principes non négociables
 - **Deux priorités qui priment sur le reste : compatibilité et sécurité** (D-27). Chaque fonctionnalité a des critères d'acceptation de compatibilité (formats Office/Google, clients Outlook/Thunderbird/mobiles) et de sécurité.
@@ -33,7 +34,7 @@ Stack : TypeScript 6.0 partout (Node ≥ 22.12, cible 24, pnpm, Turborepo, React
 `produit` (quoi/priorité) → `architecte` (comment) → implémentation + `qa` → revue `securite` (+ `designer` pour l'UI, `juridique` pour les dépendances, données personnelles et textes légaux, `protocoles` pour l'interopérabilité, `devops` pour l'infra).
 
 ## État actuel
-Phases **0.1 (socle)** et **0.2 (infra de dev)** fusionnées dans `main` ; phase **0.3 (modules socle)** terminée sur la branche `feat/phase-0.3-modules-socle` (fusion à décider). Acquis : `pnpm check`, `@newgate/platform` (Postgres cloisonné, bootstrap, SCRAM, contrôle des migrations, outbox par module, UUIDv7, `@newgate/platform/testing`), `@newgate/testing`, modules `tenancy` (tenants, offres, droits d'usage), `identity` (utilisateurs, groupes), `authz` (relations, `check`, `listObjects`), pile Docker de dev (`docs/dev/environnement.md`). Créer un module : `modules/README.md`. Prochaine étape : phase 0.4 (`apps/core`, `apps/worker`), voir `docs/plans/phase-0.md`.
+Phases **0.1 (socle)**, **0.2 (infra de dev)** et **0.3 (modules socle)** fusionnées dans `main`. Acquis : `pnpm check`, `@newgate/platform` (Postgres cloisonné, bootstrap, SCRAM, contrôle des migrations, outbox par module, UUIDv7, `@newgate/platform/testing`), `@newgate/testing`, modules `tenancy` (tenants, offres, droits d'usage), `identity` (utilisateurs, groupes), `authz` (relations, `check`, `listObjects`), pile Docker de dev (`docs/dev/environnement.md`). Créer un module : `modules/README.md`. Prochaine étape : phase 0.4 (`apps/core`, `apps/worker`), voir `docs/plans/phase-0.md`.
 
 ## Commandes
 - `pnpm check` : tout vérifier avant de commiter (Docker requis).
