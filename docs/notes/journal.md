@@ -11,6 +11,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - `@newgate/platform` : `newId()` (UUIDv7), `@newgate/platform/testing` (`startModuleTestDatabase`), outbox par module (`publishEvent`, `createOutboxRelay`) avec rôle relais `ngr_<module>` limité à cette table.
 - Modules `tenancy` (tenants, offres provisoires, droits d'usage), `identity` (utilisateurs liés à Keycloak, groupes, limite de membres), `authz` (relations, héritage, groupes imbriqués, `check`, `listObjects`). Chacun testé sur deux tenants : un objet d'un autre tenant est introuvable.
 - `pnpm db:migrate` installe les modules dans la pile de dev ; `dev:infra:check` le vérifie (12 vérifications).
+- Revue finale de la branche : le contrôle d'état après migration vérifie aussi les privilèges des rôles `ng_*` et `ngr_*` (un `GRANT` en SQL dynamique ne peut plus ouvrir les tables d'un module à un autre). Neuf points mineurs reportés (pagination de `listObjects` et `listGroups`, perte silencieuse au-delà de 16 niveaux, bail non vérifié par `ack`, etc.).
 - Avant la phase : correction du realm (les utilisateurs importés n'avaient pas le rôle par défaut : l'espace compte d'Alice affichait une erreur) ; montages Docker périmés après un changement de branche (doc de dépannage).
 
 **Appris**
