@@ -6,7 +6,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ## 2026-12-07 — Session 5 : phase 0.2 (infra de dev)
 
-**Fait** (branche `feat/phase-0.2-infra-dev`, plan `docs/plans/2026-12-07-phase-0.2-infra-dev.md`)
+**Fait** (branche `feat/phase-0.2-infra-dev`, fusionnée dans `main` ; plan `docs/plans/2026-12-07-phase-0.2-infra-dev.md`)
 - Base durcie dans `@newgate/platform` :
   - `bootstrapDatabase` : seul usage du superutilisateur ; crée `newgate_owner` (propriétaire, ni `SUPERUSER` ni `BYPASSRLS`) et `newgate_backup` (lecture seule, `BYPASSRLS`) ;
   - mots de passe des rôles envoyés uniquement en vérificateur SCRAM-SHA-256 calculé côté client ;
@@ -28,7 +28,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - `--import-realm` ignore un realm existant : pour réimporter, remettre la pile à zéro.
 
 **Reste à faire**
-1. Fusionner `feat/phase-0.2-infra-dev` dans `main` (au choix de Francis).
+1. ~~Fusionner `feat/phase-0.2-infra-dev` dans `main`~~ : fait, `pnpm check` vert sur `main` après fusion.
 2. Phase 0.3 (modules socle `tenancy`, `identity`, `authz`, outbox) : écrire le plan. Y décider des migrations de données (M5 : une migration SQL de données ne touche aucune ligne sous RLS forcée).
 3. Lien « Code source » de la page d'attente : mettre l'URL du dépôt public dès sa création.
 4. Créer le dépôt GitHub (+ miroir Codeberg) avant la phase 0.6, activer le signalement privé de vulnérabilités.
