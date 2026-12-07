@@ -125,6 +125,19 @@ describe('provisionModule', () => {
     expect(rowCount).toBe(0);
   });
 
+  it('can execute functions created in its schema, before or after provisioning', async () => {
+    await provisionModule(owner, { module: 'iota', password: 'dev-pw-iota-0123456789' });
+    await owner.query('create function iota.before() returns int language sql as $$ select 1 $$');
+    await provisionModule(owner, { module: 'iota', password: 'dev-pw-iota-0123456789' });
+    await owner.query('create function iota.after() returns int language sql as $$ select 2 $$');
+    const rows = await asRole('ng_iota', 'dev-pw-iota-0123456789', async (c) => {
+      return (
+        await c.query<{ a: number; b: number }>('select iota.before() as a, iota.after() as b')
+      ).rows;
+    });
+    expect(rows).toEqual([{ a: 1, b: 2 }]);
+  });
+
   it('cannot call set_config', async () => {
     await provisionModule(owner, { module: 'eta', password: 'dev-pw-eta-0123456789' });
     await expect(

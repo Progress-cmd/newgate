@@ -8,7 +8,13 @@ export {
 } from './db/identifiers.ts';
 export { ADMIN_SCHEMA, BACKUP_ROLE, bootstrapDatabase, OWNER_ROLE } from './db/bootstrap.ts';
 export { provisionModule, UnsafeModuleRoleError } from './db/provision.ts';
-export { InvalidMigrationNameError, MigrationChecksumError, migrateModule } from './db/migrate.ts';
+export {
+  InvalidMigrationNameError,
+  MigrationChecksumError,
+  MigrationInvariantError,
+  migrateModule,
+} from './db/migrate.ts';
+export { databaseInvariantViolations } from './db/invariants.ts';
 export {
   lintMigration,
   MigrationLintError,

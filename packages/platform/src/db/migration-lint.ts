@@ -2,8 +2,8 @@
  * Contrôle statique des migrations, avant exécution.
  *
  * Garde-fou contre les erreurs, pas bac à sable : du SQL dynamique (EXECUTE dans un bloc DO ou une
- * fonction) échappe à l'analyse. La vraie frontière reste le rôle newgate_owner, sans SUPERUSER ni
- * BYPASSRLS, et la RLS forcée.
+ * fonction) échappe à l'analyse. Ce cas est couvert par le contrôle de l'état réel de la base après
+ * chaque migration (invariants.ts), qui fait office de frontière.
  */
 
 export type MigrationRule =

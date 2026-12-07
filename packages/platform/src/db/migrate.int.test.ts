@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { InvalidMigrationNameError, MigrationChecksumError, migrateModule } from './migrate.ts';
+import {
+  InvalidMigrationNameError,
+  MigrationChecksumError,
+  MigrationInvariantError,
+  migrateModule,
+} from './migrate.ts';
+import { tenantIsolationSql } from './rls.ts';
 import { MigrationLintError } from './migration-lint.ts';
 import { provisionModule } from './provision.ts';
 import { startBootstrappedPostgres, type BootstrappedPostgres } from './test-support.ts';
@@ -137,5 +143,62 @@ describe('migrateModule', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+  describe('checks the real database state after each migration', () => {
+    async function migrateSql(module: string, sql: string): Promise<unknown> {
+      await provisionModule(owner, { module, password: 'dev-pw-0123456789' });
+      const dir = mkdtempSync(join(tmpdir(), 'ng-mig-'));
+      try {
+        writeFileSync(join(dir, '0001_init.sql'), sql);
+        return await migrateModule(owner, { module, migrationsDir: dir }).catch((e: unknown) => e);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    const tenantTable = (module: string): string =>
+      `create table notes (tenant_id uuid not null, body text);\n${tenantIsolationSql(`${module}.notes`)}\n`;
+    const dynamic = (sql: string): string =>
+      `do $do$ begin execute '${sql.replaceAll("'", "''")}'; end $do$;\n`;
+
+    it.each([
+      ['inv_a', 'alter table notes no force row level security', 'rls-not-forced: inv_a.notes'],
+      ['inv_b', 'create policy open on notes using (true)', 'permissive-policy: inv_b.notes.open'],
+      [
+        'inv_c',
+        'drop policy tenant_isolation on notes; create policy tenant_isolation on notes using (true)',
+        'tenant-policy-altered: inv_c.notes',
+      ],
+      [
+        'inv_d',
+        'create function f() returns int language sql security definer as $f$ select 1 $f$',
+        'security-definer: inv_d.f',
+      ],
+      ['inv_e', 'create view v as select 1 as one', 'view-without-security-invoker: inv_e.v'],
+      ['inv_f', 'grant ng_inv_f to ng_mig_a', 'role-membership: ng_inv_f → ng_mig_a'],
+      ['inv_h', 'grant ng_inv_h to newgate_backup', 'role-membership: ng_inv_h → newgate_backup'],
+    ])('refuses dynamic SQL that breaks isolation (%s)', async (module, sql, violation) => {
+      const error = await migrateSql(module, tenantTable(module) + dynamic(sql));
+      expect(error).toBeInstanceOf(MigrationInvariantError);
+      expect((error as MigrationInvariantError).violations).toContain(violation);
+      const table = await owner.query(`select to_regclass($1) as t`, [`${module}.notes`]);
+      expect(table.rows[0]).toEqual({ t: null });
+    });
+
+    it('refuses rewrite rules', async () => {
+      const error = await migrateSql(
+        'inv_g',
+        `${tenantTable('inv_g')}create rule r as on insert to notes do instead nothing;\n`,
+      );
+      expect((error as MigrationInvariantError).violations).toContain('rule: inv_g.notes.r');
+    });
+
+    it('accepts tenant tables, invoker views and ordinary functions', async () => {
+      const result = await migrateSql(
+        'inv_ok',
+        `${tenantTable('inv_ok')}create view v with (security_invoker = true) as select body from notes;\n` +
+          'create function f() returns int language sql as $f$ select 1 $f$;\n',
+      );
+      expect(result).toEqual({ applied: ['0001_init.sql'] });
+    });
   });
 });

@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import pg from 'pg';
 import { moduleSchema } from './identifiers.ts';
+import { databaseInvariantViolations } from './invariants.ts';
 import { lintMigration, MigrationLintError } from './migration-lint.ts';
 
 const { escapeIdentifier } = pg;
@@ -16,6 +17,17 @@ export class InvalidMigrationNameError extends Error {
       `Fichier de migration mal nommé : ${file} (attendu NNNN_nom.sql, minuscules, chiffres et _)`,
     );
     this.name = 'InvalidMigrationNameError';
+  }
+}
+
+/** Après exécution, l'état réel de la base enfreint une règle d'isolation : la migration est annulée. */
+export class MigrationInvariantError extends Error {
+  constructor(
+    readonly file: string,
+    readonly violations: readonly string[],
+  ) {
+    super(`La migration ${file} laisse la base dans un état refusé : ${violations.join(', ')}`);
+    this.name = 'MigrationInvariantError';
   }
 }
 
@@ -94,6 +106,9 @@ export async function migrateModule(
         }
         await client.query(`set local search_path = ${schema}`);
         await client.query(sql);
+        // Couvre aussi le SQL dynamique, que le contrôle statique ne voit pas.
+        const violations = await databaseInvariantViolations(client);
+        if (violations.length > 0) throw new MigrationInvariantError(file, violations);
         await client.query(
           'insert into newgate_admin.migrations (module, name, checksum) values ($1, $2, $3)',
           [opts.module, file, checksum],

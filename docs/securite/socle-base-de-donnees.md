@@ -41,7 +41,20 @@ Mots de passe des rôles : au moins 16 caractères ASCII imprimables, envoyés a
 - les changements de droits ou de propriétaire (`grant`, `revoke`, `alter default privileges`, rôles, `owner to`, `set role`, `alter database`) ;
 - l'affaiblissement de la RLS (`disable` ou `no force row level security`, `drop policy`, `alter policy`).
 
-Les commentaires, les chaînes et les corps de fonctions sont ignorés. C'est un **garde-fou contre les erreurs**, pas un bac à sable : voir L1 et L2 ci-dessous.
+Les commentaires, les chaînes et les corps de fonctions sont ignorés. Ce contrôle statique est un **garde-fou contre les erreurs** : il ne voit pas le SQL dynamique (`EXECUTE` dans un bloc `DO`).
+
+C'est pourquoi `migrateModule` vérifie aussi, **après chaque fichier et dans sa transaction**, l'état réel de la base (`databaseInvariantViolations`, `MigrationInvariantError`). Si une règle est enfreinte, la migration est annulée :
+
+- toute table portant `tenant_id` a la RLS activée **et** forcée ;
+- aucune politique permissive autre que `tenant_isolation`, et `tenant_isolation` garde exactement le prédicat canonique, pour toutes les commandes et tous les rôles ;
+- aucune fonction `SECURITY DEFINER`, aucune vue sans `security_invoker`, aucune règle de réécriture (`create rule`) ;
+- aucun rôle `ng_<module>` n'est membre d'un autre rôle ni attribué à un autre rôle que `newgate_owner`.
+
+Pourquoi ce second contrôle : `newgate_owner` n'est ni `SUPERUSER` ni `BYPASSRLS`, mais il **possède** toutes les tables des modules et administre leurs rôles. Il pourrait donc retirer la RLS forcée ou mêler les rôles des modules. Le rôle seul ne suffit pas comme frontière, c'est le contrôle d'état qui la tient.
+
+### Migrations de données
+
+`newgate_owner` est soumis à la RLS forcée et `app.tenant_id` n'est pas défini pendant une migration. Sur une table de tenant, un `update` ou un `delete` ne touche donc **aucune ligne, sans erreur**, et un `insert` est refusé. Les migrations SQL servent au schéma, pas aux données. Les migrations de données (remplissage, transformation) passeront par une étape TypeScript qui itère sur les tenants avec `withTenant`. Le mécanisme est à décider en phase 0.3 (point M5).
 
 ## Règles pour le code des modules
 
@@ -61,7 +74,8 @@ Les commentaires, les chaînes et les corps de fonctions sont ignorés. C'est un
 | R3 | Une migration déjà appliquée puis supprimée du dossier n'est pas détectée. | Faible | Avertissement au lancement des migrations. |
 | R4 | ~~Le rôle de sauvegarde n'a pas `set_config`.~~ | Info | **Traité (phase 0.2)** : `newgate_backup` reçoit `set_config` et `pg_read_all_data`. |
 | F3 | Le catalogue (`pg_class`, `pg_policy`…) reste lisible : un module voit la **structure** des autres, pas leurs données. | Faible | Accepté, documenté. |
-| L1 | Le contrôle des migrations n'analyse pas le SQL dynamique (`EXECUTE` dans un bloc `DO` ou une fonction). | Faible | Accepté : la frontière reste le rôle `newgate_owner` (ni `SUPERUSER` ni `BYPASSRLS`). Relecture humaine des migrations. |
-| L2 | Une politique RLS **permissive** supplémentaire (`create policy … using (true)`) s'ajouterait en OU à `tenant_isolation` et l'annulerait. Non détecté par `lintMigration`. | Moyen | Phase 0.3 : `assertRlsCoverage` vérifie qu'une table n'a que des politiques restrictives en plus de `tenant_isolation`, ou contrôle dédié dans `lintMigration`. |
+| L1 | Le contrôle statique des migrations n'analyse pas le SQL dynamique (`EXECUTE` dans un bloc `DO` ou une fonction). | Moyen | **Traité (phase 0.2)** : contrôle de l'état réel de la base après chaque migration (`databaseInvariantViolations`). Relecture humaine des migrations maintenue. |
+| L2 | ~~Une politique RLS permissive supplémentaire annulerait `tenant_isolation`.~~ | Moyen | **Traité (phase 0.2)** : refusée par le contrôle d'état après migration. |
 | D1 | Pile de dev : le client Keycloak `newgate-devtools` (connexion par mot de passe direct, secret connu) n'existe que dans `infra/services/keycloak/realm-newgate.json`. | Info | Ne **jamais** le reprendre dans un realm de recette ou de production (phase 0.6 : contrôle automatique des realms déployés). |
 | D2 | Pile de dev : le rôle `keycloak` est créé par `10-keycloak-db.sh` avec un mot de passe en clair dans le SQL (journalisation coupée pour la transaction) et peut se connecter à la base `newgate` (droit `CONNECT` de PUBLIC, sans accès aux schémas). | Info | Dev uniquement. En production : base Keycloak séparée, `revoke connect … from public` et `grant connect` explicite aux rôles de modules. |
+| M5 | Une migration SQL de données sur une table de tenant ne fait rien, sans erreur (RLS forcée, pas de tenant défini). | Moyen | Phase 0.3 : décision sur les migrations de données (étape TypeScript par tenant via `withTenant`). En attendant : migrations SQL réservées au schéma. |

@@ -55,6 +55,12 @@ export async function provisionModule(
     await client.query(
       `alter default privileges in schema ${schema} grant usage, select on sequences to ${role}`,
     );
+    // EXECUTE est retiré à PUBLIC (bootstrap) : on le rend au seul rôle du module, sur son schéma.
+    // Sans risque d'élévation : SECURITY DEFINER est refusé par le contrôle des migrations.
+    await client.query(`grant execute on all routines in schema ${schema} to ${role}`);
+    await client.query(
+      `alter default privileges in schema ${schema} grant execute on routines to ${role}`,
+    );
     await client.query('commit');
   } catch (error) {
     await client.query('rollback').catch(() => {

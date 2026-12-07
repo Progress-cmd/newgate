@@ -12,6 +12,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
   - mots de passe des rôles envoyés uniquement en vérificateur SCRAM-SHA-256 calculé côté client ;
   - `provisionModule` tourne en `newgate_owner` et refuse un rôle de module aux attributs dangereux ;
   - `lintMigration` : toutes les migrations sont contrôlées avant la première exécution (transactions, `search_path`, `security definer`, vues sans `security_invoker`, droits, affaiblissement de la RLS).
+  - après chaque migration, contrôle de l'état réel de la base (RLS forcée, politiques, `SECURITY DEFINER`, vues, règles, appartenances des rôles `ng_*`) : couvre le SQL dynamique ;
+  - les rôles de module reçoivent `EXECUTE` sur les fonctions de leur schéma.
   - Points M2, M4, F1 et R4 traités (`docs/securite/socle-base-de-donnees.md`).
 - Pile Docker de dev (`infra/compose/dev.yml`) : Postgres 18, Valkey, SeaweedFS (S3), Keycloak, Caddy (HTTPS, CA interne), Mailpit. `pnpm dev:infra`, `pnpm dev:infra:check` (10 vérifications), `pnpm dev:infra:down`.
 - Realm Keycloak `newgate` : organisations `acme` et `globex`, `alice@acme.test` et `bob@globex.test` ; le jeton porte le claim `organization`.
@@ -19,6 +21,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Corrigé au passage : le contrôle des frontières excluait `node_modules`, donc un import npm résolu dans `domain/` n'était pas détecté.
 
 **Appris**
+- `newgate_owner` possède les tables des modules : sans superutilisateur, il pourrait tout de même retirer la RLS forcée. La frontière tient grâce au contrôle d'état après migration, pas au rôle seul (revue finale).
 - Un rôle `CREATEROLE` non superutilisateur ne peut pas écrire `NOSUPERUSER` ou `NOBYPASSRLS` dans un `ALTER ROLE` : on laisse les valeurs par défaut et on vérifie `pg_roles` ensuite.
 - Keycloak derrière Caddy : sans `KC_HOSTNAME`, l'issuer vient des en-têtes `X-Forwarded-*` (`KC_PROXY_HEADERS=xforwarded`), ce qui garde un port HTTPS configurable.
 - L'image Keycloak n'a ni curl ni wget : healthcheck par `/dev/tcp` sur le port de gestion 9000.
@@ -26,7 +29,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 **Reste à faire**
 1. Fusionner `feat/phase-0.2-infra-dev` dans `main` (au choix de Francis).
-2. Phase 0.3 (modules socle `tenancy`, `identity`, `authz`, outbox) : écrire le plan. Y traiter L2 (politique RLS permissive supplémentaire non détectée).
+2. Phase 0.3 (modules socle `tenancy`, `identity`, `authz`, outbox) : écrire le plan. Y décider des migrations de données (M5 : une migration SQL de données ne touche aucune ligne sous RLS forcée).
 3. Lien « Code source » de la page d'attente : mettre l'URL du dépôt public dès sa création.
 4. Créer le dépôt GitHub (+ miroir Codeberg) avant la phase 0.6, activer le signalement privé de vulnérabilités.
 
