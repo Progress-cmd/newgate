@@ -6,7 +6,8 @@ export {
   moduleRole,
   moduleSchema,
 } from './db/identifiers.ts';
-export { provisionModule } from './db/provision.ts';
+export { ADMIN_SCHEMA, BACKUP_ROLE, bootstrapDatabase, OWNER_ROLE } from './db/bootstrap.ts';
+export { provisionModule, UnsafeModuleRoleError } from './db/provision.ts';
 export { InvalidMigrationNameError, MigrationChecksumError, migrateModule } from './db/migrate.ts';
 export {
   createModuleDatabase,
