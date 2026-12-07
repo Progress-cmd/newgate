@@ -4,5 +4,5 @@
     // vite/client : import.meta.env ; node : vite.config.ts, csp.ts et les tests de build.
     "types": ["vite/client", "node"]
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "*.ts"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "e2e/**/*.ts", "*.ts"]
 }

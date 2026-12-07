@@ -3,6 +3,9 @@
 import { z } from 'zod';
 import type { Auth } from './auth.ts';
 
+// Pas de compilation par `new Function` : la CSP stricte (sans unsafe-eval) la signalerait.
+z.config({ jitless: true });
+
 /** Contrat de GET /api/v1/me (modules/identity/src/http/routes.ts). */
 export const meSchema = z.object({
   user: z.object({ id: z.uuid(), email: z.string(), displayName: z.string() }),

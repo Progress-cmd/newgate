@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { ApiError, createApiClient } from './api.ts';
 import type { Auth, AuthUser } from './auth.ts';
 
@@ -48,6 +49,10 @@ function problem(status: number, slug: string): Response {
 }
 
 describe('api client', () => {
+  it('runs zod without eval (strict CSP: no unsafe-eval)', () => {
+    expect(z.config().jitless).toBe(true);
+  });
+
   it('sends the bearer token to /api/v1/me', async () => {
     const fetch = vi.fn(() => Promise.resolve(json(200, ME)));
     const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
