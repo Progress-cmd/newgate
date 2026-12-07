@@ -3,7 +3,7 @@
 # TypeScript (effacement natif des types), sans compilation. Construire depuis la racine :
 #   docker build -f infra/docker/node-app.Dockerfile --build-arg APP=core .
 
-FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS deps
+FROM node:25-alpine@sha256:bdf2cca6fe3dabd014ea60163eca3f0f7015fbd5c7ee1b0e9ccb4ced6eb02ef4 AS deps
 ARG APP
 WORKDIR /app
 RUN corepack enable
@@ -14,7 +14,7 @@ RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     test -n "${APP}" \
  && pnpm install --frozen-lockfile --prod --filter-prod "@newgate/${APP}..." --config.package-import-method=copy
 
-FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
+FROM node:25-alpine@sha256:bdf2cca6fe3dabd014ea60163eca3f0f7015fbd5c7ee1b0e9ccb4ced6eb02ef4
 ARG APP
 ENV NODE_ENV=production \
     NEWGATE_APP=${APP}

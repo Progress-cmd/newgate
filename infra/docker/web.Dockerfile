@@ -3,7 +3,7 @@
 # L'émetteur OIDC et l'URL du dépôt sont fixés à la construction (une image par environnement).
 #   docker build -f infra/docker/web.Dockerfile --build-arg VITE_OIDC_ISSUER=https://… .
 
-FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS build
+FROM node:25-alpine@sha256:bdf2cca6fe3dabd014ea60163eca3f0f7015fbd5c7ee1b0e9ccb4ced6eb02ef4 AS build
 ARG VITE_OIDC_ISSUER=https://auth.newgate.localhost/realms/newgate
 ARG VITE_NEWGATE_SOURCE_URL=
 ENV VITE_OIDC_ISSUER=${VITE_OIDC_ISSUER} \
