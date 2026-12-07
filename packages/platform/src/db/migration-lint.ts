@@ -20,11 +20,14 @@ export interface MigrationIssue {
 }
 
 export class MigrationLintError extends Error {
-  constructor(readonly issues: readonly { file: string; rule: MigrationRule; line: number }[]) {
+  readonly issues: readonly { file: string; rule: MigrationRule; line: number }[];
+
+  constructor(issues: readonly { file: string; rule: MigrationRule; line: number }[]) {
     super(
       `Migrations refusées : ${issues.map((i) => `${i.file}:${String(i.line)} ${i.rule}`).join(', ')}`,
     );
     this.name = 'MigrationLintError';
+    this.issues = issues;
   }
 }
 

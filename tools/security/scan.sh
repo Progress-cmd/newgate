@@ -11,5 +11,8 @@ docker run --rm --network none -v "${repo}:/repo:ro" \
 echo "→ Vulnérabilités des dépendances"
 bash "${here}/scan-deps.sh"
 
+echo "→ Workflows GitHub Actions"
+bash "${here}/scan-workflows.sh"
+
 echo "→ Analyse statique du code"
 bash "${here}/scan-code.sh"

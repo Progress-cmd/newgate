@@ -1,0 +1,27 @@
+# Liste d'autorisation : seul ce qui est nécessaire aux images entre dans le contexte.
+# Jamais : .env, .git, le reste d'infra/ (clés de la pile de dev), tools/, docs/.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps
+!modules
+!packages
+!infra/services/caddy/web.Caddyfile
+
+**/node_modules
+**/dist
+**/.turbo
+**/*.tsbuildinfo
+**/*.test.ts
+**/*.test.tsx
+**/test-setup.ts
+**/fixtures
+**/__fixtures__
+**/vitest.config.ts
+packages/testing
+**/e2e
+**/test-results
+**/playwright-report
+**/.env
+**/.env.*

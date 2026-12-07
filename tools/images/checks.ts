@@ -1,0 +1,122 @@
+// Contrôles des images, sur les sorties de `docker inspect` et `docker run` (fonctions pures).
+
+export interface CheckResult {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+function result(name: string, problems: string[]): CheckResult {
+  return { name, ok: problems.length === 0, detail: problems.join(', ') };
+}
+
+/** L'utilisateur de l'image (`Config.User`) n'est ni vide ni root. */
+export function checkNonRoot(user: string): CheckResult {
+  const name = user.split(':')[0] ?? '';
+  const root = name === '' || name === 'root' || name === '0';
+  return result('utilisateur non-root', root ? [`utilisateur « ${user || '(vide)'} »`] : []);
+}
+
+/** Interdits partout : secrets, historique git, données de la pile de dev (CA locale). */
+const FORBIDDEN_ANYWHERE: readonly RegExp[] = [
+  /(^|\/)\.env(\..*)?$/,
+  /(^|\/)\.git(\/|$)/,
+  /\/infra\/services\/caddy\/data\//,
+];
+
+/** Outillage de dev : jamais parmi les dépendances installées. */
+const FORBIDDEN_DEPENDENCIES: readonly RegExp[] = [
+  /\/node_modules\/\.pnpm\/(vitest|typescript|tsx|eslint|prettier|@playwright\+test)@/,
+];
+
+/** Interdits dans notre code (hors node_modules : les paquets tiers livrent parfois leurs tests). */
+const FORBIDDEN_OWN: readonly RegExp[] = [
+  /\.test\.tsx?$/,
+  /\/(__)?fixtures(__)?\//,
+  /(^|\/)vitest\.config\.ts$/,
+  /\/packages\/testing\//,
+  /(^|\/)e2e\//,
+  /\.(pem|key)$/,
+];
+
+function forbidden(path: string): boolean {
+  if (FORBIDDEN_ANYWHERE.some((rule) => rule.test(path))) return true;
+  if (FORBIDDEN_DEPENDENCIES.some((rule) => rule.test(path))) return true;
+  return !path.includes('/node_modules/') && FORBIDDEN_OWN.some((rule) => rule.test(path));
+}
+
+/** Aucun chemin de la liste (sortie de `find`) n'est interdit. */
+export function checkForbiddenPaths(paths: readonly string[]): CheckResult {
+  return result('chemins interdits', paths.filter(forbidden).slice(0, 10));
+}
+
+/**
+ * Lancée sans configuration, l'app charge tout son code puis s'arrête avec le code 1
+ * et le journal « configuration invalide » : preuve que le démarrage par Node fonctionne.
+ */
+export function checkConfigErrorExit(run: { status: number | null; output: string }): CheckResult {
+  const problems: string[] = [];
+  if (run.status !== 1) problems.push(`code de sortie ${String(run.status)} au lieu de 1`);
+  if (!run.output.includes('"msg":"configuration invalide"')) {
+    problems.push(`journal « configuration invalide » absent : ${run.output.slice(0, 300)}`);
+  }
+  return result('démarrage sans configuration', problems);
+}
+
+/** En-têtes de production de l'image web, la CSP identique à celle de apps/web/csp.ts. */
+const REQUIRED_WEB_HEADERS = [
+  'strict-transport-security',
+  'x-content-type-options',
+  'referrer-policy',
+  'cross-origin-opener-policy',
+  'permissions-policy',
+] as const;
+
+export function checkWebHeaders(
+  headers: Readonly<Record<string, string | undefined>>,
+  expectedCsp: string,
+): CheckResult {
+  const problems: string[] = [];
+  if (headers['content-security-policy'] !== expectedCsp) {
+    problems.push(
+      `content-security-policy différente : ${JSON.stringify(headers['content-security-policy'])}`,
+    );
+  }
+  for (const name of REQUIRED_WEB_HEADERS) {
+    if (headers[name] === undefined || headers[name] === '') problems.push(`${name} absent`);
+  }
+  if (
+    headers['x-content-type-options'] !== undefined &&
+    headers['x-content-type-options'] !== 'nosniff'
+  ) {
+    problems.push('x-content-type-options différent de nosniff');
+  }
+  if (headers.server !== undefined) problems.push(`server présent (${headers.server})`);
+  return result('en-têtes de sécurité', problems);
+}
+
+export function checkStatus(name: string, actual: number, expected: number): CheckResult {
+  return result(
+    name,
+    actual === expected ? [] : [`statut ${String(actual)} au lieu de ${String(expected)}`],
+  );
+}
+
+/**
+ * Une ressource absente sous /assets : 404, mêmes en-têtes de sécurité que le reste, et jamais
+ * mise en cache longue durée (pendant un déploiement, la 404 resterait collée un an).
+ */
+export function checkMissingAsset(
+  status: number,
+  headers: Readonly<Record<string, string | undefined>>,
+  expectedCsp: string,
+): CheckResult {
+  const problems: string[] = [];
+  if (status !== 404) problems.push(`statut ${String(status)} au lieu de 404`);
+  const secure = checkWebHeaders(headers, expectedCsp);
+  if (!secure.ok) problems.push(secure.detail);
+  if (headers['cache-control']?.includes('immutable') === true) {
+    problems.push(`cache-control ${headers['cache-control']} : une 404 ne doit pas être immutable`);
+  }
+  return result('ressource /assets absente', problems);
+}

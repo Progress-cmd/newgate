@@ -8,9 +8,12 @@ const TENANT_SETTING = "NULLIF(current_setting('app.tenant_id', true), '')::uuid
 
 /** Le rôle d'un module a un attribut dangereux (superutilisateur, BYPASSRLS, CREATEROLE ou CREATEDB). */
 export class UnsafeModuleRoleError extends Error {
-  constructor(readonly role: string) {
+  readonly role: string;
+
+  constructor(role: string) {
     super(`Le rôle ${role} a des attributs interdits pour un module`);
     this.name = 'UnsafeModuleRoleError';
+    this.role = role;
   }
 }
 

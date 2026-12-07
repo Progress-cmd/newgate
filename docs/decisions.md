@@ -47,6 +47,8 @@ Session 2 (2026-12-07) : Francis a répondu aux questions ouvertes. Les décisio
 | D-37 | Interface web | React 19 + Vite 8, TanStack Router (routes en code) et Query ; `packages/ui` sur Radix + Tailwind 4, jetons en variables CSS, thèmes clair et sombre du système, police système ; i18next, français par défaut, anglais complet, langue mémorisée seulement si choisie ; accueil public avec « Se connecter » (pas de redirection automatique) ; page publique `/source` liée en pied de chaque page | Acceptée |
 | D-38 | Authentification de la SPA | `oidc-client-ts`, Code + PKCE `S256`, client public `newgate-web` ; jetons en mémoire uniquement ; restauration silencieuse par iframe `prompt=none`, renouvellement par jeton de rafraîchissement avec rotation ; un 401 → un seul renouvellement puis l'accueil ; déconnexion `end_session` avec `id_token_hint`. BFF écarté pour l'instant, à réexaminer avant l'ouverture publique | Acceptée |
 | D-39 | Service de l'interface en dev | Caddy en réseau hôte, à l'écoute sur `127.0.0.1` seulement ; `newgate.localhost` : `/api/*` → `core`, le reste → Vite ; CSP de la SPA définie dans `apps/web/csp.ts`, stricte en preview (et en production, 0.6), assouplie en dev pour le rechargement à chaud | Acceptée |
+| D-40 | Intégration continue | GitHub Actions sur `pull_request` et `push` vers `main` (jamais `pull_request_target` ni `workflow_run`) ; tâches requises `check`, `e2e`, `images`, qui n'appellent que des scripts du dépôt ; actions épinglées par SHA, Dependabot (actions et images de base, 7 jours de délai) ; aucune permission par défaut, écriture réservée à `publish` sur `main` ; `zizmor` et un test des workflows dans `pnpm security` / `pnpm test` | Acceptée |
+| D-41 | Images et publication | `core` et `worker` : `node:24-alpine`, non-root, Node exécute les sources TypeScript (effacement natif des types, `erasableSyntaxOnly`) ; `web` : Caddy non-root avec la CSP de `csp.ts` et les en-têtes de production ; GHCR, étiquettes `sha-<commit>` et `main`, déploiement par empreinte ; SBOM CycloneDX (`syft`) attesté, signature `cosign` sans clé ; miroir Codeberg poussé depuis GitHub ; limitation de débit (A1) reportée au déploiement | Acceptée |
 
 ---
 
@@ -155,6 +157,37 @@ Décisions proposées avec le plan `docs/plans/2026-12-07-phase-0.3-modules-socl
 - **Choix** : Caddy en `network_mode: host`, `default_bind 127.0.0.1`, sans port 80 ; Keycloak, Mailpit et SeaweedFS publiés sur `127.0.0.1:18080`, `:18025`, `:18333`. Amont arrêté : `/api/*` répond 503 en `problem+json`, le reste sert la page d'attente.
 - **Alternatives écartées** : Vite et `core` en conteneurs (dépendances natives liées à la plateforme de l'hôte) ; écoute sur `0.0.0.0` ou sur l'adresse du pont Docker (exposition au réseau local).
 - **Conséquences** : natif sous Linux ; sous Docker Desktop, le réseau hôte s'active dans les réglages. La CSP de production (Caddy, phase 0.6) doit reprendre `contentSecurityPolicy({ mode: 'strict' })`.
+
+## Détails des décisions de la session 9 (phase 0.6)
+
+### D-40 — Intégration continue
+- **Contexte** : le dépôt devient public. La CI exécute le code des PR, y compris celles des forks, et publie des images. D-17 exige une CI portable (logique dans les scripts du dépôt).
+- **Choix** :
+  - le YAML n'appelle que `pnpm <script>`, `pnpm install --frozen-lockfile`, `pnpm exec playwright install` ou `bash tools/….sh` : vérifié par `tools/ci/workflows.test.ts`, qui contrôle aussi l'épinglage, les déclencheurs, les permissions, les identifiants du checkout et l'absence d'expression `${{ }}` dans un `run:` ;
+  - `zizmor` (persona *pedantic*, hors ligne) dans `pnpm security` ;
+  - écriture (`packages`, `id-token`) seulement pour `publish`, seulement sur un push vers `main`, dans l'environnement `release` ; `publish` n'utilise pas le cache partagé avec les PR ;
+  - Dependabot pour les actions et les images de base seulement, avec 7 jours de délai.
+- **Alternatives écartées** : logique de construction dans le YAML (non portable) ; actions épinglées par étiquette (déplaçables) ; Dependabot ou Renovate pour npm (en conflit avec l'âge minimal de pnpm ; mises à jour à la main).
+- **Conséquences** : protection de `main` à régler dans GitHub (`docs/dev/ci.md`). Tout nouveau `run:` passe par un script du dépôt.
+
+### D-41 — Images et publication
+- **Contexte** : `docs/02-architecture.md` §11 prévoit des images construites une fois et promues. `infra/README.md` exige des images multi-stage, non-root, épinglées.
+- **Choix** :
+  - Node exécute directement les sources TypeScript : le code en production est celui que les tests ont vérifié, sans transpilation. Il faut une syntaxe effaçable (`erasableSyntaxOnly`) ; un test démarre `core` et `worker` par `node` sans `tsx` ;
+  - installation `--prod --filter-prod` : seules les dépendances de production de l'app et des paquets du dépôt dont elle dépend (`--filter` suivait les `devDependencies` et embarquait Testcontainers) ;
+  - `.dockerignore` en liste d'autorisation : ni `.env`, ni `.git`, ni `infra/` (hors `web.Caddyfile`), ni tests ;
+  - `pnpm images:check` démarre chaque image, vérifie l'utilisateur, cherche les chemins interdits et, pour `web`, compare les en-têtes servis à `csp.ts` au caractère près ;
+  - `syft` et `cosign` tournent en conteneurs épinglés, avec l'utilisateur de l'hôte et `--mount` (jamais `-v`, qui crée un dossier à la place d'un fichier absent) ;
+  - miroir Codeberg poussé par GitHub (Codeberg déconseille les miroirs « pull ») ; le jeton passe par la configuration git d'environnement.
+- **Alternatives écartées** :
+  - compilation en JavaScript (`tsc` ou bundler) : une étape et des cartes de source de plus, et du code différent de celui testé ;
+  - `pnpm deploy` : il place les paquets du dépôt sous `node_modules`, où Node refuse d'effacer les types ;
+  - clé de signature gérée par le projet : un secret de plus à protéger ;
+  - miroir « pull » configuré sur Codeberg.
+- **Conséquences** :
+  - l'image `web` fixe l'émetteur OIDC et l'URL du dépôt à la construction : une image par environnement, jusqu'à une configuration au démarrage ;
+  - les images `main` sont reconstruites par `publish` (mêmes sources et lockfile que celles contrôlées par `images`) ;
+  - limitation de débit (A1) à faire avant toute exposition publique, au déploiement.
 
 ## Modèle pour une nouvelle décision
 

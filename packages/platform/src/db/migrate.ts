@@ -22,12 +22,14 @@ export class InvalidMigrationNameError extends Error {
 
 /** Après exécution, l'état réel de la base enfreint une règle d'isolation : la migration est annulée. */
 export class MigrationInvariantError extends Error {
-  constructor(
-    readonly file: string,
-    readonly violations: readonly string[],
-  ) {
+  readonly file: string;
+  readonly violations: readonly string[];
+
+  constructor(file: string, violations: readonly string[]) {
     super(`La migration ${file} laisse la base dans un état refusé : ${violations.join(', ')}`);
     this.name = 'MigrationInvariantError';
+    this.file = file;
+    this.violations = violations;
   }
 }
 

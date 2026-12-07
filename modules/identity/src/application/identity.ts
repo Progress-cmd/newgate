@@ -32,9 +32,12 @@ export interface Group {
 
 /** Le tenant a atteint le nombre de membres autorisé par ses droits d'usage (entitlements.maxMembers). */
 export class MemberLimitReachedError extends Error {
-  constructor(readonly maxMembers: number) {
+  readonly maxMembers: number;
+
+  constructor(maxMembers: number) {
     super(`Nombre maximal de membres atteint (${String(maxMembers)})`);
     this.name = 'MemberLimitReachedError';
+    this.maxMembers = maxMembers;
   }
 }
 

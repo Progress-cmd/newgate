@@ -1,0 +1,24 @@
+# Mises à jour automatiques limitées aux actions et aux images de base (D-40).
+# Les dépendances npm sont mises à jour à la main (politique d'âge minimal de pnpm).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Une version n'est proposée qu'après 7 jours (attaques de la chaîne d'approvisionnement).
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: docker
+    directory: /infra/docker
+    schedule:
+      interval: weekly
+    # Une version n'est proposée qu'après 7 jours (attaques de la chaîne d'approvisionnement).
+    cooldown:
+      default-days: 7
+    groups:
+      images:
+        patterns: ['*']

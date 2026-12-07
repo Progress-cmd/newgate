@@ -1,0 +1,199 @@
+import { describe, expect, it } from 'vitest';
+import { checkConfigErrorExit, checkForbiddenPaths, checkNonRoot } from './checks.ts';
+
+describe('checkNonRoot', () => {
+  it.each(['', 'root', '0', '0:0', 'root:root'])('rejects user %j', (user) => {
+    expect(checkNonRoot(user).ok).toBe(false);
+  });
+
+  it.each(['node', '1000', '1000:1000', 'caddy'])('accepts user %j', (user) => {
+    expect(checkNonRoot(user).ok).toBe(true);
+  });
+});
+
+describe('checkForbiddenPaths', () => {
+  const clean = [
+    '/app/package.json',
+    '/app/apps/core/src/main.ts',
+    '/app/node_modules/.pnpm/zod@4.6.7/node_modules/zod/index.js',
+  ];
+
+  it('accepts an image with only runtime files', () => {
+    expect(checkForbiddenPaths(clean)).toEqual({ name: 'chemins interdits', ok: true, detail: '' });
+  });
+
+  it.each([
+    '/app/.env',
+    '/app/.git',
+    '/app/.git/config',
+    '/app/node_modules/.pnpm/vitest@5.1.2/node_modules/vitest/index.js',
+    '/app/node_modules/.pnpm/typescript@6.0.3/node_modules/typescript/lib/tsc.js',
+    '/app/node_modules/.pnpm/tsx@4.20.0/node_modules/tsx/dist/cli.mjs',
+    '/app/node_modules/.pnpm/eslint@10.16.0/node_modules/eslint/bin/eslint.js',
+    '/app/apps/core/src/app.test.ts',
+    '/app/apps/web/src/shell/shell.test.tsx',
+    '/app/tools/boundaries/fixtures/ui-to-backend/a.ts',
+    '/app/packages/platform/src/db/__fixtures__/migrations-ok/0001_init.sql',
+    '/app/apps/core/vitest.config.ts',
+    '/app/packages/testing/src/index.ts',
+    '/app/infra/services/caddy/data/caddy/pki/authorities/local/root.key',
+  ])('flags %s', (path) => {
+    const result = checkForbiddenPaths([...clean, path]);
+    expect(result.ok).toBe(false);
+    expect(result.detail).toContain(path);
+  });
+
+  it('ignores tests and fixtures shipped inside third-party packages', () => {
+    expect(
+      checkForbiddenPaths([
+        '/app/node_modules/.pnpm/zod@4.6.7/node_modules/zod/src/v4/core/tests/extend.test.ts',
+        '/app/node_modules/.pnpm/fast-uri@4.2.4/node_modules/fast-uri/test/fixtures/a.json',
+      ]).ok,
+    ).toBe(true);
+  });
+
+  it('flags a .env even inside node_modules', () => {
+    expect(checkForbiddenPaths(['/app/node_modules/.pnpm/x@1/node_modules/x/.env']).ok).toBe(false);
+  });
+
+  it('does not flag look-alike names', () => {
+    expect(
+      checkForbiddenPaths([
+        '/app/node_modules/.pnpm/eslint-visitor-keys-nope@1/x.js',
+        '/app/env.ts',
+      ]).ok,
+    ).toBe(true);
+  });
+});
+
+describe('checkConfigErrorExit', () => {
+  const log = '{"level":60,"name":"core","issues":[],"msg":"configuration invalide"}\n';
+
+  it('accepts exit 1 with the "configuration invalide" log line', () => {
+    expect(checkConfigErrorExit({ status: 1, output: log }).ok).toBe(true);
+  });
+
+  it('rejects another exit code', () => {
+    expect(checkConfigErrorExit({ status: 0, output: log }).ok).toBe(false);
+  });
+
+  it('rejects a crash before the configuration is read', () => {
+    const result = checkConfigErrorExit({
+      status: 1,
+      output:
+        'Error [ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX]: TypeScript parameter property is not supported',
+    });
+    expect(result.ok).toBe(false);
+    expect(result.detail).toContain('ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX');
+  });
+});
+
+describe('selectImages', () => {
+  it('selects every image by default', async () => {
+    const { IMAGES, selectImages } = await import('./images.ts');
+    expect(selectImages([])).toEqual(IMAGES);
+  });
+
+  it('rejects an unknown image', async () => {
+    const { selectImages } = await import('./images.ts');
+    expect(() => selectImages(['core', 'nope'])).toThrow('image inconnue : nope');
+  });
+});
+
+describe('checkWebHeaders', () => {
+  const csp = "default-src 'self'; script-src 'self'";
+  const headers = {
+    'content-security-policy': csp,
+    'strict-transport-security': 'max-age=63072000; includeSubDomains',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+    'cross-origin-opener-policy': 'same-origin',
+    'permissions-policy': 'camera=(), microphone=()',
+  };
+
+  it('accepts the production headers with the expected policy', async () => {
+    const { checkWebHeaders } = await import('./checks.ts');
+    expect(checkWebHeaders(headers, csp)).toEqual({
+      name: 'en-têtes de sécurité',
+      ok: true,
+      detail: '',
+    });
+  });
+
+  it('rejects a policy that differs by one character', async () => {
+    const { checkWebHeaders } = await import('./checks.ts');
+    const result = checkWebHeaders({ ...headers, 'content-security-policy': `${csp} ` }, csp);
+    expect(result.ok).toBe(false);
+    expect(result.detail).toContain('content-security-policy');
+  });
+
+  it.each([
+    'strict-transport-security',
+    'x-content-type-options',
+    'referrer-policy',
+    'cross-origin-opener-policy',
+    'permissions-policy',
+  ])('rejects a missing %s', async (name) => {
+    const { checkWebHeaders } = await import('./checks.ts');
+    const rest = Object.fromEntries(Object.entries(headers).filter(([key]) => key !== name));
+    expect(checkWebHeaders(rest, csp).detail).toContain(name);
+  });
+
+  it('rejects a Server header', async () => {
+    const { checkWebHeaders } = await import('./checks.ts');
+    expect(checkWebHeaders({ ...headers, server: 'Caddy' }, csp).detail).toContain('server');
+  });
+});
+
+describe('checkStatus', () => {
+  it('compares the status of a request', async () => {
+    const { checkStatus } = await import('./checks.ts');
+    expect(checkStatus('ressource absente', 404, 404).ok).toBe(true);
+    expect(checkStatus('ressource absente', 200, 404)).toEqual({
+      name: 'ressource absente',
+      ok: false,
+      detail: 'statut 200 au lieu de 404',
+    });
+  });
+});
+
+describe('checkMissingAsset', () => {
+  const csp = "default-src 'self'";
+  const secure = {
+    'content-security-policy': csp,
+    'strict-transport-security': 'max-age=63072000; includeSubDomains',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+    'cross-origin-opener-policy': 'same-origin',
+    'permissions-policy': 'camera=()',
+  };
+
+  it('accepts a 404 with the security headers and no long-lived cache', async () => {
+    const { checkMissingAsset } = await import('./checks.ts');
+    expect(checkMissingAsset(404, { ...secure, 'cache-control': 'no-store' }, csp).ok).toBe(true);
+  });
+
+  it('rejects a 404 cached as immutable (a deploy race would stick for a year)', async () => {
+    const { checkMissingAsset } = await import('./checks.ts');
+    const result = checkMissingAsset(
+      404,
+      { ...secure, 'cache-control': 'public, max-age=31536000, immutable' },
+      csp,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.detail).toContain('immutable');
+  });
+
+  it('rejects an error response without the security headers', async () => {
+    const { checkMissingAsset } = await import('./checks.ts');
+    const result = checkMissingAsset(404, { server: 'Caddy' }, csp);
+    expect(result.ok).toBe(false);
+    expect(result.detail).toContain('content-security-policy');
+    expect(result.detail).toContain('server');
+  });
+
+  it('rejects a status other than 404', async () => {
+    const { checkMissingAsset } = await import('./checks.ts');
+    expect(checkMissingAsset(200, secure, csp).detail).toContain('statut 200');
+  });
+});
