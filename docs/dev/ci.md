@@ -9,7 +9,7 @@ Le YAML ne contient aucune logique : il installe l'outillage et appelle des scri
 | Tâche | Quand | Ce qu'elle fait | En local |
 |---|---|---|---|
 | `check` | PR et `main` | Format, lint, typage, frontières, licences, sécurité, tests | `pnpm check` |
-| `e2e` | PR et `main` | Pile de dev, contrôle, parcours Playwright sur la version construite | `pnpm dev:infra && pnpm e2e` |
+| `e2e` | PR et `main` | Pile de dev, contrôle, navigateur (`pnpm e2e:install`), parcours Playwright sur la version construite | `pnpm dev:infra && pnpm e2e` |
 | `images` | PR et `main` | Construction et contrôle des trois images | `pnpm images:build && pnpm images:check` |
 | `publish` | `main` seulement | Poussée sur GHCR, SBOM, signature et attestation | voir plus bas |
 | `mirror` | `main` seulement | Poussée de `main` et des étiquettes vers Codeberg | `bash tools/release/mirror.sh` |
@@ -39,7 +39,7 @@ Les tâches `check`, `e2e` et `images` sont **requises** pour fusionner.
    - PR obligatoire ;
    - tâches `check`, `e2e`, `images` requises ;
    - pas de poussée forcée ni de suppression.
-   - L'historique linéaire n'est pas exigé : les phases sont fusionnées en `--no-ff`.
+   - L'historique linéaire n'est pas exigé : les PR sont fusionnées sur GitHub avec un commit de fusion (« Create a merge commit »), comme les phases l'étaient en `--no-ff`.
 5. *Packages* : après la première publication, passer les trois paquets `newgate-*` en **public** et les lier au dépôt.
 
 Aucun autre secret n'est nécessaire : `GITHUB_TOKEN` suffit pour GHCR, et la signature n'utilise aucune clé.

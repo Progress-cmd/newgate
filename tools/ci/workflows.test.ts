@@ -179,6 +179,18 @@ describe('repository workflows', () => {
     expect(writers).toEqual(['publish']);
   });
 
+  it('publish checks the images it is about to sign', () => {
+    const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
+      jobs: Record<string, { steps: { run?: string }[] }>;
+    };
+    const runs = (doc.jobs.publish?.steps ?? []).map((step) => step.run).filter(Boolean);
+    expect(runs.slice(-3)).toEqual([
+      'pnpm images:build',
+      'pnpm images:check',
+      'pnpm images:publish',
+    ]);
+  });
+
   it.each(files)('%s has no issues', (file) => {
     const { scripts } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
       scripts: Record<string, string>;

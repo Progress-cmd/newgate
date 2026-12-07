@@ -12,7 +12,7 @@ Stack : TypeScript 6.0 partout (Node ≥ 22.12, cible 24, pnpm, Turborepo, React
 ## À faire en fin de session
 - Ajouter une entrée en haut de `docs/notes/journal.md` (fait / appris / reste).
 - Mettre à jour `docs/decisions.md` si une décision a été prise.
-- Fin de phase : le projet est sur GitHub (D-40). Pousser la branche, ouvrir une pull request, attendre la CI verte (`check`, `e2e`, `images`). C'est Francis qui fusionne (`--no-ff`, signée) ; ne jamais pousser directement sur `main`.
+- Fin de phase : le projet est sur GitHub (D-40). Pousser la branche, ouvrir une pull request, attendre la CI verte (`check`, `e2e`, `images`). C'est Francis qui fusionne, sur GitHub, avec un commit de fusion (« Create a merge commit ») ; ne jamais pousser directement sur `main` (protégée).
 
 ## Principes non négociables
 - **Deux priorités qui priment sur le reste : compatibilité et sécurité** (D-27). Chaque fonctionnalité a des critères d'acceptation de compatibilité (formats Office/Google, clients Outlook/Thunderbird/mobiles) et de sécurité.

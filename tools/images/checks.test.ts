@@ -33,6 +33,9 @@ describe('checkForbiddenPaths', () => {
     '/app/apps/core/src/app.test.ts',
     '/app/apps/web/src/shell/shell.test.tsx',
     '/app/tools/boundaries/fixtures/ui-to-backend/a.ts',
+    '/app/packages/platform/src/db/__fixtures__/migrations-ok/0001_init.sql',
+    '/app/apps/core/vitest.config.ts',
+    '/app/packages/testing/src/index.ts',
     '/app/infra/services/caddy/data/caddy/pki/authorities/local/root.key',
   ])('flags %s', (path) => {
     const result = checkForbiddenPaths([...clean, path]);

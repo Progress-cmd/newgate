@@ -17,6 +17,9 @@
 **/*.test.tsx
 **/test-setup.ts
 **/fixtures
+**/__fixtures__
+**/vitest.config.ts
+packages/testing
 **/e2e
 **/test-results
 **/playwright-report

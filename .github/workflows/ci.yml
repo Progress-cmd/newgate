@@ -111,12 +111,15 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
+      - run: pnpm images:build
+      # Les images signées sont celles qui viennent d'être contrôlées.
+      - run: pnpm images:check
+      # Connexion au registre au dernier moment : aucun identifiant pendant la construction.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - run: pnpm images:build
       - run: pnpm images:publish
 
   mirror:

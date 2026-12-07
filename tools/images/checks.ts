@@ -32,7 +32,9 @@ const FORBIDDEN_DEPENDENCIES: readonly RegExp[] = [
 /** Interdits dans notre code (hors node_modules : les paquets tiers livrent parfois leurs tests). */
 const FORBIDDEN_OWN: readonly RegExp[] = [
   /\.test\.tsx?$/,
-  /\/fixtures\//,
+  /\/(__)?fixtures(__)?\//,
+  /(^|\/)vitest\.config\.ts$/,
+  /\/packages\/testing\//,
   /(^|\/)e2e\//,
   /\.(pem|key)$/,
 ];
