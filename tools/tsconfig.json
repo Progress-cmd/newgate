@@ -1,0 +1,5 @@
+{
+  "extends": "@newgate/config/tsconfig.node.json",
+  "include": ["**/*.ts"],
+  "exclude": ["**/fixtures/**", "node_modules"]
+}

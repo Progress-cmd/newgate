@@ -1,0 +1,14 @@
+{
+  "name": "@newgate/tools",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@newgate/config": "workspace:*"
+  }
+}

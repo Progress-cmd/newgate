@@ -1,4 +1,7 @@
 packages:
-  - "apps/*"
-  - "modules/*"
-  - "packages/*"
+  - 'apps/*'
+  - 'modules/*'
+  - 'packages/*'
+  - 'tools'
+allowBuilds:
+  esbuild: true

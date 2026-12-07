@@ -1,0 +1,6 @@
+LICENSE
+pnpm-lock.yaml
+docs/**
+.superpowers/**
+**/fixtures/**
+**/*.md
