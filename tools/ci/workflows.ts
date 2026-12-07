@@ -9,7 +9,8 @@ export type WorkflowRule =
   | 'forbidden-trigger'
   | 'event-interpolation'
   | 'persisted-credentials'
-  | 'unguarded-write';
+  | 'unguarded-write'
+  | 'unknown-script';
 
 export interface WorkflowIssue {
   file: string;
@@ -37,9 +38,18 @@ const FORBIDDEN_TRIGGERS = new Set(['pull_request_target', 'workflow_run']);
 /** Seules commandes admises dans `run:` : la logique vit dans les scripts du dépôt (D-17). */
 const PORTABLE_RUN: readonly RegExp[] = [
   /^pnpm (?!exec\b|dlx\b)[a-z][\w:-]*( .*)?$/,
-  /^pnpm exec playwright install( .*)?$/,
   /^bash tools\/[\w/.-]+\.sh( .*)?$/,
 ];
+
+/** Commandes de pnpm lui-même admises dans un workflow ; tout le reste doit être un script racine. */
+const PNPM_BUILTINS = new Set(['install']);
+
+/** Le script appelé par `pnpm <script>` ou `pnpm run <script>`, sinon undefined. */
+function pnpmScript(line: string): string | undefined {
+  const [, first, second] = /^pnpm ([\w:-]+)(?: ([\w:-]+))?/.exec(line) ?? [];
+  if (first === undefined || PNPM_BUILTINS.has(first)) return undefined;
+  return first === 'run' ? second : first;
+}
 
 const PINNED_ACTION = /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/;
 const PINNED_DOCKER = /^docker:\/\/[^@\s]+@sha256:[0-9a-f]{64}$/;
@@ -80,7 +90,11 @@ function commandLines(run: string): string[] {
     .filter((line) => line !== '' && !line.startsWith('#'));
 }
 
-function checkStep(step: Step, issue: (rule: WorkflowRule, detail: string) => void): void {
+function checkStep(
+  step: Step,
+  issue: (rule: WorkflowRule, detail: string) => void,
+  scripts: readonly string[] | undefined,
+): void {
   if (typeof step.uses === 'string') {
     if (!pinned(step.uses)) issue('unpinned-action', step.uses);
     const persist = step.with?.['persist-credentials'];
@@ -93,12 +107,27 @@ function checkStep(step: Step, issue: (rule: WorkflowRule, detail: string) => vo
     // Les valeurs passent par env: et sont lues comme variables d'environnement.
     if (step.run.includes('${{')) issue('event-interpolation', step.run);
     for (const line of commandLines(step.run)) {
-      if (!PORTABLE_RUN.some((rule) => rule.test(line))) issue('non-portable-run', line);
+      if (!PORTABLE_RUN.some((rule) => rule.test(line))) {
+        issue('non-portable-run', line);
+        continue;
+      }
+      const script = pnpmScript(line);
+      if (scripts !== undefined && script !== undefined && !scripts.includes(script)) {
+        issue('unknown-script', line);
+      }
     }
   }
 }
 
-export function checkWorkflow(source: string, file: string): WorkflowIssue[] {
+/**
+ * `scripts` : scripts du package.json racine ; si fourni, chaque `pnpm <script>` doit y figurer
+ * (les étapes tournent à la racine du dépôt).
+ */
+export function checkWorkflow(
+  source: string,
+  file: string,
+  scripts?: readonly string[],
+): WorkflowIssue[] {
   const doc = parse(source) as { on?: unknown; permissions?: unknown; jobs?: Record<string, Job> };
   const issues: WorkflowIssue[] = [];
   const add = (job: string) => (rule: WorkflowRule, detail: string) => {
@@ -120,7 +149,7 @@ export function checkWorkflow(source: string, file: string): WorkflowIssue[] {
       add(name)('unguarded-write', 'droits en écriture hors push sur main');
     }
     if (typeof job.uses === 'string' && !pinned(job.uses)) add(name)('unpinned-action', job.uses);
-    for (const step of job.steps ?? []) checkStep(step, add(name));
+    for (const step of job.steps ?? []) checkStep(step, add(name), scripts);
   }
   return issues;
 }

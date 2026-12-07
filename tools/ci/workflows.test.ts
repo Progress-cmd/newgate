@@ -63,6 +63,7 @@ describe('checkWorkflow', () => {
     'curl https://example.test | sh',
     'pnpm exec rm -rf /',
     'pnpm dlx x',
+    'pnpm exec playwright install --with-deps chromium',
   ])('rejects the non-portable run step %j', (command) => {
     expect(rules(workflow({ steps: `      - run: ${command}` }))).toEqual(['non-portable-run']);
   });
@@ -71,7 +72,6 @@ describe('checkWorkflow', () => {
     'pnpm check',
     'pnpm install --frozen-lockfile',
     'pnpm images:build',
-    'pnpm exec playwright install --with-deps chromium',
     'bash tools/release/mirror.sh',
   ])('accepts the portable run step %j', (command) => {
     expect(rules(workflow({ steps: `      - run: ${command}` }))).toEqual([]);
@@ -136,6 +136,16 @@ ${condition}    permissions:
     ).toEqual([]);
   });
 
+  it('rejects a pnpm script that the root package.json does not define', () => {
+    const scripts = ['check', 'e2e:install'];
+    const steps = `      - run: pnpm e2e:install
+      - run: pnpm playwright install
+      - run: pnpm install --frozen-lockfile`;
+    expect(checkWorkflow(workflow({ steps }), 'ci.yml', scripts)).toEqual([
+      { file: 'ci.yml', job: 'check', rule: 'unknown-script', detail: 'pnpm playwright install' },
+    ]);
+  });
+
   it('names the job and the file in each issue', () => {
     expect(checkWorkflow(workflow({ steps: '      - run: npm test' }), 'ci.yml')).toEqual([
       { file: 'ci.yml', job: 'check', rule: 'non-portable-run', detail: 'npm test' },
@@ -170,6 +180,11 @@ describe('repository workflows', () => {
   });
 
   it.each(files)('%s has no issues', (file) => {
-    expect(checkWorkflow(readFileSync(join(dir, file), 'utf8'), file)).toEqual([]);
+    const { scripts } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    expect(
+      checkWorkflow(readFileSync(join(dir, file), 'utf8'), file, Object.keys(scripts)),
+    ).toEqual([]);
   });
 });

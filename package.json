@@ -20,6 +20,7 @@
     "licenses:check": "tsx tools/licenses/cli.ts",
     "security": "bash tools/security/scan.sh",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm boundaries && pnpm licenses:check && pnpm security && pnpm test",
+    "e2e:install": "pnpm --filter @newgate/web exec playwright install --with-deps chromium",
     "e2e": "pnpm --filter @newgate/web build && pnpm --filter @newgate/web e2e",
     "images:build": "tsx tools/images/build.ts",
     "images:check": "tsx tools/images/check.ts",

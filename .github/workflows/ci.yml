@@ -53,7 +53,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm dev:infra
       - run: pnpm dev:infra:check
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm e2e:install
       - run: pnpm e2e
       - name: rapport Playwright
         if: failure()
