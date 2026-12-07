@@ -1,0 +1,33 @@
+# NewGate : mémoire projet
+
+Suite collaborative open source, alternative à Microsoft 365 (mail, agenda, contacts, drive, documents, tableur, présentations, visio, chat). **Version cloud (SaaS multi-tenant, freemium) d'abord**, auto-hébergement libre. Licence AGPL-3.0. Développeur unique (Francis), assisté d'agents IA. « NewGate » est un nom de code (D-25).
+
+Stack : TypeScript partout (Node 24, pnpm, Turborepo, React+Vite, Fastify, Drizzle), PostgreSQL+RLS, Valkey, S3 (SeaweedFS), Keycloak ; puis Collabora (WOPI), Stalwart (JMAP), Matrix, LiveKit.
+
+## À lire en début de session
+1. `docs/notes/journal.md` : où on en est, ce qui reste à faire.
+2. `docs/decisions.md` : décisions prises ou en attente. **Ne pas aller contre une décision acceptée** ; proposer une nouvelle décision si nécessaire.
+3. Selon la tâche : `docs/01-etude-technique.md` (pourquoi) et `docs/02-architecture.md` (comment c'est rangé).
+
+## À faire en fin de session
+- Ajouter une entrée en haut de `docs/notes/journal.md` (fait / appris / reste).
+- Mettre à jour `docs/decisions.md` si une décision a été prise.
+
+## Principes non négociables
+- **Assembler, unifier, remplacer** : ne pas réécrire ce qui existe en mieux (SMTP/IMAP → Stalwart, rendu Office → Collabora via WOPI, SFU → LiveKit, IdP → Keycloak). La valeur de NewGate est l'expérience unifiée.
+- **Standards ouverts** à chaque frontière (OIDC, SCIM, JMAP, IMAP/SMTP, CalDAV/CardDAV, WebDAV, WOPI, ODF/OOXML, WebRTC).
+- **Monolithe modulaire** : un module n'importe que l'`index.ts` d'un autre module ; jamais les tables d'un autre module.
+- **Multi-tenant** : `tenant_id` partout, RLS PostgreSQL, tests d'isolation sur chaque endpoint.
+- **Un seul modèle de droits** (module `authz`) pour toutes les applis.
+- **Modules en couches** (`modules/README.md`) : un module ne dépend que des couches inférieures.
+- **Droits d'usage, pas noms d'offres** : `entitlements.x`, jamais `plan === 'free'`. L'anti-abus de l'offre gratuite fait partie de l'architecture.
+- **AGPL §13** : l'interface web doit toujours afficher un lien vers le code source.
+- **Pas de dépendance** sous SSPL, BSL/BUSL, Commons Clause ou « source available ». Pas de MinIO, utiliser Valkey (pas Redis), OpenTofu (pas Terraform), OpenBao (pas Vault).
+- **TDD** : pas de code sans test ; CI verte obligatoire.
+- Code et identifiants en anglais ; documentation, commits et échanges en français.
+
+## Agents spécialisés (`.claude/agents/`)
+`produit` (quoi/priorité) → `architecte` (comment) → implémentation + `qa` → revue `securite` (+ `designer` pour l'UI, `juridique` pour les dépendances, données personnelles et textes légaux, `protocoles` pour l'interopérabilité, `devops` pour l'infra).
+
+## État actuel
+Phase : **architecture définie, phase 0 (fondations) à démarrer**. Dépôt git initialisé, squelette de dossiers et configuration racine en place, aucune dépendance installée, aucun code applicatif.

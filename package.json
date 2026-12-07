@@ -1,0 +1,17 @@
+{
+  "name": "newgate",
+  "private": true,
+  "description": "Suite collaborative open source et souveraine",
+  "license": "AGPL-3.0-only",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck"
+  }
+}

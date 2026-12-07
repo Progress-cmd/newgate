@@ -1,0 +1,27 @@
+# NewGate
+
+Suite collaborative open source et souveraine : mail, agenda, contacts, drive, documents, tableur, présentations, visio, chat. Version cloud d'abord, auto-hébergement libre.
+
+> Nom de code provisoire (voir décision D-25). Statut : architecture définie, phase 0 (fondations) à démarrer.
+
+## Documentation
+
+- [Étude technique](docs/01-etude-technique.md) : stratégie, briques, sécurité, juridique, feuille de route
+- [Architecture](docs/02-architecture.md) : composants, modules, droits, données, déploiement
+- [Décisions](docs/decisions.md) : registre des choix
+- [Journal](docs/notes/journal.md) : avancement session par session
+
+## Organisation du dépôt
+
+| Dossier | Contenu |
+|---|---|
+| `apps/` | Ce qui se déploie : `web`, `core`, `realtime`, `worker` |
+| `modules/` | Modules métier du backend (tenancy, identity, authz, drive, docs, mail…) |
+| `packages/` | Code technique partagé (ui, platform, api-contract, i18n…) |
+| `infra/` | Docker Compose, Dockerfiles, configuration des briques tierces, OpenTofu |
+| `tools/` | Scripts de développement |
+| `docs/` | Documentation et décisions |
+
+## Licence
+
+[AGPL-3.0](LICENSE). Contributions sous [DCO](CONTRIBUTING.md).

@@ -1,0 +1,24 @@
+# Dépendances et builds
+node_modules/
+dist/
+build/
+.turbo/
+coverage/
+*.tsbuildinfo
+
+# Environnement et secrets (les secrets chiffrés SOPS *.enc.* restent versionnés)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Claude Code : réglages locaux
+.claude/settings.local.json
+
+# Divers
+.DS_Store
+*.log
+.idea/
+.vscode/*
+!.vscode/extensions.json
