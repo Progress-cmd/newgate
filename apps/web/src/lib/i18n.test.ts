@@ -80,6 +80,35 @@ describe('i18n', () => {
     expect(document.documentElement.lang).toBe('en');
   });
 
+  it('survives a storage that throws (site data blocked, quota)', async () => {
+    const throwing = memoryStorage();
+    throwing.getItem = () => {
+      throw new DOMException('blocked', 'SecurityError');
+    };
+    throwing.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError');
+    };
+    const i18n = createI18n({ storage: throwing, navigatorLanguages: ['fr'] });
+    expect(i18n.language).toBe('fr');
+    await i18n.changeLanguage('en');
+    expect(document.documentElement.lang).toBe('en');
+  });
+
+  it('does not throw when localStorage itself is blocked', () => {
+    const original = Object.getOwnPropertyDescriptor(window, 'localStorage');
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('blocked', 'SecurityError');
+      },
+    });
+    try {
+      expect(createI18n({ navigatorLanguages: ['en'] }).language).toBe('en');
+    } finally {
+      if (original !== undefined) Object.defineProperty(window, 'localStorage', original);
+    }
+  });
+
   it('translates synchronously after creation', () => {
     const i18n = createI18n({ storage: memoryStorage(), navigatorLanguages: ['fr'] });
     expect(i18n.t('product.name')).toBe(fr.product.name);

@@ -50,9 +50,13 @@ base-uri 'none'; form-action 'self' <émetteur>; object-src 'none'
 - Pas d'iframe `check_session` (`monitorSession: false`) : une seule iframe, celle de la restauration.
 - Délai de 5 s : si Keycloak ne répond pas, l'accueil s'affiche.
 
-## Session expirée
+## Session expirée ou refusée
 
-Un 401 de l'API déclenche un seul renouvellement silencieux et une seule nouvelle tentative ; en cas d'échec, le cache des requêtes est vidé et l'accueil s'affiche avec « Votre session a expiré ». Jamais de boucle de requêtes (testé : au plus deux requêtes).
+- Un 401 de l'API déclenche **un** renouvellement et **une** nouvelle tentative. Si le jeton a déjà été renouvelé pendant la requête (autre appel, minuteur automatique), il est réessayé sans nouveau renouvellement.
+- Le renouvellement est unique à un instant donné : les appels simultanés partagent le même (la rotation des jetons de rafraîchissement refuserait le second).
+- Renouvellement impossible → « Votre session a expiré ». Jeton renouvelé mais encore refusé (par exemple un compte Keycloak sans tenant) → « Votre compte n'est pas autorisé… ».
+- Dans les deux cas, état terminal : le cache des requêtes est vidé, les jetons et les minuteurs de renouvellement sont oubliés (`removeUser`), et un renouvellement tardif ne ramène pas le shell. Seule une nouvelle connexion le peut. Jamais de boucle de requêtes (testé : au plus deux requêtes, un renouvellement).
+- Le stockage du navigateur bloqué (données de site refusées) ne bloque pas l'interface : repli en mémoire (`browserStorage`). La connexion échoue alors au retour (état perdu), avec un message, mais l'accueil et le lien « Code source » restent affichés.
 
 ## Pile de dev (D-39)
 
@@ -67,4 +71,4 @@ Un 401 de l'API déclenche un seul renouvellement silencieux et une seule nouvel
 | W1 | BFF (session serveur, cookie `HttpOnly`, protection CSRF) à la place des jetons dans la page | Avant l'ouverture publique |
 | W2 | En-têtes de production posés par Caddy : CSP stricte, HSTS, `Permissions-Policy`, `Cross-Origin-Opener-Policy` | Phase 0.6 |
 | W3 | Rapports de violation CSP (`report-to`) collectés côté serveur | Avec l'observabilité |
-| W4 | Plusieurs onglets : chacun a sa session et ses jetons ; une déconnexion n'est pas propagée aux autres onglets avant leur prochain renouvellement | À traiter avec les notifications temps réel |
+| W4 | Plusieurs onglets : chacun a ses jetons ; une déconnexion ou une révocation n'est vue par un autre onglet qu'à sa prochaine requête refusée par l'API (aucun écouteur `accessTokenExpired` pour l'instant) | À traiter avec les notifications temps réel |

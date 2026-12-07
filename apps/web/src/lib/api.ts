@@ -37,8 +37,11 @@ export interface ApiClient {
 export interface CreateApiClientOptions {
   auth: Pick<Auth, 'current' | 'renew'>;
   fetch?: typeof globalThis.fetch;
-  /** Appelé quand la session ne peut plus être renouvelée : l'interface revient à l'accueil. */
-  onUnauthenticated: () => void;
+  /**
+   * L'API refuse la session : `expired` si le renouvellement a échoué, `rejected` si un jeton
+   * renouvelé est encore refusé. L'interface revient à l'accueil.
+   */
+  onUnauthenticated: (reason: 'expired' | 'rejected') => void;
   baseUrl?: string;
 }
 
@@ -70,19 +73,28 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     }
   }
 
-  function unauthenticated(): never {
-    options.onUnauthenticated();
+  function unauthenticated(reason: 'expired' | 'rejected'): never {
+    options.onUnauthenticated(reason);
     throw new ApiError(401, '/problems/unauthenticated');
   }
 
   async function get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
-    let response = await send(path, options.auth.current()?.accessToken);
+    const sent = options.auth.current()?.accessToken;
+    let response = await send(path, sent);
     if (response.status === 401) {
-      // Un seul renouvellement, une seule nouvelle tentative : jamais de boucle.
-      const renewed = await options.auth.renew();
-      if (renewed === null) unauthenticated();
-      response = await send(path, renewed.accessToken);
-      if (response.status === 401) unauthenticated();
+      // Un seul renouvellement, une seule nouvelle tentative : jamais de boucle. Si le jeton a déjà
+      // été renouvelé pendant la requête (autre appel, minuteur), il suffit de le réessayer.
+      const now = options.auth.current();
+      let token: string;
+      if (now !== null && now.accessToken !== sent) {
+        token = now.accessToken;
+      } else {
+        const renewed = await options.auth.renew();
+        if (renewed === null) unauthenticated('expired');
+        token = renewed.accessToken;
+      }
+      response = await send(path, token);
+      if (response.status === 401) unauthenticated('rejected');
     }
     if (!response.ok) throw new ApiError(response.status, await problemType(response));
     const parsed = schema.safeParse(await response.json().catch(() => undefined));

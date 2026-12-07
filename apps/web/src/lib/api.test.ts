@@ -28,6 +28,7 @@ function fakeAuth(renewed: AuthUser | null = user('renewed')): Auth & { renewals
       return Promise.resolve(renewed);
     },
     restore: () => Promise.resolve(current),
+    discard: () => Promise.resolve(),
     login: () => Promise.resolve(),
     completeLogin: () => Promise.reject(new Error('unused')),
     logout: () => Promise.resolve(),
@@ -90,7 +91,8 @@ describe('api client', () => {
     });
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(auth.renewals).toBe(1);
-    expect(onUnauthenticated).toHaveBeenCalledOnce();
+    // Jeton renouvelé mais toujours refusé : le compte est refusé, la session n'a pas expiré.
+    expect(onUnauthenticated).toHaveBeenCalledExactlyOnceWith('rejected');
   });
 
   it('gives up without retrying when the renew fails', async () => {
@@ -100,7 +102,24 @@ describe('api client', () => {
     const api = createApiClient({ auth, fetch, onUnauthenticated });
     await expect(api.getMe()).rejects.toBeInstanceOf(ApiError);
     expect(fetch).toHaveBeenCalledOnce();
-    expect(onUnauthenticated).toHaveBeenCalledOnce();
+    expect(onUnauthenticated).toHaveBeenCalledExactlyOnceWith('expired');
+  });
+
+  it('retries with a token renewed meanwhile, without renewing again', async () => {
+    const auth = fakeAuth();
+    const fetch = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => {
+      const sent = new Headers(init?.headers).get('authorization');
+      if (sent === 'Bearer first') {
+        // Un autre appel a renouvelé le jeton pendant que celui-ci attendait sa réponse.
+        void auth.renew();
+        return Promise.resolve(problem(401, 'unauthenticated'));
+      }
+      return Promise.resolve(json(200, ME));
+    });
+    const api = createApiClient({ auth, fetch, onUnauthenticated: vi.fn() });
+    expect(await api.getMe()).toEqual(ME);
+    expect(auth.renewals).toBe(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it('maps problem+json to ApiError without detail', async () => {

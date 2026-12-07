@@ -48,7 +48,7 @@ export function MenuContent({
 }
 
 const ITEM =
-  'flex cursor-default select-none items-center gap-2 rounded-sm px-3 py-2 text-md outline-none data-[highlighted]:bg-surface';
+  'flex cursor-default select-none items-center gap-2 rounded-sm px-3 py-2 text-md outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-text';
 
 export function MenuItem({ className, ...props }: ComponentPropsWithRef<typeof DropdownMenu.Item>) {
   return <DropdownMenu.Item className={cx(ITEM, className)} {...props} />;

@@ -20,7 +20,8 @@
       "access_denied": "Sign-in was denied.",
       "invalid_state": "Sign-in could not be verified. Please try again.",
       "unknown": "Sign-in failed. Please try again.",
-      "session_expired": "Your session has expired. Please sign in again."
+      "session_expired": "Your session has expired. Please sign in again.",
+      "session_rejected": "Your account is not allowed to use this service. Contact your administrator."
     }
   },
   "callback": {

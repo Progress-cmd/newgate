@@ -73,6 +73,7 @@ function renderApp(setup: Setup = {}) {
     login: vi.fn(() => Promise.resolve()),
     completeLogin: vi.fn(setup.completeLogin ?? (() => Promise.resolve(ALICE))),
     renew: vi.fn(() => Promise.resolve(current)),
+    discard: vi.fn(() => Promise.resolve()),
     logout: vi.fn(() => Promise.resolve()),
     current: () => current,
     subscribe: (listener) => {
@@ -80,7 +81,7 @@ function renderApp(setup: Setup = {}) {
       return () => listeners.delete(listener);
     },
   };
-  let onUnauthenticated = (): void => undefined;
+  let onUnauthenticated: (reason: 'expired' | 'rejected') => void = () => undefined;
   const api: ApiClient = { getMe: vi.fn(setup.me ?? (() => Promise.resolve(ME))) };
   const i18n = createI18n({ storage: memoryStorage(), navigatorLanguages: ['fr-FR'] });
   const services = createServices({
@@ -100,8 +101,8 @@ function renderApp(setup: Setup = {}) {
     auth,
     api,
     i18n,
-    expireSession: () => {
-      onUnauthenticated();
+    expireSession: (reason: 'expired' | 'rejected' = 'expired') => {
+      onUnauthenticated(reason);
     },
   };
 }
@@ -207,6 +208,15 @@ describe('shell', () => {
     });
     expect(await screen.findByRole('button', { name: fr.landing.signIn })).toBeTruthy();
     expect(screen.getByText(fr.login.errors.session_expired)).toBeTruthy();
+  });
+
+  it('a session rejected by the API says so, not that it expired', async () => {
+    const { expireSession } = renderApp();
+    await screen.findByRole('heading', { level: 1, name: 'Bienvenue, Alice Acme' });
+    act(() => {
+      expireSession('rejected');
+    });
+    expect((await screen.findByRole('alert')).textContent).toBe(fr.login.errors.session_rejected);
   });
 
   it.each([

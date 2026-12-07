@@ -21,7 +21,7 @@ export interface CreateServicesOptions {
   auth: Auth;
   i18n: i18n;
   /** Fabrique du client API ; onUnauthenticated ramène à l'accueil. */
-  api: (handlers: { onUnauthenticated: () => void }) => ApiClient;
+  api: (handlers: { onUnauthenticated: (reason: 'expired' | 'rejected') => void }) => ApiClient;
 }
 
 export function createServices(options: CreateServicesOptions): Services {
@@ -30,9 +30,9 @@ export function createServices(options: CreateServicesOptions): Services {
     defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
   });
   const api = options.api({
-    onUnauthenticated: () => {
+    onUnauthenticated: (reason) => {
       queryClient.clear();
-      session.expire();
+      session.expire(reason === 'rejected' ? 'session_rejected' : 'session_expired');
     },
   });
   return {

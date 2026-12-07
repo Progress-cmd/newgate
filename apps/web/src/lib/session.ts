@@ -7,7 +7,8 @@ import {
   type LoginErrorCode,
 } from './auth.ts';
 
-export type SessionReason = LoginErrorCode | 'session_expired';
+/** session_expired : plus de jeton valable ; session_rejected : jeton valable, mais refusé par l'API. */
+export type SessionReason = LoginErrorCode | 'session_expired' | 'session_rejected';
 
 export type SessionState =
   | { status: 'loading' }
@@ -19,8 +20,11 @@ export interface SessionStore {
   subscribe: (listener: () => void) => () => void;
   /** Retour de Keycloak sur CALLBACK_PATH, sinon restauration silencieuse. Une seule fois. */
   start: (pathname: string) => Promise<void>;
-  /** La session ne peut plus être renouvelée : retour à l'accueil, avec un message. */
-  expire: () => void;
+  /**
+   * L'API refuse la session : retour à l'accueil, avec un message. État terminal : les jetons sont
+   * oubliés, et un renouvellement tardif ne ramène pas le shell (seul un nouveau start le peut).
+   */
+  expire: (reason: 'session_expired' | 'session_rejected') => void;
 }
 
 export function createSessionStore(auth: Auth): SessionStore {
@@ -33,9 +37,10 @@ export function createSessionStore(auth: Auth): SessionStore {
     for (const listener of listeners) listener();
   }
 
+  // Renouvellements et déconnexion d'une session ouverte seulement : l'ouverture passe par start.
   auth.subscribe((user) => {
-    if (user !== null) set({ status: 'authenticated', user });
-    else if (state.status === 'authenticated') set({ status: 'anonymous', reason: null });
+    if (state.status !== 'authenticated') return;
+    set(user === null ? { status: 'anonymous', reason: null } : { status: 'authenticated', user });
   });
 
   async function run(pathname: string): Promise<void> {
@@ -61,8 +66,9 @@ export function createSessionStore(auth: Auth): SessionStore {
       started ??= run(pathname);
       return started;
     },
-    expire() {
-      set({ status: 'anonymous', reason: 'session_expired' });
+    expire(reason) {
+      set({ status: 'anonymous', reason });
+      void auth.discard().catch(() => undefined);
     },
   };
 }

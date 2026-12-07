@@ -12,6 +12,7 @@ import {
   WebStorageStateStore,
 } from 'oidc-client-ts';
 import type { WebConfig } from './config.ts';
+import { browserStorage } from './storage.ts';
 
 export interface AuthUser {
   accessToken: string;
@@ -36,6 +37,8 @@ export interface UserManagerLike {
   signinRedirectCallback(url?: string): Promise<User>;
   signoutRedirect(args?: SignoutRedirectArgs): Promise<void>;
   clearStaleState(): Promise<void>;
+  /** Oublie l'utilisateur et arrête ses minuteurs de renouvellement (événement userUnloaded). */
+  removeUser(): Promise<void>;
   readonly events: {
     addUserLoaded(cb: (user: User) => void): () => void;
     addUserUnloaded(cb: () => void): () => void;
@@ -51,6 +54,8 @@ export interface Auth {
   completeLogin: () => Promise<AuthUser>;
   /** Renouvelle les jetons (jeton de rafraîchissement, sinon iframe) ; null en cas d'échec. */
   renew: () => Promise<AuthUser | null>;
+  /** Oublie les jetons sans quitter la session Keycloak (session refusée ou expirée côté API). */
+  discard: () => Promise<void>;
   /** Déconnexion de Keycloak (end_session avec id_token_hint), puis retour à l'accueil. */
   logout: () => Promise<void>;
   current: () => AuthUser | null;
@@ -72,7 +77,7 @@ export function oidcSettings(config: WebConfig, origin: string): UserManagerSett
     scope: 'openid profile email',
     userStore: new WebStorageStateStore({ store: new InMemoryWebStorage() }),
     stateStore: new WebStorageStateStore({
-      store: globalThis.sessionStorage,
+      store: browserStorage('sessionStorage'),
       prefix: 'newgate.oidc.',
     }),
     automaticSilentRenew: true,
@@ -127,12 +132,26 @@ export function createAuth(options: CreateAuthOptions): Auth {
   manager.events.addUserLoaded((user) => set(user));
   manager.events.addUserUnloaded(() => set(null));
 
-  async function silent(): Promise<AuthUser | null> {
+  // Un seul renouvellement à la fois : avec la rotation des jetons de rafraîchissement, deux
+  // renouvellements simultanés présenteraient le même jeton, et le second serait refusé.
+  let renewing: Promise<AuthUser | null> | null = null;
+
+  async function renewOnce(): Promise<AuthUser | null> {
+    const before = current?.accessToken;
     try {
       return set(await manager.signinSilent({ ui_locales: options.language() }));
     } catch {
+      // Le minuteur automatique a pu renouveler entre-temps avec le même jeton de rafraîchissement.
+      if (current !== null && current.accessToken !== before) return current;
       return set(null);
+    } finally {
+      renewing = null;
     }
+  }
+
+  function silent(): Promise<AuthUser | null> {
+    renewing ??= renewOnce();
+    return renewing;
   }
 
   return {
@@ -155,6 +174,10 @@ export function createAuth(options: CreateAuthOptions): Auth {
       }
     },
     renew: silent,
+    async discard() {
+      await manager.removeUser();
+      if (current !== null) set(null);
+    },
     async logout() {
       const idToken = current?.idToken;
       const args: SignoutRedirectArgs = { extraQueryParams: { ui_locales: options.language() } };

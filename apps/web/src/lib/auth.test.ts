@@ -67,6 +67,11 @@ class FakeUserManager implements UserManagerLike {
   clearStaleState() {
     return Promise.resolve();
   }
+  removeUser() {
+    this.calls.push({ method: 'removeUser', args: undefined });
+    this.emitUnloaded();
+    return Promise.resolve();
+  }
   emitLoaded(user: User) {
     for (const cb of this.loaded) cb(user);
   }
@@ -181,6 +186,48 @@ describe('auth', () => {
   });
 });
 
+describe('renewal', () => {
+  it('renew is single-flight: concurrent calls share one signinSilent', async () => {
+    const { auth, manager } = setup();
+    let resolve: (user: User) => void = () => undefined;
+    manager.silent = () =>
+      new Promise<User>((r) => {
+        resolve = r;
+      });
+    const first = auth.renew();
+    const second = auth.renew();
+    resolve(oidcUser({ access_token: 'renewed' }));
+    expect((await first)?.accessToken).toBe('renewed');
+    expect((await second)?.accessToken).toBe('renewed');
+    expect(manager.calls.filter((c) => c.method === 'signinSilent')).toHaveLength(1);
+    // Une fois terminé, un nouveau renouvellement repart.
+    manager.silent = () => Promise.resolve(oidcUser({ access_token: 'again' }));
+    expect((await auth.renew())?.accessToken).toBe('again');
+  });
+
+  it('a failed renew returns the user renewed meanwhile by the automatic timer', async () => {
+    const { auth, manager } = setup();
+    await auth.restore();
+    manager.silent = () => {
+      manager.emitLoaded(oidcUser({ access_token: 'by-timer' }));
+      return Promise.reject(new ErrorResponse({ error: 'invalid_grant' }));
+    };
+    expect((await auth.renew())?.accessToken).toBe('by-timer');
+    expect(auth.current()?.accessToken).toBe('by-timer');
+  });
+
+  it('discard removes the user and its renewal timers from the manager', async () => {
+    const { auth, manager } = setup();
+    await auth.restore();
+    const seen: (string | null)[] = [];
+    auth.subscribe((user) => seen.push(user?.accessToken ?? null));
+    await auth.discard();
+    expect(manager.calls.at(-1)?.method).toBe('removeUser');
+    expect(auth.current()).toBeNull();
+    expect(seen).toEqual([null]);
+  });
+});
+
 describe('oidc settings', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -205,6 +252,21 @@ describe('oidc settings', () => {
       monitorSession: false,
     });
     expect(settings.disablePKCE).not.toBe(true);
+  });
+
+  it('does not throw when sessionStorage is blocked', () => {
+    const original = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
+    Object.defineProperty(window, 'sessionStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('blocked', 'SecurityError');
+      },
+    });
+    try {
+      expect(() => oidcSettings(config, ORIGIN)).not.toThrow();
+    } finally {
+      if (original !== undefined) Object.defineProperty(window, 'sessionStorage', original);
+    }
   });
 
   it('tokens are never written to localStorage or sessionStorage', async () => {

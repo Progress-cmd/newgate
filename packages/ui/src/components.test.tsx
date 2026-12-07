@@ -96,6 +96,19 @@ describe('Menu', () => {
     expect(document.querySelectorAll('style').length).toBe(before);
   });
 
+  it('highlights the focused item with the accent colours (visible focus, WCAG 2.4.7)', async () => {
+    // jsdom ne calcule pas les styles : on vérifie les classes, le contraste est testé sur les jetons
+    // (accent-text sur accent ≥ 4.5:1, accent sur bg ≥ 4.5:1).
+    const user = userEvent.setup();
+    render(<AccountMenu onSelect={() => {}} />);
+    screen.getByRole('button', { name: 'Alice' }).focus();
+    await user.keyboard('{Enter}{ArrowDown}');
+    const focused = document.activeElement;
+    expect(focused?.hasAttribute('data-highlighted')).toBe(true);
+    expect(focused?.className).toContain('data-[highlighted]:bg-accent');
+    expect(focused?.className).toContain('data-[highlighted]:text-accent-text');
+  });
+
   it('exposes the language choice as radio items', async () => {
     const user = userEvent.setup();
     render(<AccountMenu onSelect={() => {}} />);

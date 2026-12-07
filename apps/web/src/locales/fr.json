@@ -20,7 +20,8 @@
       "access_denied": "La connexion a été refusée.",
       "invalid_state": "La connexion n'a pas pu être vérifiée. Veuillez réessayer.",
       "unknown": "La connexion a échoué. Veuillez réessayer.",
-      "session_expired": "Votre session a expiré. Veuillez vous reconnecter."
+      "session_expired": "Votre session a expiré. Veuillez vous reconnecter.",
+      "session_rejected": "Votre compte n'est pas autorisé à utiliser ce service. Contactez votre administrateur."
     }
   },
   "callback": {
