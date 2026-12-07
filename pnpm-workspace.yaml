@@ -4,4 +4,9 @@ packages:
   - 'packages/*'
   - 'tools'
 allowBuilds:
+  # Scripts d'installation : refusés par défaut, autorisés au cas par cas.
   esbuild: true
+  # Dépendances natives optionnelles de Testcontainers (ssh2) : inutiles.
+  cpu-features: false
+  ssh2: false
+  protobufjs: false

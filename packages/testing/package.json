@@ -1,0 +1,25 @@
+{
+  "name": "@newgate/testing",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@testcontainers/postgresql": "12.2.2",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@newgate/config": "workspace:*",
+    "@types/node": "24.19.4",
+    "@types/pg": "8.23.1",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}
