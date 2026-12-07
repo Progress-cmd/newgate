@@ -1,0 +1,37 @@
+# Frontal HTTPS de la pile de développement. Les noms *.localhost reçoivent un certificat de la CA
+# interne de Caddy, exportée par tools/devstack/export-ca.ts.
+{
+	local_certs
+	skip_install_trust
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}
+
+newgate.localhost {
+	import security_headers
+	header Content-Security-Policy "default-src 'none'; style-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+	root * /srv
+	file_server
+}
+
+auth.newgate.localhost {
+	import security_headers
+	reverse_proxy keycloak:8080
+}
+
+mail.newgate.localhost {
+	import security_headers
+	reverse_proxy mailpit:8025
+}
+
+s3.newgate.localhost {
+	import security_headers
+	reverse_proxy seaweedfs:8333
+}

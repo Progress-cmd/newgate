@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "newgate-dev",
+      "credentials": [{ "accessKey": "newgate-dev", "secretKey": "dev-s3-secret-key" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

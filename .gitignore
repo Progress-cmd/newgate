@@ -22,3 +22,6 @@ coverage/
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Pile de développement : CA de Caddy exportée, fichiers locaux
+infra/compose/.local/
