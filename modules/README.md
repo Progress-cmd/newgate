@@ -7,7 +7,7 @@ Un dossier par module métier, un paquet `@newgate/module-<nom>` par module.
 ```
 7  admin · importer
 6  meet · ai
-5  docs · calendar · contacts
+5  pages · calendar · contacts
 4  drive · mail · chat · search
 3  authz · audit · notifications
 2  identity
@@ -27,7 +27,8 @@ modules/<nom>/
 │   ├── http/           # routes Fastify + schémas Zod
 │   ├── jobs/           # gestionnaires d'événements et de tâches
 │   ├── events.ts       # événements publiés : "<module>.<entité>.<verbe au passé>"
-│   └── schema.ts       # tables, toutes préfixées "<module>_", toutes avec tenant_id + RLS
+│   ├── schema.ts       # tables du schéma Postgres "<module>", toutes avec tenant_id + RLS forcée
+│   └── migrations/     # SQL du module, appliqué par le rôle d'administration
 └── test/
 ```
 
@@ -36,7 +37,8 @@ modules/<nom>/
 1. On n'importe que `@newgate/module-x`, jamais ses fichiers internes.
 2. Respect des couches, aucun cycle, aucune dépendance au sein d'une même couche.
 3. `domain/` n'importe rien d'`infra/` ni d'`http/`.
-4. Jamais d'accès aux tables d'un autre module.
+4. Jamais d'accès aux tables d'un autre module (imposé par Postgres : rôle `ng_<module>` limité à son schéma).
 5. Effets de bord inter-modules = événements (outbox), pas d'appel direct.
+6. API publique = fonctions `async` à données sérialisables ; aucune transaction ne couvre deux modules (D-26).
 
 Voir `docs/02-architecture.md` §4 à §7.

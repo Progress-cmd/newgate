@@ -101,7 +101,30 @@ Une offre gratuite avec mail attire spam, phishing et hébergement de fichiers i
 
 ---
 
-## 4. Le monolithe modulaire `core`
+## 4. Modules distincts sur un socle commun (D-26)
+
+### Le principe
+
+On sépare deux questions qu'on confond souvent :
+
+| | Comment le **code** est découpé | Comment c'est **déployé** |
+|---|---|---|
+| Monolithe classique | Un seul bloc, tout se mélange | Un seul processus |
+| Microservices | Services séparés | Un processus et une base par service |
+| **NewGate** | **Modules distincts** : un paquet, un schéma Postgres et un rôle de connexion par module ; communication par API et événements uniquement | **Ensemble par défaut** (un seul `core`), mais chaque module peut être sorti dans son propre processus sans réécriture |
+
+On a donc l'isolation des microservices dans le code et dans la base, sans leur coût d'exploitation tant qu'il n'est pas justifié. Le socle commun, ce sont les paquets `packages/*` (`platform`, `testing`, `ui`…) et les modules transverses des couches 1 à 3 (`tenancy`, `identity`, `authz`, `audit`, `notifications`).
+
+### Ce qui rend un module « distinct » (et extractible)
+
+1. **Son propre paquet** `@newgate/module-<nom>`, qui n'exporte que `src/index.ts`.
+2. **Son propre schéma Postgres** (`drive.files`, `authz.relations`…) et **son propre rôle de connexion** `ng_<nom>`, qui n'a de droits que sur ce schéma. Une injection SQL dans `drive` ne peut physiquement pas lire `identity`. C'est **Postgres** qui l'impose, pas une convention.
+3. **Son propre pool de connexions**, ouvert avec ce rôle.
+4. **API publique indépendante du transport** : uniquement des fonctions `async` qui prennent et renvoient des données sérialisables (validées par Zod). Pas d'objet partagé, pas de transaction passée en paramètre. Aujourd'hui c'est un appel de fonction ; demain, le même contrat peut passer par HTTP.
+5. **Aucune transaction ne couvre deux modules.** La cohérence entre modules passe par les événements (outbox) et des gestionnaires idempotents.
+6. **Composition au déploiement** : la variable `NEWGATE_MODULES` choisit les modules chargés par un processus (`all` par défaut). Le jour où le mail doit tourner à part, on lance un `core` avec `NEWGATE_MODULES=mail`.
+
+Ce qui tourne **déjà** dans un processus séparé, pour des raisons de sécurité : le traitement des fichiers non fiables (antivirus, conversions, aperçus) se fait dans un worker *sandbox* sans accès réseau, et les briques tierces (Keycloak, Stalwart, Collabora, Matrix, LiveKit) sont des services à part.
 
 ### Modules et dépendances autorisées
 
@@ -110,7 +133,7 @@ Les modules sont rangés en couches. **Un module ne peut dépendre que de module
 ```
 Couche 7  admin · importer                 orchestrateurs : personne ne dépend d'eux
 Couche 6  meet · ai
-Couche 5  docs (→drive) · calendar (→mail) · contacts (→mail)
+Couche 5  pages (→drive) · calendar (→mail) · contacts (→mail)
 Couche 4  drive · mail · chat · search
 Couche 3  authz · audit · notifications
 Couche 2  identity
@@ -126,7 +149,7 @@ Couche 0  packages/platform                paquet technique (DB, config, logs, o
 | `audit` | Journal d'audit en ajout seul, consultable par l'admin du tenant |
 | `notifications` | Notifications in-app (via `realtime`), mail, push |
 | `drive` | Fichiers, dossiers, versions, corbeille, aperçus, antivirus, **hôte WOPI**, WebDAV |
-| `docs` | Documents natifs (Yjs) : métadonnées, instantanés, export DOCX/ODT/PDF |
+| `pages` | Pages collaboratives natives (notes, wiki, BlockNote + Yjs) : métadonnées, instantanés, export. **Les documents Word/Excel/PowerPoint ne sont pas ici** : ils vivent dans `drive` et s'éditent via WOPI (D-28) |
 | `mail` | Adaptateur Stalwart : provisioning des boîtes et domaines, proxy JMAP, règles anti-abus |
 | `calendar`, `contacts` | Agenda et contacts via Stalwart (JMAP/CalDAV/CardDAV), invitations |
 | `chat` | Provisioning Matrix, salons liés aux équipes et réunions, Application Service |
@@ -149,7 +172,8 @@ modules/drive/
 │   ├── http/           # Routes Fastify + schémas Zod (→ OpenAPI)
 │   ├── jobs/           # Gestionnaires de tâches et d'événements (exécutés par worker)
 │   ├── events.ts       # Événements publiés (drive.file.uploaded…)
-│   └── schema.ts       # Tables Drizzle du module (préfixe drive_)
+│   ├── schema.ts       # Tables Drizzle du module, dans le schéma Postgres `drive`
+│   └── migrations/     # Migrations SQL du module (dont les politiques RLS)
 └── test/
 ```
 
@@ -158,7 +182,7 @@ modules/drive/
 1. Un module n'importe que `@newgate/module-x` (son `index.ts`), jamais `@newgate/module-x/src/...`.
 2. Le sens des dépendances suit le schéma ci-dessus ; aucun cycle.
 3. `domain/` n'importe ni `infra/`, ni `http/`, ni une bibliothèque d'I/O.
-4. Un module ne lit ni n'écrit **jamais** les tables d'un autre module.
+4. Un module ne lit ni n'écrit **jamais** les tables d'un autre module (imposé par les droits Postgres du rôle `ng_<module>`).
 5. Les effets de bord inter-modules (indexer, notifier, auditer) passent par des **événements**, pas par des appels directs.
 
 ---
@@ -169,7 +193,8 @@ modules/drive/
 SPA ──HTTP + Bearer──► Caddy ──► core (Fastify)
   1. Middleware auth : valide le JWT → ctx { userId, tenantId, requestId }
   2. Validation de l'entrée (schéma Zod) → 400 au format problem+json (RFC 9457) si invalide
-  3. Transaction Postgres ouverte avec  SET LOCAL app.tenant_id = '<tenantId>'
+  3. Transaction ouverte sur le pool du module (rôle ng_<module>),
+     puis set_config('app.tenant_id', <tenantId>, true)  (local à la transaction)
      → RLS : toute requête SQL ne voit que ce tenant, même en cas de bug applicatif
   4. Cas d'usage : authz.check(user, 'edit', file) → 403/404 si refusé
   5. Écritures métier + insertion des événements dans la table outbox (MÊME transaction)
@@ -206,7 +231,7 @@ exemples :
 
 ## 7. Données et stockage
 
-- **PostgreSQL** : une base, tables préfixées par module, RLS sur toutes les tables portant `tenant_id`, rôle applicatif **sans** `BYPASSRLS`. Migrations Drizzle versionnées, jamais modifiées après merge, compatibles avant/arrière.
+- **PostgreSQL** : une base, **un schéma et un rôle de connexion par module**, RLS activée **et forcée** sur toutes les tables portant `tenant_id`, aucun rôle applicatif avec `BYPASSRLS`. Les migrations sont exécutées par un rôle d'administration distinct, jamais par les rôles des modules. Politique RLS canonique : `tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid`. Le `NULLIF` évite qu'une connexion réutilisée, dont la variable vaut une chaîne vide, provoque une erreur ou une fuite. Migrations versionnées, jamais modifiées après merge, compatibles avant/arrière.
 - **Stockage objet** : un bucket par environnement. Clés `t/{tenant_id}/{module}/{uuid}`. **Pas de déduplication entre tenants** : elle révélerait l'existence d'un fichier chez un autre tenant. Chiffrement côté serveur ; clés par tenant plus tard.
 - **Valkey** : cache (droits, sessions), pub/sub (`core`/`worker` → `realtime`), limitation de débit. Aucune donnée qu'on ne peut pas perdre.
 - **Recherche** : Postgres FTS en v1 dans `search`, puis Meilisearch/OpenSearch derrière la même interface.
@@ -215,7 +240,7 @@ exemples :
 
 ## 8. Temps réel
 
-- `realtime` héberge **Hocuspocus** (Yjs). À la connexion, il vérifie auprès de `core` (jeton dérivé) le droit sur le document. Les mises à jour Yjs sont persistées par le module `docs` (journal + instantanés compactés).
+- `realtime` héberge **Hocuspocus** (Yjs). À la connexion, il vérifie auprès de `core` (jeton dérivé) le droit sur le document. Les mises à jour Yjs sont persistées par le module `pages` (journal + instantanés compactés).
 - Même processus : canal WebSocket `notifications/présence`, alimenté par le pub/sub Valkey.
 - Le chat n'y passe **pas** : il passe par Matrix (§9).
 
@@ -236,7 +261,7 @@ exemples :
 ```
 apps/web/src/
 ├── shell/          # Lanceur d'applis, recherche globale, notifications, compte, routing racine
-├── apps/           # drive/ docs/ mail/ calendar/ contacts/ chat/ meet/ admin/ …
+├── apps/           # drive/ office/ pages/ mail/ calendar/ contacts/ chat/ meet/ admin/ …
 │                   # 1 appli = 1 route chargée à la demande ; pas d'import direct entre applis
 └── lib/            # Auth OIDC, client API, connexion realtime, store minimal
 ```
@@ -261,3 +286,34 @@ Une appli n'importe jamais une autre appli : elle passe par `packages/*` ou par 
 | `office-1` (phase 1) | Collabora Online |
 
 Environnements `dev` → `staging` → `prod`, images construites une seule fois et promues. Kubernetes en phase 2, quand la charge ou la haute disponibilité le justifient.
+
+---
+
+## 12. Compatibilité : axe prioritaire (D-27)
+
+Personne ne quitte Microsoft 365 ou Google Workspace si ses fichiers, ses outils et ses habitudes cassent. La compatibilité n'est pas une fonctionnalité parmi d'autres : c'est un **critère d'acceptation** de chaque appli.
+
+**Formats de fichiers**
+- Les fichiers Word, Excel et PowerPoint restent **dans leur format** (DOCX/XLSX/PPTX) : pas de conversion silencieuse vers un format maison. Édition via WOPI (`drive`) par le moteur le plus fidèle.
+- **Banc de compatibilité** (`tools/compat/`, dès la phase 1) : un corpus de vrais documents (contrats, rapports avec styles, sommaires, en-têtes, suivi des modifications, commentaires ; tableurs avec formules, tableaux croisés, graphiques ; présentations avec masques et animations), des rendus PDF de référence produits par Microsoft Office, et une comparaison automatique (aller-retour ouvrir → enregistrer → comparer, plus un diff visuel des rendus). **Le choix entre Collabora et Euro-Office (D-08) se fera sur ce banc, chiffres à l'appui.**
+- Google Workspace : import via l'API Drive (export Google Docs/Sheets/Slides → DOCX/XLSX/PPTX) dans `importer`.
+- ODF pris en charge à égalité (exigé par le secteur public).
+
+**Clients et protocoles**
+- Mail : IMAP/SMTP/JMAP pour tous les clients.
+- Agenda et contacts : CalDAV/CardDAV couvrent Thunderbird, Apple et Android. **Outlook ne parle pas nativement CalDAV/CardDAV** : il attend Exchange (ActiveSync, EWS ou MAPI). C'est un sujet majeur à instruire en phase 2 avec l'agent `protocoles` (prise en charge éventuelle par Stalwart, passerelle, extension).
+- Invitations iCalendar (iTIP/iMIP) interopérables avec Outlook et Gmail, fuseaux horaires et récurrences compris.
+- Visio : liens rejoignables depuis un simple navigateur, sans compte ni installation.
+
+## 13. Sécurité : axe prioritaire (D-27)
+
+La sécurité est intégrée à chaque étape, pas vérifiée à la fin.
+
+| Moment | Ce qui est fait |
+|---|---|
+| Avant de coder un module | Modèle de menace STRIDE dans `docs/securite/<module>.md` (agent `securite`) |
+| Dans chaque plan | Une section de critères de sécurité testables |
+| Dans le code | Défense en profondeur : JWT validé → `authz` → RLS forcée → droits Postgres par module → workers sandbox pour le contenu non fiable |
+| À chaque commit (CI) | Tests d'isolation multi-tenant, contrôle de couverture RLS, frontières de modules, secrets (gitleaks), vulnérabilités des dépendances (osv-scanner), analyse statique (Semgrep), licences |
+| À chaque tâche sensible | Revue obligatoire par l'agent `securite` pour toute tâche des couches 0 à 3, toute authentification, tout partage et tout traitement de contenu non fiable |
+| Avant l'ouverture publique | Pentest externe, `SECURITY.md` actif, processus CRA de gestion des vulnérabilités |
