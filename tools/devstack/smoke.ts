@@ -211,6 +211,29 @@ const checks: Check[] = [
   userTokenCheck('alice@acme.test', 'dev-alice-password', 'acme', 'globex'),
   userTokenCheck('bob@globex.test', 'dev-bob-password', 'globex', 'acme'),
   {
+    name: 'keycloak: alice can use her account console',
+    run: async () => {
+      const { status, body } = await passwordGrant(DEVTOOLS, {
+        username: 'alice@acme.test',
+        password: 'dev-alice-password',
+      });
+      if (status !== 200) throw new Error(`HTTP ${String(status)} ${JSON.stringify(body)}`);
+      const response = await fetch(`${REALM_ISSUER}/account/`, {
+        headers: {
+          authorization: `Bearer ${String(body.access_token)}`,
+          accept: 'application/json',
+        },
+        dispatcher: httpsAgent(),
+      });
+      await response.body?.cancel();
+      if (response.status !== 200) {
+        throw new Error(
+          `API du compte → HTTP ${String(response.status)} (rôles par défaut manquants ?)`,
+        );
+      }
+    },
+  },
+  {
     name: 'keycloak: newgate-web refuses password grant',
     run: async () => {
       const { status, body } = await passwordGrant(
