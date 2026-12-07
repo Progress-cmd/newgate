@@ -14,6 +14,7 @@ import {
 
 let mdb: ModuleTestDatabase;
 let identity: IdentityApi;
+let tenancy: ReturnType<typeof createTenancyModule>;
 let relay: OutboxRelay;
 let A: TenantId;
 let B: TenantId;
@@ -26,7 +27,7 @@ beforeAll(async () => {
       { module: 'identity', migrationsDir: IDENTITY_MIGRATIONS_DIR },
     ],
   });
-  const tenancy = createTenancyModule({ db: mdb.open('tenancy') });
+  tenancy = createTenancyModule({ db: mdb.open('tenancy') });
   identity = createIdentityModule({ db: mdb.open('identity'), tenancy });
   relay = mdb.openRelay('identity');
   const create = async (kind: 'personal' | 'organization', planId: 'free' | 'pro') =>
@@ -117,4 +118,62 @@ describe('identity', () => {
   it('RLS covers the whole schema', async () => {
     await assertRlsCoverage(mdb.env.superuser, 'identity');
   });
+});
+
+describe('identity.ensureUser', () => {
+  it('ensureUser creates the user once', async () => {
+    await relay.ack((await relay.claim(100, 30)).map((e) => e.id));
+    const input = user('once@acme.test');
+    const first = await identity.ensureUser(A, input);
+    const second = await identity.ensureUser(A, input);
+    expect(second.userId).toBe(first.userId);
+    const events = await relay.claim(100, 30);
+    expect(events.map((e) => e.type)).toEqual(['identity.user.created']);
+    await relay.ack(events.map((e) => e.id));
+  });
+
+  it('ensureUser is safe under concurrency', async () => {
+    const input = user('race@acme.test');
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => identity.ensureUser(A, input)),
+    );
+    expect(new Set(results.map((u) => u.userId)).size).toBe(1);
+    const found = await identity.getUserBySub(A, input.keycloakSub);
+    expect(found?.userId).toBe(results[0]?.userId);
+  });
+
+  it('ensureUser refuses a sub bound to another tenant', async () => {
+    const input = user('moved@acme.test');
+    await identity.ensureUser(A, input);
+    await expect(identity.ensureUser(B, input)).rejects.toThrow(DuplicateUserError);
+    expect(await identity.getUserBySub(B, input.keycloakSub)).toBeNull();
+  });
+
+  it('ensureUser enforces maxMembers', async () => {
+    const solo = parseTenantId(
+      (await tenancy.createTenant({ kind: 'personal', name: 'solo', planId: 'free' })).tenantId,
+    );
+    await identity.ensureUser(solo, user('one@perso.test'));
+    await expect(identity.ensureUser(solo, user('two@perso.test'))).rejects.toThrow(
+      MemberLimitReachedError,
+    );
+  });
+
+  it('ensureUser is safe under concurrency on a personal tenant', async () => {
+    const solo = parseTenantId(
+      (await tenancy.createTenant({ kind: 'personal', name: 'race', planId: 'free' })).tenantId,
+    );
+    const input = user('owner@perso.test');
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => identity.ensureUser(solo, input)),
+    );
+    expect(new Set(results.map((u) => u.userId)).size).toBe(1);
+  });
+
+  it.each(['a&b@acme.test', 'x=y@acme.test', 'user@exämple.test'])(
+    'accepts the address %s, as Keycloak does',
+    async (email) => {
+      await expect(identity.ensureUser(A, user(email))).resolves.toMatchObject({ email });
+    },
+  );
 });

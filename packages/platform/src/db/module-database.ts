@@ -14,6 +14,8 @@ export type TenantDb = Parameters<Parameters<NodePgDatabase['transaction']>[0]>[
 export interface ModuleDatabase {
   /** Exécute fn dans une transaction limitée au tenant donné (RLS). Seule porte d'accès aux données. */
   withTenant<R>(tenantId: TenantId, fn: (db: TenantDb) => Promise<R>): Promise<R>;
+  /** Vérifie que la base répond (`select 1`, hors tenant) : sonde de disponibilité. */
+  ping(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -100,6 +102,8 @@ export function createModuleDatabase(opts: {
   connectionString: string;
   poolSize?: number;
   logger?: Logger;
+  /** Délai d'obtention d'une connexion (établissement ou attente du pool). Défaut : 5000 ms. */
+  connectionTimeoutMillis?: number;
 }): ModuleDatabase {
   assertModuleName(opts.module);
   const logger = opts.logger ?? createLogger({ name: `db:${opts.module}` });
@@ -107,6 +111,8 @@ export function createModuleDatabase(opts: {
     connectionString: opts.connectionString,
     max: opts.poolSize ?? 5,
     application_name: `newgate:${opts.module}`,
+    // Sans délai, un serveur qui ne répond pas bloquerait l'appelant indéfiniment (pg : infini par défaut).
+    connectionTimeoutMillis: opts.connectionTimeoutMillis ?? 5000,
   });
   // Connexion inactive coupée (redémarrage, bascule, délai) : pg-pool la retire et émet 'error'.
   // Sans écouteur, l'événement ferait planter le processus entier.
@@ -143,6 +149,9 @@ export function createModuleDatabase(opts: {
         // Connexion dans un état incertain : on la détruit au lieu de la rendre au pool.
         client.release(broken);
       }
+    },
+    async ping() {
+      await pool.query('select 1');
     },
     async close() {
       await pool.end();

@@ -10,21 +10,29 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import pg from 'pg';
-import { Agent, fetch } from 'undici';
-import { databaseInvariantViolations } from '@newgate/platform';
+import { fetch } from 'undici';
+import { loadCoreConfig, startCore } from '@newgate/core';
+import { createLogger, createOutboxRelay, databaseInvariantViolations } from '@newgate/platform';
+import { createWorker, HANDLERS } from '@newgate/worker';
 import { type Check, runChecks } from './checks.ts';
 import { CORE_MODULES } from './modules.ts';
-import { caddyRootCa, dev, localhostLookup, postgresUrl, publicUrl } from './dev-env.ts';
+import {
+  caddyRootCa,
+  dev,
+  devAppEnv,
+  localhostLookup,
+  modulePasswords,
+  postgresUrl,
+  publicUrl,
+  REALM_ISSUER,
+} from './dev-env.ts';
+import { closeDevAgent, devAgent as httpsAgent, devFetch } from './http.ts';
 
-const REALM_ISSUER = publicUrl('auth', '/realms/newgate');
 /** Client réservé au realm de développement (password grant) : n'existe nulle part ailleurs. */
 const DEVTOOLS = { id: 'newgate-devtools', secret: 'dev-devtools-secret' };
-
-let agent: Agent | undefined;
-function httpsAgent(): Agent {
-  agent ??= new Agent({ connect: { ca: caddyRootCa(), lookup: localhostLookup } });
-  return agent;
-}
+const ALICE = { username: 'alice@acme.test', password: 'dev-alice-password' };
+const BOB = { username: 'bob@globex.test', password: 'dev-bob-password' };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 async function getText(url: string): Promise<string> {
   const response = await fetch(url, { dispatcher: httpsAgent() });
@@ -54,14 +62,34 @@ async function passwordGrant(
   return { status: response.status, body: (await response.json()) as Record<string, unknown> };
 }
 
-/** Organisations du claim `organization` (liste d'alias ou objet indexé par alias). Signature non vérifiée : check de dev. */
-function tokenOrganizations(accessToken: unknown): string[] {
+/** Claims d'un jeton, sans vérifier la signature : réservé aux vérifications de dev. */
+function decodeClaims(accessToken: unknown): Record<string, unknown> {
   if (typeof accessToken !== 'string') throw new Error('pas de access_token');
   const payload = accessToken.split('.')[1] ?? '';
-  const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
-    organization?: unknown;
-  };
-  const org = claims.organization;
+  return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Record<string, unknown>;
+}
+
+/** Jeton d'accès d'un utilisateur de démonstration (client newgate-devtools). */
+async function accessToken(user: { username: string; password: string }): Promise<string> {
+  const { status, body } = await passwordGrant(DEVTOOLS, user);
+  if (status !== 200 || typeof body.access_token !== 'string') {
+    throw new Error(`HTTP ${String(status)} ${JSON.stringify(body)}`);
+  }
+  return body.access_token;
+}
+
+/** Le claim tenant_id du jeton d'un utilisateur ; erreur explicite s'il manque. */
+async function tenantOf(user: { username: string; password: string }): Promise<string> {
+  const tenant = decodeClaims(await accessToken(user)).tenant_id;
+  if (typeof tenant !== 'string' || !UUID.test(tenant)) {
+    throw new Error(`${user.username} : tenant_id absent ou invalide (lancer pnpm db:seed)`);
+  }
+  return tenant;
+}
+
+/** Organisations du claim `organization` (liste d'alias ou objet indexé par alias). Signature non vérifiée : check de dev. */
+function tokenOrganizations(accessToken: unknown): string[] {
+  const org = decodeClaims(accessToken).organization;
   if (Array.isArray(org)) return org.map(String);
   if (org !== null && typeof org === 'object') return Object.keys(org);
   throw new Error('claim organization absent');
@@ -267,11 +295,125 @@ const checks: Check[] = [
       }
     },
   },
+  {
+    name: 'keycloak: tokens carry tenant_id and audience newgate-api',
+    run: async () => {
+      for (const user of [ALICE, BOB]) {
+        const aud = decodeClaims(await accessToken(user)).aud;
+        const audiences = Array.isArray(aud) ? aud.map(String) : [String(aud)];
+        if (!audiences.includes('newgate-api')) {
+          throw new Error(`${user.username} : aud ${JSON.stringify(aud)} sans newgate-api`);
+        }
+      }
+      if ((await tenantOf(ALICE)) === (await tenantOf(BOB))) {
+        throw new Error('alice et bob ont le même tenant_id');
+      }
+    },
+  },
+  {
+    name: 'keycloak: alice cannot change her tenant',
+    run: async () => {
+      const before = await tenantOf(ALICE);
+      const bobs = await tenantOf(BOB);
+      const headers = {
+        authorization: `Bearer ${await accessToken(ALICE)}`,
+        accept: 'application/json',
+        'content-type': 'application/json',
+      };
+      const account = await fetch(`${REALM_ISSUER}/account/`, {
+        headers,
+        dispatcher: httpsAgent(),
+      });
+      const rep = (await account.json()) as { attributes?: Record<string, unknown> };
+      const attempt = await fetch(`${REALM_ISSUER}/account/`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          ...rep,
+          attributes: { ...rep.attributes, newgate_tenant_id: [bobs] },
+        }),
+        dispatcher: httpsAgent(),
+      });
+      await attempt.body?.cancel();
+      // Quelle que soit la réponse de Keycloak, le tenant du jeton ne doit pas changer.
+      const after = await tenantOf(ALICE);
+      if (after !== before) throw new Error(`tenant_id modifié par alice : ${before} → ${after}`);
+    },
+  },
+  {
+    name: 'core: GET /api/v1/me end to end',
+    run: async () => {
+      const config = loadCoreConfig({
+        ...devAppEnv(),
+        NEWGATE_HTTP_PORT: '0',
+        NEWGATE_LOG_LEVEL: 'silent',
+      });
+      const core = await startCore(config, { fetch: devFetch });
+      try {
+        const me = async (user: { username: string; password: string } | null) => {
+          const response = await globalThis.fetch(`${core.url}/api/v1/me`, {
+            headers: user === null ? {} : { authorization: `Bearer ${await accessToken(user)}` },
+          });
+          return {
+            status: response.status,
+            type: response.headers.get('content-type') ?? '',
+            body: (await response.json()) as {
+              user?: { email?: string };
+              tenant?: { id?: string; name?: string };
+            },
+          };
+        };
+        const alice = await me(ALICE);
+        if (alice.status !== 200 || alice.body.tenant?.name !== 'Acme') {
+          throw new Error(`alice → HTTP ${String(alice.status)} ${JSON.stringify(alice.body)}`);
+        }
+        if (alice.body.user?.email !== ALICE.username) throw new Error('e-mail d’alice inattendu');
+        if (alice.body.tenant.id !== (await tenantOf(ALICE))) throw new Error('tenant ≠ jeton');
+        const bob = await me(BOB);
+        if (bob.status !== 200 || bob.body.tenant?.name !== 'Globex') {
+          throw new Error(`bob → HTTP ${String(bob.status)} ${JSON.stringify(bob.body)}`);
+        }
+        const anonymous = await me(null);
+        if (anonymous.status !== 401 || !anonymous.type.startsWith('application/problem+json')) {
+          throw new Error(`sans jeton → HTTP ${String(anonymous.status)} ${anonymous.type}`);
+        }
+      } finally {
+        await core.close();
+      }
+    },
+  },
+  {
+    name: 'worker: drains module outboxes',
+    run: async () => {
+      const sources = CORE_MODULES.map(({ module }) => ({
+        module,
+        relay: createOutboxRelay({
+          module,
+          connectionString: postgresUrl(`ngr_${module}`, modulePasswords(module).relayPassword),
+        }),
+      }));
+      const worker = createWorker({
+        sources,
+        handlers: HANDLERS,
+        logger: createLogger({ name: 'smoke-worker', level: 'silent' }),
+      });
+      try {
+        for (let round = 0; round < 100; round++) {
+          const { delivered, failed } = await worker.runOnce();
+          if (failed > 0) throw new Error(`${String(failed)} événement(s) en échec`);
+          if (delivered === 0) return;
+        }
+        throw new Error('outbox jamais vidée en 100 passages');
+      } finally {
+        await Promise.all(sources.map((s) => s.relay.close()));
+      }
+    },
+  },
 ];
 
 const results = await runChecks(checks);
 for (const r of results) {
   console.log(r.ok ? `✓ ${r.name}` : `✗ ${r.name} — ${r.error ?? ''}`);
 }
-await agent?.close();
+await closeDevAgent();
 process.exitCode = results.every((r) => r.ok) ? 0 : 1;

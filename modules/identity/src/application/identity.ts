@@ -59,6 +59,14 @@ export interface IdentityApi {
     tenantId: TenantId,
     input: { keycloakSub: string; email: string; displayName: string },
   ): Promise<User>;
+  /**
+   * Le compte lié à ce `sub` Keycloak dans le tenant, créé s'il n'existe pas (première requête
+   * authentifiée, D-35). `DuplicateUserError` si le `sub` ou l'e-mail appartient à un autre compte.
+   */
+  ensureUser(
+    tenantId: TenantId,
+    input: { keycloakSub: string; email: string; displayName: string },
+  ): Promise<User>;
   getUser(tenantId: TenantId, userId: string): Promise<User | null>;
   getUserBySub(tenantId: TenantId, keycloakSub: string): Promise<User | null>;
   listUsers(
@@ -72,7 +80,12 @@ export interface IdentityApi {
 const createUserSchema = z
   .object({
     keycloakSub: z.string().min(1).max(255),
-    email: z.email().max(320),
+    // Aussi permissif que Keycloak (IDN, « a&b@… ») : l'adresse vient du jeton, pas d'un formulaire.
+    email: z
+      .string()
+      .trim()
+      .max(320)
+      .regex(/^[^\s@]+@[^\s@]+$/),
     displayName: z.string().trim().min(1).max(200),
   })
   .strict();
@@ -120,36 +133,62 @@ export function createIdentityModule(deps: {
     });
   }
 
-  return {
-    async createUser(tenantId, input) {
-      const id = parseTenantId(tenantId);
-      const data = createUserSchema.parse(input);
-      const { maxMembers } = await tenancy.getEntitlements(id);
-      try {
-        return await db.withTenant(id, async (tx) => {
-          // Sérialise les créations d'un même tenant : le comptage et l'insertion restent cohérents.
-          await tx.execute(
-            sql`select pg_advisory_xact_lock(hashtext('identity.users'), hashtext(${id}))`,
-          );
-          const [active] = await tx
-            .select({ n: count() })
-            .from(users)
-            .where(eq(users.status, 'active'));
-          if ((active?.n ?? 0) >= maxMembers) throw new MemberLimitReachedError(maxMembers);
-          const [row] = await tx
-            .insert(users)
-            .values({ userId: newId(), tenantId: id, ...data })
-            .returning();
-          if (row === undefined) throw new Error("insertion de l'utilisateur sans résultat");
-          await publishEvent(tx, IDENTITY_MODULE, {
-            type: 'identity.user.created',
-            payload: { userId: row.userId },
-          });
-          return toUser(row);
+  async function createUser(
+    tenantId: TenantId,
+    input: { keycloakSub: string; email: string; displayName: string },
+  ): Promise<User> {
+    const id = parseTenantId(tenantId);
+    const data = createUserSchema.parse(input);
+    const { maxMembers } = await tenancy.getEntitlements(id);
+    try {
+      return await db.withTenant(id, async (tx) => {
+        // Sérialise les créations d'un même tenant : le comptage et l'insertion restent cohérents.
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtext('identity.users'), hashtext(${id}))`,
+        );
+        // Compte déjà créé (première requête concurrente) : signalé avant le comptage des membres,
+        // sinon un tenant plein répondrait « limite atteinte » à son propre membre.
+        const [already] = await tx
+          .select({ userId: users.userId })
+          .from(users)
+          .where(eq(users.keycloakSub, data.keycloakSub));
+        if (already !== undefined) throw new DuplicateUserError();
+        const [active] = await tx
+          .select({ n: count() })
+          .from(users)
+          .where(eq(users.status, 'active'));
+        if ((active?.n ?? 0) >= maxMembers) throw new MemberLimitReachedError(maxMembers);
+        const [row] = await tx
+          .insert(users)
+          .values({ userId: newId(), tenantId: id, ...data })
+          .returning();
+        if (row === undefined) throw new Error("insertion de l'utilisateur sans résultat");
+        await publishEvent(tx, IDENTITY_MODULE, {
+          type: 'identity.user.created',
+          payload: { userId: row.userId },
         });
+        return toUser(row);
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) throw new DuplicateUserError();
+      throw error;
+    }
+  }
+
+  return {
+    createUser,
+
+    async ensureUser(tenantId, input) {
+      const existing = await findUser(tenantId, 'keycloakSub', input.keycloakSub);
+      if (existing !== null) return existing;
+      try {
+        return await createUser(tenantId, input);
       } catch (error) {
-        if (isUniqueViolation(error)) throw new DuplicateUserError();
-        throw error;
+        if (!(error instanceof DuplicateUserError)) throw error;
+        // Création concurrente du même compte : on relit. Sinon le sub ou l'e-mail est pris ailleurs.
+        const created = await findUser(tenantId, 'keycloakSub', input.keycloakSub);
+        if (created === null) throw error;
+        return created;
       }
     },
 

@@ -1,0 +1,92 @@
+// pnpm db:seed : tenants de démonstration (idempotent). Pour chaque organisation Keycloak de la pile de dev,
+// crée le tenant s'il n'existe pas et écrit son identifiant dans l'attribut newgate_tenant_id des membres (D-30).
+import { createTenancyModule, type PlanId } from '@newgate/module-tenancy';
+import { createModuleDatabase, DatabaseQueryError, parseTenantId } from '@newgate/platform';
+import { modulePasswords, postgresUrl } from './dev-env.ts';
+import { closeDevAgent } from './http.ts';
+import { keycloakAdmin } from './keycloak-admin.ts';
+
+const DEV_TENANTS: readonly { org: string; name: string; planId: PlanId }[] = [
+  { org: 'acme', name: 'Acme', planId: 'business' },
+  { org: 'globex', name: 'Globex', planId: 'pro' },
+];
+const ATTRIBUTE = 'newgate_tenant_id';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+interface UserRep {
+  id: string;
+  attributes?: Record<string, string[]>;
+  [key: string]: unknown;
+}
+
+const db = createModuleDatabase({
+  module: 'tenancy',
+  connectionString: postgresUrl('ng_tenancy', modulePasswords('tenancy').password),
+});
+const tenancy = createTenancyModule({ db });
+
+try {
+  for (const t of DEV_TENANTS) {
+    // La recherche `exact` de Keycloak porte sur le nom, pas sur l'alias : on filtre ici.
+    const orgs = await keycloakAdmin<{ id: string; alias: string }[]>(
+      '/newgate/organizations?max=1000',
+    );
+    const org = orgs.find((o) => o.alias === t.org);
+    if (org === undefined) throw new Error(`organisation Keycloak ${t.org} absente`);
+    const members = await keycloakAdmin<{ id: string }[]>(
+      `/newgate/organizations/${org.id}/members`,
+    );
+    const users = await Promise.all(
+      members.map((m) => keycloakAdmin<UserRep>(`/newgate/users/${m.id}`)),
+    );
+    if (users.length === 0) throw new Error(`organisation ${t.org} sans membre`);
+
+    // Un tenant déjà écrit sur un membre n'est réutilisé que s'il existe et appartient à cette organisation.
+    let tenantId: string | undefined;
+    for (const value of users.map((u) => u.attributes?.[ATTRIBUTE]?.[0])) {
+      if (value === undefined || !UUID.test(value)) continue;
+      const tenant = await tenancy.getTenant(parseTenantId(value));
+      if (tenant?.keycloakOrgId === org.id) {
+        tenantId = tenant.tenantId;
+        break;
+      }
+    }
+    let created = false;
+    if (tenantId === undefined) {
+      const tenant = await tenancy
+        .createTenant({
+          kind: 'organization',
+          name: t.name,
+          planId: t.planId,
+          keycloakOrgId: org.id,
+        })
+        .catch((error: unknown) => {
+          // Le tenant de l'organisation existe, mais aucun membre ne le désigne : la RLS empêche
+          // de le retrouver par organisation. Repartir d'un realm neuf.
+          if (error instanceof DatabaseQueryError && error.sqlState === '23505') {
+            throw new Error(
+              `un tenant existe déjà pour ${t.org} mais aucun membre ne le désigne : lancer pnpm dev:realm:reset`,
+            );
+          }
+          throw error;
+        });
+      tenantId = tenant.tenantId;
+      created = true;
+    }
+
+    for (const user of users) {
+      if (user.attributes?.[ATTRIBUTE]?.[0] === tenantId) continue;
+      // Représentation complète renvoyée telle quelle : un PUT partiel pourrait effacer d'autres champs.
+      await keycloakAdmin(`/newgate/users/${user.id}`, {
+        method: 'PUT',
+        body: { ...user, attributes: { ...user.attributes, [ATTRIBUTE]: [tenantId] } },
+      });
+    }
+    console.log(
+      `✓ ${t.org} : tenant ${tenantId} (${created ? 'créé' : 'existant'}), ${String(users.length)} membre(s)`,
+    );
+  }
+} finally {
+  await db.close();
+  await closeDevAgent();
+}

@@ -35,6 +35,31 @@ export function modulePasswords(module: string): { password: string; relayPasswo
   return { password: `dev-ng-${module}-password`, relayPassword: `dev-ngr-${module}-password` };
 }
 
+/** Émetteur OIDC du realm de développement (valeur exacte du claim `iss`). */
+export const REALM_ISSUER = publicUrl('auth', '/realms/newgate');
+
+/** Modules du socle, dans l'ordre des couches (même liste que modules.ts, sans importer les modules). */
+const DEV_MODULES = ['tenancy', 'identity', 'authz'] as const;
+
+/**
+ * Environnement de core et du worker sur la pile de dev : une URL ng_<module> et ngr_<module> par module,
+ * l'émetteur Keycloak, et la CA de Caddy pour les appels HTTPS (NODE_EXTRA_CA_CERTS, lu au démarrage).
+ */
+export function devAppEnv(): Record<string, string> {
+  const env: Record<string, string> = {
+    NEWGATE_MODULES: DEV_MODULES.join(','),
+    NEWGATE_OIDC_ISSUER: REALM_ISSUER,
+    NODE_EXTRA_CA_CERTS: CA_FILE,
+  };
+  for (const module of DEV_MODULES) {
+    const { password, relayPassword } = modulePasswords(module);
+    const key = module.toUpperCase();
+    env[`NEWGATE_DATABASE_URL_${key}`] = postgresUrl(`ng_${module}`, password);
+    env[`NEWGATE_RELAY_DATABASE_URL_${key}`] = postgresUrl(`ngr_${module}`, relayPassword);
+  }
+  return env;
+}
+
 export function postgresUrl(user: string, password: string): string {
   const { host, port, database } = dev.postgres;
   return `postgres://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${host}:${String(port)}/${database}`;

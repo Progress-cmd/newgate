@@ -4,6 +4,37 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-07 — Session 7 : phase 0.4 (apps/core et apps/worker)
+
+**Fait** (branche `feat/phase-0.4-apps`, fusionnée dans `main` ; plan `docs/plans/2026-12-07-phase-0.4-core-worker.md`)
+- Décisions D-35 (API `core` : jetons, routes authentifiées par défaut, compte créé à la première requête, erreurs RFC 9457) et D-36 (worker : lots, au moins une fois, pas encore de file des événements en échec).
+- `@newgate/platform/http` : vérification des jetons (jose), erreurs `application/problem+json`, authentification Fastify par défaut. `parseModuleList`, `moduleDatabaseUrls`, `ModuleDatabase.ping`.
+- `identity` : `ensureUser` et `GET /api/v1/me` (compte, tenant, droits d'usage ; ni `sub` Keycloak ni nom d'offre).
+- `apps/core` : assemblage des modules (`NEWGATE_MODULES`), OpenAPI 3.1 (`/api/v1/openapi.json`), `/health/live` et `/health/ready`, arrêt propre.
+- `apps/worker` : relais par module, gestionnaires par type d'événement, nouvelle tentative après le bail, arrêt propre.
+- Keycloak : attribut `newgate_tenant_id` réservé aux administrateurs, mappers `tenant_id` et audience `newgate-api`. `pnpm db:seed`, `pnpm dev:realm:reset`, `pnpm dev:core`, `pnpm dev:worker`. `dev:infra:check` passe à 16 vérifications, dont `/me` de bout en bout pour Alice et Bob.
+- Modèle de menace de l'API : `docs/securite/api-core.md`.
+- Revue finale de la branche, trois correctifs :
+  - premières requêtes simultanées sur un tenant personnel : plus de 403 « limite de membres » pour son propre propriétaire ;
+  - profil Keycloak hors des limites de `identity` (nom long ou vide, e-mail IDN) : plus d'erreur 500 ;
+  - délais de connexion et de requête sur les pools : une base qui ne répond pas ne bloque plus le worker ni `/health/ready`.
+
+  Sept points mineurs reportés.
+
+**Appris**
+- Dans Keycloak, la recherche `exact` des organisations porte sur le nom, pas sur l'alias.
+- Définir `clientScopes` dans un realm importé supprime les portées par défaut : les mappers sont posés sur les clients.
+- Avec le type pino complet, une instance Fastify n'est assignable à aucune signature commune : le logger est passé en `FastifyBaseLogger`.
+- Si l'attribut de tenant devenait modifiable par l'utilisateur, `identity` bloquerait quand même un compte existant (409) : défense en profondeur vérifiée par mutation.
+
+**Reste à faire**
+1. Phase 0.5 (`apps/web`) : shell React, OIDC + PKCE, `packages/ui`, i18n, lien « Code source » ; routage `/api` par Caddy.
+2. Faire valider les valeurs des offres (agent `produit`).
+3. Dépôt GitHub (+ Codeberg) avant 0.6 ; limitation de débit de l'API (A1) avant toute exposition.
+4. Points mineurs reportés de la revue 0.4 : erreurs d'URL mal formée hors RFC 9457, journal des 500 (sqlState, pile), OpenAPI des réponses d'erreur de `/me`, `NEWGATE_MODULES` vide, tests à rendre indépendants de l'ordre, pagination des membres dans `db:seed`.
+
+---
+
 ## 2026-12-07 — Session 6 : phase 0.3 (modules socle)
 
 **Fait** (branche `feat/phase-0.3-modules-socle`, fusionnée dans `main` ; plan `docs/plans/2026-12-07-phase-0.3-modules-socle.md`)

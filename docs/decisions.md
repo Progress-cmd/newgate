@@ -42,6 +42,8 @@ Session 2 (2026-12-07) : Francis a répondu aux questions ouvertes. Les décisio
 | D-32 | Offres | Catalogue des offres et de leurs droits d'usage dans le code (`modules/tenancy/src/domain/catalog.ts`) ; dérogations par tenant en base ; valeurs provisoires ; quotas comptés avec leur premier consommateur (phase 1) | Acceptée |
 | D-33 | `authz` v1 | Relations dans `authz.relations`, `check`/`listObjects` en SQL récursif sans cache ; `owner ⊃ editor ⊃ commenter ⊃ viewer`, héritage `parent`, groupes `group:X#member` ; 16 niveaux au plus ; cycles `parent` refusés | Acceptée |
 | D-34 | Migrations de données | Les migrations SQL ne touchent que le schéma ; les migrations de données seront des fonctions TypeScript exécutées tenant par tenant (`withTenant`), suivies dans `newgate_admin` (mise en œuvre au premier besoin) | Acceptée |
+| D-35 | API `core` | Jetons d'accès Keycloak seulement : signature asymétrique (clés par découverte OIDC), `iss` exact, audience `newgate-api`, `typ = Bearer`, `sub`, `tenant_id` et `email` obligatoires. Toute route `/api/v1` exige un jeton sauf déclaration publique. Compte `identity` créé à la première requête authentifiée, jamais de tenant à la volée. Erreurs RFC 9457 de type `/problems/<slug>`, sans raison d'échec d'authentification ni valeur reçue. Pas de nom d'offre dans l'API | Acceptée |
+| D-36 | `worker` | Un relais par module, lots de 50, bail de 60 s, interrogation toutes les secondes ; gestionnaires idempotents par type d'événement (au moins une fois) ; échec → nouvelle tentative après le bail, journalisé en `error` au-delà de 10 ; événement sans abonné acquitté ; pas de file des événements en échec avant le premier gestionnaire réel | Acceptée |
 
 ---
 
@@ -102,6 +104,24 @@ Décisions proposées avec le plan `docs/plans/2026-12-07-phase-0.3-modules-socl
 ### D-34 — Migrations de données
 - **Contexte** : sous RLS forcée, sans tenant défini, une migration SQL de données ne touche aucune ligne, sans erreur (point M5).
 - **Choix** : migrations SQL = schéma uniquement ; migrations de données = fonctions TypeScript par tenant, via `withTenant`, avec suivi dans `newgate_admin`. Mise en œuvre au premier besoin réel.
+
+## Détails des décisions de la session 7 (phase 0.4)
+
+### D-35 — API `core`
+- **Contexte** : `core` est la seule porte d'entrée HTTP des modules. Le tenant doit venir d'une source que le client ne contrôle pas (D-30), et les erreurs ne doivent rien apprendre à un attaquant.
+- **Choix** :
+  - jetons vérifiés par `@newgate/platform/http` (jose) : algorithmes RS256, PS256 ou ES256 seulement, tolérance d'horloge de 30 s, audience `newgate-api` ajoutée par un mapper Keycloak, `typ = Bearer` pour refuser les jetons d'identité ;
+  - authentification par défaut sur `/api/v1` ; une route publique le déclare (`config.public`) ;
+  - le compte `identity` est créé à la première requête (`ensureUser`), dans le tenant du jeton ; un tenant inconnu donne 403 sans rien créer ; un `sub` déjà rattaché à un autre tenant donne 409 sans dire lequel ;
+  - erreurs RFC 9457 : `type` relatif `/problems/<slug>`, indépendant du nom de code (D-25) et du déploiement ; 401 sans raison ; validation = chemin et code de chaque problème.
+- **Alternatives écartées** : création du compte par Keycloak (SPI ou webhook : une brique de plus à maintenir) ; `type` absolu (lié à un nom de domaine qui n'existe pas encore) ; routes publiques par défaut (un oubli ouvrirait une route).
+- **Conséquences** : la première requête d'un utilisateur écrit en base ; changer l'e-mail dans Keycloak ne met pas encore à jour `identity` (synchronisation à prévoir avec SCIM).
+
+### D-36 — Worker
+- **Contexte** : chaque module a son outbox (D-31) ; le worker doit livrer les événements à des gestionnaires qui n'existent pas encore.
+- **Choix** : boucle par lots sur chaque relais `ngr_<module>`, livraison au moins une fois ; une base de module inaccessible n'arrête pas les autres.
+- **Alternatives écartées** : `LISTEN/NOTIFY` (à ajouter si la latence d'une seconde gêne) ; file des événements en échec dès maintenant (rien à y mettre).
+- **Conséquences** : un gestionnaire en échec permanent est retenté indéfiniment, avec un journal `error` ; la file des événements en échec arrivera avec le premier gestionnaire réel (phase 1).
 
 ## Modèle pour une nouvelle décision
 

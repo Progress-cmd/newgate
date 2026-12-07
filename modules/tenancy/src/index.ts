@@ -16,7 +16,7 @@ export {
   TENANT_KINDS,
   type TenantKind,
 } from './domain/catalog.ts';
-export { type EntitlementOverrides } from './domain/entitlements.ts';
+export { type EntitlementOverrides, entitlementsSchema } from './domain/entitlements.ts';
 
 /** Dossier des migrations SQL du module (provisioning et migration : outils et tests). */
 export const TENANCY_MIGRATIONS_DIR = join(import.meta.dirname, 'migrations');

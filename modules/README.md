@@ -50,4 +50,13 @@ modules/<nom>/
 5. Tests d'intégration avec `startModuleTestDatabase` (`@newgate/platform/testing`) : au moins un test d'accès depuis un autre tenant (« introuvable ») et `assertRlsCoverage`.
 6. Ajouter le module à `tools/devstack/modules.ts` pour `pnpm db:migrate`.
 
-Voir `docs/02-architecture.md` §4 à §7.
+## Exposer des routes HTTP
+
+1. Écrire les routes dans `src/http/routes.ts`, dans une fonction `register<Nom>Routes(app: AnyFastifyInstance, deps)` exportée par `index.ts`. `apps/core` la monte sous `/api/v1` (`apps/core/src/modules.ts`).
+2. Chaque route déclare des schémas Zod d'entrée **et de sortie** (`fastify-type-provider-zod`). La réponse ne contient que les champs du schéma de sortie. Ajouter `tags`, `operationId` et `summary` pour l'OpenAPI.
+3. Le contexte vient de `requireAuth(request)` (`@newgate/platform/http`) : `subject`, `tenantId`, `email`, `name`. Ne jamais lire un tenant dans la requête.
+4. Une erreur métier attendue devient une `ProblemError({ status, slug, title })`. Ne pas mettre de donnée d'un autre tenant ni de valeur reçue dans `detail`. Toute autre erreur donne un 500 générique.
+5. Une route sans jeton déclare `config: { public: true }` ; c'est l'exception, à justifier en revue.
+6. Tester la route de bout en bout dans `apps/core/test/` (jetons signés localement, base `startModuleTestDatabase`), dont un appel depuis un autre tenant.
+
+Voir `docs/02-architecture.md` §4 à §7 et `docs/securite/api-core.md`.

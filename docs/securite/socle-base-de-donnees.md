@@ -6,7 +6,7 @@
 
 Une requête métier doit franchir, dans l'ordre :
 
-1. **JWT validé** par `core` → `tenant_id` tiré du jeton, jamais du client (phase 0.4).
+1. **JWT validé** par `core` → `tenant_id` tiré du jeton, jamais du client (D-30, D-35 ; voir `api-core.md`).
 2. **`authz`** : le cas d'usage vérifie le droit sur la ressource (phase 0.3).
 3. **`withTenant`** : seule porte d'accès aux données d'un module.
    - `SET LOCAL app.tenant_id = '<uuid validé>'` : local à la transaction, instruction non injectable dans une requête.

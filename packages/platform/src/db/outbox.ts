@@ -25,6 +25,12 @@ export interface OutboxEvent {
   attempts: number;
 }
 
+/** Gestionnaire d'un type d'événement, exécuté par le worker. Doit être idempotent : livraison au moins une fois (D-36). */
+export type EventHandler = (event: OutboxEvent) => Promise<void>;
+
+/** Gestionnaires indexés par type d'événement (`<module>.<entité>.<action>`). */
+export type EventHandlers = Readonly<Record<string, readonly EventHandler[]>>;
+
 /**
  * Publie un événement dans l'outbox du module, dans la transaction de l'appelant (même commit que
  * les écritures métier). Le tenant est celui de la session : il ne peut pas être choisi.
@@ -71,9 +77,22 @@ interface OutboxRow {
 }
 
 /** Relais de l'outbox d'un module, connecté avec le rôle ngr_<module> (utilisé par le worker). */
-export function createOutboxRelay(opts: { module: string; connectionString: string }): OutboxRelay {
+export function createOutboxRelay(opts: {
+  module: string;
+  connectionString: string;
+  /** Délai d'établissement d'une connexion. Défaut : 5000 ms. */
+  connectionTimeoutMillis?: number;
+  /** Délai maximal d'une requête du relais. Défaut : 30000 ms. */
+  queryTimeoutMillis?: number;
+}): OutboxRelay {
   const table = `${escapeIdentifier(moduleSchema(opts.module))}.outbox`;
-  const pool = new pg.Pool({ connectionString: opts.connectionString, max: 2 });
+  // Délais explicites : une base qui ne répond pas ne doit pas bloquer le worker sur les autres modules.
+  const pool = new pg.Pool({
+    connectionString: opts.connectionString,
+    max: 2,
+    connectionTimeoutMillis: opts.connectionTimeoutMillis ?? 5000,
+    query_timeout: opts.queryTimeoutMillis ?? 30_000,
+  });
   pool.on('error', () => {
     // Connexion inactive coupée : le pool en ouvrira une autre.
   });

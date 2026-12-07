@@ -3,20 +3,20 @@ import { PLANS, type Entitlements, type PlanId, type TenantKind } from './catalo
 
 const count = z.number().int().nonnegative();
 
+/** Droits d'usage complets (contrat de l'API : réponse de GET /api/v1/me). */
+export const entitlementsSchema = z.object({
+  storageGb: count,
+  maxMembers: count,
+  mailSendPerDay: count,
+  customDomain: z.boolean(),
+  ssoSaml: z.boolean(),
+  meetMaxParticipants: count,
+  aiRequestsPerMonth: count,
+  retentionDays: count,
+}) satisfies z.ZodType<Entitlements>;
+
 /** Dérogations aux droits d'une offre : clés connues uniquement, entiers positifs ou booléens. */
-export const entitlementOverridesSchema = z
-  .object({
-    storageGb: count,
-    maxMembers: count,
-    mailSendPerDay: count,
-    customDomain: z.boolean(),
-    ssoSaml: z.boolean(),
-    meetMaxParticipants: count,
-    aiRequestsPerMonth: count,
-    retentionDays: count,
-  })
-  .partial()
-  .strict();
+export const entitlementOverridesSchema = entitlementsSchema.partial().strict();
 
 export type EntitlementOverrides = z.infer<typeof entitlementOverridesSchema>;
 
