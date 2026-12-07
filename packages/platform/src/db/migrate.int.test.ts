@@ -29,7 +29,11 @@ afterAll(async () => {
 
 describe('migrateModule', () => {
   it('applies migrations in order once', async () => {
-    await provisionModule(owner, { module: 'mig_a', password: 'dev-pw-0123456789' });
+    await provisionModule(owner, {
+      module: 'mig_a',
+      password: 'dev-pw-0123456789',
+      relayPassword: 'dev-relay-mig_a-0123456789',
+    });
     const dir = join(fixtures, 'migrations-ok');
     expect((await migrateModule(owner, { module: 'mig_a', migrationsDir: dir })).applied).toEqual([
       '0001_init.sql',
@@ -46,7 +50,11 @@ describe('migrateModule', () => {
   });
 
   it('fails on modified migration', async () => {
-    await provisionModule(owner, { module: 'mig_b', password: 'dev-pw-0123456789' });
+    await provisionModule(owner, {
+      module: 'mig_b',
+      password: 'dev-pw-0123456789',
+      relayPassword: 'dev-relay-mig_b-0123456789',
+    });
     const dir = mkdtempSync(join(tmpdir(), 'ng-mig-'));
     try {
       cpSync(join(fixtures, 'migrations-ok'), dir, { recursive: true });
@@ -61,7 +69,11 @@ describe('migrateModule', () => {
   });
 
   it('rolls back a failing migration', async () => {
-    await provisionModule(owner, { module: 'mig_c', password: 'dev-pw-0123456789' });
+    await provisionModule(owner, {
+      module: 'mig_c',
+      password: 'dev-pw-0123456789',
+      relayPassword: 'dev-relay-mig_c-0123456789',
+    });
     await expect(
       migrateModule(owner, { module: 'mig_c', migrationsDir: join(fixtures, 'migrations-broken') }),
     ).rejects.toThrow(/division by zero/);
@@ -74,9 +86,17 @@ describe('migrateModule', () => {
   });
 
   it('module role cannot tamper with migration history, even after re-provisioning', async () => {
-    await provisionModule(owner, { module: 'mig_d', password: 'dev-pw-d-0123456789' });
+    await provisionModule(owner, {
+      module: 'mig_d',
+      password: 'dev-pw-d-0123456789',
+      relayPassword: 'dev-relay-mig_d-0123456789',
+    });
     await migrateModule(owner, { module: 'mig_d', migrationsDir: join(fixtures, 'migrations-ok') });
-    await provisionModule(owner, { module: 'mig_d', password: 'dev-pw-d-0123456789' });
+    await provisionModule(owner, {
+      module: 'mig_d',
+      password: 'dev-pw-d-0123456789',
+      relayPassword: 'dev-relay-mig_d-0123456789',
+    });
     const client = new pg.Client({
       connectionString: env.db.urlFor('ng_mig_d', 'dev-pw-d-0123456789'),
     });
@@ -112,7 +132,11 @@ describe('migrateModule', () => {
   });
 
   it('refuses misnamed migration files instead of skipping them', async () => {
-    await provisionModule(owner, { module: 'mig_e', password: 'dev-pw-0123456789' });
+    await provisionModule(owner, {
+      module: 'mig_e',
+      password: 'dev-pw-0123456789',
+      relayPassword: 'dev-relay-mig_e-0123456789',
+    });
     const dir = mkdtempSync(join(tmpdir(), 'ng-mig-'));
     try {
       cpSync(join(fixtures, 'migrations-ok'), dir, { recursive: true });
@@ -125,7 +149,11 @@ describe('migrateModule', () => {
     }
   });
   it('refuses a migration that weakens RLS before applying anything', async () => {
-    await provisionModule(owner, { module: 'mig_f', password: 'dev-pw-0123456789' });
+    await provisionModule(owner, {
+      module: 'mig_f',
+      password: 'dev-pw-0123456789',
+      relayPassword: 'dev-relay-mig_f-0123456789',
+    });
     const dir = mkdtempSync(join(tmpdir(), 'ng-mig-'));
     try {
       writeFileSync(join(dir, '0001_ok.sql'), 'create table notes (id int);\n');
@@ -146,7 +174,11 @@ describe('migrateModule', () => {
   });
   describe('checks the real database state after each migration', () => {
     async function migrateSql(module: string, sql: string): Promise<unknown> {
-      await provisionModule(owner, { module, password: 'dev-pw-0123456789' });
+      await provisionModule(owner, {
+        module,
+        password: 'dev-pw-0123456789',
+        relayPassword: 'dev-relay-pw-0123456789',
+      });
       const dir = mkdtempSync(join(tmpdir(), 'ng-mig-'));
       try {
         writeFileSync(join(dir, '0001_init.sql'), sql);
@@ -176,6 +208,7 @@ describe('migrateModule', () => {
       ['inv_e', 'create view v as select 1 as one', 'view-without-security-invoker: inv_e.v'],
       ['inv_f', 'grant ng_inv_f to ng_mig_a', 'role-membership: ng_inv_f → ng_mig_a'],
       ['inv_h', 'grant ng_inv_h to newgate_backup', 'role-membership: ng_inv_h → newgate_backup'],
+      ['inv_i', 'grant ngr_inv_i to newgate_backup', 'role-membership: ngr_inv_i → newgate_backup'],
     ])('refuses dynamic SQL that breaks isolation (%s)', async (module, sql, violation) => {
       const error = await migrateSql(module, tenantTable(module) + dynamic(sql));
       expect(error).toBeInstanceOf(MigrationInvariantError);

@@ -26,6 +26,11 @@ export async function databaseInvariantViolations(client: pg.ClientBase): Promis
     select 'permissive-policy: ' || n.nspname || '.' || c.relname || '.' || p.polname
       from pg_policy p join pg_class c on c.oid = p.polrelid join pg_namespace n on n.oid = c.relnamespace
      where p.polpermissive and p.polname <> 'tenant_isolation' and ${USER_SCHEMAS}
+       -- Seule exception (D-31) : le relais de l'outbox du module, sur cette table et pour ce rôle seulement.
+       and not (p.polname = 'outbox_relay' and c.relname = 'outbox' and p.polcmd = '*'
+                and p.polroles = array[(select oid from pg_roles where rolname = 'ngr_' || n.nspname)]::oid[]
+                and pg_get_expr(p.polqual, p.polrelid) = 'true'
+                and pg_get_expr(p.polwithcheck, p.polrelid) = 'true')
     union all
     select 'tenant-policy-altered: ' || n.nspname || '.' || c.relname
       from pg_policy p join pg_class c on c.oid = p.polrelid join pg_namespace n on n.oid = c.relnamespace
@@ -47,12 +52,12 @@ export async function databaseInvariantViolations(client: pg.ClientBase): Promis
       from pg_rewrite r join pg_class c on c.oid = r.ev_class join pg_namespace n on n.oid = c.relnamespace
      where r.rulename <> '_RETURN' and ${USER_SCHEMAS}
     union all
-    -- Un rôle de module n'appartient à aucun rôle ; seul le propriétaire (ADMIN, par CREATEROLE) a ses rôles.
+    -- Un rôle de module (ng_*, ngr_*) n'appartient à aucun rôle ; seul le propriétaire (ADMIN, par CREATEROLE) a ses rôles.
     select 'role-membership: ' || g.rolname || ' → ' || m.rolname
       from pg_auth_members am
       join pg_roles g on g.oid = am.roleid
       join pg_roles m on m.oid = am.member
-     where m.rolname like 'ng\\_%' or (g.rolname like 'ng\\_%' and m.rolname <> current_user)
+     where m.rolname ~ '^ngr?_' or (g.rolname ~ '^ngr?_' and m.rolname <> current_user)
     order by 1
     `,
     [CANONICAL_TENANT_QUAL],

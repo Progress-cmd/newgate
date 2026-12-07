@@ -5,7 +5,8 @@ import pg from 'pg';
 import { bootstrapDatabase } from './db/bootstrap.ts';
 import { migrateModule } from './db/migrate.ts';
 import { createModuleDatabase, type ModuleDatabase } from './db/module-database.ts';
-import { moduleRole } from './db/identifiers.ts';
+import { moduleRole, relayRole } from './db/identifiers.ts';
+import { createOutboxRelay, type OutboxRelay } from './db/outbox.ts';
 import { provisionModule } from './db/provision.ts';
 
 export const OWNER_PASSWORD = 'dev-owner-password-0123';
@@ -47,10 +48,13 @@ export interface ModuleTestDatabase {
   env: BootstrappedPostgres;
   /** Base du module, ouverte avec son rôle ng_<module> (fermée par close()). */
   open(module: string): ModuleDatabase;
+  /** Relais de l'outbox du module, avec son rôle ngr_<module> (fermé par close()). */
+  openRelay(module: string): OutboxRelay;
   close(): Promise<void>;
 }
 
 export const modulePassword = (module: string): string => `dev-test-${module}-password`;
+export const relayPassword = (module: string): string => `dev-test-relay-${module}-password`;
 
 /** Bootstrappe une base de test, puis provisionne et migre chaque module, dans l'ordre donné. */
 export async function startModuleTestDatabase(opts: {
@@ -58,9 +62,14 @@ export async function startModuleTestDatabase(opts: {
 }): Promise<ModuleTestDatabase> {
   const env = await startBootstrappedPostgres();
   const opened = new Map<string, ModuleDatabase>();
+  const relays: OutboxRelay[] = [];
   try {
     for (const { module, migrationsDir } of opts.modules) {
-      await provisionModule(env.owner, { module, password: modulePassword(module) });
+      await provisionModule(env.owner, {
+        module,
+        password: modulePassword(module),
+        relayPassword: relayPassword(module),
+      });
       await migrateModule(env.owner, { module, migrationsDir });
     }
   } catch (error) {
@@ -82,7 +91,17 @@ export async function startModuleTestDatabase(opts: {
       }
       return db;
     },
+    openRelay(module) {
+      if (!known.has(module)) throw new Error(`module ${module} non préparé (unknown)`);
+      const relay = createOutboxRelay({
+        module,
+        connectionString: env.db.urlFor(relayRole(module), relayPassword(module)),
+      });
+      relays.push(relay);
+      return relay;
+    },
     close: async () => {
+      for (const relay of relays) await relay.close();
       for (const db of opened.values()) await db.close();
       await env.close();
     },

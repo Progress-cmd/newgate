@@ -5,7 +5,15 @@ export {
   InvalidModuleNameError,
   moduleRole,
   moduleSchema,
+  relayRole,
 } from './db/identifiers.ts';
+export {
+  createOutboxRelay,
+  InvalidEventTypeError,
+  publishEvent,
+  type OutboxEvent,
+  type OutboxRelay,
+} from './db/outbox.ts';
 export { newId } from './ids.ts';
 export { ADMIN_SCHEMA, BACKUP_ROLE, bootstrapDatabase, OWNER_ROLE } from './db/bootstrap.ts';
 export { provisionModule, UnsafeModuleRoleError } from './db/provision.ts';
