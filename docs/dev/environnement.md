@@ -1,0 +1,104 @@
+# Environnement de développement
+
+La pile locale fait tourner les services tiers de NewGate (base de données, cache, stockage, identité, courriel) derrière `https://*.newgate.localhost`. Tout est décrit dans `infra/compose/dev.yml`.
+
+## Prérequis
+
+- Docker avec Compose v2 ou plus récent (`docker compose version`).
+- Node.js 24 et pnpm (`corepack enable`), puis `pnpm install` à la racine.
+- Le port 443 libre sur `127.0.0.1`. Sinon, choisir un autre port : `export NEWGATE_HTTPS_PORT=8443` avant toutes les commandes ci-dessous. Les URL deviennent alors `https://newgate.localhost:8443`, etc.
+
+## Commandes
+
+| Commande | Effet |
+|---|---|
+| `pnpm dev:infra` | Démarre la pile, attend que chaque service soit prêt, prépare la base (`pnpm db:bootstrap`) et exporte la CA de Caddy. Relançable sans risque. |
+| `pnpm dev:infra:check` | Vérifie chaque service et affiche `✓` ou `✗` par vérification. Code de sortie 1 si une seule échoue. |
+| `pnpm dev:infra:down` | Arrête la pile. Les données sont conservées (volumes Docker). |
+| `pnpm db:bootstrap` | Prépare la base `newgate` (rôles `newgate_owner` et `newgate_backup`, durcissement). Idempotent. |
+
+### Remise à zéro
+
+Pour repartir de données vierges (base, Keycloak, fichiers S3, CA de Caddy) :
+
+```sh
+docker compose -f infra/compose/dev.yml down --volumes
+rm -rf infra/compose/.local
+pnpm dev:infra
+```
+
+Keycloak n'importe `infra/services/keycloak/realm-newgate.json` que si le realm `newgate` n'existe pas encore. Pour réimporter le realm après l'avoir modifié, il faut donc remettre la pile à zéro.
+
+## Services
+
+| Service | URL ou adresse | Rôle |
+|---|---|---|
+| Page d'attente | https://newgate.localhost | Remplacée par l'interface web en phase 0.5 |
+| Keycloak | https://auth.newgate.localhost | Identité (OIDC), realm `newgate` |
+| Mailpit | https://mail.newgate.localhost | Boîte de réception de tous les courriels envoyés en développement |
+| S3 (SeaweedFS) | https://s3.newgate.localhost | Stockage objet, en adressage par chemin (`forcePathStyle`) |
+| PostgreSQL 18 | `127.0.0.1:54320`, base `newgate` | Données des modules |
+| Valkey | `127.0.0.1:63790` | Cache, files, verrous |
+| SMTP (Mailpit) | `127.0.0.1:1025` | Envoi de courriels de test |
+
+Les ports ne sont ouverts que sur `127.0.0.1`. Il n'y a pas de port 80 : tout passe en HTTPS.
+
+## Identifiants de développement
+
+Ce sont des valeurs volontairement simples, valables **uniquement** sur cette pile. Chacune peut être remplacée par la variable d'environnement indiquée.
+
+| Usage | Identifiant | Mot de passe ou secret | Variable |
+|---|---|---|---|
+| Postgres, superutilisateur (bootstrap seulement) | `postgres` | `dev-postgres-password` | `NEWGATE_PG_SUPERUSER_PASSWORD` |
+| Postgres, propriétaire (provisioning, migrations) | `newgate_owner` | `dev-owner-password` | `NEWGATE_PG_OWNER_PASSWORD` |
+| Postgres, sauvegarde (lecture seule) | `newgate_backup` | `dev-backup-password` | `NEWGATE_PG_BACKUP_PASSWORD` |
+| Valkey | (aucun) | `dev-valkey-password` | `NEWGATE_VALKEY_PASSWORD` |
+| S3 | `newgate-dev` | `dev-s3-secret-key` | (fichier `infra/services/seaweedfs/s3.json`) |
+| Console d'administration Keycloak (realm `master`) | `admin` | `dev-keycloak-admin-password` | `NEWGATE_KEYCLOAK_ADMIN_PASSWORD` |
+
+### Tenants et utilisateurs de démonstration
+
+Dans le realm `newgate`, une organisation Keycloak correspond à un tenant NewGate.
+
+| Organisation | Domaine | Utilisateur | Mot de passe |
+|---|---|---|---|
+| `acme` | `acme.test` | `alice@acme.test` | `dev-alice-password` |
+| `globex` | `globex.test` | `bob@globex.test` | `dev-bob-password` |
+
+Clients OIDC :
+
+- `newgate-web` : client public de l'interface web, Authorization Code + PKCE (`S256`), redirections vers `https://newgate.localhost/*`. Pas de connexion par mot de passe direct.
+- `newgate-devtools` : client **réservé à ce realm de développement** (secret `dev-devtools-secret`, connexion par mot de passe direct). Il sert aux vérifications automatiques et **ne doit jamais exister ailleurs**.
+
+Les jetons portent le claim `organization` (alias des organisations de l'utilisateur).
+
+## Faire confiance à la CA de Caddy dans le navigateur
+
+Caddy signe les certificats de `*.newgate.localhost` avec sa propre CA. `pnpm dev:infra` en exporte le certificat racine dans `infra/compose/.local/caddy-root.crt` (fichier ignoré par git). Les scripts de `tools/devstack/` l'utilisent directement. Pour le navigateur, il faut l'importer une fois :
+
+- **Firefox** : Paramètres → Vie privée et sécurité → Certificats → Afficher les certificats → Autorités → Importer, choisir `caddy-root.crt`, cocher « Confirmer cette AC pour identifier des sites web ».
+- **Chrome, Chromium, Edge** : Paramètres → Confidentialité et sécurité → Sécurité → Gérer les certificats → Autorités → Importer, choisir `caddy-root.crt`, cocher la confiance pour les sites web.
+
+Cette CA n'est utile qu'en local. Après une remise à zéro des volumes, Caddy crée une nouvelle CA : il faut réimporter le certificat.
+
+## Dépannage
+
+**`*.newgate.localhost` ne répond pas dans le navigateur.** Firefox et Chrome résolvent `*.localhost` vers `127.0.0.1` d'eux-mêmes. Avec un autre outil (curl, certains navigateurs), ajouter dans `/etc/hosts` :
+
+```
+127.0.0.1 newgate.localhost auth.newgate.localhost mail.newgate.localhost s3.newgate.localhost
+```
+
+Les scripts de `tools/devstack/` n'en ont pas besoin : ils forcent eux-mêmes la résolution vers `127.0.0.1`.
+
+**Exemple avec curl**, sans toucher au système :
+
+```sh
+curl --cacert infra/compose/.local/caddy-root.crt \
+  --resolve auth.newgate.localhost:443:127.0.0.1 \
+  https://auth.newgate.localhost/realms/newgate/.well-known/openid-configuration
+```
+
+**Un service reste « unhealthy ».** `pnpm dev:infra:check` désigne le service en échec. Ensuite : `docker compose -f infra/compose/dev.yml logs <service>`. Keycloak est le plus lent à démarrer (jusqu'à une minute la première fois).
+
+**Le port 443 est déjà pris.** Utiliser `NEWGATE_HTTPS_PORT` (voir Prérequis). Note : le client `newgate-web` n'accepte que les redirections vers `https://newgate.localhost/*`, sans port. Il faudra l'adapter le jour où l'interface web (phase 0.5) tournera sur un autre port.
