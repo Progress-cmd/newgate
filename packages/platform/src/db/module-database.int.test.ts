@@ -301,3 +301,20 @@ describe('createModuleDatabase.withTenant', () => {
     }
   });
 });
+
+describe('createModuleDatabase.ping', () => {
+  it('ping resolves on a live database', async () => {
+    const m = open(1);
+    try {
+      await expect(m.ping()).resolves.toBeUndefined();
+    } finally {
+      await m.close();
+    }
+  });
+
+  it('ping rejects once closed', async () => {
+    const m = open(1);
+    await m.close();
+    await expect(m.ping()).rejects.toThrow();
+  });
+});

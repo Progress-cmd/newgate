@@ -1,5 +1,6 @@
 export { ConfigError, loadConfig, type ConfigIssue } from './config.ts';
 export { createLogger, REDACTED_PATHS } from './logger.ts';
+export { moduleDatabaseUrls, parseModuleList } from './modules-config.ts';
 export {
   assertModuleName,
   InvalidModuleNameError,

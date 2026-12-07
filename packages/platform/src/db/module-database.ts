@@ -14,6 +14,8 @@ export type TenantDb = Parameters<Parameters<NodePgDatabase['transaction']>[0]>[
 export interface ModuleDatabase {
   /** Exécute fn dans une transaction limitée au tenant donné (RLS). Seule porte d'accès aux données. */
   withTenant<R>(tenantId: TenantId, fn: (db: TenantDb) => Promise<R>): Promise<R>;
+  /** Vérifie que la base répond (`select 1`, hors tenant) : sonde de disponibilité. */
+  ping(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -143,6 +145,9 @@ export function createModuleDatabase(opts: {
         // Connexion dans un état incertain : on la détruit au lieu de la rendre au pool.
         client.release(broken);
       }
+    },
+    async ping() {
+      await pool.query('select 1');
     },
     async close() {
       await pool.end();
