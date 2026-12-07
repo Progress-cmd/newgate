@@ -21,6 +21,8 @@
     "security": "bash tools/security/scan.sh",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm boundaries && pnpm licenses:check && pnpm security && pnpm test",
     "e2e": "pnpm --filter @newgate/web build && pnpm --filter @newgate/web e2e",
+    "images:build": "tsx tools/images/build.ts",
+    "images:check": "tsx tools/images/check.ts",
     "dev:infra": "docker compose -f infra/compose/dev.yml up -d --wait && pnpm db:bootstrap && pnpm db:migrate && tsx tools/devstack/export-ca.ts && pnpm db:seed",
     "dev:infra:down": "docker compose -f infra/compose/dev.yml down",
     "dev:infra:check": "tsx tools/devstack/smoke.ts",
