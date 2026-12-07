@@ -268,6 +268,37 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@24.19.4)(vite@8.4.1(@types/node@24.19.4)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
 
+  apps/worker:
+    dependencies:
+      '@newgate/platform':
+        specifier: workspace:*
+        version: link:../../packages/platform
+      pino:
+        specifier: 10.4.0
+        version: 10.4.0
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@newgate/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@newgate/module-identity':
+        specifier: workspace:*
+        version: link:../../modules/identity
+      '@newgate/module-tenancy':
+        specifier: workspace:*
+        version: link:../../modules/tenancy
+      '@types/node':
+        specifier: 24.19.4
+        version: 24.19.4
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@24.19.4)(vite@8.4.1(@types/node@24.19.4)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
+
   modules/authz:
     dependencies:
       '@newgate/platform':

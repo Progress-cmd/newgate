@@ -10,6 +10,8 @@ export {
 } from './db/identifiers.ts';
 export {
   createOutboxRelay,
+  type EventHandler,
+  type EventHandlers,
   InvalidEventTypeError,
   publishEvent,
   type OutboxEvent,

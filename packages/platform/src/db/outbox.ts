@@ -25,6 +25,12 @@ export interface OutboxEvent {
   attempts: number;
 }
 
+/** Gestionnaire d'un type d'événement, exécuté par le worker. Doit être idempotent : livraison au moins une fois (D-36). */
+export type EventHandler = (event: OutboxEvent) => Promise<void>;
+
+/** Gestionnaires indexés par type d'événement (`<module>.<entité>.<action>`). */
+export type EventHandlers = Readonly<Record<string, readonly EventHandler[]>>;
+
 /**
  * Publie un événement dans l'outbox du module, dans la transaction de l'appelant (même commit que
  * les écritures métier). Le tenant est celui de la session : il ne peut pas être choisi.
