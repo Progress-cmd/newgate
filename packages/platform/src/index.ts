@@ -10,6 +10,12 @@ export { ADMIN_SCHEMA, BACKUP_ROLE, bootstrapDatabase, OWNER_ROLE } from './db/b
 export { provisionModule, UnsafeModuleRoleError } from './db/provision.ts';
 export { InvalidMigrationNameError, MigrationChecksumError, migrateModule } from './db/migrate.ts';
 export {
+  lintMigration,
+  MigrationLintError,
+  type MigrationIssue,
+  type MigrationRule,
+} from './db/migration-lint.ts';
+export {
   createModuleDatabase,
   DatabaseQueryError,
   type ModuleDatabase,

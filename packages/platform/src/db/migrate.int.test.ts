@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { InvalidMigrationNameError, MigrationChecksumError, migrateModule } from './migrate.ts';
+import { MigrationLintError } from './migration-lint.ts';
 import { provisionModule } from './provision.ts';
 import { startBootstrappedPostgres, type BootstrappedPostgres } from './test-support.ts';
 
@@ -113,6 +114,26 @@ describe('migrateModule', () => {
       await expect(migrateModule(owner, { module: 'mig_e', migrationsDir: dir })).rejects.toThrow(
         InvalidMigrationNameError,
       );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it('refuses a migration that weakens RLS before applying anything', async () => {
+    await provisionModule(owner, { module: 'mig_f', password: 'dev-pw-0123456789' });
+    const dir = mkdtempSync(join(tmpdir(), 'ng-mig-'));
+    try {
+      writeFileSync(join(dir, '0001_ok.sql'), 'create table notes (id int);\n');
+      writeFileSync(join(dir, '0002_bad.sql'), 'alter table notes disable row level security;\n');
+      const error: unknown = await migrateModule(owner, {
+        module: 'mig_f',
+        migrationsDir: dir,
+      }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(MigrationLintError);
+      expect((error as MigrationLintError).issues).toEqual([
+        { file: '0002_bad.sql', rule: 'rls-weakening', line: 1 },
+      ]);
+      const table = await owner.query(`select to_regclass('mig_f.notes') as t`);
+      expect(table.rows[0]).toEqual({ t: null });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
