@@ -1,6 +1,6 @@
 # Sécurité du socle : accès à la base de données
 
-> Couche 0 (`packages/platform/src/db`). Mise à jour : 2026-12-07, après la revue de l'agent `securite`.
+> Couche 0 (`packages/platform/src/db`). Mise à jour : 2026-12-07, phase 0.2 (rôles de la base, SCRAM, contrôle des migrations).
 
 ## Couches de défense
 
@@ -19,6 +19,43 @@ Une requête métier doit franchir, dans l'ordre :
 4. **RLS forcée** sur toute table portant `tenant_id` : `tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid` en lecture et en écriture. Contrôle automatique : `assertRlsCoverage` (`@newgate/testing`).
 5. **Rôle Postgres par module** (`ng_<module>`) : DML sur son seul schéma ; ni DDL, ni `BYPASSRLS`, ni tables temporaires, ni `set_config`, ni accès aux schémas des autres modules ou à l'historique des migrations (`newgate_admin`).
 
+## Rôles de la base
+
+| Rôle | Attributs | Usage |
+|---|---|---|
+| superutilisateur (`postgres`) | tous | **Uniquement** `bootstrapDatabase` (une fois par base, idempotent). Jamais utilisé par l'application. |
+| `newgate_owner` | `LOGIN NOSUPERUSER NOBYPASSRLS CREATEROLE NOCREATEDB NOINHERIT` | Propriétaire de la base et de `newgate_admin`. Exécute `provisionModule` et `migrateModule`. Soumis à la RLS forcée comme les modules. |
+| `newgate_backup` | `LOGIN BYPASSRLS`, membre de `pg_read_all_data`, droit sur `set_config` | Sauvegardes (`pg_dump`). Lecture seule de toutes les données, tous tenants confondus. |
+| `ng_<module>` | `LOGIN NOINHERIT`, ni `SUPERUSER`, ni `BYPASSRLS`, ni `CREATEROLE`, ni `CREATEDB` | Connexion d'un module : DML sur son seul schéma. `provisionModule` vérifie ces attributs et refuse un rôle existant qui en aurait d'autres (`UnsafeModuleRoleError`). |
+
+Mots de passe des rôles : au moins 16 caractères ASCII imprimables, envoyés au serveur **uniquement** sous forme de vérificateur SCRAM-SHA-256 calculé côté client (4096 itérations). Le mot de passe en clair n'apparaît dans aucune instruction SQL, donc dans aucun journal Postgres ni dans `pg_stat_activity`.
+
+## Contrôle des migrations
+
+`migrateModule` analyse **tous** les fichiers avant d'en appliquer un seul (`lintMigration`, `MigrationLintError`). Sont refusés :
+
+- le contrôle de transaction (`begin`, `commit`, `rollback`, `savepoint`, `end`…) ;
+- les changements de `search_path` (`set search_path`, `set_config('search_path', …)`) ;
+- `security definer` ;
+- les vues sans `security_invoker = true` ;
+- les changements de droits ou de propriétaire (`grant`, `revoke`, `alter default privileges`, rôles, `owner to`, `set role`, `alter database`) ;
+- l'affaiblissement de la RLS (`disable` ou `no force row level security`, `drop policy`, `alter policy`).
+
+Les commentaires, les chaînes et les corps de fonctions sont ignorés. Ce contrôle statique est un **garde-fou contre les erreurs** : il ne voit pas le SQL dynamique (`EXECUTE` dans un bloc `DO`).
+
+C'est pourquoi `migrateModule` vérifie aussi, **après chaque fichier et dans sa transaction**, l'état réel de la base (`databaseInvariantViolations`, `MigrationInvariantError`). Si une règle est enfreinte, la migration est annulée :
+
+- toute table portant `tenant_id` a la RLS activée **et** forcée ;
+- aucune politique permissive autre que `tenant_isolation`, et `tenant_isolation` garde exactement le prédicat canonique, pour toutes les commandes et tous les rôles ;
+- aucune fonction `SECURITY DEFINER`, aucune vue sans `security_invoker`, aucune règle de réécriture (`create rule`) ;
+- aucun rôle `ng_<module>` n'est membre d'un autre rôle ni attribué à un autre rôle que `newgate_owner`.
+
+Pourquoi ce second contrôle : `newgate_owner` n'est ni `SUPERUSER` ni `BYPASSRLS`, mais il **possède** toutes les tables des modules et administre leurs rôles. Il pourrait donc retirer la RLS forcée ou mêler les rôles des modules. Le rôle seul ne suffit pas comme frontière, c'est le contrôle d'état qui la tient.
+
+### Migrations de données
+
+`newgate_owner` est soumis à la RLS forcée et `app.tenant_id` n'est pas défini pendant une migration. Sur une table de tenant, un `update` ou un `delete` ne touche donc **aucune ligne, sans erreur**, et un `insert` est refusé. Les migrations SQL servent au schéma, pas aux données. Les migrations de données (remplissage, transformation) passeront par une étape TypeScript qui itère sur les tenants avec `withTenant`. Le mécanisme est à décider en phase 0.3 (point M5).
+
 ## Règles pour le code des modules
 
 - Requêtes **paramétrées uniquement** (gabarit `sql` de drizzle avec `${valeur}`). `sql.raw` est interdit sur toute donnée externe.
@@ -29,11 +66,16 @@ Une requête métier doit franchir, dans l'ordre :
 
 | # | Sujet | Gravité | Traitement prévu |
 |---|---|---|---|
-| M2 | Le rôle de migration est superutilisateur dans les tests. Une fonction `SECURITY DEFINER` ou une vue sans `security_invoker` créée par une migration s'exécuterait avec ses droits, donc hors RLS. | Moyen | Phase 0.2 : rôle d'administration non superutilisateur, sans `BYPASSRLS`. Contrôle automatique des migrations : vues en `security_invoker = true`, fonctions `DEFINER` interdites sauf exception revue. |
-| M4 | Le mot de passe d'un rôle de module transite en clair dans `ALTER ROLE … PASSWORD` : risque de journaux Postgres et de `pg_stat_activity`. | Moyen | Phase 0.2 : calcul côté client d'un vérificateur SCRAM-SHA-256, longueur minimale. |
-| F1 | Une migration contenant `COMMIT` ou `SET search_path` casserait l'atomicité et polluerait la connexion d'administration. | Faible | Contrôle automatique des fichiers de migration (phase 0.3). |
+| M2 | ~~Le rôle de migration est superutilisateur.~~ | Moyen | **Traité (phase 0.2)** : `newgate_owner` sans `SUPERUSER` ni `BYPASSRLS` exécute provisioning et migrations ; contrôle des migrations (`security definer`, vues sans `security_invoker`). |
+| M4 | ~~Mot de passe d'un rôle de module en clair dans `ALTER ROLE … PASSWORD`.~~ | Moyen | **Traité (phase 0.2)** : vérificateur SCRAM-SHA-256 calculé côté client, longueur minimale de 16 caractères. |
+| F1 | ~~Une migration contenant `COMMIT` ou `SET search_path` casserait l'atomicité.~~ | Faible | **Traité (phase 0.2)** : refusé par `lintMigration` avant toute exécution. |
 | R1 | Masquage des logs limité aux noms de clés exacts sur un niveau : `config.db.password`, `accessToken`, `apiKey`, `set-cookie` ou une URL avec identifiants passeraient en clair. | Moyen | Phase 0.4 (premier vrai usage des logs) : chemins plus profonds et sérialiseur qui masque les URL avec identifiants. |
 | R2 | Le proxy de `withTenant` laisse passer `release` et `connection` du client sous-jacent (`$client`) : du code de module pourrait contourner les gardes. | Faible | Interdire ces propriétés dans le proxy. |
 | R3 | Une migration déjà appliquée puis supprimée du dossier n'est pas détectée. | Faible | Avertissement au lancement des migrations. |
-| R4 | `set_config` retiré à PUBLIC : un rôle de sauvegarde non superutilisateur (pg_dump, restauration) devra recevoir ce droit explicitement. | Info | À traiter avec l'infra de la phase 0.2. |
+| R4 | ~~Le rôle de sauvegarde n'a pas `set_config`.~~ | Info | **Traité (phase 0.2)** : `newgate_backup` reçoit `set_config` et `pg_read_all_data`. |
 | F3 | Le catalogue (`pg_class`, `pg_policy`…) reste lisible : un module voit la **structure** des autres, pas leurs données. | Faible | Accepté, documenté. |
+| L1 | Le contrôle statique des migrations n'analyse pas le SQL dynamique (`EXECUTE` dans un bloc `DO` ou une fonction). | Moyen | **Traité (phase 0.2)** : contrôle de l'état réel de la base après chaque migration (`databaseInvariantViolations`). Relecture humaine des migrations maintenue. |
+| L2 | ~~Une politique RLS permissive supplémentaire annulerait `tenant_isolation`.~~ | Moyen | **Traité (phase 0.2)** : refusée par le contrôle d'état après migration. |
+| D1 | Pile de dev : le client Keycloak `newgate-devtools` (connexion par mot de passe direct, secret connu) n'existe que dans `infra/services/keycloak/realm-newgate.json`. | Info | Ne **jamais** le reprendre dans un realm de recette ou de production (phase 0.6 : contrôle automatique des realms déployés). |
+| D2 | Pile de dev : le rôle `keycloak` est créé par `10-keycloak-db.sh` avec un mot de passe en clair dans le SQL (journalisation coupée pour la transaction) et peut se connecter à la base `newgate` (droit `CONNECT` de PUBLIC, sans accès aux schémas). | Info | Dev uniquement. En production : base Keycloak séparée, `revoke connect … from public` et `grant connect` explicite aux rôles de modules. |
+| M5 | Une migration SQL de données sur une table de tenant ne fait rien, sans erreur (RLS forcée, pas de tenant défini). | Moyen | Phase 0.3 : décision sur les migrations de données (étape TypeScript par tenant via `withTenant`). En attendant : migrations SQL réservées au schéma. |

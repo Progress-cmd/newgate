@@ -1,51 +1,47 @@
 import pg from 'pg';
 import { moduleRole, moduleSchema } from './identifiers.ts';
+import { assertRolePassword, scramVerifier } from './scram.ts';
 
 const { escapeIdentifier, escapeLiteral } = pg;
 
-/**
- * Durcit la base pour tous les rôles applicatifs (idempotent) :
- * - set_config interdit : le tenant ne peut être changé que par SET LOCAL, instruction non injectable dans une requête ;
- * - pas d'objets temporaires (masquage de noms, état persistant sur les connexions du pool) ;
- * - pas de CREATE dans public ; pas d'EXECUTE implicite sur les futures fonctions.
- * Nécessite un rôle d'administration propriétaire de la base (superutilisateur pour pg_catalog).
- */
-export async function hardenDatabase(client: pg.ClientBase): Promise<void> {
-  const { rows } = await client.query<{ db: string }>('select current_database() as db');
-  const db = escapeIdentifier(rows[0]?.db ?? '');
-  await client.query(
-    'revoke execute on function pg_catalog.set_config(text, text, boolean) from public',
-  );
-  await client.query(
-    'grant execute on function pg_catalog.set_config(text, text, boolean) to current_user',
-  );
-  await client.query(`revoke temporary on database ${db} from public`);
-  await client.query('revoke create on schema public from public');
-  await client.query('alter default privileges revoke execute on functions from public');
+/** Le rôle d'un module a un attribut dangereux (superutilisateur, BYPASSRLS, CREATEROLE ou CREATEDB). */
+export class UnsafeModuleRoleError extends Error {
+  constructor(readonly role: string) {
+    super(`Le rôle ${role} a des attributs interdits pour un module`);
+    this.name = 'UnsafeModuleRoleError';
+  }
 }
 
 /**
  * Crée (ou remet en conformité) le schéma et le rôle de connexion d'un module.
  * Le rôle n'a que les droits DML sur son propre schéma : ni DDL, ni BYPASSRLS, ni accès aux autres schémas.
- * Idempotent. À exécuter avec le rôle d'administration, qui reste propriétaire du schéma.
+ * Idempotent. À exécuter avec newgate_owner (voir bootstrapDatabase), qui reste propriétaire du schéma.
+ * Le mot de passe n'est envoyé au serveur que sous forme de vérificateur SCRAM-SHA-256.
  */
 export async function provisionModule(
-  admin: pg.Pool,
+  owner: pg.Pool,
   opts: { module: string; password: string },
 ): Promise<void> {
-  const role = escapeIdentifier(moduleRole(opts.module));
+  const roleName = moduleRole(opts.module);
+  const role = escapeIdentifier(roleName);
   const schema = escapeIdentifier(moduleSchema(opts.module));
-  const client = await admin.connect();
+  assertRolePassword(opts.password);
+  const password = escapeLiteral(scramVerifier(opts.password));
+  const client = await owner.connect();
+  let broken = false;
   try {
     await client.query('begin');
-    await hardenDatabase(client);
-    const exists = await client.query('select 1 from pg_roles where rolname = $1', [
-      moduleRole(opts.module),
-    ]);
-    if (exists.rowCount === 0) await client.query(`create role ${role}`);
-    await client.query(
-      `alter role ${role} with login nosuperuser nobypassrls nocreatedb nocreaterole noinherit password ${escapeLiteral(opts.password)}`,
+    const exists = await client.query('select 1 from pg_roles where rolname = $1', [roleName]);
+    // Un rôle CREATEROLE non superutilisateur ne peut pas toucher aux attributs SUPERUSER/BYPASSRLS :
+    // les valeurs par défaut (faux) s'appliquent à la création, puis on vérifie.
+    const verb = exists.rowCount === 0 ? 'create' : 'alter';
+    await client.query(`${verb} role ${role} with login noinherit password ${password}`);
+    const attrs = await client.query<{ unsafe: boolean }>(
+      `select (rolsuper or rolbypassrls or rolcreaterole or rolcreatedb) as unsafe
+         from pg_roles where rolname = $1`,
+      [roleName],
     );
+    if (attrs.rows[0]?.unsafe !== false) throw new UnsafeModuleRoleError(roleName);
     await client.query(`create schema if not exists ${schema}`);
     await client.query(`revoke all on schema ${schema} from ${role}`);
     await client.query(`grant usage on schema ${schema} to ${role}`);
@@ -59,11 +55,19 @@ export async function provisionModule(
     await client.query(
       `alter default privileges in schema ${schema} grant usage, select on sequences to ${role}`,
     );
+    // EXECUTE est retiré à PUBLIC (bootstrap) : on le rend au seul rôle du module, sur son schéma.
+    // Sans risque d'élévation : SECURITY DEFINER est refusé par le contrôle des migrations.
+    await client.query(`grant execute on all routines in schema ${schema} to ${role}`);
+    await client.query(
+      `alter default privileges in schema ${schema} grant execute on routines to ${role}`,
+    );
     await client.query('commit');
   } catch (error) {
-    await client.query('rollback');
+    await client.query('rollback').catch(() => {
+      broken = true;
+    });
     throw error;
   } finally {
-    client.release();
+    client.release(broken);
   }
 }

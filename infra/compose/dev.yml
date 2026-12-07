@@ -1,0 +1,122 @@
+# Pile de développement NewGate : pnpm dev:infra (démarrage), pnpm dev:infra:check (vérification).
+# Secrets : valeurs de développement par défaut, surchargeables par l'environnement. Jamais en production.
+# Ports de l'hôte limités à 127.0.0.1. Pas de port 80 (HTTPS seulement, via Caddy).
+name: newgate-dev
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${NEWGATE_PG_SUPERUSER_PASSWORD:-dev-postgres-password}
+      POSTGRES_DB: newgate
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+      KEYCLOAK_DB_PASSWORD: ${NEWGATE_KEYCLOAK_DB_PASSWORD:-dev-keycloak-db-password}
+    ports:
+      - 127.0.0.1:54320:5432
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ../services/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U postgres -d newgate]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  valkey:
+    image: valkey/valkey:9.2.1-alpine
+    environment:
+      VALKEY_PASSWORD: ${NEWGATE_VALKEY_PASSWORD:-dev-valkey-password}
+    command: [sh, -c, 'exec valkey-server --requirepass "$$VALKEY_PASSWORD" --appendonly yes']
+    ports:
+      - 127.0.0.1:63790:6379
+    volumes:
+      - valkey-data:/data
+    healthcheck:
+      test: [CMD-SHELL, 'valkey-cli --no-auth-warning -a "$$VALKEY_PASSWORD" ping | grep -q PONG']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.56
+    command:
+      [
+        server,
+        -dir=/data,
+        -ip.bind=0.0.0.0,
+        -volume.max=0,
+        -s3,
+        -s3.port=8333,
+        -s3.config=/etc/seaweedfs/s3.json,
+      ]
+    volumes:
+      - seaweedfs-data:/data
+      - ../services/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: [CMD-SHELL, wget -q -O /dev/null http://127.0.0.1:8333/healthz]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    # Le realm n'est importé que s'il n'existe pas encore (voir docs/dev/environnement.md pour le réimporter).
+    command: [start-dev, --import-realm]
+    volumes:
+      - ../services/keycloak:/opt/keycloak/data/import:ro
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${NEWGATE_KEYCLOAK_DB_PASSWORD:-dev-keycloak-db-password}
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${NEWGATE_KEYCLOAK_ADMIN_PASSWORD:-dev-keycloak-admin-password}
+      # Derrière Caddy : l'URL publique (hôte, port, https) vient des en-têtes X-Forwarded-*.
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: 'true'
+      KC_HEALTH_ENABLED: 'true'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # L'image n'a ni curl ni wget : requête HTTP brute sur le port de gestion.
+      test:
+        [
+          CMD-SHELL,
+          "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    ports:
+      - 127.0.0.1:1025:1025
+    healthcheck:
+      test: [CMD, /mailpit, readyz]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    ports:
+      - 127.0.0.1:${NEWGATE_HTTPS_PORT:-443}:443
+    volumes:
+      - ../services/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../services/caddy/site:/srv:ro
+      - caddy-data:/data
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:2019/config/]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres-data:
+  valkey-data:
+  seaweedfs-data:
+  caddy-data:

@@ -3,6 +3,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import pg from 'pg';
 import { moduleSchema } from './identifiers.ts';
+import { databaseInvariantViolations } from './invariants.ts';
+import { lintMigration, MigrationLintError } from './migration-lint.ts';
 
 const { escapeIdentifier } = pg;
 const MIGRATION_FILE = /^\d{4}_[a-z0-9_]+\.sql$/;
@@ -18,6 +20,17 @@ export class InvalidMigrationNameError extends Error {
   }
 }
 
+/** Après exécution, l'état réel de la base enfreint une règle d'isolation : la migration est annulée. */
+export class MigrationInvariantError extends Error {
+  constructor(
+    readonly file: string,
+    readonly violations: readonly string[],
+  ) {
+    super(`La migration ${file} laisse la base dans un état refusé : ${violations.join(', ')}`);
+    this.name = 'MigrationInvariantError';
+  }
+}
+
 export class MigrationChecksumError extends Error {
   constructor(file: string) {
     super(
@@ -29,7 +42,8 @@ export class MigrationChecksumError extends Error {
 
 /**
  * Applique les migrations SQL d'un module (fichiers NNNN_nom.sql, par ordre de nom),
- * chacune dans sa transaction, avec le rôle d'administration. Historique dans newgate_admin.migrations.
+ * chacune dans sa transaction, avec newgate_owner, après contrôle de toutes par lintMigration.
+ * Historique dans newgate_admin.migrations.
  */
 export async function migrateModule(
   admin: pg.Pool,
@@ -41,7 +55,15 @@ export async function migrateModule(
   // Un fichier mal nommé ignoré en silence = une modification de schéma jamais appliquée.
   const misnamed = sqlFiles.find((f) => !MIGRATION_FILE.test(f));
   if (misnamed !== undefined) throw new InvalidMigrationNameError(misnamed);
-  const files = sqlFiles.sort();
+  // Tout est lu et contrôlé avant la première écriture : une migration refusée n'en laisse aucune à moitié.
+  const files = sqlFiles.sort().map((name) => {
+    const sql = readFileSync(join(opts.migrationsDir, name), 'utf8');
+    return { name, sql, checksum: createHash('sha256').update(sql).digest('hex') };
+  });
+  const issues = files.flatMap(({ name, sql }) =>
+    lintMigration(sql).map((issue) => ({ file: name, ...issue })),
+  );
+  if (issues.length > 0) throw new MigrationLintError(issues);
 
   const client = await admin.connect();
   const applied: string[] = [];
@@ -70,9 +92,7 @@ export async function migrateModule(
       );
     });
 
-    for (const file of files) {
-      const sql = readFileSync(join(opts.migrationsDir, file), 'utf8');
-      const checksum = createHash('sha256').update(sql).digest('hex');
+    for (const { name: file, sql, checksum } of files) {
       const ran = await inTransaction(client, async () => {
         await client.query(LOCK, lockArgs);
         const done = await client.query<{ checksum: string }>(
@@ -86,6 +106,9 @@ export async function migrateModule(
         }
         await client.query(`set local search_path = ${schema}`);
         await client.query(sql);
+        // Couvre aussi le SQL dynamique, que le contrôle statique ne voit pas.
+        const violations = await databaseInvariantViolations(client);
+        if (violations.length > 0) throw new MigrationInvariantError(file, violations);
         await client.query(
           'insert into newgate_admin.migrations (module, name, checksum) values ($1, $2, $3)',
           [opts.module, file, checksum],

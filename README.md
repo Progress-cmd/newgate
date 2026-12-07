@@ -2,7 +2,20 @@
 
 Suite collaborative open source et souveraine : mail, agenda, contacts, drive, documents, tableur, présentations, visio, chat. Version cloud d'abord, auto-hébergement libre.
 
-> Nom de code provisoire (voir décision D-25). Statut : architecture définie, phase 0 (fondations) à démarrer.
+> Nom de code provisoire (voir décision D-25). Statut : phase 0 (fondations) en cours.
+
+## Démarrer
+
+Prérequis : Docker (Compose v2+), Node.js 24, pnpm.
+
+```sh
+pnpm install
+pnpm dev:infra        # pile locale : Postgres, Valkey, S3, Keycloak, Caddy, Mailpit
+pnpm dev:infra:check  # vérifie chaque service
+pnpm check            # qualité, frontières, licences, sécurité, tests
+```
+
+Services sur `https://*.newgate.localhost`, utilisateurs de démonstration et dépannage : [docs/dev/environnement.md](docs/dev/environnement.md).
 
 ## Documentation
 

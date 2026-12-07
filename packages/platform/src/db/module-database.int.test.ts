@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startPostgres, type TestPostgres } from '@newgate/testing';
 import { sql } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -14,19 +13,21 @@ import {
   TransactionClosedError,
 } from './module-database.ts';
 import { provisionModule } from './provision.ts';
+import { startBootstrappedPostgres, type BootstrappedPostgres } from './test-support.ts';
 import { tenantIsolationSql } from './rls.ts';
 import { InvalidTenantIdError, parseTenantId, type TenantId } from './tenant.ts';
 
-const PASSWORD = 'pw-alpha';
-let db: TestPostgres;
+const PASSWORD = 'dev-pw-alpha-0123456789';
+let env: BootstrappedPostgres;
+/** Superutilisateur : inspection uniquement (contourne la RLS). */
 let admin: pg.Pool;
 let migrations: string;
 const A = parseTenantId(randomUUID());
 const B = parseTenantId(randomUUID());
 
 beforeAll(async () => {
-  db = await startPostgres();
-  admin = new pg.Pool({ connectionString: db.adminUrl });
+  env = await startBootstrappedPostgres();
+  admin = env.superuser;
   migrations = mkdtempSync(join(tmpdir(), 'ng-rls-'));
   writeFileSync(
     join(migrations, '0001_notes.sql'),
@@ -37,20 +38,19 @@ beforeAll(async () => {
      );
      ${tenantIsolationSql('alpha.notes')}`,
   );
-  await provisionModule(admin, { module: 'alpha', password: PASSWORD });
-  await migrateModule(admin, { module: 'alpha', migrationsDir: migrations });
+  await provisionModule(env.owner, { module: 'alpha', password: PASSWORD });
+  await migrateModule(env.owner, { module: 'alpha', migrationsDir: migrations });
 });
 
 afterAll(async () => {
-  await admin.end();
-  await db.stop();
+  await env.close();
   rmSync(migrations, { recursive: true, force: true });
 });
 
 function open(poolSize?: number): ModuleDatabase {
   return createModuleDatabase({
     module: 'alpha',
-    connectionString: db.urlFor('ng_alpha', PASSWORD),
+    connectionString: env.db.urlFor('ng_alpha', PASSWORD),
     ...(poolSize === undefined ? {} : { poolSize }),
   });
 }
@@ -113,7 +113,7 @@ describe('createModuleDatabase.withTenant', () => {
     } finally {
       await m.close();
     }
-    const client = new pg.Client({ connectionString: db.urlFor('ng_alpha', PASSWORD) });
+    const client = new pg.Client({ connectionString: env.db.urlFor('ng_alpha', PASSWORD) });
     await client.connect();
     try {
       await client.query(`set app.tenant_id = ''`);

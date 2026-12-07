@@ -1,38 +1,44 @@
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startPostgres, type TestPostgres } from '@newgate/testing';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { InvalidMigrationNameError, MigrationChecksumError, migrateModule } from './migrate.ts';
+import {
+  InvalidMigrationNameError,
+  MigrationChecksumError,
+  MigrationInvariantError,
+  migrateModule,
+} from './migrate.ts';
+import { tenantIsolationSql } from './rls.ts';
+import { MigrationLintError } from './migration-lint.ts';
 import { provisionModule } from './provision.ts';
+import { startBootstrappedPostgres, type BootstrappedPostgres } from './test-support.ts';
 
 const fixtures = join(import.meta.dirname, '__fixtures__');
-let db: TestPostgres;
-let admin: pg.Pool;
+let env: BootstrappedPostgres;
+let owner: pg.Pool;
 
 beforeAll(async () => {
-  db = await startPostgres();
-  admin = new pg.Pool({ connectionString: db.adminUrl });
+  env = await startBootstrappedPostgres();
+  owner = env.owner;
 });
 
 afterAll(async () => {
-  await admin.end();
-  await db.stop();
+  await env.close();
 });
 
 describe('migrateModule', () => {
   it('applies migrations in order once', async () => {
-    await provisionModule(admin, { module: 'mig_a', password: 'pw' });
+    await provisionModule(owner, { module: 'mig_a', password: 'dev-pw-0123456789' });
     const dir = join(fixtures, 'migrations-ok');
-    expect((await migrateModule(admin, { module: 'mig_a', migrationsDir: dir })).applied).toEqual([
+    expect((await migrateModule(owner, { module: 'mig_a', migrationsDir: dir })).applied).toEqual([
       '0001_init.sql',
       '0002_more.sql',
     ]);
-    expect((await migrateModule(admin, { module: 'mig_a', migrationsDir: dir })).applied).toEqual(
+    expect((await migrateModule(owner, { module: 'mig_a', migrationsDir: dir })).applied).toEqual(
       [],
     );
-    const cols = await admin.query(
+    const cols = await owner.query(
       `select column_name from information_schema.columns
        where table_schema = 'mig_a' and table_name = 'items' order by ordinal_position`,
     );
@@ -40,13 +46,13 @@ describe('migrateModule', () => {
   });
 
   it('fails on modified migration', async () => {
-    await provisionModule(admin, { module: 'mig_b', password: 'pw' });
+    await provisionModule(owner, { module: 'mig_b', password: 'dev-pw-0123456789' });
     const dir = mkdtempSync(join(tmpdir(), 'ng-mig-'));
     try {
       cpSync(join(fixtures, 'migrations-ok'), dir, { recursive: true });
-      await migrateModule(admin, { module: 'mig_b', migrationsDir: dir });
+      await migrateModule(owner, { module: 'mig_b', migrationsDir: dir });
       writeFileSync(join(dir, '0001_init.sql'), 'create table items (id bigint primary key);\n');
-      await expect(migrateModule(admin, { module: 'mig_b', migrationsDir: dir })).rejects.toThrow(
+      await expect(migrateModule(owner, { module: 'mig_b', migrationsDir: dir })).rejects.toThrow(
         MigrationChecksumError,
       );
     } finally {
@@ -55,23 +61,25 @@ describe('migrateModule', () => {
   });
 
   it('rolls back a failing migration', async () => {
-    await provisionModule(admin, { module: 'mig_c', password: 'pw' });
+    await provisionModule(owner, { module: 'mig_c', password: 'dev-pw-0123456789' });
     await expect(
-      migrateModule(admin, { module: 'mig_c', migrationsDir: join(fixtures, 'migrations-broken') }),
+      migrateModule(owner, { module: 'mig_c', migrationsDir: join(fixtures, 'migrations-broken') }),
     ).rejects.toThrow(/division by zero/);
-    const applied = await admin.query(
+    const applied = await owner.query(
       `select name from newgate_admin.migrations where module = 'mig_c'`,
     );
     expect(applied.rowCount).toBe(0);
-    const table = await admin.query(`select to_regclass('mig_c.ok_table') as t`);
+    const table = await owner.query(`select to_regclass('mig_c.ok_table') as t`);
     expect(table.rows[0]).toEqual({ t: null });
   });
 
   it('module role cannot tamper with migration history, even after re-provisioning', async () => {
-    await provisionModule(admin, { module: 'mig_d', password: 'pw-d' });
-    await migrateModule(admin, { module: 'mig_d', migrationsDir: join(fixtures, 'migrations-ok') });
-    await provisionModule(admin, { module: 'mig_d', password: 'pw-d' });
-    const client = new pg.Client({ connectionString: db.urlFor('ng_mig_d', 'pw-d') });
+    await provisionModule(owner, { module: 'mig_d', password: 'dev-pw-d-0123456789' });
+    await migrateModule(owner, { module: 'mig_d', migrationsDir: join(fixtures, 'migrations-ok') });
+    await provisionModule(owner, { module: 'mig_d', password: 'dev-pw-d-0123456789' });
+    const client = new pg.Client({
+      connectionString: env.db.urlFor('ng_mig_d', 'dev-pw-d-0123456789'),
+    });
     await client.connect();
     try {
       await expect(
@@ -89,7 +97,7 @@ describe('migrateModule', () => {
   });
 
   it('returns a clean connection when setup fails', async () => {
-    const single = new pg.Pool({ connectionString: db.adminUrl, max: 1 });
+    const single = new pg.Pool({ connectionString: env.ownerUrl, max: 1 });
     try {
       await expect(
         migrateModule(single, {
@@ -104,16 +112,93 @@ describe('migrateModule', () => {
   });
 
   it('refuses misnamed migration files instead of skipping them', async () => {
-    await provisionModule(admin, { module: 'mig_e', password: 'pw' });
+    await provisionModule(owner, { module: 'mig_e', password: 'dev-pw-0123456789' });
     const dir = mkdtempSync(join(tmpdir(), 'ng-mig-'));
     try {
       cpSync(join(fixtures, 'migrations-ok'), dir, { recursive: true });
       writeFileSync(join(dir, '0003_Add-Policy.sql'), 'select 1;\n');
-      await expect(migrateModule(admin, { module: 'mig_e', migrationsDir: dir })).rejects.toThrow(
+      await expect(migrateModule(owner, { module: 'mig_e', migrationsDir: dir })).rejects.toThrow(
         InvalidMigrationNameError,
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+  it('refuses a migration that weakens RLS before applying anything', async () => {
+    await provisionModule(owner, { module: 'mig_f', password: 'dev-pw-0123456789' });
+    const dir = mkdtempSync(join(tmpdir(), 'ng-mig-'));
+    try {
+      writeFileSync(join(dir, '0001_ok.sql'), 'create table notes (id int);\n');
+      writeFileSync(join(dir, '0002_bad.sql'), 'alter table notes disable row level security;\n');
+      const error: unknown = await migrateModule(owner, {
+        module: 'mig_f',
+        migrationsDir: dir,
+      }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(MigrationLintError);
+      expect((error as MigrationLintError).issues).toEqual([
+        { file: '0002_bad.sql', rule: 'rls-weakening', line: 1 },
+      ]);
+      const table = await owner.query(`select to_regclass('mig_f.notes') as t`);
+      expect(table.rows[0]).toEqual({ t: null });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  describe('checks the real database state after each migration', () => {
+    async function migrateSql(module: string, sql: string): Promise<unknown> {
+      await provisionModule(owner, { module, password: 'dev-pw-0123456789' });
+      const dir = mkdtempSync(join(tmpdir(), 'ng-mig-'));
+      try {
+        writeFileSync(join(dir, '0001_init.sql'), sql);
+        return await migrateModule(owner, { module, migrationsDir: dir }).catch((e: unknown) => e);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    const tenantTable = (module: string): string =>
+      `create table notes (tenant_id uuid not null, body text);\n${tenantIsolationSql(`${module}.notes`)}\n`;
+    const dynamic = (sql: string): string =>
+      `do $do$ begin execute '${sql.replaceAll("'", "''")}'; end $do$;\n`;
+
+    it.each([
+      ['inv_a', 'alter table notes no force row level security', 'rls-not-forced: inv_a.notes'],
+      ['inv_b', 'create policy open on notes using (true)', 'permissive-policy: inv_b.notes.open'],
+      [
+        'inv_c',
+        'drop policy tenant_isolation on notes; create policy tenant_isolation on notes using (true)',
+        'tenant-policy-altered: inv_c.notes',
+      ],
+      [
+        'inv_d',
+        'create function f() returns int language sql security definer as $f$ select 1 $f$',
+        'security-definer: inv_d.f',
+      ],
+      ['inv_e', 'create view v as select 1 as one', 'view-without-security-invoker: inv_e.v'],
+      ['inv_f', 'grant ng_inv_f to ng_mig_a', 'role-membership: ng_inv_f → ng_mig_a'],
+      ['inv_h', 'grant ng_inv_h to newgate_backup', 'role-membership: ng_inv_h → newgate_backup'],
+    ])('refuses dynamic SQL that breaks isolation (%s)', async (module, sql, violation) => {
+      const error = await migrateSql(module, tenantTable(module) + dynamic(sql));
+      expect(error).toBeInstanceOf(MigrationInvariantError);
+      expect((error as MigrationInvariantError).violations).toContain(violation);
+      const table = await owner.query(`select to_regclass($1) as t`, [`${module}.notes`]);
+      expect(table.rows[0]).toEqual({ t: null });
+    });
+
+    it('refuses rewrite rules', async () => {
+      const error = await migrateSql(
+        'inv_g',
+        `${tenantTable('inv_g')}create rule r as on insert to notes do instead nothing;\n`,
+      );
+      expect((error as MigrationInvariantError).violations).toContain('rule: inv_g.notes.r');
+    });
+
+    it('accepts tenant tables, invoker views and ordinary functions', async () => {
+      const result = await migrateSql(
+        'inv_ok',
+        `${tenantTable('inv_ok')}create view v with (security_invoker = true) as select body from notes;\n` +
+          'create function f() returns int language sql as $f$ select 1 $f$;\n',
+      );
+      expect(result).toEqual({ applied: ['0001_init.sql'] });
+    });
   });
 });

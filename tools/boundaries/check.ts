@@ -21,7 +21,8 @@ export async function findViolations(baseDir: string): Promise<BoundaryViolation
     ruleSet: { forbidden: buildRuleSet(layers) },
     tsPreCompilationDeps: true,
     doNotFollow: { path: 'node_modules' },
-    exclude: { path: '(^|/)(node_modules|dist|fixtures)/|\\.test\\.ts$' },
+    // node_modules n'est pas exclu : un import npm résolu doit rester visible des règles (domain-purity).
+    exclude: { path: '(^|/)(dist|fixtures)/|\\.test\\.ts$' },
   });
   const result = output as ICruiseResult;
   return result.summary.violations.map((v) => ({ rule: v.rule.name, from: v.from, to: v.to }));
