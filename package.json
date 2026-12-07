@@ -15,7 +15,8 @@
     "lint": "eslint .",
     "typecheck": "turbo run typecheck",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "boundaries": "tsx tools/boundaries/run.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
