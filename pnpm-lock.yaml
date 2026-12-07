@@ -219,6 +219,55 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@24.19.4)(vite@8.4.1(@types/node@24.19.4)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
 
+  apps/core:
+    dependencies:
+      '@fastify/swagger':
+        specifier: 9.9.5
+        version: 9.9.5(supports-color@7.2.0)
+      '@newgate/module-authz':
+        specifier: workspace:*
+        version: link:../../modules/authz
+      '@newgate/module-identity':
+        specifier: workspace:*
+        version: link:../../modules/identity
+      '@newgate/module-tenancy':
+        specifier: workspace:*
+        version: link:../../modules/tenancy
+      '@newgate/platform':
+        specifier: workspace:*
+        version: link:../../packages/platform
+      fastify:
+        specifier: 5.12.8
+        version: 5.12.8
+      fastify-type-provider-zod:
+        specifier: 7.0.0
+        version: 7.0.0(@fastify/swagger@9.9.5(supports-color@7.2.0))(fastify@5.12.8)(openapi-types@12.1.3)(zod@4.6.7)
+      openapi-types:
+        specifier: 12.1.3
+        version: 12.1.3
+      pino:
+        specifier: 10.4.0
+        version: 10.4.0
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@newgate/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@types/node':
+        specifier: 24.19.4
+        version: 24.19.4
+      jose:
+        specifier: 6.3.0
+        version: 6.3.0
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@24.19.4)(vite@8.4.1(@types/node@24.19.4)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
+
   modules/authz:
     dependencies:
       '@newgate/platform':
