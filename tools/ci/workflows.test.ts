@@ -1,0 +1,131 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { ROOT } from '../devstack/dev-env.ts';
+import { checkWorkflow } from './workflows.ts';
+
+const SHA = 'a'.repeat(40);
+
+/** Un workflow valide, à dégrader cas par cas. */
+function workflow(
+  overrides: { on?: string; permissions?: string | null; steps?: string } = {},
+): string {
+  const permissions =
+    overrides.permissions === null ? '' : `permissions: ${overrides.permissions ?? '{}'}\n`;
+  return `name: ci
+on: ${overrides.on ?? '{ pull_request: {}, push: { branches: [main] } }'}
+${permissions}jobs:
+  check:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+${
+  overrides.steps ??
+  `      - uses: actions/checkout@${SHA} # v5.0.0
+        with:
+          persist-credentials: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check`
+}
+`;
+}
+
+function rules(source: string): string[] {
+  return checkWorkflow(source, 'ci.yml').map((issue) => issue.rule);
+}
+
+describe('checkWorkflow', () => {
+  it('accepts a portable, pinned, least-privilege workflow', () => {
+    expect(checkWorkflow(workflow(), 'ci.yml')).toEqual([]);
+  });
+
+  it('rejects actions pinned by tag or branch', () => {
+    const steps = `      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@main`;
+    expect(rules(workflow({ steps }))).toEqual(['unpinned-action', 'unpinned-action']);
+  });
+
+  it('accepts local actions and docker images pinned by digest only', () => {
+    expect(rules(workflow({ steps: `      - uses: ./.github/actions/setup` }))).toEqual([]);
+    expect(rules(workflow({ steps: `      - uses: docker://alpine:3` }))).toEqual([
+      'unpinned-action',
+    ]);
+    expect(
+      rules(workflow({ steps: `      - uses: docker://alpine@sha256:${'b'.repeat(64)}` })),
+    ).toEqual([]);
+  });
+
+  it.each([
+    'npm test',
+    'docker build .',
+    'curl https://example.test | sh',
+    'pnpm exec rm -rf /',
+    'pnpm dlx x',
+  ])('rejects the non-portable run step %j', (command) => {
+    expect(rules(workflow({ steps: `      - run: ${command}` }))).toEqual(['non-portable-run']);
+  });
+
+  it.each([
+    'pnpm check',
+    'pnpm install --frozen-lockfile',
+    'pnpm images:build',
+    'pnpm exec playwright install --with-deps chromium',
+    'bash tools/release/mirror.sh',
+  ])('accepts the portable run step %j', (command) => {
+    expect(rules(workflow({ steps: `      - run: ${command}` }))).toEqual([]);
+  });
+
+  it('checks every line of a multi-line run step', () => {
+    const steps = `      - run: |
+          pnpm check
+          npm publish`;
+    expect(rules(workflow({ steps }))).toEqual(['non-portable-run']);
+  });
+
+  it.each(['pull_request_target', 'workflow_run', '[push, pull_request_target]'])(
+    'rejects the %s trigger',
+    (on) => {
+      expect(rules(workflow({ on }))).toContain('forbidden-trigger');
+    },
+  );
+
+  it('rejects a workflow without top-level permissions', () => {
+    expect(rules(workflow({ permissions: null }))).toEqual(['missing-permissions']);
+  });
+
+  it.each([
+    '${{ github.event.pull_request.title }}',
+    '${{ github.head_ref }}',
+    '${{ secrets.TOKEN }}',
+  ])('rejects the expression %s inside run', (expression) => {
+    expect(rules(workflow({ steps: `      - run: pnpm check ${expression}` }))).toContain(
+      'event-interpolation',
+    );
+  });
+
+  it('rejects checkout without persist-credentials: false', () => {
+    expect(rules(workflow({ steps: `      - uses: actions/checkout@${SHA}` }))).toEqual([
+      'persisted-credentials',
+    ]);
+  });
+
+  it('names the job and the file in each issue', () => {
+    expect(checkWorkflow(workflow({ steps: '      - run: npm test' }), 'ci.yml')).toEqual([
+      { file: 'ci.yml', job: 'check', rule: 'non-portable-run', detail: 'npm test' },
+    ]);
+  });
+});
+
+describe('repository workflows', () => {
+  const dir = join(ROOT, '.github', 'workflows');
+  const files = existsSync(dir) ? readdirSync(dir).filter((file) => /\.ya?ml$/.test(file)) : [];
+
+  it('exist', () => {
+    expect(files.length).toBeGreaterThan(0);
+  });
+
+  it.each(files)('%s has no issues', (file) => {
+    expect(checkWorkflow(readFileSync(join(dir, file), 'utf8'), file)).toEqual([]);
+  });
+});

@@ -2,9 +2,8 @@
 # Image d'une app Node du dépôt (core, worker) : Node exécute directement les sources
 # TypeScript (effacement natif des types), sans compilation. Construire depuis la racine :
 #   docker build -f infra/docker/node-app.Dockerfile --build-arg APP=core .
-ARG NODE_IMAGE=node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
 
-FROM ${NODE_IMAGE} AS deps
+FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS deps
 ARG APP
 WORKDIR /app
 RUN corepack enable
@@ -15,7 +14,7 @@ RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     test -n "${APP}" \
  && pnpm install --frozen-lockfile --prod --filter-prod "@newgate/${APP}..." --config.package-import-method=copy
 
-FROM ${NODE_IMAGE}
+FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
 ARG APP
 ENV NODE_ENV=production \
     NEWGATE_APP=${APP}
