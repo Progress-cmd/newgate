@@ -20,10 +20,11 @@
     "licenses:check": "tsx tools/licenses/cli.ts",
     "security": "bash tools/security/scan.sh",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm boundaries && pnpm licenses:check && pnpm security && pnpm test",
-    "dev:infra": "docker compose -f infra/compose/dev.yml up -d --wait && pnpm db:bootstrap && tsx tools/devstack/export-ca.ts",
+    "dev:infra": "docker compose -f infra/compose/dev.yml up -d --wait && pnpm db:bootstrap && pnpm db:migrate && tsx tools/devstack/export-ca.ts",
     "dev:infra:down": "docker compose -f infra/compose/dev.yml down",
     "dev:infra:check": "tsx tools/devstack/smoke.ts",
-    "db:bootstrap": "tsx tools/devstack/bootstrap.ts"
+    "db:bootstrap": "tsx tools/devstack/bootstrap.ts",
+    "db:migrate": "tsx tools/devstack/migrate.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

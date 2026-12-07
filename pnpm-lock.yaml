@@ -381,6 +381,15 @@ importers:
       '@aws-sdk/client-s3':
         specifier: 3.1185.0
         version: 3.1185.0
+      '@newgate/module-authz':
+        specifier: workspace:*
+        version: link:../modules/authz
+      '@newgate/module-identity':
+        specifier: workspace:*
+        version: link:../modules/identity
+      '@newgate/module-tenancy':
+        specifier: workspace:*
+        version: link:../modules/tenancy
       '@newgate/platform':
         specifier: workspace:*
         version: link:../packages/platform

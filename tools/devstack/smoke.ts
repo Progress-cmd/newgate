@@ -11,7 +11,9 @@ import {
 } from '@aws-sdk/client-s3';
 import pg from 'pg';
 import { Agent, fetch } from 'undici';
+import { databaseInvariantViolations } from '@newgate/platform';
 import { type Check, runChecks } from './checks.ts';
+import { CORE_MODULES } from './modules.ts';
 import { caddyRootCa, dev, localhostLookup, postgresUrl, publicUrl } from './dev-env.ts';
 
 const REALM_ISSUER = publicUrl('auth', '/realms/newgate');
@@ -143,6 +145,26 @@ const checks: Check[] = [
       withOwner(async (c) => {
         const { rowCount } = await c.query(`select 1 from pg_database where datname = 'keycloak'`);
         if (rowCount !== 1) throw new Error('base keycloak absente');
+      }),
+  },
+  {
+    name: 'postgres: modules provisioned and migrated',
+    run: () =>
+      withOwner(async (c) => {
+        const { rows } = await c.query<{ missing: string[] }>(
+          `select array(
+             select x from unnest($1::text[]) x
+              where not exists (select 1 from pg_namespace where nspname = x)
+                 or not exists (select 1 from pg_roles where rolname = 'ng_' || x)
+                 or not exists (select 1 from pg_roles where rolname = 'ngr_' || x)
+           ) as missing`,
+          [CORE_MODULES.map((m) => m.module)],
+        );
+        const missing = rows[0]?.missing ?? [];
+        if (missing.length > 0)
+          throw new Error(`modules absents : ${missing.join(', ')} (pnpm db:migrate)`);
+        const violations = await databaseInvariantViolations(c);
+        if (violations.length > 0) throw new Error(`état refusé : ${violations.join(', ')}`);
       }),
   },
   {

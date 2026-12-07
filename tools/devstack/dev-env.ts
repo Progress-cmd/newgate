@@ -30,6 +30,11 @@ export const dev = {
   s3: { accessKey: 'newgate-dev', secretKey: 'dev-s3-secret-key' },
 } as const;
 
+/** Mots de passe de développement des rôles d'un module (ng_<module> et ngr_<module>). */
+export function modulePasswords(module: string): { password: string; relayPassword: string } {
+  return { password: `dev-ng-${module}-password`, relayPassword: `dev-ngr-${module}-password` };
+}
+
 export function postgresUrl(user: string, password: string): string {
   const { host, port, database } = dev.postgres;
   return `postgres://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${host}:${String(port)}/${database}`;
