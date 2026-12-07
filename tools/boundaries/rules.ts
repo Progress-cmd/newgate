@@ -78,7 +78,8 @@ export function buildRuleSet(layers: Readonly<Record<string, number>>): IForbidd
     {
       name: 'web-not-backend',
       severity: 'error',
-      from: { path: '^apps/web/' },
+      comment: "L'interface web et son design system ne dépendent que de l'API HTTP",
+      from: { path: '^(apps/web|packages/ui)/' },
       to: { path: '^(modules/|packages/platform/)' },
     },
     {

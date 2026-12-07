@@ -1,0 +1,8 @@
+{
+  "extends": "@newgate/config/tsconfig.web.json",
+  "compilerOptions": {
+    // node : les tests lisent tokens.css sur le disque.
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "vitest.config.ts"]
+}

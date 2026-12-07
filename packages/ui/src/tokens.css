@@ -1,0 +1,55 @@
+/*
+ * Jetons du design system NewGate : la seule source des couleurs, espacements,
+ * rayons et typographies. Contraste vérifié par tokens.test.ts (WCAG 2.2 AA).
+ */
+:root {
+  color-scheme: light dark;
+
+  --ng-color-bg: #ffffff;
+  --ng-color-surface: #f4f5f7;
+  --ng-color-text: #1a1d23;
+  --ng-color-text-muted: #545a65;
+  --ng-color-border: #c4c9d1;
+  --ng-color-accent: #1f5fbf;
+  --ng-color-accent-text: #ffffff;
+  --ng-color-focus: #1f5fbf;
+  --ng-color-danger: #b42318;
+  --ng-color-danger-text: #b42318;
+
+  --ng-space-1: 0.25rem;
+  --ng-space-2: 0.5rem;
+  --ng-space-3: 0.75rem;
+  --ng-space-4: 1rem;
+  --ng-space-5: 1.5rem;
+  --ng-space-6: 2rem;
+  --ng-space-7: 3rem;
+  --ng-space-8: 4rem;
+
+  --ng-radius-sm: 0.25rem;
+  --ng-radius-md: 0.5rem;
+
+  /* Police système : rien n'est téléchargé. */
+  --ng-font-sans:
+    system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'Liberation Sans', sans-serif;
+  --ng-font-mono: ui-monospace, 'Cascadia Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace;
+
+  --ng-text-sm: 0.875rem;
+  --ng-text-md: 1rem;
+  --ng-text-lg: 1.25rem;
+  --ng-text-xl: 1.75rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ng-color-bg: #14161a;
+    --ng-color-surface: #1e2127;
+    --ng-color-text: #eceef2;
+    --ng-color-text-muted: #a8aeb9;
+    --ng-color-border: #3d424c;
+    --ng-color-accent: #7fb0ff;
+    --ng-color-accent-text: #0d1220;
+    --ng-color-focus: #7fb0ff;
+    --ng-color-danger: #ff8a80;
+    --ng-color-danger-text: #ff8a80;
+  }
+}

@@ -16,6 +16,7 @@ describe('module boundaries', () => {
     ['domain-npm', ['domain-purity']],
     ['package-to-module', ['packages-not-modules']],
     ['web-to-backend', ['web-not-backend']],
+    ['ui-to-backend', ['web-not-backend']],
   ])('fixture %s reports %j', async (fixture, expected) => {
     const dir = join(fixtures, fixture);
     expect(existsSync(dir)).toBe(true);
