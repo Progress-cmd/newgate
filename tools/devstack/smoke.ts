@@ -212,6 +212,21 @@ const checks: Check[] = [
     },
   },
   {
+    name: 'caddy: /api is routed to core',
+    run: async () => {
+      // core lancé (pnpm dev:core) → 401 de core ; arrêté → 503 de Caddy. Jamais la page de l'interface.
+      const response = await fetch(publicUrl('', '/api/v1/me'), { dispatcher: httpsAgent() });
+      const type = response.headers.get('content-type') ?? '';
+      const body = await response.text();
+      if (![401, 503].includes(response.status) || !type.startsWith('application/problem+json')) {
+        throw new Error(`HTTP ${String(response.status)} ${type} ${body.slice(0, 120)}`);
+      }
+      if (response.headers.get('cache-control') !== 'no-store') {
+        throw new Error('réponse de /api sans cache-control: no-store');
+      }
+    },
+  },
+  {
     name: 'mailpit: /api/v1/info',
     run: async () => {
       const info = JSON.parse(await getText(publicUrl('mail', '/api/v1/info'))) as {

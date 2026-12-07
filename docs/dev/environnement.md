@@ -7,6 +7,8 @@ La pile locale fait tourner les services tiers de NewGate (base de données, cac
 - Docker avec Compose v2 ou plus récent (`docker compose version`).
 - Node.js 24 et pnpm (`corepack enable`), puis `pnpm install` à la racine.
 - Le port 443 libre sur `127.0.0.1`. Sinon, choisir un autre port : `export NEWGATE_HTTPS_PORT=8443` avant toutes les commandes ci-dessous. Les URL deviennent alors `https://newgate.localhost:8443`, etc.
+- Les ports `127.0.0.1` 2019 (administration de Caddy), 3000 (`core`), 5173 (Vite), 18080 (Keycloak), 18025 (Mailpit) et 18333 (S3) libres.
+- **Réseau hôte de Docker** : Caddy tourne en `network_mode: host` pour joindre `core` et Vite, lancés sur l'hôte (D-39). C'est natif sous Linux. Sous Docker Desktop (macOS, Windows), l'activer dans Settings → Resources → Network → « Enable host networking ».
 
 ## Commandes
 
@@ -20,6 +22,7 @@ La pile locale fait tourner les services tiers de NewGate (base de données, cac
 | `pnpm db:seed` | Crée le tenant de chaque organisation de démonstration et écrit son identifiant dans l'attribut `newgate_tenant_id` de ses membres. Idempotent. |
 | `pnpm dev:core` | Lance l'API (`apps/core`) sur `http://127.0.0.1:3000`, rechargée à chaque modification. |
 | `pnpm dev:worker` | Lance le worker (`apps/worker`), qui lit l'outbox de chaque module. |
+| `pnpm dev:web` | Lance l'interface web (`apps/web`, Vite) sur `127.0.0.1:5173`, servie par Caddy sur `https://newgate.localhost`, avec rechargement à chaud. |
 | `pnpm dev:realm:reset` | Supprime le realm `newgate`, redémarre Keycloak (qui réimporte `realm-newgate.json`), puis relance `pnpm db:seed`. Les autres données sont conservées. |
 
 ### Remise à zéro
@@ -38,7 +41,7 @@ Keycloak n'importe `infra/services/keycloak/realm-newgate.json` que si le realm 
 
 | Service | URL ou adresse | Rôle |
 |---|---|---|
-| Page d'attente | https://newgate.localhost | Remplacée par l'interface web en phase 0.5 |
+| Interface web et API | https://newgate.localhost | `/api/*` → `core` (`127.0.0.1:3000`), le reste → Vite (`127.0.0.1:5173`). Si Vite est arrêté : page d'attente. Si `core` est arrêté : `/api/*` répond 503 en `application/problem+json` |
 | Keycloak | https://auth.newgate.localhost | Identité (OIDC), realm `newgate` |
 | Mailpit | https://mail.newgate.localhost | Boîte de réception de tous les courriels envoyés en développement |
 | S3 (SeaweedFS) | https://s3.newgate.localhost | Stockage objet, en adressage par chemin (`forcePathStyle`) |
@@ -46,7 +49,7 @@ Keycloak n'importe `infra/services/keycloak/realm-newgate.json` que si le realm 
 | Valkey | `127.0.0.1:63790` | Cache, files, verrous |
 | SMTP (Mailpit) | `127.0.0.1:1025` | Envoi de courriels de test |
 
-Les ports ne sont ouverts que sur `127.0.0.1`. Il n'y a pas de port 80 : tout passe en HTTPS.
+Les ports ne sont ouverts que sur `127.0.0.1`. Il n'y a pas de port 80 : tout passe en HTTPS. Keycloak, Mailpit et SeaweedFS sont aussi publiés en HTTP sur `127.0.0.1:18080`, `:18025` et `:18333` : ce sont les amonts de Caddy. Passer par les URL `https://` ci-dessus, seules connues de Keycloak et des clients OIDC.
 
 ## Identifiants de développement
 
@@ -96,7 +99,7 @@ TOKEN=$(curl -s --cacert infra/compose/.local/caddy-root.crt \
 curl -s -H "authorization: Bearer $TOKEN" http://127.0.0.1:3000/api/v1/me
 ```
 
-Le jeton expire après 5 minutes. La description OpenAPI de l'API est sur `http://127.0.0.1:3000/api/v1/openapi.json`. En 0.4, l'API n'est pas encore servie par Caddy : elle le sera en 0.5, avec l'interface web.
+Le jeton expire après 5 minutes. La description OpenAPI de l'API est sur `http://127.0.0.1:3000/api/v1/openapi.json`. L'API est aussi servie par Caddy, sur `https://newgate.localhost/api/v1/…`, comme le voit l'interface web.
 
 ## Faire confiance à la CA de Caddy dans le navigateur
 
@@ -129,4 +132,6 @@ curl --cacert infra/compose/.local/caddy-root.crt \
 
 **Après un changement de branche git, la page d'attente renvoie 404 ou Caddy est « unhealthy ».** Le changement de branche a supprimé puis recréé un dossier monté dans un conteneur (`infra/services/...`), qui reste attaché à l'ancien. Recréer les conteneurs : `docker compose -f infra/compose/dev.yml up -d --wait --force-recreate`.
 
-**Le port 443 est déjà pris.** Utiliser `NEWGATE_HTTPS_PORT` (voir Prérequis). Note : le client `newgate-web` n'accepte que les redirections vers `https://newgate.localhost/*`, sans port. Il faudra l'adapter le jour où l'interface web (phase 0.5) tournera sur un autre port.
+**Le port 443 est déjà pris.** Utiliser `NEWGATE_HTTPS_PORT` (voir Prérequis). Limite : le client `newgate-web` n'accepte que les redirections vers `https://newgate.localhost/*`, sans port. Pour se connecter à l'interface web sur un autre port, ajouter l'URL avec ce port aux `redirectUris`, `webOrigins` et `post.logout.redirect.uris` de `newgate-web` dans `realm-newgate.json`, puis `pnpm dev:realm:reset`.
+
+**Après le passage à la phase 0.5, Caddy ne démarre pas ou un port est pris.** Caddy est désormais en réseau hôte : recréer la pile (`docker compose -f infra/compose/dev.yml up -d --wait --force-recreate`), puis vérifier qu'aucun autre programme n'écoute sur les ports listés dans les prérequis (`ss -ltnp`).
