@@ -16,6 +16,16 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - `pnpm e2e` : 9 parcours Playwright (connexion d'Alice et de Bob, jetons hors du stockage, rechargement, langue, clavier seul jusqu'à la déconnexion, retour d'erreur, page source), axe sans violation, échec sur toute violation de CSP.
 - Modèle de menace : `docs/securite/interface-web.md`.
 - `.env` local (ignoré par git) avec les identifiants de la pile de dev, à la demande de Francis.
+- Revue finale de la branche, correctifs :
+  - session refusée ou expirée : état terminal (jetons et minuteurs oubliés). Avant, le shell revenait toutes les 4 minutes pour un compte que l'API refuse ; message distinct « compte non autorisé » ;
+  - renouvellement unique : deux 401 simultanés ne présentent plus deux fois le même jeton de rafraîchissement (refusé par la rotation) ;
+  - stockage du navigateur bloqué : repli en mémoire au lieu d'une page blanche ;
+  - élément de menu actif en couleurs d'accent (focus visible) ;
+  - Radix sans exception au délai de publication de pnpm (voir Appris) ;
+  - arrêt clair des E2E si `pnpm dev:web` occupe le port 5173.
+
+  Huit points mineurs reportés (voir Reste à faire).
+- Limite : après ces correctifs, `pnpm e2e` n'a pas été relancé sur la version construite, car le port 5173 était occupé par `pnpm dev:web`. Les parcours de connexion passent contre le serveur de dev avec le code corrigé, et `pnpm check` est vert. À relancer : arrêter `pnpm dev:web`, puis `pnpm e2e`.
 
 **Appris**
 - La sonde `new Function` de Zod 4 déclenche une violation de CSP même rattrapée : `z.config({ jitless: true })`.
@@ -23,13 +33,23 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Avec les organisations activées, Keycloak demande l'identifiant puis le mot de passe sur deux écrans.
 - `eslint-plugin-jsx-a11y` 6.10 fonctionne avec ESLint 10 malgré sa dépendance paire (vérifié par une sonde).
 - pnpm 12 demande l'autorisation d'installer les « skills » d'agent livrées par certains paquets (`@tanstack/react-router`) : refusée.
+- `pnpm add paquet@version` avec une version plus jeune que le délai minimal (24 h) l'ajoute **sans prévenir** à `minimumReleaseAgeExclude`. Relire `pnpm-workspace.yaml` après chaque ajout ; préférer une version plus ancienne.
+- Une interception Playwright (`context.route`) casse les appels de la page vers Keycloak (certificat de dev) : pas de contournement possible par ce moyen.
 
 **Reste à faire**
 1. Phase 0.6 : CI/CD (dont `pnpm e2e`), dépôt GitHub (+ Codeberg), images signées, SBOM, en-têtes de production par Caddy (CSP stricte), limitation de débit (A1).
 2. URL du dépôt public dans `VITE_NEWGATE_SOURCE_URL` dès sa création.
 3. Faire valider les valeurs des offres (agent `produit`).
 4. BFF (W1) à réexaminer avant l'ouverture publique.
-5. Points mineurs reportés des revues 0.4 et 0.5.
+5. Points mineurs reportés des revues 0.4 et 0.5. Pour 0.5 :
+   - E2E de déconnexion : attendre la requête `end_session` avant le rechargement ;
+   - aucun écouteur `accessTokenExpired` (W4) ;
+   - erreur de `signoutRedirect` (et de `signinRedirect`) non rattrapée ;
+   - lien `<noscript>` circulaire vers `/source`, phrase anglaise sans `lang="en"` ;
+   - `completeLogin` modifie l'URL hors de l'historique du routeur ;
+   - `build.test.ts` code en dur l'émetteur ;
+   - `NEWGATE_HTTPS_PORT` ≠ 443 incomplet (émetteur `VITE_`, URL Playwright) ;
+   - classement `invalid_state` dépendant du texte des erreurs d'`oidc-client-ts`.
 
 ---
 
