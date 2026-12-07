@@ -8,6 +8,7 @@ Stack : TypeScript 6.0 partout (Node ≥ 22.12, cible 24, pnpm, Turborepo, React
 1. `docs/notes/journal.md` : où on en est, ce qui reste à faire.
 2. `docs/decisions.md` : décisions prises ou en attente. **Ne pas aller contre une décision acceptée** ; proposer une nouvelle décision si nécessaire.
 3. Selon la tâche : `docs/01-etude-technique.md` (pourquoi) et `docs/02-architecture.md` (comment c'est rangé).
+4. **Avant d'attaquer une phase ou un gros chantier**, rappeler à Francis en quelques lignes ce qui va être fait (étapes, agents, ce qu'il aura à valider), puis attendre son feu vert.
 
 ## À faire en fin de session
 - Ajouter une entrée en haut de `docs/notes/journal.md` (fait / appris / reste).
