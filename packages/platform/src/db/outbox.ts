@@ -77,9 +77,22 @@ interface OutboxRow {
 }
 
 /** Relais de l'outbox d'un module, connecté avec le rôle ngr_<module> (utilisé par le worker). */
-export function createOutboxRelay(opts: { module: string; connectionString: string }): OutboxRelay {
+export function createOutboxRelay(opts: {
+  module: string;
+  connectionString: string;
+  /** Délai d'établissement d'une connexion. Défaut : 5000 ms. */
+  connectionTimeoutMillis?: number;
+  /** Délai maximal d'une requête du relais. Défaut : 30000 ms. */
+  queryTimeoutMillis?: number;
+}): OutboxRelay {
   const table = `${escapeIdentifier(moduleSchema(opts.module))}.outbox`;
-  const pool = new pg.Pool({ connectionString: opts.connectionString, max: 2 });
+  // Délais explicites : une base qui ne répond pas ne doit pas bloquer le worker sur les autres modules.
+  const pool = new pg.Pool({
+    connectionString: opts.connectionString,
+    max: 2,
+    connectionTimeoutMillis: opts.connectionTimeoutMillis ?? 5000,
+    query_timeout: opts.queryTimeoutMillis ?? 30_000,
+  });
   pool.on('error', () => {
     // Connexion inactive coupée : le pool en ouvrira une autre.
   });

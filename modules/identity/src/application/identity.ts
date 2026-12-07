@@ -80,7 +80,12 @@ export interface IdentityApi {
 const createUserSchema = z
   .object({
     keycloakSub: z.string().min(1).max(255),
-    email: z.email().max(320),
+    // Aussi permissif que Keycloak (IDN, « a&b@… ») : l'adresse vient du jeton, pas d'un formulaire.
+    email: z
+      .string()
+      .trim()
+      .max(320)
+      .regex(/^[^\s@]+@[^\s@]+$/),
     displayName: z.string().trim().min(1).max(200),
   })
   .strict();
@@ -141,6 +146,13 @@ export function createIdentityModule(deps: {
         await tx.execute(
           sql`select pg_advisory_xact_lock(hashtext('identity.users'), hashtext(${id}))`,
         );
+        // Compte déjà créé (première requête concurrente) : signalé avant le comptage des membres,
+        // sinon un tenant plein répondrait « limite atteinte » à son propre membre.
+        const [already] = await tx
+          .select({ userId: users.userId })
+          .from(users)
+          .where(eq(users.keycloakSub, data.keycloakSub));
+        if (already !== undefined) throw new DuplicateUserError();
         const [active] = await tx
           .select({ n: count() })
           .from(users)

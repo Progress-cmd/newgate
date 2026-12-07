@@ -22,6 +22,7 @@ import {
   startModuleTestDatabase,
   type ModuleTestDatabase,
 } from '@newgate/platform/testing';
+import { createServer, type AddressInfo } from 'node:net';
 import { Writable } from 'node:stream';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createWorker } from '../src/worker.ts';
@@ -31,7 +32,7 @@ let tenancy: TenancyApi;
 let identity: IdentityApi;
 let logs: string[];
 
-const silent = createLogger({ name: 'worker-test', level: 'silent' });
+const silent_ = createLogger({ name: 'worker-test', level: 'silent' });
 
 function capturingLogger() {
   logs = [];
@@ -75,7 +76,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   // Chaque test part d'outbox vides.
-  const drain = createWorker({ sources: sources(), handlers: {}, logger: silent });
+  const drain = createWorker({ sources: sources(), handlers: {}, logger: silent_ });
   while ((await drain.runOnce()).delivered > 0) {
     /* vide */
   }
@@ -96,7 +97,7 @@ describe('createWorker', () => {
       'tenancy.tenant.created': [record],
       'identity.user.created': [record],
     };
-    const worker = createWorker({ sources: sources(), handlers, logger: silent });
+    const worker = createWorker({ sources: sources(), handlers, logger: silent_ });
     expect(await worker.runOnce()).toEqual({ delivered: 4, failed: 0 });
     expect(seen.sort()).toEqual(
       [
@@ -111,7 +112,7 @@ describe('createWorker', () => {
 
   it('acknowledges events without handlers', async () => {
     await newTenant('lonely');
-    const worker = createWorker({ sources: sources(), handlers: {}, logger: silent });
+    const worker = createWorker({ sources: sources(), handlers: {}, logger: silent_ });
     expect(await worker.runOnce()).toEqual({ delivered: 1, failed: 0 });
     expect(await worker.runOnce()).toEqual({ delivered: 0, failed: 0 });
   });
@@ -134,7 +135,7 @@ describe('createWorker', () => {
         },
       ],
     };
-    const worker = createWorker({ sources: sources(), handlers, logger: silent, leaseSeconds: 1 });
+    const worker = createWorker({ sources: sources(), handlers, logger: silent_, leaseSeconds: 1 });
     expect(await worker.runOnce()).toEqual({ delivered: 1, failed: 1 });
     expect(await worker.runOnce()).toEqual({ delivered: 0, failed: 0 });
     await new Promise((r) => setTimeout(r, 1100));
@@ -161,6 +162,36 @@ describe('createWorker', () => {
     expect(logs.join('')).toContain('"module":"identity"');
   });
 
+  it('a module that never answers does not block the others', async () => {
+    await newTenant('patient');
+    const silent = createServer(() => {
+      /* accepte la connexion, ne répond jamais */
+    });
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
+    const { port } = silent.address() as AddressInfo;
+    const stuck = createOutboxRelay({
+      module: 'identity',
+      connectionString: `postgres://ngr_identity:x@127.0.0.1:${String(port)}/newgate`,
+      connectionTimeoutMillis: 300,
+    });
+    const worker = createWorker({
+      sources: [
+        { module: 'identity', relay: stuck },
+        { module: 'tenancy', relay: mdb.openRelay('tenancy') },
+      ],
+      handlers: {},
+      logger: silent_,
+    });
+    const started = Date.now();
+    try {
+      expect(await worker.runOnce()).toEqual({ delivered: 1, failed: 0 });
+      expect(Date.now() - started).toBeLessThan(3000);
+    } finally {
+      await stuck.close();
+      silent.close();
+    }
+  });
+
   it('logs failures without payload', async () => {
     const T = await newTenant('T');
     const user = await identity.createUser(T, {
@@ -182,7 +213,7 @@ describe('createWorker', () => {
   });
 
   it('run stops on abort', async () => {
-    const worker = createWorker({ sources: sources(), handlers: {}, logger: silent });
+    const worker = createWorker({ sources: sources(), handlers: {}, logger: silent_ });
     const controller = new AbortController();
     const running = worker.run({ signal: controller.signal, pollMs: 5000 });
     await new Promise((r) => setTimeout(r, 100));

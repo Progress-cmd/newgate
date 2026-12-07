@@ -176,6 +176,40 @@ describe('GET /api/v1/me', () => {
     expect(new Set(results.map((r) => r.body.user.id)).size).toBe(1);
   });
 
+  it('concurrent first calls on a personal tenant create one user', async () => {
+    const tenancy = modules.tenancy;
+    if (tenancy === undefined) throw new Error('tenancy absent');
+    const solo = (await tenancy.createTenant({ kind: 'personal', name: 'Solo', planId: 'free' }))
+      .tenantId;
+    const t = await token({ sub: newId(), tenant: solo, email: 'solo@perso.test' });
+    const results = await Promise.all(Array.from({ length: 5 }, () => me(t)));
+    expect(results.map((r) => r.res.statusCode)).toEqual([200, 200, 200, 200, 200]);
+    expect(new Set(results.map((r) => r.body.user.id)).size).toBe(1);
+  });
+
+  it('profiles Keycloak accepts never cause a 500', async () => {
+    const long = await me(
+      await token({ sub: newId(), tenant: A, email: 'long@acme.test', name: 'N'.repeat(300) }),
+    );
+    expect(long.res.statusCode).toBe(200);
+    expect(long.body.user.displayName).toHaveLength(200);
+    const blank = await me(
+      await token({ sub: newId(), tenant: A, email: 'blank@acme.test', name: '   ' }),
+    );
+    expect(blank.res.statusCode).toBe(200);
+    expect(blank.body.user.displayName).toBe('blank@acme.test');
+    const idn = await me(await token({ sub: newId(), tenant: A, email: 'jose@exämple.test' }));
+    expect(idn.res.statusCode).toBe(200);
+  });
+
+  it('an unusable profile is a 403 problem, not a 500', async () => {
+    const { res, body } = await me(
+      await token({ sub: newId(), tenant: A, email: `${'x'.repeat(330)}@acme.test` }),
+    );
+    expect(res.statusCode).toBe(403);
+    expect(body.type).toBe('/problems/invalid-profile');
+  });
+
   it('responses carry x-request-id and cache-control no-store', async () => {
     const { res } = await me(await token({ sub: newId(), tenant: A, email: 'heidi@acme.test' }));
     expect(res.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);

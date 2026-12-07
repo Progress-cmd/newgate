@@ -33,6 +33,7 @@ Le refus est toujours la même réponse : 401, `WWW-Authenticate: Bearer realm="
 ## Routes
 
 - Toute route sous `/api/v1` exige un jeton. Une route publique doit le déclarer (`config.public`) : un oubli ferme la route au lieu de l'ouvrir. Aujourd'hui, seule `/api/v1/openapi.json` est publique.
+- Le profil tiré du jeton est accepté tel que Keycloak l'accepte (adresses IDN ou avec `&`, `=`) ; le nom affiché est nettoyé et tronqué à 200 caractères. Un profil vraiment inutilisable (e-mail de plus de 320 caractères) donne 403 `invalid-profile`, jamais une 500.
 - Entrées et sorties passent par des schémas Zod. La sortie ne contient que les champs du schéma : `GET /me` ne renvoie ni `keycloakSub` ni le nom d'offre (D-21).
 - Erreurs au format RFC 9457 :
   - validation : chemin et code de chaque problème, jamais la valeur reçue ;
@@ -50,7 +51,7 @@ Le refus est toujours la même réponse : 401, `WWW-Authenticate: Bearer realm="
 ## Worker
 
 - Connexion par module avec le rôle relais `ngr_<module>`, limité à la table `outbox` (D-31).
-- Un gestionnaire en échec laisse l'événement, qui revient après le bail ; les autres événements du lot sont acquittés. Une base de module inaccessible n'arrête pas les autres.
+- Un gestionnaire en échec laisse l'événement, qui revient après le bail ; les autres événements du lot sont acquittés. Une base de module inaccessible n'arrête pas les autres : délai de connexion de 5 s et délai de requête de 30 s sur chaque relais, testés avec un serveur qui accepte la connexion sans jamais répondre. Les pools des modules dans `core` ont le même délai de connexion (`/health/ready` répond 503 au lieu de rester bloqué).
 - Livraison au moins une fois : un gestionnaire doit être idempotent.
 
 ## Points ouverts

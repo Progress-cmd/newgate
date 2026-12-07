@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
 import pg from 'pg';
+import { createServer, type AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { migrateModule } from './migrate.ts';
 import {
@@ -316,5 +317,26 @@ describe('createModuleDatabase.ping', () => {
     const m = open(1);
     await m.close();
     await expect(m.ping()).rejects.toThrow();
+  });
+
+  it('ping fails fast on a server that never answers', async () => {
+    const silent = createServer(() => {
+      /* accepte la connexion, ne répond jamais */
+    });
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
+    const { port } = silent.address() as AddressInfo;
+    const m = createModuleDatabase({
+      module: 'alpha',
+      connectionString: `postgres://ng_alpha:x@127.0.0.1:${String(port)}/newgate`,
+      connectionTimeoutMillis: 300,
+    });
+    const started = Date.now();
+    try {
+      await expect(m.ping()).rejects.toThrow();
+      expect(Date.now() - started).toBeLessThan(2000);
+    } finally {
+      await m.close();
+      silent.close();
+    }
   });
 });

@@ -14,6 +14,12 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - `apps/worker` : relais par module, gestionnaires par type d'événement, nouvelle tentative après le bail, arrêt propre.
 - Keycloak : attribut `newgate_tenant_id` réservé aux administrateurs, mappers `tenant_id` et audience `newgate-api`. `pnpm db:seed`, `pnpm dev:realm:reset`, `pnpm dev:core`, `pnpm dev:worker`. `dev:infra:check` passe à 16 vérifications, dont `/me` de bout en bout pour Alice et Bob.
 - Modèle de menace de l'API : `docs/securite/api-core.md`.
+- Revue finale de la branche, trois correctifs :
+  - premières requêtes simultanées sur un tenant personnel : plus de 403 « limite de membres » pour son propre propriétaire ;
+  - profil Keycloak hors des limites de `identity` (nom long ou vide, e-mail IDN) : plus d'erreur 500 ;
+  - délais de connexion et de requête sur les pools : une base qui ne répond pas ne bloque plus le worker ni `/health/ready`.
+
+  Sept points mineurs reportés.
 
 **Appris**
 - Dans Keycloak, la recherche `exact` des organisations porte sur le nom, pas sur l'alias.

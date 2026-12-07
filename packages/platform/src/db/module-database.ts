@@ -102,6 +102,8 @@ export function createModuleDatabase(opts: {
   connectionString: string;
   poolSize?: number;
   logger?: Logger;
+  /** Délai d'obtention d'une connexion (établissement ou attente du pool). Défaut : 5000 ms. */
+  connectionTimeoutMillis?: number;
 }): ModuleDatabase {
   assertModuleName(opts.module);
   const logger = opts.logger ?? createLogger({ name: `db:${opts.module}` });
@@ -109,6 +111,8 @@ export function createModuleDatabase(opts: {
     connectionString: opts.connectionString,
     max: opts.poolSize ?? 5,
     application_name: `newgate:${opts.module}`,
+    // Sans délai, un serveur qui ne répond pas bloquerait l'appelant indéfiniment (pg : infini par défaut).
+    connectionTimeoutMillis: opts.connectionTimeoutMillis ?? 5000,
   });
   // Connexion inactive coupée (redémarrage, bascule, délai) : pg-pool la retire et émet 'error'.
   // Sans écouteur, l'événement ferait planter le processus entier.

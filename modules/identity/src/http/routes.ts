@@ -3,7 +3,7 @@ import type {} from '@fastify/swagger'; // champs OpenAPI des schémas de route 
 import { entitlementsSchema, TENANT_KINDS, type TenancyApi } from '@newgate/module-tenancy';
 import { type AnyFastifyInstance, ProblemError, requireAuth } from '@newgate/platform/http';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
-import { z } from 'zod';
+import { z, ZodError } from 'zod';
 import {
   DuplicateUserError,
   type IdentityApi,
@@ -16,6 +16,17 @@ const meResponse = z.object({
   tenant: z.object({ id: z.uuid(), name: z.string(), kind: z.enum(TENANT_KINDS) }),
   entitlements: entitlementsSchema,
 });
+
+const DISPLAY_NAME_MAX = 200;
+
+/** Nom affiché tiré du jeton : espaces retirés, e-mail à défaut, tronqué sans couper un caractère. */
+function displayNameFrom(name: string | null, email: string): string {
+  const base = (name ?? '').trim() || email;
+  if (base.length <= DISPLAY_NAME_MAX) return base;
+  let cut = base.slice(0, DISPLAY_NAME_MAX);
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+  return cut.trimEnd();
+}
 
 export function registerIdentityRoutes(
   app: AnyFastifyInstance,
@@ -49,7 +60,7 @@ export function registerIdentityRoutes(
         user = await identity.ensureUser(auth.tenantId, {
           keycloakSub: auth.subject,
           email: auth.email,
-          displayName: auth.name ?? auth.email,
+          displayName: displayNameFrom(auth.name, auth.email),
         });
       } catch (error) {
         if (error instanceof MemberLimitReachedError) {
@@ -57,6 +68,14 @@ export function registerIdentityRoutes(
             status: 403,
             slug: 'member-limit-reached',
             title: 'Nombre maximal de membres atteint',
+          });
+        }
+        if (error instanceof ZodError) {
+          // Profil Keycloak inutilisable (e-mail trop long…) : refus explicite plutôt qu'une 500.
+          throw new ProblemError({
+            status: 403,
+            slug: 'invalid-profile',
+            title: 'Profil du compte incomplet ou invalide',
           });
         }
         if (error instanceof DuplicateUserError) {

@@ -158,4 +158,22 @@ describe('identity.ensureUser', () => {
       MemberLimitReachedError,
     );
   });
+
+  it('ensureUser is safe under concurrency on a personal tenant', async () => {
+    const solo = parseTenantId(
+      (await tenancy.createTenant({ kind: 'personal', name: 'race', planId: 'free' })).tenantId,
+    );
+    const input = user('owner@perso.test');
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => identity.ensureUser(solo, input)),
+    );
+    expect(new Set(results.map((u) => u.userId)).size).toBe(1);
+  });
+
+  it.each(['a&b@acme.test', 'x=y@acme.test', 'user@exämple.test'])(
+    'accepts the address %s, as Keycloak does',
+    async (email) => {
+      await expect(identity.ensureUser(A, user(email))).resolves.toMatchObject({ email });
+    },
+  );
 });
