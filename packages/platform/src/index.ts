@@ -8,3 +8,6 @@ export {
 } from './db/identifiers.ts';
 export { provisionModule } from './db/provision.ts';
 export { MigrationChecksumError, migrateModule } from './db/migrate.ts';
+export { createModuleDatabase, type ModuleDatabase } from './db/module-database.ts';
+export { TENANT_PREDICATE, tenantIsolationSql } from './db/rls.ts';
+export { InvalidTenantIdError, parseTenantId, type TenantId } from './db/tenant.ts';

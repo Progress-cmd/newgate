@@ -1,0 +1,176 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { startPostgres, type TestPostgres } from '@newgate/testing';
+import { sql } from 'drizzle-orm';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { migrateModule } from './migrate.ts';
+import { createModuleDatabase, type ModuleDatabase } from './module-database.ts';
+import { provisionModule } from './provision.ts';
+import { tenantIsolationSql } from './rls.ts';
+import { InvalidTenantIdError, parseTenantId, type TenantId } from './tenant.ts';
+
+const PASSWORD = 'pw-alpha';
+let db: TestPostgres;
+let admin: pg.Pool;
+let migrations: string;
+const A = parseTenantId(randomUUID());
+const B = parseTenantId(randomUUID());
+
+beforeAll(async () => {
+  db = await startPostgres();
+  admin = new pg.Pool({ connectionString: db.adminUrl });
+  migrations = mkdtempSync(join(tmpdir(), 'ng-rls-'));
+  writeFileSync(
+    join(migrations, '0001_notes.sql'),
+    `create table notes (
+       id uuid primary key default uuidv7(),
+       tenant_id uuid not null,
+       body text not null
+     );
+     ${tenantIsolationSql('alpha.notes')}`,
+  );
+  await provisionModule(admin, { module: 'alpha', password: PASSWORD });
+  await migrateModule(admin, { module: 'alpha', migrationsDir: migrations });
+});
+
+afterAll(async () => {
+  await admin.end();
+  await db.stop();
+  rmSync(migrations, { recursive: true, force: true });
+});
+
+function open(poolSize?: number): ModuleDatabase {
+  return createModuleDatabase({
+    module: 'alpha',
+    connectionString: db.urlFor('ng_alpha', PASSWORD),
+    ...(poolSize === undefined ? {} : { poolSize }),
+  });
+}
+
+async function insertNote(m: ModuleDatabase, tenant: TenantId, body: string): Promise<void> {
+  await m.withTenant(tenant, (tx) =>
+    tx.execute(sql`insert into alpha.notes (tenant_id, body) values (${tenant}, ${body})`),
+  );
+}
+
+async function bodies(m: ModuleDatabase, tenant: TenantId): Promise<string[]> {
+  const res = await m.withTenant(tenant, (tx) =>
+    tx.execute<{ body: string }>(sql`select body from alpha.notes order by body`),
+  );
+  return res.rows.map((r) => r.body);
+}
+
+async function truncate(): Promise<void> {
+  await admin.query('truncate alpha.notes');
+}
+
+describe('createModuleDatabase.withTenant', () => {
+  it('sees only its own tenant rows', async () => {
+    await truncate();
+    const m = open();
+    try {
+      await insertNote(m, A, 'a-note');
+      await insertNote(m, B, 'b-note');
+      expect(await bodies(m, A)).toEqual(['a-note']);
+      expect(await bodies(m, B)).toEqual(['b-note']);
+    } finally {
+      await m.close();
+    }
+  });
+
+  it('rejects writes for another tenant', async () => {
+    const m = open();
+    try {
+      const error: unknown = await m
+        .withTenant(A, (tx) =>
+          tx.execute(sql`insert into alpha.notes (tenant_id, body) values (${B}, 'intrusion')`),
+        )
+        .then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      // drizzle enveloppe l'erreur Postgres : on vérifie la cause d'origine.
+      expect((error as Error | undefined)?.cause).toBeInstanceOf(Error);
+      expect(((error as Error).cause as Error).message).toMatch(/row-level security/);
+    } finally {
+      await m.close();
+    }
+  });
+
+  it('reused connection does not leak tenant', async () => {
+    await truncate();
+    const m = open(1);
+    try {
+      await insertNote(m, A, 'a-only');
+      expect(await bodies(m, B)).toEqual([]);
+    } finally {
+      await m.close();
+    }
+    const client = new pg.Client({ connectionString: db.urlFor('ng_alpha', PASSWORD) });
+    await client.connect();
+    try {
+      await client.query(`select set_config('app.tenant_id', '', false)`);
+      const { rows } = await client.query<{ n: string }>('select count(*) as n from alpha.notes');
+      expect(rows).toEqual([{ n: '0' }]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  it('rolls back on error', async () => {
+    await truncate();
+    const m = open(1);
+    try {
+      await expect(
+        m.withTenant(A, async (tx) => {
+          await tx.execute(sql`insert into alpha.notes (tenant_id, body) values (${A}, 'lost')`);
+          throw new Error('boom');
+        }),
+      ).rejects.toThrow('boom');
+      expect(await bodies(m, A)).toEqual([]);
+    } finally {
+      await m.close();
+    }
+  });
+
+  it('keeps tenants isolated under concurrency', async () => {
+    await truncate();
+    const m = open();
+    try {
+      const reads = await Promise.all(
+        Array.from({ length: 20 }, (_, i) => {
+          const tenant = i % 2 === 0 ? A : B;
+          return m.withTenant(tenant, async (tx) => {
+            await tx.execute(
+              sql`insert into alpha.notes (tenant_id, body) values (${tenant}, ${`n${String(i)}`})`,
+            );
+            const res = await tx.execute<{ tenant_id: string }>(
+              sql`select tenant_id from alpha.notes`,
+            );
+            return { tenant, seen: res.rows.map((r) => r.tenant_id) };
+          });
+        }),
+      );
+      for (const { tenant, seen } of reads) {
+        expect(seen.length).toBeGreaterThan(0);
+        expect(new Set(seen)).toEqual(new Set([tenant]));
+      }
+    } finally {
+      await m.close();
+    }
+  });
+
+  it('rejects invalid tenant id at runtime', async () => {
+    const m = open();
+    try {
+      await expect(
+        m.withTenant('nope' as TenantId, (tx) => tx.execute(sql`select 1`)),
+      ).rejects.toThrow(InvalidTenantIdError);
+    } finally {
+      await m.close();
+    }
+  });
+});
