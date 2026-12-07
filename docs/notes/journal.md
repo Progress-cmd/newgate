@@ -4,6 +4,51 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-07 — Session 9 : phase 0.6 (CI/CD, images signées, dépôt public)
+
+**Fait** (branche `feat/phase-0.6-ci`, PR n° 1 sur https://github.com/Progress-cmd/newgate ; plan `docs/plans/2026-12-07-phase-0.6-ci.md`)
+- Décisions D-40 (intégration continue) et D-41 (images et publication).
+- Syntaxe TypeScript effaçable (`erasableSyntaxOnly`) : `core` et `worker` démarrent par `node` sans `tsx` (test `tools/runtime`).
+- Images :
+  - `infra/docker/node-app.Dockerfile` (`core`, `worker`) et `web.Dockerfile` (Caddy, CSP stricte émise par `apps/web/emit-csp.ts`, en-têtes de production, y compris sur les erreurs) ;
+  - `.dockerignore` en liste d'autorisation ;
+  - `pnpm images:build` et `pnpm images:check` (15 contrôles : non-root, chemins interdits, démarrage, en-têtes, repli SPA, cache).
+- `.github/workflows/ci.yml` :
+  - tâches `check`, `e2e`, `images`, puis `publish` (GHCR, SBOM `syft`, signature et attestation `cosign` sans clé) et `mirror` (Codeberg) sur `main` ;
+  - Dependabot pour les actions et les images de base ;
+  - `tools/ci/workflows.test.ts` et `zizmor` dans `pnpm security`.
+- `docs/dev/ci.md` : tâches, réglages GitHub, miroir, vérification des signatures.
+- Revue finale de la branche : le constat critique (Playwright introuvable à la racine dans `e2e`), l'important (en-têtes absents des erreurs de l'image `web`, 404 en cache immuable) et trois mineurs sont corrigés.
+- `pnpm e2e` relancé sur la version construite : 9 parcours sur 9. Cela valide aussi les correctifs de la 0.5.
+- Historique réécrit avant publication : adresse `noreply` de GitHub pour l'auteur, le committer et les `Signed-off-by`. Sauvegarde dans `.git/sauvegarde-avant-noreply.bundle`, à supprimer après fusion. Dépôt public, `origin` en SSH.
+- `CLAUDE.md` : désormais, fin de phase = PR, CI verte, puis fusion par Francis sur GitHub.
+
+**Appris**
+- `pnpm install --filter "pkg..."` suit aussi les `devDependencies` des paquets du dépôt : il faut `--filter-prod`, sinon Testcontainers entre dans l'image.
+- Node refuse d'effacer les types sous `node_modules`. Les paquets du dépôt passent par des liens symboliques résolus hors de `node_modules`, donc ça marche ; avec `pnpm deploy`, non.
+- Caddy rend différé tout bloc `header` qui contient une suppression (`-Server`). Un bloc différé n'est pas appliqué aux réponses d'erreur : séparer les en-têtes de sécurité, et traiter les erreurs dans `handle_errors`.
+- `docker run -v fichier:…` crée un **dossier** root si le fichier n'existe pas. Utiliser `--mount type=bind`, qui échoue proprement.
+- `--tmpfs /tmp` n'est pas inscriptible par un utilisateur non-root sans `mode=1777`.
+- Dependabot ne suit pas une image déclarée dans un `ARG` : écrire `FROM image@sha256:…`.
+- Codeberg déconseille les miroirs « pull » : c'est GitHub qui pousse.
+
+**Reste à faire**
+1. Passer la PR n° 1 au vert sur GitHub, puis Francis la fusionne. Réglages dans `docs/dev/ci.md` : protection de `main`, environnements `release` et `mirror`, paquets GHCR publics, miroir Codeberg facultatif. Au premier push sur `main`, vérifier la signature (`cosign verify`).
+2. Phase 1 (premières applis) : plan à écrire (agents `produit` puis `architecte`).
+3. Avant toute exposition publique : limitation de débit (A1), BFF (W1), Caddy de bord.
+4. Faire valider les valeurs des offres (agent `produit`).
+5. Mineurs reportés de la revue 0.6 :
+   - l'image `web` publiée vise l'émetteur de dev ;
+   - l'essai local de `images:publish` échoue au SBOM ;
+   - `tsconfig.web.json` sans `erasableSyntaxOnly` ;
+   - le vérificateur de workflows est contournable (`&&`, `if` par sous-chaîne) ;
+   - `:main` est poussée avant la signature ;
+   - le chemin `playwright-report` n'est jamais produit ;
+   - la doc de vérification ne précise pas cosign ≥ v3.
+6. Mineurs reportés des revues 0.4 et 0.5 (voir session 8).
+
+---
+
 ## 2026-12-07 — Session 8 : phase 0.5 (apps/web et packages/ui)
 
 **Fait** (branche `feat/phase-0.5-web` ; plan `docs/plans/2026-12-07-phase-0.5-web.md`)
