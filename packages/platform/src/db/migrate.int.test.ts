@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { startPostgres, type TestPostgres } from '@newgate/testing';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MigrationChecksumError, migrateModule } from './migrate.ts';
+import { InvalidMigrationNameError, MigrationChecksumError, migrateModule } from './migrate.ts';
 import { provisionModule } from './provision.ts';
 
 const fixtures = join(import.meta.dirname, '__fixtures__');
@@ -100,6 +100,20 @@ describe('migrateModule', () => {
       await expect(single.query('select 1 as ok')).resolves.toMatchObject({ rows: [{ ok: 1 }] });
     } finally {
       await single.end();
+    }
+  });
+
+  it('refuses misnamed migration files instead of skipping them', async () => {
+    await provisionModule(admin, { module: 'mig_e', password: 'pw' });
+    const dir = mkdtempSync(join(tmpdir(), 'ng-mig-'));
+    try {
+      cpSync(join(fixtures, 'migrations-ok'), dir, { recursive: true });
+      writeFileSync(join(dir, '0003_Add-Policy.sql'), 'select 1;\n');
+      await expect(migrateModule(admin, { module: 'mig_e', migrationsDir: dir })).rejects.toThrow(
+        InvalidMigrationNameError,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

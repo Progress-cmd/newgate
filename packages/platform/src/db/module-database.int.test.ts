@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { migrateModule } from './migrate.ts';
 import {
   createModuleDatabase,
+  DatabaseQueryError,
   type ModuleDatabase,
   TransactionClosedError,
 } from './module-database.ts';
@@ -96,9 +97,8 @@ describe('createModuleDatabase.withTenant', () => {
           () => undefined,
           (e: unknown) => e,
         );
-      // drizzle enveloppe l'erreur Postgres : on vérifie la cause d'origine.
-      expect((error as Error | undefined)?.cause).toBeInstanceOf(Error);
-      expect(((error as Error).cause as Error).message).toMatch(/row-level security/);
+      expect(error).toBeInstanceOf(DatabaseQueryError);
+      expect((error as DatabaseQueryError).sqlState).toBe('42501'); // violation de politique RLS
     } finally {
       await m.close();
     }
@@ -194,8 +194,8 @@ describe('createModuleDatabase.withTenant', () => {
           (res) => res.rows,
           (e: unknown) => e,
         );
-      expect(error).toBeInstanceOf(Error);
-      expect(((error as Error).cause as Error | undefined)?.message).toMatch(/permission denied/);
+      expect(error).toBeInstanceOf(DatabaseQueryError);
+      expect((error as DatabaseQueryError).sqlState).toBe('42501'); // permission denied
     } finally {
       await m.close();
     }
@@ -210,9 +210,8 @@ describe('createModuleDatabase.withTenant', () => {
           () => undefined,
           (e: unknown) => e,
         );
-      expect(((error as Error | undefined)?.cause as Error | undefined)?.message).toMatch(
-        /multiple commands/,
-      );
+      expect(error).toBeInstanceOf(DatabaseQueryError);
+      expect((error as DatabaseQueryError).sqlState).toBe('42601'); // requêtes multiples refusées
     } finally {
       await m.close();
     }
@@ -235,6 +234,64 @@ describe('createModuleDatabase.withTenant', () => {
       );
       expect((error as Error | undefined)?.cause).toBeInstanceOf(TransactionClosedError);
       await pending;
+    } finally {
+      await m.close();
+    }
+  });
+
+  it('rolls back nested transactions together with the outer one', async () => {
+    await truncate();
+    const m = open();
+    try {
+      await expect(
+        m.withTenant(A, async (tx) => {
+          await tx.execute(sql`insert into alpha.notes (tenant_id, body) values (${A}, 'outer')`);
+          await tx.transaction(async (inner) => {
+            await inner.execute(
+              sql`insert into alpha.notes (tenant_id, body) values (${A}, 'inner')`,
+            );
+          });
+          throw new Error('boom');
+        }),
+      ).rejects.toThrow('boom');
+      const { rows } = await admin.query<{ n: number }>(
+        'select count(*)::int as n from alpha.notes',
+      );
+      expect(rows).toEqual([{ n: 0 }]);
+    } finally {
+      await m.close();
+    }
+  });
+
+  it('never exposes bound values in database errors', async () => {
+    const m = open();
+    try {
+      const secret = 's3cr3t-token-value';
+      const error: unknown = await m
+        .withTenant(A, (tx) => tx.execute(sql`select ${secret}::int`))
+        .then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      expect(error).toBeInstanceOf(DatabaseQueryError);
+      expect((error as DatabaseQueryError).sqlState).toBe('22P02');
+      expect(JSON.stringify(error, Object.getOwnPropertyNames(error))).not.toContain(secret);
+      expect(String((error as Error).stack)).not.toContain(secret);
+      expect((error as Error).cause).toBeUndefined();
+    } finally {
+      await m.close();
+    }
+  });
+
+  it('survives a terminated idle connection', async () => {
+    const m = open(1);
+    try {
+      await insertNote(m, A, 'before');
+      await admin.query(
+        `select pg_terminate_backend(pid) from pg_stat_activity where application_name = 'newgate:alpha'`,
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      expect(await bodies(m, A)).toContain('before');
     } finally {
       await m.close();
     }

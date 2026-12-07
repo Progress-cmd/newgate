@@ -9,6 +9,15 @@ const MIGRATION_FILE = /^\d{4}_[a-z0-9_]+\.sql$/;
 /** Verrou à deux clés (espace NewGate, module) : évite les collisions de hashtext entre modules. */
 const LOCK = 'select pg_advisory_xact_lock(hashtext($1), hashtext($2))';
 
+export class InvalidMigrationNameError extends Error {
+  constructor(file: string) {
+    super(
+      `Fichier de migration mal nommé : ${file} (attendu NNNN_nom.sql, minuscules, chiffres et _)`,
+    );
+    this.name = 'InvalidMigrationNameError';
+  }
+}
+
 export class MigrationChecksumError extends Error {
   constructor(file: string) {
     super(
@@ -28,9 +37,11 @@ export async function migrateModule(
 ): Promise<{ applied: string[] }> {
   const schema = escapeIdentifier(moduleSchema(opts.module));
   const lockArgs = ['newgate:migrate', opts.module];
-  const files = readdirSync(opts.migrationsDir)
-    .filter((f) => MIGRATION_FILE.test(f))
-    .sort();
+  const sqlFiles = readdirSync(opts.migrationsDir).filter((f) => f.endsWith('.sql'));
+  // Un fichier mal nommé ignoré en silence = une modification de schéma jamais appliquée.
+  const misnamed = sqlFiles.find((f) => !MIGRATION_FILE.test(f));
+  if (misnamed !== undefined) throw new InvalidMigrationNameError(misnamed);
+  const files = sqlFiles.sort();
 
   const client = await admin.connect();
   const applied: string[] = [];
