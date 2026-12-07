@@ -6,6 +6,7 @@ export {
   moduleRole,
   moduleSchema,
 } from './db/identifiers.ts';
+export { newId } from './ids.ts';
 export { ADMIN_SCHEMA, BACKUP_ROLE, bootstrapDatabase, OWNER_ROLE } from './db/bootstrap.ts';
 export { provisionModule, UnsafeModuleRoleError } from './db/provision.ts';
 export {

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { InvalidModuleNameError } from './identifiers.ts';
 import { provisionModule, UnsafeModuleRoleError } from './provision.ts';
 import { WeakRolePasswordError } from './scram.ts';
-import { startBootstrappedPostgres, type BootstrappedPostgres } from './test-support.ts';
+import { startBootstrappedPostgres, type BootstrappedPostgres } from '../testing.ts';
 
 let env: BootstrappedPostgres;
 let owner: pg.Pool;

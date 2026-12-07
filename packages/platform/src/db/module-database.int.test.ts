@@ -13,7 +13,7 @@ import {
   TransactionClosedError,
 } from './module-database.ts';
 import { provisionModule } from './provision.ts';
-import { startBootstrappedPostgres, type BootstrappedPostgres } from './test-support.ts';
+import { startBootstrappedPostgres, type BootstrappedPostgres } from '../testing.ts';
 import { tenantIsolationSql } from './rls.ts';
 import { InvalidTenantIdError, parseTenantId, type TenantId } from './tenant.ts';
 

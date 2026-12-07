@@ -12,7 +12,7 @@ import {
 import { tenantIsolationSql } from './rls.ts';
 import { MigrationLintError } from './migration-lint.ts';
 import { provisionModule } from './provision.ts';
-import { startBootstrappedPostgres, type BootstrappedPostgres } from './test-support.ts';
+import { startBootstrappedPostgres, type BootstrappedPostgres } from '../testing.ts';
 
 const fixtures = join(import.meta.dirname, '__fixtures__');
 let env: BootstrappedPostgres;

@@ -10,7 +10,7 @@ import {
   OWNER_PASSWORD,
   startBootstrappedPostgres,
   type BootstrappedPostgres,
-} from './test-support.ts';
+} from '../testing.ts';
 
 const fixtures = join(import.meta.dirname, '__fixtures__');
 let env: BootstrappedPostgres;
