@@ -1,0 +1,34 @@
+import { Slot } from '@radix-ui/react-slot';
+import type { ComponentPropsWithRef } from 'react';
+import { cx } from './class-names.ts';
+
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost';
+
+export interface ButtonProps extends ComponentPropsWithRef<'button'> {
+  variant?: ButtonVariant;
+  /** Rend l'enfant unique (un lien, par exemple) avec l'apparence d'un bouton. */
+  asChild?: boolean;
+}
+
+const VARIANTS: Record<ButtonVariant, string> = {
+  primary: 'bg-accent text-accent-text hover:opacity-90',
+  secondary: 'border border-border bg-surface text-text hover:bg-bg',
+  ghost: 'text-text hover:bg-surface',
+};
+
+export function Button({
+  variant = 'primary',
+  asChild = false,
+  className,
+  type,
+  ...props
+}: ButtonProps) {
+  const classes = cx(
+    'inline-flex items-center justify-center gap-2 rounded-md px-4 py-2 text-md font-medium',
+    'disabled:cursor-not-allowed disabled:opacity-60',
+    VARIANTS[variant],
+    className,
+  );
+  if (asChild) return <Slot className={classes} {...props} />;
+  return <button type={type ?? 'button'} className={classes} {...props} />;
+}

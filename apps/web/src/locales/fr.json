@@ -1,0 +1,74 @@
+{
+  "product": {
+    "name": "NewGate"
+  },
+  "app": {
+    "loading": "Chargement…"
+  },
+  "nav": {
+    "skip": "Aller au contenu",
+    "main": "Navigation principale",
+    "home": "Accueil de {{product}}"
+  },
+  "landing": {
+    "title": "Bienvenue",
+    "tagline": "La suite collaborative libre et souveraine.",
+    "signIn": "Se connecter"
+  },
+  "login": {
+    "errors": {
+      "access_denied": "La connexion a été refusée.",
+      "invalid_state": "La connexion n'a pas pu être vérifiée. Veuillez réessayer.",
+      "unknown": "La connexion a échoué. Veuillez réessayer.",
+      "session_expired": "Votre session a expiré. Veuillez vous reconnecter.",
+      "session_rejected": "Votre compte n'est pas autorisé à utiliser ce service. Contactez votre administrateur."
+    }
+  },
+  "callback": {
+    "title": "Connexion en cours"
+  },
+  "shell": {
+    "title": "Accueil",
+    "welcome": "Bienvenue, {{name}}",
+    "tenant": "Organisation : {{name}}",
+    "retry": "Réessayer"
+  },
+  "launcher": {
+    "button": "Applications",
+    "empty": "Aucune application pour l'instant."
+  },
+  "account": {
+    "language": "Langue",
+    "languages": {
+      "fr": "Français",
+      "en": "English"
+    },
+    "signOut": "Se déconnecter"
+  },
+  "footer": {
+    "license": "Logiciel libre sous licence AGPL-3.0.",
+    "source": "Code source"
+  },
+  "source": {
+    "title": "Code source",
+    "license": "{{product}} est un logiciel libre, publié sous la licence GNU Affero General Public License, version 3 (AGPL-3.0). Vous pouvez l'utiliser, l'étudier, le modifier et le redistribuer selon ses termes.",
+    "repository": "Dépôt du code source",
+    "notYetPublic": "Le dépôt public n'est pas encore ouvert : le code source est celui de votre copie du dépôt {{product}}.",
+    "licenseText": "Texte de la licence AGPL-3.0 (en anglais)"
+  },
+  "notFound": {
+    "title": "Page introuvable",
+    "text": "Cette page n'existe pas.",
+    "home": "Retour à l'accueil"
+  },
+  "problems": {
+    "tenant-not-provisioned": "Votre organisation n'est pas encore configurée. Contactez votre administrateur.",
+    "member-limit-reached": "Votre organisation a atteint son nombre maximal de membres. Contactez votre administrateur.",
+    "account-conflict": "Votre compte entre en conflit avec un compte existant. Contactez votre administrateur.",
+    "account-disabled": "Votre compte est désactivé.",
+    "invalid-profile": "Votre profil (nom ou adresse e-mail) n'est pas accepté. Contactez votre administrateur.",
+    "network": "Le service est injoignable. Vérifiez votre connexion.",
+    "unavailable": "Le service est momentanément indisponible. Veuillez réessayer.",
+    "generic": "Une erreur est survenue. Veuillez réessayer."
+  }
+}

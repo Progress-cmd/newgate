@@ -1,6 +1,8 @@
 # Pile de développement NewGate : pnpm dev:infra (démarrage), pnpm dev:infra:check (vérification).
 # Secrets : valeurs de développement par défaut, surchargeables par l'environnement. Jamais en production.
 # Ports de l'hôte limités à 127.0.0.1. Pas de port 80 (HTTPS seulement, via Caddy).
+# Caddy est en réseau hôte (D-39) : il joint core et Vite sur l'hôte, et les services ci-dessous par
+# leurs ports publiés en 127.0.0.1 (Keycloak 18080, Mailpit 18025, SeaweedFS S3 18333).
 name: newgate-dev
 
 services:
@@ -50,6 +52,8 @@ services:
         -s3.port=8333,
         -s3.config=/etc/seaweedfs/s3.json,
       ]
+    ports:
+      - 127.0.0.1:18333:8333
     volumes:
       - seaweedfs-data:/data
       - ../services/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
@@ -63,6 +67,8 @@ services:
     image: quay.io/keycloak/keycloak:26.8.2
     # Le realm n'est importé que s'il n'existe pas encore (voir docs/dev/environnement.md pour le réimporter).
     command: [start-dev, --import-realm]
+    ports:
+      - 127.0.0.1:18080:8080
     volumes:
       - ../services/keycloak:/opt/keycloak/data/import:ro
     environment:
@@ -95,6 +101,7 @@ services:
     image: axllent/mailpit:v1.34.1
     ports:
       - 127.0.0.1:1025:1025
+      - 127.0.0.1:18025:8025
     healthcheck:
       test: [CMD, /mailpit, readyz]
       interval: 2s
@@ -103,8 +110,10 @@ services:
 
   caddy:
     image: caddy:2.11.9-alpine
-    ports:
-      - 127.0.0.1:${NEWGATE_HTTPS_PORT:-443}:443
+    # Réseau hôte (Linux ; sous Docker Desktop, l'activer dans les réglages). Écoute : Caddyfile.
+    network_mode: host
+    environment:
+      NEWGATE_HTTPS_PORT: ${NEWGATE_HTTPS_PORT:-443}
     volumes:
       - ../services/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ../services/caddy/site:/srv:ro

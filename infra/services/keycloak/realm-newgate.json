@@ -11,6 +11,11 @@
   "bruteForceProtected": true,
   "passwordPolicy": "length(12) and notUsername and notEmail",
   "accessTokenLifespan": 300,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
+  "internationalizationEnabled": true,
+  "supportedLocales": ["fr", "en"],
+  "defaultLocale": "fr",
   "clients": [
     {
       "clientId": "newgate-web",

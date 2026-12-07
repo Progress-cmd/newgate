@@ -1,0 +1,56 @@
+/*
+ * Thème Tailwind 4 de NewGate : les utilitaires (bg-surface, text-muted…) lisent
+ * les jetons. À importer depuis la feuille de style de l'application, après tailwindcss.
+ */
+@import './tokens.css';
+
+/* Les composants de ce paquet utilisent des classes Tailwind : les faire analyser. */
+@source './';
+
+@theme inline {
+  --color-bg: var(--ng-color-bg);
+  --color-surface: var(--ng-color-surface);
+  --color-text: var(--ng-color-text);
+  --color-muted: var(--ng-color-text-muted);
+  --color-border: var(--ng-color-border);
+  --color-accent: var(--ng-color-accent);
+  --color-accent-text: var(--ng-color-accent-text);
+  --color-focus: var(--ng-color-focus);
+  --color-danger: var(--ng-color-danger);
+  --color-danger-text: var(--ng-color-danger-text);
+
+  --spacing: 0.25rem;
+  --radius-sm: var(--ng-radius-sm);
+  --radius-md: var(--ng-radius-md);
+
+  --font-sans: var(--ng-font-sans);
+  --font-mono: var(--ng-font-mono);
+
+  --text-sm: var(--ng-text-sm);
+  --text-md: var(--ng-text-md);
+  --text-lg: var(--ng-text-lg);
+  --text-xl: var(--ng-text-xl);
+}
+
+@layer base {
+  html {
+    background-color: var(--ng-color-bg);
+    color: var(--ng-color-text);
+    font-family: var(--ng-font-sans);
+  }
+
+  /* Focus toujours visible (WCAG 2.4.7, 2.4.11). */
+  :focus-visible {
+    outline: 3px solid var(--ng-color-focus);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

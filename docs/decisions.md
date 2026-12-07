@@ -44,6 +44,9 @@ Session 2 (2026-12-07) : Francis a répondu aux questions ouvertes. Les décisio
 | D-34 | Migrations de données | Les migrations SQL ne touchent que le schéma ; les migrations de données seront des fonctions TypeScript exécutées tenant par tenant (`withTenant`), suivies dans `newgate_admin` (mise en œuvre au premier besoin) | Acceptée |
 | D-35 | API `core` | Jetons d'accès Keycloak seulement : signature asymétrique (clés par découverte OIDC), `iss` exact, audience `newgate-api`, `typ = Bearer`, `sub`, `tenant_id` et `email` obligatoires. Toute route `/api/v1` exige un jeton sauf déclaration publique. Compte `identity` créé à la première requête authentifiée, jamais de tenant à la volée. Erreurs RFC 9457 de type `/problems/<slug>`, sans raison d'échec d'authentification ni valeur reçue. Pas de nom d'offre dans l'API | Acceptée |
 | D-36 | `worker` | Un relais par module, lots de 50, bail de 60 s, interrogation toutes les secondes ; gestionnaires idempotents par type d'événement (au moins une fois) ; échec → nouvelle tentative après le bail, journalisé en `error` au-delà de 10 ; événement sans abonné acquitté ; pas de file des événements en échec avant le premier gestionnaire réel | Acceptée |
+| D-37 | Interface web | React 19 + Vite 8, TanStack Router (routes en code) et Query ; `packages/ui` sur Radix + Tailwind 4, jetons en variables CSS, thèmes clair et sombre du système, police système ; i18next, français par défaut, anglais complet, langue mémorisée seulement si choisie ; accueil public avec « Se connecter » (pas de redirection automatique) ; page publique `/source` liée en pied de chaque page | Acceptée |
+| D-38 | Authentification de la SPA | `oidc-client-ts`, Code + PKCE `S256`, client public `newgate-web` ; jetons en mémoire uniquement ; restauration silencieuse par iframe `prompt=none`, renouvellement par jeton de rafraîchissement avec rotation ; un 401 → un seul renouvellement puis l'accueil ; déconnexion `end_session` avec `id_token_hint`. BFF écarté pour l'instant, à réexaminer avant l'ouverture publique | Acceptée |
+| D-39 | Service de l'interface en dev | Caddy en réseau hôte, à l'écoute sur `127.0.0.1` seulement ; `newgate.localhost` : `/api/*` → `core`, le reste → Vite ; CSP de la SPA définie dans `apps/web/csp.ts`, stricte en preview (et en production, 0.6), assouplie en dev pour le rechargement à chaud | Acceptée |
 
 ---
 
@@ -122,6 +125,36 @@ Décisions proposées avec le plan `docs/plans/2026-12-07-phase-0.3-modules-socl
 - **Choix** : boucle par lots sur chaque relais `ngr_<module>`, livraison au moins une fois ; une base de module inaccessible n'arrête pas les autres.
 - **Alternatives écartées** : `LISTEN/NOTIFY` (à ajouter si la latence d'une seconde gêne) ; file des événements en échec dès maintenant (rien à y mettre).
 - **Conséquences** : un gestionnaire en échec permanent est retenté indéfiniment, avec un journal `error` ; la file des événements en échec arrivera avec le premier gestionnaire réel (phase 1).
+
+## Détails des décisions de la session 8 (phase 0.5)
+
+### D-37 — Interface web
+- **Contexte** : premier écran de NewGate. Il doit être accessible (RGAA 4.1, WCAG 2.2 AA), bilingue dès le départ et afficher le lien vers le code source (AGPL §13) avant même la connexion.
+- **Choix** :
+  - la pile de l'étude (React, Vite, TanStack, Radix, Tailwind) ; routes déclarées en code, sans génération de fichiers ;
+  - `@newgate/ui` : jetons CSS (contraste AA testé pour chaque thème), composants sans texte en dur ; le menu est non modal, car le mode modal de Radix injecte une balise `<style>` refusée par la CSP ;
+  - traductions FR/EN de clés identiques (test) ; nom du produit dans une seule clé (`product.name`, D-25) ;
+  - accueil public plutôt que redirection automatique : pas de boucle de redirection, lien « Code source » visible sans compte.
+- **Alternatives écartées** : routage généré par fichiers (outil de build de plus) ; détection de langue mémorisée d'office (la langue du navigateur changerait sans que l'utilisateur l'ait choisie) ; police téléchargée (requête et donnée de plus, sans gain d'accessibilité).
+- **Conséquences** : la CSP stricte interdit `eval` : Zod tourne en mode `jitless`, et toute nouvelle bibliothèque doit passer le garde CSP des tests E2E.
+
+### D-38 — Authentification de la SPA
+- **Contexte** : la SPA appelle `core` avec un jeton d'accès Keycloak (D-35). Un jeton lisible par un script est exposé à toute faille XSS.
+- **Choix** :
+  - jetons en mémoire (`InMemoryWebStorage`) : un rechargement perd les jetons, la session est restaurée par une iframe `prompt=none` sur `/silent-renew.html` (même site que Keycloak) ;
+  - seuls l'état et le vérificateur PKCE passent par `sessionStorage`, le temps de la redirection ; `code` et `state` sont retirés de l'URL au retour ;
+  - rotation des jetons de rafraîchissement (`revokeRefreshToken`, `refreshTokenMaxReuse: 0`) ;
+  - erreurs de retour traduites (`access_denied`, `invalid_state`, `unknown`), jamais affichées brutes.
+- **Alternatives écartées** :
+  - jetons en `localStorage` : lisibles par n'importe quel script de l'origine et persistants ;
+  - BFF (session serveur et cookie `HttpOnly`) : plus sûr contre le vol de jeton, mais il demande un stockage de session et une protection CSRF dans `core`. À réexaminer avant l'ouverture publique.
+- **Conséquences** : la restauration silencieuse dépend du cookie de session Keycloak. Si un navigateur bloque ce cookie dans une iframe (navigateurs qui isolent les cookies même entre sous-domaines du même site), l'utilisateur doit cliquer « Se connecter » à chaque rechargement ; Keycloak le reconnecte sans mot de passe.
+
+### D-39 — Service de l'interface en dev
+- **Contexte** : Caddy (conteneur) doit joindre Vite et `core`, lancés sur l'hôte et à l'écoute sur `127.0.0.1` seulement.
+- **Choix** : Caddy en `network_mode: host`, `default_bind 127.0.0.1`, sans port 80 ; Keycloak, Mailpit et SeaweedFS publiés sur `127.0.0.1:18080`, `:18025`, `:18333`. Amont arrêté : `/api/*` répond 503 en `problem+json`, le reste sert la page d'attente.
+- **Alternatives écartées** : Vite et `core` en conteneurs (dépendances natives liées à la plateforme de l'hôte) ; écoute sur `0.0.0.0` ou sur l'adresse du pont Docker (exposition au réseau local).
+- **Conséquences** : natif sous Linux ; sous Docker Desktop, le réseau hôte s'active dans les réglages. La CSP de production (Caddy, phase 0.6) doit reprendre `contentSecurityPolicy({ mode: 'strict' })`.
 
 ## Modèle pour une nouvelle décision
 

@@ -1,0 +1,59 @@
+// Services de l'interface, créés une fois au démarrage (main.tsx) ou par les tests.
+import { QueryClient } from '@tanstack/react-query';
+import type { i18n } from 'i18next';
+import { createContext, useContext, useSyncExternalStore } from 'react';
+import type { ApiClient } from './api.ts';
+import type { Auth } from './auth.ts';
+import type { WebConfig } from './config.ts';
+import { createSessionStore, type SessionState, type SessionStore } from './session.ts';
+
+export interface Services {
+  config: WebConfig;
+  auth: Auth;
+  i18n: i18n;
+  api: ApiClient;
+  session: SessionStore;
+  queryClient: QueryClient;
+}
+
+export interface CreateServicesOptions {
+  config: WebConfig;
+  auth: Auth;
+  i18n: i18n;
+  /** Fabrique du client API ; onUnauthenticated ramène à l'accueil. */
+  api: (handlers: { onUnauthenticated: (reason: 'expired' | 'rejected') => void }) => ApiClient;
+}
+
+export function createServices(options: CreateServicesOptions): Services {
+  const session = createSessionStore(options.auth);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+  });
+  const api = options.api({
+    onUnauthenticated: (reason) => {
+      queryClient.clear();
+      session.expire(reason === 'rejected' ? 'session_rejected' : 'session_expired');
+    },
+  });
+  return {
+    config: options.config,
+    auth: options.auth,
+    i18n: options.i18n,
+    api,
+    session,
+    queryClient,
+  };
+}
+
+export const ServicesContext = createContext<Services | null>(null);
+
+export function useServices(): Services {
+  const services = useContext(ServicesContext);
+  if (services === null) throw new Error('ServicesContext absent');
+  return services;
+}
+
+export function useSession(): SessionState {
+  const { session } = useServices();
+  return useSyncExternalStore(session.subscribe, session.getState);
+}

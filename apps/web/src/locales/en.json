@@ -1,0 +1,74 @@
+{
+  "product": {
+    "name": "NewGate"
+  },
+  "app": {
+    "loading": "Loading…"
+  },
+  "nav": {
+    "skip": "Skip to content",
+    "main": "Main navigation",
+    "home": "{{product}} home"
+  },
+  "landing": {
+    "title": "Welcome",
+    "tagline": "The free and sovereign collaboration suite.",
+    "signIn": "Sign in"
+  },
+  "login": {
+    "errors": {
+      "access_denied": "Sign-in was denied.",
+      "invalid_state": "Sign-in could not be verified. Please try again.",
+      "unknown": "Sign-in failed. Please try again.",
+      "session_expired": "Your session has expired. Please sign in again.",
+      "session_rejected": "Your account is not allowed to use this service. Contact your administrator."
+    }
+  },
+  "callback": {
+    "title": "Signing in"
+  },
+  "shell": {
+    "title": "Home",
+    "welcome": "Welcome, {{name}}",
+    "tenant": "Organization: {{name}}",
+    "retry": "Try again"
+  },
+  "launcher": {
+    "button": "Apps",
+    "empty": "No apps yet."
+  },
+  "account": {
+    "language": "Language",
+    "languages": {
+      "fr": "Français",
+      "en": "English"
+    },
+    "signOut": "Sign out"
+  },
+  "footer": {
+    "license": "Free software under the AGPL-3.0 licence.",
+    "source": "Source code"
+  },
+  "source": {
+    "title": "Source code",
+    "license": "{{product}} is free software, released under the GNU Affero General Public License, version 3 (AGPL-3.0). You may use, study, modify and redistribute it under its terms.",
+    "repository": "Source code repository",
+    "notYetPublic": "The public repository is not open yet: the source code is your copy of the {{product}} repository.",
+    "licenseText": "AGPL-3.0 licence text"
+  },
+  "notFound": {
+    "title": "Page not found",
+    "text": "This page does not exist.",
+    "home": "Back to home"
+  },
+  "problems": {
+    "tenant-not-provisioned": "Your organization is not set up yet. Contact your administrator.",
+    "member-limit-reached": "Your organization has reached its member limit. Contact your administrator.",
+    "account-conflict": "Your account conflicts with an existing account. Contact your administrator.",
+    "account-disabled": "Your account is disabled.",
+    "invalid-profile": "Your profile (name or email address) is not accepted. Contact your administrator.",
+    "network": "The service cannot be reached. Check your connection.",
+    "unavailable": "The service is temporarily unavailable. Please try again.",
+    "generic": "Something went wrong. Please try again."
+  }
+}

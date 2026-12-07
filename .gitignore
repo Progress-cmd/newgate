@@ -25,3 +25,7 @@ coverage/
 
 # Pile de développement : CA de Caddy exportée, fichiers locaux
 infra/compose/.local/
+
+# Tests E2E (Playwright)
+test-results/
+playwright-report/

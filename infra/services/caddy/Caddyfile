@@ -1,8 +1,14 @@
-# Frontal HTTPS de la pile de développement. Les noms *.localhost reçoivent un certificat de la CA
-# interne de Caddy, exportée par tools/devstack/export-ca.ts.
+# Frontal HTTPS de la pile de développement (D-39). Caddy tourne en réseau hôte pour joindre core et
+# Vite, lancés sur l'hôte en 127.0.0.1 ; il n'écoute lui-même que sur 127.0.0.1. Les noms *.localhost
+# reçoivent un certificat de la CA interne de Caddy, exportée par tools/devstack/export-ca.ts.
 {
 	local_certs
 	skip_install_trust
+	admin 127.0.0.1:2019
+	default_bind 127.0.0.1
+	https_port {$NEWGATE_HTTPS_PORT:443}
+	# HTTPS seulement : pas d'écoute sur le port 80.
+	auto_https disable_redirects
 }
 
 (security_headers) {
@@ -14,24 +20,50 @@
 	}
 }
 
+# /api/* → core (pnpm dev:core) ; le reste → l'interface web (pnpm dev:web, Vite).
+# La CSP de l'interface est posée par Vite (apps/web/csp.ts), pas ici.
 newgate.localhost {
 	import security_headers
-	header Content-Security-Policy "default-src 'none'; style-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-	root * /srv
-	file_server
+
+	handle /api/* {
+		reverse_proxy 127.0.0.1:3000
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:5173
+	}
+
+	# Amont arrêté : réponse d'erreur au format de l'API, ou page d'attente pour l'interface.
+	handle_errors 502 503 504 {
+		@api path /api/*
+		handle @api {
+			header Content-Type "application/problem+json; charset=utf-8"
+			header Cache-Control no-store
+			respond `{"type":"/problems/unavailable","title":"Service indisponible","status":503}` 503
+		}
+		handle {
+			header Content-Security-Policy "default-src 'none'; style-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+			header Cache-Control no-store
+			root * /srv
+			try_files {path} /index.html
+			file_server {
+				status 200
+			}
+		}
+	}
 }
 
 auth.newgate.localhost {
 	import security_headers
-	reverse_proxy keycloak:8080
+	reverse_proxy 127.0.0.1:18080
 }
 
 mail.newgate.localhost {
 	import security_headers
-	reverse_proxy mailpit:8025
+	reverse_proxy 127.0.0.1:18025
 }
 
 s3.newgate.localhost {
 	import security_headers
-	reverse_proxy seaweedfs:8333
+	reverse_proxy 127.0.0.1:18333
 }

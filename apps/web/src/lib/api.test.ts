@@ -1,0 +1,163 @@
+import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { ApiError, createApiClient } from './api.ts';
+import type { Auth, AuthUser } from './auth.ts';
+
+const ME = {
+  user: {
+    id: '01a25215-ba26-7e56-9b98-a8af7abc7001',
+    email: 'alice@acme.test',
+    displayName: 'Alice Acme',
+  },
+  tenant: { id: '01a25215-ba26-7e56-9b98-a8af7abc7002', name: 'Acme', kind: 'organization' },
+  entitlements: { storageGb: 100, maxMembers: 50, customDomain: true },
+};
+
+function user(token: string): AuthUser {
+  return { accessToken: token, idToken: 'id', profile: { sub: 'kc-alice' } };
+}
+
+function fakeAuth(renewed: AuthUser | null = user('renewed')): Auth & { renewals: number } {
+  let current: AuthUser | null = user('first');
+  const auth = {
+    renewals: 0,
+    current: () => current,
+    renew: () => {
+      auth.renewals += 1;
+      current = renewed;
+      return Promise.resolve(renewed);
+    },
+    restore: () => Promise.resolve(current),
+    discard: () => Promise.resolve(),
+    login: () => Promise.resolve(),
+    completeLogin: () => Promise.reject(new Error('unused')),
+    logout: () => Promise.resolve(),
+    subscribe: () => () => undefined,
+  };
+  return auth;
+}
+
+function json(status: number, body: unknown, type = 'application/json'): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': type } });
+}
+
+function problem(status: number, slug: string): Response {
+  return json(
+    status,
+    { type: `/problems/${slug}`, title: 'Titre', status, detail: 'détail interne', requestId: 'r' },
+    'application/problem+json; charset=utf-8',
+  );
+}
+
+describe('api client', () => {
+  it('runs zod without eval (strict CSP: no unsafe-eval)', () => {
+    expect(z.config().jitless).toBe(true);
+  });
+
+  it('sends the bearer token to /api/v1/me', async () => {
+    const fetch = vi.fn(() => Promise.resolve(json(200, ME)));
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    expect(await api.getMe()).toEqual(ME);
+    expect(fetch).toHaveBeenCalledOnce();
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/v1/me');
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer first');
+    expect(new Headers(init.headers).get('accept')).toBe('application/json');
+  });
+
+  it('retries once after a successful renew', async () => {
+    const fetch = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(problem(401, 'unauthenticated'))
+      .mockResolvedValueOnce(json(200, ME));
+    const auth = fakeAuth();
+    const onUnauthenticated = vi.fn();
+    const api = createApiClient({ auth, fetch, onUnauthenticated });
+    expect(await api.getMe()).toEqual(ME);
+    expect(auth.renewals).toBe(1);
+    const second = fetch.mock.calls[1] as unknown as [string, RequestInit];
+    expect(new Headers(second[1].headers).get('authorization')).toBe('Bearer renewed');
+    expect(onUnauthenticated).not.toHaveBeenCalled();
+  });
+
+  it('gives up after a second 401 and calls onUnauthenticated once', async () => {
+    const fetch = vi.fn(() => Promise.resolve(problem(401, 'unauthenticated')));
+    const auth = fakeAuth();
+    const onUnauthenticated = vi.fn();
+    const api = createApiClient({ auth, fetch, onUnauthenticated });
+    await expect(api.getMe()).rejects.toMatchObject({
+      status: 401,
+      type: '/problems/unauthenticated',
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(auth.renewals).toBe(1);
+    // Jeton renouvelé mais toujours refusé : le compte est refusé, la session n'a pas expiré.
+    expect(onUnauthenticated).toHaveBeenCalledExactlyOnceWith('rejected');
+  });
+
+  it('gives up without retrying when the renew fails', async () => {
+    const fetch = vi.fn(() => Promise.resolve(problem(401, 'unauthenticated')));
+    const auth = fakeAuth(null);
+    const onUnauthenticated = vi.fn();
+    const api = createApiClient({ auth, fetch, onUnauthenticated });
+    await expect(api.getMe()).rejects.toBeInstanceOf(ApiError);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(onUnauthenticated).toHaveBeenCalledExactlyOnceWith('expired');
+  });
+
+  it('retries with a token renewed meanwhile, without renewing again', async () => {
+    const auth = fakeAuth();
+    const fetch = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => {
+      const sent = new Headers(init?.headers).get('authorization');
+      if (sent === 'Bearer first') {
+        // Un autre appel a renouvelé le jeton pendant que celui-ci attendait sa réponse.
+        void auth.renew();
+        return Promise.resolve(problem(401, 'unauthenticated'));
+      }
+      return Promise.resolve(json(200, ME));
+    });
+    const api = createApiClient({ auth, fetch, onUnauthenticated: vi.fn() });
+    expect(await api.getMe()).toEqual(ME);
+    expect(auth.renewals).toBe(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('maps problem+json to ApiError without detail', async () => {
+    const fetch = vi.fn(() => Promise.resolve(problem(403, 'tenant-not-provisioned')));
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    const error: unknown = await api.getMe().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 403, type: '/problems/tenant-not-provisioned' });
+    expect(JSON.stringify(error)).not.toContain('détail interne');
+    expect((error as Error).message).not.toContain('détail interne');
+  });
+
+  it('maps an unexpected problem type or body to a generic type', async () => {
+    const fetch = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(
+        json(500, { type: 'https://evil.example/x' }, 'application/problem+json'),
+      )
+      .mockResolvedValueOnce(new Response('<html>', { status: 502 }));
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    await expect(api.getMe()).rejects.toMatchObject({ status: 500, type: '/problems/unknown' });
+    await expect(api.getMe()).rejects.toMatchObject({ status: 502, type: '/problems/unknown' });
+  });
+
+  it('maps a network failure to ApiError network', async () => {
+    const fetch = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    await expect(api.getMe()).rejects.toMatchObject({ status: 0, type: '/problems/network' });
+  });
+
+  it('rejects a /me response that breaks the contract', async () => {
+    const fetch = vi.fn(() =>
+      Promise.resolve(json(200, { ...ME, tenant: { ...ME.tenant, kind: 'enterprise' } })),
+    );
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    await expect(api.getMe()).rejects.toMatchObject({
+      status: 200,
+      type: '/problems/invalid-response',
+    });
+  });
+});

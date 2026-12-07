@@ -1,0 +1,86 @@
+// @vitest-environment node
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { get as httpGet, type IncomingHttpHeaders } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { build, preview, type PreviewServer } from 'vite';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { contentSecurityPolicy } from '../csp.ts';
+
+const root = join(import.meta.dirname, '..');
+const outDir = mkdtempSync(join(tmpdir(), 'newgate-web-build-'));
+
+/** GET avec un en-tête Host choisi (fetch ne permet pas de le fixer). */
+function getWithHost(
+  url: string,
+  host: string,
+): Promise<{ status: number; headers: IncomingHttpHeaders }> {
+  return new Promise((resolve, reject) => {
+    httpGet(url, { headers: { host } }, (response) => {
+      response.resume();
+      resolve({ status: response.statusCode ?? 0, headers: response.headers });
+    }).on('error', reject);
+  });
+}
+
+function scripts(html: string): string[] {
+  return [...html.matchAll(/<script\b[^>]*>/gi)].map((m) => m[0]);
+}
+
+describe('production build', () => {
+  beforeAll(async () => {
+    await build({ root, logLevel: 'silent', build: { outDir, emptyOutDir: true } });
+  }, 120_000);
+
+  afterAll(() => {
+    rmSync(outDir, { recursive: true, force: true });
+  });
+
+  it.each(['index.html', 'silent-renew.html'])('built %s has no inline script', (page) => {
+    const html = readFileSync(join(outDir, page), 'utf8');
+    const tags = scripts(html);
+    expect(tags.length).toBeGreaterThan(0);
+    for (const tag of tags) expect(tag).toMatch(/\bsrc="/);
+    expect(html).not.toMatch(/<style\b/i);
+    expect(html).not.toMatch(/\son[a-z]+=/i);
+  });
+
+  it('built index.html links to the source page', () => {
+    const html = readFileSync(join(outDir, 'index.html'), 'utf8');
+    expect(html).toMatch(/<noscript>[\s\S]*href="\/source"[\s\S]*Code source[\s\S]*<\/noscript>/);
+    expect(html).toMatch(/<html lang="fr">/);
+  });
+
+  describe('preview server', () => {
+    let server: PreviewServer;
+
+    beforeAll(async () => {
+      server = await preview({
+        root,
+        logLevel: 'silent',
+        build: { outDir },
+        preview: { port: 0, strictPort: false },
+      });
+    });
+
+    afterAll(async () => {
+      await server.close();
+    });
+
+    it('serves the strict CSP', async () => {
+      const url = server.resolvedUrls?.local[0];
+      expect(url).toBeDefined();
+      const response = await getWithHost(String(url), 'newgate.localhost');
+      expect(response.status).toBe(200);
+      expect(response.headers['content-security-policy']).toBe(
+        contentSecurityPolicy({ mode: 'strict', issuerOrigin: 'https://auth.newgate.localhost' }),
+      );
+    });
+
+    it('refuses an unknown Host', async () => {
+      const url = server.resolvedUrls?.local[0];
+      const response = await getWithHost(String(url), 'evil.example');
+      expect(response.status).toBe(403);
+    });
+  });
+});
