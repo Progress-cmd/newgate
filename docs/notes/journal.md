@@ -4,6 +4,31 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-07 — Session 7 : phase 0.4 (apps/core et apps/worker)
+
+**Fait** (branche `feat/phase-0.4-apps`, plan `docs/plans/2026-12-07-phase-0.4-core-worker.md`)
+- Décisions D-35 (API `core` : jetons, routes authentifiées par défaut, compte créé à la première requête, erreurs RFC 9457) et D-36 (worker : lots, au moins une fois, pas encore de file des événements en échec).
+- `@newgate/platform/http` : vérification des jetons (jose), erreurs `application/problem+json`, authentification Fastify par défaut. `parseModuleList`, `moduleDatabaseUrls`, `ModuleDatabase.ping`.
+- `identity` : `ensureUser` et `GET /api/v1/me` (compte, tenant, droits d'usage ; ni `sub` Keycloak ni nom d'offre).
+- `apps/core` : assemblage des modules (`NEWGATE_MODULES`), OpenAPI 3.1 (`/api/v1/openapi.json`), `/health/live` et `/health/ready`, arrêt propre.
+- `apps/worker` : relais par module, gestionnaires par type d'événement, nouvelle tentative après le bail, arrêt propre.
+- Keycloak : attribut `newgate_tenant_id` réservé aux administrateurs, mappers `tenant_id` et audience `newgate-api`. `pnpm db:seed`, `pnpm dev:realm:reset`, `pnpm dev:core`, `pnpm dev:worker`. `dev:infra:check` passe à 16 vérifications, dont `/me` de bout en bout pour Alice et Bob.
+- Modèle de menace de l'API : `docs/securite/api-core.md`.
+
+**Appris**
+- Dans Keycloak, la recherche `exact` des organisations porte sur le nom, pas sur l'alias.
+- Définir `clientScopes` dans un realm importé supprime les portées par défaut : les mappers sont posés sur les clients.
+- Avec le type pino complet, une instance Fastify n'est assignable à aucune signature commune : le logger est passé en `FastifyBaseLogger`.
+- Si l'attribut de tenant devenait modifiable par l'utilisateur, `identity` bloquerait quand même un compte existant (409) : défense en profondeur vérifiée par mutation.
+
+**Reste à faire**
+1. Fusionner `feat/phase-0.4-apps` dans `main` (règle : fusion locale en fin de phase).
+2. Phase 0.5 (`apps/web`) : shell React, OIDC + PKCE, `packages/ui`, i18n, lien « Code source » ; routage `/api` par Caddy.
+3. Faire valider les valeurs des offres (agent `produit`).
+4. Dépôt GitHub (+ Codeberg) avant 0.6 ; limitation de débit de l'API (A1) avant toute exposition.
+
+---
+
 ## 2026-12-07 — Session 6 : phase 0.3 (modules socle)
 
 **Fait** (branche `feat/phase-0.3-modules-socle`, fusionnée dans `main` ; plan `docs/plans/2026-12-07-phase-0.3-modules-socle.md`)

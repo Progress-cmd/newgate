@@ -94,7 +94,8 @@ Une offre gratuite avec mail attire spam, phishing et hébergement de fichiers i
 
 - **Keycloak, un seul realm** `newgate` avec la fonction *Organizations* : 1 organisation Keycloak = 1 tenant. Pas un realm par tenant : ça ne passe pas à l'échelle au-delà de quelques centaines.
 - Le SPA s'authentifie en **OIDC Authorization Code + PKCE**. Les appels API portent un **jeton d'accès court** (5 min), renouvelé silencieusement.
-- `core` valide le jeton (signature via JWKS, `iss`, `aud`, `exp`) et en tire `user_id` et `tenant_id`. **Le tenant ne vient jamais d'un paramètre client.** Le claim `tenant_id` provient d'un attribut utilisateur Keycloak (`newgate_tenant_id`) que seul un administrateur peut modifier (D-30) : aucune recherche du tenant hors contexte RLS.
+- `core` valide le jeton (signature asymétrique via JWKS obtenues par découverte OIDC, `iss` exact, audience `newgate-api`, `typ = Bearer`, `exp`) et en tire le `sub` et le `tenant_id` (D-35). **Le tenant ne vient jamais d'un paramètre client.** Le claim `tenant_id` provient d'un attribut utilisateur Keycloak (`newgate_tenant_id`) que seul un administrateur peut lire ou modifier (D-30) : aucune recherche du tenant hors contexte RLS.
+- Le compte `identity` est créé à la première requête authentifiée, à partir du jeton (`sub`, `email`, `name`), dans le tenant du jeton. Un tenant, lui, n'est jamais créé à la volée (D-35).
 - Les clients d'entreprise branchent leur propre annuaire (SAML/OIDC fédéré, LDAP) via Keycloak, avec le provisioning SCIM géré par `identity`.
 - MFA : passkeys (WebAuthn) + TOTP. Mots de passe d'application pour IMAP, SMTP et CalDAV.
 - `realtime`, Stalwart, Matrix et LiveKit reçoivent des **jetons dérivés** à durée courte, émis par `core` ou par Keycloak, jamais le jeton principal de l'utilisateur.
@@ -191,20 +192,23 @@ modules/drive/
 
 ```
 SPA ──HTTP + Bearer──► Caddy ──► core (Fastify)
-  1. Middleware auth : valide le JWT → ctx { userId, tenantId, requestId }
-  2. Validation de l'entrée (schéma Zod) → 400 au format problem+json (RFC 9457) si invalide
+  1. Authentification (toute route /api/v1 sauf déclarée publique) : valide le JWT
+     → request.auth { subject, tenantId, email, name } ; 401 problem+json sans raison sinon
+  2. Validation de l'entrée (schéma Zod) → 400 au format problem+json (RFC 9457) si invalide,
+     avec le chemin et le code de chaque problème, jamais la valeur reçue
   3. Transaction ouverte sur le pool du module (rôle ng_<module>),
      puis SET LOCAL app.tenant_id = '<tenantId validé>'  (local à la transaction)
      → RLS : toute requête SQL ne voit que ce tenant, même en cas de bug applicatif
   4. Cas d'usage : authz.check(user, 'edit', file) → 403/404 si refusé
   5. Écritures métier + insertion des événements dans la table outbox (MÊME transaction)
   6. Commit → réponse
-  7. worker lit l'outbox de chaque module avec le rôle relais ngr_<module> (D-31)
-     → exécute les gestionnaires (idempotents, au moins une fois)
+  7. worker lit l'outbox de chaque module avec le rôle relais ngr_<module> (D-31, D-36)
+     → lots de 50, bail de 60 s ; exécute les gestionnaires (idempotents, au moins une fois)
+     → un échec laisse l'événement, qui revient après le bail
      → search.index, audit.record, notifications.send, realtime (pub/sub Valkey)
 ```
 
-Conventions d'API : REST, préfixe `/api/v1`, OpenAPI 3.1 généré, pagination par curseur, clés d'idempotence sur les `POST` sensibles, erreurs RFC 9457. Identifiants **UUIDv7**, dates `timestamptz` en UTC.
+Conventions d'API : REST, préfixe `/api/v1`, OpenAPI 3.1 généré depuis les schémas Zod des routes (`/api/v1/openapi.json`), pagination par curseur, clés d'idempotence sur les `POST` sensibles, erreurs RFC 9457 de type `/problems/<slug>`. Toute réponse passe par un schéma Zod de sortie : un champ qu'il ne liste pas n'est jamais envoyé. Chaque réponse porte `x-request-id` ; celles de `/api/v1`, `cache-control: no-store`. Identifiants **UUIDv7**, dates `timestamptz` en UTC.
 
 ---
 

@@ -34,9 +34,10 @@ Stack : TypeScript 6.0 partout (Node ≥ 22.12, cible 24, pnpm, Turborepo, React
 `produit` (quoi/priorité) → `architecte` (comment) → implémentation + `qa` → revue `securite` (+ `designer` pour l'UI, `juridique` pour les dépendances, données personnelles et textes légaux, `protocoles` pour l'interopérabilité, `devops` pour l'infra).
 
 ## État actuel
-Phases **0.1 (socle)**, **0.2 (infra de dev)** et **0.3 (modules socle)** fusionnées dans `main`. Acquis : `pnpm check`, `@newgate/platform` (Postgres cloisonné, bootstrap, SCRAM, contrôle des migrations, outbox par module, UUIDv7, `@newgate/platform/testing`), `@newgate/testing`, modules `tenancy` (tenants, offres, droits d'usage), `identity` (utilisateurs, groupes), `authz` (relations, `check`, `listObjects`), pile Docker de dev (`docs/dev/environnement.md`). Créer un module : `modules/README.md`. Prochaine étape : phase 0.4 (`apps/core`, `apps/worker`), voir `docs/plans/phase-0.md`.
+Phases **0.1 (socle)**, **0.2 (infra de dev)** et **0.3 (modules socle)** fusionnées dans `main` ; phase **0.4 (`apps/core`, `apps/worker`)** terminée sur la branche `feat/phase-0.4-apps`. Acquis : `pnpm check`, `@newgate/platform` (Postgres cloisonné, bootstrap, SCRAM, contrôle des migrations, outbox par module, UUIDv7, `@newgate/platform/testing`, `@newgate/platform/http` : jetons, erreurs RFC 9457, authentification), `@newgate/testing`, modules `tenancy`, `identity` (avec `GET /api/v1/me`), `authz`, `apps/core` (API, OpenAPI, santé), `apps/worker` (outbox), pile Docker de dev avec tenant dans le jeton Keycloak (`docs/dev/environnement.md`). Créer un module ou exposer une route : `modules/README.md`. Prochaine étape : phase 0.5 (`apps/web`), voir `docs/plans/phase-0.md`.
 
 ## Commandes
 - `pnpm check` : tout vérifier avant de commiter (Docker requis).
-- `pnpm dev:infra` (démarre la pile locale), `pnpm dev:infra:check`, `pnpm dev:infra:down`, `pnpm db:bootstrap`, `pnpm db:migrate`.
+- `pnpm dev:infra` (démarre la pile locale), `pnpm dev:infra:check`, `pnpm dev:infra:down`, `pnpm db:bootstrap`, `pnpm db:migrate`, `pnpm db:seed`, `pnpm dev:realm:reset`.
+- `pnpm dev:core` (API sur `127.0.0.1:3000`), `pnpm dev:worker`.
 - `pnpm test`, `pnpm lint`, `pnpm typecheck`, `pnpm boundaries`, `pnpm licenses:check`, `pnpm security`.
