@@ -12,9 +12,13 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fastify/swagger": "9.9.5",
     "@newgate/module-tenancy": "workspace:*",
     "@newgate/platform": "workspace:*",
     "drizzle-orm": "0.45.4",
+    "fastify": "5.12.8",
+    "fastify-type-provider-zod": "7.0.0",
+    "openapi-types": "12.1.3",
     "zod": "4.6.7"
   },
   "devDependencies": {

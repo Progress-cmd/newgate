@@ -1,0 +1,87 @@
+// Routes HTTP du module identity, montées sous /api/v1 par apps/core.
+import type {} from '@fastify/swagger'; // champs OpenAPI des schémas de route (tags, summary…)
+import { entitlementsSchema, TENANT_KINDS, type TenancyApi } from '@newgate/module-tenancy';
+import { type AnyFastifyInstance, ProblemError, requireAuth } from '@newgate/platform/http';
+import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
+import {
+  DuplicateUserError,
+  type IdentityApi,
+  MemberLimitReachedError,
+} from '../application/identity.ts';
+
+/** Contrat de GET /me : ni `keycloakSub`, ni nom d'offre (D-21, D-35). */
+const meResponse = z.object({
+  user: z.object({ id: z.uuid(), email: z.string(), displayName: z.string() }),
+  tenant: z.object({ id: z.uuid(), name: z.string(), kind: z.enum(TENANT_KINDS) }),
+  entitlements: entitlementsSchema,
+});
+
+export function registerIdentityRoutes(
+  app: AnyFastifyInstance,
+  deps: { identity: IdentityApi; tenancy: Pick<TenancyApi, 'getTenant' | 'getEntitlements'> },
+): void {
+  const { identity, tenancy } = deps;
+
+  app.withTypeProvider<ZodTypeProvider>().get(
+    '/me',
+    {
+      schema: {
+        tags: ['identity'],
+        operationId: 'getMe',
+        summary: 'Compte, tenant et droits d’usage de l’utilisateur connecté',
+        response: { 200: meResponse },
+      },
+    },
+    async (request) => {
+      const auth = requireAuth(request);
+      // Le tenant vient du jeton (D-30) ; un tenant inconnu ne crée jamais de compte.
+      const tenant = await tenancy.getTenant(auth.tenantId);
+      if (tenant === null) {
+        throw new ProblemError({
+          status: 403,
+          slug: 'tenant-not-provisioned',
+          title: 'Organisation non provisionnée',
+        });
+      }
+      let user;
+      try {
+        user = await identity.ensureUser(auth.tenantId, {
+          keycloakSub: auth.subject,
+          email: auth.email,
+          displayName: auth.name ?? auth.email,
+        });
+      } catch (error) {
+        if (error instanceof MemberLimitReachedError) {
+          throw new ProblemError({
+            status: 403,
+            slug: 'member-limit-reached',
+            title: 'Nombre maximal de membres atteint',
+          });
+        }
+        if (error instanceof DuplicateUserError) {
+          // Sans dire où : le compte peut appartenir à un autre tenant.
+          throw new ProblemError({
+            status: 409,
+            slug: 'account-conflict',
+            title: 'Compte en conflit avec un compte existant',
+          });
+        }
+        throw error;
+      }
+      if (user.status === 'disabled') {
+        throw new ProblemError({
+          status: 403,
+          slug: 'account-disabled',
+          title: 'Compte désactivé',
+        });
+      }
+      const entitlements = await tenancy.getEntitlements(auth.tenantId);
+      return {
+        user: { id: user.userId, email: user.email, displayName: user.displayName },
+        tenant: { id: tenant.tenantId, name: tenant.name, kind: tenant.kind },
+        entitlements,
+      };
+    },
+  );
+}
