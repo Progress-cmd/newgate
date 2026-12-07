@@ -107,8 +107,8 @@ En tant qu'utilisateur, je veux voir l'espace utilisé et être prévenu avant d
 
 Indicateur de 1.1 (mesuré dès J1) : nombre de jours par semaine où au moins un fichier est ajouté, déplacé ou ouvert ; nombre de fichiers déjà migrés depuis OneDrive.
 
-## Questions pour Francis
+## Arbitrages de Francis (2026-12-07)
 
-1. **Où vit ton usage quotidien ?** La pile de dev se remet à zéro (`dev:infra:down`, `dev:realm:reset`) : y mettre tes vrais fichiers, c'est risquer de les perdre. **Recommandation** : une VM UE privée, accès restreint, avec sauvegardes testées (sous-phase 1.2) avant de migrer le moindre fichier réel. Coût : environ une semaine avant J1, mais c'est la condition pour un usage quotidien honnête.
-2. **Avec qui co-édites-tu ?** Un tenant personnel n'a qu'un membre (`maxMembers = 1`) : co-éditer avec quelqu'un d'un autre tenant demande des invités externes (modèle `guest:`, gros sujet de sécurité). **Recommandation** : créer ton tenant de travail en `organization` et y ajouter tes co-éditeurs comme membres ; invités externes en édition hors phase 1 ; liens publics en lecture (1.9) pour envoyer un fichier à l'extérieur.
-3. **Les pages dans la phase 1 ?** Le critère de sortie est atteint par Office via WOPI (D-28 en fait l'éditeur principal) ; les pages ajoutent une brique lourde (`realtime`, Yjs). **Recommandation** : sortir 1.10 et 1.11 du critère de sortie et les reporter juste après la phase 2 (le mail est le plus gros levier d'adoption), sauf si tu as aujourd'hui un vrai besoin quotidien de notes partagées.
+1. **Usage quotidien sur une VM UE privée** (sous-phase 1.2) : accès restreint, sauvegardes chiffrées et restauration testée **avant** d'y mettre le moindre fichier réel.
+2. **Co-édition dans un tenant `organization`** : les co-éditeurs sont membres du tenant. Pas d'invités externes en phase 1 ; les liens publics (1.9) servent à envoyer à l'extérieur.
+3. **Pages reportées après la phase 2** : 1.10 et 1.11 sortent du critère de sortie de la phase 1.
