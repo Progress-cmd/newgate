@@ -23,8 +23,9 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - `tsconfig` hérité à travers un lien de paquet : Vitest résout `../../` depuis `node_modules`. La base est donc dans `packages/config`.
 
 **Reste à faire**
-1. Fusionner `feat/phase-0.1-socle` dans `main` (décision de Francis).
-2. Phase 0.2 (infra de dev) : rôle d'administration non superutilisateur et SCRAM côté client (points M2 et M4).
+1. ~~Fusionner `feat/phase-0.1-socle` dans `main`~~ : fait, `pnpm check` vert sur `main` après fusion.
+2. Phase 0.2 (infra de dev) : écrire le plan, puis traiter le rôle d'administration non superutilisateur, le SCRAM côté client (M2, M4) et le droit `set_config` du rôle de sauvegarde (R4).
+3. Créer le dépôt GitHub (+ miroir Codeberg) avant la phase 0.6, activer le signalement privé de vulnérabilités.
 
 ---
 

@@ -33,7 +33,7 @@ Stack : TypeScript 6.0 partout (Node ≥ 22.12, cible 24, pnpm, Turborepo, React
 `produit` (quoi/priorité) → `architecte` (comment) → implémentation + `qa` → revue `securite` (+ `designer` pour l'UI, `juridique` pour les dépendances, données personnelles et textes légaux, `protocoles` pour l'interopérabilité, `devops` pour l'infra).
 
 ## État actuel
-Phase **0.1 (socle) terminée** sur la branche `feat/phase-0.1-socle` : outillage, `pnpm check` (qualité, frontières, licences, sécurité, tests), `@newgate/platform` (config, logs, Postgres cloisonné par module et par tenant), `@newgate/testing`. Prochaine étape : phase 0.2 (infra de dev), voir `docs/plans/phase-0.md`.
+Phase **0.1 (socle) terminée et fusionnée dans `main`** : outillage, `pnpm check` (qualité, frontières, licences, sécurité, tests), `@newgate/platform` (config, logs, Postgres cloisonné par module et par tenant), `@newgate/testing`. Prochaine étape : phase 0.2 (infra de dev), voir `docs/plans/phase-0.md`.
 
 ## Commandes
 - `pnpm check` : tout vérifier avant de commiter (Docker requis).
