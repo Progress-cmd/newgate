@@ -97,4 +97,18 @@ describe('provisionModule', () => {
     const { rowCount } = await admin.query(`select 1 from pg_namespace where nspname like 'x%'`);
     expect(rowCount).toBe(0);
   });
+
+  it('cannot create temporary objects', async () => {
+    await provisionModule(admin, { module: 'zeta', password: 'pw-zeta' });
+    await expect(
+      asRole('ng_zeta', 'pw-zeta', (c) => c.query('create temp table t (i int)')),
+    ).rejects.toThrow(/permission denied/);
+  });
+
+  it('cannot call set_config', async () => {
+    await provisionModule(admin, { module: 'eta', password: 'pw-eta' });
+    await expect(
+      asRole('ng_eta', 'pw-eta', (c) => c.query(`select set_config('app.tenant_id', 'x', true)`)),
+    ).rejects.toThrow(/permission denied/);
+  });
 });

@@ -4,6 +4,30 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-07 — Sessions 3-4 : décisions D-26 à D-29 et phase 0.1 (socle)
+
+**Fait**
+- Décisions : modules distincts sur socle commun (D-26), priorités compatibilité et sécurité (D-27), fichiers Office édités via WOPI et module `pages` (D-28), TypeScript 6.0 (D-29), recherche de marque (D-25).
+- Phase 0.1 exécutée sur la branche `feat/phase-0.1-socle` (plan : `docs/plans/2026-12-07-phase-0.1-socle.md`) :
+  - outillage : pnpm 12, TypeScript 6.0.3, ESLint 10, Prettier, Vitest 5, Turborepo ;
+  - contrôles : frontières de modules (`pnpm boundaries`), licences (`pnpm licenses:check`), secrets, vulnérabilités et analyse statique (`pnpm security`, via gitleaks, osv-scanner et Semgrep dans Docker) ;
+  - `@newgate/platform` : configuration validée, logs masqués, schéma et rôle par module, migrations, `withTenant` (RLS forcée) ;
+  - `@newgate/testing` : Postgres 18 via Testcontainers, `assertRlsCoverage` ;
+  - **`pnpm check`** lance tout.
+- Revue de l'agent `securite` : 3 défauts élevés corrigés, chacun avec un test (changement de tenant par injection de `set_config`, référence de transaction réutilisée, historique des migrations modifiable), ainsi que noms réservés et tables temporaires. Points restants : `docs/securite/socle-base-de-donnees.md`.
+
+**Appris**
+- pnpm 12 bloque les scripts d'installation : on les autorise au cas par cas dans `pnpm-workspace.yaml` (`allowBuilds`).
+- drizzle enveloppe les erreurs Postgres (`Failed query: …`) : dans les tests, vérifier `error.cause`.
+- `pg` n'utilise le protocole étendu que s'il y a des paramètres : on l'impose (`queryMode: 'extended'`).
+- `tsconfig` hérité à travers un lien de paquet : Vitest résout `../../` depuis `node_modules`. La base est donc dans `packages/config`.
+
+**Reste à faire**
+1. Fusionner `feat/phase-0.1-socle` dans `main` (décision de Francis).
+2. Phase 0.2 (infra de dev) : rôle d'administration non superutilisateur et SCRAM côté client (points M2 et M4).
+
+---
+
 ## 2026-12-07 — Session 2 : décisions et architecture
 
 **Réponses de Francis**

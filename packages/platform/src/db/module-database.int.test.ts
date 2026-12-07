@@ -7,7 +7,11 @@ import { sql } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { migrateModule } from './migrate.ts';
-import { createModuleDatabase, type ModuleDatabase } from './module-database.ts';
+import {
+  createModuleDatabase,
+  type ModuleDatabase,
+  TransactionClosedError,
+} from './module-database.ts';
 import { provisionModule } from './provision.ts';
 import { tenantIsolationSql } from './rls.ts';
 import { InvalidTenantIdError, parseTenantId, type TenantId } from './tenant.ts';
@@ -112,7 +116,7 @@ describe('createModuleDatabase.withTenant', () => {
     const client = new pg.Client({ connectionString: db.urlFor('ng_alpha', PASSWORD) });
     await client.connect();
     try {
-      await client.query(`select set_config('app.tenant_id', '', false)`);
+      await client.query(`set app.tenant_id = ''`);
       const { rows } = await client.query<{ n: string }>('select count(*) as n from alpha.notes');
       expect(rows).toEqual([{ n: '0' }]);
     } finally {
@@ -169,6 +173,68 @@ describe('createModuleDatabase.withTenant', () => {
       await expect(
         m.withTenant('nope' as TenantId, (tx) => tx.execute(sql`select 1`)),
       ).rejects.toThrow(InvalidTenantIdError);
+    } finally {
+      await m.close();
+    }
+  });
+
+  it('cannot switch tenant through an injected set_config', async () => {
+    await truncate();
+    const m = open();
+    try {
+      await insertNote(m, B, 'b-secret');
+      const error: unknown = await m
+        .withTenant(A, async (tx) => {
+          await tx.execute(
+            sql`select 1 where false or set_config('app.tenant_id', ${B}, true) is null`,
+          );
+          return tx.execute(sql`select body from alpha.notes`);
+        })
+        .then(
+          (res) => res.rows,
+          (e: unknown) => e,
+        );
+      expect(error).toBeInstanceOf(Error);
+      expect(((error as Error).cause as Error | undefined)?.message).toMatch(/permission denied/);
+    } finally {
+      await m.close();
+    }
+  });
+
+  it('rejects multi-statement queries even without parameters', async () => {
+    const m = open();
+    try {
+      const error: unknown = await m
+        .withTenant(A, (tx) => tx.execute(sql.raw(`select 1; set local app.tenant_id = '${B}'`)))
+        .then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+      expect(((error as Error | undefined)?.cause as Error | undefined)?.message).toMatch(
+        /multiple commands/,
+      );
+    } finally {
+      await m.close();
+    }
+  });
+
+  it('refuses a transaction handle used after withTenant returned', async () => {
+    await truncate();
+    const m = open(1);
+    try {
+      await insertNote(m, B, 'b-secret');
+      let leaked: Parameters<Parameters<ModuleDatabase['withTenant']>[1]>[0] | undefined;
+      await m.withTenant(A, (tx) => {
+        leaked = tx;
+        return Promise.resolve();
+      });
+      const pending = m.withTenant(B, () => new Promise((r) => setTimeout(r, 50)));
+      const error: unknown = await leaked?.execute(sql`select body from alpha.notes`).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect((error as Error | undefined)?.cause).toBeInstanceOf(TransactionClosedError);
+      await pending;
     } finally {
       await m.close();
     }

@@ -59,21 +59,30 @@ describe('migrateModule', () => {
     await expect(
       migrateModule(admin, { module: 'mig_c', migrationsDir: join(fixtures, 'migrations-broken') }),
     ).rejects.toThrow(/division by zero/);
-    const applied = await admin.query(`select name from mig_c.__migrations`);
+    const applied = await admin.query(
+      `select name from newgate_admin.migrations where module = 'mig_c'`,
+    );
     expect(applied.rowCount).toBe(0);
     const table = await admin.query(`select to_regclass('mig_c.ok_table') as t`);
     expect(table.rows[0]).toEqual({ t: null });
   });
 
-  it('module role cannot tamper with migration history', async () => {
+  it('module role cannot tamper with migration history, even after re-provisioning', async () => {
     await provisionModule(admin, { module: 'mig_d', password: 'pw-d' });
     await migrateModule(admin, { module: 'mig_d', migrationsDir: join(fixtures, 'migrations-ok') });
+    await provisionModule(admin, { module: 'mig_d', password: 'pw-d' });
     const client = new pg.Client({ connectionString: db.urlFor('ng_mig_d', 'pw-d') });
     await client.connect();
     try {
-      await expect(client.query('delete from mig_d.__migrations')).rejects.toThrow(
-        /permission denied/,
+      await expect(
+        client.query(
+          `insert into newgate_admin.migrations (module, name, checksum) values ('mig_d', '9999_x.sql', 'x')`,
+        ),
+      ).rejects.toThrow(/permission denied/);
+      const own = await client.query(
+        `select count(*)::int as n from information_schema.tables where table_schema = 'mig_d' and table_name like '%migration%'`,
       );
+      expect(own.rows).toEqual([{ n: 0 }]);
     } finally {
       await client.end();
     }

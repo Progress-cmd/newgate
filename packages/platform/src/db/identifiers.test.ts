@@ -13,7 +13,18 @@ describe('assertModuleName', () => {
     }).not.toThrow();
   });
 
-  it.each(['Drive', 'a', '2drive', 'drive;drop', 'x".y', 'a'.repeat(32)])('rejects %s', (name) => {
+  it.each([
+    'Drive',
+    'a',
+    '2drive',
+    'drive;drop',
+    'x".y',
+    'a'.repeat(32),
+    'public',
+    'information_schema',
+    'pg_x',
+    'newgate_admin',
+  ])('rejects %s', (name) => {
     expect(() => {
       assertModuleName(name);
     }).toThrow(InvalidModuleNameError);
