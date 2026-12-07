@@ -12,11 +12,15 @@ La pile locale fait tourner les services tiers de NewGate (base de données, cac
 
 | Commande | Effet |
 |---|---|
-| `pnpm dev:infra` | Démarre la pile, attend que chaque service soit prêt, prépare la base (`pnpm db:bootstrap`), installe les modules (`pnpm db:migrate`) et exporte la CA de Caddy. Relançable sans risque. |
+| `pnpm dev:infra` | Démarre la pile, attend que chaque service soit prêt, prépare la base (`pnpm db:bootstrap`), installe les modules (`pnpm db:migrate`), exporte la CA de Caddy et crée les tenants de démonstration (`pnpm db:seed`). Relançable sans risque. |
 | `pnpm dev:infra:check` | Vérifie chaque service et affiche `✓` ou `✗` par vérification. Code de sortie 1 si une seule échoue. |
 | `pnpm dev:infra:down` | Arrête la pile. Les données sont conservées (volumes Docker). |
 | `pnpm db:migrate` | Provisionne et migre les modules du socle (`tenancy`, `identity`, `authz`) en `newgate_owner`. Idempotent ; lancé par `pnpm dev:infra`. |
 | `pnpm db:bootstrap` | Prépare la base `newgate` (rôles `newgate_owner` et `newgate_backup`, durcissement). Idempotent. |
+| `pnpm db:seed` | Crée le tenant de chaque organisation de démonstration et écrit son identifiant dans l'attribut `newgate_tenant_id` de ses membres. Idempotent. |
+| `pnpm dev:core` | Lance l'API (`apps/core`) sur `http://127.0.0.1:3000`, rechargée à chaque modification. |
+| `pnpm dev:worker` | Lance le worker (`apps/worker`), qui lit l'outbox de chaque module. |
+| `pnpm dev:realm:reset` | Supprime le realm `newgate`, redémarre Keycloak (qui réimporte `realm-newgate.json`), puis relance `pnpm db:seed`. Les autres données sont conservées. |
 
 ### Remise à zéro
 
@@ -28,7 +32,7 @@ rm -rf infra/compose/.local
 pnpm dev:infra
 ```
 
-Keycloak n'importe `infra/services/keycloak/realm-newgate.json` que si le realm `newgate` n'existe pas encore. Pour réimporter le realm après l'avoir modifié, il faut donc remettre la pile à zéro.
+Keycloak n'importe `infra/services/keycloak/realm-newgate.json` que si le realm `newgate` n'existe pas encore. Pour réimporter le realm après l'avoir modifié, lancer `pnpm dev:realm:reset`. Les comptes de démonstration sont recréés avec de nouveaux identifiants ; les anciens tenants restent en base, sans membre.
 
 ## Services
 
@@ -73,6 +77,26 @@ Clients OIDC :
 - `newgate-devtools` : client **réservé à ce realm de développement** (secret `dev-devtools-secret`, connexion par mot de passe direct). Il sert aux vérifications automatiques et **ne doit jamais exister ailleurs**.
 
 Les jetons portent le claim `organization` (alias des organisations de l'utilisateur).
+
+Les jetons d'accès des deux clients portent aussi (D-30, D-35) :
+
+- l'audience `newgate-api`, exigée par `core` ;
+- le claim `tenant_id`, copié de l'attribut utilisateur `newgate_tenant_id`. Seul un administrateur peut lire ou modifier cet attribut : l'utilisateur ne le voit pas dans son espace compte et ne peut pas le changer. `pnpm db:seed` l'écrit pour les membres d'`acme` et de `globex`.
+
+### Appeler l'API à la main
+
+Avec `pnpm dev:core` lancé :
+
+```sh
+TOKEN=$(curl -s --cacert infra/compose/.local/caddy-root.crt \
+  https://auth.newgate.localhost/realms/newgate/protocol/openid-connect/token \
+  -d grant_type=password -d client_id=newgate-devtools -d client_secret=dev-devtools-secret \
+  -d username=alice@acme.test -d password=dev-alice-password -d scope=openid \
+  | python3 -c 'import sys, json; print(json.load(sys.stdin)["access_token"])')
+curl -s -H "authorization: Bearer $TOKEN" http://127.0.0.1:3000/api/v1/me
+```
+
+Le jeton expire après 5 minutes. La description OpenAPI de l'API est sur `http://127.0.0.1:3000/api/v1/openapi.json`. En 0.4, l'API n'est pas encore servie par Caddy : elle le sera en 0.5, avec l'interface web.
 
 ## Faire confiance à la CA de Caddy dans le navigateur
 
