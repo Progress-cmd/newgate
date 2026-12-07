@@ -58,6 +58,51 @@ export async function databaseInvariantViolations(client: pg.ClientBase): Promis
       join pg_roles g on g.oid = am.roleid
       join pg_roles m on m.oid = am.member
      where m.rolname ~ '^ngr?_' or (g.rolname ~ '^ngr?_' and m.rolname <> current_user)
+    union all
+    -- Privilèges des rôles de module (ng_*, ngr_*) : exactement ceux que donne provisionModule, dans leur propre
+    -- schéma (D-26, D-31). Un GRANT passé en SQL dynamique n'élargit donc ni un module ni son relais.
+    select 'privilege: ' || g.rolname || ' ' || a.privilege_type || ' ' || n.nspname || '.' || c.relname
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      cross join lateral aclexplode(c.relacl) a
+      join pg_roles g on g.oid = a.grantee
+     where g.rolname ~ '^ngr?_' and ${USER_SCHEMAS}
+       and not (g.rolname = 'ng_' || n.nspname and c.relname <> 'outbox'
+                and a.privilege_type in ('SELECT', 'INSERT', 'UPDATE', 'DELETE', 'USAGE'))
+       and not (g.rolname = 'ng_' || n.nspname and c.relname = 'outbox' and a.privilege_type = 'INSERT')
+       and not (g.rolname = 'ngr_' || n.nspname and c.relname = 'outbox'
+                and a.privilege_type in ('SELECT', 'DELETE'))
+    union all
+    select 'privilege: ' || g.rolname || ' ' || a.privilege_type || ' '
+           || n.nspname || '.' || c.relname || '.' || att.attname
+      from pg_attribute att
+      join pg_class c on c.oid = att.attrelid join pg_namespace n on n.oid = c.relnamespace
+      cross join lateral aclexplode(att.attacl) a
+      join pg_roles g on g.oid = a.grantee
+     where g.rolname ~ '^ngr?_' and ${USER_SCHEMAS} and not att.attisdropped
+       and not (g.rolname = 'ng_' || n.nspname and c.relname <> 'outbox'
+                and a.privilege_type in ('SELECT', 'INSERT', 'UPDATE'))
+       and not (g.rolname = 'ngr_' || n.nspname and c.relname = 'outbox'
+                and att.attname in ('claimed_until', 'attempts') and a.privilege_type = 'UPDATE')
+    union all
+    select 'privilege: ' || g.rolname || ' ' || a.privilege_type || ' schema ' || n.nspname
+      from pg_namespace n
+      cross join lateral aclexplode(n.nspacl) a
+      join pg_roles g on g.oid = a.grantee
+     where g.rolname ~ '^ngr?_' and ${USER_SCHEMAS}
+       and not (g.rolname in ('ng_' || n.nspname, 'ngr_' || n.nspname) and a.privilege_type = 'USAGE')
+    union all
+    select 'privilege: ' || g.rolname || ' ' || a.privilege_type || ' ' || n.nspname || '.' || p.proname
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      cross join lateral aclexplode(p.proacl) a
+      join pg_roles g on g.oid = a.grantee
+     where g.rolname ~ '^ngr?_' and ${USER_SCHEMAS}
+       and not (g.rolname = 'ng_' || n.nspname and a.privilege_type = 'EXECUTE')
+    union all
+    select 'privilege: ' || g.rolname || ' ' || a.privilege_type || ' database ' || d.datname
+      from pg_database d
+      cross join lateral aclexplode(d.datacl) a
+      join pg_roles g on g.oid = a.grantee
+     where d.datname = current_database() and g.rolname ~ '^ngr?_'
     order by 1
     `,
     [CANONICAL_TENANT_QUAL],

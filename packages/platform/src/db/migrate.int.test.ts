@@ -209,6 +209,34 @@ describe('migrateModule', () => {
       ['inv_f', 'grant ng_inv_f to ng_mig_a', 'role-membership: ng_inv_f → ng_mig_a'],
       ['inv_h', 'grant ng_inv_h to newgate_backup', 'role-membership: ng_inv_h → newgate_backup'],
       ['inv_i', 'grant ngr_inv_i to newgate_backup', 'role-membership: ngr_inv_i → newgate_backup'],
+      [
+        'inv_j',
+        'grant usage on schema mig_a to ng_inv_j',
+        'privilege: ng_inv_j USAGE schema mig_a',
+      ],
+      [
+        'inv_k',
+        'grant select on mig_a.items to ng_inv_k',
+        'privilege: ng_inv_k SELECT mig_a.items',
+      ],
+      ['inv_l', 'grant select on notes to ngr_inv_l', 'privilege: ngr_inv_l SELECT inv_l.notes'],
+      ['inv_m', 'grant select on outbox to ng_inv_m', 'privilege: ng_inv_m SELECT inv_m.outbox'],
+      [
+        'inv_n',
+        'grant update (body) on notes to ngr_inv_n',
+        'privilege: ngr_inv_n UPDATE inv_n.notes.body',
+      ],
+      ['inv_o', 'grant truncate on notes to ng_inv_o', 'privilege: ng_inv_o TRUNCATE inv_o.notes'],
+      [
+        'inv_p',
+        'grant create on schema inv_p to ng_inv_p',
+        'privilege: ng_inv_p CREATE schema inv_p',
+      ],
+      [
+        'inv_q',
+        'create function f() returns int language sql as $f$ select 1 $f$; grant execute on function f() to ngr_inv_q',
+        'privilege: ngr_inv_q EXECUTE inv_q.f',
+      ],
     ])('refuses dynamic SQL that breaks isolation (%s)', async (module, sql, violation) => {
       const error = await migrateSql(module, tenantTable(module) + dynamic(sql));
       expect(error).toBeInstanceOf(MigrationInvariantError);

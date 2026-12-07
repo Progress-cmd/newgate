@@ -49,9 +49,10 @@ C'est pourquoi `migrateModule` vérifie aussi, **après chaque fichier et dans s
 - toute table portant `tenant_id` a la RLS activée **et** forcée ;
 - aucune politique permissive autre que `tenant_isolation`, et `tenant_isolation` garde exactement le prédicat canonique, pour toutes les commandes et tous les rôles ;
 - aucune fonction `SECURITY DEFINER`, aucune vue sans `security_invoker`, aucune règle de réécriture (`create rule`) ;
-- aucun rôle `ng_<module>` n'est membre d'un autre rôle ni attribué à un autre rôle que `newgate_owner`.
+- aucun rôle `ng_<module>` ou `ngr_<module>` n'est membre d'un autre rôle ni attribué à un autre rôle que `newgate_owner` ;
+- les rôles `ng_<module>` et `ngr_<module>` n'ont que les privilèges donnés par `provisionModule`, dans leur propre schéma : `USAGE` sur le schéma ; pour `ng_`, `SELECT/INSERT/UPDATE/DELETE` sur ses tables, `USAGE/SELECT` sur ses séquences, `EXECUTE` sur ses routines, et seulement `INSERT` sur son outbox ; pour `ngr_`, seulement `SELECT`, `DELETE` et `UPDATE (claimed_until, attempts)` sur l'outbox. Aucun privilège sur un autre schéma ni sur la base elle-même. Un `GRANT` passé en SQL dynamique ne peut donc pas ouvrir les données d'un module à un autre.
 
-Pourquoi ce second contrôle : `newgate_owner` n'est ni `SUPERUSER` ni `BYPASSRLS`, mais il **possède** toutes les tables des modules et administre leurs rôles. Il pourrait donc retirer la RLS forcée ou mêler les rôles des modules. Le rôle seul ne suffit pas comme frontière, c'est le contrôle d'état qui la tient.
+Pourquoi ce second contrôle : `newgate_owner` n'est ni `SUPERUSER` ni `BYPASSRLS`, mais il **possède** toutes les tables des modules et administre leurs rôles. Il pourrait donc retirer la RLS forcée, mêler les rôles des modules ou donner à un module des droits sur les tables d'un autre. Le rôle seul ne suffit pas comme frontière, c'est le contrôle d'état qui la tient.
 
 ### Migrations de données
 
