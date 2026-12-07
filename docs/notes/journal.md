@@ -6,7 +6,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ## 2026-12-07 — Session 7 : phase 0.4 (apps/core et apps/worker)
 
-**Fait** (branche `feat/phase-0.4-apps`, plan `docs/plans/2026-12-07-phase-0.4-core-worker.md`)
+**Fait** (branche `feat/phase-0.4-apps`, fusionnée dans `main` ; plan `docs/plans/2026-12-07-phase-0.4-core-worker.md`)
 - Décisions D-35 (API `core` : jetons, routes authentifiées par défaut, compte créé à la première requête, erreurs RFC 9457) et D-36 (worker : lots, au moins une fois, pas encore de file des événements en échec).
 - `@newgate/platform/http` : vérification des jetons (jose), erreurs `application/problem+json`, authentification Fastify par défaut. `parseModuleList`, `moduleDatabaseUrls`, `ModuleDatabase.ping`.
 - `identity` : `ensureUser` et `GET /api/v1/me` (compte, tenant, droits d'usage ; ni `sub` Keycloak ni nom d'offre).
@@ -28,10 +28,10 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Si l'attribut de tenant devenait modifiable par l'utilisateur, `identity` bloquerait quand même un compte existant (409) : défense en profondeur vérifiée par mutation.
 
 **Reste à faire**
-1. Fusionner `feat/phase-0.4-apps` dans `main` (règle : fusion locale en fin de phase).
-2. Phase 0.5 (`apps/web`) : shell React, OIDC + PKCE, `packages/ui`, i18n, lien « Code source » ; routage `/api` par Caddy.
-3. Faire valider les valeurs des offres (agent `produit`).
-4. Dépôt GitHub (+ Codeberg) avant 0.6 ; limitation de débit de l'API (A1) avant toute exposition.
+1. Phase 0.5 (`apps/web`) : shell React, OIDC + PKCE, `packages/ui`, i18n, lien « Code source » ; routage `/api` par Caddy.
+2. Faire valider les valeurs des offres (agent `produit`).
+3. Dépôt GitHub (+ Codeberg) avant 0.6 ; limitation de débit de l'API (A1) avant toute exposition.
+4. Points mineurs reportés de la revue 0.4 : erreurs d'URL mal formée hors RFC 9457, journal des 500 (sqlState, pile), OpenAPI des réponses d'erreur de `/me`, `NEWGATE_MODULES` vide, tests à rendre indépendants de l'ordre, pagination des membres dans `db:seed`.
 
 ---
 
