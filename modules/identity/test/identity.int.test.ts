@@ -1,0 +1,120 @@
+import { createTenancyModule, TENANCY_MIGRATIONS_DIR } from '@newgate/module-tenancy';
+import { newId, parseTenantId, type OutboxRelay, type TenantId } from '@newgate/platform';
+import { startModuleTestDatabase, type ModuleTestDatabase } from '@newgate/platform/testing';
+import { assertRlsCoverage } from '@newgate/testing';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  createIdentityModule,
+  DuplicateGroupError,
+  DuplicateUserError,
+  IDENTITY_MIGRATIONS_DIR,
+  type IdentityApi,
+  MemberLimitReachedError,
+} from '../src/index.ts';
+
+let mdb: ModuleTestDatabase;
+let identity: IdentityApi;
+let relay: OutboxRelay;
+let A: TenantId;
+let B: TenantId;
+let P: TenantId;
+
+beforeAll(async () => {
+  mdb = await startModuleTestDatabase({
+    modules: [
+      { module: 'tenancy', migrationsDir: TENANCY_MIGRATIONS_DIR },
+      { module: 'identity', migrationsDir: IDENTITY_MIGRATIONS_DIR },
+    ],
+  });
+  const tenancy = createTenancyModule({ db: mdb.open('tenancy') });
+  identity = createIdentityModule({ db: mdb.open('identity'), tenancy });
+  relay = mdb.openRelay('identity');
+  const create = async (kind: 'personal' | 'organization', planId: 'free' | 'pro') =>
+    parseTenantId((await tenancy.createTenant({ kind, name: kind, planId })).tenantId);
+  A = await create('organization', 'pro');
+  B = await create('organization', 'pro');
+  P = await create('personal', 'free');
+});
+
+afterAll(async () => {
+  await mdb.close();
+});
+
+const user = (email: string) => ({ keycloakSub: newId(), email, displayName: 'Test' });
+
+describe('identity', () => {
+  it('creates a user and publishes identity.user.created without personal data', async () => {
+    await relay.ack((await relay.claim(100, 30)).map((e) => e.id));
+    const u = await identity.createUser(A, user('alice@acme.test'));
+    expect(u).toMatchObject({ tenantId: A, email: 'alice@acme.test', status: 'active' });
+    const events = await relay.claim(100, 30);
+    expect(events.map((e) => [e.type, e.tenantId, e.payload])).toEqual([
+      ['identity.user.created', A, { userId: u.userId }],
+    ]);
+    await relay.ack(events.map((e) => e.id));
+  });
+
+  it('enforces maxMembers from tenancy', async () => {
+    await identity.createUser(P, user('solo@perso.test'));
+    await expect(identity.createUser(P, user('second@perso.test'))).rejects.toThrow(
+      MemberLimitReachedError,
+    );
+    expect((await identity.listUsers(P, { limit: 10 })).items).toHaveLength(1);
+  });
+
+  it('email is unique per tenant, case-insensitive', async () => {
+    await identity.createUser(A, user('bob@acme.test'));
+    await expect(identity.createUser(A, user('Bob@Acme.test'))).rejects.toThrow(DuplicateUserError);
+  });
+
+  it('the same email may exist in two tenants', async () => {
+    await identity.createUser(A, user('shared@example.test'));
+    await expect(identity.createUser(B, user('shared@example.test'))).resolves.toMatchObject({
+      tenantId: B,
+    });
+  });
+
+  it('a user of tenant B is not found from tenant A', async () => {
+    const b = await identity.createUser(B, user('only-b@globex.test'));
+    expect(await identity.getUser(B, b.userId)).toEqual(b);
+    expect(await identity.getUser(A, b.userId)).toBeNull();
+    expect(await identity.getUserBySub(B, b.keycloakSub)).toEqual(b);
+    expect(await identity.getUserBySub(A, b.keycloakSub)).toBeNull();
+  });
+
+  it('lists users with a cursor', async () => {
+    const T = B;
+    const before = (await identity.listUsers(T, { limit: 100 })).items.length;
+    for (let i = 0; i < 5; i++) await identity.createUser(T, user(`page${String(i)}@globex.test`));
+    const seen: string[] = [];
+    let after: string | undefined;
+    let pages = 0;
+    do {
+      const page = await identity.listUsers(T, { limit: 2, ...(after ? { after } : {}) });
+      seen.push(...page.items.map((u) => u.userId));
+      after = page.next ?? undefined;
+      pages++;
+    } while (after !== undefined);
+    expect(new Set(seen).size).toBe(before + 5);
+    expect(seen).toEqual([...seen].sort());
+    expect(pages).toBe(Math.ceil((before + 5) / 2));
+  });
+
+  it('rejects invalid input before writing', async () => {
+    await expect(identity.createUser(A, user('not-an-email'))).rejects.toThrow();
+    await expect(identity.listUsers(A, { limit: 0 })).rejects.toThrow();
+    await expect(identity.listUsers(A, { limit: 101 })).rejects.toThrow();
+  });
+
+  it('creates groups, unique per tenant', async () => {
+    const g = await identity.createGroup(A, { name: 'Compta' });
+    expect(g).toMatchObject({ tenantId: A, name: 'Compta' });
+    await expect(identity.createGroup(A, { name: 'compta' })).rejects.toThrow(DuplicateGroupError);
+    await identity.createGroup(B, { name: 'Compta' });
+    expect((await identity.listGroups(A)).map((x) => x.name)).toEqual(['Compta']);
+  });
+
+  it('RLS covers the whole schema', async () => {
+    await assertRlsCoverage(mdb.env.superuser, 'identity');
+  });
+});
