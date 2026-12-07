@@ -12,9 +12,10 @@ La pile locale fait tourner les services tiers de NewGate (base de données, cac
 
 | Commande | Effet |
 |---|---|
-| `pnpm dev:infra` | Démarre la pile, attend que chaque service soit prêt, prépare la base (`pnpm db:bootstrap`) et exporte la CA de Caddy. Relançable sans risque. |
+| `pnpm dev:infra` | Démarre la pile, attend que chaque service soit prêt, prépare la base (`pnpm db:bootstrap`), installe les modules (`pnpm db:migrate`) et exporte la CA de Caddy. Relançable sans risque. |
 | `pnpm dev:infra:check` | Vérifie chaque service et affiche `✓` ou `✗` par vérification. Code de sortie 1 si une seule échoue. |
 | `pnpm dev:infra:down` | Arrête la pile. Les données sont conservées (volumes Docker). |
+| `pnpm db:migrate` | Provisionne et migre les modules du socle (`tenancy`, `identity`, `authz`) en `newgate_owner`. Idempotent ; lancé par `pnpm dev:infra`. |
 | `pnpm db:bootstrap` | Prépare la base `newgate` (rôles `newgate_owner` et `newgate_backup`, durcissement). Idempotent. |
 
 ### Remise à zéro
@@ -51,6 +52,7 @@ Ce sont des valeurs volontairement simples, valables **uniquement** sur cette pi
 |---|---|---|---|
 | Postgres, superutilisateur (bootstrap seulement) | `postgres` | `dev-postgres-password` | `NEWGATE_PG_SUPERUSER_PASSWORD` |
 | Postgres, propriétaire (provisioning, migrations) | `newgate_owner` | `dev-owner-password` | `NEWGATE_PG_OWNER_PASSWORD` |
+| Postgres, rôles des modules | `ng_<module>`, `ngr_<module>` (relais) | `dev-ng-<module>-password`, `dev-ngr-<module>-password` | (`tools/devstack/dev-env.ts`) |
 | Postgres, sauvegarde (lecture seule) | `newgate_backup` | `dev-backup-password` | `NEWGATE_PG_BACKUP_PASSWORD` |
 | Valkey | (aucun) | `dev-valkey-password` | `NEWGATE_VALKEY_PASSWORD` |
 | S3 | `newgate-dev` | `dev-s3-secret-key` | (fichier `infra/services/seaweedfs/s3.json`) |

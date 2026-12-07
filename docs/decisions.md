@@ -37,6 +37,11 @@ Session 2 (2026-12-07) : Francis a répondu aux questions ouvertes. Les décisio
 | D-27 | Priorités | **Compatibilité** (formats Office/Google, clients Outlook/Thunderbird/mobiles) et **sécurité** sont des critères d'acceptation de chaque appli ; banc de compatibilité et contrôles de sécurité en CI | Acceptée |
 | D-28 | Documents | Les fichiers Word/Excel/PowerPoint restent dans leur format et s'éditent via WOPI (`drive`) : c'est l'éditeur principal. BlockNote + Yjs servent aux **pages** collaboratives (notes, wiki), module `pages` (ex-`docs`) | Acceptée |
 | D-29 | Versions d'outillage | Node `^22.12 \|\| >=24` (cible prod : 24 LTS) ; **TypeScript 6.0.x** (pas 7 : typescript-eslint exige < 6.1) ; Postgres 18 ; pnpm 12 | Acceptée |
+| D-30 | Tenant dans le jeton | Le jeton d'accès porte un claim `tenant_id` (attribut utilisateur Keycloak `newgate_tenant_id`, modifiable par un administrateur seulement) ; `core` le lit sans recherche hors RLS. Mise en œuvre en phase 0.4 | Acceptée |
+| D-31 | Outbox | Une table `<schéma>.outbox` par module, créée par `provisionModule` ; le module n'y a que `insert`, le tenant vient de la session ; relais en rôle `ngr_<module>` limité à cette table ; événements sans données personnelles | Acceptée |
+| D-32 | Offres | Catalogue des offres et de leurs droits d'usage dans le code (`modules/tenancy/src/domain/catalog.ts`) ; dérogations par tenant en base ; valeurs provisoires ; quotas comptés avec leur premier consommateur (phase 1) | Acceptée |
+| D-33 | `authz` v1 | Relations dans `authz.relations`, `check`/`listObjects` en SQL récursif sans cache ; `owner ⊃ editor ⊃ commenter ⊃ viewer`, héritage `parent`, groupes `group:X#member` ; 16 niveaux au plus ; cycles `parent` refusés | Acceptée |
+| D-34 | Migrations de données | Les migrations SQL ne touchent que le schéma ; les migrations de données seront des fonctions TypeScript exécutées tenant par tenant (`withTenant`), suivies dans `newgate_admin` (mise en œuvre au premier besoin) | Acceptée |
 
 ---
 
@@ -70,6 +75,33 @@ Session 2 (2026-12-07) : Francis a répondu aux questions ouvertes. Les décisio
 - `TRUE` (SEC Newgate Italia) : classes **9**, 35, 42.
 - `NEW GATE CONSULTING` (FR) : expirée.
 - Avec Netgate (réseau et sécurité), le risque d'opposition ou de conflit sur des logiciels et services SaaS (classes 9 et 42) est réel. Recommandation : choisir un autre nom avant le lancement public et faire valider ce choix par un conseil en propriété industrielle.
+
+## Détails des décisions de la session 6 (phase 0.3)
+
+Décisions proposées avec le plan `docs/plans/2026-12-07-phase-0.3-modules-socle.md`, acceptées par Francis le 2026-12-07.
+
+### D-30 — Tenant dans le jeton
+- **Contexte** : chaque table est isolée par tenant (RLS forcée). Retrouver le tenant d'un utilisateur à partir de son `sub` demanderait de chercher dans tous les tenants, ce que la RLS interdit (et qu'un rôle `BYPASSRLS` contournerait, ce qui est exclu).
+- **Choix** : le tenant voyage dans le jeton (`tenant_id`), issu d'un attribut Keycloak que l'utilisateur ne peut pas modifier. `core` vérifie le jeton puis ouvre `withTenant(tenant_id)`.
+- **Conséquences** : la création d'un compte doit écrire cet attribut (provisioning par `identity`). Changer un compte de tenant = modifier l'attribut et migrer les données.
+
+### D-31 — Outbox par module et rôle relais
+- **Contexte** : les événements doivent être écrits dans la même transaction que les données (pas de transaction entre modules), et le worker doit les lire pour tous les tenants.
+- **Choix** : table `outbox` dans le schéma de chaque module, politique `outbox_relay` réservée au rôle `ngr_<module>`, qui n'a aucun autre droit. Le contrôle d'état des migrations n'admet cette exception que sur cette table et pour ce rôle.
+- **Alternatives écartées** : outbox commune (contraire à D-26) ; relais en `BYPASSRLS` (interdit) ; lecture tenant par tenant (ne passe pas à l'échelle).
+- **Conséquences** : chaque module a deux rôles et deux mots de passe. Les événements ne portent que des identifiants : le relais lit tous les tenants, il ne doit rien apprendre d'autre.
+
+### D-32 — Catalogue des offres dans le code
+- **Choix** : les offres et leurs droits sont du code relu et versionné ; un tenant porte son offre et d'éventuelles dérogations (validées : clés connues, entiers positifs).
+- **Conséquences** : changer une offre = un commit. Les valeurs actuelles sont provisoires (à valider avec l'agent `produit` avant ouverture).
+
+### D-33 — `authz` v1 en SQL récursif
+- **Choix** : relations façon Zanzibar dans Postgres, évaluées par requêtes récursives ; pas de cache tant qu'aucune mesure ne le justifie. Limite de 16 niveaux sur les chaînes d'héritage et d'appartenance ; cycles de `parent` refusés à l'écriture, cycles de groupes tolérés (l'évaluation termine).
+- **Retour arrière** : l'interface (`check`, `listObjects`, `writeRelations`, `deleteRelations`) permet de passer à OpenFGA sans toucher aux modules appelants.
+
+### D-34 — Migrations de données
+- **Contexte** : sous RLS forcée, sans tenant défini, une migration SQL de données ne touche aucune ligne, sans erreur (point M5).
+- **Choix** : migrations SQL = schéma uniquement ; migrations de données = fonctions TypeScript par tenant, via `withTenant`, avec suivi dans `newgate_admin`. Mise en œuvre au premier besoin réel.
 
 ## Modèle pour une nouvelle décision
 
