@@ -305,6 +305,12 @@ Une appli n'importe jamais une autre appli : elle passe par `packages/*` ou par 
 
 Environnements `dev` → `staging` → `prod`, images construites une seule fois et promues. Kubernetes en phase 2, quand la charge ou la haute disponibilité le justifient.
 
+**Images** (D-41, `docs/dev/ci.md`) :
+- `newgate-core` et `newgate-worker` : `node:24-alpine`, non-root, Node exécute les sources TypeScript sans compilation ;
+- `newgate-web` : Caddy non-root sur le port 8080, la SPA construite, la CSP stricte et les en-têtes de sécurité ; le TLS est porté par le Caddy de bord.
+
+Publiées sur GHCR par la CI à chaque commit de `main` (`sha-<commit>`, `main`), avec un SBOM CycloneDX attesté et une signature `cosign` sans clé. On déploie par empreinte (`@sha256:…`), après `cosign verify`.
+
 ---
 
 ## 12. Compatibilité : axe prioritaire (D-27)

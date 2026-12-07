@@ -58,8 +58,8 @@ Le refus est toujours la même réponse : 401, `WWW-Authenticate: Bearer realm="
 
 | # | Point | Gravité | Traitement prévu |
 |---|---|---|---|
-| A1 | Pas de limitation de débit sur l'API (ni par IP ni par compte). | Moyen | Phase 0.6, au niveau de Caddy ou de `core`, avant toute exposition publique. |
+| A1 | Pas de limitation de débit sur l'API (ni par IP ni par compte). | Moyen | Avant toute exposition publique : phase de déploiement (la 0.6 n'expose aucun service, D-41), au niveau du Caddy de bord ou de `core`. |
 | A2 | Un gestionnaire en échec permanent est retenté sans fin (journal `error` après 10 tentatives) ; pas de file des événements en échec. | Faible | Avec le premier gestionnaire réel (D-36). |
 | A3 | Un changement d'e-mail ou de nom dans Keycloak n'est pas répercuté dans `identity`. | Faible | Synchronisation (SCIM ou à la connexion) en phase 1. |
-| A4 | Une panne de Keycloak (JWKS inaccessible) donne des 401 plutôt qu'un 503. | Faible | À distinguer quand l'observabilité arrive (0.6). |
+| A4 | Une panne de Keycloak (JWKS inaccessible) donne des 401 plutôt qu'un 503. | Faible | À distinguer quand l'observabilité arrive (après la phase 0). |
 | A5 | `core` en dev écoute en HTTP sur `127.0.0.1:3000`, sans Caddy. | Faible (dev) | Routage `https://newgate.localhost/api/*` en 0.5. |

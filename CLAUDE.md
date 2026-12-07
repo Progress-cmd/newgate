@@ -12,7 +12,7 @@ Stack : TypeScript 6.0 partout (Node ≥ 22.12, cible 24, pnpm, Turborepo, React
 ## À faire en fin de session
 - Ajouter une entrée en haut de `docs/notes/journal.md` (fait / appris / reste).
 - Mettre à jour `docs/decisions.md` si une décision a été prise.
-- Fin de phase : fusionner la branche dans `main` en local (`git merge --no-ff --signoff`), sans demander, tant que le projet n'est pas sur GitHub. Ensuite, passer par des pull requests.
+- Fin de phase : le projet est sur GitHub (D-40). Pousser la branche, ouvrir une pull request, attendre la CI verte (`check`, `e2e`, `images`). C'est Francis qui fusionne (`--no-ff`, signée) ; ne jamais pousser directement sur `main`.
 
 ## Principes non négociables
 - **Deux priorités qui priment sur le reste : compatibilité et sécurité** (D-27). Chaque fonctionnalité a des critères d'acceptation de compatibilité (formats Office/Google, clients Outlook/Thunderbird/mobiles) et de sécurité.
@@ -41,4 +41,5 @@ Phases **0.1 (socle)**, **0.2 (infra de dev)**, **0.3 (modules socle)**, **0.4 (
 - `pnpm dev:infra` (démarre la pile locale), `pnpm dev:infra:check`, `pnpm dev:infra:down`, `pnpm db:bootstrap`, `pnpm db:migrate`, `pnpm db:seed`, `pnpm dev:realm:reset`.
 - `pnpm dev:core` (API sur `127.0.0.1:3000`), `pnpm dev:worker`, `pnpm dev:web` (interface sur `https://newgate.localhost`).
 - `pnpm e2e` : parcours Playwright de l'interface (pile de dev requise).
+- `pnpm images:build`, `pnpm images:check` : images Docker `core`, `worker`, `web` et leurs contrôles ; `pnpm images:publish` ne tourne que dans la CI (`docs/dev/ci.md`).
 - `pnpm test`, `pnpm lint`, `pnpm typecheck`, `pnpm boundaries`, `pnpm licenses:check`, `pnpm security`.
