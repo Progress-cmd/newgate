@@ -87,6 +87,15 @@ describe('Menu', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+  it('injects no <style> element when open (strict CSP: style-src self)', async () => {
+    const user = userEvent.setup();
+    render(<AccountMenu onSelect={() => {}} />);
+    const before = document.querySelectorAll('style').length;
+    await user.click(screen.getByRole('button', { name: 'Alice' }));
+    expect(screen.getByRole('menu')).toBeTruthy();
+    expect(document.querySelectorAll('style').length).toBe(before);
+  });
+
   it('exposes the language choice as radio items', async () => {
     const user = userEvent.setup();
     render(<AccountMenu onSelect={() => {}} />);

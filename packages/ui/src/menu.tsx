@@ -1,9 +1,14 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import type { ComponentPropsWithRef } from 'react';
+import type { ComponentProps, ComponentPropsWithRef } from 'react';
 import { cx } from './class-names.ts';
 
-/** Menu déroulant accessible (Radix) : clavier, focus et rôles ARIA gérés. */
-export const Menu = DropdownMenu.Root;
+/**
+ * Menu déroulant accessible (Radix) : clavier, focus et rôles ARIA gérés. Non modal par défaut : le
+ * mode modal bloque le défilement en injectant une balise <style>, refusée par la CSP stricte.
+ */
+export function Menu({ modal = false, ...props }: ComponentProps<typeof DropdownMenu.Root>) {
+  return <DropdownMenu.Root modal={modal} {...props} />;
+}
 export const MenuRadioGroup = DropdownMenu.RadioGroup;
 
 export function MenuTrigger({

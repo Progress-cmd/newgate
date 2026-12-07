@@ -44,17 +44,17 @@ export interface UserManagerLike {
 
 export interface Auth {
   /** Restaure la session sans interaction (iframe prompt=none) ; null si aucune session Keycloak. */
-  restore(): Promise<AuthUser | null>;
+  restore: () => Promise<AuthUser | null>;
   /** Redirige vers Keycloak. */
-  login(): Promise<void>;
+  login: () => Promise<void>;
   /** Termine la connexion au retour de Keycloak et nettoie l'URL ; rejette avec LoginError. */
-  completeLogin(): Promise<AuthUser>;
+  completeLogin: () => Promise<AuthUser>;
   /** Renouvelle les jetons (jeton de rafraîchissement, sinon iframe) ; null en cas d'échec. */
-  renew(): Promise<AuthUser | null>;
+  renew: () => Promise<AuthUser | null>;
   /** Déconnexion de Keycloak (end_session avec id_token_hint), puis retour à l'accueil. */
-  logout(): Promise<void>;
-  current(): AuthUser | null;
-  subscribe(listener: (user: AuthUser | null) => void): () => void;
+  logout: () => Promise<void>;
+  current: () => AuthUser | null;
+  subscribe: (listener: (user: AuthUser | null) => void) => () => void;
 }
 
 export const CALLBACK_PATH = '/auth/callback';

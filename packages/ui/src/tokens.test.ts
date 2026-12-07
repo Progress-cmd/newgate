@@ -56,6 +56,8 @@ describe('design tokens', () => {
       ['text-muted', 'bg', 4.5],
       ['text-muted', 'surface', 4.5],
       ['accent-text', 'accent', 4.5],
+      // Liens : text-accent sur le fond.
+      ['accent', 'bg', 4.5],
       ['danger-text', 'surface', 4.5],
       ['danger-text', 'bg', 4.5],
       ['focus', 'bg', 3],
