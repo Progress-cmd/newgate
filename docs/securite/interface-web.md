@@ -1,6 +1,6 @@
 # Sécurité de l'interface web
 
-> Phase 0.5 (`apps/web`, `packages/ui`, Caddy de dev). Décisions D-37, D-38, D-39. Mise à jour : 2026-12-07.
+> Phases 0.5 (`apps/web`, `packages/ui`, Caddy de dev) et 0.6 (image de production). Décisions D-37 à D-39, D-41. Mise à jour : 2026-12-07.
 
 ## Ce qu'on protège
 
@@ -31,7 +31,7 @@ connect-src 'self' <émetteur>; frame-src 'self' <émetteur>; frame-ancestors 's
 base-uri 'none'; form-action 'self' <émetteur>; object-src 'none'
 ```
 
-- Servie par `vite preview` (testé : `build.test.ts`), et à reprendre par Caddy en production (phase 0.6).
+- Servie par `vite preview` (testé : `build.test.ts`) et par l'image `web` en production : `apps/web/emit-csp.ts` l'écrit à la construction dans le fichier d'environnement que lit Caddy (`pnpm images:check` compare l'en-tête servi à la politique de `csp.ts`, au caractère près).
 - La version construite n'a ni script ni style en ligne, ni attribut `on…` (testé sur `index.html` et `silent-renew.html`).
 - Chaque test E2E échoue sur une violation de CSP (console et événement `securitypolicyviolation`) ou une erreur JavaScript. Les mutations le confirment : un script en ligne ajouté à `index.html` fait échouer le parcours.
 - Deux bibliothèques ont dû être adaptées : Zod tourne en mode `jitless` (sa sonde `new Function` déclenchait `script-src`), et le menu Radix est non modal (le mode modal injecte une balise `<style>`).
@@ -58,6 +58,15 @@ base-uri 'none'; form-action 'self' <émetteur>; object-src 'none'
 - Dans les deux cas, état terminal : le cache des requêtes est vidé, les jetons et les minuteurs de renouvellement sont oubliés (`removeUser`), et un renouvellement tardif ne ramène pas le shell. Seule une nouvelle connexion le peut. Jamais de boucle de requêtes (testé : au plus deux requêtes, un renouvellement).
 - Le stockage du navigateur bloqué (données de site refusées) ne bloque pas l'interface : repli en mémoire (`browserStorage`). La connexion échoue alors au retour (état perdu), avec un message, mais l'accueil et le lien « Code source » restent affichés.
 
+## Image de production (D-41)
+
+`infra/docker/web.Dockerfile`, `infra/services/caddy/web.Caddyfile`. Caddy, utilisateur non-root, port 8080, derrière le Caddy de bord qui porte le TLS. Contrôlé par `pnpm images:check web` :
+
+- en-têtes sur toutes les réponses : CSP stricte, `Strict-Transport-Security: max-age=63072000; includeSubDomains`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy` (caméra, micro, géolocalisation, paiement, USB refusés), `Cross-Origin-Opener-Policy: same-origin`, sans en-tête `Server` ;
+- `/assets/*` immuables (noms par empreinte), et une ressource absente reste une 404 : jamais `index.html` à la place d'un script ;
+- les autres chemins renvoient `index.html` en `no-cache` (routes de la SPA) ;
+- l'image ne contient que `dist/` : ni sources, ni `.env`, ni fichier de test.
+
 ## Pile de dev (D-39)
 
 - Caddy en réseau hôte n'écoute que sur `127.0.0.1` (ports 443 et 2019 pour l'administration), sans port 80.
@@ -69,6 +78,6 @@ base-uri 'none'; form-action 'self' <émetteur>; object-src 'none'
 | # | Point | Quand |
 |---|---|---|
 | W1 | BFF (session serveur, cookie `HttpOnly`, protection CSRF) à la place des jetons dans la page | Avant l'ouverture publique |
-| W2 | En-têtes de production posés par Caddy : CSP stricte, HSTS, `Permissions-Policy`, `Cross-Origin-Opener-Policy` | Phase 0.6 |
+| W2 | ~~En-têtes de production posés par Caddy~~ : fait en phase 0.6 (image `web`). Reste à les vérifier derrière le Caddy de bord. | Déploiement |
 | W3 | Rapports de violation CSP (`report-to`) collectés côté serveur | Avec l'observabilité |
 | W4 | Plusieurs onglets : chacun a ses jetons ; une déconnexion ou une révocation n'est vue par un autre onglet qu'à sa prochaine requête refusée par l'API (aucun écouteur `accessTokenExpired` pour l'instant) | À traiter avec les notifications temps réel |

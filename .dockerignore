@@ -1,5 +1,5 @@
 # Liste d'autorisation : seul ce qui est nécessaire aux images entre dans le contexte.
-# Jamais : .env, .git, infra/ (clés de la pile de dev), tools/, docs/.
+# Jamais : .env, .git, le reste d'infra/ (clés de la pile de dev), tools/, docs/.
 *
 !package.json
 !pnpm-lock.yaml
@@ -7,6 +7,7 @@
 !apps
 !modules
 !packages
+!infra/services/caddy/web.Caddyfile
 
 **/node_modules
 **/dist

@@ -60,3 +60,42 @@ export function checkConfigErrorExit(run: { status: number | null; output: strin
   }
   return result('démarrage sans configuration', problems);
 }
+
+/** En-têtes de production de l'image web, la CSP identique à celle de apps/web/csp.ts. */
+const REQUIRED_WEB_HEADERS = [
+  'strict-transport-security',
+  'x-content-type-options',
+  'referrer-policy',
+  'cross-origin-opener-policy',
+  'permissions-policy',
+] as const;
+
+export function checkWebHeaders(
+  headers: Readonly<Record<string, string | undefined>>,
+  expectedCsp: string,
+): CheckResult {
+  const problems: string[] = [];
+  if (headers['content-security-policy'] !== expectedCsp) {
+    problems.push(
+      `content-security-policy différente : ${JSON.stringify(headers['content-security-policy'])}`,
+    );
+  }
+  for (const name of REQUIRED_WEB_HEADERS) {
+    if (headers[name] === undefined || headers[name] === '') problems.push(`${name} absent`);
+  }
+  if (
+    headers['x-content-type-options'] !== undefined &&
+    headers['x-content-type-options'] !== 'nosniff'
+  ) {
+    problems.push('x-content-type-options différent de nosniff');
+  }
+  if (headers.server !== undefined) problems.push(`server présent (${headers.server})`);
+  return result('en-têtes de sécurité', problems);
+}
+
+export function checkStatus(name: string, actual: number, expected: number): CheckResult {
+  return result(
+    name,
+    actual === expected ? [] : [`statut ${String(actual)} au lieu de ${String(expected)}`],
+  );
+}

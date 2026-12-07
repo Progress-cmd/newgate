@@ -96,3 +96,60 @@ describe('selectImages', () => {
     expect(() => selectImages(['core', 'nope'])).toThrow('image inconnue : nope');
   });
 });
+
+describe('checkWebHeaders', () => {
+  const csp = "default-src 'self'; script-src 'self'";
+  const headers = {
+    'content-security-policy': csp,
+    'strict-transport-security': 'max-age=63072000; includeSubDomains',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+    'cross-origin-opener-policy': 'same-origin',
+    'permissions-policy': 'camera=(), microphone=()',
+  };
+
+  it('accepts the production headers with the expected policy', async () => {
+    const { checkWebHeaders } = await import('./checks.ts');
+    expect(checkWebHeaders(headers, csp)).toEqual({
+      name: 'en-têtes de sécurité',
+      ok: true,
+      detail: '',
+    });
+  });
+
+  it('rejects a policy that differs by one character', async () => {
+    const { checkWebHeaders } = await import('./checks.ts');
+    const result = checkWebHeaders({ ...headers, 'content-security-policy': `${csp} ` }, csp);
+    expect(result.ok).toBe(false);
+    expect(result.detail).toContain('content-security-policy');
+  });
+
+  it.each([
+    'strict-transport-security',
+    'x-content-type-options',
+    'referrer-policy',
+    'cross-origin-opener-policy',
+    'permissions-policy',
+  ])('rejects a missing %s', async (name) => {
+    const { checkWebHeaders } = await import('./checks.ts');
+    const rest = Object.fromEntries(Object.entries(headers).filter(([key]) => key !== name));
+    expect(checkWebHeaders(rest, csp).detail).toContain(name);
+  });
+
+  it('rejects a Server header', async () => {
+    const { checkWebHeaders } = await import('./checks.ts');
+    expect(checkWebHeaders({ ...headers, server: 'Caddy' }, csp).detail).toContain('server');
+  });
+});
+
+describe('checkStatus', () => {
+  it('compares the status of a request', async () => {
+    const { checkStatus } = await import('./checks.ts');
+    expect(checkStatus('ressource absente', 404, 404).ok).toBe(true);
+    expect(checkStatus('ressource absente', 200, 404)).toEqual({
+      name: 'ressource absente',
+      ok: false,
+      detail: 'statut 200 au lieu de 404',
+    });
+  });
+});

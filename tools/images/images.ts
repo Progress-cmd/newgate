@@ -1,6 +1,6 @@
 // Images construites depuis le dépôt (contexte : la racine, filtrée par .dockerignore).
 
-export type ImageName = 'core' | 'worker';
+export type ImageName = 'core' | 'worker' | 'web';
 
 export interface ImageSpec {
   name: ImageName;
@@ -8,6 +8,18 @@ export interface ImageSpec {
   buildArgs: Record<string, string>;
   /** Dossier dont le contenu est inspecté par `images:check` (chemins interdits). */
   root: string;
+}
+
+/**
+ * Arguments de construction de l'image web : émetteur OIDC et URL du dépôt (AGPL §13).
+ * Défauts : ceux de la pile de dev ; la CI fixe NEWGATE_SOURCE_URL.
+ */
+export function webBuildArgs(env: Readonly<Record<string, string | undefined>> = process.env) {
+  return {
+    VITE_OIDC_ISSUER:
+      env.NEWGATE_WEB_OIDC_ISSUER ?? 'https://auth.newgate.localhost/realms/newgate',
+    VITE_NEWGATE_SOURCE_URL: env.NEWGATE_SOURCE_URL ?? '',
+  };
 }
 
 export const IMAGES: readonly ImageSpec[] = [
@@ -22,6 +34,12 @@ export const IMAGES: readonly ImageSpec[] = [
     dockerfile: 'infra/docker/node-app.Dockerfile',
     buildArgs: { APP: 'worker' },
     root: '/app',
+  },
+  {
+    name: 'web',
+    dockerfile: 'infra/docker/web.Dockerfile',
+    buildArgs: webBuildArgs(),
+    root: '/srv',
   },
 ];
 
