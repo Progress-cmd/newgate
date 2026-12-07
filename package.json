@@ -18,7 +18,8 @@
     "format:check": "prettier --check .",
     "boundaries": "tsx tools/boundaries/run.ts",
     "licenses:check": "tsx tools/licenses/cli.ts",
-    "security": "bash tools/security/scan.sh"
+    "security": "bash tools/security/scan.sh",
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm boundaries && pnpm licenses:check && pnpm security && pnpm test"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
