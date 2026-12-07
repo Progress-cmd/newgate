@@ -41,4 +41,13 @@ modules/<nom>/
 5. Effets de bord inter-modules = événements (outbox), pas d'appel direct.
 6. API publique = fonctions `async` à données sérialisables ; aucune transaction ne couvre deux modules (D-26).
 
+## Créer un module
+
+1. Copier la structure de `modules/tenancy` (`package.json` nommé `@newgate/module-<nom>`, `tsconfig.json`, `vitest.config.ts`) et déclarer sa couche dans `tools/boundaries/layers.ts`.
+2. Migrations SQL dans `src/migrations/NNNN_nom.sql`, exécutées dans le schéma du module. Chaque table portant `tenant_id` reçoit la politique canonique : texte de `tenantIsolationSql('<schéma>.<table>')`. Pas de `grant`, de `security definer` ni de transaction : le contrôle des migrations les refuse.
+3. `index.ts` exporte une fabrique `create<Nom>Module(deps)` (dépendances injectées : `ModuleDatabase`, API des modules inférieurs), les types, les erreurs métier et `<NOM>_MIGRATIONS_DIR`.
+4. Chaque cas d'usage ouvre sa propre transaction `withTenant` ; les événements partent par `publishEvent(tx, '<nom>', …)`, avec des identifiants seulement.
+5. Tests d'intégration avec `startModuleTestDatabase` (`@newgate/platform/testing`) : au moins un test d'accès depuis un autre tenant (« introuvable ») et `assertRlsCoverage`.
+6. Ajouter le module à `tools/devstack/modules.ts` pour `pnpm db:migrate`.
+
 Voir `docs/02-architecture.md` §4 à §7.

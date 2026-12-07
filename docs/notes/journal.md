@@ -4,6 +4,28 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-07 — Session 6 : phase 0.3 (modules socle)
+
+**Fait** (branche `feat/phase-0.3-modules-socle`, fusionnée dans `main` ; plan `docs/plans/2026-12-07-phase-0.3-modules-socle.md`)
+- Décisions D-30 à D-34 acceptées : tenant dans le jeton, outbox par module, catalogue des offres dans le code, `authz` v1 en SQL récursif, migrations de données en TypeScript.
+- `@newgate/platform` : `newId()` (UUIDv7), `@newgate/platform/testing` (`startModuleTestDatabase`), outbox par module (`publishEvent`, `createOutboxRelay`) avec rôle relais `ngr_<module>` limité à cette table.
+- Modules `tenancy` (tenants, offres provisoires, droits d'usage), `identity` (utilisateurs liés à Keycloak, groupes, limite de membres), `authz` (relations, héritage, groupes imbriqués, `check`, `listObjects`). Chacun testé sur deux tenants : un objet d'un autre tenant est introuvable.
+- `pnpm db:migrate` installe les modules dans la pile de dev ; `dev:infra:check` le vérifie (12 vérifications).
+- Revue finale de la branche : le contrôle d'état après migration vérifie aussi les privilèges des rôles `ng_*` et `ngr_*` (un `GRANT` en SQL dynamique ne peut plus ouvrir les tables d'un module à un autre). Neuf points mineurs reportés (pagination de `listObjects` et `listGroups`, perte silencieuse au-delà de 16 niveaux, bail non vérifié par `ack`, etc.).
+- Avant la phase : correction du realm (les utilisateurs importés n'avaient pas le rôle par défaut : l'espace compte d'Alice affichait une erreur) ; montages Docker périmés après un changement de branche (doc de dépannage).
+
+**Appris**
+- Un utilisateur importé avec un realm Keycloak ne reçoit pas `default-roles-<realm>` : il faut le lister dans `realmRoles`.
+- Changer de branche git peut supprimer puis recréer un dossier monté dans un conteneur : le conteneur garde l'ancien. Recréer les conteneurs.
+- Les fonctions de `pg_catalog` (dont `pg_advisory_xact_lock`) restent exécutables par les rôles de module : seul `set_config` a été retiré.
+
+**Reste à faire**
+1. Phase 0.4 (`apps/core`, `apps/worker`) : validation JWT, claim `tenant_id` dans Keycloak (D-30), worker qui lit les outbox.
+2. Faire valider les valeurs des offres (agent `produit`).
+3. Lien « Code source » de la page d'attente et dépôt GitHub (+ Codeberg) avant 0.6.
+
+---
+
 ## 2026-12-07 — Session 5 : phase 0.2 (infra de dev)
 
 **Fait** (branche `feat/phase-0.2-infra-dev`, fusionnée dans `main` ; plan `docs/plans/2026-12-07-phase-0.2-infra-dev.md`)

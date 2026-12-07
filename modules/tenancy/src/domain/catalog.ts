@@ -1,0 +1,56 @@
+// Catalogue des offres (D-32). Le code teste un droit d'usage, jamais le nom d'une offre (D-21).
+// Valeurs provisoires, à valider avec l'agent produit avant toute ouverture publique.
+import { z } from 'zod';
+
+export const TENANT_KINDS = ['personal', 'organization'] as const;
+export type TenantKind = (typeof TENANT_KINDS)[number];
+
+export const PLAN_IDS = ['free', 'pro', 'business'] as const;
+export type PlanId = (typeof PLAN_IDS)[number];
+
+export interface Entitlements {
+  storageGb: number;
+  maxMembers: number;
+  mailSendPerDay: number;
+  customDomain: boolean;
+  ssoSaml: boolean;
+  meetMaxParticipants: number;
+  aiRequestsPerMonth: number;
+  retentionDays: number;
+}
+
+export const PLANS: Readonly<Record<PlanId, Readonly<Entitlements>>> = {
+  free: {
+    storageGb: 5,
+    maxMembers: 1,
+    mailSendPerDay: 50,
+    customDomain: false,
+    ssoSaml: false,
+    meetMaxParticipants: 4,
+    aiRequestsPerMonth: 20,
+    retentionDays: 30,
+  },
+  pro: {
+    storageGb: 100,
+    maxMembers: 50,
+    mailSendPerDay: 1000,
+    customDomain: true,
+    ssoSaml: false,
+    meetMaxParticipants: 50,
+    aiRequestsPerMonth: 1000,
+    retentionDays: 365,
+  },
+  business: {
+    storageGb: 1000,
+    maxMembers: 1000,
+    mailSendPerDay: 5000,
+    customDomain: true,
+    ssoSaml: true,
+    meetMaxParticipants: 100,
+    aiRequestsPerMonth: 10000,
+    retentionDays: 3650,
+  },
+};
+
+export const tenantKindSchema = z.enum(TENANT_KINDS);
+export const planIdSchema = z.enum(PLAN_IDS);

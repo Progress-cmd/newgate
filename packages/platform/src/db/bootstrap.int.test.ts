@@ -10,7 +10,7 @@ import {
   OWNER_PASSWORD,
   startBootstrappedPostgres,
   type BootstrappedPostgres,
-} from './test-support.ts';
+} from '../testing.ts';
 
 const fixtures = join(import.meta.dirname, '__fixtures__');
 let env: BootstrappedPostgres;
@@ -55,7 +55,11 @@ describe('bootstrapDatabase', () => {
   });
 
   it('owner can provision and migrate a module', async () => {
-    await provisionModule(env.owner, { module: 'boot_a', password: 'dev-boot-a-password' });
+    await provisionModule(env.owner, {
+      module: 'boot_a',
+      password: 'dev-boot-a-password',
+      relayPassword: 'dev-relay-boot_a-0123456789',
+    });
     const { applied } = await migrateModule(env.owner, {
       module: 'boot_a',
       migrationsDir: join(fixtures, 'migrations-ok'),
@@ -64,7 +68,11 @@ describe('bootstrapDatabase', () => {
   });
 
   it('module role still cannot call set_config nor create temp tables', async () => {
-    await provisionModule(env.owner, { module: 'boot_b', password: 'dev-boot-b-password' });
+    await provisionModule(env.owner, {
+      module: 'boot_b',
+      password: 'dev-boot-b-password',
+      relayPassword: 'dev-relay-boot_b-0123456789',
+    });
     await expect(
       asRole('ng_boot_b', 'dev-boot-b-password', (c) =>
         c.query(`select set_config('app.tenant_id', 'x', true)`),
@@ -76,7 +84,11 @@ describe('bootstrapDatabase', () => {
   });
 
   it('backup role reads every tenant but cannot write', async () => {
-    await provisionModule(env.owner, { module: 'boot_c', password: 'dev-boot-c-password' });
+    await provisionModule(env.owner, {
+      module: 'boot_c',
+      password: 'dev-boot-c-password',
+      relayPassword: 'dev-relay-boot_c-0123456789',
+    });
     await env.owner.query(
       `create table boot_c.notes (tenant_id uuid not null, body text);
        ${tenantIsolationSql('boot_c.notes')}`,
@@ -123,7 +135,11 @@ describe('bootstrapDatabase', () => {
       },
     } as unknown as pg.Pool;
     try {
-      await provisionModule(spy, { module: 'boot_d', password: 'dev-boot-d-password' });
+      await provisionModule(spy, {
+        module: 'boot_d',
+        password: 'dev-boot-d-password',
+        relayPassword: 'dev-relay-boot_d-0123456789',
+      });
     } finally {
       await real.end();
     }

@@ -1,0 +1,10 @@
+// Modules du socle, dans l'ordre des couches (provisioning et migrations de la pile de dev).
+import { AUTHZ_MIGRATIONS_DIR } from '@newgate/module-authz';
+import { IDENTITY_MIGRATIONS_DIR } from '@newgate/module-identity';
+import { TENANCY_MIGRATIONS_DIR } from '@newgate/module-tenancy';
+
+export const CORE_MODULES: readonly { module: string; migrationsDir: string }[] = [
+  { module: 'tenancy', migrationsDir: TENANCY_MIGRATIONS_DIR },
+  { module: 'identity', migrationsDir: IDENTITY_MIGRATIONS_DIR },
+  { module: 'authz', migrationsDir: AUTHZ_MIGRATIONS_DIR },
+];

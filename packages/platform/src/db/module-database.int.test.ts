@@ -13,7 +13,7 @@ import {
   TransactionClosedError,
 } from './module-database.ts';
 import { provisionModule } from './provision.ts';
-import { startBootstrappedPostgres, type BootstrappedPostgres } from './test-support.ts';
+import { startBootstrappedPostgres, type BootstrappedPostgres } from '../testing.ts';
 import { tenantIsolationSql } from './rls.ts';
 import { InvalidTenantIdError, parseTenantId, type TenantId } from './tenant.ts';
 
@@ -38,7 +38,11 @@ beforeAll(async () => {
      );
      ${tenantIsolationSql('alpha.notes')}`,
   );
-  await provisionModule(env.owner, { module: 'alpha', password: PASSWORD });
+  await provisionModule(env.owner, {
+    module: 'alpha',
+    password: PASSWORD,
+    relayPassword: 'dev-relay-alpha-0123456789',
+  });
   await migrateModule(env.owner, { module: 'alpha', migrationsDir: migrations });
 });
 

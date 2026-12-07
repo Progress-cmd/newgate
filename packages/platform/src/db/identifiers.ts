@@ -19,6 +19,12 @@ export function moduleRole(name: string): string {
   return `ng_${name}`;
 }
 
+/** Rôle du relais de l'outbox du module : lecture de `<schéma>.outbox`, tous tenants, et rien d'autre. */
+export function relayRole(name: string): string {
+  assertModuleName(name);
+  return `ngr_${name}`;
+}
+
 export function moduleSchema(name: string): string {
   assertModuleName(name);
   return name;

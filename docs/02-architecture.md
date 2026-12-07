@@ -94,7 +94,7 @@ Une offre gratuite avec mail attire spam, phishing et hébergement de fichiers i
 
 - **Keycloak, un seul realm** `newgate` avec la fonction *Organizations* : 1 organisation Keycloak = 1 tenant. Pas un realm par tenant : ça ne passe pas à l'échelle au-delà de quelques centaines.
 - Le SPA s'authentifie en **OIDC Authorization Code + PKCE**. Les appels API portent un **jeton d'accès court** (5 min), renouvelé silencieusement.
-- `core` valide le jeton (signature via JWKS, `iss`, `aud`, `exp`) et en tire `user_id` et `tenant_id`. **Le tenant ne vient jamais d'un paramètre client.**
+- `core` valide le jeton (signature via JWKS, `iss`, `aud`, `exp`) et en tire `user_id` et `tenant_id`. **Le tenant ne vient jamais d'un paramètre client.** Le claim `tenant_id` provient d'un attribut utilisateur Keycloak (`newgate_tenant_id`) que seul un administrateur peut modifier (D-30) : aucune recherche du tenant hors contexte RLS.
 - Les clients d'entreprise branchent leur propre annuaire (SAML/OIDC fédéré, LDAP) via Keycloak, avec le provisioning SCIM géré par `identity`.
 - MFA : passkeys (WebAuthn) + TOTP. Mots de passe d'application pour IMAP, SMTP et CalDAV.
 - `realtime`, Stalwart, Matrix et LiveKit reçoivent des **jetons dérivés** à durée courte, émis par `core` ou par Keycloak, jamais le jeton principal de l'utilisateur.
@@ -194,12 +194,13 @@ SPA ──HTTP + Bearer──► Caddy ──► core (Fastify)
   1. Middleware auth : valide le JWT → ctx { userId, tenantId, requestId }
   2. Validation de l'entrée (schéma Zod) → 400 au format problem+json (RFC 9457) si invalide
   3. Transaction ouverte sur le pool du module (rôle ng_<module>),
-     puis set_config('app.tenant_id', <tenantId>, true)  (local à la transaction)
+     puis SET LOCAL app.tenant_id = '<tenantId validé>'  (local à la transaction)
      → RLS : toute requête SQL ne voit que ce tenant, même en cas de bug applicatif
   4. Cas d'usage : authz.check(user, 'edit', file) → 403/404 si refusé
   5. Écritures métier + insertion des événements dans la table outbox (MÊME transaction)
   6. Commit → réponse
-  7. worker lit l'outbox → exécute les gestionnaires (idempotents, au moins une fois)
+  7. worker lit l'outbox de chaque module avec le rôle relais ngr_<module> (D-31)
+     → exécute les gestionnaires (idempotents, au moins une fois)
      → search.index, audit.record, notifications.send, realtime (pub/sub Valkey)
 ```
 
@@ -224,7 +225,7 @@ exemples :
 
 - Relations de base : `owner` ⊃ `editor` ⊃ `commenter` ⊃ `viewer` ; héritage par `parent`.
 - API du module : `check(subject, permission, object)`, `listObjects(subject, permission, type)` (pour la recherche et l'IA), `write/delete` de relations.
-- Implémentation v1 en SQL récursif avec cache Valkey invalidé par événement. Si les performances l'exigent, l'interface permet de passer à **OpenFGA** sans toucher aux modules appelants.
+- Implémentation v1 (D-33) en SQL récursif, **sans cache** tant qu'aucune mesure ne le justifie (un cache Valkey invalidé par événement viendra ensuite). Au plus 16 niveaux sur une chaîne d'héritage ou d'appartenance ; un `parent` qui créerait un cycle est refusé. Si les performances l'exigent, l'interface permet de passer à **OpenFGA** sans toucher aux modules appelants.
 - Liens publics et invités externes = sujets particuliers (`link:`, `guest:`), avec expiration et révocation.
 
 ---
