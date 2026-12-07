@@ -12,7 +12,7 @@ Stack : TypeScript 6.0 partout (Node ≥ 22.12, cible 24, pnpm, Turborepo, React
 ## À faire en fin de session
 - Ajouter une entrée en haut de `docs/notes/journal.md` (fait / appris / reste).
 - Mettre à jour `docs/decisions.md` si une décision a été prise.
-- Fin de phase : fusionner la branche dans `main` en local (`git merge --no-ff -s`), sans demander, tant que le projet n'est pas sur GitHub. Ensuite, passer par des pull requests.
+- Fin de phase : fusionner la branche dans `main` en local (`git merge --no-ff --signoff`), sans demander, tant que le projet n'est pas sur GitHub. Ensuite, passer par des pull requests.
 
 ## Principes non négociables
 - **Deux priorités qui priment sur le reste : compatibilité et sécurité** (D-27). Chaque fonctionnalité a des critères d'acceptation de compatibilité (formats Office/Google, clients Outlook/Thunderbird/mobiles) et de sécurité.
