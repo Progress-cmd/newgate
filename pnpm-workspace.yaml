@@ -34,3 +34,7 @@ peerDependencyRules:
     # eslint-plugin-jsx-a11y 6.10.2 déclare eslint ≤ 9 mais fonctionne avec eslint 10
     # (règles vérifiées par une sonde lors de la phase 0.5). À retirer à la prochaine version.
     eslint-plugin-jsx-a11y>eslint: '10'
+permissions:
+  # Refus d'installer les « skills » d'agent IA fournies par le paquet : inutiles au build.
+  '@tanstack/react-router':
+    skills: false

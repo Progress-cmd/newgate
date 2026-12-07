@@ -25,6 +25,7 @@
     "dev:infra:check": "tsx tools/devstack/smoke.ts",
     "dev:core": "tsx tools/devstack/run-app.ts core",
     "dev:worker": "tsx tools/devstack/run-app.ts worker",
+    "dev:web": "pnpm --filter @newgate/web dev",
     "dev:realm:reset": "tsx tools/devstack/realm-reset.ts",
     "db:bootstrap": "tsx tools/devstack/bootstrap.ts",
     "db:migrate": "tsx tools/devstack/migrate.ts",
