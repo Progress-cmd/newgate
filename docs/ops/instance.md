@@ -1,0 +1,69 @@
+# Mise en service d'une instance personnelle
+
+> Phase 1.2 (D-49 à D-55). Instance derrière un Traefik existant (profil `traefik`), au modèle `/srv/stacks`. Les valeurs propres au serveur (domaine, adresses, chemins) ne vont **jamais** dans le dépôt : elles sont dans `instance.yaml`, gardé hors du dépôt public. Mise à jour : 2026-12-08.
+
+Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<auth>` = `newgate-auth.<domaine>`, `<commit>` (commit de `main` dont les images sont publiées).
+
+## 1. Préparer le serveur
+
+1. **Hôte.** `free -h` : il faut la mémoire au repos de la stack (environ 1,25 Go, mesurée par la répétition en CI, résumé de la tâche `restore`) plus 800 Mo de marge. Un Pi 5 de 4 Go ne suffit pas avec le reste du serveur. Hôte arm64 : faire d'abord les images multi-architecture (D-54).
+2. **Traefik** (stack `traefik` du serveur), puis commit dans `/srv/stacks` :
+   - version 3.1 ou plus récente (`docker exec traefik traefik version`) : le routeur de l'API coupe son journal d'accès par `observability.accessLogs`, parce que l'URL d'un téléchargement porte un ticket (D-46) ;
+   - entrée `private` : `transport.respondingTimeouts.readTimeout` à `0` ou à plusieurs heures (les gros envois sont limités par `core`, pas par Traefik, D-51) ;
+   - option TLS `tls13` dans la configuration de fichiers : `minVersion: VersionTLS13` ; elle est désignée `tls13@file` dans `instance.yaml` ;
+   - réseau Docker externe partagé (ex. `edge`) : noter son sous-réseau (`docker network inspect edge`), c'est `trustedProxies` dans `instance.yaml`.
+3. **DNS** : CNAME `newgate` et `newgate-auth` vers le nom Netbird du serveur, couverts par le certificat générique du domaine.
+
+## 2. Configurer et rendre la stack (sur le poste de développement)
+
+1. Copier `infra/instance.example/instance.yaml` **hors du dépôt**, puis l'adapter : hôtes, réseau et entrée Traefik, `tlsOptions`, chemins (`/srv/data/newgate`, `/srv/secrets`), `uid`/`gid` propriétaires des données, propriétaire des images (`images.owner`), lien du code source.
+2. `pnpm ops:stack <commit> --instance <instance.yaml> --out <dossier>` : vérifie les trois images (empreintes, `cosign verify` et `verify-attestation` liés au commit), puis écrit la stack. Rien n'est écrit si une vérification échoue.
+3. Copier `<dossier>` vers `/srv/stacks/newgate` sur le serveur.
+
+## 3. Installer (sur le serveur, depuis `/srv/stacks/newgate`)
+
+Suivre le README de la stack, étapes 1 à 3 :
+
+```sh
+sudo install -d -m 700 -o <uid> -g <gid> /srv/data/newgate/postgres /srv/data/newgate/seaweedfs
+sudo ./secrets.sh    # une seule fois ; n'affiche rien, n'écrase rien
+sudo ./deploy.sh
+```
+
+Attendu :
+
+- `deploy.sh` finit par « déployé : commit … » : bases, bootstrap, bucket, migrations, tous les services `healthy`, aucune nouvelle adresse en écoute (`ss -tln`) et aucun port publié ;
+- `openssl s_client -connect <app>:443 -tls1_2` est refusé, `-tls1_3` accepté ;
+- `curl -sI https://<app>/` montre la CSP et `strict-transport-security` ;
+- `curl -s -o /dev/null -w '%{http_code}' https://<app>/health/ready` répond `200` ;
+- hors Netbird (`curl --resolve <app>:443:<IP publique>` puis `<IP du réseau local>`) : aucune réponse de NewGate ;
+- `https://<auth>/admin/` et `https://<auth>/realms/master/` : 404 (seul le realm `newgate` est routé).
+
+`core` lit la découverte OIDC par le réseau interne (`http://keycloak:8080`) : aucun alias réseau n'est nécessaire dans la stack `traefik`.
+
+Puis commit de la stack : `git -C /srv/stacks add -A && git -C /srv/stacks commit -m 'newgate : <commit>'`.
+
+## 4. Intégrer au serveur
+
+1. **Sauvegarde** : ajouter à la routine, dans cet ordre (README de la stack, section Données) :
+   - `docker exec newgate-postgres pg_dumpall --clean --if-exists -U postgres | gzip` ;
+   - `printf 'fs.meta.save -o /data/filer.meta /\nexit\n' | docker exec -i newgate-seaweedfs weed shell` ;
+   - restic : `/srv/data/newgate` **sans** `/srv/data/newgate/postgres`, `/srv/secrets/newgate-*` et le vidage.
+
+   `sudo tester-dumps` doit voir et recharger la base de NewGate.
+2. **Supervision** (D-55) : moniteurs Uptime Kuma, alertes ntfy, sur `https://<app>/health/ready`, `https://<app>/` et `https://<auth>/realms/newgate/.well-known/openid-configuration`. Essai : `docker compose stop core` → notification, puis `docker compose start core`.
+3. Garder `instance.yaml` et le dépôt `/srv/stacks` hors du serveur aussi : sans eux, refaire la stack après la perte du serveur demande de tout réécrire.
+
+## 5. Créer le compte et le tenant
+
+1. README de la stack, étape 4 : organisation et compte, depuis un conteneur ponctuel de l'image Keycloak, avec un compte d'administration temporaire supprimé à la fin. Le compte change son mot de passe et configure son second facteur (OTP) à la première connexion.
+2. `sudo docker compose run --rm admin create-tenant --org <alias> --name "<nom>" --plan business`.
+3. Connexion par Netbird depuis Firefox, Chrome et Safari (macOS, iOS) et Chrome Android ; téléverser un dossier, le retélécharger : **début du J1**.
+
+## 6. Premier exercice de restauration réel
+
+Le lendemain, à partir de la sauvegarde du serveur, sur une autre machine : suivre `docs/ops/restauration.md`, puis `admin verify-storage` → code 0 et liste des fichiers identique. Consigner le résultat (date, durée, écarts) dans `docs/ops/restauration.md`, et ajouter l'exercice à la routine mensuelle du serveur.
+
+## Mise à jour et retour arrière
+
+README de la stack : nouveau rendu pour le nouveau commit, sauvegarde juste avant, `sudo ./deploy.sh`. Les migrations ne reviennent pas en arrière : après une migration, le retour arrière passe par la restauration.

@@ -4,6 +4,36 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-08 — Session 11 : phase 1.2 (instance personnelle)
+
+**Fait** (branche `feat/phase-1.2-instance` ; plan `docs/plans/2026-12-08-phase-1.2-instance-personnelle.md`, exécuté en mode « Native » : une tâche après l'autre, en TDD)
+- Décisions D-49 à D-55 (D-54, images arm64, reportée : l'hôte envisagé est amd64). Modèle de menace `docs/securite/instance.md`.
+- Configuration d'instance (`tools/ops/instance.ts`, exemple fictif `infra/instance.example/`), hors du dépôt public.
+- Interface : configuration lue au démarrage du conteneur `web` (D-50), une seule image.
+- `core` : limitation de débit par IP avant l'authentification et par utilisateur, sémaphore des transferts, débit minimal, `connection: close` sur un corps non lu ; l'interface respecte `Retry-After` (D-51).
+- `core admin <bootstrap|migrate|create-bucket|create-tenant|verify-storage>`.
+- `pnpm ops:stack` : vérification `cosign` liée au commit, puis rendu de la stack au modèle `/srv/stacks` (compose durci, réseaux internes, realm de production avec OTP obligatoire, `secrets.sh`, `deploy.sh`, README) (D-53). Découverte OIDC de `core` par le réseau interne.
+- `pnpm ops:rehearse` et tâche CI `restore` : déploiement, 40 fichiers, écart provoqué, sauvegarde (`pg_dumpall`, `fs.meta.save`, restic), machine vierge, restauration, contrôles. `publish` l'attend (D-52). `docs/ops/restauration.md`, `docs/ops/instance.md`.
+- Mobile : projets Playwright `mobile-chrome`, `mobile-safari` (CI) et `reflow-320` ; corrections de mise en page revues par l'agent `designer`.
+- Revues `securite` et `devops` à chaque tâche sensible, intégrées.
+- Le domaine réel était entré dans le plan : historique de la branche réécrit avant la première poussée.
+
+**Appris**
+- Keycloak 26.8 répond `UP` sur `/health/ready` avant la fin de l'import du realm (503 entre-temps) : sonder la découverte du realm.
+- Le maître SeaweedFS 4.56 peut mettre 2 minutes à être élu ; S3 répond avant mais les écritures échouent. Sous charge, SeaweedFS dépasse 256 Mio.
+- `kc.sh bootstrap-admin` dans le conteneur Keycloak en marche : conflit sur le port 9000 et second Java tué par la limite de mémoire. Le lancer dans un conteneur ponctuel de la même image.
+- L'API d'administration de Keycloak 26.8 exige la portée `kc-admin-api` ; les organisations ont leurs propres rôles (`query-organizations`, `view-organizations`).
+- `sort` et `comm` suivent la locale : forcer `LC_ALL=C` dans les scripts qui comparent des listes.
+- Docker Hub limite les accès anonymes à 100 requêtes par heure : les relevés d'empreintes comptent.
+- Mémoire au repos de la stack : environ 1,25 Go (Keycloak 573 Mio, SeaweedFS ~400 Mio).
+
+**Reste**
+- PR, CI verte (`check`, `e2e`, `images`, `restore`) ; Francis ajoute `restore` aux tâches requises de `main`, puis fusionne.
+- Mise en service sur le serveur (`docs/ops/instance.md`) : Traefik (version ≥ 3.1, `readTimeout`, `tls13`), DNS, rendu, installation, sauvegarde, Kuma, compte et tenant (début du J1), premier exercice de restauration réel.
+- Reportés (registre de la branche, revue finale) : secrets par fichier plutôt que par l'environnement, réseau `newgate-proxy` dédié, uid dédié, propriétaires root non répétés, `fs.meta.load` non exercé, fermeture du lanceur par Échap, échéance par transfert et plafond par tenant avant l'ouverture publique.
+
+---
+
 ## 2026-12-08 — Session 10 : phase 1.1 (Fichiers)
 
 **Fait** (branche `feat/phase-1.1-fichiers` ; plan `docs/plans/2026-12-08-phase-1.1-fichiers.md`)
