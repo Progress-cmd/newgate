@@ -21,7 +21,7 @@ import {
 import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { IMAGES, localTag, type ImageName } from '../images/images.ts';
+import { localTag } from '../images/images.ts';
 import {
   FILES,
   memorySummary,
@@ -30,11 +30,12 @@ import {
   parseVerifyStorage,
   REGISTRY_PORT,
   REHEARSAL_HOSTS,
+  REHEARSAL_IMAGES,
   rehearsalInstance,
   type StorageIssue,
   TRAEFIK_PORT,
 } from './rehearsal/scenario.ts';
-import { loadTemplates, renderStack } from './stack/render.ts';
+import { loadTemplates, type NewgateImage, renderStack } from './stack/render.ts';
 
 const REPO = join(import.meta.dirname, '..', '..');
 const TRAEFIK_COMPOSE = join(REPO, 'infra', 'stack', 'rehearsal', 'traefik.yml');
@@ -263,7 +264,7 @@ function admin(ctx: Context, args: readonly string[], allowFail = false): Run {
 }
 
 /** 1. Images construites, poussées dans le registre local : empreintes comme celles de la CI. */
-function publishLocalImages(ctx: Context): Record<ImageName, string> {
+function publishLocalImages(ctx: Context): Record<NewgateImage, string> {
   step('images locales');
   if (!skipBuild) run('pnpm', ['images:build']);
   run('docker', ['rm', '-f', REGISTRY_CONTAINER], { capture: true, allowFail: true });
@@ -276,10 +277,10 @@ function publishLocalImages(ctx: Context): Record<ImageName, string> {
     `127.0.0.1:${String(REGISTRY_PORT)}:5000`,
     REGISTRY_IMAGE,
   ]);
-  const digests = {} as Record<ImageName, string>;
-  for (const image of IMAGES) {
-    const repo = `localhost:${String(REGISTRY_PORT)}/rehearsal/newgate-${image.name}`;
-    run('docker', ['tag', localTag(image.name), `${repo}:sha-${ctx.commit}`]);
+  const digests = {} as Record<NewgateImage, string>;
+  for (const name of REHEARSAL_IMAGES) {
+    const repo = `localhost:${String(REGISTRY_PORT)}/rehearsal/newgate-${name}`;
+    run('docker', ['tag', localTag(name), `${repo}:sha-${ctx.commit}`]);
     run('docker', ['push', '-q', `${repo}:sha-${ctx.commit}`], { capture: true });
     const repoDigests = run(
       'docker',
@@ -291,13 +292,13 @@ function publishLocalImages(ctx: Context): Record<ImageName, string> {
       .find((d) => d.startsWith(`${repo}@`))
       ?.slice(repo.length + 1);
     if (digest === undefined) throw new RehearsalError(`empreinte introuvable pour ${repo}`);
-    digests[image.name] = digest;
+    digests[name] = digest;
   }
   return digests;
 }
 
 /** 2. Stack rendue, dossiers de données, Traefik, secrets ; 3. deploy.sh. */
-function deployFresh(ctx: Context, digests: Record<ImageName, string>): void {
+function deployFresh(ctx: Context, digests: Record<NewgateImage, string>): void {
   step('rendu de la stack');
   const uid = process.getuid?.() ?? 1000;
   const gid = process.getgid?.() ?? 1000;

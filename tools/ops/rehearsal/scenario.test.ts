@@ -5,6 +5,7 @@ import {
   memorySummary,
   parseMemUsage,
   parseVerifyStorage,
+  REHEARSAL_IMAGES,
   REHEARSAL_HOSTS,
   rehearsalInstance,
 } from './scenario.ts';
@@ -29,6 +30,13 @@ describe('rehearsalInstance', () => {
       tlsOptions: 'tls13@file',
     });
     expect(instance.trustedProxies).toEqual(['10.213.77.0/24']);
+  });
+});
+
+describe('REHEARSAL_IMAGES', () => {
+  it('publishes the images the stack renders, never the slow Stalwart build', () => {
+    // newgate-stalwart a sa propre construction (stalwart.yml) : la CI restore ne la construit pas.
+    expect(REHEARSAL_IMAGES).toEqual(['core', 'worker', 'web']);
   });
 });
 
