@@ -18,6 +18,7 @@
   --color-focus: var(--ng-color-focus);
   --color-danger: var(--ng-color-danger);
   --color-danger-text: var(--ng-color-danger-text);
+  --color-on-danger: var(--ng-color-on-danger);
 
   --spacing: 0.25rem;
   --radius-sm: var(--ng-radius-sm);

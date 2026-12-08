@@ -1,6 +1,12 @@
 // Assemblage des modules du socle : un pool par module (D-26), API des couches inférieures injectées.
 import { type AuthzApi, createAuthzModule } from '@newgate/module-authz';
 import {
+  createDriveModule,
+  type DriveApi,
+  registerDriveRoutes,
+  type S3BlobStorage,
+} from '@newgate/module-drive';
+import {
   createIdentityModule,
   type IdentityApi,
   registerIdentityRoutes,
@@ -10,24 +16,36 @@ import type { ModuleDatabase } from '@newgate/platform';
 import type { AnyFastifyInstance } from '@newgate/platform/http';
 
 /** Modules que core sait monter, dans l'ordre des couches. */
-export const CORE_MODULE_NAMES: readonly string[] = ['tenancy', 'identity', 'authz'];
+export const CORE_MODULE_NAMES: readonly string[] = ['tenancy', 'identity', 'authz', 'drive'];
 
 /** Dépendances entre modules d'un même processus (API injectée, pas d'appel réseau). */
 export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = {
   identity: ['tenancy'],
+  drive: ['tenancy', 'identity', 'authz'],
 };
 
 export interface CoreModules {
   tenancy?: TenancyApi;
   identity?: IdentityApi;
   authz?: AuthzApi;
+  drive?: DriveApi;
   /** Bases ouvertes, à fermer à l'arrêt et à sonder pour /health/ready. */
   databases: readonly ModuleDatabase[];
+  /** Autres dépendances sondées par /health/ready (bucket S3). */
+  probes: readonly (() => Promise<void>)[];
+}
+
+/** Ressources du drive, fournies par la configuration (D-42, D-47). */
+export interface DriveResources {
+  storage: S3BlobStorage;
+  /** Plafond de déploiement d'un fichier (NEWGATE_DRIVE_MAX_UPLOAD_BYTES). */
+  maxUploadBytes: number;
 }
 
 export function composeModules(
   enabled: readonly string[],
   openDatabase: (module: string) => ModuleDatabase,
+  drive?: DriveResources,
 ): CoreModules {
   const databases: ModuleDatabase[] = [];
   const open = (module: string): ModuleDatabase => {
@@ -35,13 +53,32 @@ export function composeModules(
     databases.push(db);
     return db;
   };
-  const modules: CoreModules = { databases };
+  const probes: (() => Promise<void>)[] = [];
+  const modules: CoreModules = { databases, probes };
   if (enabled.includes('tenancy')) modules.tenancy = createTenancyModule({ db: open('tenancy') });
   if (enabled.includes('identity')) {
     if (modules.tenancy === undefined) throw new Error('identity requiert tenancy');
     modules.identity = createIdentityModule({ db: open('identity'), tenancy: modules.tenancy });
   }
   if (enabled.includes('authz')) modules.authz = createAuthzModule({ db: open('authz') });
+  if (enabled.includes('drive')) {
+    const { tenancy, identity, authz } = modules;
+    if (tenancy === undefined || identity === undefined || authz === undefined) {
+      throw new Error('drive requiert tenancy, identity et authz');
+    }
+    if (drive === undefined) throw new Error('drive requiert un stockage S3');
+    modules.drive = createDriveModule({
+      db: open('drive'),
+      authz,
+      tenancy,
+      identity: {
+        isActive: async (t, userId) => (await identity.getUser(t, userId))?.status === 'active',
+      },
+      storage: drive.storage,
+      maxUploadBytes: drive.maxUploadBytes,
+    });
+    probes.push(() => drive.storage.ping());
+  }
   return modules;
 }
 
@@ -49,5 +86,16 @@ export function composeModules(
 export function registerModuleRoutes(api: AnyFastifyInstance, modules: CoreModules): void {
   if (modules.identity !== undefined && modules.tenancy !== undefined) {
     registerIdentityRoutes(api, { identity: modules.identity, tenancy: modules.tenancy });
+  }
+  if (
+    modules.drive !== undefined &&
+    modules.identity !== undefined &&
+    modules.tenancy !== undefined
+  ) {
+    registerDriveRoutes(api, {
+      drive: modules.drive,
+      identity: modules.identity,
+      tenancy: modules.tenancy,
+    });
   }
 }

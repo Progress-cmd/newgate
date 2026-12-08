@@ -35,7 +35,7 @@
   },
   "launcher": {
     "button": "Apps",
-    "empty": "No apps yet."
+    "files": "Files"
   },
   "account": {
     "language": "Language",
@@ -69,6 +69,109 @@
     "invalid-profile": "Your profile (name or email address) is not accepted. Contact your administrator.",
     "network": "The service cannot be reached. Check your connection.",
     "unavailable": "The service is temporarily unavailable. Please try again.",
+    "not-found": "This item cannot be found, or you do not have access to it.",
+    "invalid-name": "This name is not allowed. Avoid \\ / : * ? \" < > |, reserved names (CON, NUL…) and a trailing dot or space.",
+    "name-taken": "An item with this name already exists in this folder.",
+    "move-cycle": "A folder cannot be moved into its own contents.",
+    "depth-limit": "The folder tree is too deep (64 levels at most).",
+    "file-too-large": "This file exceeds the maximum allowed size.",
+    "quota-exceeded": "Your storage space is full.",
+    "upload-size-mismatch": "The file changed while it was being sent. Try again.",
+    "upload-not-pending": "This file is already being sent.",
+    "too-many-uploads": "Too many uploads in progress. Wait before starting more.",
     "generic": "Something went wrong. Please try again."
+  },
+  "drive": {
+    "title": "Files",
+    "root": "My files",
+    "pageTitle": "{{name}} – Files",
+    "breadcrumb": "Breadcrumb",
+    "expandPath": "Show the full path",
+    "caption": "Contents of folder {{name}}",
+    "actionsBar": "Folder actions",
+    "columns": {
+      "name": "Name",
+      "size": "Size",
+      "modified": "Modified",
+      "actions": "Actions",
+      "trashed": "Moved to trash"
+    },
+    "kind": {
+      "folder": "Folder",
+      "file": "File"
+    },
+    "noSize": "Not applicable",
+    "empty": "This folder is empty.",
+    "loadMore": "Show more",
+    "newFolder": "New folder",
+    "uploadFiles": "Upload files",
+    "uploadFolder": "Upload a folder",
+    "trashLink": "Trash",
+    "actionsFor": "Actions for {{name}}",
+    "download": "Download",
+    "rename": "Rename",
+    "move": "Move",
+    "trash": "Move to trash",
+    "folderNotFound": "This folder does not exist, or you do not have access to it.",
+    "offline": "You are offline: uploading is unavailable.",
+    "dropHint": "Drag files here or use the buttons above.",
+    "dropActive": "Drop to upload into “{{name}}”",
+    "dialog": {
+      "name": "Name",
+      "nameHelp": "Characters not allowed: \\ / : * ? \" < > |",
+      "create": "Create",
+      "save": "Save",
+      "cancel": "Cancel",
+      "newFolderTitle": "New folder",
+      "renameTitle": "Rename “{{name}}”",
+      "moveTitle": "Move “{{name}}”",
+      "moveHere": "Move to “{{name}}”",
+      "open": "Open {{name}}",
+      "up": "Parent folder",
+      "current": "Folder: {{name}}",
+      "sameFolder": "The item is already in this folder.",
+      "noFolders": "No subfolders."
+    },
+    "announce": {
+      "created": "Folder “{{name}}” created.",
+      "renamed": "“{{from}}” renamed to “{{to}}”.",
+      "moved": "“{{name}}” moved to “{{to}}”.",
+      "trashed": "“{{name}}” moved to trash.",
+      "restored": "“{{name}}” restored.",
+      "emptied": "Trash emptied.",
+      "uploadStart_one": "Uploading {{count}} file.",
+      "uploadStart_other": "Uploading {{count}} files.",
+      "uploadDone_one": "{{count}} file uploaded.",
+      "uploadDone_other": "{{count}} files uploaded.",
+      "uploadFailed_one": "{{count}} file failed.",
+      "uploadFailed_other": "{{count}} files failed.",
+      "skipped_one": "{{count}} file already present was not sent.",
+      "skipped_other": "{{count}} files already present were not sent."
+    },
+    "quota": {
+      "label": "Space used",
+      "value": "{{used}} of {{limit}}",
+      "nearlyFull": "Space nearly full"
+    },
+    "uploads": {
+      "title": "Uploads",
+      "queued": "Waiting",
+      "uploading": "Sending: {{percent}}",
+      "done": "Sent",
+      "skipped": "Already present, not sent",
+      "error": "Failed: {{message}}"
+    },
+    "trashPage": {
+      "title": "Trash",
+      "caption": "Items in the trash",
+      "empty": "The trash is empty.",
+      "restore": "Restore",
+      "restoreName": "Restore {{name}}",
+      "emptyTrash": "Empty trash",
+      "confirmTitle": "Empty the trash?",
+      "confirmText": "Items in the trash will be permanently deleted. This cannot be undone.",
+      "confirm": "Delete permanently",
+      "back": "Back to My files"
+    }
   }
 }

@@ -35,7 +35,7 @@
   },
   "launcher": {
     "button": "Applications",
-    "empty": "Aucune application pour l'instant."
+    "files": "Fichiers"
   },
   "account": {
     "language": "Langue",
@@ -69,6 +69,109 @@
     "invalid-profile": "Votre profil (nom ou adresse e-mail) n'est pas accepté. Contactez votre administrateur.",
     "network": "Le service est injoignable. Vérifiez votre connexion.",
     "unavailable": "Le service est momentanément indisponible. Veuillez réessayer.",
+    "not-found": "Cet élément est introuvable ou vous n'y avez pas accès.",
+    "invalid-name": "Ce nom n'est pas accepté. Évitez \\ / : * ? \" < > |, les noms réservés (CON, NUL…) et un point ou un espace final.",
+    "name-taken": "Un élément porte déjà ce nom dans ce dossier.",
+    "move-cycle": "Un dossier ne peut pas être déplacé dans son propre contenu.",
+    "depth-limit": "L'arborescence est trop profonde (64 niveaux au plus).",
+    "file-too-large": "Ce fichier dépasse la taille maximale autorisée.",
+    "quota-exceeded": "Votre espace de stockage est plein.",
+    "upload-size-mismatch": "Le fichier a changé pendant l'envoi. Réessayez.",
+    "upload-not-pending": "Ce fichier est déjà en cours d'envoi.",
+    "too-many-uploads": "Trop d'envois en cours. Patientez avant d'en lancer d'autres.",
     "generic": "Une erreur est survenue. Veuillez réessayer."
+  },
+  "drive": {
+    "title": "Fichiers",
+    "root": "Mes fichiers",
+    "pageTitle": "{{name}} – Fichiers",
+    "breadcrumb": "Fil d'Ariane",
+    "expandPath": "Afficher le chemin complet",
+    "caption": "Contenu du dossier {{name}}",
+    "actionsBar": "Actions sur le dossier",
+    "columns": {
+      "name": "Nom",
+      "size": "Taille",
+      "modified": "Modifié le",
+      "actions": "Actions",
+      "trashed": "Mis à la corbeille le"
+    },
+    "kind": {
+      "folder": "Dossier",
+      "file": "Fichier"
+    },
+    "noSize": "Sans objet",
+    "empty": "Ce dossier est vide.",
+    "loadMore": "Afficher plus",
+    "newFolder": "Nouveau dossier",
+    "uploadFiles": "Téléverser des fichiers",
+    "uploadFolder": "Téléverser un dossier",
+    "trashLink": "Corbeille",
+    "actionsFor": "Actions pour {{name}}",
+    "download": "Télécharger",
+    "rename": "Renommer",
+    "move": "Déplacer",
+    "trash": "Mettre à la corbeille",
+    "folderNotFound": "Ce dossier n'existe pas ou vous n'y avez pas accès.",
+    "offline": "Vous êtes hors ligne : le téléversement est indisponible.",
+    "dropHint": "Glissez des fichiers ici ou utilisez les boutons ci-dessus.",
+    "dropActive": "Déposez pour téléverser dans « {{name}} »",
+    "dialog": {
+      "name": "Nom",
+      "nameHelp": "Caractères refusés : \\ / : * ? \" < > |",
+      "create": "Créer",
+      "save": "Enregistrer",
+      "cancel": "Annuler",
+      "newFolderTitle": "Nouveau dossier",
+      "renameTitle": "Renommer « {{name}} »",
+      "moveTitle": "Déplacer « {{name}} »",
+      "moveHere": "Déplacer dans « {{name}} »",
+      "open": "Ouvrir {{name}}",
+      "up": "Dossier parent",
+      "current": "Dossier : {{name}}",
+      "sameFolder": "L'élément est déjà dans ce dossier.",
+      "noFolders": "Aucun sous-dossier."
+    },
+    "announce": {
+      "created": "Dossier « {{name}} » créé.",
+      "renamed": "« {{from}} » renommé en « {{to}} ».",
+      "moved": "« {{name}} » déplacé dans « {{to}} ».",
+      "trashed": "« {{name}} » mis à la corbeille.",
+      "restored": "« {{name}} » restauré.",
+      "emptied": "Corbeille vidée.",
+      "uploadStart_one": "Téléversement de {{count}} fichier en cours.",
+      "uploadStart_other": "Téléversement de {{count}} fichiers en cours.",
+      "uploadDone_one": "{{count}} fichier téléversé.",
+      "uploadDone_other": "{{count}} fichiers téléversés.",
+      "uploadFailed_one": "{{count}} fichier en échec.",
+      "uploadFailed_other": "{{count}} fichiers en échec.",
+      "skipped_one": "{{count}} fichier déjà présent n'a pas été envoyé.",
+      "skipped_other": "{{count}} fichiers déjà présents n'ont pas été envoyés."
+    },
+    "quota": {
+      "label": "Espace utilisé",
+      "value": "{{used}} sur {{limit}}",
+      "nearlyFull": "Espace presque plein"
+    },
+    "uploads": {
+      "title": "Téléversements",
+      "queued": "En attente",
+      "uploading": "Envoi : {{percent}}",
+      "done": "Envoyé",
+      "skipped": "Déjà présent, non envoyé",
+      "error": "Échec : {{message}}"
+    },
+    "trashPage": {
+      "title": "Corbeille",
+      "caption": "Éléments de la corbeille",
+      "empty": "La corbeille est vide.",
+      "restore": "Restaurer",
+      "restoreName": "Restaurer {{name}}",
+      "emptyTrash": "Vider la corbeille",
+      "confirmTitle": "Vider la corbeille ?",
+      "confirmText": "Les éléments de la corbeille seront supprimés définitivement. Cette action est irréversible.",
+      "confirm": "Supprimer définitivement",
+      "back": "Retour à Mes fichiers"
+    }
   }
 }

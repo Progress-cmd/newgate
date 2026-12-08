@@ -6,6 +6,12 @@ import type { ApiClient } from './api.ts';
 import type { Auth } from './auth.ts';
 import type { WebConfig } from './config.ts';
 import { createSessionStore, type SessionState, type SessionStore } from './session.ts';
+import {
+  type ContentSender,
+  createContentSender,
+  createUploadQueue,
+  type UploadQueue,
+} from './upload.ts';
 
 export interface Services {
   config: WebConfig;
@@ -14,6 +20,8 @@ export interface Services {
   api: ApiClient;
   session: SessionStore;
   queryClient: QueryClient;
+  /** File de téléversement du drive, qui survit à la navigation entre dossiers. */
+  uploads: UploadQueue;
 }
 
 export interface CreateServicesOptions {
@@ -22,6 +30,8 @@ export interface CreateServicesOptions {
   i18n: i18n;
   /** Fabrique du client API ; onUnauthenticated ramène à l'accueil. */
   api: (handlers: { onUnauthenticated: (reason: 'expired' | 'rejected') => void }) => ApiClient;
+  /** Envoi du contenu d'un téléversement ; par défaut XMLHttpRequest avec le jeton courant. */
+  send?: ContentSender;
 }
 
 export function createServices(options: CreateServicesOptions): Services {
@@ -42,6 +52,10 @@ export function createServices(options: CreateServicesOptions): Services {
     api,
     session,
     queryClient,
+    uploads: createUploadQueue({
+      api,
+      send: options.send ?? createContentSender({ auth: options.auth }),
+    }),
   };
 }
 

@@ -1,0 +1,160 @@
+// Requêtes des sessions de téléversement, des contenus et du quota (D-42, D-45). Toujours dans une
+// transaction withTenant.
+import type { TenantDb, TenantId } from '@newgate/platform';
+import { sql } from 'drizzle-orm';
+
+export interface UploadRow {
+  uploadId: string;
+  userId: string;
+  parentId: string;
+  name: string;
+  nameKey: string;
+  sizeBytes: number;
+  blobId: string;
+  status: 'pending' | 'receiving';
+  expiresAt: Date;
+}
+
+type RawUpload = Omit<UploadRow, 'sizeBytes' | 'expiresAt'> & {
+  sizeBytes: string | number;
+  expiresAt: string | Date;
+};
+
+const COLUMNS = sql.raw(`upload_id as "uploadId", user_id as "userId", parent_id as "parentId",
+  name, name_key as "nameKey", size_bytes as "sizeBytes", blob_id as "blobId", status,
+  expires_at as "expiresAt"`);
+
+const toUpload = (r: RawUpload): UploadRow => ({
+  ...r,
+  sizeBytes: Number(r.sizeBytes),
+  expiresAt: r.expiresAt instanceof Date ? r.expiresAt : new Date(r.expiresAt),
+});
+
+/** Session sans premier octet : 1 h ; transfert en cours : 24 h (docs/securite/drive.md, D3). */
+const PENDING_TTL = sql.raw(`interval '1 hour'`);
+const RECEIVING_TTL = sql.raw(`interval '24 hours'`);
+
+export async function ensureUsage(tx: TenantDb, tenantId: TenantId): Promise<void> {
+  await tx.execute(
+    sql`insert into drive.usage (tenant_id) values (${tenantId}) on conflict do nothing`,
+  );
+}
+
+/** Réserve `size` octets si `used + reserved + size ≤ limit`, en une instruction (D-45). */
+export async function reserve(tx: TenantDb, size: number, limit: number): Promise<boolean> {
+  const result = await tx.execute(sql`
+    update drive.usage set reserved_bytes = reserved_bytes + ${size}
+     where used_bytes + reserved_bytes + ${size} <= ${limit}
+    returning 1`);
+  return result.rows.length === 1;
+}
+
+/** Rend une réservation ; `commit` la convertit en espace utilisé. */
+export async function release(tx: TenantDb, size: number, commit = false): Promise<void> {
+  await tx.execute(sql`
+    update drive.usage
+       set reserved_bytes = reserved_bytes - ${size},
+           used_bytes = used_bytes + ${commit ? size : 0}`);
+}
+
+/** Retire des octets de l'espace utilisé (contenus supprimés définitivement). */
+export async function forget(tx: TenantDb, size: number): Promise<void> {
+  if (size === 0) return;
+  await tx.execute(sql`update drive.usage set used_bytes = used_bytes - ${size}`);
+}
+
+export async function usage(tx: TenantDb): Promise<{ used: number; reserved: number }> {
+  const result = await tx.execute<{ used: string; reserved: string }>(
+    sql`select used_bytes::text as used, reserved_bytes::text as reserved from drive.usage`,
+  );
+  const row = result.rows[0];
+  return { used: Number(row?.used ?? 0), reserved: Number(row?.reserved ?? 0) };
+}
+
+/** Supprime les sessions expirées et rend leur réservation ; renvoie leurs contenus à effacer. */
+export async function releaseExpired(tx: TenantDb): Promise<string[]> {
+  const result = await tx.execute<{ blobId: string; sizeBytes: string; status: string }>(sql`
+    delete from drive.uploads where expires_at < now()
+    returning blob_id as "blobId", size_bytes::text as "sizeBytes", status`);
+  const total = result.rows.reduce((sum, r) => sum + Number(r.sizeBytes), 0);
+  if (result.rows.length > 0) await release(tx, total);
+  return result.rows.filter((r) => r.status === 'receiving').map((r) => r.blobId);
+}
+
+export async function openSessions(tx: TenantDb, userId: string): Promise<number> {
+  const result = await tx.execute<{ n: number }>(
+    sql`select count(*)::int as n from drive.uploads where user_id = ${userId}::uuid`,
+  );
+  return result.rows[0]?.n ?? 0;
+}
+
+export async function insertUpload(
+  tx: TenantDb,
+  tenantId: TenantId,
+  row: Omit<UploadRow, 'status' | 'expiresAt'>,
+): Promise<UploadRow> {
+  const result = await tx.execute<RawUpload>(sql`
+    insert into drive.uploads
+      (tenant_id, upload_id, user_id, parent_id, name, name_key, size_bytes, blob_id, expires_at)
+    values (${tenantId}, ${row.uploadId}, ${row.userId}, ${row.parentId}, ${row.name},
+            ${row.nameKey}, ${row.sizeBytes}, ${row.blobId}, now() + ${PENDING_TTL})
+    returning ${COLUMNS}`);
+  const inserted = result.rows[0];
+  if (inserted === undefined) throw new Error('insertion de la session sans résultat');
+  return toUpload(inserted);
+}
+
+export async function findUpload(
+  tx: TenantDb,
+  uploadId: string,
+  userId: string,
+): Promise<UploadRow | null> {
+  const result = await tx.execute<RawUpload>(sql`
+    select ${COLUMNS} from drive.uploads
+     where upload_id = ${uploadId}::uuid and user_id = ${userId}::uuid and expires_at >= now()`);
+  const row = result.rows[0];
+  return row === undefined ? null : toUpload(row);
+}
+
+/**
+ * Passe une session en attente à « en réception » et prolonge sa validité, en une instruction : de
+ * deux requêtes simultanées, une seule réclame la session (l'autre attend le verrou de la ligne,
+ * puis ne la trouve plus en attente). Rend null si la session n'est pas réclamable.
+ */
+export async function claimUpload(
+  tx: TenantDb,
+  uploadId: string,
+  userId: string,
+): Promise<UploadRow | null> {
+  const result = await tx.execute<RawUpload>(sql`
+    update drive.uploads set status = 'receiving', expires_at = now() + ${RECEIVING_TTL}
+     where upload_id = ${uploadId}::uuid and user_id = ${userId}::uuid
+       and status = 'pending' and expires_at >= now()
+    returning ${COLUMNS}`);
+  const row = result.rows[0];
+  return row === undefined ? null : toUpload(row);
+}
+
+/** Vrai si un contenu enregistré porte cet identifiant (il ne faut alors pas l'effacer). */
+export async function blobExists(tx: TenantDb, blobId: string): Promise<boolean> {
+  const result = await tx.execute(sql`select 1 from drive.blobs where blob_id = ${blobId}::uuid`);
+  return result.rows.length > 0;
+}
+
+export async function deleteUpload(tx: TenantDb, uploadId: string): Promise<UploadRow | null> {
+  const result = await tx.execute<RawUpload>(
+    sql`delete from drive.uploads where upload_id = ${uploadId}::uuid returning ${COLUMNS}`,
+  );
+  const row = result.rows[0];
+  return row === undefined ? null : toUpload(row);
+}
+
+export async function insertBlob(
+  tx: TenantDb,
+  tenantId: TenantId,
+  blob: { blobId: string; sizeBytes: number; sha256: Buffer },
+): Promise<void> {
+  await tx.execute(sql`
+    insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256)
+    values (${tenantId}, ${blob.blobId}, ${blob.sizeBytes}, ${blob.sha256})`);
+}

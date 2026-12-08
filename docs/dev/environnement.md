@@ -45,10 +45,12 @@ Keycloak n'importe `infra/services/keycloak/realm-newgate.json` que si le realm 
 | Interface web et API | https://newgate.localhost | `/api/*` → `core` (`127.0.0.1:3000`), le reste → Vite (`127.0.0.1:5173`). Si Vite est arrêté : page d'attente. Si `core` est arrêté : `/api/*` répond 503 en `application/problem+json` |
 | Keycloak | https://auth.newgate.localhost | Identité (OIDC), realm `newgate` |
 | Mailpit | https://mail.newgate.localhost | Boîte de réception de tous les courriels envoyés en développement |
-| S3 (SeaweedFS) | https://s3.newgate.localhost | Stockage objet, en adressage par chemin (`forcePathStyle`) |
+| S3 (SeaweedFS) | https://s3.newgate.localhost | Stockage objet, en adressage par chemin (`forcePathStyle`). Les contenus du drive sont dans le bucket `newgate-dev`, créé par `pnpm db:seed`, sous `t/{tenant}/drive/{blob}` |
 | PostgreSQL 18 | `127.0.0.1:54320`, base `newgate` | Données des modules |
 | Valkey | `127.0.0.1:63790` | Cache, files, verrous |
 | SMTP (Mailpit) | `127.0.0.1:1025` | Envoi de courriels de test |
+
+`core` et le worker, lancés sur l'hôte, joignent S3 directement par `http://127.0.0.1:18333` (variables `NEWGATE_S3_*` posées par `tools/devstack/dev-env.ts`). La taille maximale d'un fichier téléversé vaut 20 Gio par défaut (`NEWGATE_DRIVE_MAX_UPLOAD_BYTES` pour `core` ; le Caddyfile de dev a la même valeur par défaut) ; les autres routes de l'API acceptent 1 Mio au plus.
 
 Les ports ne sont ouverts que sur `127.0.0.1`. Il n'y a pas de port 80 : tout passe en HTTPS. Keycloak, Mailpit et SeaweedFS sont aussi publiés en HTTP sur `127.0.0.1:18080`, `:18025` et `:18333` : ce sont les amonts de Caddy. Passer par les URL `https://` ci-dessus, seules connues de Keycloak et des clients OIDC.
 

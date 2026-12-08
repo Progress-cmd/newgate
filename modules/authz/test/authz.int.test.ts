@@ -213,6 +213,42 @@ describe('authz', () => {
     ).rejects.toThrow();
   });
 
+  it('checkAny grants when any of the objects grants (drive ancestors, D-43)', async () => {
+    const alice = user();
+    const root: ObjectRef = { type: 'drive_node', id: newId() };
+    const child: ObjectRef = { type: 'drive_node', id: newId() };
+    await authz.writeRelations(A, [{ object: root, relation: 'owner', subject: alice }]);
+    expect(
+      await authz.checkAny(A, { subject: alice, permission: 'editor', objects: [child, root] }),
+    ).toBe(true);
+    expect(
+      await authz.checkAny(A, { subject: alice, permission: 'editor', objects: [child] }),
+    ).toBe(false);
+    expect(
+      await authz.checkAny(A, { subject: user(), permission: 'viewer', objects: [root] }),
+    ).toBe(false);
+  });
+
+  it('checkAny sees nothing of another tenant', async () => {
+    const alice = user();
+    const root: ObjectRef = { type: 'drive_node', id: newId() };
+    await authz.writeRelations(A, [{ object: root, relation: 'owner', subject: alice }]);
+    expect(await authz.checkAny(B, { subject: alice, permission: 'viewer', objects: [root] })).toBe(
+      false,
+    );
+  });
+
+  it('checkAny accepts 1 to 64 objects', async () => {
+    const q = (n: number) => ({
+      subject: user(),
+      permission: 'viewer' as const,
+      objects: Array.from({ length: n }, (): ObjectRef => ({ type: 'drive_node', id: newId() })),
+    });
+    expect(await authz.checkAny(A, q(64))).toBe(false);
+    await expect(authz.checkAny(A, q(0))).rejects.toThrow();
+    await expect(authz.checkAny(A, q(65))).rejects.toThrow();
+  });
+
   it('RLS covers the whole schema', async () => {
     await assertRlsCoverage(mdb.env.superuser, 'authz');
   });

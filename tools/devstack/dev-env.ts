@@ -27,7 +27,13 @@ export const dev = {
     port: 63790,
     password: env('NEWGATE_VALKEY_PASSWORD', 'dev-valkey-password'),
   },
-  s3: { accessKey: 'newgate-dev', secretKey: 'dev-s3-secret-key' },
+  s3: {
+    // Port publié par la pile (core et le worker tournent sur l'hôte).
+    endpoint: 'http://127.0.0.1:18333',
+    bucket: 'newgate-dev',
+    accessKey: 'newgate-dev',
+    secretKey: 'dev-s3-secret-key',
+  },
 } as const;
 
 /** Mots de passe de développement des rôles d'un module (ng_<module> et ngr_<module>). */
@@ -39,7 +45,7 @@ export function modulePasswords(module: string): { password: string; relayPasswo
 export const REALM_ISSUER = publicUrl('auth', '/realms/newgate');
 
 /** Modules du socle, dans l'ordre des couches (même liste que modules.ts, sans importer les modules). */
-const DEV_MODULES = ['tenancy', 'identity', 'authz'] as const;
+const DEV_MODULES = ['tenancy', 'identity', 'authz', 'drive'] as const;
 
 /**
  * Environnement de core et du worker sur la pile de dev : une URL ng_<module> et ngr_<module> par module,
@@ -50,6 +56,10 @@ export function devAppEnv(): Record<string, string> {
     NEWGATE_MODULES: DEV_MODULES.join(','),
     NEWGATE_OIDC_ISSUER: REALM_ISSUER,
     NODE_EXTRA_CA_CERTS: CA_FILE,
+    NEWGATE_S3_ENDPOINT: dev.s3.endpoint,
+    NEWGATE_S3_BUCKET: dev.s3.bucket,
+    NEWGATE_S3_ACCESS_KEY_ID: dev.s3.accessKey,
+    NEWGATE_S3_SECRET_ACCESS_KEY: dev.s3.secretKey,
   };
   for (const module of DEV_MODULES) {
     const { password, relayPassword } = modulePasswords(module);

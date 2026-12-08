@@ -1,8 +1,12 @@
 // Préparation des tests de composants (jsdom).
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach } from 'vitest';
 
 afterEach(cleanup);
+
+// findBy… et waitFor attendent 1 s par défaut : trop court en CI, où pnpm check fait tourner tous les
+// paquets à la fois (tests Testcontainers compris). Un test réussi n'en est pas ralenti.
+configure({ asyncUtilTimeout: 5_000 });
 
 // jsdom n'implémente pas ces API, utilisées par Radix pour positionner les menus.
 class NoopResizeObserver {
@@ -20,4 +24,18 @@ const missing: Record<string, () => unknown> = {
 };
 for (const [name, impl] of Object.entries(missing)) {
   if (!(name in Element.prototype)) Object.assign(Element.prototype, { [name]: impl });
+}
+
+// jsdom n'implémente pas les méthodes modales de <dialog> : version minimale (ouverture, fermeture).
+if (typeof HTMLDialogElement !== 'undefined' && !('showModal' in HTMLDialogElement.prototype)) {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    },
+    close(this: HTMLDialogElement) {
+      if (!this.hasAttribute('open')) return;
+      this.removeAttribute('open');
+      this.dispatchEvent(new Event('close'));
+    },
+  });
 }

@@ -1,8 +1,9 @@
 import { Button } from '@newgate/ui';
+import { Link } from '@tanstack/react-router';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-/** Lanceur d'applications (vide en phase 0) : bouton de divulgation et panneau. */
+/** Lanceur d'applications : bouton de divulgation et panneau de liens. */
 export function AppLauncher() {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -24,7 +25,19 @@ export function AppLauncher() {
         hidden={!open}
         className="absolute right-0 z-40 mt-2 w-64 rounded-md border border-border bg-bg p-4 shadow-lg"
       >
-        <p className="text-muted">{t('launcher.empty')}</p>
+        <ul className="flex flex-col gap-1">
+          <li>
+            <Link
+              to="/drive"
+              className="block rounded-md px-3 py-2 text-accent hover:bg-surface"
+              onClick={() => {
+                setOpen(false);
+              }}
+            >
+              {t('launcher.files')}
+            </Link>
+          </li>
+        </ul>
       </div>
     </div>
   );

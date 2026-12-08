@@ -37,6 +37,14 @@ export interface AuthzApi {
     tenantId: TenantId,
     q: { subject: SubjectRef; permission: Permission; object: ObjectRef },
   ): Promise<boolean>;
+  /**
+   * Vrai si l'un des objets (au plus 64) donne la permission au sujet. Sert aux arborescences tenues
+   * par leur module (drive, D-43) : le module fournit la chaîne des ancêtres, authz les attributions.
+   */
+  checkAny(
+    tenantId: TenantId,
+    q: { subject: SubjectRef; permission: Permission; objects: ObjectRef[] },
+  ): Promise<boolean>;
   listObjects(
     tenantId: TenantId,
     q: { subject: SubjectRef; permission: Permission; objectType: string; limit: number },
@@ -46,6 +54,13 @@ export interface AuthzApi {
 const tuplesSchema = z.array(relationTupleSchema).min(1).max(1000);
 const checkSchema = z
   .object({ subject: subjectRefSchema, permission: permissionSchema, object: objectRefSchema })
+  .strict();
+const checkAnySchema = z
+  .object({
+    subject: subjectRefSchema,
+    permission: permissionSchema,
+    objects: z.array(objectRefSchema).min(1).max(64),
+  })
   .strict();
 const listSchema = z
   .object({
@@ -98,6 +113,42 @@ export function createAuthzModule(deps: { db: ModuleDatabase }): AuthzApi {
     return result.rows[0]?.found === true;
   }
 
+  /** Le sujet a-t-il la permission sur l'un des objets, ou sur l'un de leurs parents (D-33) ? */
+  async function allowed(
+    tenantId: TenantId,
+    subject: SubjectRef,
+    permission: Permission,
+    objects: ObjectRef[],
+  ): Promise<boolean> {
+    const id = parseTenantId(tenantId);
+    const anchor = sql.join(
+      objects.map((o) => sql`select ${o.type}::text, ${o.id}::uuid, 1`),
+      sql` union `,
+    );
+    const result = await db.withTenant(id, (tx) =>
+      tx.execute<{ allowed: boolean }>(sql`
+        with recursive ${subjectsCte(subject)},
+        ancestors(type, id, depth) as (
+          ${anchor}
+          union
+          select r.subject_type, r.subject_id, a.depth + 1
+            from ancestors a
+            join authz.relations r
+              on r.relation = 'parent' and r.object_type = a.type and r.object_id = a.id
+           where a.depth < ${MAX_DEPTH}
+        )
+        select exists (
+          select 1
+            from authz.relations r
+            join ancestors a on r.object_type = a.type and r.object_id = a.id
+            join subjects s
+              on r.subject_type = s.type and r.subject_id = s.id and r.subject_relation = s.rel
+           where r.relation in (${relationList(permission)})
+        ) as allowed`),
+    );
+    return result.rows[0]?.allowed === true;
+  }
+
   return {
     async writeRelations(tenantId, tuples) {
       const id = parseTenantId(tenantId);
@@ -146,30 +197,13 @@ export function createAuthzModule(deps: { db: ModuleDatabase }): AuthzApi {
     },
 
     async check(tenantId, q) {
-      const id = parseTenantId(tenantId);
       const { subject, permission, object } = checkSchema.parse(q);
-      const result = await db.withTenant(id, (tx) =>
-        tx.execute<{ allowed: boolean }>(sql`
-          with recursive ${subjectsCte(subject)},
-          ancestors(type, id, depth) as (
-            select ${object.type}::text, ${object.id}::uuid, 1
-            union
-            select r.subject_type, r.subject_id, a.depth + 1
-              from ancestors a
-              join authz.relations r
-                on r.relation = 'parent' and r.object_type = a.type and r.object_id = a.id
-             where a.depth < ${MAX_DEPTH}
-          )
-          select exists (
-            select 1
-              from authz.relations r
-              join ancestors a on r.object_type = a.type and r.object_id = a.id
-              join subjects s
-                on r.subject_type = s.type and r.subject_id = s.id and r.subject_relation = s.rel
-             where r.relation in (${relationList(permission)})
-          ) as allowed`),
-      );
-      return result.rows[0]?.allowed === true;
+      return allowed(tenantId, subject, permission, [object]);
+    },
+
+    async checkAny(tenantId, q) {
+      const { subject, permission, objects } = checkAnySchema.parse(q);
+      return allowed(tenantId, subject, permission, objects);
     },
 
     async listObjects(tenantId, q) {

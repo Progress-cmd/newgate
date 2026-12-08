@@ -42,3 +42,21 @@ describe('entitlementOverridesSchema', () => {
     });
   });
 });
+
+describe('maxFileSizeMb (D-47)', () => {
+  it('is a positive size for every plan, never above the plan storage', () => {
+    for (const plan of Object.values(PLANS)) {
+      expect(plan.maxFileSizeMb).toBeGreaterThan(0);
+      expect(plan.maxFileSizeMb).toBeLessThanOrEqual(plan.storageGb * 1024);
+    }
+    expect([
+      PLANS.free.maxFileSizeMb,
+      PLANS.pro.maxFileSizeMb,
+      PLANS.business.maxFileSizeMb,
+    ]).toEqual([250, 10240, 20480]);
+  });
+
+  it('can be overridden', () => {
+    expect(entitlementOverridesSchema.parse({ maxFileSizeMb: 1 })).toEqual({ maxFileSizeMb: 1 });
+  });
+});

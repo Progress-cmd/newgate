@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Logger } from 'pino';
 
 export { loadWorkerConfig, type WorkerConfig } from './config.ts';
-export { HANDLERS } from './handlers.ts';
+export { createHandlers, HANDLERS } from './handlers.ts';
 
 /** Au-delà, un échec est journalisé au niveau error : l'événement échoue de façon répétée. */
 export const ALERT_AFTER_ATTEMPTS = 10;

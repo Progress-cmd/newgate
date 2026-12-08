@@ -1,3 +1,4 @@
+import { LiveRegionProvider } from '@newgate/ui';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createBrowserHistory, createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { useState } from 'react';
@@ -23,7 +24,9 @@ export function App({ services, initialPath }: AppProps) {
     <ServicesContext value={services}>
       <I18nextProvider i18n={services.i18n}>
         <QueryClientProvider client={services.queryClient}>
-          <RouterProvider router={router} />
+          <LiveRegionProvider>
+            <RouterProvider router={router} />
+          </LiveRegionProvider>
         </QueryClientProvider>
       </I18nextProvider>
     </ServicesContext>

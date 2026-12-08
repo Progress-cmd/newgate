@@ -1,8 +1,9 @@
 // pnpm db:seed : tenants de démonstration (idempotent). Pour chaque organisation Keycloak de la pile de dev,
 // crée le tenant s'il n'existe pas et écrit son identifiant dans l'attribut newgate_tenant_id des membres (D-30).
+import { createS3BlobStorage } from '@newgate/module-drive';
 import { createTenancyModule, type PlanId } from '@newgate/module-tenancy';
 import { createModuleDatabase, DatabaseQueryError, parseTenantId } from '@newgate/platform';
-import { modulePasswords, postgresUrl } from './dev-env.ts';
+import { dev, modulePasswords, postgresUrl } from './dev-env.ts';
 import { closeDevAgent } from './http.ts';
 import { keycloakAdmin } from './keycloak-admin.ts';
 
@@ -24,8 +25,18 @@ const db = createModuleDatabase({
   connectionString: postgresUrl('ng_tenancy', modulePasswords('tenancy').password),
 });
 const tenancy = createTenancyModule({ db });
+const storage = createS3BlobStorage({
+  endpoint: dev.s3.endpoint,
+  region: 'us-east-1',
+  bucket: dev.s3.bucket,
+  accessKeyId: dev.s3.accessKey,
+  secretAccessKey: dev.s3.secretKey,
+});
 
 try {
+  // Bucket des contenus du drive (D-23), créé s'il manque.
+  await storage.ensureBucket();
+  console.log(`✓ bucket S3 ${dev.s3.bucket}`);
   for (const t of DEV_TENANTS) {
     // La recherche `exact` de Keycloak porte sur le nom, pas sur l'alias : on filtre ici.
     const orgs = await keycloakAdmin<{ id: string; alias: string }[]>(
@@ -87,6 +98,7 @@ try {
     );
   }
 } finally {
+  storage.close();
   await db.close();
   await closeDevAgent();
 }

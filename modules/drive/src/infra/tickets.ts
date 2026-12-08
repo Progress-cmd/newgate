@@ -1,0 +1,45 @@
+// Requêtes des tickets de téléchargement (D-46). Toujours dans une transaction withTenant.
+import type { TenantDb, TenantId } from '@newgate/platform';
+import { sql } from 'drizzle-orm';
+
+export async function insertTicket(
+  tx: TenantDb,
+  tenantId: TenantId,
+  t: { hash: Buffer; userId: string; nodeId: string; blobId: string; ttlSeconds: number },
+): Promise<Date> {
+  const result = await tx.execute<{ expiresAt: string | Date }>(sql`
+    insert into drive.download_tickets (tenant_id, ticket_hash, user_id, node_id, blob_id, expires_at)
+    values (${tenantId}, ${t.hash}, ${t.userId}, ${t.nodeId}, ${t.blobId},
+            now() + make_interval(secs => ${t.ttlSeconds}))
+    returning expires_at as "expiresAt"`);
+  const at = result.rows[0]?.expiresAt;
+  if (at === undefined) throw new Error('insertion du ticket sans résultat');
+  return at instanceof Date ? at : new Date(at);
+}
+
+/** Compte une requête sur un ticket valide ; null s'il est inconnu, expiré ou épuisé. */
+export async function useTicket(
+  tx: TenantDb,
+  hash: Buffer,
+  maxUses: number,
+): Promise<{ userId: string; nodeId: string; blobId: string } | null> {
+  const result = await tx.execute<{ userId: string; nodeId: string; blobId: string }>(sql`
+    update drive.download_tickets set uses = uses + 1
+     where ticket_hash = ${hash} and expires_at > now() and uses < ${maxUses}
+    returning user_id as "userId", node_id as "nodeId", blob_id as "blobId"`);
+  return result.rows[0] ?? null;
+}
+
+/** Contenu courant d'un fichier, avec son empreinte (ETag). */
+export async function fileContent(
+  tx: TenantDb,
+  nodeId: string,
+): Promise<{ blobId: string; sizeBytes: number; sha256: string } | null> {
+  const result = await tx.execute<{ blobId: string; sizeBytes: string; sha256: string }>(sql`
+    select b.blob_id as "blobId", b.size_bytes::text as "sizeBytes",
+           encode(b.sha256, 'hex') as sha256
+      from drive.nodes n join drive.blobs b using (tenant_id, blob_id)
+     where n.node_id = ${nodeId}::uuid`);
+  const row = result.rows[0];
+  return row === undefined ? null : { ...row, sizeBytes: Number(row.sizeBytes) };
+}

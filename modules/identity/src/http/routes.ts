@@ -1,6 +1,12 @@
 // Routes HTTP du module identity, montées sous /api/v1 par apps/core.
 import type {} from '@fastify/swagger'; // champs OpenAPI des schémas de route (tags, summary…)
-import { entitlementsSchema, TENANT_KINDS, type TenancyApi } from '@newgate/module-tenancy';
+import {
+  entitlementsSchema,
+  TENANT_KINDS,
+  type TenancyApi,
+  type Tenant,
+} from '@newgate/module-tenancy';
+import type { FastifyRequest } from 'fastify';
 import { type AnyFastifyInstance, ProblemError, requireAuth } from '@newgate/platform/http';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z, ZodError } from 'zod';
@@ -8,6 +14,7 @@ import {
   DuplicateUserError,
   type IdentityApi,
   MemberLimitReachedError,
+  type User,
 } from '../application/identity.ts';
 
 /** Contrat de GET /me : ni `keycloakSub`, ni nom d'offre (D-21, D-35). */
@@ -28,6 +35,64 @@ function displayNameFrom(name: string | null, email: string): string {
   return cut.trimEnd();
 }
 
+/**
+ * Le compte et le tenant de la requête authentifiée : compte créé à la première requête (D-35),
+ * refus explicite (403) si le tenant n'est pas provisionné ou si le compte est désactivé. Toute route
+ * qui agit pour un utilisateur passe par ici.
+ */
+export async function resolveAccount(
+  request: FastifyRequest,
+  deps: { identity: Pick<IdentityApi, 'ensureUser'>; tenancy: Pick<TenancyApi, 'getTenant'> },
+): Promise<{ user: User; tenant: Tenant }> {
+  const auth = requireAuth(request);
+  // Le tenant vient du jeton (D-30) ; un tenant inconnu ne crée jamais de compte.
+  const tenant = await deps.tenancy.getTenant(auth.tenantId);
+  if (tenant === null) {
+    throw new ProblemError({
+      status: 403,
+      slug: 'tenant-not-provisioned',
+      title: 'Organisation non provisionnée',
+    });
+  }
+  let user;
+  try {
+    user = await deps.identity.ensureUser(auth.tenantId, {
+      keycloakSub: auth.subject,
+      email: auth.email,
+      displayName: displayNameFrom(auth.name, auth.email),
+    });
+  } catch (error) {
+    if (error instanceof MemberLimitReachedError) {
+      throw new ProblemError({
+        status: 403,
+        slug: 'member-limit-reached',
+        title: 'Nombre maximal de membres atteint',
+      });
+    }
+    if (error instanceof ZodError) {
+      // Profil Keycloak inutilisable (e-mail trop long…) : refus explicite plutôt qu'une 500.
+      throw new ProblemError({
+        status: 403,
+        slug: 'invalid-profile',
+        title: 'Profil du compte incomplet ou invalide',
+      });
+    }
+    if (error instanceof DuplicateUserError) {
+      // Sans dire où : le compte peut appartenir à un autre tenant.
+      throw new ProblemError({
+        status: 409,
+        slug: 'account-conflict',
+        title: 'Compte en conflit avec un compte existant',
+      });
+    }
+    throw error;
+  }
+  if (user.status === 'disabled') {
+    throw new ProblemError({ status: 403, slug: 'account-disabled', title: 'Compte désactivé' });
+  }
+  return { user, tenant };
+}
+
 export function registerIdentityRoutes(
   app: AnyFastifyInstance,
   deps: { identity: IdentityApi; tenancy: Pick<TenancyApi, 'getTenant' | 'getEntitlements'> },
@@ -46,55 +111,7 @@ export function registerIdentityRoutes(
     },
     async (request) => {
       const auth = requireAuth(request);
-      // Le tenant vient du jeton (D-30) ; un tenant inconnu ne crée jamais de compte.
-      const tenant = await tenancy.getTenant(auth.tenantId);
-      if (tenant === null) {
-        throw new ProblemError({
-          status: 403,
-          slug: 'tenant-not-provisioned',
-          title: 'Organisation non provisionnée',
-        });
-      }
-      let user;
-      try {
-        user = await identity.ensureUser(auth.tenantId, {
-          keycloakSub: auth.subject,
-          email: auth.email,
-          displayName: displayNameFrom(auth.name, auth.email),
-        });
-      } catch (error) {
-        if (error instanceof MemberLimitReachedError) {
-          throw new ProblemError({
-            status: 403,
-            slug: 'member-limit-reached',
-            title: 'Nombre maximal de membres atteint',
-          });
-        }
-        if (error instanceof ZodError) {
-          // Profil Keycloak inutilisable (e-mail trop long…) : refus explicite plutôt qu'une 500.
-          throw new ProblemError({
-            status: 403,
-            slug: 'invalid-profile',
-            title: 'Profil du compte incomplet ou invalide',
-          });
-        }
-        if (error instanceof DuplicateUserError) {
-          // Sans dire où : le compte peut appartenir à un autre tenant.
-          throw new ProblemError({
-            status: 409,
-            slug: 'account-conflict',
-            title: 'Compte en conflit avec un compte existant',
-          });
-        }
-        throw error;
-      }
-      if (user.status === 'disabled') {
-        throw new ProblemError({
-          status: 403,
-          slug: 'account-disabled',
-          title: 'Compte désactivé',
-        });
-      }
+      const { user, tenant } = await resolveAccount(request, { identity, tenancy });
       const entitlements = await tenancy.getEntitlements(auth.tenantId);
       return {
         user: { id: user.userId, email: user.email, displayName: user.displayName },

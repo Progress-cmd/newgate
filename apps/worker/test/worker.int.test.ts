@@ -24,7 +24,7 @@ import {
 } from '@newgate/platform/testing';
 import { createServer, type AddressInfo } from 'node:net';
 import { Writable } from 'node:stream';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWorker } from '../src/worker.ts';
 
 let mdb: ModuleTestDatabase;
@@ -213,10 +213,32 @@ describe('createWorker', () => {
   });
 
   it('run stops on abort', async () => {
-    const worker = createWorker({ sources: sources(), handlers: {}, logger: silent_ });
+    // Compter les lectures d'outbox : on n'annule qu'une fois le premier passage fini, pendant
+    // l'attente (sur un runner lent, 100 ms ne suffisaient pas toujours à finir ce passage).
+    let claims = 0;
+    const watched = sources().map((source) => ({
+      ...source,
+      relay: new Proxy(source.relay, {
+        get(target, property: string | symbol) {
+          const value: unknown = Reflect.get(target, property, target);
+          if (typeof value !== 'function') return value;
+          const method = value.bind(target) as (...args: unknown[]) => unknown;
+          if (property !== 'claim') return method;
+          return async (...args: unknown[]) => {
+            const result = await method(...args);
+            claims += 1;
+            return result;
+          };
+        },
+      }),
+    }));
+    const worker = createWorker({ sources: watched, handlers: {}, logger: silent_ });
     const controller = new AbortController();
     const running = worker.run({ signal: controller.signal, pollMs: 5000 });
-    await new Promise((r) => setTimeout(r, 100));
+    await vi.waitFor(() => {
+      expect(claims).toBe(watched.length);
+    });
+    await new Promise((r) => setTimeout(r, 20));
     const abortedAt = Date.now();
     controller.abort();
     await running;
