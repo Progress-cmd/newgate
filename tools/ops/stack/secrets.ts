@@ -35,8 +35,14 @@ export type SecretFile = keyof typeof SECRET_FILES;
 export const secretPath = (instance: Instance, file: SecretFile): string =>
   `${instance.paths.secretsDir}/${file}`;
 
+/**
+ * Nom d'hôte d'un service pour les autres : son container_name, unique sur l'hôte. Le nom court du
+ * service répondrait aussi pour un voisin du réseau edge, partagé avec les autres stacks.
+ */
+export const internalHost = (service: string): string => `newgate-${service}`;
+
 const url = (role: string, password: string, db = 'newgate') =>
-  `postgres://${role}:${password}@postgres:5432/${db}`;
+  `postgres://${role}:${password}@${internalHost('postgres')}:5432/${db}`;
 
 /** Script POSIX qui génère les fichiers de secrets ; à lancer une fois, en root, sur le serveur. */
 export function renderSecretsScript(instance: Instance): string {

@@ -342,12 +342,12 @@ function createTenants(ctx: Context): void {
 KC=/opt/keycloak/bin/kcadm.sh
 export TMP_ADMIN=tmp-admin TMP_PW="$(head -c 24 /dev/urandom | base64)"
 /opt/keycloak/bin/kc.sh bootstrap-admin user --username:env TMP_ADMIN --password:env TMP_PW
-$KC config credentials --server http://keycloak:8080 --realm master --user "$TMP_ADMIN" --password "$TMP_PW"
+$KC config credentials --server http://newgate-keycloak:8080 --realm master --user "$TMP_ADMIN" --password "$TMP_PW"
 printf '%s\\n' '${members.replaceAll('\n', "' '")}' | while read -r ALIAS LOGIN; do
-  $KC create organizations -r newgate -s name="Org $ALIAS" -s alias="$ALIAS" -s "domains=[{\\"name\\":\\"$ALIAS.rehearsal.test\\"}]"
-  $KC create users -r newgate -s username="$LOGIN" -s email="$LOGIN@$ALIAS.rehearsal.test" -s firstName="$LOGIN" -s lastName=Rehearsal -s enabled=true -s emailVerified=true
+  # Ni le nom ni le domaine ne contiennent l'alias : create-tenant le trouve quand même.
+  ORG=$($KC create organizations -r newgate -i -s name="Organisation de $LOGIN" -s alias="$ALIAS" -s "domains=[{\\"name\\":\\"$LOGIN.rehearsal.test\\"}]")
+  $KC create users -r newgate -s username="$LOGIN" -s email="$LOGIN@$LOGIN.rehearsal.test" -s firstName="$LOGIN" -s lastName=Rehearsal -s enabled=true -s emailVerified=true
   $KC set-password -r newgate --username "$LOGIN" --new-password "$USER_PW"
-  ORG=$($KC get organizations -r newgate -q search="$ALIAS" --fields id --format csv --noquotes)
   MEMBER=$($KC get users -r newgate -q username="$LOGIN" -q exact=true --fields id --format csv --noquotes)
   # Répétition seulement : ni second facteur ni navigateur, jetons par mot de passe.
   $KC update "users/$MEMBER" -r newgate -s 'requiredActions=[]'

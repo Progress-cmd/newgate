@@ -170,12 +170,23 @@ describe('compose.yaml', () => {
       keycloak: { condition: 'service_healthy' },
     });
     expect(compose.services.core?.environment?.NEWGATE_OIDC_DISCOVERY_BASE).toBe(
-      'http://keycloak:8080/realms/newgate',
+      'http://newgate-keycloak:8080/realms/newgate',
     );
     expect(compose.services.keycloak?.environment).toMatchObject({
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: 'true',
       KC_DB_POOL_MAX_SIZE: '20',
     });
+  });
+
+  it('reaches services by their container name, never by a service name a neighbour on edge could take', () => {
+    // edge est partagé avec les autres stacks : un voisin nommé « keycloak » ou « postgres » y
+    // répondrait au nom court. container_name est unique sur l'hôte.
+    const names = new Set(running.map(([, s]) => s.container_name));
+    const text = Object.values(files).join('\n');
+    expect(text).not.toMatch(/(?:\/\/|@)(?:postgres|keycloak|seaweedfs|core|web|worker)(?::\d|\/)/);
+    const hosts = [...text.matchAll(/(?:\/\/|@)(newgate-[a-z]+):\d+/g)].map((m) => m[1]);
+    expect(hosts.length).toBeGreaterThan(0);
+    for (const host of hosts) expect(names).toContain(host);
   });
 
   it('lets the server backup dump Postgres through its local socket', () => {
@@ -291,6 +302,13 @@ describe('Traefik routers (profile traefik)', () => {
 });
 
 describe('other rendered files', () => {
+  it('takes the organization id from its creation in the README, never from a search', () => {
+    // La recherche de Keycloak porte sur le nom : un alias absent du nom ne donnerait aucun id, un
+    // alias contenu dans un autre nom en donnerait plusieurs.
+    expect(files['README.md']).toMatch(/ORG=\$\(\$KC create organizations [^\n]*-i /);
+    expect(files['README.md']).not.toMatch(/get organizations[^\n]*search/);
+  });
+
   it('ships deploy.sh, secrets.sh, the realm and a README naming the commit', () => {
     expect(Object.keys(files).sort()).toEqual(
       ['README.md', 'compose.yaml', 'deploy.sh', 'realm-newgate.json', 'secrets.sh'].sort(),

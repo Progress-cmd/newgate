@@ -45,11 +45,10 @@ Les sauvegarder avec la routine du serveur : sans eux, une restauration est impo
    export TMP_ADMIN=tmp-admin TMP_PW="$(head -c 24 /dev/urandom | base64)"
    /opt/keycloak/bin/kc.sh bootstrap-admin user --username:env TMP_ADMIN --password:env TMP_PW
    KC=/opt/keycloak/bin/kcadm.sh
-   $KC config credentials --server http://keycloak:8080 --realm master --user "$TMP_ADMIN" --password "$TMP_PW"
-   $KC create organizations -r newgate -s name="<nom>" -s alias=<alias> -s 'domains=[{"name":"<domaine>"}]'
+   $KC config credentials --server http://newgate-keycloak:8080 --realm master --user "$TMP_ADMIN" --password "$TMP_PW"
+   ORG=$($KC create organizations -r newgate -i -s name="<nom>" -s alias=<alias> -s 'domains=[{"name":"<domaine>"}]')
    $KC create users -r newgate -s username=<identifiant> -s email=<adresse> -s firstName=<prénom> -s lastName=<nom> -s enabled=true
    $KC set-password -r newgate --username <identifiant> --new-password '<mot de passe initial>' --temporary
-   ORG=$($KC get organizations -r newgate -q search=<alias> --fields id --format csv --noquotes)
    USER=$($KC get users -r newgate -q username=<identifiant> -q exact=true --fields id --format csv --noquotes)
    $KC create "organizations/$ORG/members" -r newgate -b "\"$USER\""
    # le compte temporaire, puis la session de kcadm :

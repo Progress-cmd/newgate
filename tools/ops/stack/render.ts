@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { stringify } from 'yaml';
 import type { Instance } from '../instance.ts';
 import { traefikLabels } from './profiles/traefik.ts';
-import { renderSecretsScript, type SecretFile, secretPath } from './secrets.ts';
+import { internalHost, renderSecretsScript, type SecretFile, secretPath } from './secrets.ts';
 
 export type NewgateImage = 'core' | 'worker' | 'web';
 
@@ -43,14 +43,15 @@ export interface Release {
 }
 
 const BUCKET = 'newgate';
-const S3_ENDPOINT = 'http://seaweedfs:8333';
+const S3_ENDPOINT = `http://${internalHost('seaweedfs')}:8333`;
+const KEYCLOAK_URL = `http://${internalHost('keycloak')}:8080`;
 
 const issuer = (i: Instance) => `https://${i.hosts.auth}/realms/newgate`;
 
 /** Durcissement commun : modèle /srv/stacks. */
 function hardened(name: string, memory: string, pids: number, readOnly = true) {
   return {
-    container_name: `newgate-${name}`,
+    container_name: internalHost(name),
     mem_limit: memory,
     pids_limit: pids,
     security_opt: ['no-new-privileges:true'],
@@ -146,14 +147,15 @@ function composeOf(instance: Instance, release: Release) {
         env_file: envFile(instance, 'newgate-keycloak.env'),
         environment: {
           KC_DB: 'postgres',
-          KC_DB_URL: 'jdbc:postgresql://postgres:5432/keycloak',
+          KC_DB_URL: `jdbc:postgresql://${internalHost('postgres')}:5432/keycloak`,
           KC_DB_USERNAME: 'keycloak',
           KC_HOSTNAME: `https://${instance.hosts.auth}`,
           KC_HTTP_ENABLED: 'true',
           KC_PROXY_HEADERS: 'xforwarded',
           KC_PROXY_TRUSTED_ADDRESSES: proxies,
           KC_HEALTH_ENABLED: 'true',
-          // core découvre le realm par http://keycloak:8080 : les URL de service suivent la requête.
+          // core découvre le realm par http://newgate-keycloak:8080 : les URL de service suivent la
+          // requête.
           KC_HOSTNAME_BACKCHANNEL_DYNAMIC: 'true',
           KC_DB_POOL_MAX_SIZE: '20',
           // Console d'administration coupée : Keycloak est joignable par edge sans passer par Traefik.
@@ -184,7 +186,7 @@ function composeOf(instance: Instance, release: Release) {
         environment: {
           NEWGATE_OIDC_ISSUER: issuer(instance),
           // Découverte et clés par le réseau interne, sans repasser par Traefik.
-          NEWGATE_OIDC_DISCOVERY_BASE: 'http://keycloak:8080/realms/newgate',
+          NEWGATE_OIDC_DISCOVERY_BASE: `${KEYCLOAK_URL}/realms/newgate`,
           NEWGATE_HTTP_HOST: '0.0.0.0',
           NEWGATE_HTTP_PORT: '3000',
           NEWGATE_TRUSTED_PROXIES: proxies,
@@ -245,7 +247,7 @@ function composeOf(instance: Instance, release: Release) {
         restart: 'no',
         entrypoint: ['/bin/sh', '-c', 'exec node apps/core/src/main.ts admin "$@"', '--'],
         env_file: envFile(instance, 'newgate-admin.env'),
-        environment: { NEWGATE_KEYCLOAK_URL: 'http://keycloak:8080', ...s3 },
+        environment: { NEWGATE_KEYCLOAK_URL: KEYCLOAK_URL, ...s3 },
         networks: ['db', 'storage'],
       },
     },

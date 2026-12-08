@@ -39,7 +39,7 @@ Attendu :
 - hors Netbird (`curl --resolve <app>:443:<IP publique>` puis `<IP du réseau local>`) : aucune réponse de NewGate ;
 - `https://<auth>/admin/` et `https://<auth>/realms/master/` : 404 (seul le realm `newgate` est routé).
 
-`core` lit la découverte OIDC par le réseau interne (`http://keycloak:8080`) : aucun alias réseau n'est nécessaire dans la stack `traefik`.
+`core` lit la découverte OIDC par le réseau interne (`http://newgate-keycloak:8080`) : aucun alias réseau n'est nécessaire dans la stack `traefik`. Les services se joignent par leur `container_name` (`newgate-…`), unique sur l'hôte : `edge` est partagé avec les autres stacks, et un voisin nommé `keycloak` ou `postgres` y répondrait au nom court.
 
 Puis commit de la stack : `git -C /srv/stacks add -A && git -C /srv/stacks commit -m 'newgate : <commit>'`.
 
