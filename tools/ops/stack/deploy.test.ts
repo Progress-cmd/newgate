@@ -30,11 +30,16 @@ const FAKE_SS = `#!/bin/sh
 n=$(cat "$FAKE_SS_COUNT" 2>/dev/null || echo 0)
 n=$((n + 1))
 echo "$n" >"$FAKE_SS_COUNT"
+if [ "$n" -ge "\${FAKE_SS_FAIL:-99}" ]; then exit 1; fi
 echo "LISTEN 0 4096 127.0.0.1:22 0.0.0.0:*"
 echo "LISTEN 0 4096 100.64.0.1:443 0.0.0.0:*"
 echo "LISTEN 0 4096 [::]:22 [::]:*"
 echo "LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*"
 echo "LISTEN 0 4096 *:5353 *:*"
+if [ "$n" -ge 2 ] && [ -n "\${FAKE_LOOPBACK_PORT:-}" ]; then
+  echo "LISTEN 0 4096 127.0.0.1:35457 0.0.0.0:*"
+  echo "LISTEN 0 4096 [::1]:43083 [::]:*"
+fi
 if [ "$n" -ge 2 ] && [ -n "\${FAKE_EXTRA_PORT:-}" ]; then echo "LISTEN 0 4096 0.0.0.0:5432 0.0.0.0:*"; fi
 if [ "$n" -lt 2 ] || [ -z "\${FAKE_GONE_PORT:-}" ]; then echo "LISTEN 0 4096 0.0.0.0:8443 0.0.0.0:*"; fi
 `;
@@ -173,6 +178,26 @@ describe('deploy.sh', () => {
   it('ignores a port that another stack closed meanwhile', () => {
     const r = deploy({ FAKE_GONE_PORT: '1' });
     expect(r.status, r.stderr).toBe(0);
+  });
+
+  it('ignores a loopback listener opened meanwhile by another process of the host', () => {
+    // Les ports publiés par la stack, boucle locale comprise, sont vus par PortBindings.
+    const r = deploy({ FAKE_LOOPBACK_PORT: '1' });
+    expect(r.status, r.stderr).toBe(0);
+  });
+
+  it('refuses to deploy when ss cannot list the ports', () => {
+    const r = deploy({ FAKE_SS_FAIL: '1' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('ss');
+    expect(fullUp(r.calls)).toBe(false);
+  });
+
+  it('stops the stack when ss fails after the start, instead of comparing an empty list', () => {
+    const r = deploy({ FAKE_SS_FAIL: '2' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('ss');
+    expect(r.calls).toContain('docker compose down');
   });
 
   it('compares the ports whatever the locale of the server', () => {

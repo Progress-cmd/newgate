@@ -17,8 +17,15 @@ fail() {
   echo "deploy.sh : $1" >&2
   exit 1
 }
-# Adresses en écoute sur l'hôte (TCP), sans les processus : elles ne doivent pas changer.
-ports() { ss -tlnH | awk '{print $4}' | sort -u; }
+# Adresses en écoute sur l'hôte (TCP), sans les processus : elles ne doivent pas changer. La boucle
+# locale n'expose rien au réseau, et d'autres processus de l'hôte y ouvrent des ports à tout moment ;
+# les ports publiés par la stack, boucle locale comprise, sont vus par PortBindings. Un ss en échec
+# est un échec : deux relevés vides ne prouveraient rien.
+ports() {
+  listening=$(ss -tlnH) || return 1
+  printf '%s\n' "$listening" | awk '{print $4}' |
+    grep -Ev '^(127\.[0-9.]+(%[a-z0-9]+)?|\[::1\]|\[::ffff:127\.[0-9.]+\]):' | sort -u
+}
 # Échec après démarrage (port exposé) : la stack est arrêtée plutôt que laissée exposée.
 stop_and_fail() {
   docker compose down || :
@@ -51,8 +58,9 @@ step "téléchargement des images"
 docker compose --profile admin pull || fail "téléchargement des images en échec"
 
 BEFORE=$(mktemp)
-trap 'rm -f "$BEFORE"' EXIT
-ports >"$BEFORE"
+AFTER=$(mktemp)
+trap 'rm -f "$BEFORE" "$AFTER"' EXIT
+ports >"$BEFORE" || fail "ss en échec : impossible de relever les ports en écoute"
 
 step "démarrage des bases (postgres, seaweedfs)"
 # shellcheck disable=SC2086
@@ -70,7 +78,8 @@ docker compose up -d --remove-orphans $WAIT || unhealthy
 
 step "contrôle des ports"
 # Seules les adresses apparues comptent : une autre stack a pu en fermer entre-temps.
-ADDED=$(ports | comm -13 "$BEFORE" -)
+ports >"$AFTER" || stop_and_fail "ss en échec : ports non vérifiés, stack arrêtée"
+ADDED=$(comm -13 "$BEFORE" "$AFTER")
 if [ -n "$ADDED" ]; then
   echo "deploy.sh : nouvelles adresses en écoute sur l'hôte :" >&2
   printf '%s\n' "$ADDED" >&2
