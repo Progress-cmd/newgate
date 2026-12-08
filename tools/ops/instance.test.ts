@@ -143,7 +143,14 @@ describe('instance configuration', () => {
     expect(paths('/srv/data/../etc', '/srv/secrets')).toEqual(['paths.data']);
     expect(paths('/srv/data/newgate', '/srv/data/newgate/secrets')).toEqual(['paths.secretsDir']);
     // Recopiés dans des scripts lancés en root et dans des montages : caractères sûrs seulement.
-    for (const bad of ["/srv/s'x", '/srv/$HOME', '/srv/`id`', '/srv/a b', '/srv/a\nrm', '/srv/a:b']) {
+    for (const bad of [
+      "/srv/s'x",
+      '/srv/$HOME',
+      '/srv/`id`',
+      '/srv/a b',
+      '/srv/a\nrm',
+      '/srv/a:b',
+    ]) {
       expect(paths(bad, '/srv/secrets'), JSON.stringify(bad)).toEqual(['paths.data']);
       expect(paths('/srv/data/newgate', bad), JSON.stringify(bad)).toEqual(['paths.secretsDir']);
     }

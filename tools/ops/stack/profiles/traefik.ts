@@ -20,7 +20,9 @@ function router(
     [`${r}.tls.options`]: instance.traefik.tlsOptions,
     // Chaque conteneur définit son middleware : un conteneur recréé n'en prive pas les autres.
     [`${r}.middlewares`]: `${name}-hsts@docker`,
-    [`traefik.http.middlewares.${name}-hsts.headers.stsSeconds`]: String(instance.traefik.hstsSeconds),
+    [`traefik.http.middlewares.${name}-hsts.headers.stsSeconds`]: String(
+      instance.traefik.hstsSeconds,
+    ),
     [`traefik.http.middlewares.${name}-hsts.headers.stsIncludeSubdomains`]: 'false',
     [`traefik.http.middlewares.${name}-hsts.headers.stsPreload`]: 'false',
     [`${r}.service`]: name,

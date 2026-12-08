@@ -68,7 +68,10 @@ describe('realm-prod.json', () => {
     const subflow = flows.find((f) => f.alias === forms?.flowAlias);
     expect(subflow?.authenticationExecutions).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ authenticator: 'auth-username-password-form', requirement: 'REQUIRED' }),
+        expect.objectContaining({
+          authenticator: 'auth-username-password-form',
+          requirement: 'REQUIRED',
+        }),
         expect.objectContaining({ authenticator: 'auth-otp-form', requirement: 'REQUIRED' }),
       ]),
     );
@@ -122,7 +125,13 @@ describe('realm-prod.json', () => {
     expect(admin?.defaultClientScopes).toEqual(['basic', 'kc-admin-api']);
     const roles = realm.users?.[0]?.clientRoles?.['realm-management'] ?? [];
     expect([...roles].sort()).toEqual(
-      ['manage-users', 'query-organizations', 'query-users', 'view-organizations', 'view-users'].sort(),
+      [
+        'manage-users',
+        'query-organizations',
+        'query-users',
+        'view-organizations',
+        'view-users',
+      ].sort(),
     );
   });
 });

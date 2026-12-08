@@ -22,7 +22,9 @@ export async function startCore(
   const logger = opts.logger ?? createLogger({ name: 'core', level: config.logLevel });
   const keys = await discoverTokenKeys({
     issuer: config.oidc.issuer,
-    ...(config.oidc.discoveryBase === undefined ? {} : { discoveryBase: config.oidc.discoveryBase }),
+    ...(config.oidc.discoveryBase === undefined
+      ? {}
+      : { discoveryBase: config.oidc.discoveryBase }),
     ...(opts.fetch === undefined ? {} : { fetch: opts.fetch }),
   });
   const verifier = createTokenVerifier({

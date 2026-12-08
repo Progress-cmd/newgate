@@ -140,9 +140,9 @@ describe('loadCoreConfig', () => {
     const base = { ...URLS, ...S3, NEWGATE_OIDC_ISSUER: ISSUER };
     expect(loadCoreConfig(base).oidc.discoveryBase).toBeUndefined();
     const internal = 'http://keycloak:8080/realms/newgate';
-    expect(loadCoreConfig({ ...base, NEWGATE_OIDC_DISCOVERY_BASE: internal }).oidc.discoveryBase).toBe(
-      internal,
-    );
+    expect(
+      loadCoreConfig({ ...base, NEWGATE_OIDC_DISCOVERY_BASE: internal }).oidc.discoveryBase,
+    ).toBe(internal);
     expect(
       keysOf(() => loadCoreConfig({ ...base, NEWGATE_OIDC_DISCOVERY_BASE: 'ftp://keycloak/x' })),
     ).toEqual(['NEWGATE_OIDC_DISCOVERY_BASE']);

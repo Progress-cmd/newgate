@@ -49,7 +49,10 @@ function isInside(child: string, parent: string): boolean {
 const host = z.string().regex(HOST, 'nom d’hôte complet attendu (ex. app.example.org)');
 const absolute = z
   .string()
-  .refine(isSafeAbsolute, 'chemin absolu normalisé attendu (lettres, chiffres, . _ - / ; ni /, ni .., ni / final)');
+  .refine(
+    isSafeAbsolute,
+    'chemin absolu normalisé attendu (lettres, chiffres, . _ - / ; ni /, ni .., ni / final)',
+  );
 const memory = z.string().regex(MEMORY, 'taille Docker attendue (ex. 384m, 1g)');
 
 const schema = z.strictObject({

@@ -1,7 +1,14 @@
 // secrets.sh, rendu dans la stack : génère sur le serveur un fichier de secrets par service (mode
 // 600), sans jamais les afficher ni les écraser. Les secrets ne quittent pas le serveur.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';

@@ -166,7 +166,9 @@ describe('compose.yaml', () => {
   });
 
   it('starts core after Keycloak, discovering it on the internal network', () => {
-    expect(compose.services.core?.depends_on).toMatchObject({ keycloak: { condition: 'service_healthy' } });
+    expect(compose.services.core?.depends_on).toMatchObject({
+      keycloak: { condition: 'service_healthy' },
+    });
     expect(compose.services.core?.environment?.NEWGATE_OIDC_DISCOVERY_BASE).toBe(
       'http://keycloak:8080/realms/newgate',
     );

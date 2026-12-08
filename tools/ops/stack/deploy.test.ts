@@ -43,7 +43,8 @@ function deploy(
   const root = mkdtempSync(join(tmpdir(), 'ng-deploy-'));
   const stack = join(root, 'stacks', 'newgate');
   const bin = join(root, 'bin');
-  const secrets = opts.secretsUnderStacks === true ? join(root, 'stacks', 'secrets') : join(root, 'secrets');
+  const secrets =
+    opts.secretsUnderStacks === true ? join(root, 'stacks', 'secrets') : join(root, 'secrets');
   mkdirSync(stack, { recursive: true });
   mkdirSync(bin);
   mkdirSync(secrets, { recursive: true });
@@ -52,7 +53,10 @@ function deploy(
     opts.keycloakEnv ?? 'KC_DB_PASSWORD=x\nNEWGATE_ADMIN_CLIENT_SECRET=dev-secret-value\n',
   );
   const files = renderStack(
-    parseInstance({ ...exampleInstance(), paths: { data: join(root, 'data'), secretsDir: secrets } }),
+    parseInstance({
+      ...exampleInstance(),
+      paths: { data: join(root, 'data'), secretsDir: secrets },
+    }),
     { commit: COMMIT, digests: { core: 'sha256:a', worker: 'sha256:b', web: 'sha256:c' } },
     '2026-12-08',
     loadTemplates(),
@@ -139,7 +143,10 @@ describe('deploy.sh', () => {
   });
 
   it('refuses to start Keycloak without the secret of newgate-admin (the realm would keep a public value)', () => {
-    for (const keycloakEnv of ['KC_DB_PASSWORD=x\n', 'KC_DB_PASSWORD=x\nNEWGATE_ADMIN_CLIENT_SECRET=\n']) {
+    for (const keycloakEnv of [
+      'KC_DB_PASSWORD=x\n',
+      'KC_DB_PASSWORD=x\nNEWGATE_ADMIN_CLIENT_SECRET=\n',
+    ]) {
       const r = deploy({}, { keycloakEnv });
       expect(r.status).toBe(1);
       expect(r.stderr).toContain('NEWGATE_ADMIN_CLIENT_SECRET');

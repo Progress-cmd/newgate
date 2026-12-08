@@ -24,10 +24,7 @@
   "revokeRefreshToken": true,
   "refreshTokenMaxReuse": 0,
   "internationalizationEnabled": true,
-  "supportedLocales": [
-    "fr",
-    "en"
-  ],
+  "supportedLocales": ["fr", "en"],
   "defaultLocale": "fr",
   "eventsEnabled": true,
   "eventsExpiration": 2592000,
@@ -45,12 +42,8 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
-      "redirectUris": [
-        "__NEWGATE_APP_URL__/*"
-      ],
-      "webOrigins": [
-        "__NEWGATE_APP_URL__"
-      ],
+      "redirectUris": ["__NEWGATE_APP_URL__/*"],
+      "webOrigins": ["__NEWGATE_APP_URL__"],
       "attributes": {
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "__NEWGATE_APP_URL__/*"
