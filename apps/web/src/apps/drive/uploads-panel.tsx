@@ -11,13 +11,12 @@ export function UploadsPanel() {
   const { t } = useTranslation();
   const { uploads } = useServices();
   const entries = useSyncExternalStore(uploads.subscribe, uploads.entries);
-  const titleId = useId();
   if (entries.length === 0) return null;
+  // aria-label et non aria-labelledby : Firefox 14x plante sur une <section> nommée par
+  // aria-labelledby quand l'arbre d'accessibilité est parcouru (constaté avec axe en E2E).
   return (
-    <section aria-labelledby={titleId} className="flex flex-col gap-2">
-      <h2 id={titleId} className="text-lg font-semibold">
-        {t('drive.uploads.title')}
-      </h2>
+    <section aria-label={t('drive.uploads.title')} className="flex flex-col gap-2">
+      <h2 className="text-lg font-semibold">{t('drive.uploads.title')}</h2>
       <ul className="flex flex-col gap-2">
         {entries.map((entry) => (
           <UploadRow key={entry.id} entry={entry} />

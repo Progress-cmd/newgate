@@ -32,7 +32,7 @@ test('alice signs in and sees her shell', async ({ page }) => {
   const launcher = page.getByRole('button', { name: 'Applications' });
   await launcher.click();
   await expect(launcher).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByText("Aucune application pour l'instant.")).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Fichiers' })).toBeVisible();
 
   await page.getByRole('button', { name: ALICE.name }).click();
   const menu = page.getByRole('menu');

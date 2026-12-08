@@ -21,7 +21,12 @@ export default defineConfig({
     locale: 'fr-FR',
     trace: 'retain-on-failure',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    // Le parcours des fichiers (téléversement, téléchargement) tourne aussi sur Firefox et WebKit.
+    { name: 'firefox', use: { ...devices['Desktop Firefox'] }, testMatch: 'drive.e2e.ts' },
+    { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: 'drive.e2e.ts' },
+  ],
   webServer: [
     {
       command: `pnpm exec tsx ${ROOT}/tools/devstack/run-app.ts core --once`,

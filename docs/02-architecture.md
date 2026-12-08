@@ -77,7 +77,7 @@ plan (free, pro, business…) ──► entitlements { storage_gb, mail_send_per
 ```
 
 - Le code ne teste **jamais** le nom de l'offre (`if plan === 'free'`) : il teste un droit (`entitlements.custom_domain`). Les offres peuvent ainsi changer sans toucher au code.
-- Les quotas (stockage, envois, requêtes IA) sont comptés dans `tenancy` et vérifiés par les modules.
+- Les plafonds (droits d'usage) viennent de `tenancy` ; chaque module compte sa propre consommation et la vérifie dans ses transactions. Stockage : compteur `drive.usage` avec réservation atomique (D-45). Envois et requêtes IA : même principe dans leurs modules.
 
 ### Contraintes propres à l'offre gratuite (dès la conception)
 
@@ -231,6 +231,7 @@ exemples :
 - API du module : `check(subject, permission, object)`, `listObjects(subject, permission, type)` (pour la recherche et l'IA), `write/delete` de relations.
 - Implémentation v1 (D-33) en SQL récursif, **sans cache** tant qu'aucune mesure ne le justifie (un cache Valkey invalidé par événement viendra ensuite). Au plus 16 niveaux sur une chaîne d'héritage ou d'appartenance ; un `parent` qui créerait un cycle est refusé. Si les performances l'exigent, l'interface permet de passer à **OpenFGA** sans toucher aux modules appelants.
 - Liens publics et invités externes = sujets particuliers (`link:`, `guest:`), avec expiration et révocation.
+- **Drive (D-43)** : l'arborescence (`parent`) reste dans le module `drive`, qui calcule la chaîne d'ancêtres (64 niveaux au plus) et appelle `checkAny(subject, permission, objects)`. `authz` ne stocke que les attributions : `owner` sur la racine de chaque utilisateur, puis les partages (1.8). L'exemple `file:D7 #parent @ folder:F1` ci-dessus ne s'applique donc pas au drive.
 
 ---
 

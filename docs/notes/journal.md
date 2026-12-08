@@ -4,6 +4,37 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-08 — Session 10 : phase 1.1 (Fichiers)
+
+**Fait** (branche `feat/phase-1.1-fichiers` ; plan `docs/plans/2026-12-08-phase-1.1-fichiers.md`)
+- Décisions D-42 à D-48 : chemin des octets, droits du drive, données, quota, téléchargement, droits d'usage, effacement des contenus. Modèle de menace `docs/securite/drive.md`.
+- Module `drive` (couche 4, schéma et rôle `ng_drive`, RLS forcée, clés étrangères composites) :
+  - arborescence : CTE récursives, verrou consultatif par racine, profondeur 64, cycles refusés ;
+  - noms : NFC, règles Windows, unicité sans casse ;
+  - corbeille : restauration au parent d'origine ou à la racine, suffixe `nom (2).ext` en cas de conflit ;
+  - téléversement en deux temps, en flux vers S3, avec quota réservé et SHA-256 au passage ;
+  - téléchargement par ticket court (5 min, 32 usages), en flux, avec `Range` ;
+  - vidage de la corbeille, puis effacement S3 par le worker (`drive.blobs.discarded`, premier gestionnaire réel).
+- `core` : routes `/api/v1/drive/*`, ticket masqué dans le journal des requêtes, configuration S3, sondes. `worker` : gestionnaire d'effacement. Pile de dev : bucket, Caddy (taille et flux du contenu), contrôle `drive upload and download`.
+- `@newgate/ui` : `Breadcrumb`, `FileList`, `Dialog` (`<dialog>` natif), `Progress`, `QuotaMeter`, `DropZone`, `LiveRegionProvider`, `VisuallyHidden`, bouton `danger`.
+- `apps/web` : appli « Fichiers » (`/drive`, `/drive/$folderId`, `/drive/trash`, chargées à la demande), file de téléversement (3 envois, fichiers déjà présents sautés), lecture complète d'un dossier déposé, entrée dans le lanceur. Revue de l'agent `designer` intégrée.
+- E2E `drive.e2e.ts` : vert sur Chromium et Firefox en local ; WebKit tourne dans la CI (bibliothèques système absentes ici).
+
+**Appris**
+- Firefox (moteur actuel) plante quand axe parcourt une `<section>` nommée par `aria-labelledby` : nommer la section par `aria-label`.
+- Chrome rend les entrées d'un dossier déposé par lots de 100 : relire `readEntries` jusqu'à un lot vide.
+- Un `<input webkitdirectory>` ne transmet pas les dossiers vides ; seul le glisser-déposer les voit.
+- `inject` de Fastify ajoute `Content-Length` à un corps `Buffer` : pour tester l'absence de longueur, envoyer un flux.
+- Le type des paramètres de TanStack Router devient circulaire (`any`) dans un fichier que le routeur importe.
+
+**Reste à faire**
+1. Pousser la branche, ouvrir la PR, CI verte (`check`, `e2e` avec WebKit, `images`) ; Francis fusionne. Puis marquer 1.1 ✅ dans `docs/plans/phase-1.md`.
+2. Faire valider les valeurs de `maxFileSizeMb` (agent `produit`).
+3. Reportés de la revue designer : annuler ou réessayer un fichier dans la file, jalons d'annonce pendant un long lot, emplacement d'origine dans la corbeille.
+4. Sémaphore global des transferts dans `core` (1.2), file des événements en échec (A2, 1.3), purge automatique de la corbeille (1.3).
+
+---
+
 ## 2026-12-07 — Session 9 : phase 0.6 (CI/CD, images signées, dépôt public)
 
 **Fait** (branche `feat/phase-0.6-ci`, PR n° 1 sur https://github.com/Progress-cmd/newgate ; plan `docs/plans/2026-12-07-phase-0.6-ci.md`)

@@ -57,7 +57,7 @@ Chaque sous-plan est écrit juste avant son exécution, en s'appuyant sur ce que
 
 - **Licence du moteur** : l'édition CODE de Collabora n'est pas faite pour un SaaS commercial, et Euro-Office est en litige avec OnlyOffice. Le banc (1.4) doit couvrir ce volet, pas seulement la fidélité.
 - **Références Microsoft Office** : le banc exige des rendus PDF produits par Microsoft Office, donc un accès à une licence Office pour les générer une fois.
-- **Quota entre modules** : le compteur vit dans `tenancy`, l'écriture dans `drive`, sans transaction commune (D-26). Il faut une réservation puis une réconciliation, à concevoir par l'agent `architecte` dès 1.1.
+- ~~**Quota entre modules**~~ : levé par D-45. Le compteur vit dans `drive.usage`, à côté des écritures, avec une réservation atomique ; `tenancy` ne fournit que le plafond.
 - **Moteur Office dans la pile de dev** : il doit joindre `core` à travers Caddy (CA interne, réseau hôte) et s'afficher en iframe sous la CSP stricte (D-37). Prévoir une sonde dans `dev:infra:check`.
 - **Éparpillement** : 1.7 et 1.9 sont les plus tentants à enrichir. Tout ajout passe par le backlog.
 
