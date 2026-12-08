@@ -716,9 +716,15 @@ importers:
       '@newgate/platform':
         specifier: workspace:*
         version: link:../packages/platform
+      '@newgate/testing':
+        specifier: workspace:*
+        version: link:../packages/testing
       '@newgate/worker':
         specifier: workspace:*
         version: link:../apps/worker
+      jose:
+        specifier: 6.3.0
+        version: 6.3.0
       pg:
         specifier: 8.23.1
         version: 8.23.1

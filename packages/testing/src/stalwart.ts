@@ -21,6 +21,8 @@ export interface StalwartTestServer {
   technicalDomain: string;
   /** Conteneur en cours, pour les mesures (`docker stats`) et les journaux. */
   containerId: string;
+  /** Redémarre Stalwart (mêmes base et configuration) et attend qu'il réponde. */
+  restart(): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -80,7 +82,8 @@ async function waitForHealth(baseUrl: string, container: StartedTestContainer): 
  * (Linux seulement, comme la CI).
  */
 export async function startStalwartTestServer(opts: {
-  issuer: TestIssuer;
+  /** Seule l'URL compte : l'émetteur peut ne pas encore écouter (fait 10). */
+  issuer: Pick<TestIssuer, 'url'>;
   image?: string;
 }): Promise<StalwartTestServer> {
   const image = opts.image ?? STALWART_IMAGE;
@@ -164,6 +167,10 @@ export async function startStalwartTestServer(opts: {
       davUrl: `${baseUrl}/dav/`,
       technicalDomain: STALWART_TEST_DOMAIN,
       containerId: server.getId(),
+      restart: async () => {
+        await server.restart();
+        await waitForHealth(baseUrl, server);
+      },
       stop,
     };
   } catch (error) {

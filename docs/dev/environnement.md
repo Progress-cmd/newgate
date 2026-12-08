@@ -14,9 +14,9 @@ La pile locale fait tourner les services tiers de NewGate (base de données, cac
 
 | Commande | Effet |
 |---|---|
-| `pnpm dev:infra` | Démarre la pile, attend que chaque service soit prêt, prépare la base (`pnpm db:bootstrap`), installe les modules (`pnpm db:migrate`), exporte la CA de Caddy et crée les tenants de démonstration (`pnpm db:seed`). Relançable sans risque. |
+| `pnpm dev:infra` | Démarre la pile, attend que chaque service soit prêt, prépare la base (`pnpm db:bootstrap`), installe les modules (`pnpm db:migrate`), exporte la CA de Caddy, crée les tenants de démonstration (`pnpm db:seed`), puis prépare Stalwart : base `stalwart`, plan appliqué en mode récupération, service démarré (`tools/devstack/stalwart.ts`). Relançable sans risque. |
 | `pnpm dev:infra:check` | Vérifie chaque service et affiche `✓` ou `✗` par vérification. Code de sortie 1 si une seule échoue. |
-| `pnpm dev:infra:down` | Arrête la pile. Les données sont conservées (volumes Docker). |
+| `pnpm dev:infra:down` | Arrête la pile, Stalwart compris. Les données sont conservées (volumes Docker). |
 | `pnpm db:migrate` | Provisionne et migre les modules du socle (`tenancy`, `identity`, `authz`) en `newgate_owner`. Idempotent ; lancé par `pnpm dev:infra`. |
 | `pnpm db:bootstrap` | Prépare la base `newgate` (rôles `newgate_owner` et `newgate_backup`, durcissement). Idempotent. |
 | `pnpm db:seed` | Crée le tenant de chaque organisation de démonstration et écrit son identifiant dans l'attribut `newgate_tenant_id` de ses membres. Idempotent. |
@@ -28,10 +28,10 @@ La pile locale fait tourner les services tiers de NewGate (base de données, cac
 
 ### Remise à zéro
 
-Pour repartir de données vierges (base, Keycloak, fichiers S3, CA de Caddy) :
+Pour repartir de données vierges (base, Keycloak, agendas et contacts, fichiers S3, CA de Caddy, clé de l'émetteur des jetons dérivés) :
 
 ```sh
-docker compose -f infra/compose/dev.yml down --volumes
+docker compose -f infra/compose/dev.yml --profile stalwart down --volumes
 rm -rf infra/compose/.local
 pnpm dev:infra
 ```
@@ -49,10 +49,22 @@ Keycloak n'importe `infra/services/keycloak/realm-newgate.json` que si le realm 
 | PostgreSQL 18 | `127.0.0.1:54320`, base `newgate` | Données des modules |
 | Valkey | `127.0.0.1:63790` | Cache, files, verrous |
 | SMTP (Mailpit) | `127.0.0.1:1025` | Envoi de courriels de test |
+| CalDAV et CardDAV (Stalwart) | https://dav.newgate.localhost | Clients tiers (Thunderbird, DAVx⁵) avec un mot de passe d'application. Seuls `/dav/cal/`, `/dav/card/`, `/dav/pal/`, `/.well-known/caldav` et `/.well-known/carddav` atteignent Stalwart ; le reste répond 404 (D-63). `https://newgate.localhost/.well-known/caldav` et `carddav` redirigent ici |
+| Stalwart, accès direct | `http://127.0.0.1:18090` | Amont de Caddy ; `core` y appelle JMAP avec des jetons dérivés (D-60, D-61) |
+| Émetteur des jetons dérivés | `http://127.0.0.1:18091` | Découverte et JWKS statiques servis par Caddy, lus par Stalwart à son démarrage (D-69) |
 
 `core` et le worker, lancés sur l'hôte, joignent S3 directement par `http://127.0.0.1:18333` (variables `NEWGATE_S3_*` posées par `tools/devstack/dev-env.ts`). La taille maximale d'un fichier téléversé vaut 20 Gio par défaut (`NEWGATE_DRIVE_MAX_UPLOAD_BYTES` pour `core` ; le Caddyfile de dev a la même valeur par défaut) ; les autres routes de l'API acceptent 1 Mio au plus.
 
 Les ports ne sont ouverts que sur `127.0.0.1`. Il n'y a pas de port 80 : tout passe en HTTPS. Keycloak, Mailpit et SeaweedFS sont aussi publiés en HTTP sur `127.0.0.1:18080`, `:18025` et `:18333` : ce sont les amonts de Caddy. Passer par les URL `https://` ci-dessus, seules connues de Keycloak et des clients OIDC.
+
+### Stalwart (agenda et contacts)
+
+Stalwart tourne sous le profil Compose `stalwart` : `pnpm dev:infra` le démarre seulement après avoir créé sa base et appliqué son plan. Son image est `newgate-stalwart:local`, construite par `pnpm images:build stalwart` (longue compilation Rust), ou celle désignée par `NEWGATE_STALWART_IMAGE`.
+
+- **Base** : rôle et base `stalwart` sur le Postgres de la pile (mot de passe `dev-stalwart-db-password`, variable `NEWGATE_STALWART_DB_PASSWORD`), fermée aux autres rôles. La configuration de démarrage est `infra/services/stalwart/config.json` ; le reste vient du plan `infra/stalwart/plan.ndjson.tmpl` (D-66), rendu pour le dev par `devStalwartPlan()`.
+- **Comptes** : `<userId>@dav.newgate.localhost`, créés au premier jeton dérivé.
+- **Clé de l'émetteur** : `infra/compose/.local/stalwart-issuer/signing-key.json`, créée au premier `pnpm dev:infra` et gardée ensuite. Stalwart ne relit la clé publique qu'à son démarrage (D-69) : après avoir remplacé ou supprimé ce fichier, relancer `pnpm dev:infra`, qui réécrit les documents publics et redémarre Stalwart.
+- **Bannissements** : Stalwart lit l'adresse du client dans `X-Forwarded-For`. Caddy y met `192.0.2.10` pour tous les clients DAV du poste, qui peuvent donc être bannis ensemble après une rafale d'échecs ; `core`, en direct sur `127.0.0.1`, ne l'est jamais.
 
 ## Identifiants de développement
 
@@ -66,6 +78,7 @@ Ce sont des valeurs volontairement simples, valables **uniquement** sur cette pi
 | Postgres, sauvegarde (lecture seule) | `newgate_backup` | `dev-backup-password` | `NEWGATE_PG_BACKUP_PASSWORD` |
 | Valkey | (aucun) | `dev-valkey-password` | `NEWGATE_VALKEY_PASSWORD` |
 | S3 | `newgate-dev` | `dev-s3-secret-key` | (fichier `infra/services/seaweedfs/s3.json`) |
+| Postgres, Stalwart (sa seule base `stalwart`) | `stalwart` | `dev-stalwart-db-password` | `NEWGATE_STALWART_DB_PASSWORD` |
 | Console d'administration Keycloak (realm `master`) | `admin` | `dev-keycloak-admin-password` | `NEWGATE_KEYCLOAK_ADMIN_PASSWORD` |
 
 ### Tenants et utilisateurs de démonstration

@@ -47,6 +47,14 @@ describe('createTestIssuer', () => {
     expect(claims).toMatchObject({ aud: 'other', exp: 1, iss: issuer.url });
   });
 
+  it('listens on the requested port, so that a test can restart it at the same url', async () => {
+    const port = Number(new URL(issuer.url).port);
+    await issuer.stop();
+    issuer = await createTestIssuer({ port });
+    expect(issuer.url).toBe(`http://127.0.0.1:${String(port)}`);
+    expect((await fetch(`${issuer.url}/jwks.json`)).status).toBe(200);
+  });
+
   it('answers 404 elsewhere', async () => {
     const response = await fetch(`${issuer.url}/token`);
     expect(response.status).toBe(404);

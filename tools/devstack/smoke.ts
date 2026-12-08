@@ -1,6 +1,6 @@
 // Vérifie que chaque service de la pile de développement répond (pnpm dev:infra:check).
 import { randomBytes } from 'node:crypto';
-import { Agent as HttpsAgent } from 'node:https';
+import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import { connect } from 'node:net';
 import {
   CreateBucketCommand,
@@ -28,12 +28,37 @@ import {
   REALM_ISSUER,
 } from './dev-env.ts';
 import { closeDevAgent, devAgent as httpsAgent, devFetch } from './http.ts';
+import { DEV_STALWART, davProbes, signDerivedToken } from './stalwart.ts';
 
 /** Client réservé au realm de développement (password grant) : n'existe nulle part ailleurs. */
 const DEVTOOLS = { id: 'newgate-devtools', secret: 'dev-devtools-secret' };
 const ALICE = { username: 'alice@acme.test', password: 'dev-alice-password' };
 const BOB = { username: 'bob@globex.test', password: 'dev-bob-password' };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * Statut d'une requête GET envoyée avec son chemin tel quel : `fetch` et `URL` normalisent
+ * `..` et `%2e%2e`, ce qui masquerait un contournement de la liste blanche (T8).
+ */
+function rawStatus(url: string): Promise<number> {
+  const match = /^https:\/\/([^/:]+)(?::(\d+))?(\/.*)$/.exec(url);
+  if (!match) return Promise.reject(new Error(`URL non prise en charge : ${url}`));
+  const [, host = '', port = '443', path = '/'] = match;
+  return new Promise((resolve, reject) => {
+    const req = httpsRequest(
+      { host, port: Number(port), path, method: 'GET', ca: caddyRootCa(), lookup: localhostLookup },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      },
+    );
+    req.on('error', reject);
+    req.setTimeout(5000, () => req.destroy(new Error(`${url} : délai dépassé`)));
+    req.end();
+  });
+}
+
+const STALWART_URL = `http://${DEV_STALWART.httpBind}`;
 
 async function getText(url: string): Promise<string> {
   const response = await fetch(url, { dispatcher: httpsAgent() });
@@ -225,6 +250,58 @@ const checks: Check[] = [
       if (response.headers.get('cache-control') !== 'no-store') {
         throw new Error('réponse de /api sans cache-control: no-store');
       }
+    },
+  },
+  {
+    name: 'stalwart: issuer documents on loopback HTTP, public key only (D-69)',
+    run: async () => {
+      const discovery = (await (
+        await fetch(`${DEV_STALWART.issuerUrl}/.well-known/openid-configuration`)
+      ).json()) as { issuer?: string; jwks_uri?: string };
+      if (discovery.issuer !== DEV_STALWART.issuerUrl) {
+        throw new Error(`issuer ${String(discovery.issuer)}`);
+      }
+      const jwks = await (await fetch(String(discovery.jwks_uri))).text();
+      if (!jwks.includes('"keys"') || jwks.includes('"d"')) throw new Error(`JWKS : ${jwks}`);
+      // T16 : jamais sur un hôte HTTPS de la pile (la page d'attente sert /srv, pas /issuer).
+      for (const path of ['/jwks.json', '/issuer/jwks.json', '/.well-known/openid-configuration']) {
+        const body = await (await fetch(publicUrl('', path), { dispatcher: httpsAgent() })).text();
+        if (body.includes('"keys"') || body.includes('jwks_uri')) {
+          throw new Error(`${path} expose les documents de l'émetteur`);
+        }
+      }
+    },
+  },
+  {
+    name: 'stalwart: healthy, accepts a derived token signed with the dev key (D-61, D-69)',
+    run: async () => {
+      if (!(await fetch(`${STALWART_URL}/healthz/live`)).ok) throw new Error('healthz/live');
+      const token = await signDerivedToken(
+        'devstack-probe',
+        'urn:ietf:params:oauth:scope:calendars',
+      );
+      const response = await fetch(`${STALWART_URL}/jmap/session`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const body = await response.text();
+      if (response.status !== 200 || !body.includes('urn:ietf:params:jmap:calendars')) {
+        throw new Error(`session JMAP : HTTP ${String(response.status)} ${body.slice(0, 200)}`);
+      }
+    },
+  },
+  {
+    name: 'caddy: dav host routes only the DAV allow-list (D-63, T8)',
+    run: async () => {
+      const davBase = publicUrl('dav', '/').replace(/\/$/, '');
+      const appBase = publicUrl('', '/').replace(/\/$/, '');
+      const wrong: string[] = [];
+      for (const probe of davProbes(davBase, appBase)) {
+        const status = await rawStatus(probe.url);
+        if (status !== probe.expect) {
+          wrong.push(`${probe.url} → ${String(status)} (attendu ${String(probe.expect)})`);
+        }
+      }
+      if (wrong.length > 0) throw new Error(wrong.join(' ; '));
     },
   },
   {

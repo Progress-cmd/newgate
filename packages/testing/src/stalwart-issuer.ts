@@ -15,10 +15,12 @@ export interface TestIssuer {
   stop(): Promise<void>;
 }
 
-const KID = 'test-issuer-1';
-
-export async function createTestIssuer(opts: { host?: string } = {}): Promise<TestIssuer> {
+export async function createTestIssuer(
+  opts: { host?: string; port?: number } = {},
+): Promise<TestIssuer> {
   const { privateKey, publicKey } = await generateKeyPair('ES256');
+  // Un kid par instance : un émetteur redémarré a une nouvelle clé, comme core sans clé persistée.
+  const KID = `test-${randomUUID()}`;
   const jwk = { ...(await exportJWK(publicKey)), kid: KID, alg: 'ES256', use: 'sig' };
   const host = opts.host ?? '127.0.0.1';
   let url = '';
@@ -45,7 +47,7 @@ export async function createTestIssuer(opts: { host?: string } = {}): Promise<Te
       send(404, { error: 'not_found' });
     }
   });
-  await new Promise<void>((resolve) => server.listen(0, host, resolve));
+  await new Promise<void>((resolve) => server.listen(opts.port ?? 0, host, resolve));
   const { port } = server.address() as AddressInfo;
   url = `http://${host}:${String(port)}`;
 

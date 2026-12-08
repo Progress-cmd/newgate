@@ -27,6 +27,10 @@
 newgate.localhost {
 	import security_headers
 
+	# Découverte CalDAV et CardDAV (RFC 6764) : les clients sont renvoyés vers l'hôte dav (D-63).
+	redir /.well-known/caldav https://dav.newgate.localhost:{$NEWGATE_HTTPS_PORT:443}/.well-known/caldav 301
+	redir /.well-known/carddav https://dav.newgate.localhost:{$NEWGATE_HTTPS_PORT:443}/.well-known/carddav 301
+
 	# Seule route à corps binaire : taille de fichier maximale du déploiement (D-47), transmis en flux.
 	@upload_content path_regexp ^/api/v1/drive/uploads/[0-9a-f-]{36}/content$
 	handle @upload_content {
@@ -82,4 +86,39 @@ mail.newgate.localhost {
 s3.newgate.localhost {
 	import security_headers
 	reverse_proxy 127.0.0.1:18333
+}
+
+# CalDAV et CardDAV des clients tiers (D-63) : seule la liste blanche atteint Stalwart, le reste
+# (JMAP, administration, /dav/file, chemins détournés) répond 404 ici. Même liste que DAV_PATHS
+# (tools/devstack/stalwart.ts). Stalwart lit l'adresse du client dans X-Forwarded-For (forwardedHops
+# 1) pour ses bannissements, mais refuse (400) une adresse de boucle locale venue de cet en-tête ; or
+# en dev tous les clients sont sur 127.0.0.1. Caddy y met donc une adresse de documentation
+# (RFC 5737) qui représente « un client DAV » : core, qui joint Stalwart sans proxy, reste en
+# 127.0.0.1, jamais banni.
+dav.newgate.localhost {
+	import security_headers
+
+	@dav path /dav/cal/* /dav/card/* /dav/pal/* /.well-known/caldav /.well-known/carddav
+	handle @dav {
+		request_body {
+			max_size 10485760
+		}
+		reverse_proxy 127.0.0.1:18090 {
+			header_up X-Forwarded-For 192.0.2.10
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}
+
+# Émetteur des jetons dérivés (D-69) : découverte et JWKS statiques, écrits par
+# tools/devstack/stalwart.ts. En HTTP sur la boucle locale pour Stalwart seul, jamais sur un hôte
+# HTTPS de la pile ; la racine /issuer n'est pas sous /srv, servi par la page d'attente.
+http://127.0.0.1:18091 {
+	root * /issuer
+	header Cache-Control no-store
+	header /.well-known/openid-configuration Content-Type application/json
+	file_server
 }

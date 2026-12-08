@@ -2,7 +2,7 @@
 
 Version épinglée : Stalwart `v1.2.4` (`efe45e2`), CLI `v2.0.1` (`d499065`), image `newgate-stalwart` compilée sans `enterprise` (D-59). Établis le 2026-12-08 contre l'image locale.
 
-Ces faits sont des **tests de contrat** : `packages/testing/src/stalwart.int.test.ts`, lancés par `pnpm test:stalwart` et par le workflow `stalwart.yml` après chaque construction de l'image. À une montée de version, un test qui casse rouvre la décision liée.
+Ces faits sont des **tests de contrat** : `packages/testing/src/stalwart.int.test.ts` (faits 1 à 8) et `stalwart-keys.int.test.ts` (faits 9 à 11, ajoutés en tâche 4), lancés par `pnpm test:stalwart` et par le workflow `stalwart.yml` après chaque construction de l'image. À une montée de version, un test qui casse rouvre la décision liée.
 
 Le serveur de test (`startStalwartTestServer`) reproduit la production :
 - base `stalwart` sur Postgres, avec un rôle `stalwart` ;
@@ -23,12 +23,16 @@ Les conteneurs partagent le réseau de l'hôte, pour joindre l'émetteur de test
 | 6 | UID déjà présent | `CalendarEvent/set` refuse la création (`notCreated`) | L'import compte l'événement comme `skipped`, sans écraser l'existant |
 | 7 | Le jeton Keycloak porte `auth_time` | Vrai pour le jeton d'accès et l'ID token obtenus par le flux code + PKCE du realm de dev (connexion en deux étapes à cause des organisations). Absent en « password grant » (client `newgate-devtools`), qui ne sert qu'aux outils | L'authentification récente de D-62 s'appuie sur `auth_time` ; les tests de la tâche 6 le vérifient côté `core` |
 | 8 | Mémoire au repos | 43 Mio au démarrage, 74 Mio avec 20 comptes après 20 s de repos (`docker stats`) | La limite de 384 Mio de D-66 laisse une large marge ; la répétition (tâche 13) la mesure à nouveau |
+| 9 | L'émetteur peut changer de clé à chaud | **Faux** : un jeton signé par une nouvelle clé (nouveau `kid`, même URL) est refusé (401), encore 2 minutes après. Stalwart garde le JWKS lu au démarrage et ne le relit pas pour un `kid` inconnu. Il l'accepte après un redémarrage | D-69 : clé persistante à `kid` stable ; la rotation est une procédure (nouveau fichier, puis redémarrage de Stalwart) |
+| 10 | Stalwart tolère un émetteur absent à son démarrage | **Faux** : démarré alors que l'émetteur ne répond pas, l'annuaire reste cassé (session JMAP en 500) même quand l'émetteur revient (vu à +10, +30 et +60 s). Un redémarrage répare | D-69 : découverte et JWKS sont des fichiers statiques servis par un composant sans dépendance, jamais par `core` ; une sonde vérifie qu'un jeton dérivé est accepté |
+| 11 | L'IP cliente vient de `X-Forwarded-For` | Vrai avec `clientIpSource: xForwardedFor` et `forwardedHops: 1` : la dernière adresse de l'en-tête est retenue ; sans en-tête, c'est l'adresse du pair (`core` en direct reste en `127.0.0.1`, jamais banni). **Écart** : une adresse de boucle locale venue de l'en-tête est refusée (400) | En dev, Caddy pose `X-Forwarded-For: 192.0.2.10` (RFC 5737) pour les clients DAV, tous en `127.0.0.1` |
 
 ## Autres constats
 
 - **Téléchargement depuis GitHub** : au premier démarrage, Stalwart télécharge son interface web (`webui.zip`). Il le fait même en mode récupération, avant que le plan s'applique. Deux parades :
   - le plan désactive l'application `Stalwart Web Interface` ;
   - en production, le conteneur n'a pas de sortie vers Internet (réseaux internes, tâche 13).
+- **Données ASN et géolocalisation** (constat de la tâche 4) : après le démarrage, Stalwart télécharge aussi des fichiers CSV depuis GitHub (`sapics/ip-location-db`). Le plan coupe ce téléchargement (`Asn` de type `Disabled`), mais le **premier** démarrage normal d'une base neuve télécharge quand même une fois : la tâche est programmée à l'initialisation de la base, en mode récupération, avant que le plan s'applique. Les démarrages suivants ne téléchargent plus rien. En production, ce premier téléchargement échoue faute de sortie vers Internet (G1).
 - **Journaux** : en mode normal, Stalwart n'écrit rien sans traceur. Le plan déclare un traceur `Stdout` non bufferisé, niveau `info`, qui n'émet ni contenu d'agenda ni contenu de contact. Les journaux portent toutefois les noms de compte et les IP.
 - **Quotas** : il n'y a pas de quota disque par défaut hors tenants, une fonction Enterprise. Le plan fixe des quotas d'objets : 50 agendas, 100 000 événements, 20 carnets, 50 000 contacts, 20 mots de passe d'application (voir D-68).
 - **Session JMAP anonyme** : `/jmap/session` sans authentification répond 200, avec les capacités seulement et aucun compte.

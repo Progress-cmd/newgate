@@ -4,7 +4,7 @@ import { defineConfig } from 'vitest/config';
 // construite par `pnpm images:build stalwart` (ou NEWGATE_STALWART_IMAGE).
 export default defineConfig({
   test: {
-    include: ['src/stalwart.int.test.ts'],
+    include: ['src/stalwart*.int.test.ts'],
     testTimeout: 120_000,
     hookTimeout: 300_000,
   },
