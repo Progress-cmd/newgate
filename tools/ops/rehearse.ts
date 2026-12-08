@@ -118,13 +118,14 @@ function https(
   return new Promise((resolve, reject) => {
     const body = typeof opts.body === 'string' ? Buffer.from(opts.body) : opts.body;
     const req = httpsRequest(
+      // Boucle locale vers le Traefik de répétition, qui n'a qu'un certificat auto-signé.
+      // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
       {
         host: '127.0.0.1',
         port: TRAEFIK_PORT,
         servername: host,
         method,
         path,
-        // Certificat auto-signé du Traefik de répétition.
         rejectUnauthorized: false,
         headers: {
           host,

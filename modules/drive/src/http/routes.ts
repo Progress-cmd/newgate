@@ -569,14 +569,14 @@ export function registerDriveRoutes(
       });
     }
     reply.status(res.status).headers(res.headers);
+    // Débit minimal aussi au retrait : un lecteur lent ne garde pas sa place indéfiniment (D-51).
+    const body =
+      res.body === null
+        ? ''
+        : meteredDownload(Readable.fromWeb(res.body as never), limits.minimumRate);
     // Pas de XSS : contenu en application/octet-stream, nosniff, attachment et CSP sandbox
     // (DOWNLOAD_SECURITY_HEADERS, D-46), jamais interprété par le navigateur.
     // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write
-    // Débit minimal aussi au retrait : un lecteur lent ne garde pas sa place indéfiniment (D-51).
-    return reply.send(
-      res.body === null
-        ? ''
-        : meteredDownload(Readable.fromWeb(res.body as never), limits.minimumRate),
-    );
+    return reply.send(body);
   }
 }
