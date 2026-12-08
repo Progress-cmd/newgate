@@ -19,6 +19,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - `@newgate/ui` : `Breadcrumb`, `FileList`, `Dialog` (`<dialog>` natif), `Progress`, `QuotaMeter`, `DropZone`, `LiveRegionProvider`, `VisuallyHidden`, bouton `danger`.
 - `apps/web` : appli « Fichiers » (`/drive`, `/drive/$folderId`, `/drive/trash`, chargées à la demande), file de téléversement (3 envois, fichiers déjà présents sautés), lecture complète d'un dossier déposé, entrée dans le lanceur. Revue de l'agent `designer` intégrée.
 - E2E `drive.e2e.ts` : vert sur Chromium et Firefox en local ; WebKit tourne dans la CI (bibliothèques système absentes ici).
+- Revue finale (opus) : 5 constats importants et 2 mineurs regradés, tous corrigés avec un test d'abord : deux `PUT` simultanés qui effaçaient le contenu d'un fichier acquitté, corbeille de plus de 65 535 fichiers, index manquant (vidage quadratique), dossiers de plus de 500 sous-dossiers, focus perdu dans deux dialogues, fichier créé au niveau 65, `HEAD` qui lisait tout l'objet S3.
 
 **Appris**
 - Firefox (moteur actuel) plante quand axe parcourt une `<section>` nommée par `aria-labelledby` : nommer la section par `aria-label`.
@@ -32,6 +33,11 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 2. Faire valider les valeurs de `maxFileSizeMb` (agent `produit`).
 3. Reportés de la revue designer : annuler ou réessayer un fichier dans la file, jalons d'annonce pendant un long lot, emplacement d'origine dans la corbeille.
 4. Sémaphore global des transferts dans `core` (1.2), file des événements en échec (A2, 1.3), purge automatique de la corbeille (1.3).
+5. Mineurs reportés de la revue finale 1.1 :
+   - la file de téléversement n'est jamais purgée et se recopie à chaque progression (lent sur 10 000 fichiers) ;
+   - une session n'est pas annulée après un échec côté client avant réception (quota réservé 1 h) ;
+   - une entrée illisible dans un dossier déposé fait échouer tout le dépôt ; un dossier au nom invalide fait échouer tout le lot, sans dire lequel ;
+   - `CONIN$`, `CONOUT$` et `CON .txt` passent le contrôle des noms Windows.
 
 ---
 
