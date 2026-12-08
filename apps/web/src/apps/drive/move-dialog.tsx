@@ -1,6 +1,6 @@
 import { Alert, Button, Dialog, Spinner } from '@newgate/ui';
 import { useQuery } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DriveNode } from '../../lib/api.ts';
 import { problemMessage } from '../../lib/problems.ts';
@@ -62,6 +62,12 @@ function Picker({
   const name = (n: { name: string; kind?: string }) => (n.name === '' ? t('drive.root') : n.name);
   const current = folder.data === undefined ? '' : name(folder.data);
   const same = folderId === node.parentId;
+  // Le bouton « Ouvrir X » disparaît avec la liste : le focus va au nom du dossier ouvert.
+  const currentLine = useRef<HTMLParagraphElement>(null);
+  const navigated = useRef(false);
+  useEffect(() => {
+    if (navigated.current && folder.data?.nodeId === folderId) currentLine.current?.focus();
+  }, [folderId, folder.data]);
 
   const move = async () => {
     if (same || busy) return;
@@ -77,7 +83,11 @@ function Picker({
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="font-medium [overflow-wrap:anywhere]">
+      <p
+        ref={currentLine}
+        tabIndex={-1}
+        className="font-medium outline-none [overflow-wrap:anywhere]"
+      >
         {t('drive.dialog.current', { name: current })}
       </p>
       {folder.data?.parentId != null && (
@@ -85,7 +95,9 @@ function Picker({
           <Button
             variant="secondary"
             onClick={() => {
-              if (folder.data?.parentId != null) setFolderId(folder.data.parentId);
+              if (folder.data?.parentId == null) return;
+              navigated.current = true;
+              setFolderId(folder.data.parentId);
             }}
           >
             {t('drive.dialog.up')}
@@ -104,6 +116,7 @@ function Picker({
                   variant="ghost"
                   className="w-full justify-start [overflow-wrap:anywhere]"
                   onClick={() => {
+                    navigated.current = true;
                     setFolderId(f.nodeId);
                   }}
                 >

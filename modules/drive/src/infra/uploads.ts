@@ -116,11 +116,29 @@ export async function findUpload(
   return row === undefined ? null : toUpload(row);
 }
 
-/** Passe une session en attente à « en réception » (une seule fois) et prolonge sa validité. */
-export async function claimUpload(tx: TenantDb, uploadId: string): Promise<void> {
-  await tx.execute(sql`
+/**
+ * Passe une session en attente à « en réception » et prolonge sa validité, en une instruction : de
+ * deux requêtes simultanées, une seule réclame la session (l'autre attend le verrou de la ligne,
+ * puis ne la trouve plus en attente). Rend null si la session n'est pas réclamable.
+ */
+export async function claimUpload(
+  tx: TenantDb,
+  uploadId: string,
+  userId: string,
+): Promise<UploadRow | null> {
+  const result = await tx.execute<RawUpload>(sql`
     update drive.uploads set status = 'receiving', expires_at = now() + ${RECEIVING_TTL}
-     where upload_id = ${uploadId}::uuid`);
+     where upload_id = ${uploadId}::uuid and user_id = ${userId}::uuid
+       and status = 'pending' and expires_at >= now()
+    returning ${COLUMNS}`);
+  const row = result.rows[0];
+  return row === undefined ? null : toUpload(row);
+}
+
+/** Vrai si un contenu enregistré porte cet identifiant (il ne faut alors pas l'effacer). */
+export async function blobExists(tx: TenantDb, blobId: string): Promise<boolean> {
+  const result = await tx.execute(sql`select 1 from drive.blobs where blob_id = ${blobId}::uuid`);
+  return result.rows.length > 0;
 }
 
 export async function deleteUpload(tx: TenantDb, uploadId: string): Promise<UploadRow | null> {

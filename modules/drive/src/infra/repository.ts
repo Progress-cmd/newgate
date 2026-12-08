@@ -286,13 +286,13 @@ export async function purgeTrash(
   const blobIds = nodes.rows.flatMap((r) => (r.blobId === null ? [] : [r.blobId]));
   let usedBytes = 0;
   if (blobIds.length > 0) {
-    const list = sql.join(
-      blobIds.map((b) => sql`${b}::uuid`),
-      sql`, `,
-    );
-    const blobs = await tx.execute<{ sizeBytes: string }>(sql`
-      delete from drive.blobs where blob_id in (${list}) returning size_bytes::text as "sizeBytes"`);
-    usedBytes = blobs.rows.reduce((sum, r) => sum + Number(r.sizeBytes), 0);
+    // Un seul paramètre (tableau) : une liste dépasserait vite les 65 535 paramètres de Postgres.
+    const blobs = await tx.execute<{ usedBytes: string }>(sql`
+      with gone as (
+        delete from drive.blobs where blob_id = any(${`{${blobIds.join(',')}}`}::uuid[])
+        returning size_bytes)
+      select coalesce(sum(size_bytes), 0)::text as "usedBytes" from gone`);
+    usedBytes = Number(blobs.rows[0]?.usedBytes ?? 0);
   }
   return {
     deleted: nodes.rows.length,

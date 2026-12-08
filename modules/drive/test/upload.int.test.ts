@@ -19,6 +19,7 @@ import {
   DRIVE_MIGRATIONS_DIR,
   type DriveActor,
   type DriveApi,
+  DepthLimitError,
   FileTooLargeError,
   NameTakenError,
   NotFoundError,
@@ -315,6 +316,41 @@ describe('drive uploads', () => {
       UploadNotPendingError,
     );
     await expect(first).resolves.toMatchObject({ name: 'twice.txt' });
+  });
+
+  it('keeps the stored content when two PUTs of one session race', async () => {
+    const { t, actor, root } = await tenant();
+    for (let i = 0; i < 5; i += 1) {
+      const bytes = randomBytes(1000);
+      const { uploadId } = await drive.startUpload(t, actor, {
+        parentId: root,
+        name: `course-${String(i)}.bin`,
+        sizeBytes: bytes.length,
+      });
+      const results = await Promise.allSettled([
+        drive.receiveUpload(t, actor, uploadId, streamOf(bytes)),
+        drive.receiveUpload(t, actor, uploadId, streamOf(bytes)),
+      ]);
+      const done = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      expect(done).toHaveLength(1);
+      const lost = results.find((r) => r.status === 'rejected');
+      expect(lost?.reason).toBeInstanceOf(UploadNotPendingError);
+      const { rows } = await mdb.env.superuser.query<{ blob: string }>(
+        `select blob_id::text as blob from drive.nodes where node_id = $1`,
+        [done[0]?.nodeId ?? ''],
+      );
+      const got = await storage.get(blobKey(t, rows[0]?.blob ?? ''));
+      expect(Buffer.from(await new Response(got.body).arrayBuffer()).equals(bytes)).toBe(true);
+    }
+  });
+
+  it('refuses a file below a folder at the depth limit (it would be unreachable)', async () => {
+    const { t, actor, root } = await tenant();
+    const deep = Array.from({ length: 63 }, (_, i) => `n${String(i)}`).join('/');
+    const last = (await drive.ensureFolders(t, actor, root, [deep]))[deep] ?? '';
+    await expect(
+      drive.startUpload(t, actor, { parentId: last, name: 'trop.txt', sizeBytes: 1 }),
+    ).rejects.toThrow(DepthLimitError);
   });
 
   it('cancels a pending session and frees its reservation', async () => {

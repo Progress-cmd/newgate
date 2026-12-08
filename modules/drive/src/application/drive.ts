@@ -271,14 +271,18 @@ export function createDriveModule(deps: {
    * suite si possible, sinon par le worker (D-48).
    */
   async function abandon(tenantId: TenantId, uploadId: string, blobId: string): Promise<void> {
-    const key = blobKey(tenantId, blobId);
-    const erased = await Promise.allSettled([storage.delete(key), storage.abortUploads(key)]);
-    const failed = erased.some((r) => r.status === 'rejected');
-    await db.withTenant(tenantId, async (tx) => {
+    const stored = await db.withTenant(tenantId, async (tx) => {
       const row = await uploads.deleteUpload(tx, uploadId);
       if (row !== null) await uploads.release(tx, row.sizeBytes);
-      if (failed) await discardLater(tx, [blobId]);
+      return uploads.blobExists(tx, blobId);
     });
+    // Jamais effacer le contenu d'un fichier enregistré.
+    if (stored) return;
+    const key = blobKey(tenantId, blobId);
+    const erased = await Promise.allSettled([storage.delete(key), storage.abortUploads(key)]);
+    if (erased.some((r) => r.status === 'rejected')) {
+      await db.withTenant(tenantId, (tx) => discardLater(tx, [blobId]));
+    }
   }
 
   function parseActor(actor: DriveActor): DriveActor {
@@ -581,8 +585,11 @@ export function createDriveModule(deps: {
       const { limit, maxFile } = await limits(id);
       if (sizeBytes > maxFile) throw new FileTooLargeError(maxFile);
       return mutate(id, [parentId], async (tx) => {
-        const parent = head(await authorize(tx, id, a, parentId, 'editor'));
+        const c = await authorize(tx, id, a, parentId, 'editor');
+        const parent = head(c);
         if (parent.kind === 'file') throw new NotFoundError();
+        // Un fichier sous le niveau 64 serait ensuite introuvable (chaîne trop longue).
+        if (c.length + 1 > MAX_DEPTH) throw new DepthLimitError();
         await freeChild(tx, parent.nodeId, key);
         await discardLater(tx, await uploads.releaseExpired(tx));
         if ((await uploads.openSessions(tx, a.userId)) >= MAX_OPEN_UPLOADS) {
@@ -609,11 +616,10 @@ export function createDriveModule(deps: {
       if (!uuid.safeParse(uploadId).success) throw new NotFoundError();
       // 1. Réclamer la session (une seule fois), dans une transaction courte.
       const session = await db.withTenant(id, async (tx) => {
-        const row = await uploads.findUpload(tx, uploadId, a.userId);
-        if (row === null) throw new NotFoundError();
-        if (row.status !== 'pending') throw new UploadNotPendingError();
-        await uploads.claimUpload(tx, uploadId);
-        return row;
+        const claimed = await uploads.claimUpload(tx, uploadId, a.userId);
+        if (claimed !== null) return claimed;
+        if ((await uploads.findUpload(tx, uploadId, a.userId)) === null) throw new NotFoundError();
+        throw new UploadNotPendingError();
       });
       // 2. Transférer, hors transaction (D-42).
       let stored: { sha256: Buffer; bytes: number };

@@ -358,6 +358,25 @@ describe('drive tree', () => {
     expect(rows[0]).toEqual({ n: 0 });
   });
 
+  // Sans index, chaque suppression vérifie la clé étrangère en parcourant tout le tenant.
+  it('backs every foreign key of the drive schema with an index on its columns', async () => {
+    const { rows } = await mdb.env.superuser.query<{ name: string }>(
+      `select c.conname as name
+         from pg_constraint c
+         join pg_namespace n on n.oid = c.connamespace
+        where n.nspname = 'drive' and c.contype = 'f'
+          and not exists (
+            select 1 from pg_index x
+             where x.indrelid = c.conrelid
+               and (x.indkey::int2[])[0:cardinality(c.conkey) - 1] = c.conkey
+               -- Un index partiel « colonne is not null » sert aussi le contrôle d'égalité.
+               and (x.indpred is null or pg_get_expr(x.indpred, x.indrelid) = (
+                 select '(' || a.attname || ' IS NOT NULL)' from pg_attribute a
+                  where a.attrelid = c.conrelid and a.attnum = c.conkey[cardinality(c.conkey)])))`,
+    );
+    expect(rows).toEqual([]);
+  });
+
   // L'outbox (table de la plateforme) a un identifiant global ; ses lignes restent sous RLS.
   it('starts every foreign key and unique index of the drive schema with tenant_id', async () => {
     const { rows } = await mdb.env.superuser.query<{ name: string; first: string }>(

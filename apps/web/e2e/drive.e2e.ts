@@ -17,7 +17,7 @@ function folderToUpload(): { dir: string; docx: Buffer } {
   // Contenu quelconque : seul l'octet près compte (SHA-256), pas la validité du document.
   const docx = randomBytes(300_000);
   writeFileSync(join(dir, 'rapport.docx'), docx);
-  writeFileSync(join(dir, 'Niveau 2', 'Niveau 3', 'résumé.txt'), 'bonjour\n');
+  writeFileSync(join(dir, 'Niveau 2', 'Niveau 3', 're\u0301sume\u0301.txt'), 'bonjour\n');
   return { dir, docx };
 }
 

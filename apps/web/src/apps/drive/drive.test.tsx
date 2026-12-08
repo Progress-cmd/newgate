@@ -253,6 +253,35 @@ describe('drive: folder page', () => {
     });
   });
 
+  it('returns the focus to the row actions when the rename is cancelled', async () => {
+    const user = userEvent.setup();
+    openDrive();
+    await user.click(await rowActions('rapport.pdf'));
+    await user.click(screen.getByRole('menuitem', { name: fr.drive.rename }));
+    const dialog = await screen.findByRole('dialog', { name: 'Renommer « rapport.pdf »' });
+    await user.click(within(dialog).getByRole('button', { name: fr.drive.dialog.cancel }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Actions pour rapport.pdf' }),
+      );
+    });
+  });
+
+  it('keeps the focus inside the folder picker while it opens a folder', async () => {
+    const user = userEvent.setup();
+    openDrive();
+    await user.click(await rowActions('notes.txt'));
+    await user.click(screen.getByRole('menuitem', { name: fr.drive.move }));
+    const dialog = await screen.findByRole('dialog', { name: 'Déplacer « notes.txt »' });
+    await user.click(await within(dialog).findByRole('button', { name: 'Ouvrir Photos' }));
+    await within(dialog).findByRole('button', { name: 'Déplacer dans « Photos »' });
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+    expect(document.activeElement?.textContent).toContain('Photos');
+  });
+
   it('moves an item with the folder picker', async () => {
     const user = userEvent.setup();
     openDrive();

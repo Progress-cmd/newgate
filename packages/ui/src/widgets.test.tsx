@@ -209,6 +209,43 @@ describe('Dialog', () => {
     );
   });
 
+  it('returns focus to returnFocusTo when it is unmounted while open', async () => {
+    const user = userEvent.setup();
+    function Mounted() {
+      const [shown, setShown] = useState(false);
+      const back = useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <button
+            type="button"
+            ref={back}
+            onClick={() => {
+              setShown(true);
+            }}
+          >
+            Renommer
+          </button>
+          {shown && (
+            <Dialog open title="Renommer" returnFocusTo={() => back.current} onClose={() => {}}>
+              <button
+                type="button"
+                onClick={() => {
+                  setShown(false);
+                }}
+              >
+                Annuler
+              </button>
+            </Dialog>
+          )}
+        </>
+      );
+    }
+    render(<Mounted />);
+    await user.click(screen.getByRole('button', { name: 'Renommer' }));
+    await user.click(screen.getByRole('button', { name: 'Annuler' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Renommer' }));
+  });
+
   it('reports a close by the browser (Escape) through onClose', async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();

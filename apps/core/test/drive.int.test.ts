@@ -384,6 +384,9 @@ describe('drive routes: round trip', () => {
     );
     const partial = await app.inject({ url: issued.url, headers: { range: 'bytes=0-9' } });
     expect(partial.statusCode).toBe(206);
+    // Pas de HEAD automatique : Fastify lirait tout l'objet S3 pour le jeter.
+    const head = await app.inject({ method: 'HEAD', url: issued.url });
+    expect(head.statusCode).toBe(404);
     const missing = await app.inject({ url: `/api/v1/drive/downloads/${A}.${'A'.repeat(43)}` });
     expect(missing.statusCode).toBe(404);
     expect(missing.headers['x-content-type-options']).toBe('nosniff');

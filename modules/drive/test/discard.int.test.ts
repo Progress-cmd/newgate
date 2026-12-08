@@ -116,6 +116,27 @@ describe('emptying the trash', () => {
   });
 });
 
+describe('emptying a large trash', () => {
+  // Plus de 65 535 contenus : au-delà du nombre de paramètres d'une requête Postgres.
+  it('empties a trash of 70 000 files in one go', { timeout: 120_000 }, async () => {
+    const { t, actor, root } = await f.tenant();
+    const folder = await f.drive.createFolder(t, actor, root, 'archive');
+    await f.mdb.env.superuser.query(
+      `with b as (
+         insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256)
+         select $1, gen_random_uuid(), 0, sha256(''::bytea) from generate_series(1, 70000)
+         returning blob_id)
+       insert into drive.nodes (tenant_id, node_id, kind, owner_id, root_id, parent_id, name, name_key, blob_id, size_bytes)
+       select $1, gen_random_uuid(), 'file', $2, $3, $4, 'f' || row_number() over (), 'f' || row_number() over (), blob_id, 0
+         from b`,
+      [t, actor.userId, root, folder.nodeId],
+    );
+    await f.drive.trash(t, actor, folder.nodeId);
+    expect(await f.drive.emptyTrash(t, actor)).toEqual({ deleted: 70_001 });
+    expect(await count('blobs', t)).toBe(0);
+  });
+});
+
 describe('the drive.blobs.discarded handler', () => {
   it('erases the objects, and does nothing more when replayed', async () => {
     await drainDiscards();

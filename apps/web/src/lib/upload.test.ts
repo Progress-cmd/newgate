@@ -73,6 +73,25 @@ describe('upload queue', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
+  it('creates a large folder tree in batches the server accepts (≤ 500 paths, ≤ 512 KiB)', async () => {
+    const api = fakeApi();
+    const send = vi.fn(() => Promise.resolve());
+    const queue = createUploadQueue({ api, send });
+    const folders = Array.from({ length: 1200 }, (_, i) => `Photos/${String(i).padStart(4, '0')}`);
+    const long = Array.from({ length: 300 }, (_, i) => `${'x'.repeat(4000)}/${String(i)}`);
+    await queue.add(ROOT, [{ file: fileOf('c.txt'), dir: 'Photos/1199' }], [...folders, ...long]);
+    const calls = vi.mocked(api.ensureDriveFolders).mock.calls;
+    expect(calls.length).toBeGreaterThan(3);
+    for (const [, paths] of calls) {
+      expect(paths.length).toBeLessThanOrEqual(500);
+      expect(JSON.stringify(paths).length).toBeLessThanOrEqual(512 * 1024);
+    }
+    expect(calls.flatMap(([, paths]) => paths)).toHaveLength(1500);
+    expect(vi.mocked(api.startDriveUpload)).toHaveBeenCalledWith(
+      expect.objectContaining({ parentId: 'folder-Photos/1199' }),
+    );
+  });
+
   it('creates the folders first, empty ones included, then uploads into them', async () => {
     const api = fakeApi();
     const send = vi.fn(() => Promise.resolve());

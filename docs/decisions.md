@@ -200,11 +200,11 @@ Décisions proposées avec le plan `docs/plans/2026-12-07-phase-0.3-modules-socl
 
 Les choix de D-42 à D-48 sont dans le tableau ; le modèle de menace est `docs/securite/drive.md`. Précisions apportées pendant la réalisation :
 
-- **D-42** : une session `pending` vit 1 h, une session `receiving` 24 h ; 100 sessions ouvertes au plus par utilisateur (`429 too-many-uploads`). Un second `PUT` du contenu donne 404, un `PUT` concurrent 409 `upload-not-pending`. Le client envoie 3 fichiers à la fois et renouvelle le jeton une seule fois sur 401.
+- **D-42** : la session est réclamée par un seul `UPDATE … WHERE status = 'pending'` (deux `PUT` simultanés : un seul passe) ; un abandon n'efface jamais un contenu enregistré ; les dossiers d'un téléversement sont créés par lots de 500 chemins au plus ; un fichier ne peut pas être créé sous le niveau 64. Une session `pending` vit 1 h, une session `receiving` 24 h ; 100 sessions ouvertes au plus par utilisateur (`429 too-many-uploads`). Un second `PUT` du contenu donne 404, un `PUT` concurrent 409 `upload-not-pending`. Le client envoie 3 fichiers à la fois et renouvelle le jeton une seule fois sur 401.
 - **D-43** : `restore` exige `editor` sur le parent de destination ; une mutation de la racine répond 404.
-- **D-46** : les en-têtes de sécurité sont aussi posés sur la réponse 404 du ticket ; une requête `HEAD` consomme un usage du ticket (32 usages au plus). Le journal des requêtes de `core` remplace le ticket par `[ticket]`.
+- **D-46** : les en-têtes de sécurité sont aussi posés sur la réponse 404 du ticket ; 32 usages au plus par ticket ; pas de `HEAD` (Fastify lirait l'objet S3 entier pour le jeter). Le journal des requêtes de `core` remplace le ticket par `[ticket]`.
 - **D-47** : plafond de déploiement par défaut de 20 Gio ; les valeurs des offres restent provisoires.
-- **D-48** : vider la corbeille se fait en une transaction (lignes, compteur, sessions des dossiers supprimés) ; l'événement suit par l'outbox.
+- **D-48** : vider la corbeille se fait en une transaction (lignes, compteur, sessions des dossiers supprimés), sans liste de paramètres (testé avec 70 000 fichiers) et avec un index sur chaque clé étrangère ; l'événement suit par l'outbox.
 - **Interface** : `<dialog>` natif pour les boîtes de dialogue (aucun style injecté, compatible avec la CSP stricte) ; une seule région live partagée ; la zone de dépôt n'est pas focusable, les boutons « Téléverser » en tiennent lieu (WCAG 2.5.7).
 
 ## Modèle pour une nouvelle décision

@@ -430,6 +430,9 @@ export function registerDriveRoutes(
     '/drive/downloads/:ticket',
     {
       config: { public: true },
+      // Pas de HEAD automatique : Fastify lirait l'objet S3 entier pour le jeter, et consommerait
+      // un usage du ticket.
+      exposeHeadRoute: false,
       schema: {
         tags,
         operationId: 'downloadDriveFile',

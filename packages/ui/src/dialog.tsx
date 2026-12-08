@@ -39,10 +39,17 @@ export function Dialog({
     if (open) onClose();
   });
   const focusTarget = useEffectEvent(() => returnFocusTo?.());
+  const shown = useRef(false);
+  const restoreFocus = useEffectEvent(() => {
+    const back = focusTarget() ?? previous.current;
+    if (back instanceof HTMLElement && back.isConnected) back.focus();
+    previous.current = null;
+  });
 
   useEffect(() => {
     const dialog = ref.current;
     if (dialog === null) return;
+    shown.current = open;
     if (open) {
       previous.current = document.activeElement;
       if (!dialog.open) dialog.showModal();
@@ -60,10 +67,16 @@ export function Dialog({
       return;
     }
     if (dialog.open) dialog.close();
-    const back = focusTarget() ?? previous.current;
-    if (back instanceof HTMLElement && back.isConnected) back.focus();
-    previous.current = null;
+    restoreFocus();
   }, [open]);
+
+  // Démonté encore ouvert (le parent le retire au lieu de passer open à faux) : rendre le focus.
+  useEffect(
+    () => () => {
+      if (shown.current) restoreFocus();
+    },
+    [],
+  );
 
   useEffect(() => {
     const dialog = ref.current;

@@ -60,6 +60,29 @@ export interface UploadQueue {
 
 const key = (name: string) => name.normalize('NFC').toLowerCase();
 
+/** Limites d'un appel à /drive/folders/ensure : 500 chemins, corps sous 1 Mio (marge prise). */
+const MAX_PATHS = 500;
+const MAX_BATCH_CHARS = 512 * 1024;
+
+/** Découpe les chemins de dossiers en lots acceptés par le serveur, dans l'ordre (parents d'abord). */
+function batches(paths: readonly string[]): string[][] {
+  const out: string[][] = [];
+  let current: string[] = [];
+  let size = 2;
+  for (const path of paths) {
+    const cost = JSON.stringify(path).length + 1;
+    if (current.length > 0 && (current.length >= MAX_PATHS || size + cost > MAX_BATCH_CHARS)) {
+      out.push(current);
+      current = [];
+      size = 2;
+    }
+    current.push(path);
+    size += cost;
+  }
+  if (current.length > 0) out.push(current);
+  return out;
+}
+
 export function createUploadQueue(deps: {
   api: UploadApi;
   send: ContentSender;
@@ -123,8 +146,10 @@ export function createUploadQueue(deps: {
   return {
     async add(parentId, items, folders = []) {
       const dirs = [...new Set([...folders, ...items.map((i) => i.dir).filter((d) => d !== '')])];
-      const ids: Record<string, string> =
-        dirs.length === 0 ? {} : await deps.api.ensureDriveFolders(parentId, dirs);
+      const ids: Record<string, string> = {};
+      for (const batch of batches(dirs)) {
+        Object.assign(ids, await deps.api.ensureDriveFolders(parentId, batch));
+      }
       const jobs = items.map((item) => {
         const name = (item.name ?? item.file.name).normalize('NFC');
         const entry: UploadEntry = {
