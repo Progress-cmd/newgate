@@ -1,8 +1,12 @@
 // Préparation des tests (jsdom, ou node pour csp.test.ts et build.test.ts).
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach } from 'vitest';
 
 afterEach(cleanup);
+
+// findBy… et waitFor attendent 1 s par défaut : trop court en CI, où pnpm check fait tourner tous les
+// paquets à la fois (tests Testcontainers compris). Un test réussi n'en est pas ralenti.
+configure({ asyncUtilTimeout: 5_000 });
 
 if (typeof Element !== 'undefined') {
   // jsdom n'implémente pas ces API, utilisées par Radix pour positionner les menus.
