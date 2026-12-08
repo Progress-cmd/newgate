@@ -308,9 +308,11 @@ Environnements `dev` → `staging` → `prod`, images construites une seule fois
 
 **Images** (D-41, `docs/dev/ci.md`) :
 - `newgate-core` et `newgate-worker` : `node:24-alpine`, non-root, Node exécute les sources TypeScript sans compilation ;
-- `newgate-web` : Caddy non-root sur le port 8080, la SPA construite, la CSP stricte et les en-têtes de sécurité ; le TLS est porté par le Caddy de bord.
+- `newgate-web` : Caddy non-root sur le port 8080, la SPA construite, la CSP stricte et les en-têtes de sécurité ; la configuration (émetteur OIDC, lien du code source) est lue au démarrage (D-50), une seule image sert partout ; le TLS est porté par le proxy de bord.
 
 Publiées sur GHCR par la CI à chaque commit de `main` (`sha-<commit>`, `main`), avec un SBOM CycloneDX attesté et une signature `cosign` sans clé. On déploie par empreinte (`@sha256:…`), après `cosign verify`.
+
+**Instance personnelle** (phase 1.2, D-49 à D-55) : la stack est **rendue** par `pnpm ops:stack <commit> --instance <instance.yaml>`, après vérification `cosign` liée au commit. La configuration d'une instance (`instance.yaml`, hors du dépôt public ; exemple fictif dans `infra/instance.example/`) choisit un **profil d'exposition** ; seul `traefik` existe pour l'instant : derrière un Traefik existant, sur son réseau externe, avec ses options TLS 1.3 et HSTS, aucun port publié. Le rendu produit `compose.yaml` (images épinglées, services durcis, réseaux internes `db` et `storage`), le realm Keycloak de production, `secrets.sh` (secrets tirés sur le serveur, un fichier par service), `deploy.sh` (migrations, démarrage, contrôle des ports) et un README d'exploitation. Les commandes d'administration passent par `core admin …` (`bootstrap`, `migrate`, `create-bucket`, `create-tenant`, `verify-storage`). Sauvegarde, restauration et répétition en CI : `docs/ops/restauration.md` ; mise en service : `docs/ops/instance.md`.
 
 ---
 

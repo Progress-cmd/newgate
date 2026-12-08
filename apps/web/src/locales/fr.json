@@ -79,6 +79,9 @@
     "upload-size-mismatch": "Le fichier a changé pendant l'envoi. Réessayez.",
     "upload-not-pending": "Ce fichier est déjà en cours d'envoi.",
     "too-many-uploads": "Trop d'envois en cours. Patientez avant d'en lancer d'autres.",
+    "rate-limited": "Trop de requêtes en peu de temps. Patientez quelques instants puis réessayez.",
+    "too-many-transfers": "Trop de transferts en cours. Patientez quelques instants puis réessayez.",
+    "transfer-too-slow": "Le transfert était trop lent et a été interrompu. Vérifiez votre connexion puis réessayez.",
     "generic": "Une erreur est survenue. Veuillez réessayer."
   },
   "drive": {
@@ -171,7 +174,12 @@
       "confirmTitle": "Vider la corbeille ?",
       "confirmText": "Les éléments de la corbeille seront supprimés définitivement. Cette action est irréversible.",
       "confirm": "Supprimer définitivement",
-      "back": "Retour à Mes fichiers"
-    }
+      "back": "Retour à Mes fichiers",
+      "trashedAt": "Mis à la corbeille le {{date}}"
+    },
+    "modifiedAt": "Modifié le {{date}}"
+  },
+  "boot": {
+    "configError": "Configuration introuvable : NewGate ne peut pas démarrer. Prévenez l'administrateur de l'instance."
   }
 }

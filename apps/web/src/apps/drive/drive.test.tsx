@@ -181,6 +181,18 @@ describe('drive: folder page', () => {
     });
   });
 
+  it('repeats the date under the name for small screens, where its column is hidden', async () => {
+    openDrive();
+    const table = await screen.findByRole('table', { name: 'Contenu du dossier Mes fichiers' });
+    const header = within(table).getByRole('columnheader', { name: fr.drive.columns.modified });
+    expect(header.className).toContain('hidden');
+    expect(header.className).toContain('sm:table-cell');
+    const row = within(table).getByRole('rowheader', { name: /notes\.txt/ });
+    const date = within(row).getByText(/^Modifié le /);
+    expect(date.tagName).toBe('TIME');
+    expect(date.className).toContain('sm:hidden');
+  });
+
   it('opens a subfolder, shows the breadcrumb and moves focus to the heading', async () => {
     const user = userEvent.setup();
     openDrive();
@@ -382,6 +394,8 @@ describe('drive: trash', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: fr.drive.trashPage.title }),
     ).toBeTruthy();
+    const row = await screen.findByRole('rowheader', { name: /notes\.txt/ });
+    expect(within(row).getByText(/^Mis à la corbeille le /).className).toContain('sm:hidden');
     await user.click(await screen.findByRole('button', { name: 'Restaurer notes.txt' }));
     expect(await screen.findByText(fr.drive.trashPage.empty)).toBeTruthy();
     await waitFor(() => {

@@ -9,7 +9,7 @@ export function AppLauncher() {
   const [open, setOpen] = useState(false);
   const panelId = useId();
   return (
-    <div className="relative">
+    <div className="sm:relative">
       <Button
         variant="ghost"
         aria-expanded={open}
@@ -23,7 +23,9 @@ export function AppLauncher() {
       <div
         id={panelId}
         hidden={!open}
-        className="absolute right-0 z-40 mt-2 w-64 rounded-md border border-border bg-bg p-4 shadow-lg"
+        // Sur petit écran, le panneau s'ancre sous l'en-tête, sur toute sa largeur (moins les marges),
+        // au lieu de sortir de l'écran ; au-dessus, sous le bouton.
+        className="absolute inset-x-4 top-full z-40 mt-1 rounded-md border border-border bg-bg p-4 shadow-lg sm:inset-x-auto sm:end-0 sm:top-auto sm:mt-2 sm:w-64"
       >
         <ul className="flex flex-col gap-1">
           <li>

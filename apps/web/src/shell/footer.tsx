@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 export function Footer() {
   const { t } = useTranslation();
   return (
-    <footer className="border-t border-border px-6 py-4 text-sm text-muted">
+    <footer className="border-t border-border px-4 py-4 text-sm sm:px-6 text-muted">
       <p>
         {t('footer.license')}{' '}
         <Link to="/source" className="text-accent underline">

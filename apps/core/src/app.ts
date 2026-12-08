@@ -1,10 +1,12 @@
 import fastifySwagger from '@fastify/swagger';
-import { redactDownloadTicket } from '@newgate/module-drive';
+import { type DriveLimits, redactDownloadTicket } from '@newgate/module-drive';
 import { newId } from '@newgate/platform';
 import {
+  closeUnreadRequests,
   ProblemError,
   registerAuthentication,
   registerProblemHandling,
+  registerRateLimit,
   type TokenVerifier,
 } from '@newgate/platform/http';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, LogController } from 'fastify';
@@ -16,6 +18,15 @@ import {
 import type { Logger } from 'pino';
 import { type CoreModules, registerModuleRoutes } from './modules.ts';
 
+/** Limites de débit (A1, D-51) ; les tests les abaissent. */
+export interface CoreLimits {
+  /** Requêtes par IP et par minute, avant l'authentification. */
+  perIpPerMinute: number;
+  drive?: Partial<DriveLimits>;
+}
+
+export const DEFAULT_CORE_LIMITS: CoreLimits = { perIpPerMinute: 1200 };
+
 /**
  * Application HTTP de core, sans écoute (les tests l'appellent par `inject`). Toute route sous
  * /api/v1 exige un jeton, sauf déclaration `config.public` (D-35).
@@ -24,15 +35,21 @@ export async function buildCoreApp(opts: {
   modules: CoreModules;
   verifier: TokenVerifier;
   logger: Logger;
+  /** Proxies (CIDR) dont X-Forwarded-For est cru ; vide : l'IP est celle du pair. */
+  trustedProxies?: readonly string[];
+  limits?: CoreLimits;
 }): Promise<FastifyInstance> {
+  const limits = opts.limits ?? DEFAULT_CORE_LIMITS;
+  const trustedProxies = opts.trustedProxies ?? [];
   const loggerInstance: FastifyBaseLogger = opts.logger;
   const app = Fastify({
     loggerInstance,
     genReqId: () => newId(),
     // L'identifiant de requête n'est jamais repris du client.
     requestIdHeader: false,
+    trustProxy: trustedProxies.length === 0 ? false : [...trustedProxies],
     // Un téléversement peut durer des heures : pas de délai global de requête (Node : 5 min par
-    // défaut). Les clients lents sont bornés par Caddy devant core.
+    // défaut). Les clients trop lents sont coupés par le débit minimal du drive (D-51).
     requestTimeout: 0,
     // Journal des requêtes écrit ci-dessous, sans ticket de téléchargement dans l'URL (D-46).
     logController: new LogController({ disableRequestLogging: true }),
@@ -40,6 +57,16 @@ export async function buildCoreApp(opts: {
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   registerProblemHandling(app);
+  // Réponse avant la fin du corps (refus) : connexion fermée, le corps n'est pas lu (D-51).
+  closeUnreadRequests(app);
+  app.addHook('onRequest', async (request, reply) => {
+    reply.header('x-request-id', request.id);
+    // Les réponses de l'API contiennent des données personnelles : jamais en cache.
+    if (request.url.startsWith('/api/')) reply.header('cache-control', 'no-store');
+  });
+
+  // Par IP, sur toutes les requêtes (avant l'authentification), sauf les sondes de santé.
+  await registerRateLimit(app, { perIpPerMinute: limits.perIpPerMinute });
 
   app.addHook('onResponse', async (request, reply) => {
     request.log.info(
@@ -51,12 +78,6 @@ export async function buildCoreApp(opts: {
       },
       'requête traitée',
     );
-  });
-
-  app.addHook('onRequest', async (request, reply) => {
-    reply.header('x-request-id', request.id);
-    // Les réponses de l'API contiennent des données personnelles : jamais en cache.
-    if (request.url.startsWith('/api/')) reply.header('cache-control', 'no-store');
   });
 
   await app.register(fastifySwagger, {
@@ -74,7 +95,7 @@ export async function buildCoreApp(opts: {
   await app.register(
     (api, _opts, done) => {
       registerAuthentication(api, { verifier: opts.verifier });
-      registerModuleRoutes(api, opts.modules);
+      registerModuleRoutes(api, opts.modules, limits.drive);
       api.get('/openapi.json', { config: { public: true }, schema: { hide: true } }, () =>
         app.swagger(),
       );
@@ -83,8 +104,9 @@ export async function buildCoreApp(opts: {
     { prefix: '/api/v1' },
   );
 
-  app.get('/health/live', { schema: { hide: true } }, () => ({ status: 'ok' }));
-  app.get('/health/ready', { schema: { hide: true } }, async () => {
+  const probe = { config: { rateLimit: false }, schema: { hide: true } } as const;
+  app.get('/health/live', probe, () => ({ status: 'ok' }));
+  app.get('/health/ready', probe, async () => {
     try {
       await Promise.all([
         ...opts.modules.databases.map((db) => db.ping()),

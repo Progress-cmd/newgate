@@ -14,7 +14,7 @@ import {
   VisuallyHidden,
 } from '@newgate/ui';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type DriveNode } from '../../lib/api.ts';
 import type { AuthUser } from '../../lib/auth.ts';
@@ -249,7 +249,7 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
             </h1>
             {usage.data !== undefined && (
               <QuotaMeter
-                className="w-64"
+                className="w-full sm:w-64"
                 label={t('drive.quota.label')}
                 used={usage.data.usedBytes}
                 limit={usage.data.limitBytes}
@@ -332,7 +332,7 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
                 {
                   id: 'modified',
                   header: t('drive.columns.modified'),
-                  className: 'whitespace-nowrap',
+                  className: 'hidden whitespace-nowrap sm:table-cell',
                 },
                 {
                   id: 'actions',
@@ -342,23 +342,32 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
               rows={rows.map((node) => ({
                 id: node.nodeId,
                 cells: [
-                  <span key="name" className="flex items-center gap-2">
-                    <KindIcon kind={node.kind} />
-                    {node.kind === 'folder' ? (
-                      <Link
-                        to="/drive/$folderId"
-                        params={{ folderId: node.nodeId }}
-                        className="text-accent underline-offset-4 hover:underline"
-                      >
-                        {node.name}
-                      </Link>
-                    ) : (
-                      <span>{node.name}</span>
-                    )}
-                    <VisuallyHidden>
-                      , {t(node.kind === 'folder' ? 'drive.kind.folder' : 'drive.kind.file')}
-                    </VisuallyHidden>
-                  </span>,
+                  <Fragment key="name">
+                    <span className="flex items-center gap-2">
+                      <KindIcon kind={node.kind} />
+                      {node.kind === 'folder' ? (
+                        <Link
+                          to="/drive/$folderId"
+                          params={{ folderId: node.nodeId }}
+                          className="text-accent underline-offset-4 hover:underline"
+                        >
+                          {node.name}
+                        </Link>
+                      ) : (
+                        <span>{node.name}</span>
+                      )}
+                      <VisuallyHidden>
+                        , {t(node.kind === 'folder' ? 'drive.kind.folder' : 'drive.kind.file')}
+                      </VisuallyHidden>
+                    </span>
+                    {/* Colonne de date masquée sur petit écran : la date passe sous le nom. */}
+                    <time
+                      dateTime={node.updatedAt}
+                      className="ms-6 block text-sm text-muted sm:hidden"
+                    >
+                      {t('drive.modifiedAt', { date: formatDate(node.updatedAt, i18n.language) })}
+                    </time>
+                  </Fragment>,
                   node.kind === 'file' ? (
                     formatBytes(node.sizeBytes, i18n.language)
                   ) : (

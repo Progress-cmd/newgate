@@ -4,8 +4,13 @@ import type {} from '@fastify/swagger'; // champs OpenAPI des schémas de route 
 import { type IdentityApi, resolveAccount } from '@newgate/module-identity';
 import type { TenancyApi } from '@newgate/module-tenancy';
 import { parseTenantId, type TenantId } from '@newgate/platform';
-import { type AnyFastifyInstance, ProblemError, requireAuth } from '@newgate/platform/http';
-import type { FastifyRequest } from 'fastify';
+import {
+  type AnyFastifyInstance,
+  ProblemError,
+  requireAuth,
+  userRateLimit,
+} from '@newgate/platform/http';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z, ZodError } from 'zod';
 import { DOWNLOAD_SECURITY_HEADERS, type DriveActor, type DriveApi } from '../application/drive.ts';
@@ -21,6 +26,7 @@ import {
   UploadSizeMismatchError,
 } from '../domain/errors.ts';
 import { InvalidNameError } from '../domain/names.ts';
+import { createTransferGate, meteredDownload, minimumRate } from './transfers.ts';
 
 const node = z.object({
   nodeId: z.uuid(),
@@ -74,6 +80,34 @@ function toProblem(error: unknown): unknown {
   return error;
 }
 
+/** Limites des routes du drive (D-51). */
+export interface DriveLimits {
+  /** Ouvertures de téléversement par utilisateur et par minute. */
+  uploadsPerMinute: number;
+  /** Émissions de tickets de téléchargement par utilisateur et par minute. */
+  ticketsPerMinute: number;
+  /** Lots `folders/ensure` par utilisateur et par minute. */
+  ensureFoldersPerMinute: number;
+  /** Transferts de contenu simultanés sur l'instance (503 au-delà). */
+  transfersGlobal: number;
+  /** Transferts de contenu simultanés par utilisateur, ou par IP pour les tickets (429 au-delà). */
+  transfersPerUser: number;
+  /** Débit minimal d'un téléversement : sinon 408 et session libérée. */
+  minimumRate: { bytes: number; windowMs: number };
+}
+
+export const DEFAULT_DRIVE_LIMITS: DriveLimits = {
+  uploadsPerMinute: 600,
+  ticketsPerMinute: 300,
+  ensureFoldersPerMinute: 60,
+  transfersGlobal: 64,
+  transfersPerUser: 8,
+  minimumRate: { bytes: 64 * 1024, windowMs: 60_000 },
+};
+
+/** Délai suggéré quand les transferts sont saturés. */
+const TRANSFER_RETRY_SECONDS = '5';
+
 /** Chemin de la route publique de téléchargement : le ticket n'apparaît jamais dans un journal. */
 export const DOWNLOAD_PATH = /\/drive\/downloads\/[^/?#]*/;
 export const redactDownloadTicket = (url: string): string =>
@@ -85,10 +119,39 @@ export function registerDriveRoutes(
     drive: DriveApi;
     identity: Pick<IdentityApi, 'ensureUser'>;
     tenancy: Pick<TenancyApi, 'getTenant'>;
+    limits?: Partial<DriveLimits>;
   },
 ): void {
   const { drive } = deps;
+  const limits = { ...DEFAULT_DRIVE_LIMITS, ...deps.limits };
   const api = app.withTypeProvider<ZodTypeProvider>();
+  const perUser = (name: string, perMinute: number) => userRateLimit(app, { name, perMinute });
+  const transfers = createTransferGate({
+    global: limits.transfersGlobal,
+    perUser: limits.transfersPerUser,
+  });
+
+  /** Une place de transfert, ou 503 (instance saturée) / 429 (trop de transferts pour ce client). */
+  function acquireTransfer(key: string): () => void {
+    const slot = transfers.acquire(key);
+    if (slot === 'busy') {
+      throw new ProblemError({
+        status: 503,
+        slug: 'unavailable',
+        title: 'Service momentanément saturé',
+        headers: { 'retry-after': TRANSFER_RETRY_SECONDS },
+      });
+    }
+    if (slot === 'user-busy') {
+      throw new ProblemError({
+        status: 429,
+        slug: 'too-many-transfers',
+        title: 'Trop de transferts simultanés',
+        headers: { 'retry-after': TRANSFER_RETRY_SECONDS },
+      });
+    }
+    return slot;
+  }
 
   /** Tenant et acteur de la requête ; 403 pour un compte désactivé, sur toutes les routes. */
   async function who(request: FastifyRequest): Promise<{ t: TenantId; a: DriveActor }> {
@@ -210,6 +273,7 @@ export function registerDriveRoutes(
   api.post(
     '/drive/folders/ensure',
     {
+      preHandler: perUser('drive-ensure', limits.ensureFoldersPerMinute),
       schema: {
         tags,
         operationId: 'ensureDriveFolders',
@@ -326,6 +390,7 @@ export function registerDriveRoutes(
   api.post(
     '/drive/uploads',
     {
+      preHandler: perUser('drive-uploads', limits.uploadsPerMinute),
       schema: {
         tags,
         operationId: 'startDriveUpload',
@@ -364,28 +429,56 @@ export function registerDriveRoutes(
         },
       },
       async (request, reply) => {
-        const { t, a } = await who(request);
-        if (request.headers['content-length'] === undefined) {
-          throw new ProblemError({
-            status: 411,
-            slug: 'length-required',
-            title: 'Longueur exigée',
-          });
+        const claims = requireAuth(request);
+        const release = acquireTransfer(`${claims.tenantId}:${claims.subject}`);
+        try {
+          return await receive(request, reply);
+        } finally {
+          release();
         }
-        if (!(request.body instanceof Readable)) {
-          throw new ProblemError({
-            status: 415,
-            slug: 'unsupported-media-type',
-            title: 'Type de contenu non pris en charge',
-          });
-        }
-        const body = Readable.toWeb(request.body) as ReadableStream<Uint8Array>;
-        const created = await run(() => drive.receiveUpload(t, a, request.params.uploadId, body));
-        return reply.status(201).send(created);
       },
     );
     done();
   });
+
+  async function receive(
+    request: FastifyRequest<{ Params: { uploadId: string } }>,
+    reply: FastifyReply,
+  ) {
+    const { t, a } = await who(request);
+    if (request.headers['content-length'] === undefined) {
+      throw new ProblemError({
+        status: 411,
+        slug: 'length-required',
+        title: 'Longueur exigée',
+      });
+    }
+    if (!(request.body instanceof Readable)) {
+      throw new ProblemError({
+        status: 415,
+        slug: 'unsupported-media-type',
+        title: 'Type de contenu non pris en charge',
+      });
+    }
+    // Débit minimal : un client trop lent est coupé et sa réservation libérée (D-51).
+    const meter = minimumRate(limits.minimumRate);
+    const source = request.body;
+    source.on('error', (error) => meter.destroy(error));
+    const body = Readable.toWeb(source.pipe(meter)) as ReadableStream<Uint8Array>;
+    try {
+      const created = await run(() => drive.receiveUpload(t, a, request.params.uploadId, body));
+      return await reply.status(201).send(created);
+    } catch (error) {
+      if (!meter.tooSlow) throw error;
+      source.destroy();
+      throw new ProblemError({
+        status: 408,
+        slug: 'transfer-too-slow',
+        title: 'Transfert trop lent',
+        headers: { connection: 'close' },
+      });
+    }
+  }
 
   api.delete(
     '/drive/uploads/:uploadId',
@@ -407,6 +500,7 @@ export function registerDriveRoutes(
   api.post(
     '/drive/nodes/:nodeId/download',
     {
+      preHandler: perUser('drive-tickets', limits.ticketsPerMinute),
       schema: {
         tags,
         operationId: 'issueDriveDownload',
@@ -442,27 +536,47 @@ export function registerDriveRoutes(
       },
     },
     async (request, reply) => {
-      const range = request.headers.range;
-      const ifRange = request.headers['if-range'];
-      if (Array.isArray(ifRange))
-        throw new ProblemError({ status: 400, slug: 'bad-request', title: 'Requête invalide' });
-      const res = await drive.openDownload(request.params.ticket, {
-        ...(range === undefined ? {} : { range }),
-        ...(ifRange === undefined ? {} : { ifRange }),
-      });
-      if (res === null) {
-        throw new ProblemError({
-          status: 404,
-          slug: 'not-found',
-          title: 'Ressource introuvable',
-          headers: problemHeaders,
-        });
+      // Place de transfert prise avant d'utiliser le ticket, rendue à la fermeture de la réponse.
+      const release = acquireTransfer(`ip:${request.ip}`);
+      reply.raw.once('close', release);
+      try {
+        return await download(request, reply);
+      } catch (error) {
+        release();
+        throw error;
       }
-      reply.status(res.status).headers(res.headers);
-      // Pas de XSS : contenu en application/octet-stream, nosniff, attachment et CSP sandbox
-      // (DOWNLOAD_SECURITY_HEADERS, D-46), jamais interprété par le navigateur.
-      // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write
-      return reply.send(res.body === null ? '' : Readable.fromWeb(res.body as never));
     },
   );
+
+  async function download(
+    request: FastifyRequest<{ Params: { ticket: string } }>,
+    reply: FastifyReply,
+  ) {
+    const range = request.headers.range;
+    const ifRange = request.headers['if-range'];
+    if (Array.isArray(ifRange))
+      throw new ProblemError({ status: 400, slug: 'bad-request', title: 'Requête invalide' });
+    const res = await drive.openDownload(request.params.ticket, {
+      ...(range === undefined ? {} : { range }),
+      ...(ifRange === undefined ? {} : { ifRange }),
+    });
+    if (res === null) {
+      throw new ProblemError({
+        status: 404,
+        slug: 'not-found',
+        title: 'Ressource introuvable',
+        headers: problemHeaders,
+      });
+    }
+    reply.status(res.status).headers(res.headers);
+    // Débit minimal aussi au retrait : un lecteur lent ne garde pas sa place indéfiniment (D-51).
+    const body =
+      res.body === null
+        ? ''
+        : meteredDownload(Readable.fromWeb(res.body as never), limits.minimumRate);
+    // Pas de XSS : contenu en application/octet-stream, nosniff, attachment et CSP sandbox
+    // (DOWNLOAD_SECURITY_HEADERS, D-46), jamais interprété par le navigateur.
+    // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write
+    return reply.send(body);
+  }
 }

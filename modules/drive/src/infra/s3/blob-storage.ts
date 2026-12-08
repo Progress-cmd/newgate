@@ -42,6 +42,30 @@ export interface S3BlobStorageConfig {
   partSizeBytes?: number;
   /** Parties envoyées en parallèle par transfert. Défaut : 4. */
   queueSize?: number;
+  /** Connexions simultanées vers S3. Défaut : 320 (64 transferts × 4 parties, plus une marge). */
+  maxSockets?: number;
+  /** Délai d'inactivité, et d'attente de la réponse, d'une requête S3. Défaut : 120 s. */
+  idleTimeoutMs?: number;
+}
+
+/**
+ * Connexions du client S3 (D-51) : assez de sockets pour toutes les places du sémaphore (le SDK
+ * n'en ouvre que 50 par défaut), et des délais pour qu'un S3 muet ne bloque pas un transfert, ni
+ * sa place, indéfiniment. Le délai d'inactivité dépasse la fenêtre du débit minimal.
+ * `requestTimeout` seul ne fait qu'écrire un avertissement : il faut `throwOnRequestTimeout`, et
+ * `socketTimeout` couvre aussi un corps de réponse qui cesse d'arriver.
+ */
+export function s3RequestHandlerOptions(config: { maxSockets?: number; idleTimeoutMs?: number }) {
+  const agent = { keepAlive: true, maxSockets: config.maxSockets ?? 320 };
+  const idle = config.idleTimeoutMs ?? 120_000;
+  return {
+    connectionTimeout: 5_000,
+    requestTimeout: idle,
+    throwOnRequestTimeout: true,
+    socketTimeout: idle,
+    httpAgent: agent,
+    httpsAgent: agent,
+  };
 }
 
 /** Clé S3 d'un contenu : `t/{tenant_id}/drive/{blob_id}`, jamais dérivée d'un nom (D-23). */
@@ -64,6 +88,7 @@ export function createS3BlobStorage(config: S3BlobStorageConfig): S3BlobStorage 
     region: config.region,
     forcePathStyle: true,
     credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey },
+    requestHandler: s3RequestHandlerOptions(config),
   });
   const Bucket = config.bucket;
 

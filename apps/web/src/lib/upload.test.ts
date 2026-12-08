@@ -1,8 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './api.ts';
 import { createI18n } from './i18n.ts';
 import { problemMessage } from './problems.ts';
 import {
+  type ContentSender,
   type ContentTransport,
   createContentSender,
   createUploadQueue,
@@ -119,6 +120,87 @@ describe('upload queue', () => {
   });
 });
 
+describe('upload queue: refusals with Retry-After (D-51)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('retries a 429 after the Retry-After delay, and the file ends up uploaded', async () => {
+    vi.useFakeTimers();
+    const api = fakeApi();
+    const start = api.startDriveUpload;
+    api.startDriveUpload = vi
+      .fn<UploadApi['startDriveUpload']>()
+      .mockRejectedValueOnce(new ApiError(429, '/problems/rate-limited', 1))
+      .mockImplementation(start);
+    const send = vi.fn(() => Promise.resolve());
+    const queue = createUploadQueue({ api, send });
+    const done = queue.add(ROOT, [{ file: fileOf('a.txt'), dir: '' }]);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(api.startDriveUpload).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
+    expect(api.startDriveUpload).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledOnce();
+    expect(queue.entries()[0]?.status).toBe('done');
+  });
+
+  it('retries a refused transfer (503 with Retry-After) the same way', async () => {
+    vi.useFakeTimers();
+    const send = vi
+      .fn<ContentSender>()
+      .mockRejectedValueOnce(new ApiError(503, '/problems/unavailable', 5))
+      .mockResolvedValue(undefined);
+    const queue = createUploadQueue({ api: fakeApi(), send });
+    const done = queue.add(ROOT, [{ file: fileOf('a.txt'), dir: '' }]);
+    await vi.advanceTimersByTimeAsync(5000);
+    await done;
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(queue.entries()[0]?.status).toBe('done');
+  });
+
+  it('gives up at the 6th 429 and shows a translated error', async () => {
+    vi.useFakeTimers();
+    const send = vi.fn(() => Promise.reject(new ApiError(429, '/problems/too-many-transfers', 1)));
+    const queue = createUploadQueue({ api: fakeApi(), send });
+    const done = queue.add(ROOT, [{ file: fileOf('a.txt'), dir: '' }]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await done;
+    expect(send).toHaveBeenCalledTimes(6);
+    const [entry] = queue.entries();
+    expect(entry?.status).toBe('error');
+    const i18n = createI18n({ navigatorLanguages: ['fr-FR'] });
+    expect(problemMessage(i18n.t, entry?.error)).toBe(fr.problems['too-many-transfers']);
+  });
+
+  it('does not retry a refusal without Retry-After (a too slow transfer)', async () => {
+    const send = vi.fn(() => Promise.reject(new ApiError(408, '/problems/transfer-too-slow')));
+    const queue = createUploadQueue({ api: fakeApi(), send });
+    await queue.add(ROOT, [{ file: fileOf('a.txt'), dir: '' }]);
+    expect(send).toHaveBeenCalledOnce();
+    const i18n = createI18n({ navigatorLanguages: ['fr-FR'] });
+    expect(problemMessage(i18n.t, queue.entries()[0]?.error)).toBe(
+      fr.problems['transfer-too-slow'],
+    );
+  });
+
+  it('retries the folder creation too', async () => {
+    vi.useFakeTimers();
+    const api = fakeApi();
+    const ensure = api.ensureDriveFolders;
+    api.ensureDriveFolders = vi
+      .fn<UploadApi['ensureDriveFolders']>()
+      .mockRejectedValueOnce(new ApiError(429, '/problems/rate-limited', 2))
+      .mockImplementation(ensure);
+    const queue = createUploadQueue({ api, send: vi.fn(() => Promise.resolve()) });
+    const done = queue.add(ROOT, [{ file: fileOf('a.txt'), dir: 'd' }]);
+    await vi.advanceTimersByTimeAsync(2000);
+    await done;
+    expect(api.ensureDriveFolders).toHaveBeenCalledTimes(2);
+    expect(queue.entries()[0]?.status).toBe('done');
+  });
+});
+
 describe('content sender', () => {
   const user = (token: string) => ({ accessToken: token, idToken: 'id', profile: { sub: 's' } });
 
@@ -139,6 +221,18 @@ describe('content sender', () => {
     await send('u1', fileOf('a.txt'), () => undefined);
     expect(auth.renew).toHaveBeenCalledOnce();
     expect(transport.mock.calls.map((c) => c[2])).toEqual(['old', 'new']);
+  });
+
+  it('carries the Retry-After delay of a refused transfer (D-51)', async () => {
+    const auth = { current: () => user('t'), renew: vi.fn(() => Promise.resolve(null)) };
+    const transport = vi
+      .fn<ContentTransport>()
+      .mockResolvedValue({ status: 429, type: '/problems/too-many-transfers', retryAfter: 5 });
+    const send = createContentSender({ auth, transport });
+    await expect(send('u1', fileOf('a.txt'), () => undefined)).rejects.toMatchObject({
+      status: 429,
+      retryAfter: 5,
+    });
   });
 
   it('gives up after a second 401, without renewing again', async () => {

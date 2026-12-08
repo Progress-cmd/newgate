@@ -25,10 +25,17 @@ export function AccountMenu({ user, me }: { user: AuthUser; me: Me | undefined }
   const email = me?.user.email ?? user.profile.email;
   return (
     <Menu>
-      <MenuTrigger>{displayName(user, me)}</MenuTrigger>
+      {/* Sur petit écran, le nom est tronqué à l'affichage ; le nom accessible reste entier. */}
+      <MenuTrigger className="min-w-0 max-w-36 sm:max-w-none">
+        <span className="truncate">{displayName(user, me)}</span>
+      </MenuTrigger>
       <MenuContent>
         <MenuLabel>
-          {email !== undefined && <span className="block">{email}</span>}
+          {/* Nom entier : il peut être tronqué dans le déclencheur sur petit écran. */}
+          <span className="block font-medium text-text [overflow-wrap:anywhere]">
+            {displayName(user, me)}
+          </span>
+          {email !== undefined && <span className="block [overflow-wrap:anywhere]">{email}</span>}
           {me !== undefined && (
             <span className="block font-medium text-text">{me.tenant.name}</span>
           )}

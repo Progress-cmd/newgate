@@ -1,5 +1,4 @@
 import { type ReactNode, useState } from 'react';
-import { cx } from './class-names.ts';
 import { VisuallyHidden } from './visually-hidden.tsx';
 
 export interface BreadcrumbItem {
@@ -67,14 +66,14 @@ export function Breadcrumb({
 
   return (
     <nav aria-label={label}>
-      <ol className="flex flex-wrap items-center gap-1 text-md">
+      <ol className="flex flex-wrap items-center gap-x-1 gap-y-2 text-md">
         {head !== undefined && <li className="flex items-center gap-1">{crumb(head, 0)}</li>}
         {collapse && (
           <li className="flex items-center gap-1">
             <Separator />
             <button
               type="button"
-              className="rounded-sm px-1 text-accent hover:bg-surface"
+              className="inline-flex min-h-6 min-w-6 items-center justify-center rounded-sm px-1 text-accent hover:bg-surface"
               onClick={() => {
                 setExpanded(true);
               }}
@@ -87,7 +86,7 @@ export function Breadcrumb({
         {shown.map((item) => {
           const index = items.indexOf(item);
           return (
-            <li key={item.id} className={cx('flex items-center gap-1', 'break-all')}>
+            <li key={item.id} className="flex min-w-0 items-center gap-1 [overflow-wrap:anywhere]">
               <Separator />
               {crumb(item, index)}
             </li>

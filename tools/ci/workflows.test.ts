@@ -179,6 +179,27 @@ describe('repository workflows', () => {
     expect(writers).toEqual(['publish']);
   });
 
+  it('rehearses a restore on every PR and on main, and publishes only after it', () => {
+    const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
+      jobs: Record<
+        string,
+        {
+          if?: string;
+          needs?: string[];
+          permissions?: Record<string, string>;
+          steps: { run?: string }[];
+        }
+      >;
+    };
+    const restore = doc.jobs.restore;
+    expect(restore?.if).toBeUndefined();
+    expect(restore?.permissions).toEqual({ contents: 'read' });
+    expect((restore?.steps ?? []).map((step) => step.run).filter(Boolean)).toContain(
+      'pnpm ops:rehearse',
+    );
+    expect(doc.jobs.publish?.needs).toContain('restore');
+  });
+
   it('publish checks the images it is about to sign', () => {
     const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
       jobs: Record<string, { steps: { run?: string }[] }>;

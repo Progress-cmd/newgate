@@ -22,6 +22,9 @@ export async function startCore(
   const logger = opts.logger ?? createLogger({ name: 'core', level: config.logLevel });
   const keys = await discoverTokenKeys({
     issuer: config.oidc.issuer,
+    ...(config.oidc.discoveryBase === undefined
+      ? {}
+      : { discoveryBase: config.oidc.discoveryBase }),
     ...(opts.fetch === undefined ? {} : { fetch: opts.fetch }),
   });
   const verifier = createTokenVerifier({
@@ -46,7 +49,12 @@ export async function startCore(
     storage?.close();
   };
   try {
-    const app = await buildCoreApp({ modules, verifier, logger });
+    const app = await buildCoreApp({
+      modules,
+      verifier,
+      logger,
+      trustedProxies: config.trustedProxies,
+    });
     await app.listen({ host: config.http.host, port: config.http.port });
     const address = app.server.address();
     const port = typeof address === 'object' && address !== null ? address.port : config.http.port;

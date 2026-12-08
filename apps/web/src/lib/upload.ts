@@ -1,7 +1,7 @@
 // File de téléversement du drive (D-42) : dossiers créés d'abord (idempotent), puis chaque fichier en
 // deux temps (réservation, contenu), 3 transferts à la fois. Un fichier déjà présent (même nom, même
 // taille) est sauté : c'est la reprise d'un dossier interrompu.
-import { ApiError, type DriveNode } from './api.ts';
+import { ApiError, type DriveNode, parseRetryAfter, withRetryAfter } from './api.ts';
 import type { Auth } from './auth.ts';
 
 /** Ce que la file utilise du client API (ApiClient le fournit). */
@@ -109,7 +109,7 @@ export function createUploadQueue(deps: {
         const sizes = new Map<string, number>();
         let cursor: string | undefined;
         do {
-          const page = await deps.api.listDriveChildren(folderId, cursor);
+          const page = await withRetryAfter(() => deps.api.listDriveChildren(folderId, cursor));
           for (const n of page.items) if (n.kind === 'file') sizes.set(key(n.name), n.sizeBytes);
           cursor = page.next ?? undefined;
         } while (cursor !== undefined);
@@ -128,14 +128,14 @@ export function createUploadQueue(deps: {
         return;
       }
       update(entry.id, { status: 'uploading' });
-      const { uploadId } = await deps.api.startDriveUpload({
-        parentId: folderId,
-        name: entry.name,
-        sizeBytes: entry.size,
-      });
-      await deps.send(uploadId, item.file, (loaded) => {
-        update(entry.id, { loaded });
-      });
+      const { uploadId } = await withRetryAfter(() =>
+        deps.api.startDriveUpload({ parentId: folderId, name: entry.name, sizeBytes: entry.size }),
+      );
+      await withRetryAfter(() =>
+        deps.send(uploadId, item.file, (loaded) => {
+          update(entry.id, { loaded });
+        }),
+      );
       present.set(key(entry.name), entry.size);
       update(entry.id, { status: 'done', loaded: entry.size });
     } catch (error) {
@@ -148,7 +148,10 @@ export function createUploadQueue(deps: {
       const dirs = [...new Set([...folders, ...items.map((i) => i.dir).filter((d) => d !== '')])];
       const ids: Record<string, string> = {};
       for (const batch of batches(dirs)) {
-        Object.assign(ids, await deps.api.ensureDriveFolders(parentId, batch));
+        Object.assign(
+          ids,
+          await withRetryAfter(() => deps.api.ensureDriveFolders(parentId, batch)),
+        );
       }
       const jobs = items.map((item) => {
         const name = (item.name ?? item.file.name).normalize('NFC');
@@ -180,13 +183,13 @@ export function createUploadQueue(deps: {
   };
 }
 
-/** Transport du contenu : rend le statut et le type de problème (vide si succès). */
+/** Transport du contenu : rend le statut, le type de problème (vide si succès) et `Retry-After`. */
 export type ContentTransport = (
   uploadId: string,
   file: File,
   token: string | undefined,
   onProgress: (loaded: number) => void,
-) => Promise<{ status: number; type: string }>;
+) => Promise<{ status: number; type: string; retryAfter?: number | undefined }>;
 
 const PROBLEM_TYPE = /^\/problems\/[a-z0-9-]{1,64}$/;
 
@@ -210,7 +213,11 @@ export const xhrTransport: ContentTransport = (uploadId, file, token, onProgress
           type = '';
         }
       }
-      resolve({ status: xhr.status, type: type || (xhr.status >= 300 ? '/problems/unknown' : '') });
+      resolve({
+        status: xhr.status,
+        type: type || (xhr.status >= 300 ? '/problems/unknown' : ''),
+        retryAfter: parseRetryAfter(xhr.getResponseHeader('retry-after')),
+      });
     };
     xhr.onerror = () => {
       resolve({ status: 0, type: '/problems/network' });
@@ -236,6 +243,8 @@ export function createContentSender(deps: {
       if (token === undefined) throw new ApiError(401, '/problems/unauthenticated');
       result = await transport(uploadId, file, token, onProgress);
     }
-    if (result.status < 200 || result.status >= 300) throw new ApiError(result.status, result.type);
+    if (result.status < 200 || result.status >= 300) {
+      throw new ApiError(result.status, result.type, result.retryAfter);
+    }
   };
 }

@@ -1,0 +1,161 @@
+// Configuration d'une instance (D-49) : valeurs propres au serveur, hors du dépôt public, sans secret.
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { stringify } from 'yaml';
+import { ROOT } from '../devstack/dev-env.ts';
+import { DEFAULT_MEMORY, InstanceError, loadInstance, parseInstance } from './instance.ts';
+
+const EXAMPLE = join(ROOT, 'infra', 'instance.example', 'instance.yaml');
+
+function valid(): Record<string, unknown> {
+  return {
+    profile: 'traefik',
+    hosts: { app: 'newgate.example.org', auth: 'newgate-auth.example.org' },
+    traefik: {
+      network: 'edge',
+      entrypoint: 'private',
+      tlsOptions: 'tls13@file',
+      hstsSeconds: 15552000,
+    },
+    paths: { data: '/srv/data/newgate', secretsDir: '/srv/secrets' },
+    trustedProxies: ['172.18.0.0/16'],
+    uid: 1000,
+    gid: 1000,
+    images: { registry: 'ghcr.io', owner: 'example' },
+    sourceUrl: 'https://code.example.org/newgate',
+  };
+}
+
+function issuesOf(raw: unknown): string[] {
+  try {
+    parseInstance(raw);
+  } catch (error) {
+    if (error instanceof InstanceError) return error.issues.map((i) => i.path);
+    throw error;
+  }
+  return [];
+}
+
+function messageOf(raw: unknown): string {
+  try {
+    parseInstance(raw);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  return '';
+}
+
+describe('instance configuration', () => {
+  it('accepts the example shipped in infra/instance.example', () => {
+    const instance = loadInstance(EXAMPLE);
+    expect(instance.profile).toBe('traefik');
+    expect(instance.hosts.app).toMatch(/example\.org$/);
+  });
+
+  it('reads a YAML file and fills default memory limits', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'newgate-instance-'));
+    const file = join(dir, 'instance.yaml');
+    writeFileSync(file, stringify({ ...valid(), memory: { keycloak: '1g' } }));
+    const instance = loadInstance(file);
+    expect(instance.memory).toEqual({ ...DEFAULT_MEMORY, keycloak: '1g' });
+    // SeaweedFS (maître, volumes, filer et S3 dans un processus) dépasse 256 Mio sous charge : la
+    // répétition de restauration l'a vu redémarrer.
+    expect(DEFAULT_MEMORY.seaweedfs).toBe('512m');
+  });
+
+  it('refuses a secret-looking key and names it without its value', () => {
+    const raw = { ...valid(), s3: { secretAccessKey: 'super-secret-value-123' } };
+    expect(issuesOf(raw)).toContain('s3.secretAccessKey');
+    expect(messageOf(raw)).not.toContain('super-secret-value-123');
+    expect(issuesOf({ ...valid(), postgresPassword: 'x' })).toContain('postgresPassword');
+    expect(issuesOf({ ...valid(), apiToken: 'x' })).toContain('apiToken');
+  });
+
+  it('names the key of each invalid value', () => {
+    expect(issuesOf({ ...valid(), hosts: { app: 'localhost', auth: 'a.example.org' } })).toEqual([
+      'hosts.app',
+    ]);
+    expect(issuesOf({ ...valid(), sourceUrl: 'http://code.example.org' })).toEqual(['sourceUrl']);
+    expect(
+      issuesOf({ ...valid(), paths: { data: 'data/newgate', secretsDir: '/srv/secrets' } }),
+    ).toEqual(['paths.data']);
+    expect(issuesOf({ ...valid(), memory: { core: '384 MB' } })).toEqual(['memory.core']);
+    expect(issuesOf({ ...valid(), trustedProxies: ['172.18.0.0/33'] })).toEqual([
+      'trustedProxies.0',
+    ]);
+  });
+
+  it('lists the known profiles when the profile is unknown', () => {
+    expect(issuesOf({ ...valid(), profile: 'kubernetes' })).toEqual(['profile']);
+    expect(messageOf({ ...valid(), profile: 'kubernetes' })).toContain('traefik');
+  });
+
+  it('never echoes a received value in its message', () => {
+    const message = messageOf({ ...valid(), hosts: { app: 'zz-unique-host', auth: 'x' } });
+    expect(message).toContain('hosts.app');
+    expect(message).not.toContain('zz-unique-host');
+  });
+
+  it('never echoes a value from a malformed YAML file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'newgate-instance-'));
+    const file = join(dir, 'instance.yaml');
+    writeFileSync(file, 'profile: traefik\nhosts: [\n  a: ZZ-TOPSECRET-VALUE\n');
+    let message = '';
+    try {
+      loadInstance(file);
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toMatch(/ligne \d+/);
+    expect(message).not.toContain('ZZ-TOPSECRET-VALUE');
+  });
+
+  it('refuses more secret-looking keys', () => {
+    for (const key of ['dbPass', 'pwd', 'credentials', 'privateKey', 'dsn', 'cookie']) {
+      expect(issuesOf({ ...valid(), [key]: 'x' })).toContain(key);
+    }
+  });
+
+  it('refuses credentials embedded in a URL', () => {
+    expect(issuesOf({ ...valid(), sourceUrl: 'https://user:jeton@code.example.org/x' })).toEqual([
+      'sourceUrl',
+    ]);
+    expect(
+      messageOf({ ...valid(), sourceUrl: 'https://user:jeton@code.example.org/x' }),
+    ).not.toContain('jeton');
+  });
+
+  it('trusts only private proxy ranges no wider than /8', () => {
+    expect(issuesOf({ ...valid(), trustedProxies: ['0.0.0.0/0'] })).toEqual(['trustedProxies.0']);
+    expect(issuesOf({ ...valid(), trustedProxies: ['8.8.8.0/24'] })).toEqual(['trustedProxies.0']);
+    expect(issuesOf({ ...valid(), trustedProxies: ['10.0.0.0/8', '192.168.1.0/24'] })).toEqual([]);
+  });
+
+  it('requires a TLS option with the traefik profile', () => {
+    const raw = valid();
+    raw.traefik = { network: 'edge', entrypoint: 'private', hstsSeconds: 15552000 };
+    expect(issuesOf(raw)).toEqual(['traefik.tlsOptions']);
+  });
+
+  it('refuses unsafe paths and a secrets directory inside the data directory', () => {
+    const paths = (data: string, secretsDir: string) =>
+      issuesOf({ ...valid(), paths: { data, secretsDir } });
+    expect(paths('/', '/srv/secrets')).toEqual(['paths.data']);
+    expect(paths('/srv/data/../etc', '/srv/secrets')).toEqual(['paths.data']);
+    expect(paths('/srv/data/newgate', '/srv/data/newgate/secrets')).toEqual(['paths.secretsDir']);
+    // Recopiés dans des scripts lancés en root et dans des montages : caractères sûrs seulement.
+    for (const bad of [
+      "/srv/s'x",
+      '/srv/$HOME',
+      '/srv/`id`',
+      '/srv/a b',
+      '/srv/a\nrm',
+      '/srv/a:b',
+    ]) {
+      expect(paths(bad, '/srv/secrets'), JSON.stringify(bad)).toEqual(['paths.data']);
+      expect(paths('/srv/data/newgate', bad), JSON.stringify(bad)).toEqual(['paths.secretsDir']);
+    }
+  });
+});

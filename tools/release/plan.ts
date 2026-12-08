@@ -4,7 +4,7 @@ import { IMAGES, type ImageName, localTag } from '../images/images.ts';
 
 const SYFT_IMAGE =
   'anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a';
-const COSIGN_IMAGE =
+export const COSIGN_IMAGE =
   'ghcr.io/sigstore/cosign/cosign:v3.1.6@sha256:7d08ec40d6f6fd9ced81a498c367ee6d4dd90d73218f58a791f78661bdbef769';
 
 const REPOSITORY = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;

@@ -1,0 +1,103 @@
+// API d'administration Keycloak, par le compte de service du client `newgate-admin` (identifiants
+// client, rôles minimaux du realm). Les erreurs ne gardent que la méthode, le chemin et le statut.
+import { AdminError } from './errors.ts';
+
+export interface KeycloakUser {
+  id: string;
+  username?: string;
+  attributes?: Record<string, string[]>;
+  [key: string]: unknown;
+}
+
+/** Ce que create-tenant utilise de Keycloak. */
+export interface KeycloakAdmin {
+  findOrganization(alias: string): Promise<{ id: string; alias: string } | null>;
+  members(orgId: string): Promise<KeycloakUser[]>;
+  /** Remplace la représentation complète de l'utilisateur. */
+  updateUser(user: KeycloakUser): Promise<void>;
+}
+
+export function createKeycloakAdmin(opts: {
+  baseUrl: string;
+  realm: string;
+  clientId: string;
+  clientSecret: string;
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>;
+}): KeycloakAdmin {
+  const fetch = opts.fetch ?? ((url: string, init?: RequestInit) => globalThis.fetch(url, init));
+  const base = opts.baseUrl.replace(/\/+$/, '');
+  const realm = encodeURIComponent(opts.realm);
+  let cached: { token: string; until: number } | null = null;
+
+  async function token(): Promise<string> {
+    if (cached !== null && cached.until > Date.now()) return cached.token;
+    const response = await fetch(`${base}/realms/${realm}/protocol/openid-connect/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'client_credentials',
+        client_id: opts.clientId,
+        client_secret: opts.clientSecret,
+      }).toString(),
+    });
+    const body = (await response.json().catch(() => ({}))) as {
+      access_token?: unknown;
+      expires_in?: unknown;
+    };
+    if (!response.ok || typeof body.access_token !== 'string') {
+      throw new AdminError(`jeton Keycloak refusé (HTTP ${String(response.status)})`);
+    }
+    const lifetime = typeof body.expires_in === 'number' ? body.expires_in : 60;
+    cached = { token: body.access_token, until: Date.now() + Math.max(0, lifetime - 30) * 1000 };
+    return cached.token;
+  }
+
+  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const response = await fetch(`${base}/admin/realms/${realm}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${await token()}`,
+        accept: 'application/json',
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    if (!response.ok) {
+      throw new AdminError(
+        `Keycloak ${method} ${path.replace(/\?.*$/, '')} → HTTP ${String(response.status)}`,
+      );
+    }
+    return (text === '' ? undefined : JSON.parse(text)) as T;
+  }
+
+  return {
+    async findOrganization(alias) {
+      // La recherche de Keycloak porte sur le nom et le domaine, pas sur l'alias : toute la liste
+      // est parcourue, page par page, et filtrée ici.
+      const PAGE = 100;
+      for (let first = 0; ; first += PAGE) {
+        const orgs = await call<{ id: string; alias: string }[]>(
+          'GET',
+          `/organizations?first=${String(first)}&max=${String(PAGE)}&briefRepresentation=true`,
+        );
+        const org = orgs.find((o) => o.alias === alias);
+        if (org !== undefined) return { id: org.id, alias: org.alias };
+        if (orgs.length < PAGE) return null;
+      }
+    },
+    async members(orgId) {
+      const members = await call<{ id: string }[]>(
+        'GET',
+        `/organizations/${encodeURIComponent(orgId)}/members?max=10000`,
+      );
+      // Représentations complètes : un PUT partiel effacerait d'autres champs.
+      return Promise.all(
+        members.map((m) => call<KeycloakUser>('GET', `/users/${encodeURIComponent(m.id)}`)),
+      );
+    },
+    async updateUser(user) {
+      await call('PUT', `/users/${encodeURIComponent(user.id)}`, user);
+    },
+  };
+}

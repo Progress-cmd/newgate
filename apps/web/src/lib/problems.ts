@@ -20,6 +20,9 @@ const KNOWN = [
   'upload-size-mismatch',
   'upload-not-pending',
   'too-many-uploads',
+  'rate-limited',
+  'too-many-transfers',
+  'transfer-too-slow',
 ] as const;
 
 export function problemMessage(t: TFunction, error: unknown): string {

@@ -1,0 +1,94 @@
+// Démarrage de l'image web (D-50) : configuration lue dans l'environnement, validée, puis écrite dans
+// /config.json et dans la CSP. Une valeur invalide arrête le conteneur avant Caddy.
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { ROOT } from '../devstack/dev-env.ts';
+
+const SCRIPT = join(ROOT, 'infra', 'docker', 'web-entrypoint.sh');
+const TOKEN = '__NEWGATE_OIDC_ORIGIN__';
+const TEMPLATE = `default-src 'self'; connect-src 'self' ${TOKEN}; frame-src 'self' ${TOKEN}`;
+
+const VALID = {
+  NEWGATE_OIDC_ISSUER: 'https://auth.example.org/realms/newgate',
+  NEWGATE_OIDC_ORIGIN: 'https://auth.example.org',
+  NEWGATE_SOURCE_URL: 'https://code.example.org/newgate',
+};
+
+/** Lance le script avec un faux `caddy` qui enregistre NEWGATE_CSP et ses arguments. */
+function start(env: Record<string, string>) {
+  const dir = mkdtempSync(join(tmpdir(), 'newgate-web-entry-'));
+  const bin = join(dir, 'bin');
+  spawnSync('mkdir', ['-p', bin]);
+  writeFileSync(
+    join(bin, 'caddy'),
+    `#!/bin/sh\nprintf '%s' "$NEWGATE_CSP" > "${dir}/csp"\nprintf '%s ' "$@" > "${dir}/args"\n`,
+  );
+  chmodSync(join(bin, 'caddy'), 0o755);
+  writeFileSync(join(dir, 'csp.template'), `${TEMPLATE}\n`);
+  const result = spawnSync('sh', [SCRIPT], {
+    encoding: 'utf8',
+    env: {
+      PATH: `${bin}:${process.env.PATH ?? ''}`,
+      NEWGATE_WEB_RUNTIME_DIR: join(dir, 'run'),
+      NEWGATE_CSP_TEMPLATE: join(dir, 'csp.template'),
+      ...env,
+    },
+  });
+  const read = (name: string) => {
+    try {
+      return readFileSync(join(dir, name), 'utf8');
+    } catch {
+      return undefined;
+    }
+  };
+  return {
+    status: result.status,
+    output: `${result.stdout}${result.stderr}`,
+    config: read('run/config.json'),
+    csp: read('csp'),
+    args: read('args'),
+  };
+}
+
+describe('web entrypoint', () => {
+  it('writes config.json and the CSP, then starts Caddy', () => {
+    const run = start(VALID);
+    expect(run.status).toBe(0);
+    expect(JSON.parse(run.config ?? '')).toEqual({
+      oidcIssuer: VALID.NEWGATE_OIDC_ISSUER,
+      oidcClientId: 'newgate-web',
+      sourceUrl: VALID.NEWGATE_SOURCE_URL,
+    });
+    expect(run.csp).toBe(TEMPLATE.replaceAll(TOKEN, VALID.NEWGATE_OIDC_ORIGIN));
+    expect(run.args).toContain('run --config /etc/caddy/Caddyfile');
+  });
+
+  it('accepts an empty source URL and a custom client id', () => {
+    const run = start({ ...VALID, NEWGATE_SOURCE_URL: '', NEWGATE_OIDC_CLIENT_ID: 'web-1' });
+    expect(run.status).toBe(0);
+    expect(JSON.parse(run.config ?? '')).toMatchObject({ oidcClientId: 'web-1', sourceUrl: '' });
+  });
+
+  it.each([
+    ['NEWGATE_OIDC_ISSUER', undefined],
+    ['NEWGATE_OIDC_ISSUER', 'http://auth.example.org/realms/newgate'],
+    ['NEWGATE_OIDC_ISSUER', 'https://auth.example.org/realms/"x'],
+    ['NEWGATE_OIDC_ORIGIN', undefined],
+    ['NEWGATE_OIDC_ORIGIN', "https://auth.example.org; script-src 'unsafe-inline'"],
+    ['NEWGATE_OIDC_ORIGIN', 'https://*.example.org'],
+    ['NEWGATE_OIDC_ORIGIN', 'https://other.example.org'],
+    ['NEWGATE_OIDC_CLIENT_ID', 'a b'],
+    ['NEWGATE_SOURCE_URL', 'javascript:alert(1)'],
+  ])('refuses %s = %j before starting Caddy', (name, value) => {
+    const others = Object.entries(VALID).filter(([key]) => key !== name);
+    const env = Object.fromEntries(value === undefined ? others : [...others, [name, value]]);
+    const run = start(env);
+    expect(run.status).toBe(1);
+    expect(run.output).toContain(name);
+    expect(run.args).toBeUndefined();
+    expect(run.config).toBeUndefined();
+  });
+});

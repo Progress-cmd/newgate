@@ -2,6 +2,7 @@ import { loadDriveStorageConfig, type S3BlobStorageConfig } from '@newgate/modul
 import {
   ConfigError,
   type ConfigIssue,
+  isPrivateIpv4Cidr,
   loadConfig,
   moduleDatabaseUrls,
   parseModuleList,
@@ -12,8 +13,10 @@ import { CORE_MODULE_NAMES, MODULE_REQUIREMENTS } from './modules.ts';
 export interface CoreConfig {
   modules: string[];
   databaseUrls: Record<string, string>;
-  oidc: { issuer: string; audience: string };
+  oidc: { issuer: string; audience: string; discoveryBase?: string };
   http: { host: string; port: number };
+  /** Proxies (CIDR privés) dont l'en-tête X-Forwarded-For est cru (D-51). */
+  trustedProxies: string[];
   logLevel: string;
   /** Stockage et plafond de taille du drive, quand il est activé (D-42, D-47). */
   drive: { storage: S3BlobStorageConfig; maxUploadBytes: number } | null;
@@ -34,8 +37,23 @@ const driveSchema = z.object({
 const schema = z.object({
   NEWGATE_OIDC_ISSUER: z.url({ protocol: /^https$/ }),
   NEWGATE_OIDC_AUDIENCE: z.string().min(1).default('newgate-api'),
+  // Découverte OIDC par l'adresse interne du realm (réseau Docker), l'émetteur restant public.
+  NEWGATE_OIDC_DISCOVERY_BASE: z.url({ protocol: /^https?$/ }).optional(),
   NEWGATE_HTTP_HOST: z.string().min(1).default('127.0.0.1'),
   NEWGATE_HTTP_PORT: z.coerce.number().int().min(0).max(65535).default(3000),
+  NEWGATE_TRUSTED_PROXIES: z
+    .string()
+    .default('')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((part) => part.trim())
+        .filter((part) => part !== ''),
+    )
+    .refine(
+      (blocks) => blocks.every(isPrivateIpv4Cidr),
+      'blocs CIDR privés (RFC 1918) d’au plus /8',
+    ),
   NEWGATE_LOG_LEVEL: z
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
@@ -72,8 +90,15 @@ export function loadCoreConfig(env: Record<string, string | undefined> = process
   return {
     modules,
     databaseUrls,
-    oidc: { issuer: base.NEWGATE_OIDC_ISSUER, audience: base.NEWGATE_OIDC_AUDIENCE },
+    oidc: {
+      issuer: base.NEWGATE_OIDC_ISSUER,
+      audience: base.NEWGATE_OIDC_AUDIENCE,
+      ...(base.NEWGATE_OIDC_DISCOVERY_BASE === undefined
+        ? {}
+        : { discoveryBase: base.NEWGATE_OIDC_DISCOVERY_BASE.replace(/\/+$/, '') }),
+    },
     http: { host: base.NEWGATE_HTTP_HOST, port: base.NEWGATE_HTTP_PORT },
+    trustedProxies: base.NEWGATE_TRUSTED_PROXIES,
     logLevel: base.NEWGATE_LOG_LEVEL,
     drive,
   };

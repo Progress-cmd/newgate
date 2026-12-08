@@ -1,0 +1,75 @@
+# NewGate
+
+Suite collaborative NewGate (fichiers, puis mail, agenda…), instance personnelle. Stack rendue par `pnpm ops:stack` le {{date}}, pour le commit `{{commit}}` ; images signées et vérifiées par `cosign` avant le rendu. Ne pas modifier à la main : refaire le rendu.
+
+## Adresses
+
+| Hôte | Service |
+|---|---|
+| `https://{{app}}` | interface (`web`) ; API (`/api/` et `/health/ready` → `core`) |
+| `https://{{auth}}` | Keycloak, realm `newgate` seulement (`/admin` et `/realms/master` ne sont pas routés) |
+
+Entrée Traefik `{{entrypoint}}`, TLS 1.3 (`{{tlsOptions}}`), HSTS. Aucun port publié sur l'hôte. Traefik 3.1 ou plus récent : le routeur de l'API coupe son journal d'accès (`observability.accessLogs`), parce que l'URL d'un téléchargement porte un ticket.
+
+## Données
+
+Bind mounts sous `{{data}}` : `postgres/`, `seaweedfs/`. À créer avant le premier déploiement, propriétaire `{{uid}}:{{gid}}`, mode 700.
+
+Sauvegarde par la routine du serveur, dans cet ordre :
+
+1. `docker exec newgate-postgres pg_dumpall --clean --if-exists -U postgres | gzip` (vidage de Postgres) ;
+2. `printf 'fs.meta.save -o /data/filer.meta /\nexit\n' | docker exec -i newgate-seaweedfs weed shell` (métadonnées du filer, copie cohérente) ;
+3. restic : `{{data}}` **sans** `{{data}}/postgres` (dossier brut, inutilisable à chaud), `{{secretsDir}}/newgate-*` et le vidage, dans le même instantané.
+
+Ce dossier (`git`) et le fichier `instance.yaml` qui a servi au rendu sont à garder aussi hors du serveur : sans eux, refaire la stack après la perte du serveur demande de réécrire `instance.yaml`. Procédure de restauration : `docs/ops/restauration.md` dans le dépôt NewGate.
+
+## Secrets
+
+Un fichier par service dans `{{secretsDir}}`, mode 600, produits **une seule fois** par `sudo ./secrets.sh` (aucune valeur affichée, aucun fichier écrasé) :
+
+- `newgate-postgres.env`, `newgate-keycloak.env`, `newgate-core.env`, `newgate-worker.env`, `newgate-seaweedfs-s3.json` : un par service ;
+- `newgate-admin.env` : lu seulement par `docker compose run --rm admin …`.
+
+Les sauvegarder avec la routine du serveur : sans eux, une restauration est impossible. Attention : `docker compose config` **sans** `-q` affiche toutes les valeurs des `env_file`.
+
+## Premier déploiement
+
+1. `sudo install -d -m 700 -o {{uid}} -g {{gid}} {{data}}/postgres {{data}}/seaweedfs`
+2. `sudo ./secrets.sh`
+3. `sudo ./deploy.sh` : base, bucket, migrations, puis démarrage et contrôle des ports.
+4. Organisation et membres, dans Keycloak. La console d'administration est désactivée et aucun compte d'administration permanent n'existe : on en crée un temporaire le temps de l'opération, depuis un conteneur ponctuel de l'image Keycloak (pas `exec` : un second Java dans le conteneur en marche dépasse sa limite de mémoire ; sans étiquette Traefik : il ne doit pas recevoir de trafic).
+
+   ```sh
+   sudo docker compose run --rm --no-deps -l traefik.enable=false --entrypoint bash keycloak
+   # dans le conteneur :
+   export TMP_ADMIN=tmp-admin TMP_PW="$(head -c 24 /dev/urandom | base64)"
+   /opt/keycloak/bin/kc.sh bootstrap-admin user --username:env TMP_ADMIN --password:env TMP_PW
+   KC=/opt/keycloak/bin/kcadm.sh
+   $KC config credentials --server http://newgate-keycloak:8080 --realm master --user "$TMP_ADMIN" --password "$TMP_PW"
+   ORG=$($KC create organizations -r newgate -i -s name="<nom>" -s alias=<alias> -s 'domains=[{"name":"<domaine>"}]')
+   $KC create users -r newgate -s username=<identifiant> -s email=<adresse> -s firstName=<prénom> -s lastName=<nom> -s enabled=true
+   $KC set-password -r newgate --username <identifiant> --new-password '<mot de passe initial>' --temporary
+   USER=$($KC get users -r newgate -q username=<identifiant> -q exact=true --fields id --format csv --noquotes)
+   $KC create "organizations/$ORG/members" -r newgate -b "\"$USER\""
+   # le compte temporaire, puis la session de kcadm :
+   $KC delete "users/$($KC get users -r master -q username=tmp-admin -q exact=true --fields id --format csv --noquotes)" -r master
+   rm -f ~/.keycloak/kcadm.config
+   ```
+
+   Chaque membre change son mot de passe et configure son second facteur à la première connexion.
+5. `sudo docker compose run --rm admin create-tenant --org <alias> --name "<nom>" --plan business`
+6. Moniteurs Uptime Kuma : `https://{{app}}/health/ready` (`core`, base et stockage), `https://{{app}}/` (`web`) et `https://{{auth}}/realms/newgate/.well-known/openid-configuration` (Keycloak).
+
+## Mise à jour
+
+Sur le poste de développement : `pnpm ops:stack <commit> --instance <instance.yaml> --out <dossier>`, copier le dossier ici, puis `sudo ./deploy.sh`. Pas de `update.sh` : il ne vérifie pas les signatures. Lancer la sauvegarde du serveur juste avant.
+
+### Retour arrière
+
+Le commit précédent est dans l'historique de ce dossier (`git log`). Refaire le rendu pour ce commit, le copier ici, puis `sudo ./deploy.sh`. Les migrations ne reviennent jamais en arrière : si la mise à jour en a appliqué une, l'ancienne version ne la connaît pas et le retour arrière passe par la restauration de la sauvegarde d'avant la mise à jour (ci-dessous).
+
+## Restauration
+
+Voir `docs/ops/restauration.md` dans le dépôt NewGate. Contrôle final : `sudo docker compose run --rm admin verify-storage` (code 0 : tous les contenus sont intacts).
+
+Code source : {{sourceUrl}}

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { get as httpGet, type IncomingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -45,6 +45,16 @@ describe('production build', () => {
     expect(html).not.toMatch(/\son[a-z]+=/i);
   });
 
+  it('built files carry no OIDC issuer: it is read at run time (D-50)', () => {
+    const files = readdirSync(outDir, { recursive: true, encoding: 'utf8' }).filter((f) =>
+      /\.(js|html)$/.test(f),
+    );
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      expect(readFileSync(join(outDir, file), 'utf8')).not.toContain('auth.newgate.localhost');
+    }
+  });
+
   it('built index.html links to the source page', () => {
     const html = readFileSync(join(outDir, 'index.html'), 'utf8');
     expect(html).toMatch(/<noscript>[\s\S]*href="\/source"[\s\S]*Code source[\s\S]*<\/noscript>/);
@@ -75,6 +85,18 @@ describe('production build', () => {
       expect(response.headers['content-security-policy']).toBe(
         contentSecurityPolicy({ mode: 'strict', issuerOrigin: 'https://auth.newgate.localhost' }),
       );
+    });
+
+    it('serves /config.json, never cached', async () => {
+      const url = new URL('/config.json', String(server.resolvedUrls?.local[0]));
+      const response = await fetch(url, { headers: { host: 'newgate.localhost' } });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      expect(await response.json()).toEqual({
+        oidcIssuer: 'https://auth.newgate.localhost/realms/newgate',
+        oidcClientId: 'newgate-web',
+        sourceUrl: '',
+      });
     });
 
     it('refuses an unknown Host', async () => {

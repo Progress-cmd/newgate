@@ -190,6 +190,34 @@ describe('discoverTokenKeys', () => {
     ).rejects.toThrow(/jwks_uri/);
   });
 
+  it('can discover through an internal URL, keys included, but still checks the public issuer', async () => {
+    const internal = 'http://keycloak:8080/realms/newgate';
+    const seen: string[] = [];
+    const doc = { issuer: ISSUER, jwks_uri: `${internal}/protocol/openid-connect/certs` };
+    const fetch: typeof globalThis.fetch = (url) => {
+      seen.push(url instanceof Request ? url.url : url.toString());
+      return Promise.resolve(Response.json(doc));
+    };
+    const keys = await discoverTokenKeys({ issuer: ISSUER, discoveryBase: internal, fetch });
+    expect(typeof keys).toBe('function');
+    expect(seen).toEqual([`${internal}/.well-known/openid-configuration`]);
+    await expect(
+      discoverTokenKeys({
+        issuer: ISSUER,
+        discoveryBase: internal,
+        fetch: fakeFetch({ issuer: 'https://evil.test', jwks_uri: doc.jwks_uri }),
+      }),
+    ).rejects.toThrow(/issuer/);
+    // En http, les clés ne viennent que de la même base interne, jamais d'ailleurs.
+    await expect(
+      discoverTokenKeys({
+        issuer: ISSUER,
+        discoveryBase: internal,
+        fetch: fakeFetch({ issuer: ISSUER, jwks_uri: 'http://elsewhere:8080/certs' }),
+      }),
+    ).rejects.toThrow(/jwks_uri/);
+  });
+
   it('returns a key resolver for a consistent document', async () => {
     const keys = await discoverTokenKeys({
       issuer: ISSUER,

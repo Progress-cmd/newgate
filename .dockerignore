@@ -8,6 +8,7 @@
 !modules
 !packages
 !infra/services/caddy/web.Caddyfile
+!infra/docker/web-entrypoint.sh
 
 **/node_modules
 **/dist

@@ -1,6 +1,12 @@
-// Processus core : configuration, démarrage, arrêt propre sur SIGTERM/SIGINT.
+// Processus core : configuration, démarrage, arrêt propre sur SIGTERM/SIGINT ; ou `admin <commande>`.
 import { ConfigError, createLogger } from '@newgate/platform';
 import { type CoreConfig, loadCoreConfig, startCore } from './server.ts';
+
+// `core admin <commande>` : commandes d'administration (bootstrap, migrate…), puis sortie.
+if (process.argv[2] === 'admin') {
+  const { runAdmin } = await import('./admin/cli.ts');
+  process.exit(await runAdmin(process.argv.slice(3)));
+}
 
 const boot = createLogger({ name: 'core' });
 

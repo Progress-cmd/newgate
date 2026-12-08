@@ -68,7 +68,16 @@ export async function login(page: Page, user: DemoUser): Promise<void> {
   ).toBeVisible();
 }
 
-export async function expectNoAxeViolations(page: Page): Promise<void> {
+/**
+ * Contrôles de chaque écran : aucune violation axe (WCAG 2.2 AA), et aucun défilement horizontal, y
+ * compris sur mobile (D-27, sous 400 px de large).
+ */
+export async function expectUsableScreen(page: Page): Promise<void> {
+  const overflow = await page.evaluate(() => {
+    const root = document.documentElement;
+    return { scrollWidth: root.scrollWidth, clientWidth: root.clientWidth };
+  });
+  expect(overflow.scrollWidth, 'défilement horizontal').toBeLessThanOrEqual(overflow.clientWidth);
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
     .analyze();
@@ -76,6 +85,23 @@ export async function expectNoAxeViolations(page: Page): Promise<void> {
     (v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
   );
   expect(violations).toEqual([]);
+}
+
+/** Cible tactile d'au moins 24 × 24 px (WCAG 2.5.8). */
+export async function expectTouchTarget(target: Locator): Promise<void> {
+  const box = await target.boundingBox();
+  expect(box, 'cible absente').not.toBeNull();
+  expect(box?.width ?? 0).toBeGreaterThanOrEqual(24);
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual(24);
+}
+
+/** Élément entièrement dans la fenêtre, à gauche comme à droite (un menu ne sort pas de l'écran). */
+export async function expectInViewport(target: Locator): Promise<void> {
+  const box = await target.boundingBox();
+  const width = target.page().viewportSize()?.width ?? 0;
+  expect(box, 'élément absent').not.toBeNull();
+  expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(width);
 }
 
 /** Appuie sur Tab jusqu'à ce que `target` ait le focus (au plus `max` fois). */

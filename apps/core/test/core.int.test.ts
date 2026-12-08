@@ -227,6 +227,34 @@ describe('GET /api/v1/me', () => {
   });
 });
 
+describe('per-IP rate limit (A1, D-51)', () => {
+  it('counts requests without a token and unknown routes, never the health probes', async () => {
+    const limited = await buildCoreApp({
+      modules,
+      verifier,
+      logger,
+      limits: { perIpPerMinute: 3 },
+    });
+    try {
+      for (let i = 0; i < 2; i += 1) {
+        expect((await limited.inject({ url: '/api/v1/me' })).statusCode).toBe(401);
+      }
+      expect((await limited.inject({ url: '/api/v1/nope' })).statusCode).toBe(404);
+      const refused = await limited.inject({ url: '/api/v1/me' });
+      expect(refused.statusCode).toBe(429);
+      expect(refused.headers['retry-after']).toMatch(/^[1-9][0-9]*$/);
+      expect(refused.headers['x-request-id']).toBeDefined();
+      expect(refused.headers['cache-control']).toBe('no-store');
+      expect((await limited.inject({ url: '/elsewhere' })).statusCode).toBe(429);
+      for (let i = 0; i < 5; i += 1) {
+        expect((await limited.inject({ url: '/health/live' })).statusCode).toBe(200);
+      }
+    } finally {
+      await limited.close();
+    }
+  });
+});
+
 describe('OpenAPI and health', () => {
   it('openapi.json is public and describes /me', async () => {
     const res = await app.inject({ url: '/api/v1/openapi.json' });

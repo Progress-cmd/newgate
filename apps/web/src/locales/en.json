@@ -79,6 +79,9 @@
     "upload-size-mismatch": "The file changed while it was being sent. Try again.",
     "upload-not-pending": "This file is already being sent.",
     "too-many-uploads": "Too many uploads in progress. Wait before starting more.",
+    "rate-limited": "Too many requests in a short time. Wait a moment, then try again.",
+    "too-many-transfers": "Too many transfers in progress. Wait a moment, then try again.",
+    "transfer-too-slow": "The transfer was too slow and was stopped. Check your connection, then try again.",
     "generic": "Something went wrong. Please try again."
   },
   "drive": {
@@ -171,7 +174,12 @@
       "confirmTitle": "Empty the trash?",
       "confirmText": "Items in the trash will be permanently deleted. This cannot be undone.",
       "confirm": "Delete permanently",
-      "back": "Back to My files"
-    }
+      "back": "Back to My files",
+      "trashedAt": "Moved to trash {{date}}"
+    },
+    "modifiedAt": "Modified {{date}}"
+  },
+  "boot": {
+    "configError": "Configuration missing: NewGate cannot start. Please tell the administrator of this instance."
   }
 }

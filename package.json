@@ -25,6 +25,8 @@
     "images:build": "tsx tools/images/build.ts",
     "images:check": "tsx tools/images/check.ts",
     "images:publish": "tsx tools/release/publish.ts",
+    "ops:stack": "tsx tools/ops/stack/cli.ts",
+    "ops:rehearse": "tsx tools/ops/rehearse.ts",
     "dev:infra": "docker compose -f infra/compose/dev.yml up -d --wait && pnpm db:bootstrap && pnpm db:migrate && tsx tools/devstack/export-ca.ts && pnpm db:seed",
     "dev:infra:down": "docker compose -f infra/compose/dev.yml down",
     "dev:infra:check": "tsx tools/devstack/smoke.ts",

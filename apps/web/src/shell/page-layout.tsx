@@ -23,13 +23,20 @@ export function PageLayout({ title, header, children }: PageLayoutProps) {
   return (
     <div className="flex min-h-screen flex-col bg-bg text-text">
       <SkipLink targetId={MAIN_ID}>{t('nav.skip')}</SkipLink>
-      <header className="flex items-center justify-between gap-4 border-b border-border px-6 py-3">
-        <Link to="/" className="text-lg font-semibold" aria-label={t('nav.home', { product })}>
+      <header className="relative flex items-center justify-between gap-2 border-b border-border px-4 py-3 sm:gap-4 sm:px-6">
+        <Link
+          to="/"
+          className="shrink-0 text-lg font-semibold"
+          aria-label={t('nav.home', { product })}
+        >
           {product}
         </Link>
         {header}
       </header>
-      <main id={MAIN_ID} className="mx-auto w-full max-w-5xl flex-1 px-6 py-8 outline-none">
+      <main
+        id={MAIN_ID}
+        className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 outline-none sm:px-6 sm:py-8"
+      >
         {children}
       </main>
       <Footer />

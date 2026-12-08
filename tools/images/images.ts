@@ -10,18 +10,6 @@ export interface ImageSpec {
   root: string;
 }
 
-/**
- * Arguments de construction de l'image web : émetteur OIDC et URL du dépôt (AGPL §13).
- * Défauts : ceux de la pile de dev ; la CI fixe NEWGATE_SOURCE_URL.
- */
-export function webBuildArgs(env: Readonly<Record<string, string | undefined>> = process.env) {
-  return {
-    VITE_OIDC_ISSUER:
-      env.NEWGATE_WEB_OIDC_ISSUER ?? 'https://auth.newgate.localhost/realms/newgate',
-    VITE_NEWGATE_SOURCE_URL: env.NEWGATE_SOURCE_URL ?? '',
-  };
-}
-
 export const IMAGES: readonly ImageSpec[] = [
   {
     name: 'core',
@@ -38,7 +26,8 @@ export const IMAGES: readonly ImageSpec[] = [
   {
     name: 'web',
     dockerfile: 'infra/docker/web.Dockerfile',
-    buildArgs: webBuildArgs(),
+    // Rien de propre à une instance : la configuration est lue au démarrage (D-50).
+    buildArgs: {},
     root: '/srv',
   },
 ];

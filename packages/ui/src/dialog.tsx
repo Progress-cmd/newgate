@@ -96,7 +96,7 @@ export function Dialog({
       aria-labelledby={titleId}
       aria-describedby={description === undefined ? undefined : descriptionId}
       className={cx(
-        'm-auto w-[min(32rem,calc(100vw-2rem))] rounded-md border border-border bg-bg p-6 text-text shadow-lg',
+        'm-auto w-[min(32rem,calc(100vw-2rem))] rounded-md border border-border bg-bg p-4 text-text shadow-lg sm:p-6',
         'backdrop:bg-black/50',
         className,
       )}

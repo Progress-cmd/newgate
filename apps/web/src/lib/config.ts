@@ -1,4 +1,5 @@
-// Configuration de l'interface web, lue au build dans les variables VITE_* (publiques : jamais de secret).
+// Configuration de l'interface web, lue au démarrage dans /config.json (D-50) : servie par l'image web
+// (variables d'environnement du conteneur) ou par Vite en dev. Valeurs publiques : jamais de secret.
 
 export interface WebConfig {
   /** Émetteur OIDC (realm Keycloak). */
@@ -9,31 +10,51 @@ export interface WebConfig {
   sourceUrl: string | null;
 }
 
-type Env = Readonly<Record<string, unknown>>;
+const SOURCE = '/config.json';
 
-function read(env: Env, name: string): string | undefined {
-  const value = env[name];
-  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
-}
-
-function httpsUrl(env: Env, name: string, fallback?: string): string | undefined {
-  const value = read(env, name) ?? fallback;
-  if (value === undefined) return undefined;
+function httpsUrl(value: unknown, name: string): string {
+  if (typeof value !== 'string') throw new Error(`${SOURCE} : ${name} absent`);
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    throw new Error(`${name} : URL invalide`);
+    throw new Error(`${SOURCE} : ${name} n'est pas une URL`);
   }
-  if (url.protocol !== 'https:') throw new Error(`${name} : URL https:// attendue`);
+  if (url.protocol !== 'https:') throw new Error(`${SOURCE} : ${name} doit être en https://`);
   return value;
 }
 
-export function loadWebConfig(env: Env = import.meta.env): WebConfig {
+/** Valide le contenu de /config.json ; l'erreur nomme la clé, jamais la valeur. */
+export function parseWebConfig(raw: unknown): WebConfig {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`${SOURCE} : objet JSON attendu`);
+  }
+  const record = raw as Record<string, unknown>;
+  const clientId = record.oidcClientId;
+  if (typeof clientId !== 'string' || clientId === '') {
+    throw new Error(`${SOURCE} : oidcClientId absent`);
+  }
+  const source = record.sourceUrl;
   return {
-    oidcIssuer:
-      httpsUrl(env, 'VITE_OIDC_ISSUER', 'https://auth.newgate.localhost/realms/newgate') ?? '',
-    oidcClientId: read(env, 'VITE_OIDC_CLIENT_ID') ?? 'newgate-web',
-    sourceUrl: httpsUrl(env, 'VITE_NEWGATE_SOURCE_URL') ?? null,
+    oidcIssuer: httpsUrl(record.oidcIssuer, 'oidcIssuer'),
+    oidcClientId: clientId,
+    sourceUrl: source === undefined || source === '' ? null : httpsUrl(source, 'sourceUrl'),
   };
+}
+
+type FetchConfig = (url: string, init?: RequestInit) => Promise<Response>;
+
+/** Lit /config.json sans cache : un changement de configuration ne demande qu'un rechargement. */
+export async function fetchWebConfig(
+  fetchFn: FetchConfig = (url, init) => fetch(url, init),
+): Promise<WebConfig> {
+  const response = await fetchFn(SOURCE, { cache: 'no-store' });
+  if (!response.ok) throw new Error(`${SOURCE} : statut ${String(response.status)}`);
+  let raw: unknown;
+  try {
+    raw = await response.json();
+  } catch {
+    throw new Error(`${SOURCE} : JSON invalide`);
+  }
+  return parseWebConfig(raw);
 }

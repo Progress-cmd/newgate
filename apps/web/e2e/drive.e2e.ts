@@ -1,11 +1,22 @@
-// Parcours de l'appli Fichiers (phase 1.1), sur Chromium, Firefox et WebKit : dossiers, téléversement
-// d'un dossier, téléchargement à l'identique, renommage, déplacement, corbeille, quota, cloisonnement.
+// Parcours de l'appli Fichiers (phase 1.1), sur Chromium, Firefox et WebKit, et sur mobile (phase 1.2,
+// Chrome Android et Safari iOS) : dossiers, téléversement (d'un dossier sur ordinateur, de fichiers
+// par le sélecteur sur mobile), téléchargement à l'identique, renommage, déplacement, corbeille,
+// quota, cloisonnement.
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import { ALICE, BOB, expect, expectNoAxeViolations, login, test } from './fixtures.ts';
+import {
+  ALICE,
+  BOB,
+  expect,
+  expectInViewport,
+  expectTouchTarget,
+  expectUsableScreen,
+  login,
+  test,
+} from './fixtures.ts';
 
 const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 
@@ -47,40 +58,61 @@ async function openFolder(page: Page, name: string): Promise<void> {
 
 test('alice manages her files; bob cannot open them', async ({ page, browser }, info) => {
   const sandbox = `e2e ${info.project.name} ${String(Date.now())}`;
+  // Sur mobile, ni glisser-déposer ni dossier : le sélecteur de fichiers.
+  const mobile = info.project.name.startsWith('mobile-');
   const { dir, docx } = folderToUpload();
 
   await login(page, ALICE);
   await page.getByRole('button', { name: 'Applications' }).click();
+  await expectInViewport(page.getByRole('link', { name: 'Fichiers' }));
   await page.getByRole('link', { name: 'Fichiers' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Mes fichiers' })).toBeVisible();
   await expect(page).toHaveTitle('Mes fichiers – Fichiers · NewGate');
-  await expectNoAxeViolations(page);
+  await expectUsableScreen(page);
 
   // Un dossier par exécution : les comptes de démonstration sont partagés entre navigateurs.
   await newFolder(page, sandbox);
   await openFolder(page, sandbox);
   const sandboxUrl = page.url();
   await newFolder(page, 'Factures 2026');
-  await expectNoAxeViolations(page);
+  await expectUsableScreen(page);
+  await expectTouchTarget(page.getByRole('button', { name: 'Actions pour Factures 2026' }));
 
-  // Téléversement d'un dossier entier ; le quota augmente.
   const before = await quota(page);
-  await page.locator('input[type="file"][data-folder]').setInputFiles(dir);
-  await expect(page.getByRole('link', { name: 'Projet', exact: true })).toBeVisible();
-  await expect(
-    page.getByRole('region', { name: 'Téléversements' }).getByText('Envoyé'),
-  ).toHaveCount(2);
-  await expect.poll(() => quota(page)).toBeGreaterThanOrEqual(before + docx.length);
-  await expectNoAxeViolations(page);
+  if (mobile) {
+    // Les dossiers à la main, le fichier par le sélecteur ; le quota augmente.
+    await newFolder(page, 'Projet');
+    await openFolder(page, 'Projet');
+    await newFolder(page, 'Niveau 2');
+    const choosing = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Téléverser des fichiers' }).click();
+    await (await choosing).setFiles(join(dir, 'rapport.docx'));
+    await expect(page.getByRole('rowheader', { name: /rapport\.docx/ })).toBeVisible();
+    await expect(
+      page.getByRole('region', { name: 'Téléversements' }).getByText('Envoyé'),
+    ).toHaveCount(1);
+    await expect.poll(() => quota(page)).toBeGreaterThanOrEqual(before + docx.length);
+    await expectUsableScreen(page);
+  } else {
+    // Téléversement d'un dossier entier ; le quota augmente.
+    await page.locator('input[type="file"][data-folder]').setInputFiles(dir);
+    await expect(page.getByRole('link', { name: 'Projet', exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('region', { name: 'Téléversements' }).getByText('Envoyé'),
+    ).toHaveCount(2);
+    await expect.poll(() => quota(page)).toBeGreaterThanOrEqual(before + docx.length);
+    await expectUsableScreen(page);
 
-  // Trois niveaux, nom normalisé en NFC.
-  await openFolder(page, 'Projet');
-  await openFolder(page, 'Niveau 2');
-  await openFolder(page, 'Niveau 3');
-  await expect(page.getByRole('rowheader', { name: /résumé\.txt/ })).toBeVisible();
-  const crumbs = page.getByRole('navigation', { name: "Fil d'Ariane" });
-  await crumbs.getByRole('link', { name: 'Projet' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Projet' })).toBeVisible();
+    // Trois niveaux, nom normalisé en NFC.
+    await openFolder(page, 'Projet');
+    await openFolder(page, 'Niveau 2');
+    await openFolder(page, 'Niveau 3');
+    await expect(page.getByRole('rowheader', { name: /résumé\.txt/ })).toBeVisible();
+    await expectUsableScreen(page);
+    const crumbs = page.getByRole('navigation', { name: "Fil d'Ariane" });
+    await crumbs.getByRole('link', { name: 'Projet' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Projet' })).toBeVisible();
+  }
 
   // Téléchargement : octet pour octet.
   const downloading = page.waitForEvent('download');
@@ -108,7 +140,8 @@ test('alice manages her files; bob cannot open them', async ({ page, browser }, 
   await expect(page.getByRole('rowheader', { name: /bilan\.docx/ })).toHaveCount(0);
   await page.getByRole('link', { name: 'Corbeille' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Corbeille' })).toBeVisible();
-  await expectNoAxeViolations(page);
+  await expectUsableScreen(page);
+  await expectTouchTarget(page.getByRole('button', { name: 'Restaurer bilan.docx' }));
   await page.getByRole('button', { name: 'Restaurer bilan.docx' }).click();
   await expect(page.getByRole('button', { name: 'Restaurer bilan.docx' })).toHaveCount(0);
 
@@ -118,7 +151,7 @@ test('alice manages her files; bob cannot open them', async ({ page, browser }, 
   await login(bob, BOB);
   await bob.goto(sandboxUrl);
   await expect(bob.getByText("Ce dossier n'existe pas ou vous n'y avez pas accès.")).toBeVisible();
-  await expectNoAxeViolations(bob);
+  await expectUsableScreen(bob);
   await bobContext.close();
 
   // Ménage : le dossier de l'exécution à la corbeille, puis la corbeille vidée.
@@ -131,7 +164,7 @@ test('alice manages her files; bob cannot open them', async ({ page, browser }, 
   await page.getByRole('button', { name: 'Vider la corbeille' }).click();
   const confirm = page.getByRole('dialog', { name: 'Vider la corbeille ?' });
   await expect(confirm.getByRole('button', { name: 'Annuler' })).toBeFocused();
-  await expectNoAxeViolations(page);
+  await expectUsableScreen(page);
   await confirm.getByRole('button', { name: 'Supprimer définitivement' }).click();
   await expect(page.getByText('La corbeille est vide.')).toBeVisible();
   await page.getByRole('link', { name: 'Retour à Mes fichiers' }).click();
