@@ -174,8 +174,10 @@
       "confirmTitle": "Vider la corbeille ?",
       "confirmText": "Les éléments de la corbeille seront supprimés définitivement. Cette action est irréversible.",
       "confirm": "Supprimer définitivement",
-      "back": "Retour à Mes fichiers"
-    }
+      "back": "Retour à Mes fichiers",
+      "trashedAt": "Mis à la corbeille le {{date}}"
+    },
+    "modifiedAt": "Modifié le {{date}}"
   },
   "boot": {
     "configError": "Configuration introuvable : NewGate ne peut pas démarrer. Prévenez l'administrateur de l'instance."

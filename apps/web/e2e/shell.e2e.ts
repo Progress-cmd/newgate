@@ -4,7 +4,7 @@ import {
   AUTH_HOST,
   BOB,
   expect,
-  expectNoAxeViolations,
+  expectUsableScreen,
   login,
   recordNavigations,
   tabTo,
@@ -20,14 +20,14 @@ test('landing is public, accessible and links to the source', async ({ page }) =
   await expect(page.getByRole('link', { name: 'Code source' })).toHaveAttribute('href', '/source');
   await expect(page).toHaveTitle('Bienvenue · NewGate');
   await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
-  await expectNoAxeViolations(page);
+  await expectUsableScreen(page);
 });
 
 test('alice signs in and sees her shell', async ({ page }) => {
   await login(page, ALICE);
   await expect(page.getByText('Organisation : Acme')).toBeVisible();
   await expect(page).toHaveTitle('Accueil · NewGate');
-  await expectNoAxeViolations(page);
+  await expectUsableScreen(page);
 
   const launcher = page.getByRole('button', { name: 'Applications' });
   await launcher.click();
@@ -38,7 +38,7 @@ test('alice signs in and sees her shell', async ({ page }) => {
   const menu = page.getByRole('menu');
   await expect(menu.getByText(ALICE.username)).toBeVisible();
   await expect(menu.getByText(ALICE.tenant, { exact: true })).toBeVisible();
-  await expectNoAxeViolations(page);
+  await expectUsableScreen(page);
 });
 
 test('tokens stay out of storage and URL', async ({ page }) => {
@@ -153,5 +153,5 @@ test('source page is reachable without signing in', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Code source' })).toBeVisible();
   await expect(page.getByText(/AGPL-3\.0/).first()).toBeVisible();
   await expect(page).toHaveTitle('Code source · NewGate');
-  await expectNoAxeViolations(page);
+  await expectUsableScreen(page);
 });

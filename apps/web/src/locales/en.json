@@ -174,8 +174,10 @@
       "confirmTitle": "Empty the trash?",
       "confirmText": "Items in the trash will be permanently deleted. This cannot be undone.",
       "confirm": "Delete permanently",
-      "back": "Back to My files"
-    }
+      "back": "Back to My files",
+      "trashedAt": "Moved to trash {{date}}"
+    },
+    "modifiedAt": "Modified {{date}}"
   },
   "boot": {
     "configError": "Configuration missing: NewGate cannot start. Please tell the administrator of this instance."

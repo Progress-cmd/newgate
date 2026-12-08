@@ -1,6 +1,6 @@
 import { Alert, Button, Dialog, FileList, Spinner, useAnnounce, VisuallyHidden } from '@newgate/ui';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DriveNode } from '../../lib/api.ts';
 import type { AuthUser } from '../../lib/auth.ts';
@@ -102,7 +102,11 @@ export function TrashView({ user }: { user: AuthUser }) {
             busy={trash.isFetching}
             columns={[
               { id: 'name', header: t('drive.columns.name') },
-              { id: 'trashed', header: t('drive.columns.trashed'), className: 'whitespace-nowrap' },
+              {
+                id: 'trashed',
+                header: t('drive.columns.trashed'),
+                className: 'hidden whitespace-nowrap sm:table-cell',
+              },
               {
                 id: 'actions',
                 header: <VisuallyHidden>{t('drive.columns.actions')}</VisuallyHidden>,
@@ -111,13 +115,26 @@ export function TrashView({ user }: { user: AuthUser }) {
             rows={rows.map((node) => ({
               id: node.nodeId,
               cells: [
-                <span key="name" className="flex items-center gap-2">
-                  <KindIcon kind={node.kind} />
-                  <span>{node.name}</span>
-                  <VisuallyHidden>
-                    , {t(node.kind === 'folder' ? 'drive.kind.folder' : 'drive.kind.file')}
-                  </VisuallyHidden>
-                </span>,
+                <Fragment key="name">
+                  <span className="flex items-center gap-2">
+                    <KindIcon kind={node.kind} />
+                    <span>{node.name}</span>
+                    <VisuallyHidden>
+                      , {t(node.kind === 'folder' ? 'drive.kind.folder' : 'drive.kind.file')}
+                    </VisuallyHidden>
+                  </span>
+                  {/* Colonne de date masquée sur petit écran : la date passe sous le nom. */}
+                  {node.trashedAt !== null && (
+                    <time
+                      dateTime={node.trashedAt}
+                      className="ms-6 block text-sm text-muted sm:hidden"
+                    >
+                      {t('drive.trashPage.trashedAt', {
+                        date: formatDate(node.trashedAt, i18n.language),
+                      })}
+                    </time>
+                  )}
+                </Fragment>,
                 node.trashedAt === null ? null : (
                   <time key="date" dateTime={node.trashedAt}>
                     {formatDate(node.trashedAt, i18n.language)}
@@ -158,7 +175,7 @@ export function TrashView({ user }: { user: AuthUser }) {
           setConfirming(false);
         }}
       >
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <Button
             variant="secondary"
             data-autofocus=""

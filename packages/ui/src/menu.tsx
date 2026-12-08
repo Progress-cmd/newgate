@@ -38,7 +38,7 @@ export function MenuContent({
         sideOffset={sideOffset}
         align={align}
         className={cx(
-          'z-50 min-w-56 rounded-md border border-border bg-bg p-1 text-text shadow-lg',
+          'z-50 min-w-56 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-bg p-1 text-text shadow-lg',
           className,
         )}
         {...props}

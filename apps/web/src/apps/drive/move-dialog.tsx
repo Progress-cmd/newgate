@@ -135,14 +135,14 @@ function Picker({
           {t('drive.dialog.sameFolder')}
         </p>
       )}
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <Button variant="secondary" onClick={onClose}>
           {t('drive.dialog.cancel')}
         </Button>
         <Button
           aria-disabled={same || busy}
           aria-describedby={same ? sameId : undefined}
-          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+          className="[overflow-wrap:anywhere] aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
           onClick={() => void move()}
         >
           {t('drive.dialog.moveHere', { name: current })}

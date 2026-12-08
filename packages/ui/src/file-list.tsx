@@ -36,7 +36,7 @@ export function FileList({ caption, columns, rows, busy = false, className }: Fi
       tabIndex={0}
       className={cx('overflow-x-auto rounded-md', className)}
     >
-      <table aria-busy={busy} className="w-full border-collapse text-left text-md">
+      <table aria-busy={busy} className="w-full border-collapse text-start text-md">
         <caption className="sr-only">{caption}</caption>
         <thead>
           <tr className="border-b border-border text-sm text-muted">

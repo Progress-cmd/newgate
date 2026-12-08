@@ -26,7 +26,7 @@ export function ShellLayout({
   const { t } = useTranslation();
   const me = useMe(user);
   const navigation = (
-    <nav aria-label={t('nav.main')} className="flex items-center gap-2">
+    <nav aria-label={t('nav.main')} className="flex min-w-0 items-center gap-1 sm:gap-2">
       <AppLauncher />
       <AccountMenu user={user} me={me.data} />
     </nav>

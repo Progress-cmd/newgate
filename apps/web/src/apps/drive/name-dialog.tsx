@@ -83,7 +83,7 @@ function NameForm({ submitLabel, initial = '', select, onSubmit, onClose }: Name
           <Alert tone="error">{problemMessage(t, error)}</Alert>
         </div>
       )}
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <Button variant="secondary" onClick={onClose}>
           {t('drive.dialog.cancel')}
         </Button>

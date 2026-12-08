@@ -26,6 +26,14 @@ export default defineConfig({
     // Le parcours des fichiers (téléversement, téléchargement) tourne aussi sur Firefox et WebKit.
     { name: 'firefox', use: { ...devices['Desktop Firefox'] }, testMatch: 'drive.e2e.ts' },
     { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: 'drive.e2e.ts' },
+    // Mobile (D-27) : les deux parcours. WebKit ne se lance pas sur tous les postes de dev : en CI.
+    { name: 'mobile-chrome', use: { ...devices['Pixel 7'] } },
+    // Redistribution à 320 px de large (WCAG 1.4.10) : aucun défilement horizontal.
+    {
+      name: 'reflow-320',
+      use: { ...devices['Pixel 7'], viewport: { width: 320, height: 640 } },
+    },
+    ...(process.env.CI ? [{ name: 'mobile-safari', use: { ...devices['iPhone 15'] } }] : []),
   ],
   webServer: [
     {
