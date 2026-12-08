@@ -6,6 +6,7 @@ const count = z.number().int().nonnegative();
 /** Droits d'usage complets (contrat de l'API : réponse de GET /api/v1/me). */
 export const entitlementsSchema = z.object({
   storageGb: count,
+  maxFileSizeMb: count,
   maxMembers: count,
   mailSendPerDay: count,
   customDomain: z.boolean(),

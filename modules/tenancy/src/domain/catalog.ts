@@ -10,6 +10,8 @@ export type PlanId = (typeof PLAN_IDS)[number];
 
 export interface Entitlements {
   storageGb: number;
+  /** Taille maximale d'un fichier téléversé, en Mio (D-47). */
+  maxFileSizeMb: number;
   maxMembers: number;
   mailSendPerDay: number;
   customDomain: boolean;
@@ -22,6 +24,7 @@ export interface Entitlements {
 export const PLANS: Readonly<Record<PlanId, Readonly<Entitlements>>> = {
   free: {
     storageGb: 5,
+    maxFileSizeMb: 250,
     maxMembers: 1,
     mailSendPerDay: 50,
     customDomain: false,
@@ -32,6 +35,7 @@ export const PLANS: Readonly<Record<PlanId, Readonly<Entitlements>>> = {
   },
   pro: {
     storageGb: 100,
+    maxFileSizeMb: 10240,
     maxMembers: 50,
     mailSendPerDay: 1000,
     customDomain: true,
@@ -42,6 +46,7 @@ export const PLANS: Readonly<Record<PlanId, Readonly<Entitlements>>> = {
   },
   business: {
     storageGb: 1000,
+    maxFileSizeMb: 20480,
     maxMembers: 1000,
     mailSendPerDay: 5000,
     customDomain: true,

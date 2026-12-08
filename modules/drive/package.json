@@ -1,0 +1,30 @@
+{
+  "name": "@newgate/module-drive",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@newgate/module-authz": "workspace:*",
+    "@newgate/module-identity": "workspace:*",
+    "@newgate/module-tenancy": "workspace:*",
+    "@newgate/platform": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@newgate/config": "workspace:*",
+    "@newgate/testing": "workspace:*",
+    "@types/node": "24.19.4",
+    "@types/pg": "8.23.1",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}
