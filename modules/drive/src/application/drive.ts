@@ -9,6 +9,7 @@ import {
   type TenantDb,
   type TenantId,
 } from '@newgate/platform';
+import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import {
   DepthLimitError,
@@ -20,12 +21,15 @@ import {
   TooManyUploadsError,
   UploadNotPendingError,
 } from '../domain/errors.ts';
+import { contentDisposition } from '../domain/content-disposition.ts';
 import { normalizeName, withCopySuffix } from '../domain/names.ts';
 import { effectiveMaxFileBytes, quotaLimitBytes } from '../domain/quota.ts';
+import { parseRange } from '../domain/range.ts';
 import { canMove, MAX_DEPTH } from '../domain/tree.ts';
 import * as repo from '../infra/repository.ts';
 import type { NodeKind, NodeRow } from '../infra/repository.ts';
 import { blobKey, type BlobStorage } from '../infra/s3/blob-storage.ts';
+import * as tickets from '../infra/tickets.ts';
 import * as uploads from '../infra/uploads.ts';
 
 export const DRIVE_MODULE = 'drive';
@@ -117,7 +121,49 @@ export interface DriveApi {
   ): Promise<DriveNode>;
   cancelUpload(tenantId: TenantId, actor: DriveActor, uploadId: string): Promise<void>;
   getUsage(tenantId: TenantId): Promise<DriveUsage>;
+  /** Ticket de téléchargement d'un fichier lisible par l'acteur, valable 5 minutes (D-46). */
+  issueDownload(
+    tenantId: TenantId,
+    actor: DriveActor,
+    nodeId: string,
+  ): Promise<{ url: string; expiresAt: string }>;
+  /**
+   * Retrait d'un ticket, sans jeton (route publique) : compte, fichier et droit revérifiés. null si
+   * le ticket est inconnu, expiré, épuisé ou ne donne plus accès (404 identique).
+   */
+  openDownload(
+    ticket: string,
+    opts: { range?: string; ifRange?: string },
+  ): Promise<DownloadResponse | null>;
 }
+
+export interface DownloadResponse {
+  status: 200 | 206 | 416;
+  headers: Record<string, string>;
+  body: ReadableStream<Uint8Array> | null;
+}
+
+/** Durée de validité d'un ticket (D-46). */
+export const TICKET_TTL_SECONDS = 300;
+/** Requêtes au plus par ticket : un ticket n'est pas un lien public (docs/securite/drive.md, D2). */
+export const MAX_TICKET_USES = 32;
+const TICKET =
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.[A-Za-z0-9_-]{43}$/;
+
+/**
+ * En-têtes de toute réponse de la route de téléchargement, 404 compris : le contenu n'est jamais
+ * interprété dans l'origine de l'interface (D-46, docs/securite/drive.md).
+ */
+export const DOWNLOAD_SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  'content-type': 'application/octet-stream',
+  'x-content-type-options': 'nosniff',
+  'content-security-policy': "sandbox; default-src 'none'; frame-ancestors 'none'",
+  'cross-origin-resource-policy': 'same-origin',
+  'referrer-policy': 'no-referrer',
+  'cache-control': 'private, no-store',
+};
+
+const ticketHash = (ticket: string): Buffer => createHash('sha256').update(ticket).digest();
 
 export interface DriveUsage {
   usedBytes: number;
@@ -205,11 +251,13 @@ export function createDriveModule(deps: {
   db: ModuleDatabase;
   authz: Pick<AuthzApi, 'check' | 'checkAny' | 'writeRelations'>;
   tenancy: Pick<TenancyApi, 'getEntitlements'>;
+  /** Statut du compte (identity) : revérifié au retrait d'un ticket. */
+  identity: { isActive(tenantId: TenantId, userId: string): Promise<boolean> };
   storage: BlobStorage;
   /** Plafond de déploiement d'un fichier, en octets (NEWGATE_DRIVE_MAX_UPLOAD_BYTES, D-47). */
   maxUploadBytes: number;
 }): DriveApi {
-  const { db, authz, tenancy, storage, maxUploadBytes } = deps;
+  const { db, authz, tenancy, identity, storage, maxUploadBytes } = deps;
 
   async function limits(tenantId: TenantId): Promise<{ limit: number; maxFile: number }> {
     const e = await tenancy.getEntitlements(tenantId);
@@ -604,6 +652,79 @@ export function createDriveModule(deps: {
       const { limit, maxFile } = await limits(id);
       const { used, reserved } = await db.withTenant(id, (tx) => uploads.usage(tx));
       return { usedBytes: used, reservedBytes: reserved, limitBytes: limit, maxFileBytes: maxFile };
+    },
+
+    async issueDownload(tenantId, actor, nodeId) {
+      const id = parseTenantId(tenantId);
+      const a = parseActor(actor);
+      return db.withTenant(id, async (tx) => {
+        const node = head(await authorize(tx, id, a, nodeId, 'viewer'));
+        const content = node.kind === 'file' ? await tickets.fileContent(tx, node.nodeId) : null;
+        if (content === null) throw new NotFoundError();
+        const ticket = `${id}.${randomBytes(32).toString('base64url')}`;
+        const expiresAt = await tickets.insertTicket(tx, id, {
+          hash: ticketHash(ticket),
+          userId: a.userId,
+          nodeId: node.nodeId,
+          blobId: content.blobId,
+          ttlSeconds: TICKET_TTL_SECONDS,
+        });
+        return { url: `/api/v1/drive/downloads/${ticket}`, expiresAt: expiresAt.toISOString() };
+      });
+    },
+
+    async openDownload(ticket, opts) {
+      const tenant = TICKET.exec(ticket)?.[1];
+      if (tenant === undefined) return null;
+      const id = parseTenantId(tenant);
+      let found;
+      try {
+        found = await db.withTenant(id, async (tx) => {
+          const use = await tickets.useTicket(tx, ticketHash(ticket), MAX_TICKET_USES);
+          if (use === null || !(await identity.isActive(id, use.userId))) return null;
+          const node = head(await authorize(tx, id, { userId: use.userId }, use.nodeId, 'viewer'));
+          const content = await tickets.fileContent(tx, node.nodeId);
+          // Contenu remplacé depuis l'émission (versions, 1.5) : le ticket ne vaut plus.
+          if (content === null || content.blobId !== use.blobId) return null;
+          return { name: node.name, ...content };
+        });
+      } catch (error) {
+        if (error instanceof NotFoundError) return null;
+        throw error;
+      }
+      if (found === null) return null;
+      const size = found.sizeBytes;
+      const etag = `"${found.sha256}"`;
+      let range = parseRange(opts.range, size);
+      if (opts.ifRange !== undefined && opts.ifRange !== etag) range = null;
+      if (range === 'unsatisfiable') {
+        return {
+          status: 416,
+          headers: { ...DOWNLOAD_SECURITY_HEADERS, 'content-range': `bytes */${String(size)}` },
+          body: null,
+        };
+      }
+      const headers = {
+        ...DOWNLOAD_SECURITY_HEADERS,
+        'content-disposition': contentDisposition(found.name),
+        etag,
+        'accept-ranges': 'bytes',
+      };
+      const key = blobKey(id, found.blobId);
+      if (range === null) {
+        const { body } = await storage.get(key);
+        return { status: 200, headers: { ...headers, 'content-length': String(size) }, body };
+      }
+      const { body } = await storage.get(key, range);
+      return {
+        status: 206,
+        headers: {
+          ...headers,
+          'content-length': String(range.end - range.start + 1),
+          'content-range': `bytes ${String(range.start)}-${String(range.end)}/${String(size)}`,
+        },
+        body,
+      };
     },
   };
 }

@@ -39,6 +39,7 @@ beforeAll(async () => {
     db: mdb.open('drive'),
     authz,
     tenancy: { getEntitlements: () => Promise.resolve(PLANS.free) },
+    identity: { isActive: () => Promise.resolve(true) },
     storage: { put: unused, get: unused, delete: unused, abortUploads: unused },
     maxUploadBytes: 2 ** 30,
   });

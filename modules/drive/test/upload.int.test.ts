@@ -46,6 +46,7 @@ function makeDrive(maxUploadBytes: number): DriveApi {
     tenancy: {
       getEntitlements: (t) => Promise.resolve(entitlements.get(t) ?? PLANS.free),
     },
+    identity: { isActive: () => Promise.resolve(true) },
     storage,
     maxUploadBytes,
   });

@@ -4,6 +4,8 @@ import { join } from 'node:path';
 export {
   BLOBS_DISCARDED,
   createDriveModule,
+  DOWNLOAD_SECURITY_HEADERS,
+  type DownloadResponse,
   DRIVE_MODULE,
   type DriveActor,
   type DriveApi,
@@ -12,6 +14,8 @@ export {
   type DrivePage,
   type DriveUsage,
   MAX_OPEN_UPLOADS,
+  MAX_TICKET_USES,
+  TICKET_TTL_SECONDS,
 } from './application/drive.ts';
 export {
   DepthLimitError,
