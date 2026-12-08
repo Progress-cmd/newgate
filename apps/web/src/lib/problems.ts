@@ -10,6 +10,16 @@ const KNOWN = [
   'invalid-profile',
   'network',
   'unavailable',
+  'not-found',
+  'invalid-name',
+  'name-taken',
+  'move-cycle',
+  'depth-limit',
+  'file-too-large',
+  'quota-exceeded',
+  'upload-size-mismatch',
+  'upload-not-pending',
+  'too-many-uploads',
 ] as const;
 
 export function problemMessage(t: TFunction, error: unknown): string {

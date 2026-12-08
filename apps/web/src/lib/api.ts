@@ -14,6 +14,38 @@ export const meSchema = z.object({
 });
 export type Me = z.infer<typeof meSchema>;
 
+/** Contrats du drive (modules/drive/src/http/routes.ts). */
+export const driveNodeSchema = z.object({
+  nodeId: z.uuid(),
+  kind: z.enum(['root', 'folder', 'file']),
+  parentId: z.uuid().nullable(),
+  name: z.string(),
+  sizeBytes: z.number().int().min(0),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  trashedAt: z.string().nullable(),
+});
+export type DriveNode = z.infer<typeof driveNodeSchema>;
+export const driveNodeWithPathSchema = driveNodeSchema.extend({
+  path: z.array(z.object({ nodeId: z.uuid(), name: z.string() })),
+});
+export type DriveNodeWithPath = z.infer<typeof driveNodeWithPathSchema>;
+const drivePageSchema = z.object({ items: z.array(driveNodeSchema), next: z.string().nullable() });
+export type DrivePage = z.infer<typeof drivePageSchema>;
+export const driveUsageSchema = z.object({
+  usedBytes: z.number(),
+  reservedBytes: z.number(),
+  limitBytes: z.number(),
+  maxFileBytes: z.number(),
+});
+export type DriveUsage = z.infer<typeof driveUsageSchema>;
+const uploadSchema = z.object({ uploadId: z.uuid(), expiresAt: z.string() });
+// URL relative de la route publique de téléchargement, rien d'autre (pas de redirection ouverte).
+const downloadSchema = z.object({
+  url: z.string().regex(/^\/api\/v1\/drive\/downloads\/[A-Za-z0-9._-]+$/),
+  expiresAt: z.string(),
+});
+
 const PROBLEM_TYPE = /^\/problems\/[a-z0-9-]{1,64}$/;
 
 export class ApiError extends Error {
@@ -31,7 +63,30 @@ export class ApiError extends Error {
 }
 
 export interface ApiClient {
-  getMe(): Promise<Me>;
+  getMe: () => Promise<Me>;
+  getDriveRoot: () => Promise<DriveNode>;
+  getDriveNode: (nodeId: string) => Promise<DriveNodeWithPath>;
+  listDriveChildren: (folderId: string, cursor?: string) => Promise<DrivePage>;
+  createDriveFolder: (parentId: string, name: string) => Promise<DriveNode>;
+  ensureDriveFolders: (
+    parentId: string,
+    paths: readonly string[],
+  ) => Promise<Record<string, string>>;
+  updateDriveNode: (
+    nodeId: string,
+    patch: { name?: string; parentId?: string },
+  ) => Promise<DriveNode>;
+  trashDriveNode: (nodeId: string) => Promise<void>;
+  listDriveTrash: (cursor?: string) => Promise<DrivePage>;
+  restoreDriveNode: (nodeId: string) => Promise<DriveNode>;
+  emptyDriveTrash: () => Promise<{ deleted: number }>;
+  getDriveUsage: () => Promise<DriveUsage>;
+  startDriveUpload: (input: {
+    parentId: string;
+    name: string;
+    sizeBytes: number;
+  }) => Promise<{ uploadId: string; expiresAt: string }>;
+  issueDriveDownload: (nodeId: string) => Promise<{ url: string; expiresAt: string }>;
 }
 
 export interface CreateApiClientOptions {
@@ -63,11 +118,23 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
   const fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
   const baseUrl = options.baseUrl ?? '/api/v1';
 
-  async function send(path: string, token: string | undefined): Promise<Response> {
+  interface Call {
+    method: string;
+    path: string;
+    body?: unknown;
+  }
+
+  async function send(call: Call, token: string | undefined): Promise<Response> {
     const headers = new Headers({ accept: 'application/json' });
     if (token !== undefined) headers.set('authorization', `Bearer ${token}`);
+    if (call.body !== undefined) headers.set('content-type', 'application/json');
     try {
-      return await fetch(`${baseUrl}${path}`, { headers, credentials: 'omit' });
+      return await fetch(`${baseUrl}${call.path}`, {
+        method: call.method,
+        headers,
+        credentials: 'omit',
+        ...(call.body === undefined ? {} : { body: JSON.stringify(call.body) }),
+      });
     } catch {
       throw new ApiError(0, '/problems/network');
     }
@@ -78,9 +145,9 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     throw new ApiError(401, '/problems/unauthenticated');
   }
 
-  async function get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
+  async function call<T>(c: Call, schema: z.ZodType<T>): Promise<T> {
     const sent = options.auth.current()?.accessToken;
-    let response = await send(path, sent);
+    let response = await send(c, sent);
     if (response.status === 401) {
       // Un seul renouvellement, une seule nouvelle tentative : jamais de boucle. Si le jeton a déjà
       // été renouvelé pendant la requête (autre appel, minuteur), il suffit de le réessayer.
@@ -93,16 +160,49 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         if (renewed === null) unauthenticated('expired');
         token = renewed.accessToken;
       }
-      response = await send(path, token);
+      response = await send(c, token);
       if (response.status === 401) unauthenticated('rejected');
     }
     if (!response.ok) throw new ApiError(response.status, await problemType(response));
+    if (response.status === 204) return schema.parse(undefined);
     const parsed = schema.safeParse(await response.json().catch(() => undefined));
     if (!parsed.success) throw new ApiError(response.status, '/problems/invalid-response');
     return parsed.data;
   }
 
+  const get = <T>(path: string, schema: z.ZodType<T>) => call({ method: 'GET', path }, schema);
+  const id = encodeURIComponent;
+  const page = (cursor: string | undefined) =>
+    cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`;
+
   return {
     getMe: () => get('/me', meSchema),
+    getDriveRoot: () => get('/drive/root', driveNodeSchema),
+    getDriveNode: (nodeId) => get(`/drive/nodes/${id(nodeId)}`, driveNodeWithPathSchema),
+    listDriveChildren: (folderId, cursor) =>
+      get(`/drive/nodes/${id(folderId)}/children${page(cursor)}`, drivePageSchema),
+    createDriveFolder: (parentId, name) =>
+      call({ method: 'POST', path: '/drive/folders', body: { parentId, name } }, driveNodeSchema),
+    ensureDriveFolders: async (parentId, paths) =>
+      (
+        await call(
+          { method: 'POST', path: '/drive/folders/ensure', body: { parentId, paths } },
+          z.object({ folders: z.record(z.string(), z.uuid()) }),
+        )
+      ).folders,
+    updateDriveNode: (nodeId, patch) =>
+      call({ method: 'PATCH', path: `/drive/nodes/${id(nodeId)}`, body: patch }, driveNodeSchema),
+    trashDriveNode: (nodeId) =>
+      call({ method: 'DELETE', path: `/drive/nodes/${id(nodeId)}` }, z.undefined()),
+    listDriveTrash: (cursor) => get(`/drive/trash${page(cursor)}`, drivePageSchema),
+    restoreDriveNode: (nodeId) =>
+      call({ method: 'POST', path: `/drive/nodes/${id(nodeId)}/restore` }, driveNodeSchema),
+    emptyDriveTrash: () =>
+      call({ method: 'DELETE', path: '/drive/trash' }, z.object({ deleted: z.number() })),
+    getDriveUsage: () => get('/drive/usage', driveUsageSchema),
+    startDriveUpload: (input) =>
+      call({ method: 'POST', path: '/drive/uploads', body: input }, uploadSchema),
+    issueDriveDownload: (nodeId) =>
+      call({ method: 'POST', path: `/drive/nodes/${id(nodeId)}/download` }, downloadSchema),
   };
 }

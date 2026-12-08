@@ -60,6 +60,8 @@ describe('design tokens', () => {
       ['accent', 'bg', 4.5],
       ['danger-text', 'surface', 4.5],
       ['danger-text', 'bg', 4.5],
+      // Bouton danger : on-danger sur danger.
+      ['on-danger', 'danger', 4.5],
       ['focus', 'bg', 3],
       ['focus', 'surface', 3],
     ])('%s on %s ≥ %d:1', (fg, bg, min) => {

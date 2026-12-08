@@ -1,0 +1,96 @@
+import { Alert, Button, Dialog } from '@newgate/ui';
+import { useId, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { problemMessage } from '../../lib/problems.ts';
+
+export interface NameDialogProps {
+  open: boolean;
+  title: string;
+  submitLabel: string;
+  initial?: string;
+  /** Présélection : le nom sans son extension (fichier) ou tout le nom (dossier). */
+  select?: 'stem' | 'all';
+  /** Rejette par une ApiError : le dialogue reste ouvert avec le message. */
+  onSubmit: (name: string) => Promise<void>;
+  onClose: () => void;
+  returnFocusTo?: () => HTMLElement | null | undefined;
+}
+
+/** Saisie d'un nom (nouveau dossier, renommage), validée à l'envoi par le serveur. */
+export function NameDialog(props: NameDialogProps) {
+  return (
+    <Dialog
+      open={props.open}
+      title={props.title}
+      onClose={props.onClose}
+      {...(props.returnFocusTo === undefined ? {} : { returnFocusTo: props.returnFocusTo })}
+    >
+      <NameForm {...props} />
+    </Dialog>
+  );
+}
+
+function NameForm({ submitLabel, initial = '', select, onSubmit, onClose }: NameDialogProps) {
+  const { t } = useTranslation();
+  const [value, setValue] = useState(initial);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const inputId = useId();
+  const helpId = useId();
+  const errorId = useId();
+
+  const submit = async (event: { preventDefault: () => void }) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    try {
+      await onSubmit(value);
+    } catch (caught) {
+      setError(caught);
+      setBusy(false);
+      input.current?.focus();
+    }
+  };
+
+  return (
+    <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={inputId} className="font-medium">
+          {t('drive.dialog.name')}
+        </label>
+        <input
+          ref={input}
+          id={inputId}
+          data-autofocus={select === 'stem' ? 'select-stem' : select === 'all' ? 'select-all' : ''}
+          value={value}
+          required
+          autoComplete="off"
+          spellCheck={false}
+          aria-invalid={error === null ? undefined : true}
+          aria-describedby={error === null ? helpId : `${helpId} ${errorId}`}
+          className="rounded-md border border-border bg-bg px-3 py-2 text-text"
+          onChange={(e) => {
+            setValue(e.target.value);
+          }}
+        />
+        <p id={helpId} className="text-sm text-muted">
+          {t('drive.dialog.nameHelp')}
+        </p>
+      </div>
+      {error !== null && (
+        <div id={errorId}>
+          <Alert tone="error">{problemMessage(t, error)}</Alert>
+        </div>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button variant="secondary" onClick={onClose}>
+          {t('drive.dialog.cancel')}
+        </Button>
+        <Button type="submit" disabled={busy}>
+          {submitLabel}
+        </Button>
+      </div>
+    </form>
+  );
+}

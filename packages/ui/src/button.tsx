@@ -2,7 +2,7 @@ import { Slot } from '@radix-ui/react-slot';
 import type { ComponentPropsWithRef } from 'react';
 import { cx } from './class-names.ts';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
 export interface ButtonProps extends ComponentPropsWithRef<'button'> {
   variant?: ButtonVariant;
@@ -14,6 +14,8 @@ const VARIANTS: Record<ButtonVariant, string> = {
   primary: 'bg-accent text-accent-text hover:opacity-90',
   secondary: 'border border-border bg-surface text-text hover:bg-bg',
   ghost: 'text-text hover:bg-surface',
+  // Actions destructives et irréversibles (vider la corbeille).
+  danger: 'bg-danger text-on-danger hover:opacity-90',
 };
 
 export function Button({

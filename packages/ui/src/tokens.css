@@ -15,6 +15,7 @@
   --ng-color-focus: #1f5fbf;
   --ng-color-danger: #b42318;
   --ng-color-danger-text: #b42318;
+  --ng-color-on-danger: #ffffff;
 
   --ng-space-1: 0.25rem;
   --ng-space-2: 0.5rem;
@@ -51,5 +52,6 @@
     --ng-color-focus: #7fb0ff;
     --ng-color-danger: #ff8a80;
     --ng-color-danger-text: #ff8a80;
+    --ng-color-on-danger: #14161a;
   }
 }

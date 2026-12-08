@@ -1,5 +1,15 @@
 export { Alert, type AlertProps } from './alert.tsx';
+export { Breadcrumb, type BreadcrumbItem, type BreadcrumbProps } from './breadcrumb.tsx';
 export { Button, type ButtonProps, type ButtonVariant } from './button.tsx';
+export { Dialog, type DialogProps } from './dialog.tsx';
+export { DropZone, type DropZoneProps } from './drop-zone.tsx';
+export {
+  FileList,
+  type FileListColumn,
+  type FileListProps,
+  type FileListRow,
+} from './file-list.tsx';
+export { LiveRegionProvider, useAnnounce } from './live-region.tsx';
 export {
   Menu,
   MenuContent,
@@ -10,6 +20,9 @@ export {
   MenuSeparator,
   MenuTrigger,
 } from './menu.tsx';
+export { Progress, type ProgressProps } from './progress.tsx';
+export { QuotaMeter, type QuotaMeterProps } from './quota-meter.tsx';
 export { SkipLink, type SkipLinkProps } from './skip-link.tsx';
 export { Spinner, type SpinnerProps } from './spinner.tsx';
+export { VisuallyHidden } from './visually-hidden.tsx';
 export { cx } from './class-names.ts';

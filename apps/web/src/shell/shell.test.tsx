@@ -1,120 +1,11 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import axe from 'axe-core';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { App } from '../app.tsx';
-import { ApiError, type ApiClient, type Me } from '../lib/api.ts';
-import { type Auth, type AuthUser, LoginError } from '../lib/auth.ts';
-import type { WebConfig } from '../lib/config.ts';
-import { createI18n } from '../lib/i18n.ts';
-import { createServices } from '../lib/services.ts';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ApiError } from '../lib/api.ts';
+import { LoginError } from '../lib/auth.ts';
 import en from '../locales/en.json';
 import fr from '../locales/fr.json';
-
-const ALICE: AuthUser = {
-  accessToken: 'token',
-  idToken: 'id',
-  profile: { sub: 'kc-alice', name: 'Alice Acme', email: 'alice@acme.test' },
-};
-
-const ME: Me = {
-  user: {
-    id: '01a25215-ba26-7e56-9b98-a8af7abc7001',
-    email: 'alice@acme.test',
-    displayName: 'Alice Acme',
-  },
-  tenant: { id: '01a25215-ba26-7e56-9b98-a8af7abc7002', name: 'Acme', kind: 'organization' },
-  entitlements: { maxMembers: 50 },
-};
-
-const CONFIG: WebConfig = {
-  oidcIssuer: 'https://auth.newgate.localhost/realms/newgate',
-  oidcClientId: 'newgate-web',
-  sourceUrl: null,
-};
-
-interface Setup {
-  path?: string;
-  user?: AuthUser | null | 'pending';
-  me?: () => Promise<Me>;
-  completeLogin?: () => Promise<AuthUser>;
-  config?: WebConfig;
-}
-
-function memoryStorage(): Storage {
-  const data = new Map<string, string>();
-  return {
-    get length() {
-      return data.size;
-    },
-    clear: () => {
-      data.clear();
-    },
-    getItem: (k) => data.get(k) ?? null,
-    key: (i) => [...data.keys()][i] ?? null,
-    removeItem: (k) => {
-      data.delete(k);
-    },
-    setItem: (k, v) => {
-      data.set(k, v);
-    },
-  };
-}
-
-function renderApp(setup: Setup = {}) {
-  let current: AuthUser | null = null;
-  const listeners = new Set<(user: AuthUser | null) => void>();
-  const auth: Auth = {
-    restore: vi.fn(() => {
-      if (setup.user === 'pending') return new Promise<AuthUser | null>(() => undefined);
-      current = setup.user === undefined ? ALICE : setup.user;
-      return Promise.resolve(current);
-    }),
-    login: vi.fn(() => Promise.resolve()),
-    completeLogin: vi.fn(setup.completeLogin ?? (() => Promise.resolve(ALICE))),
-    renew: vi.fn(() => Promise.resolve(current)),
-    discard: vi.fn(() => Promise.resolve()),
-    logout: vi.fn(() => Promise.resolve()),
-    current: () => current,
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  };
-  let onUnauthenticated: (reason: 'expired' | 'rejected') => void = () => undefined;
-  const api: ApiClient = { getMe: vi.fn(setup.me ?? (() => Promise.resolve(ME))) };
-  const i18n = createI18n({ storage: memoryStorage(), navigatorLanguages: ['fr-FR'] });
-  const services = createServices({
-    config: setup.config ?? CONFIG,
-    auth,
-    i18n,
-    api: (handlers) => {
-      onUnauthenticated = handlers.onUnauthenticated;
-      return api;
-    },
-  });
-  const path = setup.path ?? '/';
-  const view = render(<App services={services} initialPath={path} />);
-  void services.session.start(new URL(path, 'https://newgate.localhost').pathname);
-  return {
-    ...view,
-    auth,
-    api,
-    i18n,
-    expireSession: (reason: 'expired' | 'rejected' = 'expired') => {
-      onUnauthenticated(reason);
-    },
-  };
-}
-
-async function axeViolations(): Promise<string[]> {
-  const results = await axe.run(document.body, {
-    runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] },
-    rules: { 'color-contrast': { enabled: false } },
-  });
-  return results.violations.map((v) => `${v.id}: ${v.help}`);
-}
-
+import { axeViolations, CONFIG, renderApp, type Setup } from '../test-support.tsx';
 afterEach(() => {
   document.title = '';
 });
@@ -150,7 +41,7 @@ describe('shell', () => {
     expect(launcher.getAttribute('aria-expanded')).toBe('false');
     await user.click(launcher);
     expect(launcher.getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByText(fr.launcher.empty)).toBeTruthy();
+    expect(screen.getByRole('link', { name: fr.launcher.files })).toBeTruthy();
     expect(screen.getByRole('link', { name: fr.footer.source })).toBeTruthy();
   });
 
