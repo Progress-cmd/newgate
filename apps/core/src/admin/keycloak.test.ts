@@ -41,6 +41,34 @@ describe('keycloak admin client', () => {
     expect(fetch.mock.calls.filter(([u]) => u.endsWith('/token'))).toHaveLength(1);
   });
 
+  it('finds an organization by alias even when neither its name nor its domain contains it', async () => {
+    // Comme Keycloak : `search` porte sur le nom, et la liste vient par pages (first, max).
+    const orgs = [
+      ...Array.from({ length: 250 }, (_, i) => ({
+        id: `x${String(i)}`,
+        name: `Org ${String(i)}`,
+        alias: `org-${String(i)}`,
+      })),
+      { id: 'o3', name: 'Famille Haspot', alias: 'maison' },
+    ];
+    const fetch = vi.fn((url: string) => {
+      if (url.endsWith('/token')) {
+        return Promise.resolve(json(200, { access_token: 'tok', expires_in: 300 }));
+      }
+      const u = new URL(url);
+      if (!u.pathname.endsWith('/organizations')) return Promise.resolve(json(404, {}));
+      const search = u.searchParams.get('search');
+      const first = Number(u.searchParams.get('first') ?? '0');
+      const max = Math.min(Number(u.searchParams.get('max') ?? '10'), 100);
+      const matching = orgs.filter((o) => search === null || o.name.includes(search));
+      return Promise.resolve(json(200, matching.slice(first, first + max)));
+    });
+    const keycloak = createKeycloakAdmin({ ...OPTS, fetch });
+    expect(await keycloak.findOrganization('maison')).toEqual({ id: 'o3', alias: 'maison' });
+    expect(await keycloak.findOrganization('org-249')).toEqual({ id: 'x249', alias: 'org-249' });
+    expect(await keycloak.findOrganization('absente')).toBeNull();
+  });
+
   it('reports a refused token by its status only', async () => {
     const fetch = vi.fn(() =>
       Promise.resolve(json(401, { error: 'unauthorized_client', echo: 'dev-client-s3cret' })),

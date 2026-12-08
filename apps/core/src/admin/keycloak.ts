@@ -73,13 +73,18 @@ export function createKeycloakAdmin(opts: {
 
   return {
     async findOrganization(alias) {
-      // La recherche `exact` de Keycloak porte sur le nom, pas sur l'alias : filtrée ici.
-      const orgs = await call<{ id: string; alias: string }[]>(
-        'GET',
-        `/organizations?search=${encodeURIComponent(alias)}&max=1000`,
-      );
-      const org = orgs.find((o) => o.alias === alias);
-      return org === undefined ? null : { id: org.id, alias: org.alias };
+      // La recherche de Keycloak porte sur le nom et le domaine, pas sur l'alias : toute la liste
+      // est parcourue, page par page, et filtrée ici.
+      const PAGE = 100;
+      for (let first = 0; ; first += PAGE) {
+        const orgs = await call<{ id: string; alias: string }[]>(
+          'GET',
+          `/organizations?first=${String(first)}&max=${String(PAGE)}&briefRepresentation=true`,
+        );
+        const org = orgs.find((o) => o.alias === alias);
+        if (org !== undefined) return { id: org.id, alias: org.alias };
+        if (orgs.length < PAGE) return null;
+      }
     },
     async members(orgId) {
       const members = await call<{ id: string }[]>(
