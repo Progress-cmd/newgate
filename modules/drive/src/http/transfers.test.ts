@@ -1,0 +1,128 @@
+// Transferts de contenu (D-51) : nombre borné sur l'instance et par utilisateur, débit minimal.
+import { PassThrough, Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createTransferGate,
+  meteredDownload,
+  minimumRate,
+  TransferTooSlowError,
+} from './transfers.ts';
+
+describe('transfer gate', () => {
+  it('admits up to the per-user limit, then answers user-busy', () => {
+    const gate = createTransferGate({ global: 10, perUser: 2 });
+    expect(typeof gate.acquire('alice')).toBe('function');
+    expect(typeof gate.acquire('alice')).toBe('function');
+    expect(gate.acquire('alice')).toBe('user-busy');
+    expect(typeof gate.acquire('bob')).toBe('function');
+  });
+
+  it('answers busy past the global limit, whoever asks', () => {
+    const gate = createTransferGate({ global: 2, perUser: 2 });
+    gate.acquire('alice');
+    gate.acquire('bob');
+    expect(gate.acquire('carol')).toBe('busy');
+  });
+
+  it('frees a slot on release, once only', () => {
+    const gate = createTransferGate({ global: 1, perUser: 1 });
+    const release = gate.acquire('alice');
+    if (typeof release !== 'function') throw new Error('refusé');
+    release();
+    release();
+    const again = gate.acquire('bob');
+    expect(typeof again).toBe('function');
+    expect(gate.acquire('carol')).toBe('busy');
+  });
+});
+
+describe('minimum rate', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('cuts a transfer that sends less than the minimum over a window', async () => {
+    const source = new PassThrough();
+    const meter = minimumRate({ bytes: 1024, windowMs: 60_000 });
+    const sink = new PassThrough();
+    sink.resume();
+    const done = pipeline(source, meter, sink);
+    const cut = expect(done).rejects.toBeInstanceOf(TransferTooSlowError);
+    source.write(Buffer.alloc(100));
+    await vi.advanceTimersByTimeAsync(60_000);
+    await cut;
+    expect(meter.tooSlow).toBe(true);
+  });
+
+  it('lets a slow transfer through while it stays above the minimum', async () => {
+    const source = new PassThrough();
+    const meter = minimumRate({ bytes: 1024, windowMs: 60_000 });
+    const chunks: Buffer[] = [];
+    const sink = new PassThrough();
+    sink.on('data', (chunk: Buffer) => chunks.push(chunk));
+    const done = pipeline(source, meter, sink);
+    for (let i = 0; i < 3; i += 1) {
+      source.write(Buffer.alloc(2048));
+      await vi.advanceTimersByTimeAsync(59_000);
+    }
+    source.end();
+    await done;
+    expect(meter.tooSlow).toBe(false);
+    expect(Buffer.concat(chunks).length).toBe(3 * 2048);
+  });
+
+  it('stops watching once the transfer ends', async () => {
+    const meter = minimumRate({ bytes: 1024, windowMs: 60_000 });
+    const sink = new PassThrough();
+    sink.resume();
+    await pipeline(Readable.from([Buffer.alloc(10)]), meter, sink);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(meter.tooSlow).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('metered download', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('cuts a reader that stops consuming, and destroys the source', async () => {
+    const source = new Readable({
+      read() {
+        this.push(Buffer.alloc(16 * 1024));
+      },
+    });
+    const body = meteredDownload(source, { bytes: 1024 * 1024, windowMs: 1000 });
+    const failed = new Promise((resolve) => body.once('error', resolve));
+    body.once('readable', () => undefined); // lit un peu, puis plus rien
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await failed).toBeInstanceOf(TransferTooSlowError);
+    expect(source.destroyed).toBe(true);
+  });
+
+  it('passes the whole content to a reader that keeps up', async () => {
+    const body = meteredDownload(Readable.from([Buffer.from('abc'), Buffer.from('def')]), {
+      bytes: 1,
+      windowMs: 1000,
+    });
+    const chunks: Buffer[] = [];
+    for await (const chunk of body) chunks.push(chunk as Buffer);
+    expect(Buffer.concat(chunks).toString()).toBe('abcdef');
+  });
+
+  it('destroys the source when the reader goes away', async () => {
+    const source = new PassThrough();
+    const body = meteredDownload(source, { bytes: 1, windowMs: 1000 });
+    body.destroy();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(source.destroyed).toBe(true);
+  });
+});

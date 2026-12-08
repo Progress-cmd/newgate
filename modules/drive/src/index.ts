@@ -42,4 +42,9 @@ export { createDriveHandlers } from './jobs/discard-blobs.ts';
 
 /** Dossier des migrations SQL du module (provisioning et migration : outils et tests). */
 export const DRIVE_MIGRATIONS_DIR = join(import.meta.dirname, 'migrations');
-export { redactDownloadTicket, registerDriveRoutes } from './http/routes.ts';
+export {
+  DEFAULT_DRIVE_LIMITS,
+  type DriveLimits,
+  redactDownloadTicket,
+  registerDriveRoutes,
+} from './http/routes.ts';

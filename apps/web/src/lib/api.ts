@@ -53,12 +53,47 @@ export class ApiError extends Error {
   /**
    * @param status statut HTTP (0 : le serveur n'a pas répondu).
    * @param type type RFC 9457 de core (`/problems/<slug>`), ou un type générique de ce client.
+   * @param retryAfter délai d'attente annoncé par `Retry-After`, en secondes (refus 429 ou 503).
    */
   constructor(
     readonly status: number,
     readonly type: string,
+    readonly retryAfter?: number,
   ) {
     super(`API : ${type} (HTTP ${String(status)})`);
+  }
+}
+
+/** Délai `Retry-After` en secondes entières (0 à 3600) ; toute autre forme est ignorée. */
+export function parseRetryAfter(value: string | null): number | undefined {
+  if (value === null || !/^\d{1,4}$/.test(value)) return undefined;
+  const seconds = Number(value);
+  return seconds <= 3600 ? seconds : undefined;
+}
+
+/** Nombre de nouveaux essais après un refus qui annonce son délai (D-51). */
+export const MAX_RETRIES = 5;
+
+/**
+ * Appelle `fn` ; sur un refus 429 ou 503 qui annonce `Retry-After`, attend ce délai puis réessaie,
+ * au plus `maxRetries` fois. Les autres erreurs, et la dernière, remontent telles quelles.
+ */
+export async function withRetryAfter<T>(
+  fn: () => Promise<T>,
+  options: { maxRetries?: number } = {},
+): Promise<T> {
+  const maxRetries = options.maxRetries ?? MAX_RETRIES;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await fn();
+    } catch (error) {
+      const delay =
+        error instanceof ApiError && (error.status === 429 || error.status === 503)
+          ? error.retryAfter
+          : undefined;
+      if (delay === undefined || attempt >= maxRetries) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay * 1000));
+    }
   }
 }
 
@@ -163,7 +198,10 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       response = await send(c, token);
       if (response.status === 401) unauthenticated('rejected');
     }
-    if (!response.ok) throw new ApiError(response.status, await problemType(response));
+    if (!response.ok) {
+      const retryAfter = parseRetryAfter(response.headers.get('retry-after'));
+      throw new ApiError(response.status, await problemType(response), retryAfter);
+    }
     if (response.status === 204) return schema.parse(undefined);
     const parsed = schema.safeParse(await response.json().catch(() => undefined));
     if (!parsed.success) throw new ApiError(response.status, '/problems/invalid-response');

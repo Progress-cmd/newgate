@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import { parse, YAMLParseError } from 'yaml';
 import { z } from 'zod';
+import { isPrivateIpv4Cidr } from '@newgate/platform';
 
 export const PROFILES = ['traefik'] as const;
 export const SERVICES = ['web', 'core', 'worker', 'keycloak', 'postgres', 'seaweedfs'] as const;
@@ -27,26 +28,6 @@ const MEMORY = /^[1-9][0-9]*[mg]$/;
 const SECRET_KEY = /pass|pwd|secret|token|key$|credential|private|dsn|cookie|auth/i;
 /** Clés du schéma dont le nom évoque un secret sans en être un. */
 const NOT_SECRET = new Set(['hosts.auth', 'paths.secretsDir']);
-/** Plages privées (RFC 1918) : seules sources de confiance pour X-Forwarded-For. */
-const PRIVATE_RANGES: readonly [number, number][] = [
-  [0x0a000000, 8],
-  [0xac100000, 12],
-  [0xc0a80000, 16],
-];
-
-/** Bloc CIDR IPv4 privé, d'au plus /8, inclus dans une plage RFC 1918. */
-function isPrivateCidr(value: string): boolean {
-  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(value);
-  if (match === null) return false;
-  const [a, b, c, d, bits] = match.slice(1).map(Number) as [number, number, number, number, number];
-  if (![a, b, c, d].every((n) => n <= 255) || bits < 8 || bits > 32) return false;
-  const address = ((a << 24) | (b << 16) | (c << 8) | d) >>> 0;
-  return PRIVATE_RANGES.some(([base, prefix]) => {
-    if (bits < prefix) return false;
-    const mask = (0xffffffff << (32 - prefix)) >>> 0;
-    return (address & mask) >>> 0 === base;
-  });
-}
 
 /** Chemin absolu déjà normalisé, autre que la racine. */
 function isSafeAbsolute(value: string): boolean {
@@ -86,7 +67,7 @@ const schema = z.strictObject({
       error: 'les secrets ne doivent ni contenir ni être dans le dossier de données',
     }),
   trustedProxies: z.array(
-    z.string().refine(isPrivateCidr, 'bloc CIDR privé (RFC 1918) d’au plus /8 attendu'),
+    z.string().refine(isPrivateIpv4Cidr, 'bloc CIDR privé (RFC 1918) d’au plus /8 attendu'),
   ),
   uid: z.number().int().min(1, 'utilisateur non-root attendu'),
   gid: z.number().int().min(1, 'groupe non-root attendu'),

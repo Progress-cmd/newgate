@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { AUTHZ_MIGRATIONS_DIR } from '@newgate/module-authz';
 import { createS3BlobStorage, DRIVE_MIGRATIONS_DIR } from '@newgate/module-drive';
 import { IDENTITY_MIGRATIONS_DIR } from '@newgate/module-identity';
@@ -109,11 +109,16 @@ async function call(
   who: Who | null,
   method: Method,
   url: string,
-  extra: { json?: unknown; payload?: Buffer; headers?: Record<string, string> } = {},
+  extra: {
+    json?: unknown;
+    payload?: Buffer | Readable;
+    headers?: Record<string, string>;
+    target?: FastifyInstance;
+  } = {},
 ) {
   const headers: Record<string, string> = { ...extra.headers };
   if (who !== null) headers.authorization = `Bearer ${await token(who)}`;
-  const res = await app.inject({
+  const res = await (extra.target ?? app).inject({
     method,
     url: `/api/v1${url}`,
     headers,
@@ -434,5 +439,143 @@ describe('readiness', () => {
       await other.close();
       lonely.close();
     }
+  });
+});
+
+describe('drive routes: limits (D-51)', () => {
+  let limited: FastifyInstance;
+  const fresh = (): Who => ({ sub: newId(), tenant: A, email: `${newId()}@acme.test` });
+
+  beforeAll(async () => {
+    limited = await buildCoreApp({
+      modules,
+      verifier,
+      logger,
+      limits: {
+        perIpPerMinute: 10_000,
+        drive: {
+          uploadsPerMinute: 3,
+          ticketsPerMinute: 2,
+          ensureFoldersPerMinute: 2,
+          transfersGlobal: 3,
+          transfersPerUser: 2,
+          minimumRate: { bytes: 1024, windowMs: 1000 },
+        },
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await limited.close();
+  });
+
+  const on = (who: Who, method: Method, url: string, json?: unknown) =>
+    call(who, method, url, { target: limited, ...(json === undefined ? {} : { json }) });
+
+  async function session(who: Who, size: number): Promise<string> {
+    const root = (await on(who, 'GET', '/drive/root')).json.nodeId as string;
+    const { res, json } = await on(who, 'POST', '/drive/uploads', {
+      parentId: root,
+      name: `${newId()}.bin`,
+      sizeBytes: size,
+    });
+    if (res.statusCode !== 201) throw new Error(`session refusée : ${res.body}`);
+    return json.uploadId as string;
+  }
+
+  /** Un envoi de contenu qui reste ouvert : `finish` l'achève avec le reste des octets. */
+  function openTransfer(who: Who, uploadId: string, size: number) {
+    const stream = new PassThrough();
+    stream.write(Buffer.alloc(1));
+    const pending = call(who, 'PUT', `/drive/uploads/${uploadId}/content`, {
+      target: limited,
+      payload: stream,
+      headers: { 'content-type': 'application/octet-stream', 'content-length': String(size) },
+    });
+    return {
+      pending,
+      finish: () => {
+        stream.end(Buffer.alloc(size - 1));
+      },
+    };
+  }
+
+  it('limits upload sessions per user, not across users', async () => {
+    const erin = fresh();
+    const root = (await on(erin, 'GET', '/drive/root')).json.nodeId as string;
+    const start = () =>
+      on(erin, 'POST', '/drive/uploads', { parentId: root, name: newId(), sizeBytes: 1 });
+    for (let i = 0; i < 3; i += 1) expect((await start()).res.statusCode).toBe(201);
+    const refused = await start();
+    expect(refused.res.statusCode).toBe(429);
+    expect(refused.json.type).toBe('/problems/rate-limited');
+    expect(refused.res.headers['retry-after']).toMatch(/^[1-9][0-9]*$/);
+    expect((await session(fresh(), 1)).length).toBeGreaterThan(0);
+  });
+
+  it('limits download tickets and folder batches per user', async () => {
+    const fay = fresh();
+    const root = (await on(fay, 'GET', '/drive/root')).json.nodeId as string;
+    const ensure = () => on(fay, 'POST', '/drive/folders/ensure', { parentId: root, paths: ['a'] });
+    expect((await ensure()).res.statusCode).toBeLessThan(300);
+    expect((await ensure()).res.statusCode).toBeLessThan(300);
+    expect((await ensure()).res.statusCode).toBe(429);
+    const file = await uploadVia(fay, root, 't.txt', Buffer.from('t'));
+    const issue = () => on(fay, 'POST', `/drive/nodes/${file.json.nodeId as string}/download`);
+    expect((await issue()).res.statusCode).toBe(200);
+    expect((await issue()).res.statusCode).toBe(200);
+    expect((await issue()).res.statusCode).toBe(429);
+  });
+
+  it('bounds concurrent transfers per user (429) and on the instance (503)', async () => {
+    const gil = fresh();
+    const hal = fresh();
+    const size = 4096;
+    const [s1, s2, s3, s4] = await Promise.all([
+      session(gil, size),
+      session(gil, size),
+      session(gil, size),
+      session(hal, size),
+    ]);
+    const t1 = openTransfer(gil, s1, size);
+    const t2 = openTransfer(gil, s2, size);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const third = await call(gil, 'PUT', `/drive/uploads/${s3}/content`, {
+      target: limited,
+      payload: Buffer.alloc(size),
+      headers: { 'content-type': 'application/octet-stream' },
+    });
+    expect(third.res.statusCode).toBe(429);
+    expect(third.json.type).toBe('/problems/too-many-transfers');
+    const t4 = openTransfer(hal, s4, size);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const ivy = fresh();
+    const s5 = await session(ivy, 1);
+    const full = await call(ivy, 'PUT', `/drive/uploads/${s5}/content`, {
+      target: limited,
+      payload: Buffer.alloc(1),
+      headers: { 'content-type': 'application/octet-stream' },
+    });
+    expect(full.res.statusCode).toBe(503);
+    expect(full.res.headers['retry-after']).toBe('5');
+    for (const t of [t1, t2, t4]) t.finish();
+    for (const t of [t1, t2, t4]) expect((await t.pending).res.statusCode).toBe(201);
+    const again = await call(gil, 'PUT', `/drive/uploads/${s3}/content`, {
+      target: limited,
+      payload: Buffer.alloc(size),
+      headers: { 'content-type': 'application/octet-stream' },
+    });
+    expect(again.res.statusCode).toBe(201);
+  });
+
+  it('cuts an upload slower than the minimum rate and frees the reservation', async () => {
+    const jay = fresh();
+    const before = (await on(jay, 'GET', '/drive/usage')).json.reservedBytes as number;
+    const uploadId = await session(jay, 4096);
+    const stalled = openTransfer(jay, uploadId, 4096);
+    const { res, json } = await stalled.pending;
+    expect(res.statusCode).toBe(408);
+    expect(json.type).toBe('/problems/transfer-too-slow');
+    expect((await on(jay, 'GET', '/drive/usage')).json.reservedBytes).toBe(before);
   });
 });

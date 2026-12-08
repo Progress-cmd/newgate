@@ -3,6 +3,7 @@ import { type AuthzApi, createAuthzModule } from '@newgate/module-authz';
 import {
   createDriveModule,
   type DriveApi,
+  type DriveLimits,
   registerDriveRoutes,
   type S3BlobStorage,
 } from '@newgate/module-drive';
@@ -83,7 +84,11 @@ export function composeModules(
 }
 
 /** Monte les routes HTTP des modules activés (dans le contexte authentifié /api/v1). */
-export function registerModuleRoutes(api: AnyFastifyInstance, modules: CoreModules): void {
+export function registerModuleRoutes(
+  api: AnyFastifyInstance,
+  modules: CoreModules,
+  driveLimits?: Partial<DriveLimits>,
+): void {
   if (modules.identity !== undefined && modules.tenancy !== undefined) {
     registerIdentityRoutes(api, { identity: modules.identity, tenancy: modules.tenancy });
   }
@@ -96,6 +101,7 @@ export function registerModuleRoutes(api: AnyFastifyInstance, modules: CoreModul
       drive: modules.drive,
       identity: modules.identity,
       tenancy: modules.tenancy,
+      ...(driveLimits === undefined ? {} : { limits: driveLimits }),
     });
   }
 }

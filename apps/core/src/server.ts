@@ -46,7 +46,12 @@ export async function startCore(
     storage?.close();
   };
   try {
-    const app = await buildCoreApp({ modules, verifier, logger });
+    const app = await buildCoreApp({
+      modules,
+      verifier,
+      logger,
+      trustedProxies: config.trustedProxies,
+    });
     await app.listen({ host: config.http.host, port: config.http.port });
     const address = app.server.address();
     const port = typeof address === 'object' && address !== null ? address.port : config.http.port;

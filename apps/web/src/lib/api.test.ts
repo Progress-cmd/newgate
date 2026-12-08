@@ -132,6 +132,26 @@ describe('api client', () => {
     expect((error as Error).message).not.toContain('détail interne');
   });
 
+  it('keeps the Retry-After delay of a refusal, in seconds (D-51)', async () => {
+    const limited = problem(429, 'rate-limited');
+    limited.headers.set('retry-after', '7');
+    const fetch = vi.fn(() => Promise.resolve(limited));
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    const error: unknown = await api.getMe().catch((e: unknown) => e);
+    expect(error).toMatchObject({ status: 429, type: '/problems/rate-limited', retryAfter: 7 });
+  });
+
+  it('ignores a Retry-After that is not a small number of seconds', async () => {
+    for (const value of ['Wed, 21 Oct 2026 07:28:00 GMT', '-1', '99999', '1.5', '']) {
+      const limited = problem(429, 'rate-limited');
+      limited.headers.set('retry-after', value);
+      const fetch = vi.fn(() => Promise.resolve(limited));
+      const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+      const error: unknown = await api.getMe().catch((e: unknown) => e);
+      expect((error as ApiError).retryAfter).toBeUndefined();
+    }
+  });
+
   it('maps an unexpected problem type or body to a generic type', async () => {
     const fetch = vi
       .fn<() => Promise<Response>>()

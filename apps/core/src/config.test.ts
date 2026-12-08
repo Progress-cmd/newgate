@@ -67,6 +67,7 @@ describe('loadCoreConfig', () => {
       },
       oidc: { issuer: ISSUER, audience: 'newgate-api' },
       http: { host: '127.0.0.1', port: 3000 },
+      trustedProxies: [],
       logLevel: 'info',
       drive: {
         storage: {
@@ -119,5 +120,19 @@ describe('loadCoreConfig', () => {
       NEWGATE_HTTP_HOST: '0.0.0.0',
     });
     expect(config.http).toEqual({ host: '0.0.0.0', port: 0 });
+  });
+
+  it('reads the trusted proxies as a comma-separated list of CIDR blocks', () => {
+    const base = { ...URLS, ...S3, NEWGATE_OIDC_ISSUER: ISSUER };
+    expect(
+      loadCoreConfig({ ...base, NEWGATE_TRUSTED_PROXIES: '172.18.0.0/16, 10.0.0.0/8' })
+        .trustedProxies,
+    ).toEqual(['172.18.0.0/16', '10.0.0.0/8']);
+    expect(keysOf(() => loadCoreConfig({ ...base, NEWGATE_TRUSTED_PROXIES: '0.0.0.0/0' }))).toEqual(
+      ['NEWGATE_TRUSTED_PROXIES'],
+    );
+    expect(keysOf(() => loadCoreConfig({ ...base, NEWGATE_TRUSTED_PROXIES: 'edge' }))).toEqual([
+      'NEWGATE_TRUSTED_PROXIES',
+    ]);
   });
 });

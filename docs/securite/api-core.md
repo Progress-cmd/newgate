@@ -47,6 +47,12 @@ Le refus est toujours la même réponse : 401, `WWW-Authenticate: Bearer realm="
   - validation : chemin et code de chaque problème, jamais la valeur reçue ;
   - erreurs de protocole (JSON invalide, type de contenu, corps trop gros) : titre générique ;
   - erreur inattendue : 500 sans message ni pile ; le journal garde le nom de l'erreur et l'identifiant de requête.
+- **Limitation de débit (D-51).**
+  - Par adresse IP, sur toutes les requêtes sauf les sondes de santé : 1 200 requêtes par minute (`@fastify/rate-limit`, compteurs en mémoire, une seule instance de `core`). Le contrôle est un hook `onRequest` de la racine : il passe avant l'authentification, et compte aussi les 401 et les routes inconnues. Une IPv6 est regroupée par /64, une IPv4 écrite `::ffff:a.b.c.d` est ramenée à l'IPv4. 100 000 compteurs gardés, pour qu'une rotation d'adresses n'en évince pas. Au-delà : 429 `rate-limited` avec `Retry-After`, sans en-têtes `X-RateLimit-*`.
+  - L'adresse vient de `X-Forwarded-For` seulement si la connexion arrive d'un proxy déclaré (`NEWGATE_TRUSTED_PROXIES`, plages privées en CIDR) ; sinon `trustProxy` reste désactivé et l'en-tête est ignoré.
+  - Par utilisateur (tenant et sujet) sur les routes coûteuses du drive : voir `docs/securite/drive.md`.
+  - Une réponse envoyée avant la fin du corps de la requête (refus 401, 404, 429, 503…) porte `connection: close` : Node ne lit pas le reste du corps.
+  - L'interface réessaie un refus 429 ou 503 qui annonce `Retry-After` (5 nouveaux essais au plus), puis affiche un message traduit.
 - L'identifiant de requête est généré par `core` (UUIDv7), jamais repris du client, et renvoyé dans `x-request-id`.
 - `cache-control: no-store` sur toutes les réponses de `/api/v1`.
 
@@ -67,8 +73,9 @@ Le refus est toujours la même réponse : 401, `WWW-Authenticate: Bearer realm="
 
 | # | Point | Gravité | Traitement prévu |
 |---|---|---|---|
-| A1 | Pas de limitation de débit sur l'API (ni par IP ni par compte). | Moyen | Avant toute exposition publique : phase de déploiement (la 0.6 n'expose aucun service, D-41), au niveau du Caddy de bord ou de `core`. |
+| A1 | ~~Pas de limitation de débit sur l'API (ni par IP ni par compte).~~ | Moyen | **Traité (phase 1.2, D-51)** : limite par IP dans `core`, limites par utilisateur sur le drive (voir « Routes »). Compteurs en mémoire : à partager (Valkey) le jour où `core` aura plusieurs instances. |
 | A2 | Un gestionnaire en échec permanent est retenté sans fin (journal `error` après 10 tentatives) ; pas de file des événements en échec. | Faible | Avec le premier gestionnaire réel (D-36). |
 | A3 | Un changement d'e-mail ou de nom dans Keycloak n'est pas répercuté dans `identity`. | Faible | Synchronisation (SCIM ou à la connexion) en phase 1. |
 | A4 | Une panne de Keycloak (JWKS inaccessible) donne des 401 plutôt qu'un 503. | Faible | À distinguer quand l'observabilité arrive (après la phase 0). |
+| A6 | Corps JSON envoyés très lentement : `requestTimeout` est désactivé pour les téléversements, un corps de 1 Mio peut tenir une connexion jusqu'au délai de Traefik. Pas de journal des refus 429 et 503. `NEWGATE_TRUSTED_PROXIES` vide derrière un proxy : tous les clients partagent la même IP. | Moyen | Avant l'ouverture publique : délai court sur les corps hors route de contenu, journal des refus (sans IP en clair), avertissement au démarrage. |
 | A5 | `core` en dev écoute en HTTP sur `127.0.0.1:3000`, sans Caddy. | Faible (dev) | Routage `https://newgate.localhost/api/*` en 0.5. |
