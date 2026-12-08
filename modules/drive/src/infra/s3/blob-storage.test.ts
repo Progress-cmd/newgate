@@ -90,9 +90,7 @@ describe('S3 client against a silent server', () => {
     stop = s3.stop;
     const store = storage(s3.endpoint);
     const { body } = await store.get('t/x/drive/y');
-    const read = (async () => {
-      for await (const chunk of body) void chunk;
-    })();
+    const read = new Response(body).arrayBuffer();
     await expect(read).rejects.toThrow();
     store.close();
   });
