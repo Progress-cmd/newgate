@@ -1,0 +1,104 @@
+# Sécurité du module `drive`
+
+> Phase 1.1 (`modules/drive`, routes `/api/v1/drive` dans `core`, effacement par `apps/worker`, appli `apps/web/src/apps/drive`). Décisions D-23, D-33, D-35, D-38, D-42 à D-48. Modèle STRIDE rédigé avec l'agent `securite` avant la tâche 2. Mise à jour : 2026-12-08.
+
+## Ce qu'on protège
+
+- **Les contenus et les métadonnées** (noms, arborescence, tailles, dates). En 1.1, seul le propriétaire les voit : ni un autre tenant, ni un autre utilisateur du même tenant.
+- **L'origine de l'interface.** Un fichier téléversé ne doit jamais s'y exécuter. Les jetons vivent dans la mémoire de la page (D-38), et un script de même origine pourrait aussi en obtenir un par l'iframe de restauration `prompt=none`.
+- **La disponibilité.** Un seul compte ne doit pas pouvoir épuiser le quota du tenant, les connexions ou la mémoire de `core`, la base ou S3.
+- **La cohérence.** `used_bytes = Σ blobs.size_bytes` ; aucun objet S3 sans ligne, aucune ligne sans objet.
+
+## Usurpation (S)
+
+| Menace | Parade | Preuve |
+|---|---|---|
+| Appel sans jeton, ou avec le jeton d'un autre tenant | Toute route `drive` exige un jeton (D-35), sauf `GET /downloads/{ticket}`. Le tenant vient du jeton uniquement. Pas de CSRF possible : jeton `Bearer`, aucun cookie. | Tâche 6 : chaque route → 401 sans jeton, 404 avec un jeton du tenant B |
+| Compte désactivé dans `identity` dont le jeton reste valide | `resolveActor` passe par `identity.ensureUser`. Un compte `disabled` reçoit 403 sur toutes les routes ; le statut est revérifié au retrait d'un ticket et à la finalisation d'un téléversement. | Tâche 6 : compte désactivé → 403 sur chaque route. Tâche 4 : ticket émis, puis compte désactivé → 404 |
+| Ticket deviné ou forgé | 32 octets du CSPRNG (256 bits). Seule l'empreinte SHA-256 de la chaîne complète (préfixe de tenant compris) est stockée. Format vérifié par une expression régulière avant toute requête. Validité de 5 minutes. | Tâche 4 : ticket falsifié, expiré, ou préfixé par un autre tenant → 404 ; ticket en clair absent de la base |
+| Ticket transmis à un tiers (le `GET` est public) | Ticket lié à (tenant, utilisateur, nœud, blob). Au retrait : compte actif, nœud vivant et `checkAny(viewer)` revérifiés. Nombre de requêtes par ticket borné (D2). | Tâche 4 : fichier mis à la corbeille après l'émission → 404 ; 33e requête → 404 |
+
+## Altération (T)
+
+| Menace | Parade | Preuve |
+|---|---|---|
+| Cycle dans l'arbre par deux déplacements croisés simultanés | Verrou consultatif par racine ; entre deux racines, les deux verrous sont pris dans l'ordre des identifiants. Cycle et profondeur sont vérifiés dans la même transaction. | Tâche 2 : A dans B et B dans A en parallèle → un seul réussit |
+| **Contournement de RLS par clé étrangère.** Un `parent_id`, `root_id`, `blob_id` ou `upload_id` désigne une ligne d'un autre tenant. Les contrôles d'intégrité référentielle de Postgres ignorent RLS : une clé étrangère simple accepterait la référence et servirait d'oracle d'existence. | Clés étrangères composites `(tenant_id, x) → (tenant_id, id)` partout. Le parent est d'abord lu sous RLS (404 avant toute écriture). Tout index unique commence par `tenant_id`. Aucune déduplication par SHA-256 (D-23). | Tâche 2 : insertion directe d'un `parent_id` du tenant B refusée par Postgres. Test de catalogue : chaque clé étrangère et chaque index unique du schéma `drive` commence par `tenant_id`. |
+| Flux mensonger : plus long ou plus court que la taille annoncée, ou `chunked` sans `Content-Length` | `Content-Length` exigé (411) et égal à la taille réservée. Octets comptés en flux, `abort` dès le dépassement. Taille finale différente → 400 `upload-size-mismatch`, avec un nettoyage identique. Le SHA-256 est calculé par le serveur, jamais reçu du client. | Tâche 3 : flux trop long ou trop court → rien dans S3, réservation libérée. Tâche 6 : 411. |
+| Session de téléversement d'un autre tenant ou d'un autre utilisateur, ou session finalisée deux fois | Session lue sous RLS et liée à l'utilisateur. Elle est réclamée une seule fois en transaction (`pending` → `receiving`). | Tâche 3. Tâche 6 : deux `PUT` simultanés → un seul 2xx, l'autre 409 `upload-not-pending` |
+| Clé S3 dérivée du nom (`../`) | Une seule fonction, `blobKey(tenant, blob)`, et des UUID uniquement | Tâche 3 |
+| Chemins relatifs du téléversement de dossier (`a/../../b`) | Chaque segment passe par `normalizeName` (`.` et `..` refusés). Aucune extraction côté serveur. | Tâche 1 ; tâche 2 : `ensureFolders` avec `..` → 400 |
+
+## Répudiation (R)
+
+- Le module `audit` n'existe pas encore. Création, suppression, vidage de la corbeille et émission de ticket ne laissent qu'une trace technique, réduite aux identifiants, sans nom de fichier (D8).
+
+## Divulgation (I)
+
+| Menace | Parade | Preuve |
+|---|---|---|
+| Énumération d'identifiants | UUIDv7 (74 bits aléatoires). Un nœud inexistant, d'un autre tenant ou d'un autre utilisateur donne la même 404 `not-found`, avec le même corps (hors `x-request-id`). `name-taken` n'est renvoyé que dans un dossier où l'on a `editor`. | Tâche 6 : les trois réponses comparées octet pour octet. E2E : Bob colle l'URL d'un dossier d'Alice → « introuvable » |
+| **Contenu actif servi dans l'origine** (HTML, SVG, XHTML, XML avec XSLT, PDF avec JavaScript) : un script de même origine pourrait voler les jetons | Le type n'est jamais déduit du nom ou du contenu, ni repris du client. Toujours : `application/octet-stream`, `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `CSP: sandbox; default-src 'none'; frame-ancestors 'none'`, `CORP: same-origin`. Les mêmes en-têtes sur 404, 416 et `HEAD`. | Tâche 4 : en-têtes exacts pour `page.html`, `image.svg`, `a.xhtml`, `doc.pdf`, jamais `text/html`. E2E : naviguer vers le ticket d'un HTML n'exécute rien |
+| Fuite du ticket : journaux de `core` et de Caddy, `Referer`, historique, liste des téléchargements | Chemin masqué dans le journal de requêtes de `core` (sérialiseur de `req.url`) et dans celui de Caddy (filtre), aussi sur 404, 416 et 500. `Referrer-Policy: no-referrer`. Une réponse en pièce jointe ne devient pas une page, donc n'émet aucun `Referer`. La liste des téléchargements du navigateur reste un risque résiduel, borné à 5 minutes. | Tâche 6 : journaux capturés sans ticket pour 200, 206, 404 et 416. `dev:infra:check` lit le journal de Caddy. |
+| Identifiant de tenant dans l'URL du ticket | Non secret, accepté pour un usage authentifié. Il n'apparaîtra jamais dans un lien public (1.9). | — |
+| Erreurs et secrets | RFC 9457 sans valeur reçue ; seule la `rule` de `InvalidNameError` est exposée. Secrets S3 masqués ; une erreur de configuration ne cite aucune valeur. | Tâches 5 et 6 |
+| Oracle temporel : une 404 « autre tenant » est plus rapide qu'une 404 « sans droit » (appel à `authz`) | Il ne révèle que l'existence d'un UUID déjà connu de l'attaquant. Risque accepté. | — |
+
+## Déni de service (D)
+
+| Menace | Parade | Preuve |
+|---|---|---|
+| Dépassement du quota par des téléversements simultanés | Réservation atomique `used + reserved + s ≤ limite` ; la corbeille est comptée | Tâche 3 : 20 réservations simultanées ; invariant `used = Σ blobs` après chaque test |
+| Réservations fantômes : `POST /uploads` en boucle sans transfert, qui bloquent 24 h le quota de tout le tenant | Plafond de sessions en attente par utilisateur ; une session sans premier octet expire plus tôt (D3) | Tâche 3, test à ajouter : 101e session en attente → 429 |
+| Épuisement des connexions et de la mémoire de `core` : téléversements lents (slowloris) ou trop nombreux | Délai long sur la seule route de contenu, avec un débit minimal (coupure sous ce seuil). Sémaphore global des transferts (503 et `Retry-After` au-delà). Mémoire bornée à `queueSize × partSize` par transfert. `request_body max_size` dans Caddy ; 1 Mio et 415 sur les autres routes. | Tâche 6 : un téléversement lent réussit ; un transfert de plus que le sémaphore → 503 ; 415 hors de la route de contenu |
+| Arborescence profonde | 64 niveaux ; CTE bornées | Tâche 2 : profondeur 65 → 409 `depth-limit` |
+| Arborescence large, nombre de nœuds (dossiers vides et fichiers de 0 octet ne pèsent rien dans le quota) | Pagination par 200 ; `ensureFolders` limité à 500 chemins ; suffixe `(n)` borné (1 000 essais, puis `name-taken`) ; vidage de la corbeille par lots ; événements de 500 `blobIds` au plus. Le nombre de nœuds n'a pas de plafond (D5). | Tâches 2 et 5 |
+| Tickets en masse : la table grossit, la bande passante S3 est consommée | Purge des tickets expirés ; une seule plage par requête (plusieurs → 200) ; plafonds d'émission et de requêtes (D2) | Tâche 1 (`range.test.ts`), tâche 4 |
+
+## Élévation de privilèges (E)
+
+| Menace | Parade | Preuve |
+|---|---|---|
+| Agir sur le nœud d'autrui | Chaîne des ancêtres calculée par `parent_id` sous RLS, dans la transaction, puis `authz.checkAny`. Une chaîne de plus de 64 nœuds ou sans racine donne un refus (404), jamais une 500. | Tâche 2 : Carol et Bob → 404 sur chaque opération ; chaîne corrompue → 404 |
+| Deux sources de vérité pour l'arbre | Aucune relation `parent` sur `drive_node` dans `authz` | Tâche 2 : comptage à 0 en fin de suite |
+| Déplacer ou restaurer vers le dossier d'autrui | `editor` exigé sur la source et sur la destination. Une restauration revérifie le droit sur le parent d'origine ; à défaut, le nœud revient à la racine de son propriétaire. | Tâche 2 : Alice vers un dossier de Carol → 404, aucune ligne modifiée |
+| Descendant d'un dossier à la corbeille atteint par son identifiant | 404 hors des routes de corbeille | Tâche 2 |
+| Racine sans propriétaire après une panne entre `drive` et `authz` | `getRoot` réécrit la relation `owner` de façon idempotente, d'après le propriétaire enregistré de la racine, jamais d'après l'acteur | Tâche 2 : relation supprimée, puis `getRoot` → réparée pour le seul propriétaire |
+| Rôle `ng_drive` | Limité au schéma `drive`, RLS forcée | `assertRlsCoverage('drive')` |
+
+## Noms piégés
+
+| Menace | Parade | Preuve |
+|---|---|---|
+| Noms Windows interdits, noms de périphérique, point ou espace final | Règles de D-44 | `names.test.ts` |
+| Doublons visuels par NFD/NFC ou par la casse | NFC et `name_key` en minuscules | `names.test.ts`, tâche 2 |
+| UTF-16 mal formé (surrogate isolé) : 500 de Postgres, ou U+FFFD qui fait différer le nom servi du nom stocké | Classe `\p{Cs}` (surrogate isolé), sinon `invalid-name` (fait en tâche 1) | `names.test.ts` : `'a\uD800'` refusé |
+| DEL et contrôles C1 (U+007F à U+009F) | Refusés (fait en tâche 1) | `names.test.ts` |
+| Inversion bidirectionnelle : `facture` + U+202E + `fdp.exe` s'affiche « facture exe.pdf » | Refuser U+202A à U+202E et U+2066 à U+2069 ; garder LRM et RLM, utiles en arabe et en hébreu. Affichage en `<bdi>`, extension isolée. | `names.test.ts` ; test du composant `file-list` |
+| Homoglyphes, caractères invisibles (U+200B, U+FEFF) | Sans portée tant que le propriétaire est seul à voir ses fichiers (D6) | — |
+| Injection dans l'en-tête `Content-Disposition` | Repli ASCII, `filename*` selon RFC 8187, jamais de CR ni de LF | `content-disposition.test.ts` |
+
+## Risque accepté : pas d'antivirus avant la 1.3
+
+Le risque est borné de la façon suivante :
+- En 1.1, seul le propriétaire télécharge ses fichiers : pas de partage (1.8), pas de lien public (1.9). Un maliciel ne revient qu'à celui qui l'a déposé.
+- Le serveur n'interprète aucun contenu : pas d'aperçu avant la 1.7, pas d'extraction. Tout est servi en `octet-stream`, en pièce jointe.
+- Le seul vecteur résiduel est le ticket transmis à un tiers, borné par D2 et par la revérification au retrait.
+
+Conditions :
+- La 1.8 et la 1.9 ne sortent pas avant la 1.3.
+- Aucun déploiement n'est ouvert à des tiers avant la 1.3 : la VM de la 1.2 reste privée.
+- Les fichiers déposés avant la 1.3 sont analysés après coup (D7).
+
+## Points ouverts
+
+| # | Point | Gravité | Traitement prévu |
+|---|---|---|---|
+| D1 | Objets S3 orphelins : panne entre `CompleteMultipartUpload` et la transaction de finalisation, ou multipart abandonné par un `core` arrêté. En 1.1, la clé est enregistrée avant le transfert, et l'expiration publie `drive.blobs.discarded` (`DeleteObject` et `AbortMultipartUpload`). | Moyen | Réconciliation périodique (préfixe `t/{tenant}/drive/` comparé à `blobs`) et règle de cycle de vie S3 si SeaweedFS la permet : 1.3 (tâches planifiées) |
+| D2 | Le ticket est un lien public de 5 minutes : plafond de requêtes par ticket (1.1), plafond d'émission par utilisateur, purge des expirés. Domaine de téléchargement séparé de l'origine de l'interface. | Moyen | Plafond de requêtes en 1.1 (tâche 4) ; émission et purge en 1.3 ; domaine séparé avant l'ouverture publique |
+| D3 | Réservations fantômes qui bloquent le quota du tenant : plafond de sessions en attente par utilisateur, expiration à 1 h sans premier octet | Moyen | 1.1, tâche 3 (à ajouter au plan) |
+| D4 | Pas de limitation de débit sur les routes `drive`, dont `POST /uploads` et l'émission de tickets (suite de A1) | Moyen | 1.2 |
+| D5 | Nombre de nœuds sans plafond : les dossiers vides et les fichiers de 0 octet échappent au quota | Moyen | Droit d'usage `maxNodes`, ou coût forfaitaire par nœud dans le quota : 1.3 |
+| D6 | Homoglyphes et caractères invisibles, une fois les noms visibles d'autrui | Faible | 1.8 : alerte à l'affichage (UTS #39), sans refus |
+| D7 | Antivirus absent ; analyse après coup des fichiers déposés avant son arrivée | Élevé (borné ci-dessus) | 1.3 |
+| D8 | Pas de journal d'audit des actions sur les fichiers ni de l'émission de tickets | Moyen | Module `audit`, avant le premier utilisateur externe |
