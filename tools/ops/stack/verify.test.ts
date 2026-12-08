@@ -54,6 +54,23 @@ describe('verifyImages', () => {
     }
   });
 
+  it('binds each signature to the commit, pushed on main (no rollback to an older signed image)', async () => {
+    const { runner, calls } = fakeRunner();
+    await verifyImages({ instance, commit: COMMIT, runner });
+    for (const call of calls.filter((c) => c.includes('verify') || c.includes('verify-attestation'))) {
+      expect(call).toEqual(
+        expect.arrayContaining([
+          '--certificate-github-workflow-sha',
+          COMMIT,
+          '--certificate-github-workflow-trigger',
+          'push',
+          '--certificate-github-workflow-ref',
+          'refs/heads/main',
+        ]),
+      );
+    }
+  });
+
   it('refuses a tag that does not resolve to a digest', async () => {
     const runner: CommandRunner = () =>
       Promise.resolve({ code: 0, stdout: '"latest"', stderr: '' });

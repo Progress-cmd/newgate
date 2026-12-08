@@ -21,6 +21,7 @@ const files = renderStack(
 );
 
 interface Service {
+  depends_on?: Record<string, { condition: string }>;
   image: string;
   container_name?: string;
   restart?: string;
@@ -135,13 +136,19 @@ describe('compose.yaml', () => {
     ]);
   });
 
-  it('keeps the databases on an internal network, and joins the external edge', () => {
-    expect(compose.networks.internal).toMatchObject({ internal: true });
+  it('splits internal networks: Keycloak never reaches the storage, nothing internal is routed', () => {
+    expect(compose.networks.db).toMatchObject({ internal: true });
+    expect(compose.networks.storage).toMatchObject({ internal: true });
     expect(compose.networks.edge).toEqual({ external: true, name: instance.traefik.network });
-    expect(compose.services.postgres?.networks).toEqual(['internal']);
-    expect(compose.services.seaweedfs?.networks).toEqual(['internal']);
-    expect(compose.services.worker?.networks).toEqual(['internal']);
+    expect(compose.services.postgres?.networks).toEqual(['db']);
+    expect(compose.services.seaweedfs?.networks).toEqual(['storage']);
+    expect(compose.services.keycloak?.networks).toEqual(['db', 'edge']);
+    expect(compose.services.core?.networks).toEqual(['db', 'storage', 'edge']);
+    expect(compose.services.worker?.networks).toEqual(['db', 'storage']);
+    expect(compose.services.admin?.networks).toEqual(['db', 'storage']);
     expect(compose.services.web?.networks).toEqual(['edge']);
+    const keycloak = new Set(compose.services.keycloak?.networks);
+    expect(compose.services.seaweedfs?.networks?.some((n) => keycloak.has(n))).toBe(false);
   });
 
   it('holds no secret value', () => {
@@ -158,6 +165,37 @@ describe('compose.yaml', () => {
     }
   });
 
+  it('starts core after Keycloak, discovering it on the internal network', () => {
+    expect(compose.services.core?.depends_on).toMatchObject({ keycloak: { condition: 'service_healthy' } });
+    expect(compose.services.core?.environment?.NEWGATE_OIDC_DISCOVERY_BASE).toBe(
+      'http://keycloak:8080/realms/newgate',
+    );
+    expect(compose.services.keycloak?.environment).toMatchObject({
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: 'true',
+      KC_DB_POOL_MAX_SIZE: '20',
+    });
+  });
+
+  it('lets the server backup dump Postgres through its local socket', () => {
+    // pg_dumpall par docker exec, sans mot de passe : socket locale en trust, réseau en SCRAM.
+    expect(compose.services.postgres?.environment?.POSTGRES_INITDB_ARGS).toBe(
+      '--auth-host=scram-sha-256',
+    );
+  });
+
+  it('exposes only the S3 API of SeaweedFS, the other components on loopback', () => {
+    expect(compose.services.seaweedfs?.command).toEqual(
+      expect.arrayContaining([
+        '-ip=127.0.0.1',
+        '-ip.bind=127.0.0.1',
+        '-s3.ip.bind=0.0.0.0',
+        '-s3.port.iceberg=0',
+        '-s3.port.lance=0',
+      ]),
+    );
+    expect(compose.services.seaweedfs?.command).not.toContain('-ip.bind=0.0.0.0');
+  });
+
   it('configures core behind the proxy, and Keycloak for production', () => {
     expect(compose.services.core?.environment?.NEWGATE_TRUSTED_PROXIES).toBe('172.18.0.0/16');
     expect(compose.services.core?.environment?.NEWGATE_OIDC_ISSUER).toBe(
@@ -171,7 +209,15 @@ describe('compose.yaml', () => {
       KC_PROXY_TRUSTED_ADDRESSES: '172.18.0.0/16',
     });
     expect(kc?.environment?.JAVA_OPTS_KC_HEAP).toMatch(/MaxRAMPercentage=\d+/);
+    expect(kc?.healthcheck).toMatchObject({ start_period: '300s' });
+    // Caddy veut écrire ses données : dans /tmp, le reste du système de fichiers étant en lecture seule.
+    expect(compose.services.web?.environment).toMatchObject({
+      XDG_DATA_HOME: '/tmp/caddy',
+      XDG_CONFIG_HOME: '/tmp/caddy',
+    });
     expect(kc?.environment?.KC_BOOTSTRAP_ADMIN_USERNAME).toBeUndefined();
+    // Console d'administration coupée : joignable par edge sans passer par Traefik sinon.
+    expect(kc?.environment?.KC_FEATURES_DISABLED).toBe('admin');
     expect(compose.services.web?.environment).toMatchObject({
       NEWGATE_OIDC_ISSUER: 'https://newgate-auth.example.org/realms/newgate',
       NEWGATE_OIDC_ORIGIN: 'https://newgate-auth.example.org',
@@ -187,7 +233,8 @@ describe('Traefik routers (profile traefik)', () => {
     expect(labels('core')).toMatchObject({
       'traefik.enable': 'true',
       'traefik.docker.network': 'edge',
-      'traefik.http.routers.newgate-api.rule': 'Host(`newgate.example.org`) && PathPrefix(`/api`)',
+      'traefik.http.routers.newgate-api.rule':
+        'Host(`newgate.example.org`) && (PathPrefix(`/api/`) || Path(`/health/ready`))',
       'traefik.http.routers.newgate-api.observability.accessLogs': 'false',
       'traefik.http.services.newgate-api.loadbalancer.server.port': '3000',
     });
@@ -205,6 +252,7 @@ describe('Traefik routers (profile traefik)', () => {
   });
 
   it('puts every router on the entrypoint, with TLS, TLS 1.3 options and HSTS', () => {
+    // Chaque conteneur définit son propre middleware : un web recréé ne fait pas tomber l'API.
     for (const [service, router] of [
       ['core', 'newgate-api'],
       ['web', 'newgate-web'],
@@ -214,12 +262,10 @@ describe('Traefik routers (profile traefik)', () => {
         [`traefik.http.routers.${router}.entrypoints`]: 'private',
         [`traefik.http.routers.${router}.tls`]: 'true',
         [`traefik.http.routers.${router}.tls.options`]: 'tls13@file',
-        [`traefik.http.routers.${router}.middlewares`]: 'newgate-hsts@docker',
+        [`traefik.http.routers.${router}.middlewares`]: `${router}-hsts@docker`,
+        [`traefik.http.middlewares.${router}-hsts.headers.stsSeconds`]: '15552000',
       });
     }
-    expect(labels('web')).toMatchObject({
-      'traefik.http.middlewares.newgate-hsts.headers.stsSeconds': '15552000',
-    });
     for (const name of ['postgres', 'seaweedfs', 'worker', 'admin']) {
       expect(labels(name)['traefik.enable'] ?? 'false').toBe('false');
     }

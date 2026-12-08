@@ -12,6 +12,8 @@ interface Client {
   standardFlowEnabled?: boolean;
   implicitFlowEnabled?: boolean;
   secret?: string;
+  defaultClientScopes?: string[];
+  fullScopeAllowed?: boolean;
   redirectUris?: string[];
   webOrigins?: string[];
   attributes?: Record<string, string>;
@@ -29,6 +31,19 @@ const realm = JSON.parse(renderRealm(parseInstance(exampleInstance()), loadTempl
     clientRoles?: Record<string, string[]>;
   }[];
   requiredActions?: { alias: string; enabled: boolean; defaultAction: boolean }[];
+  displayName: string;
+  browserFlow?: string;
+  authenticationFlows?: {
+    alias: string;
+    topLevel: boolean;
+    authenticationExecutions: {
+      authenticator?: string;
+      flowAlias?: string;
+      authenticatorFlow: boolean;
+      requirement: string;
+    }[];
+  }[];
+  components: Record<string, { config: Record<string, string[]> }[]>;
 };
 
 describe('realm-prod.json', () => {
@@ -42,9 +57,34 @@ describe('realm-prod.json', () => {
     expect(Number(length)).toBeGreaterThanOrEqual(12);
   });
 
-  it('requires a second factor from every user', () => {
+  it('requires a second factor from every user, at every login', () => {
     const otp = realm.requiredActions?.find((a) => a.alias === 'CONFIGURE_TOTP');
     expect(otp).toMatchObject({ enabled: true, defaultAction: true });
+    // Pas l'OTP conditionnel du flux browser par défaut : supprimer son OTP ne suffit pas à s'en passer.
+    const flows = realm.authenticationFlows ?? [];
+    const browser = flows.find((f) => f.alias === realm.browserFlow);
+    expect(browser?.topLevel).toBe(true);
+    const forms = browser?.authenticationExecutions.find((e) => e.authenticatorFlow);
+    const subflow = flows.find((f) => f.alias === forms?.flowAlias);
+    expect(subflow?.authenticationExecutions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ authenticator: 'auth-username-password-form', requirement: 'REQUIRED' }),
+        expect.objectContaining({ authenticator: 'auth-otp-form', requirement: 'REQUIRED' }),
+      ]),
+    );
+    const all = flows.flatMap((f) => f.authenticationExecutions);
+    expect(all.some((e) => e.requirement === 'CONDITIONAL')).toBe(false);
+  });
+
+  it('names the production realm, and lets only an admin change an e-mail address', () => {
+    expect(realm.displayName).not.toMatch(/dév|dev/i);
+    const profile = JSON.parse(
+      realm.components['org.keycloak.userprofile.UserProfileProvider']?.[0]?.config[
+        'kc.user.profile.config'
+      ]?.[0] ?? '{}',
+    ) as { attributes: { name: string; permissions: { edit: string[] } }[] };
+    const email = profile.attributes.find((a) => a.name === 'email');
+    expect(email?.permissions.edit).toEqual(['admin']);
   });
 
   it('has no direct grant anywhere, nor implicit flow', () => {
@@ -66,6 +106,7 @@ describe('realm-prod.json', () => {
     expect(web?.webOrigins).toEqual(['https://newgate.example.org']);
     expect(web?.attributes?.['post.logout.redirect.uris']).toBe('https://newgate.example.org/*');
     expect(web?.attributes?.['pkce.code.challenge.method']).toBe('S256');
+    expect(web?.fullScopeAllowed).toBe(false);
   });
 
   it('declares newgate-admin as a service account with a secret read from the environment', () => {
@@ -76,9 +117,12 @@ describe('realm-prod.json', () => {
       standardFlowEnabled: false,
       secret: '${NEWGATE_ADMIN_CLIENT_SECRET}',
     });
+    // Keycloak 26.8 : l'API d'administration exige l'audience de la portée kc-admin-api, et les
+    // organisations ont leurs propres rôles.
+    expect(admin?.defaultClientScopes).toEqual(['basic', 'kc-admin-api']);
     const roles = realm.users?.[0]?.clientRoles?.['realm-management'] ?? [];
-    expect(roles).toEqual(expect.arrayContaining(['view-users', 'manage-users']));
-    expect(roles).not.toContain('realm-admin');
-    expect(roles).not.toContain('manage-realm');
+    expect([...roles].sort()).toEqual(
+      ['manage-users', 'query-organizations', 'query-users', 'view-organizations', 'view-users'].sort(),
+    );
   });
 });

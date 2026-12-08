@@ -93,10 +93,12 @@ function composeOf(instance: Instance, release: Release) {
         environment: {
           POSTGRES_USER: 'postgres',
           POSTGRES_DB: 'newgate',
-          POSTGRES_INITDB_ARGS: '--auth-host=scram-sha-256 --auth-local=scram-sha-256',
+          // Réseau en SCRAM ; socket locale en trust, pour pg_dumpall par docker exec (sauvegarde du
+          // serveur) : seul qui entre dans le conteneur l'atteint.
+          POSTGRES_INITDB_ARGS: '--auth-host=scram-sha-256',
         },
         volumes: [`${data}/postgres:/var/lib/postgresql`],
-        networks: ['internal'],
+        networks: ['db'],
         healthcheck: health(['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres']),
       },
       seaweedfs: {
@@ -107,7 +109,13 @@ function composeOf(instance: Instance, release: Release) {
         command: [
           'server',
           '-dir=/data',
-          '-ip.bind=0.0.0.0',
+          // Master, volume et filer n'écoutent que sur la boucle locale : seule l'API S3 (avec
+          // authentification) est joignable par le réseau storage.
+          '-ip=127.0.0.1',
+          '-ip.bind=127.0.0.1',
+          '-s3.ip.bind=0.0.0.0',
+          '-s3.port.iceberg=0',
+          '-s3.port.lance=0',
           '-volume.max=0',
           '-s3',
           '-s3.port=8333',
@@ -117,7 +125,7 @@ function composeOf(instance: Instance, release: Release) {
           `${data}/seaweedfs:/data`,
           `${secretPath(instance, 'newgate-seaweedfs-s3.json')}:/etc/seaweedfs/s3.json:ro`,
         ],
-        networks: ['internal'],
+        networks: ['storage'],
         healthcheck: health(['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:8333/healthz']),
       },
       keycloak: {
@@ -137,10 +145,17 @@ function composeOf(instance: Instance, release: Release) {
           KC_PROXY_HEADERS: 'xforwarded',
           KC_PROXY_TRUSTED_ADDRESSES: proxies,
           KC_HEALTH_ENABLED: 'true',
+          // core découvre le realm par http://keycloak:8080 : les URL de service suivent la requête.
+          KC_HOSTNAME_BACKCHANNEL_DYNAMIC: 'true',
+          KC_DB_POOL_MAX_SIZE: '20',
+          // Console d'administration coupée : Keycloak est joignable par edge sans passer par Traefik.
+          // L'API d'administration reste (kcadm, compte de service newgate-admin).
+          KC_FEATURES_DISABLED: 'admin',
           JAVA_OPTS_KC_HEAP: '-XX:MaxRAMPercentage=65 -XX:InitialRAMPercentage=25',
         },
         volumes: ['./realm-newgate.json:/opt/keycloak/data/import/realm-newgate.json:ro'],
-        networks: ['internal', 'edge'],
+        // Jamais sur storage : SeaweedFS (filer, volumes) n'a pas d'authentification hors de l'API S3.
+        networks: ['db', 'edge'],
         depends_on: { postgres: healthy },
         labels: labels.keycloak,
         healthcheck: health(
@@ -148,7 +163,7 @@ function composeOf(instance: Instance, release: Release) {
             'CMD-SHELL',
             "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3",
           ],
-          '120s',
+          '300s',
         ),
       },
       core: {
@@ -158,14 +173,16 @@ function composeOf(instance: Instance, release: Release) {
         env_file: envFile(instance, 'newgate-core.env'),
         environment: {
           NEWGATE_OIDC_ISSUER: issuer(instance),
+          // Découverte et clés par le réseau interne, sans repasser par Traefik.
+          NEWGATE_OIDC_DISCOVERY_BASE: 'http://keycloak:8080/realms/newgate',
           NEWGATE_HTTP_HOST: '0.0.0.0',
           NEWGATE_HTTP_PORT: '3000',
           NEWGATE_TRUSTED_PROXIES: proxies,
           NEWGATE_LOG_LEVEL: 'info',
           ...s3,
         },
-        networks: ['internal', 'edge'],
-        depends_on: { postgres: healthy, seaweedfs: healthy },
+        networks: ['db', 'storage', 'edge'],
+        depends_on: { postgres: healthy, seaweedfs: healthy, keycloak: healthy },
         labels: labels.core,
         healthcheck: health([
           'CMD',
@@ -180,7 +197,7 @@ function composeOf(instance: Instance, release: Release) {
         restart: 'unless-stopped',
         env_file: envFile(instance, 'newgate-worker.env'),
         environment: { NEWGATE_LOG_LEVEL: 'info', ...s3 },
-        networks: ['internal'],
+        networks: ['db', 'storage'],
         depends_on: { postgres: healthy, seaweedfs: healthy },
         // Le worker n'a pas encore de sonde (pas de port) : vivant tant que son processus l'est.
         healthcheck: health(['CMD-SHELL', 'kill -0 1']),
@@ -194,6 +211,9 @@ function composeOf(instance: Instance, release: Release) {
           NEWGATE_OIDC_ORIGIN: `https://${instance.hosts.auth}`,
           NEWGATE_OIDC_CLIENT_ID: 'newgate-web',
           NEWGATE_SOURCE_URL: instance.sourceUrl,
+          // Caddy écrit ses données et sa configuration : dans /tmp, le reste étant en lecture seule.
+          XDG_DATA_HOME: '/tmp/caddy',
+          XDG_CONFIG_HOME: '/tmp/caddy',
         },
         networks: ['edge'],
         labels: labels.web,
@@ -216,11 +236,12 @@ function composeOf(instance: Instance, release: Release) {
         entrypoint: ['/bin/sh', '-c', 'exec node apps/core/src/main.ts admin "$@"', '--'],
         env_file: envFile(instance, 'newgate-admin.env'),
         environment: { NEWGATE_KEYCLOAK_URL: 'http://keycloak:8080', ...s3 },
-        networks: ['internal'],
+        networks: ['db', 'storage'],
       },
     },
     networks: {
-      internal: { internal: true },
+      db: { internal: true },
+      storage: { internal: true },
       edge: { external: true, name: instance.traefik.network },
     },
   };
@@ -281,7 +302,9 @@ export function renderStack(
   return {
     'compose.yaml': renderCompose(instance, release, date),
     'README.md': renderReadme(instance, release, date, templates.readme),
-    'deploy.sh': templates.deploy.replaceAll('__NEWGATE_COMMIT__', release.commit),
+    'deploy.sh': templates.deploy
+      .replaceAll('__NEWGATE_COMMIT__', release.commit)
+      .replaceAll('__NEWGATE_SECRETS_DIR__', instance.paths.secretsDir),
     'secrets.sh': renderSecretsScript(instance),
     'realm-newgate.json': renderRealm(instance, templates),
   };

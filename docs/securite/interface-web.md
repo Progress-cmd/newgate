@@ -82,6 +82,6 @@ base-uri 'none'; form-action 'self' <émetteur>; object-src 'none'
 | # | Point | Quand |
 |---|---|---|
 | W1 | BFF (session serveur, cookie `HttpOnly`, protection CSRF) à la place des jetons dans la page | Avant l'ouverture publique |
-| W2 | ~~En-têtes de production posés par Caddy~~ : fait en phase 0.6 (image `web`). Derrière Traefik (1.2), le routeur `newgate-web` ne fait qu'ajouter HSTS (middleware `newgate-hsts`) et ne retire aucun en-tête de l'image ; contrôle `curl -I` à la mise en service (tâche 9). | Déploiement |
+| W2 | ~~En-têtes de production posés par Caddy~~ : fait en phase 0.6 (image `web`). Derrière Traefik (1.2), le routeur `newgate-web` ne touche qu'à HSTS (middleware `newgate-web-hsts`, qui remplace la valeur de l'image par celle de `instance.yaml`) et ne retire aucun autre en-tête ; contrôle `curl -I` à la mise en service (tâche 9). | Déploiement |
 | W3 | Rapports de violation CSP (`report-to`) collectés côté serveur | Avec l'observabilité |
 | W4 | Plusieurs onglets : chacun a ses jetons ; une déconnexion ou une révocation n'est vue par un autre onglet qu'à sa prochaine requête refusée par l'API (aucun écouteur `accessTokenExpired` pour l'instant) | À traiter avec les notifications temps réel |

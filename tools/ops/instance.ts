@@ -1,7 +1,7 @@
 // Configuration d'une instance (D-49) : hôtes, chemins, réseau du proxy, plafonds de mémoire.
 // Elle vit hors du dépôt public (ex. /srv/stacks/newgate/instance.yaml) et ne contient aucun secret :
-// les secrets vont dans `paths.secretsDir`, un fichier `newgate-<rôle>.env` (600) par rôle, produits par
-// `pnpm ops:secrets`.
+// les secrets vont dans `paths.secretsDir`, un fichier (600) par service, tirés sur le serveur par le
+// `secrets.sh` de la stack rendue (tools/ops/stack/secrets.ts).
 // Les erreurs nomment la clé en cause, jamais la valeur reçue.
 import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
@@ -32,7 +32,9 @@ const NOT_SECRET = new Set(['hosts.auth', 'paths.secretsDir']);
 /** Chemin absolu déjà normalisé, autre que la racine. */
 function isSafeAbsolute(value: string): boolean {
   return (
-    value.startsWith('/') &&
+    // Recopié dans des scripts lancés en root et dans des montages Docker : ni guillemet, ni $,
+    // ni espace, ni saut de ligne, ni `:`.
+    /^\/[A-Za-z0-9._/-]+$/.test(value) &&
     value !== '/' &&
     !value.includes('\0') &&
     posix.normalize(value) === value.replace(/\/+$/, '') &&
@@ -47,7 +49,7 @@ function isInside(child: string, parent: string): boolean {
 const host = z.string().regex(HOST, 'nom d’hôte complet attendu (ex. app.example.org)');
 const absolute = z
   .string()
-  .refine(isSafeAbsolute, 'chemin absolu normalisé attendu (ni /, ni .., ni / final)');
+  .refine(isSafeAbsolute, 'chemin absolu normalisé attendu (lettres, chiffres, . _ - / ; ni /, ni .., ni / final)');
 const memory = z.string().regex(MEMORY, 'taille Docker attendue (ex. 384m, 1g)');
 
 const schema = z.strictObject({

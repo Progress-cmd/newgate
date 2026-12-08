@@ -1,7 +1,7 @@
 // secrets.sh, rendu dans la stack : génère sur le serveur un fichier de secrets par service (mode
 // 600), sans jamais les afficher ni les écraser. Les secrets ne quittent pas le serveur.
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -73,6 +73,27 @@ describe('secrets.sh', () => {
     expect(core.NEWGATE_S3_SECRET_ACCESS_KEY).toMatch(/^[A-Za-z0-9]{43,}$/);
   });
 
+  it('gives core and worker an S3 identity limited to the bucket, the admin one only to admin', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ng-secrets-'));
+    expect(run(dir).status).toBe(0);
+    const core = envOf(join(dir, 'newgate-core.env'));
+    const admin = envOf(join(dir, 'newgate-admin.env'));
+    expect(admin.NEWGATE_S3_ACCESS_KEY_ID).not.toBe(core.NEWGATE_S3_ACCESS_KEY_ID);
+    expect(admin.NEWGATE_S3_SECRET_ACCESS_KEY).not.toBe(core.NEWGATE_S3_SECRET_ACCESS_KEY);
+    const { identities } = JSON.parse(
+      readFileSync(join(dir, 'newgate-seaweedfs-s3.json'), 'utf8'),
+    ) as { identities: { credentials: { accessKey: string }[]; actions: string[] }[] };
+    const of = (key: string | undefined) =>
+      identities.find((i) => i.credentials.some((c) => c.accessKey === key))?.actions;
+    expect(of(core.NEWGATE_S3_ACCESS_KEY_ID)).toEqual([
+      'Read:newgate',
+      'Write:newgate',
+      'List:newgate',
+      'Tagging:newgate',
+    ]);
+    expect(of(admin.NEWGATE_S3_ACCESS_KEY_ID)).toContain('Admin');
+  });
+
   it('draws new values on each installation', () => {
     const a = mkdtempSync(join(tmpdir(), 'ng-secrets-'));
     const b = mkdtempSync(join(tmpdir(), 'ng-secrets-'));
@@ -91,5 +112,17 @@ describe('secrets.sh', () => {
     expect(again.status).toBe(1);
     expect(again.stderr).toContain('existe déjà');
     expect(readFileSync(join(dir, 'newgate-core.env'), 'utf8')).toBe(before);
+  });
+
+  it('creates the directory in mode 700, but leaves the mode of an existing one', () => {
+    const fresh = join(mkdtempSync(join(tmpdir(), 'ng-secrets-')), 'secrets');
+    expect(run(fresh).status).toBe(0);
+    expect(statSync(fresh).mode & 0o777).toBe(0o700);
+
+    // Le dossier des secrets du serveur est partagé avec d'autres stacks : son mode est le leur.
+    const shared = mkdtempSync(join(tmpdir(), 'ng-secrets-'));
+    chmodSync(shared, 0o750);
+    expect(run(shared).status).toBe(0);
+    expect(statSync(shared).mode & 0o777).toBe(0o750);
   });
 });

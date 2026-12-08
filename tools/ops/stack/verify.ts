@@ -31,11 +31,19 @@ export async function verifyImages(opts: {
 }): Promise<Record<NewgateImage, string>> {
   if (!COMMIT.test(opts.commit)) throw new Error('commit : SHA-1 complet (40 caractères) attendu');
   const { registry, owner } = opts.instance.images;
+  // Identité du workflow, et signature liée au commit poussé sur main : une étiquette déplacée vers
+  // une image plus ancienne, signée elle aussi, est refusée (pas de retour en arrière).
   const identity = [
     '--certificate-identity-regexp',
     identityPattern(owner),
     '--certificate-oidc-issuer',
     OIDC_ISSUER,
+    '--certificate-github-workflow-sha',
+    opts.commit,
+    '--certificate-github-workflow-trigger',
+    'push',
+    '--certificate-github-workflow-ref',
+    'refs/heads/main',
   ];
   const digests: Partial<Record<NewgateImage, string>> = {};
   for (const name of IMAGES) {

@@ -33,16 +33,26 @@ echo "$n" >"$FAKE_SS_COUNT"
 echo "LISTEN 0 4096 127.0.0.1:22 0.0.0.0:*"
 echo "LISTEN 0 4096 100.64.0.1:443 0.0.0.0:*"
 if [ "$n" -ge 2 ] && [ -n "\${FAKE_EXTRA_PORT:-}" ]; then echo "LISTEN 0 4096 0.0.0.0:5432 0.0.0.0:*"; fi
+if [ "$n" -lt 2 ] || [ -z "\${FAKE_GONE_PORT:-}" ]; then echo "LISTEN 0 4096 0.0.0.0:8443 0.0.0.0:*"; fi
 `;
 
-function deploy(env: Record<string, string> = {}) {
+function deploy(
+  env: Record<string, string> = {},
+  opts: { keycloakEnv?: string; secretsUnderStacks?: boolean } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), 'ng-deploy-'));
   const stack = join(root, 'stacks', 'newgate');
   const bin = join(root, 'bin');
+  const secrets = opts.secretsUnderStacks === true ? join(root, 'stacks', 'secrets') : join(root, 'secrets');
   mkdirSync(stack, { recursive: true });
   mkdirSync(bin);
+  mkdirSync(secrets, { recursive: true });
+  writeFileSync(
+    join(secrets, 'newgate-keycloak.env'),
+    opts.keycloakEnv ?? 'KC_DB_PASSWORD=x\nNEWGATE_ADMIN_CLIENT_SECRET=dev-secret-value\n',
+  );
   const files = renderStack(
-    parseInstance(exampleInstance()),
+    parseInstance({ ...exampleInstance(), paths: { data: join(root, 'data'), secretsDir: secrets } }),
     { commit: COMMIT, digests: { core: 'sha256:a', worker: 'sha256:b', web: 'sha256:c' } },
     '2026-12-08',
     loadTemplates(),
@@ -70,7 +80,7 @@ function deploy(env: Record<string, string> = {}) {
 }
 
 const fullUp = (calls: string[]) =>
-  calls.some((c) => /^docker compose up -d --wait --wait-timeout 300$/.test(c));
+  calls.some((c) => /^docker compose up -d --remove-orphans --wait --wait-timeout 300$/.test(c));
 
 describe('deploy.sh', () => {
   it('deploys in order, then reminds to commit /srv/stacks', () => {
@@ -83,7 +93,7 @@ describe('deploy.sh', () => {
       'docker compose run --rm admin bootstrap',
       'docker compose run --rm admin create-bucket',
       'docker compose run --rm admin migrate',
-      'docker compose up -d --wait --wait-timeout 300',
+      'docker compose up -d --remove-orphans --wait --wait-timeout 300',
     ];
     const positions = order.map((c) => r.calls.indexOf(c));
     expect(
@@ -126,5 +136,32 @@ describe('deploy.sh', () => {
     const r = deploy({ FAKE_BINDING: '{"5432/tcp":[{"HostIp":"","HostPort":"5432"}]}' });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('port publié');
+  });
+
+  it('refuses to start Keycloak without the secret of newgate-admin (the realm would keep a public value)', () => {
+    for (const keycloakEnv of ['KC_DB_PASSWORD=x\n', 'KC_DB_PASSWORD=x\nNEWGATE_ADMIN_CLIENT_SECRET=\n']) {
+      const r = deploy({}, { keycloakEnv });
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('NEWGATE_ADMIN_CLIENT_SECRET');
+      expect(r.calls.some((c) => c.includes(' pull'))).toBe(false);
+    }
+  });
+
+  it('refuses secrets kept under the stacks directory (git add -A would publish them)', () => {
+    const r = deploy({}, { secretsUnderStacks: true });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('secrets');
+    expect(r.calls.some((c) => c.includes(' pull'))).toBe(false);
+  });
+
+  it('stops the stack when a container publishes a port', () => {
+    const r = deploy({ FAKE_BINDING: '{"5432/tcp":[{"HostIp":"","HostPort":"5432"}]}' });
+    expect(r.status).toBe(1);
+    expect(r.calls).toContain('docker compose down');
+  });
+
+  it('ignores a port that another stack closed meanwhile', () => {
+    const r = deploy({ FAKE_GONE_PORT: '1' });
+    expect(r.status, r.stderr).toBe(0);
   });
 });

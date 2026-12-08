@@ -13,10 +13,11 @@ traefik:
   hstsSeconds: 15552000
 
 paths:
-  data: /srv/data/newgate # bind mounts : postgres/, seaweedfs/, keycloak/
-  secretsDir: /srv/secrets # newgate-<rôle>.env, produits par pnpm ops:secrets, mode 600
+  data: /srv/data/newgate # bind mounts : postgres/, seaweedfs/
+  secretsDir: /srv/secrets # un fichier par service, tirés par sudo ./secrets.sh, mode 600
 
-# Sous-réseau du réseau `edge` (docker network inspect edge) : seule source dont core lit X-Forwarded-For.
+# Adresse de Traefik sur le réseau `edge`, de préférence en /32 (IP fixe), sinon le sous-réseau
+# (docker network inspect edge) : seule source dont core et Keycloak croient X-Forwarded-For.
 trustedProxies:
   - 172.18.0.0/16
 

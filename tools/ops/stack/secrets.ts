@@ -43,7 +43,10 @@ export function renderSecretsScript(instance: Instance): string {
   const files = Object.keys(SECRET_FILES).join(' ');
   const lines = (f: (m: string, M: string) => string) =>
     MODULES.map((m) => f(m, upper(m))).join('\n');
-  const s3 = 'NEWGATE_S3_ACCESS_KEY_ID=newgate\nNEWGATE_S3_SECRET_ACCESS_KEY=$S3_SECRET';
+  // Deux identités S3 : celle de core et du worker, limitée aux objets du bucket ; celle des commandes
+  // d'administration (create-bucket), seule à avoir le droit Admin.
+  const s3 = 'NEWGATE_S3_ACCESS_KEY_ID=newgate-app\nNEWGATE_S3_SECRET_ACCESS_KEY=$S3_APP';
+  const s3Admin = 'NEWGATE_S3_ACCESS_KEY_ID=newgate-admin\nNEWGATE_S3_SECRET_ACCESS_KEY=$S3_ADMIN';
   return `#!/bin/sh
 # Secrets de l'instance NewGate : un fichier par service dans ${instance.paths.secretsDir}, mode 600.
 # À lancer une seule fois, en root, avant le premier déploiement. N'affiche aucune valeur et
@@ -73,11 +76,15 @@ PG_OWNER=$(rand)
 PG_BACKUP=$(rand)
 PG_KEYCLOAK=$(rand)
 ${lines((_m, M) => `PW_${M}=$(rand)\nRELAY_${M}=$(rand)`)}
-S3_SECRET=$(rand)
+S3_APP=$(rand)
+S3_ADMIN=$(rand)
 ADMIN_CLIENT=$(rand)
 
-mkdir -p "$DIR"
-chmod 700 "$DIR"
+# Créé en 700 ; un dossier existant (partagé avec d'autres stacks) garde son mode.
+if [ ! -d "$DIR" ]; then
+  mkdir -p "$DIR"
+  chmod 700 "$DIR"
+fi
 # Fichiers écrits à côté, puis déplacés d'un coup : une interruption ne laisse rien à moitié.
 TMP=$(mktemp -d "$DIR/.newgate-secrets.XXXXXX")
 cleanup() {
@@ -113,11 +120,11 @@ NEWGATE_PG_KEYCLOAK_PASSWORD=$PG_KEYCLOAK
 ${lines((_m, M) => `NEWGATE_PG_PASSWORD_${M}=$PW_${M}\nNEWGATE_PG_RELAY_PASSWORD_${M}=$RELAY_${M}`)}
 NEWGATE_DATABASE_URL_TENANCY=${url('ng_tenancy', '$PW_TENANCY')}
 NEWGATE_KEYCLOAK_ADMIN_CLIENT_SECRET=$ADMIN_CLIENT
-${s3}
+${s3Admin}
 EOF
 
 cat >"$TMP/newgate-seaweedfs-s3.json" <<EOF
-{"identities":[{"name":"newgate","credentials":[{"accessKey":"newgate","secretKey":"$S3_SECRET"}],"actions":["Admin","Read","Write","List","Tagging"]}]}
+{"identities":[{"name":"newgate-app","credentials":[{"accessKey":"newgate-app","secretKey":"$S3_APP"}],"actions":["Read:newgate","Write:newgate","List:newgate","Tagging:newgate"]},{"name":"newgate-admin","credentials":[{"accessKey":"newgate-admin","secretKey":"$S3_ADMIN"}],"actions":["Admin","Read","Write","List","Tagging"]}]}
 EOF
 
 chmod 600 "$TMP"/*
