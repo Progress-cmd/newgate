@@ -4,8 +4,10 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import {
   AbortMultipartUploadCommand,
+  CreateBucketCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   ListMultipartUploadsCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
@@ -47,7 +49,16 @@ export function blobKey(tenantId: string, blobId: string): string {
   return `t/${tenantId}/drive/${blobId}`;
 }
 
-export function createS3BlobStorage(config: S3BlobStorageConfig): BlobStorage & { close(): void } {
+/** Stockage S3 avec ses opérations d'exploitation. */
+export interface S3BlobStorage extends BlobStorage {
+  /** Vérifie que le bucket répond (HeadBucket) : sonde de disponibilité. */
+  ping(): Promise<void>;
+  /** Crée le bucket s'il n'existe pas (pile de dev, tests). */
+  ensureBucket(): Promise<void>;
+  close(): void;
+}
+
+export function createS3BlobStorage(config: S3BlobStorageConfig): S3BlobStorage {
   const client = new S3Client({
     endpoint: config.endpoint,
     region: config.region,
@@ -124,6 +135,16 @@ export function createS3BlobStorage(config: S3BlobStorageConfig): BlobStorage & 
 
     delete: remove,
     abortUploads,
+    async ping() {
+      await client.send(new HeadBucketCommand({ Bucket }));
+    },
+    async ensureBucket() {
+      try {
+        await client.send(new HeadBucketCommand({ Bucket }));
+      } catch {
+        await client.send(new CreateBucketCommand({ Bucket }));
+      }
+    },
     close: () => {
       client.destroy();
     },

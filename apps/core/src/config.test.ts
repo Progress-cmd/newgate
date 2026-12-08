@@ -6,6 +6,13 @@ const URLS = {
   NEWGATE_DATABASE_URL_TENANCY: 'postgres://ng_tenancy:p@db/newgate',
   NEWGATE_DATABASE_URL_IDENTITY: 'postgres://ng_identity:p@db/newgate',
   NEWGATE_DATABASE_URL_AUTHZ: 'postgres://ng_authz:p@db/newgate',
+  NEWGATE_DATABASE_URL_DRIVE: 'postgres://ng_drive:p@db/newgate',
+};
+const S3 = {
+  NEWGATE_S3_ENDPOINT: 'http://seaweedfs:8333',
+  NEWGATE_S3_BUCKET: 'newgate',
+  NEWGATE_S3_ACCESS_KEY_ID: 'newgate',
+  NEWGATE_S3_SECRET_ACCESS_KEY: 'dev-s3-secret',
 };
 const ISSUER = 'https://auth.example.test/realms/newgate';
 
@@ -50,22 +57,63 @@ describe('loadCoreConfig', () => {
   });
 
   it('applies defaults', () => {
-    expect(loadCoreConfig({ ...URLS, NEWGATE_OIDC_ISSUER: ISSUER })).toEqual({
-      modules: ['tenancy', 'identity', 'authz'],
+    expect(loadCoreConfig({ ...URLS, ...S3, NEWGATE_OIDC_ISSUER: ISSUER })).toEqual({
+      modules: ['tenancy', 'identity', 'authz', 'drive'],
       databaseUrls: {
         tenancy: URLS.NEWGATE_DATABASE_URL_TENANCY,
         identity: URLS.NEWGATE_DATABASE_URL_IDENTITY,
         authz: URLS.NEWGATE_DATABASE_URL_AUTHZ,
+        drive: URLS.NEWGATE_DATABASE_URL_DRIVE,
       },
       oidc: { issuer: ISSUER, audience: 'newgate-api' },
       http: { host: '127.0.0.1', port: 3000 },
       logLevel: 'info',
+      drive: {
+        storage: {
+          endpoint: 'http://seaweedfs:8333',
+          region: 'us-east-1',
+          bucket: 'newgate',
+          accessKeyId: 'newgate',
+          secretAccessKey: 'dev-s3-secret',
+        },
+        maxUploadBytes: 20 * 2 ** 30,
+      },
     });
+  });
+
+  it('requires the S3 settings and a valid upload cap when drive is enabled, without quoting them', () => {
+    try {
+      loadCoreConfig({
+        ...URLS,
+        NEWGATE_OIDC_ISSUER: ISSUER,
+        NEWGATE_S3_SECRET_ACCESS_KEY: 'dev-s3-secret',
+        NEWGATE_DRIVE_MAX_UPLOAD_BYTES: '-1',
+      });
+      throw new Error('ConfigError attendue');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError);
+      const issues = (error as ConfigError).issues;
+      expect(issues.map((i) => i.key)).toEqual(
+        expect.arrayContaining([
+          'NEWGATE_S3_ENDPOINT',
+          'NEWGATE_S3_BUCKET',
+          'NEWGATE_DRIVE_MAX_UPLOAD_BYTES',
+        ]),
+      );
+      expect(JSON.stringify(issues)).not.toContain('dev-s3-secret');
+    }
+  });
+
+  it('needs no S3 settings without drive', () => {
+    expect(
+      loadCoreConfig({ ...URLS, NEWGATE_OIDC_ISSUER: ISSUER, NEWGATE_MODULES: 'tenancy' }).drive,
+    ).toBeNull();
   });
 
   it('accepts port 0 and an explicit host', () => {
     const config = loadCoreConfig({
       ...URLS,
+      ...S3,
       NEWGATE_OIDC_ISSUER: ISSUER,
       NEWGATE_HTTP_PORT: '0',
       NEWGATE_HTTP_HOST: '0.0.0.0',

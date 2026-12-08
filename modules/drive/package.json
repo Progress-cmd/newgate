@@ -14,11 +14,14 @@
   "dependencies": {
     "@aws-sdk/client-s3": "3.1185.0",
     "@aws-sdk/lib-storage": "3.1185.0",
+    "@fastify/swagger": "9.9.5",
     "@newgate/module-authz": "workspace:*",
     "@newgate/module-identity": "workspace:*",
     "@newgate/module-tenancy": "workspace:*",
     "@newgate/platform": "workspace:*",
     "drizzle-orm": "0.45.4",
+    "fastify": "5.12.8",
+    "fastify-type-provider-zod": "7.0.0",
     "zod": "4.6.7"
   },
   "devDependencies": {

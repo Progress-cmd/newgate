@@ -31,6 +31,7 @@ export {
   blobKey,
   type BlobStorage,
   createS3BlobStorage,
+  type S3BlobStorage,
   type S3BlobStorageConfig,
 } from './infra/s3/blob-storage.ts';
 export { InvalidNameError, normalizeName, type NameRule, withCopySuffix } from './domain/names.ts';
@@ -41,3 +42,4 @@ export { createDriveHandlers } from './jobs/discard-blobs.ts';
 
 /** Dossier des migrations SQL du module (provisioning et migration : outils et tests). */
 export const DRIVE_MIGRATIONS_DIR = join(import.meta.dirname, 'migrations');
+export { redactDownloadTicket, registerDriveRoutes } from './http/routes.ts';

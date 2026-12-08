@@ -1,4 +1,5 @@
 import fastifySwagger from '@fastify/swagger';
+import { redactDownloadTicket } from '@newgate/module-drive';
 import { newId } from '@newgate/platform';
 import {
   ProblemError,
@@ -6,7 +7,7 @@ import {
   registerProblemHandling,
   type TokenVerifier,
 } from '@newgate/platform/http';
-import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyBaseLogger, type FastifyInstance, LogController } from 'fastify';
 import {
   jsonSchemaTransform,
   serializerCompiler,
@@ -30,10 +31,27 @@ export async function buildCoreApp(opts: {
     genReqId: () => newId(),
     // L'identifiant de requête n'est jamais repris du client.
     requestIdHeader: false,
+    // Un téléversement peut durer des heures : pas de délai global de requête (Node : 5 min par
+    // défaut). Les clients lents sont bornés par Caddy devant core.
+    requestTimeout: 0,
+    // Journal des requêtes écrit ci-dessous, sans ticket de téléchargement dans l'URL (D-46).
+    logController: new LogController({ disableRequestLogging: true }),
   });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   registerProblemHandling(app);
+
+  app.addHook('onResponse', async (request, reply) => {
+    request.log.info(
+      {
+        method: request.method,
+        url: redactDownloadTicket(request.url),
+        statusCode: reply.statusCode,
+        responseTime: Math.round(reply.elapsedTime),
+      },
+      'requête traitée',
+    );
+  });
 
   app.addHook('onRequest', async (request, reply) => {
     reply.header('x-request-id', request.id);
@@ -68,7 +86,10 @@ export async function buildCoreApp(opts: {
   app.get('/health/live', { schema: { hide: true } }, () => ({ status: 'ok' }));
   app.get('/health/ready', { schema: { hide: true } }, async () => {
     try {
-      await Promise.all(opts.modules.databases.map((db) => db.ping()));
+      await Promise.all([
+        ...opts.modules.databases.map((db) => db.ping()),
+        ...opts.modules.probes.map((probe) => probe()),
+      ]);
     } catch {
       throw new ProblemError({ status: 503, slug: 'not-ready', title: 'Service indisponible' });
     }

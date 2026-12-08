@@ -1,0 +1,435 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { AUTHZ_MIGRATIONS_DIR } from '@newgate/module-authz';
+import { createS3BlobStorage, DRIVE_MIGRATIONS_DIR } from '@newgate/module-drive';
+import { IDENTITY_MIGRATIONS_DIR } from '@newgate/module-identity';
+import { TENANCY_MIGRATIONS_DIR } from '@newgate/module-tenancy';
+import { newId, parseTenantId } from '@newgate/platform';
+import { createTokenVerifier } from '@newgate/platform/http';
+import { startModuleTestDatabase, type ModuleTestDatabase } from '@newgate/platform/testing';
+import { startS3, type TestS3 } from '@newgate/testing';
+import type { FastifyInstance, InjectOptions } from 'fastify';
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { pino } from 'pino';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildCoreApp } from '../src/app.ts';
+import { composeModules, type CoreModules } from '../src/modules.ts';
+
+const ISSUER = 'https://issuer.test/realms/newgate';
+const logLines: string[] = [];
+const logger = pino({ level: 'info' }, { write: (line: string) => void logLines.push(line) });
+
+type KeyPair = Awaited<ReturnType<typeof generateKeyPair>>;
+let privateKey: KeyPair['privateKey'];
+let verifier: ReturnType<typeof createTokenVerifier>;
+let mdb: ModuleTestDatabase;
+let s3: TestS3;
+let storage: ReturnType<typeof createS3BlobStorage>;
+let modules: CoreModules;
+let app: FastifyInstance;
+let A: string;
+let B: string;
+
+interface Who {
+  sub: string;
+  tenant: string;
+  email: string;
+}
+const alice: Who = { sub: newId(), tenant: '', email: 'alice@acme.test' };
+const carol: Who = { sub: newId(), tenant: '', email: 'carol@acme.test' };
+const bob: Who = { sub: newId(), tenant: '', email: 'bob@globex.test' };
+const dora: Who = { sub: newId(), tenant: '', email: 'dora@acme.test' };
+
+beforeAll(async () => {
+  const pair = await generateKeyPair('RS256', { extractable: true });
+  privateKey = pair.privateKey;
+  const jwk = { ...(await exportJWK(pair.publicKey)), kid: 'k1', alg: 'RS256' };
+  verifier = createTokenVerifier({
+    issuer: ISSUER,
+    audience: 'newgate-api',
+    keys: createLocalJWKSet({ keys: [jwk] }),
+  });
+  [mdb, s3] = await Promise.all([
+    startModuleTestDatabase({
+      modules: [
+        { module: 'tenancy', migrationsDir: TENANCY_MIGRATIONS_DIR },
+        { module: 'identity', migrationsDir: IDENTITY_MIGRATIONS_DIR },
+        { module: 'authz', migrationsDir: AUTHZ_MIGRATIONS_DIR },
+        { module: 'drive', migrationsDir: DRIVE_MIGRATIONS_DIR },
+      ],
+    }),
+    startS3(),
+  ]);
+  storage = createS3BlobStorage({
+    endpoint: s3.endpoint,
+    region: s3.region,
+    bucket: 'newgate-core-test',
+    accessKeyId: s3.accessKeyId,
+    secretAccessKey: s3.secretAccessKey,
+  });
+  await storage.ensureBucket();
+  modules = composeModules(['tenancy', 'identity', 'authz', 'drive'], (m) => mdb.open(m), {
+    storage,
+    maxUploadBytes: 2 ** 20,
+  });
+  const tenancy = modules.tenancy;
+  if (tenancy === undefined) throw new Error('tenancy absent');
+  A = (await tenancy.createTenant({ kind: 'organization', name: 'Acme', planId: 'business' }))
+    .tenantId;
+  B = (await tenancy.createTenant({ kind: 'organization', name: 'Globex', planId: 'pro' }))
+    .tenantId;
+  alice.tenant = A;
+  carol.tenant = A;
+  dora.tenant = A;
+  bob.tenant = B;
+  app = await buildCoreApp({ modules, verifier, logger });
+});
+
+afterAll(async () => {
+  await app.close();
+  storage.close();
+  await Promise.all([mdb.close(), s3.stop()]);
+});
+
+async function token(who: Who): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  return new SignJWT({ typ: 'Bearer', tenant_id: who.tenant, email: who.email })
+    .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+    .setSubject(who.sub)
+    .setIssuer(ISSUER)
+    .setAudience('newgate-api')
+    .setIssuedAt(now)
+    .setExpirationTime(now + 300)
+    .sign(privateKey);
+}
+
+type Method = NonNullable<InjectOptions['method']>;
+
+async function call(
+  who: Who | null,
+  method: Method,
+  url: string,
+  extra: { json?: unknown; payload?: Buffer; headers?: Record<string, string> } = {},
+) {
+  const headers: Record<string, string> = { ...extra.headers };
+  if (who !== null) headers.authorization = `Bearer ${await token(who)}`;
+  const res = await app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers,
+    ...(extra.json === undefined ? {} : { payload: extra.json as object }),
+    ...(extra.payload === undefined ? {} : { payload: extra.payload }),
+  });
+  const json = res.headers['content-type']?.toString().includes('json')
+    ? (JSON.parse(res.body) as Record<string, unknown> & { type?: string })
+    : {};
+  return { res, json };
+}
+
+const ok = async (who: Who, method: Method, url: string, json?: unknown) => {
+  const { res, json: body } = await call(who, method, url, json === undefined ? {} : { json });
+  if (res.statusCode >= 300)
+    throw new Error(`${method} ${url} → ${String(res.statusCode)} ${res.body}`);
+  return body;
+};
+
+const rootOf = async (who: Who) => (await ok(who, 'GET', '/drive/root')).nodeId as string;
+
+async function uploadVia(who: Who, parentId: string, name: string, bytes: Buffer) {
+  const { uploadId } = (await ok(who, 'POST', '/drive/uploads', {
+    parentId,
+    name,
+    sizeBytes: bytes.length,
+  })) as { uploadId: string };
+  const { res, json } = await call(who, 'PUT', `/drive/uploads/${uploadId}/content`, {
+    payload: bytes,
+    headers: { 'content-type': 'application/octet-stream' },
+  });
+  return { res, json, uploadId };
+}
+
+/** Un dossier, un fichier, une session et un ticket d'Alice, pour éprouver chaque route. */
+async function aliceFixtures() {
+  const root = await rootOf(alice);
+  const folder = (await ok(alice, 'POST', '/drive/folders', {
+    parentId: root,
+    name: `f-${newId()}`,
+  })) as { nodeId: string };
+  const file = await uploadVia(alice, folder.nodeId, 'a.txt', Buffer.from('abc'));
+  const session = (await ok(alice, 'POST', '/drive/uploads', {
+    parentId: folder.nodeId,
+    name: 'b.txt',
+    sizeBytes: 3,
+  })) as { uploadId: string };
+  return {
+    root,
+    folder: folder.nodeId,
+    file: file.json.nodeId as string,
+    session: session.uploadId,
+  };
+}
+
+type Route = [method: Method, url: string, body?: unknown];
+
+function routes(f: Awaited<ReturnType<typeof aliceFixtures>>): Route[] {
+  return [
+    ['GET', '/drive/root'],
+    ['GET', '/drive/usage'],
+    ['GET', `/drive/nodes/${f.folder}`],
+    ['GET', `/drive/nodes/${f.folder}/children`],
+    ['POST', '/drive/folders', { parentId: f.folder, name: 'x' }],
+    ['POST', '/drive/folders/ensure', { parentId: f.folder, paths: ['y'] }],
+    ['PATCH', `/drive/nodes/${f.file}`, { name: 'z.txt' }],
+    ['DELETE', `/drive/nodes/${f.file}`],
+    ['GET', '/drive/trash'],
+    ['POST', `/drive/nodes/${f.file}/restore`],
+    ['DELETE', '/drive/trash'],
+    ['POST', '/drive/uploads', { parentId: f.folder, name: 'c.txt', sizeBytes: 1 }],
+    ['PUT', `/drive/uploads/${f.session}/content`],
+    ['DELETE', `/drive/uploads/${f.session}`],
+    ['POST', `/drive/nodes/${f.file}/download`],
+  ];
+}
+
+/** Routes qui désignent un objet d'Alice par son identifiant. */
+const targetsAlice = (url: string, f: Awaited<ReturnType<typeof aliceFixtures>>) =>
+  [f.folder, f.file, f.session].some((id) => url.includes(id)) ||
+  url === '/drive/folders' ||
+  url === '/drive/folders/ensure' ||
+  url === '/drive/uploads';
+
+describe('drive routes: access', () => {
+  it('every route answers 401 without a token', async () => {
+    const f = await aliceFixtures();
+    for (const [method, url, json] of routes(f)) {
+      const { res } = await call(null, method, url, json === undefined ? {} : { json });
+      expect([method, url, res.statusCode]).toEqual([method, url, 401]);
+    }
+  });
+
+  it('every route on an object of Alice answers 404 to Bob (other tenant) and Carol', async () => {
+    const f = await aliceFixtures();
+    for (const who of [bob, carol]) {
+      for (const [method, url, json] of routes(f).filter(([, u]) => targetsAlice(u, f))) {
+        const { res, json: body } = await call(who, method, url, {
+          ...(json === undefined ? {} : { json }),
+          ...(method === 'PUT'
+            ? {
+                payload: Buffer.from('abc'),
+                headers: { 'content-type': 'application/octet-stream' },
+              }
+            : {}),
+        });
+        expect([who.email, method, url, res.statusCode, body.type]).toEqual([
+          who.email,
+          method,
+          url,
+          404,
+          '/problems/not-found',
+        ]);
+      }
+    }
+  });
+
+  it('every route answers 403 to a disabled account', async () => {
+    const f = await aliceFixtures();
+    await rootOf(dora);
+    await mdb.env.superuser.query(
+      `update identity.users set status = 'disabled' where keycloak_sub = $1`,
+      [dora.sub],
+    );
+    for (const [method, url, json] of routes(f)) {
+      const { res, json: body } = await call(dora, method, url, json === undefined ? {} : { json });
+      expect([method, url, res.statusCode, body.type]).toEqual([
+        method,
+        url,
+        403,
+        '/problems/account-disabled',
+      ]);
+    }
+  });
+});
+
+describe('drive routes: problems', () => {
+  it('maps each refusal to its RFC 9457 type', async () => {
+    const root = await rootOf(alice);
+    const box = (
+      await ok(alice, 'POST', '/drive/folders', { parentId: root, name: `p-${newId()}` })
+    ).nodeId as string;
+    const expectProblem = async (
+      p: Promise<{ res: { statusCode: number }; json: { type?: string } }>,
+      status: number,
+      type: string,
+    ) => {
+      const { res, json } = await p;
+      expect([res.statusCode, json.type]).toEqual([status, `/problems/${type}`]);
+    };
+    await expectProblem(
+      call(alice, 'POST', '/drive/folders', { json: { parentId: box, name: 'CON' } }),
+      400,
+      'invalid-name',
+    );
+    await ok(alice, 'POST', '/drive/folders', { parentId: box, name: 'Double' });
+    await expectProblem(
+      call(alice, 'POST', '/drive/folders', { json: { parentId: box, name: 'double' } }),
+      409,
+      'name-taken',
+    );
+    const x = (await ok(alice, 'POST', '/drive/folders', { parentId: box, name: 'X' }))
+      .nodeId as string;
+    const y = (await ok(alice, 'POST', '/drive/folders', { parentId: x, name: 'Y' }))
+      .nodeId as string;
+    await expectProblem(
+      call(alice, 'PATCH', `/drive/nodes/${x}`, { json: { parentId: y } }),
+      409,
+      'move-cycle',
+    );
+    const deep = Array.from({ length: 70 }, (_, i) => `d${String(i)}`).join('/');
+    await expectProblem(
+      call(alice, 'POST', '/drive/folders/ensure', { json: { parentId: box, paths: [deep] } }),
+      409,
+      'depth-limit',
+    );
+    await expectProblem(
+      call(alice, 'POST', '/drive/uploads', {
+        json: { parentId: box, name: 'gros.bin', sizeBytes: 2 ** 20 + 1 },
+      }),
+      413,
+      'file-too-large',
+    );
+    const { uploadId } = (await ok(alice, 'POST', '/drive/uploads', {
+      parentId: box,
+      name: 'menteur.bin',
+      sizeBytes: 10,
+    })) as { uploadId: string };
+    await expectProblem(
+      call(alice, 'PUT', `/drive/uploads/${uploadId}/content`, {
+        payload: Buffer.alloc(9),
+        headers: { 'content-type': 'application/octet-stream' },
+      }),
+      400,
+      'upload-size-mismatch',
+    );
+  });
+
+  it('answers 507 quota-exceeded when the tenant is full', async () => {
+    const tenancy = modules.tenancy;
+    if (tenancy === undefined) throw new Error('tenancy absent');
+    const small = (await tenancy.createTenant({ kind: 'personal', name: 'Petit', planId: 'free' }))
+      .tenantId;
+    await tenancy.setEntitlementOverrides(parseTenantId(small), { storageGb: 0 });
+    const eve: Who = { sub: newId(), tenant: small, email: 'eve@perso.test' };
+    const root = await rootOf(eve);
+    const { res, json } = await call(eve, 'POST', '/drive/uploads', {
+      json: { parentId: root, name: 'a.bin', sizeBytes: 1 },
+    });
+    expect([res.statusCode, json.type]).toEqual([507, '/problems/quota-exceeded']);
+  });
+
+  it('accepts octet-stream only on the content route, and requires Content-Length there', async () => {
+    const root = await rootOf(alice);
+    const { res } = await call(alice, 'POST', '/drive/folders', {
+      payload: Buffer.from('{}'),
+      headers: { 'content-type': 'application/octet-stream' },
+    });
+    expect(res.statusCode).toBe(415);
+    const { uploadId } = (await ok(alice, 'POST', '/drive/uploads', {
+      parentId: root,
+      name: `sans-longueur-${newId()}.bin`,
+      sizeBytes: 3,
+    })) as { uploadId: string };
+    const chunked = await app.inject({
+      method: 'PUT',
+      url: `/api/v1/drive/uploads/${uploadId}/content`,
+      headers: {
+        authorization: `Bearer ${await token(alice)}`,
+        'content-type': 'application/octet-stream',
+      },
+      // Un flux n'a pas de longueur connue : inject n'ajoute pas de Content-Length.
+      payload: Readable.from([Buffer.from('abc')]),
+    });
+    expect(chunked.statusCode).toBe(411);
+  });
+
+  it('lets long uploads run: no request timeout on the server', () => {
+    expect(app.server.requestTimeout).toBe(0);
+  });
+});
+
+describe('drive routes: round trip', () => {
+  it('uploads, then downloads without a token, byte for byte, and keeps the ticket out of the logs', async () => {
+    const root = await rootOf(alice);
+    const bytes = randomBytes(100_000);
+    const name = `rapport ${newId()}.pdf`;
+    const up = await uploadVia(alice, root, name, bytes);
+    expect(up.res.statusCode).toBe(201);
+    const issued = (await ok(
+      alice,
+      'POST',
+      `/drive/nodes/${up.json.nodeId as string}/download`,
+    )) as {
+      url: string;
+    };
+    const ticket = issued.url.split('/').at(-1) ?? '';
+    logLines.length = 0;
+    const res = await app.inject({ url: issued.url });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toBe('application/octet-stream');
+    expect(res.headers['content-security-policy']).toBe(
+      "sandbox; default-src 'none'; frame-ancestors 'none'",
+    );
+    expect(res.headers['cache-control']).toBe('private, no-store');
+    expect(createHash('sha256').update(res.rawPayload).digest('hex')).toBe(
+      createHash('sha256').update(bytes).digest('hex'),
+    );
+    const partial = await app.inject({ url: issued.url, headers: { range: 'bytes=0-9' } });
+    expect(partial.statusCode).toBe(206);
+    const missing = await app.inject({ url: `/api/v1/drive/downloads/${A}.${'A'.repeat(43)}` });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.headers['x-content-type-options']).toBe('nosniff');
+    expect(missing.headers['referrer-policy']).toBe('no-referrer');
+    expect(logLines.length).toBeGreaterThan(0);
+    expect(logLines.join('\n')).not.toContain(ticket);
+    expect(logLines.join('\n')).not.toContain('A'.repeat(43));
+  });
+
+  it('describes the drive routes in OpenAPI', async () => {
+    const res = await app.inject({ url: '/api/v1/openapi.json' });
+    const doc = JSON.parse(res.body) as { paths: Record<string, unknown> };
+    expect(Object.keys(doc.paths)).toEqual(
+      expect.arrayContaining([
+        '/api/v1/drive/root',
+        '/api/v1/drive/nodes/{nodeId}',
+        '/api/v1/drive/uploads/{uploadId}/content',
+        '/api/v1/drive/downloads/{ticket}',
+      ]),
+    );
+  });
+});
+
+describe('readiness', () => {
+  it('turns 503 when the bucket is gone', async () => {
+    const lonely = createS3BlobStorage({
+      endpoint: s3.endpoint,
+      region: s3.region,
+      bucket: 'absent',
+      accessKeyId: s3.accessKeyId,
+      secretAccessKey: s3.secretAccessKey,
+    });
+    const other = await buildCoreApp({
+      modules: composeModules(['tenancy', 'identity', 'authz', 'drive'], (m) => mdb.open(m), {
+        storage: lonely,
+        maxUploadBytes: 2 ** 20,
+      }),
+      verifier,
+      logger,
+    });
+    try {
+      expect((await app.inject({ url: '/health/ready' })).statusCode).toBe(200);
+      expect((await other.inject({ url: '/health/ready' })).statusCode).toBe(503);
+    } finally {
+      await other.close();
+      lonely.close();
+    }
+  });
+});

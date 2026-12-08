@@ -1,4 +1,11 @@
-import { loadConfig, moduleDatabaseUrls, parseModuleList } from '@newgate/platform';
+import { loadDriveStorageConfig, type S3BlobStorageConfig } from '@newgate/module-drive';
+import {
+  ConfigError,
+  type ConfigIssue,
+  loadConfig,
+  moduleDatabaseUrls,
+  parseModuleList,
+} from '@newgate/platform';
 import { z } from 'zod';
 import { CORE_MODULE_NAMES, MODULE_REQUIREMENTS } from './modules.ts';
 
@@ -8,7 +15,21 @@ export interface CoreConfig {
   oidc: { issuer: string; audience: string };
   http: { host: string; port: number };
   logLevel: string;
+  /** Stockage et plafond de taille du drive, quand il est activé (D-42, D-47). */
+  drive: { storage: S3BlobStorageConfig; maxUploadBytes: number } | null;
 }
+
+/** Plafond de déploiement par défaut d'un fichier : 20 Gio (D-47). */
+export const DEFAULT_MAX_UPLOAD_BYTES = 20 * 2 ** 30;
+
+const driveSchema = z.object({
+  NEWGATE_DRIVE_MAX_UPLOAD_BYTES: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(Number.MAX_SAFE_INTEGER)
+    .default(DEFAULT_MAX_UPLOAD_BYTES),
+});
 
 const schema = z.object({
   NEWGATE_OIDC_ISSUER: z.url({ protocol: /^https$/ }),
@@ -27,12 +48,33 @@ export function loadCoreConfig(env: Record<string, string | undefined> = process
     requires: MODULE_REQUIREMENTS,
     fallback: CORE_MODULE_NAMES,
   });
-  const base = loadConfig(schema, env);
+  // Toutes les erreurs de configuration d'un coup, plutôt qu'une par démarrage.
+  const issues: ConfigIssue[] = [];
+  const attempt = <T>(read: () => T): T | null => {
+    try {
+      return read();
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error;
+      issues.push(...error.issues);
+      return null;
+    }
+  };
+  const base = attempt(() => loadConfig(schema, env));
+  const databaseUrls = attempt(() => moduleDatabaseUrls(env, modules, 'NEWGATE_DATABASE_URL'));
+  const withDrive = modules.includes('drive');
+  const storage = withDrive ? attempt(() => loadDriveStorageConfig(env)) : null;
+  const cap = withDrive ? attempt(() => loadConfig(driveSchema, env)) : null;
+  const drive =
+    storage === null || cap === null
+      ? null
+      : { storage, maxUploadBytes: cap.NEWGATE_DRIVE_MAX_UPLOAD_BYTES };
+  if (base === null || databaseUrls === null || issues.length > 0) throw new ConfigError(issues);
   return {
     modules,
-    databaseUrls: moduleDatabaseUrls(env, modules, 'NEWGATE_DATABASE_URL'),
+    databaseUrls,
     oidc: { issuer: base.NEWGATE_OIDC_ISSUER, audience: base.NEWGATE_OIDC_AUDIENCE },
     http: { host: base.NEWGATE_HTTP_HOST, port: base.NEWGATE_HTTP_PORT },
     logLevel: base.NEWGATE_LOG_LEVEL,
+    drive,
   };
 }

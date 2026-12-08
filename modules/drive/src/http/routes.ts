@@ -1,0 +1,462 @@
+// Routes HTTP du module drive, montées sous /api/v1 par apps/core (D-42, D-46).
+import { Readable } from 'node:stream';
+import type {} from '@fastify/swagger'; // champs OpenAPI des schémas de route (tags, summary…)
+import { type IdentityApi, resolveAccount } from '@newgate/module-identity';
+import type { TenancyApi } from '@newgate/module-tenancy';
+import { parseTenantId, type TenantId } from '@newgate/platform';
+import { type AnyFastifyInstance, ProblemError, requireAuth } from '@newgate/platform/http';
+import type { FastifyRequest } from 'fastify';
+import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z, ZodError } from 'zod';
+import { DOWNLOAD_SECURITY_HEADERS, type DriveActor, type DriveApi } from '../application/drive.ts';
+import {
+  DepthLimitError,
+  FileTooLargeError,
+  MoveCycleError,
+  NameTakenError,
+  NotFoundError,
+  QuotaExceededError,
+  TooManyUploadsError,
+  UploadNotPendingError,
+  UploadSizeMismatchError,
+} from '../domain/errors.ts';
+import { InvalidNameError } from '../domain/names.ts';
+
+const node = z.object({
+  nodeId: z.uuid(),
+  kind: z.enum(['root', 'folder', 'file']),
+  parentId: z.uuid().nullable(),
+  name: z.string(),
+  sizeBytes: z.number().int(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  trashedAt: z.string().nullable(),
+});
+const nodeWithPath = node.extend({
+  path: z.array(z.object({ nodeId: z.uuid(), name: z.string() })),
+});
+const page = z.object({ items: z.array(node), next: z.string().nullable() });
+const pageQuery = z
+  .object({
+    cursor: z.string().max(1024).optional(),
+    limit: z.coerce.number().int().min(1).max(200).default(100),
+  })
+  .strict();
+const nodeParams = z.object({ nodeId: z.uuid() });
+const uploadParams = z.object({ uploadId: z.uuid() });
+
+/** Refus métier → problème RFC 9457 (types `/problems/*` du plan de la phase 1.1). */
+function toProblem(error: unknown): unknown {
+  const problem = (status: number, slug: string, title: string, detail?: string) =>
+    new ProblemError({ status, slug, title, ...(detail === undefined ? {} : { detail }) });
+  if (error instanceof NotFoundError) return problem(404, 'not-found', 'Ressource introuvable');
+  // Seule la règle est exposée, jamais le nom reçu.
+  if (error instanceof InvalidNameError)
+    return problem(400, 'invalid-name', 'Nom refusé', error.rule);
+  if (error instanceof NameTakenError) return problem(409, 'name-taken', 'Nom déjà pris');
+  if (error instanceof MoveCycleError) return problem(409, 'move-cycle', 'Déplacement impossible');
+  if (error instanceof DepthLimitError) return problem(409, 'depth-limit', 'Profondeur maximale');
+  if (error instanceof FileTooLargeError)
+    return problem(413, 'file-too-large', 'Fichier trop gros');
+  if (error instanceof QuotaExceededError) {
+    return problem(507, 'quota-exceeded', 'Espace de stockage insuffisant');
+  }
+  if (error instanceof UploadSizeMismatchError) {
+    return problem(400, 'upload-size-mismatch', 'Taille reçue différente de la taille annoncée');
+  }
+  if (error instanceof UploadNotPendingError) {
+    return problem(409, 'upload-not-pending', 'Téléversement déjà en cours');
+  }
+  if (error instanceof TooManyUploadsError) {
+    return problem(429, 'too-many-uploads', 'Trop de téléversements en cours');
+  }
+  if (error instanceof ZodError) return problem(400, 'bad-request', 'Requête invalide');
+  return error;
+}
+
+/** Chemin de la route publique de téléchargement : le ticket n'apparaît jamais dans un journal. */
+export const DOWNLOAD_PATH = /\/drive\/downloads\/[^/?#]*/;
+export const redactDownloadTicket = (url: string): string =>
+  url.replace(DOWNLOAD_PATH, '/drive/downloads/[ticket]');
+
+export function registerDriveRoutes(
+  app: AnyFastifyInstance,
+  deps: {
+    drive: DriveApi;
+    identity: Pick<IdentityApi, 'ensureUser'>;
+    tenancy: Pick<TenancyApi, 'getTenant'>;
+  },
+): void {
+  const { drive } = deps;
+  const api = app.withTypeProvider<ZodTypeProvider>();
+
+  /** Tenant et acteur de la requête ; 403 pour un compte désactivé, sur toutes les routes. */
+  async function who(request: FastifyRequest): Promise<{ t: TenantId; a: DriveActor }> {
+    const t = parseTenantId(requireAuth(request).tenantId);
+    const { user } = await resolveAccount(request, deps);
+    return { t, a: { userId: user.userId } };
+  }
+
+  /** Exécute un appel au module en traduisant ses refus en problèmes. */
+  async function run<R>(fn: () => Promise<R>): Promise<R> {
+    try {
+      return await fn();
+    } catch (error) {
+      throw toProblem(error);
+    }
+  }
+
+  const tags = ['drive'];
+
+  api.get(
+    '/drive/root',
+    {
+      schema: {
+        tags,
+        operationId: 'getDriveRoot',
+        summary: 'Racine de l’utilisateur',
+        response: { 200: node },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      return run(() => drive.getRoot(t, a));
+    },
+  );
+
+  api.get(
+    '/drive/usage',
+    {
+      schema: {
+        tags,
+        operationId: 'getDriveUsage',
+        summary: 'Espace utilisé, réservé et disponible du tenant',
+        response: {
+          200: z.object({
+            usedBytes: z.number().int(),
+            reservedBytes: z.number().int(),
+            limitBytes: z.number().int(),
+            maxFileBytes: z.number().int(),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const { t } = await who(request);
+      return run(() => drive.getUsage(t));
+    },
+  );
+
+  api.get(
+    '/drive/nodes/:nodeId',
+    {
+      schema: {
+        tags,
+        operationId: 'getDriveNode',
+        summary: 'Élément et son chemin depuis la racine',
+        params: nodeParams,
+        response: { 200: nodeWithPath },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      return run(() => drive.getNode(t, a, request.params.nodeId));
+    },
+  );
+
+  api.get(
+    '/drive/nodes/:nodeId/children',
+    {
+      schema: {
+        tags,
+        operationId: 'listDriveChildren',
+        summary: 'Contenu d’un dossier : dossiers d’abord, par nom',
+        params: nodeParams,
+        querystring: pageQuery,
+        response: { 200: page },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      const { cursor, limit } = request.query;
+      return run(() =>
+        drive.listChildren(t, a, request.params.nodeId, {
+          limit,
+          ...(cursor === undefined ? {} : { cursor }),
+        }),
+      );
+    },
+  );
+
+  api.post(
+    '/drive/folders',
+    {
+      schema: {
+        tags,
+        operationId: 'createDriveFolder',
+        summary: 'Créer un dossier',
+        body: z.object({ parentId: z.uuid(), name: z.string().max(1024) }).strict(),
+        response: { 201: node },
+      },
+    },
+    async (request, reply) => {
+      const { t, a } = await who(request);
+      const { parentId, name } = request.body;
+      const created = await run(() => drive.createFolder(t, a, parentId, name));
+      return reply.status(201).send(created);
+    },
+  );
+
+  api.post(
+    '/drive/folders/ensure',
+    {
+      schema: {
+        tags,
+        operationId: 'ensureDriveFolders',
+        summary: 'Créer les dossiers manquants de chemins relatifs (idempotent)',
+        body: z
+          .object({ parentId: z.uuid(), paths: z.array(z.string().max(8192)).min(1).max(500) })
+          .strict(),
+        response: { 200: z.object({ folders: z.record(z.string(), z.uuid()) }) },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      const { parentId, paths } = request.body;
+      return { folders: await run(() => drive.ensureFolders(t, a, parentId, paths)) };
+    },
+  );
+
+  api.patch(
+    '/drive/nodes/:nodeId',
+    {
+      schema: {
+        tags,
+        operationId: 'updateDriveNode',
+        summary: 'Renommer ou déplacer',
+        params: nodeParams,
+        body: z
+          .object({ name: z.string().max(1024).optional(), parentId: z.uuid().optional() })
+          .strict(),
+        response: { 200: node },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      const { name, parentId } = request.body;
+      return run(() =>
+        drive.updateNode(t, a, request.params.nodeId, {
+          ...(name === undefined ? {} : { name }),
+          ...(parentId === undefined ? {} : { parentId }),
+        }),
+      );
+    },
+  );
+
+  api.delete(
+    '/drive/nodes/:nodeId',
+    {
+      schema: {
+        tags,
+        operationId: 'trashDriveNode',
+        summary: 'Mettre à la corbeille',
+        params: nodeParams,
+      },
+    },
+    async (request, reply) => {
+      const { t, a } = await who(request);
+      await run(() => drive.trash(t, a, request.params.nodeId));
+      return reply.status(204).send();
+    },
+  );
+
+  api.get(
+    '/drive/trash',
+    {
+      schema: {
+        tags,
+        operationId: 'listDriveTrash',
+        summary: 'Corbeille, du plus récent au plus ancien',
+        querystring: pageQuery,
+        response: { 200: page },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      const { cursor, limit } = request.query;
+      return run(() =>
+        drive.listTrash(t, a, { limit, ...(cursor === undefined ? {} : { cursor }) }),
+      );
+    },
+  );
+
+  api.post(
+    '/drive/nodes/:nodeId/restore',
+    {
+      schema: {
+        tags,
+        operationId: 'restoreDriveNode',
+        summary: 'Restaurer depuis la corbeille',
+        params: nodeParams,
+        response: { 200: node },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      return run(() => drive.restore(t, a, request.params.nodeId));
+    },
+  );
+
+  api.delete(
+    '/drive/trash',
+    {
+      schema: {
+        tags,
+        operationId: 'emptyDriveTrash',
+        summary: 'Vider la corbeille',
+        response: { 200: z.object({ deleted: z.number().int() }) },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      return run(() => drive.emptyTrash(t, a));
+    },
+  );
+
+  api.post(
+    '/drive/uploads',
+    {
+      schema: {
+        tags,
+        operationId: 'startDriveUpload',
+        summary: 'Ouvrir un téléversement : nom, taille et quota vérifiés, espace réservé',
+        body: z
+          .object({
+            parentId: z.uuid(),
+            name: z.string().max(1024),
+            sizeBytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+          })
+          .strict(),
+        response: { 201: z.object({ uploadId: z.uuid(), expiresAt: z.string() }) },
+      },
+    },
+    async (request, reply) => {
+      const { t, a } = await who(request);
+      const session = await run(() => drive.startUpload(t, a, request.body));
+      return reply.status(201).send(session);
+    },
+  );
+
+  // Seule route qui accepte un corps binaire : l'analyseur n'existe que dans ce contexte (415 ailleurs).
+  app.register((scope, _opts, done) => {
+    scope.addContentTypeParser('application/octet-stream', (_request, payload, next) => {
+      next(null, payload);
+    });
+    scope.withTypeProvider<ZodTypeProvider>().put(
+      '/drive/uploads/:uploadId/content',
+      {
+        schema: {
+          tags,
+          operationId: 'sendDriveUploadContent',
+          summary: 'Envoyer le contenu (application/octet-stream, Content-Length exigé)',
+          params: uploadParams,
+          response: { 201: node },
+        },
+      },
+      async (request, reply) => {
+        const { t, a } = await who(request);
+        if (request.headers['content-length'] === undefined) {
+          throw new ProblemError({
+            status: 411,
+            slug: 'length-required',
+            title: 'Longueur exigée',
+          });
+        }
+        if (!(request.body instanceof Readable)) {
+          throw new ProblemError({
+            status: 415,
+            slug: 'unsupported-media-type',
+            title: 'Type de contenu non pris en charge',
+          });
+        }
+        const body = Readable.toWeb(request.body) as ReadableStream<Uint8Array>;
+        const created = await run(() => drive.receiveUpload(t, a, request.params.uploadId, body));
+        return reply.status(201).send(created);
+      },
+    );
+    done();
+  });
+
+  api.delete(
+    '/drive/uploads/:uploadId',
+    {
+      schema: {
+        tags,
+        operationId: 'cancelDriveUpload',
+        summary: 'Annuler un téléversement qui n’a pas commencé',
+        params: uploadParams,
+      },
+    },
+    async (request, reply) => {
+      const { t, a } = await who(request);
+      await run(() => drive.cancelUpload(t, a, request.params.uploadId));
+      return reply.status(204).send();
+    },
+  );
+
+  api.post(
+    '/drive/nodes/:nodeId/download',
+    {
+      schema: {
+        tags,
+        operationId: 'issueDriveDownload',
+        summary: 'Obtenir une URL de téléchargement valable 5 minutes',
+        params: nodeParams,
+        response: { 200: z.object({ url: z.string(), expiresAt: z.string() }) },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      return run(() => drive.issueDownload(t, a, request.params.nodeId));
+    },
+  );
+
+  // Route publique (exception à D-35, docs/securite/api-core.md) : le ticket fait office de droit.
+  // Le corps d'une 404 reste un problème JSON ; les autres en-têtes de sécurité s'appliquent.
+  const problemHeaders = Object.fromEntries(
+    Object.entries(DOWNLOAD_SECURITY_HEADERS).filter(([name]) => name !== 'content-type'),
+  );
+  api.get(
+    '/drive/downloads/:ticket',
+    {
+      config: { public: true },
+      schema: {
+        tags,
+        operationId: 'downloadDriveFile',
+        summary: 'Télécharger par ticket (sans jeton), une seule plage d’octets au plus',
+        security: [],
+        params: z.object({ ticket: z.string().max(128) }),
+      },
+    },
+    async (request, reply) => {
+      const range = request.headers.range;
+      const ifRange = request.headers['if-range'];
+      if (Array.isArray(ifRange))
+        throw new ProblemError({ status: 400, slug: 'bad-request', title: 'Requête invalide' });
+      const res = await drive.openDownload(request.params.ticket, {
+        ...(range === undefined ? {} : { range }),
+        ...(ifRange === undefined ? {} : { ifRange }),
+      });
+      if (res === null) {
+        throw new ProblemError({
+          status: 404,
+          slug: 'not-found',
+          title: 'Ressource introuvable',
+          headers: problemHeaders,
+        });
+      }
+      reply.status(res.status).headers(res.headers);
+      return reply.send(res.body === null ? '' : Readable.fromWeb(res.body as never));
+    },
+  );
+}

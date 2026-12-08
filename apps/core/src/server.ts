@@ -1,4 +1,5 @@
 // Point d'entrée de @newgate/core : démarrage du serveur (main.ts, outils de la pile de dev).
+import { createS3BlobStorage } from '@newgate/module-drive';
 import { createLogger, createModuleDatabase } from '@newgate/platform';
 import { createTokenVerifier, discoverTokenKeys } from '@newgate/platform/http';
 import type { Logger } from 'pino';
@@ -28,12 +29,22 @@ export async function startCore(
     audience: config.oidc.audience,
     keys,
   });
-  const modules = composeModules(config.modules, (module) => {
-    const connectionString = config.databaseUrls[module];
-    if (connectionString === undefined) throw new Error(`URL de base absente pour ${module}`);
-    return createModuleDatabase({ module, connectionString, logger: logger.child({ module }) });
-  });
-  const closeDatabases = () => Promise.all(modules.databases.map((db) => db.close()));
+  const storage = config.drive === null ? null : createS3BlobStorage(config.drive.storage);
+  const modules = composeModules(
+    config.modules,
+    (module) => {
+      const connectionString = config.databaseUrls[module];
+      if (connectionString === undefined) throw new Error(`URL de base absente pour ${module}`);
+      return createModuleDatabase({ module, connectionString, logger: logger.child({ module }) });
+    },
+    storage === null || config.drive === null
+      ? undefined
+      : { storage, maxUploadBytes: config.drive.maxUploadBytes },
+  );
+  const closeDatabases = async () => {
+    await Promise.all(modules.databases.map((db) => db.close()));
+    storage?.close();
+  };
   try {
     const app = await buildCoreApp({ modules, verifier, logger });
     await app.listen({ host: config.http.host, port: config.http.port });

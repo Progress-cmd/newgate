@@ -1,4 +1,5 @@
 // Vérifie que chaque service de la pile de développement répond (pnpm dev:infra:check).
+import { randomBytes } from 'node:crypto';
 import { Agent as HttpsAgent } from 'node:https';
 import { connect } from 'node:net';
 import {
@@ -392,6 +393,66 @@ const checks: Check[] = [
         if (anonymous.status !== 401 || !anonymous.type.startsWith('application/problem+json')) {
           throw new Error(`sans jeton → HTTP ${String(anonymous.status)} ${anonymous.type}`);
         }
+      } finally {
+        await core.close();
+      }
+    },
+  },
+  {
+    name: 'core: drive upload and download',
+    run: async () => {
+      const config = loadCoreConfig({
+        ...devAppEnv(),
+        NEWGATE_HTTP_PORT: '0',
+        NEWGATE_LOG_LEVEL: 'silent',
+      });
+      const core = await startCore(config, { fetch: devFetch });
+      try {
+        const bearer = { authorization: `Bearer ${await accessToken(ALICE)}` };
+        const api = async (method: string, path: string, body?: unknown) => {
+          const response = await globalThis.fetch(`${core.url}/api/v1${path}`, {
+            method,
+            headers: {
+              ...bearer,
+              ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+            },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          });
+          const text = await response.text();
+          if (!response.ok)
+            throw new Error(`${method} ${path} → HTTP ${String(response.status)} ${text}`);
+          return (text === '' ? {} : JSON.parse(text)) as Record<string, unknown>;
+        };
+        const root = String((await api('GET', '/drive/root')).nodeId);
+        const bytes = randomBytes(64 * 1024);
+        const { uploadId } = await api('POST', '/drive/uploads', {
+          parentId: root,
+          name: `smoke-${String(Date.now())}.bin`,
+          sizeBytes: bytes.length,
+        });
+        const put = await globalThis.fetch(
+          `${core.url}/api/v1/drive/uploads/${String(uploadId)}/content`,
+          {
+            method: 'PUT',
+            headers: { ...bearer, 'content-type': 'application/octet-stream' },
+            body: bytes,
+          },
+        );
+        const file = (await put.json()) as { nodeId?: string };
+        if (put.status !== 201 || file.nodeId === undefined) {
+          throw new Error(`PUT content → HTTP ${String(put.status)}`);
+        }
+        const { url } = await api('POST', `/drive/nodes/${file.nodeId}/download`);
+        // Sans jeton : le ticket fait office de droit (D-46).
+        const got = await globalThis.fetch(`${core.url}${String(url)}`);
+        const back = Buffer.from(await got.arrayBuffer());
+        if (got.status !== 200 || !back.equals(bytes)) {
+          throw new Error(
+            `téléchargement → HTTP ${String(got.status)}, ${String(back.length)} octets`,
+          );
+        }
+        await api('DELETE', `/drive/nodes/${file.nodeId}`);
+        await api('DELETE', '/drive/trash');
       } finally {
         await core.close();
       }

@@ -11,7 +11,7 @@ export {
   MemberLimitReachedError,
   type User,
 } from './application/identity.ts';
-export { registerIdentityRoutes } from './http/routes.ts';
+export { registerIdentityRoutes, resolveAccount } from './http/routes.ts';
 
 /** Dossier des migrations SQL du module (provisioning et migration : outils et tests). */
 export const IDENTITY_MIGRATIONS_DIR = join(import.meta.dirname, 'migrations');

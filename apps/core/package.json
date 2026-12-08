@@ -14,6 +14,7 @@
   "dependencies": {
     "@fastify/swagger": "9.9.5",
     "@newgate/module-authz": "workspace:*",
+    "@newgate/module-drive": "workspace:*",
     "@newgate/module-identity": "workspace:*",
     "@newgate/module-tenancy": "workspace:*",
     "@newgate/platform": "workspace:*",
@@ -25,6 +26,7 @@
   },
   "devDependencies": {
     "@newgate/config": "workspace:*",
+    "@newgate/testing": "workspace:*",
     "@types/node": "24.19.4",
     "jose": "6.3.0",
     "typescript": "6.0.3",

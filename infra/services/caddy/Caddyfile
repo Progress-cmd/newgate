@@ -15,17 +15,33 @@
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
-		Referrer-Policy strict-origin-when-cross-origin
+		# Valeur par défaut seulement : la route de téléchargement de core pose no-referrer (D-46).
+		?Referrer-Policy strict-origin-when-cross-origin
 		-Server
 	}
 }
 
 # /api/* → core (pnpm dev:core) ; le reste → l'interface web (pnpm dev:web, Vite).
 # La CSP de l'interface est posée par Vite (apps/web/csp.ts), pas ici.
+# Aucun journal d'accès : l'URL d'un téléchargement contient son ticket (D-46).
 newgate.localhost {
 	import security_headers
 
+	# Seule route à corps binaire : taille de fichier maximale du déploiement (D-47), transmis en flux.
+	@upload_content path_regexp ^/api/v1/drive/uploads/[0-9a-f-]{36}/content$
+	handle @upload_content {
+		request_body {
+			max_size {$NEWGATE_DRIVE_MAX_UPLOAD_BYTES:21474836480}
+		}
+		reverse_proxy 127.0.0.1:3000 {
+			flush_interval -1
+		}
+	}
+
 	handle /api/* {
+		request_body {
+			max_size 1048576
+		}
 		reverse_proxy 127.0.0.1:3000
 	}
 
