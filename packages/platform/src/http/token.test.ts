@@ -195,7 +195,7 @@ describe('discoverTokenKeys', () => {
     const seen: string[] = [];
     const doc = { issuer: ISSUER, jwks_uri: `${internal}/protocol/openid-connect/certs` };
     const fetch: typeof globalThis.fetch = (url) => {
-      seen.push(String(url));
+      seen.push(url instanceof Request ? url.url : url.toString());
       return Promise.resolve(Response.json(doc));
     };
     const keys = await discoverTokenKeys({ issuer: ISSUER, discoveryBase: internal, fetch });
