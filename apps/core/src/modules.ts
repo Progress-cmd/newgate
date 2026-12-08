@@ -1,7 +1,8 @@
 // Assemblage des modules du socle : un pool par module (D-26), API des couches inférieures injectées.
-import { type AuthzApi, createAuthzModule } from '@newgate/module-authz';
+import { AUTHZ_MIGRATIONS_DIR, type AuthzApi, createAuthzModule } from '@newgate/module-authz';
 import {
   createDriveModule,
+  DRIVE_MIGRATIONS_DIR,
   type DriveApi,
   type DriveLimits,
   registerDriveRoutes,
@@ -9,15 +10,28 @@ import {
 } from '@newgate/module-drive';
 import {
   createIdentityModule,
+  IDENTITY_MIGRATIONS_DIR,
   type IdentityApi,
   registerIdentityRoutes,
 } from '@newgate/module-identity';
-import { createTenancyModule, type TenancyApi } from '@newgate/module-tenancy';
+import {
+  createTenancyModule,
+  TENANCY_MIGRATIONS_DIR,
+  type TenancyApi,
+} from '@newgate/module-tenancy';
 import type { ModuleDatabase } from '@newgate/platform';
 import type { AnyFastifyInstance } from '@newgate/platform/http';
 
 /** Modules que core sait monter, dans l'ordre des couches. */
 export const CORE_MODULE_NAMES: readonly string[] = ['tenancy', 'identity', 'authz', 'drive'];
+
+/** Migrations de chaque module, dans l'ordre des couches (admin migrate). */
+export const CORE_MIGRATIONS: readonly { module: string; migrationsDir: string }[] = [
+  { module: 'tenancy', migrationsDir: TENANCY_MIGRATIONS_DIR },
+  { module: 'identity', migrationsDir: IDENTITY_MIGRATIONS_DIR },
+  { module: 'authz', migrationsDir: AUTHZ_MIGRATIONS_DIR },
+  { module: 'drive', migrationsDir: DRIVE_MIGRATIONS_DIR },
+];
 
 /** Dépendances entre modules d'un même processus (API injectée, pas d'appel réseau). */
 export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = {

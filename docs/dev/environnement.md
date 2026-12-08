@@ -119,6 +119,20 @@ Configuration de l'interface en dev (`apps/web/.env.local`, facultatif). Vite la
 | `VITE_OIDC_CLIENT_ID` | `newgate-web` | Client OIDC public |
 | `VITE_NEWGATE_SOURCE_URL` | (aucune) | URL du dépôt public, affichée sur `/source` (`https:` obligatoire) |
 
+## Commandes d'administration de l'image `core`
+
+Sur une instance, la base, les migrations, le bucket et les tenants se préparent par l'image `core` elle-même : `docker compose run --rm core admin <commande>`. La pile de dev n'en a pas besoin : `pnpm db:bootstrap`, `db:migrate` et `db:seed` font le même travail depuis l'hôte.
+
+| Commande | Rôle | Variables lues |
+|---|---|---|
+| `admin bootstrap` | Base `newgate`, rôles `newgate_owner` et `newgate_backup`, base et rôle `keycloak` (idempotent ; seule commande en superutilisateur) | `NEWGATE_PG_SUPERUSER_URL` (base de maintenance), `NEWGATE_PG_OWNER_URL`, `NEWGATE_PG_BACKUP_URL`, `NEWGATE_PG_KEYCLOAK_PASSWORD` |
+| `admin migrate` | Provisionne et migre chaque module, en `newgate_owner` | `NEWGATE_PG_OWNER_URL`, `NEWGATE_PG_PASSWORD_<MODULE>` et `NEWGATE_PG_RELAY_PASSWORD_<MODULE>` pour `TENANCY`, `IDENTITY`, `AUTHZ`, `DRIVE` |
+| `admin create-bucket` | Crée le bucket S3 des contenus | `NEWGATE_S3_*` |
+| `admin create-tenant --org <alias> --name <nom> --plan <free\|pro\|business>` | Tenant de l'organisation Keycloak, écrit sur ses membres (D-30) ; idempotent | `NEWGATE_DATABASE_URL_TENANCY`, `NEWGATE_KEYCLOAK_URL`, `NEWGATE_KEYCLOAK_REALM` (`newgate`), `NEWGATE_KEYCLOAK_ADMIN_CLIENT_ID` (`newgate-admin`), `NEWGATE_KEYCLOAK_ADMIN_CLIENT_SECRET` |
+| `admin verify-storage [--tenant <uuid>]` | Chaque ligne `drive.blobs` a son objet S3, de même taille et de même SHA-256 (D-52). Écarts sur la sortie standard, une ligne JSON `{tenantId, blobId, problem}` par écart | `NEWGATE_PG_BACKUP_URL`, `NEWGATE_S3_*` |
+
+Les mots de passe de `newgate_owner` et `newgate_backup` sont lus dans leurs URL. Codes de sortie : 0 réussite, 1 erreur (variable absente ou invalide, nommée sans sa valeur), 2 écarts trouvés par `verify-storage`. Une erreur imprévue n'affiche que son type et son code, jamais son message.
+
 ## Faire confiance à la CA de Caddy dans le navigateur
 
 Caddy signe les certificats de `*.newgate.localhost` avec sa propre CA. `pnpm dev:infra` en exporte le certificat racine dans `infra/compose/.local/caddy-root.crt` (fichier ignoré par git). Les scripts de `tools/devstack/` l'utilisent directement. Pour le navigateur, il faut l'importer une fois :
