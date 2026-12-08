@@ -79,13 +79,20 @@ export function createTokenVerifier(opts: {
   };
 }
 
-/** Clés de signature de l'émetteur, obtenues par la découverte OIDC (`/.well-known/openid-configuration`). */
+/**
+ * Clés de signature de l'émetteur, obtenues par la découverte OIDC (`/.well-known/openid-configuration`).
+ * `discoveryBase` : adresse interne du même realm (ex. `http://keycloak:8080/realms/newgate`), quand
+ * l'adresse publique n'est pas joignable depuis le serveur. L'émetteur annoncé doit rester l'émetteur
+ * public, et les clés ne viennent que de cette base interne (ou d'une adresse https).
+ */
 export async function discoverTokenKeys(opts: {
   issuer: string;
+  discoveryBase?: string;
   fetch?: typeof fetch;
 }): Promise<JWTVerifyGetKey> {
   const doFetch = opts.fetch ?? fetch;
-  const response = await doFetch(`${opts.issuer}/.well-known/openid-configuration`, {
+  const base = opts.discoveryBase ?? opts.issuer;
+  const response = await doFetch(`${base}/.well-known/openid-configuration`, {
     headers: { accept: 'application/json' },
     redirect: 'error',
   });
@@ -96,7 +103,10 @@ export async function discoverTokenKeys(opts: {
   if (doc.issuer !== opts.issuer) {
     throw new Error('découverte OIDC : issuer différent de celui configuré');
   }
-  if (typeof doc.jwks_uri !== 'string' || !doc.jwks_uri.startsWith('https://')) {
+  const trusted = (uri: string) =>
+    uri.startsWith('https://') ||
+    (opts.discoveryBase !== undefined && uri.startsWith(`${opts.discoveryBase}/`));
+  if (typeof doc.jwks_uri !== 'string' || !trusted(doc.jwks_uri)) {
     throw new Error('découverte OIDC : jwks_uri absent ou non https');
   }
   return createRemoteJWKSet(new URL(doc.jwks_uri), { [customFetch]: doFetch });

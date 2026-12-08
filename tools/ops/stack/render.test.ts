@@ -1,0 +1,240 @@
+// Rendu de la stack (D-53) : compose.yaml au modèle /srv/stacks, sans secret ni port publié.
+import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
+import { parseInstance } from '../instance.ts';
+import { exampleInstance } from './fixtures.ts';
+import { loadTemplates, renderStack } from './render.ts';
+import { SECRET_FILES } from './secrets.ts';
+
+const COMMIT = '0123456789abcdef0123456789abcdef01234567';
+const DIGESTS = {
+  core: `sha256:${'a'.repeat(64)}`,
+  worker: `sha256:${'b'.repeat(64)}`,
+  web: `sha256:${'c'.repeat(64)}`,
+};
+const instance = parseInstance(exampleInstance());
+const files = renderStack(
+  instance,
+  { commit: COMMIT, digests: DIGESTS },
+  '2026-12-08',
+  loadTemplates(),
+);
+
+interface Service {
+  image: string;
+  container_name?: string;
+  restart?: string;
+  mem_limit?: string;
+  pids_limit?: number;
+  security_opt?: string[];
+  cap_drop?: string[];
+  read_only?: boolean;
+  user?: string;
+  healthcheck?: unknown;
+  env_file?: string[];
+  environment?: Record<string, string>;
+  volumes?: string[];
+  networks?: string[];
+  labels?: Record<string, string>;
+  profiles?: string[];
+  command?: string[];
+  ports?: unknown;
+  network_mode?: unknown;
+  privileged?: unknown;
+}
+const compose = parse(files['compose.yaml']) as {
+  services: Record<string, Service>;
+  networks: Record<string, { external?: boolean; internal?: boolean; name?: string }>;
+};
+const services = Object.entries(compose.services);
+const running = services.filter(([, s]) => s.profiles === undefined);
+
+describe('compose.yaml', () => {
+  it('pins NewGate images to the verified digest of the commit, with the date', () => {
+    for (const name of ['core', 'worker', 'web'] as const) {
+      expect(compose.services[name]?.image).toBe(
+        `ghcr.io/example/newgate-${name}:sha-${COMMIT}@${DIGESTS[name]}`,
+      );
+    }
+    expect(compose.services.admin?.image).toBe(compose.services.core?.image);
+    const lines = files['compose.yaml'].split('\n').filter((l) => l.includes('image: ghcr.io'));
+    expect(lines).toHaveLength(4);
+    for (const line of lines) expect(line).toMatch(/ {2}# figé le 2026-12-08, cosign vérifié$/);
+  });
+
+  it('pins third-party images by digest, with the official postgres image', () => {
+    for (const name of ['postgres', 'keycloak', 'seaweedfs']) {
+      expect(compose.services[name]?.image).toMatch(/^[a-z0-9./-]+:[\w.-]+@sha256:[0-9a-f]{64}$/);
+    }
+    expect(compose.services.postgres?.image).toMatch(/^postgres:/);
+    const lines = files['compose.yaml'].split('\n').filter((l) => /^\s+image: /.test(l));
+    for (const line of lines) expect(line).toMatch(/# figé le 2026-12-08/);
+  });
+
+  it('publishes no port and gives no host access', () => {
+    for (const [, s] of services) {
+      expect(s.ports).toBeUndefined();
+      expect(s.network_mode).toBeUndefined();
+      expect(s.privileged).toBeUndefined();
+    }
+    expect(files['compose.yaml']).not.toMatch(/ports:|network_mode|privileged|docker\.sock/);
+  });
+
+  it('hardens every service', () => {
+    for (const [name, s] of services) {
+      expect(s.container_name, name).toBe(`newgate-${name}`);
+      expect(s.mem_limit, name).toMatch(/^[1-9][0-9]*[mg]$/);
+      expect(s.pids_limit, name).toBeGreaterThan(0);
+      expect(s.security_opt, name).toContain('no-new-privileges:true');
+      expect(s.cap_drop, name).toEqual(['ALL']);
+    }
+    for (const [name, s] of running) {
+      expect(s.restart, name).toBe('unless-stopped');
+      expect(s.healthcheck, name).toBeDefined();
+    }
+    for (const name of ['web', 'core', 'worker', 'keycloak', 'postgres', 'seaweedfs'] as const) {
+      expect(compose.services[name]?.mem_limit).toBe(instance.memory[name]);
+    }
+    for (const name of ['web', 'core', 'worker', 'postgres', 'seaweedfs', 'admin']) {
+      expect(compose.services[name]?.read_only, name).toBe(true);
+    }
+    for (const name of ['postgres', 'seaweedfs']) {
+      expect(compose.services[name]?.user).toBe(`${String(instance.uid)}:${String(instance.gid)}`);
+    }
+  });
+
+  it('gives each service its own secrets file, and the admin secrets only to admin', () => {
+    const dir = instance.paths.secretsDir;
+    expect(compose.services.core?.env_file).toEqual([`${dir}/newgate-core.env`]);
+    expect(compose.services.worker?.env_file).toEqual([`${dir}/newgate-worker.env`]);
+    expect(compose.services.keycloak?.env_file).toEqual([`${dir}/newgate-keycloak.env`]);
+    expect(compose.services.postgres?.env_file).toEqual([`${dir}/newgate-postgres.env`]);
+    expect(compose.services.admin?.env_file).toEqual([`${dir}/newgate-admin.env`]);
+    expect(compose.services.admin?.profiles).toEqual(['admin']);
+    expect(compose.services.web?.env_file).toBeUndefined();
+    expect(compose.services.seaweedfs?.env_file).toBeUndefined();
+    const all = services.flatMap(([, s]) => s.env_file ?? []);
+    expect(all.filter((f) => f.endsWith('newgate-admin.env'))).toHaveLength(1);
+    for (const file of all) expect(Object.keys(SECRET_FILES)).toContain(file.slice(dir.length + 1));
+  });
+
+  it('mounts data only under paths.data, and secrets read-only', () => {
+    for (const [name, s] of services) {
+      for (const volume of s.volumes ?? []) {
+        const [source] = volume.split(':');
+        const allowed =
+          source?.startsWith(`${instance.paths.data}/`) === true ||
+          volume ===
+            `${instance.paths.secretsDir}/newgate-seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro` ||
+          volume === './realm-newgate.json:/opt/keycloak/data/import/realm-newgate.json:ro';
+        expect(allowed, `${name} : ${volume}`).toBe(true);
+      }
+    }
+    expect(compose.services.postgres?.volumes).toEqual([
+      `${instance.paths.data}/postgres:/var/lib/postgresql`,
+    ]);
+  });
+
+  it('keeps the databases on an internal network, and joins the external edge', () => {
+    expect(compose.networks.internal).toMatchObject({ internal: true });
+    expect(compose.networks.edge).toEqual({ external: true, name: instance.traefik.network });
+    expect(compose.services.postgres?.networks).toEqual(['internal']);
+    expect(compose.services.seaweedfs?.networks).toEqual(['internal']);
+    expect(compose.services.worker?.networks).toEqual(['internal']);
+    expect(compose.services.web?.networks).toEqual(['edge']);
+  });
+
+  it('holds no secret value', () => {
+    // secrets.sh ne contient que des références ($VAR) : il tire les valeurs sur le serveur.
+    const text = Object.entries(files)
+      .filter(([name]) => name !== 'secrets.sh')
+      .map(([, content]) => content)
+      .join('\n');
+    expect(text).not.toMatch(/PASSWORD\s*[:=]\s*\S|SECRET[A-Z_]*\s*[:=]\s*[^$\s]/);
+    for (const [, s] of services) {
+      for (const [key, value] of Object.entries(s.environment ?? {})) {
+        expect(`${key}=${value}`).not.toMatch(/pass|secret|postgres:\/\/[^@]*:[^@]*@/i);
+      }
+    }
+  });
+
+  it('configures core behind the proxy, and Keycloak for production', () => {
+    expect(compose.services.core?.environment?.NEWGATE_TRUSTED_PROXIES).toBe('172.18.0.0/16');
+    expect(compose.services.core?.environment?.NEWGATE_OIDC_ISSUER).toBe(
+      'https://newgate-auth.example.org/realms/newgate',
+    );
+    const kc = compose.services.keycloak;
+    expect(kc?.command?.[0]).toBe('start');
+    expect(kc?.environment).toMatchObject({
+      KC_HOSTNAME: 'https://newgate-auth.example.org',
+      KC_PROXY_HEADERS: 'xforwarded',
+      KC_PROXY_TRUSTED_ADDRESSES: '172.18.0.0/16',
+    });
+    expect(kc?.environment?.JAVA_OPTS_KC_HEAP).toMatch(/MaxRAMPercentage=\d+/);
+    expect(kc?.environment?.KC_BOOTSTRAP_ADMIN_USERNAME).toBeUndefined();
+    expect(compose.services.web?.environment).toMatchObject({
+      NEWGATE_OIDC_ISSUER: 'https://newgate-auth.example.org/realms/newgate',
+      NEWGATE_OIDC_ORIGIN: 'https://newgate-auth.example.org',
+      NEWGATE_SOURCE_URL: instance.sourceUrl,
+    });
+  });
+});
+
+describe('Traefik routers (profile traefik)', () => {
+  const labels = (name: string) => compose.services[name]?.labels ?? {};
+
+  it('routes /api to core without access logs, the rest of app to web', () => {
+    expect(labels('core')).toMatchObject({
+      'traefik.enable': 'true',
+      'traefik.docker.network': 'edge',
+      'traefik.http.routers.newgate-api.rule': 'Host(`newgate.example.org`) && PathPrefix(`/api`)',
+      'traefik.http.routers.newgate-api.observability.accessLogs': 'false',
+      'traefik.http.services.newgate-api.loadbalancer.server.port': '3000',
+    });
+    expect(labels('web')).toMatchObject({
+      'traefik.http.routers.newgate-web.rule': 'Host(`newgate.example.org`)',
+      'traefik.http.services.newgate-web.loadbalancer.server.port': '8080',
+    });
+  });
+
+  it('serves only the newgate realm and its resources on the auth host', () => {
+    const rule = labels('keycloak')['traefik.http.routers.newgate-auth.rule'];
+    expect(rule).toBe(
+      'Host(`newgate-auth.example.org`) && (PathPrefix(`/realms/newgate/`) || PathPrefix(`/resources/`))',
+    );
+  });
+
+  it('puts every router on the entrypoint, with TLS, TLS 1.3 options and HSTS', () => {
+    for (const [service, router] of [
+      ['core', 'newgate-api'],
+      ['web', 'newgate-web'],
+      ['keycloak', 'newgate-auth'],
+    ] as const) {
+      expect(labels(service)).toMatchObject({
+        [`traefik.http.routers.${router}.entrypoints`]: 'private',
+        [`traefik.http.routers.${router}.tls`]: 'true',
+        [`traefik.http.routers.${router}.tls.options`]: 'tls13@file',
+        [`traefik.http.routers.${router}.middlewares`]: 'newgate-hsts@docker',
+      });
+    }
+    expect(labels('web')).toMatchObject({
+      'traefik.http.middlewares.newgate-hsts.headers.stsSeconds': '15552000',
+    });
+    for (const name of ['postgres', 'seaweedfs', 'worker', 'admin']) {
+      expect(labels(name)['traefik.enable'] ?? 'false').toBe('false');
+    }
+  });
+});
+
+describe('other rendered files', () => {
+  it('ships deploy.sh, secrets.sh, the realm and a README naming the commit', () => {
+    expect(Object.keys(files).sort()).toEqual(
+      ['README.md', 'compose.yaml', 'deploy.sh', 'realm-newgate.json', 'secrets.sh'].sort(),
+    );
+    expect(files['README.md']).toContain(COMMIT);
+    expect(files['README.md']).toContain('newgate.example.org');
+    expect(files['README.md']).not.toMatch(/\{\{|\}\}/);
+    expect(files['realm-newgate.json']).toContain('https://newgate.example.org/*');
+    expect(files['realm-newgate.json']).not.toContain('__NEWGATE_');
+  });
+});

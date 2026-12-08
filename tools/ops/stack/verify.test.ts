@@ -1,0 +1,131 @@
+// ops:stack : empreinte de chaque image, signature et attestation cosign vérifiées avant tout rendu.
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { stringify } from 'yaml';
+import { parseInstance } from '../instance.ts';
+import { exampleInstance } from './fixtures.ts';
+import { runStack } from './cli.ts';
+import { type CommandRunner, identityPattern, OIDC_ISSUER, verifyImages } from './verify.ts';
+
+const COMMIT = '0123456789abcdef0123456789abcdef01234567';
+const instance = parseInstance(exampleInstance());
+const HEX: Record<string, string> = { core: 'a', worker: 'b', web: 'c' };
+const digestOf = (name: string) => `sha256:${(HEX[name] ?? '0').repeat(64)}`;
+
+/** Registre et cosign factices : chaque appel est noté ; `fail` choisit l'appel qui échoue. */
+function fakeRunner(fail: (args: readonly string[]) => boolean = () => false) {
+  const calls: (readonly string[])[] = [];
+  const runner: CommandRunner = (command, args) => {
+    calls.push([command, ...args]);
+    if (fail(args)) return Promise.resolve({ code: 1, stdout: '', stderr: 'refusé' });
+    if (args[0] === 'buildx') {
+      const name = /newgate-(\w+):/.exec(args[3] ?? '')?.[1] ?? '';
+      return Promise.resolve({ code: 0, stdout: `"${digestOf(name)}"\n`, stderr: '' });
+    }
+    return Promise.resolve({ code: 0, stdout: '', stderr: '' });
+  };
+  return { runner, calls };
+}
+
+describe('verifyImages', () => {
+  it('resolves each image of the commit to its digest, then verifies signature and SBOM', async () => {
+    const { runner, calls } = fakeRunner();
+    const digests = await verifyImages({ instance, commit: COMMIT, runner });
+    expect(digests).toEqual({
+      core: digestOf('core'),
+      worker: digestOf('worker'),
+      web: digestOf('web'),
+    });
+    const cosign = calls.filter((c) => c.includes('verify') || c.includes('verify-attestation'));
+    expect(cosign).toHaveLength(6);
+    for (const call of cosign) {
+      const ref = call.find((a) => a.startsWith('ghcr.io/example/'));
+      expect(ref).toMatch(/^ghcr\.io\/example\/newgate-\w+@sha256:[0-9a-f]{64}$/);
+      expect(call).toEqual(expect.arrayContaining(['--certificate-oidc-issuer', OIDC_ISSUER]));
+      expect(call).toEqual(
+        expect.arrayContaining(['--certificate-identity-regexp', identityPattern('example')]),
+      );
+    }
+    expect(calls.filter((c) => c.includes('verify-attestation'))).toHaveLength(3);
+    for (const call of calls.filter((c) => c.includes('verify-attestation'))) {
+      expect(call).toEqual(expect.arrayContaining(['--type', 'cyclonedx']));
+    }
+  });
+
+  it('refuses a tag that does not resolve to a digest', async () => {
+    const runner: CommandRunner = () =>
+      Promise.resolve({ code: 0, stdout: '"latest"', stderr: '' });
+    await expect(verifyImages({ instance, commit: COMMIT, runner })).rejects.toThrow(/empreinte/);
+  });
+
+  it('refuses an image whose signature does not verify', async () => {
+    const { runner } = fakeRunner(
+      (args) => args.includes('verify') && args.join(' ').includes('worker'),
+    );
+    await expect(verifyImages({ instance, commit: COMMIT, runner })).rejects.toThrow(
+      /newgate-worker.*signature/,
+    );
+  });
+
+  it('refuses a commit that is not a full SHA-1', async () => {
+    const { runner } = fakeRunner();
+    await expect(verifyImages({ instance, commit: 'main', runner })).rejects.toThrow(/commit/);
+  });
+});
+
+describe('identityPattern', () => {
+  const pattern = new RegExp(identityPattern('progress-cmd'));
+  it('accepts only the CI workflow of the main branch of the newgate repository', () => {
+    expect(
+      pattern.test(
+        'https://github.com/Progress-cmd/newgate/.github/workflows/ci.yml@refs/heads/main',
+      ),
+    ).toBe(true);
+    for (const other of [
+      'https://github.com/Progress-cmd/newgate/.github/workflows/ci.yml@refs/heads/feat/x',
+      'https://github.com/evil/newgate/.github/workflows/ci.yml@refs/heads/main',
+      'https://github.com/Progress-cmd/newgate-fork/.github/workflows/ci.yml@refs/heads/main',
+      'https://github.com/Progress-cmd/newgate/.github/workflows/other.yml@refs/heads/main',
+      'https://github.com/Progress-cmd/newgate/.github/workflows/ci.yml@refs/heads/mainx',
+      'https://github.com/Progress-cmd/newgateXgithub/workflows/ci.yml@refs/heads/main',
+    ]) {
+      expect(pattern.test(other), other).toBe(false);
+    }
+  });
+});
+
+describe('runStack', () => {
+  function setup() {
+    const dir = mkdtempSync(join(tmpdir(), 'ng-stack-'));
+    const instanceFile = join(dir, 'instance.yaml');
+    writeFileSync(instanceFile, stringify(exampleInstance()));
+    return { instanceFile, out: join(dir, 'out') };
+  }
+
+  it('writes nothing when a verification fails', async () => {
+    const { instanceFile, out } = setup();
+    const { runner } = fakeRunner((args) => args.includes('verify-attestation'));
+    await expect(
+      runStack({ commit: COMMIT, instanceFile, out, runner, today: '2026-12-08' }),
+    ).rejects.toThrow();
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it('writes the rendered stack once everything is verified, scripts executable', async () => {
+    const { instanceFile, out } = setup();
+    const { runner } = fakeRunner();
+    const written = await runStack({
+      commit: COMMIT,
+      instanceFile,
+      out,
+      runner,
+      today: '2026-12-08',
+    });
+    expect(written.sort()).toEqual(
+      ['README.md', 'compose.yaml', 'deploy.sh', 'realm-newgate.json', 'secrets.sh'].sort(),
+    );
+    for (const file of written) expect(existsSync(join(out, file))).toBe(true);
+  });
+});

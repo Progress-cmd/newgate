@@ -1,0 +1,130 @@
+// deploy.sh (D-53), lancé avec des commandes docker et ss factices.
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { parseInstance } from '../instance.ts';
+import { exampleInstance } from './fixtures.ts';
+import { loadTemplates, renderStack } from './render.ts';
+
+const COMMIT = '0123456789abcdef0123456789abcdef01234567';
+
+// docker factice : note chaque appel ; FAKE_FAIL contient le motif d'appel qui échoue.
+const FAKE_DOCKER = `#!/bin/sh
+echo "docker $*" >>"$FAKE_LOG"
+case "$*" in
+  *"$FAKE_FAIL"*) [ -n "$FAKE_FAIL" ] && exit 1 ;;
+esac
+case "$*" in
+  "compose ps --all --format"*) printf 'core unhealthy\\nweb healthy\\n' ;;
+  "compose ps -q") printf 'c1\\nc2\\n' ;;
+  "inspect --format"*) case "$*" in *c2) echo "\${FAKE_BINDING:-{\\}}" ;; *) echo '{}' ;; esac ;;
+  "compose logs --tail 50 core") echo "journal de core" ;;
+esac
+exit 0
+`;
+
+// ss factice : le second relevé peut montrer un port de plus.
+const FAKE_SS = `#!/bin/sh
+n=$(cat "$FAKE_SS_COUNT" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" >"$FAKE_SS_COUNT"
+echo "LISTEN 0 4096 127.0.0.1:22 0.0.0.0:*"
+echo "LISTEN 0 4096 100.64.0.1:443 0.0.0.0:*"
+if [ "$n" -ge 2 ] && [ -n "\${FAKE_EXTRA_PORT:-}" ]; then echo "LISTEN 0 4096 0.0.0.0:5432 0.0.0.0:*"; fi
+`;
+
+function deploy(env: Record<string, string> = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'ng-deploy-'));
+  const stack = join(root, 'stacks', 'newgate');
+  const bin = join(root, 'bin');
+  mkdirSync(stack, { recursive: true });
+  mkdirSync(bin);
+  const files = renderStack(
+    parseInstance(exampleInstance()),
+    { commit: COMMIT, digests: { core: 'sha256:a', worker: 'sha256:b', web: 'sha256:c' } },
+    '2026-12-08',
+    loadTemplates(),
+  );
+  writeFileSync(join(stack, 'deploy.sh'), files['deploy.sh'], { mode: 0o755 });
+  writeFileSync(join(stack, 'compose.yaml'), files['compose.yaml']);
+  writeFileSync(join(bin, 'docker'), FAKE_DOCKER);
+  writeFileSync(join(bin, 'ss'), FAKE_SS);
+  chmodSync(join(bin, 'docker'), 0o755);
+  chmodSync(join(bin, 'ss'), 0o755);
+  const log = join(root, 'calls.log');
+  writeFileSync(log, '');
+  const result = spawnSync('sh', [join(stack, 'deploy.sh')], {
+    encoding: 'utf8',
+    env: {
+      PATH: `${bin}:/usr/bin:/bin`,
+      FAKE_LOG: log,
+      FAKE_SS_COUNT: join(root, 'ss.count'),
+      FAKE_FAIL: '',
+      ...env,
+    },
+  });
+  const calls = readFileSync(log, 'utf8').trim().split('\n');
+  return { ...result, calls, stacks: join(root, 'stacks') };
+}
+
+const fullUp = (calls: string[]) =>
+  calls.some((c) => /^docker compose up -d --wait --wait-timeout 300$/.test(c));
+
+describe('deploy.sh', () => {
+  it('deploys in order, then reminds to commit /srv/stacks', () => {
+    const r = deploy();
+    expect(r.status, r.stderr).toBe(0);
+    const order = [
+      'docker compose config -q',
+      'docker compose --profile admin pull',
+      'docker compose up -d --wait --wait-timeout 300 postgres seaweedfs',
+      'docker compose run --rm admin bootstrap',
+      'docker compose run --rm admin create-bucket',
+      'docker compose run --rm admin migrate',
+      'docker compose up -d --wait --wait-timeout 300',
+    ];
+    const positions = order.map((c) => r.calls.indexOf(c));
+    expect(
+      positions.every((p) => p >= 0),
+      r.calls.join('\n'),
+    ).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    expect(r.stdout).toContain(COMMIT);
+    expect(r.stdout).toContain(`git -C ${r.stacks} add -A && git -C ${r.stacks} commit`);
+  });
+
+  it('stops before pulling when compose.yaml is invalid', () => {
+    const r = deploy({ FAKE_FAIL: 'compose config -q' });
+    expect(r.status).toBe(1);
+    expect(r.calls.some((c) => c.includes(' pull'))).toBe(false);
+  });
+
+  it('starts nothing more when the migration fails', () => {
+    const r = deploy({ FAKE_FAIL: 'run --rm admin migrate' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('admin migrate');
+    expect(fullUp(r.calls)).toBe(false);
+  });
+
+  it('fails with the last 50 log lines of a service that never became healthy', () => {
+    const r = deploy({ FAKE_FAIL: 'up -d --wait --wait-timeout 300' });
+    expect(r.status).toBe(1);
+    expect(r.calls).toContain('docker compose logs --tail 50 core');
+    expect(r.calls).not.toContain('docker compose logs --tail 50 web');
+    expect(r.stdout + r.stderr).toContain('journal de core');
+  });
+
+  it('fails when a new port listens after the deployment', () => {
+    const r = deploy({ FAKE_EXTRA_PORT: '1' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('0.0.0.0:5432');
+  });
+
+  it('fails when a container publishes a port', () => {
+    const r = deploy({ FAKE_BINDING: '{"5432/tcp":[{"HostIp":"","HostPort":"5432"}]}' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('port publié');
+  });
+});
