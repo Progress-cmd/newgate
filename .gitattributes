@@ -2,3 +2,6 @@
 *.png binary
 *.jpg binary
 *.woff2 binary
+# Exports iCalendar et vCard du corpus : CRLF exigé par RFC 5545 et RFC 6350, gardé tel quel.
+*.ics -text
+*.vcf -text

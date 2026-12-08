@@ -1,6 +1,6 @@
 # Image newgate-stalwart (D-59) : Stalwart compilé sans la fonction `enterprise`, depuis les commits
-# épinglés de infra/stalwart/VERSION. Compilation Rust longue : seulement quand l'épinglage ou le
-# Dockerfile change. Les PR construisent et contrôlent ; main publie, signe et atteste.
+# épinglés de infra/stalwart/VERSION. Compilation Rust longue : seulement quand l'épinglage, le
+# Dockerfile, le plan de configuration ou les tests de contrat changent. Les PR construisent et contrôlent ; main publie, signe et atteste.
 # Contrôlé par tools/ci/workflows.test.ts et zizmor (pnpm security).
 name: stalwart
 
@@ -9,12 +9,16 @@ on:
     paths:
       - infra/stalwart/**
       - infra/docker/stalwart.Dockerfile
+      - packages/testing/src/stalwart*
+      - tools/compat/calendar/**
       - .github/workflows/stalwart.yml
   push:
     branches: [main]
     paths:
       - infra/stalwart/**
       - infra/docker/stalwart.Dockerfile
+      - packages/testing/src/stalwart*
+      - tools/compat/calendar/**
       - .github/workflows/stalwart.yml
 
 permissions: {}
@@ -42,6 +46,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm images:build stalwart
       - run: pnpm images:check stalwart
+      # Faits de la version épinglée contre la vraie image (D-61, D-64, D-67).
+      - run: pnpm test:stalwart
 
   # Publication sur main seulement : code relu et fusionné, jamais celui d'une PR.
   publish:
@@ -69,6 +75,7 @@ jobs:
       - run: pnpm images:build stalwart
       # L'image signée est celle qui vient d'être contrôlée.
       - run: pnpm images:check stalwart
+      - run: pnpm test:stalwart
       # Connexion au registre au dernier moment : aucun identifiant pendant la construction.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:

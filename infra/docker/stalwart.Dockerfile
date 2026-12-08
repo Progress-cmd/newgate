@@ -51,6 +51,8 @@ COPY --from=builder --chmod=0755 /src/stalwart/target/release/stalwart /usr/loca
 COPY --from=builder --chmod=0755 /src/cli/target/release/stalwart-cli /usr/local/bin/stalwart-cli
 # Stalwart et son CLI sont pris sous AGPL-3.0 (double licence AGPL-3.0 / SEL en amont).
 COPY --from=builder /src/stalwart/LICENSES/AGPL-3.0-only.txt /usr/share/doc/stalwart/AGPL-3.0-only.txt
+# stalwart-cli met en cache le schéma de l’API ; l’utilisateur n’a pas de répertoire personnel.
+ENV XDG_CACHE_HOME=/tmp/stalwart-cli-cache
 USER 2000:2000
 WORKDIR /var/lib/stalwart
 EXPOSE 8080

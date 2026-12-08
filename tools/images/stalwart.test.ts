@@ -67,6 +67,12 @@ describe('infra/docker/stalwart.Dockerfile', () => {
     expect(dockerfile).toMatch(/^ENV CARGO_BUILD_JOBS=\$\{CARGO_BUILD_JOBS\}$/m);
   });
 
+  it('gives stalwart-cli a writable cache although the user has no home', () => {
+    // Le CLI garde le schéma de l'API dans son cache ; sans lui, `apply` échoue (EACCES).
+    const final = dockerfile.slice(dockerfile.lastIndexOf('\nFROM '));
+    expect(final).toMatch(/^ENV XDG_CACHE_HOME=\/tmp\/\S+$/m);
+  });
+
   it('runs as a non-root user in the final stage', () => {
     const users = lines.filter((line) => line.startsWith('USER '));
     expect(users.at(-1)).toBe('USER 2000:2000');
