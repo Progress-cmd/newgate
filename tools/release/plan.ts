@@ -28,13 +28,18 @@ export function releaseTargets(input: {
   repository: string;
   sha: string;
   registry?: string;
+  /** Images à publier ; défaut : toutes sauf les constructions longues (Stalwart). */
+  images?: readonly ImageName[];
 }): ImageTarget[] {
   if (!REPOSITORY.test(input.repository)) {
     throw new Error(`dépôt invalide : ${JSON.stringify(input.repository)}`);
   }
   if (!COMMIT.test(input.sha)) throw new Error(`commit invalide : ${JSON.stringify(input.sha)}`);
   const owner = input.repository.split('/')[0]?.toLowerCase() ?? '';
-  return IMAGES.map(({ name }) => {
+  const selected = IMAGES.filter((image) =>
+    input.images === undefined ? image.slow !== true : input.images.includes(image.name),
+  );
+  return selected.map(({ name }) => {
     const repo = `${input.registry ?? 'ghcr.io'}/${owner}/newgate-${name}`;
     return { image: name, repo, tags: [`${repo}:sha-${input.sha}`, `${repo}:main`] };
   });

@@ -3,18 +3,22 @@ import { spawnSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { ROOT } from '../devstack/dev-env.ts';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import {
   type CheckResult,
   checkConfigErrorExit,
   checkMissingAsset,
   checkForbiddenPaths,
+  checkNoEnterpriseCode,
   checkNonRoot,
   checkRefusedStart,
   checkRuntimeConfig,
+  checkStalwartVersion,
   checkStatus,
   checkWebHeaders,
 } from './checks.ts';
-import { type ImageSpec, localTag, selectImages } from './images.ts';
+import { type ImageSpec, localTag, parseStalwartVersion, selectImages } from './images.ts';
 
 interface Run {
   status: number | null;
@@ -165,6 +169,31 @@ async function webChecks(image: ImageSpec, files: readonly string[]): Promise<Ch
   }
 }
 
+/** Stalwart (D-59) : version épinglée, et aucun code de licence Enterprise dans le binaire. */
+function stalwartChecks(image: ImageSpec): CheckResult[] {
+  const version = parseStalwartVersion(
+    readFileSync(join(ROOT, 'infra', 'stalwart', 'VERSION'), 'utf8'),
+  );
+  const dir = mkdtempSync(join(tmpdir(), 'newgate-stalwart-'));
+  const created = docker(['create', localTag(image.name)]);
+  const id = created.stdout.trim();
+  try {
+    const copied = docker(['cp', `${id}:/usr/local/bin/stalwart`, join(dir, 'stalwart')]);
+    if (copied.status !== 0)
+      return [{ name: 'binaire stalwart', ok: false, detail: copied.output }];
+    return [
+      checkStalwartVersion(
+        docker(['run', '--rm', '--network', 'none', localTag(image.name), '--version']),
+        version.STALWART_TAG,
+      ),
+      checkNoEnterpriseCode(readFileSync(join(dir, 'stalwart')).toString('latin1')),
+    ];
+  } finally {
+    docker(['rm', '-f', id]);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 let failed = false;
 for (const image of selectImages(process.argv.slice(2))) {
   if (docker(['image', 'inspect', localTag(image.name)]).status !== 0) {
@@ -172,7 +201,12 @@ for (const image of selectImages(process.argv.slice(2))) {
     process.exit(1);
   }
   const files = listFiles(image);
-  const specific = image.name === 'web' ? await webChecks(image, files) : nodeAppChecks(image);
+  const specific =
+    image.name === 'web'
+      ? await webChecks(image, files)
+      : image.name === 'stalwart'
+        ? stalwartChecks(image)
+        : nodeAppChecks(image);
   for (const result of [...commonChecks(image, files), ...specific]) {
     console.log(
       `${result.ok ? '✓' : '✗'} ${image.name} : ${result.name}${result.ok ? '' : ` — ${result.detail}`}`,

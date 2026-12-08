@@ -5,6 +5,8 @@ import {
   checkNonRoot,
   checkRefusedStart,
   checkRuntimeConfig,
+  checkNoEnterpriseCode,
+  checkStalwartVersion,
 } from './checks.ts';
 
 describe('checkNonRoot', () => {
@@ -95,9 +97,9 @@ describe('checkConfigErrorExit', () => {
 });
 
 describe('selectImages', () => {
-  it('selects every image by default', async () => {
+  it('selects every image but the slow builds by default', async () => {
     const { IMAGES, selectImages } = await import('./images.ts');
-    expect(selectImages([])).toEqual(IMAGES);
+    expect(selectImages([])).toEqual(IMAGES.filter((image) => image.slow !== true));
   });
 
   it('rejects an unknown image', async () => {
@@ -243,5 +245,30 @@ describe('checkRuntimeConfig', () => {
     expect(
       checkRuntimeConfig(200, { ...headers, 'content-type': 'text/html' }, expected, expected).ok,
     ).toBe(false);
+  });
+});
+
+describe('checkNoEnterpriseCode', () => {
+  it('passes a binary without the Enterprise licensing code', () => {
+    expect(checkNoEnterpriseCode('stalwart 1.2.4\nhttps://stalw.art/docs').ok).toBe(true);
+  });
+
+  it.each([
+    'https://license.stalw.art/api/license/',
+    'Attempting to renew Enterprise license from license.stalw.art',
+  ])('flags %j', (marker) => {
+    const result = checkNoEnterpriseCode(`abc\n${marker}\nxyz`);
+    expect(result.ok).toBe(false);
+    expect(result.detail).toMatch(/license/);
+  });
+});
+
+describe('checkStalwartVersion', () => {
+  it('expects the pinned version in the output of --version', () => {
+    expect(checkStalwartVersion({ status: 0, output: 'stalwart 1.2.4\n' }, 'v1.2.4').ok).toBe(true);
+    expect(checkStalwartVersion({ status: 0, output: 'stalwart 1.2.3\n' }, 'v1.2.4').ok).toBe(
+      false,
+    );
+    expect(checkStalwartVersion({ status: 1, output: '' }, 'v1.2.4').ok).toBe(false);
   });
 });

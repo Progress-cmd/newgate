@@ -212,6 +212,39 @@ describe('repository workflows', () => {
     ]);
   });
 
+  it('builds the Stalwart image when its pin changes, and publishes it only from main', () => {
+    const doc = parse(readFileSync(join(dir, 'stalwart.yml'), 'utf8')) as {
+      on: Record<string, { branches?: string[]; paths?: string[] }>;
+      jobs: Record<
+        string,
+        { if?: string; permissions?: Record<string, string>; steps: { run?: string }[] }
+      >;
+    };
+    const watched = ['infra/stalwart/**', 'infra/docker/stalwart.Dockerfile'];
+    expect(doc.on.pull_request?.paths).toEqual(expect.arrayContaining(watched));
+    expect(doc.on.push?.branches).toEqual(['main']);
+    expect(doc.on.push?.paths).toEqual(expect.arrayContaining(watched));
+    const runs = (job: string) =>
+      (doc.jobs[job]?.steps ?? []).map((step) => step.run).filter(Boolean);
+    expect(doc.jobs.build?.permissions).toEqual({ contents: 'read' });
+    expect(runs('build')).toEqual(
+      expect.arrayContaining(['pnpm images:build stalwart', 'pnpm images:check stalwart']),
+    );
+    expect(doc.jobs.publish?.if).toBe(
+      "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+    );
+    expect(doc.jobs.publish?.permissions).toEqual({
+      contents: 'read',
+      packages: 'write',
+      'id-token': 'write',
+    });
+    expect(runs('publish').slice(-3)).toEqual([
+      'pnpm images:build stalwart',
+      'pnpm images:check stalwart',
+      'pnpm images:publish stalwart',
+    ]);
+  });
+
   it.each(files)('%s has no issues', (file) => {
     const { scripts } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
       scripts: Record<string, string>;

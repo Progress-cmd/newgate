@@ -22,6 +22,14 @@ describe('releaseTargets', () => {
     },
   );
 
+  it('publishes only the images it is asked for, the slow Stalwart build never by default', () => {
+    const targets = releaseTargets({ repository: 'o/newgate', sha: SHA, images: ['stalwart'] });
+    expect(targets.map((target) => target.repo)).toEqual(['ghcr.io/o/newgate-stalwart']);
+    expect(releaseTargets({ repository: 'o/newgate', sha: SHA }).map((t) => t.image)).not.toContain(
+      'stalwart',
+    );
+  });
+
   it.each([SHA.slice(1), `${SHA}0`, SHA.toUpperCase(), 'main'])('rejects the sha %j', (sha) => {
     expect(() => releaseTargets({ repository: 'o/r', sha })).toThrow('commit invalide');
   });

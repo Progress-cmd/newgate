@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { localTag } from '../images/images.ts';
+import { localTag, selectImages } from '../images/images.ts';
 import { attestCommands, digestFor, pushCommands, releaseTargets } from './plan.ts';
 
 function run(args: readonly string[]): string {
@@ -20,9 +20,11 @@ function run(args: readonly string[]): string {
 }
 
 const env = process.env;
+// pnpm images:publish [nom…] : par défaut, toutes les images sauf les constructions longues.
 const targets = releaseTargets({
   repository: env.GITHUB_REPOSITORY ?? '',
   sha: env.GITHUB_SHA ?? '',
+  images: selectImages(process.argv.slice(2)).map((image) => image.name),
   ...(env.NEWGATE_RELEASE_REGISTRY === undefined ? {} : { registry: env.NEWGATE_RELEASE_REGISTRY }),
 });
 const paths = {

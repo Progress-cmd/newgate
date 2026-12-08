@@ -155,3 +155,34 @@ export function checkRuntimeConfig(
   }
   return result('configuration /config.json', problems);
 }
+
+/** Traces du code de licence Enterprise (SEL), qui n'existent que sous la fonction `enterprise`. */
+const ENTERPRISE_MARKERS = [
+  'license.stalw.art/api/license',
+  'Attempting to renew Enterprise license',
+] as const;
+
+/** Le binaire Stalwart ne contient pas le code de licence Enterprise (D-59). */
+export function checkNoEnterpriseCode(binary: string): CheckResult {
+  const found = ENTERPRISE_MARKERS.filter((marker) => binary.includes(marker));
+  return {
+    name: 'code Enterprise absent',
+    ok: found.length === 0,
+    detail: found.length === 0 ? 'aucune trace' : `traces : ${found.join(', ')}`,
+  };
+}
+
+/** `stalwart --version` répond la version épinglée. */
+export function checkStalwartVersion(
+  run: { status: number | null; output: string },
+  tag: string,
+): CheckResult {
+  const expected = tag.replace(/^v/, '');
+  const ok =
+    run.status === 0 && new RegExp(`\\b${expected.replaceAll('.', '\\.')}\\b`).test(run.output);
+  return {
+    name: 'version de Stalwart',
+    ok,
+    detail: ok ? expected : `attendu ${expected}, obtenu ${JSON.stringify(run.output.trim())}`,
+  };
+}

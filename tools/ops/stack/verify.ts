@@ -19,9 +19,16 @@ const COMMIT = /^[0-9a-f]{40}$/;
 const caseless = (text: string) =>
   text.replace(/[a-z]/gi, (c) => `[${c.toLowerCase()}${c.toUpperCase()}]`).replace(/[.-]/g, '\\$&');
 
-/** Identité attendue du certificat : workflow CI de main, dépôt newgate du propriétaire. */
-export function identityPattern(owner: string): string {
-  return `^https://github\\.com/${caseless(owner)}/newgate/\\.github/workflows/ci\\.yml@refs/heads/main$`;
+/**
+ * Identité attendue du certificat : un workflow (ci.yml par défaut, stalwart.yml pour l'image
+ * Stalwart) de la branche main du dépôt newgate du propriétaire.
+ */
+export function identityPattern(
+  owner: string,
+  workflow: 'ci.yml' | 'stalwart.yml' = 'ci.yml',
+): string {
+  const file = workflow.replaceAll('.', '\\.');
+  return `^https://github\\.com/${caseless(owner)}/newgate/\\.github/workflows/${file}@refs/heads/main$`;
 }
 
 export async function verifyImages(opts: {
