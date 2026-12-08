@@ -19,7 +19,7 @@ export const DEFAULT_MEMORY: Record<Service, string> = {
   worker: '256m',
   keycloak: '768m',
   postgres: '512m',
-  seaweedfs: '256m',
+  seaweedfs: '512m',
 };
 
 const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;

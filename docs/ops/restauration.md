@@ -1,0 +1,182 @@
+# Restauration d'une instance personnelle
+
+> Phase 1.2 : instance NewGate déployée au modèle `/srv/stacks` (stack rendue par `pnpm ops:stack`, D-53). Décisions D-49 à D-55 (proposées). Procédure suivie pas à pas par la répétition `pnpm ops:rehearse` (`tools/ops/rehearse.ts`), qui fait foi en cas de doute. Mise à jour : 2026-12-08.
+
+## Objet et limites
+
+Remettre en service une instance à partir de la sauvegarde du serveur : sur le même serveur après une perte de données, sur une machine vierge, ou pour revenir en arrière après une mise à jour qui a appliqué une migration.
+
+Notations (valeurs de `instance.yaml`) :
+
+- `<stack>` : `/srv/stacks/newgate`, dossier de la stack (dans le dépôt git du serveur) ;
+- `<data>` (`/srv/data/newgate`) : `postgres/` et `seaweedfs/`, propriétaire `<uid>:<gid>`, mode 700 ;
+- `<secrets>` (`/srv/secrets`) : `newgate-*.env` et `newgate-seaweedfs-s3.json`, mode 600 ;
+- `<app>` : hôte de l'interface ; `<tmp>` : dossier de travail de la restauration (voir plus bas) ;
+- `<vidage>` : chemin de `newgate.sql.gz` au moment de la sauvegarde.
+
+Limites assumées (D-49, D-52) :
+
+- **Sauvegardes sur le même site** que le serveur : un sinistre du lieu (incendie, vol) emporte les deux. Choix accepté pour une instance personnelle, à revoir avant toute donnée de tiers.
+- **RPO : 24 h** (sauvegarde quotidienne). **RTO : non mesuré** ; il sera consigné ici au premier exercice réel.
+- Le mot de passe du dépôt restic doit exister **hors du serveur** : sans lui, la sauvegarde est illisible.
+- Un contenu effacé de S3 entre le vidage et la copie restic manque après restauration ; `verify-storage` le signale. La 1.3 (effacement différé de 48 h) ferme cet écart.
+- Les contenus créés dans le même intervalle restent dans S3 sans ligne en base : inoffensifs, et `verify-storage` ne les voit pas.
+
+## Ce que contient une sauvegarde
+
+Routine du serveur (hors dépôt), en root, stack en marche :
+
+```sh
+docker exec newgate-postgres pg_dumpall --clean --if-exists -U postgres | gzip > <vidage>
+printf 'fs.meta.save -o /data/filer.meta /\nexit\n' | docker exec -i newgate-seaweedfs weed shell
+restic backup --exclude <data>/postgres <data> <secrets> <dossier du vidage>
+```
+
+- **Le vidage** : toutes les bases (`newgate`, `keycloak`) et les rôles, par la socket locale du conteneur (sans mot de passe). Le dossier brut `postgres/` n'est **pas** copié : une copie à chaud serait incohérente.
+- **`<data>/seaweedfs`** : volumes et base du filer, plus `filer.meta`, export des métadonnées du filer. Il garde une copie cohérente même si la base du filer change pendant la copie de restic. **La ligne `fs.meta.save` est à ajouter à la routine**, avant restic.
+- **Les secrets** : sans eux, le vidage ne sert à rien (mots de passe des rôles, clés S3, secret du compte de service Keycloak). Ils doivent venir du **même instantané** que le vidage.
+- **Pas la stack** : `<stack>` se retrouve par le dépôt git du serveur, ou se refait avec `pnpm ops:stack <commit> --instance <instance.yaml> --out <dossier>`. Garder `instance.yaml` ailleurs si la routine ne couvre pas `/srv/stacks`.
+
+Keycloak n'a rien à part : sa base est dans le même Postgres (base `keycloak`) et revient avec le vidage. Le realm n'est pas réimporté (`--import-realm` ignore un realm qui existe déjà). Utilisateurs, mots de passe et seconds facteurs sont ceux de la sauvegarde.
+
+## Restaurer
+
+Prérequis :
+
+- Docker et Compose ; restic et le mot de passe du dépôt ;
+- le Traefik du serveur, avec le réseau et l'entrée nommés dans `instance.yaml` ;
+- l'utilisateur `<uid>:<gid>` ;
+- `<stack>` rendue pour le **commit déployé au moment de la sauvegarde**, ou un commit plus récent. Les migrations ne vont que vers l'avant : un commit plus ancien ne connaît pas le schéma du vidage.
+
+Tout se fait dans un shell root (`sudo -i`), `umask 077`, depuis `<stack>`. `<tmp>` est un dossier neuf en 700, sur le même système de fichiers que `<data>` (`mv` y est un simple renommage) et **hors de `/srv/stacks`** : il va contenir des secrets et le vidage, et `git add -A` les publierait.
+
+1. **Arrêter la stack.**
+
+   ```sh
+   docker compose --profile admin down --remove-orphans
+   ```
+
+2. **Extraire la sauvegarde à part.** `restic snapshots` pour choisir l'instantané (`latest`, ou celui d'avant une mise à jour).
+
+   ```sh
+   restic restore <instantané> --target <tmp> \
+     --include <data>/seaweedfs --include '<secrets>/newgate-*' --include <vidage>
+   ```
+
+   Restic recrée les chemins absolus sous `<tmp>` et, lancé en root, rend leurs propriétaires et leurs modes. Les `--include` évitent de toucher aux secrets des autres stacks ; la répétition, dont le dossier de secrets ne contient que ceux de NewGate, restaure tout l'instantané.
+
+3. **Mettre les données et les secrets en place.** Sur le même serveur, écarter l'existant plutôt que l'effacer, jusqu'à la fin des contrôles.
+
+   ```sh
+   mv <data>/seaweedfs <data>/seaweedfs.avant-restauration   # s'il existe
+   mv <data>/postgres <data>/postgres.avant-restauration     # s'il existe
+   mv <tmp><data>/seaweedfs <data>/seaweedfs
+   mv <tmp><secrets>/newgate-* <secrets>/
+   install -d -m 700 -o <uid> -g <gid> <data>/postgres
+   stat -c '%a %u:%g %n' <data>/postgres <data>/seaweedfs <secrets>/newgate-*
+   ```
+
+   Attendu : `700 <uid>:<gid>` pour les deux dossiers de données, `600 0:0` pour les `.env`, `600 <uid>:<gid>` pour `newgate-seaweedfs-s3.json` (SeaweedFS le lit sous l'utilisateur de la stack). Corriger sinon (`chown`, `chmod`) avant d'aller plus loin. Ne **jamais** lancer `secrets.sh` ici : de nouveaux secrets ne correspondraient plus au vidage.
+
+4. **Recharger le vidage dans un Postgres neuf.** Postgres démarre seul, sur le dossier vide (cluster neuf), puis reçoit le vidage.
+
+   ```sh
+   docker compose up -d --wait postgres
+   gunzip -c <tmp><vidage> | docker exec -i newgate-postgres psql -U postgres -d postgres -q 2> <tmp>/psql.err
+   grep ERROR <tmp>/psql.err | grep -Ev 'role "postgres" already exists|current user cannot be dropped'
+   ```
+
+   Les deux erreurs filtrées sont attendues et sans conséquence : `--clean` tente de supprimer puis de recréer le rôle `postgres`, avec lequel on est connecté. **La dernière commande ne doit rien afficher.** Toute autre erreur arrête la procédure : lire `<tmp>/psql.err`, corriger, puis repartir de l'étape 3 (dossier `postgres/` vidé).
+
+5. **Déployer.**
+
+   ```sh
+   ./deploy.sh
+   ```
+
+   Comme pour une mise à jour : contrôle des secrets (dossier hors de `/srv/stacks`, secret du client d'administration présent), `config -q`, images, démarrage de Postgres et SeaweedFS, puis `bootstrap`, `create-bucket` et `migrate`. Ces trois commandes sont idempotentes : `bootstrap` remet les mots de passe des rôles d'après les secrets, `migrate` répond « à jour » si le vidage vient du même commit. Viennent ensuite le démarrage de toute la stack et le contrôle des ports. Le rappel `git commit` final est sans objet si `<stack>` n'a pas changé.
+
+6. **Contrôler** (section suivante), puis effacer `<tmp>` (secrets et vidage en clair) et, quand tout est confirmé, les dossiers `*.avant-restauration`.
+
+## Contrôler
+
+```sh
+docker compose run --rm -T admin verify-storage > /root/verify-storage.jsonl; echo "code $?"
+```
+
+`-T` sépare les deux sorties. `verify-storage` relit chaque contenu référencé en base (D-52) : présence dans S3, taille, SHA-256.
+
+- **code 0** : tous les contenus sont intacts ; le résumé (`N contenu(s) vérifié(s), 0 écart(s)`) est sur stderr.
+- **code 2** : écarts, un par ligne sur stdout, en JSON `{"tenantId":…,"blobId":…,"problem":…}`, avec `problem` à `missing` (objet absent), `size` (taille différente) ou `sha256` (même taille, contenu différent). Voir la section suivante.
+- **code 1** : erreur (configuration, base, S3) ; le message ne donne qu'un type et un code, jamais de valeur.
+
+Puis :
+
+- `https://<app>/health/ready` répond `200` (base et stockage joignables) ;
+- un utilisateur se connecte (mot de passe et second facteur de la sauvegarde), et la liste de ses fichiers est celle attendue ;
+- les moniteurs de supervision (D-55) repassent au vert.
+
+## Écarts
+
+Un contenu `missing`, `size` ou `sha256` reste **listé** dans l'appli Fichiers, mais son téléchargement échoue. Il n'y a pas encore d'outil de réparation.
+
+1. Retrouver le fichier concerné. Les écarts ne citent que des identifiants ; le nom s'obtient en base, sans le copier dans un ticket ou un journal :
+
+   ```sh
+   docker exec newgate-postgres psql -U postgres -d newgate -tAc \
+     "select name from drive.nodes where tenant_id = '<tenantId>' and blob_id = '<blobId>'"
+   ```
+
+2. Prévenir l'utilisateur.
+3. Si une sauvegarde plus ancienne contient ce contenu, le reprendre (non exercé, sans outil) : restaurer cet instantané à part, en tirer l'objet `t/<tenantId>/drive/<blobId>` du bucket `newgate`, le recopier sous la même clé, puis relancer `verify-storage`.
+
+**Filer SeaweedFS illisible** (SeaweedFS ne devient pas sain, ou presque tout ressort en `missing` alors que les volumes sont là) : recharger l'export dans un filer vide.
+
+```sh
+printf 'fs.meta.load /data/filer.meta\nexit\n' | docker exec -i newgate-seaweedfs weed shell
+```
+
+Pour obtenir un filer vide, il faut d'abord écarter sa base, dans `<data>/seaweedfs` (`filerldb2/` par défaut, à vérifier sur place). **Ce chemin n'est pas exercé par la répétition** : il faut le valider au premier exercice réel, puis relancer `verify-storage`.
+
+## Retour arrière d'une mise à jour
+
+Voir le `README.md` de la stack (« Retour arrière ») : refaire le rendu du commit précédent, puis `./deploy.sh`. Les migrations ne reviennent jamais en arrière : si la mise à jour en a appliqué une, il faut **restaurer la sauvegarde prise juste avant la mise à jour**, avec la stack du commit précédent, en suivant ce document.
+
+## Sécurité
+
+- Les secrets restaurés restent en **600**, dans `<secrets>`, **hors de `/srv/stacks`** ; `deploy.sh` refuse de continuer sinon.
+- Ne jamais lancer `docker compose config` sans `-q` : il affiche toutes les valeurs des `env_file`.
+- `<tmp>` et `<tmp>/psql.err` restent en 700 et 600 (umask 077), puis sont effacés : le vidage contient toutes les données et les empreintes des mots de passe des rôles.
+- Les données vives ne sont pas chiffrées sur disque ; seul le dépôt restic l'est (`docs/securite/instance.md`).
+
+## Répétition en CI
+
+`pnpm ops:rehearse` (tâche `restore` de la CI, sur chaque PR et sur `main`, `docs/dev/ci.md`) refait toute la procédure sur une machine vierge. Elle utilise un dossier temporaire au lieu de `/srv`, un registre local et un Traefik de répétition :
+
+1. rendu et déploiement de la stack ;
+2. deux organisations, deux tenants et 40 fichiers créés par l'API ;
+3. `verify-storage` (40/40) et relevé de la mémoire au repos (résumé de la CI) ;
+4. un contenu **effacé exprès dans SeaweedFS avant la sauvegarde** ;
+5. sauvegarde (vidage, `fs.meta.save`, restic), puis tout est effacé ;
+6. restauration et `deploy.sh` ;
+7. contrôles : `verify-storage` rend le code 2 avec **ce seul** contenu en `missing`, `/health/ready` répond 200, la liste des fichiers d'Alice est identique.
+
+En local :
+
+- `NEWGATE_REHEARSAL_SKIP_BUILD=1` réutilise les images `newgate-*:local` déjà construites ;
+- `NEWGATE_REHEARSAL_KEEP=1` laisse tout en place à la fin, pour le diagnostic.
+
+Ce que la répétition ne couvre pas :
+
+- `fs.meta.load` ;
+- la reprise d'un contenu depuis une sauvegarde plus ancienne ;
+- les propriétaires root des secrets (tout y appartient à l'utilisateur du runner) ;
+- l'extraction sélective par `--include`.
+
+## Références
+
+- Décisions D-49 (instance personnelle), D-52 (sauvegardes et restauration), D-53 (déploiement), D-55 (supervision) ; voir aussi D-50, D-51, D-54.
+- `infra/stack/README.md.tmpl` (README de la stack), `infra/stack/deploy.sh`.
+- `tools/ops/rehearse.ts`, `tools/ops/stack/render.ts`, `tools/ops/stack/secrets.ts`.
+- `apps/core/src/admin/cli.ts` et `apps/core/src/admin/storage.ts` (`verify-storage`).
+- `docs/securite/instance.md` (STRIDE de l'instance), `docs/plans/2026-12-08-phase-1.2-instance-personnelle.md` (tâches 7 et 9).

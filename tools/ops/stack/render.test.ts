@@ -31,7 +31,7 @@ interface Service {
   cap_drop?: string[];
   read_only?: boolean;
   user?: string;
-  healthcheck?: unknown;
+  healthcheck?: { test: string[]; start_period?: string };
   env_file?: string[];
   environment?: Record<string, string>;
   volumes?: string[];
@@ -185,6 +185,16 @@ describe('compose.yaml', () => {
     );
   });
 
+  it('reports SeaweedFS healthy only once its master is elected and a volume server joined', () => {
+    // L'élection du maître peut prendre près de 2 minutes : avant, S3 répond mais n'écrit rien.
+    const probe = compose.services.seaweedfs?.healthcheck?.test.join(' ') ?? '';
+    expect(probe).toContain('/cluster/status');
+    expect(probe).toContain('"IsLeader":true');
+    expect(probe).toContain('/dir/status');
+    expect(probe).toContain('/healthz');
+    expect(compose.services.seaweedfs?.healthcheck).toMatchObject({ start_period: '180s' });
+  });
+
   it('exposes only the S3 API of SeaweedFS, the other components on loopback', () => {
     expect(compose.services.seaweedfs?.command).toEqual(
       expect.arrayContaining([
@@ -212,6 +222,12 @@ describe('compose.yaml', () => {
     });
     expect(kc?.environment?.JAVA_OPTS_KC_HEAP).toMatch(/MaxRAMPercentage=\d+/);
     expect(kc?.healthcheck).toMatchObject({ start_period: '300s' });
+    // Keycloak se dit prêt avant la fin de son démarrage (import du realm, réponses 503) : la sonde
+    // vérifie que la découverte du realm répond 200, comme core la lira.
+    expect(kc?.healthcheck?.test.join(' ')).toContain(
+      'GET /realms/newgate/.well-known/openid-configuration',
+    );
+    expect(kc?.healthcheck?.test.join(' ')).toContain('200');
     // Caddy veut écrire ses données : dans /tmp, le reste du système de fichiers étant en lecture seule.
     expect(compose.services.web?.environment).toMatchObject({
       XDG_DATA_HOME: '/tmp/caddy',

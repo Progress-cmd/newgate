@@ -11,10 +11,11 @@ Le YAML ne contient aucune logique : il installe l'outillage et appelle des scri
 | `check` | PR et `main` | Format, lint, typage, frontières, licences, sécurité, tests | `pnpm check` |
 | `e2e` | PR et `main` | Pile de dev, contrôle, navigateur (`pnpm e2e:install`), parcours Playwright sur la version construite | `pnpm dev:infra && pnpm e2e` |
 | `images` | PR et `main` | Construction et contrôle des trois images | `pnpm images:build && pnpm images:check` |
+| `restore` | PR et `main` | Répétition de restauration : stack rendue et déployée comme sur le serveur, 40 fichiers, sauvegarde (`pg_dumpall` + restic), machine vierge, restauration, `verify-storage`, mémoire au repos dans le résumé (`docs/ops/restauration.md`) | `pnpm ops:rehearse` |
 | `publish` | `main` seulement | Poussée sur GHCR, SBOM, signature et attestation | voir plus bas |
 | `mirror` | `main` seulement | Poussée de `main` et des étiquettes vers Codeberg | `bash tools/release/mirror.sh` |
 
-Les tâches `check`, `e2e` et `images` sont **requises** pour fusionner.
+Les tâches `check`, `e2e`, `images` et `restore` sont **requises** pour fusionner ; `publish` attend les quatre.
 
 ## Sécurité du workflow
 
@@ -37,7 +38,7 @@ Les tâches `check`, `e2e` et `images` sont **requises** pour fusionner.
    - `mirror`, limité à `main`, avec le secret `CODEBERG_TOKEN` et la variable `CODEBERG_REPOSITORY`.
 4. *Settings → Branches* : règle sur `main` :
    - PR obligatoire ;
-   - tâches `check`, `e2e`, `images` requises ;
+   - tâches `check`, `e2e`, `images`, `restore` requises ;
    - pas de poussée forcée ni de suppression.
    - L'historique linéaire n'est pas exigé : les PR sont fusionnées sur GitHub avec un commit de fusion (« Create a merge commit »), comme les phases l'étaient en `--no-ff`.
 5. *Packages* : après la première publication, passer les trois paquets `newgate-*` en **public** et les lier au dépôt.

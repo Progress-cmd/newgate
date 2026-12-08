@@ -25,7 +25,7 @@ uid: 1000 # propriétaire des dossiers de données
 gid: 1000
 
 # Plafonds de mémoire (mem_limit). Valeurs par défaut : web 64m, core 384m, worker 256m,
-# keycloak 768m, postgres 512m, seaweedfs 256m.
+# keycloak 768m, postgres 512m, seaweedfs 512m.
 # memory:
 #   keycloak: 1g
 

@@ -3,6 +3,8 @@
 # À lancer en root depuis le dossier de la stack : sudo ./deploy.sh
 # Une étape en échec arrête tout ; une migration en échec ne démarre rien de plus.
 set -eu
+# Tri et comparaison des adresses octet par octet, quelle que soit la locale du serveur.
+export LC_ALL=C
 cd "$(dirname "$0")"
 STACK=$(pwd)
 STACKS=$(dirname "$STACK")

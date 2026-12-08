@@ -32,6 +32,9 @@ n=$((n + 1))
 echo "$n" >"$FAKE_SS_COUNT"
 echo "LISTEN 0 4096 127.0.0.1:22 0.0.0.0:*"
 echo "LISTEN 0 4096 100.64.0.1:443 0.0.0.0:*"
+echo "LISTEN 0 4096 [::]:22 [::]:*"
+echo "LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*"
+echo "LISTEN 0 4096 *:5353 *:*"
 if [ "$n" -ge 2 ] && [ -n "\${FAKE_EXTRA_PORT:-}" ]; then echo "LISTEN 0 4096 0.0.0.0:5432 0.0.0.0:*"; fi
 if [ "$n" -lt 2 ] || [ -z "\${FAKE_GONE_PORT:-}" ]; then echo "LISTEN 0 4096 0.0.0.0:8443 0.0.0.0:*"; fi
 `;
@@ -169,6 +172,13 @@ describe('deploy.sh', () => {
 
   it('ignores a port that another stack closed meanwhile', () => {
     const r = deploy({ FAKE_GONE_PORT: '1' });
+    expect(r.status, r.stderr).toBe(0);
+  });
+
+  it('compares the ports whatever the locale of the server', () => {
+    // sort et comm suivent la locale : en français, l'ordre de sort -u ne convient pas à comm.
+    const r = deploy({ LANG: 'fr_FR.UTF-8', LC_ALL: 'fr_FR.UTF-8' });
+    expect(r.stderr).not.toContain('comm');
     expect(r.status, r.stderr).toBe(0);
   });
 });

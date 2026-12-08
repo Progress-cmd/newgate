@@ -60,6 +60,9 @@ describe('instance configuration', () => {
     writeFileSync(file, stringify({ ...valid(), memory: { keycloak: '1g' } }));
     const instance = loadInstance(file);
     expect(instance.memory).toEqual({ ...DEFAULT_MEMORY, keycloak: '1g' });
+    // SeaweedFS (maître, volumes, filer et S3 dans un processus) dépasse 256 Mio sous charge : la
+    // répétition de restauration l'a vu redémarrer.
+    expect(DEFAULT_MEMORY.seaweedfs).toBe('512m');
   });
 
   it('refuses a secret-looking key and names it without its value', () => {

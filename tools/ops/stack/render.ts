@@ -126,7 +126,15 @@ function composeOf(instance: Instance, release: Release) {
           `${secretPath(instance, 'newgate-seaweedfs-s3.json')}:/etc/seaweedfs/s3.json:ro`,
         ],
         networks: ['storage'],
-        healthcheck: health(['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:8333/healthz']),
+        // S3 répond avant que le maître soit élu (jusqu'à 2 minutes) : sain seulement quand le maître
+        // est chef et qu'un serveur de volumes s'est inscrit, sinon les écritures échouent.
+        healthcheck: health(
+          [
+            'CMD-SHELL',
+            'wget -qO- http://127.0.0.1:9333/cluster/status | grep -q \'"IsLeader":true\' && wget -qO- http://127.0.0.1:9333/dir/status | grep -q \'"DataNodes":\\[{\' && wget -q -O /dev/null http://127.0.0.1:8333/healthz',
+          ],
+          '180s',
+        ),
       },
       keycloak: {
         image: THIRD_PARTY_IMAGES.keycloak,
@@ -161,7 +169,9 @@ function composeOf(instance: Instance, release: Release) {
         healthcheck: health(
           [
             'CMD-SHELL',
-            "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3",
+            // /health/ready répond UP avant la fin du démarrage (import du realm, réponses 503) : la
+            // découverte du realm, que core lit au démarrage, doit répondre 200.
+            "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /realms/newgate/.well-known/openid-configuration HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '",
           ],
           '300s',
         ),
