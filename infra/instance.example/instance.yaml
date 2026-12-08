@@ -9,12 +9,12 @@ hosts:
 traefik:
   network: edge # réseau Docker externe partagé avec Traefik
   entrypoint: private # entrée Traefik (ex. joignable seulement par le VPN)
-  # tlsOptions: tls13@file    # option TLS de Traefik qui impose TLS 1.3, si elle existe
+  tlsOptions: tls13@file # option TLS de Traefik qui impose TLS 1.3 (obligatoire)
   hstsSeconds: 15552000
 
 paths:
   data: /srv/data/newgate # bind mounts : postgres/, seaweedfs/, keycloak/
-  secretsFile: /srv/secrets/newgate.env # produit par pnpm ops:secrets, mode 600
+  secretsDir: /srv/secrets # newgate-<rôle>.env, produits par pnpm ops:secrets, mode 600
 
 # Sous-réseau du réseau `edge` (docker network inspect edge) : seule source dont core lit X-Forwarded-For.
 trustedProxies:

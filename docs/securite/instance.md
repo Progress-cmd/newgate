@@ -11,7 +11,7 @@
 
   NewGate n'utilise que `private`.
 - **Sauvegardes du serveur** : `pg_dumpall` quotidien et restic vers un disque USB local. Le dépôt restic est chiffré (mot de passe dans `/srv/secrets/restic.pass`).
-- **Valeurs de l'instance hors du dépôt public.** `instance.yaml` ne contient aucun secret (refusé au chargement). Les secrets vont dans `/srv/secrets/newgate.env`, en `600`, hors Git.
+- **Valeurs de l'instance hors du dépôt public.** `instance.yaml` ne contient aucun secret (refusé au chargement). Les secrets vont dans `/srv/secrets/newgate-<rôle>.env`, en `600`, hors Git : **un fichier par rôle**, pour que chaque service ne reçoive que ses secrets.
 
 ## Ce qu'on protège
 
@@ -24,10 +24,11 @@
 
 | Menace | Parade | Preuve |
 |---|---|---|
-| Connexion depuis Internet | Routeurs sur l'entrée `private` seulement ; aucun `ports:` dans la stack ; CNAME vers `private.<domaine>` (adresse Netbird) | Tâche 6 : le rendu n'a aucun `ports:`, et chaque routeur est sur `instance.traefik.entrypoint`. Tâche 9 : depuis une machine hors Netbird, `newgate.<domaine>` ne répond pas |
+| Connexion depuis Internet ou le réseau local | Routeurs sur l'entrée `private` seulement ; aucun `ports:` dans la stack ; CNAME vers `private.<domaine>` (adresse Netbird) | Tâche 6 : le rendu n'a aucun `ports:`, chaque routeur est sur `instance.traefik.entrypoint`, et `deploy.sh` vérifie `ss -tlnp` **et** les `PortBindings` de `docker inspect`. Tâche 9 : `curl --resolve <app>:443:<IP publique>` et `<IP du réseau local>` → pas de réponse NewGate (le DNS seul ne prouverait rien) |
+| Console d'administration de Keycloak et realm `master` joignables par l'hôte `auth`, sans second facteur : ils contourneraient celui du realm `newgate` | Le routeur `auth` ne sert que `/realms/newgate` et les ressources nécessaires ; `/admin` et `/realms/master` donnent 404. L'administration passe par `docker compose exec` ou par un tunnel local ponctuel. Le compte admin d'amorçage est supprimé après l'installation. | Tâche 6 : règles des routeurs dans `render.test.ts`. Tâche 9 : `curl https://<auth>/admin/` → 404 |
 | Pair Netbird compromis, ou appareil perdu, qui joue les identifiants | Keycloak : inscription fermée, protection contre la force brute, mot de passe d'au moins 12 caractères, **second facteur obligatoire** (WebAuthn ou OTP), pas de *direct grant* | Tâche 6 : `realm.test.ts` |
-| Image falsifiée sur GHCR, ou étiquette déplacée | `ops:stack` vérifie la signature `cosign` (identité du workflow sur `main`) et l'attestation SBOM, puis écrit l'**empreinte** dans `compose.yaml`. Le serveur ne tire que cette empreinte. `update.sh` n'est pas utilisé pour NewGate. | Tâche 6 : étiquette sans empreinte, autre dépôt ou autre branche → refus, et rien n'est écrit |
-| Autre conteneur du réseau `edge` qui se fait passer pour Traefik (`X-Forwarded-For`) | `core` ne lit `X-Forwarded-For` que si le pair est dans `trustedProxies` (le sous-réseau `edge`). Risque résiduel : un conteneur de ce sous-réseau peut encore falsifier l'IP vue par la limitation de débit. Il est accepté, car toutes les stacks sont à Francis. | Tâche 3 |
+| Image falsifiée sur GHCR, ou étiquette déplacée | `ops:stack` vérifie la signature `cosign` (identité du workflow sur `main` **et** émetteur `https://token.actions.githubusercontent.com`) et l'attestation SBOM, puis écrit l'**empreinte** dans `compose.yaml`. Le serveur ne tire que cette empreinte. `update.sh` n'est pas utilisé pour NewGate. | Tâche 6 : étiquette sans empreinte, autre dépôt ou autre branche → refus, et rien n'est écrit |
+| Autre conteneur du réseau `edge` qui se fait passer pour Traefik (`X-Forwarded-For`) | `core` ne lit `X-Forwarded-For` que si le pair est dans `trustedProxies` (le sous-réseau `edge`, plage privée d'au plus /8, vérifiée au chargement) ; Keycloak de même (`KC_PROXY_TRUSTED_ADDRESSES`). Risque résiduel : un conteneur de ce sous-réseau peut encore falsifier l'IP vue par la limitation de débit. Il est accepté, car toutes les stacks sont à Francis. | Tâche 3 |
 
 ## Altération (T)
 
@@ -45,12 +46,14 @@
 
 | Menace | Parade | Preuve |
 |---|---|---|
-| Secret dans le dépôt public, dans `compose.yaml` ou dans `/srv/stacks` | `instance.yaml` refuse toute clé qui ressemble à un secret ; `compose.yaml` ne contient que `env_file` ; `ops:secrets` écrit sur la sortie standard, jamais sur disque ; gitleaks en CI | Tâche 1 : `instance.test.ts`. Tâche 6 : `render.test.ts`, `secrets.test.ts` |
-| Secret dans un message d'erreur ou un journal | Les erreurs de configuration nomment la clé, jamais la valeur. Secrets S3 masqués dans les journaux de `core` (1.1). | Tâche 1, tâche 4 (`cli.test.ts`) |
+| Secret dans le dépôt public, dans `compose.yaml` ou dans `/srv/stacks` | `instance.yaml` refuse toute clé qui ressemble à un secret et toute URL avec identifiants ; `compose.yaml` ne contient que des `env_file` ; `ops:secrets` écrit sur la sortie standard (jamais vers un terminal), jamais sur disque ; gitleaks en CI | Tâche 1 : `instance.test.ts`. Tâche 6 : `render.test.ts`, `secrets.test.ts` |
+| Secret dans un message d'erreur ou un journal | Les erreurs de configuration nomment la clé, jamais la valeur ; une erreur de syntaxe YAML ne donne que la position. Secrets S3 masqués dans les journaux de `core` (1.1). `health/ready` ne renvoie aucun détail interne. | Tâche 1, tâche 4 (`cli.test.ts`) |
+| `NEWGATE_OIDC_ORIGIN` mal formé qui élargit la CSP (`;`, `*`, espace) | L'image `web` refuse de servir l'interface si la valeur n'est pas une origine `https://` stricte | Tâche 2 : `checks.ts` |
 | Ticket de téléchargement dans le journal d'accès de Traefik (D-46) | Routeur `/api` avec `observability.accessLogs=false` ; journal d'accès vérifié à la mise en service | Tâche 6 (label), tâche 9 |
 | Vol du disque NVMe ou du disque de sauvegarde | Le dépôt restic est chiffré. **Les données vives ne le sont pas** (ni Postgres, ni SeaweedFS) : risque accepté pour un serveur à domicile, à revoir avant toute donnée de tiers (chiffrement du disque). | — |
+| `core` compromis qui lit les secrets d'administration (superutilisateur Postgres, propriétaire de la base, administrateur Keycloak) et contourne la RLS | Un fichier de secrets par rôle : `core`, `worker`, `web`, `keycloak`, `postgres`, `seaweedfs` ne reçoivent que leurs variables. Les secrets d'administration (`newgate-admin.env`) ne sont lus que par `docker compose run --rm core admin …`. | Tâche 6 : `render.test.ts` vérifie les `env_file` de chaque service |
 | Lecture des données par une autre stack | Postgres et SeaweedFS seulement sur le réseau `internal` de NewGate, sans port publié | Tâche 6 : `render.test.ts` |
-| TLS faible entre le client et Traefik | Option TLS 1.3 de Traefik ; HSTS | Tâche 9 : `openssl s_client -tls1_2` refusé |
+| TLS faible entre le client et Traefik | Option TLS 1.3 de Traefik, **obligatoire** dans `instance.yaml` ; HSTS | Tâche 9 : `openssl s_client -tls1_2` refusé |
 | Trafic en clair entre Traefik et les conteneurs | Réseau Docker local de la machine, non chiffré. Accepté (même hôte). | — |
 
 ## Déni de service (D)
@@ -59,7 +62,7 @@
 |---|---|---|
 | NewGate épuise la mémoire du serveur et fait tomber les autres stacks | `mem_limit` et `pids_limit` sur chaque service ; tas de Keycloak borné ; mémoire au repos mesurée avant de choisir l'hôte (règle des 800 Mo) | Tâche 6 (rendu), tâche 7 (mesure) |
 | Flood ou slowloris par un pair Netbird | Limitation par IP et par utilisateur, sémaphore des transferts, débit minimal (D-51) | Tâche 3 |
-| Gros téléversement coupé par Traefik (`readTimeout` de 60 s en v3) | `readTimeout` de l'entrée `private` à 0 ou à plusieurs heures ; `core` protège avec son débit minimal | Tâche 9 |
+| Gros téléversement coupé par Traefik (`readTimeout` de 60 s en v3) | `readTimeout` de l'entrée `private` **fini**, 4 h : une valeur nulle exposerait toutes les stacks privées au slowloris. `core` protège en plus avec son débit minimal. | Tâche 9 |
 | Disque plein (contenus, journaux, sauvegardes) | Quota par tenant (D-45) ; rotation des journaux Docker du serveur ; surveillance du disque par la routine mensuelle et Beszel | Tâche 9 |
 
 ## Élévation de privilèges (E)

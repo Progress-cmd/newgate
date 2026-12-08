@@ -13,8 +13,13 @@ function valid(): Record<string, unknown> {
   return {
     profile: 'traefik',
     hosts: { app: 'newgate.example.org', auth: 'newgate-auth.example.org' },
-    traefik: { network: 'edge', entrypoint: 'private', hstsSeconds: 15552000 },
-    paths: { data: '/srv/data/newgate', secretsFile: '/srv/secrets/newgate.env' },
+    traefik: {
+      network: 'edge',
+      entrypoint: 'private',
+      tlsOptions: 'tls13@file',
+      hstsSeconds: 15552000,
+    },
+    paths: { data: '/srv/data/newgate', secretsDir: '/srv/secrets' },
     trustedProxies: ['172.18.0.0/16'],
     uid: 1000,
     gid: 1000,
@@ -55,7 +60,6 @@ describe('instance configuration', () => {
     writeFileSync(file, stringify({ ...valid(), memory: { keycloak: '1g' } }));
     const instance = loadInstance(file);
     expect(instance.memory).toEqual({ ...DEFAULT_MEMORY, keycloak: '1g' });
-    expect(instance.traefik.tlsOptions).toBeUndefined();
   });
 
   it('refuses a secret-looking key and names it without its value', () => {
@@ -72,7 +76,7 @@ describe('instance configuration', () => {
     ]);
     expect(issuesOf({ ...valid(), sourceUrl: 'http://code.example.org' })).toEqual(['sourceUrl']);
     expect(
-      issuesOf({ ...valid(), paths: { data: 'data/newgate', secretsFile: '/srv/s.env' } }),
+      issuesOf({ ...valid(), paths: { data: 'data/newgate', secretsDir: '/srv/secrets' } }),
     ).toEqual(['paths.data']);
     expect(issuesOf({ ...valid(), memory: { core: '384 MB' } })).toEqual(['memory.core']);
     expect(issuesOf({ ...valid(), trustedProxies: ['172.18.0.0/33'] })).toEqual([
@@ -89,5 +93,54 @@ describe('instance configuration', () => {
     const message = messageOf({ ...valid(), hosts: { app: 'zz-unique-host', auth: 'x' } });
     expect(message).toContain('hosts.app');
     expect(message).not.toContain('zz-unique-host');
+  });
+
+  it('never echoes a value from a malformed YAML file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'newgate-instance-'));
+    const file = join(dir, 'instance.yaml');
+    writeFileSync(file, 'profile: traefik\nhosts: [\n  a: ZZ-TOPSECRET-VALUE\n');
+    let message = '';
+    try {
+      loadInstance(file);
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toMatch(/ligne \d+/);
+    expect(message).not.toContain('ZZ-TOPSECRET-VALUE');
+  });
+
+  it('refuses more secret-looking keys', () => {
+    for (const key of ['dbPass', 'pwd', 'credentials', 'privateKey', 'dsn', 'cookie']) {
+      expect(issuesOf({ ...valid(), [key]: 'x' })).toContain(key);
+    }
+  });
+
+  it('refuses credentials embedded in a URL', () => {
+    expect(issuesOf({ ...valid(), sourceUrl: 'https://user:jeton@code.example.org/x' })).toEqual([
+      'sourceUrl',
+    ]);
+    expect(
+      messageOf({ ...valid(), sourceUrl: 'https://user:jeton@code.example.org/x' }),
+    ).not.toContain('jeton');
+  });
+
+  it('trusts only private proxy ranges no wider than /8', () => {
+    expect(issuesOf({ ...valid(), trustedProxies: ['0.0.0.0/0'] })).toEqual(['trustedProxies.0']);
+    expect(issuesOf({ ...valid(), trustedProxies: ['8.8.8.0/24'] })).toEqual(['trustedProxies.0']);
+    expect(issuesOf({ ...valid(), trustedProxies: ['10.0.0.0/8', '192.168.1.0/24'] })).toEqual([]);
+  });
+
+  it('requires a TLS option with the traefik profile', () => {
+    const raw = valid();
+    raw.traefik = { network: 'edge', entrypoint: 'private', hstsSeconds: 15552000 };
+    expect(issuesOf(raw)).toEqual(['traefik.tlsOptions']);
+  });
+
+  it('refuses unsafe paths and a secrets directory inside the data directory', () => {
+    const paths = (data: string, secretsDir: string) =>
+      issuesOf({ ...valid(), paths: { data, secretsDir } });
+    expect(paths('/', '/srv/secrets')).toEqual(['paths.data']);
+    expect(paths('/srv/data/../etc', '/srv/secrets')).toEqual(['paths.data']);
+    expect(paths('/srv/data/newgate', '/srv/data/newgate/secrets')).toEqual(['paths.secretsDir']);
   });
 });

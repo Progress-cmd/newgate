@@ -1,9 +1,11 @@
 // Configuration d'une instance (D-49) : hôtes, chemins, réseau du proxy, plafonds de mémoire.
 // Elle vit hors du dépôt public (ex. /srv/stacks/newgate/instance.yaml) et ne contient aucun secret :
-// les secrets vont dans le fichier `paths.secretsFile` (600), produit par `pnpm ops:secrets`.
+// les secrets vont dans `paths.secretsDir`, un fichier `newgate-<rôle>.env` (600) par rôle, produits par
+// `pnpm ops:secrets`.
 // Les erreurs nomment la clé en cause, jamais la valeur reçue.
 import { readFileSync } from 'node:fs';
-import { parse } from 'yaml';
+import { posix } from 'node:path';
+import { parse, YAMLParseError } from 'yaml';
 import { z } from 'zod';
 
 export const PROFILES = ['traefik'] as const;
@@ -22,19 +24,49 @@ export const DEFAULT_MEMORY: Record<Service, string> = {
 const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$/;
 const MEMORY = /^[1-9][0-9]*[mg]$/;
-const SECRET_KEY = /password|secret|token|passphrase|key$/i;
+const SECRET_KEY = /pass|pwd|secret|token|key$|credential|private|dsn|cookie|auth/i;
 /** Clés du schéma dont le nom évoque un secret sans en être un. */
-const NOT_SECRET = new Set(['paths.secretsFile']);
+const NOT_SECRET = new Set(['hosts.auth', 'paths.secretsDir']);
+/** Plages privées (RFC 1918) : seules sources de confiance pour X-Forwarded-For. */
+const PRIVATE_RANGES: readonly [number, number][] = [
+  [0x0a000000, 8],
+  [0xac100000, 12],
+  [0xc0a80000, 16],
+];
 
-function isCidr(value: string): boolean {
+/** Bloc CIDR IPv4 privé, d'au plus /8, inclus dans une plage RFC 1918. */
+function isPrivateCidr(value: string): boolean {
   const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(value);
   if (match === null) return false;
   const [a, b, c, d, bits] = match.slice(1).map(Number) as [number, number, number, number, number];
-  return [a, b, c, d].every((n) => n <= 255) && bits <= 32;
+  if (![a, b, c, d].every((n) => n <= 255) || bits < 8 || bits > 32) return false;
+  const address = ((a << 24) | (b << 16) | (c << 8) | d) >>> 0;
+  return PRIVATE_RANGES.some(([base, prefix]) => {
+    if (bits < prefix) return false;
+    const mask = (0xffffffff << (32 - prefix)) >>> 0;
+    return (address & mask) >>> 0 === base;
+  });
+}
+
+/** Chemin absolu déjà normalisé, autre que la racine. */
+function isSafeAbsolute(value: string): boolean {
+  return (
+    value.startsWith('/') &&
+    value !== '/' &&
+    !value.includes('\0') &&
+    posix.normalize(value) === value.replace(/\/+$/, '') &&
+    !value.endsWith('/')
+  );
+}
+
+function isInside(child: string, parent: string): boolean {
+  return child === parent || child.startsWith(`${parent}/`);
 }
 
 const host = z.string().regex(HOST, 'nom d’hôte complet attendu (ex. app.example.org)');
-const absolute = z.string().regex(/^\/[^\0]*$/, 'chemin absolu attendu');
+const absolute = z
+  .string()
+  .refine(isSafeAbsolute, 'chemin absolu normalisé attendu (ni /, ni .., ni / final)');
 const memory = z.string().regex(MEMORY, 'taille Docker attendue (ex. 384m, 1g)');
 
 const schema = z.strictObject({
@@ -43,11 +75,19 @@ const schema = z.strictObject({
   traefik: z.strictObject({
     network: z.string().regex(NAME, 'nom de réseau Docker attendu'),
     entrypoint: z.string().regex(NAME, 'nom d’entrée Traefik attendu'),
-    tlsOptions: z.string().regex(NAME, 'nom d’option TLS Traefik attendu').optional(),
+    // Option TLS de Traefik qui impose TLS 1.3 (critère de la 1.2) : obligatoire.
+    tlsOptions: z.string().regex(NAME, 'nom d’option TLS Traefik attendu (TLS 1.3)'),
     hstsSeconds: z.number().int().min(86_400, 'au moins un jour (86400)'),
   }),
-  paths: z.strictObject({ data: absolute, secretsFile: absolute }),
-  trustedProxies: z.array(z.string().refine(isCidr, 'bloc CIDR IPv4 attendu (ex. 172.18.0.0/16)')),
+  paths: z
+    .strictObject({ data: absolute, secretsDir: absolute })
+    .refine((p) => !isInside(p.secretsDir, p.data) && !isInside(p.data, p.secretsDir), {
+      path: ['secretsDir'],
+      error: 'les secrets ne doivent ni contenir ni être dans le dossier de données',
+    }),
+  trustedProxies: z.array(
+    z.string().refine(isPrivateCidr, 'bloc CIDR privé (RFC 1918) d’au plus /8 attendu'),
+  ),
   uid: z.number().int().min(1, 'utilisateur non-root attendu'),
   gid: z.number().int().min(1, 'groupe non-root attendu'),
   memory: z
@@ -64,19 +104,17 @@ const schema = z.strictObject({
     registry: host,
     owner: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'propriétaire en minuscules attendu'),
   }),
-  sourceUrl: z.url({ protocol: /^https$/, error: 'URL https:// attendue' }),
+  sourceUrl: z.url({ protocol: /^https$/, error: 'URL https:// attendue' }).refine((u) => {
+    const url = new URL(u);
+    return url.username === '' && url.password === '';
+  }, 'URL sans identifiants attendue'),
 });
 
 export interface Instance {
   profile: (typeof PROFILES)[number];
   hosts: { app: string; auth: string };
-  traefik: {
-    network: string;
-    entrypoint: string;
-    tlsOptions?: string | undefined;
-    hstsSeconds: number;
-  };
-  paths: { data: string; secretsFile: string };
+  traefik: { network: string; entrypoint: string; tlsOptions: string; hstsSeconds: number };
+  paths: { data: string; secretsDir: string };
   trustedProxies: string[];
   uid: number;
   gid: number;
@@ -118,7 +156,7 @@ export function parseInstance(raw: unknown): Instance {
     throw new InstanceError(
       secrets.map((path) => ({
         path,
-        message: `secret interdit ici : à mettre dans le fichier de secrets (paths.secretsFile)`,
+        message: 'secret interdit ici : à mettre dans le dossier de secrets (paths.secretsDir)',
       })),
     );
   }
@@ -141,5 +179,24 @@ export function parseInstance(raw: unknown): Instance {
 }
 
 export function loadInstance(file: string): Instance {
-  return parseInstance(parse(readFileSync(file, 'utf8')));
+  let raw: unknown;
+  try {
+    raw = parse(readFileSync(file, 'utf8'), { prettyErrors: false });
+  } catch (error) {
+    // Le message de `yaml` recopie la ligne fautive, qui peut contenir une valeur : on n'en garde
+    // que la position.
+    if (error instanceof YAMLParseError) {
+      const [line, column] = error.linePos?.[0]
+        ? [error.linePos[0].line, error.linePos[0].col]
+        : [0, 0];
+      throw new InstanceError([
+        {
+          path: '(fichier)',
+          message: `YAML invalide (${error.code}), ligne ${String(line)}, colonne ${String(column)}`,
+        },
+      ]);
+    }
+    throw error;
+  }
+  return parseInstance(raw);
 }
