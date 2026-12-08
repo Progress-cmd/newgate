@@ -173,5 +173,8 @@
       "confirm": "Supprimer définitivement",
       "back": "Retour à Mes fichiers"
     }
+  },
+  "boot": {
+    "configError": "Configuration introuvable : NewGate ne peut pas démarrer. Prévenez l'administrateur de l'instance."
   }
 }

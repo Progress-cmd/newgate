@@ -173,5 +173,8 @@
       "confirm": "Delete permanently",
       "back": "Back to My files"
     }
+  },
+  "boot": {
+    "configError": "Configuration missing: NewGate cannot start. Please tell the administrator of this instance."
   }
 }

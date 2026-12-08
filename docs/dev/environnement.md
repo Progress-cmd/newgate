@@ -111,7 +111,7 @@ Le jeton expire après 5 minutes. La description OpenAPI de l'API est sur `http:
 
 Les identifiants de la pile peuvent être rassemblés dans un fichier `.env` à la racine (ignoré par git, lu par aucun outil : `set -a; source .env; set +a` pour les charger dans un terminal).
 
-Variables de build de l'interface (`apps/web/.env.local`, facultatif) :
+Configuration de l'interface en dev (`apps/web/.env.local`, facultatif). Vite la sert en `/config.json`, comme l'image `web` en production, où les mêmes valeurs viennent des variables `NEWGATE_OIDC_ISSUER`, `NEWGATE_OIDC_ORIGIN`, `NEWGATE_OIDC_CLIENT_ID` et `NEWGATE_SOURCE_URL` du conteneur (D-50) :
 
 | Variable | Défaut | Rôle |
 |---|---|---|

@@ -1,14 +1,22 @@
 // Politique de sécurité du contenu de l'interface web (D-39). Source unique : Vite l'applique en dev
-// et en preview ; la configuration de production (Caddy, phase 0.6) doit reprendre la version stricte.
+// et en preview ; l'image web (Caddy) sert la version `runtime`, complétée au démarrage (D-50).
 
-export interface CspOptions {
-  /** strict : la version construite. dev : le serveur Vite, avec rechargement à chaud. */
-  mode: 'strict' | 'dev';
-  /** Origine de l'émetteur OIDC (Keycloak), seule origine externe autorisée. */
-  issuerOrigin: string;
-  /** Origine WebSocket du rechargement à chaud (mode dev). */
-  hmrOrigin?: string;
-}
+/** Jeton remplacé par l'origine de l'émetteur au démarrage de l'image web (D-50). */
+export const RUNTIME_ISSUER_ORIGIN = '__NEWGATE_OIDC_ORIGIN__';
+
+export type CspOptions =
+  | {
+      /** strict : la version construite. dev : le serveur Vite, avec rechargement à chaud. */
+      mode: 'strict' | 'dev';
+      /** Origine de l'émetteur OIDC (Keycloak), seule origine externe autorisée. */
+      issuerOrigin: string;
+      /** Origine WebSocket du rechargement à chaud (mode dev). */
+      hmrOrigin?: string;
+    }
+  | {
+      /** runtime : la version stricte, dont l'origine de l'émetteur est fixée au démarrage. */
+      mode: 'runtime';
+    };
 
 const ORIGIN = /^(https|wss):\/\/[a-z0-9.-]+(:[0-9]{1,5})?$/;
 
@@ -20,14 +28,18 @@ function origin(value: string, scheme: 'https' | 'wss', name: string): string {
 }
 
 export function contentSecurityPolicy(options: CspOptions): string {
-  const issuer = origin(options.issuerOrigin, 'https', 'issuerOrigin');
+  const issuer =
+    options.mode === 'runtime'
+      ? RUNTIME_ISSUER_ORIGIN
+      : origin(options.issuerOrigin, 'https', 'issuerOrigin');
   const dev = options.mode === 'dev';
   // En dev seulement : le préambule de React Refresh est un script en ligne, et Vite injecte le CSS
   // dans des balises <style>. La version construite n'a ni l'un ni l'autre (build.test.ts).
   const inline = dev ? ["'unsafe-inline'"] : [];
-  const hmr = dev
-    ? [origin(options.hmrOrigin ?? 'wss://newgate.localhost', 'wss', 'hmrOrigin')]
-    : [];
+  const hmr =
+    options.mode === 'dev'
+      ? [origin(options.hmrOrigin ?? 'wss://newgate.localhost', 'wss', 'hmrOrigin')]
+      : [];
 
   const directives: [string, string[]][] = [
     ['default-src', ["'self'"]],

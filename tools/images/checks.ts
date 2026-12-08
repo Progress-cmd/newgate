@@ -120,3 +120,38 @@ export function checkMissingAsset(
   }
   return result('ressource /assets absente', problems);
 }
+
+/** Le conteneur web refuse de démarrer (code 1) et nomme la variable en cause (D-50). */
+export function checkRefusedStart(
+  name: string,
+  run: { status: number | null; output: string },
+  variable: string,
+): CheckResult {
+  const problems: string[] = [];
+  if (run.status !== 1) problems.push(`code de sortie ${String(run.status)} au lieu de 1`);
+  if (!run.output.includes(variable)) {
+    problems.push(`message sans ${variable} : ${run.output.slice(0, 300)}`);
+  }
+  return result(name, problems);
+}
+
+/** /config.json : le JSON attendu, en application/json, jamais en cache (D-50). */
+export function checkRuntimeConfig(
+  status: number,
+  headers: Readonly<Record<string, string | undefined>>,
+  body: unknown,
+  expected: Readonly<Record<string, string>>,
+): CheckResult {
+  const problems: string[] = [];
+  if (status !== 200) problems.push(`statut ${String(status)} au lieu de 200`);
+  if (headers['cache-control'] !== 'no-store') {
+    problems.push(`cache-control ${String(headers['cache-control'])} au lieu de no-store`);
+  }
+  if (headers['content-type']?.startsWith('application/json') !== true) {
+    problems.push(`content-type ${String(headers['content-type'])}`);
+  }
+  if (JSON.stringify(body) !== JSON.stringify(expected)) {
+    problems.push(`contenu inattendu : ${JSON.stringify(body)}`);
+  }
+  return result('configuration /config.json', problems);
+}

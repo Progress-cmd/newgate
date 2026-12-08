@@ -9,6 +9,8 @@ import {
   checkMissingAsset,
   checkForbiddenPaths,
   checkNonRoot,
+  checkRefusedStart,
+  checkRuntimeConfig,
   checkStatus,
   checkWebHeaders,
 } from './checks.ts';
@@ -52,14 +54,24 @@ function nodeAppChecks(image: ImageSpec): CheckResult[] {
   return [checkConfigErrorExit(docker(['run', '--rm', '--network', 'none', localTag(image.name)]))];
 }
 
-/** La CSP attendue, calculée par apps/web/emit-csp.ts (la même source que l'image et Vite). */
-function expectedWebCsp(image: ImageSpec): string {
+/** Jeton de l'origine de l'émetteur dans le modèle de CSP (apps/web/csp.ts). */
+const RUNTIME_ISSUER_TOKEN = '__NEWGATE_OIDC_ORIGIN__';
+
+/** Configuration de test passée au conteneur web (D-50). */
+const WEB_ENV = {
+  NEWGATE_OIDC_ISSUER: 'https://auth.example.org/realms/newgate',
+  NEWGATE_OIDC_ORIGIN: 'https://auth.example.org',
+  NEWGATE_SOURCE_URL: 'https://code.example.org/newgate',
+} as const;
+
+/** La CSP attendue : le modèle de apps/web/emit-csp.ts, complété par l'origine de test. */
+function expectedWebCsp(): string {
   const result = spawnSync(process.execPath, [join(ROOT, 'apps', 'web', 'emit-csp.ts')], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH ?? '', VITE_OIDC_ISSUER: image.buildArgs.VITE_OIDC_ISSUER ?? '' },
+    env: { PATH: process.env.PATH ?? '' },
   });
   if (result.status !== 0) throw new Error(`emit-csp.ts a échoué : ${result.stderr}`);
-  return result.stdout.trim().slice('NEWGATE_CSP='.length);
+  return result.stdout.trim().replaceAll(RUNTIME_ISSUER_TOKEN, WEB_ENV.NEWGATE_OIDC_ORIGIN);
 }
 
 async function get(base: string, path: string): Promise<Response> {
@@ -67,7 +79,32 @@ async function get(base: string, path: string): Promise<Response> {
 }
 
 async function webChecks(image: ImageSpec, files: readonly string[]): Promise<CheckResult[]> {
-  const started = docker(['run', '-d', '--rm', '-p', '127.0.0.1::8080', localTag(image.name)]);
+  // Sans configuration, ou avec une origine qui élargirait la CSP : arrêt avant Caddy.
+  const unconfigured = docker(['run', '--rm', '--network', 'none', localTag(image.name)]);
+  const injected = docker([
+    'run',
+    '--rm',
+    '--network',
+    'none',
+    ...Object.entries({
+      ...WEB_ENV,
+      NEWGATE_OIDC_ORIGIN: 'https://a.example.org; script-src *',
+    }).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
+    localTag(image.name),
+  ]);
+  const env = Object.entries(WEB_ENV).flatMap(([key, value]) => ['-e', `${key}=${value}`]);
+  const started = docker([
+    'run',
+    '-d',
+    '--rm',
+    '--read-only',
+    '--tmpfs',
+    '/tmp',
+    ...env,
+    '-p',
+    '127.0.0.1::8080',
+    localTag(image.name),
+  ]);
   if (started.status !== 0) return [{ name: 'démarrage', ok: false, detail: started.output }];
   const id = started.stdout.trim();
   try {
@@ -83,14 +120,23 @@ async function webChecks(image: ImageSpec, files: readonly string[]): Promise<Ch
         break;
       await sleep(100);
     }
-    const expectedCsp = expectedWebCsp(image);
+    const expectedCsp = expectedWebCsp();
     const home = await get(base, '/');
     const spaRoute = await get(base, '/une/route/spa');
     const missingAsset = await get(base, '/assets/absent.js');
+    const config = await get(base, '/config.json');
+    const configBody: unknown = await config.json().catch(() => null);
     const asset = files.find((file) => /^\/srv\/assets\/.+\.js$/.test(file));
     const assetResponse =
       asset === undefined ? undefined : await get(base, asset.slice('/srv'.length));
     return [
+      checkRefusedStart('démarrage sans configuration', unconfigured, 'NEWGATE_OIDC_ISSUER'),
+      checkRefusedStart('origine OIDC qui élargirait la CSP', injected, 'NEWGATE_OIDC_ORIGIN'),
+      checkRuntimeConfig(config.status, Object.fromEntries(config.headers), configBody, {
+        oidcIssuer: WEB_ENV.NEWGATE_OIDC_ISSUER,
+        oidcClientId: 'newgate-web',
+        sourceUrl: WEB_ENV.NEWGATE_SOURCE_URL,
+      }),
       checkStatus('accueil', home.status, 200),
       checkWebHeaders(Object.fromEntries(home.headers), expectedCsp),
       checkStatus('route de la SPA', spaRoute.status, 200),

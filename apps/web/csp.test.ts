@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { contentSecurityPolicy } from './csp.ts';
+import { contentSecurityPolicy, RUNTIME_ISSUER_ORIGIN } from './csp.ts';
 
 const issuerOrigin = 'https://auth.newgate.localhost';
 
@@ -66,5 +66,12 @@ describe('content security policy', () => {
         issuerOrigin: "https://x; script-src 'unsafe-eval'",
       }),
     ).toThrow();
+  });
+  it('runtime CSP is the strict CSP with a placeholder issuer origin', () => {
+    const runtime = contentSecurityPolicy({ mode: 'runtime' });
+    expect(runtime).toContain(RUNTIME_ISSUER_ORIGIN);
+    expect(runtime.replaceAll(RUNTIME_ISSUER_ORIGIN, issuerOrigin)).toBe(
+      contentSecurityPolicy({ mode: 'strict', issuerOrigin }),
+    );
   });
 });

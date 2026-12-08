@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { checkConfigErrorExit, checkForbiddenPaths, checkNonRoot } from './checks.ts';
+import {
+  checkConfigErrorExit,
+  checkForbiddenPaths,
+  checkNonRoot,
+  checkRefusedStart,
+  checkRuntimeConfig,
+} from './checks.ts';
 
 describe('checkNonRoot', () => {
   it.each(['', 'root', '0', '0:0', 'root:root'])('rejects user %j', (user) => {
@@ -195,5 +201,47 @@ describe('checkMissingAsset', () => {
   it('rejects a status other than 404', async () => {
     const { checkMissingAsset } = await import('./checks.ts');
     expect(checkMissingAsset(200, secure, csp).detail).toContain('statut 200');
+  });
+});
+
+describe('checkRefusedStart', () => {
+  it('accepts exit 1 with a message naming the variable', () => {
+    const run = { status: 1, output: 'web : NEWGATE_OIDC_ISSUER invalide (URL https:// attendue)' };
+    expect(checkRefusedStart('sans configuration', run, 'NEWGATE_OIDC_ISSUER').ok).toBe(true);
+  });
+
+  it('rejects a container that starts anyway or blames another variable', () => {
+    expect(checkRefusedStart('x', { status: 0, output: '' }, 'NEWGATE_OIDC_ISSUER').ok).toBe(false);
+    const other = { status: 1, output: 'web : NEWGATE_SOURCE_URL invalide' };
+    expect(checkRefusedStart('x', other, 'NEWGATE_OIDC_ORIGIN').ok).toBe(false);
+  });
+});
+
+describe('checkRuntimeConfig', () => {
+  const expected = {
+    oidcIssuer: 'https://auth.example.org/realms/newgate',
+    oidcClientId: 'newgate-web',
+    sourceUrl: 'https://code.example.org/newgate',
+  };
+  const headers = {
+    'cache-control': 'no-store',
+    'content-type': 'application/json; charset=utf-8',
+  };
+
+  it('accepts the expected JSON, never cached', () => {
+    expect(checkRuntimeConfig(200, headers, expected, expected).ok).toBe(true);
+  });
+
+  it('rejects a cached response, another body or another status', () => {
+    expect(
+      checkRuntimeConfig(200, { ...headers, 'cache-control': 'no-cache' }, expected, expected).ok,
+    ).toBe(false);
+    expect(checkRuntimeConfig(200, headers, { ...expected, oidcClientId: 'x' }, expected).ok).toBe(
+      false,
+    );
+    expect(checkRuntimeConfig(404, headers, expected, expected).ok).toBe(false);
+    expect(
+      checkRuntimeConfig(200, { ...headers, 'content-type': 'text/html' }, expected, expected).ok,
+    ).toBe(false);
   });
 });

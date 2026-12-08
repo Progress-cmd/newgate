@@ -71,8 +71,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-    env:
-      NEWGATE_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,8 +96,6 @@ jobs:
       contents: read
       packages: write # pousser les images sur GHCR
       id-token: write # jeton OIDC de la signature sans clé (Sigstore)
-    env:
-      NEWGATE_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

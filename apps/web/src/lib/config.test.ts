@@ -1,45 +1,57 @@
 import { describe, expect, it } from 'vitest';
-import { loadWebConfig } from './config.ts';
+import { fetchWebConfig, parseWebConfig } from './config.ts';
 
-describe('web config', () => {
-  it('defaults to the development stack', () => {
-    expect(loadWebConfig({})).toEqual({
-      oidcIssuer: 'https://auth.newgate.localhost/realms/newgate',
-      oidcClientId: 'newgate-web',
-      sourceUrl: null,
-    });
-  });
+const valid = {
+  oidcIssuer: 'https://auth.example.org/realms/newgate',
+  oidcClientId: 'newgate-web',
+  sourceUrl: 'https://code.example.org/newgate',
+};
 
-  it('reads VITE_ variables', () => {
-    expect(
-      loadWebConfig({
-        VITE_OIDC_ISSUER: 'https://id.example.org/realms/x',
-        VITE_OIDC_CLIENT_ID: 'web',
-        VITE_NEWGATE_SOURCE_URL: 'https://code.example.org/newgate',
-      }),
-    ).toEqual({
-      oidcIssuer: 'https://id.example.org/realms/x',
-      oidcClientId: 'web',
-      sourceUrl: 'https://code.example.org/newgate',
-    });
+function fakeFetch(response: Response) {
+  const calls: { url: string; init: RequestInit | undefined }[] = [];
+  const fn = (url: string, init?: RequestInit) => {
+    calls.push({ url, init });
+    return Promise.resolve(response);
+  };
+  return { fn, calls };
+}
+
+describe('runtime web config', () => {
+  it('parses the configuration served by the image', () => {
+    expect(parseWebConfig(valid)).toEqual(valid);
   });
 
   it('treats an empty source URL as absent', () => {
-    expect(loadWebConfig({ VITE_NEWGATE_SOURCE_URL: '' }).sourceUrl).toBeNull();
+    expect(parseWebConfig({ ...valid, sourceUrl: '' }).sourceUrl).toBeNull();
   });
 
-  it('rejects a non-https source URL', () => {
-    expect(() => loadWebConfig({ VITE_NEWGATE_SOURCE_URL: 'javascript:alert(1)' })).toThrow(
-      'VITE_NEWGATE_SOURCE_URL',
+  it('rejects a non-https issuer or source URL, naming the key', () => {
+    expect(() => parseWebConfig({ ...valid, oidcIssuer: 'http://auth.example.org/r' })).toThrow(
+      'oidcIssuer',
     );
-    expect(() => loadWebConfig({ VITE_NEWGATE_SOURCE_URL: 'http://code.example.org' })).toThrow(
-      'VITE_NEWGATE_SOURCE_URL',
+    expect(() => parseWebConfig({ ...valid, sourceUrl: 'javascript:alert(1)' })).toThrow(
+      'sourceUrl',
     );
   });
 
-  it('rejects a non-https issuer', () => {
-    expect(() => loadWebConfig({ VITE_OIDC_ISSUER: 'http://id.example.org/realms/x' })).toThrow(
-      'VITE_OIDC_ISSUER',
+  it('rejects a missing client id or a value that is not an object', () => {
+    expect(() => parseWebConfig({ ...valid, oidcClientId: '' })).toThrow('oidcClientId');
+    expect(() => parseWebConfig(null)).toThrow('config.json');
+    expect(() => parseWebConfig('x')).toThrow('config.json');
+  });
+
+  it('fetches /config.json without cache', async () => {
+    const { fn, calls } = fakeFetch(Response.json(valid));
+    await expect(fetchWebConfig(fn)).resolves.toEqual(valid);
+    expect(calls).toEqual([{ url: '/config.json', init: { cache: 'no-store' } }]);
+  });
+
+  it('fails on an error status or malformed JSON', async () => {
+    await expect(fetchWebConfig(fakeFetch(new Response('', { status: 503 })).fn)).rejects.toThrow(
+      '503',
+    );
+    await expect(fetchWebConfig(fakeFetch(new Response('{oops')).fn)).rejects.toThrow(
+      'config.json',
     );
   });
 });

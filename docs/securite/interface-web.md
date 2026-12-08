@@ -60,7 +60,10 @@ base-uri 'none'; form-action 'self' <émetteur>; object-src 'none'
 
 ## Image de production (D-41)
 
-`infra/docker/web.Dockerfile`, `infra/services/caddy/web.Caddyfile`. Caddy, utilisateur non-root, port 8080, derrière le Caddy de bord qui porte le TLS. Contrôlé par `pnpm images:check web` :
+`infra/docker/web.Dockerfile`, `infra/docker/web-entrypoint.sh`, `infra/services/caddy/web.Caddyfile`. Caddy, utilisateur non-root, port 8080, derrière le proxy de bord qui porte le TLS (Traefik pour l'instance personnelle). Contrôlé par `pnpm images:check web` :
+
+- **configuration lue au démarrage (D-50)** : `NEWGATE_OIDC_ISSUER`, `NEWGATE_OIDC_ORIGIN`, `NEWGATE_OIDC_CLIENT_ID` (défaut `newgate-web`) et `NEWGATE_SOURCE_URL`. Le script de démarrage les valide par des motifs stricts (origine `https://hôte[:port]` égale à celle de l'émetteur ; ni `;`, ni `*`, ni espace, ni guillemet), écrit `/config.json` dans `/tmp/newgate` et complète le modèle de CSP. Une valeur absente ou invalide arrête le conteneur avant Caddy, avec un message qui nomme la variable. L'image ne contient aucune URL propre à une instance ; elle tourne en `--read-only` avec un `tmpfs` sur `/tmp` ;
+- `/config.json` en `application/json` et `no-store` ; l'interface le lit avant tout rendu, et affiche un écran d'erreur traduit s'il manque ;
 
 - en-têtes sur toutes les réponses : CSP stricte, `Strict-Transport-Security: max-age=63072000; includeSubDomains`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy` (caméra, micro, géolocalisation, paiement, USB refusés), `Cross-Origin-Opener-Policy: same-origin`, sans en-tête `Server` ;
 - `/assets/*` immuables (noms par empreinte) s'ils existent ; une ressource absente reste une 404, jamais `index.html` à la place d'un script ;
@@ -79,6 +82,6 @@ base-uri 'none'; form-action 'self' <émetteur>; object-src 'none'
 | # | Point | Quand |
 |---|---|---|
 | W1 | BFF (session serveur, cookie `HttpOnly`, protection CSRF) à la place des jetons dans la page | Avant l'ouverture publique |
-| W2 | ~~En-têtes de production posés par Caddy~~ : fait en phase 0.6 (image `web`). Reste à les vérifier derrière le Caddy de bord. | Déploiement |
+| W2 | ~~En-têtes de production posés par Caddy~~ : fait en phase 0.6 (image `web`). Reste à les vérifier derrière le proxy de bord (Traefik, phase 1.2). | Déploiement |
 | W3 | Rapports de violation CSP (`report-to`) collectés côté serveur | Avec l'observabilité |
 | W4 | Plusieurs onglets : chacun a ses jetons ; une déconnexion ou une révocation n'est vue par un autre onglet qu'à sa prochaine requête refusée par l'API (aucun écouteur `accessTokenExpired` pour l'instant) | À traiter avec les notifications temps réel |
