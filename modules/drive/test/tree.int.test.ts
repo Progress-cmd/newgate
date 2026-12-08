@@ -1,4 +1,5 @@
 import { AUTHZ_MIGRATIONS_DIR, type AuthzApi, createAuthzModule } from '@newgate/module-authz';
+import { PLANS } from '@newgate/module-tenancy';
 import { DatabaseQueryError, newId, parseTenantId, type TenantId } from '@newgate/platform';
 import { startModuleTestDatabase, type ModuleTestDatabase } from '@newgate/platform/testing';
 import { assertRlsCoverage } from '@newgate/testing';
@@ -33,7 +34,14 @@ beforeAll(async () => {
     ],
   });
   authz = createAuthzModule({ db: mdb.open('authz') });
-  drive = createDriveModule({ db: mdb.open('drive'), authz });
+  const unused = () => Promise.reject(new Error('stockage inutilisé par ces tests'));
+  drive = createDriveModule({
+    db: mdb.open('drive'),
+    authz,
+    tenancy: { getEntitlements: () => Promise.resolve(PLANS.free) },
+    storage: { put: unused, get: unused, delete: unused, abortUploads: unused },
+    maxUploadBytes: 2 ** 30,
+  });
 });
 
 afterAll(async () => {

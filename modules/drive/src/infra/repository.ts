@@ -233,3 +233,27 @@ export function trashed(
          limit ${limit}`,
   );
 }
+
+export async function insertFile(
+  tx: TenantDb,
+  tenantId: TenantId,
+  row: {
+    nodeId: string;
+    parent: NodeRow;
+    name: string;
+    nameKey: string;
+    blobId: string;
+    sizeBytes: number;
+  },
+): Promise<NodeRow> {
+  const inserted = await one(
+    tx,
+    sql`insert into drive.nodes
+          (tenant_id, node_id, kind, owner_id, root_id, parent_id, name, name_key, blob_id, size_bytes)
+        values (${tenantId}, ${row.nodeId}, 'file', ${row.parent.ownerId}, ${row.parent.rootId},
+                ${row.parent.nodeId}, ${row.name}, ${row.nameKey}, ${row.blobId}, ${row.sizeBytes})
+        returning ${COLUMNS}`,
+  );
+  if (inserted === null) throw new Error('insertion du fichier sans résultat');
+  return inserted;
+}

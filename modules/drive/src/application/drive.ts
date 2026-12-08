@@ -1,51 +1,34 @@
 import type { AuthzApi, Permission } from '@newgate/module-authz';
+import type { TenancyApi } from '@newgate/module-tenancy';
 import {
   DatabaseQueryError,
   type ModuleDatabase,
   newId,
   parseTenantId,
+  publishEvent,
   type TenantDb,
   type TenantId,
 } from '@newgate/platform';
 import { z } from 'zod';
+import {
+  DepthLimitError,
+  FileTooLargeError,
+  MoveCycleError,
+  NameTakenError,
+  NotFoundError,
+  QuotaExceededError,
+  TooManyUploadsError,
+  UploadNotPendingError,
+} from '../domain/errors.ts';
 import { normalizeName, withCopySuffix } from '../domain/names.ts';
+import { effectiveMaxFileBytes, quotaLimitBytes } from '../domain/quota.ts';
 import { canMove, MAX_DEPTH } from '../domain/tree.ts';
 import * as repo from '../infra/repository.ts';
 import type { NodeKind, NodeRow } from '../infra/repository.ts';
+import { blobKey, type BlobStorage } from '../infra/s3/blob-storage.ts';
+import * as uploads from '../infra/uploads.ts';
 
 export const DRIVE_MODULE = 'drive';
-
-/** Élément inexistant, d'un autre tenant, sans droit, ou masqué par la corbeille : même refus (D-43). */
-export class NotFoundError extends Error {
-  constructor() {
-    super('Élément introuvable');
-    this.name = 'NotFoundError';
-  }
-}
-
-/** Un élément vivant du dossier porte déjà ce nom (casse et normalisation ignorées). */
-export class NameTakenError extends Error {
-  constructor() {
-    super('Nom déjà pris dans ce dossier');
-    this.name = 'NameTakenError';
-  }
-}
-
-/** Le déplacement mettrait un dossier dans lui-même ou dans l'un de ses descendants. */
-export class MoveCycleError extends Error {
-  constructor() {
-    super('Déplacement refusé : un dossier ne peut pas entrer dans son propre contenu');
-    this.name = 'MoveCycleError';
-  }
-}
-
-/** L'arborescence dépasserait MAX_DEPTH niveaux, racine comprise. */
-export class DepthLimitError extends Error {
-  constructor() {
-    super(`Profondeur maximale atteinte (${String(MAX_DEPTH)} niveaux)`);
-    this.name = 'DepthLimitError';
-  }
-}
 
 /** L'utilisateur qui agit, résolu par l'appelant (identity.ensureUser). */
 export interface DriveActor {
@@ -113,7 +96,43 @@ export interface DriveApi {
   ): Promise<DrivePage>;
   /** Au parent d'origine s'il est vivant et modifiable, sinon à la racine ; nom suffixé si pris. */
   restore(tenantId: TenantId, actor: DriveActor, nodeId: string): Promise<DriveNode>;
+  /**
+   * Ouvre une session de téléversement : nom, taille et quota vérifiés, espace réservé (D-42, D-45).
+   * Le contenu suit par receiveUpload.
+   */
+  startUpload(
+    tenantId: TenantId,
+    actor: DriveActor,
+    input: { parentId: string; name: string; sizeBytes: number },
+  ): Promise<{ uploadId: string; expiresAt: string }>;
+  /**
+   * Reçoit le contenu en flux, hors transaction, puis crée le fichier. Un contenu d'une autre taille
+   * que celle annoncée ne laisse rien derrière lui (UploadSizeMismatchError).
+   */
+  receiveUpload(
+    tenantId: TenantId,
+    actor: DriveActor,
+    uploadId: string,
+    body: ReadableStream<Uint8Array>,
+  ): Promise<DriveNode>;
+  cancelUpload(tenantId: TenantId, actor: DriveActor, uploadId: string): Promise<void>;
+  getUsage(tenantId: TenantId): Promise<DriveUsage>;
 }
+
+export interface DriveUsage {
+  usedBytes: number;
+  reservedBytes: number;
+  limitBytes: number;
+  /** Taille maximale d'un fichier : min(droit d'usage, plafond de déploiement) (D-47). */
+  maxFileBytes: number;
+}
+
+/** Événement publié quand des contenus doivent être effacés de S3 (D-48). */
+export const BLOBS_DISCARDED = 'drive.blobs.discarded';
+const DISCARD_BATCH = 500;
+
+/** Sessions ouvertes au plus par utilisateur (docs/securite/drive.md, D3). */
+export const MAX_OPEN_UPLOADS = 100;
 
 const uuid = z.uuid();
 const actorSchema = z.object({ userId: z.uuid() }).strict();
@@ -164,11 +183,53 @@ const isUniqueViolation = (error: unknown): boolean =>
 const objects = (c: readonly NodeRow[]) =>
   c.map((n) => ({ type: 'drive_node', id: n.nodeId }) as const);
 
+const startSchema = z
+  .object({
+    parentId: z.string(),
+    name: z.string(),
+    sizeBytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  })
+  .strict();
+
+/** Publie l'effacement de ces contenus, par lots (D-48). */
+async function discardLater(tx: TenantDb, blobIds: readonly string[]): Promise<void> {
+  for (let i = 0; i < blobIds.length; i += DISCARD_BATCH) {
+    await publishEvent(tx, DRIVE_MODULE, {
+      type: BLOBS_DISCARDED,
+      payload: { blobIds: blobIds.slice(i, i + DISCARD_BATCH) },
+    });
+  }
+}
+
 export function createDriveModule(deps: {
   db: ModuleDatabase;
   authz: Pick<AuthzApi, 'check' | 'checkAny' | 'writeRelations'>;
+  tenancy: Pick<TenancyApi, 'getEntitlements'>;
+  storage: BlobStorage;
+  /** Plafond de déploiement d'un fichier, en octets (NEWGATE_DRIVE_MAX_UPLOAD_BYTES, D-47). */
+  maxUploadBytes: number;
 }): DriveApi {
-  const { db, authz } = deps;
+  const { db, authz, tenancy, storage, maxUploadBytes } = deps;
+
+  async function limits(tenantId: TenantId): Promise<{ limit: number; maxFile: number }> {
+    const e = await tenancy.getEntitlements(tenantId);
+    return { limit: quotaLimitBytes(e), maxFile: effectiveMaxFileBytes(e, maxUploadBytes) };
+  }
+
+  /**
+   * Abandonne une session réclamée : ligne supprimée, réservation rendue, contenu effacé tout de
+   * suite si possible, sinon par le worker (D-48).
+   */
+  async function abandon(tenantId: TenantId, uploadId: string, blobId: string): Promise<void> {
+    const key = blobKey(tenantId, blobId);
+    const erased = await Promise.allSettled([storage.delete(key), storage.abortUploads(key)]);
+    const failed = erased.some((r) => r.status === 'rejected');
+    await db.withTenant(tenantId, async (tx) => {
+      const row = await uploads.deleteUpload(tx, uploadId);
+      if (row !== null) await uploads.release(tx, row.sizeBytes);
+      if (failed) await discardLater(tx, [blobId]);
+    });
+  }
 
   function parseActor(actor: DriveActor): DriveActor {
     return actorSchema.parse(actor);
@@ -444,6 +505,105 @@ export function createDriveModule(deps: {
         }
         throw new NameTakenError();
       });
+    },
+
+    async startUpload(tenantId, actor, input) {
+      const id = parseTenantId(tenantId);
+      const a = parseActor(actor);
+      const { parentId, name: rawName, sizeBytes } = startSchema.parse(input);
+      const { name, key } = normalizeName(rawName);
+      const { limit, maxFile } = await limits(id);
+      if (sizeBytes > maxFile) throw new FileTooLargeError(maxFile);
+      return mutate(id, [parentId], async (tx) => {
+        const parent = head(await authorize(tx, id, a, parentId, 'editor'));
+        if (parent.kind === 'file') throw new NotFoundError();
+        await freeChild(tx, parent.nodeId, key);
+        await discardLater(tx, await uploads.releaseExpired(tx));
+        if ((await uploads.openSessions(tx, a.userId)) >= MAX_OPEN_UPLOADS) {
+          throw new TooManyUploadsError();
+        }
+        await uploads.ensureUsage(tx, id);
+        if (!(await uploads.reserve(tx, sizeBytes, limit))) throw new QuotaExceededError();
+        const row = await uploads.insertUpload(tx, id, {
+          uploadId: newId(),
+          userId: a.userId,
+          parentId: parent.nodeId,
+          name,
+          nameKey: key,
+          sizeBytes,
+          blobId: newId(),
+        });
+        return { uploadId: row.uploadId, expiresAt: row.expiresAt.toISOString() };
+      });
+    },
+
+    async receiveUpload(tenantId, actor, uploadId, body) {
+      const id = parseTenantId(tenantId);
+      const a = parseActor(actor);
+      if (!uuid.safeParse(uploadId).success) throw new NotFoundError();
+      // 1. Réclamer la session (une seule fois), dans une transaction courte.
+      const session = await db.withTenant(id, async (tx) => {
+        const row = await uploads.findUpload(tx, uploadId, a.userId);
+        if (row === null) throw new NotFoundError();
+        if (row.status !== 'pending') throw new UploadNotPendingError();
+        await uploads.claimUpload(tx, uploadId);
+        return row;
+      });
+      // 2. Transférer, hors transaction (D-42).
+      let stored: { sha256: Buffer; bytes: number };
+      try {
+        stored = await storage.put(blobKey(id, session.blobId), body, session.sizeBytes);
+      } catch (error) {
+        await abandon(id, uploadId, session.blobId);
+        throw error;
+      }
+      // 3. Finaliser : contenu, fichier et quota dans une même transaction.
+      try {
+        return await mutate(id, [session.parentId], async (tx) => {
+          const row = await uploads.deleteUpload(tx, uploadId);
+          if (row === null) throw new NotFoundError();
+          const parent = head(await authorize(tx, id, a, session.parentId, 'editor'));
+          await freeChild(tx, parent.nodeId, session.nameKey);
+          await uploads.insertBlob(tx, id, {
+            blobId: session.blobId,
+            sizeBytes: stored.bytes,
+            sha256: stored.sha256,
+          });
+          await uploads.release(tx, session.sizeBytes, true);
+          const node = await repo.insertFile(tx, id, {
+            nodeId: newId(),
+            parent,
+            name: session.name,
+            nameKey: session.nameKey,
+            blobId: session.blobId,
+            sizeBytes: stored.bytes,
+          });
+          return toNode(node);
+        });
+      } catch (error) {
+        await abandon(id, uploadId, session.blobId);
+        throw error;
+      }
+    },
+
+    async cancelUpload(tenantId, actor, uploadId) {
+      const id = parseTenantId(tenantId);
+      const a = parseActor(actor);
+      if (!uuid.safeParse(uploadId).success) throw new NotFoundError();
+      await db.withTenant(id, async (tx) => {
+        const row = await uploads.findUpload(tx, uploadId, a.userId);
+        if (row === null) throw new NotFoundError();
+        if (row.status !== 'pending') throw new UploadNotPendingError();
+        await uploads.deleteUpload(tx, uploadId);
+        await uploads.release(tx, row.sizeBytes);
+      });
+    },
+
+    async getUsage(tenantId) {
+      const id = parseTenantId(tenantId);
+      const { limit, maxFile } = await limits(id);
+      const { used, reserved } = await db.withTenant(id, (tx) => uploads.usage(tx));
+      return { usedBytes: used, reservedBytes: reserved, limitBytes: limit, maxFileBytes: maxFile };
     },
   };
 }

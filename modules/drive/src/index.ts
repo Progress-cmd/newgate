@@ -2,18 +2,34 @@
 import { join } from 'node:path';
 
 export {
+  BLOBS_DISCARDED,
   createDriveModule,
-  DepthLimitError,
   DRIVE_MODULE,
   type DriveActor,
   type DriveApi,
   type DriveNode,
   type DriveNodeWithPath,
   type DrivePage,
+  type DriveUsage,
+  MAX_OPEN_UPLOADS,
+} from './application/drive.ts';
+export {
+  DepthLimitError,
+  FileTooLargeError,
   MoveCycleError,
   NameTakenError,
   NotFoundError,
-} from './application/drive.ts';
+  QuotaExceededError,
+  TooManyUploadsError,
+  UploadNotPendingError,
+  UploadSizeMismatchError,
+} from './domain/errors.ts';
+export {
+  blobKey,
+  type BlobStorage,
+  createS3BlobStorage,
+  type S3BlobStorageConfig,
+} from './infra/s3/blob-storage.ts';
 export { InvalidNameError, normalizeName, type NameRule, withCopySuffix } from './domain/names.ts';
 
 /** Dossier des migrations SQL du module (provisioning et migration : outils et tests). */
