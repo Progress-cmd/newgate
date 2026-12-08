@@ -97,8 +97,8 @@ Une offre gratuite avec mail attire spam, phishing et hébergement de fichiers i
 - `core` valide le jeton (signature asymétrique via JWKS obtenues par découverte OIDC, `iss` exact, audience `newgate-api`, `typ = Bearer`, `exp`) et en tire le `sub` et le `tenant_id` (D-35). **Le tenant ne vient jamais d'un paramètre client.** Le claim `tenant_id` provient d'un attribut utilisateur Keycloak (`newgate_tenant_id`) que seul un administrateur peut lire ou modifier (D-30) : aucune recherche du tenant hors contexte RLS.
 - Le compte `identity` est créé à la première requête authentifiée, à partir du jeton (`sub`, `email`, `name`), dans le tenant du jeton. Un tenant, lui, n'est jamais créé à la volée (D-35).
 - Les clients d'entreprise branchent leur propre annuaire (SAML/OIDC fédéré, LDAP) via Keycloak, avec le provisioning SCIM géré par `identity`.
-- MFA : passkeys (WebAuthn) + TOTP. Mots de passe d'application pour IMAP, SMTP et CalDAV.
-- `realtime`, Stalwart, Matrix et LiveKit reçoivent des **jetons dérivés** à durée courte, émis par `core` ou par Keycloak, jamais le jeton principal de l'utilisateur.
+- MFA : passkeys (WebAuthn) + TOTP. Mots de passe d'application pour CalDAV et CardDAV (2.1), puis IMAP et SMTP (2.2) : générés et vérifiés par Stalwart, pilotés par le module `mail`, montrés une seule fois, créés après une authentification récente (D-62).
+- `realtime`, Stalwart, Matrix et LiveKit reçoivent des **jetons dérivés** à durée courte, émis par `core` ou par Keycloak, jamais le jeton principal de l'utilisateur. Pour Stalwart : un JWT ES256 signé par `core`, valable 60 s, réduit à une portée et lié au compte de l'utilisateur (D-61).
 
 ---
 
@@ -145,14 +145,14 @@ Couche 0  packages/platform                paquet technique (DB, config, logs, o
 | Module | Responsabilité |
 |---|---|
 | `tenancy` | Tenants, domaines, offres, droits d'usage, quotas |
-| `identity` | Utilisateurs, groupes, profils, lien Keycloak, SCIM, mots de passe d'application |
+| `identity` | Utilisateurs, groupes, profils, lien Keycloak, SCIM |
 | `authz` | **Modèle de droits unique** : relations, héritage, partage, liens publics, invités |
 | `audit` | Journal d'audit en ajout seul, consultable par l'admin du tenant |
 | `notifications` | Notifications in-app (via `realtime`), mail, push |
 | `drive` | Fichiers, dossiers, versions, corbeille, aperçus, antivirus, **hôte WOPI**, WebDAV |
 | `pages` | Pages collaboratives natives (notes, wiki, BlockNote + Yjs) : métadonnées, instantanés, export. **Les documents Word/Excel/PowerPoint ne sont pas ici** : ils vivent dans `drive` et s'éditent via WOPI (D-28) |
-| `mail` | Adaptateur Stalwart : provisioning des boîtes et domaines, proxy JMAP, règles anti-abus |
-| `calendar`, `contacts` | Agenda et contacts via Stalwart (JMAP/CalDAV/CardDAV), invitations |
+| `mail` | Adaptateur Stalwart, seul module à lui parler : comptes (`mail.accounts`), jetons dérivés, client JMAP interne, mots de passe d'application ; puis boîtes, domaines et règles anti-abus (2.2) (D-57) |
+| `calendar`, `contacts` | Agenda et contacts : correspondance JSCalendar et JSContact, routes REST, imports `.ics` et `.vcf` ; données dans Stalwart (JMAP pour l'interface, CalDAV et CardDAV pour les clients), invitations plus tard (D-57, D-58) |
 | `chat` | Provisioning Matrix, salons liés aux équipes et réunions, Application Service |
 | `meet` | Salles LiveKit, jetons, enregistrements, transcription |
 | `search` | Index unifié, requêtes **filtrées par les droits** |
@@ -291,7 +291,7 @@ Une appli n'importe jamais une autre appli : elle passe par `packages/*` ou par 
 
 ## 11. Déploiement
 
-**Développement** : `infra/compose/dev.yml` (Postgres, Valkey, SeaweedFS, Keycloak, Caddy, Mailpit), applis en mode watch, `https://newgate.localhost`, deux tenants de démonstration.
+**Développement** : `infra/compose/dev.yml` (Postgres, Valkey, SeaweedFS, Keycloak, Stalwart, Caddy, Mailpit), applis en mode watch, `https://newgate.localhost`, deux tenants de démonstration.
 
 **Production v1** (hébergeur UE) :
 
@@ -314,6 +314,8 @@ Publiées sur GHCR par la CI à chaque commit de `main` (`sha-<commit>`, `main`)
 
 **Instance personnelle** (phase 1.2, D-49 à D-55) : la stack est **rendue** par `pnpm ops:stack <commit> --instance <instance.yaml>`, après vérification `cosign` liée au commit. La configuration d'une instance (`instance.yaml`, hors du dépôt public ; exemple fictif dans `infra/instance.example/`) choisit un **profil d'exposition** ; seul `traefik` existe pour l'instant : derrière un Traefik existant, sur son réseau externe, avec ses options TLS 1.3 et HSTS, aucun port publié. Le rendu produit `compose.yaml` (images épinglées, services durcis, réseaux internes `db` et `storage`), le realm Keycloak de production, `secrets.sh` (secrets tirés sur le serveur, un fichier par service), `deploy.sh` (migrations, démarrage, contrôle des ports) et un README d'exploitation. Les commandes d'administration passent par `core admin …` (`bootstrap`, `migrate`, `create-bucket`, `create-tenant`, `verify-storage`). Sauvegarde, restauration et répétition en CI : `docs/ops/restauration.md` ; mise en service : `docs/ops/instance.md`.
 
+**Stalwart** (2.1, D-59, D-63, D-66) : image `newgate-stalwart` compilée par NewGate sans la partie Enterprise, signée comme les autres. Données dans une base `stalwart` du même Postgres (couverte par `pg_dumpall`), configuration par un plan NDJSON appliqué en mode récupération. Réseaux `db` et `groupware` (avec `core` seulement) ; les clients CalDAV et CardDAV passent par l'hôte `dav.<domaine>`, limité aux chemins DAV et `.well-known`.
+
 ---
 
 ## 12. Compatibilité : axe prioritaire (D-27)
@@ -328,7 +330,7 @@ Personne ne quitte Microsoft 365 ou Google Workspace si ses fichiers, ses outils
 
 **Clients et protocoles**
 - Mail : IMAP/SMTP/JMAP pour tous les clients.
-- Agenda et contacts : CalDAV/CardDAV couvrent Thunderbird, Apple et Android. **Outlook ne parle pas nativement CalDAV/CardDAV** : il attend Exchange (ActiveSync, EWS ou MAPI). C'est un sujet majeur à instruire en phase 2 avec l'agent `protocoles` (prise en charge éventuelle par Stalwart, passerelle, extension).
+- Agenda et contacts : CalDAV/CardDAV couvrent Thunderbird, Apple et Android. **Outlook ne parle pas nativement CalDAV/CardDAV** : il attend Exchange (ActiveSync, EWS ou MAPI). Stalwart 1.2 implémente ces trois protocoles sous AGPL (désactivés par défaut, non compilés en 2.1) : à instruire au retour de la tournée de bases avec l'agent `protocoles` (D-56).
 - Invitations iCalendar (iTIP/iMIP) interopérables avec Outlook et Gmail, fuseaux horaires et récurrences compris.
 - Visio : liens rejoignables depuis un simple navigateur, sans compte ni installation.
 

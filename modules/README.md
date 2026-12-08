@@ -50,6 +50,8 @@ modules/<nom>/
 5. Tests d'intégration avec `startModuleTestDatabase` (`@newgate/platform/testing`) : au moins un test d'accès depuis un autre tenant (« introuvable ») et `assertRlsCoverage`.
 6. Ajouter le module à `tools/devstack/modules.ts` pour `pnpm db:migrate`.
 
+Un module **sans table** (par exemple `calendar` et `contacts` en 2.1, dont les données vivent dans Stalwart) n'a ni schéma, ni rôle `ng_<module>`, ni pool, ni outbox : il les reçoit avec sa première migration (précision de D-26, D-57). Il déclare quand même sa couche et n'importe que les `index.ts` des modules inférieurs.
+
 ## Exposer des routes HTTP
 
 1. Écrire les routes dans `src/http/routes.ts`, dans une fonction `register<Nom>Routes(app: AnyFastifyInstance, deps)` exportée par `index.ts`. `apps/core` la monte sous `/api/v1` (`apps/core/src/modules.ts`).
