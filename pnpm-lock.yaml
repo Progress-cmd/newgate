@@ -665,6 +665,9 @@ importers:
       '@newgate/module-authz':
         specifier: workspace:*
         version: link:../modules/authz
+      '@newgate/module-drive':
+        specifier: workspace:*
+        version: link:../modules/drive
       '@newgate/module-identity':
         specifier: workspace:*
         version: link:../modules/identity
