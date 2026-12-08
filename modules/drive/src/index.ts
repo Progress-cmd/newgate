@@ -2,7 +2,6 @@
 import { join } from 'node:path';
 
 export {
-  BLOBS_DISCARDED,
   createDriveModule,
   DOWNLOAD_SECURITY_HEADERS,
   type DownloadResponse,
@@ -35,6 +34,10 @@ export {
   type S3BlobStorageConfig,
 } from './infra/s3/blob-storage.ts';
 export { InvalidNameError, normalizeName, type NameRule, withCopySuffix } from './domain/names.ts';
+
+export { BLOBS_DISCARDED, type BlobsDiscarded } from './events.ts';
+export { loadDriveStorageConfig } from './config.ts';
+export { createDriveHandlers } from './jobs/discard-blobs.ts';
 
 /** Dossier des migrations SQL du module (provisioning et migration : outils et tests). */
 export const DRIVE_MIGRATIONS_DIR = join(import.meta.dirname, 'migrations');

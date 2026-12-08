@@ -57,6 +57,12 @@ export async function release(tx: TenantDb, size: number, commit = false): Promi
            used_bytes = used_bytes + ${commit ? size : 0}`);
 }
 
+/** Retire des octets de l'espace utilisé (contenus supprimés définitivement). */
+export async function forget(tx: TenantDb, size: number): Promise<void> {
+  if (size === 0) return;
+  await tx.execute(sql`update drive.usage set used_bytes = used_bytes - ${size}`);
+}
+
 export async function usage(tx: TenantDb): Promise<{ used: number; reserved: number }> {
   const result = await tx.execute<{ used: string; reserved: string }>(
     sql`select used_bytes::text as used, reserved_bytes::text as reserved from drive.usage`,

@@ -355,6 +355,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@newgate/module-drive':
+        specifier: workspace:*
+        version: link:../../modules/drive
       '@newgate/platform':
         specifier: workspace:*
         version: link:../../packages/platform

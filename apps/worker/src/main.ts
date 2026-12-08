@@ -1,6 +1,7 @@
 // Processus worker : un relais par module activé, boucle jusqu'à SIGTERM/SIGINT.
+import { createS3BlobStorage } from '@newgate/module-drive';
 import { ConfigError, createLogger, createOutboxRelay } from '@newgate/platform';
-import { createWorker, HANDLERS, loadWorkerConfig, type WorkerConfig } from './worker.ts';
+import { createHandlers, createWorker, loadWorkerConfig, type WorkerConfig } from './worker.ts';
 
 const boot = createLogger({ name: 'worker' });
 
@@ -21,7 +22,8 @@ const sources = config.modules.map((module) => {
   if (connectionString === undefined) throw new Error(`URL de relais absente pour ${module}`);
   return { module, relay: createOutboxRelay({ module, connectionString }) };
 });
-const worker = createWorker({ sources, handlers: HANDLERS, logger });
+const storage = config.storage === null ? null : createS3BlobStorage(config.storage);
+const worker = createWorker({ sources, handlers: createHandlers({ storage }), logger });
 
 const controller = new AbortController();
 process.on('SIGTERM', () => {
@@ -34,4 +36,5 @@ process.on('SIGINT', () => {
 logger.info({ modules: config.modules, pollMs: config.pollMs }, 'worker démarré');
 await worker.run({ signal: controller.signal, pollMs: config.pollMs });
 await Promise.all(sources.map((s) => s.relay.close()));
+storage?.close();
 logger.info('worker arrêté');

@@ -257,3 +257,50 @@ export async function insertFile(
   if (inserted === null) throw new Error('insertion du fichier sans résultat');
   return inserted;
 }
+
+/**
+ * Supprime les éléments à la corbeille de l'arbre et tous leurs descendants, leurs contenus et les
+ * sessions qui les visaient. Rend ce qu'il faut pour le quota et l'effacement S3.
+ */
+export async function purgeTrash(
+  tx: TenantDb,
+  rootId: string,
+): Promise<{
+  deleted: number;
+  usedBytes: number;
+  blobIds: string[];
+  sessions: { reservedBytes: number; blobIds: string[] };
+}> {
+  const doomed = sql`
+    with recursive s(id) as (
+      select node_id from drive.nodes where root_id = ${rootId}::uuid and trashed_at is not null
+      union
+      select n.node_id from s join drive.nodes n on n.parent_id = s.id
+    )
+    select id from s`;
+  const sessions = await tx.execute<{ sizeBytes: string; blobId: string; status: string }>(sql`
+    delete from drive.uploads where parent_id in (${doomed})
+    returning size_bytes::text as "sizeBytes", blob_id as "blobId", status`);
+  const nodes = await tx.execute<{ blobId: string | null }>(sql`
+    delete from drive.nodes where node_id in (${doomed}) returning blob_id as "blobId"`);
+  const blobIds = nodes.rows.flatMap((r) => (r.blobId === null ? [] : [r.blobId]));
+  let usedBytes = 0;
+  if (blobIds.length > 0) {
+    const list = sql.join(
+      blobIds.map((b) => sql`${b}::uuid`),
+      sql`, `,
+    );
+    const blobs = await tx.execute<{ sizeBytes: string }>(sql`
+      delete from drive.blobs where blob_id in (${list}) returning size_bytes::text as "sizeBytes"`);
+    usedBytes = blobs.rows.reduce((sum, r) => sum + Number(r.sizeBytes), 0);
+  }
+  return {
+    deleted: nodes.rows.length,
+    usedBytes,
+    blobIds,
+    sessions: {
+      reservedBytes: sessions.rows.reduce((sum, r) => sum + Number(r.sizeBytes), 0),
+      blobIds: sessions.rows.filter((r) => r.status === 'receiving').map((r) => r.blobId),
+    },
+  };
+}

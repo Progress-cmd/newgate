@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@newgate/module-drive": "workspace:*",
     "@newgate/platform": "workspace:*",
     "pino": "10.4.0",
     "zod": "4.6.7"

@@ -26,6 +26,7 @@ import { normalizeName, withCopySuffix } from '../domain/names.ts';
 import { effectiveMaxFileBytes, quotaLimitBytes } from '../domain/quota.ts';
 import { parseRange } from '../domain/range.ts';
 import { canMove, MAX_DEPTH } from '../domain/tree.ts';
+import { BLOBS_DISCARDED, DISCARD_BATCH } from '../events.ts';
 import * as repo from '../infra/repository.ts';
 import type { NodeKind, NodeRow } from '../infra/repository.ts';
 import { blobKey, type BlobStorage } from '../infra/s3/blob-storage.ts';
@@ -101,6 +102,11 @@ export interface DriveApi {
   /** Au parent d'origine s'il est vivant et modifiable, sinon à la racine ; nom suffixé si pris. */
   restore(tenantId: TenantId, actor: DriveActor, nodeId: string): Promise<DriveNode>;
   /**
+   * Supprime définitivement la corbeille de l'acteur (éléments et descendants), rend le quota et
+   * publie les contenus à effacer de S3, dans une même transaction (D-48).
+   */
+  emptyTrash(tenantId: TenantId, actor: DriveActor): Promise<{ deleted: number }>;
+  /**
    * Ouvre une session de téléversement : nom, taille et quota vérifiés, espace réservé (D-42, D-45).
    * Le contenu suit par receiveUpload.
    */
@@ -172,10 +178,6 @@ export interface DriveUsage {
   /** Taille maximale d'un fichier : min(droit d'usage, plafond de déploiement) (D-47). */
   maxFileBytes: number;
 }
-
-/** Événement publié quand des contenus doivent être effacés de S3 (D-48). */
-export const BLOBS_DISCARDED = 'drive.blobs.discarded';
-const DISCARD_BATCH = 500;
 
 /** Sessions ouvertes au plus par utilisateur (docs/securite/drive.md, D3). */
 export const MAX_OPEN_UPLOADS = 100;
@@ -552,6 +554,22 @@ export function createDriveModule(deps: {
           }
         }
         throw new NameTakenError();
+      });
+    },
+
+    async emptyTrash(tenantId, actor) {
+      const id = parseTenantId(tenantId);
+      const a = parseActor(actor);
+      const root = await getRoot(id, a);
+      return mutate(id, [root.nodeId], async (tx) => {
+        await authorize(tx, id, a, root.nodeId, 'editor');
+        const purged = await repo.purgeTrash(tx, root.nodeId);
+        // Sessions qui visaient un dossier effacé : réservation rendue, contenu éventuel effacé.
+        const sessions = purged.sessions;
+        if (sessions.reservedBytes > 0) await uploads.release(tx, sessions.reservedBytes);
+        await uploads.forget(tx, purged.usedBytes);
+        await discardLater(tx, [...purged.blobIds, ...sessions.blobIds]);
+        return { deleted: purged.deleted };
       });
     },
 
