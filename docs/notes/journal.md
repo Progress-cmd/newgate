@@ -17,6 +17,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Mobile : projets Playwright `mobile-chrome`, `mobile-safari` (CI) et `reflow-320` ; corrections de mise en page revues par l'agent `designer`.
 - Revues `securite` et `devops` à chaque tâche sensible, intégrées.
 - Le domaine réel était entré dans le plan : historique de la branche réécrit avant la première poussée.
+- Revue finale de toute la branche (Opus) : aucun constat critique ; corrigés en TDD : délais du client S3 réellement appliqués (`throwOnRequestTimeout`, `socketTimeout`), services joints par leur `container_name` (`edge` est partagé avec les autres stacks), `create-tenant` trouve une organisation par son seul alias (et `kcadm create -i` dans le README), contrôle des ports de `deploy.sh` sans faux arrêt (boucle locale ignorée, `ss` en échec = échec).
 
 **Appris**
 - Keycloak 26.8 répond `UP` sur `/health/ready` avant la fin de l'import du realm (503 entre-temps) : sonder la découverte du realm.
@@ -26,11 +27,15 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - `sort` et `comm` suivent la locale : forcer `LC_ALL=C` dans les scripts qui comparent des listes.
 - Docker Hub limite les accès anonymes à 100 requêtes par heure : les relevés d'empreintes comptent.
 - Mémoire au repos de la stack : environ 1,25 Go (Keycloak 573 Mio, SeaweedFS ~400 Mio).
+- `@smithy/node-http-handler` : `requestTimeout` sans `throwOnRequestTimeout` n'écrit qu'un avertissement ; `socketTimeout` est le vrai délai d'inactivité.
+- La recherche d'organisations de Keycloak porte sur le nom et le domaine, jamais sur l'alias.
+- Sur un réseau Docker partagé entre stacks, le nom court d'un service peut désigner le conteneur d'un voisin.
 
 **Reste**
 - PR, CI verte (`check`, `e2e`, `images`, `restore`) ; Francis ajoute `restore` aux tâches requises de `main`, puis fusionne.
 - Mise en service sur le serveur (`docs/ops/instance.md`) : Traefik (version ≥ 3.1, `readTimeout`, `tls13`), DNS, rendu, installation, sauvegarde, Kuma, compte et tenant (début du J1), premier exercice de restauration réel.
 - Reportés (registre de la branche, revue finale) : secrets par fichier plutôt que par l'environnement, réseau `newgate-proxy` dédié, uid dédié, propriétaires root non répétés, `fs.meta.load` non exercé, fermeture du lanceur par Échap, échéance par transfert et plafond par tenant avant l'ouverture publique.
+- Mineurs de la revue finale, reportés : `web-entrypoint.sh` à durcir contre les valeurs multilignes ; `trustedProxies` non vide exigé avec le profil `traefik` ; place de retrait indexée sur le /64 ; `/health/ready` sans limite depuis l'extérieur ; `create-tenant` qui réécrit sans avertir un membre d'un autre tenant ; worker non exercé par la répétition.
 
 ---
 
