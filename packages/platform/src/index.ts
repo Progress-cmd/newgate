@@ -43,4 +43,4 @@ export {
 export { TENANT_PREDICATE, tenantIsolationSql } from './db/rls.ts';
 export { InvalidTenantIdError, parseTenantId, type TenantId } from './db/tenant.ts';
 export { assertRolePassword, scramVerifier, WeakRolePasswordError } from './db/scram.ts';
-export { clientAddressKey, isPrivateIpv4Cidr } from './net.ts';
+export { isPrivateIpv4Cidr, clientAddressKey } from './net.ts';
