@@ -452,15 +452,22 @@ describe('LiveRegion', () => {
     );
     const region = document.querySelector('[aria-live="polite"]') as HTMLElement;
     expect(region.textContent).toBe('');
+    // Contenus successifs de la région, sans dépendre du délai entre vidage et remplissage.
+    const seen: string[] = [];
+    const observer = new MutationObserver(() => {
+      seen.push(region.textContent);
+    });
+    observer.observe(region, { childList: true, characterData: true, subtree: true });
+    const message = '« Photos » mis à la corbeille.';
     await user.click(screen.getByRole('button', { name: 'Annoncer' }));
     await waitFor(() => {
-      expect(region.textContent).toBe('« Photos » mis à la corbeille.');
+      expect(seen.at(-1)).toBe(message);
     });
     await user.click(screen.getByRole('button', { name: 'Annoncer' }));
-    expect(region.textContent).toBe('');
     await waitFor(() => {
-      expect(region.textContent).toBe('« Photos » mis à la corbeille.');
+      expect(seen).toEqual([message, '', message]);
     });
+    observer.disconnect();
   });
 
   it('is a no-op outside a provider', () => {
