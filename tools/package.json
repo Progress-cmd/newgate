@@ -29,6 +29,7 @@
     "@newgate/worker": "workspace:*",
     "pg": "8.23.1",
     "spdx-expression-parse": "5.0.0",
-    "undici": "8.14.1"
+    "undici": "8.14.1",
+    "zod": "4.6.7"
   }
 }

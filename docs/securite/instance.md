@@ -1,0 +1,88 @@
+# Sécurité de l'instance personnelle
+
+> Phase 1.2 : NewGate déployé comme une stack d'un serveur personnel (`/srv/stacks/newgate`), derrière le Traefik du serveur, joignable seulement par Netbird. Décisions D-49 à D-55. Modèle STRIDE rédigé avec les agents `securite` et `devops` avant la tâche 2. Mise à jour : 2026-12-08.
+
+## Contexte
+
+- **Un seul utilisateur, Francis.** Aucun accès de tiers avant la 1.3 (antivirus) ; aucune exposition à Internet avant W1 (BFF), D8 (audit) et un pentest.
+- **Un serveur partagé** avec d'autres stacks (Nextcloud, Immich, sites publics…). Traefik les sert toutes, sur deux entrées :
+  - `public` : Internet, ports 80 et 443 de la box ;
+  - `private` : seulement l'adresse Netbird.
+
+  NewGate n'utilise que `private`.
+- **Sauvegardes du serveur** : `pg_dumpall` quotidien et restic vers un disque USB local. Le dépôt restic est chiffré (mot de passe dans `/srv/secrets/restic.pass`).
+- **Valeurs de l'instance hors du dépôt public.** `instance.yaml` ne contient aucun secret (refusé au chargement). Les secrets vont dans `/srv/secrets/newgate.env`, en `600`, hors Git.
+
+## Ce qu'on protège
+
+- **Les fichiers et les métadonnées de Francis** : confidentialité, intégrité, et surtout **pas de perte** (critère de sortie de la phase 1).
+- **Les secrets** : mots de passe Postgres, secret S3, administrateur et clients Keycloak.
+- **Le serveur et ses autres stacks.** NewGate ne doit ni les exposer, ni les priver de mémoire.
+- **La chaîne de livraison** : seule une image construite par la CI de `main` tourne sur le serveur.
+
+## Usurpation (S)
+
+| Menace | Parade | Preuve |
+|---|---|---|
+| Connexion depuis Internet | Routeurs sur l'entrée `private` seulement ; aucun `ports:` dans la stack ; CNAME vers `private.<domaine>` (adresse Netbird) | Tâche 6 : le rendu n'a aucun `ports:`, et chaque routeur est sur `instance.traefik.entrypoint`. Tâche 9 : depuis une machine hors Netbird, `newgate.<domaine>` ne répond pas |
+| Pair Netbird compromis, ou appareil perdu, qui joue les identifiants | Keycloak : inscription fermée, protection contre la force brute, mot de passe d'au moins 12 caractères, **second facteur obligatoire** (WebAuthn ou OTP), pas de *direct grant* | Tâche 6 : `realm.test.ts` |
+| Image falsifiée sur GHCR, ou étiquette déplacée | `ops:stack` vérifie la signature `cosign` (identité du workflow sur `main`) et l'attestation SBOM, puis écrit l'**empreinte** dans `compose.yaml`. Le serveur ne tire que cette empreinte. `update.sh` n'est pas utilisé pour NewGate. | Tâche 6 : étiquette sans empreinte, autre dépôt ou autre branche → refus, et rien n'est écrit |
+| Autre conteneur du réseau `edge` qui se fait passer pour Traefik (`X-Forwarded-For`) | `core` ne lit `X-Forwarded-For` que si le pair est dans `trustedProxies` (le sous-réseau `edge`). Risque résiduel : un conteneur de ce sous-réseau peut encore falsifier l'IP vue par la limitation de débit. Il est accepté, car toutes les stacks sont à Francis. | Tâche 3 |
+
+## Altération (T)
+
+| Menace | Parade | Preuve |
+|---|---|---|
+| Modification de la stack sur le serveur | `/srv/stacks` est un dépôt Git ; `hote.sh etat` détecte la dérive de l'hôte ; `deploy.sh` rappelle le commit | Routine mensuelle du serveur |
+| Altération d'un fichier stocké (disque, SeaweedFS) | SHA-256 de chaque contenu en base (D-42) ; `admin verify-storage` le recalcule | Tâche 4 : `storage.int.test.ts`. Tâche 7 : répétition |
+| Restauration incohérente (base plus ancienne ou plus récente que les objets) | `verify-storage` liste les écarts par identifiants. La 1.3 diffère l'effacement S3 de 48 h. | Tâche 7 : objet retiré avant la copie → signalé |
+
+## Répudiation (R)
+
+- Pas de journal d'audit (D8), accepté tant que Francis est seul. Les journaux techniques restent ceux de Docker sur le serveur.
+
+## Divulgation (I)
+
+| Menace | Parade | Preuve |
+|---|---|---|
+| Secret dans le dépôt public, dans `compose.yaml` ou dans `/srv/stacks` | `instance.yaml` refuse toute clé qui ressemble à un secret ; `compose.yaml` ne contient que `env_file` ; `ops:secrets` écrit sur la sortie standard, jamais sur disque ; gitleaks en CI | Tâche 1 : `instance.test.ts`. Tâche 6 : `render.test.ts`, `secrets.test.ts` |
+| Secret dans un message d'erreur ou un journal | Les erreurs de configuration nomment la clé, jamais la valeur. Secrets S3 masqués dans les journaux de `core` (1.1). | Tâche 1, tâche 4 (`cli.test.ts`) |
+| Ticket de téléchargement dans le journal d'accès de Traefik (D-46) | Routeur `/api` avec `observability.accessLogs=false` ; journal d'accès vérifié à la mise en service | Tâche 6 (label), tâche 9 |
+| Vol du disque NVMe ou du disque de sauvegarde | Le dépôt restic est chiffré. **Les données vives ne le sont pas** (ni Postgres, ni SeaweedFS) : risque accepté pour un serveur à domicile, à revoir avant toute donnée de tiers (chiffrement du disque). | — |
+| Lecture des données par une autre stack | Postgres et SeaweedFS seulement sur le réseau `internal` de NewGate, sans port publié | Tâche 6 : `render.test.ts` |
+| TLS faible entre le client et Traefik | Option TLS 1.3 de Traefik ; HSTS | Tâche 9 : `openssl s_client -tls1_2` refusé |
+| Trafic en clair entre Traefik et les conteneurs | Réseau Docker local de la machine, non chiffré. Accepté (même hôte). | — |
+
+## Déni de service (D)
+
+| Menace | Parade | Preuve |
+|---|---|---|
+| NewGate épuise la mémoire du serveur et fait tomber les autres stacks | `mem_limit` et `pids_limit` sur chaque service ; tas de Keycloak borné ; mémoire au repos mesurée avant de choisir l'hôte (règle des 800 Mo) | Tâche 6 (rendu), tâche 7 (mesure) |
+| Flood ou slowloris par un pair Netbird | Limitation par IP et par utilisateur, sémaphore des transferts, débit minimal (D-51) | Tâche 3 |
+| Gros téléversement coupé par Traefik (`readTimeout` de 60 s en v3) | `readTimeout` de l'entrée `private` à 0 ou à plusieurs heures ; `core` protège avec son débit minimal | Tâche 9 |
+| Disque plein (contenus, journaux, sauvegardes) | Quota par tenant (D-45) ; rotation des journaux Docker du serveur ; surveillance du disque par la routine mensuelle et Beszel | Tâche 9 |
+
+## Élévation de privilèges (E)
+
+| Menace | Parade | Preuve |
+|---|---|---|
+| Évasion d'un conteneur | Non-root quand l'image le permet, `no-new-privileges`, `cap_drop: [ALL]` (exceptions commentées), `read_only` quand c'est possible, aucun `privileged` ni `network_mode` | Tâche 6 : `render.test.ts` |
+| Rôle Postgres trop puissant pour l'appli | Inchangé : un rôle `ng_<module>` par module, RLS forcée. Le superutilisateur ne sert qu'à `admin bootstrap` et à la sauvegarde du serveur. | Tâche 4 |
+
+## Disponibilité des données (perte)
+
+| Menace | Parade | Preuve |
+|---|---|---|
+| Panne du NVMe ou erreur de manipulation | `pg_dumpall` quotidien et restic (7 jours, 4 semaines, 3 mois). RPO 24 h. | Tâche 7 (répétition), tâche 9 (exercice réel) |
+| Sinistre sur le site (vol, incendie) : serveur et disque USB perdus ensemble | **Non couvert** : risque accepté par Francis (C2), pas de données de clients. Une copie hors site sera exigée avant toute donnée de tiers. | — |
+| Perte du mot de passe restic ou du fichier de secrets | Ils sont dans `/srv/secrets`, lui-même sauvegardé par restic : le mot de passe restic doit **aussi** exister hors du serveur (gestionnaire de mots de passe), sinon la sauvegarde est illisible | Runbook `docs/ops/instance.md` |
+| Restauration jamais essayée | Répétition en CI à chaque PR ; exercice réel en 1.2, puis dans la routine mensuelle | Tâches 7 et 9 |
+
+## Points ouverts
+
+| # | Point | Gravité | Traitement prévu |
+|---|---|---|---|
+| I1 | Données vives non chiffrées sur le disque du serveur | Moyen | Avant toute donnée de tiers |
+| I2 | Sauvegardes sur le même site que le serveur | Moyen | Copie hors site chiffrée avant toute donnée de tiers |
+| I3 | Écart entre vidage et copie restic (objet effacé entre les deux) | Faible | Effacement S3 différé de 48 h en 1.3 |
+| I4 | Autres conteneurs du réseau `edge` dans le sous-réseau de confiance | Faible | Réseau dédié entre Traefik et NewGate si une stack tierce y arrive |

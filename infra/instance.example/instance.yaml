@@ -1,0 +1,35 @@
+# Exemple de configuration d'instance (D-49). Copier hors du dépôt public, à côté de la stack
+# (ex. /srv/stacks/newgate/instance.yaml), puis adapter. Aucun secret ici : voir README.md.
+profile: traefik # seul profil d'exposition pour l'instant : derrière un Traefik existant
+
+hosts:
+  app: newgate.example.org # interface et API (/api)
+  auth: newgate-auth.example.org # Keycloak
+
+traefik:
+  network: edge # réseau Docker externe partagé avec Traefik
+  entrypoint: private # entrée Traefik (ex. joignable seulement par le VPN)
+  # tlsOptions: tls13@file    # option TLS de Traefik qui impose TLS 1.3, si elle existe
+  hstsSeconds: 15552000
+
+paths:
+  data: /srv/data/newgate # bind mounts : postgres/, seaweedfs/, keycloak/
+  secretsFile: /srv/secrets/newgate.env # produit par pnpm ops:secrets, mode 600
+
+# Sous-réseau du réseau `edge` (docker network inspect edge) : seule source dont core lit X-Forwarded-For.
+trustedProxies:
+  - 172.18.0.0/16
+
+uid: 1000 # propriétaire des dossiers de données
+gid: 1000
+
+# Plafonds de mémoire (mem_limit). Valeurs par défaut : web 64m, core 384m, worker 256m,
+# keycloak 768m, postgres 512m, seaweedfs 256m.
+# memory:
+#   keycloak: 1g
+
+images:
+  registry: ghcr.io
+  owner: example # propriétaire des images newgate-* signées par la CI
+
+sourceUrl: https://code.example.org/newgate # lien vers le code source (AGPL §13)
