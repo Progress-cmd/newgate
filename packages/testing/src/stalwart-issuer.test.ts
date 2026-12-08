@@ -1,0 +1,54 @@
+import { createRemoteJWKSet, decodeProtectedHeader, jwtVerify } from 'jose';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createTestIssuer, type TestIssuer } from './stalwart-issuer.ts';
+
+describe('createTestIssuer', () => {
+  let issuer: TestIssuer;
+
+  beforeAll(async () => {
+    issuer = await createTestIssuer();
+  });
+
+  afterAll(async () => {
+    await issuer.stop();
+  });
+
+  it('serves a discovery document whose issuer is its own url', async () => {
+    const response = await fetch(`${issuer.url}/.well-known/openid-configuration`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toMatch(/^application\/json/);
+    const body = (await response.json()) as { issuer: string; jwks_uri: string };
+    expect(body.issuer).toBe(issuer.url);
+    expect(body.jwks_uri).toBe(`${issuer.url}/jwks.json`);
+  });
+
+  it('signs ES256 access tokens that verify against its JWKS', async () => {
+    const token = await issuer.sign({ sub: 'alice', aud: 'newgate-stalwart', scope: 'x' });
+    const header = decodeProtectedHeader(token);
+    expect(header).toMatchObject({ alg: 'ES256', typ: 'at+jwt' });
+    expect(header.kid).toEqual(expect.any(String));
+    const keys = createRemoteJWKSet(new URL(`${issuer.url}/jwks.json`));
+    const { payload } = await jwtVerify(token, keys, {
+      issuer: issuer.url,
+      audience: 'newgate-stalwart',
+    });
+    expect(payload.sub).toBe('alice');
+    expect(payload.exp).toBeGreaterThan(Math.floor(Date.now() / 1000));
+    expect(payload.jti).toEqual(expect.any(String));
+  });
+
+  it('lets a test override the standard claims', async () => {
+    const token = await issuer.sign({ sub: 'alice', aud: 'other', exp: 1 });
+    const [, payload = ''] = token.split('.');
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString()) as Record<
+      string,
+      unknown
+    >;
+    expect(claims).toMatchObject({ aud: 'other', exp: 1, iss: issuer.url });
+  });
+
+  it('answers 404 elsewhere', async () => {
+    const response = await fetch(`${issuer.url}/token`);
+    expect(response.status).toBe(404);
+  });
+});

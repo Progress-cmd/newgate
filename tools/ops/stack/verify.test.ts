@@ -94,6 +94,22 @@ describe('verifyImages', () => {
   });
 });
 
+describe('identityPattern of the Stalwart workflow', () => {
+  it('accepts only stalwart.yml on the main branch of the newgate repository', () => {
+    const pattern = new RegExp(identityPattern('progress-cmd', 'stalwart.yml'));
+    expect(
+      pattern.test(
+        'https://github.com/Progress-cmd/newgate/.github/workflows/stalwart.yml@refs/heads/main',
+      ),
+    ).toBe(true);
+    expect(
+      pattern.test(
+        'https://github.com/Progress-cmd/newgate/.github/workflows/ci.yml@refs/heads/main',
+      ),
+    ).toBe(false);
+  });
+});
+
 describe('identityPattern', () => {
   const pattern = new RegExp(identityPattern('progress-cmd'));
   it('accepts only the CI workflow of the main branch of the newgate repository', () => {

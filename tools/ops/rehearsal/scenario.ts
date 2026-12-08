@@ -1,10 +1,15 @@
 // Répétition de restauration (tâche 7, pnpm ops:rehearse) : ce qui ne dépend pas de Docker.
 // Instance de test (dossier temporaire au lieu de /srv, registre local, Traefik de la répétition),
 // jeu de fichiers, relevé de la mémoire et lecture de verify-storage.
+import { selectImages } from '../../images/images.ts';
 import { parseInstance, type Instance } from '../instance.ts';
+import type { NewgateImage } from '../stack/render.ts';
 
 export const REHEARSAL_HOSTS = { app: 'newgate.rehearsal.test', auth: 'auth.rehearsal.test' };
 export const REGISTRY_PORT = 25000;
+
+/** Images que la répétition construit et publie : celles de la stack, sans la construction lente de Stalwart. */
+export const REHEARSAL_IMAGES = selectImages([]).map((image) => image.name) as NewgateImage[];
 export const TRAEFIK_PORT = 28443;
 export const EDGE_NETWORK = 'newgate-rehearsal-edge';
 const EDGE_SUBNET = '10.213.77.0/24';

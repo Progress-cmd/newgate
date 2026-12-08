@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ApiError, type ApiClient, type DriveNode } from '../../lib/api.ts';
 import type { ContentSender } from '../../lib/upload.ts';
 import en from '../../locales/en.json';
@@ -157,6 +157,12 @@ function openDrive(path = '/drive') {
 async function rowActions(name: string) {
   return screen.findByRole('button', { name: `Actions pour ${name}` });
 }
+
+// Les pages sont chargées à la demande (router.tsx) : sans préchargement, le premier test paie la
+// transformation à froid du module dans la fenêtre de findBy, trop courte sous la charge de la CI.
+beforeAll(async () => {
+  await import('./pages.tsx');
+}, 60_000);
 
 afterEach(() => {
   document.title = '';

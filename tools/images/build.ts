@@ -8,7 +8,10 @@ for (const image of selectImages(process.argv.slice(2))) {
   for (const [key, value] of Object.entries(image.buildArgs))
     args.push('--build-arg', `${key}=${value}`);
   console.log(`→ ${localTag(image.name)}`);
-  const result = spawnSync('docker', [...args, '.'], { cwd: ROOT, stdio: 'inherit' });
+  const result = spawnSync('docker', [...args, image.context ?? '.'], {
+    cwd: ROOT,
+    stdio: 'inherit',
+  });
   if (result.status !== 0) {
     console.error(`échec de la construction de ${image.name}`);
     process.exit(1);

@@ -1,0 +1,42 @@
+# Stalwart 1.2.4 : faits établis (tâche 3 du plan 2.1)
+
+Version épinglée : Stalwart `v1.2.4` (`efe45e2`), CLI `v2.0.1` (`d499065`), image `newgate-stalwart` compilée sans `enterprise` (D-59). Établis le 2026-12-08 contre l'image locale.
+
+Ces faits sont des **tests de contrat** : `packages/testing/src/stalwart.int.test.ts`, lancés par `pnpm test:stalwart` et par le workflow `stalwart.yml` après chaque construction de l'image. À une montée de version, un test qui casse rouvre la décision liée.
+
+Le serveur de test (`startStalwartTestServer`) reproduit la production :
+- base `stalwart` sur Postgres, avec un rôle `stalwart` ;
+- plan `infra/stalwart/plan.ndjson.tmpl` appliqué par `stalwart-cli apply` en mode récupération ;
+- redémarrage en mode normal.
+
+Les conteneurs partagent le réseau de l'hôte, pour joindre l'émetteur de test sur `127.0.0.1`.
+
+## Faits
+
+| # | Hypothèse du plan | Observé | Conséquence |
+|---|---|---|---|
+| 1 | Un jeton ES256 d'un émetteur en `http://` est accepté, et le compte est créé au premier appel | Vrai, aussi pour un émetteur sur `127.0.0.1` (annuaire possédé par le serveur). Les cas suivants sont refusés (401) : jeton sans portée, autre audience, jeton expiré. Un jeton `calendars` ne voit pas le compte `contacts` | D-61 tient, sans repli |
+| 2 | Agenda et carnet par défaut | Créés au premier accès : `Agenda` et `Contacts` (noms fixés par le plan), `isDefault: true` | `ensureAccount` n'a rien à créer |
+| 3 | `Principal/query` refusé ; rien de Bob pour Alice | `Principal/query` refusé. `PROPFIND` d'Alice sur `/dav/cal/` et `/dav/card/` de Bob : 403 ou 404. Les racines DAV ne listent pas Bob. `Principal/getAvailability` ne renvoie aucune période. **Écart** : `PROPFIND` sur `/dav/pal/<Bob>/` répond 207 avec un statut 403 et aucune propriété si le compte existe, 404 sinon | Oracle d'existence accepté (D-68) : le nom de compte contient un UUID qu'on ne peut pas deviner |
+| 4 | Mot de passe d'application `Replace` limité au DAV | Vrai : le DAV de son compte accepte le secret ; JMAP et `/dav/file/` le refusent ; 401 dès la révocation ; les collections de Bob sont refusées. **Écart** : un jeton de portée `security` seule ne peut pas accorder de permission DAV (« not authorized to grant permissions »). Il faut les portées `security`, `calendars` et `contacts` ensemble | D-68 : jeton à trois portées pour cette seule opération |
+| 5 | `CalendarEvent/parse` puis `/set` sont fidèles | Vrai sur le corpus `tools/compat/calendar/` (Google, Outlook, Thunderbird) : `RRULE`, `EXDATE`, `RECURRENCE-ID`, `VALARM`, `ATTENDEE`, `ORGANIZER` et les `X-*` des événements reviennent par CalDAV. Les exceptions deviennent des `recurrenceOverrides`, et les propriétés inconnues sont gardées dans `iCalendar.properties`. **Écarts** : `parse` renvoie `method` (de `METHOD:PUBLISH`), que `/set` refuse comme immuable ; les `VTIMEZONE` sont régénérés (`X-LIC-LOCATION` perdu) ; une `EXDATE` en UTC est réécrite à l'heure locale équivalente ; les `X-WR-*` du calendrier ne sont pas importés | D-64 tient, sans repli. L'import retire `method` |
+| 6 | UID déjà présent | `CalendarEvent/set` refuse la création (`notCreated`) | L'import compte l'événement comme `skipped`, sans écraser l'existant |
+| 7 | Le jeton Keycloak porte `auth_time` | Vrai pour le jeton d'accès et l'ID token obtenus par le flux code + PKCE du realm de dev (connexion en deux étapes à cause des organisations). Absent en « password grant » (client `newgate-devtools`), qui ne sert qu'aux outils | L'authentification récente de D-62 s'appuie sur `auth_time` ; les tests de la tâche 6 le vérifient côté `core` |
+| 8 | Mémoire au repos | 43 Mio au démarrage, 74 Mio avec 20 comptes après 20 s de repos (`docker stats`) | La limite de 384 Mio de D-66 laisse une large marge ; la répétition (tâche 13) la mesure à nouveau |
+
+## Autres constats
+
+- **Téléchargement depuis GitHub** : au premier démarrage, Stalwart télécharge son interface web (`webui.zip`). Il le fait même en mode récupération, avant que le plan s'applique. Deux parades :
+  - le plan désactive l'application `Stalwart Web Interface` ;
+  - en production, le conteneur n'a pas de sortie vers Internet (réseaux internes, tâche 13).
+- **Journaux** : en mode normal, Stalwart n'écrit rien sans traceur. Le plan déclare un traceur `Stdout` non bufferisé, niveau `info`, qui n'émet ni contenu d'agenda ni contenu de contact. Les journaux portent toutefois les noms de compte et les IP.
+- **Quotas** : il n'y a pas de quota disque par défaut hors tenants, une fonction Enterprise. Le plan fixe des quotas d'objets : 50 agendas, 100 000 événements, 20 carnets, 50 000 contacts, 20 mots de passe d'application (voir D-68).
+- **Session JMAP anonyme** : `/jmap/session` sans authentification répond 200, avec les capacités seulement et aucun compte.
+- **Limites JMAP** : `maxObjectsInSet = 500` (taille des lots de l'import), `maxSizeRequest = 10 Mo`, `maxSizeUpload = 50 Mo`.
+- **Ressources CalDAV** : leurs noms n'ont pas d'extension `.ics`. L'agenda par défaut est à `/dav/cal/<compte>/default/`.
+- **Format du secret** : `app_` suivi de 36 caractères alphanumériques, motif à masquer dans les journaux (D-62).
+- **Portées OAuth** : leurs noms complets sont `urn:ietf:params:oauth:scope:calendars`, `urn:ietf:params:oauth:scope:contacts` et `urn:stalwart:oauth:scope:security`.
+- **Mode récupération** : le message « open for troubleshooting » précède l'ouverture de l'écoute. Il faut attendre que `/healthz/live` réponde avant d'appliquer le plan.
+- **Plan idempotent** : une seconde application met à jour les mêmes objets sans rien créer.
+- **CLI** : `stalwart-cli` met en cache le schéma de l'API ; l'image fixe `XDG_CACHE_HOME=/tmp/stalwart-cli-cache`.
+- **Tâches planifiées** : Stalwart programme d'office des tâches dont `backup` et `trainSpamClassifier`. À examiner en tâche 13 : la sauvegarde reste celle de `pg_dumpall` (D-52).

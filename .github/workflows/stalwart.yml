@@ -1,0 +1,85 @@
+# Image newgate-stalwart (D-59) : Stalwart compilé sans la fonction `enterprise`, depuis les commits
+# épinglés de infra/stalwart/VERSION. Compilation Rust longue : seulement quand l'épinglage, le
+# Dockerfile, le plan de configuration ou les tests de contrat changent. Les PR construisent et contrôlent ; main publie, signe et atteste.
+# Contrôlé par tools/ci/workflows.test.ts et zizmor (pnpm security).
+name: stalwart
+
+on:
+  pull_request:
+    paths:
+      - infra/stalwart/**
+      - infra/docker/stalwart.Dockerfile
+      - packages/testing/src/stalwart*
+      - tools/compat/calendar/**
+      - .github/workflows/stalwart.yml
+  push:
+    branches: [main]
+    paths:
+      - infra/stalwart/**
+      - infra/docker/stalwart.Dockerfile
+      - packages/testing/src/stalwart*
+      - tools/compat/calendar/**
+      - .github/workflows/stalwart.yml
+
+permissions: {}
+
+concurrency:
+  group: stalwart-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm images:build stalwart
+      - run: pnpm images:check stalwart
+      # Faits de la version épinglée contre la vraie image (D-61, D-64, D-67).
+      - run: pnpm test:stalwart
+
+  # Publication sur main seulement : code relu et fusionné, jamais celui d'une PR.
+  publish:
+    name: publish
+    needs: [build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: release
+    permissions:
+      contents: read
+      packages: write # pousser l'image sur GHCR
+      id-token: write # jeton OIDC de la signature sans clé (Sigstore)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # Sans cache : une publication ne réutilise rien d'un cache partagé avec les PR.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm images:build stalwart
+      # L'image signée est celle qui vient d'être contrôlée.
+      - run: pnpm images:check stalwart
+      - run: pnpm test:stalwart
+      # Connexion au registre au dernier moment : aucun identifiant pendant la construction.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: pnpm images:publish stalwart
