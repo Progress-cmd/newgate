@@ -6,6 +6,8 @@ import { CAPABILITIES, guardCalls, type MailScope, PRIMARY_CAPABILITY } from '..
 import {
   AccountConflictError,
   AccountDisabledError,
+  AppPasswordLimitError,
+  NotFoundError,
   StalwartUnavailableError,
 } from '../domain/errors.ts';
 import { ACCOUNT_PROVISIONED } from '../events.ts';
@@ -54,7 +56,58 @@ export interface MailApi {
   ): Promise<{ blobId: string }>;
   /** Adresse du serveur DAV et identifiant à saisir dans DAVx⁵ ou Thunderbird. */
   getDavSettings(ctx: MailContext): Promise<{ server: string; username: string }>;
+  /** Mots de passe d'application de l'utilisateur, sans leur secret. */
+  listAppPasswords(ctx: MailContext): Promise<AppPassword[]>;
+  /** Crée un mot de passe restreint au DAV (D-62) ; le secret n'est rendu qu'ici, une fois. */
+  createAppPassword(ctx: MailContext, label: string): Promise<CreatedAppPassword>;
+  /** Révoque un mot de passe de l'utilisateur ; NotFoundError s'il n'est pas à lui. */
+  revokeAppPassword(ctx: MailContext, id: string): Promise<void>;
 }
+
+export interface AppPassword {
+  id: string;
+  label: string;
+  createdAt: string;
+}
+
+export interface CreatedAppPassword {
+  id: string;
+  /** Affiché une seule fois ; jamais stocké par NewGate. */
+  secret: string;
+  username: string;
+  server: string;
+}
+
+/**
+ * Seules permissions d'un mot de passe d'application (D-62) : lecture et écriture CalDAV et
+ * CardDAV. Ni JMAP, ni IMAP, ni SMTP, ni administration.
+ */
+export const APP_PASSWORD_PERMISSIONS: readonly string[] = [
+  'authenticate',
+  'davSyncCollection',
+  ...['davCal', 'davCard'].flatMap((prefix) =>
+    ['PropFind', 'PropPatch', 'Get', 'MkCol', 'Delete', 'Put', 'Move', 'Query', 'MultiGet'].map(
+      (verb) => `${prefix}${verb}`,
+    ),
+  ),
+];
+
+/** Libellé : 1 à 64 caractères visibles, sans caractère de contrôle. */
+export const appPasswordLabel = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^[^\p{Cc}]+$/u);
+
+/** Identifiant JMAP d'un objet de Stalwart, tel qu'il peut figurer dans une URL. */
+export const jmapId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+
+/** Portées du jeton qui crée un mot de passe d'application (D-68). */
+const APP_PASSWORD_SCOPES: MailScope[] = ['security', 'calendars', 'contacts'];
+const SECURITY_USING = [CAPABILITIES.core, CAPABILITIES.stalwart];
+
+type MethodResponse = [string, Record<string, unknown>, string];
 
 const contextSchema = z.object({ tenantId: z.uuid(), userId: z.uuid() });
 
@@ -167,5 +220,96 @@ export function createMailModule(deps: {
       const { accountName } = await ensureAccount(raw);
       return { server: deps.davUrl, username: accountName };
     },
+
+    async listAppPasswords(raw) {
+      const response = await security(
+        raw,
+        ['security'],
+        [['x:AppPassword/get', { ids: null, properties: ['description', 'createdAt'] }, 'g']],
+      );
+      const list = z
+        .array(z.object({ id: z.string(), description: z.string(), createdAt: z.string() }))
+        .parse(response.list);
+      return list.map(({ id, description, createdAt }) => ({
+        id,
+        label: description,
+        createdAt,
+      }));
+    },
+
+    async createAppPassword(raw, rawLabel) {
+      const label = appPasswordLabel.parse(rawLabel);
+      const { accountName } = await ensureAccount(raw);
+      const permissions = Object.fromEntries(APP_PASSWORD_PERMISSIONS.map((p) => [p, true]));
+      const response = await security(raw, APP_PASSWORD_SCOPES, [
+        [
+          'x:AppPassword/set',
+          {
+            create: {
+              p: { description: label, permissions: { '@type': 'Replace', permissions } },
+            },
+          },
+          's',
+        ],
+      ]);
+      const created = z
+        .object({ p: z.object({ id: z.string(), secret: z.string() }) })
+        .safeParse(response.created);
+      if (!created.success) {
+        const refused = z
+          .object({ p: z.object({ type: z.string() }) })
+          .safeParse(response.notCreated);
+        if (refused.success && refused.data.p.type === 'overQuota') {
+          throw new AppPasswordLimitError();
+        }
+        throw new StalwartUnavailableError('mot de passe non créé');
+      }
+      return {
+        id: created.data.p.id,
+        secret: created.data.p.secret,
+        username: accountName,
+        server: deps.davUrl,
+      };
+    },
+
+    async revokeAppPassword(raw, rawId) {
+      const id = jmapId.safeParse(rawId);
+      if (!id.success) throw new NotFoundError();
+      const response = await security(
+        raw,
+        ['security'],
+        [['x:AppPassword/set', { destroy: [id.data] }, 'd']],
+      );
+      const destroyed = z.array(z.string()).safeParse(response.destroyed);
+      if (destroyed.success && destroyed.data.includes(id.data)) return;
+      const notDestroyed = z
+        .record(z.string(), z.object({ type: z.string() }))
+        .safeParse(response.notDestroyed);
+      if (notDestroyed.success && notDestroyed.data[id.data]?.type === 'notFound') {
+        throw new NotFoundError();
+      }
+      throw new StalwartUnavailableError('mot de passe non révoqué');
+    },
   };
+
+  /**
+   * Un appel de la capacité Stalwart (x:AppPassword) sur le compte de l'utilisateur ; rend les
+   * arguments de la première réponse, ou StalwartUnavailableError pour une erreur JMAP.
+   */
+  async function security(
+    raw: MailContext,
+    scopes: MailScope[],
+    methodCalls: unknown[],
+  ): Promise<Record<string, unknown>> {
+    const { accountName, accountId } = await ensureAccount(raw);
+    const calls = guardCalls('security', SECURITY_USING, methodCalls, accountId);
+    const { methodResponses } = await perAccount.run(accountName, async () =>
+      jmap.call(await tokens.sign(accountName, scopes), SECURITY_USING, calls),
+    );
+    const [name, args] = (methodResponses[0] ?? []) as Partial<MethodResponse>;
+    if (name !== calls[0]?.[0] || args === undefined) {
+      throw new StalwartUnavailableError('réponse JMAP inattendue');
+    }
+    return args;
+  }
 }

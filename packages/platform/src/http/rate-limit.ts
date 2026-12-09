@@ -10,6 +10,7 @@ import { clientAddressKey } from '../net.ts';
 import { type AnyFastifyInstance, ProblemError } from './problem.ts';
 
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 
 /** Compteurs gardés en mémoire par limiteur : assez pour qu'une rotation d'adresses n'en évince pas. */
 const CACHE_ENTRIES = 100_000;
@@ -70,11 +71,12 @@ function userKey(request: FastifyRequest): string {
  */
 export function userRateLimit(
   app: AnyFastifyInstance,
-  opts: { name: string; perMinute: number },
+  opts: { name: string } & ({ perMinute: number } | { perHour: number }),
 ): preHandlerAsyncHookHandler {
+  const hourly = 'perHour' in opts;
   const check = app.createRateLimit({
-    max: opts.perMinute,
-    timeWindow: MINUTE,
+    max: hourly ? opts.perHour : opts.perMinute,
+    timeWindow: hourly ? HOUR : MINUTE,
     // Magasin propre à ce limiteur, de CACHE_ENTRIES compteurs (options de registerRateLimit).
     keyGenerator: (request) => `user:${opts.name}:${userKey(request)}`,
   });

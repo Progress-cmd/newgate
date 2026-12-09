@@ -48,3 +48,19 @@ export class AccountConflictError extends Error {
     this.name = 'AccountConflictError';
   }
 }
+
+/** Ressource absente ou appartenant à un autre compte : même réponse dans les deux cas. */
+export class NotFoundError extends Error {
+  constructor() {
+    super('Ressource introuvable');
+    this.name = 'NotFoundError';
+  }
+}
+
+/** Nombre maximal de mots de passe d'application atteint (`maxAppPasswords`, D-62). */
+export class AppPasswordLimitError extends Error {
+  constructor() {
+    super('Nombre maximal de mots de passe d’application atteint');
+    this.name = 'AppPasswordLimitError';
+  }
+}

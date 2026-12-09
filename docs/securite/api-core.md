@@ -46,6 +46,11 @@ Le refus est toujours la même réponse : 401, `WWW-Authenticate: Bearer realm="
   - Au retrait : compte actif, fichier hors corbeille et droit de lecture revérifiés ; 32 requêtes au plus par ticket. Tout refus donne la même 404.
   - Réponse toujours inerte : `application/octet-stream`, pièce jointe, `nosniff`, `CSP: sandbox; default-src 'none'; frame-ancestors 'none'`, `CORP: same-origin`, `Referrer-Policy: no-referrer`, `private, no-store`, y compris sur 404 et 416.
   - Modèle de menace complet : `docs/securite/drive.md`.
+- **Mots de passe d'application (D-62, D-68)** : `GET`, `POST /app-passwords`, `DELETE /app-passwords/{id}`, `GET /app-passwords/dav-settings`.
+  - Générés, vérifiés et révoqués par Stalwart ; NewGate n'en garde ni secret ni empreinte. Permissions `Replace` : DAV agenda et carnets seulement (pas de JMAP, testé).
+  - Le secret n'est rendu qu'à la création (201, `no-store`), jamais par la liste.
+  - Création : connexion de moins de 10 minutes (`auth_time`, absent = refusé), sinon 401 `reauthentication-required` (T11) ; 10 créations par heure et par utilisateur (429), 20 mots de passe par compte (409 `app-password-limit`) ; libellé de 1 à 64 caractères sans caractère de contrôle.
+  - L'identifiant d'un autre compte donne 404, comme un identifiant inconnu. Révocation effective tout de suite côté DAV (testé).
 - Toutes les routes du drive résolvent le compte par `resolveAccount` (module `identity`) : un compte `disabled` reçoit 403 `account-disabled` partout, pas seulement sur `/me`.
 - Corps de requête : JSON seulement, sauf `PUT /drive/uploads/{id}/content` (`application/octet-stream`, `Content-Length` exigé, sinon 411) ; un corps binaire ailleurs donne 415. `requestTimeout` est désactivé pour les longs téléversements : Caddy borne la taille des corps (1 Mio, ou la taille maximale de fichier sur la route de contenu).
 - Le profil tiré du jeton est accepté tel que Keycloak l'accepte (adresses IDN ou avec `&`, `=`) ; le nom affiché est nettoyé et tronqué à 200 caractères. Un profil vraiment inutilisable (e-mail de plus de 320 caractères) donne 403 `invalid-profile`, jamais une 500.
@@ -67,6 +72,7 @@ Le refus est toujours la même réponse : 401, `WWW-Authenticate: Bearer realm="
 
 - Ni jeton, ni en-tête `Authorization` (pino les masque, et Fastify ne journalise pas les en-têtes) : testé (`never logs the token`).
 - Le journal des requêtes est écrit par `core` lui-même, l'URL passée par `redactDownloadTicket` : le ticket d'un téléchargement n'apparaît jamais, même en 404 ou 416 (testé dans `apps/core/test/drive.int.test.ts`). Caddy n'a pas de journal d'accès.
+- Toute ligne de journal passe par `scrubSecrets` (`@newgate/platform`) : un secret de mot de passe d'application (`app_…`) ou un JWT y est masqué, quel que soit le champ (testé dans `logger.test.ts` et `apps/core/test/app-passwords.int.test.ts`).
 - Une erreur de configuration liste les variables en cause, jamais leur valeur.
 - Le worker ne journalise ni payload d'événement ni message d'erreur d'un gestionnaire : seulement le module, l'identifiant et le type de l'événement, le nombre de tentatives et le nom de l'erreur.
 

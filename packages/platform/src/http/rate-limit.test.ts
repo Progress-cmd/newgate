@@ -117,6 +117,28 @@ describe('per-user rate limit', () => {
   });
 });
 
+describe('per-user hourly rate limit', () => {
+  it('counts over an hour, not a minute (D-62)', async () => {
+    const target = await build([], 100);
+    target.decorateRequest('auth', null);
+    target.addHook('onRequest', (request, _reply, done) => {
+      request.auth = { subject: 'alice', tenantId: 't1' } as unknown as AccessTokenClaims;
+      done();
+    });
+    target.post(
+      '/create',
+      { preHandler: userRateLimit(target, { name: 'h', perHour: 2 }) },
+      () => ({}),
+    );
+    const post = () => target.inject({ method: 'POST', url: '/create' });
+    expect((await post()).statusCode).toBe(200);
+    expect((await post()).statusCode).toBe(200);
+    const third = await post();
+    expect(third.statusCode).toBe(429);
+    expect(Number(third.headers['retry-after'])).toBeGreaterThan(60);
+  });
+});
+
 describe('rate limit counters', () => {
   it('keeps a client counter while many other addresses come and go (no eviction)', async () => {
     const target = await build([], 2);

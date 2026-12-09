@@ -4,9 +4,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   AccountDisabledError,
   ACCOUNT_PROVISIONED,
+  AppPasswordLimitError,
   BlobTooLargeError,
   CAPABILITIES,
   ForbiddenCallError,
+  NotFoundError,
 } from '../src/index.ts';
 import { DAV_URL, type MailFixture, startMailFixture } from './support.ts';
 
@@ -160,5 +162,22 @@ describe('mail jmap', () => {
     await expect(
       f.mail.uploadBlob(ctx, 'calendars', big, 'text/calendar', 1024),
     ).rejects.toBeInstanceOf(BlobTooLargeError);
+  });
+});
+
+describe('mail app passwords', () => {
+  it('stops at 20 app passwords per account (maxAppPasswords, D-62)', async () => {
+    const ctx = f.user();
+    for (let i = 0; i < 20; i += 1) await f.mail.createAppPassword(ctx, `n${String(i)}`);
+    await expect(f.mail.createAppPassword(ctx, 'n20')).rejects.toBeInstanceOf(
+      AppPasswordLimitError,
+    );
+    expect(await f.mail.listAppPasswords(ctx)).toHaveLength(20);
+  });
+
+  it('answers NotFoundError for an unknown or malformed id', async () => {
+    const ctx = f.user();
+    await expect(f.mail.revokeAppPassword(ctx, 'zz')).rejects.toBeInstanceOf(NotFoundError);
+    await expect(f.mail.revokeAppPassword(ctx, '../x')).rejects.toBeInstanceOf(NotFoundError);
   });
 });

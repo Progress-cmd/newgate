@@ -7,8 +7,11 @@ export {
   MAIL_MODULE,
   type MailAccount,
   type MailApi,
+  type AppPassword,
+  type CreatedAppPassword,
   type MailContext,
 } from './application/mail.ts';
+export { registerMailRoutes, type MailLimits } from './http/routes.ts';
 export {
   CAPABILITIES,
   guardCalls,
@@ -20,8 +23,10 @@ export {
 export {
   AccountConflictError,
   AccountDisabledError,
+  AppPasswordLimitError,
   BlobTooLargeError,
   ForbiddenCallError,
+  NotFoundError,
   StalwartResponseTooLargeError,
   StalwartUnavailableError,
 } from './domain/errors.ts';

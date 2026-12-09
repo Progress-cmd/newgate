@@ -26,6 +26,7 @@ import {
   MAIL_MIGRATIONS_DIR,
   type MailApi,
   type MailConfig,
+  registerMailRoutes,
 } from '@newgate/module-mail';
 import type { ModuleDatabase } from '@newgate/platform';
 import type { AnyFastifyInstance } from '@newgate/platform/http';
@@ -156,6 +157,17 @@ export function registerModuleRoutes(
       identity: modules.identity,
       tenancy: modules.tenancy,
       ...(driveLimits === undefined ? {} : { limits: driveLimits }),
+    });
+  }
+  if (
+    modules.mail !== undefined &&
+    modules.identity !== undefined &&
+    modules.tenancy !== undefined
+  ) {
+    registerMailRoutes(api, {
+      mail: modules.mail,
+      identity: modules.identity,
+      tenancy: modules.tenancy,
     });
   }
 }

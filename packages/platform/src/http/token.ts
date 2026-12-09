@@ -13,6 +13,8 @@ export interface AccessTokenClaims {
   tenantId: TenantId;
   email: string;
   name: string | null;
+  /** `auth_time` : dernière vraie connexion (secondes Unix), pour l'authentification récente (D-62). */
+  authTime: number | null;
 }
 
 export interface TokenVerifier {
@@ -74,6 +76,10 @@ export function createTokenVerifier(opts: {
         tenantId,
         email,
         name: typeof name === 'string' && name !== '' ? name : null,
+        authTime:
+          typeof payload.auth_time === 'number' && Number.isFinite(payload.auth_time)
+            ? payload.auth_time
+            : null,
       };
     },
   };

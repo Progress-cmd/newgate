@@ -1,0 +1,262 @@
+// Mots de passe d'application (D-62, D-68 ; T10, T11, T14 de docs/securite/agenda-contacts.md) :
+// routes de core de bout en bout, contre un vrai Stalwart qui fait confiance à la clé de core.
+import { IDENTITY_MIGRATIONS_DIR } from '@newgate/module-identity';
+import { MAIL_MIGRATIONS_DIR } from '@newgate/module-mail';
+import { TENANCY_MIGRATIONS_DIR } from '@newgate/module-tenancy';
+import { createLogger, newId } from '@newgate/platform';
+import { createTokenVerifier } from '@newgate/platform/http';
+import { startModuleTestDatabase, type ModuleTestDatabase } from '@newgate/platform/testing';
+import {
+  createTestIssuer,
+  startStalwartTestServer,
+  type StalwartTestServer,
+  type TestIssuer,
+} from '@newgate/testing';
+import type { FastifyInstance } from 'fastify';
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildCoreApp } from '../src/app.ts';
+import { composeModules, type CoreModules } from '../src/modules.ts';
+
+const ISSUER = 'https://issuer.test/realms/newgate';
+const DAV_URL = 'https://dav.example.test';
+const logLines: string[] = [];
+const logger = createLogger({
+  name: 'core',
+  destination: { write: (line: string) => void logLines.push(line) },
+});
+
+type KeyPair = Awaited<ReturnType<typeof generateKeyPair>>;
+let apiKey: KeyPair['privateKey'];
+let mdb: ModuleTestDatabase;
+let stalwart: StalwartTestServer;
+let stalwartIssuer: TestIssuer;
+let modules: CoreModules;
+let app: FastifyInstance;
+
+interface Who {
+  sub: string;
+  tenant: string;
+  email: string;
+}
+const alice: Who = { sub: newId(), tenant: '', email: 'alice@acme.test' };
+const bob: Who = { sub: newId(), tenant: '', email: 'bob@globex.test' };
+const dora: Who = { sub: newId(), tenant: '', email: 'dora@acme.test' };
+
+beforeAll(async () => {
+  const api = await generateKeyPair('RS256', { extractable: true });
+  apiKey = api.privateKey;
+  const verifier = createTokenVerifier({
+    issuer: ISSUER,
+    audience: 'newgate-api',
+    keys: createLocalJWKSet({
+      keys: [{ ...(await exportJWK(api.publicKey)), kid: 'k1', alg: 'RS256' }],
+    }),
+  });
+  const derived = await generateKeyPair('ES256', { extractable: true });
+  const derivedJwk = { ...(await exportJWK(derived.privateKey)), kid: 'core-test' };
+  stalwartIssuer = await createTestIssuer({ privateKey: derivedJwk });
+  [mdb, stalwart] = await Promise.all([
+    startModuleTestDatabase({
+      modules: [
+        { module: 'tenancy', migrationsDir: TENANCY_MIGRATIONS_DIR },
+        { module: 'identity', migrationsDir: IDENTITY_MIGRATIONS_DIR },
+        { module: 'mail', migrationsDir: MAIL_MIGRATIONS_DIR },
+      ],
+    }),
+    startStalwartTestServer({ issuer: stalwartIssuer }),
+  ]);
+  modules = composeModules(['tenancy', 'identity', 'mail'], (m) => mdb.open(m), undefined, {
+    jmapUrl: stalwart.baseUrl,
+    issuerUrl: stalwartIssuer.url,
+    privateKey: derivedJwk,
+    accountDomain: stalwart.technicalDomain,
+    davUrl: DAV_URL,
+  });
+  const tenancy = modules.tenancy;
+  if (tenancy === undefined) throw new Error('tenancy absent');
+  const A = (await tenancy.createTenant({ kind: 'organization', name: 'Acme', planId: 'business' }))
+    .tenantId;
+  const B = (await tenancy.createTenant({ kind: 'organization', name: 'Globex', planId: 'pro' }))
+    .tenantId;
+  alice.tenant = A;
+  dora.tenant = A;
+  bob.tenant = B;
+  app = await buildCoreApp({ modules, verifier, logger });
+}, 300_000);
+
+afterAll(async () => {
+  await app.close();
+  await Promise.all([mdb.close(), stalwart.stop()]);
+  await stalwartIssuer.stop();
+});
+
+/** Jeton d'accès ; `authAge` : secondes depuis la connexion (`auth_time`), `null` pour l'omettre. */
+async function token(who: Who, authAge: number | null = 60): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  return new SignJWT({
+    typ: 'Bearer',
+    tenant_id: who.tenant,
+    email: who.email,
+    ...(authAge === null ? {} : { auth_time: now - authAge }),
+  })
+    .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+    .setSubject(who.sub)
+    .setIssuer(ISSUER)
+    .setAudience('newgate-api')
+    .setIssuedAt(now)
+    .setExpirationTime(now + 300)
+    .sign(apiKey);
+}
+
+async function call(
+  who: Who | null,
+  method: 'GET' | 'POST' | 'DELETE',
+  url: string,
+  opts: { json?: unknown; authAge?: number | null } = {},
+) {
+  const headers: Record<string, string> = {};
+  if (who !== null) headers.authorization = `Bearer ${await token(who, opts.authAge)}`;
+  const res = await app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers,
+    ...(opts.json === undefined ? {} : { payload: opts.json as object }),
+  });
+  const json = res.headers['content-type']?.toString().includes('json')
+    ? (JSON.parse(res.body) as Record<string, unknown>)
+    : {};
+  return { res, json };
+}
+
+interface Created {
+  id: string;
+  secret: string;
+  username: string;
+  server: string;
+}
+
+async function create(who: Who, label = 'Téléphone'): Promise<Created> {
+  const { res, json } = await call(who, 'POST', '/app-passwords', { json: { label } });
+  if (res.statusCode !== 201) throw new Error(`${String(res.statusCode)} ${res.body}`);
+  return json as unknown as Created;
+}
+
+const basic = (user: string, secret: string) =>
+  `Basic ${Buffer.from(`${user}:${secret}`).toString('base64')}`;
+
+async function davStatus(username: string, secret: string): Promise<number> {
+  const response = await fetch(`${stalwart.baseUrl}/dav/cal/${encodeURIComponent(username)}/`, {
+    method: 'PROPFIND',
+    headers: {
+      authorization: basic(username, secret),
+      depth: '0',
+      'content-type': 'application/xml',
+    },
+    body: '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:displayname/></d:prop></d:propfind>',
+  });
+  await response.body?.cancel();
+  return response.status;
+}
+
+describe('app passwords', () => {
+  it('shows the secret once, never caches it, and never writes it to the logs', async () => {
+    const { res, json } = await call(alice, 'POST', '/app-passwords', {
+      json: { label: 'Téléphone' },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.headers['cache-control']).toBe('no-store');
+    const created = json as unknown as Created;
+    expect(created.secret).toMatch(/^app_[A-Za-z0-9]{36}$/);
+    expect(created.server).toBe(DAV_URL);
+    expect(created.username).toMatch(new RegExp(`@${stalwart.technicalDomain}$`));
+    const list = await call(alice, 'GET', '/app-passwords');
+    expect(list.res.statusCode).toBe(200);
+    expect(list.json.items).toEqual(
+      expect.arrayContaining([
+        { id: created.id, label: 'Téléphone', createdAt: expect.any(String) as string },
+      ]),
+    );
+    expect(list.res.body).not.toContain(created.secret);
+    expect(logLines.join('\n')).not.toContain(created.secret);
+    expect(logLines.join('\n')).not.toContain('eyJ');
+  });
+
+  it('opens CalDAV with the secret, never JMAP, and closes it as soon as it is revoked', async () => {
+    const created = await create(dora);
+    expect(await davStatus(created.username, created.secret)).toBe(207);
+    const jmap = await fetch(`${stalwart.baseUrl}/jmap/`, {
+      method: 'POST',
+      headers: {
+        authorization: basic(created.username, created.secret),
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:calendars'],
+        methodCalls: [['Calendar/get', { ids: null }, 'c']],
+      }),
+    });
+    expect(jmap.status === 200 ? await jmap.text() : jmap.status).not.toMatch(/"list"/);
+    const revoked = await call(dora, 'DELETE', `/app-passwords/${created.id}`);
+    expect(revoked.res.statusCode).toBe(204);
+    expect(await davStatus(created.username, created.secret)).toBe(401);
+    const list = await call(dora, 'GET', '/app-passwords');
+    expect(list.json.items).toEqual([]);
+  });
+
+  it('requires a sign-in of less than 10 minutes to create one (T11)', async () => {
+    for (const authAge of [11 * 60, null]) {
+      const { res, json } = await call(alice, 'POST', '/app-passwords', {
+        json: { label: 'Vieux' },
+        authAge,
+      });
+      expect(res.statusCode).toBe(401);
+      expect(json.type).toBe('/problems/reauthentication-required');
+    }
+  });
+
+  it('bounds the label', async () => {
+    for (const label of ['', 'x'.repeat(65), 'a\u0000b']) {
+      const { res } = await call(alice, 'POST', '/app-passwords', { json: { label } });
+      expect(res.statusCode, JSON.stringify(label)).toBe(400);
+    }
+  });
+
+  it('answers 404 to bob for an id of alice, and leaves it working', async () => {
+    const created = await create(alice, 'Thunderbird');
+    const { res, json } = await call(bob, 'DELETE', `/app-passwords/${created.id}`);
+    expect(res.statusCode).toBe(404);
+    expect(json.type).toBe('/problems/not-found');
+    expect(await davStatus(created.username, created.secret)).toBe(207);
+  });
+
+  it('gives the DAV settings of the caller', async () => {
+    const { res, json } = await call(bob, 'GET', '/app-passwords/dav-settings');
+    expect(res.statusCode).toBe(200);
+    expect(json).toEqual({
+      server: DAV_URL,
+      username: expect.stringMatching(new RegExp(`@${stalwart.technicalDomain}$`)) as string,
+    });
+  });
+
+  it('refuses every route without a token (T10)', async () => {
+    for (const [method, url] of [
+      ['GET', '/app-passwords'],
+      ['POST', '/app-passwords'],
+      ['DELETE', '/app-passwords/b'],
+      ['GET', '/app-passwords/dav-settings'],
+    ] as const) {
+      expect((await call(null, method, url)).res.statusCode).toBe(401);
+    }
+  });
+
+  it('allows 10 creations per hour and per user, then 429 (D-62)', async () => {
+    const eve: Who = { sub: newId(), tenant: bob.tenant, email: 'eve@globex.test' };
+    const ids: string[] = [];
+    for (let i = 0; i < 10; i += 1) ids.push((await create(eve, `n${String(i)}`)).id);
+    const eleventh = await call(eve, 'POST', '/app-passwords', { json: { label: 'n10' } });
+    expect(eleventh.res.statusCode).toBe(429);
+    expect(eleventh.json.type).toBe('/problems/rate-limited');
+    for (const id of ids) await call(eve, 'DELETE', `/app-passwords/${id}`);
+  });
+});
