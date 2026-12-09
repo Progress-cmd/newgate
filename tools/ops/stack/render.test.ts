@@ -145,14 +145,16 @@ describe('compose.yaml', () => {
   it('splits internal networks: Keycloak never reaches the storage, nothing internal is routed', () => {
     expect(compose.networks.db).toMatchObject({ internal: true });
     expect(compose.networks.storage).toMatchObject({ internal: true });
-    expect(compose.networks.edge).toEqual({ external: true, name: instance.traefik.network });
+    // Réseau dédié Traefik ↔ NewGate, créé interne sur le serveur (D-71) : jamais le réseau partagé.
+    expect(compose.networks.proxy).toEqual({ external: true, name: instance.traefik.network });
+    expect(compose.networks).not.toHaveProperty('edge');
     expect(compose.services.postgres?.networks).toEqual(['db']);
     expect(compose.services.seaweedfs?.networks).toEqual(['storage']);
-    expect(compose.services.keycloak?.networks).toEqual(['db', 'edge']);
-    expect(compose.services.core?.networks).toEqual(['db', 'storage', 'edge', 'groupware']);
+    expect(compose.services.keycloak?.networks).toEqual(['db', 'proxy']);
+    expect(compose.services.core?.networks).toEqual(['db', 'storage', 'proxy', 'groupware']);
     expect(compose.services.worker?.networks).toEqual(['db', 'storage']);
     expect(compose.services.admin?.networks).toEqual(['db', 'storage']);
-    expect(compose.services.web?.networks).toEqual(['edge']);
+    expect(compose.services.web?.networks).toEqual(['proxy']);
     const keycloak = new Set(compose.services.keycloak?.networks as string[]);
     const seaweedfs = compose.services.seaweedfs?.networks as string[];
     expect(seaweedfs.some((n) => keycloak.has(n))).toBe(false);
@@ -237,7 +239,7 @@ describe('compose.yaml', () => {
   });
 
   it('configures core behind the proxy, and Keycloak for production', () => {
-    expect(compose.services.core?.environment?.NEWGATE_TRUSTED_PROXIES).toBe('172.18.0.0/16');
+    expect(compose.services.core?.environment?.NEWGATE_TRUSTED_PROXIES).toBe('10.213.78.2/32');
     expect(compose.services.core?.environment?.NEWGATE_OIDC_ISSUER).toBe(
       'https://newgate-auth.example.org/realms/newgate',
     );
@@ -246,7 +248,7 @@ describe('compose.yaml', () => {
     expect(kc?.environment).toMatchObject({
       KC_HOSTNAME: 'https://newgate-auth.example.org',
       KC_PROXY_HEADERS: 'xforwarded',
-      KC_PROXY_TRUSTED_ADDRESSES: '172.18.0.0/16',
+      KC_PROXY_TRUSTED_ADDRESSES: '10.213.78.2/32',
     });
     expect(kc?.environment?.JAVA_OPTS_KC_HEAP).toMatch(/MaxRAMPercentage=\d+/);
     expect(kc?.healthcheck).toMatchObject({ start_period: '300s' });
@@ -262,7 +264,7 @@ describe('compose.yaml', () => {
       XDG_CONFIG_HOME: '/tmp/caddy',
     });
     expect(kc?.environment?.KC_BOOTSTRAP_ADMIN_USERNAME).toBeUndefined();
-    // Console d'administration coupée : joignable par edge sans passer par Traefik sinon.
+    // Console d'administration coupée : joignable par le réseau proxy sans passer par Traefik sinon.
     expect(kc?.environment?.KC_FEATURES_DISABLED).toBe('admin');
     expect(compose.services.web?.environment).toMatchObject({
       NEWGATE_OIDC_ISSUER: 'https://newgate-auth.example.org/realms/newgate',
@@ -278,7 +280,7 @@ describe('Traefik routers (profile traefik)', () => {
   it('routes /api to core without access logs, the rest of app to web', () => {
     expect(labels('core')).toMatchObject({
       'traefik.enable': 'true',
-      'traefik.docker.network': 'edge',
+      'traefik.docker.network': 'newgate-proxy',
       'traefik.http.routers.newgate-api.rule':
         'Host(`newgate.example.org`) && (PathPrefix(`/api/`) || Path(`/health/ready`))',
       'traefik.http.routers.newgate-api.observability.accessLogs': 'false',

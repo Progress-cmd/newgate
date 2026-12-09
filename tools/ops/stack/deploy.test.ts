@@ -22,8 +22,11 @@ esac
 case "$*" in
   "compose ps --all --format"*) printf 'core unhealthy\\nweb healthy\\n' ;;
   "compose ps -q") printf 'c1\\nc2\\n' ;;
+  "compose ps --format {{.Name}}") printf 'newgate-web\\nnewgate-core\\n' ;;
   "inspect --format"*) case "$*" in *c2) echo "\${FAKE_BINDING:-{\\}}" ;; *) echo '{}' ;; esac ;;
   "compose logs --tail 50 core") echo "journal de core" ;;
+  "network inspect --format {{.Internal}}"*) echo "\${FAKE_PROXY_INTERNAL:-true}" ;;
+  "network inspect --format {{range"*) printf '%b' "\${FAKE_PROXY_MEMBERS:-traefik 10.213.78.2/24\\nnewgate-web 10.213.78.130/24\\n}" ;;
 esac
 exit 0
 `;
@@ -102,6 +105,9 @@ const PLAN_APPLY =
 
 const PROBE = 'docker compose exec -T core node apps/core/src/main.ts admin check-stalwart';
 
+const MEMBERS =
+  'docker network inspect --format {{range .Containers}}{{println .Name .IPv4Address}}{{end}} newgate-proxy';
+
 const fullUp = (calls: string[]) =>
   calls.some((c) => /^docker compose up -d --remove-orphans --wait --wait-timeout 300$/.test(c));
 
@@ -110,6 +116,7 @@ describe('deploy.sh', () => {
     const r = deploy();
     expect(r.status, r.stderr).toBe(0);
     const order = [
+      'docker network inspect --format {{.Internal}} newgate-proxy',
       'docker compose config -q',
       'docker compose --profile admin pull',
       'docker compose up -d --wait --wait-timeout 300 postgres seaweedfs',
@@ -121,6 +128,7 @@ describe('deploy.sh', () => {
       PLAN_APPLY,
       'docker compose --profile setup rm -sf stalwart-plan',
       'docker compose up -d --remove-orphans --wait --wait-timeout 300',
+      MEMBERS,
       PROBE,
     ];
     const positions = order.map((c) => r.calls.indexOf(c));
@@ -131,6 +139,64 @@ describe('deploy.sh', () => {
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
     expect(r.stdout).toContain(COMMIT);
     expect(r.stdout).toContain(`git -C ${r.stacks} add -A && git -C ${r.stacks} commit`);
+  });
+
+  it('refuses a Traefik network that does not exist, naming the command that creates it (D-71)', () => {
+    const r = deploy({ FAKE_FAIL: 'network inspect' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('docker network create --internal --subnet');
+    expect(r.stderr).toContain('--ip-range');
+    expect(r.stderr).toContain('newgate-proxy');
+    expect(r.stderr).not.toContain('sudo');
+    expect(r.calls.some((c) => c.includes(' pull'))).toBe(false);
+  });
+
+  it('refuses a Traefik network that is not internal: a neighbour would reach NewGate directly (D-71)', () => {
+    const r = deploy({ FAKE_PROXY_INTERNAL: 'false' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('newgate-proxy');
+    expect(r.stderr).toContain('--internal');
+    expect(r.calls.some((c) => c.includes(' pull'))).toBe(false);
+  });
+
+  it('stops the stack when a NewGate container holds the address of Traefik (D-71)', () => {
+    // web deviendrait le proxy de confiance de core et de Keycloak.
+    const r = deploy({
+      FAKE_PROXY_MEMBERS: 'newgate-web 10.213.78.2/24\\ntraefik 10.213.78.3/24\\n',
+    });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('10.213.78.2');
+    expect(r.calls).toContain('docker compose down');
+  });
+
+  it('knows the containers of the stack by compose, not by a newgate- prefix another stack may use', () => {
+    const r = deploy({
+      FAKE_PROXY_MEMBERS:
+        'newgate-rehearsal-traefik 10.213.78.2/24\\nnewgate-web 10.213.78.130/24\\n',
+    });
+    expect(r.status, r.stderr).toBe(0);
+    const other = deploy({
+      FAKE_PROXY_MEMBERS: 'traefik 10.213.78.2/24\\nnewgate-other 10.213.78.140/24\\n',
+    });
+    expect(other.status).toBe(1);
+    expect(other.stderr).toContain('newgate-other');
+  });
+
+  it('stops the stack when no container holds the address of Traefik (D-71)', () => {
+    const r = deploy({ FAKE_PROXY_MEMBERS: 'newgate-web 10.213.78.130/24\\n' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('10.213.78.2');
+    expect(r.calls).toContain('docker compose down');
+  });
+
+  it('stops the stack when a container of another stack joins the proxy network (D-71)', () => {
+    const r = deploy({
+      FAKE_PROXY_MEMBERS:
+        'traefik 10.213.78.2/24\\nother-app 10.213.78.140/24\\nnewgate-web 10.213.78.130/24\\n',
+    });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('other-app');
+    expect(r.calls).toContain('docker compose down');
   });
 
   it('stops before pulling when compose.yaml is invalid', () => {

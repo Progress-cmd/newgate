@@ -5,8 +5,9 @@
 // restic), crée un événement de plus, efface tout, restaure, redéploie, puis vérifie : verify-storage
 // signale ce seul contenu manquant, l'API répond, fichiers, événements et contacts sont identiques
 // (mêmes empreintes), l'événement d'après la sauvegarde est signalé manquant, et le mot de passe
-// d'application ouvre encore le DAV. Résumé (mémoire au repos comprise) sur la sortie standard et dans
-// $GITHUB_STEP_SUMMARY.
+// d'application ouvre encore le DAV ; enfin, un voisin sur le réseau partagé ne joint aucun service de
+// NewGate, et aucun de ces services n'a de sortie Internet (D-71). Résumé (mémoire au repos comprise)
+// sur la sortie standard et dans $GITHUB_STEP_SUMMARY.
 //
 // NEWGATE_REHEARSAL_SKIP_BUILD=1 : images newgate-*:local déjà construites.
 // NEWGATE_REHEARSAL_KEEP=1 : ne rien arrêter ni effacer à la fin (diagnostic).
@@ -36,7 +37,11 @@ import {
   EVENTS,
   FILES,
   fingerprint,
+  EDGE_NETWORK,
   memorySummary,
+  neighbourProbe,
+  parseNeighbourProbe,
+  PROXY_NETWORK,
   type Owner,
   parseMemUsage,
   parseVerifyStorage,
@@ -831,6 +836,121 @@ async function rehearse(ctx: Context): Promise<void> {
   const dav = await davStatus(appPassword);
   if (dav !== 207) throw new RehearsalError(`DAV après restauration : ${String(dav)}`);
   ctx.summary.push('- le mot de passe d’application ouvre encore le DAV (PROPFIND 207)');
+
+  checkIsolation(ctx);
+}
+
+/** Services de NewGate sur le réseau proxy, et leur port d'écoute. */
+const PROXIED = [
+  ['web', 'newgate-web', 8080],
+  ['core', 'newgate-core', 3000],
+  ['keycloak', 'newgate-keycloak', 8080],
+  ['stalwart', 'newgate-stalwart', 8080],
+] as const;
+
+/**
+ * D-71 : un conteneur d'une autre stack, sur le réseau partagé, ne joint aucun service de NewGate, ni
+ * par son nom ni par son adresse sur le réseau proxy (T21) ; aucun de ces services n'a de sortie
+ * Internet. Chaque sonde a son contrôle positif, sans quoi un échec ne prouverait rien.
+ */
+function checkIsolation(ctx: Context): void {
+  step('isolement du réseau proxy (D-71, T21)');
+  const targets = PROXIED.flatMap(([name, container, port]) => {
+    const ip = run(
+      'docker',
+      [
+        'inspect',
+        '--format',
+        `{{(index .NetworkSettings.Networks "${PROXY_NETWORK}").IPAddress}}`,
+        container,
+      ],
+      { capture: true },
+    ).stdout.trim();
+    if (ip === '') throw new RehearsalError(`${container} absent du réseau ${PROXY_NETWORK}`);
+    return [
+      { name, url: `http://${container}:${String(port)}/` },
+      { name: `${name} (${ip})`, url: `http://${ip}:${String(port)}/` },
+    ];
+  });
+  // Image de Stalwart (curl et sh), déjà sur la machine : un voisin quelconque.
+  const image = run('docker', ['inspect', '--format', '{{.Config.Image}}', 'newgate-stalwart'], {
+    capture: true,
+  }).stdout.trim();
+  const probeFrom = (network: string) =>
+    parseNeighbourProbe(
+      run(
+        'docker',
+        [
+          'run',
+          '--rm',
+          '--network',
+          network,
+          '--entrypoint',
+          '/bin/sh',
+          image,
+          '-c',
+          neighbourProbe(targets, 'https://newgate-rehearsal-traefik:8443/'),
+        ],
+        { capture: true },
+      ).stdout,
+    );
+  // Contrôle positif : depuis le réseau proxy, tous les accès répondent (noms, adresses et ports justes).
+  const inside = probeFrom(PROXY_NETWORK);
+  if (!inside.controlOk || inside.reached.length !== targets.length) {
+    throw new RehearsalError(
+      `sonde inopérante : depuis ${PROXY_NETWORK}, seuls ${inside.reached.join(', ')} répondent`,
+    );
+  }
+  const outside = probeFrom(EDGE_NETWORK);
+  if (!outside.controlOk) {
+    throw new RehearsalError(
+      `sonde du voisin inopérante : Traefik injoignable depuis ${EDGE_NETWORK}`,
+    );
+  }
+  if (outside.reached.length > 0) {
+    throw new RehearsalError(`un voisin sur ${EDGE_NETWORK} joint : ${outside.reached.join(', ')}`);
+  }
+  ctx.summary.push(
+    `- un voisin sur le réseau partagé joint Traefik, et aucun des ${String(targets.length)} accès directs à NewGate, tous ouverts depuis le réseau proxy (T21)`,
+  );
+
+  // Sortie Internet : curl dans l'espace réseau de chaque service ; contrôle positif depuis edge.
+  const egress = (network: string) =>
+    run(
+      'docker',
+      [
+        'run',
+        '--rm',
+        '--network',
+        network,
+        '--entrypoint',
+        'curl',
+        image,
+        '-s',
+        '-m',
+        '5',
+        '-o',
+        '/dev/null',
+        'http://1.1.1.1/',
+      ],
+      { capture: true, allowFail: true },
+    ).status;
+  if (egress(EDGE_NETWORK) !== 0) {
+    throw new RehearsalError(
+      `sonde de sortie inopérante : Internet injoignable depuis ${EDGE_NETWORK}`,
+    );
+  }
+  for (const [name, container] of PROXIED) {
+    const status = egress(`container:${container}`);
+    if (status === 0) throw new RehearsalError(`${name} a une sortie Internet`);
+    // 125 à 127 : docker run ou curl en échec, ce qui ne prouve rien sur le réseau.
+    if (status === null || status >= 125) {
+      throw new RehearsalError(`sonde de sortie de ${name} inopérante (code ${String(status)})`);
+    }
+  }
+  ctx.summary.push(
+    `- aucun des ${String(PROXIED.length)} services exposés n’a de sortie Internet (Internet joint depuis le réseau partagé)`,
+  );
 }
 
 function teardown(ctx: Context): void {

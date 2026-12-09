@@ -8,7 +8,7 @@ hosts:
   dav: newgate-dav.example.org # CalDAV et CardDAV (DAVx⁵, Thunderbird, iOS)
 
 traefik:
-  network: edge # réseau Docker externe partagé avec Traefik
+  network: newgate-proxy # réseau dédié Traefik ↔ NewGate, interne (D-71) : voir docs/ops/instance.md
   entrypoint: private # entrée Traefik (ex. joignable seulement par le VPN)
   tlsOptions: tls13@file # option TLS de Traefik qui impose TLS 1.3 (obligatoire)
   hstsSeconds: 15552000
@@ -17,10 +17,10 @@ paths:
   data: /srv/data/newgate # bind mounts : postgres/, seaweedfs/
   secretsDir: /srv/secrets # un fichier par service, tirés par sudo ./secrets.sh, mode 600
 
-# Adresse de Traefik sur le réseau `edge`, de préférence en /32 (IP fixe), sinon le sous-réseau
-# (docker network inspect edge) : seule source dont core et Keycloak croient X-Forwarded-For.
+# Adresse fixe de Traefik sur le réseau newgate-proxy, en /32 (docs/ops/instance.md) : seule source dont
+# core et Keycloak croient X-Forwarded-For ; web, voisin sur ce réseau, n'est pas cru (D-71).
 trustedProxies:
-  - 172.18.0.0/16
+  - 10.213.78.2/32
 # Sous-réseau du réseau interne groupware (core, Stalwart), exempté des limites de Stalwart (D-66).
 # Valeur par défaut : 10.213.66.0/28 ; à changer seulement s'il chevauche un réseau du serveur.
 # groupwareSubnet: 10.213.66.0/28

@@ -1,18 +1,28 @@
 // Répétition de restauration (tâche 7) : les parties sans Docker du scénario.
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import {
   compareListings,
+  EDGE_NETWORK,
   CONTACTS,
   EVENT_WINDOW,
   EVENTS,
   FILES,
   fingerprint,
   memorySummary,
+  neighbourProbe,
+  parseNeighbourProbe,
   parseMemUsage,
   parseVerifyStorage,
+  PROXY_NETWORK,
   REHEARSAL_IMAGES,
   REHEARSAL_HOSTS,
   rehearsalInstance,
+  TRAEFIK_PROXY_IP,
 } from './scenario.ts';
 
 describe('rehearsalInstance', () => {
@@ -30,11 +40,46 @@ describe('rehearsalInstance', () => {
     expect(instance.images).toEqual({ registry: 'localhost:25000', owner: 'rehearsal' });
     expect(instance.hosts).toEqual(REHEARSAL_HOSTS);
     expect(instance.traefik).toMatchObject({
-      network: 'newgate-rehearsal-edge',
+      network: 'newgate-rehearsal-proxy',
       entrypoint: 'private',
       tlsOptions: 'tls13@file',
     });
-    expect(instance.trustedProxies).toEqual(['10.213.77.0/24']);
+    // Traefik seul, à adresse fixe sur le réseau dédié : web, voisin sur ce réseau, n'est pas cru (D-71).
+    expect(instance.trustedProxies).toEqual(['10.213.78.2/32']);
+  });
+
+  it('plays the server of D-71: Traefik on the shared edge and on the internal proxy network', () => {
+    interface TraefikCompose {
+      services: {
+        traefik: { command: string[]; networks: Record<string, { ipv4_address?: string } | null> };
+      };
+      networks: Record<
+        string,
+        {
+          name: string;
+          internal?: boolean;
+          ipam?: { config: { subnet: string; ip_range?: string }[] };
+        }
+      >;
+    }
+    const traefik = parse(
+      readFileSync(
+        join(import.meta.dirname, '..', '..', '..', 'infra', 'stack', 'rehearsal', 'traefik.yml'),
+        'utf8',
+      ),
+    ) as TraefikCompose;
+    expect(traefik.networks.edge).toMatchObject({ name: EDGE_NETWORK });
+    expect(traefik.networks.edge?.internal ?? false).toBe(false);
+    expect(traefik.networks.proxy).toMatchObject({ name: PROXY_NETWORK, internal: true });
+    expect(traefik.services.traefik.networks.proxy?.ipv4_address).toBe(TRAEFIK_PROXY_IP);
+    // Adresses distribuées hors de celle de Traefik : un service démarré avant lui ne la prend pas.
+    expect(traefik.networks.proxy?.ipam?.config).toEqual([
+      { subnet: '10.213.78.0/24', ip_range: '10.213.78.128/25' },
+    ]);
+    expect(TRAEFIK_PROXY_IP).toBe('10.213.78.2');
+    expect(traefik.services.traefik.command).toContain(
+      `--providers.docker.network=${PROXY_NETWORK}`,
+    );
   });
 });
 
@@ -150,5 +195,47 @@ describe('parseVerifyStorage', () => {
     expect(() => parseVerifyStorage({ status: 1, stdout: '', stderr: 'boom' })).toThrow(
       /verify-storage/,
     );
+  });
+});
+
+describe('neighbourProbe (T21, D-71)', () => {
+  // curl factice : seuls les hôtes de REACHABLE répondent.
+  const probe = (script: string, reachable: string) => {
+    const bin = mkdtempSync(join(tmpdir(), 'ng-probe-'));
+    writeFileSync(
+      join(bin, 'curl'),
+      `#!/bin/sh\nfor host in ${reachable}; do case "$*" in *"$host"*) exit 0 ;; esac; done\nexit 7\n`,
+    );
+    chmodSync(join(bin, 'curl'), 0o755);
+    const r = spawnSync('sh', ['-c', script], {
+      encoding: 'utf8',
+      env: { PATH: `${bin}:/usr/bin:/bin` },
+    });
+    expect(r.status, r.stderr).toBe(0);
+    return parseNeighbourProbe(r.stdout);
+  };
+  const targets = [
+    { name: 'stalwart', url: 'http://newgate-stalwart:8080/' },
+    { name: 'stalwart (IP)', url: 'http://10.213.78.5:8080/' },
+    { name: 'core', url: 'http://newgate-core:3000/' },
+  ];
+  const control = 'https://newgate-rehearsal-traefik:8443/';
+
+  it('reports every NewGate service a neighbour reaches, by name or by address', () => {
+    expect(probe(neighbourProbe(targets, control), 'traefik 10.213.78.5 newgate-core')).toEqual({
+      controlOk: true,
+      reached: ['stalwart (IP)', 'core'],
+    });
+  });
+
+  it('reports nothing when only Traefik answers', () => {
+    expect(probe(neighbourProbe(targets, control), 'traefik')).toEqual({
+      controlOk: true,
+      reached: [],
+    });
+  });
+
+  it('says when the probe itself reaches nothing, not even Traefik (no proof of isolation)', () => {
+    expect(probe(neighbourProbe(targets, control), '')).toEqual({ controlOk: false, reached: [] });
   });
 });

@@ -48,7 +48,7 @@ export const secretPath = (instance: Instance, file: SecretFile): string =>
 
 /**
  * Nom d'hôte d'un service pour les autres : son container_name, unique sur l'hôte. Le nom court du
- * service répondrait aussi pour un voisin du réseau edge, partagé avec les autres stacks.
+ * service répondrait aussi pour un voisin d'un réseau commun (Traefik, sur le réseau proxy).
  */
 export const internalHost = (service: string): string => `newgate-${service}`;
 

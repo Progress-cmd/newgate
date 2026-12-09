@@ -94,9 +94,17 @@ const schema = z.strictObject({
       path: ['secretsDir'],
       error: 'les secrets ne doivent ni contenir ni être dans le dossier de données',
     }),
-  trustedProxies: z.array(
-    z.string().refine(isPrivateIpv4Cidr, 'bloc CIDR privé (RFC 1918) d’au plus /8 attendu'),
-  ),
+  // Adresse fixe de Traefik sur le réseau proxy (D-71) : un sous-réseau ferait croire web, son voisin.
+  trustedProxies: z
+    .array(
+      z
+        .string()
+        .refine(
+          (cidr) => cidr.endsWith('/32') && isPrivateIpv4Cidr(cidr),
+          'adresse privée (RFC 1918) de Traefik en /32 attendue (D-71)',
+        ),
+    )
+    .min(1, 'adresse fixe de Traefik en /32 attendue (D-71)'),
   groupwareSubnet: z
     .string()
     .refine(isPrivateIpv4Cidr, 'bloc CIDR privé (RFC 1918) d’au plus /8 attendu')

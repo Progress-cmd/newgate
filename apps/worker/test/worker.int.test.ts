@@ -235,9 +235,14 @@ describe('createWorker', () => {
     const worker = createWorker({ sources: watched, handlers: {}, logger: silent_ });
     const controller = new AbortController();
     const running = worker.run({ signal: controller.signal, pollMs: 5000 });
-    await vi.waitFor(() => {
-      expect(claims).toBe(watched.length);
-    });
+    // Premier passage sur toutes les sources : sur un runner chargé, plus d'une seconde (défaut de
+    // waitFor) ; la mesure qui compte est celle d'après l'annulation.
+    await vi.waitFor(
+      () => {
+        expect(claims).toBe(watched.length);
+      },
+      { timeout: 15_000 },
+    );
     await new Promise((r) => setTimeout(r, 20));
     const abortedAt = Date.now();
     controller.abort();

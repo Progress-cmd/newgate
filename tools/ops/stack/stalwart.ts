@@ -23,8 +23,8 @@ export const STALWART_PIN = (() => {
 export const STALWART_PORT = 8080;
 export const STALWART_RECOVERY_PORT = 8081;
 /**
- * Alias de Stalwart sur le seul réseau groupware : le nom du conteneur répond aussi sur edge, et core
- * passerait alors par le réseau partagé, hors du sous-réseau que Stalwart exempte (D-66).
+ * Alias de Stalwart sur le seul réseau groupware : le nom du conteneur répond aussi sur proxy, et core
+ * passerait alors par le réseau de Traefik, hors du sous-réseau que Stalwart exempte (D-66).
  */
 export const STALWART_GROUPWARE_ALIAS = `${internalHost('stalwart')}-groupware`;
 export const STALWART_URL = `http://${STALWART_GROUPWARE_ALIAS}:${String(STALWART_PORT)}`;

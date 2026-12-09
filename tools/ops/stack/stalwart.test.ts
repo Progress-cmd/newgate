@@ -78,8 +78,8 @@ describe('Stalwart service', () => {
 
   it('stays off the storage network; among the app, only core shares groupware', () => {
     expect(compose.networks.groupware).toMatchObject({ internal: true });
-    // edge : Traefik y joint le DAV (D-66).
-    expect(networksOf(service('stalwart'))).toEqual(['db', 'groupware', 'edge']);
+    // proxy : Traefik y joint le DAV (D-66, D-71).
+    expect(networksOf(service('stalwart'))).toEqual(['db', 'groupware', 'proxy']);
     expect(service('stalwart-issuer').networks).toEqual(['groupware']);
     expect(service('stalwart-plan').networks).toEqual(['db']);
     const onGroupware = Object.entries(compose.services)
@@ -89,13 +89,13 @@ describe('Stalwart service', () => {
     expect(onGroupware).toEqual(['core', 'stalwart', 'stalwart-issuer']);
   });
 
-  it('is reached by core over groupware only, never over the shared edge network (D-66)', () => {
-    // Le nom du conteneur répond sur chaque réseau commun, edge compris ; l'alias n'existe que sur
+  it('is reached by core over groupware only, never over the proxy network (D-66)', () => {
+    // Le nom du conteneur répond sur chaque réseau commun, proxy compris ; l'alias n'existe que sur
     // groupware, dont le sous-réseau est fixé pour que Stalwart le reconnaisse.
     expect(service('stalwart').networks).toEqual({
       db: null,
       groupware: { aliases: ['newgate-stalwart-groupware'] },
-      edge: null,
+      proxy: null,
     });
     expect(service('core').environment?.NEWGATE_STALWART_JMAP_URL).toBe(
       'http://newgate-stalwart-groupware:8080',
@@ -147,7 +147,7 @@ describe('Stalwart service', () => {
 
   it('gives core the Stalwart addresses, the dav host and the groupware modules', () => {
     const core = service('core');
-    expect(core.networks).toEqual(['db', 'storage', 'edge', 'groupware']);
+    expect(core.networks).toEqual(['db', 'storage', 'proxy', 'groupware']);
     expect(core.environment).toMatchObject({
       NEWGATE_MODULES: 'tenancy,identity,authz,drive,mail,calendar,contacts',
       NEWGATE_STALWART_JMAP_URL: 'http://newgate-stalwart-groupware:8080',

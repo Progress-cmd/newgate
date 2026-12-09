@@ -30,7 +30,7 @@ function valid(): Record<string, unknown> {
       hstsSeconds: 15552000,
     },
     paths: { data: '/srv/data/newgate', secretsDir: '/srv/secrets' },
-    trustedProxies: ['172.18.0.0/16'],
+    trustedProxies: ['10.213.78.2/32'],
     uid: 1000,
     gid: 1000,
     images: { registry: 'ghcr.io', owner: 'example' },
@@ -100,6 +100,13 @@ describe('instance configuration', () => {
     ]);
   });
 
+  it('trusts only the fixed address of Traefik, never a subnet where web would sit (D-71)', () => {
+    expect(issuesOf({ ...valid(), trustedProxies: ['10.213.78.0/24'] })).toEqual([
+      'trustedProxies.0',
+    ]);
+    expect(issuesOf({ ...valid(), trustedProxies: [] })).toEqual(['trustedProxies']);
+  });
+
   it('requires its own host for CalDAV and CardDAV (D-63), and a memory limit for Stalwart', () => {
     const hosts = { ...(valid().hosts as Record<string, string>) };
     delete hosts.dav;
@@ -166,10 +173,10 @@ describe('instance configuration', () => {
     ).not.toContain('jeton');
   });
 
-  it('trusts only private proxy ranges no wider than /8', () => {
+  it('trusts only private addresses', () => {
     expect(issuesOf({ ...valid(), trustedProxies: ['0.0.0.0/0'] })).toEqual(['trustedProxies.0']);
-    expect(issuesOf({ ...valid(), trustedProxies: ['8.8.8.0/24'] })).toEqual(['trustedProxies.0']);
-    expect(issuesOf({ ...valid(), trustedProxies: ['10.0.0.0/8', '192.168.1.0/24'] })).toEqual([]);
+    expect(issuesOf({ ...valid(), trustedProxies: ['8.8.8.8/32'] })).toEqual(['trustedProxies.0']);
+    expect(issuesOf({ ...valid(), trustedProxies: ['10.0.0.2/32', '192.168.1.2/32'] })).toEqual([]);
   });
 
   it('requires a TLS option with the traefik profile', () => {
