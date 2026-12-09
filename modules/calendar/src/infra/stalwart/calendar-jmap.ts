@@ -2,6 +2,7 @@
 // l'utilisateur posé par mail). Rien ici ne choisit un compte.
 import {
   CAPABILITIES,
+  type JmapCallOptions,
   type MailApi,
   type MailContext,
   StalwartUnavailableError,
@@ -46,7 +47,9 @@ export interface CalendarGateway {
     limit: number,
   ): Promise<JsEvent[]>;
   findByUid(ctx: MailContext, uid: string): Promise<string | undefined>;
-  set(ctx: MailContext, args: Args): Promise<Args>;
+  set(ctx: MailContext, args: Args, opts?: JmapCallOptions): Promise<Args>;
+  /** Objets JSCalendar d'un blob iCalendar ; `null` s'il n'est pas lisible (notParsable). */
+  parse(ctx: MailContext, blobId: string, opts?: JmapCallOptions): Promise<Args[] | null>;
 }
 
 /** Arguments de la réponse attendue ; une erreur JMAP devient StalwartUnavailableError. */
@@ -59,8 +62,8 @@ function responseOf(methodResponses: unknown[], index: number, name: string): Ar
 }
 
 export function createCalendarGateway(mail: Pick<MailApi, 'jmap'>): CalendarGateway {
-  const call = async (ctx: MailContext, calls: unknown[]) =>
-    (await mail.jmap(ctx, 'calendars', USING, calls)).methodResponses;
+  const call = async (ctx: MailContext, calls: unknown[], opts?: JmapCallOptions) =>
+    (await mail.jmap(ctx, 'calendars', USING, calls, opts)).methodResponses;
 
   return {
     async calendars(ctx) {
@@ -109,11 +112,24 @@ export function createCalendarGateway(mail: Pick<MailApi, 'jmap'>): CalendarGate
       return (responseOf(responses, 0, 'CalendarEvent/query').ids as string[])[0];
     },
 
-    async set(ctx, args) {
-      const responses = await call(ctx, [
-        ['CalendarEvent/set', { ...args, sendSchedulingMessages: false }, 's'],
-      ]);
+    async set(ctx, args, opts) {
+      const responses = await call(
+        ctx,
+        [['CalendarEvent/set', { ...args, sendSchedulingMessages: false }, 's']],
+        opts,
+      );
       return responseOf(responses, 0, 'CalendarEvent/set');
+    },
+
+    async parse(ctx, blobId, opts) {
+      const responses = await call(
+        ctx,
+        [['CalendarEvent/parse', { blobIds: [blobId] }, 'p']],
+        opts,
+      );
+      const args = responseOf(responses, 0, 'CalendarEvent/parse');
+      const parsed = (args.parsed as Record<string, Args[]> | null | undefined)?.[blobId];
+      return parsed ?? null;
     },
   };
 }

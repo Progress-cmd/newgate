@@ -21,4 +21,17 @@ export {
   ReadOnlyRecurrenceError,
 } from './domain/event.ts';
 export { InvalidTimeZoneError, NonexistentLocalTimeError } from './domain/time.ts';
-export { CALENDAR_WRITES_PER_MINUTE, registerCalendarRoutes } from './http/routes.ts';
+export {
+  CALENDAR_IMPORTS_PER_HOUR,
+  CALENDAR_WRITES_PER_MINUTE,
+  registerCalendarRoutes,
+} from './http/routes.ts';
+export {
+  type CalendarImporter,
+  createCalendarImporter,
+  IMPORT_MAX_BYTES,
+  IMPORT_MAX_EVENTS,
+  type ImportResult,
+  ImportTooLargeError,
+  MalformedImportError,
+} from './application/import.ts';

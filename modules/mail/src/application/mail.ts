@@ -13,7 +13,7 @@ import {
 import { ACCOUNT_PROVISIONED } from '../events.ts';
 import * as accounts from '../infra/accounts.ts';
 import { createPerAccount } from '../infra/per-account.ts';
-import type { JmapClient } from '../infra/jmap-client.ts';
+import type { JmapCallOptions, JmapClient } from '../infra/jmap-client.ts';
 import type { TokenIssuer } from '../infra/token-issuer.ts';
 
 export const MAIL_MODULE = 'mail';
@@ -43,7 +43,7 @@ export interface MailApi {
     scope: MailScope,
     using: readonly string[],
     methodCalls: readonly unknown[],
-    opts?: { timeoutMs?: number },
+    opts?: JmapCallOptions,
   ): Promise<{ methodResponses: unknown[] }>;
   /** Envoie un contenu (import) d'au plus `maxBytes` octets ; rend son blobId JMAP. */
   uploadBlob(

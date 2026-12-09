@@ -15,13 +15,20 @@ export interface JmapSession {
   primaryAccounts: Record<string, string>;
 }
 
+export interface JmapCallOptions {
+  /** Délai de la requête (5 s par défaut, 30 s pour un import, D-60). */
+  timeoutMs?: number;
+  /** Taille maximale de la réponse (5 Mio par défaut ; plus pour le `parse` d'un import, D-64). */
+  maxResponseBytes?: number;
+}
+
 export interface JmapClient {
   session(token: string): Promise<JmapSession>;
   call(
     token: string,
     using: readonly string[],
     methodCalls: readonly unknown[],
-    opts?: { timeoutMs?: number },
+    opts?: JmapCallOptions,
   ): Promise<{ methodResponses: unknown[] }>;
   /** Envoie un contenu d'au plus `maxBytes` octets (lu en entier avant l'envoi). */
   upload(
@@ -77,6 +84,7 @@ export function createJmapClient(opts: { baseUrl: string; fetch?: typeof fetch }
     token: string,
     init: { method: string; body?: Uint8Array | string; type?: string },
     timeoutMs = DEFAULT_TIMEOUT_MS,
+    maxResponseBytes = MAX_RESPONSE_BYTES,
   ): Promise<unknown> {
     let response: Response;
     try {
@@ -103,7 +111,7 @@ export function createJmapClient(opts: { baseUrl: string; fetch?: typeof fetch }
         ? new Uint8Array()
         : await readLimited(
             response.body,
-            MAX_RESPONSE_BYTES,
+            maxResponseBytes,
             () => new StalwartResponseTooLargeError(),
           );
     try {
@@ -134,6 +142,7 @@ export function createJmapClient(opts: { baseUrl: string; fetch?: typeof fetch }
           body: JSON.stringify({ using, methodCalls }),
         },
         callOpts.timeoutMs,
+        callOpts.maxResponseBytes,
       )) as { methodResponses?: unknown };
       if (!Array.isArray(body.methodResponses)) {
         throw new StalwartUnavailableError('réponse sans methodResponses');

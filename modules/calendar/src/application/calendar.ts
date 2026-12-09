@@ -19,6 +19,7 @@ import {
 } from '../domain/event.ts';
 import { LOCAL_DATE, LOCAL_DATE_TIME, localToUtc, validTimeZone } from '../domain/time.ts';
 import { createCalendarGateway } from '../infra/stalwart/calendar-jmap.ts';
+import { type CalendarImporter, createCalendarImporter } from './import.ts';
 
 export const CALENDAR_MODULE = 'calendar';
 
@@ -51,7 +52,7 @@ export interface OccurrenceQuery {
   calendarIds?: readonly string[];
 }
 
-export interface CalendarApi {
+export interface CalendarApi extends CalendarImporter {
   listCalendars(ctx: MailContext): Promise<CalendarView[]>;
   listOccurrences(
     ctx: MailContext,
@@ -87,8 +88,11 @@ function window(query: OccurrenceQuery): { after: string; before: string; timeZo
 const startOf = (o: Occurrence) => asLocal(o.start);
 const endOf = (o: Occurrence) => asLocal(o.end);
 
-export function createCalendarModule(deps: { mail: Pick<MailApi, 'jmap'> }): CalendarApi {
+export function createCalendarModule(deps: {
+  mail: Pick<MailApi, 'jmap' | 'uploadBlob'>;
+}): CalendarApi {
   const gateway = createCalendarGateway(deps.mail);
+  const importer = createCalendarImporter(deps);
 
   async function load(ctx: MailContext, id: string) {
     const [js] = await gateway.events(ctx, [id]);
@@ -101,6 +105,8 @@ export function createCalendarModule(deps: { mail: Pick<MailApi, 'jmap'> }): Cal
   }
 
   return {
+    importIcs: (ctx, body, calendarId) => importer.importIcs(ctx, body, calendarId),
+
     async listCalendars(ctx) {
       const list = await gateway.calendars(ctx);
       return list.map((c) => ({

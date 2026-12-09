@@ -60,6 +60,13 @@ describe('createJmapClient', () => {
     await expect(client.call('tok', [], [['x', {}, 'c']])).rejects.toBeInstanceOf(
       StalwartResponseTooLargeError,
     );
+    // Un import (D-64) peut relever la limite pour la réponse de CalendarEvent/parse.
+    const { fetch: again } = fakeFetch(() => new Response(big));
+    const importer = createJmapClient({ baseUrl: BASE, fetch: again });
+    const parsed = await importer.call('tok', [], [['x', {}, 'c']], {
+      maxResponseBytes: 8 * 2 ** 20,
+    });
+    expect(parsed.methodResponses).toHaveLength(1);
   });
 
   it('reports Stalwart errors and network failures as unavailable, without the body', async () => {

@@ -5,6 +5,7 @@ import { type IdentityApi, resolveAccount } from '@newgate/module-identity';
 import {
   AccountConflictError,
   AccountDisabledError,
+  BlobTooLargeError,
   type MailContext,
   NotFoundError,
   StalwartResponseTooLargeError,
@@ -23,6 +24,11 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z, ZodError } from 'zod';
 import { type CalendarApi, InvalidWindowError } from '../application/calendar.ts';
 import {
+  IMPORT_MAX_BYTES,
+  ImportTooLargeError,
+  MalformedImportError,
+} from '../application/import.ts';
+import {
   EndBeforeStartError,
   eventChanges,
   eventInput,
@@ -32,6 +38,8 @@ import { InvalidTimeZoneError, NonexistentLocalTimeError } from '../domain/time.
 
 /** Écritures par utilisateur et par minute (D-51, contraintes globales du plan 2.1). */
 export const CALENDAR_WRITES_PER_MINUTE = 300;
+/** Imports par utilisateur et par heure (D-64). */
+export const CALENDAR_IMPORTS_PER_HOUR = 10;
 
 function toProblem(error: unknown): unknown {
   const problem = (status: number, slug: string, title: string) =>
@@ -49,13 +57,30 @@ function toProblem(error: unknown): unknown {
   if (error instanceof InvalidTimeZoneError) {
     return problem(422, 'invalid-time-zone', 'Fuseau horaire inconnu');
   }
+  if (error instanceof ImportTooLargeError || error instanceof BlobTooLargeError) {
+    return problem(
+      413,
+      'import-too-large',
+      'Fichier trop volumineux (10 Mio et 5 000 éléments au plus)',
+    );
+  }
+  if (error instanceof MalformedImportError) {
+    return problem(422, 'malformed-file', 'Fichier illisible');
+  }
   if (error instanceof InvalidWindowError) {
     return problem(400, 'invalid-window', 'Période invalide (62 jours au plus)');
   }
   if (error instanceof AccountDisabledError || error instanceof AccountConflictError) {
     return problem(403, 'account-disabled', 'Agenda et contacts désactivés pour ce compte');
   }
-  if (error instanceof StalwartUnavailableError || error instanceof StalwartResponseTooLargeError) {
+  if (error instanceof StalwartResponseTooLargeError) {
+    return problem(
+      413,
+      'import-too-large',
+      'Fichier trop volumineux (10 Mio et 5 000 éléments au plus)',
+    );
+  }
+  if (error instanceof StalwartUnavailableError) {
     return new ProblemError({
       status: 503,
       slug: 'unavailable',
@@ -99,6 +124,11 @@ const eventView = z.object({
   location: z.string().nullable(),
   description: z.string().nullable(),
   recurring: z.boolean(),
+});
+const importResult = z.object({
+  created: z.number().int(),
+  skipped: z.number().int(),
+  failed: z.array(z.object({ uid: z.string().optional(), reason: z.string() })),
 });
 const occurrencesQuery = z
   .object({
@@ -256,4 +286,45 @@ export function registerCalendarRoutes(
       return reply.status(204).send();
     },
   );
+
+  // Seule route de l'agenda à corps iCalendar : l'analyseur n'existe que dans ce contexte (415 ailleurs).
+  app.register((scope, _opts, done) => {
+    scope.addContentTypeParser(
+      'text/calendar',
+      { parseAs: 'buffer', bodyLimit: IMPORT_MAX_BYTES },
+      (_request, body, next) => {
+        next(null, body);
+      },
+    );
+    scope.withTypeProvider<ZodTypeProvider>().post(
+      '/calendar/imports',
+      {
+        preHandler: userRateLimit(app, {
+          name: 'calendar-imports',
+          perHour: CALENDAR_IMPORTS_PER_HOUR,
+        }),
+        bodyLimit: IMPORT_MAX_BYTES,
+        schema: {
+          tags,
+          operationId: 'importCalendar',
+          summary: 'Importer un fichier .ics (text/calendar) sans doublon ni invitation',
+          querystring: z.object({ calendarId: id.optional() }).strict(),
+          response: { 200: importResult },
+        },
+      },
+      async (request) => {
+        const ctx = await who(request);
+        if (!Buffer.isBuffer(request.body)) {
+          throw new ProblemError({
+            status: 415,
+            slug: 'unsupported-media-type',
+            title: 'Type de contenu non pris en charge',
+          });
+        }
+        const body = new Uint8Array(request.body);
+        return run(() => calendar.importIcs(ctx, body, request.query.calendarId));
+      },
+    );
+    done();
+  });
 }

@@ -189,3 +189,58 @@ describe('calendar routes', () => {
     expect(g.logLines.join('\n')).not.toContain(secret);
   });
 });
+
+describe('calendar import route', () => {
+  const ics = (events: string) =>
+    `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//NewGate//test//FR\r\n${events}END:VCALENDAR\r\n`;
+  const vevent = (uid: string) =>
+    `BEGIN:VEVENT\r\nUID:${uid}\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270301T100000Z\r\nDTEND:20270301T110000Z\r\nSUMMARY:Importé\r\nEND:VEVENT\r\n`;
+
+  async function send(who: Who, body: string | Buffer, type = 'text/calendar', query = '') {
+    const res = await g.app.inject({
+      method: 'POST',
+      url: `/api/v1/calendar/imports${query}`,
+      headers: { authorization: `Bearer ${await g.token(who)}`, 'content-type': type },
+      payload: body,
+    });
+    const json = res.headers['content-type']?.toString().includes('json')
+      ? (JSON.parse(res.body) as Record<string, unknown>)
+      : {};
+    return { status: res.statusCode, json };
+  }
+
+  it('imports a text/calendar body and reports created, skipped and failed', async () => {
+    const dora = g.person(g.tenants.acme, 'dora@acme.test');
+    const file = ics(vevent('route-1') + vevent('route-2'));
+    expect(await send(dora, file)).toEqual({
+      status: 200,
+      json: { created: 2, skipped: 0, failed: [] },
+    });
+    expect((await send(dora, file)).json).toEqual({ created: 0, skipped: 2, failed: [] });
+    expect((await send(dora, file, 'text/calendar', '?calendarId=zz')).status).toBe(404);
+  });
+
+  it('refuses what is too large, unreadable or of another type', async () => {
+    const erin = g.person(g.tenants.acme, 'erin@acme.test');
+    const tooBig = await send(erin, Buffer.alloc(10 * 2 ** 20 + 1, 'a'));
+    expect(tooBig.status).toBe(413);
+    const many = ics(Array.from({ length: 5001 }, (_, i) => vevent(`m${String(i)}`)).join(''));
+    expect(await send(erin, many)).toMatchObject({
+      status: 413,
+      json: { type: '/problems/import-too-large' },
+    });
+    expect(await send(erin, 'not a calendar')).toMatchObject({
+      status: 422,
+      json: { type: '/problems/malformed-file' },
+    });
+    expect((await send(erin, Buffer.from('PK\u0003\u0004'), 'application/zip')).status).toBe(415);
+  });
+
+  it('allows 10 imports per hour and per user, then 429', async () => {
+    const fred = g.person(g.tenants.globex, 'fred@globex.test');
+    for (let i = 0; i < 10; i += 1) {
+      expect((await send(fred, ics(vevent(`h${String(i)}`)))).status).toBe(200);
+    }
+    expect((await send(fred, ics(vevent('h10')))).status).toBe(429);
+  });
+});

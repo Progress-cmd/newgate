@@ -1,95 +1,43 @@
 // Module calendar contre un vrai Stalwart (D-58, D-65, D-67) : fuseaux, corpus, récurrences,
 // correctif minimal vérifié par CalDAV, isolation entre comptes.
-import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import {
-  createJmapClient,
-  createMailModule,
-  createTokenIssuer,
-  MAIL_MIGRATIONS_DIR,
-  type MailApi,
-  type MailContext,
-  NotFoundError,
-  type TokenIssuer,
-} from '@newgate/module-mail';
+import { type MailContext, NotFoundError } from '@newgate/module-mail';
 import { newId, parseTenantId } from '@newgate/platform';
-import { startModuleTestDatabase, type ModuleTestDatabase } from '@newgate/platform/testing';
-import {
-  createTestIssuer,
-  startStalwartTestServer,
-  type StalwartTestServer,
-  type TestIssuer,
-} from '@newgate/testing';
-import { exportJWK, generateKeyPair } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  type CalendarApi,
-  createCalendarModule,
   EndBeforeStartError,
   InvalidTimeZoneError,
   InvalidWindowError,
   NonexistentLocalTimeError,
   ReadOnlyRecurrenceError,
 } from '../src/index.ts';
+import { type CalendarFixture, corpus, startCalendarFixture, streamOf } from './support.ts';
 
-let mdb: ModuleTestDatabase;
-let stalwart: StalwartTestServer;
-let issuer: TestIssuer;
-let tokens: TokenIssuer;
-let mail: MailApi;
-let calendar: CalendarApi;
-
-const tenantA = parseTenantId(newId());
-const user = (tenantId = tenantA): MailContext => ({ tenantId, userId: newId() });
-
+let f: CalendarFixture;
 beforeAll(async () => {
-  const { privateKey } = await generateKeyPair('ES256', { extractable: true });
-  const jwk = { ...(await exportJWK(privateKey)), kid: 'calendar-test' };
-  issuer = await createTestIssuer({ privateKey: jwk });
-  [mdb, stalwart] = await Promise.all([
-    startModuleTestDatabase({ modules: [{ module: 'mail', migrationsDir: MAIL_MIGRATIONS_DIR }] }),
-    startStalwartTestServer({ issuer }),
-  ]);
-  tokens = createTokenIssuer({
-    issuerUrl: issuer.url,
-    accountDomain: stalwart.technicalDomain,
-    privateKey: jwk,
-  });
-  mail = createMailModule({
-    db: mdb.open('mail'),
-    tokens,
-    jmap: createJmapClient({ baseUrl: stalwart.baseUrl }),
-    accountDomain: stalwart.technicalDomain,
-    davUrl: 'https://dav.example.test',
-  });
-  calendar = createCalendarModule({ mail });
+  f = await startCalendarFixture();
 });
-
 afterAll(async () => {
-  await Promise.all([mdb.close(), stalwart.stop()]);
-  await issuer.stop();
+  await f.close();
 });
-
-const corpus = (file: string) =>
-  readFileSync(new URL(`../../../tools/compat/calendar/${file}`, import.meta.url), 'utf8');
+const user = (tenantId?: Parameters<CalendarFixture['user']>[0]) => f.user(tenantId);
 
 /** Import du corpus comme le fera la tâche 8 : blob, CalendarEvent/parse, puis /set. */
 async function importIcs(ctx: MailContext, ics: string): Promise<void> {
-  const bytes = new TextEncoder().encode(ics);
-  const body = new ReadableStream<Uint8Array>({
-    start(c) {
-      c.enqueue(bytes);
-      c.close();
-    },
-  });
-  const { blobId } = await mail.uploadBlob(ctx, 'calendars', body, 'text/calendar', 1_000_000);
+  const { blobId } = await f.mail.uploadBlob(
+    ctx,
+    'calendars',
+    streamOf(ics),
+    'text/calendar',
+    1_000_000,
+  );
   const using = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:calendars'];
-  const parsed = await mail.jmap(ctx, 'calendars', using, [
+  const parsed = await f.mail.jmap(ctx, 'calendars', using, [
     ['CalendarEvent/parse', { blobIds: [blobId] }, 'p'],
   ]);
   const events = (parsed.methodResponses[0] as [string, { parsed: Record<string, object[]> }])[1]
     .parsed[blobId];
-  const [cal] = await calendar.listCalendars(ctx);
+  const [cal] = await f.calendar.listCalendars(ctx);
   const create = Object.fromEntries(
     (events ?? []).map((event, i) => {
       // `method` (METHOD:PUBLISH) est immuable pour /set (fait 5).
@@ -97,17 +45,17 @@ async function importIcs(ctx: MailContext, ics: string): Promise<void> {
       return [`i${String(i)}`, { ...rest, calendarIds: { [cal?.id ?? '']: true } }];
     }),
   );
-  const set = await mail.jmap(ctx, 'calendars', using, [['CalendarEvent/set', { create }, 's']]);
+  const set = await f.mail.jmap(ctx, 'calendars', using, [['CalendarEvent/set', { create }, 's']]);
   const result = (set.methodResponses[0] as [string, { notCreated?: unknown }])[1];
   expect(result.notCreated ?? null).toBeNull();
 }
 
 async function dav(ctx: MailContext, method: string, path: string, body?: string) {
-  const { accountName } = await mail.ensureAccount(ctx);
-  const response = await fetch(`${stalwart.baseUrl}${path}`, {
+  const { accountName } = await f.mail.ensureAccount(ctx);
+  const response = await fetch(`${f.stalwart.baseUrl}${path}`, {
     method,
     headers: {
-      authorization: `Bearer ${await tokens.sign(accountName, ['calendars'])}`,
+      authorization: `Bearer ${await f.tokens.sign(accountName, ['calendars'])}`,
       'content-type': 'text/calendar; charset=utf-8',
     },
     ...(body === undefined ? {} : { body }),
@@ -116,7 +64,7 @@ async function dav(ctx: MailContext, method: string, path: string, body?: string
 }
 
 const calPath = async (ctx: MailContext, name: string) =>
-  `/dav/cal/${encodeURIComponent((await mail.ensureAccount(ctx)).accountName)}/default/${name}`;
+  `/dav/cal/${encodeURIComponent((await f.mail.ensureAccount(ctx)).accountName)}/default/${name}`;
 
 const event = (over: Record<string, unknown> = {}) => ({
   title: 'Réunion',
@@ -129,14 +77,14 @@ const event = (over: Record<string, unknown> = {}) => ({
 
 describe('calendar times', () => {
   it('lists the default calendar', async () => {
-    expect(await calendar.listCalendars(user())).toEqual([
+    expect(await f.calendar.listCalendars(user())).toEqual([
       { id: expect.any(String) as string, name: 'Agenda', color: null, isDefault: true },
     ]);
   });
 
   it('keeps 10:00–11:00 in Paris on 28 March 2027, read back and in the occurrences', async () => {
     const ctx = user();
-    const { event: created, created: isNew } = await calendar.createEvent(ctx, event());
+    const { event: created, created: isNew } = await f.calendar.createEvent(ctx, event());
     expect(isNew).toBe(true);
     expect(created).toMatchObject({
       start: '2027-03-28T10:00:00',
@@ -145,7 +93,7 @@ describe('calendar times', () => {
       allDay: false,
       recurring: false,
     });
-    const { items } = await calendar.listOccurrences(ctx, {
+    const { items } = await f.calendar.listOccurrences(ctx, {
       from: '2027-03-28',
       to: '2027-03-29',
       timeZone: 'Europe/Paris',
@@ -157,11 +105,11 @@ describe('calendar times', () => {
 
   it('shows 9:00 in New York on 16 March 2027 at 14:00 in Paris', async () => {
     const ctx = user();
-    await calendar.createEvent(
+    await f.calendar.createEvent(
       ctx,
       event({ start: '2027-03-16T09:00', end: '2027-03-16T10:00', timeZone: 'America/New_York' }),
     );
-    const { items } = await calendar.listOccurrences(ctx, {
+    const { items } = await f.calendar.listOccurrences(ctx, {
       from: '2027-03-16',
       to: '2027-03-17',
       timeZone: 'Europe/Paris',
@@ -171,12 +119,12 @@ describe('calendar times', () => {
 
   it('keeps the all-day event of 15 January 2027 on that day in Los Angeles and Auckland', async () => {
     const ctx = user();
-    await calendar.createEvent(
+    await f.calendar.createEvent(
       ctx,
       event({ start: '2027-01-15', end: '2027-01-16', allDay: true }),
     );
     for (const timeZone of ['America/Los_Angeles', 'Pacific/Auckland']) {
-      const { items } = await calendar.listOccurrences(ctx, {
+      const { items } = await f.calendar.listOccurrences(ctx, {
         from: '2027-01-15',
         to: '2027-01-16',
         timeZone,
@@ -184,7 +132,7 @@ describe('calendar times', () => {
       expect(items, timeZone).toEqual([
         expect.objectContaining({ start: '2027-01-15', end: '2027-01-16', allDay: true }),
       ]);
-      const dayAfter = await calendar.listOccurrences(ctx, {
+      const dayAfter = await f.calendar.listOccurrences(ctx, {
         from: '2027-01-16',
         to: '2027-01-17',
         timeZone,
@@ -196,24 +144,28 @@ describe('calendar times', () => {
   it('refuses a missing local time, an end before the start, a bad zone or window', async () => {
     const ctx = user();
     await expect(
-      calendar.createEvent(ctx, event({ start: '2027-03-28T02:30', end: '2027-03-28T03:30' })),
+      f.calendar.createEvent(ctx, event({ start: '2027-03-28T02:30', end: '2027-03-28T03:30' })),
     ).rejects.toBeInstanceOf(NonexistentLocalTimeError);
     await expect(
-      calendar.createEvent(ctx, event({ end: '2027-03-28T09:00' })),
+      f.calendar.createEvent(ctx, event({ end: '2027-03-28T09:00' })),
     ).rejects.toBeInstanceOf(EndBeforeStartError);
     await expect(
-      calendar.listOccurrences(ctx, { from: '2027-01-01', to: '2027-01-02', timeZone: 'Nowhere' }),
+      f.calendar.listOccurrences(ctx, {
+        from: '2027-01-01',
+        to: '2027-01-02',
+        timeZone: 'Nowhere',
+      }),
     ).rejects.toBeInstanceOf(InvalidTimeZoneError);
     await expect(
-      calendar.listOccurrences(ctx, { from: '2027-01-01', to: '2027-03-05', timeZone: 'UTC' }),
+      f.calendar.listOccurrences(ctx, { from: '2027-01-01', to: '2027-03-05', timeZone: 'UTC' }),
     ).rejects.toBeInstanceOf(InvalidWindowError);
   });
 
   it('replays a creation with the same uid without a duplicate', async () => {
     const ctx = user();
     const uid = `${randomUUID()}@newgate.test`;
-    const first = await calendar.createEvent(ctx, event({ uid }));
-    const second = await calendar.createEvent(ctx, event({ uid, title: 'Autre' }));
+    const first = await f.calendar.createEvent(ctx, event({ uid }));
+    const second = await f.calendar.createEvent(ctx, event({ uid, title: 'Autre' }));
     expect(second).toEqual({ event: first.event, created: false });
   });
 });
@@ -229,13 +181,13 @@ describe('calendar edits', () => {
     const path = await calPath(ctx, 'single');
     expect((await dav(ctx, 'PUT', path, single)).status).toBe(201);
     const before = (await dav(ctx, 'GET', path)).text;
-    const { items } = await calendar.listOccurrences(ctx, {
+    const { items } = await f.calendar.listOccurrences(ctx, {
       from: '2027-03-10',
       to: '2027-03-11',
       timeZone: 'America/New_York',
     });
     expect(items).toHaveLength(1);
-    const updated = await calendar.updateEvent(ctx, items[0]?.eventId ?? '', {
+    const updated = await f.calendar.updateEvent(ctx, items[0]?.eventId ?? '', {
       title: 'Appel modifié',
     });
     expect(updated.title).toBe('Appel modifié');
@@ -256,8 +208,8 @@ describe('calendar edits', () => {
 
   it('moves and then deletes a single event', async () => {
     const ctx = user();
-    const { event: created } = await calendar.createEvent(ctx, event());
-    const moved = await calendar.updateEvent(ctx, created.id, {
+    const { event: created } = await f.calendar.createEvent(ctx, event());
+    const moved = await f.calendar.updateEvent(ctx, created.id, {
       start: '2027-03-28T14:00',
       end: '2027-03-28T16:30',
       location: 'Salle 2',
@@ -267,8 +219,8 @@ describe('calendar edits', () => {
       end: '2027-03-28T16:30:00',
       location: 'Salle 2',
     });
-    await calendar.deleteEvent(ctx, created.id);
-    await expect(calendar.getEvent(ctx, created.id)).rejects.toBeInstanceOf(NotFoundError);
+    await f.calendar.deleteEvent(ctx, created.id);
+    await expect(f.calendar.getEvent(ctx, created.id)).rejects.toBeInstanceOf(NotFoundError);
   });
 });
 
@@ -276,7 +228,7 @@ describe('calendar recurrences', () => {
   it('shows a moved occurrence at its new time and skips an excluded one', async () => {
     const ctx = user();
     await importIcs(ctx, corpus('google.ics'));
-    const { items } = await calendar.listOccurrences(ctx, {
+    const { items } = await f.calendar.listOccurrences(ctx, {
       from: '2027-01-04',
       to: '2027-01-26',
       timeZone: 'Europe/Paris',
@@ -294,26 +246,26 @@ describe('calendar recurrences', () => {
   it('keeps a series and its instances read-only (409 read-only-recurrence)', async () => {
     const ctx = user();
     await importIcs(ctx, corpus('google.ics'));
-    const { items } = await calendar.listOccurrences(ctx, {
+    const { items } = await f.calendar.listOccurrences(ctx, {
       from: '2027-01-04',
       to: '2027-01-05',
       timeZone: 'Europe/Paris',
     });
     const [first] = items;
     if (first === undefined) throw new Error('aucune occurrence');
-    expect((await calendar.getEvent(ctx, first.eventId)).recurring).toBe(true);
+    expect((await f.calendar.getEvent(ctx, first.eventId)).recurring).toBe(true);
     for (const id of [first.eventId, first.occurrenceId]) {
-      await expect(calendar.updateEvent(ctx, id, { title: 'x' })).rejects.toBeInstanceOf(
+      await expect(f.calendar.updateEvent(ctx, id, { title: 'x' })).rejects.toBeInstanceOf(
         ReadOnlyRecurrenceError,
       );
-      await expect(calendar.deleteEvent(ctx, id)).rejects.toBeInstanceOf(ReadOnlyRecurrenceError);
+      await expect(f.calendar.deleteEvent(ctx, id)).rejects.toBeInstanceOf(ReadOnlyRecurrenceError);
     }
   });
 
   it('shows a yearly all-day birthday until 2030', async () => {
     const ctx = user();
     await importIcs(ctx, corpus('google.ics'));
-    const { items } = await calendar.listOccurrences(ctx, {
+    const { items } = await f.calendar.listOccurrences(ctx, {
       from: '2030-03-01',
       to: '2030-04-01',
       timeZone: 'Pacific/Auckland',
@@ -333,20 +285,20 @@ describe('calendar recurrences', () => {
 describe('calendar isolation', () => {
   it('answers NotFoundError to Bob (other tenant) and Carol (same tenant) for Alice’s event', async () => {
     const alice = user();
-    const { event: created } = await calendar.createEvent(alice, event());
+    const { event: created } = await f.calendar.createEvent(alice, event());
     for (const other of [user(parseTenantId(newId())), user()]) {
-      await expect(calendar.getEvent(other, created.id)).rejects.toBeInstanceOf(NotFoundError);
-      await expect(calendar.updateEvent(other, created.id, { title: 'x' })).rejects.toBeInstanceOf(
-        NotFoundError,
-      );
-      await expect(calendar.deleteEvent(other, created.id)).rejects.toBeInstanceOf(NotFoundError);
-      const { items } = await calendar.listOccurrences(other, {
+      await expect(f.calendar.getEvent(other, created.id)).rejects.toBeInstanceOf(NotFoundError);
+      await expect(
+        f.calendar.updateEvent(other, created.id, { title: 'x' }),
+      ).rejects.toBeInstanceOf(NotFoundError);
+      await expect(f.calendar.deleteEvent(other, created.id)).rejects.toBeInstanceOf(NotFoundError);
+      const { items } = await f.calendar.listOccurrences(other, {
         from: '2027-03-28',
         to: '2027-03-29',
         timeZone: 'Europe/Paris',
       });
       expect(items).toEqual([]);
     }
-    expect((await calendar.getEvent(alice, created.id)).title).toBe('Réunion');
+    expect((await f.calendar.getEvent(alice, created.id)).title).toBe('Réunion');
   });
 });
