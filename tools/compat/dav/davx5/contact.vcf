@@ -1,0 +1,20 @@
+BEGIN:VCARD
+VERSION:3.0
+PRODID:+//IDN bitfire.at//DAVx5/4.4.3.2-ose ez-vcard/0.12.1
+UID:{{UID}}
+FN:Ange Morel {{RUN}}
+N:Morel {{RUN}};Ange;;;
+NICKNAME:Gégé
+ORG:Atelier Morel
+TITLE:Ébéniste
+TEL;TYPE=cell:+33 6 98 76 54 32
+EMAIL;TYPE=home:ange.morel@example.org
+ADR;TYPE=home:;;12 rue des Lilas;Lyon;;69003;France
+BDAY:1984-03-07
+CATEGORIES:Clients,Lyon
+X-PHONETIC-FIRST-NAME:Anj
+IMPP:xmpp:ange@example.org
+URL:https://example.org/ange
+NOTE:Rencontré au salon du meuble
+REV:20261201T101500Z
+END:VCARD

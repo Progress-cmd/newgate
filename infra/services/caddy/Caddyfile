@@ -114,7 +114,7 @@ s3.newgate.localhost {
 dav.newgate.localhost {
 	import security_headers
 
-	@dav path /dav/cal/* /dav/card/* /dav/pal/* /.well-known/caldav /.well-known/carddav
+	@dav path /dav/cal /dav/card /dav/pal /dav/cal/* /dav/card/* /dav/pal/* /.well-known/caldav /.well-known/carddav
 	handle @dav {
 		request_body {
 			max_size 10485760

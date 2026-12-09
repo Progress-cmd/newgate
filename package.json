@@ -31,6 +31,7 @@
     "dev:infra": "tsx tools/devstack/stalwart-up.ts prepare && docker compose -f infra/compose/dev.yml up -d --wait && pnpm db:bootstrap && pnpm db:migrate && tsx tools/devstack/export-ca.ts && pnpm db:seed && tsx tools/devstack/stalwart-up.ts up",
     "dev:infra:down": "docker compose -f infra/compose/dev.yml --profile stalwart down",
     "dev:infra:check": "tsx tools/devstack/smoke.ts",
+    "dav:sync": "pnpm --filter @newgate/tools exec vitest run --config compat/dav/vitest.config.ts",
     "dev:core": "tsx tools/devstack/run-app.ts core",
     "dev:worker": "tsx tools/devstack/run-app.ts worker",
     "dev:web": "pnpm --filter @newgate/web dev",

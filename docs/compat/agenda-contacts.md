@@ -1,0 +1,45 @@
+# Compatibilité de l'agenda et des contacts (CalDAV, CardDAV)
+
+Grille de la phase 2.1 (D-67). Les clients se connectent à l'hôte `dav.<domaine>` avec un **mot de passe d'application** créé dans la page « Synchronisation » (D-62). L'identifiant est technique (`<userId>@<domaine technique>`, E6).
+
+## Client scripté (`pnpm dav:sync`, en CI)
+
+`tools/compat/dav/sync.int.test.ts` : `tsdav` 2.5.2 contre la pile de dev, à chaque PR (tâche `e2e`). Si l'un de ces cas casse, la CI est rouge.
+
+| Cas | Attendu |
+|---|---|
+| Découverte depuis l'hôte `dav` seul | `/.well-known/caldav` puis `/dav/cal` : principal (`/dav/pal/…`), maison de l'agenda et du carnet |
+| Découverte depuis l'hôte de l'appli | `/.well-known/caldav` renvoyé (301) vers l'hôte `dav` |
+| `sync-collection` | Jeton, puis l'événement créé par l'API apparaît, avec un nouveau jeton |
+| Événement créé dans le web | Lu en CalDAV, fuseau compris (`DTSTART;TZID=Europe/Paris`) |
+| Événement écrit en CalDAV | Visible dans le web à la bonne heure locale |
+| Contact en vCard 3.0, puis en 4.0 (`TEL` en URI `tel:`) | Visible dans le web, modifié dans le web, relu en CardDAV |
+| Contact créé dans le web | Lu en CardDAV |
+| Charge au format DAVx⁵, modifiée dans le web | Rien de ce que l'interface ignore n'est perdu : `CLASS`, `STATUS`, `CATEGORIES`, `VALARM`, `NICKNAME`, `TITLE`, `BDAY`, `IMPP`, `URL`, `X-PHONETIC-FIRST-NAME`, adresse |
+| Mot de passe de Bob sur les collections d'Alice | 403 ou 404 |
+| Mot de passe révoqué | 401 immédiatement |
+
+Les charges « DAVx⁵ » (`tools/compat/dav/davx5/`) sont écrites dans le format de DAVx⁵ 4.4 (ez-vcard, ical4android). Elles seront remplacées par une capture réelle lors de la recette sur le téléphone.
+
+Points relevés par ce client :
+
+- Stalwart renvoie `/.well-known/caldav` vers `/dav/cal`, **sans barre finale**. La liste blanche du proxy accepte donc aussi `/dav/cal`, `/dav/card` et `/dav/pal` exactement. Sinon, la découverte échoue (404) chez tout client qui suit la redirection.
+- Ce qui est créé par l'API (JMAP) porte un nom de ressource sans extension (`…/default/sU8yi9N0Nv`). Les RFC 4791 et 6352 laissent ce nom libre, et DAVx⁵ comme Thunderbird ne regardent pas l'extension. En revanche, `tsdav` filtre par défaut sur `.ics` : le test lui passe un `urlFilter` neutre.
+
+## Clients réels (recette manuelle)
+
+À remplir à la main. Pour Thunderbird, on peut le faire en local contre la pile de dev, une fois sa CA importée (`infra/compose/.local/caddy-root.crt`). Pour DAVx⁵, la recette se fait sur le téléphone de Francis, après la mise en service de l'instance (tâche 14).
+
+| Client | Version | Découverte | Agenda : lecture | Agenda : écriture | Contacts : lecture | Contacts : écriture | Révocation | Date | Remarques |
+|---|---|---|---|---|---|---|---|---|---|
+| DAVx⁵ (Android) | | | | | | | | | |
+| Thunderbird | 161.0 | | | | | | | | |
+| iOS (Calendrier, Contacts) | | | | | | | | | Pas d'appareil disponible |
+
+Pour chaque client :
+
+1. Créer un mot de passe d'application nommé d'après le client.
+2. Ajouter le compte avec l'adresse du serveur et l'identifiant affichés dans la page.
+3. Créer un événement et un contact des deux côtés, puis les modifier et les supprimer.
+4. Vérifier que les propriétés propres au client (rappels, catégories, photo) survivent à une modification dans le web.
+5. Révoquer le mot de passe : la synchronisation suivante échoue.

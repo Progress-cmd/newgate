@@ -185,6 +185,10 @@ describe('davProbes', () => {
     expect(expected('/admin')).toBe(404);
     expect(expected('/dav/cal/%2e%2e/%2e%2e/jmap/session')).toBe(404);
     expect(expected('/dav/cal/')).toBe(401);
+    // Stalwart renvoie /.well-known/caldav vers /dav/cal, sans barre finale : DAVx⁵ et tsdav la suivent.
+    expect(expected('/dav/cal')).toBe(401);
+    expect(expected('/dav/card')).toBe(401);
+    expect(expected('/dav/calendar')).toBe(404);
     expect(
       probes.find((p) => p.url === 'https://newgate.localhost/.well-known/caldav')?.expect,
     ).toBe(301);

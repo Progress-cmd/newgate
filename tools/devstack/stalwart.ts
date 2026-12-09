@@ -33,6 +33,10 @@ export const DEV_STALWART = {
  * (D-63). Une entrée finie par `/` couvre tout le sous-arbre. Même liste pour Traefik (tâche 13).
  */
 export const DAV_PATHS = [
+  // Racines sans barre finale : Stalwart renvoie /.well-known/caldav vers /dav/cal.
+  '/dav/cal',
+  '/dav/card',
+  '/dav/pal',
   '/dav/cal/',
   '/dav/card/',
   '/dav/pal/',
@@ -118,6 +122,7 @@ export function davProbes(davBase: string, appBase: string): Probe[] {
     '/jmap/session',
     '/.well-known/jmap',
     '/dav/file/',
+    '/dav/calendar',
     '/admin',
     '/account',
     '/api/',
@@ -131,6 +136,8 @@ export function davProbes(davBase: string, appBase: string): Probe[] {
   ];
   return [
     ...blocked.map((path) => ({ url: `${davBase}${path}`, expect: 404 })),
+    { url: `${davBase}/dav/cal`, expect: 401 },
+    { url: `${davBase}/dav/card`, expect: 401 },
     { url: `${davBase}/dav/cal/`, expect: 401 },
     { url: `${davBase}/dav/card/`, expect: 401 },
     { url: `${appBase}/.well-known/caldav`, expect: 301 },

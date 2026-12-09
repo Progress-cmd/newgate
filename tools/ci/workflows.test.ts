@@ -200,6 +200,16 @@ describe('repository workflows', () => {
     expect(doc.jobs.publish?.needs).toContain('restore');
   });
 
+  it('syncs CalDAV and CardDAV against the dev stack in the e2e job', () => {
+    const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
+      jobs: Record<string, { steps: { run?: string }[] }>;
+    };
+    const runs = (doc.jobs.e2e?.steps ?? []).map((step) => step.run).filter(Boolean);
+    expect(runs).toContain('pnpm dav:sync');
+    // Après la vérification de la pile, qui la sait prête.
+    expect(runs.indexOf('pnpm dav:sync')).toBeGreaterThan(runs.indexOf('pnpm dev:infra:check'));
+  });
+
   it('publish checks the images it is about to sign', () => {
     const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
       jobs: Record<string, { steps: { run?: string }[] }>;

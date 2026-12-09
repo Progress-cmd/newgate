@@ -54,8 +54,8 @@ Acteurs :
   en mémoire)                             (mot de passe d'application, Basic)
        |  HTTPS <app>/api/v1/...               |  HTTPS dav.<domaine> (TLS 1.3)
   =====|========== FC1 : proxy (Caddy en dev, Traefik `private` en prod) ===|=====
-       |                                       |  liste blanche : /dav/cal/, /dav/card/,
-       v                                       v  /dav/pal/, /.well-known/caldav et carddav
+       |                                       |  liste blanche : /dav/cal, card, pal (et
+       v                                       v  sous-chemins), /.well-known/caldav, carddav
      core ---- FC2 : réseau interne `groupware` ----> Stalwart (écoute HTTP unique :
        ^       HTTP, jeton dérivé ES256, 60 s           JMAP, DAV, API d'admin, santé)
        |                                                   |
