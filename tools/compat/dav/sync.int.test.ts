@@ -29,6 +29,8 @@ interface User {
   api: <T>(method: string, path: string, body?: unknown) => Promise<{ status: number; body: T }>;
   username: string;
   password: { id: string; secret: string };
+  /** Jeton Keycloak de la connexion (T7 : refusé par le DAV). */
+  token: string;
 }
 let alice: User;
 let bob: User;
@@ -59,7 +61,7 @@ async function signIn(user: { username: string; password: string }): Promise<Use
   });
   expect(created.status).toBe(201);
   cleanups.push(() => api('DELETE', `/app-passwords/${created.body.id}`));
-  return { api, username: settings.body.username, password: created.body };
+  return { api, username: settings.body.username, password: created.body, token };
 }
 
 /** Client DAV d'un utilisateur, découvert depuis `serverUrl` (hôte seul, comme dans DAVx⁵). */
@@ -407,6 +409,25 @@ describe('access', () => {
       password: bob.password.secret,
     });
     expect([403, 404]).toContain(bookStatus);
+  });
+
+  it('refuses Keycloak passwords and tokens, and the secret of another user (T7)', async () => {
+    for (const credentials of [
+      // Mot de passe Keycloak, avec le nom du compte Stalwart puis avec l'identifiant Keycloak.
+      { username: alice.username, password: ALICE.password },
+      { username: ALICE.username, password: ALICE.password },
+      // Secret de Bob avec le nom d'Alice.
+      { username: alice.username, password: bob.password.secret },
+    ]) {
+      expect(await davStatus(`${DAV}/dav/cal/`, credentials)).toBe(401);
+    }
+    const bearer = await devFetch(`${DAV}/dav/cal/`, {
+      method: 'PROPFIND',
+      headers: { authorization: `Bearer ${alice.token}`, depth: '0' },
+      redirect: 'manual',
+    });
+    await bearer.arrayBuffer();
+    expect(bearer.status).toBe(401);
   });
 
   it('refuses a revoked password', async () => {

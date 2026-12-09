@@ -137,6 +137,10 @@ describe('contacts routes', () => {
     await g.call(alice, 'POST', '/contacts', {
       json: { name: { full: secret }, emails: [], phones: [] },
     });
+    // Une recherche porte un nom, un numéro ou une adresse : la chaîne de requête n'est pas journalisée.
+    const searched = 'RechercheConfidentielle7f1d';
+    await g.call(alice, 'GET', `/contacts?query=${searched}`);
     expect(g.logLines.join('\n')).not.toContain(secret);
+    expect(g.logLines.join('\n')).not.toContain(searched);
   });
 });

@@ -106,6 +106,19 @@ describe('Stalwart service', () => {
     });
   });
 
+  it('waits for its issuer at every start, even when Docker restarts it without depends_on (D-69)', () => {
+    // Au redémarrage de l'hôte, Docker relance les conteneurs sans suivre depends_on ; Stalwart
+    // démarré avant l'émetteur garderait un annuaire cassé (fait 10).
+    const [shell, flag, script = ''] = service('stalwart').entrypoint ?? [];
+    expect([shell, flag]).toEqual(['/bin/sh', '-c']);
+    expect(script).toContain(
+      'until curl -fsS -o /dev/null http://newgate-stalwart-issuer:8080/jwks.json; do sleep 1; done',
+    );
+    expect(script).toMatch(
+      /exec \/usr\/local\/bin\/stalwart --config \/etc\/stalwart\/config\.json$/,
+    );
+  });
+
   it('starts after Postgres and its issuer, which it reads only at startup (D-69)', () => {
     expect(service('stalwart').depends_on).toEqual({
       postgres: { condition: 'service_healthy' },

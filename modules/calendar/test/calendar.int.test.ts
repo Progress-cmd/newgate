@@ -8,6 +8,7 @@ import {
   EndBeforeStartError,
   InvalidTimeZoneError,
   InvalidWindowError,
+  MAX_OCCURRENCES,
   NonexistentLocalTimeError,
   ReadOnlyRecurrenceError,
 } from '../src/index.ts';
@@ -279,6 +280,42 @@ describe('calendar recurrences', () => {
     ]);
     // La réunion du lundi 9 h à Paris tombe le lundi à 21 h à Auckland, encore en 2030.
     expect(items.find((o) => !o.allDay)).toMatchObject({ start: '2030-03-04T21:00:00' });
+  });
+});
+
+describe('calendar abuse', () => {
+  it('bounds an endless FREQ=SECONDLY series over 62 days, in less than 5 s (T13)', async () => {
+    const ctx = user();
+    await importIcs(
+      ctx,
+      [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//NewGate//T13//FR',
+        'BEGIN:VEVENT',
+        'UID:t13-secondly@newgate.test',
+        'DTSTAMP:20270101T000000Z',
+        'DTSTART:20270501T000000Z',
+        'DURATION:PT1S',
+        'RRULE:FREQ=SECONDLY',
+        'SUMMARY:Chaque seconde',
+        'END:VEVENT',
+        'END:VCALENDAR',
+        '',
+      ].join('\r\n'),
+    );
+    const started = performance.now();
+    const { items, truncated } = await f.calendar.listOccurrences(ctx, {
+      from: '2027-05-01T00:00:00',
+      to: '2027-07-01T00:00:00',
+      timeZone: 'Europe/Paris',
+    });
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect(items.length).toBeLessThanOrEqual(MAX_OCCURRENCES);
+    // Stalwart coupe lui-même l'expansion (9 occurrences relevées le 2026-12-09) : la réponse
+    // reste bornée, sans que core ait à tronquer.
+    expect(items.length).toBeGreaterThan(0);
+    expect(truncated).toBe(items.length >= MAX_OCCURRENCES);
   });
 });
 

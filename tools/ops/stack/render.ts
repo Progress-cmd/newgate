@@ -292,6 +292,13 @@ function composeOf(instance: Instance, release: Release) {
         image: stalwartImage,
         ...hardened('stalwart', instance.memory.stalwart, 500),
         restart: 'unless-stopped',
+        // Au redémarrage de l'hôte, Docker relance les conteneurs sans suivre depends_on : Stalwart
+        // attend son émetteur, qu'il ne lit qu'au démarrage (D-69, fait 10).
+        entrypoint: [
+          '/bin/sh',
+          '-c',
+          `until curl -fsS -o /dev/null ${ISSUER_URL}/jwks.json; do sleep 1; done; exec /usr/local/bin/stalwart --config /etc/stalwart/config.json`,
+        ],
         env_file: envFile(instance, 'newgate-stalwart.env'),
         volumes: [stalwartConfigMount],
         networks: {

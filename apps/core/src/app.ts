@@ -72,7 +72,8 @@ export async function buildCoreApp(opts: {
     request.log.info(
       {
         method: request.method,
-        url: redactDownloadTicket(request.url),
+        // Chemin seul : la chaîne de requête peut porter une recherche de contacts (D-31).
+        url: redactDownloadTicket(request.url.split('?', 1)[0] ?? ''),
         statusCode: reply.statusCode,
         responseTime: Math.round(reply.elapsedTime),
       },

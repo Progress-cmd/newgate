@@ -32,7 +32,7 @@ sudo ./deploy.sh
 
 Attendu :
 
-- `deploy.sh` finit par « déployé : commit … » : bases, bootstrap (bases `keycloak` et `stalwart`), bucket, migrations, plan Stalwart, tous les services `healthy`, aucune nouvelle adresse en écoute (`ss -tln`) et aucun port publié ;
+- `deploy.sh` finit par « déployé : commit … » : bases, bootstrap (bases `keycloak` et `stalwart`), bucket, migrations, plan Stalwart, tous les services `healthy`, Stalwart qui accepte un jeton dérivé de `core` (`admin check-stalwart`), aucune nouvelle adresse en écoute (`ss -tln`) et aucun port publié ;
 - `openssl s_client -connect <app>:443 -tls1_2` est refusé, `-tls1_3` accepté ;
 - `curl -sI https://<app>/` montre la CSP et `strict-transport-security` ;
 - `curl -s -o /dev/null -w '%{http_code}' https://<app>/health/ready` répond `200` ;

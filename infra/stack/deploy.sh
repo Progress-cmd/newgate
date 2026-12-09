@@ -95,6 +95,11 @@ step "démarrage de la stack"
 # shellcheck disable=SC2086
 docker compose up -d --remove-orphans $WAIT || unhealthy
 
+step "contrôle de Stalwart (D-69)"
+# Stalwart ne lit l'émetteur des jetons dérivés qu'au démarrage : healthy ne prouve pas qu'il les accepte.
+docker compose exec -T core node apps/core/src/main.ts admin check-stalwart ||
+  fail "Stalwart refuse les jetons de core : sudo docker compose restart stalwart, puis relancer ./deploy.sh"
+
 step "contrôle des ports"
 # Seules les adresses apparues comptent : une autre stack a pu en fermer entre-temps.
 ports >"$AFTER" || stop_and_fail "ss en échec : ports non vérifiés, stack arrêtée"

@@ -4,6 +4,12 @@
 
 > **Mise à jour D-69 (tâche 4).** Les faits 9 et 10 de Stalwart ont changé l'émetteur des jetons dérivés : la découverte et le JWKS ne sont plus servis par `core` (routes `/internal/stalwart-oidc/*` abandonnées) mais par des fichiers statiques (Caddy sur `http://127.0.0.1:18091` en dev, un conteneur statique sur `groupware` en production). `core` garde seulement la clé privée, persistante, à `kid` stable. Les lignes ci-dessous qui citent ces routes se lisent avec l'émetteur statique ; T16 vise désormais ces fichiers (vérifié par `pnpm dev:infra:check`). G5 est en partie levé : le cache du JWKS est établi (fait 9), la rotation est une procédure avec redémarrage de Stalwart.
 
+> **Mise à jour tâche 13 et revue finale (2026-12-09).**
+> - **G1 n'est pas fermé.** Stalwart est sur `db`, `groupware` et `edge` (D-66) : Traefik le joint par `edge`. Un conteneur d'une autre stack sur `edge` le joint aussi, sans liste blanche, et peut poser son propre `X-Forwarded-For` (fait 11) : il échappe aux limites par adresse et aux bannissements. L'assertion de T9 « un `X-Forwarded-For` envoyé sans passer par le proxy est ignoré » est fausse dans cette configuration. Correction proposée : D-71 (réseau dédié Traefik ↔ NewGate, avant la mise en service de la 2.1). Tant qu'aucune stack tierce ne partage `edge`, le risque reste théorique ; il devient réel dès qu'une autre stack y entre.
+> - `core` joint Stalwart par un alias propre au réseau `groupware` (sous-réseau fixe), exempté des limites et des bannissements (`AllowedIp`, fait 13 de `docs/notes/stalwart-1.2.md`) : sans cela, la limite des requêtes non authentifiées était partagée par tous les utilisateurs.
+> - T7 est écrit (`tools/compat/dav/sync.int.test.ts`) ; T13 aussi (`modules/calendar/test/calendar.int.test.ts`) : Stalwart borne lui-même l'expansion (fait 14). Les recherches de contacts ne sont plus dans les journaux de `core` (chemin seul).
+> - Stalwart attend son émetteur à chaque démarrage, et `deploy.sh` vérifie qu'il accepte un jeton dérivé (`core admin check-stalwart`, D-69).
+
 ## Verdict sur le plan
 
 **OK avec réserves.** Le plan est sain : le compte vient du jeton, Stalwart n'est joint que par un réseau interne, le rôle `user` est en liste blanche, le DAV passe par une liste blanche de chemins avec des mots de passe restreints, et les faits de Stalwart sont figés par des tests de contrat. Trois réserves :

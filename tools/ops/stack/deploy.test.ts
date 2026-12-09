@@ -100,6 +100,8 @@ function deploy(
 const PLAN_APPLY =
   'docker compose --profile setup exec -T stalwart-plan sh -c exec stalwart-cli --url http://127.0.0.1:8081 --user admin --password "${STALWART_RECOVERY_ADMIN#admin:}" apply --file /etc/stalwart/plan.ndjson';
 
+const PROBE = 'docker compose exec -T core node apps/core/src/main.ts admin check-stalwart';
+
 const fullUp = (calls: string[]) =>
   calls.some((c) => /^docker compose up -d --remove-orphans --wait --wait-timeout 300$/.test(c));
 
@@ -119,6 +121,7 @@ describe('deploy.sh', () => {
       PLAN_APPLY,
       'docker compose --profile setup rm -sf stalwart-plan',
       'docker compose up -d --remove-orphans --wait --wait-timeout 300',
+      PROBE,
     ];
     const positions = order.map((c) => r.calls.indexOf(c));
     expect(
@@ -158,6 +161,12 @@ describe('deploy.sh', () => {
     expect(r.stderr).toContain('plan Stalwart');
     expect(r.calls).toContain('docker compose --profile setup rm -sf stalwart-plan');
     expect(fullUp(r.calls)).toBe(false);
+  });
+
+  it('fails when Stalwart refuses the derived tokens of core, naming the way out (D-69)', () => {
+    const r = deploy({ FAKE_FAIL: 'admin check-stalwart' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('restart stalwart');
   });
 
   it('fails with the last 50 log lines of a service that never became healthy', () => {

@@ -3,6 +3,7 @@
 // de variable, un secret ou un nom de fichier. Codes : 0 réussite, 1 erreur, 2 écarts trouvés.
 import { parseArgs } from 'node:util';
 import { createS3BlobStorage, loadDriveStorageConfig } from '@newgate/module-drive';
+import { createTokenIssuer, loadMailConfig } from '@newgate/module-mail';
 import { createTenancyModule, PLAN_IDS, type PlanId } from '@newgate/module-tenancy';
 import { ConfigError, createModuleDatabase, loadConfig } from '@newgate/platform';
 import pg from 'pg';
@@ -30,7 +31,14 @@ export const USAGE = `usage : admin <commande>
   migrate          provisionne et migre chaque module
   create-bucket    crée le bucket S3 des contenus
   create-tenant    --org <alias> --name <nom> --plan <${PLAN_IDS.join('|')}>
-  verify-storage   [--tenant <uuid>] ; code 2 si un contenu manque ou diffère`;
+  verify-storage   [--tenant <uuid>] ; code 2 si un contenu manque ou diffère
+  check-stalwart   Stalwart accepte un jeton dérivé (D-69) ; lancé dans le conteneur core`;
+
+/**
+ * Compte de sonde de check-stalwart : fixe, jamais celui d'un utilisateur (identifiants Keycloak
+ * aléatoires). Stalwart le crée au premier jeton ; personne d'autre ne peut en signer.
+ */
+const PROBE_ACCOUNT = '00000000-0000-0000-0000-000000000000';
 
 const pgUrl = z.string().regex(/^postgres(ql)?:\/\/[^/]+\/[^/]+$/);
 const secret = z.string().min(16);
@@ -108,6 +116,27 @@ const commands: Record<
         `✓ ${module} : ${applied.length === 0 ? 'à jour' : `migrations ${applied.join(', ')}`}`,
       );
     }
+    return 0;
+  },
+
+  async 'check-stalwart'(args, env, io) {
+    options(args, []);
+    const mail = loadMailConfig(env);
+    const token = await createTokenIssuer({
+      issuerUrl: mail.issuerUrl,
+      accountDomain: mail.accountDomain,
+      privateKey: mail.privateKey,
+    }).sign(`${PROBE_ACCOUNT}@${mail.accountDomain}`, ['calendars']);
+    const response = await fetch(new URL('/jmap/session', mail.jmapUrl), {
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+    const body = await response.text();
+    if (response.status !== 200 || !body.includes('urn:ietf:params:jmap:calendars')) {
+      io.err(`Stalwart refuse le jeton dérivé (HTTP ${String(response.status)})`);
+      return 1;
+    }
+    io.out('✓ Stalwart accepte un jeton dérivé (D-69)');
     return 0;
   },
 
