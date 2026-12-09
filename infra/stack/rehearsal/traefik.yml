@@ -48,6 +48,9 @@ networks:
   proxy:
     name: newgate-rehearsal-proxy
     internal: true
+    # Adresses distribuées dans la moitié haute : celle de Traefik (.2) n'est jamais prise par un service
+    # démarré avant lui.
     ipam:
       config:
         - subnet: 10.213.78.0/24
+          ip_range: 10.213.78.128/25

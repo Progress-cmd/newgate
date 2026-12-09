@@ -53,7 +53,14 @@ describe('rehearsalInstance', () => {
       services: {
         traefik: { command: string[]; networks: Record<string, { ipv4_address?: string } | null> };
       };
-      networks: Record<string, { name: string; internal?: boolean }>;
+      networks: Record<
+        string,
+        {
+          name: string;
+          internal?: boolean;
+          ipam?: { config: { subnet: string; ip_range?: string }[] };
+        }
+      >;
     }
     const traefik = parse(
       readFileSync(
@@ -65,6 +72,11 @@ describe('rehearsalInstance', () => {
     expect(traefik.networks.edge?.internal ?? false).toBe(false);
     expect(traefik.networks.proxy).toMatchObject({ name: PROXY_NETWORK, internal: true });
     expect(traefik.services.traefik.networks.proxy?.ipv4_address).toBe(TRAEFIK_PROXY_IP);
+    // Adresses distribuées hors de celle de Traefik : un service démarré avant lui ne la prend pas.
+    expect(traefik.networks.proxy?.ipam?.config).toEqual([
+      { subnet: '10.213.78.0/24', ip_range: '10.213.78.128/25' },
+    ]);
+    expect(TRAEFIK_PROXY_IP).toBe('10.213.78.2');
     expect(traefik.services.traefik.command).toContain(
       `--providers.docker.network=${PROXY_NETWORK}`,
     );

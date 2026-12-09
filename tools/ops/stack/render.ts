@@ -425,7 +425,11 @@ export function renderStack(
     'deploy.sh': templates.deploy
       .replaceAll('__NEWGATE_COMMIT__', release.commit)
       .replaceAll('__NEWGATE_SECRETS_DIR__', instance.paths.secretsDir)
-      .replaceAll('__NEWGATE_PROXY_NETWORK__', instance.traefik.network),
+      .replaceAll('__NEWGATE_PROXY_NETWORK__', instance.traefik.network)
+      .replaceAll(
+        '__NEWGATE_TRUSTED_PROXIES__',
+        instance.trustedProxies.map((cidr) => cidr.replace(/\/32$/, '')).join(' '),
+      ),
     'secrets.sh': renderSecretsScript(instance),
     'realm-newgate.json': renderRealm(instance, templates),
     'stalwart-config.json': stalwartConfig(),

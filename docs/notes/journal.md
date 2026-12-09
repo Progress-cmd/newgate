@@ -4,6 +4,27 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-09 — Session 13 : D-71 (réseau dédié Traefik ↔ NewGate)
+
+**Fait** (branche `feat/d-71-reseau-proxy`, TDD ; PR 2.1 fusionnée avant)
+- Rendu : `web`, `core`, Keycloak et Stalwart sur le réseau `proxy` (externe, nom dans `instance.yaml`, ex. `newgate-proxy`) au lieu d'`edge` ; plus aucune sortie Internet pour eux.
+- `deploy.sh` : refuse un réseau absent ou non interne (avant tout téléchargement) ; après le démarrage, arrête la stack si l'adresse de Traefik manque, si un service de NewGate la porte ou si un conteneur d'une autre stack est sur le réseau.
+- `trustedProxies` n'accepte plus qu'une adresse en /32 (celle de Traefik) : un sous-réseau ferait croire `web`.
+- Répétition : Traefik sur `edge` (partagé) et `proxy` (interne, `.2` hors de `ip_range`) ; un voisin sur `edge` joint Traefik et aucun des 8 accès directs (noms et adresses), tous ouverts depuis `proxy` ; aucun des 4 services n'a de sortie Internet, Internet étant joint depuis `edge`.
+- Revues `securite` et `devops` : adresse de Traefik non réservée (corrigé par `--ip-range` et le contrôle des membres), procédure du serveur complétée, docs de sécurité corrigées (G1, I4, I5 levés ; résidu de `newgate-proxy` vers Stalwart accepté et décrit).
+- Corpus : exports réels de Francis anonymisés (`google-export.ics`, `android-export.vcf`), dans la PR 2.1.
+
+**Appris**
+- Docker distribue les adresses d'un réseau à partir de `.2` : une adresse fixe doit être hors de `--ip-range`, sinon un conteneur démarré avant la prend.
+- Un réseau interne n'est pas choisi comme passerelle : un conteneur sur un réseau normal et un réseau interne publie ses ports et sort par le premier.
+- L'hôte (et tout conteneur en réseau hôte) joint les conteneurs d'un réseau interne : le pont a une adresse.
+
+**Reste**
+- Pousser la branche ; Francis ouvre la PR ; CI verte (`check`, `e2e`, `images`, `restore`) ; fusion.
+- À la mise en service (pas encore de serveur) : créer `newgate-proxy`, y joindre Traefik à `.2`, `trustedProxies` en /32 (`docs/ops/instance.md`, section 1), puis recette sur téléphone.
+
+---
+
 ## 2026-12-09 — Session 12 : phase 2.1 (agenda et contacts)
 
 **Fait** (branche `feat/phase-2.1-agenda-contacts` ; plan `docs/plans/2026-12-08-phase-2.1-agenda-contacts.md`, mode « Native », TDD ; registre `.superpowers/sdd/2026-12-08-phase-2.1-agenda-contacts/`)

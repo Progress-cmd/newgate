@@ -11,6 +11,9 @@ STACKS=$(dirname "$STACK")
 COMMIT='__NEWGATE_COMMIT__'
 ENV_DIR='__NEWGATE_SECRETS_DIR__'
 PROXY_NETWORK='__NEWGATE_PROXY_NETWORK__'
+# Adresses fixes de Traefik sur ce réseau (trustedProxies, D-71).
+TRAEFIK_IPS='__NEWGATE_TRUSTED_PROXIES__'
+CREATE="docker network create --internal --subnet <sous-réseau> --ip-range <moitié haute> $PROXY_NETWORK"
 WAIT='--wait --wait-timeout 300'
 
 step() { printf '\n== %s\n' "$1"; }
@@ -56,9 +59,9 @@ step "contrôle du réseau $PROXY_NETWORK (D-71)"
 # Réseau dédié Traefik ↔ NewGate : interne, il ne donne ni accès direct aux autres stacks ni sortie
 # Internet. Le réseau partagé du serveur laisserait un voisin joindre Stalwart sans passer par Traefik.
 INTERNAL=$(docker network inspect --format '{{.Internal}}' "$PROXY_NETWORK") ||
-  fail "réseau $PROXY_NETWORK absent : sudo docker network create --internal $PROXY_NETWORK, puis l'ajouter à la stack Traefik (docs/ops/instance.md)"
+  fail "réseau $PROXY_NETWORK absent : $CREATE, puis y joindre Traefik à une adresse fixe hors de --ip-range (docs/ops/instance.md)"
 [ "$INTERNAL" = true ] ||
-  fail "réseau $PROXY_NETWORK non interne : le recréer avec docker network create --internal $PROXY_NETWORK (docs/ops/instance.md)"
+  fail "réseau $PROXY_NETWORK non interne : le recréer avec $CREATE (docs/ops/instance.md)"
 
 step "contrôle de compose.yaml"
 docker compose config -q || fail "compose.yaml invalide"
@@ -103,6 +106,28 @@ unset STALWART_RECOVERY_ADMIN
 step "démarrage de la stack"
 # shellcheck disable=SC2086
 docker compose up -d --remove-orphans $WAIT || unhealthy
+
+step "contrôle des membres du réseau $PROXY_NETWORK (D-71)"
+# Chaque adresse de confiance est celle de Traefik, jamais d'un conteneur de la stack (il serait cru quand
+# il pose X-Forwarded-For), et aucun conteneur d'une autre stack n'est sur le réseau. Les conteneurs de
+# la stack sont ceux de compose, pas ceux dont le nom commence par newgate-.
+MEMBERS=$(docker network inspect --format '{{range .Containers}}{{println .Name .IPv4Address}}{{end}}' "$PROXY_NETWORK") ||
+  stop_and_fail "membres du réseau $PROXY_NETWORK illisibles ; stack arrêtée"
+OURS=$(docker compose ps --format '{{.Name}}') ||
+  stop_and_fail "conteneurs de la stack illisibles ; stack arrêtée"
+OURS=" $(printf '%s\n' "$OURS" | tr '\n' ' ')"
+for ip in $TRAEFIK_IPS; do
+  holder=$(printf '%s\n' "$MEMBERS" | awk -v ip="$ip" '{ split($2, a, "/") } a[1] == ip { print $1 }')
+  [ -n "$holder" ] ||
+    stop_and_fail "aucun conteneur n'a l'adresse de Traefik $ip sur $PROXY_NETWORK ; stack arrêtée"
+  case "$OURS" in
+    *" $holder "*) stop_and_fail "$holder a l'adresse de Traefik $ip (réseau créé sans --ip-range ?) ; stack arrêtée" ;;
+  esac
+done
+FOREIGN=$(printf '%s\n' "$MEMBERS" | awk -v ours="$OURS" -v trusted=" $TRAEFIK_IPS " \
+  '$1 != "" && index(ours, " " $1 " ") == 0 { split($2, a, "/"); if (index(trusted, " " a[1] " ") == 0) print $1 }')
+[ -z "$FOREIGN" ] ||
+  stop_and_fail "conteneurs d'autres stacks sur $PROXY_NETWORK : $(printf '%s\n' "$FOREIGN" | tr '\n' ' ') ; stack arrêtée"
 
 step "contrôle de Stalwart (D-69)"
 # Stalwart ne lit l'émetteur des jetons dérivés qu'au démarrage : healthy ne prouve pas qu'il les accepte.
