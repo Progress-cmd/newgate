@@ -26,7 +26,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 **Reste**
 - Pousser la branche ; Francis ouvre la PR, CI verte (`check`, `e2e`, `images`, `restore`), fusion.
-- **D-71 à valider** (réseau dédié Traefik ↔ NewGate) avant la mise en service de la 2.1 : modification de la stack Traefik du serveur. D-70 à valider.
+- D-70 et D-71 acceptées (2026-12-09). **D-71 à appliquer** (réseau dédié Traefik ↔ NewGate) avant la mise en service de la 2.1 : modification de la stack Traefik du serveur.
 - Mise en service, puis recette sur le téléphone de Francis : DAVx⁵ avec un mot de passe d'application, import de l'export Google Agenda, export `.vcf` Android ; grille de `docs/compat/agenda-contacts.md` (Thunderbird compris) ; captures DAVx⁵ et exports réels.
 - Mineurs de la revue finale, reportés au backlog (`docs/produit/backlog.md`).
 
