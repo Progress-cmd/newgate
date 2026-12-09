@@ -9,7 +9,12 @@ import {
   parseModuleList,
 } from '@newgate/platform';
 import { z } from 'zod';
-import { CORE_MODULE_NAMES, DEFAULT_CORE_MODULES, MODULE_REQUIREMENTS } from './modules.ts';
+import {
+  CORE_MODULE_NAMES,
+  DEFAULT_CORE_MODULES,
+  MODULE_REQUIREMENTS,
+  MODULES_WITHOUT_DATABASE,
+} from './modules.ts';
 
 export interface CoreConfig {
   modules: string[];
@@ -81,7 +86,8 @@ export function loadCoreConfig(env: Record<string, string | undefined> = process
     }
   };
   const base = attempt(() => loadConfig(schema, env));
-  const databaseUrls = attempt(() => moduleDatabaseUrls(env, modules, 'NEWGATE_DATABASE_URL'));
+  const withDatabase = modules.filter((m) => !MODULES_WITHOUT_DATABASE.includes(m));
+  const databaseUrls = attempt(() => moduleDatabaseUrls(env, withDatabase, 'NEWGATE_DATABASE_URL'));
   const withDrive = modules.includes('drive');
   const storage = withDrive ? attempt(() => loadDriveStorageConfig(env)) : null;
   const cap = withDrive ? attempt(() => loadConfig(driveSchema, env)) : null;

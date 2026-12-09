@@ -47,7 +47,9 @@ export function modulePasswords(module: string): { password: string; relayPasswo
 export const REALM_ISSUER = publicUrl('auth', '/realms/newgate');
 
 /** Modules activés en dev, dans l'ordre des couches (même liste que modules.ts, sans importer les modules). */
-const DEV_MODULES = ['tenancy', 'identity', 'authz', 'drive', 'mail'] as const;
+const DEV_MODULES = ['tenancy', 'identity', 'authz', 'drive', 'mail', 'calendar'] as const;
+/** Modules sans base en 2.1 (D-58) : pas d'URL de base à leur donner. */
+const WITHOUT_DATABASE: readonly string[] = ['calendar'];
 
 /**
  * Environnement de core et du worker sur la pile de dev : une URL ng_<module> et ngr_<module> par module,
@@ -69,7 +71,7 @@ export function devAppEnv(): Record<string, string> {
     NEWGATE_STALWART_ACCOUNT_DOMAIN: 'dav.newgate.localhost',
     NEWGATE_DAV_URL: publicUrl('dav', '/').replace(/\/$/, ''),
   };
-  for (const module of DEV_MODULES) {
+  for (const module of DEV_MODULES.filter((m) => !WITHOUT_DATABASE.includes(m))) {
     const { password, relayPassword } = modulePasswords(module);
     const key = module.toUpperCase();
     env[`NEWGATE_DATABASE_URL_${key}`] = postgresUrl(`ng_${module}`, password);

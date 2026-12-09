@@ -85,7 +85,8 @@ describe('devStalwartPlan', () => {
 describe('devAppEnv', () => {
   it('points core at the Stalwart, issuer, key and domain of the dev stack', () => {
     const env = devAppEnv();
-    expect(env.NEWGATE_MODULES?.split(',')).toContain('mail');
+    expect(env.NEWGATE_MODULES?.split(',')).toEqual(expect.arrayContaining(['mail', 'calendar']));
+    expect(env.NEWGATE_DATABASE_URL_CALENDAR).toBeUndefined();
     expect(env).toMatchObject({
       NEWGATE_STALWART_JMAP_URL: `http://${DEV_STALWART.httpBind}`,
       NEWGATE_STALWART_ISSUER: DEV_STALWART.issuerUrl,

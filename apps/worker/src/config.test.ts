@@ -82,6 +82,15 @@ describe('loadWorkerConfig', () => {
     ).toBeNull();
   });
 
+  it('accepts calendar, which has no table and no outbox (D-58)', () => {
+    expect(
+      loadWorkerConfig({
+        NEWGATE_MODULES: 'identity,calendar',
+        NEWGATE_RELAY_DATABASE_URL_IDENTITY: 'postgres://ngr_identity:p@db/newgate',
+      }).modules,
+    ).toEqual(['identity']);
+  });
+
   it('does not require module dependencies', () => {
     expect(
       loadWorkerConfig({

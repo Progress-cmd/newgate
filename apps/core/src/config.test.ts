@@ -189,6 +189,31 @@ describe('loadCoreConfig', () => {
     }
   });
 
+  it('enables calendar over mail, without a database of its own (D-58)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'core-calendar-'));
+    const keyFile = join(dir, 'key.json');
+    writeFileSync(
+      keyFile,
+      JSON.stringify({ kty: 'EC', crv: 'P-256', x: 'x', y: 'y', d: 'd', kid: 'k1' }),
+    );
+    const env = {
+      ...URLS,
+      NEWGATE_DATABASE_URL_MAIL: 'postgres://ng_mail:p@db/newgate',
+      NEWGATE_OIDC_ISSUER: ISSUER,
+      NEWGATE_STALWART_JMAP_URL: 'http://newgate-stalwart:8080',
+      NEWGATE_STALWART_ISSUER: 'http://newgate-stalwart-issuer:8080',
+      NEWGATE_STALWART_TOKEN_KEY_FILE: keyFile,
+      NEWGATE_STALWART_ACCOUNT_DOMAIN: 'dav.example.org',
+      NEWGATE_DAV_URL: 'https://dav.example.org',
+    };
+    const config = loadCoreConfig({ ...env, NEWGATE_MODULES: 'tenancy,identity,mail,calendar' });
+    expect(config.modules).toEqual(['tenancy', 'identity', 'mail', 'calendar']);
+    expect(Object.keys(config.databaseUrls)).not.toContain('calendar');
+    expect(() => loadCoreConfig({ ...env, NEWGATE_MODULES: 'tenancy,identity,calendar' })).toThrow(
+      ConfigError,
+    );
+  });
+
   it('keeps mail off by default until the production stack runs Stalwart (task 13)', () => {
     const config = loadCoreConfig({ ...URLS, ...S3, NEWGATE_OIDC_ISSUER: ISSUER });
     expect(config.modules).not.toContain('mail');

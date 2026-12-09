@@ -1,6 +1,11 @@
 // Assemblage des modules du socle : un pool par module (D-26), API des couches inférieures injectées.
 import { AUTHZ_MIGRATIONS_DIR, type AuthzApi, createAuthzModule } from '@newgate/module-authz';
 import {
+  type CalendarApi,
+  createCalendarModule,
+  registerCalendarRoutes,
+} from '@newgate/module-calendar';
+import {
   createDriveModule,
   DRIVE_MIGRATIONS_DIR,
   type DriveApi,
@@ -38,6 +43,7 @@ export const CORE_MODULE_NAMES: readonly string[] = [
   'authz',
   'drive',
   'mail',
+  'calendar',
 ];
 
 /**
@@ -45,6 +51,9 @@ export const CORE_MODULE_NAMES: readonly string[] = [
  * Stalwart (tâche 13 du plan 2.1) ; sa table est pourtant migrée partout (CORE_MIGRATIONS).
  */
 export const DEFAULT_CORE_MODULES: readonly string[] = ['tenancy', 'identity', 'authz', 'drive'];
+
+/** Modules sans table ni base en 2.1 (D-58) : ni URL de base, ni rôle, ni outbox. */
+export const MODULES_WITHOUT_DATABASE: readonly string[] = ['calendar'];
 
 /** Migrations de chaque module, dans l'ordre des couches (admin migrate). */
 export const CORE_MIGRATIONS: readonly { module: string; migrationsDir: string }[] = [
@@ -61,6 +70,8 @@ export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = 
   drive: ['tenancy', 'identity', 'authz'],
   // mail ne reçoit que le contexte (tenant, utilisateur) résolu par ses appelants.
   mail: [],
+  // calendar n'a pas de table en 2.1 (D-58) : pas de base, seulement l'API de mail.
+  calendar: ['tenancy', 'identity', 'mail'],
 };
 
 export interface CoreModules {
@@ -69,6 +80,7 @@ export interface CoreModules {
   authz?: AuthzApi;
   drive?: DriveApi;
   mail?: MailApi;
+  calendar?: CalendarApi;
   /** Bases ouvertes, à fermer à l'arrêt et à sonder pour /health/ready. */
   databases: readonly ModuleDatabase[];
   /** Autres dépendances sondées par /health/ready (bucket S3). */
@@ -135,6 +147,10 @@ export function composeModules(
       davUrl: mail.davUrl,
     });
   }
+  if (enabled.includes('calendar')) {
+    if (modules.mail === undefined) throw new Error('calendar requiert mail');
+    modules.calendar = createCalendarModule({ mail: modules.mail });
+  }
   return modules;
 }
 
@@ -166,6 +182,17 @@ export function registerModuleRoutes(
   ) {
     registerMailRoutes(api, {
       mail: modules.mail,
+      identity: modules.identity,
+      tenancy: modules.tenancy,
+    });
+  }
+  if (
+    modules.calendar !== undefined &&
+    modules.identity !== undefined &&
+    modules.tenancy !== undefined
+  ) {
+    registerCalendarRoutes(api, {
+      calendar: modules.calendar,
       identity: modules.identity,
       tenancy: modules.tenancy,
     });

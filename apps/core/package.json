@@ -14,6 +14,7 @@
   "dependencies": {
     "@fastify/swagger": "9.9.5",
     "@newgate/module-authz": "workspace:*",
+    "@newgate/module-calendar": "workspace:*",
     "@newgate/module-drive": "workspace:*",
     "@newgate/module-identity": "workspace:*",
     "@newgate/module-mail": "workspace:*",
