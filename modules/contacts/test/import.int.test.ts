@@ -52,7 +52,23 @@ describe('contacts import: corpus', () => {
     });
   });
 
-  for (const file of ['android.vcf', 'google.vcf', 'icloud.vcf']) {
+  it('imports a real Android export: accents, duplicated numbers and a truncated photo', async () => {
+    const ctx = f.user();
+    expect(await f.contacts.importVcf(ctx, bytes(corpus('android-export.vcf')))).toEqual({
+      created: 4,
+      skipped: 0,
+      failed: [],
+    });
+    const { items } = await f.contacts.listContacts(ctx, { limit: 10, locale: 'fr' });
+    expect(items.map((c) => c.name.full)).toEqual(['B Jérôme', 'Lucas Bérenger', 'Paul D', 'test']);
+    expect(items[0]).toMatchObject({
+      name: { given: 'B', family: 'Jérôme' },
+      emails: [{ type: 'home', value: 'jerome.b@example.org' }],
+    });
+    expect(items[1]).toMatchObject({ name: { given: 'Lucas', family: 'Bérenger' } });
+  });
+
+  for (const file of ['android.vcf', 'android-export.vcf', 'google.vcf', 'icloud.vcf']) {
     it(`imports ${file} twice without a duplicate, even without UID`, async () => {
       const ctx = f.user();
       const first = await f.contacts.importVcf(ctx, bytes(corpus(file)));
