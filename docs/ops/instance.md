@@ -1,23 +1,23 @@
 # Mise en service d'une instance personnelle
 
-> Phase 1.2 (D-49 à D-55). Instance derrière un Traefik existant (profil `traefik`), au modèle `/srv/stacks`. Les valeurs propres au serveur (domaine, adresses, chemins) ne vont **jamais** dans le dépôt : elles sont dans `instance.yaml`, gardé hors du dépôt public. Mise à jour : 2026-12-08.
+> Phase 1.2 (D-49 à D-55). Instance derrière un Traefik existant (profil `traefik`), au modèle `/srv/stacks`. Phase 2.1 : Stalwart (agenda, contacts, CalDAV et CardDAV, D-63, D-66). Les valeurs propres au serveur (domaine, adresses, chemins) ne vont **jamais** dans le dépôt : elles sont dans `instance.yaml`, gardé hors du dépôt public. Mise à jour : 2026-12-09.
 
-Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<auth>` = `newgate-auth.<domaine>`, `<commit>` (commit de `main` dont les images sont publiées).
+Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<auth>` = `newgate-auth.<domaine>`, `<dav>` = `newgate-dav.<domaine>`, `<commit>` (commit de `main` dont les images sont publiées).
 
 ## 1. Préparer le serveur
 
-1. **Hôte.** `free -h` : il faut la mémoire au repos de la stack (environ 1,25 Go, mesurée par la répétition en CI, résumé de la tâche `restore`) plus 800 Mo de marge. Un Pi 5 de 4 Go ne suffit pas avec le reste du serveur. Hôte arm64 : faire d'abord les images multi-architecture (D-54).
+1. **Hôte.** `free -h` : il faut la mémoire au repos de la stack (environ 1,35 Go dont 40 à 70 Mio pour Stalwart, mesurée par la répétition en CI, résumé de la tâche `restore`) plus 800 Mo de marge. Un Pi 5 de 4 Go ne suffit pas avec le reste du serveur. Hôte arm64 : faire d'abord les images multi-architecture (D-54).
 2. **Traefik** (stack `traefik` du serveur), puis commit dans `/srv/stacks` :
    - version 3.1 ou plus récente (`docker exec traefik traefik version`) : le routeur de l'API coupe son journal d'accès par `observability.accessLogs`, parce que l'URL d'un téléchargement porte un ticket (D-46) ;
    - entrée `private` : `transport.respondingTimeouts.readTimeout` à `0` ou à plusieurs heures (les gros envois sont limités par `core`, pas par Traefik, D-51) ;
    - option TLS `tls13` dans la configuration de fichiers : `minVersion: VersionTLS13` ; elle est désignée `tls13@file` dans `instance.yaml` ;
    - réseau Docker externe partagé (ex. `edge`) : noter son sous-réseau (`docker network inspect edge`), c'est `trustedProxies` dans `instance.yaml`.
-3. **DNS** : CNAME `newgate` et `newgate-auth` vers le nom Netbird du serveur, couverts par le certificat générique du domaine.
+3. **DNS** : CNAME `newgate`, `newgate-auth` et `newgate-dav` vers le nom Netbird du serveur, couverts par le certificat générique du domaine.
 
 ## 2. Configurer et rendre la stack (sur le poste de développement)
 
-1. Copier `infra/instance.example/instance.yaml` **hors du dépôt**, puis l'adapter : hôtes, réseau et entrée Traefik, `tlsOptions`, chemins (`/srv/data/newgate`, `/srv/secrets`), `uid`/`gid` propriétaires des données, propriétaire des images (`images.owner`), lien du code source.
-2. `pnpm ops:stack <commit> --instance <instance.yaml> --out <dossier>` : vérifie les trois images (empreintes, `cosign verify` et `verify-attestation` liés au commit), puis écrit la stack. Rien n'est écrit si une vérification échoue.
+1. Copier `infra/instance.example/instance.yaml` **hors du dépôt**, puis l'adapter : hôtes (dont `dav`), réseau et entrée Traefik, `tlsOptions`, `groupwareSubnet` s'il chevauche un réseau du serveur (`ip -4 route`), chemins (`/srv/data/newgate`, `/srv/secrets`), `uid`/`gid` propriétaires des données, propriétaire des images (`images.owner`), lien du code source.
+2. `pnpm ops:stack <commit> --instance <instance.yaml> --out <dossier>` : vérifie les quatre images (`core`, `worker`, `web` au commit demandé ; `newgate-stalwart` au commit épinglé dans `@newgate/testing`, signée par `stalwart.yml`) (empreintes, `cosign verify` et `verify-attestation` liés au commit), puis écrit la stack. Rien n'est écrit si une vérification échoue.
 3. Copier `<dossier>` vers `/srv/stacks/newgate` sur le serveur.
 
 ## 3. Installer (sur le serveur, depuis `/srv/stacks/newgate`)
@@ -32,14 +32,16 @@ sudo ./deploy.sh
 
 Attendu :
 
-- `deploy.sh` finit par « déployé : commit … » : bases, bootstrap, bucket, migrations, tous les services `healthy`, aucune nouvelle adresse en écoute (`ss -tln`) et aucun port publié ;
+- `deploy.sh` finit par « déployé : commit … » : bases, bootstrap (bases `keycloak` et `stalwart`), bucket, migrations, plan Stalwart, tous les services `healthy`, Stalwart qui accepte un jeton dérivé de `core` (`admin check-stalwart`), aucune nouvelle adresse en écoute (`ss -tln`) et aucun port publié ;
 - `openssl s_client -connect <app>:443 -tls1_2` est refusé, `-tls1_3` accepté ;
 - `curl -sI https://<app>/` montre la CSP et `strict-transport-security` ;
 - `curl -s -o /dev/null -w '%{http_code}' https://<app>/health/ready` répond `200` ;
 - hors Netbird (`curl --resolve <app>:443:<IP publique>` puis `<IP du réseau local>`) : aucune réponse de NewGate ;
-- `https://<auth>/admin/` et `https://<auth>/realms/master/` : 404 (seul le realm `newgate` est routé).
+- `https://<auth>/admin/` et `https://<auth>/realms/master/` : 404 (seul le realm `newgate` est routé) ;
+- `curl -s -o /dev/null -w '%{http_code}' https://<dav>/dav/cal` répond `401`, `https://<dav>/healthz/live` et `https://<dav>/jmap` répondent `404` (seuls les chemins DAV sont routés, D-70) ;
+- `curl -sI https://<app>/.well-known/caldav` redirige (`301`) vers `https://<dav>/.well-known/caldav`.
 
-`core` lit la découverte OIDC par le réseau interne (`http://newgate-keycloak:8080`) : aucun alias réseau n'est nécessaire dans la stack `traefik`. Les services se joignent par leur `container_name` (`newgate-…`), unique sur l'hôte : `edge` est partagé avec les autres stacks, et un voisin nommé `keycloak` ou `postgres` y répondrait au nom court.
+`core` lit la découverte OIDC par le réseau interne (`http://newgate-keycloak:8080`) et joint Stalwart par le réseau interne `groupware` (JMAP, jetons dérivés signés par `core`, publiés par `newgate-stalwart-issuer`) : aucun alias réseau n'est nécessaire dans la stack `traefik`. Les services se joignent par leur `container_name` (`newgate-…`), unique sur l'hôte : `edge` est partagé avec les autres stacks, et un voisin nommé `keycloak` ou `postgres` y répondrait au nom court.
 
 Puis commit de la stack : `git -C /srv/stacks add -A && git -C /srv/stacks commit -m 'newgate : <commit>'`.
 
@@ -50,15 +52,18 @@ Puis commit de la stack : `git -C /srv/stacks add -A && git -C /srv/stacks commi
    - `printf 'fs.meta.save -o /data/filer.meta /\nexit\n' | docker exec -i newgate-seaweedfs weed shell` ;
    - restic : `/srv/data/newgate` **sans** `/srv/data/newgate/postgres`, `/srv/secrets/newgate-*` et le vidage.
 
+   Agenda et contacts sont dans la base `stalwart` du même Postgres : le vidage les couvre.
+
    `sudo tester-dumps` doit voir et recharger la base de NewGate.
-2. **Supervision** (D-55) : moniteurs Uptime Kuma, alertes ntfy, sur `https://<app>/health/ready`, `https://<app>/` et `https://<auth>/realms/newgate/.well-known/openid-configuration`. Essai : `docker compose stop core` → notification, puis `docker compose start core`.
+
+2. **Supervision** (D-55) : moniteurs Uptime Kuma, alertes ntfy, sur `https://<app>/health/ready`, `https://<app>/`, `https://<auth>/realms/newgate/.well-known/openid-configuration` et `https://<dav>/dav/cal` (code 401 attendu). Essai : `docker compose stop core` → notification, puis `docker compose start core`.
 3. Garder `instance.yaml` et le dépôt `/srv/stacks` hors du serveur aussi : sans eux, refaire la stack après la perte du serveur demande de tout réécrire.
 
 ## 5. Créer le compte et le tenant
 
 1. README de la stack, étape 4 : organisation et compte, depuis un conteneur ponctuel de l'image Keycloak, avec un compte d'administration temporaire supprimé à la fin. Le compte change son mot de passe et configure son second facteur (OTP) à la première connexion.
 2. `sudo docker compose run --rm admin create-tenant --org <alias> --name "<nom>" --plan business`.
-3. Connexion par Netbird depuis Firefox, Chrome et Safari (macOS, iOS) et Chrome Android ; téléverser un dossier, le retélécharger : **début du J1**.
+3. Connexion par Netbird depuis Firefox, Chrome et Safari (macOS, iOS) et Chrome Android ; téléverser un dossier, le retélécharger ; créer un évènement et un contact, puis un mot de passe d'application (Agenda → Synchronisation) et synchroniser un téléphone (DAVx⁵ ou iOS, `docs/compat/agenda-contacts.md`) : **début du J1**.
 
 ## 6. Premier exercice de restauration réel
 

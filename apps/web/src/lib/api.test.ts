@@ -30,6 +30,7 @@ function fakeAuth(renewed: AuthUser | null = user('renewed')): Auth & { renewals
     restore: () => Promise.resolve(current),
     discard: () => Promise.resolve(),
     login: () => Promise.resolve(),
+    reauthenticate: () => Promise.resolve(),
     completeLogin: () => Promise.reject(new Error('unused')),
     logout: () => Promise.resolve(),
     subscribe: () => () => undefined,
@@ -179,5 +180,93 @@ describe('api client', () => {
       status: 200,
       type: '/problems/invalid-response',
     });
+  });
+});
+
+describe('api client: calendar', () => {
+  const calls = (fetch: ReturnType<typeof vi.fn>) =>
+    fetch.mock.calls.map((c) => {
+      const [url, init] = c as [string, RequestInit];
+      return { url, method: init.method, headers: new Headers(init.headers), body: init.body };
+    });
+
+  it('asks the occurrences of a window in the time zone of the viewer', async () => {
+    const fetch = vi.fn(() => Promise.resolve(json(200, { items: [], truncated: false })));
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    await api.listOccurrences({ from: '2026-12-07', to: '2026-12-14', timeZone: 'Europe/Paris' });
+    expect(calls(fetch)[0]?.url).toBe(
+      '/api/v1/calendar/occurrences?from=2026-12-07&to=2026-12-14&timeZone=Europe%2FParis',
+    );
+  });
+
+  it('sends an .ics file as is, as text/calendar, to the chosen calendar', async () => {
+    const fetch = vi.fn(() => Promise.resolve(json(200, { created: 1, skipped: 0, failed: [] })));
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    const file = new File(['BEGIN:VCALENDAR'], 'agenda.ics', { type: '' });
+    expect(await api.importCalendar(file, 'cal-a')).toEqual({ created: 1, skipped: 0, failed: [] });
+    const [call] = calls(fetch);
+    expect(call?.url).toBe('/api/v1/calendar/imports?calendarId=cal-a');
+    expect(call?.method).toBe('POST');
+    expect(call?.headers.get('content-type')).toBe('text/calendar');
+    expect(call?.headers.get('authorization')).toBe('Bearer first');
+    expect(call?.body).toBe(file);
+  });
+
+  it('lists the calendars and drops a color that is not a plain hex color', async () => {
+    const fetch = vi.fn(() =>
+      Promise.resolve(
+        json(200, {
+          items: [
+            { id: 'a', name: 'Agenda', color: '#3366FF', isDefault: true },
+            { id: 'b', name: 'Autre', color: 'url(https://evil.test/x)', isDefault: false },
+          ],
+        }),
+      ),
+    );
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    expect(await api.listCalendars()).toEqual([
+      { id: 'a', name: 'Agenda', color: '#3366FF', isDefault: true },
+      { id: 'b', name: 'Autre', color: null, isDefault: false },
+    ]);
+  });
+});
+
+describe('api client: contacts and app passwords', () => {
+  const calls = (fetch: ReturnType<typeof vi.fn>) =>
+    fetch.mock.calls.map((c) => {
+      const [url, init] = c as [string, RequestInit];
+      return { url, method: init.method, headers: new Headers(init.headers), body: init.body };
+    });
+
+  it('does not renew the session on reauthentication-required: the page asks for a new sign-in', async () => {
+    const fetch = vi.fn(() => Promise.resolve(problem(401, 'reauthentication-required')));
+    const auth = fakeAuth();
+    const onUnauthenticated = vi.fn();
+    const api = createApiClient({ auth, fetch, onUnauthenticated });
+    await expect(api.createAppPassword('Téléphone')).rejects.toMatchObject({
+      status: 401,
+      type: '/problems/reauthentication-required',
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(auth.renewals).toBe(0);
+    expect(onUnauthenticated).not.toHaveBeenCalled();
+  });
+
+  it('searches the contacts with a cursor', async () => {
+    const fetch = vi.fn(() => Promise.resolve(json(200, { items: [], next: null })));
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    await api.listContacts({ query: 'hélène', cursor: 'b2:1' });
+    expect(calls(fetch)[0]?.url).toBe('/api/v1/contacts?query=h%C3%A9l%C3%A8ne&cursor=b2%3A1');
+  });
+
+  it('sends a .vcf file as is, as text/vcard', async () => {
+    const fetch = vi.fn(() => Promise.resolve(json(200, { created: 1, skipped: 0, failed: [] })));
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    const file = new File(['BEGIN:VCARD'], 'android.vcf', { type: '' });
+    await api.importContacts(file);
+    const [call] = calls(fetch);
+    expect(call?.url).toBe('/api/v1/contacts/imports');
+    expect(call?.headers.get('content-type')).toBe('text/vcard');
+    expect(call?.body).toBe(file);
   });
 });

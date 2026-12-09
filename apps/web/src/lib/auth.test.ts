@@ -118,6 +118,14 @@ describe('auth', () => {
     expect(manager.calls).toEqual([{ method: 'signinRedirect', args: { ui_locales: 'fr' } }]);
   });
 
+  it('reauthenticate forces a fresh sign-in (max_age=0) in the current language', async () => {
+    const { auth, manager } = setup();
+    await auth.reauthenticate();
+    expect(manager.calls).toEqual([
+      { method: 'signinRedirect', args: { ui_locales: 'fr', max_age: 0 } },
+    ]);
+  });
+
   it('completeLogin cleans code and state from the URL', async () => {
     const { auth, manager, replaceState } = setup(`${ORIGIN}/auth/callback?code=abc&state=xyz`);
     const user = await auth.completeLogin();

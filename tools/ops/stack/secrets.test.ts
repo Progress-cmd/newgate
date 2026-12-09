@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createLocalJWKSet, importJWK, jwtVerify, SignJWT } from 'jose';
 import { describe, expect, it } from 'vitest';
 import { parseInstance } from '../instance.ts';
 import { exampleInstance } from './fixtures.ts';
@@ -99,6 +100,38 @@ describe('secrets.sh', () => {
       'Tagging:newgate',
     ]);
     expect(of(admin.NEWGATE_S3_ACCESS_KEY_ID)).toContain('Admin');
+  });
+
+  it('draws the Stalwart role and the ES256 key of derived tokens on the server (D-66, D-69)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ng-secrets-'));
+    const result = run(dir);
+    expect(result.status).toBe(0);
+    const stalwart = envOf(join(dir, 'newgate-stalwart.env'));
+    const admin = envOf(join(dir, 'newgate-admin.env'));
+    const core = envOf(join(dir, 'newgate-core.env'));
+    expect(stalwart.STALWART_DB_PASSWORD).toMatch(/^[A-Za-z0-9]{43}$/);
+    expect(admin.NEWGATE_PG_STALWART_PASSWORD).toBe(stalwart.STALWART_DB_PASSWORD);
+
+    // Valeur entre apostrophes : docker compose la lit telle quelle, guillemets du JSON compris.
+    const raw = core.NEWGATE_STALWART_TOKEN_KEY ?? '';
+    expect(raw).toMatch(/^'\{.*\}'$/);
+    const jwk = JSON.parse(raw.slice(1, -1)) as Record<string, string>;
+    expect(jwk).toMatchObject({ kty: 'EC', crv: 'P-256', alg: 'ES256' });
+    expect(jwk.kid).toMatch(/^newgate-[A-Za-z0-9]{16}$/);
+    expect(result.stdout + result.stderr).not.toContain(jwk.d);
+
+    // La clé publique publiée vérifie un jeton signé par la clé privée de core ; elle seule sort.
+    const jwks = JSON.parse(readFileSync(join(dir, 'newgate-stalwart-jwks.json'), 'utf8')) as {
+      keys: Record<string, string>[];
+    };
+    expect(jwks.keys).toHaveLength(1);
+    expect(jwks.keys[0]).not.toHaveProperty('d');
+    expect(jwks.keys[0]).toMatchObject({ kid: jwk.kid, x: jwk.x, y: jwk.y, use: 'sig' });
+    const token = await new SignJWT({ sub: 'alice' })
+      .setProtectedHeader({ alg: 'ES256', kid: jwk.kid ?? '' })
+      .sign(await importJWK(jwk, 'ES256'));
+    const { payload } = await jwtVerify(token, createLocalJWKSet(jwks));
+    expect(payload.sub).toBe('alice');
   });
 
   it('draws new values on each installation', () => {

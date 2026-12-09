@@ -55,6 +55,18 @@ describe('production build', () => {
     }
   });
 
+  it('built scripts never compile code at run time (strict CSP, Temporal polyfill included)', () => {
+    const scripts = readdirSync(outDir, { recursive: true, encoding: 'utf8' }).filter((f) =>
+      f.endsWith('.js'),
+    );
+    const sources = scripts.map((f) => readFileSync(join(outDir, f), 'utf8'));
+    // Le polyfill est bien dans la version construite, dans un morceau chargé à la demande.
+    expect(sources.some((source) => source.includes('Temporal'))).toBe(true);
+    for (const source of sources) {
+      expect(source).not.toMatch(/\beval\s*\(|\bnew\s+Function\s*\(/);
+    }
+  });
+
   it('built index.html links to the source page', () => {
     const html = readFileSync(join(outDir, 'index.html'), 'utf8');
     expect(html).toMatch(/<noscript>[\s\S]*href="\/source"[\s\S]*Code source[\s\S]*<\/noscript>/);

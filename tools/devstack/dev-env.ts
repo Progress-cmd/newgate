@@ -10,6 +10,8 @@ export const ROOT = join(import.meta.dirname, '..', '..');
 export const COMPOSE_FILE = join(ROOT, 'infra', 'compose', 'dev.yml');
 export const LOCAL_DIR = join(ROOT, 'infra', 'compose', '.local');
 export const CA_FILE = join(LOCAL_DIR, 'caddy-root.crt');
+/** Clé privée des jetons dérivés pour Stalwart (D-69), créée par pnpm dev:infra, hors Git. */
+export const STALWART_SIGNING_KEY_FILE = join(LOCAL_DIR, 'stalwart-issuer', 'signing-key.json');
 
 export const dev = {
   httpsPort: env('NEWGATE_HTTPS_PORT', '443'),
@@ -44,8 +46,18 @@ export function modulePasswords(module: string): { password: string; relayPasswo
 /** Émetteur OIDC du realm de développement (valeur exacte du claim `iss`). */
 export const REALM_ISSUER = publicUrl('auth', '/realms/newgate');
 
-/** Modules du socle, dans l'ordre des couches (même liste que modules.ts, sans importer les modules). */
-const DEV_MODULES = ['tenancy', 'identity', 'authz', 'drive'] as const;
+/** Modules activés en dev, dans l'ordre des couches (même liste que modules.ts, sans importer les modules). */
+const DEV_MODULES = [
+  'tenancy',
+  'identity',
+  'authz',
+  'drive',
+  'mail',
+  'calendar',
+  'contacts',
+] as const;
+/** Modules sans base en 2.1 (D-58) : pas d'URL de base à leur donner. */
+const WITHOUT_DATABASE: readonly string[] = ['calendar', 'contacts'];
 
 /**
  * Environnement de core et du worker sur la pile de dev : une URL ng_<module> et ngr_<module> par module,
@@ -60,8 +72,14 @@ export function devAppEnv(): Record<string, string> {
     NEWGATE_S3_BUCKET: dev.s3.bucket,
     NEWGATE_S3_ACCESS_KEY_ID: dev.s3.accessKey,
     NEWGATE_S3_SECRET_ACCESS_KEY: dev.s3.secretKey,
+    // Stalwart de la pile (tools/devstack/stalwart.ts) : JMAP en direct, émetteur statique (D-69).
+    NEWGATE_STALWART_JMAP_URL: 'http://127.0.0.1:18090',
+    NEWGATE_STALWART_ISSUER: 'http://127.0.0.1:18091',
+    NEWGATE_STALWART_TOKEN_KEY_FILE: STALWART_SIGNING_KEY_FILE,
+    NEWGATE_STALWART_ACCOUNT_DOMAIN: 'dav.newgate.localhost',
+    NEWGATE_DAV_URL: publicUrl('dav', '/').replace(/\/$/, ''),
   };
-  for (const module of DEV_MODULES) {
+  for (const module of DEV_MODULES.filter((m) => !WITHOUT_DATABASE.includes(m))) {
     const { password, relayPassword } = modulePasswords(module);
     const key = module.toUpperCase();
     env[`NEWGATE_DATABASE_URL_${key}`] = postgresUrl(`ng_${module}`, password);

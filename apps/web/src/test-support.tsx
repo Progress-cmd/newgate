@@ -85,6 +85,7 @@ export function renderApp(setup: Setup = {}): Rendered {
       return Promise.resolve(current);
     }),
     login: vi.fn(() => Promise.resolve()),
+    reauthenticate: vi.fn(() => Promise.resolve()),
     completeLogin: vi.fn(setup.completeLogin ?? (() => Promise.resolve(ALICE))),
     renew: vi.fn(() => Promise.resolve(current)),
     discard: vi.fn(() => Promise.resolve()),

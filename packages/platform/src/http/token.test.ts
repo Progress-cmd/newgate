@@ -77,7 +77,17 @@ describe('createTokenVerifier', () => {
       tenantId: TENANT,
       email: 'alice@acme.test',
       name: 'Alice Acme',
+      authTime: null,
     });
+  });
+
+  it('reads auth_time, the moment of the last real sign-in (D-62)', async () => {
+    const payload = { ...claims(), auth_time: 1_800_000_000 };
+    await expect(verifier.verify(await sign(payload))).resolves.toMatchObject({
+      authTime: 1_800_000_000,
+    });
+    const odd = { ...claims(), auth_time: 'yesterday' };
+    await expect(verifier.verify(await sign(odd))).resolves.toMatchObject({ authTime: null });
   });
 
   it('accepts a token without name', async () => {

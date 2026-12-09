@@ -1,4 +1,5 @@
 import { loadDriveStorageConfig, type S3BlobStorageConfig } from '@newgate/module-drive';
+import { loadMailConfig, type MailConfig } from '@newgate/module-mail';
 import {
   ConfigError,
   type ConfigIssue,
@@ -8,7 +9,12 @@ import {
   parseModuleList,
 } from '@newgate/platform';
 import { z } from 'zod';
-import { CORE_MODULE_NAMES, MODULE_REQUIREMENTS } from './modules.ts';
+import {
+  CORE_MODULE_NAMES,
+  DEFAULT_CORE_MODULES,
+  MODULE_REQUIREMENTS,
+  MODULES_WITHOUT_DATABASE,
+} from './modules.ts';
 
 export interface CoreConfig {
   modules: string[];
@@ -20,6 +26,8 @@ export interface CoreConfig {
   logLevel: string;
   /** Stockage et plafond de taille du drive, quand il est activé (D-42, D-47). */
   drive: { storage: S3BlobStorageConfig; maxUploadBytes: number } | null;
+  /** Stalwart, jetons dérivés et hôte DAV, quand mail est activé (D-60, D-61, D-69). */
+  mail: MailConfig | null;
 }
 
 /** Plafond de déploiement par défaut d'un fichier : 20 Gio (D-47). */
@@ -64,7 +72,7 @@ export function loadCoreConfig(env: Record<string, string | undefined> = process
   const modules = parseModuleList(env.NEWGATE_MODULES, {
     available: CORE_MODULE_NAMES,
     requires: MODULE_REQUIREMENTS,
-    fallback: CORE_MODULE_NAMES,
+    fallback: DEFAULT_CORE_MODULES,
   });
   // Toutes les erreurs de configuration d'un coup, plutôt qu'une par démarrage.
   const issues: ConfigIssue[] = [];
@@ -78,7 +86,8 @@ export function loadCoreConfig(env: Record<string, string | undefined> = process
     }
   };
   const base = attempt(() => loadConfig(schema, env));
-  const databaseUrls = attempt(() => moduleDatabaseUrls(env, modules, 'NEWGATE_DATABASE_URL'));
+  const withDatabase = modules.filter((m) => !MODULES_WITHOUT_DATABASE.includes(m));
+  const databaseUrls = attempt(() => moduleDatabaseUrls(env, withDatabase, 'NEWGATE_DATABASE_URL'));
   const withDrive = modules.includes('drive');
   const storage = withDrive ? attempt(() => loadDriveStorageConfig(env)) : null;
   const cap = withDrive ? attempt(() => loadConfig(driveSchema, env)) : null;
@@ -86,6 +95,7 @@ export function loadCoreConfig(env: Record<string, string | undefined> = process
     storage === null || cap === null
       ? null
       : { storage, maxUploadBytes: cap.NEWGATE_DRIVE_MAX_UPLOAD_BYTES };
+  const mail = modules.includes('mail') ? attempt(() => loadMailConfig(env)) : null;
   if (base === null || databaseUrls === null || issues.length > 0) throw new ConfigError(issues);
   return {
     modules,
@@ -100,6 +110,7 @@ export function loadCoreConfig(env: Record<string, string | undefined> = process
     http: { host: base.NEWGATE_HTTP_HOST, port: base.NEWGATE_HTTP_PORT },
     trustedProxies: base.NEWGATE_TRUSTED_PROXIES,
     logLevel: base.NEWGATE_LOG_LEVEL,
+    mail,
     drive,
   };
 }

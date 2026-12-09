@@ -5,14 +5,24 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { stringify } from 'yaml';
 import { ROOT } from '../devstack/dev-env.ts';
-import { DEFAULT_MEMORY, InstanceError, loadInstance, parseInstance } from './instance.ts';
+import {
+  DEFAULT_GROUPWARE_SUBNET,
+  DEFAULT_MEMORY,
+  InstanceError,
+  loadInstance,
+  parseInstance,
+} from './instance.ts';
 
 const EXAMPLE = join(ROOT, 'infra', 'instance.example', 'instance.yaml');
 
 function valid(): Record<string, unknown> {
   return {
     profile: 'traefik',
-    hosts: { app: 'newgate.example.org', auth: 'newgate-auth.example.org' },
+    hosts: {
+      app: 'newgate.example.org',
+      auth: 'newgate-auth.example.org',
+      dav: 'newgate-dav.example.org',
+    },
     traefik: {
       network: 'edge',
       entrypoint: 'private',
@@ -74,9 +84,12 @@ describe('instance configuration', () => {
   });
 
   it('names the key of each invalid value', () => {
-    expect(issuesOf({ ...valid(), hosts: { app: 'localhost', auth: 'a.example.org' } })).toEqual([
-      'hosts.app',
-    ]);
+    expect(
+      issuesOf({
+        ...valid(),
+        hosts: { app: 'localhost', auth: 'a.example.org', dav: 'd.example.org' },
+      }),
+    ).toEqual(['hosts.app']);
     expect(issuesOf({ ...valid(), sourceUrl: 'http://code.example.org' })).toEqual(['sourceUrl']);
     expect(
       issuesOf({ ...valid(), paths: { data: 'data/newgate', secretsDir: '/srv/secrets' } }),
@@ -85,6 +98,32 @@ describe('instance configuration', () => {
     expect(issuesOf({ ...valid(), trustedProxies: ['172.18.0.0/33'] })).toEqual([
       'trustedProxies.0',
     ]);
+  });
+
+  it('requires its own host for CalDAV and CardDAV (D-63), and a memory limit for Stalwart', () => {
+    const hosts = { ...(valid().hosts as Record<string, string>) };
+    delete hosts.dav;
+    expect(issuesOf({ ...valid(), hosts })).toEqual(['hosts.dav']);
+    expect(
+      issuesOf({
+        ...valid(),
+        hosts: { ...hosts, dav: 'newgate.example.org' },
+      }),
+    ).toEqual(['hosts.dav']);
+    expect(parseInstance(valid()).memory.stalwart).toBe('384m');
+    expect(DEFAULT_MEMORY.stalwart).toBe('384m');
+    expect(parseInstance({ ...valid(), memory: { stalwart: '512m' } }).memory.stalwart).toBe(
+      '512m',
+    );
+  });
+
+  it('fixes the subnet of the groupware network, outside the default Docker pools (D-66)', () => {
+    expect(DEFAULT_GROUPWARE_SUBNET).toBe('10.213.66.0/28');
+    expect(parseInstance(valid()).groupwareSubnet).toBe(DEFAULT_GROUPWARE_SUBNET);
+    expect(parseInstance({ ...valid(), groupwareSubnet: '192.168.250.0/28' }).groupwareSubnet).toBe(
+      '192.168.250.0/28',
+    );
+    expect(issuesOf({ ...valid(), groupwareSubnet: '8.8.8.0/28' })).toEqual(['groupwareSubnet']);
   });
 
   it('lists the known profiles when the profile is unknown', () => {

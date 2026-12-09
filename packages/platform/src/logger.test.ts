@@ -29,6 +29,19 @@ describe('createLogger', () => {
     expect(out).toContain('[REDACTED]');
   });
 
+  it('masks app passwords and JWTs wherever they appear (D-62, T14)', () => {
+    const mem = memoryStream();
+    const log = createLogger({ name: 'test', destination: mem.stream });
+    const secret = 'app_aaaaaajmqk01wut33gnth97dmrsfyij3c2za';
+    const jwt = 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl';
+    log.info({ detail: `got ${secret}`, nested: { url: `/x?t=${jwt}` } }, `message ${secret}`);
+    log.error(new Error(`failed with ${jwt} and ${secret}`));
+    const out = mem.lines().join('\n');
+    expect(out).not.toContain(secret);
+    expect(out).not.toContain('eyJ');
+    expect(out).toContain('app_[REDACTED]');
+  });
+
   it('includes name', () => {
     const mem = memoryStream();
     createLogger({ name: 'test', destination: mem.stream }).info('hello');

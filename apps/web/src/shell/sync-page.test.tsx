@@ -1,0 +1,153 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, type ApiClient, type AppPassword } from '../lib/api.ts';
+import { rememberReauth } from '../lib/reauth.ts';
+import { axeViolations, renderApp } from '../test-support.tsx';
+
+const SECRET = 'abcd-efgh-ijkl-mnop';
+/** Le secret est affiché par groupes : on cherche le `code` qui le contient entier. */
+const secretShown = () =>
+  [...document.querySelectorAll('code')].some((code) => code.textContent === SECRET);
+
+function fakeSync(options: { reauthenticate?: boolean } = {}) {
+  const passwords: AppPassword[] = [
+    { id: 'ap1', label: 'Ancien téléphone', createdAt: '2026-11-02T08:00:00Z' },
+  ];
+  let refuse = options.reauthenticate === true;
+  const api: Partial<ApiClient> = {
+    getDavSettings: vi.fn(() =>
+      Promise.resolve({ server: 'https://dav.newgate.localhost', username: 'u123@dav.test' }),
+    ),
+    listAppPasswords: vi.fn(() => Promise.resolve([...passwords])),
+    createAppPassword: vi.fn((label: string) => {
+      if (refuse) {
+        refuse = false;
+        return Promise.reject(new ApiError(401, '/problems/reauthentication-required'));
+      }
+      passwords.push({ id: 'ap2', label, createdAt: '2026-12-09T10:00:00Z' });
+      return Promise.resolve({
+        id: 'ap2',
+        secret: SECRET,
+        username: 'u123@dav.test',
+        server: 'https://dav.newgate.localhost',
+      });
+    }),
+    revokeAppPassword: vi.fn((id: string) => {
+      passwords.splice(
+        passwords.findIndex((p) => p.id === id),
+        1,
+      );
+      return Promise.resolve();
+    }),
+  };
+  return api;
+}
+
+afterEach(() => {
+  sessionStorage.clear();
+});
+
+describe('sync page', () => {
+  it('gives the server address and the user name, each with a copy button', async () => {
+    const user = userEvent.setup();
+    renderApp({ path: '/sync', api: fakeSync() });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Synchronisation' })).toBeTruthy();
+    expect(await screen.findByText('https://dav.newgate.localhost')).toBeTruthy();
+    expect(screen.getByText('u123@dav.test')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: "Copier l'adresse du serveur" }));
+    expect(await navigator.clipboard.readText()).toBe('https://dav.newgate.localhost');
+    // Retour visible : le bouton dit « Copié ».
+    expect(await screen.findByRole('button', { name: 'Copié' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 3, name: 'Android (DAVx⁵)' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 3, name: 'Thunderbird' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 3, name: 'iPhone et iPad' })).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it('shows a new password once, with a copy button, and never again', async () => {
+    const user = userEvent.setup();
+    const view = renderApp({ path: '/sync', api: fakeSync() });
+    await user.type(await screen.findByLabelText("Nom de l'appareil"), 'Téléphone');
+    await user.click(screen.getByRole('button', { name: 'Créer un mot de passe' }));
+    const shown = await screen.findByRole('region', { name: 'Mot de passe pour « Téléphone »' });
+    expect(shown.querySelector('code')?.textContent).toBe(SECRET);
+    // Par groupes de 4 à l'écran, pour la saisie sur un téléphone ; le texte reste entier.
+    expect([...shown.querySelectorAll('code > span')].map((s) => s.textContent)).toEqual([
+      'abcd',
+      '-efg',
+      'h-ij',
+      'kl-m',
+      'nop',
+    ]);
+    await user.click(within(shown).getByRole('button', { name: 'Copier le mot de passe' }));
+    expect(await navigator.clipboard.readText()).toBe(SECRET);
+    expect(await screen.findByText('Téléphone')).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+
+    view.unmount();
+    renderApp({ path: '/sync', api: fakeSync() });
+    await screen.findByText('Ancien téléphone');
+    expect(secretShown()).toBe(false);
+  });
+
+  it('asks for a fresh sign-in, then resumes the creation on return', async () => {
+    const user = userEvent.setup();
+    const first = renderApp({ path: '/sync', api: fakeSync({ reauthenticate: true }) });
+    await user.type(await screen.findByLabelText("Nom de l'appareil"), 'Téléphone');
+    await user.click(screen.getByRole('button', { name: 'Créer un mot de passe' }));
+    // Prévenir avant de quitter la page pour Keycloak.
+    expect(await screen.findByText('Confirmez votre identité pour continuer.')).toBeTruthy();
+    expect(first.auth.reauthenticate).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Continuer' }));
+    await waitFor(() => {
+      expect(first.auth.reauthenticate).toHaveBeenCalledTimes(1);
+    });
+    first.unmount();
+
+    // Retour de Keycloak : la page de rappel ramène à /sync, qui reprend la création.
+    const api = fakeSync();
+    renderApp({ path: '/auth/callback?code=c&state=s', api });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Synchronisation' })).toBeTruthy();
+    await waitFor(() => {
+      expect(api.createAppPassword).toHaveBeenCalledWith('Téléphone');
+    });
+    await waitFor(() => {
+      expect(secretShown()).toBe(true);
+    });
+  });
+
+  it('does not create anything from a pending label without the sign-in round trip', async () => {
+    rememberReauth(sessionStorage, { returnTo: '/sync', appPasswordLabel: 'Piège' }, 0);
+    const api = fakeSync();
+    renderApp({ path: '/sync', api });
+    await screen.findByText('Ancien téléphone');
+    expect(api.createAppPassword).not.toHaveBeenCalled();
+  });
+
+  it('revokes a password after a confirmation', async () => {
+    const user = userEvent.setup();
+    const api = fakeSync();
+    renderApp({ path: '/sync', api });
+    await user.click(await screen.findByRole('button', { name: 'Révoquer Ancien téléphone' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Révoquer « Ancien téléphone » ?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Révoquer' }));
+    await waitFor(() => {
+      expect(api.revokeAppPassword).toHaveBeenCalledWith('ap1');
+    });
+    await waitFor(() => {
+      expect(screen.queryByText('Ancien téléphone')).toBeNull();
+    });
+    // La ligne a disparu : le focus va sur le champ du nom de l'appareil.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByLabelText("Nom de l'appareil"));
+    });
+  });
+
+  it('is in the account menu', async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole('button', { name: 'Alice Acme' }));
+    expect(screen.getByRole('menuitem', { name: 'Synchronisation' })).toBeTruthy();
+  });
+});

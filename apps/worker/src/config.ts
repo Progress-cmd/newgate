@@ -9,7 +9,16 @@ import {
 import { z } from 'zod';
 
 /** Modules dont le worker peut relayer l'outbox (ordre des couches). */
-export const WORKER_MODULE_NAMES: readonly string[] = ['tenancy', 'identity', 'authz', 'drive'];
+export const WORKER_MODULE_NAMES: readonly string[] = [
+  'tenancy',
+  'identity',
+  'authz',
+  'drive',
+  'mail',
+];
+
+/** Modules sans table ni outbox (D-58) : admis dans NEWGATE_MODULES, que core et le worker partagent, puis ignorés. */
+export const MODULES_WITHOUT_OUTBOX: readonly string[] = ['calendar', 'contacts'];
 
 export interface WorkerConfig {
   modules: string[];
@@ -32,10 +41,10 @@ export function loadWorkerConfig(
   env: Record<string, string | undefined> = process.env,
 ): WorkerConfig {
   const modules = parseModuleList(env.NEWGATE_MODULES, {
-    available: WORKER_MODULE_NAMES,
+    available: [...WORKER_MODULE_NAMES, ...MODULES_WITHOUT_OUTBOX],
     requires: {},
     fallback: WORKER_MODULE_NAMES,
-  });
+  }).filter((m) => !MODULES_WITHOUT_OUTBOX.includes(m));
   // Toutes les erreurs de configuration d'un coup, plutôt qu'une par démarrage.
   const issues: ConfigIssue[] = [];
   const attempt = <T>(read: () => T): T | null => {

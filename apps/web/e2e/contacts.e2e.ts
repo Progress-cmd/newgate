@@ -1,0 +1,114 @@
+// Parcours de l'appli Contacts (phase 2.1), sur ordinateur et mobile : création, recherche sans
+// accents, modification, suppression, import du .vcf Android du corpus, cloisonnement (Bob : 404).
+import { join } from 'node:path';
+import { ALICE, BOB, expect, expectUsableScreen, login, test } from './fixtures.ts';
+
+const ANDROID_VCF = join(import.meta.dirname, '../../../tools/compat/contacts/android.vcf');
+
+test('alice manages a contact; bob cannot open it', async ({ page, browser }, info) => {
+  // Un nom de famille par exécution : les comptes de démonstration sont partagés.
+  const family = `Durand ${info.project.name} ${String(Date.now())}`;
+  const full = `Hélène ${family}`;
+  await login(page, ALICE);
+  await page.getByRole('button', { name: 'Applications' }).click();
+  await page.getByRole('link', { name: 'Contacts' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Contacts' })).toBeVisible();
+  await expectUsableScreen(page);
+
+  await page.getByRole('button', { name: 'Nouveau contact' }).click();
+  const form = page.getByRole('dialog', { name: 'Nouveau contact' });
+  await form.getByLabel('Prénom').fill('Hélène');
+  await form.getByLabel('Nom', { exact: true }).fill(family);
+  await form.getByRole('button', { name: 'Ajouter une adresse e-mail' }).click();
+  await form.getByLabel('Adresse e-mail 1', { exact: true }).fill('helene@example.org');
+  await expectUsableScreen(page);
+  await form.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(form).toBeHidden();
+
+  await page
+    .getByRole('searchbox', { name: 'Rechercher un contact' })
+    .fill(`helene ${family.toLowerCase()}`);
+  const link = page.getByRole('link', { name: new RegExp(full) });
+  await expect(link).toHaveCount(1);
+  await link.click();
+  await expect(page.getByRole('heading', { level: 1, name: full })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'helene@example.org' })).toHaveAttribute(
+    'href',
+    'mailto:helene@example.org',
+  );
+  await expectUsableScreen(page);
+  const cardUrl = page.url();
+
+  await page.getByRole('button', { name: 'Modifier' }).click();
+  const edit = page.getByRole('dialog', { name: 'Modifier le contact' });
+  await edit.getByRole('button', { name: 'Ajouter un numéro' }).click();
+  await edit.getByLabel('Numéro 1', { exact: true }).fill('+33 6 12 34 56 78');
+  await edit.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(edit).toBeHidden();
+  await expect(page.getByRole('link', { name: '+33 6 12 34 56 78' })).toHaveAttribute(
+    'href',
+    'tel:+33612345678',
+  );
+
+  // Bob (autre tenant) : la fiche d'Alice n'existe pas pour lui.
+  const bobContext = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'fr-FR' });
+  const bob = await bobContext.newPage();
+  await login(bob, BOB);
+  await bob.goto(cardUrl);
+  await expect(bob.getByText(/introuvable/)).toBeVisible();
+  await expect(bob.getByText(full)).toHaveCount(0);
+  await bobContext.close();
+
+  await page.getByRole('button', { name: 'Supprimer' }).click();
+  const confirm = page.getByRole('dialog', { name: `Supprimer « ${full} » ?` });
+  await confirm.getByRole('button', { name: 'Supprimer' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Contacts' })).toBeVisible();
+  await page.getByRole('searchbox', { name: 'Rechercher un contact' }).fill(family.toLowerCase());
+  await expect(page.getByText('Aucun contact ne correspond à cette recherche.')).toBeVisible();
+});
+
+test('alice imports the Android export, accents included', async ({ page }) => {
+  await login(page, ALICE);
+  await page.goto('/contacts');
+  await page.getByRole('button', { name: 'Importer un fichier .vcf' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Importer un fichier .vcf' });
+  await dialog.getByLabel('Fichier .vcf').setInputFiles(ANDROID_VCF);
+  await dialog.getByRole('button', { name: 'Importer', exact: true }).click();
+  // Compte partagé : le premier import crée, les suivants trouvent les contacts déjà présents.
+  await expect(dialog.getByText(/importés?$/)).toBeVisible();
+  await expect(dialog.getByText(/refusé/)).toHaveText('0 refusé');
+  await expectUsableScreen(page);
+  await dialog.getByRole('button', { name: 'Fermer' }).click();
+  await page.getByRole('searchbox', { name: 'Rechercher un contact' }).fill('levesque');
+  await expect(page.getByRole('link', { name: /François Lévesque/ }).first()).toBeVisible();
+});
+
+test('2 000 contacts: the first page shows in less than 2 s', async ({ page }) => {
+  // Carnet servi par interception, page par page comme l'API : seul le navigateur est mesuré.
+  const all = Array.from({ length: 2000 }, (_, i) => ({
+    id: `perf-${String(i)}`,
+    addressBookId: 'perf',
+    name: { full: `Contact ${String(i).padStart(4, '0')}` },
+    emails: [],
+    phones: [],
+  }));
+  await page.route(/\/api\/v1\/contacts(\?.*)?$/, async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.fallback();
+      return;
+    }
+    const url = new URL(route.request().url());
+    const offset = Number(url.searchParams.get('cursor') ?? '0');
+    const limit = Number(url.searchParams.get('limit') ?? '100');
+    const next = offset + limit < all.length ? String(offset + limit) : null;
+    await route.fulfill({ json: { items: all.slice(offset, offset + limit), next } });
+  });
+  await login(page, ALICE);
+  await page.getByRole('button', { name: 'Applications' }).click();
+  const started = Date.now();
+  await page.getByRole('link', { name: 'Contacts' }).click();
+  await expect(
+    page.getByRole('list', { name: 'Liste des contacts' }).getByRole('link'),
+  ).toHaveCount(200);
+  expect(Date.now() - started).toBeLessThan(2000);
+});

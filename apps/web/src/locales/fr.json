@@ -35,7 +35,9 @@
   },
   "launcher": {
     "button": "Applications",
-    "files": "Fichiers"
+    "files": "Fichiers",
+    "calendar": "Agenda",
+    "contacts": "Contacts"
   },
   "account": {
     "language": "Langue",
@@ -43,7 +45,8 @@
       "fr": "Français",
       "en": "English"
     },
-    "signOut": "Se déconnecter"
+    "signOut": "Se déconnecter",
+    "sync": "Synchronisation"
   },
   "footer": {
     "license": "Logiciel libre sous licence AGPL-3.0.",
@@ -82,7 +85,15 @@
     "rate-limited": "Trop de requêtes en peu de temps. Patientez quelques instants puis réessayez.",
     "too-many-transfers": "Trop de transferts en cours. Patientez quelques instants puis réessayez.",
     "transfer-too-slow": "Le transfert était trop lent et a été interrompu. Vérifiez votre connexion puis réessayez.",
-    "generic": "Une erreur est survenue. Veuillez réessayer."
+    "generic": "Une erreur est survenue. Veuillez réessayer.",
+    "end-before-start": "La fin doit être après le début.",
+    "nonexistent-local-time": "Cette heure n'existe pas ce jour-là (passage à l'heure d'été). Choisissez une autre heure.",
+    "invalid-time-zone": "Ce fuseau horaire n'est pas reconnu.",
+    "read-only-recurrence": "Cet événement fait partie d'une série : modifiez-le depuis votre téléphone ou Thunderbird.",
+    "invalid-window": "Cette période est trop longue pour être affichée.",
+    "import-too-large": "Ce fichier est trop volumineux (10 Mo et 5 000 éléments au plus).",
+    "malformed-file": "Ce fichier est illisible ou abîmé : rien n'a été importé.",
+    "unsupported-media-type": "Ce type de fichier n'est pas accepté."
   },
   "drive": {
     "title": "Fichiers",
@@ -181,5 +192,240 @@
   },
   "boot": {
     "configError": "Configuration introuvable : NewGate ne peut pas démarrer. Prévenez l'administrateur de l'instance."
+  },
+  "calendar": {
+    "title": "Agenda",
+    "previous": "Période précédente",
+    "next": "Période suivante",
+    "today": "Aujourd'hui",
+    "views": {
+      "label": "Affichage",
+      "month": "Mois",
+      "week": "Semaine",
+      "day": "Jour"
+    },
+    "newEvent": "Nouvel événement",
+    "allDay": "Journée entière",
+    "more_one": "{{count}} de plus",
+    "more_other": "{{count}} de plus",
+    "truncated": "Trop d'événements sur cette période : certains ne sont pas affichés. Choisissez la vue semaine ou jour.",
+    "details": {
+      "when": "Quand",
+      "where": "Lieu",
+      "description": "Description",
+      "series": "Cet événement fait partie d'une série : modifiez-le depuis votre téléphone ou Thunderbird.",
+      "edit": "Modifier",
+      "delete": "Supprimer",
+      "confirmDelete": "Supprimer « {{title}} » ?",
+      "confirm": "Oui, supprimer",
+      "cancel": "Annuler",
+      "close": "Fermer",
+      "calendar": "Agenda"
+    },
+    "form": {
+      "createTitle": "Nouvel événement",
+      "editTitle": "Modifier l'événement",
+      "title": "Titre",
+      "allDay": "Journée entière",
+      "start": "Début",
+      "end": "Fin",
+      "date": "Date",
+      "time": "Heure",
+      "location": "Lieu",
+      "description": "Description",
+      "calendar": "Agenda",
+      "timeZone": "Heures du fuseau {{timeZone}}.",
+      "endBeforeStart": "La fin doit être après le début.",
+      "save": "Enregistrer",
+      "cancel": "Annuler",
+      "titleRequired": "Obligatoire.",
+      "titleMissing": "Indiquez un titre."
+    },
+    "import": {
+      "open": "Importer",
+      "title": "Importer un fichier .ics",
+      "file": "Fichier .ics",
+      "help": "Export de Google Agenda, d'Outlook ou d'Apple Calendar. Un événement déjà présent n'est jamais dupliqué ni écrasé.",
+      "submit": "Importer",
+      "close": "Fermer",
+      "noFile": "Choisissez un fichier .ics.",
+      "zip": "Ce fichier est une archive ZIP : décompressez d'abord l'export, puis importez le fichier .ics qu'elle contient.",
+      "created_one": "{{count}} événement importé",
+      "created_other": "{{count}} événements importés",
+      "skipped_one": "{{count}} déjà présent",
+      "skipped_other": "{{count}} déjà présents",
+      "failed_one": "{{count}} refusé",
+      "failed_other": "{{count}} refusés",
+      "failure": "Un événement refusé : {{reason}}",
+      "reasons": {
+        "maxAttendees": "plus de 20 participants",
+        "other": "refusé par le serveur"
+      },
+      "target": "Agenda"
+    },
+    "hours": "Heures de la journée",
+    "empty": "Aucun événement sur cette période.",
+    "offline": "Vous êtes hors ligne : l'agenda affiché peut ne pas être à jour.",
+    "announce": {
+      "saved": "Événement enregistré.",
+      "deleted": "Événement supprimé."
+    }
+  },
+  "sync": {
+    "title": "Synchronisation",
+    "intro": "Synchronisez votre agenda et vos contacts avec votre téléphone ou Thunderbird (CalDAV et CardDAV). Chaque appareil reçoit son propre mot de passe d'application : votre mot de passe principal n'y sert jamais.",
+    "settings": {
+      "title": "Connexion de vos appareils",
+      "server": "Adresse du serveur",
+      "username": "Identifiant",
+      "copyServer": "Copier l'adresse du serveur",
+      "copyUsername": "Copier l'identifiant",
+      "copied": "Copié",
+      "copyFailed": "Copie impossible : sélectionnez le texte et copiez-le à la main."
+    },
+    "passwords": {
+      "title": "Mots de passe d'application",
+      "label": "Nom de l'appareil",
+      "labelHelp": "Par exemple « Téléphone » ou « Thunderbird au bureau ».",
+      "create": "Créer un mot de passe",
+      "empty": "Aucun mot de passe d'application.",
+      "createdAt": "Créé le {{date}}",
+      "revoke": "Révoquer",
+      "revokeNamed": "Révoquer {{label}}",
+      "confirmTitle": "Révoquer « {{label}} » ?",
+      "confirmText": "Les appareils qui l'utilisent ne se synchroniseront plus.",
+      "cancel": "Annuler",
+      "reauth": "Confirmez votre identité pour continuer.",
+      "revoked": "Mot de passe « {{label}} » révoqué.",
+      "labelMissing": "Indiquez le nom de l'appareil.",
+      "reauthContinue": "Continuer"
+    },
+    "secret": {
+      "title": "Mot de passe pour « {{label}} »",
+      "help": "Saisissez-le dans l'appareil maintenant : il ne sera plus jamais affiché.",
+      "copy": "Copier le mot de passe",
+      "done": "J'ai noté le mot de passe"
+    },
+    "help": {
+      "title": "Instructions",
+      "davx": {
+        "title": "Android (DAVx⁵)",
+        "steps": {
+          "step1": "Installez DAVx⁵ depuis F-Droid ou Google Play.",
+          "step2": "Ajoutez un compte « Connexion avec une URL et un nom d'utilisateur ».",
+          "step3": "Saisissez l'adresse du serveur, l'identifiant et le mot de passe d'application.",
+          "step4": "Cochez l'agenda et le carnet d'adresses à synchroniser."
+        }
+      },
+      "thunderbird": {
+        "title": "Thunderbird",
+        "steps": {
+          "step1": "Ouvrez l'agenda, puis « Nouvel agenda » et « Sur le réseau ».",
+          "step2": "Saisissez l'identifiant et l'adresse du serveur, puis « Rechercher des agendas ».",
+          "step3": "Donnez le mot de passe d'application quand il est demandé.",
+          "step4": "Pour les contacts : carnet d'adresses, « Nouveau carnet CardDAV », mêmes informations."
+        }
+      },
+      "ios": {
+        "title": "iPhone et iPad",
+        "steps": {
+          "step1": "Ouvrez Réglages, puis Calendrier (ou Contacts), Comptes, Ajouter un compte, Autre.",
+          "step2": "Choisissez « Ajouter un compte CalDAV » (ou CardDAV).",
+          "step3": "Saisissez l'adresse du serveur, l'identifiant et le mot de passe d'application."
+        }
+      }
+    }
+  },
+  "contacts": {
+    "title": "Contacts",
+    "new": "Nouveau contact",
+    "search": "Rechercher un contact",
+    "list": "Liste des contacts",
+    "more": "Afficher plus de contacts",
+    "empty": "Aucun contact pour l'instant.",
+    "noMatch": "Aucun contact ne correspond à cette recherche.",
+    "back": "Tous les contacts",
+    "emailTypes": {
+      "home": "Personnelle",
+      "work": "Professionnelle",
+      "other": "Autre"
+    },
+    "phoneTypes": {
+      "mobile": "Mobile",
+      "home": "Domicile",
+      "work": "Travail",
+      "fax": "Fax",
+      "other": "Autre"
+    },
+    "address": {
+      "street": "Rue",
+      "postcode": "Code postal",
+      "locality": "Ville",
+      "region": "Région",
+      "country": "Pays"
+    },
+    "card": {
+      "emails": "E-mail",
+      "phones": "Téléphone",
+      "address": "Adresse",
+      "organization": "Organisation",
+      "note": "Note",
+      "edit": "Modifier",
+      "delete": "Supprimer",
+      "cancel": "Annuler",
+      "confirmTitle": "Supprimer « {{name}} » ?",
+      "confirmText": "Le contact sera aussi retiré de vos appareils synchronisés."
+    },
+    "form": {
+      "createTitle": "Nouveau contact",
+      "editTitle": "Modifier le contact",
+      "given": "Prénom",
+      "family": "Nom",
+      "nameMissing": "Indiquez un prénom ou un nom.",
+      "emails": "Adresses e-mail",
+      "email": "Adresse e-mail {{n}}",
+      "emailType": "Type de l'adresse e-mail {{n}}",
+      "addEmail": "Ajouter une adresse e-mail",
+      "removeEmail": "Retirer l'adresse e-mail {{n}}",
+      "phones": "Numéros de téléphone",
+      "phone": "Numéro {{n}}",
+      "phoneType": "Type du numéro {{n}}",
+      "addPhone": "Ajouter un numéro",
+      "removePhone": "Retirer le numéro {{n}}",
+      "address": "Adresse postale",
+      "organization": "Organisation",
+      "note": "Note",
+      "save": "Enregistrer",
+      "cancel": "Annuler"
+    },
+    "announce": {
+      "saved": "Contact enregistré.",
+      "deleted": "Contact supprimé."
+    },
+    "import": {
+      "open": "Importer",
+      "title": "Importer un fichier .vcf",
+      "file": "Fichier .vcf",
+      "help": "Export des contacts d'Android, de Google, d'iCloud ou d'Outlook (vCard 2.1, 3.0 ou 4.0). Un contact déjà présent n'est jamais dupliqué ni écrasé.",
+      "target": "Carnet d'adresses",
+      "submit": "Importer",
+      "close": "Fermer",
+      "noFile": "Choisissez un fichier .vcf.",
+      "zip": "Ce fichier est une archive ZIP : décompressez d'abord l'export, puis importez le fichier .vcf qu'elle contient.",
+      "created_one": "{{count}} contact importé",
+      "created_other": "{{count}} contacts importés",
+      "skipped_one": "{{count}} déjà présent",
+      "skipped_other": "{{count}} déjà présents",
+      "failed_one": "{{count}} refusé",
+      "failed_other": "{{count}} refusés",
+      "failure": "Un contact refusé : {{reason}}",
+      "reasons": {
+        "photoTooLarge": "photo de plus de 1 Mo",
+        "other": "refusé par le serveur"
+      }
+    },
+    "offline": "Vous êtes hors ligne : la liste affichée peut ne pas être à jour.",
+    "found_one": "{{count}} contact trouvé",
+    "found_other": "{{count}} contacts trouvés"
   }
 }

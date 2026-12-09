@@ -1,0 +1,146 @@
+// Routes des contacts de bout en bout (D-58, D-64) : création, recherche, correctif, import, et
+// isolation : Bob (autre tenant) et Carol (même tenant) reçoivent 404 partout.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { type Groupware, startGroupware, type Who } from './groupware.ts';
+
+let g: Groupware;
+let alice: Who;
+let bob: Who;
+let carol: Who;
+
+beforeAll(async () => {
+  g = await startGroupware(['tenancy', 'identity', 'mail', 'contacts']);
+  alice = g.person(g.tenants.acme, 'alice@acme.test');
+  carol = g.person(g.tenants.acme, 'carol@acme.test');
+  bob = g.person(g.tenants.globex, 'bob@globex.test');
+}, 300_000);
+
+afterAll(async () => {
+  await g.close();
+});
+
+const helene = {
+  name: { given: 'Hélène', family: 'Durand' },
+  emails: [{ type: 'work', value: 'helene@example.org' }],
+  phones: [{ type: 'mobile', value: '+33 6 12 34 56 78' }],
+};
+
+async function sendVcf(who: Who, body: string, type = 'text/vcard') {
+  const res = await g.app.inject({
+    method: 'POST',
+    url: '/api/v1/contacts/imports',
+    headers: { authorization: `Bearer ${await g.token(who)}`, 'content-type': type },
+    payload: body,
+  });
+  return {
+    status: res.statusCode,
+    json: res.headers['content-type']?.toString().includes('json')
+      ? (JSON.parse(res.body) as Record<string, unknown>)
+      : {},
+  };
+}
+
+describe('contacts routes', () => {
+  it('creates, finds, patches and deletes a contact', async () => {
+    const books = await g.call(alice, 'GET', '/contacts/address-books');
+    expect(books.json.items).toEqual([
+      expect.objectContaining({ name: 'Contacts', isDefault: true }),
+    ]);
+
+    const created = await g.call(alice, 'POST', '/contacts', { json: helene });
+    expect(created.status).toBe(201);
+    const id = created.json.id as string;
+    expect(created.json).toMatchObject({
+      name: { given: 'Hélène', family: 'Durand', full: 'Hélène Durand' },
+      phones: [{ type: 'mobile', value: '+33 6 12 34 56 78' }],
+    });
+
+    const found = await g.call(alice, 'GET', '/contacts?query=helene%20dur&limit=10');
+    expect(found.json).toEqual({ items: [created.json], next: null });
+
+    const patched = await g.call(alice, 'PATCH', `/contacts/${id}`, {
+      json: { organization: 'Mairie de Lyon' },
+    });
+    expect(patched.json.organization).toBe('Mairie de Lyon');
+    expect((await g.call(alice, 'GET', `/contacts/${id}`)).json).toEqual(patched.json);
+
+    expect((await g.call(alice, 'DELETE', `/contacts/${id}`)).status).toBe(204);
+    expect((await g.call(alice, 'GET', `/contacts/${id}`)).status).toBe(404);
+  });
+
+  it('refuses a contact without a name, a bad cursor and an unknown address book', async () => {
+    expect(
+      (await g.call(alice, 'POST', '/contacts', { json: { name: {}, emails: [], phones: [] } }))
+        .status,
+    ).toBe(400);
+    const cursor = await g.call(alice, 'GET', '/contacts?cursor=zzzz');
+    expect([cursor.status, cursor.json.type]).toEqual([400, '/problems/invalid-cursor']);
+    expect(
+      (await g.call(alice, 'POST', '/contacts', { json: { ...helene, addressBookId: 'zz' } }))
+        .status,
+    ).toBe(404);
+  });
+
+  it('imports a vCard file, and refuses other types and unreadable files', async () => {
+    const dora = g.person(g.tenants.acme, 'dora@acme.test');
+    const vcf =
+      'BEGIN:VCARD\r\nVERSION:3.0\r\nUID:route-1\r\nN:Zola;Émile;;;\r\nFN:Émile Zola\r\nEND:VCARD\r\n';
+    expect(await sendVcf(dora, vcf)).toEqual({
+      status: 200,
+      json: { created: 1, skipped: 0, failed: [] },
+    });
+    expect((await sendVcf(dora, vcf, 'text/x-vcard')).json).toEqual({
+      created: 0,
+      skipped: 1,
+      failed: [],
+    });
+    // vCard 3.0 d'anciens clients : type MIME de la RFC 2425.
+    expect((await sendVcf(dora, vcf, 'text/directory')).json).toEqual({
+      created: 0,
+      skipped: 1,
+      failed: [],
+    });
+    expect((await sendVcf(dora, 'not a vcard')).json.type).toBe('/problems/malformed-file');
+    expect((await sendVcf(dora, 'PK\u0003\u0004', 'application/zip')).status).toBe(415);
+  });
+
+  it('answers 404 to Bob and Carol on every route for a contact of Alice', async () => {
+    const created = await g.call(alice, 'POST', '/contacts', { json: helene });
+    const id = created.json.id as string;
+    for (const other of [bob, carol]) {
+      for (const [method, json] of [
+        ['GET', undefined],
+        ['PATCH', { note: 'volé' }],
+        ['DELETE', undefined],
+      ] as const) {
+        const res = await g.call(other, method, `/contacts/${id}`, json ? { json } : {});
+        expect(res.status, `${other.email} ${method}`).toBe(404);
+      }
+      expect((await g.call(other, 'GET', '/contacts?query=helene')).json.items).toEqual([]);
+    }
+    expect((await g.call(alice, 'GET', `/contacts/${id}`)).status).toBe(200);
+  });
+
+  it('refuses every route without a token and logs no contact data', async () => {
+    for (const [method, url] of [
+      ['GET', '/contacts/address-books'],
+      ['GET', '/contacts'],
+      ['GET', '/contacts/b'],
+      ['POST', '/contacts'],
+      ['PATCH', '/contacts/b'],
+      ['DELETE', '/contacts/b'],
+      ['POST', '/contacts/imports'],
+    ] as const) {
+      expect((await g.call(null, method, url)).status).toBe(401);
+    }
+    const secret = 'Personne confidentielle 9c2e';
+    await g.call(alice, 'POST', '/contacts', {
+      json: { name: { full: secret }, emails: [], phones: [] },
+    });
+    // Une recherche porte un nom, un numéro ou une adresse : la chaîne de requête n'est pas journalisée.
+    const searched = 'RechercheConfidentielle7f1d';
+    await g.call(alice, 'GET', `/contacts?query=${searched}`);
+    expect(g.logLines.join('\n')).not.toContain(secret);
+    expect(g.logLines.join('\n')).not.toContain(searched);
+  });
+});

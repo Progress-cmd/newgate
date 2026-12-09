@@ -1,6 +1,6 @@
 # Restauration d'une instance personnelle
 
-> Phase 1.2 : instance NewGate déployée au modèle `/srv/stacks` (stack rendue par `pnpm ops:stack`, D-53). Décisions D-49 à D-55 (proposées). Procédure suivie pas à pas par la répétition `pnpm ops:rehearse` (`tools/ops/rehearse.ts`), qui fait foi en cas de doute. Mise à jour : 2026-12-08.
+> Phase 1.2 : instance NewGate déployée au modèle `/srv/stacks` (stack rendue par `pnpm ops:stack`, D-53). Décisions D-49 à D-55 (proposées) ; Stalwart depuis la phase 2.1 (D-66). Procédure suivie pas à pas par la répétition `pnpm ops:rehearse` (`tools/ops/rehearse.ts`), qui fait foi en cas de doute. Mise à jour : 2026-12-09.
 
 ## Objet et limites
 
@@ -32,12 +32,14 @@ printf 'fs.meta.save -o /data/filer.meta /\nexit\n' | docker exec -i newgate-sea
 restic backup --exclude <data>/postgres <data> <secrets> <dossier du vidage>
 ```
 
-- **Le vidage** : toutes les bases (`newgate`, `keycloak`) et les rôles, par la socket locale du conteneur (sans mot de passe). Le dossier brut `postgres/` n'est **pas** copié : une copie à chaud serait incohérente.
+- **Le vidage** : toutes les bases (`newgate`, `keycloak`, `stalwart`) et les rôles, par la socket locale du conteneur (sans mot de passe). Le dossier brut `postgres/` n'est **pas** copié : une copie à chaud serait incohérente.
 - **`<data>/seaweedfs`** : volumes et base du filer, plus `filer.meta`, export des métadonnées du filer. Il garde une copie cohérente même si la base du filer change pendant la copie de restic. **La ligne `fs.meta.save` est à ajouter à la routine**, avant restic.
-- **Les secrets** : sans eux, le vidage ne sert à rien (mots de passe des rôles, clés S3, secret du compte de service Keycloak). Ils doivent venir du **même instantané** que le vidage.
+- **Les secrets** : sans eux, le vidage ne sert à rien (mots de passe des rôles, clés S3, secret du compte de service Keycloak, clé de signature des jetons que `core` remet à Stalwart et sa clé publique `newgate-stalwart-jwks.json`). Ils doivent venir du **même instantané** que le vidage.
 - **Pas la stack** : `<stack>` se retrouve par le dépôt git du serveur, ou se refait avec `pnpm ops:stack <commit> --instance <instance.yaml> --out <dossier>`. Garder `instance.yaml` ailleurs si la routine ne couvre pas `/srv/stacks`.
 
 Keycloak n'a rien à part : sa base est dans le même Postgres (base `keycloak`) et revient avec le vidage. Le realm n'est pas réimporté (`--import-realm` ignore un realm qui existe déjà). Utilisateurs, mots de passe et seconds facteurs sont ceux de la sauvegarde.
+
+Stalwart non plus (D-66) : agenda, contacts et mots de passe d'application sont dans sa base `stalwart`, qui revient avec le vidage. Sa configuration vient de la stack (`stalwart-config.json`, `stalwart-plan.ndjson`), et `deploy.sh` réapplique le plan.
 
 ## Restaurer
 
@@ -76,7 +78,7 @@ Tout se fait dans un shell root (`sudo -i`), `umask 077`, depuis `<stack>`. `<tm
    stat -c '%a %u:%g %n' <data>/postgres <data>/seaweedfs <secrets>/newgate-*
    ```
 
-   Attendu : `700 <uid>:<gid>` pour les deux dossiers de données, `600 0:0` pour les `.env`, `600 <uid>:<gid>` pour `newgate-seaweedfs-s3.json` (SeaweedFS le lit sous l'utilisateur de la stack). Corriger sinon (`chown`, `chmod`) avant d'aller plus loin. Ne **jamais** lancer `secrets.sh` ici : de nouveaux secrets ne correspondraient plus au vidage.
+   Attendu : `700 <uid>:<gid>` pour les deux dossiers de données, `600 0:0` pour les `.env`, `600 <uid>:<gid>` pour `newgate-seaweedfs-s3.json` et `newgate-stalwart-jwks.json` (SeaweedFS et l'émetteur de Stalwart les lisent sous l'utilisateur de la stack). Corriger sinon (`chown`, `chmod`) avant d'aller plus loin. Ne **jamais** lancer `secrets.sh` ici : de nouveaux secrets ne correspondraient plus au vidage.
 
 4. **Recharger le vidage dans un Postgres neuf.** Postgres démarre seul, sur le dossier vide (cluster neuf), puis reçoit le vidage.
 
@@ -94,7 +96,7 @@ Tout se fait dans un shell root (`sudo -i`), `umask 077`, depuis `<stack>`. `<tm
    ./deploy.sh
    ```
 
-   Comme pour une mise à jour : contrôle des secrets (dossier hors de `/srv/stacks`, secret du client d'administration présent), `config -q`, images, démarrage de Postgres et SeaweedFS, puis `bootstrap`, `create-bucket` et `migrate`. Ces trois commandes sont idempotentes : `bootstrap` remet les mots de passe des rôles d'après les secrets, `migrate` répond « à jour » si le vidage vient du même commit. Viennent ensuite le démarrage de toute la stack et le contrôle des ports. Le rappel `git commit` final est sans objet si `<stack>` n'a pas changé.
+   Comme pour une mise à jour : contrôle des secrets (dossier hors de `/srv/stacks`, secret du client d'administration présent), `config -q`, images, démarrage de Postgres et SeaweedFS, puis `bootstrap`, `create-bucket` et `migrate`, et le plan Stalwart. Ces commandes sont idempotentes : `bootstrap` remet les mots de passe des rôles d'après les secrets (`stalwart` compris), `migrate` répond « à jour » si le vidage vient du même commit. Viennent ensuite le démarrage de toute la stack et le contrôle des ports. Le rappel `git commit` final est sans objet si `<stack>` n'a pas changé.
 
 6. **Contrôler** (section suivante), puis effacer `<tmp>` (secrets et vidage en clair) et, quand tout est confirmé, les dossiers `*.avant-restauration`.
 
@@ -114,6 +116,7 @@ Puis :
 
 - `https://<app>/health/ready` répond `200` (base et stockage joignables) ;
 - un utilisateur se connecte (mot de passe et second facteur de la sauvegarde), et la liste de ses fichiers est celle attendue ;
+- ses événements et ses contacts sont là, et un client synchronisé (DAVx⁵, Thunderbird, iOS) se reconnecte avec son mot de passe d'application ; ce qui a été créé après la sauvegarde manque, et le client le renvoie s'il le garde encore ;
 - les moniteurs de supervision (D-55) repassent au vert.
 
 ## Écarts
@@ -154,16 +157,16 @@ Voir le `README.md` de la stack (« Retour arrière ») : refaire le rendu du co
 `pnpm ops:rehearse` (tâche `restore` de la CI, sur chaque PR et sur `main`, `docs/dev/ci.md`) refait toute la procédure sur une machine vierge. Elle utilise un dossier temporaire au lieu de `/srv`, un registre local et un Traefik de répétition :
 
 1. rendu et déploiement de la stack ;
-2. deux organisations, deux tenants et 40 fichiers créés par l'API ;
-3. `verify-storage` (40/40) et relevé de la mémoire au repos (résumé de la CI) ;
+2. deux organisations, deux tenants, 40 fichiers, 40 événements et 40 contacts créés par l'API, et un mot de passe d'application (connexion par navigateur avec enrôlement d'un TOTP, D-62) qui ouvre le DAV ;
+3. `verify-storage` (40/40), relevé de la mémoire au repos (Stalwart compris, résumé de la CI) et empreintes des listes de fichiers, d'événements et de contacts de chaque utilisateur ;
 4. un contenu **effacé exprès dans SeaweedFS avant la sauvegarde** ;
-5. sauvegarde (vidage, `fs.meta.save`, restic), puis tout est effacé ;
-6. restauration et `deploy.sh` ;
-7. contrôles : `verify-storage` rend le code 2 avec **ce seul** contenu en `missing`, `/health/ready` répond 200, la liste des fichiers d'Alice est identique.
+5. sauvegarde (vidage, `fs.meta.save`, restic), puis un événement créé **après** la sauvegarde, puis tout est effacé ;
+6. restauration et `deploy.sh` (plan Stalwart compris) ;
+7. contrôles : `verify-storage` rend le code 2 avec **ce seul** contenu en `missing`, `/health/ready` répond 200, fichiers, événements et contacts des deux utilisateurs ont les mêmes empreintes, l'événement d'après la sauvegarde est signalé manquant, et le mot de passe d'application ouvre encore le DAV (`PROPFIND` 207).
 
 En local :
 
-- `NEWGATE_REHEARSAL_SKIP_BUILD=1` réutilise les images `newgate-*:local` déjà construites ;
+- `NEWGATE_REHEARSAL_SKIP_BUILD=1` réutilise les images `newgate-*:local` déjà construites ; `newgate-stalwart` n'est jamais reconstruite : l'image publiée et épinglée (`@newgate/testing`) est copiée dans le registre local (`docker buildx imagetools create`) ;
 - `NEWGATE_REHEARSAL_KEEP=1` laisse tout en place à la fin, pour le diagnostic.
 
 Ce que la répétition ne couvre pas :

@@ -1,6 +1,16 @@
 // Assemblage des modules du socle : un pool par module (D-26), API des couches inférieures injectées.
 import { AUTHZ_MIGRATIONS_DIR, type AuthzApi, createAuthzModule } from '@newgate/module-authz';
 import {
+  type CalendarApi,
+  createCalendarModule,
+  registerCalendarRoutes,
+} from '@newgate/module-calendar';
+import {
+  type ContactsApi,
+  createContactsModule,
+  registerContactsRoutes,
+} from '@newgate/module-contacts';
+import {
   createDriveModule,
   DRIVE_MIGRATIONS_DIR,
   type DriveApi,
@@ -19,11 +29,37 @@ import {
   TENANCY_MIGRATIONS_DIR,
   type TenancyApi,
 } from '@newgate/module-tenancy';
+import {
+  createJmapClient,
+  createMailModule,
+  createTokenIssuer,
+  MAIL_MIGRATIONS_DIR,
+  type MailApi,
+  type MailConfig,
+  registerMailRoutes,
+} from '@newgate/module-mail';
 import type { ModuleDatabase } from '@newgate/platform';
 import type { AnyFastifyInstance } from '@newgate/platform/http';
 
 /** Modules que core sait monter, dans l'ordre des couches. */
-export const CORE_MODULE_NAMES: readonly string[] = ['tenancy', 'identity', 'authz', 'drive'];
+export const CORE_MODULE_NAMES: readonly string[] = [
+  'tenancy',
+  'identity',
+  'authz',
+  'drive',
+  'mail',
+  'calendar',
+  'contacts',
+];
+
+/**
+ * Modules activés sans NEWGATE_MODULES. mail en est absent tant que la stack de production n'a pas
+ * Stalwart (tâche 13 du plan 2.1) ; sa table est pourtant migrée partout (CORE_MIGRATIONS).
+ */
+export const DEFAULT_CORE_MODULES: readonly string[] = ['tenancy', 'identity', 'authz', 'drive'];
+
+/** Modules sans table ni base en 2.1 (D-58) : ni URL de base, ni rôle, ni outbox. */
+export const MODULES_WITHOUT_DATABASE: readonly string[] = ['calendar', 'contacts'];
 
 /** Migrations de chaque module, dans l'ordre des couches (admin migrate). */
 export const CORE_MIGRATIONS: readonly { module: string; migrationsDir: string }[] = [
@@ -31,12 +67,18 @@ export const CORE_MIGRATIONS: readonly { module: string; migrationsDir: string }
   { module: 'identity', migrationsDir: IDENTITY_MIGRATIONS_DIR },
   { module: 'authz', migrationsDir: AUTHZ_MIGRATIONS_DIR },
   { module: 'drive', migrationsDir: DRIVE_MIGRATIONS_DIR },
+  { module: 'mail', migrationsDir: MAIL_MIGRATIONS_DIR },
 ];
 
 /** Dépendances entre modules d'un même processus (API injectée, pas d'appel réseau). */
 export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = {
   identity: ['tenancy'],
   drive: ['tenancy', 'identity', 'authz'],
+  // mail ne reçoit que le contexte (tenant, utilisateur) résolu par ses appelants.
+  mail: [],
+  // calendar n'a pas de table en 2.1 (D-58) : pas de base, seulement l'API de mail.
+  calendar: ['tenancy', 'identity', 'mail'],
+  contacts: ['tenancy', 'identity', 'mail'],
 };
 
 export interface CoreModules {
@@ -44,6 +86,9 @@ export interface CoreModules {
   identity?: IdentityApi;
   authz?: AuthzApi;
   drive?: DriveApi;
+  mail?: MailApi;
+  calendar?: CalendarApi;
+  contacts?: ContactsApi;
   /** Bases ouvertes, à fermer à l'arrêt et à sonder pour /health/ready. */
   databases: readonly ModuleDatabase[];
   /** Autres dépendances sondées par /health/ready (bucket S3). */
@@ -61,6 +106,7 @@ export function composeModules(
   enabled: readonly string[],
   openDatabase: (module: string) => ModuleDatabase,
   drive?: DriveResources,
+  mail?: MailConfig,
 ): CoreModules {
   const databases: ModuleDatabase[] = [];
   const open = (module: string): ModuleDatabase => {
@@ -94,6 +140,29 @@ export function composeModules(
     });
     probes.push(() => drive.storage.ping());
   }
+  if (enabled.includes('mail')) {
+    if (mail === undefined) throw new Error('mail requiert la configuration de Stalwart');
+    // Stalwart n'entre pas dans /health/ready : son absence ne doit pas couper le reste de l'API.
+    modules.mail = createMailModule({
+      db: open('mail'),
+      tokens: createTokenIssuer({
+        issuerUrl: mail.issuerUrl,
+        accountDomain: mail.accountDomain,
+        privateKey: mail.privateKey,
+      }),
+      jmap: createJmapClient({ baseUrl: mail.jmapUrl }),
+      accountDomain: mail.accountDomain,
+      davUrl: mail.davUrl,
+    });
+  }
+  if (enabled.includes('calendar')) {
+    if (modules.mail === undefined) throw new Error('calendar requiert mail');
+    modules.calendar = createCalendarModule({ mail: modules.mail });
+  }
+  if (enabled.includes('contacts')) {
+    if (modules.mail === undefined) throw new Error('contacts requiert mail');
+    modules.contacts = createContactsModule({ mail: modules.mail });
+  }
   return modules;
 }
 
@@ -116,6 +185,39 @@ export function registerModuleRoutes(
       identity: modules.identity,
       tenancy: modules.tenancy,
       ...(driveLimits === undefined ? {} : { limits: driveLimits }),
+    });
+  }
+  if (
+    modules.mail !== undefined &&
+    modules.identity !== undefined &&
+    modules.tenancy !== undefined
+  ) {
+    registerMailRoutes(api, {
+      mail: modules.mail,
+      identity: modules.identity,
+      tenancy: modules.tenancy,
+    });
+  }
+  if (
+    modules.calendar !== undefined &&
+    modules.identity !== undefined &&
+    modules.tenancy !== undefined
+  ) {
+    registerCalendarRoutes(api, {
+      calendar: modules.calendar,
+      identity: modules.identity,
+      tenancy: modules.tenancy,
+    });
+  }
+  if (
+    modules.contacts !== undefined &&
+    modules.identity !== undefined &&
+    modules.tenancy !== undefined
+  ) {
+    registerContactsRoutes(api, {
+      contacts: modules.contacts,
+      identity: modules.identity,
+      tenancy: modules.tenancy,
     });
   }
 }

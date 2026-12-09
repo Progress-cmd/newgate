@@ -117,9 +117,32 @@ services:
     volumes:
       - ../services/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ../services/caddy/site:/srv:ro
+      # Découverte et JWKS de l'émetteur des jetons dérivés (D-69), écrits par pnpm dev:infra.
+      - ./.local/stalwart-issuer/public:/issuer:ro
       - caddy-data:/data
     healthcheck:
       test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:2019/config/]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Agenda et contacts (D-59, D-66). Profil : pnpm dev:infra le démarre après avoir créé sa base et
+  # appliqué son plan (tools/devstack/stalwart.ts). Réseau hôte : une seule écoute HTTP, en clair sur
+  # 127.0.0.1:18090, publiée par Caddy sur dav.newgate.localhost. Données dans la base stalwart.
+  stalwart:
+    # Image publiée, épinglée par empreinte (même valeur que PUBLISHED_STALWART_IMAGE).
+    image: ${NEWGATE_STALWART_IMAGE:-ghcr.io/progress-cmd/newgate-stalwart:sha-b165084c10b5c2b51da67dbad7f2ac963afe93c1@sha256:430019950098e454d0b56f0336ae5016df26456e54ef9185c249599d2df76686}
+    profiles: [stalwart]
+    network_mode: host
+    environment:
+      STALWART_DB_PASSWORD: ${NEWGATE_STALWART_DB_PASSWORD:-dev-stalwart-db-password}
+    volumes:
+      - ../services/stalwart/config.json:/etc/stalwart/config.json:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, curl, -fsS, http://127.0.0.1:18090/healthz/live]
       interval: 2s
       timeout: 3s
       retries: 30

@@ -89,4 +89,4 @@
 | I2 | Sauvegardes sur le même site que le serveur | Moyen | Copie hors site chiffrée avant toute donnée de tiers |
 | I3 | Écart entre vidage et copie restic (objet effacé entre les deux) | Faible | Effacement S3 différé de 48 h en 1.3 |
 | I4 | Autres conteneurs du réseau `edge` dans le sous-réseau de confiance : ils joignent Keycloak et `core` sans Traefik, et peuvent forger `X-Forwarded-For` | Moyen | `trustedProxies` réduit à l'IP de Traefik en /32 (IP fixe sur `edge`) ; puis réseau dédié entre Traefik et NewGate (I5) |
-| I5 | Réseau dédié `newgate-proxy` rejoint seulement par Traefik, `core`, `web` et Keycloak : demande de modifier la stack Traefik du serveur | Moyen | Avec la mise en service (tâche 9) ou avant toute stack tierce sur `edge` |
+| I5 | Réseau dédié `newgate-proxy` rejoint seulement par Traefik, `core`, `web`, Keycloak et Stalwart : demande de modifier la stack Traefik du serveur | Élevé depuis la 2.1 (Stalwart sur `edge`, D-71) | Avant la mise en service de la 2.1, ou avant toute stack tierce sur `edge` |

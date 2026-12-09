@@ -16,6 +16,7 @@ function fakeAuth() {
       emit(ALICE);
       return Promise.resolve(ALICE);
     }),
+    reauthenticate: vi.fn(() => Promise.resolve()),
     login: vi.fn(() => Promise.resolve()),
     completeLogin: vi.fn(() => Promise.resolve(ALICE)),
     renew: vi.fn(() => Promise.resolve(current)),

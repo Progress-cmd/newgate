@@ -200,6 +200,16 @@ describe('repository workflows', () => {
     expect(doc.jobs.publish?.needs).toContain('restore');
   });
 
+  it('syncs CalDAV and CardDAV against the dev stack in the e2e job', () => {
+    const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
+      jobs: Record<string, { steps: { run?: string }[] }>;
+    };
+    const runs = (doc.jobs.e2e?.steps ?? []).map((step) => step.run).filter(Boolean);
+    expect(runs).toContain('pnpm dav:sync');
+    // Après la vérification de la pile, qui la sait prête.
+    expect(runs.indexOf('pnpm dav:sync')).toBeGreaterThan(runs.indexOf('pnpm dev:infra:check'));
+  });
+
   it('publish checks the images it is about to sign', () => {
     const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
       jobs: Record<string, { steps: { run?: string }[] }>;
@@ -217,7 +227,11 @@ describe('repository workflows', () => {
       on: Record<string, { branches?: string[]; paths?: string[] }>;
       jobs: Record<
         string,
-        { if?: string; permissions?: Record<string, string>; steps: { run?: string }[] }
+        {
+          if?: string;
+          permissions?: Record<string, string>;
+          steps: { run?: string; env?: Record<string, string> }[];
+        }
       >;
     };
     const watched = [
@@ -252,6 +266,11 @@ describe('repository workflows', () => {
       'pnpm test:stalwart',
       'pnpm images:publish stalwart',
     ]);
+    // Les faits portent sur l'image qui vient d'être construite, pas sur l'image publiée par défaut.
+    for (const job of ['build', 'publish']) {
+      const step = doc.jobs[job]?.steps.find((s) => s.run === 'pnpm test:stalwart');
+      expect(step?.env, job).toEqual({ NEWGATE_STALWART_IMAGE: 'newgate-stalwart:local' });
+    }
   });
 
   it.each(files)('%s has no issues', (file) => {

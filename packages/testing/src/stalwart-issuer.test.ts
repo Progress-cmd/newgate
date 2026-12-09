@@ -1,4 +1,11 @@
-import { createRemoteJWKSet, decodeProtectedHeader, jwtVerify } from 'jose';
+import {
+  createRemoteJWKSet,
+  decodeProtectedHeader,
+  exportJWK,
+  generateKeyPair,
+  jwtVerify,
+  SignJWT,
+} from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestIssuer, type TestIssuer } from './stalwart-issuer.ts';
 
@@ -45,6 +52,35 @@ describe('createTestIssuer', () => {
       unknown
     >;
     expect(claims).toMatchObject({ aud: 'other', exp: 1, iss: issuer.url });
+  });
+
+  it('listens on the requested port, so that a test can restart it at the same url', async () => {
+    const port = Number(new URL(issuer.url).port);
+    await issuer.stop();
+    issuer = await createTestIssuer({ port });
+    expect(issuer.url).toBe(`http://127.0.0.1:${String(port)}`);
+    expect((await fetch(`${issuer.url}/jwks.json`)).status).toBe(200);
+  });
+
+  it('publishes the public part of a given key, so that another signer is trusted', async () => {
+    const { privateKey } = await generateKeyPair('ES256', { extractable: true });
+    const jwk = { ...(await exportJWK(privateKey)), kid: 'module-key' };
+    const own = await createTestIssuer({ privateKey: jwk });
+    try {
+      const jwks = (await (await fetch(`${own.url}/jwks.json`)).json()) as {
+        keys: Record<string, unknown>[];
+      };
+      expect(jwks.keys).toEqual([expect.objectContaining({ kid: 'module-key', x: jwk.x })]);
+      expect(JSON.stringify(jwks)).not.toContain(String(jwk.d));
+      const token = await new SignJWT({})
+        .setProtectedHeader({ alg: 'ES256', kid: 'module-key' })
+        .setIssuer(own.url)
+        .sign(privateKey);
+      const keys = createRemoteJWKSet(new URL(`${own.url}/jwks.json`));
+      await expect(jwtVerify(token, keys, { issuer: own.url })).resolves.toBeDefined();
+    } finally {
+      await own.stop();
+    }
   });
 
   it('answers 404 elsewhere', async () => {

@@ -1,0 +1,81 @@
+// Montage commun des tests du module contacts : Postgres (schéma mail) et un vrai Stalwart qui fait
+// confiance à la clé du module mail (D-67, D-69).
+import { readFileSync } from 'node:fs';
+import {
+  createJmapClient,
+  createMailModule,
+  createTokenIssuer,
+  MAIL_MIGRATIONS_DIR,
+  type MailApi,
+  type MailContext,
+  type TokenIssuer,
+} from '@newgate/module-mail';
+import { newId, parseTenantId, type TenantId } from '@newgate/platform';
+import { startModuleTestDatabase, type ModuleTestDatabase } from '@newgate/platform/testing';
+import {
+  createTestIssuer,
+  startStalwartTestServer,
+  type StalwartTestServer,
+  type TestIssuer,
+} from '@newgate/testing';
+import { exportJWK, generateKeyPair } from 'jose';
+import { type ContactsApi, createContactsModule } from '../src/index.ts';
+
+export interface ContactsFixture {
+  stalwart: StalwartTestServer;
+  tokens: TokenIssuer;
+  mail: MailApi;
+  contacts: ContactsApi;
+  /** Un nouvel utilisateur, dans le tenant donné ou dans le tenant commun des tests. */
+  user(tenantId?: TenantId): MailContext;
+  close(): Promise<void>;
+}
+
+export async function startContactsFixture(): Promise<ContactsFixture> {
+  const { privateKey } = await generateKeyPair('ES256', { extractable: true });
+  const jwk = { ...(await exportJWK(privateKey)), kid: 'contacts-test' };
+  const issuer: TestIssuer = await createTestIssuer({ privateKey: jwk });
+  const [mdb, stalwart]: [ModuleTestDatabase, StalwartTestServer] = await Promise.all([
+    startModuleTestDatabase({ modules: [{ module: 'mail', migrationsDir: MAIL_MIGRATIONS_DIR }] }),
+    startStalwartTestServer({ issuer }),
+  ]);
+  const tokens = createTokenIssuer({
+    issuerUrl: issuer.url,
+    accountDomain: stalwart.technicalDomain,
+    privateKey: jwk,
+  });
+  const mail = createMailModule({
+    db: mdb.open('mail'),
+    tokens,
+    jmap: createJmapClient({ baseUrl: stalwart.baseUrl }),
+    accountDomain: stalwart.technicalDomain,
+    davUrl: 'https://dav.example.test',
+  });
+  const tenant = parseTenantId(newId());
+  return {
+    stalwart,
+    tokens,
+    mail,
+    contacts: createContactsModule({ mail }),
+    user: (tenantId = tenant) => ({ tenantId, userId: newId() }),
+    async close() {
+      await Promise.all([mdb.close(), stalwart.stop()]);
+      await issuer.stop();
+    },
+  };
+}
+
+/** Fichier du corpus `tools/compat/contacts/`. */
+export const corpus = (file: string): string =>
+  readFileSync(new URL(`../../../tools/compat/contacts/${file}`, import.meta.url), 'utf8');
+
+/** Corps d'une requête en flux, comme le reçoit mail.uploadBlob. */
+export function streamOf(text: string): ReadableStream<Uint8Array> {
+  const bytes = new TextEncoder().encode(text);
+  return new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(bytes);
+      c.close();
+    },
+  });
+}

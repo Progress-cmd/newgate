@@ -46,8 +46,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm images:build stalwart
       - run: pnpm images:check stalwart
-      # Faits de la version épinglée contre la vraie image (D-61, D-64, D-67).
+      # Faits de la version épinglée contre l'image qui vient d'être construite (D-61, D-64, D-67).
       - run: pnpm test:stalwart
+        env:
+          NEWGATE_STALWART_IMAGE: newgate-stalwart:local
 
   # Publication sur main seulement : code relu et fusionné, jamais celui d'une PR.
   publish:
@@ -76,6 +78,8 @@ jobs:
       # L'image signée est celle qui vient d'être contrôlée.
       - run: pnpm images:check stalwart
       - run: pnpm test:stalwart
+        env:
+          NEWGATE_STALWART_IMAGE: newgate-stalwart:local
       # Connexion au registre au dernier moment : aucun identifiant pendant la construction.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:

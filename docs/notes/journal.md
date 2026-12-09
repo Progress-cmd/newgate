@@ -4,6 +4,36 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-09 — Session 12 : phase 2.1 (agenda et contacts)
+
+**Fait** (branche `feat/phase-2.1-agenda-contacts` ; plan `docs/plans/2026-12-08-phase-2.1-agenda-contacts.md`, mode « Native », TDD ; registre `.superpowers/sdd/2026-12-08-phase-2.1-agenda-contacts/`)
+- Tournée de bases et décisions D-56 à D-70 (D-70 : racines DAV sans barre finale, à valider). Image `newgate-stalwart` sans la partie Enterprise, épinglée et signée (`stalwart.yml`). Faits de Stalwart 1.2 dans `docs/notes/stalwart-1.2.md`.
+- Modules `mail` (comptes Stalwart, jetons dérivés, client JMAP gardé, mots de passe d'application limités au DAV), `calendar` (événements, fuseaux, occurrences, import `.ics` idempotent sans invitation) et `contacts` (fiches, recherche, import `.vcf` 2.1/3.0/4.0).
+- Web : applis « Agenda » et « Contacts », page « Synchronisation » (mots de passe d'application, réglages DAV).
+- `pnpm dav:sync` : synchronisation CalDAV et CardDAV scriptée (tsdav), dans la tâche CI `e2e`.
+- Stack de production : Stalwart, émetteur statique des jetons dérivés, hôte `dav`, routes DAV filtrées et limites de taille par Traefik, base et rôle `stalwart`, clé ES256 tirée par `secrets.sh`, plan appliqué par `deploy.sh` en mode récupération, sonde `core admin check-stalwart` (D-69).
+- Répétition : 20 événements et 20 contacts par utilisateur, mêmes empreintes après restauration, événement d'après la sauvegarde signalé manquant, mot de passe d'application (connexion par navigateur avec enrôlement d'un TOTP) qui ouvre encore le DAV. Mémoire au repos : 1,36 Go, dont Stalwart 40 à 70 Mio.
+- Revue finale (Opus) : aucun critique ; corrigés en TDD : recherches de contacts dans les journaux, Stalwart qui attend son émetteur, sonde D-69 après déploiement, tests T7 et T13. D-71 proposée (voir Reste).
+- CI : le délai d'affichage des 2 000 contacts n'est plus mesuré sous jsdom (4,2 s sur la machine de la CI) mais dans Playwright (`apps/web/e2e/contacts.e2e.ts`, environ 1,4 s) ; le test unitaire vérifie une seule requête et 200 liens.
+- Corpus : exports réels de Francis (Google Agenda, contacts Android en vCard 2.1) anonymisés dans `tools/compat/calendar/google-export.ics` et `tools/compat/contacts/android-export.vcf` (dates décalées de 364 jours, photo tronquée gardée) ; les originaux restent dans `infra/compose/.local/recette/`.
+
+**Appris**
+- Stalwart limite par adresse les requêtes non authentifiées (100 par minute) et celles de `core` y entrent : en production, tous les utilisateurs partageaient cette limite. En dev, `core` arrive par la boucle locale, exemptée, et ne la voyait pas. Correction : réseau `groupware` à sous-réseau fixe, alias propre, `AllowedIp` (fait 13).
+- Un conteneur sur deux réseaux communs à un autre peut le joindre par l'un ou l'autre : seul un alias déclaré sur un réseau garantit le chemin.
+- `docker push` d'un index multi-plateforme avec attestations échoue avec le magasin containerd : copier de registre à registre (`docker buildx imagetools create`).
+- Le realm de production impose un TOTP à la première connexion par navigateur ; un utilisateur enrôlé n'a plus de jeton par mot de passe sans code, et Keycloak refuse un code déjà servi dans la fenêtre.
+- Dans le thème de Keycloak, `action` précède `id` sur le formulaire TOTP : ne pas dépendre de l'ordre des attributs.
+- Stalwart borne lui-même l'expansion d'une série `FREQ=SECONDLY` sans fin (fait 14).
+- WebKit de Playwright ne démarre pas sur ce poste (bibliothèques système absentes) : un test `e2e` en échec local, sans lien avec le code.
+
+**Reste**
+- PR ouverte, CI verte (`check`, `e2e`, `images`, `restore`, `stalwart`) : fusion par Francis.
+- D-70 et D-71 acceptées (2026-12-09). **D-71 à appliquer** (réseau dédié Traefik ↔ NewGate) avant la mise en service de la 2.1 : modification de la stack Traefik du serveur.
+- Mise en service, puis recette sur le téléphone de Francis : DAVx⁵ avec un mot de passe d'application, import de l'export Google Agenda et de l'export `.vcf` Android depuis le téléphone (déjà vérifiés par les tests du corpus) ; grille de `docs/compat/agenda-contacts.md` (Thunderbird compris) ; captures DAVx⁵ et exports réels.
+- Mineurs de la revue finale, reportés au backlog (`docs/produit/backlog.md`).
+
+---
+
 ## 2026-12-08 — Session 11 : phase 1.2 (instance personnelle)
 
 **Fait** (branche `feat/phase-1.2-instance` ; plan `docs/plans/2026-12-08-phase-1.2-instance-personnelle.md`, exécuté en mode « Native » : une tâche après l'autre, en TDD)

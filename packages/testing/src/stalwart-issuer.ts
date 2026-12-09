@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { exportJWK, generateKeyPair, SignJWT, type JWTPayload } from 'jose';
+import { exportJWK, generateKeyPair, importJWK, type JWK, SignJWT, type JWTPayload } from 'jose';
 
 /**
  * Émetteur OIDC minimal pour les tests : il joue le rôle que `core` tiendra pour Stalwart (D-61),
@@ -15,11 +15,35 @@ export interface TestIssuer {
   stop(): Promise<void>;
 }
 
-const KID = 'test-issuer-1';
-
-export async function createTestIssuer(opts: { host?: string } = {}): Promise<TestIssuer> {
-  const { privateKey, publicKey } = await generateKeyPair('ES256');
-  const jwk = { ...(await exportJWK(publicKey)), kid: KID, alg: 'ES256', use: 'sig' };
+export async function createTestIssuer(
+  opts: {
+    host?: string;
+    port?: number;
+    /** Clé privée ES256 d'un autre signataire (le module mail) : l'émetteur publie sa partie publique. */
+    privateKey?: JWK;
+  } = {},
+): Promise<TestIssuer> {
+  type PrivateKey = Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
+  let privateKey: PrivateKey;
+  let KID: string;
+  let publicJwk: JWK;
+  if (opts.privateKey === undefined) {
+    const pair = await generateKeyPair('ES256');
+    privateKey = pair.privateKey;
+    // Un kid par instance : un émetteur redémarré a une nouvelle clé (fait 9).
+    KID = `test-${randomUUID()}`;
+    publicJwk = await exportJWK(pair.publicKey);
+  } else {
+    const { kid } = opts.privateKey;
+    // Partie publique seulement : jamais `d`.
+    const publicPart: JWK = Object.fromEntries(
+      Object.entries(opts.privateKey).filter(([key]) => ['kty', 'crv', 'x', 'y'].includes(key)),
+    );
+    privateKey = (await importJWK(opts.privateKey, 'ES256')) as PrivateKey;
+    KID = kid ?? `test-${randomUUID()}`;
+    publicJwk = publicPart;
+  }
+  const jwk = { ...publicJwk, kid: KID, alg: 'ES256', use: 'sig' };
   const host = opts.host ?? '127.0.0.1';
   let url = '';
 
@@ -45,7 +69,7 @@ export async function createTestIssuer(opts: { host?: string } = {}): Promise<Te
       send(404, { error: 'not_found' });
     }
   });
-  await new Promise<void>((resolve) => server.listen(0, host, resolve));
+  await new Promise<void>((resolve) => server.listen(opts.port ?? 0, host, resolve));
   const { port } = server.address() as AddressInfo;
   url = `http://${host}:${String(port)}`;
 

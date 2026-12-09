@@ -1,0 +1,238 @@
+import { describe, expect, it } from 'vitest';
+import {
+  EndBeforeStartError,
+  eventInput,
+  eventPatch,
+  isRecurring,
+  ReadOnlyRecurrenceError,
+  toEventView,
+  toJsEvent,
+  toOccurrence,
+  type JsEvent,
+} from './event.ts';
+import { InvalidTimeZoneError, NonexistentLocalTimeError } from './time.ts';
+
+const timed = (start: string, end: string, timeZone = 'Europe/Paris') =>
+  eventInput.parse({ title: 'Réunion', start, end, allDay: false, timeZone });
+
+const stored = (js: Partial<JsEvent>): JsEvent => ({
+  id: 'e1',
+  '@type': 'Event',
+  uid: 'u1',
+  title: 'Réunion',
+  calendarIds: { b: true },
+  ...js,
+});
+
+describe('event input', () => {
+  it('writes 10:00–11:00 in Paris on 28 March 2027 as a local start, the zone and one hour', () => {
+    expect(toJsEvent(timed('2027-03-28T10:00', '2027-03-28T11:00'))).toMatchObject({
+      '@type': 'Event',
+      title: 'Réunion',
+      start: '2027-03-28T10:00:00',
+      timeZone: 'Europe/Paris',
+      duration: 'PT1H',
+      showWithoutTime: false,
+    });
+  });
+
+  it('writes an all-day event as dates without a time zone (VALUE=DATE)', () => {
+    const input = eventInput.parse({
+      title: 'Congés',
+      start: '2027-01-15',
+      end: '2027-01-16',
+      allDay: true,
+      timeZone: 'America/Los_Angeles',
+    });
+    expect(toJsEvent(input)).toMatchObject({
+      start: '2027-01-15T00:00:00',
+      showWithoutTime: true,
+      duration: 'P1D',
+      timeZone: null,
+    });
+  });
+
+  it('measures the duration in exact time across a time change', () => {
+    // 28 mars 2027 : de 1 h à 4 h à Paris ne dure que deux heures.
+    expect(toJsEvent(timed('2027-03-28T01:00', '2027-03-28T04:00')).duration).toBe('PT2H');
+  });
+
+  it('refuses an end before the start, or equal to it', () => {
+    expect(() => toJsEvent(timed('2027-03-28T11:00', '2027-03-28T10:00'))).toThrow(
+      EndBeforeStartError,
+    );
+    expect(() => toJsEvent(timed('2027-03-28T10:00', '2027-03-28T10:00'))).toThrow(
+      EndBeforeStartError,
+    );
+    const allDay = eventInput.parse({
+      title: 'x',
+      start: '2027-01-15',
+      end: '2027-01-15',
+      allDay: true,
+      timeZone: 'UTC',
+    });
+    expect(() => toJsEvent(allDay)).toThrow(EndBeforeStartError);
+  });
+
+  it('refuses 02:30 in Paris on 28 March 2027 and an unknown zone', () => {
+    expect(() => toJsEvent(timed('2027-03-28T02:30', '2027-03-28T03:30'))).toThrow(
+      NonexistentLocalTimeError,
+    );
+    expect(() => toJsEvent(timed('2027-03-28T10:00', '2027-03-28T11:00', 'Mars/Olympus'))).toThrow(
+      InvalidTimeZoneError,
+    );
+  });
+
+  it('refuses a time on an all-day event, a date on a timed one, and oversized text', () => {
+    const base = { title: 'x', timeZone: 'UTC' };
+    expect(() =>
+      eventInput.parse({ ...base, start: '2027-01-15T10:00', end: '2027-01-16', allDay: true }),
+    ).toThrow();
+    expect(() =>
+      eventInput.parse({ ...base, start: '2027-01-15', end: '2027-01-16', allDay: false }),
+    ).toThrow();
+    expect(() =>
+      eventInput.parse({
+        ...base,
+        title: 'x'.repeat(501),
+        start: '2027-01-15',
+        end: '2027-01-16',
+        allDay: true,
+      }),
+    ).toThrow();
+  });
+});
+
+describe('event views', () => {
+  it('shows 9:00 in New York on 16 March 2027 at 14:00 in Paris', () => {
+    const js = stored({
+      start: '2027-03-16T09:00:00',
+      timeZone: 'America/New_York',
+      duration: 'PT1H',
+    });
+    expect(toOccurrence(js, 'Europe/Paris')).toMatchObject({
+      start: '2027-03-16T14:00:00',
+      end: '2027-03-16T15:00:00',
+      allDay: false,
+      timeZone: 'America/New_York',
+    });
+    expect(toEventView(js)).toMatchObject({
+      start: '2027-03-16T09:00:00',
+      end: '2027-03-16T10:00:00',
+      timeZone: 'America/New_York',
+    });
+  });
+
+  it('keeps an all-day event of 15 January 2027 on that day in Los Angeles and Auckland', () => {
+    const js = stored({ start: '2027-01-15T00:00:00', showWithoutTime: true, duration: 'P1D' });
+    for (const zone of ['America/Los_Angeles', 'Pacific/Auckland']) {
+      expect(toOccurrence(js, zone)).toMatchObject({
+        start: '2027-01-15',
+        end: '2027-01-16',
+        allDay: true,
+        timeZone: null,
+      });
+    }
+  });
+
+  it('shows a floating time at the same wall time everywhere', () => {
+    const js = stored({ start: '2027-01-15T08:00:00', duration: 'PT30M' });
+    expect(toOccurrence(js, 'Pacific/Auckland')).toMatchObject({
+      start: '2027-01-15T08:00:00',
+      end: '2027-01-15T08:30:00',
+      timeZone: null,
+    });
+  });
+
+  it('reads the instance of a series and its base event', () => {
+    const js = stored({
+      id: 'h19ttuaaaaae',
+      baseEventId: 'e',
+      recurrenceId: '2027-01-11T09:00:00',
+      start: '2027-01-11T10:00:00',
+      timeZone: 'Europe/Paris',
+      duration: 'PT30M',
+    });
+    expect(toOccurrence(js, 'Europe/Paris')).toMatchObject({
+      eventId: 'e',
+      occurrenceId: 'h19ttuaaaaae',
+      start: '2027-01-11T10:00:00',
+      recurring: true,
+    });
+  });
+
+  it('takes the first location and the description', () => {
+    const js = stored({
+      start: '2027-01-15T08:00:00',
+      timeZone: 'UTC',
+      locations: { k: { '@type': 'Location', name: 'Salle Émile-Zola' } },
+      description: 'Ordre du jour',
+    });
+    expect(toEventView(js)).toMatchObject({
+      location: 'Salle Émile-Zola',
+      description: 'Ordre du jour',
+      calendarId: 'b',
+      recurring: false,
+      // Sans durée : JSCalendar vaut PT0S.
+      end: '2027-01-15T08:00:00',
+    });
+  });
+});
+
+describe('event patch', () => {
+  const js = stored({
+    start: '2027-03-28T10:00:00',
+    timeZone: 'Europe/Paris',
+    duration: 'PT1H',
+    locations: { 'a/b': { '@type': 'Location', name: 'Salle 1' } },
+    alerts: { k1: { '@type': 'Alert' } },
+  });
+
+  it('writes only the title when only the title changes', () => {
+    expect(eventPatch(js, { title: 'Nouveau titre' })).toEqual({ title: 'Nouveau titre' });
+  });
+
+  it('writes nothing for a value that did not change', () => {
+    expect(eventPatch(js, { title: 'Réunion', start: '2027-03-28T10:00' })).toEqual({});
+  });
+
+  it('renames the first location in place', () => {
+    expect(eventPatch(js, { location: 'Salle 2' })).toEqual({ 'locations/a~1b/name': 'Salle 2' });
+    expect(eventPatch(js, { location: null })).toEqual({ 'locations/a~1b': null });
+    expect(
+      eventPatch(stored({ start: '2027-03-28T10:00:00', timeZone: 'UTC' }), { location: 'Ici' }),
+    ).toEqual({
+      locations: { l1: { '@type': 'Location', name: 'Ici' } },
+    });
+  });
+
+  it('moves the event: start and duration only', () => {
+    expect(eventPatch(js, { start: '2027-03-28T14:00', end: '2027-03-28T16:00' })).toEqual({
+      start: '2027-03-28T14:00:00',
+      duration: 'PT2H',
+    });
+  });
+
+  it('turns it into an all-day event', () => {
+    expect(eventPatch(js, { allDay: true, start: '2027-03-28', end: '2027-03-29' })).toEqual({
+      start: '2027-03-28T00:00:00',
+      duration: 'P1D',
+      timeZone: null,
+      showWithoutTime: true,
+    });
+  });
+
+  it('checks the merged times', () => {
+    expect(() => eventPatch(js, { end: '2027-03-28T09:00' })).toThrow(EndBeforeStartError);
+  });
+
+  it('refuses any change to a series or to one of its instances', () => {
+    const series = stored({ ...js, recurrenceRule: { frequency: 'weekly' } });
+    expect(isRecurring(series)).toBe(true);
+    expect(() => eventPatch(series, { title: 'x' })).toThrow(ReadOnlyRecurrenceError);
+    const instance = stored({ ...js, baseEventId: 'e', recurrenceId: '2027-03-28T10:00:00' });
+    expect(() => eventPatch(instance, { title: 'x' })).toThrow(ReadOnlyRecurrenceError);
+    const overridden = stored({ ...js, recurrenceOverrides: { '2027-03-28T10:00:00': {} } });
+    expect(isRecurring(overridden)).toBe(true);
+  });
+});

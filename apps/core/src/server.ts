@@ -43,6 +43,7 @@ export async function startCore(
     storage === null || config.drive === null
       ? undefined
       : { storage, maxUploadBytes: config.drive.maxUploadBytes },
+    config.mail ?? undefined,
   );
   const closeDatabases = async () => {
     await Promise.all(modules.databases.map((db) => db.close()));

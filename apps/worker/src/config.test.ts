@@ -33,15 +33,17 @@ describe('loadWorkerConfig', () => {
         NEWGATE_RELAY_DATABASE_URL_IDENTITY: url('identity'),
         NEWGATE_RELAY_DATABASE_URL_AUTHZ: url('authz'),
         NEWGATE_RELAY_DATABASE_URL_DRIVE: url('drive'),
+        NEWGATE_RELAY_DATABASE_URL_MAIL: url('mail'),
         ...S3,
       }),
     ).toEqual({
-      modules: ['tenancy', 'identity', 'authz', 'drive'],
+      modules: ['tenancy', 'identity', 'authz', 'drive', 'mail'],
       relayUrls: {
         tenancy: url('tenancy'),
         identity: url('identity'),
         authz: url('authz'),
         drive: url('drive'),
+        mail: url('mail'),
       },
       storage: {
         endpoint: 'http://seaweedfs:8333',
@@ -78,6 +80,15 @@ describe('loadWorkerConfig', () => {
         NEWGATE_RELAY_DATABASE_URL_IDENTITY: 'postgres://ngr_identity:p@db/newgate',
       }).storage,
     ).toBeNull();
+  });
+
+  it('accepts calendar, which has no table and no outbox (D-58)', () => {
+    expect(
+      loadWorkerConfig({
+        NEWGATE_MODULES: 'identity,calendar,contacts',
+        NEWGATE_RELAY_DATABASE_URL_IDENTITY: 'postgres://ngr_identity:p@db/newgate',
+      }).modules,
+    ).toEqual(['identity']);
   });
 
   it('does not require module dependencies', () => {

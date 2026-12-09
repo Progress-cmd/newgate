@@ -50,6 +50,8 @@ export interface Auth {
   restore: () => Promise<AuthUser | null>;
   /** Redirige vers Keycloak. */
   login: () => Promise<void>;
+  /** Redirige vers Keycloak en exigeant une nouvelle saisie (`max_age=0`) : connexion récente. */
+  reauthenticate: () => Promise<void>;
   /** Termine la connexion au retour de Keycloak et nettoie l'URL ; rejette avec LoginError. */
   completeLogin: () => Promise<AuthUser>;
   /** Renouvelle les jetons (jeton de rafraîchissement, sinon iframe) ; null en cas d'échec. */
@@ -160,6 +162,7 @@ export function createAuth(options: CreateAuthOptions): Auth {
       return silent();
     },
     login: () => manager.signinRedirect({ ui_locales: options.language() }),
+    reauthenticate: () => manager.signinRedirect({ ui_locales: options.language(), max_age: 0 }),
     async completeLogin() {
       const url = location.href;
       try {

@@ -11,6 +11,7 @@ const DIGESTS = {
   core: `sha256:${'a'.repeat(64)}`,
   worker: `sha256:${'b'.repeat(64)}`,
   web: `sha256:${'c'.repeat(64)}`,
+  stalwart: `sha256:${'d'.repeat(64)}`,
 };
 const instance = parseInstance(exampleInstance());
 const files = renderStack(
@@ -35,7 +36,7 @@ interface Service {
   env_file?: string[];
   environment?: Record<string, string>;
   volumes?: string[];
-  networks?: string[];
+  networks?: string[] | Record<string, { aliases?: string[] } | null>;
   labels?: Record<string, string>;
   profiles?: string[];
   command?: string[];
@@ -59,7 +60,8 @@ describe('compose.yaml', () => {
     }
     expect(compose.services.admin?.image).toBe(compose.services.core?.image);
     const lines = files['compose.yaml'].split('\n').filter((l) => l.includes('image: ghcr.io'));
-    expect(lines).toHaveLength(4);
+    // core, worker, web, admin et l'émetteur (image core), stalwart et son conteneur de plan.
+    expect(lines).toHaveLength(7);
     for (const line of lines) expect(line).toMatch(/ {2}# figé le 2026-12-08, cosign vérifié$/);
   });
 
@@ -127,7 +129,11 @@ describe('compose.yaml', () => {
           source?.startsWith(`${instance.paths.data}/`) === true ||
           volume ===
             `${instance.paths.secretsDir}/newgate-seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro` ||
-          volume === './realm-newgate.json:/opt/keycloak/data/import/realm-newgate.json:ro';
+          volume === './realm-newgate.json:/opt/keycloak/data/import/realm-newgate.json:ro' ||
+          volume ===
+            `${instance.paths.secretsDir}/newgate-stalwart-jwks.json:/issuer/jwks.json:ro` ||
+          volume === './stalwart-config.json:/etc/stalwart/config.json:ro' ||
+          volume === './stalwart-plan.ndjson:/etc/stalwart/plan.ndjson:ro';
         expect(allowed, `${name} : ${volume}`).toBe(true);
       }
     }
@@ -143,12 +149,13 @@ describe('compose.yaml', () => {
     expect(compose.services.postgres?.networks).toEqual(['db']);
     expect(compose.services.seaweedfs?.networks).toEqual(['storage']);
     expect(compose.services.keycloak?.networks).toEqual(['db', 'edge']);
-    expect(compose.services.core?.networks).toEqual(['db', 'storage', 'edge']);
+    expect(compose.services.core?.networks).toEqual(['db', 'storage', 'edge', 'groupware']);
     expect(compose.services.worker?.networks).toEqual(['db', 'storage']);
     expect(compose.services.admin?.networks).toEqual(['db', 'storage']);
     expect(compose.services.web?.networks).toEqual(['edge']);
-    const keycloak = new Set(compose.services.keycloak?.networks);
-    expect(compose.services.seaweedfs?.networks?.some((n) => keycloak.has(n))).toBe(false);
+    const keycloak = new Set(compose.services.keycloak?.networks as string[]);
+    const seaweedfs = compose.services.seaweedfs?.networks as string[];
+    expect(seaweedfs.some((n) => keycloak.has(n))).toBe(false);
   });
 
   it('holds no secret value', () => {
@@ -180,11 +187,21 @@ describe('compose.yaml', () => {
 
   it('reaches services by their container name, never by a service name a neighbour on edge could take', () => {
     // edge est partagé avec les autres stacks : un voisin nommé « keycloak » ou « postgres » y
-    // répondrait au nom court. container_name est unique sur l'hôte.
+    // répondrait au nom court. container_name est unique sur l'hôte ; un alias n'est admis que sur un
+    // réseau interne de la stack, où aucun voisin n'entre.
     const names = new Set(running.map(([, s]) => s.container_name));
+    for (const [, s] of running) {
+      if (Array.isArray(s.networks) || s.networks === undefined) continue;
+      for (const [network, options] of Object.entries(s.networks)) {
+        const aliases = options?.aliases ?? [];
+        if (aliases.length === 0) continue;
+        expect(compose.networks[network]?.internal, network).toBe(true);
+        for (const alias of aliases) names.add(alias);
+      }
+    }
     const text = Object.values(files).join('\n');
     expect(text).not.toMatch(/(?:\/\/|@)(?:postgres|keycloak|seaweedfs|core|web|worker)(?::\d|\/)/);
-    const hosts = [...text.matchAll(/(?:\/\/|@)(newgate-[a-z]+):\d+/g)].map((m) => m[1]);
+    const hosts = [...text.matchAll(/(?:\/\/|@)(newgate-[a-z-]+):\d+/g)].map((m) => m[1]);
     expect(hosts.length).toBeGreaterThan(0);
     for (const host of hosts) expect(names).toContain(host);
   });
@@ -309,9 +326,25 @@ describe('other rendered files', () => {
     expect(files['README.md']).not.toMatch(/get organizations[^\n]*search/);
   });
 
+  it('documents the DAV host: DNS record, secrets of Stalwart and its monitor (D-63, D-66)', () => {
+    const readme = files['README.md'];
+    expect(readme).toContain('| `https://newgate-dav.example.org` |');
+    expect(readme).toContain('`newgate-stalwart.env`');
+    expect(readme).toContain('`newgate-stalwart-jwks.json`');
+    expect(readme).toContain('`https://newgate-dav.example.org/dav/cal`');
+  });
+
   it('ships deploy.sh, secrets.sh, the realm and a README naming the commit', () => {
     expect(Object.keys(files).sort()).toEqual(
-      ['README.md', 'compose.yaml', 'deploy.sh', 'realm-newgate.json', 'secrets.sh'].sort(),
+      [
+        'README.md',
+        'compose.yaml',
+        'deploy.sh',
+        'realm-newgate.json',
+        'secrets.sh',
+        'stalwart-config.json',
+        'stalwart-plan.ndjson',
+      ].sort(),
     );
     expect(files['README.md']).toContain(COMMIT);
     expect(files['README.md']).toContain('newgate.example.org');

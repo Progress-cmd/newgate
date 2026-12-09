@@ -35,7 +35,9 @@
   },
   "launcher": {
     "button": "Apps",
-    "files": "Files"
+    "files": "Files",
+    "calendar": "Calendar",
+    "contacts": "Contacts"
   },
   "account": {
     "language": "Language",
@@ -43,7 +45,8 @@
       "fr": "Français",
       "en": "English"
     },
-    "signOut": "Sign out"
+    "signOut": "Sign out",
+    "sync": "Synchronization"
   },
   "footer": {
     "license": "Free software under the AGPL-3.0 licence.",
@@ -82,7 +85,15 @@
     "rate-limited": "Too many requests in a short time. Wait a moment, then try again.",
     "too-many-transfers": "Too many transfers in progress. Wait a moment, then try again.",
     "transfer-too-slow": "The transfer was too slow and was stopped. Check your connection, then try again.",
-    "generic": "Something went wrong. Please try again."
+    "generic": "Something went wrong. Please try again.",
+    "end-before-start": "The end must be after the start.",
+    "nonexistent-local-time": "This time does not exist on that day (daylight saving time change). Choose another time.",
+    "invalid-time-zone": "This time zone is not recognized.",
+    "read-only-recurrence": "This event is part of a series: change it from your phone or Thunderbird.",
+    "invalid-window": "This period is too long to be shown.",
+    "import-too-large": "This file is too large (10 MB and 5,000 items at most).",
+    "malformed-file": "This file is unreadable or damaged: nothing was imported.",
+    "unsupported-media-type": "This type of file is not accepted."
   },
   "drive": {
     "title": "Files",
@@ -181,5 +192,240 @@
   },
   "boot": {
     "configError": "Configuration missing: NewGate cannot start. Please tell the administrator of this instance."
+  },
+  "calendar": {
+    "title": "Calendar",
+    "previous": "Previous period",
+    "next": "Next period",
+    "today": "Today",
+    "views": {
+      "label": "View",
+      "month": "Month",
+      "week": "Week",
+      "day": "Day"
+    },
+    "newEvent": "New event",
+    "allDay": "All day",
+    "more_one": "{{count}} more",
+    "more_other": "{{count}} more",
+    "truncated": "Too many events in this period: some are not shown. Choose the week or day view.",
+    "details": {
+      "when": "When",
+      "where": "Location",
+      "description": "Description",
+      "series": "This event is part of a series: change it from your phone or Thunderbird.",
+      "edit": "Edit",
+      "delete": "Delete",
+      "confirmDelete": "Delete “{{title}}”?",
+      "confirm": "Yes, delete",
+      "cancel": "Cancel",
+      "close": "Close",
+      "calendar": "Calendar"
+    },
+    "form": {
+      "createTitle": "New event",
+      "editTitle": "Edit event",
+      "title": "Title",
+      "allDay": "All day",
+      "start": "Start",
+      "end": "End",
+      "date": "Date",
+      "time": "Time",
+      "location": "Location",
+      "description": "Description",
+      "calendar": "Calendar",
+      "timeZone": "Times in the {{timeZone}} time zone.",
+      "endBeforeStart": "The end must be after the start.",
+      "save": "Save",
+      "cancel": "Cancel",
+      "titleRequired": "Required.",
+      "titleMissing": "Enter a title."
+    },
+    "import": {
+      "open": "Import",
+      "title": "Import an .ics file",
+      "file": ".ics file",
+      "help": "Export from Google Calendar, Outlook or Apple Calendar. An event already present is never duplicated or overwritten.",
+      "submit": "Import",
+      "close": "Close",
+      "noFile": "Choose an .ics file.",
+      "zip": "This file is a ZIP archive: unzip the export first, then import the .ics file it contains.",
+      "created_one": "{{count}} event imported",
+      "created_other": "{{count}} events imported",
+      "skipped_one": "{{count}} already present",
+      "skipped_other": "{{count}} already present",
+      "failed_one": "{{count}} refused",
+      "failed_other": "{{count}} refused",
+      "failure": "An event refused: {{reason}}",
+      "reasons": {
+        "maxAttendees": "more than 20 participants",
+        "other": "refused by the server"
+      },
+      "target": "Calendar"
+    },
+    "hours": "Hours of the day",
+    "empty": "No event in this period.",
+    "offline": "You are offline: the calendar shown may not be up to date.",
+    "announce": {
+      "saved": "Event saved.",
+      "deleted": "Event deleted."
+    }
+  },
+  "sync": {
+    "title": "Synchronization",
+    "intro": "Sync your calendar and contacts with your phone or Thunderbird (CalDAV and CardDAV). Each device gets its own app password: your main password is never used there.",
+    "settings": {
+      "title": "Connecting your devices",
+      "server": "Server address",
+      "username": "User name",
+      "copyServer": "Copy the server address",
+      "copyUsername": "Copy the user name",
+      "copied": "Copied",
+      "copyFailed": "Copy failed: select the text and copy it by hand."
+    },
+    "passwords": {
+      "title": "App passwords",
+      "label": "Device name",
+      "labelHelp": "For example “Phone” or “Thunderbird at work”.",
+      "create": "Create a password",
+      "empty": "No app passwords yet.",
+      "createdAt": "Created on {{date}}",
+      "revoke": "Revoke",
+      "revokeNamed": "Revoke {{label}}",
+      "confirmTitle": "Revoke “{{label}}”?",
+      "confirmText": "Devices using it will stop syncing.",
+      "cancel": "Cancel",
+      "reauth": "Confirm your identity to continue.",
+      "revoked": "Password “{{label}}” revoked.",
+      "labelMissing": "Enter the device name.",
+      "reauthContinue": "Continue"
+    },
+    "secret": {
+      "title": "Password for “{{label}}”",
+      "help": "Enter it in the device now: it will never be shown again.",
+      "copy": "Copy the password",
+      "done": "I've saved the password"
+    },
+    "help": {
+      "title": "Instructions",
+      "davx": {
+        "title": "Android (DAVx⁵)",
+        "steps": {
+          "step1": "Install DAVx⁵ from F-Droid or Google Play.",
+          "step2": "Add an account with “Login with URL and user name”.",
+          "step3": "Enter the server address, the user name and the app password.",
+          "step4": "Select the calendar and the address book to sync."
+        }
+      },
+      "thunderbird": {
+        "title": "Thunderbird",
+        "steps": {
+          "step1": "Open the calendar, then “New Calendar” and “On the Network”.",
+          "step2": "Enter the user name and the server address, then “Find Calendars”.",
+          "step3": "Give the app password when asked.",
+          "step4": "For contacts: address book, “New CardDAV Address Book”, same details."
+        }
+      },
+      "ios": {
+        "title": "iPhone and iPad",
+        "steps": {
+          "step1": "Open Settings, then Calendar (or Contacts), Accounts, Add Account, Other.",
+          "step2": "Choose “Add CalDAV Account” (or CardDAV).",
+          "step3": "Enter the server address, the user name and the app password."
+        }
+      }
+    }
+  },
+  "contacts": {
+    "title": "Contacts",
+    "new": "New contact",
+    "search": "Search contacts",
+    "list": "Contact list",
+    "more": "Show more contacts",
+    "empty": "No contacts yet.",
+    "noMatch": "No contact matches this search.",
+    "back": "All contacts",
+    "emailTypes": {
+      "home": "Personal",
+      "work": "Work",
+      "other": "Other"
+    },
+    "phoneTypes": {
+      "mobile": "Mobile",
+      "home": "Home",
+      "work": "Work",
+      "fax": "Fax",
+      "other": "Other"
+    },
+    "address": {
+      "street": "Street",
+      "postcode": "Postal code",
+      "locality": "City",
+      "region": "Region",
+      "country": "Country"
+    },
+    "card": {
+      "emails": "E-mail",
+      "phones": "Phone",
+      "address": "Address",
+      "organization": "Organization",
+      "note": "Note",
+      "edit": "Edit",
+      "delete": "Delete",
+      "cancel": "Cancel",
+      "confirmTitle": "Delete “{{name}}”?",
+      "confirmText": "The contact will also be removed from your synced devices."
+    },
+    "form": {
+      "createTitle": "New contact",
+      "editTitle": "Edit contact",
+      "given": "First name",
+      "family": "Last name",
+      "nameMissing": "Enter a first or last name.",
+      "emails": "E-mail addresses",
+      "email": "E-mail address {{n}}",
+      "emailType": "Type of e-mail address {{n}}",
+      "addEmail": "Add an e-mail address",
+      "removeEmail": "Remove e-mail address {{n}}",
+      "phones": "Phone numbers",
+      "phone": "Number {{n}}",
+      "phoneType": "Type of number {{n}}",
+      "addPhone": "Add a number",
+      "removePhone": "Remove number {{n}}",
+      "address": "Postal address",
+      "organization": "Organization",
+      "note": "Note",
+      "save": "Save",
+      "cancel": "Cancel"
+    },
+    "announce": {
+      "saved": "Contact saved.",
+      "deleted": "Contact deleted."
+    },
+    "import": {
+      "open": "Import",
+      "title": "Import a .vcf file",
+      "file": ".vcf file",
+      "help": "Contacts exported from Android, Google, iCloud or Outlook (vCard 2.1, 3.0 or 4.0). A contact already present is never duplicated or overwritten.",
+      "target": "Address book",
+      "submit": "Import",
+      "close": "Close",
+      "noFile": "Choose a .vcf file.",
+      "zip": "This file is a ZIP archive: unzip the export first, then import the .vcf file it contains.",
+      "created_one": "{{count}} contact imported",
+      "created_other": "{{count}} contacts imported",
+      "skipped_one": "{{count}} already present",
+      "skipped_other": "{{count}} already present",
+      "failed_one": "{{count}} refused",
+      "failed_other": "{{count}} refused",
+      "failure": "One contact was refused: {{reason}}",
+      "reasons": {
+        "photoTooLarge": "photo over 1 MB",
+        "other": "refused by the server"
+      }
+    },
+    "offline": "You are offline: the list shown may be out of date.",
+    "found_one": "{{count}} contact found",
+    "found_other": "{{count}} contacts found"
   }
 }
