@@ -1,11 +1,11 @@
-// admin bootstrap : base newgate, rôles newgate_owner et newgate_backup (bootstrapDatabase), puis base
-// et rôle de Keycloak. Seule commande qui utilise le superutilisateur Postgres ; idempotente.
+// admin bootstrap : base newgate, rôles newgate_owner et newgate_backup (bootstrapDatabase), puis une
+// base et un rôle pour Keycloak et pour Stalwart (D-66). Seule commande qui utilise le superutilisateur
+// Postgres ; idempotente.
 import { bootstrapDatabase, scramVerifier } from '@newgate/platform';
 import pg from 'pg';
 import { AdminError } from './errors.ts';
 
 const { escapeIdentifier, escapeLiteral } = pg;
-const KEYCLOAK = 'keycloak';
 
 /** Mot de passe porté par une URL Postgres (rôle de l'application). */
 function passwordOf(url: string, variable: string): string {
@@ -32,11 +32,41 @@ async function exists(client: pg.Pool, sql: string, value: string): Promise<bool
   return (await client.query(sql, [value])).rowCount !== 0;
 }
 
+/**
+ * Rôle et base d'un service tiers (keycloak, stalwart) : propriétaire de sa seule base, fermée aux
+ * autres. Vérificateur SCRAM calculé ici, instruction hors des journaux du serveur.
+ */
+async function ensureServiceDatabase(server: pg.Pool, name: string, password: string) {
+  const verifier = escapeLiteral(scramVerifier(password));
+  const client = await server.connect();
+  try {
+    await client.query('begin');
+    await client.query("set local log_statement = 'none'");
+    await client.query("set local log_min_error_statement = 'panic'");
+    const known = (await client.query('select 1 from pg_roles where rolname = $1', [name]))
+      .rowCount;
+    await client.query(
+      `${known === 0 ? 'create' : 'alter'} role ${escapeIdentifier(name)} login nosuperuser nocreatedb nocreaterole password ${verifier}`,
+    );
+    await client.query('commit');
+  } catch (error) {
+    await client.query('rollback');
+    throw error;
+  } finally {
+    client.release();
+  }
+  if (!(await exists(server, 'select 1 from pg_database where datname = $1', name))) {
+    await server.query(`create database ${escapeIdentifier(name)} owner ${escapeIdentifier(name)}`);
+  }
+  await server.query(`revoke all on database ${escapeIdentifier(name)} from public`);
+}
+
 export async function bootstrapInstance(opts: {
   superuserUrl: string;
   ownerUrl: string;
   backupUrl: string;
   keycloakPassword: string;
+  stalwartPassword: string;
 }): Promise<void> {
   const database = databaseOf(opts.ownerUrl);
   const ownerPassword = passwordOf(opts.ownerUrl, 'NEWGATE_PG_OWNER_URL');
@@ -46,29 +76,8 @@ export async function bootstrapInstance(opts: {
     if (!(await exists(server, 'select 1 from pg_database where datname = $1', database))) {
       await server.query(`create database ${escapeIdentifier(database)}`);
     }
-    // Rôle de Keycloak : vérificateur SCRAM calculé ici, instruction hors des journaux du serveur.
-    const verifier = escapeLiteral(scramVerifier(opts.keycloakPassword));
-    const client = await server.connect();
-    try {
-      await client.query('begin');
-      await client.query("set local log_statement = 'none'");
-      await client.query("set local log_min_error_statement = 'panic'");
-      const known = (await client.query('select 1 from pg_roles where rolname = $1', [KEYCLOAK]))
-        .rowCount;
-      await client.query(
-        `${known === 0 ? 'create' : 'alter'} role ${escapeIdentifier(KEYCLOAK)} login nosuperuser nocreatedb nocreaterole password ${verifier}`,
-      );
-      await client.query('commit');
-    } catch (error) {
-      await client.query('rollback');
-      throw error;
-    } finally {
-      client.release();
-    }
-    if (!(await exists(server, 'select 1 from pg_database where datname = $1', KEYCLOAK))) {
-      await server.query(`create database ${KEYCLOAK} owner ${KEYCLOAK}`);
-    }
-    await server.query(`revoke all on database ${KEYCLOAK} from public`);
+    await ensureServiceDatabase(server, 'keycloak', opts.keycloakPassword);
+    await ensureServiceDatabase(server, 'stalwart', opts.stalwartPassword);
   } finally {
     await server.end();
   }

@@ -75,6 +75,37 @@ describe('loadMailConfig', () => {
     expect(String(error)).not.toContain(d);
   });
 
+  it('reads the key from NEWGATE_STALWART_TOKEN_KEY, as the production stack passes it', async () => {
+    const { privateKey } = await generateKeyPair('ES256', { extractable: true });
+    const jwk = { ...(await exportJWK(privateKey)), kid: 'inline-1' };
+    const config = loadMailConfig(
+      env({
+        NEWGATE_STALWART_TOKEN_KEY_FILE: undefined,
+        NEWGATE_STALWART_TOKEN_KEY: JSON.stringify(jwk),
+      }),
+    );
+    expect(config.privateKey.kid).toBe('inline-1');
+  });
+
+  it('wants exactly one source for the key, and never quotes an inline one', () => {
+    const both = env({ NEWGATE_STALWART_TOKEN_KEY: '{}' });
+    const neither = env({ NEWGATE_STALWART_TOKEN_KEY_FILE: undefined });
+    for (const value of [both, neither]) expect(() => loadMailConfig(value)).toThrow(ConfigError);
+    const secret = JSON.stringify({ kty: 'EC', crv: 'P-256', d });
+    const error = (() => {
+      try {
+        loadMailConfig(
+          env({ NEWGATE_STALWART_TOKEN_KEY_FILE: undefined, NEWGATE_STALWART_TOKEN_KEY: secret }),
+        );
+      } catch (e) {
+        return e;
+      }
+    })();
+    expect(error).toBeInstanceOf(ConfigError);
+    expect(String(error)).not.toContain(d);
+    expect(JSON.stringify((error as ConfigError).issues)).not.toContain(d);
+  });
+
   it('refuses an account domain that is not a plain host name', () => {
     for (const domain of ['Dav.Example.org', 'dav example.org', 'localhost', '-x.org']) {
       expect(() => loadMailConfig(env({ NEWGATE_STALWART_ACCOUNT_DOMAIN: domain }))).toThrow(

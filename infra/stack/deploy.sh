@@ -72,6 +72,25 @@ for command in bootstrap create-bucket migrate; do
     fail "admin $command en échec : aucun autre service n'est démarré"
 done
 
+step "plan Stalwart (D-66)"
+# Stalwart arrêté, un conteneur jetable en mode récupération (API d'administration sur sa boucle
+# locale) reçoit le plan, puis disparaît avec son mot de passe d'administration, tiré à chaque
+# déploiement. Le mot de passe passe par l'environnement, jamais par une ligne de commande de l'hôte.
+docker compose stop stalwart || fail "arrêt de Stalwart en échec"
+STALWART_RECOVERY_ADMIN="admin:$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
+export STALWART_RECOVERY_ADMIN
+plan_failed() {
+  docker compose --profile setup rm -sf stalwart-plan || :
+  fail "plan Stalwart en échec : aucun autre service n'est démarré"
+}
+# shellcheck disable=SC2086
+docker compose --profile setup up -d $WAIT stalwart-plan || plan_failed
+# shellcheck disable=SC2016
+docker compose --profile setup exec -T stalwart-plan sh -c 'exec stalwart-cli --url http://127.0.0.1:8081 --user admin --password "${STALWART_RECOVERY_ADMIN#admin:}" apply --file /etc/stalwart/plan.ndjson' ||
+  plan_failed
+docker compose --profile setup rm -sf stalwart-plan || fail "suppression de stalwart-plan en échec"
+unset STALWART_RECOVERY_ADMIN
+
 step "démarrage de la stack"
 # shellcheck disable=SC2086
 docker compose up -d --remove-orphans $WAIT || unhealthy

@@ -7,8 +7,31 @@ import { stringify } from 'yaml';
 import type { Instance } from '../instance.ts';
 import { traefikLabels } from './profiles/traefik.ts';
 import { internalHost, renderSecretsScript, type SecretFile, secretPath } from './secrets.ts';
+import {
+  ISSUER_SCRIPT,
+  ISSUER_URL,
+  STALWART_PIN,
+  STALWART_RECOVERY_PORT,
+  STALWART_GROUPWARE_ALIAS,
+  STALWART_URL,
+  stalwartConfig,
+  stalwartPlan,
+} from './stalwart.ts';
 
 export type NewgateImage = 'core' | 'worker' | 'web';
+/** Images vérifiées par cosign : celles du commit, et Stalwart (épinglée, construite par stalwart.yml). */
+export type VerifiedImage = NewgateImage | 'stalwart';
+
+/** Modules de core et du worker dans la stack : agenda et contacts compris (phase 2.1). */
+export const STACK_MODULES = [
+  'tenancy',
+  'identity',
+  'authz',
+  'drive',
+  'mail',
+  'calendar',
+  'contacts',
+] as const;
 
 /** Images tierces, épinglées par empreinte d'index (multi-architecture). */
 export const THIRD_PARTY_IMAGES = {
@@ -39,7 +62,7 @@ export function loadTemplates(): Templates {
 
 export interface Release {
   commit: string;
-  digests: Record<NewgateImage, string>;
+  digests: Record<VerifiedImage, string>;
 }
 
 const BUCKET = 'newgate';
@@ -74,6 +97,9 @@ const envFile = (i: Instance, file: SecretFile) => [secretPath(i, file)];
 function composeOf(instance: Instance, release: Release) {
   const image = (name: NewgateImage) =>
     `${instance.images.registry}/${instance.images.owner}/newgate-${name}:sha-${release.commit}@${release.digests[name]}`;
+  const stalwartImage = `${instance.images.registry}/${instance.images.owner}/newgate-stalwart:sha-${STALWART_PIN.commit}@${release.digests.stalwart}`;
+  const modules = STACK_MODULES.join(',');
+  const stalwartConfigMount = './stalwart-config.json:/etc/stalwart/config.json:ro';
   const user = `${String(instance.uid)}:${String(instance.gid)}`;
   const data = instance.paths.data;
   const labels = traefikLabels(instance);
@@ -191,9 +217,15 @@ function composeOf(instance: Instance, release: Release) {
           NEWGATE_HTTP_PORT: '3000',
           NEWGATE_TRUSTED_PROXIES: proxies,
           NEWGATE_LOG_LEVEL: 'info',
+          NEWGATE_MODULES: modules,
+          // Stalwart par le réseau groupware (D-60, D-69) ; la clé de signature est dans newgate-core.env.
+          NEWGATE_STALWART_JMAP_URL: STALWART_URL,
+          NEWGATE_STALWART_ISSUER: ISSUER_URL,
+          NEWGATE_STALWART_ACCOUNT_DOMAIN: instance.hosts.dav,
+          NEWGATE_DAV_URL: `https://${instance.hosts.dav}`,
           ...s3,
         },
-        networks: ['db', 'storage', 'edge'],
+        networks: ['db', 'storage', 'edge', 'groupware'],
         depends_on: { postgres: healthy, seaweedfs: healthy, keycloak: healthy },
         labels: labels.core,
         healthcheck: health([
@@ -208,7 +240,7 @@ function composeOf(instance: Instance, release: Release) {
         ...hardened('worker', instance.memory.worker, 100),
         restart: 'unless-stopped',
         env_file: envFile(instance, 'newgate-worker.env'),
-        environment: { NEWGATE_LOG_LEVEL: 'info', ...s3 },
+        environment: { NEWGATE_LOG_LEVEL: 'info', NEWGATE_MODULES: modules, ...s3 },
         networks: ['db', 'storage'],
         depends_on: { postgres: healthy, seaweedfs: healthy },
         // Le worker n'a pas encore de sonde (pas de port) : vivant tant que son processus l'est.
@@ -238,6 +270,64 @@ function composeOf(instance: Instance, release: Release) {
           'http://127.0.0.1:8080/config.json',
         ]),
       },
+      // Émetteur statique des jetons dérivés (D-69) : découverte et clé publique, sur groupware seul.
+      'stalwart-issuer': {
+        image: image('core'),
+        ...hardened('stalwart-issuer', '64m', 50),
+        restart: 'unless-stopped',
+        user,
+        entrypoint: ['node', '-e', ISSUER_SCRIPT],
+        environment: { ISSUER_URL, ISSUER_JWKS: '/issuer/jwks.json' },
+        volumes: [`${secretPath(instance, 'newgate-stalwart-jwks.json')}:/issuer/jwks.json:ro`],
+        networks: ['groupware'],
+        healthcheck: health([
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:8080/jwks.json').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]),
+      },
+      // Agenda et contacts (D-59, D-66) : une écoute HTTP, JMAP pour core, DAV routé par Traefik.
+      stalwart: {
+        image: stalwartImage,
+        ...hardened('stalwart', instance.memory.stalwart, 500),
+        restart: 'unless-stopped',
+        env_file: envFile(instance, 'newgate-stalwart.env'),
+        volumes: [stalwartConfigMount],
+        networks: {
+          db: null,
+          groupware: { aliases: [STALWART_GROUPWARE_ALIAS] },
+          edge: null,
+        },
+        // Stalwart ne lit la découverte et les clés de l'émetteur qu'au démarrage (D-69).
+        depends_on: { postgres: healthy, 'stalwart-issuer': healthy },
+        labels: labels.stalwart,
+        healthcheck: health(['CMD', 'curl', '-fsS', 'http://127.0.0.1:8080/healthz/live'], '60s'),
+      },
+      // Application du plan (D-66) par deploy.sh : mode récupération sur la boucle locale, administrateur
+      // éphémère tiré par deploy.sh et passé par son environnement, jamais écrit.
+      'stalwart-plan': {
+        image: stalwartImage,
+        ...hardened('stalwart-plan', instance.memory.stalwart, 500),
+        profiles: ['setup'],
+        restart: 'no',
+        env_file: envFile(instance, 'newgate-stalwart.env'),
+        environment: {
+          STALWART_RECOVERY_MODE: '1',
+          STALWART_RECOVERY_MODE_BIND: '127.0.0.1',
+          STALWART_RECOVERY_MODE_PORT: String(STALWART_RECOVERY_PORT),
+          STALWART_RECOVERY_ADMIN: null,
+        },
+        volumes: [stalwartConfigMount, './stalwart-plan.ndjson:/etc/stalwart/plan.ndjson:ro'],
+        networks: ['db'],
+        depends_on: { postgres: healthy },
+        healthcheck: health([
+          'CMD',
+          'curl',
+          '-fsS',
+          `http://127.0.0.1:${String(STALWART_RECOVERY_PORT)}/healthz/live`,
+        ]),
+      },
       // Commandes d'administration : docker compose run --rm admin <commande>. Seul service qui
       // lit newgate-admin.env (superutilisateur Postgres, propriétaire, compte de service Keycloak).
       admin: {
@@ -254,6 +344,8 @@ function composeOf(instance: Instance, release: Release) {
     networks: {
       db: { internal: true },
       storage: { internal: true },
+      // core et Stalwart (avec son émetteur) : JMAP et jetons dérivés, jamais routé (D-66).
+      groupware: { internal: true, ipam: { config: [{ subnet: instance.groupwareSubnet }] } },
       edge: { external: true, name: instance.traefik.network },
     },
   };
@@ -291,6 +383,7 @@ function renderReadme(
     commit: release.commit,
     app: instance.hosts.app,
     auth: instance.hosts.auth,
+    dav: instance.hosts.dav,
     entrypoint: instance.traefik.entrypoint,
     tlsOptions: instance.traefik.tlsOptions,
     data: instance.paths.data,
@@ -308,7 +401,13 @@ export function renderStack(
   date: string,
   templates: Templates,
 ): Record<
-  'compose.yaml' | 'README.md' | 'deploy.sh' | 'secrets.sh' | 'realm-newgate.json',
+  | 'compose.yaml'
+  | 'README.md'
+  | 'deploy.sh'
+  | 'secrets.sh'
+  | 'realm-newgate.json'
+  | 'stalwart-config.json'
+  | 'stalwart-plan.ndjson',
   string
 > {
   return {
@@ -319,5 +418,7 @@ export function renderStack(
       .replaceAll('__NEWGATE_SECRETS_DIR__', instance.paths.secretsDir),
     'secrets.sh': renderSecretsScript(instance),
     'realm-newgate.json': renderRealm(instance, templates),
+    'stalwart-config.json': stalwartConfig(),
+    'stalwart-plan.ndjson': stalwartPlan(instance),
   };
 }

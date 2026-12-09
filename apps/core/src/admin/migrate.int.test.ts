@@ -12,6 +12,7 @@ let superuser: pg.Pool;
 const OWNER = 'dev-test-owner-password-0123';
 const BACKUP = 'dev-test-backup-password-0123';
 const KEYCLOAK = 'dev-test-keycloak-password-0123';
+const STALWART = 'dev-test-stalwart-password-0123';
 const passwords = (module: string) => ({
   password: `dev-test-ng-${module}-password`,
   relayPassword: `dev-test-ngr-${module}-password`,
@@ -34,6 +35,7 @@ describe('admin bootstrap and migrate', () => {
       ownerUrl: db.urlFor('newgate_owner', OWNER),
       backupUrl: db.urlFor('newgate_backup', BACKUP),
       keycloakPassword: KEYCLOAK,
+      stalwartPassword: STALWART,
     };
     await bootstrapInstance(opts);
     const first = await migrateInstance({ ownerUrl: opts.ownerUrl, passwords });
@@ -64,5 +66,44 @@ describe('admin bootstrap and migrate', () => {
       "select has_database_privilege('newgate_owner', 'keycloak', 'connect') as ok",
     );
     expect(rows[0]?.ok).toBe(false);
+  });
+
+  it('gives Stalwart its own database and role, closed to the others (D-66)', async () => {
+    const url = new URL(db.urlFor('stalwart', STALWART));
+    url.pathname = '/stalwart';
+    const stalwart = new pg.Pool({ connectionString: url.toString(), max: 1 });
+    try {
+      const { rows } = await stalwart.query<{ db: string; owner: string; superuser: boolean }>(
+        `select current_database() as db,
+                pg_get_userbyid(datdba) as owner,
+                (select rolsuper from pg_roles where rolname = current_user) as superuser
+           from pg_database where datname = current_database()`,
+      );
+      expect(rows[0]).toEqual({ db: 'stalwart', owner: 'stalwart', superuser: false });
+    } finally {
+      await stalwart.end();
+    }
+    // La base de l'application garde CONNECT pour PUBLIC (comme pour Keycloak) : ce sont ses schémas
+    // qui sont fermés. Stalwart n'en lit aucun.
+    const { rows } = await superuser.query<{ owner: boolean; keycloak: boolean }>(
+      `select has_database_privilege('newgate_owner', 'stalwart', 'connect') as owner,
+              has_database_privilege('keycloak', 'stalwart', 'connect') as keycloak`,
+    );
+    expect(rows[0]).toEqual({ owner: false, keycloak: false });
+    const app = new URL(db.urlFor('newgate_owner', OWNER)).pathname.slice(1);
+    const appDb = new URL(db.adminUrl);
+    appDb.pathname = `/${app}`;
+    const inApp = new pg.Pool({ connectionString: appDb.toString(), max: 1 });
+    try {
+      for (const { module } of CORE_MIGRATIONS) {
+        const usage = await inApp.query<{ ok: boolean }>(
+          'select has_schema_privilege($1, $2, $3) as ok',
+          ['stalwart', module, 'usage'],
+        );
+        expect(usage.rows[0]?.ok, module).toBe(false);
+      }
+    } finally {
+      await inApp.end();
+    }
   });
 });

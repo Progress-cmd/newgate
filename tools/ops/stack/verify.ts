@@ -3,7 +3,8 @@
 // empreinte, émises par le workflow CI de la branche main du dépôt newgate. Une seule erreur arrête tout.
 import { COSIGN_IMAGE } from '../../release/plan.ts';
 import type { Instance } from '../instance.ts';
-import type { NewgateImage } from './render.ts';
+import type { NewgateImage, VerifiedImage } from './render.ts';
+import { STALWART_PIN } from './stalwart.ts';
 
 export type CommandRunner = (
   command: string,
@@ -31,53 +32,82 @@ export function identityPattern(
   return `^https://github\\.com/${caseless(owner)}/newgate/\\.github/workflows/${file}@refs/heads/main$`;
 }
 
-export async function verifyImages(opts: {
-  instance: Instance;
-  commit: string;
-  runner: CommandRunner;
-}): Promise<Record<NewgateImage, string>> {
-  if (!COMMIT.test(opts.commit)) throw new Error('commit : SHA-1 complet (40 caractères) attendu');
-  const { registry, owner } = opts.instance.images;
-  // Identité du workflow, et signature liée au commit poussé sur main : une étiquette déplacée vers
-  // une image plus ancienne, signée elle aussi, est refusée (pas de retour en arrière).
-  const identity = [
+/** Identité attendue : workflow, commit poussé sur main, déclencheur push. */
+function identity(owner: string, workflow: 'ci.yml' | 'stalwart.yml', commit: string): string[] {
+  // Signature liée au commit poussé sur main : une étiquette déplacée vers une image plus ancienne,
+  // signée elle aussi, est refusée (pas de retour en arrière).
+  return [
     '--certificate-identity-regexp',
-    identityPattern(owner),
+    identityPattern(owner, workflow),
     '--certificate-oidc-issuer',
     OIDC_ISSUER,
     '--certificate-github-workflow-sha',
-    opts.commit,
+    commit,
     '--certificate-github-workflow-trigger',
     'push',
     '--certificate-github-workflow-ref',
     'refs/heads/main',
   ];
-  const digests: Partial<Record<NewgateImage, string>> = {};
-  for (const name of IMAGES) {
-    const repo = `${registry}/${owner}/newgate-${name}`;
-    const tag = `${repo}:sha-${opts.commit}`;
-    const inspected = await opts.runner('docker', [
-      'buildx',
-      'imagetools',
-      'inspect',
-      tag,
-      '--format',
-      '{{json .Manifest.Digest}}',
-    ]);
-    const digest = inspected.code === 0 ? (JSON.parse(inspected.stdout || '""') as unknown) : null;
-    if (typeof digest !== 'string' || !DIGEST.test(digest)) {
-      throw new Error(`newgate-${name} : l'étiquette sha-${opts.commit} ne donne pas d'empreinte`);
-    }
-    const ref = `${repo}@${digest}`;
-    const cosign = (args: string[]) =>
-      opts.runner('docker', ['run', '--rm', COSIGN_IMAGE, ...args, ref, ...identity]);
-    if ((await cosign(['verify'])).code !== 0) {
-      throw new Error(`newgate-${name} : signature cosign refusée`);
-    }
-    if ((await cosign(['verify-attestation', '--type', 'cyclonedx'])).code !== 0) {
-      throw new Error(`newgate-${name} : attestation SBOM refusée`);
-    }
-    digests[name] = digest;
+}
+
+/** Étiquette sha-<commit> résolue en empreinte, puis signature et attestation SBOM vérifiées. */
+async function verifyOne(
+  runner: CommandRunner,
+  repo: string,
+  name: string,
+  commit: string,
+  expected: string[],
+): Promise<string> {
+  const tag = `${repo}:sha-${commit}`;
+  const inspected = await runner('docker', [
+    'buildx',
+    'imagetools',
+    'inspect',
+    tag,
+    '--format',
+    '{{json .Manifest.Digest}}',
+  ]);
+  const digest = inspected.code === 0 ? (JSON.parse(inspected.stdout || '""') as unknown) : null;
+  if (typeof digest !== 'string' || !DIGEST.test(digest)) {
+    throw new Error(`newgate-${name} : l'étiquette sha-${commit} ne donne pas d'empreinte`);
   }
-  return digests as Record<NewgateImage, string>;
+  const ref = `${repo}@${digest}`;
+  const cosign = (args: string[]) =>
+    runner('docker', ['run', '--rm', COSIGN_IMAGE, ...args, ref, ...expected]);
+  if ((await cosign(['verify'])).code !== 0) {
+    throw new Error(`newgate-${name} : signature cosign refusée`);
+  }
+  if ((await cosign(['verify-attestation', '--type', 'cyclonedx'])).code !== 0) {
+    throw new Error(`newgate-${name} : attestation SBOM refusée`);
+  }
+  return digest;
+}
+
+export async function verifyImages(opts: {
+  instance: Instance;
+  commit: string;
+  runner: CommandRunner;
+}): Promise<Record<VerifiedImage, string>> {
+  if (!COMMIT.test(opts.commit)) throw new Error('commit : SHA-1 complet (40 caractères) attendu');
+  const { registry, owner } = opts.instance.images;
+  const repo = (name: string) => `${registry}/${owner}/newgate-${name}`;
+  const digests: Partial<Record<VerifiedImage, string>> = {};
+  for (const name of IMAGES) {
+    digests[name] = await verifyOne(
+      opts.runner,
+      repo(name),
+      name,
+      opts.commit,
+      identity(owner, 'ci.yml', opts.commit),
+    );
+  }
+  // Stalwart : construite par stalwart.yml quand sa version épinglée change, pas à chaque commit.
+  digests.stalwart = await verifyOne(
+    opts.runner,
+    repo('stalwart'),
+    'stalwart',
+    STALWART_PIN.commit,
+    identity(owner, 'stalwart.yml', STALWART_PIN.commit),
+  );
+  return digests as Record<VerifiedImage, string>;
 }

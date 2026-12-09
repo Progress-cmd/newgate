@@ -5,6 +5,7 @@ profile: traefik # seul profil d'exposition pour l'instant : derrière un Traefi
 hosts:
   app: newgate.example.org # interface et API (/api)
   auth: newgate-auth.example.org # Keycloak
+  dav: newgate-dav.example.org # CalDAV et CardDAV (DAVx⁵, Thunderbird, iOS)
 
 traefik:
   network: edge # réseau Docker externe partagé avec Traefik
@@ -20,12 +21,15 @@ paths:
 # (docker network inspect edge) : seule source dont core et Keycloak croient X-Forwarded-For.
 trustedProxies:
   - 172.18.0.0/16
+# Sous-réseau du réseau interne groupware (core, Stalwart), exempté des limites de Stalwart (D-66).
+# Valeur par défaut : 10.213.66.0/28 ; à changer seulement s'il chevauche un réseau du serveur.
+# groupwareSubnet: 10.213.66.0/28
 
 uid: 1000 # propriétaire des dossiers de données
 gid: 1000
 
 # Plafonds de mémoire (mem_limit). Valeurs par défaut : web 64m, core 384m, worker 256m,
-# keycloak 768m, postgres 512m, seaweedfs 512m.
+# keycloak 768m, postgres 512m, seaweedfs 512m, stalwart 384m.
 # memory:
 #   keycloak: 1g
 

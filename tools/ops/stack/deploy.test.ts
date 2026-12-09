@@ -14,6 +14,9 @@ const COMMIT = '0123456789abcdef0123456789abcdef01234567';
 const FAKE_DOCKER = `#!/bin/sh
 echo "docker $*" >>"$FAKE_LOG"
 case "$*" in
+  *"up -d"*stalwart-plan*) echo "recovery-admin \${STALWART_RECOVERY_ADMIN:-}" >>"$FAKE_LOG" ;;
+esac
+case "$*" in
   *"$FAKE_FAIL"*) [ -n "$FAKE_FAIL" ] && exit 1 ;;
 esac
 case "$*" in
@@ -65,7 +68,10 @@ function deploy(
       ...exampleInstance(),
       paths: { data: join(root, 'data'), secretsDir: secrets },
     }),
-    { commit: COMMIT, digests: { core: 'sha256:a', worker: 'sha256:b', web: 'sha256:c' } },
+    {
+      commit: COMMIT,
+      digests: { core: 'sha256:a', worker: 'sha256:b', web: 'sha256:c', stalwart: 'sha256:d' },
+    },
     '2026-12-08',
     loadTemplates(),
   );
@@ -91,6 +97,9 @@ function deploy(
   return { ...result, calls, stacks: join(root, 'stacks') };
 }
 
+const PLAN_APPLY =
+  'docker compose --profile setup exec -T stalwart-plan sh -c exec stalwart-cli --url http://127.0.0.1:8081 --user admin --password "${STALWART_RECOVERY_ADMIN#admin:}" apply --file /etc/stalwart/plan.ndjson';
+
 const fullUp = (calls: string[]) =>
   calls.some((c) => /^docker compose up -d --remove-orphans --wait --wait-timeout 300$/.test(c));
 
@@ -105,6 +114,10 @@ describe('deploy.sh', () => {
       'docker compose run --rm admin bootstrap',
       'docker compose run --rm admin create-bucket',
       'docker compose run --rm admin migrate',
+      'docker compose stop stalwart',
+      'docker compose --profile setup up -d --wait --wait-timeout 300 stalwart-plan',
+      PLAN_APPLY,
+      'docker compose --profile setup rm -sf stalwart-plan',
       'docker compose up -d --remove-orphans --wait --wait-timeout 300',
     ];
     const positions = order.map((c) => r.calls.indexOf(c));
@@ -127,6 +140,23 @@ describe('deploy.sh', () => {
     const r = deploy({ FAKE_FAIL: 'run --rm admin migrate' });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('admin migrate');
+    expect(fullUp(r.calls)).toBe(false);
+  });
+
+  it('applies the Stalwart plan with a one-time admin password that never reaches a command line (D-66)', () => {
+    const r = deploy();
+    expect(r.status, r.stderr).toBe(0);
+    const admin = r.calls.find((c) => c.startsWith('recovery-admin '));
+    expect(admin).toMatch(/^recovery-admin admin:[0-9a-f]{32,}$/);
+    const password = (admin ?? '').slice('recovery-admin admin:'.length);
+    expect(r.calls.filter((c) => c.startsWith('docker ')).join('\n')).not.toContain(password);
+  });
+
+  it('starts nothing more and removes the recovery container when the Stalwart plan fails', () => {
+    const r = deploy({ FAKE_FAIL: 'exec -T stalwart-plan' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('plan Stalwart');
+    expect(r.calls).toContain('docker compose --profile setup rm -sf stalwart-plan');
     expect(fullUp(r.calls)).toBe(false);
   });
 

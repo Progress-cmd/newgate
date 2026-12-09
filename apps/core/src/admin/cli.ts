@@ -26,7 +26,7 @@ const consoleIo: AdminIo = {
 };
 
 export const USAGE = `usage : admin <commande>
-  bootstrap        base newgate, rôles newgate_owner et newgate_backup, base keycloak
+  bootstrap        base newgate, rôles newgate_owner et newgate_backup, bases keycloak et stalwart
   migrate          provisionne et migre chaque module
   create-bucket    crée le bucket S3 des contenus
   create-tenant    --org <alias> --name <nom> --plan <${PLAN_IDS.join('|')}>
@@ -68,6 +68,7 @@ const commands: Record<
         NEWGATE_PG_OWNER_URL: pgUrl,
         NEWGATE_PG_BACKUP_URL: pgUrl,
         NEWGATE_PG_KEYCLOAK_PASSWORD: secret,
+        NEWGATE_PG_STALWART_PASSWORD: secret,
       }),
       env,
     );
@@ -76,8 +77,9 @@ const commands: Record<
       ownerUrl: c.NEWGATE_PG_OWNER_URL,
       backupUrl: c.NEWGATE_PG_BACKUP_URL,
       keycloakPassword: c.NEWGATE_PG_KEYCLOAK_PASSWORD,
+      stalwartPassword: c.NEWGATE_PG_STALWART_PASSWORD,
     });
-    io.out('✓ base prête (newgate_owner, newgate_backup, keycloak)');
+    io.out('✓ base prête (newgate_owner, newgate_backup, keycloak, stalwart)');
     return 0;
   },
 

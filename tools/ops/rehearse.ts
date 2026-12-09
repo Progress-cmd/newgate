@@ -1,9 +1,12 @@
 // pnpm ops:rehearse : répétition de restauration (tâche 7). Sur une machine avec Docker, déploie la
 // stack rendue comme sur le serveur (dossier temporaire au lieu de /srv, registre local, Traefik de
-// répétition), crée 2 tenants et 40 fichiers par l'API, efface un contenu directement dans SeaweedFS,
-// sauvegarde comme le serveur (pg_dumpall + restic), efface tout, restaure, redéploie, puis vérifie :
-// verify-storage signale ce seul contenu manquant, l'API répond et la liste des fichiers d'Alice est
-// identique. Résumé (mémoire au repos comprise) sur la sortie standard et dans $GITHUB_STEP_SUMMARY.
+// répétition), crée 2 tenants, 40 fichiers, 40 événements, 40 contacts et un mot de passe d'application
+// par l'API, efface un contenu directement dans SeaweedFS, sauvegarde comme le serveur (pg_dumpall +
+// restic), crée un événement de plus, efface tout, restaure, redéploie, puis vérifie : verify-storage
+// signale ce seul contenu manquant, l'API répond, fichiers, événements et contacts sont identiques
+// (mêmes empreintes), l'événement d'après la sauvegarde est signalé manquant, et le mot de passe
+// d'application ouvre encore le DAV. Résumé (mémoire au repos comprise) sur la sortie standard et dans
+// $GITHUB_STEP_SUMMARY.
 //
 // NEWGATE_REHEARSAL_SKIP_BUILD=1 : images newgate-*:local déjà construites.
 // NEWGATE_REHEARSAL_KEEP=1 : ne rien arrêter ni effacer à la fin (diagnostic).
@@ -12,6 +15,7 @@ import { randomBytes } from 'node:crypto';
 import {
   appendFileSync,
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   renameSync,
@@ -21,9 +25,17 @@ import {
 import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PUBLISHED_STALWART_IMAGE } from '@newgate/testing';
+import { Agent, buildConnector, fetch as undiciFetch } from 'undici';
+import { browserLogin } from '../devstack/browser-login.ts';
 import { localTag } from '../images/images.ts';
 import {
+  compareListings,
+  CONTACTS,
+  EVENT_WINDOW,
+  EVENTS,
   FILES,
+  fingerprint,
   memorySummary,
   type Owner,
   parseMemUsage,
@@ -35,7 +47,8 @@ import {
   type StorageIssue,
   TRAEFIK_PORT,
 } from './rehearsal/scenario.ts';
-import { loadTemplates, type NewgateImage, renderStack } from './stack/render.ts';
+import { loadTemplates, renderStack, type VerifiedImage } from './stack/render.ts';
+import { STALWART_PIN } from './stack/stalwart.ts';
 
 const REPO = join(import.meta.dirname, '..', '..');
 const TRAEFIK_COMPOSE = join(REPO, 'infra', 'stack', 'rehearsal', 'traefik.yml');
@@ -44,6 +57,11 @@ const REGISTRY_IMAGE =
 const RESTIC_IMAGE =
   'restic/restic:0.19.1@sha256:136600b6ff6843d61d355f7f71f460a166429f35de6fd11b568fece3c9a4d510';
 const REGISTRY_CONTAINER = 'newgate-rehearsal-registry';
+/**
+ * Membre d'Alpha réservé à la connexion par navigateur : le realm lui fait enrôler un TOTP, après quoi
+ * ses jetons par mot de passe demanderaient un code. Alice et Bob gardent les jetons par mot de passe.
+ */
+const DAV_USER = 'carol';
 const ORGS: Record<Owner, { alias: string; name: string }> = {
   alice: { alias: 'alpha', name: 'Alpha' },
   bob: { alias: 'beta', name: 'Beta' },
@@ -237,6 +255,101 @@ async function listing(token: string): Promise<string[]> {
   return lines.sort();
 }
 
+/** `fetch` vers le Traefik de répétition, quel que soit l'hôte de l'URL (connexion par navigateur). */
+// Boucle locale vers le Traefik de répétition, qui n'a qu'un certificat auto-signé.
+// nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
+const connectTraefik = buildConnector({ rejectUnauthorized: false });
+const traefikAgent = new Agent({
+  connect: (opts, callback) => {
+    connectTraefik(
+      { ...opts, hostname: '127.0.0.1', port: String(TRAEFIK_PORT), servername: opts.hostname },
+      callback,
+    );
+  },
+});
+const traefikFetch = ((input: string | URL, init?: RequestInit) =>
+  undiciFetch(input, {
+    ...(init as Parameters<typeof undiciFetch>[1]),
+    dispatcher: traefikAgent,
+  })) as unknown as typeof fetch;
+
+interface Occurrence {
+  eventId: string;
+  title: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+}
+
+/** Événements de la période de la répétition, triés : id, titre, début, fin, journée entière. */
+async function eventLines(token: string): Promise<string[]> {
+  const query = new URLSearchParams(EVENT_WINDOW).toString();
+  const page = (await api(token, 'GET', `/calendar/occurrences?${query}`)) as {
+    items: Occurrence[];
+    truncated: boolean;
+  };
+  if (page.truncated) throw new RehearsalError('liste des événements tronquée');
+  return page.items
+    .map((o) => [o.eventId, o.title, o.start, o.end, String(o.allDay)].join('\t'))
+    .sort();
+}
+
+interface Contact {
+  id: string;
+  name: { full: string };
+  emails: { value: string }[];
+}
+
+/** Contacts, triés : id, nom complet, adresses. */
+async function contactLines(token: string): Promise<string[]> {
+  const lines: string[] = [];
+  let cursor: string | null = null;
+  do {
+    const query: string = cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
+    const page = (await api(token, 'GET', `/contacts?limit=500${query}`)) as {
+      items: Contact[];
+      next: string | null;
+    };
+    for (const c of page.items)
+      lines.push([c.id, c.name.full, c.emails.map((e) => e.value).join(',')].join('\t'));
+    cursor = page.next;
+  } while (cursor !== null);
+  return lines.sort();
+}
+
+interface Snapshot {
+  files: string[];
+  events: string[];
+  contacts: string[];
+}
+
+async function snapshot(token: string): Promise<Snapshot> {
+  return {
+    files: await listing(token),
+    events: await eventLines(token),
+    contacts: await contactLines(token),
+  };
+}
+
+interface AppPassword {
+  username: string;
+  secret: string;
+}
+
+/** PROPFIND sur le DAV, avec le mot de passe d'application : 207 attendu. */
+async function davStatus(password: AppPassword): Promise<number> {
+  const basic = Buffer.from(`${password.username}:${password.secret}`).toString('base64');
+  const res = await https(REHEARSAL_HOSTS.dav, 'PROPFIND', '/dav/cal/', {
+    headers: {
+      authorization: `Basic ${basic}`,
+      depth: '0',
+      'content-type': 'application/xml; charset=utf-8',
+    },
+    body: '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:displayname/></d:prop></d:propfind>',
+  });
+  return res.status;
+}
+
 // ---------------------------------------------------------------- étapes
 
 interface Context {
@@ -263,8 +376,30 @@ function admin(ctx: Context, args: readonly string[], allowFail = false): Run {
   return compose(ctx, ['run', '--rm', '-T', 'admin', ...args], { capture: true, allowFail });
 }
 
-/** 1. Images construites, poussées dans le registre local : empreintes comme celles de la CI. */
-function publishLocalImages(ctx: Context): Record<NewgateImage, string> {
+/** Image poussée dans le registre local sous `rehearsal/<name>:<tag>` ; rend son empreinte. */
+function pushLocal(source: string, name: string, tag: string): string {
+  const repo = `localhost:${String(REGISTRY_PORT)}/rehearsal/${name}`;
+  run('docker', ['tag', source, `${repo}:${tag}`]);
+  run('docker', ['push', '-q', `${repo}:${tag}`], { capture: true });
+  const repoDigests = run(
+    'docker',
+    ['image', 'inspect', '--format', '{{join .RepoDigests "\\n"}}', `${repo}:${tag}`],
+    { capture: true },
+  ).stdout;
+  const digest = repoDigests
+    .split('\n')
+    .find((d) => d.startsWith(`${repo}@`))
+    ?.slice(repo.length + 1);
+  if (digest === undefined) throw new RehearsalError(`empreinte introuvable pour ${repo}`);
+  return digest;
+}
+
+/**
+ * 1. Images construites, poussées dans le registre local : empreintes comme celles de la CI.
+ * newgate-stalwart n'est pas reconstruite (construction lente) : l'image publiée et épinglée est
+ * copiée à côté des autres, sous l'étiquette que la stack attend.
+ */
+function publishLocalImages(ctx: Context): Record<VerifiedImage, string> {
   step('images locales');
   if (!skipBuild) run('pnpm', ['images:build']);
   run('docker', ['rm', '-f', REGISTRY_CONTAINER], { capture: true, allowFail: true });
@@ -277,28 +412,27 @@ function publishLocalImages(ctx: Context): Record<NewgateImage, string> {
     `127.0.0.1:${String(REGISTRY_PORT)}:5000`,
     REGISTRY_IMAGE,
   ]);
-  const digests = {} as Record<NewgateImage, string>;
+  const digests = {} as Record<VerifiedImage, string>;
   for (const name of REHEARSAL_IMAGES) {
-    const repo = `localhost:${String(REGISTRY_PORT)}/rehearsal/newgate-${name}`;
-    run('docker', ['tag', localTag(name), `${repo}:sha-${ctx.commit}`]);
-    run('docker', ['push', '-q', `${repo}:sha-${ctx.commit}`], { capture: true });
-    const repoDigests = run(
-      'docker',
-      ['image', 'inspect', '--format', '{{join .RepoDigests "\\n"}}', `${repo}:sha-${ctx.commit}`],
-      { capture: true },
-    ).stdout;
-    const digest = repoDigests
-      .split('\n')
-      .find((d) => d.startsWith(`${repo}@`))
-      ?.slice(repo.length + 1);
-    if (digest === undefined) throw new RehearsalError(`empreinte introuvable pour ${repo}`);
-    digests[name] = digest;
+    digests[name] = pushLocal(localTag(name), `newgate-${name}`, `sha-${ctx.commit}`);
   }
+  // Index multi-plateforme avec attestations : docker push n'en a localement qu'une partie, la copie
+  // se fait donc de registre à registre. L'index est recréé : son empreinte est celle du registre local.
+  const stalwart = `localhost:${String(REGISTRY_PORT)}/rehearsal/newgate-stalwart:sha-${STALWART_PIN.commit}`;
+  run('docker', ['buildx', 'imagetools', 'create', '--tag', stalwart, PUBLISHED_STALWART_IMAGE], {
+    capture: true,
+  });
+  const inspect = run('docker', ['buildx', 'imagetools', 'inspect', stalwart], {
+    capture: true,
+  }).stdout;
+  const digest = /^Digest:\s+(sha256:[0-9a-f]{64})$/m.exec(inspect)?.[1];
+  if (digest === undefined) throw new RehearsalError(`empreinte introuvable pour ${stalwart}`);
+  digests.stalwart = digest;
   return digests;
 }
 
 /** 2. Stack rendue, dossiers de données, Traefik, secrets ; 3. deploy.sh. */
-function deployFresh(ctx: Context, digests: Record<NewgateImage, string>): void {
+function deployFresh(ctx: Context, digests: Record<VerifiedImage, string>): void {
   step('rendu de la stack');
   const uid = process.getuid?.() ?? 1000;
   const gid = process.getgid?.() ?? 1000;
@@ -336,24 +470,35 @@ function makeDataDirs(ctx: Context): void {
 /** 4. Organisations et membres par la procédure du README (admin temporaire), puis tenants. */
 function createTenants(ctx: Context): void {
   step('Keycloak : organisations et membres (README, étape 4)');
-  const members = (Object.entries(ORGS) as [Owner, { alias: string; name: string }][])
-    .map(([user, org]) => `${org.alias} ${user}`)
-    .join('\n');
+  const members = [
+    ...(Object.entries(ORGS) as [Owner, { alias: string; name: string }][]).map(
+      ([user, org]) => `${org.alias} ${user}`,
+    ),
+    `${ORGS.alice.alias} ${DAV_USER}`,
+  ].join('\n');
   const script = `set -eu
 KC=/opt/keycloak/bin/kcadm.sh
 export TMP_ADMIN=tmp-admin TMP_PW="$(head -c 24 /dev/urandom | base64)"
 /opt/keycloak/bin/kc.sh bootstrap-admin user --username:env TMP_ADMIN --password:env TMP_PW
 $KC config credentials --server http://newgate-keycloak:8080 --realm master --user "$TMP_ADMIN" --password "$TMP_PW"
-printf '%s\\n' '${members.replaceAll('\n', "' '")}' | while read -r ALIAS LOGIN; do
-  # Ni le nom ni le domaine ne contiennent l'alias : create-tenant le trouve quand même.
-  ORG=$($KC create organizations -r newgate -i -s name="Organisation de $LOGIN" -s alias="$ALIAS" -s "domains=[{\\"name\\":\\"$LOGIN.rehearsal.test\\"}]")
+while read -r ALIAS LOGIN; do
+  # Une organisation par alias, créée à sa première apparition. Ni le nom ni le domaine ne
+  # contiennent l'alias : create-tenant le trouve quand même.
+  ORG=$(eval "echo \\\${ORG_$ALIAS:-}")
+  if [ -z "$ORG" ]; then
+    ORG=$($KC create organizations -r newgate -i -s name="Organisation de $LOGIN" -s alias="$ALIAS" -s "domains=[{\\"name\\":\\"$LOGIN.rehearsal.test\\"}]")
+    eval "ORG_$ALIAS=$ORG"
+  fi
   $KC create users -r newgate -s username="$LOGIN" -s email="$LOGIN@$LOGIN.rehearsal.test" -s firstName="$LOGIN" -s lastName=Rehearsal -s enabled=true -s emailVerified=true
   $KC set-password -r newgate --username "$LOGIN" --new-password "$USER_PW"
   MEMBER=$($KC get users -r newgate -q username="$LOGIN" -q exact=true --fields id --format csv --noquotes)
-  # Répétition seulement : ni second facteur ni navigateur, jetons par mot de passe.
+  # Répétition seulement : pas d'action exigée à la création, jetons par mot de passe. Le realm
+  # demande quand même un TOTP à la connexion par navigateur (carol, mot de passe d'application).
   $KC update "users/$MEMBER" -r newgate -s 'requiredActions=[]'
   $KC create "organizations/$ORG/members" -r newgate -b "\\"$MEMBER\\""
-done
+done <<'MEMBERS'
+${members}
+MEMBERS
 WEB=$($KC get clients -r newgate -q clientId=newgate-web --fields id --format csv --noquotes)
 $KC update "clients/$WEB" -r newgate -s directAccessGrantsEnabled=true
 $KC delete "users/$($KC get users -r master -q username=tmp-admin -q exact=true --fields id --format csv --noquotes)" -r master
@@ -408,6 +553,50 @@ async function uploadFiles(ctx: Context): Promise<void> {
       );
     }
   }
+}
+
+/** 20 événements et 20 contacts par utilisateur ; un mot de passe d'application pour carol. */
+async function createGroupware(ctx: Context): Promise<AppPassword> {
+  step('40 événements et 40 contacts par l’API');
+  for (const owner of Object.keys(ORGS) as Owner[]) {
+    const token = await getToken(owner, ctx.userPassword);
+    for (const event of EVENTS.filter((e) => e.owner === owner)) {
+      await api(token, 'POST', '/calendar/events', {
+        title: event.title,
+        start: event.start,
+        end: event.end,
+        allDay: event.allDay,
+        timeZone: EVENT_WINDOW.timeZone,
+      });
+    }
+    for (const contact of CONTACTS.filter((c) => c.owner === owner)) {
+      await api(token, 'POST', '/contacts', {
+        name: { given: contact.given, family: contact.family, full: contact.full },
+        emails: [{ type: 'work', value: contact.email }],
+      });
+    }
+  }
+
+  step('mot de passe d’application (connexion par navigateur, D-62)');
+  // Le jeton par mot de passe n'a pas d'auth_time : la création exige une connexion récente.
+  const token = await browserLogin(
+    { username: DAV_USER, password: ctx.userPassword },
+    {
+      issuer: `https://${REHEARSAL_HOSTS.auth}/realms/newgate`,
+      redirectUri: `https://${REHEARSAL_HOSTS.app}/auth/callback`,
+      fetch: traefikFetch,
+    },
+  );
+  const settings = (await api(token, 'GET', '/app-passwords/dav-settings')) as {
+    username: string;
+  };
+  const created = (await api(token, 'POST', '/app-passwords', { label: 'répétition' })) as {
+    secret: string;
+  };
+  const password = { username: settings.username, secret: created.secret };
+  const status = await davStatus(password);
+  if (status !== 207) throw new RehearsalError(`DAV avant sauvegarde : ${String(status)}`);
+  return password;
 }
 
 function verifyStorage(ctx: Context): ReturnType<typeof parseVerifyStorage> {
@@ -565,6 +754,7 @@ async function rehearse(ctx: Context): Promise<void> {
   deployFresh(ctx, digests);
   createTenants(ctx);
   await uploadFiles(ctx);
+  const appPassword = await createGroupware(ctx);
 
   step('verify-storage');
   const before = verifyStorage(ctx);
@@ -574,10 +764,23 @@ async function rehearse(ctx: Context): Promise<void> {
   ctx.summary.push(`- verify-storage: ${String(before.checked)}/${String(FILES.length)}`);
 
   measureMemory(ctx);
-  const aliceBefore = await listing(await getToken('alice', ctx.userPassword));
+  const snapshots: Record<Owner, Snapshot> = {
+    alice: await snapshot(await getToken('alice', ctx.userPassword)),
+    bob: await snapshot(await getToken('bob', ctx.userPassword)),
+  };
   const deleted = deleteOneBlob();
 
   backup(ctx);
+  step('cas d’écart : un événement créé après la sauvegarde');
+  const aliceToken = await getToken('alice', ctx.userPassword);
+  await api(aliceToken, 'POST', '/calendar/events', {
+    title: 'Après la sauvegarde',
+    start: '2027-03-25T14:00:00',
+    end: '2027-03-25T15:00:00',
+    allDay: false,
+    timeZone: EVENT_WINDOW.timeZone,
+  });
+  const lateEvents = await eventLines(aliceToken);
   wipe(ctx);
   restore(ctx);
 
@@ -597,13 +800,37 @@ async function rehearse(ctx: Context): Promise<void> {
   if (health.status !== 200) throw new RehearsalError(`/health/ready : ${String(health.status)}`);
   ctx.summary.push('- /health/ready : 200');
 
-  const aliceAfter = await listing(await getToken('alice', ctx.userPassword));
-  if (JSON.stringify(aliceAfter) !== JSON.stringify(aliceBefore)) {
-    throw new RehearsalError(
-      `fichiers d'Alice différents :\navant ${JSON.stringify(aliceBefore)}\naprès ${JSON.stringify(aliceAfter)}`,
-    );
+  for (const owner of Object.keys(ORGS) as Owner[]) {
+    const after = await snapshot(await getToken(owner, ctx.userPassword));
+    const KINDS = { files: 'fichiers', events: 'événements', contacts: 'contacts' } as const;
+    for (const kind of Object.keys(KINDS) as (keyof typeof KINDS)[]) {
+      const was = snapshots[owner][kind];
+      const now = after[kind];
+      if (fingerprint(now) !== fingerprint(was)) {
+        throw new RehearsalError(
+          `${KINDS[kind]} de ${owner} différents : ${JSON.stringify(compareListings(was, now))}`,
+        );
+      }
+      ctx.summary.push(
+        `- ${KINDS[kind]} de ${owner} identiques (${String(now.length)}, empreinte ${fingerprint(now).slice(0, 12)})`,
+      );
+    }
   }
-  ctx.summary.push(`- fichiers d'Alice identiques (${String(aliceAfter.length)})`);
+
+  // L'écart provoqué : l'événement créé après la sauvegarde manque, et lui seul.
+  const gap = compareListings(lateEvents, (await snapshot(aliceToken)).events);
+  if (
+    gap.missing.length !== 1 ||
+    !gap.missing[0]?.includes('Après la sauvegarde') ||
+    gap.extra.length > 0
+  ) {
+    throw new RehearsalError(`écart d'agenda attendu non signalé : ${JSON.stringify(gap)}`);
+  }
+  ctx.summary.push('- écart attendu signalé : l’événement créé après la sauvegarde manque');
+
+  const dav = await davStatus(appPassword);
+  if (dav !== 207) throw new RehearsalError(`DAV après restauration : ${String(dav)}`);
+  ctx.summary.push('- le mot de passe d’application ouvre encore le DAV (PROPFIND 207)');
 }
 
 function teardown(ctx: Context): void {
@@ -612,11 +839,14 @@ function teardown(ctx: Context): void {
     return;
   }
   step('nettoyage');
-  run('docker', ['compose', '--profile', 'admin', 'down', '--remove-orphans'], {
-    cwd: ctx.stack,
-    allowFail: true,
-    capture: true,
-  });
+  // Sans dossier de stack (échec avant le rendu), docker ne se lancerait pas et masquerait l'erreur.
+  if (existsSync(ctx.stack)) {
+    run('docker', ['compose', '--profile', 'admin', 'down', '--remove-orphans'], {
+      cwd: ctx.stack,
+      allowFail: true,
+      capture: true,
+    });
+  }
   run('docker', ['compose', '-f', TRAEFIK_COMPOSE, 'down'], { allowFail: true, capture: true });
   run('docker', ['rm', '-f', REGISTRY_CONTAINER], { allowFail: true, capture: true });
   rmSync(ctx.root, { recursive: true, force: true });
@@ -645,6 +875,7 @@ async function main(): Promise<number> {
     if (!(error instanceof RehearsalError)) console.error(error);
   } finally {
     teardown(ctx);
+    await traefikAgent.close();
   }
   const text = ctx.summary.join('\n');
   console.log(`\n${text}`);

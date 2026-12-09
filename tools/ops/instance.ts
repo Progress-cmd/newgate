@@ -10,8 +10,23 @@ import { z } from 'zod';
 import { isPrivateIpv4Cidr } from '@newgate/platform';
 
 export const PROFILES = ['traefik'] as const;
-export const SERVICES = ['web', 'core', 'worker', 'keycloak', 'postgres', 'seaweedfs'] as const;
+export const SERVICES = [
+  'web',
+  'core',
+  'worker',
+  'keycloak',
+  'postgres',
+  'seaweedfs',
+  'stalwart',
+] as const;
 export type Service = (typeof SERVICES)[number];
+
+/**
+ * Sous-réseau du réseau interne groupware (core, Stalwart, émetteur), fixé pour que Stalwart exempte
+ * core de ses limites par adresse (D-66). Hors des réserves par défaut de Docker (172.17-31/16,
+ * 192.168/16) ; à changer dans instance.yaml s'il chevauche un réseau du serveur.
+ */
+export const DEFAULT_GROUPWARE_SUBNET = '10.213.66.0/28';
 
 export const DEFAULT_MEMORY: Record<Service, string> = {
   web: '64m',
@@ -20,6 +35,8 @@ export const DEFAULT_MEMORY: Record<Service, string> = {
   keycloak: '768m',
   postgres: '512m',
   seaweedfs: '512m',
+  // Agenda et contacts (D-66) : valeur à confirmer par la mémoire au repos de la répétition.
+  stalwart: '384m',
 };
 
 const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -57,7 +74,13 @@ const memory = z.string().regex(MEMORY, 'taille Docker attendue (ex. 384m, 1g)')
 
 const schema = z.strictObject({
   profile: z.enum(PROFILES, `profil inconnu ; profils connus : ${PROFILES.join(', ')}`),
-  hosts: z.strictObject({ app: host, auth: host }),
+  // dav : CalDAV et CardDAV (D-63), sur leur propre hôte, distinct de l'appli et de Keycloak.
+  hosts: z
+    .strictObject({ app: host, auth: host, dav: host })
+    .refine((h) => h.dav !== h.app && h.dav !== h.auth, {
+      path: ['dav'],
+      error: 'hôte distinct de app et de auth attendu',
+    }),
   traefik: z.strictObject({
     network: z.string().regex(NAME, 'nom de réseau Docker attendu'),
     entrypoint: z.string().regex(NAME, 'nom d’entrée Traefik attendu'),
@@ -74,6 +97,10 @@ const schema = z.strictObject({
   trustedProxies: z.array(
     z.string().refine(isPrivateIpv4Cidr, 'bloc CIDR privé (RFC 1918) d’au plus /8 attendu'),
   ),
+  groupwareSubnet: z
+    .string()
+    .refine(isPrivateIpv4Cidr, 'bloc CIDR privé (RFC 1918) d’au plus /8 attendu')
+    .default(DEFAULT_GROUPWARE_SUBNET),
   uid: z.number().int().min(1, 'utilisateur non-root attendu'),
   gid: z.number().int().min(1, 'groupe non-root attendu'),
   memory: z
@@ -84,6 +111,7 @@ const schema = z.strictObject({
       keycloak: memory.optional(),
       postgres: memory.optional(),
       seaweedfs: memory.optional(),
+      stalwart: memory.optional(),
     })
     .optional(),
   images: z.strictObject({
@@ -98,10 +126,11 @@ const schema = z.strictObject({
 
 export interface Instance {
   profile: (typeof PROFILES)[number];
-  hosts: { app: string; auth: string };
+  hosts: { app: string; auth: string; dav: string };
   traefik: { network: string; entrypoint: string; tlsOptions: string; hstsSeconds: number };
   paths: { data: string; secretsDir: string };
   trustedProxies: string[];
+  groupwareSubnet: string;
   uid: number;
   gid: number;
   memory: Record<Service, string>;

@@ -1,7 +1,12 @@
 // Répétition de restauration (tâche 7) : les parties sans Docker du scénario.
 import { describe, expect, it } from 'vitest';
 import {
+  compareListings,
+  CONTACTS,
+  EVENT_WINDOW,
+  EVENTS,
   FILES,
+  fingerprint,
   memorySummary,
   parseMemUsage,
   parseVerifyStorage,
@@ -53,6 +58,52 @@ describe('FILES', () => {
       const names = FILES.filter((f) => f.owner === owner).map((f) => f.name.normalize('NFC'));
       expect(new Set(names).size).toBe(names.length);
     }
+  });
+});
+
+describe('EVENTS and CONTACTS', () => {
+  it('hold 20 events and 20 contacts per user, with Unicode, all inside the listed window', () => {
+    for (const owner of ['alice', 'bob']) {
+      expect(EVENTS.filter((e) => e.owner === owner)).toHaveLength(20);
+      expect(CONTACTS.filter((c) => c.owner === owner)).toHaveLength(20);
+    }
+    expect(EVENTS.some((e) => /[^\x20-\x7e]/.test(e.title))).toBe(true);
+    expect(EVENTS.some((e) => e.allDay)).toBe(true);
+    expect(CONTACTS.some((c) => /[^\x20-\x7e]/.test(c.full))).toBe(true);
+    for (const event of EVENTS) {
+      expect(event.start >= EVENT_WINDOW.from && event.end <= EVENT_WINDOW.to).toBe(true);
+      expect(event.end > event.start, event.title).toBe(true);
+      // L'API veut une date seule pour une journée entière, une date et une heure sinon.
+      const shape = event.allDay ? /^\d{4}-\d{2}-\d{2}$/ : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/;
+      expect(
+        [event.start, event.end].every((v) => shape.test(v)),
+        event.title,
+      ).toBe(true);
+    }
+    // Un titre par utilisateur : la comparaison des listes les distingue.
+    for (const owner of ['alice', 'bob']) {
+      const titles = EVENTS.filter((e) => e.owner === owner).map((e) => e.title);
+      expect(new Set(titles).size).toBe(titles.length);
+    }
+  });
+});
+
+describe('fingerprint', () => {
+  it('ignores the order of the lines and changes with any line', () => {
+    expect(fingerprint(['b', 'a'])).toBe(fingerprint(['a', 'b']));
+    expect(fingerprint(['a', 'b'])).not.toBe(fingerprint(['a', 'b ']));
+    expect(fingerprint(['a\tb'])).not.toBe(fingerprint(['a', 'b']));
+    expect(fingerprint(['a'])).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+describe('compareListings', () => {
+  it('reports what the restored list lacks and what it has in excess', () => {
+    expect(compareListings(['a', 'b', 'c'], ['a', 'c', 'd'])).toEqual({
+      missing: ['b'],
+      extra: ['d'],
+    });
+    expect(compareListings(['a'], ['a'])).toEqual({ missing: [], extra: [] });
   });
 });
 

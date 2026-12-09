@@ -9,7 +9,7 @@ export interface MailConfig {
   jmapUrl: string;
   /** Émetteur des jetons dérivés, tel que Stalwart le connaît (D-69). */
   issuerUrl: string;
-  /** Clé privée ES256 des jetons dérivés, lue dans un fichier (secret persistant, D-69). */
+  /** Clé privée ES256 des jetons dérivés (secret persistant, D-69) : fichier en dev, variable en production. */
   privateKey: JWK;
   /** Domaine technique des comptes (E6). */
   accountDomain: string;
@@ -20,7 +20,9 @@ export interface MailConfig {
 const schema = z.object({
   NEWGATE_STALWART_JMAP_URL: z.url({ protocol: /^https?$/ }),
   NEWGATE_STALWART_ISSUER: z.url({ protocol: /^https?$/ }),
-  NEWGATE_STALWART_TOKEN_KEY_FILE: z.string().min(1),
+  // Une seule source : un fichier (dev) ou la clé JWK elle-même (env_file de la stack, tâche 13).
+  NEWGATE_STALWART_TOKEN_KEY_FILE: z.string().min(1).optional(),
+  NEWGATE_STALWART_TOKEN_KEY: z.string().min(1).optional(),
   NEWGATE_STALWART_ACCOUNT_DOMAIN: z
     .string()
     .regex(/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/),
@@ -34,16 +36,25 @@ const keySchema = z
 /** Lève ConfigError sans jamais citer de valeur ni le contenu de la clé. */
 export function loadMailConfig(env: Record<string, string | undefined>): MailConfig {
   const base = loadConfig(schema, env);
+  const file = base.NEWGATE_STALWART_TOKEN_KEY_FILE;
+  const inline = base.NEWGATE_STALWART_TOKEN_KEY;
+  if ((file === undefined) === (inline === undefined)) {
+    throw new ConfigError([
+      {
+        key: 'NEWGATE_STALWART_TOKEN_KEY',
+        message: 'une seule source attendue : NEWGATE_STALWART_TOKEN_KEY ou _FILE',
+      },
+    ]);
+  }
   let privateKey: JWK;
   try {
-    privateKey = keySchema.parse(
-      JSON.parse(readFileSync(base.NEWGATE_STALWART_TOKEN_KEY_FILE, 'utf8')),
-    );
+    privateKey = keySchema.parse(JSON.parse(inline ?? readFileSync(file ?? '', 'utf8')));
   } catch {
     throw new ConfigError([
       {
-        key: 'NEWGATE_STALWART_TOKEN_KEY_FILE',
-        message: 'fichier illisible ou clé privée EC P-256 sans kid',
+        key:
+          inline === undefined ? 'NEWGATE_STALWART_TOKEN_KEY_FILE' : 'NEWGATE_STALWART_TOKEN_KEY',
+        message: 'clé illisible ou clé privée EC P-256 sans kid',
       },
     ]);
   }

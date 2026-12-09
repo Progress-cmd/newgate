@@ -1,11 +1,17 @@
 // Répétition de restauration (tâche 7, pnpm ops:rehearse) : ce qui ne dépend pas de Docker.
 // Instance de test (dossier temporaire au lieu de /srv, registre local, Traefik de la répétition),
-// jeu de fichiers, relevé de la mémoire et lecture de verify-storage.
+// jeux de fichiers, d'événements et de contacts, empreintes des listes, relevé de la mémoire et lecture
+// de verify-storage.
+import { createHash } from 'node:crypto';
 import { selectImages } from '../../images/images.ts';
 import { parseInstance, type Instance } from '../instance.ts';
 import type { NewgateImage } from '../stack/render.ts';
 
-export const REHEARSAL_HOSTS = { app: 'newgate.rehearsal.test', auth: 'auth.rehearsal.test' };
+export const REHEARSAL_HOSTS = {
+  app: 'newgate.rehearsal.test',
+  auth: 'auth.rehearsal.test',
+  dav: 'dav.rehearsal.test',
+};
 export const REGISTRY_PORT = 25000;
 
 /** Images que la répétition construit et publie : celles de la stack, sans la construction lente de Stalwart. */
@@ -61,6 +67,92 @@ export const FILES: readonly FileSpec[] = Array.from({ length: 40 }, (_, i) => (
   name: NAMES[i % NAMES.length]?.(i) ?? `file-${String(i)}`,
   size: i % 3 === 0 ? 0 : i % 3 === 1 ? 5 * MIB : 4096 + i,
 }));
+
+export interface EventSpec {
+  owner: Owner;
+  title: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+}
+
+/** Période lue par la répétition (`GET /calendar/occurrences`, 62 jours au plus) : tous les événements y sont. */
+export const EVENT_WINDOW = {
+  from: '2027-03-01T00:00:00',
+  to: '2027-04-01T00:00:00',
+  timeZone: 'Europe/Paris',
+} as const;
+
+const TITLES = [
+  (i: number) => `Réunion d'équipe ${String(i)}`,
+  (i: number) => `会議 ${String(i)}`,
+  (i: number) => `Συνάντηση ${String(i)}`,
+  (i: number) => `Fête 🎉 ${String(i)}`,
+  (i: number) => `Point hebdo ${String(i)}`,
+];
+// Du 1er au 20 mars : la journée entière du 20 finit le 21, dans la période.
+const day = (i: number) => String(1 + (i % 20)).padStart(2, '0');
+const nextDay = (i: number) => String(2 + (i % 20)).padStart(2, '0');
+
+/** 40 événements : 20 pour alice, 20 pour bob, en mars 2027 ; un sur cinq sur la journée entière. */
+export const EVENTS: readonly EventSpec[] = Array.from({ length: 40 }, (_, i) => {
+  const allDay = i % 5 === 4;
+  return {
+    owner: i < 20 ? 'alice' : 'bob',
+    title: TITLES[i % TITLES.length]?.(i) ?? `event-${String(i)}`,
+    start: allDay ? `2027-03-${day(i)}` : `2027-03-${day(i)}T09:30:00`,
+    end: allDay ? `2027-03-${nextDay(i)}` : `2027-03-${day(i)}T10:45:00`,
+    allDay,
+  };
+});
+
+export interface ContactSpec {
+  owner: Owner;
+  given: string;
+  family: string;
+  full: string;
+  email: string;
+}
+
+const PEOPLE = [
+  ['Zoé', 'Lefèvre'],
+  ['Ἀλέξανδρος', 'Παπαδόπουλος'],
+  ['Hana', '山田'],
+  ['Ömer', 'Çelik'],
+  ['Jean', 'Dupont'],
+] as const;
+
+/** 40 contacts : 20 pour alice, 20 pour bob. */
+export const CONTACTS: readonly ContactSpec[] = Array.from({ length: 40 }, (_, i) => {
+  const [given, family] = PEOPLE[i % PEOPLE.length] ?? ['Contact', 'Inconnu'];
+  return {
+    owner: i < 20 ? 'alice' : 'bob',
+    given,
+    family: `${family} ${String(i)}`,
+    full: `${given} ${family} ${String(i)}`,
+    email: `contact-${String(i)}@example.org`,
+  };
+});
+
+/** Empreinte d'une liste, indépendante de l'ordre de ses lignes. */
+export function fingerprint(lines: readonly string[]): string {
+  return createHash('sha256')
+    .update(JSON.stringify([...lines].sort()))
+    .digest('hex');
+}
+
+/** Ce qui manque à la liste restaurée, et ce qu'elle a en trop. */
+export function compareListings(
+  before: readonly string[],
+  after: readonly string[],
+): { missing: string[]; extra: string[] } {
+  const kept = new Set(after);
+  const known = new Set(before);
+  return {
+    missing: before.filter((line) => !kept.has(line)),
+    extra: after.filter((line) => !known.has(line)),
+  };
+}
 
 const UNITS: Record<string, number> = {
   B: 1,

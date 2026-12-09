@@ -7,11 +7,12 @@ import { stringify } from 'yaml';
 import { parseInstance } from '../instance.ts';
 import { exampleInstance } from './fixtures.ts';
 import { runStack } from './cli.ts';
+import { STALWART_PIN } from './stalwart.ts';
 import { type CommandRunner, identityPattern, OIDC_ISSUER, verifyImages } from './verify.ts';
 
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
 const instance = parseInstance(exampleInstance());
-const HEX: Record<string, string> = { core: 'a', worker: 'b', web: 'c' };
+const HEX: Record<string, string> = { core: 'a', worker: 'b', web: 'c', stalwart: 'd' };
 const digestOf = (name: string) => `sha256:${(HEX[name] ?? '0').repeat(64)}`;
 
 /** Registre et cosign factices : chaque appel est noté ; `fail` choisit l'appel qui échoue. */
@@ -37,8 +38,13 @@ describe('verifyImages', () => {
       core: digestOf('core'),
       worker: digestOf('worker'),
       web: digestOf('web'),
+      stalwart: digestOf('stalwart'),
     });
-    const cosign = calls.filter((c) => c.includes('verify') || c.includes('verify-attestation'));
+    const cosign = calls.filter(
+      (c) =>
+        (c.includes('verify') || c.includes('verify-attestation')) &&
+        !c.join(' ').includes('newgate-stalwart'),
+    );
     expect(cosign).toHaveLength(6);
     for (const call of cosign) {
       const ref = call.find((a) => a.startsWith('ghcr.io/example/'));
@@ -48,7 +54,7 @@ describe('verifyImages', () => {
         expect.arrayContaining(['--certificate-identity-regexp', identityPattern('example')]),
       );
     }
-    expect(calls.filter((c) => c.includes('verify-attestation'))).toHaveLength(3);
+    expect(calls.filter((c) => c.includes('verify-attestation'))).toHaveLength(4);
     for (const call of calls.filter((c) => c.includes('verify-attestation'))) {
       expect(call).toEqual(expect.arrayContaining(['--type', 'cyclonedx']));
     }
@@ -58,7 +64,9 @@ describe('verifyImages', () => {
     const { runner, calls } = fakeRunner();
     await verifyImages({ instance, commit: COMMIT, runner });
     for (const call of calls.filter(
-      (c) => c.includes('verify') || c.includes('verify-attestation'),
+      (c) =>
+        (c.includes('verify') || c.includes('verify-attestation')) &&
+        !c.join(' ').includes('newgate-stalwart'),
     )) {
       expect(call).toEqual(
         expect.arrayContaining([
@@ -68,6 +76,30 @@ describe('verifyImages', () => {
           'push',
           '--certificate-github-workflow-ref',
           'refs/heads/main',
+        ]),
+      );
+    }
+  });
+
+  it('verifies the pinned Stalwart image with the identity of stalwart.yml and its own commit', async () => {
+    const { runner, calls } = fakeRunner();
+    await verifyImages({ instance, commit: COMMIT, runner });
+    const inspect = calls.find((c) => c[1] === 'buildx' && c.join(' ').includes('stalwart'));
+    expect(inspect).toContain(`ghcr.io/example/newgate-stalwart:sha-${STALWART_PIN.commit}`);
+    const cosign = calls.filter(
+      (c) =>
+        (c.includes('verify') || c.includes('verify-attestation')) &&
+        c.join(' ').includes('newgate-stalwart'),
+    );
+    expect(cosign).toHaveLength(2);
+    for (const call of cosign) {
+      expect(call).toEqual(
+        expect.arrayContaining([
+          `ghcr.io/example/newgate-stalwart@${digestOf('stalwart')}`,
+          '--certificate-identity-regexp',
+          identityPattern('example', 'stalwart.yml'),
+          '--certificate-github-workflow-sha',
+          STALWART_PIN.commit,
         ]),
       );
     }
@@ -159,7 +191,15 @@ describe('runStack', () => {
       today: '2026-12-08',
     });
     expect(written.sort()).toEqual(
-      ['README.md', 'compose.yaml', 'deploy.sh', 'realm-newgate.json', 'secrets.sh'].sort(),
+      [
+        'README.md',
+        'compose.yaml',
+        'deploy.sh',
+        'realm-newgate.json',
+        'secrets.sh',
+        'stalwart-config.json',
+        'stalwart-plan.ndjson',
+      ].sort(),
     );
     for (const file of written) expect(existsSync(join(out, file))).toBe(true);
   });
