@@ -6,6 +6,11 @@ import {
   registerCalendarRoutes,
 } from '@newgate/module-calendar';
 import {
+  type ContactsApi,
+  createContactsModule,
+  registerContactsRoutes,
+} from '@newgate/module-contacts';
+import {
   createDriveModule,
   DRIVE_MIGRATIONS_DIR,
   type DriveApi,
@@ -44,6 +49,7 @@ export const CORE_MODULE_NAMES: readonly string[] = [
   'drive',
   'mail',
   'calendar',
+  'contacts',
 ];
 
 /**
@@ -53,7 +59,7 @@ export const CORE_MODULE_NAMES: readonly string[] = [
 export const DEFAULT_CORE_MODULES: readonly string[] = ['tenancy', 'identity', 'authz', 'drive'];
 
 /** Modules sans table ni base en 2.1 (D-58) : ni URL de base, ni rôle, ni outbox. */
-export const MODULES_WITHOUT_DATABASE: readonly string[] = ['calendar'];
+export const MODULES_WITHOUT_DATABASE: readonly string[] = ['calendar', 'contacts'];
 
 /** Migrations de chaque module, dans l'ordre des couches (admin migrate). */
 export const CORE_MIGRATIONS: readonly { module: string; migrationsDir: string }[] = [
@@ -72,6 +78,7 @@ export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = 
   mail: [],
   // calendar n'a pas de table en 2.1 (D-58) : pas de base, seulement l'API de mail.
   calendar: ['tenancy', 'identity', 'mail'],
+  contacts: ['tenancy', 'identity', 'mail'],
 };
 
 export interface CoreModules {
@@ -81,6 +88,7 @@ export interface CoreModules {
   drive?: DriveApi;
   mail?: MailApi;
   calendar?: CalendarApi;
+  contacts?: ContactsApi;
   /** Bases ouvertes, à fermer à l'arrêt et à sonder pour /health/ready. */
   databases: readonly ModuleDatabase[];
   /** Autres dépendances sondées par /health/ready (bucket S3). */
@@ -151,6 +159,10 @@ export function composeModules(
     if (modules.mail === undefined) throw new Error('calendar requiert mail');
     modules.calendar = createCalendarModule({ mail: modules.mail });
   }
+  if (enabled.includes('contacts')) {
+    if (modules.mail === undefined) throw new Error('contacts requiert mail');
+    modules.contacts = createContactsModule({ mail: modules.mail });
+  }
   return modules;
 }
 
@@ -193,6 +205,17 @@ export function registerModuleRoutes(
   ) {
     registerCalendarRoutes(api, {
       calendar: modules.calendar,
+      identity: modules.identity,
+      tenancy: modules.tenancy,
+    });
+  }
+  if (
+    modules.contacts !== undefined &&
+    modules.identity !== undefined &&
+    modules.tenancy !== undefined
+  ) {
+    registerContactsRoutes(api, {
+      contacts: modules.contacts,
       identity: modules.identity,
       tenancy: modules.tenancy,
     });

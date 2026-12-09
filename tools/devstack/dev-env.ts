@@ -47,9 +47,17 @@ export function modulePasswords(module: string): { password: string; relayPasswo
 export const REALM_ISSUER = publicUrl('auth', '/realms/newgate');
 
 /** Modules activés en dev, dans l'ordre des couches (même liste que modules.ts, sans importer les modules). */
-const DEV_MODULES = ['tenancy', 'identity', 'authz', 'drive', 'mail', 'calendar'] as const;
+const DEV_MODULES = [
+  'tenancy',
+  'identity',
+  'authz',
+  'drive',
+  'mail',
+  'calendar',
+  'contacts',
+] as const;
 /** Modules sans base en 2.1 (D-58) : pas d'URL de base à leur donner. */
-const WITHOUT_DATABASE: readonly string[] = ['calendar'];
+const WITHOUT_DATABASE: readonly string[] = ['calendar', 'contacts'];
 
 /**
  * Environnement de core et du worker sur la pile de dev : une URL ng_<module> et ngr_<module> par module,

@@ -206,9 +206,13 @@ describe('loadCoreConfig', () => {
       NEWGATE_STALWART_ACCOUNT_DOMAIN: 'dav.example.org',
       NEWGATE_DAV_URL: 'https://dav.example.org',
     };
-    const config = loadCoreConfig({ ...env, NEWGATE_MODULES: 'tenancy,identity,mail,calendar' });
-    expect(config.modules).toEqual(['tenancy', 'identity', 'mail', 'calendar']);
+    const config = loadCoreConfig({
+      ...env,
+      NEWGATE_MODULES: 'tenancy,identity,mail,calendar,contacts',
+    });
+    expect(config.modules).toEqual(['tenancy', 'identity', 'mail', 'calendar', 'contacts']);
     expect(Object.keys(config.databaseUrls)).not.toContain('calendar');
+    expect(Object.keys(config.databaseUrls)).not.toContain('contacts');
     expect(() => loadCoreConfig({ ...env, NEWGATE_MODULES: 'tenancy,identity,calendar' })).toThrow(
       ConfigError,
     );

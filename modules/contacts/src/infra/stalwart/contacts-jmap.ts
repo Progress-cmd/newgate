@@ -1,0 +1,116 @@
+// Appels JMAP Contacts, toujours par le module mail (jeton dérivé de portée `contacts`, compte de
+// l'utilisateur posé par mail). Rien ici ne choisit un compte.
+import {
+  CAPABILITIES,
+  type JmapCallOptions,
+  type MailApi,
+  type MailContext,
+  StalwartUnavailableError,
+} from '@newgate/module-mail';
+import type { JsCard } from '../../domain/card.ts';
+
+const USING = [CAPABILITIES.core, CAPABILITIES.contacts];
+/** Objets lus par appel `/get` : `maxObjectsInGet` de Stalwart. */
+const GET_CHUNK = 500;
+/** Appels par requête : `maxCallsInRequest` de Stalwart. */
+const CALLS_PER_REQUEST = 16;
+
+type Args = Record<string, unknown>;
+
+export interface JsAddressBook {
+  id: string;
+  name?: string;
+  isDefault?: boolean;
+}
+
+/** Propriétés lues pour lister et chercher (ni photo ni anniversaire). */
+export const LIST_PROPERTIES = [
+  'id',
+  'kind',
+  'name',
+  'emails',
+  'phones',
+  'addresses',
+  'organizations',
+  'notes',
+  'addressBookIds',
+  'vCard',
+];
+
+export interface ContactsGateway {
+  addressBooks(ctx: MailContext): Promise<JsAddressBook[]>;
+  /** Cartes par identifiant (toutes leurs propriétés si `properties` est absent). */
+  cards(ctx: MailContext, ids: string[], properties?: string[]): Promise<JsCard[]>;
+  /** Toutes les cartes du compte, au plus `limit`. */
+  allCards(ctx: MailContext, limit: number, properties: string[]): Promise<JsCard[]>;
+  set(ctx: MailContext, args: Args, opts?: JmapCallOptions): Promise<Args>;
+  /** Cartes JSContact d'un blob vCard ; `null` s'il n'est pas lisible (notParsable). */
+  parse(ctx: MailContext, blobId: string, opts?: JmapCallOptions): Promise<Args[] | null>;
+}
+
+function responseOf(methodResponses: unknown[], index: number, name: string): Args {
+  const response = methodResponses[index] as [string, Args, string] | undefined;
+  if (response?.[0] !== name) {
+    throw new StalwartUnavailableError(`réponse ${response?.[0] ?? 'absente'} à ${name}`);
+  }
+  return response[1];
+}
+
+export function createContactsGateway(mail: Pick<MailApi, 'jmap'>): ContactsGateway {
+  const call = async (ctx: MailContext, calls: unknown[], opts?: JmapCallOptions) =>
+    (await mail.jmap(ctx, 'contacts', USING, calls, opts)).methodResponses;
+
+  async function cards(ctx: MailContext, ids: string[], properties?: string[]) {
+    const list: JsCard[] = [];
+    for (let from = 0; from < ids.length; from += GET_CHUNK * CALLS_PER_REQUEST) {
+      const chunks: string[][] = [];
+      for (
+        let i = from;
+        i < Math.min(ids.length, from + GET_CHUNK * CALLS_PER_REQUEST);
+        i += GET_CHUNK
+      ) {
+        chunks.push(ids.slice(i, i + GET_CHUNK));
+      }
+      const responses = await call(
+        ctx,
+        chunks.map((chunk, i) => [
+          'ContactCard/get',
+          { ids: chunk, ...(properties === undefined ? {} : { properties }) },
+          `g${String(i)}`,
+        ]),
+      );
+      chunks.forEach((_, i) => {
+        list.push(...(responseOf(responses, i, 'ContactCard/get').list as JsCard[]));
+      });
+    }
+    return list;
+  }
+
+  return {
+    async addressBooks(ctx) {
+      const responses = await call(ctx, [
+        ['AddressBook/get', { ids: null, properties: ['id', 'name', 'isDefault'] }, 'a'],
+      ]);
+      return responseOf(responses, 0, 'AddressBook/get').list as JsAddressBook[];
+    },
+
+    cards,
+
+    async allCards(ctx, limit, properties) {
+      const responses = await call(ctx, [['ContactCard/query', { limit }, 'q']]);
+      const ids = responseOf(responses, 0, 'ContactCard/query').ids as string[];
+      return cards(ctx, ids, properties);
+    },
+
+    async set(ctx, args, opts) {
+      const responses = await call(ctx, [['ContactCard/set', args, 's']], opts);
+      return responseOf(responses, 0, 'ContactCard/set');
+    },
+
+    async parse(ctx, blobId, opts) {
+      const responses = await call(ctx, [['ContactCard/parse', { blobIds: [blobId] }, 'p']], opts);
+      const args = responseOf(responses, 0, 'ContactCard/parse');
+      return (args.parsed as Record<string, Args[]> | null | undefined)?.[blobId] ?? null;
+    },
+  };
+}

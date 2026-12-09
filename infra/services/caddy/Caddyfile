@@ -50,6 +50,14 @@ newgate.localhost {
 		reverse_proxy 127.0.0.1:3000
 	}
 
+	# Import .vcf : 10 Mio au plus (D-64), comme la limite de core.
+	handle /api/v1/contacts/imports {
+		request_body {
+			max_size 10485760
+		}
+		reverse_proxy 127.0.0.1:3000
+	}
+
 	handle /api/* {
 		request_body {
 			max_size 1048576

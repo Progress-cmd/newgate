@@ -1,0 +1,18 @@
+BEGIN:VCARD
+VERSION:3.0
+FN:Ève Abel
+N:Abel;Ève;;;
+EMAIL;TYPE=INTERNET;TYPE=HOME:eve.abel@example.org
+TEL;TYPE=CELL:+33 7 11 22 33 44
+item1.ORG:Mairie de Lyon
+item1.X-ABLabel:
+CATEGORIES:myContacts
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+FN:Eva Adam
+N:Adam;Eva;;;
+EMAIL;TYPE=INTERNET;TYPE=WORK:eva.adam@example.com
+NOTE:Collègue de Zoé
+CATEGORIES:myContacts,Travail
+END:VCARD
