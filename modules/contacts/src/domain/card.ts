@@ -325,6 +325,26 @@ function freshKey(map: Record<string, unknown> | undefined, prefix: string, from
  * Correctif JMAP limité aux champs modifiés : photo, anniversaire, `X-*` et composants de nom non
  * exposés ne sont jamais réécrits (D-58).
  */
+/**
+ * JMAP refuse un chemin sous une propriété absente (`phones/p1` sans `phones`) : la propriété est
+ * alors écrite entière, avec les seules entrées du correctif.
+ */
+function wholeWhenMissing(
+  patch: Record<string, unknown>,
+  property: string,
+  current: unknown,
+): void {
+  if (current !== undefined) return;
+  const prefix = `${property}/`;
+  const whole: Record<string, unknown> = {};
+  for (const [path, value] of Object.entries(patch)) {
+    if (!path.startsWith(prefix)) continue;
+    Reflect.deleteProperty(patch, path);
+    if (value !== null) whole[path.slice(prefix.length)] = value;
+  }
+  if (Object.keys(whole).length > 0) patch[property] = whole;
+}
+
 export function cardPatch(card: JsCard, changes: ContactChanges): Record<string, unknown> {
   const view = toContactView(card);
   const patch: Record<string, unknown> = {};
@@ -400,6 +420,9 @@ export function cardPatch(card: JsCard, changes: ContactChanges): Record<string,
     for (const [key] of entries.slice(changes.phones.length))
       patch[`phones/${pointer(key)}`] = null;
   }
+  wholeWhenMissing(patch, 'name', card.name);
+  wholeWhenMissing(patch, 'emails', card.emails);
+  wholeWhenMissing(patch, 'phones', card.phones);
 
   if (changes.address !== undefined) {
     const existing = first(card.addresses);

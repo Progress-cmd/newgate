@@ -50,6 +50,17 @@ export function AppLauncher() {
               {t('launcher.calendar')}
             </Link>
           </li>
+          <li>
+            <Link
+              to="/contacts"
+              className="block rounded-md px-3 py-2 text-accent hover:bg-surface"
+              onClick={() => {
+                setOpen(false);
+              }}
+            >
+              {t('launcher.contacts')}
+            </Link>
+          </li>
         </ul>
       </div>
     </div>

@@ -160,6 +160,24 @@ describe('contact writes', () => {
     expect(cardPatch(zoe, { name: { given: 'Zoé', family: 'Martin' } })).toEqual({});
   });
 
+  it('writes the whole map when a card has no e-mail or phone yet (no patch under a missing parent)', () => {
+    const bare = Object.fromEntries(
+      Object.entries(zoe).filter(([key]) => key !== 'emails' && key !== 'phones'),
+    ) as JsCard;
+    const patch = cardPatch(bare, {
+      emails: [{ type: 'work', value: 'zoe@example.org' }],
+      phones: [{ type: 'mobile', value: '+33 6 12 34 56 78' }],
+    });
+    expect(Object.keys(patch).sort()).toEqual(['emails', 'phones']);
+    expect(Object.values(patch.emails as object)).toEqual([
+      expect.objectContaining({ address: 'zoe@example.org' }),
+    ]);
+    expect(Object.values(patch.phones as object)).toEqual([
+      expect.objectContaining({ number: '+33 6 12 34 56 78' }),
+    ]);
+    expect(cardPatch(bare, { emails: [], phones: [] })).toEqual({});
+  });
+
   it('changes one phone in place and adds or removes the others', () => {
     expect(
       cardPatch(zoe, {

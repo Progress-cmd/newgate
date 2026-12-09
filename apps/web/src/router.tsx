@@ -13,6 +13,7 @@ import { CallbackPage } from './shell/callback.tsx';
 import { HomePage } from './shell/home.tsx';
 import { NotFoundPage } from './shell/not-found.tsx';
 import { SourcePage } from './shell/source-page.tsx';
+import { SyncPage } from './shell/sync-page.tsx';
 
 const rootRoute = createRootRoute({ component: Outlet, notFoundComponent: NotFoundPage });
 
@@ -20,6 +21,7 @@ const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: '/', component: HomePage }),
   createRoute({ getParentRoute: () => rootRoute, path: CALLBACK_PATH, component: CallbackPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/source', component: SourcePage }),
+  createRoute({ getParentRoute: () => rootRoute, path: '/sync', component: SyncPage }),
   // Appli Fichiers : chargée à la demande.
   createRoute({
     getParentRoute: () => rootRoute,
@@ -35,6 +37,17 @@ const routeTree = rootRoute.addChildren([
     getParentRoute: () => rootRoute,
     path: '/drive/$folderId',
     component: lazyRouteComponent(() => import('./apps/drive/pages.tsx'), 'DriveFolderPage'),
+  }),
+  // Appli Contacts : chargée à la demande.
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/contacts',
+    component: lazyRouteComponent(() => import('./apps/contacts/pages.tsx'), 'ContactsPage'),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/contacts/$contactId',
+    component: lazyRouteComponent(() => import('./apps/contacts/pages.tsx'), 'ContactPage'),
   }),
   // Appli Agenda : chargée à la demande, vue et jour dans l'URL.
   createRoute({

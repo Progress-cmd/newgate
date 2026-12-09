@@ -117,7 +117,68 @@ export const importResultSchema = z.object({
 });
 export type ImportResult = z.infer<typeof importResultSchema>;
 
+/** Contrats des contacts (modules/contacts/src/http/routes.ts). */
+export const EMAIL_TYPES = ['home', 'work', 'other'] as const;
+export const PHONE_TYPES = ['mobile', 'home', 'work', 'fax', 'other'] as const;
+const addressSchema = z.object({
+  street: z.string().optional(),
+  locality: z.string().optional(),
+  region: z.string().optional(),
+  postcode: z.string().optional(),
+  country: z.string().optional(),
+});
+export type ContactAddress = z.infer<typeof addressSchema>;
+export const contactSchema = z.object({
+  id: z.string(),
+  addressBookId: z.string(),
+  name: z.object({ given: z.string().optional(), family: z.string().optional(), full: z.string() }),
+  emails: z.array(z.object({ type: z.enum(EMAIL_TYPES), value: z.string() })),
+  phones: z.array(z.object({ type: z.enum(PHONE_TYPES), value: z.string() })),
+  address: addressSchema.optional(),
+  organization: z.string().optional(),
+  note: z.string().optional(),
+});
+export type Contact = z.infer<typeof contactSchema>;
+const contactPageSchema = z.object({ items: z.array(contactSchema), next: z.string().nullable() });
+export const addressBookSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  isDefault: z.boolean(),
+});
+export type AddressBook = z.infer<typeof addressBookSchema>;
+export interface ContactFields {
+  name: { given?: string; family?: string; full?: string };
+  emails: Contact['emails'];
+  phones: Contact['phones'];
+  address: ContactAddress | null;
+  organization: string | null;
+  note: string | null;
+}
+export type NewContact = Partial<ContactFields> & {
+  name: ContactFields['name'];
+  addressBookId?: string;
+};
+export type ContactChanges = Partial<ContactFields>;
+
+/** Contrats des mots de passe d'application (modules/mail/src/http/routes.ts). */
+export const appPasswordSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  createdAt: z.string(),
+});
+export type AppPassword = z.infer<typeof appPasswordSchema>;
+export const createdAppPasswordSchema = z.object({
+  id: z.string(),
+  secret: z.string(),
+  username: z.string(),
+  server: z.string(),
+});
+export type CreatedAppPassword = z.infer<typeof createdAppPasswordSchema>;
+export const davSettingsSchema = z.object({ server: z.string(), username: z.string() });
+export type DavSettings = z.infer<typeof davSettingsSchema>;
+
 const PROBLEM_TYPE = /^\/problems\/[a-z0-9-]{1,64}$/;
+const REAUTHENTICATE = '/problems/reauthentication-required';
 
 export class ApiError extends Error {
   override readonly name = 'ApiError';
@@ -205,6 +266,23 @@ export interface ApiClient {
   deleteEvent: (eventId: string) => Promise<void>;
   /** Corps envoyé tel quel (`text/calendar`), jamais lu par l'interface. */
   importCalendar: (file: Blob, calendarId?: string) => Promise<ImportResult>;
+  listAddressBooks: () => Promise<AddressBook[]>;
+  listContacts: (options: {
+    query?: string;
+    cursor?: string;
+    limit?: number;
+  }) => Promise<{ items: Contact[]; next: string | null }>;
+  getContact: (contactId: string) => Promise<Contact>;
+  createContact: (input: NewContact) => Promise<Contact>;
+  updateContact: (contactId: string, changes: ContactChanges) => Promise<Contact>;
+  deleteContact: (contactId: string) => Promise<void>;
+  /** Corps envoyé tel quel (`text/vcard`), jamais lu par l'interface. */
+  importContacts: (file: Blob, addressBookId?: string) => Promise<ImportResult>;
+  listAppPasswords: () => Promise<AppPassword[]>;
+  /** Secret rendu une seule fois ; 401 `reauthentication-required` sans connexion récente. */
+  createAppPassword: (label: string) => Promise<CreatedAppPassword>;
+  revokeAppPassword: (id: string) => Promise<void>;
+  getDavSettings: () => Promise<DavSettings>;
 }
 
 export interface CreateApiClientOptions {
@@ -271,6 +349,10 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
   async function call<T>(c: Call, schema: z.ZodType<T>): Promise<T> {
     const sent = options.auth.current()?.accessToken;
     let response = await send(c, sent);
+    if (response.status === 401 && (await problemType(response.clone())) === REAUTHENTICATE) {
+      // Session valide mais trop ancienne pour cette action : la page demande une reconnexion.
+      throw new ApiError(401, REAUTHENTICATE);
+    }
     if (response.status === 401) {
       // Un seul renouvellement, une seule nouvelle tentative : jamais de boucle. Si le jeton a déjà
       // été renouvelé pendant la requête (autre appel, minuteur), il suffit de le réessayer.
@@ -344,6 +426,39 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       ),
     deleteEvent: (eventId) =>
       call({ method: 'DELETE', path: `/calendar/events/${id(eventId)}` }, z.undefined()),
+    listAddressBooks: async () =>
+      (await get('/contacts/address-books', z.object({ items: z.array(addressBookSchema) }))).items,
+    listContacts: ({ query, cursor, limit }) => {
+      const params = new URLSearchParams();
+      if (query !== undefined && query !== '') params.set('query', query);
+      if (cursor !== undefined) params.set('cursor', cursor);
+      if (limit !== undefined) params.set('limit', String(limit));
+      const search = params.toString();
+      return get(`/contacts${search === '' ? '' : `?${search}`}`, contactPageSchema);
+    },
+    getContact: (contactId) => get(`/contacts/${id(contactId)}`, contactSchema),
+    createContact: (input) =>
+      call({ method: 'POST', path: '/contacts', body: input }, contactSchema),
+    updateContact: (contactId, changes) =>
+      call({ method: 'PATCH', path: `/contacts/${id(contactId)}`, body: changes }, contactSchema),
+    deleteContact: (contactId) =>
+      call({ method: 'DELETE', path: `/contacts/${id(contactId)}` }, z.undefined()),
+    importContacts: (file, addressBookId) =>
+      call(
+        {
+          method: 'POST',
+          path: `/contacts/imports${addressBookId === undefined ? '' : `?addressBookId=${id(addressBookId)}`}`,
+          raw: { type: 'text/vcard', body: file },
+        },
+        importResultSchema,
+      ),
+    listAppPasswords: async () =>
+      (await get('/app-passwords', z.object({ items: z.array(appPasswordSchema) }))).items,
+    createAppPassword: (label) =>
+      call({ method: 'POST', path: '/app-passwords', body: { label } }, createdAppPasswordSchema),
+    revokeAppPassword: (passwordId) =>
+      call({ method: 'DELETE', path: `/app-passwords/${id(passwordId)}` }, z.undefined()),
+    getDavSettings: () => get('/app-passwords/dav-settings', davSettingsSchema),
     importCalendar: (file, calendarId) =>
       call(
         {

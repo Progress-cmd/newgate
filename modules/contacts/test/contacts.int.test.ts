@@ -75,6 +75,21 @@ describe('contacts', () => {
     expect(lines.some((l) => /^TEL[:;].*:\+33 6 12 34 56 78$/.test(l))).toBe(true);
   });
 
+  it('adds a first e-mail and a first phone to a contact that had none', async () => {
+    const ctx = f.user();
+    const created = await f.contacts.createContact(ctx, {
+      name: { given: 'Hélène', family: 'Durand' },
+      emails: [],
+      phones: [],
+    });
+    const updated = await f.contacts.updateContact(ctx, created.id, {
+      emails: [{ type: 'work', value: 'helene@example.org' }],
+      phones: [{ type: 'mobile', value: '+33 6 12 34 56 78' }],
+    });
+    expect(updated.emails).toEqual([{ type: 'work', value: 'helene@example.org' }]);
+    expect(updated.phones).toEqual([{ type: 'mobile', value: '+33 6 12 34 56 78' }]);
+  });
+
   it('finds Hélène Durand with « helene » and « dur », and sorts with Intl.Collator', async () => {
     const ctx = f.user();
     for (const full of ['Zoé Martin', 'Ève Abel', 'Eva Adam', 'Émile Zola', 'Hélène Durand']) {

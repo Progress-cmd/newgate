@@ -6,6 +6,8 @@ import type { AuthUser } from '../../lib/auth.ts';
 import type { CalendarEvent, Occurrence } from '../../lib/api.ts';
 import { useOnline } from '../../lib/online.ts';
 import { problemMessage } from '../../lib/problems.ts';
+import { useServices } from '../../lib/services.ts';
+import { ImportDialog } from '../../shell/import-dialog.tsx';
 import { ShellLayout } from '../../shell/shell-layout.tsx';
 import {
   firstDayOfWeek,
@@ -18,9 +20,13 @@ import {
 } from './dates.ts';
 import { EventDetails } from './event-details.tsx';
 import { EventForm, type EventFormMode } from './event-form.tsx';
-import { ImportDialog } from './import-dialog.tsx';
 import { MonthView } from './month-view.tsx';
-import { useCalendars, useOccurrences, useRefreshOnVisible } from './queries.ts';
+import {
+  useCalendars,
+  useOccurrences,
+  useRefreshCalendar,
+  useRefreshOnVisible,
+} from './queries.ts';
 import { CALENDAR_VIEWS, type CalendarSearch, type CalendarViewName } from './search.ts';
 import type { PlainDate } from './temporal.ts';
 import { TimeView } from './time-view.tsx';
@@ -54,6 +60,8 @@ export function CalendarView({ user }: { user: AuthUser }) {
     timeZone,
   });
   useRefreshOnVisible();
+  const refresh = useRefreshCalendar();
+  const { api } = useServices();
   const online = useOnline();
   const announce = useAnnounce();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -212,7 +220,12 @@ export function CalendarView({ user }: { user: AuthUser }) {
       )}
       {importing && calendars.data !== undefined && (
         <ImportDialog
-          calendars={calendars.data}
+          ns="calendar.import"
+          accept=".ics,text/calendar"
+          reasons={['maxAttendees']}
+          targets={calendars.data}
+          run={(file, calendarId) => api.importCalendar(file, calendarId)}
+          onImported={refresh}
           onClose={() => {
             setImporting(false);
           }}

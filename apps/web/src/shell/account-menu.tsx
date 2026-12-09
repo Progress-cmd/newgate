@@ -8,6 +8,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from '@newgate/ui';
+import { useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import type { Me } from '../lib/api.ts';
 import type { AuthUser } from '../lib/auth.ts';
@@ -18,10 +19,11 @@ export function displayName(user: AuthUser, me: Me | undefined): string {
   return me?.user.displayName ?? user.profile.name ?? user.profile.email ?? user.profile.sub;
 }
 
-/** Menu du compte : identité, organisation, langue et déconnexion. */
+/** Menu du compte : identité, organisation, langue, synchronisation et déconnexion. */
 export function AccountMenu({ user, me }: { user: AuthUser; me: Me | undefined }) {
   const { t, i18n } = useTranslation();
   const { auth } = useServices();
+  const navigate = useNavigate();
   const email = me?.user.email ?? user.profile.email;
   return (
     <Menu>
@@ -55,6 +57,7 @@ export function AccountMenu({ user, me }: { user: AuthUser; me: Me | undefined }
           ))}
         </MenuRadioGroup>
         <MenuSeparator />
+        <MenuItem onSelect={() => void navigate({ to: '/sync' })}>{t('account.sync')}</MenuItem>
         <MenuItem onSelect={() => void auth.logout()}>{t('account.signOut')}</MenuItem>
       </MenuContent>
     </Menu>
