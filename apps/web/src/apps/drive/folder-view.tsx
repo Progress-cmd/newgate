@@ -14,10 +14,11 @@ import {
   VisuallyHidden,
 } from '@newgate/ui';
 import { Link } from '@tanstack/react-router';
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type DriveNode } from '../../lib/api.ts';
 import type { AuthUser } from '../../lib/auth.ts';
+import { useOnline } from '../../lib/online.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { readDroppedTree } from '../../lib/read-dropped-tree.ts';
 import { useServices } from '../../lib/services.ts';
@@ -42,18 +43,6 @@ type DialogState =
   | { kind: 'move'; node: DriveNode }
   | null;
 
-const onLine = {
-  subscribe: (listener: () => void) => {
-    window.addEventListener('online', listener);
-    window.addEventListener('offline', listener);
-    return () => {
-      window.removeEventListener('online', listener);
-      window.removeEventListener('offline', listener);
-    };
-  },
-  get: () => navigator.onLine,
-};
-
 const supportsFolders = () => 'webkitdirectory' in document.createElement('input');
 
 const actionsButton = (id: string) =>
@@ -68,7 +57,7 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
   const folder = useDriveNode(folderId);
   const children = useDriveChildren(folderId);
   const usage = useDriveUsage();
-  const online = useSyncExternalStore(onLine.subscribe, onLine.get);
+  const online = useOnline();
   const [dialog, setDialog] = useState<DialogState>(null);
   const [actionError, setActionError] = useState<unknown>(null);
   // Ligne qui reprend le focus une fois la liste relue (après un retrait ou un renommage).

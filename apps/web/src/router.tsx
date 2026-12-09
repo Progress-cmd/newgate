@@ -7,6 +7,7 @@ import {
   Outlet,
   type RouterHistory,
 } from '@tanstack/react-router';
+import { calendarSearch } from './apps/calendar/search.ts';
 import { CALLBACK_PATH } from './lib/auth.ts';
 import { CallbackPage } from './shell/callback.tsx';
 import { HomePage } from './shell/home.tsx';
@@ -34,6 +35,13 @@ const routeTree = rootRoute.addChildren([
     getParentRoute: () => rootRoute,
     path: '/drive/$folderId',
     component: lazyRouteComponent(() => import('./apps/drive/pages.tsx'), 'DriveFolderPage'),
+  }),
+  // Appli Agenda : chargée à la demande, vue et jour dans l'URL.
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/calendar',
+    validateSearch: calendarSearch,
+    component: lazyRouteComponent(() => import('./apps/calendar/pages.tsx'), 'CalendarPage'),
   }),
 ]);
 

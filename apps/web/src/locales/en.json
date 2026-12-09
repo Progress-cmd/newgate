@@ -35,7 +35,8 @@
   },
   "launcher": {
     "button": "Apps",
-    "files": "Files"
+    "files": "Files",
+    "calendar": "Calendar"
   },
   "account": {
     "language": "Language",
@@ -82,7 +83,15 @@
     "rate-limited": "Too many requests in a short time. Wait a moment, then try again.",
     "too-many-transfers": "Too many transfers in progress. Wait a moment, then try again.",
     "transfer-too-slow": "The transfer was too slow and was stopped. Check your connection, then try again.",
-    "generic": "Something went wrong. Please try again."
+    "generic": "Something went wrong. Please try again.",
+    "end-before-start": "The end must be after the start.",
+    "nonexistent-local-time": "This time does not exist on that day (daylight saving time change). Choose another time.",
+    "invalid-time-zone": "This time zone is not recognized.",
+    "read-only-recurrence": "This event is part of a series: change it from your phone or Thunderbird.",
+    "invalid-window": "This period is too long to be shown.",
+    "import-too-large": "This file is too large (10 MB and 5,000 items at most).",
+    "malformed-file": "This file is unreadable or damaged: nothing was imported.",
+    "unsupported-media-type": "This type of file is not accepted."
   },
   "drive": {
     "title": "Files",
@@ -181,5 +190,83 @@
   },
   "boot": {
     "configError": "Configuration missing: NewGate cannot start. Please tell the administrator of this instance."
+  },
+  "calendar": {
+    "title": "Calendar",
+    "previous": "Previous period",
+    "next": "Next period",
+    "today": "Today",
+    "views": {
+      "label": "View",
+      "month": "Month",
+      "week": "Week",
+      "day": "Day"
+    },
+    "newEvent": "New event",
+    "allDay": "All day",
+    "more_one": "{{count}} more",
+    "more_other": "{{count}} more",
+    "truncated": "Too many events in this period: some are not shown. Choose the week or day view.",
+    "details": {
+      "when": "When",
+      "where": "Location",
+      "description": "Description",
+      "series": "This event is part of a series: change it from your phone or Thunderbird.",
+      "edit": "Edit",
+      "delete": "Delete",
+      "confirmDelete": "Delete “{{title}}”?",
+      "confirm": "Yes, delete",
+      "cancel": "Cancel",
+      "close": "Close",
+      "calendar": "Calendar"
+    },
+    "form": {
+      "createTitle": "New event",
+      "editTitle": "Edit event",
+      "title": "Title",
+      "allDay": "All day",
+      "start": "Start",
+      "end": "End",
+      "date": "Date",
+      "time": "Time",
+      "location": "Location",
+      "description": "Description",
+      "calendar": "Calendar",
+      "timeZone": "Times in the {{timeZone}} time zone.",
+      "endBeforeStart": "The end must be after the start.",
+      "save": "Save",
+      "cancel": "Cancel",
+      "titleRequired": "Required.",
+      "titleMissing": "Enter a title."
+    },
+    "import": {
+      "open": "Import",
+      "title": "Import an .ics file",
+      "file": ".ics file",
+      "help": "Export from Google Calendar, Outlook or Apple Calendar. An event already present is never duplicated or overwritten.",
+      "calendar": "Calendar",
+      "submit": "Import",
+      "close": "Close",
+      "noFile": "Choose an .ics file.",
+      "zip": "This file is a ZIP archive: unzip the export first, then import the .ics file it contains.",
+      "created_one": "{{count}} event imported",
+      "created_other": "{{count}} events imported",
+      "skipped_one": "{{count}} already present",
+      "skipped_other": "{{count}} already present",
+      "failed_one": "{{count}} refused",
+      "failed_other": "{{count}} refused",
+      "failure": "An event refused: {{reason}}",
+      "reasons": {
+        "maxAttendees": "more than 20 participants",
+        "other": "refused by the server"
+      }
+    },
+    "hours": "Hours of the day",
+    "empty": "No event in this period.",
+    "offline": "You are offline: the calendar shown may not be up to date.",
+    "announce": {
+      "saved": "Event saved.",
+      "deleted": "Event deleted."
+    }
   }
 }

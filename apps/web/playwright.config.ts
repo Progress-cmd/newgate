@@ -22,7 +22,18 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    // L'agenda tourne sous deux fuseaux (projets paris et new-york) plutôt que sous celui du poste.
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: 'calendar.e2e.ts' },
+    {
+      name: 'paris',
+      use: { ...devices['Desktop Chrome'], timezoneId: 'Europe/Paris' },
+      testMatch: 'calendar.e2e.ts',
+    },
+    {
+      name: 'new-york',
+      use: { ...devices['Desktop Chrome'], timezoneId: 'America/New_York' },
+      testMatch: 'calendar.e2e.ts',
+    },
     // Le parcours des fichiers (téléversement, téléchargement) tourne aussi sur Firefox et WebKit.
     { name: 'firefox', use: { ...devices['Desktop Firefox'] }, testMatch: 'drive.e2e.ts' },
     { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: 'drive.e2e.ts' },

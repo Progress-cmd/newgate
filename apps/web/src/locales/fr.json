@@ -35,7 +35,8 @@
   },
   "launcher": {
     "button": "Applications",
-    "files": "Fichiers"
+    "files": "Fichiers",
+    "calendar": "Agenda"
   },
   "account": {
     "language": "Langue",
@@ -82,7 +83,15 @@
     "rate-limited": "Trop de requêtes en peu de temps. Patientez quelques instants puis réessayez.",
     "too-many-transfers": "Trop de transferts en cours. Patientez quelques instants puis réessayez.",
     "transfer-too-slow": "Le transfert était trop lent et a été interrompu. Vérifiez votre connexion puis réessayez.",
-    "generic": "Une erreur est survenue. Veuillez réessayer."
+    "generic": "Une erreur est survenue. Veuillez réessayer.",
+    "end-before-start": "La fin doit être après le début.",
+    "nonexistent-local-time": "Cette heure n'existe pas ce jour-là (passage à l'heure d'été). Choisissez une autre heure.",
+    "invalid-time-zone": "Ce fuseau horaire n'est pas reconnu.",
+    "read-only-recurrence": "Cet événement fait partie d'une série : modifiez-le depuis votre téléphone ou Thunderbird.",
+    "invalid-window": "Cette période est trop longue pour être affichée.",
+    "import-too-large": "Ce fichier est trop volumineux (10 Mo et 5 000 éléments au plus).",
+    "malformed-file": "Ce fichier est illisible ou abîmé : rien n'a été importé.",
+    "unsupported-media-type": "Ce type de fichier n'est pas accepté."
   },
   "drive": {
     "title": "Fichiers",
@@ -181,5 +190,83 @@
   },
   "boot": {
     "configError": "Configuration introuvable : NewGate ne peut pas démarrer. Prévenez l'administrateur de l'instance."
+  },
+  "calendar": {
+    "title": "Agenda",
+    "previous": "Période précédente",
+    "next": "Période suivante",
+    "today": "Aujourd'hui",
+    "views": {
+      "label": "Affichage",
+      "month": "Mois",
+      "week": "Semaine",
+      "day": "Jour"
+    },
+    "newEvent": "Nouvel événement",
+    "allDay": "Journée entière",
+    "more_one": "{{count}} de plus",
+    "more_other": "{{count}} de plus",
+    "truncated": "Trop d'événements sur cette période : certains ne sont pas affichés. Choisissez la vue semaine ou jour.",
+    "details": {
+      "when": "Quand",
+      "where": "Lieu",
+      "description": "Description",
+      "series": "Cet événement fait partie d'une série : modifiez-le depuis votre téléphone ou Thunderbird.",
+      "edit": "Modifier",
+      "delete": "Supprimer",
+      "confirmDelete": "Supprimer « {{title}} » ?",
+      "confirm": "Oui, supprimer",
+      "cancel": "Annuler",
+      "close": "Fermer",
+      "calendar": "Agenda"
+    },
+    "form": {
+      "createTitle": "Nouvel événement",
+      "editTitle": "Modifier l'événement",
+      "title": "Titre",
+      "allDay": "Journée entière",
+      "start": "Début",
+      "end": "Fin",
+      "date": "Date",
+      "time": "Heure",
+      "location": "Lieu",
+      "description": "Description",
+      "calendar": "Agenda",
+      "timeZone": "Heures du fuseau {{timeZone}}.",
+      "endBeforeStart": "La fin doit être après le début.",
+      "save": "Enregistrer",
+      "cancel": "Annuler",
+      "titleRequired": "Obligatoire.",
+      "titleMissing": "Indiquez un titre."
+    },
+    "import": {
+      "open": "Importer",
+      "title": "Importer un fichier .ics",
+      "file": "Fichier .ics",
+      "help": "Export de Google Agenda, d'Outlook ou d'Apple Calendar. Un événement déjà présent n'est jamais dupliqué ni écrasé.",
+      "calendar": "Agenda",
+      "submit": "Importer",
+      "close": "Fermer",
+      "noFile": "Choisissez un fichier .ics.",
+      "zip": "Ce fichier est une archive ZIP : décompressez d'abord l'export, puis importez le fichier .ics qu'elle contient.",
+      "created_one": "{{count}} événement importé",
+      "created_other": "{{count}} événements importés",
+      "skipped_one": "{{count}} déjà présent",
+      "skipped_other": "{{count}} déjà présents",
+      "failed_one": "{{count}} refusé",
+      "failed_other": "{{count}} refusés",
+      "failure": "Un événement refusé : {{reason}}",
+      "reasons": {
+        "maxAttendees": "plus de 20 participants",
+        "other": "refusé par le serveur"
+      }
+    },
+    "hours": "Heures de la journée",
+    "empty": "Aucun événement sur cette période.",
+    "offline": "Vous êtes hors ligne : l'agenda affiché peut ne pas être à jour.",
+    "announce": {
+      "saved": "Événement enregistré.",
+      "deleted": "Événement supprimé."
+    }
   }
 }

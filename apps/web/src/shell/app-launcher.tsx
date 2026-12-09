@@ -39,6 +39,17 @@ export function AppLauncher() {
               {t('launcher.files')}
             </Link>
           </li>
+          <li>
+            <Link
+              to="/calendar"
+              className="block rounded-md px-3 py-2 text-accent hover:bg-surface"
+              onClick={() => {
+                setOpen(false);
+              }}
+            >
+              {t('launcher.calendar')}
+            </Link>
+          </li>
         </ul>
       </div>
     </div>

@@ -46,6 +46,77 @@ const downloadSchema = z.object({
   expiresAt: z.string(),
 });
 
+/** Contrats de l'agenda (modules/calendar/src/http/routes.ts). */
+// Couleur servie par Stalwart (posée par n'importe quel client) : seule une couleur hexadécimale
+// simple passe jusqu'au style, le reste devient la couleur par défaut.
+const color = z
+  .string()
+  .nullable()
+  .transform((value) => (value !== null && /^#[0-9a-f]{3,8}$/i.test(value) ? value : null));
+export const calendarInfoSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  color,
+  isDefault: z.boolean(),
+});
+export type CalendarInfo = z.infer<typeof calendarInfoSchema>;
+export const occurrenceSchema = z.object({
+  eventId: z.string(),
+  occurrenceId: z.string(),
+  calendarId: z.string(),
+  title: z.string(),
+  /** Heure locale dans le fuseau demandé (`AAAA-MM-JJTHH:MM:SS`), ou date d'une journée entière. */
+  start: z.string(),
+  /** Fin exclusive, même forme que `start`. */
+  end: z.string(),
+  allDay: z.boolean(),
+  timeZone: z.string().nullable(),
+  recurring: z.boolean(),
+});
+export type Occurrence = z.infer<typeof occurrenceSchema>;
+const occurrencePageSchema = z.object({
+  items: z.array(occurrenceSchema),
+  truncated: z.boolean(),
+});
+export const calendarEventSchema = z.object({
+  id: z.string(),
+  calendarId: z.string(),
+  uid: z.string(),
+  title: z.string(),
+  /** Heure locale dans le fuseau de l'événement, ou date d'une journée entière. */
+  start: z.string(),
+  end: z.string(),
+  allDay: z.boolean(),
+  timeZone: z.string().nullable(),
+  location: z.string().nullable(),
+  description: z.string().nullable(),
+  recurring: z.boolean(),
+});
+export type CalendarEvent = z.infer<typeof calendarEventSchema>;
+export interface EventTiming {
+  start: string;
+  end: string;
+  allDay: boolean;
+  timeZone: string;
+}
+export interface NewEvent extends EventTiming {
+  calendarId?: string;
+  title: string;
+  location?: string;
+  description?: string;
+  /** Clé d'idempotence : un double envoi ne crée qu'un événement. */
+  uid?: string;
+}
+export type EventChanges = Partial<
+  EventTiming & { title: string; location: string | null; description: string | null }
+>;
+export const importResultSchema = z.object({
+  created: z.number().int(),
+  skipped: z.number().int(),
+  failed: z.array(z.object({ uid: z.string().optional(), reason: z.string() })),
+});
+export type ImportResult = z.infer<typeof importResultSchema>;
+
 const PROBLEM_TYPE = /^\/problems\/[a-z0-9-]{1,64}$/;
 
 export class ApiError extends Error {
@@ -122,6 +193,18 @@ export interface ApiClient {
     sizeBytes: number;
   }) => Promise<{ uploadId: string; expiresAt: string }>;
   issueDriveDownload: (nodeId: string) => Promise<{ url: string; expiresAt: string }>;
+  listCalendars: () => Promise<CalendarInfo[]>;
+  listOccurrences: (window: {
+    from: string;
+    to: string;
+    timeZone: string;
+  }) => Promise<{ items: Occurrence[]; truncated: boolean }>;
+  getEvent: (eventId: string) => Promise<CalendarEvent>;
+  createEvent: (input: NewEvent) => Promise<CalendarEvent>;
+  updateEvent: (eventId: string, changes: EventChanges) => Promise<CalendarEvent>;
+  deleteEvent: (eventId: string) => Promise<void>;
+  /** Corps envoyé tel quel (`text/calendar`), jamais lu par l'interface. */
+  importCalendar: (file: Blob, calendarId?: string) => Promise<ImportResult>;
 }
 
 export interface CreateApiClientOptions {
@@ -157,18 +240,23 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     method: string;
     path: string;
     body?: unknown;
+    /** Corps binaire envoyé tel quel, avec son type. */
+    raw?: { type: string; body: Blob };
   }
 
   async function send(call: Call, token: string | undefined): Promise<Response> {
     const headers = new Headers({ accept: 'application/json' });
     if (token !== undefined) headers.set('authorization', `Bearer ${token}`);
     if (call.body !== undefined) headers.set('content-type', 'application/json');
+    if (call.raw !== undefined) headers.set('content-type', call.raw.type);
+    const body =
+      call.raw?.body ?? (call.body === undefined ? undefined : JSON.stringify(call.body));
     try {
       return await fetch(`${baseUrl}${call.path}`, {
         method: call.method,
         headers,
         credentials: 'omit',
-        ...(call.body === undefined ? {} : { body: JSON.stringify(call.body) }),
+        ...(body === undefined ? {} : { body }),
       });
     } catch {
       throw new ApiError(0, '/problems/network');
@@ -242,5 +330,28 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       call({ method: 'POST', path: '/drive/uploads', body: input }, uploadSchema),
     issueDriveDownload: (nodeId) =>
       call({ method: 'POST', path: `/drive/nodes/${id(nodeId)}/download` }, downloadSchema),
+    listCalendars: async () =>
+      (await get('/calendar/calendars', z.object({ items: z.array(calendarInfoSchema) }))).items,
+    listOccurrences: (window) =>
+      get(`/calendar/occurrences?${new URLSearchParams(window).toString()}`, occurrencePageSchema),
+    getEvent: (eventId) => get(`/calendar/events/${id(eventId)}`, calendarEventSchema),
+    createEvent: (input) =>
+      call({ method: 'POST', path: '/calendar/events', body: input }, calendarEventSchema),
+    updateEvent: (eventId, changes) =>
+      call(
+        { method: 'PATCH', path: `/calendar/events/${id(eventId)}`, body: changes },
+        calendarEventSchema,
+      ),
+    deleteEvent: (eventId) =>
+      call({ method: 'DELETE', path: `/calendar/events/${id(eventId)}` }, z.undefined()),
+    importCalendar: (file, calendarId) =>
+      call(
+        {
+          method: 'POST',
+          path: `/calendar/imports${calendarId === undefined ? '' : `?calendarId=${id(calendarId)}`}`,
+          raw: { type: 'text/calendar', body: file },
+        },
+        importResultSchema,
+      ),
   };
 }

@@ -23,6 +23,14 @@ const KNOWN = [
   'rate-limited',
   'too-many-transfers',
   'transfer-too-slow',
+  'end-before-start',
+  'nonexistent-local-time',
+  'invalid-time-zone',
+  'read-only-recurrence',
+  'invalid-window',
+  'import-too-large',
+  'malformed-file',
+  'unsupported-media-type',
 ] as const;
 
 export function problemMessage(t: TFunction, error: unknown): string {
