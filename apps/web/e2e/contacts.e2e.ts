@@ -82,3 +82,33 @@ test('alice imports the Android export, accents included', async ({ page }) => {
   await page.getByRole('searchbox', { name: 'Rechercher un contact' }).fill('levesque');
   await expect(page.getByRole('link', { name: /François Lévesque/ }).first()).toBeVisible();
 });
+
+test('2 000 contacts: the first page shows in less than 2 s', async ({ page }) => {
+  // Carnet servi par interception, page par page comme l'API : seul le navigateur est mesuré.
+  const all = Array.from({ length: 2000 }, (_, i) => ({
+    id: `perf-${String(i)}`,
+    addressBookId: 'perf',
+    name: { full: `Contact ${String(i).padStart(4, '0')}` },
+    emails: [],
+    phones: [],
+  }));
+  await page.route(/\/api\/v1\/contacts(\?.*)?$/, async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.fallback();
+      return;
+    }
+    const url = new URL(route.request().url());
+    const offset = Number(url.searchParams.get('cursor') ?? '0');
+    const limit = Number(url.searchParams.get('limit') ?? '100');
+    const next = offset + limit < all.length ? String(offset + limit) : null;
+    await route.fulfill({ json: { items: all.slice(offset, offset + limit), next } });
+  });
+  await login(page, ALICE);
+  await page.getByRole('button', { name: 'Applications' }).click();
+  const started = Date.now();
+  await page.getByRole('link', { name: 'Contacts' }).click();
+  await expect(
+    page.getByRole('list', { name: 'Liste des contacts' }).getByRole('link'),
+  ).toHaveCount(200);
+  expect(Date.now() - started).toBeLessThan(2000);
+});

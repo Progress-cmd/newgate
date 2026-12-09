@@ -80,15 +80,16 @@ beforeAll(async () => {
 }, 60_000);
 
 describe('contacts: list', () => {
-  it('shows the first page of 2 000 contacts in less than 2 s, then the next ones', async () => {
+  it('shows the first page of 2 000 contacts from a single request, then the next ones', async () => {
+    // Le délai de 2 s se mesure dans un vrai navigateur (e2e/contacts.e2e.ts) : jsdom dépend trop
+    // de la machine. Ici, ce qui le rend possible : une page de 200 fiches, une seule requête.
     const user = userEvent.setup();
-    const started = performance.now();
-    openContacts();
+    const { api } = openContacts();
     const contacts = await list();
     await waitFor(() => {
       expect(within(contacts).getAllByRole('link').length).toBe(200);
     });
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(api.listContacts).toHaveBeenCalledTimes(1);
     expect(
       within(contacts)
         .getByRole('link', { name: /Hélène Durand/ })
