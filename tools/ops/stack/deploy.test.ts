@@ -24,6 +24,7 @@ case "$*" in
   "compose ps -q") printf 'c1\\nc2\\n' ;;
   "inspect --format"*) case "$*" in *c2) echo "\${FAKE_BINDING:-{\\}}" ;; *) echo '{}' ;; esac ;;
   "compose logs --tail 50 core") echo "journal de core" ;;
+  "network inspect --format"*) echo "\${FAKE_PROXY_INTERNAL:-true}" ;;
 esac
 exit 0
 `;
@@ -110,6 +111,7 @@ describe('deploy.sh', () => {
     const r = deploy();
     expect(r.status, r.stderr).toBe(0);
     const order = [
+      'docker network inspect --format {{.Internal}} newgate-proxy',
       'docker compose config -q',
       'docker compose --profile admin pull',
       'docker compose up -d --wait --wait-timeout 300 postgres seaweedfs',
@@ -131,6 +133,21 @@ describe('deploy.sh', () => {
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
     expect(r.stdout).toContain(COMMIT);
     expect(r.stdout).toContain(`git -C ${r.stacks} add -A && git -C ${r.stacks} commit`);
+  });
+
+  it('refuses a Traefik network that does not exist, naming the command that creates it (D-71)', () => {
+    const r = deploy({ FAKE_FAIL: 'network inspect' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('docker network create --internal newgate-proxy');
+    expect(r.calls.some((c) => c.includes(' pull'))).toBe(false);
+  });
+
+  it('refuses a Traefik network that is not internal: a neighbour would reach NewGate directly (D-71)', () => {
+    const r = deploy({ FAKE_PROXY_INTERNAL: 'false' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('newgate-proxy');
+    expect(r.stderr).toContain('--internal');
+    expect(r.calls.some((c) => c.includes(' pull'))).toBe(false);
   });
 
   it('stops before pulling when compose.yaml is invalid', () => {

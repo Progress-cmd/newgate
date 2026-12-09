@@ -11,7 +11,8 @@ Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<au
    - version 3.1 ou plus récente (`docker exec traefik traefik version`) : le routeur de l'API coupe son journal d'accès par `observability.accessLogs`, parce que l'URL d'un téléchargement porte un ticket (D-46) ;
    - entrée `private` : `transport.respondingTimeouts.readTimeout` à `0` ou à plusieurs heures (les gros envois sont limités par `core`, pas par Traefik, D-51) ;
    - option TLS `tls13` dans la configuration de fichiers : `minVersion: VersionTLS13` ; elle est désignée `tls13@file` dans `instance.yaml` ;
-   - réseau Docker externe partagé (ex. `edge`) : noter son sous-réseau (`docker network inspect edge`), c'est `trustedProxies` dans `instance.yaml`.
+   - réseau dédié à NewGate (D-71), **interne** : `sudo docker network create --internal --subnet <sous-réseau libre, ex. 10.213.78.0/24> newgate-proxy`. Il ne relie que Traefik et les services exposés de NewGate (`web`, `core`, Keycloak, Stalwart) : les autres stacks restent sur le réseau partagé du serveur (ex. `edge`) et ne joignent NewGate qu'en passant par Traefik. Interne, il ne donne aucune sortie Internet aux services de NewGate (Traefik garde la sienne par son autre réseau). `deploy.sh` refuse un réseau absent ou non interne ;
+   - Traefik rejoint `newgate-proxy` avec une **adresse fixe** (`ipv4_address`, ex. `10.213.78.2`) en plus de ses réseaux actuels, sans changer `providers.docker.network` : les routeurs de NewGate désignent leur réseau par `traefik.docker.network`. Cette adresse en `/32` est `trustedProxies` dans `instance.yaml` : `web`, voisin sur ce réseau, n'est alors pas cru quand il pose `X-Forwarded-For`.
 3. **DNS** : CNAME `newgate`, `newgate-auth` et `newgate-dav` vers le nom Netbird du serveur, couverts par le certificat générique du domaine.
 
 ## 2. Configurer et rendre la stack (sur le poste de développement)
@@ -39,9 +40,11 @@ Attendu :
 - hors Netbird (`curl --resolve <app>:443:<IP publique>` puis `<IP du réseau local>`) : aucune réponse de NewGate ;
 - `https://<auth>/admin/` et `https://<auth>/realms/master/` : 404 (seul le realm `newgate` est routé) ;
 - `curl -s -o /dev/null -w '%{http_code}' https://<dav>/dav/cal` répond `401`, `https://<dav>/healthz/live` et `https://<dav>/jmap` répondent `404` (seuls les chemins DAV sont routés, D-70) ;
-- `curl -sI https://<app>/.well-known/caldav` redirige (`301`) vers `https://<dav>/.well-known/caldav`.
+- `curl -sI https://<app>/.well-known/caldav` redirige (`301`) vers `https://<dav>/.well-known/caldav` ;
+- depuis un conteneur du réseau partagé, rien de NewGate ne répond (D-71) : `sudo docker run --rm --network edge curlimages/curl -s -m 3 http://newgate-stalwart:8080/healthz/live` échoue, de même pour `newgate-core:3000`, `newgate-keycloak:8080` et `newgate-web:8080`, et par leur adresse sur `newgate-proxy` (`docker network inspect newgate-proxy`) ;
+- `sudo docker exec newgate-stalwart curl -s -m 5 http://1.1.1.1/` échoue (aucune sortie Internet).
 
-`core` lit la découverte OIDC par le réseau interne (`http://newgate-keycloak:8080`) et joint Stalwart par le réseau interne `groupware` (JMAP, jetons dérivés signés par `core`, publiés par `newgate-stalwart-issuer`) : aucun alias réseau n'est nécessaire dans la stack `traefik`. Les services se joignent par leur `container_name` (`newgate-…`), unique sur l'hôte : `edge` est partagé avec les autres stacks, et un voisin nommé `keycloak` ou `postgres` y répondrait au nom court.
+`core` lit la découverte OIDC par le réseau interne (`http://newgate-keycloak:8080`) et joint Stalwart par le réseau interne `groupware` (JMAP, jetons dérivés signés par `core`, publiés par `newgate-stalwart-issuer`) : aucun alias réseau n'est nécessaire dans la stack `traefik`. Les services se joignent par leur `container_name` (`newgate-…`), unique sur l'hôte : sur un réseau commun (`newgate-proxy`, que Traefik partage), un voisin nommé `keycloak` ou `postgres` répondrait au nom court.
 
 Puis commit de la stack : `git -C /srv/stacks add -A && git -C /srv/stacks commit -m 'newgate : <commit>'`.
 

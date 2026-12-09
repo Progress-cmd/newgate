@@ -1,6 +1,8 @@
 # Traefik de la répétition de restauration (pnpm ops:rehearse) : joue le rôle de celui du serveur.
-# Réseau edge externe pour la stack, entrée « private », option TLS 1.3 « tls13@file », certificat
-# auto-signé (celui que Traefik génère par défaut). Seul port publié : 127.0.0.1:28443.
+# Deux réseaux, comme sur le serveur (D-71) : edge, partagé avec les autres stacks (la répétition y
+# pose un voisin), et proxy, interne, dédié à NewGate, où Traefik a une adresse fixe (trustedProxies).
+# Entrée « private », option TLS 1.3 « tls13@file », certificat auto-signé (celui que Traefik génère
+# par défaut). Seul port publié : 127.0.0.1:28443, par edge (un réseau interne ne publie rien).
 name: newgate-rehearsal-proxy
 services:
   traefik:
@@ -9,7 +11,7 @@ services:
     command:
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false
-      - --providers.docker.network=newgate-rehearsal-edge
+      - --providers.docker.network=newgate-rehearsal-proxy
       - --providers.file.filename=/etc/traefik/dynamic.yml
       - --entrypoints.private.address=:8443
       - --ping=true
@@ -21,7 +23,10 @@ services:
     configs:
       - source: dynamic
         target: /etc/traefik/dynamic.yml
-    networks: [edge]
+    networks:
+      edge: null
+      proxy:
+        ipv4_address: 10.213.78.2
     healthcheck:
       test: [CMD, traefik, healthcheck, --ping]
       interval: 5s
@@ -40,3 +45,9 @@ networks:
     ipam:
       config:
         - subnet: 10.213.77.0/24
+  proxy:
+    name: newgate-rehearsal-proxy
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.213.78.0/24

@@ -10,6 +10,7 @@ STACK=$(pwd)
 STACKS=$(dirname "$STACK")
 COMMIT='__NEWGATE_COMMIT__'
 ENV_DIR='__NEWGATE_SECRETS_DIR__'
+PROXY_NETWORK='__NEWGATE_PROXY_NETWORK__'
 WAIT='--wait --wait-timeout 300'
 
 step() { printf '\n== %s\n' "$1"; }
@@ -50,6 +51,14 @@ esac
 KEY=NEWGATE_ADMIN_CLIENT_SECRET
 grep -q "^$KEY=." "$ENV_DIR/newgate-keycloak.env" ||
   fail "$KEY absente ou vide dans $ENV_DIR/newgate-keycloak.env (lancer ./secrets.sh)"
+
+step "contrôle du réseau $PROXY_NETWORK (D-71)"
+# Réseau dédié Traefik ↔ NewGate : interne, il ne donne ni accès direct aux autres stacks ni sortie
+# Internet. Le réseau partagé du serveur laisserait un voisin joindre Stalwart sans passer par Traefik.
+INTERNAL=$(docker network inspect --format '{{.Internal}}' "$PROXY_NETWORK") ||
+  fail "réseau $PROXY_NETWORK absent : sudo docker network create --internal $PROXY_NETWORK, puis l'ajouter à la stack Traefik (docs/ops/instance.md)"
+[ "$INTERNAL" = true ] ||
+  fail "réseau $PROXY_NETWORK non interne : le recréer avec docker network create --internal $PROXY_NETWORK (docs/ops/instance.md)"
 
 step "contrôle de compose.yaml"
 docker compose config -q || fail "compose.yaml invalide"

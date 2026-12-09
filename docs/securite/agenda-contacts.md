@@ -10,6 +10,8 @@
 > - T7 est écrit (`tools/compat/dav/sync.int.test.ts`) ; T13 aussi (`modules/calendar/test/calendar.int.test.ts`) : Stalwart borne lui-même l'expansion (fait 14). Les recherches de contacts ne sont plus dans les journaux de `core` (chemin seul).
 > - Stalwart attend son émetteur à chaque démarrage, et `deploy.sh` vérifie qu'il accepte un jeton dérivé (`core admin check-stalwart`, D-69).
 
+> **Mise à jour D-71 (2026-12-09).** G1 est fermé : Stalwart, `core`, `web` et Keycloak quittent `edge` pour un réseau dédié interne (`newgate-proxy`), partagé avec Traefik seul ; `deploy.sh` refuse un réseau absent ou non interne. La répétition (`pnpm ops:rehearse`, tâche CI `restore`) pose un conteneur sur le réseau partagé : il joint Traefik, et aucun service de NewGate, ni par nom ni par adresse ; Stalwart et `core` n'ont pas de sortie Internet. L'assertion de T9 redevient vraie pour les autres stacks ; sur `newgate-proxy`, `web` et `core` pourraient encore poser `X-Forwarded-For` vers Stalwart (fait 11), ce qui suppose un conteneur de NewGate déjà compromis.
+
 ## Verdict sur le plan
 
 **OK avec réserves.** Le plan est sain : le compte vient du jeton, Stalwart n'est joint que par un réseau interne, le rôle `user` est en liste blanche, le DAV passe par une liste blanche de chemins avec des mots de passe restreints, et les faits de Stalwart sont figés par des tests de contrat. Trois réserves :
@@ -454,7 +456,7 @@ Tout ce qui suit passe par `stalwart.yml` (contrat et isolation) avant la public
 
 | # | Point | Gravité | Traitement prévu |
 |---|---|---|---|
-| G1 | Réseaux de Stalwart en production contradictoires (D-66 contre tâche 13). Sur `edge`, Stalwart est joignable en entier par les autres stacks et sort vers Internet | Élevé | Avant la tâche 13 : réseau dédié `internal: true` partagé par Traefik et Stalwart ; T21 |
+| G1 | ~~Réseaux de Stalwart en production contradictoires~~ | Levé (D-71) | Réseau dédié interne `newgate-proxy` ; contrôle par `deploy.sh` ; voisin et sortie Internet vérifiés par la répétition |
 | G2 | Bannissement d'IP et proxy de confiance absents de `plan.ndjson.tmpl` ; risque de bannir Traefik ou `core` ; en dev, tout vient de `127.0.0.1` | Élevé | Tâche 4 (dev) et tâche 13 ; T9 ; levée d'un bannissement dans `docs/ops/instance.md` |
 | G3 | Cycle de vie : compte Stalwart non suspendu ni effacé ; un changement de mot de passe Keycloak ne révoque pas les mots de passe d'application | Élevé (borné à l'instance personnelle) | Préalable à tout tiers |
 | G4 | Pas de quota disque par compte ; aucune limite par utilisateur sur le DAV ; pas de limite par utilisateur sur `occurrences` ; `CONNECTION LIMIT` du rôle `stalwart` | Moyen | Limite de corps sur `dav` en tâche 13 ; le reste avant tout tiers (droit d'usage en 2.2) |

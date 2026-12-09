@@ -154,7 +154,7 @@ Voir le `README.md` de la stack (« Retour arrière ») : refaire le rendu du co
 
 ## Répétition en CI
 
-`pnpm ops:rehearse` (tâche `restore` de la CI, sur chaque PR et sur `main`, `docs/dev/ci.md`) refait toute la procédure sur une machine vierge. Elle utilise un dossier temporaire au lieu de `/srv`, un registre local et un Traefik de répétition :
+`pnpm ops:rehearse` (tâche `restore` de la CI, sur chaque PR et sur `main`, `docs/dev/ci.md`) refait toute la procédure sur une machine vierge. Elle utilise un dossier temporaire au lieu de `/srv`, un registre local et un Traefik de répétition, sur deux réseaux comme celui du serveur (D-71) : `edge`, partagé, et `newgate-proxy`, interne, dédié à NewGate :
 
 1. rendu et déploiement de la stack ;
 2. deux organisations, deux tenants, 40 fichiers, 40 événements et 40 contacts créés par l'API, et un mot de passe d'application (connexion par navigateur avec enrôlement d'un TOTP, D-62) qui ouvre le DAV ;
@@ -162,7 +162,8 @@ Voir le `README.md` de la stack (« Retour arrière ») : refaire le rendu du co
 4. un contenu **effacé exprès dans SeaweedFS avant la sauvegarde** ;
 5. sauvegarde (vidage, `fs.meta.save`, restic), puis un événement créé **après** la sauvegarde, puis tout est effacé ;
 6. restauration et `deploy.sh` (plan Stalwart compris) ;
-7. contrôles : `verify-storage` rend le code 2 avec **ce seul** contenu en `missing`, `/health/ready` répond 200, fichiers, événements et contacts des deux utilisateurs ont les mêmes empreintes, l'événement d'après la sauvegarde est signalé manquant, et le mot de passe d'application ouvre encore le DAV (`PROPFIND` 207).
+7. contrôles : `verify-storage` rend le code 2 avec **ce seul** contenu en `missing`, `/health/ready` répond 200, fichiers, événements et contacts des deux utilisateurs ont les mêmes empreintes, l'événement d'après la sauvegarde est signalé manquant, et le mot de passe d'application ouvre encore le DAV (`PROPFIND` 207) ;
+8. isolement (D-71) : un conteneur posé sur le réseau partagé joint Traefik mais aucun service de NewGate (`web`, `core`, Keycloak, Stalwart), ni par nom ni par adresse, et ni Stalwart ni `core` n'ont de sortie Internet.
 
 En local :
 

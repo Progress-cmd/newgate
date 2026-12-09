@@ -17,21 +17,24 @@ export const REGISTRY_PORT = 25000;
 /** Images que la répétition construit et publie : celles de la stack, sans la construction lente de Stalwart. */
 export const REHEARSAL_IMAGES = selectImages([]).map((image) => image.name) as NewgateImage[];
 export const TRAEFIK_PORT = 28443;
+/** Réseau partagé du serveur : Traefik et les autres stacks, jamais NewGate (D-71). */
 export const EDGE_NETWORK = 'newgate-rehearsal-edge';
-const EDGE_SUBNET = '10.213.77.0/24';
+/** Réseau dédié Traefik ↔ NewGate, interne (D-71), où Traefik a une adresse fixe. */
+export const PROXY_NETWORK = 'newgate-rehearsal-proxy';
+export const TRAEFIK_PROXY_IP = '10.213.78.2';
 
 export function rehearsalInstance(opts: { root: string; uid: number; gid: number }): Instance {
   const instance = parseInstance({
     profile: 'traefik',
     hosts: REHEARSAL_HOSTS,
     traefik: {
-      network: EDGE_NETWORK,
+      network: PROXY_NETWORK,
       entrypoint: 'private',
       tlsOptions: 'tls13@file',
       hstsSeconds: 15552000,
     },
     paths: { data: `${opts.root}/data/newgate`, secretsDir: `${opts.root}/secrets` },
-    trustedProxies: [EDGE_SUBNET],
+    trustedProxies: [`${TRAEFIK_PROXY_IP}/32`],
     uid: opts.uid,
     gid: opts.gid,
     images: { registry: 'ghcr.io', owner: 'rehearsal' },
@@ -42,6 +45,35 @@ export function rehearsalInstance(opts: { root: string; uid: number; gid: number
   return {
     ...instance,
     images: { registry: `localhost:${String(REGISTRY_PORT)}`, owner: 'rehearsal' },
+  };
+}
+
+export interface ProbeTarget {
+  name: string;
+  url: string;
+}
+
+const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+
+/**
+ * Script sh d'un conteneur voisin, sur le réseau partagé (T21, D-71) : « control » s'il joint Traefik
+ * (preuve que la sonde fonctionne), puis « reached <nom> » pour chaque service NewGate joint.
+ */
+export function neighbourProbe(targets: readonly ProbeTarget[], control: string): string {
+  const lines = [`curl -sk -m 3 -o /dev/null ${shellQuote(control)} && echo control`];
+  for (const t of targets) {
+    lines.push(
+      `curl -s -m 3 -o /dev/null ${shellQuote(t.url)} && echo ${shellQuote(`reached ${t.name}`)}`,
+    );
+  }
+  return [...lines, 'true'].join('\n');
+}
+
+export function parseNeighbourProbe(output: string): { controlOk: boolean; reached: string[] } {
+  const lines = output.split('\n').map((l) => l.trim());
+  return {
+    controlOk: lines.includes('control'),
+    reached: lines.filter((l) => l.startsWith('reached ')).map((l) => l.slice('reached '.length)),
   };
 }
 

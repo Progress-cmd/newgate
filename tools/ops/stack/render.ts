@@ -184,14 +184,14 @@ function composeOf(instance: Instance, release: Release) {
           // requête.
           KC_HOSTNAME_BACKCHANNEL_DYNAMIC: 'true',
           KC_DB_POOL_MAX_SIZE: '20',
-          // Console d'administration coupée : Keycloak est joignable par edge sans passer par Traefik.
+          // Console d'administration coupée : Keycloak est joignable par proxy sans passer par Traefik.
           // L'API d'administration reste (kcadm, compte de service newgate-admin).
           KC_FEATURES_DISABLED: 'admin',
           JAVA_OPTS_KC_HEAP: '-XX:MaxRAMPercentage=65 -XX:InitialRAMPercentage=25',
         },
         volumes: ['./realm-newgate.json:/opt/keycloak/data/import/realm-newgate.json:ro'],
         // Jamais sur storage : SeaweedFS (filer, volumes) n'a pas d'authentification hors de l'API S3.
-        networks: ['db', 'edge'],
+        networks: ['db', 'proxy'],
         depends_on: { postgres: healthy },
         labels: labels.keycloak,
         healthcheck: health(
@@ -225,7 +225,7 @@ function composeOf(instance: Instance, release: Release) {
           NEWGATE_DAV_URL: `https://${instance.hosts.dav}`,
           ...s3,
         },
-        networks: ['db', 'storage', 'edge', 'groupware'],
+        networks: ['db', 'storage', 'proxy', 'groupware'],
         depends_on: { postgres: healthy, seaweedfs: healthy, keycloak: healthy },
         labels: labels.core,
         healthcheck: health([
@@ -259,7 +259,7 @@ function composeOf(instance: Instance, release: Release) {
           XDG_DATA_HOME: '/tmp/caddy',
           XDG_CONFIG_HOME: '/tmp/caddy',
         },
-        networks: ['edge'],
+        networks: ['proxy'],
         labels: labels.web,
         healthcheck: health([
           'CMD',
@@ -304,7 +304,7 @@ function composeOf(instance: Instance, release: Release) {
         networks: {
           db: null,
           groupware: { aliases: [STALWART_GROUPWARE_ALIAS] },
-          edge: null,
+          proxy: null,
         },
         // Stalwart ne lit la découverte et les clés de l'émetteur qu'au démarrage (D-69).
         depends_on: { postgres: healthy, 'stalwart-issuer': healthy },
@@ -353,7 +353,9 @@ function composeOf(instance: Instance, release: Release) {
       storage: { internal: true },
       // core et Stalwart (avec son émetteur) : JMAP et jetons dérivés, jamais routé (D-66).
       groupware: { internal: true, ipam: { config: [{ subnet: instance.groupwareSubnet }] } },
-      edge: { external: true, name: instance.traefik.network },
+      // Réseau dédié Traefik ↔ NewGate, créé interne sur le serveur et vérifié par deploy.sh (D-71) :
+      // aucune autre stack n'y joint web, core, Keycloak ni Stalwart, et aucun n'a de sortie Internet.
+      proxy: { external: true, name: instance.traefik.network },
     },
   };
 }
@@ -422,7 +424,8 @@ export function renderStack(
     'README.md': renderReadme(instance, release, date, templates.readme),
     'deploy.sh': templates.deploy
       .replaceAll('__NEWGATE_COMMIT__', release.commit)
-      .replaceAll('__NEWGATE_SECRETS_DIR__', instance.paths.secretsDir),
+      .replaceAll('__NEWGATE_SECRETS_DIR__', instance.paths.secretsDir)
+      .replaceAll('__NEWGATE_PROXY_NETWORK__', instance.traefik.network),
     'secrets.sh': renderSecretsScript(instance),
     'realm-newgate.json': renderRealm(instance, templates),
     'stalwart-config.json': stalwartConfig(),
