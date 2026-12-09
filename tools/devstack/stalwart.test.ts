@@ -3,11 +3,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { exportJWK, generateKeyPair } from 'jose';
 import { describe, expect, it } from 'vitest';
+import { PUBLISHED_STALWART_IMAGE } from '@newgate/testing';
 import { parse } from 'yaml';
-import { ROOT } from './dev-env.ts';
+import { devAppEnv, ROOT } from './dev-env.ts';
 import {
   DAV_PATHS,
   DEV_STALWART,
+  SIGNING_KEY_FILE,
   davProbes,
   devStalwartPlan,
   issuerDocuments,
@@ -80,6 +82,20 @@ describe('devStalwartPlan', () => {
   });
 });
 
+describe('devAppEnv', () => {
+  it('points core at the Stalwart, issuer, key and domain of the dev stack', () => {
+    const env = devAppEnv();
+    expect(env.NEWGATE_MODULES?.split(',')).toContain('mail');
+    expect(env).toMatchObject({
+      NEWGATE_STALWART_JMAP_URL: `http://${DEV_STALWART.httpBind}`,
+      NEWGATE_STALWART_ISSUER: DEV_STALWART.issuerUrl,
+      NEWGATE_STALWART_TOKEN_KEY_FILE: SIGNING_KEY_FILE,
+      NEWGATE_STALWART_ACCOUNT_DOMAIN: DEV_STALWART.technicalDomain,
+    });
+    expect(env.NEWGATE_DAV_URL).toMatch(/^https:\/\/dav\.newgate\.localhost(:\d+)?$/);
+  });
+});
+
 describe('issuerDocuments', () => {
   it('publishes the discovery document and the public key only', async () => {
     const { privateKey } = await generateKeyPair('ES256', { extractable: true });
@@ -136,6 +152,13 @@ describe('dev.yml', () => {
   it('starts Stalwart only once its plan is applied (profile), on the host network', () => {
     expect(stalwart.profiles).toEqual(['stalwart']);
     expect(stalwart.network_mode).toBe('host');
+  });
+
+  it('runs the published image, pinned by digest, unless NEWGATE_STALWART_IMAGE says otherwise', () => {
+    expect(PUBLISHED_STALWART_IMAGE).toMatch(
+      /^ghcr\.io\/progress-cmd\/newgate-stalwart:sha-[0-9a-f]{40}@sha256:[0-9a-f]{64}$/,
+    );
+    expect(stalwart.image).toBe(`\${NEWGATE_STALWART_IMAGE:-${PUBLISHED_STALWART_IMAGE}}`);
   });
 
   it('never runs Stalwart with a recovery administrator', () => {

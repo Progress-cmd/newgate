@@ -3,7 +3,7 @@
 // ce module ne décrit que les fichiers et leurs clés, et rend le script qui tire les valeurs.
 import type { Instance } from '../instance.ts';
 
-export const MODULES = ['tenancy', 'identity', 'authz', 'drive'] as const;
+export const MODULES = ['tenancy', 'identity', 'authz', 'drive', 'mail'] as const;
 const upper = (m: string) => m.toUpperCase();
 const S3 = ['NEWGATE_S3_ACCESS_KEY_ID', 'NEWGATE_S3_SECRET_ACCESS_KEY'];
 

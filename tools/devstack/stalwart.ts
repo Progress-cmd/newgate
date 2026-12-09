@@ -5,10 +5,10 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { renderStalwartPlan } from '@newgate/testing';
+import { PUBLISHED_STALWART_IMAGE, renderStalwartPlan } from '@newgate/testing';
 import { exportJWK, generateKeyPair, importJWK, SignJWT, type JWK } from 'jose';
 import pg from 'pg';
-import { COMPOSE_FILE, dev, LOCAL_DIR, ROOT } from './dev-env.ts';
+import { COMPOSE_FILE, dev, LOCAL_DIR, ROOT, STALWART_SIGNING_KEY_FILE } from './dev-env.ts';
 
 const env = (name: string, fallback: string): string => process.env[name] ?? fallback;
 
@@ -21,7 +21,7 @@ export const DEV_STALWART = {
   recoveryPort: 18092,
   /** Domaine technique des comptes (`<userId>@<domaine>`, arbitrage E6). */
   technicalDomain: 'dav.newgate.localhost',
-  image: env('NEWGATE_STALWART_IMAGE', 'newgate-stalwart:local'),
+  image: env('NEWGATE_STALWART_IMAGE', PUBLISHED_STALWART_IMAGE),
   dbPassword: env('NEWGATE_STALWART_DB_PASSWORD', 'dev-stalwart-db-password'),
   /** Audience et client des jetons dérivés (D-61). */
   audience: 'newgate-stalwart',
@@ -141,8 +141,8 @@ export function davProbes(davBase: string, appBase: string): Probe[] {
 // --- Effets : appelés par stalwart-up.ts (pnpm dev:infra) et par smoke.ts. ---
 
 const ISSUER_DIR = join(LOCAL_DIR, 'stalwart-issuer');
-/** Clé privée de signature des jetons dérivés ; core la lira (tâche 5). */
-export const SIGNING_KEY_FILE = join(ISSUER_DIR, 'signing-key.json');
+/** Clé privée de signature des jetons dérivés ; core la lit (NEWGATE_STALWART_TOKEN_KEY_FILE). */
+export const SIGNING_KEY_FILE = STALWART_SIGNING_KEY_FILE;
 /** Racine servie par Caddy sur `http://127.0.0.1:18091`. */
 const PUBLIC_DIR = join(ISSUER_DIR, 'public');
 const PLAN_FILE = join(LOCAL_DIR, 'stalwart-plan.ndjson');

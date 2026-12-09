@@ -1,6 +1,6 @@
 # Sécurité de l'API `core` et du worker
 
-> Phase 0.4 (`packages/platform/src/http`, `apps/core`, `apps/worker`, `modules/identity/src/http`). Décisions D-30, D-35, D-36. Mise à jour : 2026-12-08 (routes du drive, phase 1.1).
+> Phase 0.4 (`packages/platform/src/http`, `apps/core`, `apps/worker`, `modules/identity/src/http`). Décisions D-30, D-35, D-36. Mise à jour : 2026-12-09 (appels de `core` vers Stalwart, phase 2.1).
 
 ## Ce qu'on protège
 
@@ -29,6 +29,13 @@ Le refus est toujours la même réponse : 401, `WWW-Authenticate: Bearer realm="
 - Il vient **uniquement** du claim `tenant_id` d'un jeton vérifié. Aucun en-tête, paramètre ni corps ne peut le désigner : testé (`tenant comes from the token only`).
 - Le claim est copié de l'attribut Keycloak `newgate_tenant_id`. Le profil utilisateur du realm le réserve aux administrateurs : l'utilisateur ne peut ni le voir ni le modifier depuis son espace compte. Vérifié sur la pile de dev (`keycloak: alice cannot change her tenant`), et la vérification échoue bien quand l'attribut est rendu modifiable.
 - Si l'attribut était malgré tout modifié vers un autre tenant, `identity` refuserait : le `sub` est déjà rattaché au tenant d'origine, et `GET /me` répond 409 sans dire lequel. Seul un compte jamais connecté pourrait entrer dans un autre tenant : d'où l'importance de la permission ci-dessus.
+
+## Appels de `core` vers Stalwart (module `mail`, D-60, D-61, D-69)
+
+- `core` est le seul client JMAP de Stalwart, par l'adresse interne, avec un **jeton dérivé** qu'il signe : ES256, 60 s, `aud=newgate-stalwart`, `sub=<userId>@<domaine technique>`, une seule portée (les trois ensemble pour la seule création d'un mot de passe d'application, D-68).
+- La clé privée est un secret persistant, lu dans `NEWGATE_STALWART_TOKEN_KEY_FILE` et jamais cité dans une erreur. La découverte et le JWKS sont des fichiers statiques servis à côté de Stalwart : `core` n'expose **aucune** route pour Stalwart (les routes `/internal/stalwart-oidc/*` prévues par D-61 ont été abandonnées, D-69). Pas d'exception à D-35.
+- Le compte vient du contexte authentifié, jamais du client : `mail` pose l'`accountId` de chaque appel et refuse avant l'envoi une méthode, une capacité ou un compte hors de la portée (`guardCalls`, T17). Le partage (`shareWith`) est refusé et `sendSchedulingMessages` forcé à `false`.
+- Réponses de Stalwart bornées à 5 Mio et 5 s par défaut ; une erreur de Stalwart ne remonte jamais son corps. Au plus 4 requêtes simultanées par compte (`maxConcurrentRequests`) et 16 appels par lot (`maxCallsInRequest`).
 
 ## Routes
 

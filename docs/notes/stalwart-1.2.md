@@ -26,6 +26,7 @@ Les conteneurs partagent le réseau de l'hôte, pour joindre l'émetteur de test
 | 9 | L'émetteur peut changer de clé à chaud | **Faux** : un jeton signé par une nouvelle clé (nouveau `kid`, même URL) est refusé (401), encore 2 minutes après. Stalwart garde le JWKS lu au démarrage et ne le relit pas pour un `kid` inconnu. Il l'accepte après un redémarrage | D-69 : clé persistante à `kid` stable ; la rotation est une procédure (nouveau fichier, puis redémarrage de Stalwart) |
 | 10 | Stalwart tolère un émetteur absent à son démarrage | **Faux** : démarré alors que l'émetteur ne répond pas, l'annuaire reste cassé (session JMAP en 500) même quand l'émetteur revient (vu à +10, +30 et +60 s). Un redémarrage répare | D-69 : découverte et JWKS sont des fichiers statiques servis par un composant sans dépendance, jamais par `core` ; une sonde vérifie qu'un jeton dérivé est accepté |
 | 11 | L'IP cliente vient de `X-Forwarded-For` | Vrai avec `clientIpSource: xForwardedFor` et `forwardedHops: 1` : la dernière adresse de l'en-tête est retenue ; sans en-tête, c'est l'adresse du pair (`core` en direct reste en `127.0.0.1`, jamais banni). **Écart** : une adresse de boucle locale venue de l'en-tête est refusée (400) | En dev, Caddy pose `X-Forwarded-For: 192.0.2.10` (RFC 5737) pour les clients DAV, tous en `127.0.0.1` |
+| 12 | Les premières requêtes d'un compte neuf peuvent arriver ensemble | **Faux** : cinq sessions JMAP simultanées d'un compte jamais vu donnent des 500 pour une partie d'entre elles (création du compte en concurrence) ; les requêtes suivantes réussissent. Constaté en tâche 5, sans test de contrat (comportement de course, non déterministe) | `mail` approvisionne un compte une seule fois à la fois par processus, avec trois essais (`createPerAccount`, testé par `mail.int.test.ts`) |
 
 ## Autres constats
 
@@ -36,7 +37,7 @@ Les conteneurs partagent le réseau de l'hôte, pour joindre l'émetteur de test
 - **Journaux** : en mode normal, Stalwart n'écrit rien sans traceur. Le plan déclare un traceur `Stdout` non bufferisé, niveau `info`, qui n'émet ni contenu d'agenda ni contenu de contact. Les journaux portent toutefois les noms de compte et les IP.
 - **Quotas** : il n'y a pas de quota disque par défaut hors tenants, une fonction Enterprise. Le plan fixe des quotas d'objets : 50 agendas, 100 000 événements, 20 carnets, 50 000 contacts, 20 mots de passe d'application (voir D-68).
 - **Session JMAP anonyme** : `/jmap/session` sans authentification répond 200, avec les capacités seulement et aucun compte.
-- **Limites JMAP** : `maxObjectsInSet = 500` (taille des lots de l'import), `maxSizeRequest = 10 Mo`, `maxSizeUpload = 50 Mo`.
+- **Limites JMAP** : `maxObjectsInSet = 500` (taille des lots de l'import), `maxSizeRequest = 10 Mo`, `maxSizeUpload = 50 Mo`, `maxCallsInRequest = 16`, `maxConcurrentRequests = 4` par compte (respectés par `mail`).
 - **Ressources CalDAV** : leurs noms n'ont pas d'extension `.ics`. L'agenda par défaut est à `/dav/cal/<compte>/default/`.
 - **Format du secret** : `app_` suivi de 36 caractères alphanumériques, motif à masquer dans les journaux (D-62).
 - **Portées OAuth** : leurs noms complets sont `urn:ietf:params:oauth:scope:calendars`, `urn:ietf:params:oauth:scope:contacts` et `urn:stalwart:oauth:scope:security`.

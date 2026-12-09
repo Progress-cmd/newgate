@@ -1,0 +1,44 @@
+// API publique du module mail (couche 4) : comptes Stalwart, jetons dérivés, client JMAP interne,
+// informations DAV (D-57 à D-63, D-68, D-69). Seul module à parler à Stalwart.
+import { join } from 'node:path';
+
+export {
+  createMailModule,
+  MAIL_MODULE,
+  type MailAccount,
+  type MailApi,
+  type MailContext,
+} from './application/mail.ts';
+export {
+  CAPABILITIES,
+  guardCalls,
+  MAIL_SCOPES,
+  MAX_CALLS,
+  type MailScope,
+  type MethodCall,
+} from './domain/calls.ts';
+export {
+  AccountConflictError,
+  AccountDisabledError,
+  BlobTooLargeError,
+  ForbiddenCallError,
+  StalwartResponseTooLargeError,
+  StalwartUnavailableError,
+} from './domain/errors.ts';
+export { ACCOUNT_PROVISIONED, type AccountProvisioned } from './events.ts';
+export { loadMailConfig, type MailConfig } from './config.ts';
+export {
+  createJmapClient,
+  DEFAULT_TIMEOUT_MS,
+  type JmapClient,
+  MAX_RESPONSE_BYTES,
+} from './infra/jmap-client.ts';
+export {
+  createTokenIssuer,
+  STALWART_AUDIENCE,
+  TOKEN_TTL_SECONDS,
+  type TokenIssuer,
+} from './infra/token-issuer.ts';
+
+/** Dossier des migrations SQL du module (provisioning et migration : outils et tests). */
+export const MAIL_MIGRATIONS_DIR = join(import.meta.dirname, 'migrations');

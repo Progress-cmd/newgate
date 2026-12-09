@@ -59,7 +59,7 @@ Les ports ne sont ouverts que sur `127.0.0.1`. Il n'y a pas de port 80 : tout pa
 
 ### Stalwart (agenda et contacts)
 
-Stalwart tourne sous le profil Compose `stalwart` : `pnpm dev:infra` le démarre seulement après avoir créé sa base et appliqué son plan. Son image est `newgate-stalwart:local`, construite par `pnpm images:build stalwart` (longue compilation Rust), ou celle désignée par `NEWGATE_STALWART_IMAGE`.
+Stalwart tourne sous le profil Compose `stalwart` : `pnpm dev:infra` le démarre seulement après avoir créé sa base et appliqué son plan. Son image est celle que publie le workflow `stalwart.yml`, épinglée par empreinte (`PUBLISHED_STALWART_IMAGE` dans `packages/testing/src/stalwart.ts`, même valeur dans `infra/compose/dev.yml`). Pour éprouver une nouvelle version construite localement (`pnpm images:build stalwart`, longue compilation Rust), poser `NEWGATE_STALWART_IMAGE=newgate-stalwart:local`.
 
 - **Base** : rôle et base `stalwart` sur le Postgres de la pile (mot de passe `dev-stalwart-db-password`, variable `NEWGATE_STALWART_DB_PASSWORD`), fermée aux autres rôles. La configuration de démarrage est `infra/services/stalwart/config.json` ; le reste vient du plan `infra/stalwart/plan.ndjson.tmpl` (D-66), rendu pour le dev par `devStalwartPlan()`.
 - **Comptes** : `<userId>@dav.newgate.localhost`, créés au premier jeton dérivé.

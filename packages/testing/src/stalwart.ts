@@ -7,8 +7,18 @@ import { startPostgres, type TestPostgres } from './postgres.ts';
 import type { TestIssuer } from './stalwart-issuer.ts';
 import { renderStalwartPlan } from './stalwart-plan.ts';
 
-/** Image construite par `pnpm images:build stalwart` (D-59) ; la CI la reconstruit avant les tests. */
-export const STALWART_IMAGE = process.env.NEWGATE_STALWART_IMAGE ?? 'newgate-stalwart:local';
+/**
+ * Image publiée par le workflow stalwart.yml depuis main (D-59), épinglée par empreinte. À mettre à
+ * jour, avec infra/compose/dev.yml, après chaque publication d'une nouvelle version.
+ */
+export const PUBLISHED_STALWART_IMAGE =
+  'ghcr.io/progress-cmd/newgate-stalwart:sha-b165084c10b5c2b51da67dbad7f2ac963afe93c1@sha256:430019950098e454d0b56f0336ae5016df26456e54ef9185c249599d2df76686';
+
+/**
+ * Image des tests : la publiée, ou celle de NEWGATE_STALWART_IMAGE (`newgate-stalwart:local`,
+ * construite par `pnpm images:build stalwart`, pour éprouver une nouvelle version).
+ */
+export const STALWART_IMAGE = process.env.NEWGATE_STALWART_IMAGE ?? PUBLISHED_STALWART_IMAGE;
 
 /** Domaine technique des comptes de test (arbitrage E6). */
 export const STALWART_TEST_DOMAIN = 'dav.newgate.test';
@@ -83,6 +93,21 @@ async function waitForHealth(baseUrl: string, container: StartedTestContainer): 
  */
 export async function startStalwartTestServer(opts: {
   /** Seule l'URL compte : l'émetteur peut ne pas encore écouter (fait 10). */
+  issuer: Pick<TestIssuer, 'url'>;
+  image?: string;
+}): Promise<StalwartTestServer> {
+  // En réseau hôte, un port libre peut être pris par un autre conteneur avant le nôtre (tests en
+  // parallèle) : stalwart-cli joint alors l'autre serveur et échoue. Nouvel essai, nouveaux ports.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await startOnce(opts);
+    } catch (error) {
+      if (attempt >= 3) throw error;
+    }
+  }
+}
+
+async function startOnce(opts: {
   issuer: Pick<TestIssuer, 'url'>;
   image?: string;
 }): Promise<StalwartTestServer> {

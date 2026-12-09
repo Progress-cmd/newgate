@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ConfigError } from '@newgate/platform';
 import { describe, expect, it } from 'vitest';
 import { loadCoreConfig } from './config.ts';
@@ -69,6 +72,7 @@ describe('loadCoreConfig', () => {
       http: { host: '127.0.0.1', port: 3000 },
       trustedProxies: [],
       logLevel: 'info',
+      mail: null,
       drive: {
         storage: {
           endpoint: 'http://seaweedfs:8333',
@@ -146,5 +150,48 @@ describe('loadCoreConfig', () => {
     expect(
       keysOf(() => loadCoreConfig({ ...base, NEWGATE_OIDC_DISCOVERY_BASE: 'ftp://keycloak/x' })),
     ).toEqual(['NEWGATE_OIDC_DISCOVERY_BASE']);
+  });
+
+  it('reads the Stalwart settings when mail is enabled, without quoting the key', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'core-mail-'));
+    const keyFile = join(dir, 'key.json');
+    const d = 'dev-private-scalar-not-a-real-key';
+    writeFileSync(
+      keyFile,
+      JSON.stringify({ kty: 'EC', crv: 'P-256', x: 'x', y: 'y', d, kid: 'k1' }),
+    );
+    const base = {
+      ...URLS,
+      NEWGATE_DATABASE_URL_MAIL: 'postgres://ng_mail:p@db/newgate',
+      NEWGATE_OIDC_ISSUER: ISSUER,
+      NEWGATE_MODULES: 'tenancy,identity,mail',
+    };
+    const mail = {
+      NEWGATE_STALWART_JMAP_URL: 'http://newgate-stalwart:8080',
+      NEWGATE_STALWART_ISSUER: 'http://newgate-stalwart-issuer:8080',
+      NEWGATE_STALWART_TOKEN_KEY_FILE: keyFile,
+      NEWGATE_STALWART_ACCOUNT_DOMAIN: 'dav.example.org',
+      NEWGATE_DAV_URL: 'https://dav.example.org',
+    };
+    const config = loadCoreConfig({ ...base, ...mail });
+    expect(config.modules).toEqual(['tenancy', 'identity', 'mail']);
+    expect(config.mail).toMatchObject({
+      jmapUrl: mail.NEWGATE_STALWART_JMAP_URL,
+      davUrl: mail.NEWGATE_DAV_URL,
+    });
+    expect(
+      keysOf(() => loadCoreConfig({ ...base, NEWGATE_STALWART_TOKEN_KEY_FILE: keyFile })),
+    ).toEqual(expect.arrayContaining(['NEWGATE_STALWART_JMAP_URL', 'NEWGATE_DAV_URL']));
+    try {
+      loadCoreConfig({ ...base, ...mail, NEWGATE_STALWART_TOKEN_KEY_FILE: join(dir, 'none') });
+    } catch (error) {
+      expect(String(error)).not.toContain(d);
+    }
+  });
+
+  it('keeps mail off by default until the production stack runs Stalwart (task 13)', () => {
+    const config = loadCoreConfig({ ...URLS, ...S3, NEWGATE_OIDC_ISSUER: ISSUER });
+    expect(config.modules).not.toContain('mail');
+    expect(config.mail).toBeNull();
   });
 });

@@ -1,0 +1,85 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ConfigError } from '@newgate/platform';
+import { exportJWK, generateKeyPair } from 'jose';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { loadMailConfig } from './config.ts';
+
+const dir = mkdtempSync(join(tmpdir(), 'mail-config-'));
+const keyFile = join(dir, 'key.json');
+let d = '';
+
+const env = (overrides: Record<string, string | undefined> = {}) => ({
+  NEWGATE_STALWART_JMAP_URL: 'http://newgate-stalwart:8080/',
+  NEWGATE_STALWART_ISSUER: 'http://newgate-stalwart-issuer:8080',
+  NEWGATE_STALWART_TOKEN_KEY_FILE: keyFile,
+  NEWGATE_STALWART_ACCOUNT_DOMAIN: 'dav.example.org',
+  NEWGATE_DAV_URL: 'https://dav.example.org',
+  ...overrides,
+});
+
+beforeAll(async () => {
+  const { privateKey } = await generateKeyPair('ES256', { extractable: true });
+  const jwk = { ...(await exportJWK(privateKey)), kid: 'prod-1' };
+  d = String(jwk.d);
+  writeFileSync(keyFile, JSON.stringify(jwk));
+});
+
+describe('loadMailConfig', () => {
+  it('reads the Stalwart addresses, the account domain and the signing key file', () => {
+    const config = loadMailConfig(env());
+    expect(config).toMatchObject({
+      jmapUrl: 'http://newgate-stalwart:8080',
+      issuerUrl: 'http://newgate-stalwart-issuer:8080',
+      accountDomain: 'dav.example.org',
+      davUrl: 'https://dav.example.org',
+    });
+    expect(config.privateKey.kid).toBe('prod-1');
+  });
+
+  it('names the missing variables', () => {
+    const error = (() => {
+      try {
+        loadMailConfig(env({ NEWGATE_STALWART_JMAP_URL: undefined, NEWGATE_DAV_URL: 'http://x' }));
+      } catch (e) {
+        return e;
+      }
+    })();
+    expect(error).toBeInstanceOf(ConfigError);
+    expect((error as ConfigError).issues.map((i) => i.key).sort()).toEqual([
+      'NEWGATE_DAV_URL',
+      'NEWGATE_STALWART_JMAP_URL',
+    ]);
+  });
+
+  it('refuses an unreadable or public key without quoting it', () => {
+    const publicFile = join(dir, 'public.json');
+    writeFileSync(
+      publicFile,
+      JSON.stringify({ kty: 'EC', crv: 'P-256', x: 'a', y: 'b', kid: 'k' }),
+    );
+    for (const file of [join(dir, 'missing.json'), publicFile]) {
+      expect(() => loadMailConfig(env({ NEWGATE_STALWART_TOKEN_KEY_FILE: file }))).toThrow(
+        ConfigError,
+      );
+    }
+    writeFileSync(join(dir, 'nokid.json'), JSON.stringify({ kty: 'EC', crv: 'P-256', d }));
+    const error = (() => {
+      try {
+        loadMailConfig(env({ NEWGATE_STALWART_TOKEN_KEY_FILE: join(dir, 'nokid.json') }));
+      } catch (e) {
+        return e;
+      }
+    })();
+    expect(String(error)).not.toContain(d);
+  });
+
+  it('refuses an account domain that is not a plain host name', () => {
+    for (const domain of ['Dav.Example.org', 'dav example.org', 'localhost', '-x.org']) {
+      expect(() => loadMailConfig(env({ NEWGATE_STALWART_ACCOUNT_DOMAIN: domain }))).toThrow(
+        ConfigError,
+      );
+    }
+  });
+});

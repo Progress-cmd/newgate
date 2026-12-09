@@ -16,6 +16,7 @@
     "@newgate/module-authz": "workspace:*",
     "@newgate/module-drive": "workspace:*",
     "@newgate/module-identity": "workspace:*",
+    "@newgate/module-mail": "workspace:*",
     "@newgate/module-tenancy": "workspace:*",
     "@newgate/platform": "workspace:*",
     "fastify": "5.12.8",

@@ -1,0 +1,171 @@
+// Cas d'usage du module mail (D-57 à D-62) : seul module à parler à Stalwart. Le compte vient
+// toujours du contexte authentifié (tenant et utilisateur), jamais d'une saisie.
+import { type ModuleDatabase, parseTenantId, publishEvent, type TenantId } from '@newgate/platform';
+import { z } from 'zod';
+import { CAPABILITIES, guardCalls, type MailScope, PRIMARY_CAPABILITY } from '../domain/calls.ts';
+import {
+  AccountConflictError,
+  AccountDisabledError,
+  StalwartUnavailableError,
+} from '../domain/errors.ts';
+import { ACCOUNT_PROVISIONED } from '../events.ts';
+import * as accounts from '../infra/accounts.ts';
+import { createPerAccount } from '../infra/per-account.ts';
+import type { JmapClient } from '../infra/jmap-client.ts';
+import type { TokenIssuer } from '../infra/token-issuer.ts';
+
+export const MAIL_MODULE = 'mail';
+
+/** Utilisateur authentifié : tenant et identifiant viennent du jeton (requireAuth, identity). */
+export interface MailContext {
+  tenantId: TenantId;
+  userId: string;
+}
+
+export interface MailAccount {
+  /** `<userId>@<domaine technique>` : identifiant DAV (E6). */
+  accountName: string;
+  /** Identifiant JMAP du compte dans Stalwart. */
+  accountId: string;
+}
+
+export interface MailApi {
+  /** Compte Stalwart de l'utilisateur, créé au premier appel avec son agenda et son carnet. */
+  ensureAccount(ctx: MailContext): Promise<MailAccount>;
+  /**
+   * Appels JMAP sur le seul compte de l'utilisateur, avec un jeton dérivé d'une portée. Les appels
+   * sont vérifiés avant l'envoi (guardCalls) ; leur `accountId` est posé par mail.
+   */
+  jmap(
+    ctx: MailContext,
+    scope: MailScope,
+    using: readonly string[],
+    methodCalls: readonly unknown[],
+    opts?: { timeoutMs?: number },
+  ): Promise<{ methodResponses: unknown[] }>;
+  /** Envoie un contenu (import) d'au plus `maxBytes` octets ; rend son blobId JMAP. */
+  uploadBlob(
+    ctx: MailContext,
+    scope: MailScope,
+    body: ReadableStream<Uint8Array>,
+    type: string,
+    maxBytes: number,
+    opts?: { timeoutMs?: number },
+  ): Promise<{ blobId: string }>;
+  /** Adresse du serveur DAV et identifiant à saisir dans DAVx⁵ ou Thunderbird. */
+  getDavSettings(ctx: MailContext): Promise<{ server: string; username: string }>;
+}
+
+const contextSchema = z.object({ tenantId: z.uuid(), userId: z.uuid() });
+
+export function createMailModule(deps: {
+  db: ModuleDatabase;
+  tokens: TokenIssuer;
+  jmap: JmapClient;
+  /** Domaine technique des comptes (NEWGATE_STALWART_ACCOUNT_DOMAIN). */
+  accountDomain: string;
+  /** URL publique de l'hôte DAV (D-63). */
+  davUrl: string;
+  /** Requêtes simultanées par compte : `maxConcurrentRequests` de Stalwart (4 en 1.2.4). */
+  maxConcurrentPerAccount?: number;
+  /** Attente entre deux essais d'approvisionnement (fait 12), en millisecondes. */
+  provisionRetryMs?: number;
+}): MailApi {
+  const { db, tokens, jmap } = deps;
+  const perAccount = createPerAccount(deps.maxConcurrentPerAccount ?? 4);
+  const retryMs = deps.provisionRetryMs ?? 250;
+
+  function parse(ctx: MailContext): MailContext {
+    const { tenantId, userId } = contextSchema.parse(ctx);
+    return { tenantId: parseTenantId(tenantId), userId: userId.toLowerCase() };
+  }
+
+  const nameOf = (userId: string) => `${userId}@${deps.accountDomain}`;
+
+  /** Compte Stalwart : session (crée le compte), puis agenda et carnet par défaut (fait 2). */
+  async function provisionOnce(accountName: string): Promise<string> {
+    const calendarsToken = await tokens.sign(accountName, ['calendars']);
+    const session = await jmap.session(calendarsToken);
+    const accountId = session.primaryAccounts[PRIMARY_CAPABILITY.calendars];
+    if (accountId === undefined) throw new StalwartUnavailableError('session sans agenda');
+    await jmap.call(
+      calendarsToken,
+      [CAPABILITIES.core, CAPABILITIES.calendars],
+      [['Calendar/get', { accountId, ids: null, properties: ['id'] }, 'c']],
+    );
+    const contactsToken = await tokens.sign(accountName, ['contacts']);
+    await jmap.call(
+      contactsToken,
+      [CAPABILITIES.core, CAPABILITIES.contacts],
+      [['AddressBook/get', { accountId, ids: null, properties: ['id'] }, 'b']],
+    );
+    return accountId;
+  }
+
+  /**
+   * Un seul approvisionnement à la fois par compte dans ce processus, et trois essais : Stalwart
+   * fait échouer une partie des premières requêtes simultanées d'un compte neuf (fait 12).
+   */
+  function provision(accountName: string): Promise<string> {
+    return perAccount.once(accountName, async () => {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await perAccount.run(accountName, () => provisionOnce(accountName));
+        } catch (error) {
+          if (!(error instanceof StalwartUnavailableError) || attempt >= 3) throw error;
+          await new Promise((resolve) => setTimeout(resolve, retryMs * attempt));
+        }
+      }
+    });
+  }
+
+  async function ensureAccount(raw: MailContext): Promise<MailAccount> {
+    const ctx = parse(raw);
+    const accountName = nameOf(ctx.userId);
+    const row = await db.withTenant(ctx.tenantId, async (tx) => {
+      const found = await accounts.findAccount(tx, ctx.userId);
+      if (found !== null) return found;
+      await accounts.insertAccount(tx, ctx.tenantId, ctx.userId, accountName);
+      return accounts.findAccount(tx, ctx.userId);
+    });
+    // Nom de compte pris sous un autre tenant : jamais d'accès à ce compte.
+    if (row === null || row.accountName !== accountName) throw new AccountConflictError();
+    if (row.status !== 'active') throw new AccountDisabledError();
+    if (row.stalwartAccountId !== null) return { accountName, accountId: row.stalwartAccountId };
+
+    const accountId = await provision(accountName);
+    await db.withTenant(ctx.tenantId, async (tx) => {
+      if (await accounts.setStalwartAccountId(tx, ctx.userId, accountId)) {
+        await publishEvent(tx, MAIL_MODULE, {
+          type: ACCOUNT_PROVISIONED,
+          payload: { userId: ctx.userId },
+        });
+      }
+    });
+    return { accountName, accountId };
+  }
+
+  return {
+    ensureAccount,
+
+    async jmap(ctx, scope, using, methodCalls, opts) {
+      const { accountName, accountId } = await ensureAccount(ctx);
+      const calls = guardCalls(scope, using, methodCalls, accountId);
+      return perAccount.run(accountName, async () =>
+        jmap.call(await tokens.sign(accountName, [scope]), using, calls, opts),
+      );
+    },
+
+    async uploadBlob(ctx, scope, body, type, maxBytes, opts) {
+      const { accountName, accountId } = await ensureAccount(ctx);
+      return perAccount.run(accountName, async () =>
+        jmap.upload(await tokens.sign(accountName, [scope]), accountId, body, type, maxBytes, opts),
+      );
+    },
+
+    async getDavSettings(raw) {
+      const { accountName } = await ensureAccount(raw);
+      return { server: deps.davUrl, username: accountName };
+    },
+  };
+}

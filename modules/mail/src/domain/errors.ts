@@ -1,0 +1,50 @@
+// Erreurs du module mail. Les routes des modules calendar et contacts les traduisent en
+// problèmes RFC 9457 ; aucune ne porte de donnée de Stalwart ni de valeur reçue.
+
+/** Un appel JMAP sort de ce que la portée permet (méthode, capacité, autre compte) : refusé avant l'envoi. */
+export class ForbiddenCallError extends Error {
+  constructor(reason: string) {
+    super(`Appel JMAP refusé : ${reason}`);
+    this.name = 'ForbiddenCallError';
+  }
+}
+
+/** Stalwart ne répond pas, répond en erreur ou hors délai (D-60 : 5 s par requête). */
+export class StalwartUnavailableError extends Error {
+  constructor(reason: string, options?: { cause?: unknown }) {
+    super(`Stalwart indisponible : ${reason}`, options);
+    this.name = 'StalwartUnavailableError';
+  }
+}
+
+/** Réponse de Stalwart au-delà de la taille admise (5 Mio). */
+export class StalwartResponseTooLargeError extends Error {
+  constructor() {
+    super('Réponse de Stalwart trop volumineuse');
+    this.name = 'StalwartResponseTooLargeError';
+  }
+}
+
+/** Contenu envoyé au-delà de la limite de l'appelant. */
+export class BlobTooLargeError extends Error {
+  constructor() {
+    super('Contenu trop volumineux');
+    this.name = 'BlobTooLargeError';
+  }
+}
+
+/** Compte Stalwart de l'utilisateur suspendu côté NewGate (`mail.accounts.status`). */
+export class AccountDisabledError extends Error {
+  constructor() {
+    super('Compte d’agenda et de contacts désactivé');
+    this.name = 'AccountDisabledError';
+  }
+}
+
+/** Le nom de compte de cet utilisateur est déjà rattaché à un autre tenant : jamais partagé. */
+export class AccountConflictError extends Error {
+  constructor() {
+    super('Compte d’agenda et de contacts rattaché à un autre tenant');
+    this.name = 'AccountConflictError';
+  }
+}

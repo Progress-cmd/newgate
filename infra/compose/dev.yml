@@ -130,7 +130,8 @@ services:
   # appliqué son plan (tools/devstack/stalwart.ts). Réseau hôte : une seule écoute HTTP, en clair sur
   # 127.0.0.1:18090, publiée par Caddy sur dav.newgate.localhost. Données dans la base stalwart.
   stalwart:
-    image: ${NEWGATE_STALWART_IMAGE:-newgate-stalwart:local}
+    # Image publiée, épinglée par empreinte (même valeur que PUBLISHED_STALWART_IMAGE).
+    image: ${NEWGATE_STALWART_IMAGE:-ghcr.io/progress-cmd/newgate-stalwart:sha-b165084c10b5c2b51da67dbad7f2ac963afe93c1@sha256:430019950098e454d0b56f0336ae5016df26456e54ef9185c249599d2df76686}
     profiles: [stalwart]
     network_mode: host
     environment:

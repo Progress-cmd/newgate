@@ -2,6 +2,7 @@
 import { AUTHZ_MIGRATIONS_DIR } from '@newgate/module-authz';
 import { DRIVE_MIGRATIONS_DIR } from '@newgate/module-drive';
 import { IDENTITY_MIGRATIONS_DIR } from '@newgate/module-identity';
+import { MAIL_MIGRATIONS_DIR } from '@newgate/module-mail';
 import { TENANCY_MIGRATIONS_DIR } from '@newgate/module-tenancy';
 
 export const CORE_MODULES: readonly { module: string; migrationsDir: string }[] = [
@@ -9,4 +10,5 @@ export const CORE_MODULES: readonly { module: string; migrationsDir: string }[] 
   { module: 'identity', migrationsDir: IDENTITY_MIGRATIONS_DIR },
   { module: 'authz', migrationsDir: AUTHZ_MIGRATIONS_DIR },
   { module: 'drive', migrationsDir: DRIVE_MIGRATIONS_DIR },
+  { module: 'mail', migrationsDir: MAIL_MIGRATIONS_DIR },
 ];

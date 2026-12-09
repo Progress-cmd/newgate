@@ -9,7 +9,13 @@ import {
 import { z } from 'zod';
 
 /** Modules dont le worker peut relayer l'outbox (ordre des couches). */
-export const WORKER_MODULE_NAMES: readonly string[] = ['tenancy', 'identity', 'authz', 'drive'];
+export const WORKER_MODULE_NAMES: readonly string[] = [
+  'tenancy',
+  'identity',
+  'authz',
+  'drive',
+  'mail',
+];
 
 export interface WorkerConfig {
   modules: string[];

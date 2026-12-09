@@ -19,11 +19,31 @@ import {
   TENANCY_MIGRATIONS_DIR,
   type TenancyApi,
 } from '@newgate/module-tenancy';
+import {
+  createJmapClient,
+  createMailModule,
+  createTokenIssuer,
+  MAIL_MIGRATIONS_DIR,
+  type MailApi,
+  type MailConfig,
+} from '@newgate/module-mail';
 import type { ModuleDatabase } from '@newgate/platform';
 import type { AnyFastifyInstance } from '@newgate/platform/http';
 
 /** Modules que core sait monter, dans l'ordre des couches. */
-export const CORE_MODULE_NAMES: readonly string[] = ['tenancy', 'identity', 'authz', 'drive'];
+export const CORE_MODULE_NAMES: readonly string[] = [
+  'tenancy',
+  'identity',
+  'authz',
+  'drive',
+  'mail',
+];
+
+/**
+ * Modules activés sans NEWGATE_MODULES. mail en est absent tant que la stack de production n'a pas
+ * Stalwart (tâche 13 du plan 2.1) ; sa table est pourtant migrée partout (CORE_MIGRATIONS).
+ */
+export const DEFAULT_CORE_MODULES: readonly string[] = ['tenancy', 'identity', 'authz', 'drive'];
 
 /** Migrations de chaque module, dans l'ordre des couches (admin migrate). */
 export const CORE_MIGRATIONS: readonly { module: string; migrationsDir: string }[] = [
@@ -31,12 +51,15 @@ export const CORE_MIGRATIONS: readonly { module: string; migrationsDir: string }
   { module: 'identity', migrationsDir: IDENTITY_MIGRATIONS_DIR },
   { module: 'authz', migrationsDir: AUTHZ_MIGRATIONS_DIR },
   { module: 'drive', migrationsDir: DRIVE_MIGRATIONS_DIR },
+  { module: 'mail', migrationsDir: MAIL_MIGRATIONS_DIR },
 ];
 
 /** Dépendances entre modules d'un même processus (API injectée, pas d'appel réseau). */
 export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = {
   identity: ['tenancy'],
   drive: ['tenancy', 'identity', 'authz'],
+  // mail ne reçoit que le contexte (tenant, utilisateur) résolu par ses appelants.
+  mail: [],
 };
 
 export interface CoreModules {
@@ -44,6 +67,7 @@ export interface CoreModules {
   identity?: IdentityApi;
   authz?: AuthzApi;
   drive?: DriveApi;
+  mail?: MailApi;
   /** Bases ouvertes, à fermer à l'arrêt et à sonder pour /health/ready. */
   databases: readonly ModuleDatabase[];
   /** Autres dépendances sondées par /health/ready (bucket S3). */
@@ -61,6 +85,7 @@ export function composeModules(
   enabled: readonly string[],
   openDatabase: (module: string) => ModuleDatabase,
   drive?: DriveResources,
+  mail?: MailConfig,
 ): CoreModules {
   const databases: ModuleDatabase[] = [];
   const open = (module: string): ModuleDatabase => {
@@ -93,6 +118,21 @@ export function composeModules(
       maxUploadBytes: drive.maxUploadBytes,
     });
     probes.push(() => drive.storage.ping());
+  }
+  if (enabled.includes('mail')) {
+    if (mail === undefined) throw new Error('mail requiert la configuration de Stalwart');
+    // Stalwart n'entre pas dans /health/ready : son absence ne doit pas couper le reste de l'API.
+    modules.mail = createMailModule({
+      db: open('mail'),
+      tokens: createTokenIssuer({
+        issuerUrl: mail.issuerUrl,
+        accountDomain: mail.accountDomain,
+        privateKey: mail.privateKey,
+      }),
+      jmap: createJmapClient({ baseUrl: mail.jmapUrl }),
+      accountDomain: mail.accountDomain,
+      davUrl: mail.davUrl,
+    });
   }
   return modules;
 }

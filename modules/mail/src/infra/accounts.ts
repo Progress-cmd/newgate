@@ -1,0 +1,45 @@
+// Requêtes du schéma mail. Toujours appelées dans une transaction withTenant (RLS).
+import type { TenantDb } from '@newgate/platform';
+import { sql } from 'drizzle-orm';
+
+export type AccountRow = {
+  accountName: string;
+  stalwartAccountId: string | null;
+  status: 'active' | 'disabled';
+};
+
+export async function findAccount(tx: TenantDb, userId: string): Promise<AccountRow | null> {
+  const { rows } = await tx.execute<AccountRow>(sql`
+    select account_name as "accountName", stalwart_account_id as "stalwartAccountId", status
+    from mail.accounts where user_id = ${userId}`);
+  return rows[0] ?? null;
+}
+
+/**
+ * Crée la ligne si elle manque. Tout conflit est ignoré : celui de la clé primaire (appel
+ * concurrent) comme celui du nom de compte (déjà pris sous un autre tenant) ; l'appelant relit.
+ */
+export async function insertAccount(
+  tx: TenantDb,
+  tenantId: string,
+  userId: string,
+  accountName: string,
+): Promise<void> {
+  await tx.execute(sql`
+    insert into mail.accounts (tenant_id, user_id, account_name)
+    values (${tenantId}, ${userId}, ${accountName})
+    on conflict do nothing`);
+}
+
+/** Fixe l'identifiant JMAP s'il manque ; rend true pour le seul appelant qui l'a fixé. */
+export async function setStalwartAccountId(
+  tx: TenantDb,
+  userId: string,
+  stalwartAccountId: string,
+): Promise<boolean> {
+  const { rows } = await tx.execute(sql`
+    update mail.accounts set stalwart_account_id = ${stalwartAccountId}
+    where user_id = ${userId} and stalwart_account_id is null
+    returning user_id`);
+  return rows.length > 0;
+}
