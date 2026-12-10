@@ -23,7 +23,6 @@ import {
   COREDNS_IMAGE,
   MAILPIT_IMAGE,
   type MailAccount,
-  mailRolePlan,
   openMailAccount,
 } from './stalwart-mail.ts';
 
@@ -291,7 +290,7 @@ export async function startMailWorld(opts: MailWorldOptions = {}): Promise<MailW
         dnsServer: dnsAddress,
         env: newgateTls.env,
         files: [...newgateTls.files, ...(opts.newgateFiles ?? [])],
-        extraPlan: [mailRolePlan(), newgateTls.plan, opts.newgatePlan ?? '']
+        extraPlan: [newgateTls.plan, opts.newgatePlan ?? '']
           .filter((line) => line.trim() !== '')
           .join('\n'),
         ...(opts.image ? { image: opts.image } : {}),
@@ -306,7 +305,7 @@ export async function startMailWorld(opts: MailWorldOptions = {}): Promise<MailW
         technicalDomain: EXTERNAL_DOMAIN,
         env: externalTls.env,
         files: externalTls.files,
-        extraPlan: [mailRolePlan(), externalTls.plan].join('\n'),
+        extraPlan: externalTls.plan,
         ...(opts.image ? { image: opts.image } : {}),
       }),
     ]);

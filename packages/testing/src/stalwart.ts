@@ -71,6 +71,8 @@ export interface StalwartMailPorts {
   smtpPort: number;
   /** Soumission en TLS implicite (le 465), certificat auto-signé de Stalwart. */
   submissionPort: number;
+  /** Soumission en STARTTLS (le 587). */
+  submissionStartTlsPort: number;
   /** IMAP en TLS implicite (le 993), certificat auto-signé de Stalwart. */
   imapPort: number;
   /** Port de l'hôte publié pour un port du conteneur (`extraPorts`). */
@@ -110,6 +112,8 @@ export interface StalwartTestServerOptions {
   dnsServer?: string;
   /** Mode `mail` : variables d'environnement du conteneur (`SSL_CERT_FILE` d'une AC de test). */
   env?: Record<string, string>;
+  /** Mode `mail` : domaines des adresses lisibles (DKIM automatique), comme `mail.domains`. */
+  mailDomains?: string[];
   /** Domaine technique des comptes (`dav.newgate.test` par défaut). */
   technicalDomain?: string;
   /** Fichiers copiés dans chaque conteneur Stalwart (règles antispam locales, par exemple). */
@@ -167,32 +171,22 @@ async function waitForHealth(baseUrl: string, container: StartedTestContainer): 
 }
 
 /** Ports de Stalwart dans son conteneur, en mode `mail` (réseau bridge). */
-const CONTAINER_PORT = { http: 8080, recovery: 8081, smtp: 25, submission: 465, imap: 993 };
+const CONTAINER_PORT = {
+  http: 8080,
+  recovery: 8081,
+  smtp: 25,
+  submission: 465,
+  submissionStartTls: 587,
+  imap: 993,
+};
 
-/** Écoutes mail ajoutées au plan, sur les ports de production dans le conteneur. */
-function mailListeners(): string {
-  const listener = (name: string, protocol: string, port: number, implicitTls: boolean) =>
-    JSON.stringify({
-      '@type': 'upsert',
-      object: 'NetworkListener',
-      matchOn: ['name'],
-      value: {
-        [name]: {
-          name,
-          protocol,
-          bind: { [`0.0.0.0:${String(port)}`]: true },
-          // TLS partout : STARTTLS sur le 25 (comme en production), implicite sur 465 et 993.
-          useTls: true,
-          implicitTls,
-        },
-      },
-    });
-  return [
-    listener('smtp', 'smtp', CONTAINER_PORT.smtp, false),
-    listener('submissions', 'smtp', CONTAINER_PORT.submission, true),
-    listener('imaps', 'imap', CONTAINER_PORT.imap, true),
-  ].join('\n');
-}
+/** Écoutes mail du mode `mail` : les vrais ports, dans le conteneur (les règles testent `local_port`). */
+const MAIL_BINDS = {
+  smtp: `0.0.0.0:${String(CONTAINER_PORT.smtp)}`,
+  submissions: `0.0.0.0:${String(CONTAINER_PORT.submission)}`,
+  submission: `0.0.0.0:${String(CONTAINER_PORT.submissionStartTls)}`,
+  imaps: `0.0.0.0:${String(CONTAINER_PORT.imap)}`,
+};
 
 /** Résolveur DNS de Stalwart : un serveur du réseau de test, en UDP. */
 function dnsResolverPlan(address: string): string {
@@ -286,6 +280,7 @@ async function placement(
     recovery: await freePort(),
     smtp: await freePort(),
     submission: await freePort(),
+    submissionStartTls: await freePort(),
     imap: await freePort(),
   };
   const bind = (name: keyof typeof host) => ({ container: CONTAINER_PORT[name], host: host[name] });
@@ -309,6 +304,7 @@ async function placement(
           bind('recovery'),
           bind('smtp'),
           bind('submission'),
+          bind('submissionStartTls'),
           bind('imap'),
           ...[...extra].map(([containerPort, hostPort]) => ({
             container: containerPort,
@@ -319,6 +315,7 @@ async function placement(
     mail: {
       smtpPort: host.smtp,
       submissionPort: host.submission,
+      submissionStartTlsPort: host.submissionStartTls,
       imapPort: host.imap,
       network: joined,
       hostPort: (containerPort) => {
@@ -482,8 +479,8 @@ async function startOnce(opts: StalwartTestServerOptions): Promise<StalwartTestS
         issuerUrl: opts.issuer.url,
         technicalDomain,
         httpBind: where.httpBind,
+        ...(where.mail ? { mail: { binds: MAIL_BINDS, domains: opts.mailDomains ?? [] } } : {}),
       }).trimEnd(),
-      ...(where.mail ? [mailListeners()] : []),
       ...(opts.dnsServer ? [dnsResolverPlan(opts.dnsServer)] : []),
       ...(opts.extraPlan ? [opts.extraPlan.trim()] : []),
     ].join('\n');

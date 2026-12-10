@@ -75,24 +75,18 @@ export const NEVER_GRANTED = [
  * vérifié par le monde mail de test, sur le vrai port 25.
  */
 export const DEV_MAIL = {
-  smtpBind: '127.0.0.1:2525',
-  submissionBind: '127.0.0.1:1465',
-  imapBind: '127.0.0.1:1993',
+  binds: {
+    smtp: '127.0.0.1:2525',
+    submissions: '127.0.0.1:1465',
+    submission: '127.0.0.1:1587',
+    imaps: '127.0.0.1:1993',
+  },
   relay: { host: '127.0.0.1', port: 1025 },
 } as const;
 
-function devMailPlan(): string[] {
-  const listener = (name: string, protocol: string, bind: string, implicitTls: boolean) =>
-    JSON.stringify({
-      '@type': 'upsert',
-      object: 'NetworkListener',
-      matchOn: ['name'],
-      value: { [name]: { name, protocol, bind: { [bind]: true }, useTls: true, implicitTls } },
-    });
+/** Relais de tout message non local vers Mailpit. */
+function devRelayPlan(): string[] {
   return [
-    listener('smtp', 'smtp', DEV_MAIL.smtpBind, false),
-    listener('submissions', 'smtp', DEV_MAIL.submissionBind, true),
-    listener('imaps', 'imap', DEV_MAIL.imapBind, true),
     JSON.stringify({
       '@type': 'upsert',
       object: 'MtaRoute',
@@ -129,8 +123,9 @@ export function devStalwartPlan(): string {
       issuerUrl: DEV_STALWART.issuerUrl,
       technicalDomain: DEV_STALWART.technicalDomain,
       httpBind: DEV_STALWART.httpBind,
+      mail: { binds: DEV_MAIL.binds },
     }).trimEnd(),
-    ...devMailPlan(),
+    ...devRelayPlan(),
     '',
   ].join('\n');
 }

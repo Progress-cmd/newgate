@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import type { StalwartTestServer } from './stalwart.ts';
 import type { TestIssuer } from './stalwart-issuer.ts';
 
@@ -24,7 +23,10 @@ export const COREDNS_IMAGE =
 export const MAILPIT_IMAGE =
   'axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d';
 
-/** Permissions mail que la tâche 5 donnera au rôle `user` (D-75 : ni POP3, ni Sieve, ni ACL IMAP). */
+/**
+ * Permissions mail du rôle `user` (plan.ndjson.tmpl, D-75) : ni POP3, ni Sieve, ni ACL IMAP, ni
+ * copie entre comptes (`jmapEmailCopy`).
+ */
 export const MAIL_PERMISSIONS = [
   'emailSend',
   'emailReceive',
@@ -44,7 +46,6 @@ export const MAIL_PERMISSIONS = [
   'jmapEmailCreate',
   'jmapEmailUpdate',
   'jmapEmailDestroy',
-  'jmapEmailCopy',
   'jmapEmailImport',
   'jmapEmailParse',
   'jmapSearchSnippetGet',
@@ -86,23 +87,6 @@ export const MAIL_APP_PERMISSIONS = [
   'emailSend',
   ...MAIL_PERMISSIONS.filter((p) => p.startsWith('imap')),
 ];
-
-/** Le rôle `user` du plan, augmenté des permissions mail. */
-export function mailRolePlan(): string {
-  const template = readFileSync(
-    new URL('../../../infra/stalwart/plan.ndjson.tmpl', import.meta.url),
-    'utf8',
-  );
-  const line = template.split('\n').find((l) => l.includes('"object":"Role"'));
-  if (!line) throw new Error('no Role in the plan');
-  const role = JSON.parse(line) as {
-    value: { 'role-user': { enabledPermissions: Record<string, boolean> } };
-  };
-  for (const permission of MAIL_PERMISSIONS) {
-    role.value['role-user'].enabledPermissions[permission] = true;
-  }
-  return JSON.stringify(role);
-}
 
 type MethodResponse = [string, Record<string, unknown>, string];
 

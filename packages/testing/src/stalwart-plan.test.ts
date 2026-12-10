@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { MAIL_PERMISSIONS } from './stalwart-mail.ts';
 import {
+  MAIL_MAX_MESSAGE_BYTES,
   recoveryAdminPassword,
   renderStalwartPlan,
+  SPAM_RULES_FILE_URL,
   type StalwartPlanValues,
 } from './stalwart-plan.ts';
 
@@ -110,6 +113,183 @@ describe('renderStalwartPlan with the versioned template (D-59, D-66)', () => {
 
   it('never grants the full scope, a tenant or a licence', () => {
     expect(plan).not.toMatch(/scope:full|Tenant|Enterprise|licen[cs]e/i);
+  });
+});
+
+describe('renderStalwartPlan with mail (D-74, D-75, D-78)', () => {
+  const mail = {
+    binds: {
+      smtp: '0.0.0.0:25',
+      submissions: '0.0.0.0:465',
+      submission: '0.0.0.0:587',
+      imaps: '0.0.0.0:993',
+    },
+    domains: ['example.org', 'ancien.example.org'],
+  };
+  const plan = renderStalwartPlan({ ...values, mail });
+  const expression = (object: string, property: string) =>
+    bodies(plan, object).find((body) => property in body)?.[property];
+
+  it('gives the user role the mail permissions, and never POP3, Sieve, IMAP ACL or a copy between accounts', () => {
+    const [role] = bodies(plan, 'Role');
+    const granted = Object.keys(role?.enabledPermissions ?? {});
+    for (const permission of MAIL_PERMISSIONS) expect(granted).toContain(permission);
+    expect(
+      granted.filter((p) =>
+        /^(pop3|sieve|manageSieve)|^imapAcl|^(jmap|dav).*Copy$|IdentitySet|Identity(Create|Update|Destroy)/i.test(
+          p,
+        ),
+      ),
+    ).toEqual([]);
+    expect(granted).not.toContain('jmapEmailSubmissionUpdate');
+    expect(granted).not.toContain('jmapEmailSubmissionDestroy');
+  });
+
+  it('listens on 25 (STARTTLS offered), 465 and 993 (implicit TLS) and 587 (STARTTLS), never 110, 143 or 4190', () => {
+    expect(bodies(plan, 'NetworkListener')).toEqual([
+      expect.objectContaining({
+        name: 'http',
+        protocol: 'http',
+        bind: { [values.httpBind]: true },
+      }),
+      expect.objectContaining({
+        name: 'smtp',
+        protocol: 'smtp',
+        bind: { '0.0.0.0:25': true },
+        useTls: true,
+        implicitTls: false,
+      }),
+      expect.objectContaining({
+        name: 'submissions',
+        protocol: 'smtp',
+        bind: { '0.0.0.0:465': true },
+        useTls: true,
+        implicitTls: true,
+      }),
+      expect.objectContaining({
+        name: 'submission',
+        protocol: 'smtp',
+        bind: { '0.0.0.0:587': true },
+        useTls: true,
+        implicitTls: false,
+      }),
+      expect.objectContaining({
+        name: 'imaps',
+        protocol: 'imap',
+        bind: { '0.0.0.0:993': true },
+        useTls: true,
+        implicitTls: true,
+      }),
+    ]);
+    expect(plan).not.toMatch(/:(110|143|4190)"|"protocol":"(pop3|manageSieve|lmtp)"/);
+  });
+
+  it('offers AUTH only after TLS, never on 25, and binds the envelope sender to the account', () => {
+    expect(expression('MtaStageAuth', 'saslMechanisms')).toEqual({
+      match: { 0: { if: 'local_port != 25 && is_tls', then: '[plain, login]' } },
+      else: 'false',
+    });
+    expect(expression('MtaStageAuth', 'require')).toEqual({ match: {}, else: 'local_port != 25' });
+    expect(expression('MtaStageAuth', 'mustMatchSender')).toEqual({ match: {}, else: 'true' });
+  });
+
+  it('relays for authenticated sessions only, never for an address, with at most 100 recipients', () => {
+    expect(expression('MtaStageRcpt', 'allowRelaying')).toEqual({
+      match: {},
+      else: '!is_empty(authenticated_as)',
+    });
+    expect(JSON.stringify(expression('MtaStageRcpt', 'allowRelaying'))).not.toMatch(
+      /remote_ip|local_ip/,
+    );
+    expect(expression('MtaStageRcpt', 'maxRecipients')).toEqual({ match: {}, else: '100' });
+  });
+
+  it('refuses, for an authenticated session, a From header other than the envelope sender', () => {
+    expect(expression('MtaStageData', 'script')).toEqual({
+      match: { 0: { if: '!is_empty(authenticated_as)', then: "'newgate-from-check'" } },
+      else: 'false',
+    });
+    const [script] = bodies(plan, 'SieveSystemScript');
+    expect(script).toMatchObject({ name: 'newgate-from-check', isActive: true });
+    expect(script?.contents).toMatch(/envelope :matches "from" "\*"/);
+    expect(script?.contents).toMatch(/reject "550 5\.7\.1 /);
+  });
+
+  it('turns VRFY and EXPN off for everyone', () => {
+    expect(expression('MtaExtensions', 'vrfy')).toEqual({ match: {}, else: 'false' });
+    expect(expression('MtaExtensions', 'expn')).toEqual({ match: {}, else: 'false' });
+  });
+
+  it('caps the message size at the highest entitlement', () => {
+    expect(MAIL_MAX_MESSAGE_BYTES).toBe(50 * 1024 * 1024);
+    expect(expression('MtaStageData', 'maxMessageSize')).toEqual({
+      match: {},
+      else: String(MAIL_MAX_MESSAGE_BYTES),
+    });
+    expect(bodies(plan, 'Email')).toContainEqual(
+      expect.objectContaining({ maxMessageSize: MAIL_MAX_MESSAGE_BYTES }),
+    );
+  });
+
+  it('checks SPF, DKIM and DMARC on the MX, and rejects a DMARC failure during the session', () => {
+    expect(expression('SenderAuth', 'dmarcVerify')).toEqual({
+      match: { 0: { if: 'local_port == 25', then: 'strict' } },
+      else: 'disable',
+    });
+    expect(expression('SenderAuth', 'spfFromVerify')).toEqual({
+      match: { 0: { if: 'local_port == 25', then: 'relaxed' } },
+      else: 'disable',
+    });
+    expect(expression('SenderAuth', 'dkimVerify')).toEqual({ match: {}, else: 'relaxed' });
+  });
+
+  it('filters spam with the rules of the image, without any HTTP list, and refuses dangerous attachments', () => {
+    expect(bodies(plan, 'SpamSettings')).toContainEqual(
+      expect.objectContaining({ enable: true, spamFilterRulesUrl: SPAM_RULES_FILE_URL }),
+    );
+    expect(SPAM_RULES_FILE_URL).toBe('file:///usr/share/stalwart/spam-filter-rules.json');
+    const lookups = bodies(plan, 'HttpLookup');
+    expect(lookups.map((l) => l.namespace).sort()).toEqual([
+      'stwt_disposable_domains',
+      'stwt_free_domains',
+      'stwt_openphish',
+      'stwt_phishtank',
+    ]);
+    for (const lookup of lookups) expect(lookup).toMatchObject({ enable: false });
+    const rejected = bodies(plan, 'SpamTag')
+      .filter((t) => t['@type'] === 'Reject')
+      .map((t) => t.tag);
+    expect(rejected).toEqual(
+      expect.arrayContaining([
+        'MIME_BAD_EXTENSION',
+        'MIME_DOUBLE_BAD_EXTENSION',
+        'MIME_BAD_EXT_WITH_BAD_UNICODE',
+      ]),
+    );
+  });
+
+  it('signs the mail domains with automatic DKIM, never the technical domain', () => {
+    const domains = bodies(plan, 'Domain');
+    expect(domains).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: values.technicalDomain,
+          dkimManagement: { '@type': 'Manual' },
+        }),
+        expect.objectContaining({ name: 'example.org', dkimManagement: { '@type': 'Automatic' } }),
+        expect.objectContaining({
+          name: 'ancien.example.org',
+          dkimManagement: { '@type': 'Automatic' },
+        }),
+      ]),
+    );
+    expect(domains).toHaveLength(3);
+  });
+
+  it('leaves the plan without mail listeners nor mail domains when mail is not given', () => {
+    const dav = renderStalwartPlan(values);
+    expect(bodies(dav, 'NetworkListener')).toHaveLength(1);
+    expect(bodies(dav, 'Domain')).toHaveLength(1);
   });
 });
 

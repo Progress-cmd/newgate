@@ -25,7 +25,6 @@ import {
   MAIL_APP_PERMISSIONS,
   MAIL_SCOPE,
   MAILPIT_IMAGE,
-  mailRolePlan,
 } from './stalwart-mail.ts';
 
 /*
@@ -54,7 +53,6 @@ beforeAll(async () => {
   server = await startStalwartTestServer({
     issuer,
     mail: true,
-    extraPlan: mailRolePlan(),
     files: [{ content: LOCAL_SPAM_RULES, target: SPAM_RULES_PATH }],
   });
 }, 300_000);
@@ -435,7 +433,7 @@ describe('fait 18 : identités et contrôle de l’expéditeur en JMAP', () => {
     expect(refused, result.text).toBe(true);
   });
 
-  it('does not check the From header: a forged From is delivered (fact)', async () => {
+  it('does not check the From header by itself: the plan script refuses a forged From in JMAP too (D-78)', async () => {
     const alice = newUser();
     const bob = newUser();
     const carol = newUser();
@@ -447,9 +445,10 @@ describe('fait 18 : identités et contrôle de l’expéditeur en JMAP', () => {
       to: carol.account,
       subject,
     });
-    expect(submission.created, text).toHaveProperty('s');
-    const delivered = await waitForMessage(carol.userId, subject);
-    expect(delivered?.from).toBe(bob.account);
+    // Sans le script (étape DATA du plan), Stalwart livre ce message (fait de la 1.2.4).
+    expect(submission.created, text).toBeUndefined();
+    expect((submission.notCreated as Record<string, unknown> | undefined)?.s, text).toBeDefined();
+    expect(await waitForMessage(carol.userId, subject, 2_000)).toBeUndefined();
   });
 });
 
@@ -469,7 +468,7 @@ describe('fait 19 : contrôle de l’expéditeur en SMTP authentifié', () => {
     expect(result.mailFrom?.code).toBeGreaterThanOrEqual(500);
   });
 
-  it('does not check the From header: a forged From is delivered (fact)', async () => {
+  it('does not check the From header by itself: the plan refuses a From other than the sender (D-78)', async () => {
     const alice = newUser();
     const bob = newUser();
     const carol = newUser();
@@ -477,7 +476,7 @@ describe('fait 19 : contrôle de l’expéditeur en SMTP authentifié', () => {
     await mailSession(carol.userId);
     const { secret } = await createAppPassword(alice.userId, MAIL_APP_PERMISSIONS);
     const subject = `From usurpé en SMTP ${randomUUID()}`;
-    const result = await submit({
+    const forged = await submit({
       user: alice.account,
       secret,
       mailFrom: alice.account,
@@ -485,8 +484,21 @@ describe('fait 19 : contrôle de l’expéditeur en SMTP authentifié', () => {
       rcpts: [carol.account],
       subject,
     });
-    expect(result.data?.code).toBe(250);
-    expect((await waitForMessage(carol.userId, subject))?.from).toBe(bob.account);
+    expect(forged.data?.code).toBe(550);
+    expect(forged.data?.text).toMatch(/5\.7\.1/);
+
+    const honest = `From conforme ${randomUUID()}`;
+    const kept = await submit({
+      user: alice.account,
+      secret,
+      mailFrom: alice.account,
+      headerFrom: alice.account.toUpperCase(),
+      rcpts: [carol.account],
+      subject: honest,
+    });
+    expect(kept.data?.code).toBe(250);
+    expect(await waitForMessage(carol.userId, honest)).toBeDefined();
+    expect(await waitForMessage(carol.userId, subject, 2_000)).toBeUndefined();
   });
 });
 

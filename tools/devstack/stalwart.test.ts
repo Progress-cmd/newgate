@@ -54,12 +54,14 @@ describe('devStalwartPlan', () => {
     expect(granted).toContain('authenticate');
     expect(granted).toContain('davCalPropFind');
     for (const permission of NEVER_GRANTED) expect(granted).not.toContain(permission);
-    expect(granted.filter((p) => /Acl$|Copy$|Lock$|Principal|Scheduling|davFile/.test(p))).toEqual(
-      [],
-    );
+    expect(
+      granted.filter((p) =>
+        /^(dav|jmap).*(Acl|Copy|Lock)$|^imapAcl|Principal|Scheduling|davFile/.test(p),
+      ),
+    ).toEqual([]);
   });
 
-  it('listens on the loopback only: HTTP, then SMTP, submission and IMAP in TLS, never POP3 or Sieve', () => {
+  it('listens on the loopback only: HTTP, then SMTP, submissions (465 and 587) and IMAP in TLS, never POP3 or Sieve', () => {
     expect(bodies('NetworkListener')).toEqual([
       expect.objectContaining({ protocol: 'http', bind: { '127.0.0.1:18090': true } }),
       expect.objectContaining({
@@ -74,6 +76,13 @@ describe('devStalwartPlan', () => {
         protocol: 'smtp',
         bind: { '127.0.0.1:1465': true },
         implicitTls: true,
+      }),
+      expect.objectContaining({
+        name: 'submission',
+        protocol: 'smtp',
+        bind: { '127.0.0.1:1587': true },
+        useTls: true,
+        implicitTls: false,
       }),
       expect.objectContaining({
         name: 'imaps',

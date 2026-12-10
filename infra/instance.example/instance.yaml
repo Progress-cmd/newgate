@@ -38,3 +38,20 @@ images:
   owner: example # propriétaire des images newgate-* signées par la CI
 
 sourceUrl: https://code.example.org/newgate # lien vers le code source (AGPL §13)
+
+# Mail (D-72 à D-74), facultatif : sans cette section, Stalwart ne sert que l'agenda et les contacts.
+# Adresses lisibles = alias des comptes, par nom d'utilisateur Keycloak ; chaque adresse sur un
+# domaine déclaré, unique sur l'instance. Changer de domaine : ajouter le nouveau en principal,
+# garder l'ancien en secondaire le temps de la transition.
+# mail:
+#   domains:
+#     primary: example.org
+#     secondary: [ancien.example.org]
+#   addresses:
+#     francis: [francis@example.org, contact@example.org]
+#   outbound:
+#     mode: direct # ou relay (TLS implicite, mot de passe dans le dossier de secrets) :
+#     # mode: relay
+#     # host: smtp.relais.example
+#     # port: 465
+#     # username: newgate

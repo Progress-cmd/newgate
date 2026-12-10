@@ -20,7 +20,6 @@ export {
 export {
   MAIL_APP_PERMISSIONS,
   MAIL_PERMISSIONS,
-  mailRolePlan,
   openMailAccount,
   type MailAccount,
 } from './stalwart-mail.ts';

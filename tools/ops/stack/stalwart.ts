@@ -53,10 +53,24 @@ export function stalwartConfig(): string {
  * En dev, core arrive par la boucle locale, déjà exemptée.
  */
 export function stalwartPlan(instance: Instance): string {
+  const mail = instance.mail;
   const plan = renderStalwartPlan({
     issuerUrl: ISSUER_URL,
     technicalDomain: instance.hosts.dav,
     httpBind: `0.0.0.0:${String(STALWART_PORT)}`,
+    ...(mail
+      ? {
+          mail: {
+            binds: {
+              smtp: '0.0.0.0:25',
+              submissions: '0.0.0.0:465',
+              submission: '0.0.0.0:587',
+              imaps: '0.0.0.0:993',
+            },
+            domains: [mail.domains.primary, ...mail.domains.secondary],
+          },
+        }
+      : {}),
   });
   const allowCore = {
     '@type': 'upsert',
@@ -69,7 +83,52 @@ export function stalwartPlan(instance: Instance): string {
       },
     },
   };
-  return `${plan.trimEnd()}\n${JSON.stringify(allowCore)}\n`;
+  const relay = mail?.outbound.mode === 'relay' ? relayPlan(mail.outbound) : [];
+  return `${[plan.trimEnd(), JSON.stringify(allowCore), ...relay].join('\n')}\n`;
+}
+
+/**
+ * Mot de passe du relais sortant, dans le conteneur : un fichier du dossier de secrets, monté par
+ * la stack de la PR D (D-73). Jamais dans instance.yaml ni dans le plan.
+ */
+export const MAIL_RELAY_SECRET_PATH = '/run/secrets/mail-relay';
+
+/** Relais sortant (D-73) : TLS implicite et authentification exigés ; tout le non-local y passe. */
+function relayPlan(relay: { host: string; port: number; username: string }): string[] {
+  return [
+    JSON.stringify({
+      '@type': 'upsert',
+      object: 'MtaRoute',
+      matchOn: ['name'],
+      value: {
+        'route-relay': {
+          '@type': 'Relay',
+          name: 'relay',
+          description: 'Relais sortant (instance.yaml, D-73)',
+          host: relay.host,
+          port: relay.port,
+          protocol: 'smtp',
+          implicitTls: true,
+          allowInvalidCerts: false,
+          auth: {
+            '@type': 'Basic',
+            username: relay.username,
+            secret: { '@type': 'File', filePath: MAIL_RELAY_SECRET_PATH },
+          },
+        },
+      },
+    }),
+    JSON.stringify({
+      '@type': 'update',
+      object: 'MtaOutboundStrategy',
+      value: {
+        route: {
+          match: { 0: { if: 'is_local_domain(rcpt_domain)', then: "'local'" } },
+          else: "'relay'",
+        },
+      },
+    }),
+  ];
 }
 
 /**
