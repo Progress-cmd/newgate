@@ -41,6 +41,8 @@ export class WireClient {
 
   /** Connexion en TLS implicite ; le certificat auto-signé de Stalwart est accepté. */
   static async tls(port: number): Promise<WireClient> {
+    // Boucle locale vers le Stalwart de test, qui n'a qu'un certificat auto-signé.
+    // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
     const socket = connectTls({ host: '127.0.0.1', port, rejectUnauthorized: false });
     await new Promise<void>((resolve, reject) => {
       socket.once('secureConnect', resolve);
