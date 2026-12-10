@@ -17,15 +17,28 @@ export interface ImageSpec {
   slow?: boolean;
 }
 
-const STALWART_VERSION_KEYS = ['STALWART_TAG', 'STALWART_COMMIT', 'CLI_TAG', 'CLI_COMMIT'] as const;
+const STALWART_VERSION_KEYS = [
+  'STALWART_TAG',
+  'STALWART_COMMIT',
+  'CLI_TAG',
+  'CLI_COMMIT',
+  'SPAM_RULES_TAG',
+  'SPAM_RULES_COMMIT',
+  'SPAM_RULES_GZ_SHA256',
+  'SPAM_RULES_SHA256',
+] as const;
 export type StalwartVersion = Record<(typeof STALWART_VERSION_KEYS)[number], string>;
 
-/** infra/stalwart/VERSION : `CLÉ=valeur` par ligne, étiquettes et commits amont épinglés (D-59). */
+/**
+ * infra/stalwart/VERSION : `CLÉ=valeur` par ligne, étiquettes et commits amont épinglés (D-59),
+ * et règles antispam publiées (F24) : étiquette, commit des licences, empreintes de l'archive et
+ * du JSON décompressé.
+ */
 export function parseStalwartVersion(text: string): StalwartVersion {
   const entries = new Map<string, string>();
   for (const line of text.split('\n')) {
     if (line.trim() === '') continue;
-    const match = /^([A-Z_]+)=(\S+)$/.exec(line);
+    const match = /^([A-Z][A-Z0-9_]*)=(\S+)$/.exec(line);
     if (match?.[1] === undefined || match[2] === undefined) {
       throw new Error(`infra/stalwart/VERSION : ligne invalide ${JSON.stringify(line)}`);
     }
@@ -37,7 +50,11 @@ export function parseStalwartVersion(text: string): StalwartVersion {
   const version = {} as StalwartVersion;
   for (const key of STALWART_VERSION_KEYS) {
     const value = entries.get(key);
-    const pattern = key.endsWith('_COMMIT') ? /^[0-9a-f]{40}$/ : /^v\d+\.\d+\.\d+$/;
+    const pattern = key.endsWith('_COMMIT')
+      ? /^[0-9a-f]{40}$/
+      : key.endsWith('_SHA256')
+        ? /^[0-9a-f]{64}$/
+        : /^v\d+\.\d+\.\d+$/;
     if (value === undefined || !pattern.test(value)) {
       throw new Error(`infra/stalwart/VERSION : ${key} absente ou invalide`);
     }
@@ -50,7 +67,13 @@ function stalwartBuildArgs(): Record<string, string> {
   const version = parseStalwartVersion(
     readFileSync(join(ROOT, 'infra', 'stalwart', 'VERSION'), 'utf8'),
   );
-  return { STALWART_COMMIT: version.STALWART_COMMIT, CLI_COMMIT: version.CLI_COMMIT };
+  return {
+    STALWART_COMMIT: version.STALWART_COMMIT,
+    CLI_COMMIT: version.CLI_COMMIT,
+    SPAM_RULES_TAG: version.SPAM_RULES_TAG,
+    SPAM_RULES_COMMIT: version.SPAM_RULES_COMMIT,
+    SPAM_RULES_GZ_SHA256: version.SPAM_RULES_GZ_SHA256,
+  };
 }
 
 export const IMAGES: readonly ImageSpec[] = [

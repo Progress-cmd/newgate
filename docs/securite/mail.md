@@ -1,0 +1,128 @@
+# Sécurité du mail (Stalwart, webmail)
+
+> Phase 2.2 (`modules/mail`, nouveau `modules/email`, image `newgate-stalwart`, hôtes `content` et `autoconfig`, ports 25, 465, 587, 993). Décisions D-22, D-27, D-46, D-59 à D-80. Faits de Stalwart : `docs/notes/stalwart-1.2.md` (faits 15 à 25 établis en tâche 2 du plan). Modèle STRIDE rédigé avant le code à partir du cadrage de l'agent `securite` (2026-12-10, `docs/notes/cadrage-2.2-mail.md`). Mise à jour : 2026-12-10.
+
+## Verdict sur le plan
+
+**OK avec réserves.** Les trois points bloquants du cadrage sont tranchés : exposition et sorties (D-72, D-73), isolation du rendu HTML par une origine dédiée (D-77), façade REST plutôt qu'un passe-plat JMAP (D-76). Réserves :
+
+- **Plafonds d'envoi** : leur mécanisme hors Enterprise n'est pas encore établi (fait 21). Sans lui, un mot de passe d'application volé envoie sans limite en SMTP. Acceptable pour l'instance personnelle, bloquant pour le SaaS.
+- **Usurpation en SMTP** : dépend du fait 19 (`must-match-sender` ou équivalent).
+- **Cycle de vie** : la désactivation dans Keycloak ne coupe pas encore IMAP et SMTP. Préalable à tout utilisateur tiers (déjà noté pour le DAV).
+
+## Ce qu'on protège
+
+- **Le contenu des boîtes** : messages, pièces jointes, dossiers, drapeaux, adresses de correspondants. Données personnelles au sens du RGPD, souvent sensibles.
+- **L'identité d'envoi** : les domaines de l'instance et leurs clés DKIM. Un message signé par notre DKIM engage le domaine ; une usurpation détruit la réputation de l'IP et du domaine.
+- **L'origine de l'appli** : aucun contenu de message ne doit s'y exécuter, ni y lire les jetons (en mémoire, D-38).
+- **L'adresse IP et la vie privée du lecteur** : pas de requête vers l'expéditeur à la lecture (images, CSS, préchargements) sans son accord.
+- **Les secrets** : clés DKIM, mots de passe d'application « mail », clé ES256 de l'émetteur (inchangée), administrateur éphémère.
+- **La disponibilité et la réputation** : pas de relais ouvert, pas d'envoi massif, pas de rebonds vers des tiers.
+
+## Acteurs
+
+- **Francis**, utilisateur légitime : navigateur, Gmail pour Android, Outlook mobile, Thunderbird.
+- **Bob** (autre tenant) et **Carol** (même tenant) : authentifiés, curieux ou malveillants.
+- **Expéditeur externe malveillant** : HTML piégé, pièces jointes dangereuses, usurpation de notre domaine, spam.
+- **Voleur d'un mot de passe d'application** : appareil perdu, client compromis.
+- **Internet** (après D-72) : balayage des ports, force brute sur IMAP et SMTP, en-têtes PROXY forgés.
+- **Domaine piège** : MX vers une adresse interne (SSRF).
+
+```
+ Navigateur (SPA)          Gmail, Outlook, Thunderbird        Internet (MTA)
+    | HTTPS app/api            | 993, 465, 587                    | 25
+    |  + iframe content        |                                  |
+ ===|======== Traefik : HTTP (app, content, autoconfig) ; TCP + PROXY v2 (mail) ======
+    v                          v                                  v
+  core ── groupware (JMAP, jeton dérivé `mail`) ──> Stalwart ── mail-out ──> Unbound, MTA distants
+  (email : façade, assainissement,                    (IMAP, SMTP, DKIM, antispam)
+   tickets de l'origine de contenu)
+```
+
+## F1 : webmail → `core`
+
+| | Menace | Parade | Preuve |
+|---|---|---|---|
+| S | Appel avec le jeton d'un autre tenant, ou identifiant d'un autre compte | `ctx` vient du jeton ; `accountId` posé par `mail` ; Bob et Carol → 404 au même corps qu'un identifiant inexistant | Tâche 11 : `isolation.int.test.ts` du module `email` |
+| S | Envoi « en tant que » une autre adresse | `From` construit par `core` depuis une identité du compte (alias compris) ; enveloppe contrôlée par Stalwart (fait 18) | Tâche 11 : identité étrangère → `/problems/forbidden-sender` |
+| T | Réponse ou transfert qui injecte du HTML cité dans l'origine de l'appli | Rédaction en texte brut en 2.2 ; plus tard, HTML régénéré depuis le modèle de l'éditeur, jamais collé (D-76) | Tâche 13 : message cité affiché comme texte |
+| I | Objet, adresse ou corps dans les journaux | Redaction dans `core` ; outbox sans contenu (D-31) | Tâche 10 : marqueurs absents des journaux |
+| D | Envois en rafale par le webmail | Limitation par utilisateur (D-51) et plafonds de D-78 | Tâche 8 |
+
+## F2 : `core` → Stalwart (JMAP Mail)
+
+| | Menace | Parade | Preuve |
+|---|---|---|---|
+| E | Appel JMAP qui atteint un autre compte par une référence (`#accountId`, `#fromAccountId`, `#toAccountId`) ou un `blobId` étranger | Garde `mail` en liste fermée de méthodes et d'arguments ; références refusées ; blobs du seul compte | Tâche 7 : appels refusés avant l'envoi |
+| E | Partage d'une boîte (`Mailbox/set shareWith`, `SETACL`) | Permissions ACL retirées du rôle `user` ; garde | Tâche 7 : `SETACL` → `NO` ; `shareWith` refusé |
+| I | Téléchargement d'une pièce d'un autre compte | `downloadBlob` sur le compte du jeton seulement | Tâche 11 |
+
+## F3 : clients IMAP et SMTP → Stalwart
+
+| | Menace | Parade | Preuve |
+|---|---|---|---|
+| S | Mot de passe Keycloak ou jeton Keycloak (`OAUTHBEARER`) sur IMAP ou SMTP | Seuls les mots de passe d'application ouvrent IMAP et SMTP | Tâche 7 |
+| S | Mot de passe DAV de la 2.1 qui ouvre le mail | Profils séparés (D-75) | Tâche 7 : IMAP `NO`, SMTP AUTH refusé |
+| S | Force brute | Bannissement par IP réelle (PROXY v2, confiance limitée à Traefik en /32) ; mots de passe longs tirés par Stalwart | Tâche 15 : IP réelle vue ; en-tête PROXY d'un voisin ignoré |
+| S | Usurpation de l'expéditeur en SMTP authentifié | `must-match-sender` ou équivalent (fait 19) | Tâche 9 : `MAIL FROM` ou `From` de Bob → refusé, file vide |
+| E | Mot de passe volé utilisé pour JMAP, Sieve (redirection cachée) ou POP3 | Ni JMAP, ni Sieve, ni POP3 pour un mot de passe d'application (D-75) | Tâche 7 |
+| R | Révocation sans effet sur une session ouverte | Révocation qui ferme les sessions `IDLE` (fait 20) | Tâche 7 |
+| I | Authentification en clair | 465 et 993 en TLS implicite ; 587 exige STARTTLS avant AUTH ; ni 110, ni 143 | Tâche 9 : AUTH sans TLS → refusé |
+| D | Envoi massif avec un mot de passe volé | Plafonds par compte en destinataires et par message, appliqués dans Stalwart (D-78, fait 21) | Tâche 8 |
+
+## F4 : SMTP entre serveurs
+
+| | Menace | Parade | Preuve |
+|---|---|---|---|
+| S | Relais ouvert | Aucun `allowRelaying` ; la confiance PROXY n'est pas une confiance de relais | Tâche 9 : port 25 sans AUTH, `RCPT` externe → `550` |
+| S | Message externe qui prétend venir de notre domaine | SPF, DKIM, DMARC vérifiés, rejet pendant la session | Tâche 9 → `5xx` |
+| I | Rebonds vers des adresses usurpées (backscatter) | Destinataire inconnu rejeté au `RCPT` ; aucun rebond après acceptation pour un refus de contenu | Tâche 9 : aucun rebond |
+| T | Rétrogradation TLS en sortie | MTA-STS et DANE appliqués quand le destinataire les publie ; résolveur validant DNSSEC (Unbound) | Tâche 15 |
+| E | SSRF : MX vers `127.0.0.1`, un réseau privé ou `groupware` | Livraison refusée vers les adresses privées et réservées (fait 22) ; réseau `mail-out` sans voisin | Tâche 9 : rien livré, aucune connexion vue par le témoin |
+| D | Messages énormes ou imbriqués | Taille, nombre de parties et profondeur MIME plafonnés | Tâche 5 |
+| I | Code téléchargé à l'exécution (règles antispam, ASN) | Règles épinglées dans l'image ; ASN désactivé ; sortie limitée (D-73) | Tâches 2 (fait 24) et 3 |
+
+Entrée : TLS opportuniste (un MX public ne peut pas l'exiger, RFC 3207). Pièces jointes dangereuses : extensions refusées ; pas d'antivirus en 2.2.
+
+## F5 : affichage des messages
+
+| | Menace | Parade | Preuve |
+|---|---|---|---|
+| E | Script dans un message (XSS, mXSS) qui atteint l'appli | Origine de contenu distincte ; iframe `sandbox` sans `allow-scripts` ni `allow-same-origin` ; CSP `sandbox` et `default-src 'none'` sur l'origine de contenu ; assainissement serveur par DOMPurify sur jsdom | Tâche 12 : corpus de vecteurs ; tâche 13 : E2E, aucun script exécuté |
+| I | Pistage à la lecture (`<img>`, `background:url`, `@import`, `dns-prefetch`, `meta refresh`, `ping`) | Images distantes bloquées (`img-src data:`) ; CSS analysé sans `url()` ni `@import` ; balises et attributs interdits | Tâche 12 : zéro requête vers un témoin sans opt-in |
+| I | Opt-in des images qui fuit cookies ou `Referer` | Chargement direct sur l'origine de contenu, `Referrer-Policy: no-referrer`, aucun cookie sur cette origine | Tâche 12 |
+| S | Hameçonnage par nom affiché ou domaine international trompeur | Adresse réelle affichée à côté du nom ; punycode quand le domaine est trompeur ; bandeau si l'authentification a échoué | Tâche 13 |
+| T | `cid:` qui désigne la partie d'un autre message | Réécriture vers une partie du même message, ticket lié à la partie | Tâche 12 |
+| E | Pièce jointe HTML ou SVG ouverte dans une origine sensible | Servie par l'origine de contenu, `attachment`, `application/octet-stream`, `nosniff`, `CSP: sandbox` ; images raster seules en ligne | Tâche 12 |
+| D | Assainissement qui bloque `core` (message énorme, imbrication) | `worker_thread` borné (2 s, 64 Mio) ; texte seul au-delà de 2 Mio | Tâche 12 : réponse en moins de 5 s |
+| S | Ticket rejoué par un autre utilisateur | Ticket de 5 min lié à l'utilisateur, au message et à la partie (D-46) | Tâche 12 : autre utilisateur ou expiré → 404 |
+
+Tous les dossiers sont non fiables, Brouillons et Envoyés compris : un `APPEND` IMAP y dépose n'importe quoi.
+
+## Isolation multi-tenant : synthèse
+
+Stalwart n'a pas de tenants : domaines, alias et ACL sont globaux. L'isolation repose sur :
+1. des adresses attribuées seulement par le plan (mode récupération), uniques sur l'instance, jamais par `core` ni par l'utilisateur (D-74) ;
+2. `Identity` limitée aux adresses du compte, `From` imposé par `core`, enveloppe contrôlée par Stalwart ;
+3. ni ACL IMAP, ni `shareWith`, ni espace partagé ;
+4. la garde JMAP de `mail` (liste fermée, références refusées) ;
+5. une suite d'isolation rejouée à chaque montée de version de Stalwart (D-79).
+
+## Risques résiduels acceptés
+
+| Risque | Justification | Jusqu'à quand |
+|---|---|---|
+| TLS opportuniste en entrée sur le port 25 | Imposé par l'interopérabilité (RFC 3207) | Permanent |
+| Pas d'antivirus | ClamAV coûte environ 1,2 Gio et une sortie réseau de plus ; extensions dangereuses refusées | Avant tout utilisateur tiers |
+| Opt-in des images : l'expéditeur voit l'IP du lecteur | Choix explicite par message, sans cookie ni `Referer` ; proxy d'images au backlog | Proxy d'images |
+| Enveloppes gardées dans les journaux de Stalwart | Nécessaires au diagnostic ; durée courte à fixer avec `juridique` | Revue `juridique` de la PR D |
+
+## Points ouverts
+
+| # | Point | Gravité | Traitement prévu |
+|---|---|---|---|
+| M1 | Plafonds d'envoi par compte hors Enterprise (fait 21) | Élevé (SaaS), moyen (instance) | Tâche 8, avec repli |
+| M2 | `must-match-sender` en SMTP (fait 19) | Élevé | Tâches 2 et 9 |
+| M3 | Désactivation dans Keycloak sans effet sur IMAP et SMTP | Élevé (tiers) | Préalable à tout utilisateur tiers |
+| M4 | Rotation des clés DKIM : procédure seulement (pas de gestion DNS automatique) | Moyen | Runbook de la PR D |
+| M5 | Date de dernière utilisation des mots de passe d'application (D-62), absente du code | Moyen | Selon ce que Stalwart expose (tâche 7) |

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   checkConfigErrorExit,
@@ -6,6 +7,7 @@ import {
   checkRefusedStart,
   checkRuntimeConfig,
   checkNoEnterpriseCode,
+  checkSpamRules,
   checkStalwartVersion,
 } from './checks.ts';
 
@@ -270,5 +272,19 @@ describe('checkStalwartVersion', () => {
       false,
     );
     expect(checkStalwartVersion({ status: 1, output: '' }, 'v1.2.4').ok).toBe(false);
+  });
+});
+
+describe('checkSpamRules', () => {
+  const rules = JSON.stringify({ SpamRule: [], SpamTag: [], HttpLookup: [] });
+  const digest = createHash('sha256').update(rules).digest('hex');
+
+  it('accepts the rules file whose digest is the pinned one', () => {
+    expect(checkSpamRules(Buffer.from(rules), digest).ok).toBe(true);
+  });
+
+  it('rejects a missing file or another digest', () => {
+    expect(checkSpamRules(null, digest).ok).toBe(false);
+    expect(checkSpamRules(Buffer.from(`${rules} `), digest).ok).toBe(false);
   });
 });

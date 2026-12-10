@@ -18,7 +18,7 @@ Décision D-56 (2026-12-08) : poser d'abord **la base de chaque appli**, puis re
 | # | Sous-plan | Livrable testable | Plan |
 |---|---|---|---|
 | 2.1 | **Agenda et contacts de base**. Stalwart compilé par NewGate (sans Enterprise) dans la pile de dev, la stack d'instance et la sauvegarde. Agenda et carnet par défaut. Appli « Agenda » : vues mois, semaine et jour ; événements simples ; fuseaux et heure d'été ; récurrences créées ailleurs, en lecture seule. Appli « Contacts » : liste, recherche, fiche, édition. Imports `.ics` et `.vcf`. Mots de passe d'application. Découverte `.well-known` pour DAVx⁵, iOS et Thunderbird | E2E Playwright (agenda, contacts, imports, mots de passe d'application ; Bob → 404). `pnpm dav:sync` : client DAV indépendant en CI. `ops:rehearse` restaure agendas et carnets à l'identique. Le téléphone de Francis synchronise | [2026-12-08-phase-2.1-agenda-contacts.md](2026-12-08-phase-2.1-agenda-contacts.md) |
-| 2.2 | **Mail de base** *(à cadrer)*. Boîtes et domaine personnel dans `mail` (SPF, DKIM, DMARC, MTA-STS). Webmail JMAP : lire, rédiger, répondre, transférer, pièces jointes, dossiers standards. IMAP et SMTP pour Thunderbird et le téléphone, avec les mots de passe d'application de la 2.1. Chemin entrant et relais sortant compatibles avec D-49 | E2E : Alice écrit à Bob (autre tenant) et à une boîte externe, Bob répond, la pièce jointe a le même SHA-256. Thunderbird voit les mêmes messages en IMAP. DKIM, SPF et DMARC sont valides à la réception | à écrire |
+| 2.2 | **Mail de base**. Boîtes et domaine personnel dans `mail` (SPF, DKIM, DMARC, MTA-STS). Webmail JMAP : lire, rédiger, répondre, transférer, pièces jointes, dossiers standards. IMAP et SMTP pour Thunderbird et le téléphone, avec les mots de passe d'application de la 2.1. Chemin entrant et relais sortant compatibles avec D-49 | E2E : Alice écrit à Bob (autre tenant) et à une boîte externe, Bob répond, la pièce jointe a le même SHA-256. Thunderbird voit les mêmes messages en IMAP. DKIM, SPF et DMARC sont valides à la réception | [2026-12-10-phase-2.2-mail.md](2026-12-10-phase-2.2-mail.md) |
 | 2.3 | **Édition Office de base** *(à cadrer)*. Moteur par défaut de D-08 (Collabora, sans le banc 1.4). Hôte WOPI dans `drive` (`CheckFileInfo`, `GetFile`, `PutFile`, verrous, clés de preuve). Création d'un document vierge. Version précédente conservée à chaque enregistrement (noyau de la 1.5). Reprend la 1.6, sans co-édition | E2E : Alice crée un DOCX, le modifie, l'enregistre, le retélécharge et restaure la version précédente. Même parcours en XLSX et PPTX. Validateur WOPI officiel vert | à écrire |
 
 ## Critères de compatibilité et de sécurité (D-27)
@@ -26,12 +26,13 @@ Décision D-56 (2026-12-08) : poser d'abord **la base de chaque appli**, puis re
 | # | Compatibilité | Sécurité |
 |---|---|---|
 | 2.1 | DAVx⁵, iOS et Thunderbird découvrent et synchronisent sans saisir de chemin. Propriétés inconnues conservées après une modification dans le web. Fuseaux IANA et Windows, heure d'été et journées entières justes partout. Imports Google, Outlook, Apple et Thunderbird (`.ics`), Android, Google et iCloud (`.vcf` 2.1, 3.0 et 4.0) | Isolation : autre tenant et autre membre → 404 dans l'API, 403 ou 404 en DAV. Mots de passe d'application révocables immédiatement et limités au DAV. Administration de Stalwart non exposée. Aucun envoi iTIP. Contenus affichés comme du texte, aucune URL récupérée. Imports plafonnés. Aucune donnée personnelle dans les journaux |
-| 2.2 | Thunderbird, Gmail mobile, iOS Mail et Outlook en IMAP/SMTP. Messages lisibles par Outlook et Gmail. Pièces jointes intactes | SPF, DKIM, DMARC. HTML des messages assaini et isolé (CSP, iframe sandbox), images distantes bloquées par défaut. Plafonds d'envoi par droit d'usage (D-22). Aucune transmission sans TLS |
+| 2.2 | Gmail pour Android, Outlook mobile et Thunderbird en IMAP/SMTP (D-79 ; iOS Mail au retour). Messages lisibles par Outlook et Gmail, fils conservés. Pièces jointes intactes (même SHA-256) | SPF, DKIM, DMARC. HTML des messages assaini et isolé sur une origine dédiée (D-77), images distantes bloquées par défaut. Plafonds d'envoi par droit d'usage (D-22, D-78), y compris en SMTP. TLS imposé aux clients ; entre serveurs, opportuniste en entrée, MTA-STS et DANE en sortie quand le destinataire les publie (D-78) |
 | 2.3 | Fichier enregistré dans son format d'origine (D-28) et rouvert sans perte dans Microsoft Office (vérification manuelle avant le banc 1.4). Validateur WOPI vert | Jeton WOPI court, lié au fichier, à l'utilisateur et au droit. Clés de preuve vérifiées. Le moteur n'accède ni à S3 ni à Postgres. CSP de l'iframe testée en E2E. Version précédente toujours restaurable |
 
 ## Risques de la tournée
 
-- **2.2, exposition** : une boîte mail principale exige un SMTP entrant joignable depuis Internet (port 25), ce que D-49 exclut (Netbird seul). Une IP résidentielle a mauvaise réputation, et le port 25 sortant est souvent bloqué par le FAI. Une décision d'exposition (relais entrant et sortant) est nécessaire avant le plan de la 2.2.
+- **2.2, exposition** : une boîte mail principale exige un SMTP entrant joignable depuis Internet (port 25), ce que D-49 excluait. Tranché par D-72 et D-73 (VPS public, sortie réservée à Stalwart) ; la 2.2 se construit en dev en attendant le VPS (PR D).
+- **Bases non validées** : la 2.1 et la 2.2 ne tournent pas encore sur une instance (pas de serveur). Écart à D-56 accepté par Francis (2026-12-10) ; la 2.3 n'est lancée qu'après la mise en service des deux.
 - **2.2, invitations** : la planification CalDAV (RFC 6638) est coupée en 2.1. Elle ne sera rallumée qu'avec un cadrage iTIP, pour qu'aucune invitation ne parte par surprise.
 - **2.3** : sans le banc 1.4, D-08 reste « Proposée », et la licence de Collabora CODE n'est pas instruite pour le SaaS (acceptable pour l'instance personnelle).
 - **Netbird sur le téléphone** : la synchronisation ne marche que VPN actif. La batterie et la synchronisation en arrière-plan sont à observer dès la recette de la 2.1.
@@ -135,3 +136,25 @@ Mesurés par requête sur l'instance, sans télémétrie tierce.
 - **Fiabilité** : date de dernière utilisation du mot de passe d'application du téléphone. Cible : moins de 24 h, chaque jour.
 - **Bascule** : plus aucun événement créé dans Google Agenda après la date de bascule.
 - **Migration** : 100 % des éléments importés, ou refus expliqués dans le bilan.
+
+## User stories de la sous-phase 2.2
+
+Rapport de l'agent `produit` (2026-12-10), détaillé dans `docs/notes/cadrage-2.2-mail.md` ; « Bob → 404 » : Bob (autre tenant) et Carol (même tenant) reçoivent 404.
+
+- **US-2.2.1 Mon adresse et mon domaine** : domaine et alias dans `instance.yaml`, changement de domaine possible ; `core admin mail-dns` donne les enregistrements à publier ; clé DKIM hors Git.
+- **US-2.2.2 Dossiers et liste** : six dossiers standards reconnus par les clients ; liste paginée, non-lus, lu/non lu. Bob → 404.
+- **US-2.2.3 Lire sans danger** : HTML assaini et isolé, images distantes bloquées (affichage par message), adresse réelle de l'expéditeur visible.
+- **US-2.2.4 Rédiger et envoyer** : texte brut, brouillon, copie dans Envoyés ; `From` imposé au compte (alias compris), en web comme en SMTP.
+- **US-2.2.5 Répondre, répondre à tous, transférer** : fils conservés chez Gmail et Outlook ; transfert avec pièces jointes.
+- **US-2.2.6 Pièces jointes** : même SHA-256 ; taille plafonnée par droit d'usage ; téléchargement sûr.
+- **US-2.2.7 Déplacer, supprimer, indésirable**.
+- **US-2.2.8 Thunderbird et téléphone** : mots de passe d'application « mail » révocables ; IMAP 993, soumission 465 ; autoconfiguration ; connexion avec l'adresse lisible.
+- **US-2.2.9 Échanger avec l'extérieur** : MX, relais optionnel, DKIM/SPF/DMARC alignés, pas de relais ouvert, plafonds, antispam.
+- **US-2.2.10 Sauvegarde et restauration** : messages, dossiers, drapeaux et clé DKIM restaurés à l'identique.
+- **US-2.2.11 Migration** : procédure Thunderbird depuis Gmail et Outlook, bascule du MX.
+
+## Indicateurs d'usage de la 2.2
+
+- **Principal** : jours par semaine avec au moins un message envoyé depuis une adresse NewGate, quel que soit le client. Cible : au moins 5 sur 7, pendant 4 semaines.
+- **Bascule** : 100 % du courrier entrant arrive par le MX de NewGate ; plus aucun envoi depuis les anciennes boîtes après la date de bascule.
+- **Fiabilité** : aucun message en file depuis plus d'1 h ; DMARC `pass` dans les rapports de Google et de Microsoft.
