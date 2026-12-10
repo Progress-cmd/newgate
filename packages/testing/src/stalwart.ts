@@ -2,7 +2,13 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import pg from 'pg';
-import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
+import {
+  GenericContainer,
+  Network,
+  type StartedNetwork,
+  type StartedTestContainer,
+  Wait,
+} from 'testcontainers';
 import { startPostgres, type TestPostgres } from './postgres.ts';
 import type { TestIssuer } from './stalwart-issuer.ts';
 import { renderStalwartPlan } from './stalwart-plan.ts';
@@ -33,7 +39,66 @@ export interface StalwartTestServer {
   containerId: string;
   /** Redémarre Stalwart (mêmes base et configuration) et attend qu'il réponde. */
   restart(): Promise<void>;
+  /**
+   * Applique un plan NDJSON comme en production : arrêt, mode récupération, `stalwart-cli apply`,
+   * puis redémarrage normal (mêmes ports).
+   */
+  applyPlan(ndjson: string): Promise<void>;
+  /**
+   * Arrête Stalwart, le relance en mode récupération et donne la main à `work` avec
+   * l'administrateur de récupération, puis redémarre en mode normal.
+   */
+  withRecovery<T>(work: (admin: RecoveryAdmin) => Promise<T>): Promise<T>;
+  /** Journal complet du conteneur en cours (depuis son dernier démarrage). */
+  logs(): string;
   stop(): Promise<void>;
+}
+
+/** Administrateur du mode récupération (D-66) : JMAP d'administration et `stalwart-cli apply`. */
+export interface RecoveryAdmin {
+  jmap(
+    using: string[],
+    methodCalls: unknown[],
+  ): Promise<[string, Record<string, unknown>, string][]>;
+  /** Compte de l'administrateur, pour les méthodes `x:*`. */
+  accountId: string;
+  apply(ndjson: string): Promise<void>;
+}
+
+/** Écoutes mail du serveur de test (`mail: true`), publiées sur 127.0.0.1. */
+export interface StalwartMailPorts {
+  /** SMTP d'entrée (le 25 de production), sans TLS implicite. */
+  smtpPort: number;
+  /** Soumission en TLS implicite (le 465), certificat auto-signé de Stalwart. */
+  submissionPort: number;
+  /** IMAP en TLS implicite (le 993), certificat auto-signé de Stalwart. */
+  imapPort: number;
+  /** Port de l'hôte publié pour un port du conteneur (`extraPorts`). */
+  hostPort(containerPort: number): number;
+  /** Réseau Docker du serveur, pour y ajouter des voisins (DNS, puits SMTP). */
+  network: StartedNetwork;
+}
+
+export interface StalwartTestServerOptions {
+  /**
+   * Seule l'URL compte : l'émetteur peut ne pas encore écouter (fait 10). En mode `mail`, ses
+   * documents sont servis dans le réseau Docker des tests à l'hôte de son URL (port 80).
+   */
+  issuer: Pick<TestIssuer, 'url'> & Partial<Pick<TestIssuer, 'documents'>>;
+  image?: string;
+  /**
+   * Ouvre en plus les écoutes SMTP (25), soumission (465) et IMAP (993). Stalwart tourne alors
+   * sur le réseau bridge de Docker, avec ses vrais ports (ses réglages par défaut testent
+   * `local_port == 25`), publiés sur des ports libres de l'hôte. Postgres et l'émetteur sont
+   * dans le même réseau Docker : `createTestIssuer({ publicUrl: MAIL_TEST_ISSUER_URL })`.
+   */
+  mail?: boolean;
+  /** Lignes NDJSON ajoutées au plan rendu, pour les faits qui éprouvent un réglage. */
+  extraPlan?: string;
+  /** Mode `mail` : ports du conteneur publiés en plus (écoutes ajoutées par `extraPlan`). */
+  extraPorts?: number[];
+  /** Fichiers copiés dans chaque conteneur Stalwart (règles antispam locales, par exemple). */
+  files?: ContainerFile[];
 }
 
 const DB_PASSWORD = 'dev-stalwart-test-db';
@@ -64,9 +129,10 @@ async function createStalwartDatabase(postgres: TestPostgres): Promise<void> {
 }
 
 /** Dernières lignes du journal (le flux de testcontainers suit le conteneur et ne finit pas). */
-function containerLogs(container: StartedTestContainer): string {
-  const result = spawnSync('docker', ['logs', '--tail', '80', container.getId()], {
+function containerLogs(container: StartedTestContainer, tail = '80'): string {
+  const result = spawnSync('docker', ['logs', '--tail', tail, container.getId()], {
     encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
   });
   return `${result.stdout}${result.stderr}`;
 }
@@ -85,17 +151,163 @@ async function waitForHealth(baseUrl: string, container: StartedTestContainer): 
   throw new Error(`Stalwart is not healthy after 60 s:\n${containerLogs(container)}`);
 }
 
+/** Ports de Stalwart dans son conteneur, en mode `mail` (réseau bridge). */
+const CONTAINER_PORT = { http: 8080, recovery: 8081, smtp: 25, submission: 465, imap: 993 };
+
+/** Écoutes mail ajoutées au plan, sur les ports de production dans le conteneur. */
+function mailListeners(): string {
+  const listener = (name: string, protocol: string, port: number, implicitTls: boolean) =>
+    JSON.stringify({
+      '@type': 'upsert',
+      object: 'NetworkListener',
+      matchOn: ['name'],
+      value: {
+        [name]: {
+          name,
+          protocol,
+          bind: { [`0.0.0.0:${String(port)}`]: true },
+          useTls: implicitTls,
+          implicitTls,
+        },
+      },
+    });
+  return [
+    listener('smtp', 'smtp', CONTAINER_PORT.smtp, false),
+    listener('submissions', 'smtp', CONTAINER_PORT.submission, true),
+    listener('imaps', 'imap', CONTAINER_PORT.imap, true),
+  ].join('\n');
+}
+
+/** URL de l'émetteur de test en mode `mail`, servie par un conteneur du réseau des tests. */
+export const MAIL_TEST_ISSUER_URL = 'http://issuer.newgate.test';
+
+/** Serveur de fichiers de l'émetteur (même image que la pile de dev). */
+const CADDY_IMAGE = 'caddy:2.11.9-alpine';
+
+/**
+ * Réseau du serveur de test. Sans `mail` : réseau de l'hôte, ports libres (agenda et contacts).
+ * Avec `mail` : réseau Docker dédié (le pare-feu de l'hôte peut refuser ce qui vient des
+ * conteneurs), vrais ports dans le conteneur, publiés sur des ports libres de l'hôte.
+ */
+interface Placement {
+  postgres: TestPostgres;
+  httpBind: string;
+  /** Postgres vu de Stalwart. */
+  pgHost: string;
+  pgPort: number;
+  /** Port de récupération vu de l'hôte, et réglage du conteneur. */
+  recoveryHostPort: number;
+  recoveryBind: string;
+  recoveryPort: number;
+  /** Réseau et ports publiés d'un conteneur Stalwart. */
+  network(container: GenericContainer): GenericContainer;
+  httpHostPort: number;
+  mail?: StalwartMailPorts;
+}
+
+async function placement(
+  opts: StalwartTestServerOptions,
+  cleanups: (() => Promise<unknown>)[],
+): Promise<Placement> {
+  if (!opts.mail) {
+    const postgres = await startPostgres();
+    cleanups.push(() => postgres.stop());
+    const pgUrl = new URL(postgres.adminUrl);
+    const [httpPort, recoveryPort] = [await freePort(), await freePort()];
+    return {
+      postgres,
+      httpBind: `127.0.0.1:${String(httpPort)}`,
+      pgHost: pgUrl.hostname,
+      pgPort: Number(pgUrl.port),
+      recoveryHostPort: recoveryPort,
+      recoveryBind: '127.0.0.1',
+      recoveryPort,
+      network: (container) => container.withNetworkMode('host'),
+      httpHostPort: httpPort,
+    };
+  }
+
+  const documents = opts.issuer.documents?.();
+  const issuerUrl = new URL(opts.issuer.url);
+  if (!documents || issuerUrl.port !== '') {
+    throw new Error('mail mode needs an issuer with documents, on port 80 (MAIL_TEST_ISSUER_URL)');
+  }
+  const network = await new Network().start();
+  cleanups.push(() => network.stop());
+  const postgres = await startPostgres({ network });
+  cleanups.push(() => postgres.stop());
+  const issuer = await new GenericContainer(CADDY_IMAGE)
+    .withNetwork(network)
+    .withNetworkAliases(issuerUrl.hostname)
+    .withCopyContentToContainer(
+      Object.entries(documents).map(([path, content]) => ({ content, target: `/srv${path}` })),
+    )
+    .withCommand(['caddy', 'file-server', '--root', '/srv', '--listen', ':80'])
+    .withWaitStrategy(Wait.forLogMessage(/serving static files/))
+    .start();
+  cleanups.push(() => issuer.stop());
+
+  const host = {
+    http: await freePort(),
+    recovery: await freePort(),
+    smtp: await freePort(),
+    submission: await freePort(),
+    imap: await freePort(),
+  };
+  const bind = (name: keyof typeof host) => ({ container: CONTAINER_PORT[name], host: host[name] });
+  const extra = new Map<number, number>();
+  for (const port of opts.extraPorts ?? []) extra.set(port, await freePort());
+  const internal = postgres.internal ?? { host: 'postgres', port: 5432 };
+  return {
+    postgres,
+    httpBind: `0.0.0.0:${String(CONTAINER_PORT.http)}`,
+    pgHost: internal.host,
+    pgPort: internal.port,
+    recoveryHostPort: host.recovery,
+    recoveryBind: '0.0.0.0',
+    recoveryPort: CONTAINER_PORT.recovery,
+    network: (container) =>
+      container.withNetwork(network).withExposedPorts(
+        bind('http'),
+        bind('recovery'),
+        bind('smtp'),
+        bind('submission'),
+        bind('imap'),
+        ...[...extra].map(([containerPort, hostPort]) => ({
+          container: containerPort,
+          host: hostPort,
+        })),
+      ),
+    httpHostPort: host.http,
+    mail: {
+      smtpPort: host.smtp,
+      submissionPort: host.submission,
+      imapPort: host.imap,
+      network,
+      hostPort: (containerPort) => {
+        const port = extra.get(containerPort);
+        if (port === undefined) throw new Error(`port ${String(containerPort)} is not published`);
+        return port;
+      },
+    },
+  };
+}
+
 /**
  * Démarre un vrai Stalwart configuré comme en production (D-66) : base `stalwart` sur Postgres,
  * plan NDJSON appliqué par `stalwart-cli apply` en mode récupération, puis démarrage normal.
- * Les conteneurs partagent le réseau de l'hôte pour joindre l'émetteur de test sur 127.0.0.1
- * (Linux seulement, comme la CI).
+ * Sans `mail`, les conteneurs partagent le réseau de l'hôte pour joindre l'émetteur de test sur
+ * 127.0.0.1 (Linux seulement, comme la CI).
  */
-export async function startStalwartTestServer(opts: {
-  /** Seule l'URL compte : l'émetteur peut ne pas encore écouter (fait 10). */
-  issuer: Pick<TestIssuer, 'url'>;
-  image?: string;
-}): Promise<StalwartTestServer> {
+export async function startStalwartTestServer(
+  opts: StalwartTestServerOptions & { mail: true },
+): Promise<StalwartTestServer & StalwartMailPorts>;
+export async function startStalwartTestServer(
+  opts: StalwartTestServerOptions,
+): Promise<StalwartTestServer>;
+export async function startStalwartTestServer(
+  opts: StalwartTestServerOptions,
+): Promise<StalwartTestServer> {
   // En réseau hôte, un port libre peut être pris par un autre conteneur avant le nôtre (tests en
   // parallèle) : stalwart-cli joint alors l'autre serveur et échoue. Nouvel essai, nouveaux ports.
   for (let attempt = 1; ; attempt++) {
@@ -107,97 +319,169 @@ export async function startStalwartTestServer(opts: {
   }
 }
 
-async function startOnce(opts: {
-  issuer: Pick<TestIssuer, 'url'>;
-  image?: string;
-}): Promise<StalwartTestServer> {
+export interface ContainerFile {
+  content: string;
+  target: string;
+}
+
+/** Mode récupération : seule l'API d'administration tourne ; `work` s'y exécute, puis arrêt. */
+async function inRecovery<T>(
+  image: string,
+  where: Placement,
+  files: ContainerFile[],
+  work: (admin: RecoveryAdmin) => Promise<T>,
+): Promise<T> {
+  const adminPassword = randomBytes(18).toString('base64url');
+  const recovery = await where
+    .network(new GenericContainer(image))
+    .withEnvironment({
+      STALWART_RECOVERY_MODE: '1',
+      STALWART_RECOVERY_MODE_BIND: where.recoveryBind,
+      STALWART_RECOVERY_MODE_PORT: String(where.recoveryPort),
+      STALWART_RECOVERY_ADMIN: `admin:${adminPassword}`,
+    })
+    .withCopyContentToContainer(files)
+    .withWaitStrategy(Wait.forLogMessage(/open for troubleshooting and recovery/))
+    .start();
+  try {
+    const hostUrl = `http://127.0.0.1:${String(where.recoveryHostPort)}`;
+    // Le message précède l'ouverture de l'écoute : on attend qu'elle réponde.
+    await waitForHealth(hostUrl, recovery);
+    const authorization = `Basic ${Buffer.from(`admin:${adminPassword}`).toString('base64')}`;
+    const session = (await (
+      await fetch(`${hostUrl}/jmap/session`, { headers: { authorization } })
+    ).json()) as { primaryAccounts: Record<string, string> };
+    const admin: RecoveryAdmin = {
+      accountId: session.primaryAccounts['urn:stalwart:jmap'] ?? '',
+      jmap: async (using, methodCalls) => {
+        const response = await fetch(`${hostUrl}/jmap/`, {
+          method: 'POST',
+          headers: { authorization, 'content-type': 'application/json' },
+          body: JSON.stringify({ using, methodCalls }),
+        });
+        const text = await response.text();
+        if (!response.ok) throw new Error(`recovery JMAP ${String(response.status)}: ${text}`);
+        return (
+          JSON.parse(text) as { methodResponses: [string, Record<string, unknown>, string][] }
+        ).methodResponses;
+      },
+      apply: async (ndjson) => {
+        await recovery.copyContentToContainer([
+          { content: `${ndjson.trim()}\n`, target: '/tmp/plan.ndjson' },
+        ]);
+        const applied = await recovery.exec([
+          'stalwart-cli',
+          '--url',
+          `http://127.0.0.1:${String(where.recoveryPort)}`,
+          '--user',
+          'admin',
+          '--password',
+          adminPassword,
+          'apply',
+          '--file',
+          '/tmp/plan.ndjson',
+        ]);
+        if (applied.exitCode !== 0) {
+          const logs = containerLogs(recovery);
+          throw new Error(`stalwart-cli apply failed:\n${applied.output}\nserver:\n${logs}`);
+        }
+      },
+    };
+    return await work(admin);
+  } finally {
+    await recovery.stop();
+  }
+}
+
+async function startNormal(
+  image: string,
+  where: Placement,
+  files: ContainerFile[],
+  baseUrl: string,
+) {
+  const server = await where
+    .network(new GenericContainer(image))
+    .withCopyContentToContainer(files)
+    // La sonde de l'image vise le port 8080 ; en réseau hôte, l'écoute est sur un port libre.
+    .withWaitStrategy(Wait.forLogMessage(/Network listener started|listen-start/))
+    .withStartupTimeout(60_000)
+    .start();
+  try {
+    await waitForHealth(baseUrl, server);
+  } catch (error) {
+    await server.stop();
+    throw error;
+  }
+  return server;
+}
+
+async function startOnce(opts: StalwartTestServerOptions): Promise<StalwartTestServer> {
   const image = opts.image ?? STALWART_IMAGE;
-  const postgres = await startPostgres();
-  const started: StartedTestContainer[] = [];
+  const cleanups: (() => Promise<unknown>)[] = [];
+  let server: StartedTestContainer | undefined;
   const stop = async () => {
-    for (const container of started.reverse()) await container.stop();
-    await postgres.stop();
+    await server?.stop();
+    server = undefined;
+    for (const cleanup of cleanups.reverse()) await cleanup();
+    cleanups.length = 0;
   };
   try {
-    await createStalwartDatabase(postgres);
-    const pgUrl = new URL(postgres.adminUrl);
-    const config = JSON.stringify({
-      '@type': 'PostgreSql',
-      host: pgUrl.hostname,
-      port: Number(pgUrl.port),
-      database: 'stalwart',
-      authUsername: 'stalwart',
-      authSecret: { '@type': 'Value', secret: DB_PASSWORD },
-    });
-    const [httpPort, recoveryPort] = [await freePort(), await freePort()];
-    const plan = renderStalwartPlan({
-      issuerUrl: opts.issuer.url,
-      technicalDomain: STALWART_TEST_DOMAIN,
-      httpBind: `127.0.0.1:${String(httpPort)}`,
-    });
-    const files = [
-      { content: config, target: '/etc/stalwart/config.json' },
-      { content: plan, target: '/tmp/plan.ndjson' },
-    ];
+    const where = await placement(opts, cleanups);
+    await createStalwartDatabase(where.postgres);
+    const config: ContainerFile = {
+      target: '/etc/stalwart/config.json',
+      content: JSON.stringify({
+        '@type': 'PostgreSql',
+        host: where.pgHost,
+        port: where.pgPort,
+        database: 'stalwart',
+        authUsername: 'stalwart',
+        authSecret: { '@type': 'Value', secret: DB_PASSWORD },
+      }),
+    };
+    const plan = [
+      renderStalwartPlan({
+        issuerUrl: opts.issuer.url,
+        technicalDomain: STALWART_TEST_DOMAIN,
+        httpBind: where.httpBind,
+      }).trimEnd(),
+      ...(where.mail ? [mailListeners()] : []),
+      ...(opts.extraPlan ? [opts.extraPlan.trim()] : []),
+    ].join('\n');
 
-    // 1. Mode récupération : seule l'API d'administration tourne ; on applique le plan.
-    const adminPassword = randomBytes(18).toString('base64url');
-    const recovery = await new GenericContainer(image)
-      .withNetworkMode('host')
-      .withEnvironment({
-        STALWART_RECOVERY_MODE: '1',
-        STALWART_RECOVERY_MODE_BIND: '127.0.0.1',
-        STALWART_RECOVERY_MODE_PORT: String(recoveryPort),
-        STALWART_RECOVERY_ADMIN: `admin:${adminPassword}`,
-      })
-      .withCopyContentToContainer(files)
-      .withWaitStrategy(Wait.forLogMessage(/open for troubleshooting and recovery/))
-      .start();
-    started.push(recovery);
-    // Le message précède l'ouverture de l'écoute : on attend qu'elle réponde.
-    await waitForHealth(`http://127.0.0.1:${String(recoveryPort)}`, recovery);
-    const applied = await recovery.exec([
-      'stalwart-cli',
-      '--url',
-      `http://127.0.0.1:${String(recoveryPort)}`,
-      '--user',
-      'admin',
-      '--password',
-      adminPassword,
-      'apply',
-      '--file',
-      '/tmp/plan.ndjson',
-    ]);
-    if (applied.exitCode !== 0) {
-      const logs = containerLogs(recovery);
-      throw new Error(`stalwart-cli apply failed:\n${applied.output}\nserver:\n${logs}`);
-    }
-    await recovery.stop();
-    started.pop();
-
-    // 2. Démarrage normal, sans administrateur de récupération.
-    const server = await new GenericContainer(image)
-      .withNetworkMode('host')
-      .withCopyContentToContainer(files.slice(0, 1))
-      // La sonde de l'image vise le port 8080 ; ici l'écoute est sur un port libre.
-      .withWaitStrategy(Wait.forLogMessage(/Network listener started|listen-start/))
-      .withStartupTimeout(60_000)
-      .start();
-    started.push(server);
-    const baseUrl = `http://127.0.0.1:${String(httpPort)}`;
-    await waitForHealth(baseUrl, server);
-    return {
+    const files = [config, ...(opts.files ?? [])];
+    await inRecovery(image, where, files, (admin) => admin.apply(plan));
+    const baseUrl = `http://127.0.0.1:${String(where.httpHostPort)}`;
+    server = await startNormal(image, where, files, baseUrl);
+    const withRecovery = async <T>(work: (admin: RecoveryAdmin) => Promise<T>): Promise<T> => {
+      await server?.stop();
+      server = undefined;
+      try {
+        return await inRecovery(image, where, files, work);
+      } finally {
+        server = await startNormal(image, where, files, baseUrl);
+      }
+    };
+    const handle: StalwartTestServer = {
       baseUrl,
       jmapUrl: `${baseUrl}/jmap/`,
       davUrl: `${baseUrl}/dav/`,
       technicalDomain: STALWART_TEST_DOMAIN,
-      containerId: server.getId(),
+      get containerId() {
+        if (!server) throw new Error('Stalwart is stopped');
+        return server.getId();
+      },
       restart: async () => {
+        if (!server) throw new Error('Stalwart is stopped');
         await server.restart();
         await waitForHealth(baseUrl, server);
       },
+      applyPlan: (ndjson: string) => withRecovery((admin) => admin.apply(ndjson)),
+      withRecovery,
+      logs: () => (server ? containerLogs(server, 'all') : ''),
       stop,
     };
+    return where.mail ? Object.assign(handle, where.mail) : handle;
   } catch (error) {
     await stop();
     throw error;
