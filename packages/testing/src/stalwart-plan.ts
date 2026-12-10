@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 /** Valeurs propres à une instance, injectées dans `infra/stalwart/plan.ndjson.tmpl` (D-66). */
@@ -38,4 +39,12 @@ export function renderStalwartPlan(
     }
   });
   return rendered;
+}
+
+/**
+ * Mot de passe de l'administrateur du mode récupération : hexadécimal, comme deploy.sh. Un mot
+ * de passe commençant par « - » serait lu comme une option par stalwart-cli.
+ */
+export function recoveryAdminPassword(): string {
+  return randomBytes(24).toString('hex');
 }

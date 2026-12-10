@@ -1,3 +1,9 @@
+export {
+  startMailWorld,
+  type MailWorld,
+  type MailWorldOptions,
+  type MailWorldServer,
+} from './mail-world.ts';
 export { POSTGRES_IMAGE, startPostgres, type TestPostgres } from './postgres.ts';
 export { assertRlsCoverage } from './rls-coverage.ts';
 export { SEAWEEDFS_IMAGE, startS3, type TestS3 } from './s3.ts';
@@ -8,5 +14,13 @@ export {
   STALWART_IMAGE,
   STALWART_TEST_DOMAIN,
   startStalwartTestServer,
+  type StalwartMailPorts,
   type StalwartTestServer,
 } from './stalwart.ts';
+export {
+  MAIL_APP_PERMISSIONS,
+  MAIL_PERMISSIONS,
+  mailRolePlan,
+  openMailAccount,
+  type MailAccount,
+} from './stalwart-mail.ts';

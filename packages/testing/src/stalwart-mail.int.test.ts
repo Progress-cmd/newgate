@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -20,6 +19,14 @@ import {
   type StalwartTestServer,
 } from './stalwart.ts';
 import { createTestIssuer, type TestIssuer } from './stalwart-issuer.ts';
+import {
+  COREDNS_IMAGE,
+  JMAP_CAPABILITY,
+  MAIL_APP_PERMISSIONS,
+  MAIL_SCOPE,
+  MAILPIT_IMAGE,
+  mailRolePlan,
+} from './stalwart-mail.ts';
 
 /*
  * Faits de la version épinglée de Stalwart pour le mail (tâche 2 du plan 2.2, faits 15 à 25).
@@ -28,100 +35,8 @@ import { createTestIssuer, type TestIssuer } from './stalwart-issuer.ts';
  * derniers changent des réglages globaux (DNS, antispam, PROXY).
  */
 
-const SCOPE = {
-  mail: 'urn:ietf:params:oauth:scope:mail',
-  security: 'urn:stalwart:oauth:scope:security',
-} as const;
-
-const CORE = 'urn:ietf:params:jmap:core';
-const MAIL = 'urn:ietf:params:jmap:mail';
-const SUBMISSION = 'urn:ietf:params:jmap:submission';
-const STALWART = 'urn:stalwart:jmap';
-
-const COREDNS_IMAGE =
-  'coredns/coredns:1.15.0@sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26';
-const MAILPIT_IMAGE =
-  'axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d';
-
-/** Permissions mail que la tâche 5 donnera au rôle `user` (D-75 : ni POP3, ni Sieve, ni ACL IMAP). */
-const MAIL_PERMISSIONS = [
-  'emailSend',
-  'emailReceive',
-  'jmapMailboxGet',
-  'jmapMailboxChanges',
-  'jmapMailboxQuery',
-  'jmapMailboxQueryChanges',
-  'jmapMailboxCreate',
-  'jmapMailboxUpdate',
-  'jmapMailboxDestroy',
-  'jmapThreadGet',
-  'jmapThreadChanges',
-  'jmapEmailGet',
-  'jmapEmailChanges',
-  'jmapEmailQuery',
-  'jmapEmailQueryChanges',
-  'jmapEmailCreate',
-  'jmapEmailUpdate',
-  'jmapEmailDestroy',
-  'jmapEmailCopy',
-  'jmapEmailImport',
-  'jmapEmailParse',
-  'jmapSearchSnippetGet',
-  'jmapIdentityGet',
-  'jmapEmailSubmissionGet',
-  'jmapEmailSubmissionChanges',
-  'jmapEmailSubmissionQuery',
-  'jmapEmailSubmissionQueryChanges',
-  'jmapEmailSubmissionCreate',
-  'imapAuthenticate',
-  'imapAppend',
-  'imapCapability',
-  'imapId',
-  'imapCopy',
-  'imapMove',
-  'imapCreate',
-  'imapDelete',
-  'imapEnable',
-  'imapExpunge',
-  'imapFetch',
-  'imapIdle',
-  'imapList',
-  'imapLsub',
-  'imapNamespace',
-  'imapRename',
-  'imapSearch',
-  'imapSort',
-  'imapSelect',
-  'imapExamine',
-  'imapStatus',
-  'imapStore',
-  'imapSubscribe',
-  'imapThread',
-] as const;
-
-/** Profil « Mail » d'un mot de passe d'application (D-75) : IMAP et soumission SMTP. */
-const MAIL_APP_PERMISSIONS = [
-  'authenticate',
-  'emailSend',
-  ...MAIL_PERMISSIONS.filter((p) => p.startsWith('imap')),
-];
-
-/** Le rôle `user` du plan, augmenté des permissions mail. */
-function mailRolePlan(): string {
-  const template = readFileSync(
-    new URL('../../../infra/stalwart/plan.ndjson.tmpl', import.meta.url),
-    'utf8',
-  );
-  const line = template.split('\n').find((l) => l.includes('"object":"Role"'));
-  if (!line) throw new Error('no Role in the plan');
-  const role = JSON.parse(line) as {
-    value: { 'role-user': { enabledPermissions: Record<string, boolean> } };
-  };
-  for (const permission of MAIL_PERMISSIONS) {
-    role.value['role-user'].enabledPermissions[permission] = true;
-  }
-  return JSON.stringify(role);
-}
+const SCOPE = MAIL_SCOPE;
+const { core: CORE, mail: MAIL, submission: SUBMISSION, stalwart: STALWART } = JMAP_CAPABILITY;
 
 /** Règles antispam locales minimales (F24) : le score de l'étiquette GTUBE des règles publiées. */
 const LOCAL_SPAM_RULES = JSON.stringify({

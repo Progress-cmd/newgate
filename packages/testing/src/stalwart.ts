@@ -11,7 +11,7 @@ import {
 } from 'testcontainers';
 import { startPostgres, type TestPostgres } from './postgres.ts';
 import type { TestIssuer } from './stalwart-issuer.ts';
-import { renderStalwartPlan } from './stalwart-plan.ts';
+import { recoveryAdminPassword, renderStalwartPlan } from './stalwart-plan.ts';
 
 /**
  * Image publiée par le workflow stalwart.yml depuis main (D-59), épinglée par empreinte. À mettre à
@@ -97,6 +97,21 @@ export interface StalwartTestServerOptions {
   extraPlan?: string;
   /** Mode `mail` : ports du conteneur publiés en plus (écoutes ajoutées par `extraPlan`). */
   extraPorts?: number[];
+  /**
+   * Mode `mail` : réseau Docker existant à rejoindre (monde mail à plusieurs serveurs) ; il n'est
+   * pas arrêté avec le serveur. Sans lui, le serveur crée et arrête son propre réseau.
+   */
+  network?: StartedNetwork;
+  /** Mode `mail` : sert les documents de l'émetteur dans le réseau (défaut : oui). */
+  serveIssuer?: boolean;
+  /** Mode `mail` : nom du conteneur Stalwart dans le réseau (`mx.externe.internal`, par exemple). */
+  alias?: string;
+  /** Mode `mail` : adresse IP d'un serveur DNS du réseau, résolveur de Stalwart (UDP). */
+  dnsServer?: string;
+  /** Mode `mail` : variables d'environnement du conteneur (`SSL_CERT_FILE` d'une AC de test). */
+  env?: Record<string, string>;
+  /** Domaine technique des comptes (`dav.newgate.test` par défaut). */
+  technicalDomain?: string;
   /** Fichiers copiés dans chaque conteneur Stalwart (règles antispam locales, par exemple). */
   files?: ContainerFile[];
 }
@@ -166,7 +181,8 @@ function mailListeners(): string {
           name,
           protocol,
           bind: { [`0.0.0.0:${String(port)}`]: true },
-          useTls: implicitTls,
+          // TLS partout : STARTTLS sur le 25 (comme en production), implicite sur 465 et 993.
+          useTls: true,
           implicitTls,
         },
       },
@@ -176,6 +192,15 @@ function mailListeners(): string {
     listener('submissions', 'smtp', CONTAINER_PORT.submission, true),
     listener('imaps', 'imap', CONTAINER_PORT.imap, true),
   ].join('\n');
+}
+
+/** Résolveur DNS de Stalwart : un serveur du réseau de test, en UDP. */
+function dnsResolverPlan(address: string): string {
+  return JSON.stringify({
+    '@type': 'update',
+    object: 'DnsResolver',
+    value: { '@type': 'Custom', servers: { 0: { protocol: 'udp', address, port: 53 } } },
+  });
 }
 
 /** URL de l'émetteur de test en mode `mail`, servie par un conteneur du réseau des tests. */
@@ -232,20 +257,29 @@ async function placement(
   if (!documents || issuerUrl.port !== '') {
     throw new Error('mail mode needs an issuer with documents, on port 80 (MAIL_TEST_ISSUER_URL)');
   }
-  const network = await new Network().start();
-  cleanups.push(() => network.stop());
-  const postgres = await startPostgres({ network });
+  let network = opts.network;
+  if (!network) {
+    const created = await new Network().start();
+    cleanups.push(() => created.stop());
+    network = created;
+  }
+  // Alias propre au serveur : plusieurs serveurs peuvent partager un réseau.
+  const pgAlias = `postgres-${randomBytes(4).toString('hex')}`;
+  const postgres = await startPostgres({ network, alias: pgAlias });
   cleanups.push(() => postgres.stop());
-  const issuer = await new GenericContainer(CADDY_IMAGE)
-    .withNetwork(network)
-    .withNetworkAliases(issuerUrl.hostname)
-    .withCopyContentToContainer(
-      Object.entries(documents).map(([path, content]) => ({ content, target: `/srv${path}` })),
-    )
-    .withCommand(['caddy', 'file-server', '--root', '/srv', '--listen', ':80'])
-    .withWaitStrategy(Wait.forLogMessage(/serving static files/))
-    .start();
-  cleanups.push(() => issuer.stop());
+  if (opts.serveIssuer ?? true) {
+    const issuer = await new GenericContainer(CADDY_IMAGE)
+      .withNetwork(network)
+      .withNetworkAliases(issuerUrl.hostname)
+      .withCopyContentToContainer(
+        Object.entries(documents).map(([path, content]) => ({ content, target: `/srv${path}` })),
+      )
+      .withCommand(['caddy', 'file-server', '--root', '/srv', '--listen', ':80'])
+      .withWaitStrategy(Wait.forLogMessage(/serving static files/))
+      .start();
+    cleanups.push(() => issuer.stop());
+  }
+  const joined = network;
 
   const host = {
     http: await freePort(),
@@ -257,7 +291,7 @@ async function placement(
   const bind = (name: keyof typeof host) => ({ container: CONTAINER_PORT[name], host: host[name] });
   const extra = new Map<number, number>();
   for (const port of opts.extraPorts ?? []) extra.set(port, await freePort());
-  const internal = postgres.internal ?? { host: 'postgres', port: 5432 };
+  const internal = postgres.internal ?? { host: pgAlias, port: 5432 };
   return {
     postgres,
     httpBind: `0.0.0.0:${String(CONTAINER_PORT.http)}`,
@@ -267,23 +301,26 @@ async function placement(
     recoveryBind: '0.0.0.0',
     recoveryPort: CONTAINER_PORT.recovery,
     network: (container) =>
-      container.withNetwork(network).withExposedPorts(
-        bind('http'),
-        bind('recovery'),
-        bind('smtp'),
-        bind('submission'),
-        bind('imap'),
-        ...[...extra].map(([containerPort, hostPort]) => ({
-          container: containerPort,
-          host: hostPort,
-        })),
-      ),
+      (opts.alias ? container.withNetworkAliases(opts.alias) : container)
+        .withEnvironment(opts.env ?? {})
+        .withNetwork(joined)
+        .withExposedPorts(
+          bind('http'),
+          bind('recovery'),
+          bind('smtp'),
+          bind('submission'),
+          bind('imap'),
+          ...[...extra].map(([containerPort, hostPort]) => ({
+            container: containerPort,
+            host: hostPort,
+          })),
+        ),
     httpHostPort: host.http,
     mail: {
       smtpPort: host.smtp,
       submissionPort: host.submission,
       imapPort: host.imap,
-      network,
+      network: joined,
       hostPort: (containerPort) => {
         const port = extra.get(containerPort);
         if (port === undefined) throw new Error(`port ${String(containerPort)} is not published`);
@@ -331,7 +368,7 @@ async function inRecovery<T>(
   files: ContainerFile[],
   work: (admin: RecoveryAdmin) => Promise<T>,
 ): Promise<T> {
-  const adminPassword = randomBytes(18).toString('base64url');
+  const adminPassword = recoveryAdminPassword();
   const recovery = await where
     .network(new GenericContainer(image))
     .withEnvironment({
@@ -427,6 +464,7 @@ async function startOnce(opts: StalwartTestServerOptions): Promise<StalwartTestS
   };
   try {
     const where = await placement(opts, cleanups);
+    const technicalDomain = opts.technicalDomain ?? STALWART_TEST_DOMAIN;
     await createStalwartDatabase(where.postgres);
     const config: ContainerFile = {
       target: '/etc/stalwart/config.json',
@@ -442,10 +480,11 @@ async function startOnce(opts: StalwartTestServerOptions): Promise<StalwartTestS
     const plan = [
       renderStalwartPlan({
         issuerUrl: opts.issuer.url,
-        technicalDomain: STALWART_TEST_DOMAIN,
+        technicalDomain,
         httpBind: where.httpBind,
       }).trimEnd(),
       ...(where.mail ? [mailListeners()] : []),
+      ...(opts.dnsServer ? [dnsResolverPlan(opts.dnsServer)] : []),
       ...(opts.extraPlan ? [opts.extraPlan.trim()] : []),
     ].join('\n');
 
@@ -466,7 +505,7 @@ async function startOnce(opts: StalwartTestServerOptions): Promise<StalwartTestS
       baseUrl,
       jmapUrl: `${baseUrl}/jmap/`,
       davUrl: `${baseUrl}/dav/`,
-      technicalDomain: STALWART_TEST_DOMAIN,
+      technicalDomain,
       get containerId() {
         if (!server) throw new Error('Stalwart is stopped');
         return server.getId();

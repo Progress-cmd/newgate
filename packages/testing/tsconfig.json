@@ -1,4 +1,9 @@
 {
   "extends": "@newgate/config/tsconfig.node.json",
-  "include": ["src/**/*.ts", "vitest.config.ts", "vitest.stalwart.config.ts"]
+  "include": [
+    "src/**/*.ts",
+    "vitest.config.ts",
+    "vitest.stalwart.config.ts",
+    "vitest.mail.config.ts"
+  ]
 }

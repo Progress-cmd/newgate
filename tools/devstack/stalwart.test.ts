@@ -59,11 +59,51 @@ describe('devStalwartPlan', () => {
     );
   });
 
-  it('listens on HTTP only, on the dev loopback port, never SMTP, IMAP or POP3', () => {
+  it('listens on the loopback only: HTTP, then SMTP, submission and IMAP in TLS, never POP3 or Sieve', () => {
     expect(bodies('NetworkListener')).toEqual([
       expect.objectContaining({ protocol: 'http', bind: { '127.0.0.1:18090': true } }),
+      expect.objectContaining({
+        name: 'smtp',
+        protocol: 'smtp',
+        bind: { '127.0.0.1:2525': true },
+        useTls: true,
+        implicitTls: false,
+      }),
+      expect.objectContaining({
+        name: 'submissions',
+        protocol: 'smtp',
+        bind: { '127.0.0.1:1465': true },
+        implicitTls: true,
+      }),
+      expect.objectContaining({
+        name: 'imaps',
+        protocol: 'imap',
+        bind: { '127.0.0.1:1993': true },
+        implicitTls: true,
+      }),
     ]);
-    expect(plan).not.toMatch(/"protocol":"(smtp|lmtp|imap|pop3|manageSieve)"/i);
+    expect(plan).not.toMatch(/"protocol":"(lmtp|pop3|manageSieve)"/i);
+    expect(plan).not.toMatch(/0\.0\.0\.0|\[::\]/);
+  });
+
+  it('relays every non-local message to Mailpit, never to the Internet', () => {
+    expect(bodies('MtaRoute')).toEqual([
+      expect.objectContaining({
+        '@type': 'Relay',
+        name: 'mailpit',
+        host: '127.0.0.1',
+        port: 1025,
+        protocol: 'smtp',
+      }),
+    ]);
+    expect(bodies('MtaOutboundStrategy')).toEqual([
+      expect.objectContaining({
+        route: {
+          match: { 0: { if: 'is_local_domain(rcpt_domain)', then: "'local'" } },
+          else: "'mailpit'",
+        },
+      }),
+    ]);
   });
 
   it('reads the client address from the proxy header (D-63)', () => {

@@ -67,13 +67,72 @@ export const NEVER_GRANTED = [
   'calendarSchedulingReceive',
 ] as const;
 
+/**
+ * Mail de la pile de dev (plan 2.2, tâche 4) : écoutes sur la boucle locale seulement, ports
+ * décalés (réseau hôte) ; tout message non local part vers Mailpit (127.0.0.1:1025), jamais vers
+ * Internet. Les règles par défaut de Stalwart reconnaissent l'entrée MX au port 25 : le 2525 de
+ * dev se comporte comme une soumission (authentification exigée). Le comportement MX est
+ * vérifié par le monde mail de test, sur le vrai port 25.
+ */
+export const DEV_MAIL = {
+  smtpBind: '127.0.0.1:2525',
+  submissionBind: '127.0.0.1:1465',
+  imapBind: '127.0.0.1:1993',
+  relay: { host: '127.0.0.1', port: 1025 },
+} as const;
+
+function devMailPlan(): string[] {
+  const listener = (name: string, protocol: string, bind: string, implicitTls: boolean) =>
+    JSON.stringify({
+      '@type': 'upsert',
+      object: 'NetworkListener',
+      matchOn: ['name'],
+      value: { [name]: { name, protocol, bind: { [bind]: true }, useTls: true, implicitTls } },
+    });
+  return [
+    listener('smtp', 'smtp', DEV_MAIL.smtpBind, false),
+    listener('submissions', 'smtp', DEV_MAIL.submissionBind, true),
+    listener('imaps', 'imap', DEV_MAIL.imapBind, true),
+    JSON.stringify({
+      '@type': 'upsert',
+      object: 'MtaRoute',
+      matchOn: ['name'],
+      value: {
+        'route-mailpit': {
+          '@type': 'Relay',
+          name: 'mailpit',
+          description: 'Mailpit de la pile de dev',
+          host: DEV_MAIL.relay.host,
+          port: DEV_MAIL.relay.port,
+          protocol: 'smtp',
+          implicitTls: false,
+        },
+      },
+    }),
+    JSON.stringify({
+      '@type': 'update',
+      object: 'MtaOutboundStrategy',
+      value: {
+        route: {
+          match: { 0: { if: 'is_local_domain(rcpt_domain)', then: "'local'" } },
+          else: "'mailpit'",
+        },
+      },
+    }),
+  ];
+}
+
 /** Plan NDJSON de la pile de dev, rendu depuis le même modèle que la production (D-66). */
 export function devStalwartPlan(): string {
-  return renderStalwartPlan({
-    issuerUrl: DEV_STALWART.issuerUrl,
-    technicalDomain: DEV_STALWART.technicalDomain,
-    httpBind: DEV_STALWART.httpBind,
-  });
+  return [
+    renderStalwartPlan({
+      issuerUrl: DEV_STALWART.issuerUrl,
+      technicalDomain: DEV_STALWART.technicalDomain,
+      httpBind: DEV_STALWART.httpBind,
+    }).trimEnd(),
+    ...devMailPlan(),
+    '',
+  ].join('\n');
 }
 
 export interface IssuerDocuments {
