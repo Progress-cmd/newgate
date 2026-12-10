@@ -11,6 +11,7 @@ import {
   checkMissingAsset,
   checkForbiddenPaths,
   checkNoEnterpriseCode,
+  checkSpamRules,
   checkNonRoot,
   checkRefusedStart,
   checkRuntimeConfig,
@@ -169,7 +170,10 @@ async function webChecks(image: ImageSpec, files: readonly string[]): Promise<Ch
   }
 }
 
-/** Stalwart (D-59) : version épinglée, et aucun code de licence Enterprise dans le binaire. */
+/** Chemin des règles antispam dans l'image (F24), lu par `spamFilterRulesUrl` en `file://`. */
+const SPAM_RULES_PATH = '/usr/share/stalwart/spam-filter-rules.json';
+
+/** Stalwart (D-59) : version épinglée, aucun code de licence Enterprise, règles antispam épinglées. */
 function stalwartChecks(image: ImageSpec): CheckResult[] {
   const version = parseStalwartVersion(
     readFileSync(join(ROOT, 'infra', 'stalwart', 'VERSION'), 'utf8'),
@@ -187,6 +191,12 @@ function stalwartChecks(image: ImageSpec): CheckResult[] {
         version.STALWART_TAG,
       ),
       checkNoEnterpriseCode(readFileSync(join(dir, 'stalwart')).toString('latin1')),
+      checkSpamRules(
+        docker(['cp', `${id}:${SPAM_RULES_PATH}`, join(dir, 'rules.json')]).status === 0
+          ? readFileSync(join(dir, 'rules.json'))
+          : null,
+        version.SPAM_RULES_SHA256,
+      ),
     ];
   } finally {
     docker(['rm', '-f', id]);

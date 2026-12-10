@@ -1,4 +1,5 @@
 // Contrôles des images, sur les sorties de `docker inspect` et `docker run` (fonctions pures).
+import { createHash } from 'node:crypto';
 
 export interface CheckResult {
   name: string;
@@ -169,6 +170,19 @@ export function checkNoEnterpriseCode(binary: string): CheckResult {
     name: 'code Enterprise absent',
     ok: found.length === 0,
     detail: found.length === 0 ? 'aucune trace' : `traces : ${found.join(', ')}`,
+  };
+}
+
+/** Règles antispam de l'image (F24) : présentes, et d'empreinte épinglée (`SPAM_RULES_SHA256`). */
+export function checkSpamRules(file: Buffer | null, sha256: string): CheckResult {
+  if (file === null) {
+    return { name: 'règles antispam', ok: false, detail: 'fichier absent' };
+  }
+  const actual = createHash('sha256').update(file).digest('hex');
+  return {
+    name: 'règles antispam',
+    ok: actual === sha256,
+    detail: actual === sha256 ? sha256.slice(0, 12) : `attendu ${sha256}, obtenu ${actual}`,
   };
 }
 
