@@ -134,7 +134,7 @@ Les modules sont rangés en couches. **Un module ne peut dépendre que de module
 ```
 Couche 7  admin · importer                 orchestrateurs : personne ne dépend d'eux
 Couche 6  meet · ai
-Couche 5  pages (→drive) · calendar (→mail) · contacts (→mail)
+Couche 5  pages (→drive) · calendar (→mail) · contacts (→mail) · email (→mail)
 Couche 4  drive · mail · chat · search
 Couche 3  authz · audit · notifications
 Couche 2  identity
@@ -153,6 +153,7 @@ Couche 0  packages/platform                paquet technique (DB, config, logs, o
 | `pages` | Pages collaboratives natives (notes, wiki, BlockNote + Yjs) : métadonnées, instantanés, export. **Les documents Word/Excel/PowerPoint ne sont pas ici** : ils vivent dans `drive` et s'éditent via WOPI (D-28) |
 | `mail` | Adaptateur Stalwart, seul module à lui parler : comptes (`mail.accounts`), jetons dérivés, client JMAP interne, mots de passe d'application ; puis boîtes, domaines et règles anti-abus (2.2) (D-57) |
 | `calendar`, `contacts` | Agenda et contacts : correspondance JSCalendar et JSContact, routes REST, imports `.ics` et `.vcf` ; données dans Stalwart (JMAP pour l'interface, CalDAV et CardDAV pour les clients), invitations plus tard (D-57, D-58) |
+| `email` | Webmail (2.2, D-76, D-77) : façade REST sur JMAP Mail, `From` imposé à une identité du compte, assainissement HTML côté serveur et tickets de l'origine de contenu (`hosts.content`) ; aucune table |
 | `chat` | Provisioning Matrix, salons liés aux équipes et réunions, Application Service |
 | `meet` | Salles LiveKit, jetons, enregistrements, transcription |
 | `search` | Index unifié, requêtes **filtrées par les droits** |
@@ -314,7 +315,7 @@ Publiées sur GHCR par la CI à chaque commit de `main` (`sha-<commit>`, `main`)
 
 **Instance personnelle** (phase 1.2, D-49 à D-55) : la stack est **rendue** par `pnpm ops:stack <commit> --instance <instance.yaml>`, après vérification `cosign` liée au commit. La configuration d'une instance (`instance.yaml`, hors du dépôt public ; exemple fictif dans `infra/instance.example/`) choisit un **profil d'exposition** ; seul `traefik` existe pour l'instant : derrière un Traefik existant, sur son réseau externe, avec ses options TLS 1.3 et HSTS, aucun port publié. Le rendu produit `compose.yaml` (images épinglées, services durcis, réseaux internes `db` et `storage`), le realm Keycloak de production, `secrets.sh` (secrets tirés sur le serveur, un fichier par service), `deploy.sh` (migrations, démarrage, contrôle des ports) et un README d'exploitation. Les commandes d'administration passent par `core admin …` (`bootstrap`, `migrate`, `create-bucket`, `create-tenant`, `verify-storage`). Sauvegarde, restauration et répétition en CI : `docs/ops/restauration.md` ; mise en service : `docs/ops/instance.md`.
 
-**Stalwart** (2.1, D-59, D-63, D-66) : image `newgate-stalwart` compilée par NewGate sans la partie Enterprise, signée comme les autres. Données dans une base `stalwart` du même Postgres (couverte par `pg_dumpall`), configuration par un plan NDJSON appliqué en mode récupération. Réseaux `db` et `groupware` (avec `core` seulement) ; les clients CalDAV et CardDAV passent par l'hôte `dav.<domaine>`, limité aux chemins DAV et `.well-known`.
+**Stalwart** (2.1, D-59, D-63, D-66) : image `newgate-stalwart` compilée par NewGate sans la partie Enterprise, signée comme les autres. Données dans une base `stalwart` du même Postgres (couverte par `pg_dumpall`), configuration par un plan NDJSON appliqué en mode récupération. Réseaux `db` et `groupware` (avec `core` seulement) ; les clients CalDAV et CardDAV passent par l'hôte `dav.<domaine>`, limité aux chemins DAV et `.well-known`. Mail (2.2, D-72 à D-80) : SMTP (25, 465, 587) et IMAP (993) par Traefik en TCP avec PROXY v2 ; sortie par un réseau `mail-out` réservé à Stalwart et à un résolveur Unbound ; adresses lisibles en alias appliqués en mode récupération ; messages HTML affichés depuis l'origine de contenu `hosts.content`.
 
 ---
 
