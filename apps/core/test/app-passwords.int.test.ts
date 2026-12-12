@@ -8,6 +8,7 @@ import { createTokenVerifier } from '@newgate/platform/http';
 import { startModuleTestDatabase, type ModuleTestDatabase } from '@newgate/platform/testing';
 import {
   createTestIssuer,
+  MAIL_TEST_ISSUER_URL,
   startStalwartTestServer,
   type StalwartTestServer,
   type TestIssuer,
@@ -55,7 +56,10 @@ beforeAll(async () => {
   });
   const derived = await generateKeyPair('ES256', { extractable: true });
   const derivedJwk = { ...(await exportJWK(derived.privateKey)), kid: 'core-test' };
-  stalwartIssuer = await createTestIssuer({ privateKey: derivedJwk });
+  stalwartIssuer = await createTestIssuer({
+    privateKey: derivedJwk,
+    publicUrl: MAIL_TEST_ISSUER_URL,
+  });
   [mdb, stalwart] = await Promise.all([
     startModuleTestDatabase({
       modules: [
@@ -64,7 +68,11 @@ beforeAll(async () => {
         { module: 'mail', migrationsDir: MAIL_MIGRATIONS_DIR },
       ],
     }),
-    startStalwartTestServer({ issuer: stalwartIssuer }),
+    startStalwartTestServer({
+      issuer: stalwartIssuer,
+      mail: true,
+      mailDomains: ['un.test'],
+    }),
   ]);
   modules = composeModules(['tenancy', 'identity', 'mail'], (m) => mdb.open(m), undefined, {
     jmapUrl: stalwart.baseUrl,
@@ -72,7 +80,7 @@ beforeAll(async () => {
     privateKey: derivedJwk,
     accountDomain: stalwart.technicalDomain,
     davUrl: DAV_URL,
-    mailDomains: [],
+    mailDomains: ['un.test'],
   });
   const tenancy = modules.tenancy;
   if (tenancy === undefined) throw new Error('tenancy absent');
@@ -258,6 +266,49 @@ describe('app passwords', () => {
       json: { label: 'Courrier', profile: 'jmap' },
     });
     expect(unknown.res.statusCode).toBe(400);
+  });
+
+  it('writes neither the readable address, the label nor the secret of a mail password to the logs', async () => {
+    const zoe: Who = { sub: newId(), tenant: alice.tenant, email: 'zoe@acme.test' };
+    // Première visite : le compte Stalwart est créé, l'adresse lisible vient ensuite par le plan.
+    const { username } = (await call(zoe, 'GET', '/app-passwords/dav-settings')).json;
+    await stalwart.applyPlan(
+      [
+        {
+          '@type': 'upsert',
+          object: 'Domain',
+          matchOn: ['name'],
+          value: { dom: { name: 'un.test' } },
+        },
+        {
+          '@type': 'upsert',
+          object: 'Account',
+          matchOn: ['name'],
+          value: {
+            zoe: {
+              '@type': 'User',
+              name: String(username).split('@')[0],
+              aliases: { 0: { name: 'zoe.marqueur', domainId: '#dom', enable: true } },
+            },
+          },
+        },
+      ]
+        .map((op) => JSON.stringify(op))
+        .join('\n'),
+    );
+    const before = logLines.length;
+    const settings = await call(zoe, 'GET', '/app-passwords/mail-settings');
+    expect(settings.json).toMatchObject({ settings: { username: 'zoe.marqueur@un.test' } });
+    const created = await call(zoe, 'POST', '/app-passwords', {
+      json: { label: 'libellé-marqueur', profile: 'mail' },
+    });
+    expect(created.res.statusCode).toBe(201);
+    await call(zoe, 'GET', '/app-passwords');
+    await call(zoe, 'DELETE', `/app-passwords/${String(created.json.id)}`);
+    const logs = logLines.slice(before).join('\n');
+    expect(logs).not.toBe('');
+    expect(logs).not.toMatch(/marqueur/);
+    expect(logs).not.toContain(String(created.json.secret));
   });
 
   it('refuses every route without a token (T10)', async () => {

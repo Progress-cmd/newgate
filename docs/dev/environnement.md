@@ -66,6 +66,8 @@ Stalwart tourne sous le profil Compose `stalwart` : `pnpm dev:infra` le démarre
 - **Clé de l'émetteur** : `infra/compose/.local/stalwart-issuer/signing-key.json`, créée au premier `pnpm dev:infra` et gardée ensuite. Stalwart ne relit la clé publique qu'à son démarrage (D-69) : après avoir remplacé ou supprimé ce fichier, relancer `pnpm dev:infra`, qui réécrit les documents publics et redémarre Stalwart.
 - **Bannissements** : Stalwart lit l'adresse du client dans `X-Forwarded-For`. Caddy y met `192.0.2.10` pour tous les clients DAV du poste, qui peuvent donc être bannis ensemble après une rafale d'échecs ; `core`, en direct sur `127.0.0.1`, ne l'est jamais.
 
+Mail (IMAP, SMTP, Mailpit, tests) : `docs/dev/mail.md`.
+
 ## Identifiants de développement
 
 Ce sont des valeurs volontairement simples, valables **uniquement** sur cette pile. Chacune peut être remplacée par la variable d'environnement indiquée.

@@ -4,6 +4,32 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-12 — Session 14 : phase 2.2, mail côté serveur et clients (PR A et B)
+
+**Fait** (plan `docs/plans/2026-12-10-phase-2.2-mail.md`, mode « Native », TDD ; PR A fusionnée, PR B sur `feat/phase-2.2-mail-dev`)
+- PR A : décisions D-72 à D-80, faits de Stalwart pour le mail, image avec règles antispam épinglées ; correctif du mot de passe de récupération (#9).
+- Monde mail de test (`startMailWorld`) et tâche CI `mail`.
+- Plan Stalwart : écoutes 25, 465, 587 et 993, rôle mail, contrôle de l'expéditeur, entrant, antispam.
+- Adresses lisibles en alias (`instance.yaml`, `admin mail-addresses`), enregistrements DNS à publier (`admin mail-dns`), autoconfiguration Thunderbird ; en dev, `pnpm dev:mail:addresses`.
+- Mots de passe d'application à profils (agenda et contacts, ou mail), page « Synchronisation » complétée.
+- Plafonds d'envoi par droit d'usage (`mailSendPerDay`, `mailMaxMessageMb`), suspension immédiate d'un compte (`admin mail-suspend`, `admin mail-resume`).
+- Échanges avec un serveur extérieur simulé : DKIM, SPF et DMARC vérifiés par `mailauth`, refus à l'entrée, corpus identique octet pour octet.
+- Docs : `docs/dev/mail.md`, `docs/compat/mail.md`, modèle de menace mis à jour.
+
+**Appris**
+- Voir les faits 15 à 35 de `docs/notes/stalwart-1.2.md`.
+- Un secret tiré en base64url peut commencer par « - » ou « _ » : la CLI ou Stalwart le lisent de travers. Hexadécimal pour tout mot de passe passé à Stalwart.
+- Une clé DKIM RSA ne tient pas dans une réponse DNS en UDP : un résolveur de test doit aussi répondre en TCP.
+- imapflow ne voit les nouveaux messages d'une boîte déjà ouverte qu'après un `NOOP`.
+
+**Reste**
+- Francis ouvre la PR B ; CI verte (`check`, `e2e`, `images`, `restore`, `mail`) ; fusion.
+- Recette Thunderbird sur la pile de dev (grille de `docs/compat/mail.md`), à la main.
+- PR C : webmail (tâches 11 à 14). PR D : mise en service, attend le serveur ; la livraison vers une adresse privée n'est pas bloquée avant elle (M7).
+- Recette sur téléphone de la 2.1, une fois le serveur en place.
+
+---
+
 ## 2026-12-09 — Session 13 : D-71 (réseau dédié Traefik ↔ NewGate)
 
 **Fait** (branche `feat/d-71-reseau-proxy`, TDD ; PR 2.1 fusionnée avant)
