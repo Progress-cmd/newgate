@@ -34,6 +34,7 @@ import { browserLogin } from '../devstack/browser-login.ts';
 import { localTag } from '../images/images.ts';
 import {
   acmeStorage,
+  arrangeMailbox,
   attachmentOf,
   type Certificate,
   type Conversation,
@@ -42,8 +43,10 @@ import {
   ehlo,
   FORGED_IP,
   forgedHeader,
+  idleSession,
   MAIL_DOMAIN,
   MAIL_PORTS,
+  mailboxLines,
   messageWithAttachment,
   NEIGHBOUR_SCRIPT,
   readMailbox,
@@ -100,7 +103,12 @@ const ORGS: Record<Owner, { alias: string; name: string }> = {
  */
 const withFirewall = process.env.CI !== undefined;
 /** Sans root : dossiers au nom de celui qui lance, pare-feu contrôlé à part (checkFirewall). */
-const DEPLOY_ENV = { NEWGATE_HOST_SKIP_ROOT: '1', NEWGATE_FIREWALL_SKIP: '1' };
+const DEPLOY_ENV = {
+  NEWGATE_HOST_SKIP_ROOT: '1',
+  NEWGATE_FIREWALL_SKIP: '1',
+  // Pas de minuterie ici : la répétition lance wal-backup.sh elle-même.
+  NEWGATE_WAL_SKIP: '1',
+};
 
 const keep = process.env.NEWGATE_REHEARSAL_KEEP === '1';
 const skipBuild = process.env.NEWGATE_REHEARSAL_SKIP_BUILD === '1';
@@ -505,7 +513,8 @@ function deploy(ctx: Context): void {
 }
 
 function makeDataDirs(ctx: Context): void {
-  for (const dir of ['postgres', 'seaweedfs']) {
+  // wal/ : Postgres démarre avant deploy.sh à la restauration, et Docker le créerait au nom de root.
+  for (const dir of ['postgres', 'seaweedfs', 'wal']) {
     mkdirSync(join(ctx.data, dir), { recursive: true });
     chmodSync(join(ctx.data, dir), 0o700);
   }
@@ -824,11 +833,10 @@ function backup(ctx: Context): void {
   step('sauvegarde (pg_dumpall + restic)');
   const dump = join(ctx.backup, 'dump');
   mkdirSync(dump, { recursive: true });
+  // Non compressé (D-80) : restic compresse, et ne recopie que ce qui a changé depuis la veille.
   run('bash', [
-    '-o',
-    'pipefail',
     '-c',
-    `docker exec newgate-postgres pg_dumpall --clean --if-exists -U postgres | gzip > '${dump}/newgate.sql.gz'`,
+    `docker exec newgate-postgres pg_dumpall --clean --if-exists -U postgres > '${dump}/newgate.sql'`,
   ]);
   // Métadonnées du filer exportées à côté de ses fichiers : copie cohérente même si sa base change
   // pendant la copie de restic.
@@ -837,7 +845,11 @@ function backup(ctx: Context): void {
   });
   mkdirSync(join(ctx.backup, 'restic'), { recursive: true });
   restic(ctx, ['init']);
-  restic(ctx, ['backup', '--exclude', join(ctx.data, 'postgres'), ctx.data, ctx.secrets, dump]);
+  restic(ctx, [
+    ...['backup', '--tag', 'newgate'],
+    ...['--exclude', join(ctx.data, 'postgres'), '--exclude', join(ctx.data, 'wal')],
+    ...[ctx.data, ctx.secrets, dump],
+  ]);
 }
 
 function restic(ctx: Context, args: readonly string[], extraMounts: readonly string[] = []): void {
@@ -882,28 +894,36 @@ function wipe(ctx: Context): void {
   }
 }
 
-/** 9. restic restore, Postgres seul sur un dossier vide, rechargement du vidage, deploy.sh. */
-function restore(ctx: Context): void {
-  step('restauration (restic, psql, deploy.sh)');
+/** Données du filer, secrets et vidage de la sauvegarde quotidienne, remis à leur place. */
+function restoreFiles(ctx: Context): void {
   const target = join(ctx.backup, 'restored');
   mkdirSync(target, { recursive: true });
   // Montages vides pour que restic voie les mêmes chemins qu'à la sauvegarde ; restauration à côté.
   for (const dir of [ctx.data, ctx.secrets, join(ctx.backup, 'dump')])
     mkdirSync(dir, { recursive: true });
-  restic(ctx, ['restore', 'latest', '--target', '/restored'], ['-v', `${target}:/restored`]);
+  // Par étiquette : le même dépôt reçoit les copies des journaux, plus récentes.
+  restic(
+    ctx,
+    ['restore', 'latest', '--tag', 'newgate', '--target', '/restored'],
+    ['-v', `${target}:/restored`],
+  );
   for (const dir of [ctx.data, ctx.secrets, join(ctx.backup, 'dump')]) {
     rmSync(dir, { recursive: true, force: true });
     renameSync(join(target, dir), dir);
   }
   makeDataDirs(ctx);
+}
+
+/** 9. restic restore, Postgres seul sur un dossier vide, rechargement du vidage, deploy.sh. */
+function restore(ctx: Context): void {
+  step('restauration (restic, psql, deploy.sh)');
+  restoreFiles(ctx);
   compose(ctx, ['up', '-d', '--wait', 'postgres']);
   const reload = run(
     'bash',
     [
-      '-o',
-      'pipefail',
       '-c',
-      `gunzip -c '${join(ctx.backup, 'dump', 'newgate.sql.gz')}' | docker exec -i newgate-postgres psql -U postgres -d postgres -q`,
+      `docker exec -i newgate-postgres psql -U postgres -d postgres -q < '${join(ctx.backup, 'dump', 'newgate.sql')}'`,
     ],
     { capture: true },
   );
@@ -924,6 +944,9 @@ async function rehearse(ctx: Context): Promise<void> {
   const { dav: appPassword, token } = await createGroupware(ctx);
   const carol = await openMail(ctx, token);
   await exchangeMail(ctx, carol);
+  const mailbox = mailboxLines(await arrangeMailbox(carol));
+  const records = dnsRecords(ctx);
+  const stillIdle = await idleSession(carol, 70_000);
 
   step('verify-storage');
   const before = verifyStorage(ctx);
@@ -950,6 +973,10 @@ async function rehearse(ctx: Context): Promise<void> {
     timeZone: EVENT_WINDOW.timeZone,
   });
   const lateEvents = await eventLines(aliceToken);
+  if (!(await stillIdle())) throw new RehearsalError('session IMAP en attente coupée avant 70 s');
+  ctx.summary.push(
+    '- un client IMAP en attente (IDLE) reste connecté plus d’une minute par Traefik',
+  );
   wipe(ctx);
   restore(ctx);
 
@@ -1001,8 +1028,118 @@ async function rehearse(ctx: Context): Promise<void> {
   if (dav !== 207) throw new RehearsalError(`DAV après restauration : ${String(dav)}`);
   ctx.summary.push('- le mot de passe d’application ouvre encore le DAV (PROPFIND 207)');
 
+  await checkMailbox(ctx, carol, mailbox, records);
+
   checkIsolation(ctx);
   checkFirewall(ctx);
+  await rehearseJournals(ctx, carol, records, deleted);
+}
+
+const dnsRecords = (ctx: Context): string =>
+  readFileSync(join(ctx.stack, 'dns-records.txt'), 'utf8');
+
+/** Boîte de carol et clés DKIM après une restauration : le mot de passe « Mail » d'avant les ouvre. */
+async function checkMailbox(
+  ctx: Context,
+  carol: Credentials,
+  expected: readonly string[],
+  records: string,
+): Promise<void> {
+  const now = mailboxLines(await readMailbox(carol));
+  if (fingerprint(now) !== fingerprint(expected)) {
+    throw new RehearsalError(
+      `boîte de carol différente : ${JSON.stringify(compareListings(expected, now))}`,
+    );
+  }
+  // Stalwart tire les clés publiques de ses clés privées : mêmes enregistrements, mêmes signatures.
+  if (dnsRecords(ctx) !== records) {
+    throw new RehearsalError(`enregistrements DNS différents :\n${dnsRecords(ctx)}`);
+  }
+  ctx.summary.push(
+    `- boîte de carol identique (${String(now.length)} messages : dossiers, drapeaux, contenus), mot de passe « Mail » et clés DKIM conservés`,
+  );
+}
+
+/** wal-backup.sh comme sur le serveur, avec le restic de la répétition à la place de celui de l'hôte. */
+function walBackup(ctx: Context, command: string): void {
+  const bin = join(ctx.root, 'bin');
+  const uid = `${String(process.getuid?.() ?? 1000)}:${String(process.getgid?.() ?? 1000)}`;
+  const wal = join(ctx.data, 'wal');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, 'restic'),
+    `#!/bin/sh
+exec docker run -i --rm --hostname repetition --user ${uid} -e RESTIC_PASSWORD -e RESTIC_REPOSITORY \\
+  -e RESTIC_CACHE_DIR=/tmp/restic-cache -v '${join(ctx.backup, 'restic')}:/repo' -v '${wal}:${wal}' \\
+  ${RESTIC_IMAGE} "$@"
+`,
+    { mode: 0o755 },
+  );
+  const env = join(ctx.root, 'restic.env');
+  writeFileSync(env, `RESTIC_REPOSITORY=/repo\nRESTIC_PASSWORD=${ctx.resticPassword}\n`, {
+    mode: 0o600,
+  });
+  run(join(ctx.stack, 'wal-backup.sh'), [command], {
+    cwd: ctx.stack,
+    env: {
+      ...DEPLOY_ENV,
+      NEWGATE_RESTIC_ENV: env,
+      PATH: `${bin}:${process.env.PATH ?? ''}`,
+    },
+  });
+}
+
+const postgres = (query: string): string =>
+  run('docker', ['exec', 'newgate-postgres', 'psql', '-U', 'postgres', '-XtAc', query], {
+    capture: true,
+  }).stdout.trim();
+
+/** Le journal en cours est clos, puis archivé par Postgres (au plus 5 minutes sur un vrai serveur). */
+async function archiveCurrentJournal(): Promise<void> {
+  const closed = postgres('select pg_walfile_name(pg_switch_wal())');
+  const deadline = Date.now() + 60_000;
+  while (postgres('select last_archived_wal from pg_stat_archiver') < closed) {
+    if (Date.now() > deadline) throw new RehearsalError(`journal ${closed} jamais archivé`);
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
+/**
+ * 10. Perte du disque entre deux sauvegardes quotidiennes (D-82) : un message arrivé après la copie
+ * complète, donc dans les seuls journaux, est là après la restauration.
+ */
+async function rehearseJournals(
+  ctx: Context,
+  carol: Credentials,
+  records: string,
+  deleted: StorageIssue,
+): Promise<void> {
+  step('journaux : copie complète, message reçu ensuite, copie des journaux');
+  walBackup(ctx, 'base');
+  const subject = `apres la copie ${randomBytes(6).toString('hex')}`;
+  const lines = delivery(
+    carol.username,
+    messageWithAttachment(carol.username, subject, randomBytes(50_000)),
+  );
+  neighbourSmtp(EDGE_NETWORK, { host: 'newgate-rehearsal-traefik', port: 25, lines });
+  await waitForMessage(carol, subject);
+  const mailbox = mailboxLines(await readMailbox(carol));
+  await archiveCurrentJournal();
+  walBackup(ctx, 'wal');
+
+  wipe(ctx);
+  step('restauration par les journaux');
+  restoreFiles(ctx);
+  walBackup(ctx, 'restore');
+  deploy(ctx);
+  await checkMailbox(ctx, carol, mailbox, records);
+  ctx.summary.push('- le message reçu après la copie complète est revenu par les journaux');
+  const storage = verifyStorage(ctx);
+  if (JSON.stringify(storage.issues) !== JSON.stringify([deleted])) {
+    throw new RehearsalError(`verify-storage après les journaux : ${JSON.stringify(storage)}`);
+  }
+  // L'archivage continue sur la base restaurée.
+  walBackup(ctx, 'base');
 }
 
 /** Services de NewGate sur le réseau proxy, et leur port d'écoute. */

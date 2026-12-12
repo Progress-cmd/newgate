@@ -8,8 +8,6 @@ import { loadInstance } from '../instance.ts';
 import { loadTemplates, renderStack } from './render.ts';
 import { type CommandRunner, verifyImages } from './verify.ts';
 
-const EXECUTABLE = new Set(['deploy.sh', 'secrets.sh']);
-
 export async function runStack(opts: {
   commit: string;
   instanceFile: string;
@@ -29,7 +27,7 @@ export async function runStack(opts: {
   for (const [name, content] of Object.entries(files)) {
     const path = join(opts.out, name);
     writeFileSync(path, content);
-    chmodSync(path, EXECUTABLE.has(name) ? 0o755 : 0o644);
+    chmodSync(path, name.endsWith('.sh') ? 0o755 : 0o644);
   }
   return Object.keys(files);
 }

@@ -1,11 +1,11 @@
 // ops:stack : empreinte de chaque image, signature et attestation cosign vérifiées avant tout rendu.
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { stringify } from 'yaml';
 import { parseInstance } from '../instance.ts';
-import { exampleInstance } from './fixtures.ts';
+import { exampleInstance, exampleMailInstance } from './fixtures.ts';
 import { runStack } from './cli.ts';
 import { STALWART_PIN } from './stalwart.ts';
 import { type CommandRunner, identityPattern, OIDC_ISSUER, verifyImages } from './verify.ts';
@@ -164,10 +164,10 @@ describe('identityPattern', () => {
 });
 
 describe('runStack', () => {
-  function setup() {
+  function setup(instance = exampleInstance()) {
     const dir = mkdtempSync(join(tmpdir(), 'ng-stack-'));
     const instanceFile = join(dir, 'instance.yaml');
-    writeFileSync(instanceFile, stringify(exampleInstance()));
+    writeFileSync(instanceFile, stringify(instance));
     return { instanceFile, out: join(dir, 'out') };
   }
 
@@ -203,5 +203,28 @@ describe('runStack', () => {
       ].sort(),
     );
     for (const file of written) expect(existsSync(join(out, file))).toBe(true);
+  });
+
+  it('makes every script executable, those of the mail included', async () => {
+    const mail = {
+      domains: { primary: 'example.org' },
+      addresses: {},
+      outbound: { mode: 'direct' },
+    };
+    const { instanceFile, out } = setup(exampleMailInstance(mail));
+    const { runner } = fakeRunner();
+    const written = await runStack({
+      commit: COMMIT,
+      instanceFile,
+      out,
+      runner,
+      today: '2026-12-08',
+    });
+    const scripts = written.filter((name) => name.endsWith('.sh'));
+    expect(scripts).toContain('mail-host.sh');
+    expect(scripts).toContain('wal-backup.sh');
+    for (const name of written) {
+      expect(statSync(join(out, name)).mode & 0o111, name).toBe(name.endsWith('.sh') ? 0o111 : 0);
+    }
   });
 });

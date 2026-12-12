@@ -17,6 +17,9 @@ TRAEFIK_IPS='__NEWGATE_TRUSTED_PROXIES__'
 MAIL='__NEWGATE_MAIL__'
 # Fichier attendu quand un relais porte l'envoi (D-73) ; vide sinon.
 RELAY_FILE='__NEWGATE_MAIL_RELAY_FILE__'
+# Journaux archivés de Postgres (avec mail), et leur propriétaire.
+WAL_DIR='__NEWGATE_WAL_DIR__'
+OWNER='__NEWGATE_OWNER__'
 CREATE="docker network create --internal --subnet <sous-réseau> --ip-range <moitié haute> $PROXY_NETWORK"
 WAIT='--wait --wait-timeout 300'
 
@@ -65,6 +68,16 @@ grep -q "^$KEY=." "$ENV_DIR/newgate-keycloak.env" ||
 if [ "$MAIL" = yes ] && [ "${NEWGATE_FIREWALL_SKIP:-}" != 1 ]; then
   step "contrôle du pare-feu du mail (D-73)"
   ./mail-host.sh check || fail "pare-feu de la sortie du mail absent : rien n'est démarré"
+fi
+
+if [ "$MAIL" = yes ]; then
+  if [ "${NEWGATE_WAL_SKIP:-}" != 1 ]; then
+    step "contrôle de la sauvegarde continue (D-82)"
+    ./wal-backup.sh check || fail "sauvegarde des journaux absente : rien n'est démarré"
+  fi
+  # Absent, Docker le créerait au nom de root, et Postgres ne pourrait rien y écrire.
+  [ -d "$WAL_DIR" ] || install -d -m 700 -o "${OWNER%:*}" -g "${OWNER#*:}" "$WAL_DIR" ||
+    fail "dossier $WAL_DIR non créé"
 fi
 
 step "contrôle du réseau $PROXY_NETWORK (D-71)"

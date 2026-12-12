@@ -87,6 +87,14 @@
 
 Entrée : TLS opportuniste (un MX public ne peut pas l'exiger, RFC 3207). Pièces jointes dangereuses : extensions refusées ; pas d'antivirus en 2.2.
 
+### Sauvegarde du mail
+
+| | Menace | Parade | Preuve |
+|---|---|---|---|
+| D | Messages acceptés puis perdus avec le disque | Journaux de Postgres copiés toutes les 5 minutes vers une autre machine (D-82) ; `deploy.sh` refuse de démarrer sans la minuterie ; une copie en échec fait échouer l'unité, et la sonde se tait | `wal.test.ts` ; répétition : message arrivé après la copie complète, retrouvé |
+| T | Un intrus sur le serveur efface aussi les sauvegardes | Dépôt en ajout seulement, ménage depuis la machine qui reçoit | Réglage de l'hôte, hors de la répétition |
+| I | Les journaux contiennent messages, clés DKIM privées et vérificateurs de mots de passe | Dépôt restic chiffré ; `wal/` en 700, au propriétaire de la base, comme `postgres/` | `deploy.test.ts` (mode) |
+
 ## F5 : affichage des messages
 
 | | Menace | Parade | Preuve |
@@ -126,6 +134,7 @@ Stalwart n'a pas de tenants : domaines, alias et ACL sont globaux. L'isolation r
 | Profondeur MIME et nombre de parties non plafonnés par Stalwart | Aucun réglage en 1.2.4 ; bornés par la taille du message et les limites internes de son analyseur | Montée de version de Stalwart |
 | DANE inactif si Stalwart démarre avant Unbound (redémarrage de l'hôte) | Stalwart ne juge DNSSEC qu'à son démarrage (fait 38) ; le TLS opportuniste et MTA-STS restent | Montée de version de Stalwart |
 | Adresse publique du domicile visible dans le DNS et les en-têtes | Conséquence de l'hébergement à domicile (D-82) ; seul le port 25 y répond | Permanent |
+| Un message en file au moment de la sauvegarde peut partir deux fois après une restauration | Mieux qu'un message perdu | Permanent |
 | Enveloppes gardées dans les journaux de Stalwart | Nécessaires au diagnostic ; durée courte à fixer avec `juridique` | Revue `juridique` de la PR D |
 
 ## Points ouverts

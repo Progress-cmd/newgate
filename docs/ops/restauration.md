@@ -1,6 +1,6 @@
 # Restauration d'une instance personnelle
 
-> Phase 1.2 : instance NewGate déployée au modèle `/srv/stacks` (stack rendue par `pnpm ops:stack`, D-53). Décisions D-49 à D-55 (proposées) ; Stalwart depuis la phase 2.1 (D-66). Procédure suivie pas à pas par la répétition `pnpm ops:rehearse` (`tools/ops/rehearse.ts`), qui fait foi en cas de doute. Mise à jour : 2026-12-09.
+> Phase 1.2 : instance NewGate déployée au modèle `/srv/stacks` (stack rendue par `pnpm ops:stack`, D-53). Décisions D-49 à D-55 (proposées) ; Stalwart depuis la phase 2.1 (D-66), mail et sauvegarde continue depuis la 2.2 (D-80, D-82). Procédure suivie pas à pas par la répétition `pnpm ops:rehearse` (`tools/ops/rehearse.ts`), qui fait foi en cas de doute. Mise à jour : 2026-12-12.
 
 ## Objet et limites
 
@@ -9,15 +9,15 @@ Remettre en service une instance à partir de la sauvegarde du serveur : sur le 
 Notations (valeurs de `instance.yaml`) :
 
 - `<stack>` : `/srv/stacks/newgate`, dossier de la stack (dans le dépôt git du serveur) ;
-- `<data>` (`/srv/data/newgate`) : `postgres/` et `seaweedfs/`, propriétaire `<uid>:<gid>`, mode 700 ;
+- `<data>` (`/srv/data/newgate`) : `postgres/`, `seaweedfs/` et, avec le mail, `wal/` (journaux archivés), propriétaire `<uid>:<gid>`, mode 700 ;
 - `<secrets>` (`/srv/secrets`) : `newgate-*.env` et `newgate-seaweedfs-s3.json`, mode 600 ;
 - `<app>` : hôte de l'interface ; `<tmp>` : dossier de travail de la restauration (voir plus bas) ;
-- `<vidage>` : chemin de `newgate.sql.gz` au moment de la sauvegarde.
+- `<vidage>` : chemin de `newgate.sql` au moment de la sauvegarde.
 
 Limites assumées (D-49, D-52) :
 
 - **Sauvegardes sur le même site** que le serveur : un sinistre du lieu (incendie, vol) emporte les deux. Choix accepté pour une instance personnelle, à revoir avant toute donnée de tiers.
-- **RPO : 24 h** (sauvegarde quotidienne). **RTO : non mesuré** ; il sera consigné ici au premier exercice réel.
+- **Perte possible (RPO)** : 24 h par la sauvegarde quotidienne. Avec le mail, une dizaine de minutes pour tout ce qui est dans Postgres (messages, agenda, contacts, comptes, arborescence des fichiers), par les journaux ; le **contenu** des fichiers téléversés reste à 24 h. **RTO : non mesuré** ; il sera consigné ici au premier exercice réel.
 - Le mot de passe du dépôt restic doit exister **hors du serveur** : sans lui, la sauvegarde est illisible.
 - Un contenu effacé de S3 entre le vidage et la copie restic manque après restauration ; `verify-storage` le signale. La 1.3 (effacement différé de 48 h) ferme cet écart.
 - Les contenus créés dans le même intervalle restent dans S3 sans ligne en base : inoffensifs, et `verify-storage` ne les voit pas.
@@ -27,19 +27,31 @@ Limites assumées (D-49, D-52) :
 Routine du serveur (hors dépôt), en root, stack en marche :
 
 ```sh
-docker exec newgate-postgres pg_dumpall --clean --if-exists -U postgres | gzip > <vidage>
+docker exec newgate-postgres pg_dumpall --clean --if-exists -U postgres > <vidage>
+tail -n 5 <vidage> | grep -q 'cluster dump complete'   # sinon, arrêter là
 printf 'fs.meta.save -o /data/filer.meta /\nexit\n' | docker exec -i newgate-seaweedfs weed shell
-restic backup --exclude <data>/postgres <data> <secrets> <dossier du vidage>
+restic backup --tag newgate --exclude <data>/postgres --exclude <data>/wal <data> <secrets> <dossier du vidage>
 ```
 
-- **Le vidage** : toutes les bases (`newgate`, `keycloak`, `stalwart`) et les rôles, par la socket locale du conteneur (sans mot de passe). Le dossier brut `postgres/` n'est **pas** copié : une copie à chaud serait incohérente.
+- **Le vidage** : toutes les bases (`newgate`, `keycloak`, `stalwart`) et les rôles, par la socket locale du conteneur (sans mot de passe). Le dossier brut `postgres/` n'est **pas** copié : une copie à chaud serait incohérente. **Non compressé** (D-80) : restic compresse lui-même, et ne recopie que les parties changées depuis la veille. Compressé, le vidage entier serait neuf chaque jour.
 - **`<data>/seaweedfs`** : volumes et base du filer, plus `filer.meta`, export des métadonnées du filer. Il garde une copie cohérente même si la base du filer change pendant la copie de restic. **La ligne `fs.meta.save` est à ajouter à la routine**, avant restic.
 - **Les secrets** : sans eux, le vidage ne sert à rien (mots de passe des rôles, clés S3, secret du compte de service Keycloak, clé de signature des jetons que `core` remet à Stalwart et sa clé publique `newgate-stalwart-jwks.json`). Ils doivent venir du **même instantané** que le vidage.
+- **Les journaux**, avec le mail (`wal-backup.sh` de la stack, dans le même dépôt) : instantanés `newgate-base` (copie complète, chaque jour) et `newgate-wal` (journaux depuis cette copie, toutes les 5 minutes). Chaque instantané de journaux nomme sa copie complète dans `BASE`.
 - **Pas la stack** : `<stack>` se retrouve par le dépôt git du serveur, ou se refait avec `pnpm ops:stack <commit> --instance <instance.yaml> --out <dossier>`. Garder `instance.yaml` ailleurs si la routine ne couvre pas `/srv/stacks`.
 
 Keycloak n'a rien à part : sa base est dans le même Postgres (base `keycloak`) et revient avec le vidage. Le realm n'est pas réimporté (`--import-realm` ignore un realm qui existe déjà). Utilisateurs, mots de passe et seconds facteurs sont ceux de la sauvegarde.
 
 Stalwart non plus (D-66) : agenda, contacts et mots de passe d'application sont dans sa base `stalwart`, qui revient avec le vidage. Sa configuration vient de la stack (`stalwart-config.json`, `stalwart-plan.ndjson`), et `deploy.sh` réapplique le plan.
+
+Le mail est dans la même base `stalwart` : messages, dossiers, drapeaux, clés DKIM et mots de passe d'application « Mail ». La file d'envoi aussi : un message en attente au moment de la sauvegarde repart après la restauration, et son destinataire peut donc le recevoir **deux fois** s'il était parti entre-temps.
+
+## Choisir la méthode
+
+| Cas | Méthode |
+|---|---|
+| Disque ou machine perdus, instance avec mail | **Journaux** (étape 4 bis) : l'état d'il y a quelques minutes |
+| Instance sans mail, ou journaux inutilisables | **Vidage** (étape 4) |
+| Revenir **avant** une erreur ou une mise à jour | **Vidage** pris avant elle : les journaux rejoueraient l'erreur |
 
 ## Restaurer
 
@@ -58,7 +70,7 @@ Tout se fait dans un shell root (`sudo -i`), `umask 077`, depuis `<stack>`. `<tm
    docker compose --profile admin down --remove-orphans
    ```
 
-2. **Extraire la sauvegarde à part.** `restic snapshots` pour choisir l'instantané (`latest`, ou celui d'avant une mise à jour).
+2. **Extraire la sauvegarde à part.** `restic snapshots --tag newgate` pour choisir l'instantané (le dernier, ou celui d'avant une mise à jour). Toujours avec l'étiquette : sans elle, `latest` désigne une copie de journaux.
 
    ```sh
    restic restore <instantané> --target <tmp> \
@@ -74,21 +86,32 @@ Tout se fait dans un shell root (`sudo -i`), `umask 077`, depuis `<stack>`. `<tm
    mv <data>/postgres <data>/postgres.avant-restauration     # s'il existe
    mv <tmp><data>/seaweedfs <data>/seaweedfs
    mv <tmp><secrets>/newgate-* <secrets>/
-   install -d -m 700 -o <uid> -g <gid> <data>/postgres
+   mv <data>/wal <data>/wal.avant-restauration               # s'il existe
+   install -d -m 700 -o <uid> -g <gid> <data>/postgres <data>/wal
    stat -c '%a %u:%g %n' <data>/postgres <data>/seaweedfs <secrets>/newgate-*
    ```
 
-   Attendu : `700 <uid>:<gid>` pour les deux dossiers de données, `600 0:0` pour les `.env`, `600 <uid>:<gid>` pour `newgate-seaweedfs-s3.json` et `newgate-stalwart-jwks.json` (SeaweedFS et l'émetteur de Stalwart les lisent sous l'utilisateur de la stack). Corriger sinon (`chown`, `chmod`) avant d'aller plus loin. Ne **jamais** lancer `secrets.sh` ici : de nouveaux secrets ne correspondraient plus au vidage.
+   Attendu : `700 <uid>:<gid>` pour les dossiers de données, `600 0:0` pour les `.env`, `600 <uid>:<gid>` pour `newgate-seaweedfs-s3.json` et `newgate-stalwart-jwks.json` (SeaweedFS et l'émetteur de Stalwart les lisent sous l'utilisateur de la stack). Corriger sinon (`chown`, `chmod`) avant d'aller plus loin. Ne **jamais** lancer `secrets.sh` ici : de nouveaux secrets ne correspondraient plus au vidage.
 
 4. **Recharger le vidage dans un Postgres neuf.** Postgres démarre seul, sur le dossier vide (cluster neuf), puis reçoit le vidage.
 
    ```sh
    docker compose up -d --wait postgres
-   gunzip -c <tmp><vidage> | docker exec -i newgate-postgres psql -U postgres -d postgres -q 2> <tmp>/psql.err
+   docker exec -i newgate-postgres psql -U postgres -d postgres -q < <tmp><vidage> 2> <tmp>/psql.err
    grep ERROR <tmp>/psql.err | grep -Ev 'role "postgres" already exists|current user cannot be dropped'
    ```
 
    Les deux erreurs filtrées sont attendues et sans conséquence : `--clean` tente de supprimer puis de recréer le rôle `postgres`, avec lequel on est connecté. **La dernière commande ne doit rien afficher.** Toute autre erreur arrête la procédure : lire `<tmp>/psql.err`, corriger, puis repartir de l'étape 3 (dossier `postgres/` vidé).
+
+   `wal/` doit être vide : les anciens journaux sont ceux d'une autre base, et Postgres refuserait d'archiver les siens sous les mêmes noms.
+
+4 bis. **Ou rejouer les journaux** (instance avec mail), à la place de l'étape 4. `postgres/` et `wal/` sont vides, et `<secrets>/restic.env` est en place (à refaire avec le mot de passe du dépôt s'il est perdu).
+
+   ```sh
+   ./wal-backup.sh restore
+   ```
+
+   Le script reprend les derniers journaux, la copie complète qu'ils nomment, puis Postgres les rejoue. Un fichier téléversé depuis la dernière sauvegarde quotidienne est listé sans son contenu : `verify-storage` le signale.
 
 5. **Déployer.**
 
@@ -116,8 +139,11 @@ Puis :
 
 - `https://<app>/health/ready` répond `200` (base et stockage joignables) ;
 - un utilisateur se connecte (mot de passe et second facteur de la sauvegarde), et la liste de ses fichiers est celle attendue ;
+- ses messages sont là, dans leurs dossiers, et un client de messagerie se reconnecte avec son mot de passe d'application ; `dns-records.txt` n'a pas changé (mêmes clés DKIM) ;
 - ses événements et ses contacts sont là, et un client synchronisé (DAVx⁵, Thunderbird, iOS) se reconnecte avec son mot de passe d'application ; ce qui a été créé après la sauvegarde manque, et le client le renvoie s'il le garde encore ;
-- les moniteurs de supervision (D-55) repassent au vert.
+- après une restauration par **vidage**, un mot de passe d'application révoqué depuis la sauvegarde rouvre : chaque utilisateur relit sa liste (page « Synchronisation ») et révoque ce qu'il ne reconnaît pas ; refaire `mail-suspend` pour un compte suspendu entre-temps ;
+- les moniteurs de supervision (D-55) repassent au vert ;
+- avec le mail, `./wal-backup.sh base` réussit : l'archivage continue sur la base restaurée.
 
 ## Écarts
 
@@ -163,7 +189,9 @@ Voir le `README.md` de la stack (« Retour arrière ») : refaire le rendu du co
 5. sauvegarde (vidage, `fs.meta.save`, restic), puis un événement créé **après** la sauvegarde, puis tout est effacé ;
 6. restauration et `deploy.sh` (plan Stalwart compris) ;
 7. contrôles : `verify-storage` rend le code 2 avec **ce seul** contenu en `missing`, `/health/ready` répond 200, fichiers, événements et contacts des deux utilisateurs ont les mêmes empreintes, l'événement d'après la sauvegarde est signalé manquant, et le mot de passe d'application ouvre encore le DAV (`PROPFIND` 207) ;
-8. isolement (D-71) : un conteneur posé sur le réseau partagé joint Traefik mais aucun service de NewGate (`web`, `core`, Keycloak, Stalwart), ni par nom ni par adresse, et ni Stalwart ni `core` n'ont de sortie Internet.
+8. mail (D-82) : la boîte d'un utilisateur (message et pièce jointe reçus par Traefik, sous-dossier accentué, drapeaux) a les mêmes empreintes, son mot de passe « Mail » l'ouvre, et les clés DKIM sont les mêmes ;
+9. isolement (D-71) : un conteneur posé sur le réseau partagé joint Traefik mais aucun service de NewGate (`web`, `core`, Keycloak, Stalwart), ni par nom ni par adresse, et `core`, `web` et Keycloak n'ont pas de sortie Internet ; en CI, le pare-feu limite celle de Stalwart ;
+10. journaux (D-82) : copie complète, message reçu ensuite, copie des journaux, tout est effacé de nouveau, puis `wal-backup.sh restore` et `deploy.sh`. Le message est là, et l'archivage reprend.
 
 En local :
 
@@ -173,6 +201,7 @@ En local :
 Ce que la répétition ne couvre pas :
 
 - `fs.meta.load` ;
+- les minuteries de `wal-backup.sh`, et un dépôt restic distant en ajout seulement ;
 - la reprise d'un contenu depuis une sauvegarde plus ancienne ;
 - les propriétaires root des secrets (tout y appartient à l'utilisateur du runner) ;
 - l'extraction sélective par `--include`.

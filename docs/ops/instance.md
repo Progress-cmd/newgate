@@ -49,14 +49,15 @@ Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<au
    - L'adresse Netbird peut manquer quand Docker démarre (agent en conteneur, VPN lent), et Traefik ne démarre alors pas. Parade : `net.ipv4.ip_nonlocal_bind = 1` dans `/etc/sysctl.d/`, qui permet d'écouter sur une adresse pas encore là. Essayer un redémarrage de l'hôte avant d'ouvrir le 25.
    - `deploy.sh` arrête la stack si 465, 587 ou 993 écoutent sur toutes les adresses de l'hôte.
 4. **`instance.yaml`** : `hosts.mail`, `hosts.content`, `traefik.acmeFile`, section `mail`, et `mailOutSubnet` s'il chevauche un réseau du serveur. Le certificat de Traefik doit couvrir `hosts.mail` et `hosts.dav` (générique du domaine).
-5. Après la copie de la stack et avant `deploy.sh` : `sudo ./mail-host.sh install` (pare-feu et minuterie, README de la stack).
+5. Après la copie de la stack et avant `deploy.sh` : `sudo ./mail-host.sh install` (pare-feu et minuterie), puis `sudo ./wal-backup.sh install` (sauvegarde continue, vers le dépôt restic d'une autre machine). README de la stack, section Mail. `deploy.sh` refuse de démarrer sans les deux.
 6. `sudo ./deploy.sh`, deux fois au premier déploiement : le second donne les clés DKIM dans `dns-records.txt`.
 7. **Contrôles avant d'ouvrir** :
    - `sudo docker exec newgate-stalwart curl -s -m 5 http://1.1.1.1/` échoue ;
    - `openssl s_client -connect <dav>:993 -verify_return_error </dev/null` aboutit par Netbird, et échoue depuis le réseau local ;
    - `nc <adresse locale du serveur> 25` annonce `hosts.mail`.
 8. **DNS** : publier `dns-records.txt`, avec l'enregistrement A de `hosts.mail` vers l'adresse publique. Pas d'AAAA. Puis le nom inverse, chez le fournisseur d'accès, une fois l'enregistrement A visible.
-9. **Box** : rediriger le port 25 TCP, et lui seul, vers le serveur. Depuis l'extérieur (téléphone hors Wi-Fi et hors Netbird), 25 répond, 443, 465, 587 et 993 ne répondent pas.
+9. **Sauvegarde** : `sudo ./wal-backup.sh base` réussit, et `restic snapshots --tag newgate-wal` montre une copie de moins de 10 minutes.
+10. **Box** : rediriger le port 25 TCP, et lui seul, vers le serveur. Depuis l'extérieur (téléphone hors Wi-Fi et hors Netbird), 25 répond, 443, 465, 587 et 993 ne répondent pas.
 
 ## 2. Configurer et rendre la stack (sur le poste de développement)
 
@@ -94,9 +95,9 @@ Puis commit de la stack : `git -C /srv/stacks add -A && git -C /srv/stacks commi
 ## 4. Intégrer au serveur
 
 1. **Sauvegarde** : ajouter à la routine, dans cet ordre (README de la stack, section Données) :
-   - `docker exec newgate-postgres pg_dumpall --clean --if-exists -U postgres | gzip` ;
+   - `docker exec newgate-postgres pg_dumpall --clean --if-exists -U postgres`, non compressé (D-80) ;
    - `printf 'fs.meta.save -o /data/filer.meta /\nexit\n' | docker exec -i newgate-seaweedfs weed shell` ;
-   - restic : `/srv/data/newgate` **sans** `/srv/data/newgate/postgres`, `/srv/secrets/newgate-*` et le vidage.
+   - restic : `/srv/data/newgate` **sans** `/srv/data/newgate/postgres` ni `/srv/data/newgate/wal`, avec `--tag newgate`, `/srv/secrets/newgate-*` et le vidage.
 
    Agenda et contacts sont dans la base `stalwart` du même Postgres : le vidage les couvre.
 

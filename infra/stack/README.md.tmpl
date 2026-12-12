@@ -20,9 +20,9 @@ Bind mounts sous `{{data}}` : `postgres/`, `seaweedfs/`. À créer avant le prem
 
 Sauvegarde par la routine du serveur, dans cet ordre :
 
-1. `docker exec newgate-postgres pg_dumpall --clean --if-exists -U postgres | gzip` (vidage de Postgres) ;
+1. `docker exec newgate-postgres pg_dumpall --clean --if-exists -U postgres` (vidage de Postgres, non compressé : restic compresse, et ne recopie que ce qui change) ;
 2. `printf 'fs.meta.save -o /data/filer.meta /\nexit\n' | docker exec -i newgate-seaweedfs weed shell` (métadonnées du filer, copie cohérente) ;
-3. restic : `{{data}}` **sans** `{{data}}/postgres` (dossier brut, inutilisable à chaud), `{{secretsDir}}/newgate-*` et le vidage, dans le même instantané.
+3. restic : `{{data}}` **sans** `{{data}}/postgres` (dossier brut, inutilisable à chaud) ni `{{data}}/wal` s'il existe, `{{secretsDir}}/newgate-*` et le vidage, dans le même instantané.
 
 Ce dossier (`git`) et le fichier `instance.yaml` qui a servi au rendu sont à garder aussi hors du serveur : sans eux, refaire la stack après la perte du serveur demande de réécrire `instance.yaml`. Procédure de restauration : `docs/ops/restauration.md` dans le dépôt NewGate.
 

@@ -30,3 +30,18 @@ Avec `outbound.mode: relay`, le mot de passe du relais est à poser à la main, 
 sudo install -m 400 -o 2000 -g 2000 /dev/null {{secretsDir}}/newgate-mail-relay
 sudo sh -c 'stty -echo; IFS= read -r p; stty echo; printf %s "$p" > {{secretsDir}}/newgate-mail-relay'
 ```
+
+### Sauvegarde continue
+
+Un message accepté sur le port 25 ne sera pas renvoyé : la sauvegarde quotidienne ne suffit pas. Postgres archive ses journaux au moins toutes les 5 minutes dans `{{data}}/wal` (créé par `deploy.sh`), et `wal-backup.sh` les copie vers le dépôt restic, avec une copie complète par jour. En cas de perte du disque, il manque au plus une dizaine de minutes.
+
+Prérequis : `restic`, et `{{secretsDir}}/restic.env` (`RESTIC_REPOSITORY`, `RESTIC_PASSWORD`…), le dépôt étant sur **une autre machine**, en ajout seulement. Une fois, avant le premier déploiement avec mail :
+
+```sh
+sudo ./wal-backup.sh install
+```
+
+- `systemctl --failed` montre une copie en échec. `NEWGATE_WAL_PUSH_URL` dans `restic.env` désigne une sonde « push » (Uptime Kuma), appelée après chaque réussite : elle voit aussi une machine éteinte. Délai conseillé : 15 minutes.
+- Si l'autre machine ne répond pas, les journaux s'accumulent dans `{{data}}/wal` et partent à son retour.
+- Exclure `{{data}}/wal` de la sauvegarde quotidienne, comme `{{data}}/postgres`.
+- Ménage, depuis la machine qui reçoit : `restic forget --tag newgate-wal --keep-within 2d --keep-daily 14 --prune`, et `--tag newgate-base --keep-daily 15`. Une copie complète doit vivre plus longtemps que les journaux qui partent d'elle.

@@ -84,6 +84,8 @@ export interface Templates {
   mailFirewall: string;
   mailHost: string;
   mailCert: string;
+  walArchive: string;
+  walBackup: string;
 }
 
 export function loadTemplates(): Templates {
@@ -97,6 +99,8 @@ export function loadTemplates(): Templates {
     mailFirewall: read('infra', 'stack', 'mail-firewall.nft'),
     mailHost: read('infra', 'stack', 'mail-host.sh'),
     mailCert: read('infra', 'stack', 'mail-cert.mjs'),
+    walArchive: read('infra', 'stack', 'wal-archive.sh'),
+    walBackup: read('infra', 'stack', 'wal-backup.sh'),
   };
 }
 
@@ -151,6 +155,17 @@ const unboundOf = (instance: Instance) => ({
   healthcheck: health(['CMD', 'drill', '@127.0.0.1', 'version.bind', 'CH', 'TXT']),
 });
 
+/**
+ * Archivage continu des journaux (D-82) : un message accepté sur le port 25 ne se perd pas avec la
+ * journée. restore_command ne sert qu'à la restauration (recovery.signal, wal-backup.sh restore).
+ */
+const WAL_SETTINGS = [
+  'archive_mode=on',
+  'archive_timeout=300',
+  'archive_command=sh /etc/newgate/wal-archive.sh %p %f',
+  'restore_command=gunzip -c /wal/%f.gz > %p',
+];
+
 function composeOf(instance: Instance, release: Release) {
   const image = (name: NewgateImage) => newgateImage(instance, release, name);
   const stalwartImage = `${instance.images.registry}/${instance.images.owner}/newgate-stalwart:sha-${STALWART_PIN.commit}@${release.digests.stalwart}`;
@@ -189,7 +204,11 @@ function composeOf(instance: Instance, release: Release) {
           // serveur) : seul qui entre dans le conteneur l'atteint.
           POSTGRES_INITDB_ARGS: '--auth-host=scram-sha-256',
         },
-        volumes: [`${data}/postgres:/var/lib/postgresql`],
+        ...(mail ? { command: ['postgres', ...WAL_SETTINGS.flatMap((s) => ['-c', s])] } : {}),
+        volumes: [
+          `${data}/postgres:/var/lib/postgresql`,
+          ...(mail ? [`${data}/wal:/wal`, './wal-archive.sh:/etc/newgate/wal-archive.sh:ro'] : []),
+        ],
         networks: ['db'],
         healthcheck: health(['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres']),
       },
@@ -526,6 +545,10 @@ function mailFiles(
     'unbound.conf': renderUnboundConf(templates.unbound, instance.mailOutSubnet),
     'mail-firewall.nft': renderMailFirewall(instance, templates.mailFirewall),
     'mail-cert.mjs': templates.mailCert,
+    'wal-archive.sh': templates.walArchive,
+    'wal-backup.sh': templates.walBackup
+      .replaceAll('__NEWGATE_DATA_DIR__', instance.paths.data)
+      .replaceAll('__NEWGATE_SECRETS_DIR__', instance.paths.secretsDir),
     'mail-host.sh': templates.mailHost
       .replaceAll('__NEWGATE_ACME_FILE__', instance.traefik.acmeFile ?? '')
       .replaceAll('__NEWGATE_MAIL_TLS_DIR__', `${instance.paths.secretsDir}/${MAIL_TLS_DIR}`)
@@ -544,7 +567,13 @@ export type StackFile =
   | 'stalwart-config.json'
   | 'stalwart-plan.ndjson'
   | 'mail-addresses.json';
-export type MailStackFile = 'unbound.conf' | 'mail-firewall.nft' | 'mail-host.sh' | 'mail-cert.mjs';
+export type MailStackFile =
+  | 'unbound.conf'
+  | 'mail-firewall.nft'
+  | 'mail-host.sh'
+  | 'mail-cert.mjs'
+  | 'wal-archive.sh'
+  | 'wal-backup.sh';
 
 export function renderStack(
   instance: Instance,
@@ -560,6 +589,8 @@ export function renderStack(
       .replaceAll('__NEWGATE_COMMIT__', release.commit)
       .replaceAll('__NEWGATE_SECRETS_DIR__', instance.paths.secretsDir)
       .replaceAll('__NEWGATE_MAIL__', instance.mail ? 'yes' : 'no')
+      .replaceAll('__NEWGATE_WAL_DIR__', `${instance.paths.data}/wal`)
+      .replaceAll('__NEWGATE_OWNER__', `${String(instance.uid)}:${String(instance.gid)}`)
       .replaceAll(
         '__NEWGATE_MAIL_RELAY_FILE__',
         instance.mail?.outbound.mode === 'relay'

@@ -1,6 +1,14 @@
 // deploy.sh (D-53), lancé avec des commandes docker et ss factices.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -90,6 +98,8 @@ function deploy(
         ? exampleMailInstance({ ...MAIL, ...(opts.relayPassword === undefined ? {} : RELAY) })
         : exampleInstance()),
       paths: { data: join(root, 'data'), secretsDir: secrets },
+      uid: process.getuid?.() ?? 1000,
+      gid: process.getgid?.() ?? 1000,
     }),
     {
       commit: COMMIT,
@@ -101,6 +111,9 @@ function deploy(
   writeFileSync(join(stack, 'deploy.sh'), files['deploy.sh'], { mode: 0o755 });
   writeFileSync(join(stack, 'compose.yaml'), files['compose.yaml']);
   writeFileSync(join(stack, 'mail-host.sh'), FAKE_HOST, { mode: 0o755 });
+  writeFileSync(join(stack, 'wal-backup.sh'), FAKE_HOST.replace('mail-host', 'wal-backup'), {
+    mode: 0o755,
+  });
   if (opts.relayPassword) writeFileSync(join(secrets, 'newgate-mail-relay'), opts.relayPassword);
   writeFileSync(join(stack, 'mail-addresses.json'), files['mail-addresses.json']);
   writeFileSync(join(bin, 'docker'), FAKE_DOCKER);
@@ -120,7 +133,7 @@ function deploy(
     },
   });
   const calls = readFileSync(log, 'utf8').trim().split('\n');
-  return { ...result, calls, stack, stacks: join(root, 'stacks') };
+  return { ...result, calls, root, stack, stacks: join(root, 'stacks') };
 }
 
 const MAIL = {
@@ -305,6 +318,7 @@ describe('deploy.sh', () => {
     const r = deploy({}, { mail: true });
     const order = [
       'mail-host check',
+      'wal-backup check',
       'docker compose --profile admin pull',
       'mail-host export',
       'docker compose stop stalwart',
@@ -330,6 +344,15 @@ describe('deploy.sh', () => {
       expect(r.status).toBe(1);
       expect(r.calls.some((c) => c.includes(forbidden))).toBe(false);
     }
+  });
+
+  it('creates the journal directory for Postgres, and wants its copy in place (D-82)', () => {
+    const r = deploy({}, { mail: true });
+    expect(statSync(join(r.root, 'data', 'wal')).mode & 0o777).toBe(0o700);
+    expect(existsSync(join(deploy().root, 'data', 'wal'))).toBe(false);
+    const skipped = deploy({ NEWGATE_WAL_SKIP: '1' }, { mail: true });
+    expect(skipped.status).toBe(0);
+    expect(skipped.calls).not.toContain('wal-backup check');
   });
 
   it('stops the stack when Stalwart reaches the Internet outside the allowed ports', () => {

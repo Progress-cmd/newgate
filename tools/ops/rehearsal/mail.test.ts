@@ -8,6 +8,7 @@ import {
   attachmentOf,
   type Conversation,
   delivery,
+  mailboxLines,
   messageWithAttachment,
   NEIGHBOUR_SCRIPT,
   sha256,
@@ -30,6 +31,15 @@ describe('rehearsal mail', () => {
     const attachment = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 256));
     const raw = messageWithAttachment('carol@courrier.test', 'essai', attachment);
     expect(sha256(attachmentOf(raw))).toBe(sha256(attachment));
+  });
+
+  it('tells apart two mailboxes by folder, flag or content, never by delivery state', () => {
+    const message = { folder: 'INBOX', flags: ['\\Seen'], raw: 'a' };
+    const line = mailboxLines([message]);
+    expect(mailboxLines([{ ...message, flags: ['\\Recent', '\\Seen'] }])).toEqual(line);
+    for (const change of [{ folder: 'Archive' }, { flags: [] }, { raw: 'b' }]) {
+      expect(mailboxLines([{ ...message, ...change }])).not.toEqual(line);
+    }
   });
 
   it('lets a neighbour hold an SMTP conversation and reports every reply', async () => {

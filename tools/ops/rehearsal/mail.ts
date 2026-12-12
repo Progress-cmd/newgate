@@ -236,3 +236,61 @@ export function attachmentOf(raw: string): Buffer {
   const part = raw.split('--repetition')[2] ?? '';
   return Buffer.from(part.slice(part.indexOf('\r\n\r\n')).replace(/\s/g, ''), 'base64');
 }
+
+/** Une ligne par message : dossier, drapeaux et empreinte du contenu. `\\Recent` dépend de la session. */
+export const mailboxLines = (messages: readonly MailboxMessage[]): string[] =>
+  messages
+    .map(
+      ({ folder, flags, raw }) =>
+        `${folder} | ${flags.filter((flag) => flag !== '\\Recent').join(' ')} | ${sha256(raw)}`,
+    )
+    .sort();
+
+/** Dossier de l'utilisateur, avec des accents : « Clients/Été » en UTF-7 modifié (RFC 3501). */
+const OWN_FOLDER = 'Clients/&AMk-t&AOk-';
+
+/**
+ * Ce qu'une boîte a de plus que ses messages : sous-dossier, drapeaux du standard et mot-clé. Part du
+ * premier message, où qu'il soit : celui d'un domaine inconnu peut arriver dans les indésirables.
+ * Rend la boîte rangée, et échoue si rien n'a bougé (COPY sur un dossier vide répond OK).
+ */
+export async function arrangeMailbox(credentials: Credentials): Promise<MailboxMessage[]> {
+  const first = (await readMailbox(credentials))[0];
+  if (first === undefined) throw new Error('boîte vide : rien à ranger');
+  await withImap(credentials, async (command) => {
+    await command(`CREATE ${imapQuote(OWN_FOLDER)}`);
+    await command(`SELECT ${imapQuote(first.folder)}`);
+    await command(`COPY 1 ${imapQuote(OWN_FOLDER)}`);
+    await command('STORE 1 +FLAGS (\\Seen \\Flagged repetition)');
+  });
+  const arranged = await readMailbox(credentials);
+  const copied = arranged.some((m) => m.folder === OWN_FOLDER && m.raw === first.raw);
+  const flagged = arranged.some((m) => m.flags.includes('repetition'));
+  if (!copied || !flagged) throw new Error('boîte non rangée : copie ou drapeaux absents');
+  return arranged;
+}
+
+/**
+ * Client resté à l'écoute (IDLE) à travers Traefik : rend une fonction qui vérifie, passé `ms`, que la
+ * session vit encore. Les entrées de Traefik ont un délai de lecture d'une minute par défaut.
+ */
+export async function idleSession({ username, secret }: Credentials, ms: number) {
+  const client = await WireClient.tls(MAIL_PORTS.imaps);
+  const start = Date.now();
+  await client.until(/^\* OK/);
+  await imapCommand(client, `LOGIN ${imapQuote(username)} ${imapQuote(secret)}`);
+  await imapCommand(client, 'SELECT INBOX');
+  client.write('i1 IDLE\r\n');
+  await client.until(/^\+/);
+  return async (): Promise<boolean> => {
+    await new Promise((r) => setTimeout(r, Math.max(0, start + ms - Date.now())));
+    try {
+      client.write('DONE\r\n');
+      return /^i1 OK/m.test(await client.until(/^i1 /));
+    } catch {
+      return false;
+    } finally {
+      client.close();
+    }
+  };
+}
