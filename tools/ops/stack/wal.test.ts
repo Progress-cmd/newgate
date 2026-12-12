@@ -3,6 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  utimesSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -99,6 +100,8 @@ describe('rendered stack', () => {
 const FAKE_DOCKER = `#!/bin/bash
 echo "docker $*" >>"$FAKE_LOG"
 case "$*" in
+  *pg_control_system*) echo "\${FAKE_SYSTEM:-7001}" ;;
+  *pg_last_xact_replay_timestamp*) echo '2026-12-12 18:00:00+00' ;;
   *pg_stat_archiver*) echo "\${FAKE_ARCHIVER:-}" ;;
   *pg_is_in_recovery*) echo f ;;
   *pg_basebackup*) echo base; exit "\${FAKE_BASEBACKUP:-0}" ;;
@@ -136,8 +139,8 @@ function host() {
     systemctl: '#!/bin/sh\necho "systemctl $*" >>"$FAKE_LOG"\nexit "${FAKE_SYSTEMCTL:-0}"\n',
   }))
     writeFileSync(join(bin, name), body, { mode: 0o755 });
-  const run = (command: string, env: Record<string, string> = {}) =>
-    spawnSync(join(dir, 'wal-backup.sh'), [command], {
+  const run = (command: string | string[], env: Record<string, string> = {}) =>
+    spawnSync(join(dir, 'wal-backup.sh'), [command].flat(), {
       env: {
         ...process.env,
         PATH: `${bin}:${process.env.PATH ?? ''}`,
@@ -209,6 +212,43 @@ describe('wal-backup.sh', () => {
     expect(h.run('wal', { FAKE_RESTIC: '3' }).status).not.toBe(0);
   });
 
+  it('takes no base while Postgres does not archive: it could never be restored', () => {
+    const h = host();
+    for (const command of ['base', 'wal']) {
+      const result = h.run(command, { FAKE_ARCHIVER: 'off' });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('deploy.sh');
+    }
+    expect(h.log()).toContain("current_setting('archive_mode')");
+    expect(h.log()).not.toMatch(/pg_basebackup|restic backup/);
+    expect(existsSync(join(h.wal, 'BASE'))).toBe(false);
+  });
+
+  it('touches nothing when the journals are those of another database', () => {
+    const h = host();
+    h.put(`${segment(9)}.gz`);
+    expect(h.run('base').status).toBe(0);
+    h.put(`${segment(1)}.gz`);
+    for (const command of ['base', 'wal']) {
+      const result = h.run(command, { FAKE_SYSTEM: '7002' });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('autre base');
+    }
+    expect(existsSync(join(h.wal, `${segment(1)}.gz`))).toBe(true);
+    expect(h.log().match(/pg_basebackup/g)).toHaveLength(1);
+  });
+
+  it('wal: still copies, but fails, when the daily base no longer works', () => {
+    const h = host();
+    writeFileSync(join(h.wal, 'BASE'), '0123abcd\n');
+    const old = Date.now() / 1000 - 3 * 86_400;
+    utimesSync(join(h.wal, 'BASE'), old, old);
+    const result = h.run('wal');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('copie complète');
+    expect(h.log()).toContain('--tag newgate-wal');
+  });
+
   it('refuses to run without the repository settings', () => {
     const h = host();
     const result = h.run('wal', { NEWGATE_RESTIC_ENV: join(h.dir, 'absent.env') });
@@ -235,6 +275,15 @@ describe('wal-backup.sh', () => {
     expect(readFileSync(join(h.dir, 'extracted'), 'utf8')).toBe('base\n');
     expect(h.log()).toContain('recovery.signal');
     expect(h.log()).toContain('docker compose up -d postgres');
+    expect(result.stdout).toContain('2026-12-12 18:00:00');
+  });
+
+  it('restore: takes an older copy of the journals when asked', () => {
+    const h = host();
+    writeFileSync(join(h.dir, 'saved', 'BASE'), '89abcdef\n');
+    expect(h.run(['restore', 'cafe1234']).status).toBe(0);
+    expect(h.log()).toContain(`restic restore cafe1234:${h.wal} `);
+    expect(h.log()).toContain('restic snapshots cafe1234');
   });
 
   it('install: one copy of the journals every five minutes, one base a day', () => {

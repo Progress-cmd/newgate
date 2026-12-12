@@ -116,7 +116,7 @@ describe('mail-cert.mjs probe', () => {
 
   it('fails when Stalwart still serves the previous one', async () => {
     const result = await probe(wildcard, renewed);
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(3);
     expect(result.stderr).toContain('ne sert pas');
   });
 
@@ -131,7 +131,9 @@ describe('mail-cert.mjs probe', () => {
 // l'écrit ; la sonde suit FAKE_PROBE.
 const FAKE_DOCKER = `#!/bin/sh
 case "$*" in
-  *"mail-cert.mjs probe 10") echo "docker run probe" >>"$FAKE_LOG"; cat >/dev/null; exit "\${FAKE_PROBE:-0}" ;;
+  *"mail-cert.mjs probe 10") echo "docker run probe" >>"$FAKE_LOG"; cat >/dev/null
+    if [ -n "\${FAKE_PROBE_FIRST:-}" ] && [ ! -e "$FAKE_LOG.probed" ]; then touch "$FAKE_LOG.probed"; exit "$FAKE_PROBE_FIRST"; fi
+    exit "\${FAKE_PROBE:-0}" ;;
   "run "*) echo "docker $*" | head -n 1 >>"$FAKE_LOG" ;;
   *) echo "docker $*" >>"$FAKE_LOG" ;;
 esac
@@ -296,6 +298,32 @@ describe('mail-host.sh install, firewall and check', () => {
     expect(result.calls).toContain(
       'systemctl enable --now newgate-mail-firewall.service newgate-mail-maintain.timer',
     );
+  });
+
+  it('restarts Stalwart once when it still serves the previous certificate', () => {
+    const host = setup();
+    writeFileSync(host.acmeFile, acme(wildcard));
+    expect(host.run(['export']).status).toBe(0);
+    // Fichiers déjà à jour, donc rien de « changé » : un déploiement coupé après l'export.
+    const restarts = (calls: string[]) =>
+      calls.filter((call) => call === 'docker compose restart stalwart').length;
+    const repaired = host.run(['cert'], { FAKE_PROBE_FIRST: '3' });
+    expect(repaired.status, repaired.stderr).toBe(0);
+    expect(restarts(repaired.calls)).toBe(1);
+    // Un certificat près de sa fin ne se répare pas en redémarrant.
+    const expiring = setup();
+    writeFileSync(expiring.acmeFile, acme(wildcard));
+    expiring.run(['export']);
+    const result = expiring.run(['cert'], { FAKE_PROBE: '1' });
+    expect(result.status).toBe(1);
+    expect(restarts(result.calls)).toBe(0);
+  });
+
+  it('never lets the private key reach the logs of Docker', () => {
+    const host = setup();
+    writeFileSync(host.acmeFile, acme(wildcard));
+    const { calls } = host.run(['export']);
+    expect(calls.find((call) => call.startsWith('docker run '))).toContain('--log-driver none');
   });
 
   it('reloads the rules even when the certificate has a problem', () => {

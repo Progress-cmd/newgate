@@ -22,7 +22,7 @@ Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<au
 À faire en plus, dans cet ordre. Rien n'est visible d'Internet avant la dernière étape, la redirection du port 25.
 
 1. **Prérequis de la connexion** : adresse IPv4 entière et fixe, port 25 ouvert en sortie, nom inverse (PTR) réglable. Essai de la sortie, depuis le serveur : `nc -zvw 5 gmail-smtp-in.l.google.com 25`.
-2. **Paquet `nftables`** sur l'hôte.
+2. **Hôte** : paquet `nftables`, et pare-feu qui refuse les connexions entrantes par défaut (`ufw status verbose` : `deny (incoming)`), SSH permis depuis le réseau privé.
 3. **Traefik** : quatre entrées TCP, nommées comme `traefik.mailEntrypoints` dans `instance.yaml`.
 
    ```yaml

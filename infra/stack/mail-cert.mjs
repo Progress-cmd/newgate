@@ -1,7 +1,8 @@
 // Certificat du mail (D-82), lancé par mail-host.sh dans l'image core, sans réseau ni écriture.
 //   node mail-cert.mjs extract <hôte>… < acme.json   → chaîne puis clé (PEM) sur la sortie
 //   node mail-cert.mjs probe <jours> < tls.crt       → Stalwart (993) sert-il ce certificat, encore
-//                                                      valable au moins <jours> jours ?
+//                                                      valable au moins <jours> jours ? (3 : il en
+//                                                      sert un autre)
 // Les erreurs ne citent ni le contenu du stockage ni la clé.
 import { Buffer } from 'node:buffer';
 import { createPrivateKey, X509Certificate } from 'node:crypto';
@@ -10,9 +11,9 @@ import process from 'node:process';
 import { connect } from 'node:tls';
 
 const DAY = 24 * 60 * 60 * 1000;
-const fail = (message) => {
+const fail = (message, code = 1) => {
   process.stderr.write(`mail-cert : ${message}\n`);
-  process.exit(1);
+  process.exit(code);
 };
 
 /** Certificats de tous les résolveurs du stockage ACME de Traefik. */
@@ -60,7 +61,7 @@ function probe(days) {
     const served = socket.getPeerX509Certificate();
     socket.destroy();
     if (served?.fingerprint256 !== expected.fingerprint256) {
-      fail('Stalwart ne sert pas le certificat exporté');
+      fail('Stalwart ne sert pas le certificat exporté', 3);
     }
     const left = Math.floor((Date.parse(expected.validTo) - Date.now()) / DAY);
     if (left < days)

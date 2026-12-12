@@ -318,6 +318,8 @@ describe('deploy.sh', () => {
     const r = deploy({}, { mail: true });
     const order = [
       'mail-host check',
+      // Les règles de ce rendu, pas celles du dernier « install ».
+      'mail-host firewall',
       'wal-backup check',
       'docker compose --profile admin pull',
       'mail-host export',

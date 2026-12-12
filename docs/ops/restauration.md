@@ -68,7 +68,10 @@ Tout se fait dans un shell root (`sudo -i`), `umask 077`, depuis `<stack>`. `<tm
 
    ```sh
    docker compose --profile admin down --remove-orphans
+   systemctl stop newgate-wal.timer newgate-base.timer   # instance avec mail, même serveur
    ```
+
+   Les minuteries d'abord arrêtées : sinon, dès que Postgres démarre sur une base vide ou à moitié rechargée, elles en copient l'état, qui devient la « dernière » copie. L'étape 5 les relance.
 
 2. **Extraire la sauvegarde à part.** `restic snapshots --tag newgate` pour choisir l'instantané (le dernier, ou celui d'avant une mise à jour). Toujours avec l'étiquette : sans elle, `latest` désigne une copie de journaux.
 
@@ -85,13 +88,14 @@ Tout se fait dans un shell root (`sudo -i`), `umask 077`, depuis `<stack>`. `<tm
    mv <data>/seaweedfs <data>/seaweedfs.avant-restauration   # s'il existe
    mv <data>/postgres <data>/postgres.avant-restauration     # s'il existe
    mv <tmp><data>/seaweedfs <data>/seaweedfs
+   rm -r <tmp><secrets>/newgate-stalwart-tls                 # avec mail : deploy.sh le refait depuis Traefik
    mv <tmp><secrets>/newgate-* <secrets>/
    mv <data>/wal <data>/wal.avant-restauration               # s'il existe
    install -d -m 700 -o <uid> -g <gid> <data>/postgres <data>/wal
    stat -c '%a %u:%g %n' <data>/postgres <data>/seaweedfs <secrets>/newgate-*
    ```
 
-   Attendu : `700 <uid>:<gid>` pour les dossiers de données, `600 0:0` pour les `.env`, `600 <uid>:<gid>` pour `newgate-seaweedfs-s3.json` et `newgate-stalwart-jwks.json` (SeaweedFS et l'émetteur de Stalwart les lisent sous l'utilisateur de la stack). Corriger sinon (`chown`, `chmod`) avant d'aller plus loin. Ne **jamais** lancer `secrets.sh` ici : de nouveaux secrets ne correspondraient plus au vidage.
+   Attendu : `700 <uid>:<gid>` pour les dossiers de données, `600 0:0` pour les `.env`, `600 <uid>:<gid>` pour `newgate-seaweedfs-s3.json` et `newgate-stalwart-jwks.json` (SeaweedFS et l'émetteur de Stalwart les lisent sous l'utilisateur de la stack). Avec le mail, deux exceptions à laisser telles quelles, lues par Stalwart : `500 2000:2000` pour `newgate-stalwart-tls` s'il est là, `400 2000:2000` pour `newgate-mail-relay`. Corriger sinon (`chown`, `chmod`) avant d'aller plus loin. Ne **jamais** lancer `secrets.sh` ici : de nouveaux secrets ne correspondraient plus au vidage.
 
 4. **Recharger le vidage dans un Postgres neuf.** Postgres démarre seul, sur le dossier vide (cluster neuf), puis reçoit le vidage.
 
@@ -103,7 +107,7 @@ Tout se fait dans un shell root (`sudo -i`), `umask 077`, depuis `<stack>`. `<tm
 
    Les deux erreurs filtrées sont attendues et sans conséquence : `--clean` tente de supprimer puis de recréer le rôle `postgres`, avec lequel on est connecté. **La dernière commande ne doit rien afficher.** Toute autre erreur arrête la procédure : lire `<tmp>/psql.err`, corriger, puis repartir de l'étape 3 (dossier `postgres/` vidé).
 
-   `wal/` doit être vide : les anciens journaux sont ceux d'une autre base, et Postgres refuserait d'archiver les siens sous les mêmes noms.
+   `wal/` doit être vide : les anciens journaux sont ceux d'une autre base. Sinon `wal-backup.sh` le voit et refuse de continuer.
 
 4 bis. **Ou rejouer les journaux** (instance avec mail), à la place de l'étape 4. `postgres/` et `wal/` sont vides, et `<secrets>/restic.env` est en place (à refaire avec le mot de passe du dépôt s'il est perdu).
 
@@ -111,11 +115,15 @@ Tout se fait dans un shell root (`sudo -i`), `umask 077`, depuis `<stack>`. `<tm
    ./wal-backup.sh restore
    ```
 
-   Le script reprend les derniers journaux, la copie complète qu'ils nomment, puis Postgres les rejoue. Un fichier téléversé depuis la dernière sauvegarde quotidienne est listé sans son contenu : `verify-storage` le signale.
+   Le script affiche la date de la copie de journaux choisie, reprend la copie complète qu'elle nomme, fait rejouer les journaux par Postgres, puis affiche l'heure de la **dernière écriture rejouée**. La comparer à l'heure de la panne : un journal manquant arrête la relecture plus tôt, sans erreur. Si la dernière copie n'est pas la bonne (faite pendant une tentative de restauration, par exemple), vider `postgres/` et `wal/`, choisir dans `restic snapshots --tag newgate-wal`, puis `./wal-backup.sh restore <instantané>`.
 
-5. **Déployer.**
+   Un fichier téléversé depuis la dernière sauvegarde quotidienne est listé sans son contenu : `verify-storage` le signale.
+
+5. **Déployer.** Avec le mail, remettre d'abord ce qui vit sur l'hôte : `deploy.sh` refuse de démarrer sans.
 
    ```sh
+   ./mail-host.sh install    # avec mail
+   ./wal-backup.sh install   # avec mail
    ./deploy.sh
    ```
 

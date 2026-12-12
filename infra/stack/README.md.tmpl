@@ -44,7 +44,7 @@ Les sauvegarder avec la routine du serveur : sans eux, une restauration est impo
 
 1. `sudo install -d -m 700 -o {{uid}} -g {{gid}} {{data}}/postgres {{data}}/seaweedfs`
 2. `sudo ./secrets.sh`
-3. `sudo ./deploy.sh` : base, bucket, migrations, plan Stalwart, puis démarrage et contrôle des ports.
+3. Avec le mail, d'abord les deux commandes `install` de la section Mail. Puis `sudo ./deploy.sh` : base, bucket, migrations, plan Stalwart, puis démarrage et contrôle des ports.
 4. Organisation et membres, dans Keycloak. La console d'administration est désactivée et aucun compte d'administration permanent n'existe : on en crée un temporaire le temps de l'opération, depuis un conteneur ponctuel de l'image Keycloak (pas `exec` : un second Java dans le conteneur en marche dépasse sa limite de mémoire ; sans étiquette Traefik : il ne doit pas recevoir de trafic).
 
    ```sh

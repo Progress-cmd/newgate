@@ -32,7 +32,8 @@ fi
 cert_tool() {
   network=$1
   shift
-  docker run -i --rm --network "$network" --read-only --cap-drop ALL \
+  # --log-driver none : extract rend la clé privée sur sa sortie, que Docker garderait dans ses journaux.
+  docker run -i --rm --log-driver none --network "$network" --read-only --cap-drop ALL \
     --security-opt no-new-privileges --memory 128m --user 65534:65534 \
     --entrypoint node "$IMAGE" --input-type=module -e "$(cat mail-cert.mjs)" mail-cert.mjs "$@"
 }
@@ -75,18 +76,29 @@ export_cert() {
   fi
 }
 
+# Stalwart ne relit ses fichiers qu'au démarrage : quelques secondes de coupure.
+restart_stalwart() {
+  docker compose restart stalwart || fail "redémarrage de Stalwart en échec"
+  docker compose up -d --wait --wait-timeout 300 --no-recreate stalwart ||
+    fail "Stalwart non sain après le changement de certificat"
+}
+probe_cert() { cert_tool "container:$id" probe "$MIN_DAYS" <"$TLS_DIR/tls.crt"; }
+
 cert() {
   export_cert
   # Avant le premier déploiement, Stalwart n'existe pas encore : il lira les fichiers à son démarrage.
   id=$(docker compose ps -q stalwart) || id=
   [ -n "$id" ] || return 0
-  if [ "$changed" = yes ]; then
-    # Stalwart ne relit ses fichiers qu'au démarrage : quelques secondes de coupure.
-    docker compose restart stalwart || fail "redémarrage de Stalwart en échec"
-    docker compose up -d --wait --wait-timeout 300 --no-recreate stalwart ||
-      fail "Stalwart non sain après le changement de certificat"
+  [ "$changed" = no ] || restart_stalwart
+  code=0
+  probe_cert || code=$?
+  # 3 : il sert encore l'ancien (déploiement coupé après l'export, redémarrage manqué).
+  if [ "$code" = 3 ] && [ "$changed" = no ]; then
+    restart_stalwart
+    code=0
+    probe_cert || code=$?
   fi
-  cert_tool "container:$id" probe "$MIN_DAYS" <"$TLS_DIR/tls.crt" || fail "certificat du mail à examiner"
+  [ "$code" = 0 ] || fail "certificat du mail à examiner"
 }
 
 check() {

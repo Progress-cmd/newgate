@@ -25,7 +25,8 @@ table inet newgate_mail {
     iifname "__NEWGATE_MAIL_OUT_BRIDGE__" accept
     drop
   }
-  # L'hôte lui-même (SSH, agent de supervision) : fermé à ces deux conteneurs.
+  # L'hôte lui-même (SSH, agent de supervision), fermé par ce réseau. Les autres réseaux de Stalwart sont
+  # l'affaire du pare-feu de l'hôte.
   chain input {
     type filter hook input priority filter - 10; policy accept;
     iifname "__NEWGATE_MAIL_OUT_BRIDGE__" ct state established,related accept

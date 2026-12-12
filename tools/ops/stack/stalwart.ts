@@ -90,7 +90,7 @@ export function stalwartPlan(instance: Instance): string {
   return `${[plan.trimEnd(), JSON.stringify(allowCore), ...network, ...relay].join('\n')}\n`;
 }
 
-/** Dossier du certificat dans le conteneur : celui que mail-cert.sh exporte de Traefik (D-82). */
+/** Dossier du certificat dans le conteneur : celui que mail-host.sh exporte de Traefik (D-82). */
 export const STALWART_TLS_DIR = '/etc/newgate-tls';
 
 /**
@@ -103,7 +103,7 @@ function mailNetworkPlan(instance: Instance): string[] {
   const client = { hostname: instance.hosts.dav };
   return [
     {
-      // Lu au démarrage seulement (fait 37) : mail-cert.sh redémarre Stalwart quand il change.
+      // Lu au démarrage seulement (fait 37) : mail-host.sh redémarre Stalwart quand il change.
       '@type': 'reconcile',
       object: 'Certificate',
       matchOn: ['certificate'],

@@ -1,5 +1,5 @@
 // Sortie réseau du mail (D-73, D-82) : réseau mail-out, seul de la stack à sortir, réservé à Stalwart
-// et à Unbound. Adresses fixes, que firewall.sh filtre sur l'hôte.
+// et à Unbound. Adresses fixes, que mail-host.sh filtre sur l'hôte.
 import type { Instance } from '../instance.ts';
 
 export const UNBOUND_IMAGE =

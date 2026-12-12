@@ -462,7 +462,7 @@ function composeOf(instance: Instance, release: Release) {
       // Réseau dédié Traefik ↔ NewGate, créé interne sur le serveur et vérifié par deploy.sh (D-71) :
       // aucune autre stack n'y joint web, core, Keycloak ni Stalwart, et aucun n'a de sortie Internet.
       proxy: { external: true, name: instance.traefik.network },
-      // Seule sortie de la stack (D-73) : Stalwart et Unbound, IPv4, filtrée sur l'hôte (firewall.sh).
+      // Seule sortie de la stack (D-73) : Stalwart et Unbound, IPv4, filtrée sur l'hôte (mail-host.sh).
       ...(mail
         ? {
             'mail-out': {

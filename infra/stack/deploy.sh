@@ -68,6 +68,8 @@ grep -q "^$KEY=." "$ENV_DIR/newgate-keycloak.env" ||
 if [ "$MAIL" = yes ] && [ "${NEWGATE_FIREWALL_SKIP:-}" != 1 ]; then
   step "contrôle du pare-feu du mail (D-73)"
   ./mail-host.sh check || fail "pare-feu de la sortie du mail absent : rien n'est démarré"
+  # Celles de ce rendu : un passage au relais change les ports permis.
+  ./mail-host.sh firewall || fail "pare-feu de la sortie du mail refusé : rien n'est démarré"
 fi
 
 if [ "$MAIL" = yes ]; then

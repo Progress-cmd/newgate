@@ -133,6 +133,7 @@ Stalwart n'a pas de tenants : domaines, alias et ACL sont globaux. L'isolation r
 | Mémoire du fil d'assainissement | Bornée à 192 Mio, mais la borne de Node n'est pas étanche : une allocation très rapide peut arrêter tout le processus. 20 formes de messages hostiles essayées sous Node 24, 120 essais : `core` survit toujours | Processus séparé à étudier avant l'ouverture du SaaS |
 | Profondeur MIME et nombre de parties non plafonnés par Stalwart | Aucun réglage en 1.2.4 ; bornés par la taille du message et les limites internes de son analyseur | Montée de version de Stalwart |
 | DANE inactif si Stalwart démarre avant Unbound (redémarrage de l'hôte) | Stalwart ne juge DNSSEC qu'à son démarrage (fait 38) ; le TLS opportuniste et MTA-STS restent | Montée de version de Stalwart |
+| Stalwart compromis joint l'hôte par ses réseaux internes (base, Traefik) | Notre pare-feu ne filtre que sa sortie Internet ; l'hôte doit refuser les connexions entrantes par défaut, prérequis de `docs/ops/instance.md` | `gateway_mode_ipv4=isolated` (Docker 28) à étudier |
 | Adresse publique du domicile visible dans le DNS et les en-têtes | Conséquence de l'hébergement à domicile (D-82) ; seul le port 25 y répond | Permanent |
 | Un message en file au moment de la sauvegarde peut partir deux fois après une restauration | Mieux qu'un message perdu | Permanent |
 | Enveloppes gardées dans les journaux de Stalwart | Nécessaires au diagnostic ; durée courte à fixer avec `juridique` | Revue `juridique` de la PR D |

@@ -3,7 +3,8 @@
 #   sudo ./wal-backup.sh install   une fois : journaux toutes les 5 minutes, copie complète chaque jour
 #   sudo ./wal-backup.sh wal       journaux archivés vers le dépôt restic (minuterie)
 #   sudo ./wal-backup.sh base      copie complète, point de départ des journaux (minuterie)
-#   sudo ./wal-backup.sh restore   données perdues : dernière copie, puis journaux (docs/ops/restauration.md)
+#   sudo ./wal-backup.sh restore [instantané]   données perdues : copie complète, puis journaux, les
+#                                  derniers par défaut (docs/ops/restauration.md)
 #   sudo ./wal-backup.sh check     minuteries en place (deploy.sh)
 # Dépôt et mots de passe : fichier d'environnement de restic, hors de ce dossier. Un échec est visible
 # par systemctl --failed, et par NEWGATE_WAL_PUSH_URL (sonde « push »), appelée après chaque réussite.
@@ -36,12 +37,21 @@ repository() {
 
 sql() { docker exec newgate-postgres psql -U postgres -d postgres -XtAc "$1"; }
 
-# Une copie par-dessus un archivage bloqué donnerait une sauvegarde qui s'arrête sans le dire.
+# Trois façons d'avoir des copies qui réussissent et ne se restaurent pas : Postgres n'archive pas,
+# n'y arrive plus, ou le dossier contient les journaux d'une autre base (restauration par vidage).
 archiving() {
-  stuck=$(sql "select last_failed_wal from pg_stat_archiver where last_failed_time > coalesce(last_archived_time, '-infinity')") ||
+  stuck=$(sql "select case when current_setting('archive_mode') = 'off' then 'off' when last_failed_time > coalesce(last_archived_time, '-infinity') then last_failed_wal end from pg_stat_archiver") ||
     fail "Postgres injoignable"
+  [ "$stuck" != off ] || fail "Postgres n'archive pas encore ses journaux : sudo ./deploy.sh d'abord"
   [ -z "$stuck" ] ||
     fail "Postgres n'arrive pas à archiver $stuck dans $WAL : disque plein, droits, ou dossier d'une autre base (docker logs newgate-postgres)"
+  system=$(sql 'select system_identifier from pg_control_system()') || fail "Postgres injoignable"
+  if [ -s "$WAL/SYSTEM" ]; then
+    [ "$(cat "$WAL/SYSTEM")" = "$system" ] ||
+      fail "$WAL contient les journaux d'une autre base : l'écarter, recréer le dossier vide (même propriétaire, mode 700), puis ./wal-backup.sh base"
+  else
+    printf '%s\n' "$system" >"$WAL/SYSTEM"
+  fi
 }
 
 # Un seul à la fois touche au dossier des journaux ; la copie complète, longue, se fait hors du verrou.
@@ -53,6 +63,9 @@ lock() {
 copy_journals() {
   restic backup --quiet --retry-lock 2m --tag newgate-wal --exclude '*.tmp' --exclude .lock "$WAL" ||
     fail "copie des journaux en échec ; ils restent dans $WAL"
+  # Sans ce contrôle, la sonde resterait verte pendant que les journaux s'accumulent sans fin.
+  [ -z "$(find "$WAL/BASE" -mtime +1)" ] ||
+    fail "journaux copiés, mais la dernière copie complète a plus de 2 jours : journalctl -u newgate-base"
   [ -z "${NEWGATE_WAL_PUSH_URL:-}" ] ||
     curl -fsS -m 15 -o /dev/null "$NEWGATE_WAL_PUSH_URL" 2>/dev/null ||
     echo "sonde de supervision injoignable" >&2
@@ -97,7 +110,14 @@ restore() {
     [ -z "$(ls -A "$dir")" ] || fail "$dir n'est pas vide : l'écarter d'abord"
   done
   repository
-  restic restore "latest:$WAL" --tag newgate-wal --target "$WAL" || fail "journaux non restaurés"
+  snapshot=${1:-latest}
+  echo "journaux repris :"
+  if [ "$snapshot" = latest ]; then
+    restic snapshots --tag newgate-wal --latest 1 --compact || fail "dépôt illisible"
+  else
+    restic snapshots "$snapshot" --compact || fail "instantané $snapshot introuvable"
+  fi
+  restic restore "$snapshot:$WAL" --tag newgate-wal --target "$WAL" || fail "journaux non restaurés"
   id=$(cat "$WAL/BASE") || fail "journaux sans copie complète (BASE)"
   # Dans l'image de Postgres : son utilisateur et son dossier de données ($PGDATA, propre à la version).
   # shellcheck disable=SC2016
@@ -112,7 +132,8 @@ restore() {
       fail "Postgres s'est arrêté : docker compose logs postgres"
     sleep 2
   done
-  echo "base rétablie jusqu'au dernier journal copié ; suite : ./deploy.sh"
+  echo "dernière écriture rejouée : $(sql 'select pg_last_xact_replay_timestamp()')"
+  echo "si cette heure n'est pas celle attendue : docs/ops/restauration.md, étape 4 bis"
 }
 
 install_units() {
@@ -173,11 +194,11 @@ case "${1:-}" in
     repository
     base
     ;;
-  restore) restore ;;
+  restore) restore "${2:-}" ;;
   check)
     # shellcheck disable=SC2086
-    systemctl is-enabled $TIMERS >/dev/null 2>&1 ||
-      fail "minuteries absentes : sudo ./wal-backup.sh install"
+    { systemctl is-enabled $TIMERS && systemctl is-active $TIMERS; } >/dev/null 2>&1 ||
+      fail "minuteries absentes ou arrêtées : sudo ./wal-backup.sh install"
     ;;
   *) fail "commande attendue : install, wal, base, restore ou check" ;;
 esac
