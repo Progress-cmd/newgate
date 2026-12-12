@@ -6,7 +6,8 @@
 // signale ce seul contenu manquant, l'API répond, fichiers, événements et contacts sont identiques
 // (mêmes empreintes), l'événement d'après la sauvegarde est signalé manquant, et le mot de passe
 // d'application ouvre encore le DAV ; enfin, un voisin sur le réseau partagé ne joint aucun service de
-// NewGate, et aucun de ces services n'a de sortie Internet (D-71). Résumé (mémoire au repos comprise)
+// NewGate, et aucun de ces services n'a de sortie Internet (D-71), sauf Stalwart pour le mail (D-73).
+// Entre-temps, un voisin écrit à carol par l'entrée 25 de Traefik, qui lit le message en IMAP (D-82). Résumé (mémoire au repos comprise)
 // sur la sortie standard et dans $GITHUB_STEP_SUMMARY.
 //
 // NEWGATE_REHEARSAL_SKIP_BUILD=1 : images newgate-*:local déjà construites.
@@ -19,6 +20,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -30,6 +32,26 @@ import { PUBLISHED_STALWART_IMAGE } from '@newgate/testing';
 import { Agent, buildConnector, fetch as undiciFetch } from 'undici';
 import { browserLogin } from '../devstack/browser-login.ts';
 import { localTag } from '../images/images.ts';
+import {
+  acmeStorage,
+  attachmentOf,
+  type Certificate,
+  type Conversation,
+  type Credentials,
+  delivery,
+  ehlo,
+  FORGED_IP,
+  forgedHeader,
+  MAIL_DOMAIN,
+  MAIL_PORTS,
+  messageWithAttachment,
+  NEIGHBOUR_SCRIPT,
+  readMailbox,
+  SENDER_IP,
+  sha256,
+  verifyTls,
+  wildcardCertificate,
+} from './rehearsal/mail.ts';
 import {
   compareListings,
   CONTACTS,
@@ -71,6 +93,14 @@ const ORGS: Record<Owner, { alias: string; name: string }> = {
   alice: { alias: 'alpha', name: 'Alpha' },
   bob: { alias: 'beta', name: 'Beta' },
 };
+
+/**
+ * Le pare-feu et les unités systemd (mail-host.sh install) demandent root : seule la CI, machine
+ * jetable, les installe. Ailleurs, la répétition dit qu'elle ne les a pas vérifiés.
+ */
+const withFirewall = process.env.CI !== undefined;
+/** Sans root : dossiers au nom de celui qui lance, pare-feu contrôlé à part (checkFirewall). */
+const DEPLOY_ENV = { NEWGATE_HOST_SKIP_ROOT: '1', NEWGATE_FIREWALL_SKIP: '1' };
 
 const keep = process.env.NEWGATE_REHEARSAL_KEEP === '1';
 const skipBuild = process.env.NEWGATE_REHEARSAL_SKIP_BUILD === '1';
@@ -366,6 +396,7 @@ interface Context {
   commit: string;
   userPassword: string;
   resticPassword: string;
+  certificate: Certificate;
   summary: string[];
 }
 
@@ -454,6 +485,10 @@ function deployFresh(ctx: Context, digests: Record<VerifiedImage, string>): void
     if (name.endsWith('.sh')) chmodSync(join(ctx.stack, name), 0o755);
   }
   makeDataDirs(ctx);
+  // Lu par un conteneur sans droits (mail-host.sh le lui passe sur son entrée standard).
+  writeFileSync(join(ctx.root, 'acme.json'), acmeStorage(ctx.certificate, 'rehearsal.test'), {
+    mode: 0o600,
+  });
 
   step('Traefik de répétition');
   run('docker', ['compose', '-f', TRAEFIK_COMPOSE, 'up', '-d', '--wait']);
@@ -462,7 +497,11 @@ function deployFresh(ctx: Context, digests: Record<VerifiedImage, string>): void
   run('sh', [join(ctx.stack, 'secrets.sh')], { env: { NEWGATE_SECRETS_SKIP_CHOWN: '1' } });
 
   step('deploy.sh');
-  run('sh', [join(ctx.stack, 'deploy.sh')], { cwd: ctx.stack });
+  deploy(ctx);
+}
+
+function deploy(ctx: Context): void {
+  run('sh', [join(ctx.stack, 'deploy.sh')], { cwd: ctx.stack, env: DEPLOY_ENV });
 }
 
 function makeDataDirs(ctx: Context): void {
@@ -560,8 +599,8 @@ async function uploadFiles(ctx: Context): Promise<void> {
   }
 }
 
-/** 20 événements et 20 contacts par utilisateur ; un mot de passe d'application pour carol. */
-async function createGroupware(ctx: Context): Promise<AppPassword> {
+/** 20 événements et 20 contacts par utilisateur ; deux mots de passe d'application pour carol. */
+async function createGroupware(ctx: Context): Promise<{ dav: AppPassword; token: string }> {
   step('40 événements et 40 contacts par l’API');
   for (const owner of Object.keys(ORGS) as Owner[]) {
     const token = await getToken(owner, ctx.userPassword);
@@ -601,7 +640,130 @@ async function createGroupware(ctx: Context): Promise<AppPassword> {
   const password = { username: settings.username, secret: created.secret };
   const status = await davStatus(password);
   if (status !== 207) throw new RehearsalError(`DAV avant sauvegarde : ${String(status)}`);
-  return password;
+  return { dav: password, token };
+}
+
+/**
+ * Le compte de carol existe : un second déploiement lui donne son adresse lisible (README), et les
+ * enregistrements DNS ont alors leurs clés DKIM. Puis un mot de passe d'application « Mail ».
+ */
+async function openMail(ctx: Context, token: string): Promise<Credentials> {
+  step('adresse de carol (second deploy.sh), mot de passe d’application « Mail »');
+  deploy(ctx);
+  const records = readFileSync(join(ctx.stack, 'dns-records.txt'), 'utf8');
+  for (const expected of [
+    `${MAIL_DOMAIN}. IN MX 10 ${REHEARSAL_HOSTS.mail}.`,
+    `_imaps._tcp.${MAIL_DOMAIN}. IN SRV 0 1 993 ${REHEARSAL_HOSTS.dav}.`,
+    `._domainkey.${MAIL_DOMAIN}. IN TXT`,
+  ]) {
+    if (!records.includes(expected)) {
+      throw new RehearsalError(`dns-records.txt sans « ${expected} » :\n${records}`);
+    }
+  }
+  const created = (await api(token, 'POST', '/app-passwords', {
+    label: 'répétition, mail',
+    profile: 'mail',
+  })) as { secret: string };
+  return { username: `carol@${MAIL_DOMAIN}`, secret: created.secret };
+}
+
+/** Conversation SMTP depuis un conteneur d'une autre stack, à une adresse connue. */
+function neighbourSmtp(network: string, conversation: Conversation, ip?: string): string[] {
+  const image = run('docker', ['inspect', '--format', '{{.Config.Image}}', 'newgate-core'], {
+    capture: true,
+  }).stdout.trim();
+  const output = run(
+    'docker',
+    [
+      ...['run', '-i', '--rm', '--network', network, ...(ip === undefined ? [] : ['--ip', ip])],
+      ...['--entrypoint', 'node', image, '-e', NEIGHBOUR_SCRIPT],
+    ],
+    { capture: true, input: JSON.stringify(conversation) },
+  ).stdout;
+  return JSON.parse(output) as string[];
+}
+
+interface Received {
+  subject: string;
+  attachment: string;
+}
+
+/** Courrier venu d'un voisin par l'entrée publique (D-82), et ce que cette entrée doit refuser. */
+async function exchangeMail(ctx: Context, carol: Credentials): Promise<Received> {
+  step('mail : réception par Traefik, adresse réelle, refus');
+  const TRAEFIK = { host: 'newgate-rehearsal-traefik', port: 25 };
+  const attachment = randomBytes(300_000);
+  const subject = `repetition ${randomBytes(6).toString('hex')}`;
+  const to = carol.username;
+  const accepted = neighbourSmtp(
+    EDGE_NETWORK,
+    { ...TRAEFIK, lines: delivery(to, messageWithAttachment(to, subject, attachment)) },
+    SENDER_IP,
+  );
+  if (!accepted.some((reply) => /^250 .*queued/i.test(reply))) {
+    throw new RehearsalError(`message refusé :\n${accepted.join('\n')}`);
+  }
+  const message = await waitForMessage(carol, subject);
+  const received = message.replace(/\r\n[ \t]+/g, ' ');
+  if (!new RegExp(`^Received: from .*${SENDER_IP.replaceAll('.', '\\.')}`, 'm').test(received)) {
+    throw new RehearsalError(`adresse réelle absente de Received :\n${received.slice(0, 2000)}`);
+  }
+  if (sha256(attachmentOf(message)) !== sha256(attachment)) {
+    throw new RehearsalError('pièce jointe différente de celle envoyée');
+  }
+  ctx.summary.push(
+    '- message d’un voisin reçu par Traefik et lu en IMAP : adresse réelle dans Received, pièce jointe identique',
+  );
+
+  // En-tête PROXY forgé : par Traefik (qui met le sien devant), puis en direct sur le réseau proxy.
+  for (const [network, host] of [
+    [EDGE_NETWORK, TRAEFIK.host],
+    [PROXY_NETWORK, 'newgate-stalwart'],
+  ] as const) {
+    const replies = neighbourSmtp(network, {
+      host,
+      port: 25,
+      preamble: forgedHeader(),
+      lines: delivery(to, messageWithAttachment(to, 'usurpation', attachment.subarray(0, 100))),
+    });
+    if (replies.some((reply) => /^250 .*queued/i.test(reply))) {
+      throw new RehearsalError(`message accepté après un en-tête PROXY forgé (${host})`);
+    }
+  }
+  ctx.summary.push(`- en-tête PROXY forgé (${FORGED_IP}) : jamais cru, session sans suite`);
+
+  const open = neighbourSmtp(EDGE_NETWORK, {
+    ...TRAEFIK,
+    lines: delivery('victime@example.com', 'Subject: relais\r\n\r\nnon').slice(0, 3),
+  });
+  if (!/^550 /.test(open.at(-1) ?? '')) {
+    throw new RehearsalError(`relais ouvert ? réponse à RCPT : ${open.at(-1) ?? 'aucune'}`);
+  }
+  const entry = await ehlo(MAIL_PORTS.smtp);
+  if (!entry.banner.startsWith(`220 ${REHEARSAL_HOSTS.mail} `) || /AUTH/.test(entry.extensions)) {
+    throw new RehearsalError(`entrée 25 : ${entry.banner}\n${entry.extensions}`);
+  }
+  ctx.summary.push('- entrée 25 : nom public annoncé, pas d’authentification, relais refusé (550)');
+
+  for (const port of [MAIL_PORTS.imaps, MAIL_PORTS.submissions]) {
+    const verified = await verifyTls(port, REHEARSAL_HOSTS.dav, ctx.certificate.cert);
+    if (verified !== 'ok') throw new RehearsalError(`TLS du port ${String(port)} : ${verified}`);
+  }
+  if (!/STARTTLS/.test((await ehlo(MAIL_PORTS.submission)).extensions)) {
+    throw new RehearsalError('587 sans STARTTLS');
+  }
+  ctx.summary.push('- 993 et 465 : certificat exporté de Traefik, vérifié ; 587 : STARTTLS');
+  return { subject, attachment: sha256(attachment) };
+}
+
+async function waitForMessage(account: Credentials, subject: string): Promise<string> {
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    const found = (await readMailbox(account)).find((m) => m.raw.includes(`Subject: ${subject}`));
+    if (found !== undefined) return found.raw;
+    if (Date.now() > deadline) throw new RehearsalError(`message « ${subject} » jamais reçu`);
+    await new Promise((r) => setTimeout(r, 2000));
+  }
 }
 
 function verifyStorage(ctx: Context): ReturnType<typeof parseVerifyStorage> {
@@ -751,7 +913,7 @@ function restore(ctx: Context): void {
     .filter((line) => line.includes('ERROR'))
     .filter((line) => !/role "postgres" already exists|current user cannot be dropped/.test(line));
   if (errors.length > 0) throw new RehearsalError(`rechargement du vidage :\n${errors.join('\n')}`);
-  run('sh', [join(ctx.stack, 'deploy.sh')], { cwd: ctx.stack });
+  deploy(ctx);
 }
 
 async function rehearse(ctx: Context): Promise<void> {
@@ -759,7 +921,9 @@ async function rehearse(ctx: Context): Promise<void> {
   deployFresh(ctx, digests);
   createTenants(ctx);
   await uploadFiles(ctx);
-  const appPassword = await createGroupware(ctx);
+  const { dav: appPassword, token } = await createGroupware(ctx);
+  const carol = await openMail(ctx, token);
+  await exchangeMail(ctx, carol);
 
   step('verify-storage');
   const before = verifyStorage(ctx);
@@ -838,6 +1002,7 @@ async function rehearse(ctx: Context): Promise<void> {
   ctx.summary.push('- le mot de passe d’application ouvre encore le DAV (PROPFIND 207)');
 
   checkIsolation(ctx);
+  checkFirewall(ctx);
 }
 
 /** Services de NewGate sur le réseau proxy, et leur port d'écoute. */
@@ -940,7 +1105,9 @@ function checkIsolation(ctx: Context): void {
       `sonde de sortie inopérante : Internet injoignable depuis ${EDGE_NETWORK}`,
     );
   }
-  for (const [name, container] of PROXIED) {
+  // Stalwart a une sortie, filtrée : checkFirewall.
+  const closed = PROXIED.filter(([name]) => name !== 'stalwart');
+  for (const [name, container] of closed) {
     const status = egress(`container:${container}`);
     if (status === 0) throw new RehearsalError(`${name} a une sortie Internet`);
     // 125 à 127 : docker run ou curl en échec, ce qui ne prouve rien sur le réseau.
@@ -949,8 +1116,75 @@ function checkIsolation(ctx: Context): void {
     }
   }
   ctx.summary.push(
-    `- aucun des ${String(PROXIED.length)} services exposés n’a de sortie Internet (Internet joint depuis le réseau partagé)`,
+    `- aucun des ${String(closed.length)} autres services exposés n’a de sortie Internet (Internet joint depuis le réseau partagé)`,
   );
+}
+
+/** Essai TCP depuis l'espace réseau de Stalwart : 0 si la connexion s'ouvre. */
+const FIREWALL_PROBE = `
+const net = require('node:net');
+const targets = JSON.parse(process.env.TARGETS);
+Promise.all(targets.map(([host, port]) => new Promise((done) => {
+  const socket = net.connect({ host, port, timeout: 5000 });
+  socket.once('connect', () => { socket.destroy(); done(true); });
+  for (const event of ['timeout', 'error']) socket.once(event, () => { socket.destroy(); done(false); });
+}))).then((out) => console.log(JSON.stringify(out)));
+`;
+
+/** Sortie du mail (D-73) : pare-feu installé comme sur le serveur, puis essais depuis Stalwart. */
+function checkFirewall(ctx: Context): void {
+  step('sortie du mail : pare-feu (D-73)');
+  if (!withFirewall) {
+    const notice =
+      '- **non vérifié ici** : le pare-feu de la sortie du mail (root requis ; la CI le fait)';
+    console.log(notice);
+    ctx.summary.push(notice);
+    return;
+  }
+  const image = run('docker', ['inspect', '--format', '{{.Config.Image}}', 'newgate-core'], {
+    capture: true,
+  }).stdout.trim();
+  const reach = (targets: readonly (readonly [string, number])[]): boolean[] =>
+    JSON.parse(
+      run(
+        'docker',
+        [
+          ...['run', '--rm', '--network', 'container:newgate-stalwart', '-e', 'TARGETS'],
+          ...['--entrypoint', 'node', image, '-e', FIREWALL_PROBE],
+        ],
+        { capture: true, env: { TARGETS: JSON.stringify(targets) } },
+      ).stdout,
+    ) as boolean[];
+  // 80 : hors des ports permis ; 443 : témoin ; passerelle : l'hôte lui-même (SSH) ; Traefik par edge.
+  const targets = [
+    ['1.1.1.1', 80],
+    ['1.1.1.1', 53],
+    ['1.1.1.1', 443],
+  ] as const;
+  const before = reach(targets);
+  if (before.includes(false)) {
+    throw new RehearsalError(`sonde de sortie inopérante avant le pare-feu : ${String(before)}`);
+  }
+  run('sudo', ['sh', join(ctx.stack, 'mail-host.sh'), 'install']);
+  run('sudo', ['sh', join(ctx.stack, 'mail-host.sh'), 'check']);
+  const after = reach(targets);
+  if (after.join() !== 'false,false,true') {
+    throw new RehearsalError(`sortie de Stalwart (80, 53, 443) : ${String(after)}`);
+  }
+  ctx.summary.push('- sortie de Stalwart : 80 et 53 fermés, 443 ouvert (mail-host.sh install)');
+}
+
+function removeFirewall(): void {
+  if (!withFirewall) return;
+  const units = ['newgate-mail-maintain.timer', 'newgate-mail-firewall.service'];
+  run('sudo', ['systemctl', 'disable', '--now', ...units], { allowFail: true, capture: true });
+  for (const unit of [...units, 'newgate-mail-maintain.service']) {
+    run('sudo', ['rm', '-f', `/etc/systemd/system/${unit}`], { allowFail: true, capture: true });
+  }
+  run('sudo', ['nft', 'delete', 'table', 'inet', 'newgate_mail'], {
+    allowFail: true,
+    capture: true,
+  });
 }
 
 function teardown(ctx: Context): void {
@@ -959,6 +1193,7 @@ function teardown(ctx: Context): void {
     return;
   }
   step('nettoyage');
+  removeFirewall();
   // Sans dossier de stack (échec avant le rendu), docker ne se lancerait pas et masquerait l'erreur.
   if (existsSync(ctx.stack)) {
     run('docker', ['compose', '--profile', 'admin', 'down', '--remove-orphans'], {
@@ -983,6 +1218,7 @@ async function main(): Promise<number> {
     commit: run('git', ['rev-parse', 'HEAD'], { capture: true }).stdout.trim(),
     userPassword: `Rh-${randomBytes(18).toString('base64url')}`,
     resticPassword: randomBytes(24).toString('base64url'),
+    certificate: wildcardCertificate('rehearsal.test'),
     summary: ['## Répétition de restauration', ''],
   };
   let status = 0;

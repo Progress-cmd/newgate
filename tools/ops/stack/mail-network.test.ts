@@ -18,6 +18,7 @@ const RELEASE = {
 
 interface Service {
   image: string;
+  dns?: string[];
   user?: string;
   read_only?: boolean;
   cap_drop?: string[];
@@ -221,6 +222,8 @@ describe('outgoing mail network (D-73, D-82)', () => {
         1: { protocol: 'tcp', address: '10.213.79.2', port: 53 },
       },
     });
+    // Ses lectures HTTPS (MTA-STS) passent par le résolveur du conteneur : Unbound aussi.
+    expect(direct.service('stalwart').dns).toEqual(['10.213.79.2']);
     expect(direct.service('stalwart').depends_on?.unbound).toEqual({
       condition: 'service_healthy',
     });

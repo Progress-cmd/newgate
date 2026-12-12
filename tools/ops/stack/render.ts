@@ -378,6 +378,8 @@ function composeOf(instance: Instance, release: Release) {
           ...(mail ? { 'mail-out': { ipv4_address: stalwartOutIp(instance) } } : {}),
         },
         // Stalwart ne lit la découverte et les clés de l'émetteur qu'au démarrage (D-69).
+        // Noms hors de la stack (politiques MTA-STS en HTTPS) : le DNS de Docker les demande à Unbound.
+        ...(mail ? { dns: [unboundIp(instance)] } : {}),
         // Il ne juge la validation DNSSEC d'Unbound qu'au démarrage, lui aussi (fait 38).
         depends_on: {
           postgres: healthy,

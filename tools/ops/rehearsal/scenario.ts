@@ -6,11 +6,14 @@ import { createHash } from 'node:crypto';
 import { selectImages } from '../../images/images.ts';
 import { parseInstance, type Instance } from '../instance.ts';
 import type { NewgateImage } from '../stack/render.ts';
+import { MAIL_DOMAIN } from './mail.ts';
 
 export const REHEARSAL_HOSTS = {
   app: 'newgate.rehearsal.test',
   auth: 'auth.rehearsal.test',
   dav: 'dav.rehearsal.test',
+  content: 'content.rehearsal.test',
+  mail: 'mail.rehearsal.test',
 };
 export const REGISTRY_PORT = 25000;
 
@@ -32,6 +35,7 @@ export function rehearsalInstance(opts: { root: string; uid: number; gid: number
       entrypoint: 'private',
       tlsOptions: 'tls13@file',
       hstsSeconds: 15552000,
+      acmeFile: `${opts.root}/acme.json`,
     },
     paths: { data: `${opts.root}/data/newgate`, secretsDir: `${opts.root}/secrets` },
     trustedProxies: [`${TRAEFIK_PROXY_IP}/32`],
@@ -39,6 +43,10 @@ export function rehearsalInstance(opts: { root: string; uid: number; gid: number
     gid: opts.gid,
     images: { registry: 'ghcr.io', owner: 'rehearsal' },
     sourceUrl: 'https://code.example.org/newgate',
+    mail: {
+      domains: { primary: MAIL_DOMAIN },
+      addresses: { carol: [`carol@${MAIL_DOMAIN}`] },
+    },
   });
   // Le registre local (localhost:<port>) n'est pas un nom d'hôte complet : la validation d'une vraie
   // instance le refuse, la répétition le remplace après coup.

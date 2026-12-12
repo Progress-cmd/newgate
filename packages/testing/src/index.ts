@@ -33,4 +33,5 @@ export {
   smtpData,
   smtpReply,
   WireClient,
+  proxyV2Header,
 } from './mail-wire.ts';
