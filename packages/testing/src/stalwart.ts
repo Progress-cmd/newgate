@@ -382,9 +382,11 @@ async function inRecovery<T>(
     // Le message précède l'ouverture de l'écoute : on attend qu'elle réponde.
     await waitForHealth(hostUrl, recovery);
     const authorization = `Basic ${Buffer.from(`admin:${adminPassword}`).toString('base64')}`;
-    const session = (await (
-      await fetch(`${hostUrl}/jmap/session`, { headers: { authorization } })
-    ).json()) as { primaryAccounts: Record<string, string> };
+    const response = await fetch(`${hostUrl}/jmap/session`, { headers: { authorization } });
+    if (!response.ok) {
+      throw new Error(`recovery session ${String(response.status)}: ${await response.text()}`);
+    }
+    const session = (await response.json()) as { primaryAccounts: Record<string, string> };
     const admin: RecoveryAdmin = {
       accountId: session.primaryAccounts['urn:stalwart:jmap'] ?? '',
       jmap: async (using, methodCalls) => {

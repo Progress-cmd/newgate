@@ -294,7 +294,7 @@ describe('renderStalwartPlan with mail (D-74, D-75, D-78)', () => {
 });
 
 describe('recoveryAdminPassword', () => {
-  it('never starts with a dash, which stalwart-cli would read as an option', () => {
+  it('never starts with a dash (read as an option) nor an underscore (read as a hash)', () => {
     const passwords = Array.from({ length: 500 }, () => recoveryAdminPassword());
     for (const password of passwords) expect(password).toMatch(/^[0-9a-f]{48}$/);
     expect(new Set(passwords).size).toBe(passwords.length);

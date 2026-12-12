@@ -106,8 +106,9 @@ function withMail(lines: unknown[], mail: StalwartMailValues): string {
 }
 
 /**
- * Mot de passe de l'administrateur du mode récupération : hexadécimal, comme deploy.sh. Un mot
- * de passe commençant par « - » serait lu comme une option par stalwart-cli.
+ * Mot de passe de l'administrateur du mode récupération : hexadécimal, comme deploy.sh. Avec un
+ * « - » en tête, stalwart-cli le lirait comme une option ; avec un « _ », Stalwart le prendrait
+ * pour un hachage (BSDi crypt) et refuserait la connexion (401).
  */
 export function recoveryAdminPassword(): string {
   return randomBytes(24).toString('hex');
