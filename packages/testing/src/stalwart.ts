@@ -1,5 +1,4 @@
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 import pg from 'pg';
 import {
@@ -11,7 +10,7 @@ import {
 } from 'testcontainers';
 import { startPostgres, type TestPostgres } from './postgres.ts';
 import type { TestIssuer } from './stalwart-issuer.ts';
-import { renderStalwartPlan } from './stalwart-plan.ts';
+import { recoveryAdminPassword, renderStalwartPlan } from './stalwart-plan.ts';
 
 /**
  * Image publiée par le workflow stalwart.yml depuis main (D-59), épinglée par empreinte. À mettre à
@@ -331,7 +330,7 @@ async function inRecovery<T>(
   files: ContainerFile[],
   work: (admin: RecoveryAdmin) => Promise<T>,
 ): Promise<T> {
-  const adminPassword = randomBytes(18).toString('base64url');
+  const adminPassword = recoveryAdminPassword();
   const recovery = await where
     .network(new GenericContainer(image))
     .withEnvironment({
@@ -348,9 +347,11 @@ async function inRecovery<T>(
     // Le message précède l'ouverture de l'écoute : on attend qu'elle réponde.
     await waitForHealth(hostUrl, recovery);
     const authorization = `Basic ${Buffer.from(`admin:${adminPassword}`).toString('base64')}`;
-    const session = (await (
-      await fetch(`${hostUrl}/jmap/session`, { headers: { authorization } })
-    ).json()) as { primaryAccounts: Record<string, string> };
+    const response = await fetch(`${hostUrl}/jmap/session`, { headers: { authorization } });
+    if (!response.ok) {
+      throw new Error(`recovery session ${String(response.status)}: ${await response.text()}`);
+    }
+    const session = (await response.json()) as { primaryAccounts: Record<string, string> };
     const admin: RecoveryAdmin = {
       accountId: session.primaryAccounts['urn:stalwart:jmap'] ?? '',
       jmap: async (using, methodCalls) => {

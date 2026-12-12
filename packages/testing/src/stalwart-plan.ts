@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 /** Valeurs propres à une instance, injectées dans `infra/stalwart/plan.ndjson.tmpl` (D-66). */
@@ -38,4 +39,13 @@ export function renderStalwartPlan(
     }
   });
   return rendered;
+}
+
+/**
+ * Mot de passe de l'administrateur du mode récupération : hexadécimal, comme deploy.sh. Avec un
+ * « - » en tête, stalwart-cli le lirait comme une option ; avec un « _ », Stalwart le prendrait
+ * pour un hachage (BSDi crypt) et refuserait la connexion (401).
+ */
+export function recoveryAdminPassword(): string {
+  return randomBytes(24).toString('hex');
 }
