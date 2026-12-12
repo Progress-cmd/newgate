@@ -170,7 +170,7 @@ const schema = z
             imaps: entrypoint.default(DEFAULT_MAIL_ENTRYPOINTS.imaps),
           })
           .default(DEFAULT_MAIL_ENTRYPOINTS),
-        // Certificats de Traefik (stockage ACME), d'où mail-cert.sh exporte celui de Stalwart (D-82).
+        // Certificats de Traefik (stockage ACME), d'où mail-host.sh exporte celui de Stalwart (D-82).
         acmeFile: absolute.optional(),
       })
       .refine((t) => new Set([t.entrypoint, ...Object.values(t.mailEntrypoints)]).size === 5, {

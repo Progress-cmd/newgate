@@ -40,7 +40,7 @@ Avec une section `mail` dans `instance.yaml`, `deploy.sh` pose aussi les adresse
 
 Les sauvegarder avec la routine du serveur : sans eux, une restauration est impossible. Attention : `docker compose config` **sans** `-q` affiche toutes les valeurs des `env_file`.
 
-## Premier déploiement
+{{mailSection}}## Premier déploiement
 
 1. `sudo install -d -m 700 -o {{uid}} -g {{gid}} {{data}}/postgres {{data}}/seaweedfs`
 2. `sudo ./secrets.sh`

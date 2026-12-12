@@ -44,7 +44,7 @@ export const SECRET_FILES = {
 } as const satisfies Record<string, readonly string[]>;
 
 /**
- * Hors de secrets.sh : le certificat exporté de Traefik par mail-cert.sh (dossier lu par Stalwart
+ * Hors de secrets.sh : le certificat exporté de Traefik par mail-host.sh (dossier lu par Stalwart
  * seul), et le mot de passe du relais sortant, posé à la main (D-73). Préfixe newgate- : la sauvegarde
  * du serveur les prend avec les autres.
  */

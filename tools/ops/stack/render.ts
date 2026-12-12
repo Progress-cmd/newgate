@@ -77,6 +77,8 @@ const ROOT = join(import.meta.dirname, '..', '..', '..');
 export interface Templates {
   deploy: string;
   readme: string;
+  /** Partie du README propre au mail (D-82). */
+  readmeMail: string;
   realm: string;
   unbound: string;
   mailFirewall: string;
@@ -89,6 +91,7 @@ export function loadTemplates(): Templates {
   return {
     deploy: read('infra', 'stack', 'deploy.sh'),
     readme: read('infra', 'stack', 'README.md.tmpl'),
+    readmeMail: read('infra', 'stack', 'README.mail.md.tmpl'),
     realm: read('infra', 'services', 'keycloak', 'realm-prod.json'),
     unbound: read('infra', 'stack', 'unbound.conf'),
     mailFirewall: read('infra', 'stack', 'mail-firewall.nft'),
@@ -479,7 +482,7 @@ function renderReadme(
   instance: Instance,
   release: Release,
   date: string,
-  template: string,
+  templates: Templates,
 ): string {
   const content = contentOrigin(instance);
   const values: Record<string, string> = {
@@ -499,7 +502,15 @@ function renderReadme(
     uid: String(instance.uid),
     gid: String(instance.gid),
     sourceUrl: instance.sourceUrl,
+    mailHost: instance.hosts.mail ?? '',
+    acmeFile: instance.traefik.acmeFile ?? '',
+    smtpEntrypoint: instance.traefik.mailEntrypoints.smtp,
+    imapsEntrypoint: instance.traefik.mailEntrypoints.imaps,
+    submissionsEntrypoint: instance.traefik.mailEntrypoints.submissions,
+    submissionEntrypoint: instance.traefik.mailEntrypoints.submission,
   };
+  const mailSection = instance.mail ? `${templates.readmeMail.trim()}\n\n` : '';
+  const template = templates.readme.replace('{{mailSection}}', () => mailSection);
   return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) => values[key] ?? match);
 }
 
@@ -544,7 +555,7 @@ export function renderStack(
   return {
     ...(instance.mail ? mailFiles(instance, release, templates) : {}),
     'compose.yaml': renderCompose(instance, release, date),
-    'README.md': renderReadme(instance, release, date, templates.readme),
+    'README.md': renderReadme(instance, release, date, templates),
     'deploy.sh': templates.deploy
       .replaceAll('__NEWGATE_COMMIT__', release.commit)
       .replaceAll('__NEWGATE_SECRETS_DIR__', instance.paths.secretsDir)
