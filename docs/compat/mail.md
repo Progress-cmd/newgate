@@ -32,7 +32,7 @@ Grille de la phase 2.2 (D-27, D-79). Les clients se connectent avec l'**adresse 
 
 | Client | Version | Autoconfiguration | Réception | Envoi | Pièce jointe | Dossiers (envoyés, corbeille) | Notification | Révocation | Date | Remarques |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Thunderbird (Linux) | 162.0 | | | | | | | | | |
+| Thunderbird (Linux) | 162.0 | | | | | | | | 2026-12-12 | Pile de dev : compte ajouté et connecté, CA de dev importée. Envoi et réception pas encore essayés à la main |
 | Gmail (Android) | | sans objet | | | | | | | | |
 | Outlook (Android) | | sans objet | | | | | | | | Le mot de passe passe par les serveurs de Microsoft |
 | Apple Mail (iOS) | | | | | | | | | | Pas d'appareil disponible |

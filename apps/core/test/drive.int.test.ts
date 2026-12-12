@@ -444,6 +444,8 @@ describe('readiness', () => {
 
 describe('drive routes: limits (D-51)', () => {
   let limited: FastifyInstance;
+  /** Débit minimal d'une seconde, à part : il couperait les transferts que les autres tests gardent ouverts. */
+  let impatient: FastifyInstance;
   const fresh = (): Who => ({ sub: newId(), tenant: A, email: `${newId()}@acme.test` });
 
   beforeAll(async () => {
@@ -459,14 +461,22 @@ describe('drive routes: limits (D-51)', () => {
           ensureFoldersPerMinute: 2,
           transfersGlobal: 3,
           transfersPerUser: 2,
-          minimumRate: { bytes: 1024, windowMs: 1000 },
         },
+      },
+    });
+    impatient = await buildCoreApp({
+      modules,
+      verifier,
+      logger,
+      limits: {
+        perIpPerMinute: 10_000,
+        drive: { minimumRate: { bytes: 1024, windowMs: 1000 } },
       },
     });
   });
 
   afterAll(async () => {
-    await limited.close();
+    await Promise.all([limited.close(), impatient.close()]);
   });
 
   const on = (who: Who, method: Method, url: string, json?: unknown) =>
@@ -484,11 +494,11 @@ describe('drive routes: limits (D-51)', () => {
   }
 
   /** Un envoi de contenu qui reste ouvert : `finish` l'achève avec le reste des octets. */
-  function openTransfer(who: Who, uploadId: string, size: number) {
+  function openTransfer(who: Who, uploadId: string, size: number, target = limited) {
     const stream = new PassThrough();
     stream.write(Buffer.alloc(1));
     const pending = call(who, 'PUT', `/drive/uploads/${uploadId}/content`, {
-      target: limited,
+      target,
       payload: stream,
       headers: { 'content-type': 'application/octet-stream', 'content-length': String(size) },
     });
@@ -580,7 +590,7 @@ describe('drive routes: limits (D-51)', () => {
     const jay = fresh();
     const before = (await on(jay, 'GET', '/drive/usage')).json.reservedBytes as number;
     const uploadId = await session(jay, 4096);
-    const stalled = openTransfer(jay, uploadId, 4096);
+    const stalled = openTransfer(jay, uploadId, 4096, impatient);
     const { res, json } = await stalled.pending;
     expect(res.statusCode).toBe(408);
     expect(json.type).toBe('/problems/transfer-too-slow');
