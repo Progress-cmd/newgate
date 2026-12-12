@@ -9,8 +9,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { DAV_PATHS } from '../../devstack/stalwart.ts';
 import { parseInstance } from '../instance.ts';
-import { exampleInstance } from './fixtures.ts';
-import { loadTemplates, renderStack } from './render.ts';
+import { exampleInstance, exampleMailInstance } from './fixtures.ts';
+import { loadTemplates, renderStack, STACK_MODULES, stackModules } from './render.ts';
 import { ISSUER_SCRIPT, MAIL_RELAY_SECRET_PATH, STALWART_PIN, stalwartPlan } from './stalwart.ts';
 
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
@@ -157,6 +157,18 @@ describe('Stalwart service', () => {
     });
     expect(service('worker').environment?.NEWGATE_MODULES).toBe(core.environment?.NEWGATE_MODULES);
   });
+
+  it('opens the webmail only on an instance that declares mail (D-76)', () => {
+    expect(stackModules(instance)).not.toContain('email');
+    const withMail = parseInstance(
+      exampleMailInstance({
+        domains: { primary: 'example.org', secondary: [] },
+        addresses: { francis: ['francis@example.org'] },
+        outbound: { mode: 'direct' },
+      }),
+    );
+    expect(stackModules(withMail)).toEqual([...STACK_MODULES, 'email']);
+  });
 });
 
 describe('Stalwart files', () => {
@@ -189,14 +201,13 @@ describe('Stalwart files', () => {
       .filter((op) => op.object === object)
       .flatMap((op) => (op['@type'] === 'update' ? [op.value] : Object.values(op.value)));
   const withMail = (outbound: Record<string, unknown>) =>
-    parseInstance({
-      ...exampleInstance(),
-      mail: {
+    parseInstance(
+      exampleMailInstance({
         domains: { primary: 'example.org', secondary: ['ancien.example.org'] },
         addresses: { francis: ['francis@example.org'] },
         outbound,
-      },
-    });
+      }),
+    );
 
   it('has no mail listener nor mail domain without a mail section', () => {
     expect(objects(stalwartPlan(instance), 'NetworkListener')).toHaveLength(1);

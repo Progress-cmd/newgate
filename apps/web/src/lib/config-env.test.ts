@@ -7,6 +7,7 @@ describe('web config from the build environment', () => {
       oidcIssuer: 'https://auth.newgate.localhost/realms/newgate',
       oidcClientId: 'newgate-web',
       sourceUrl: null,
+      contentOrigin: 'https://content.newgate.localhost',
     });
   });
 
@@ -21,6 +22,7 @@ describe('web config from the build environment', () => {
       oidcIssuer: 'https://id.example.org/realms/x',
       oidcClientId: 'web',
       sourceUrl: 'https://code.example.org/newgate',
+      contentOrigin: 'https://content.newgate.localhost',
     });
   });
 

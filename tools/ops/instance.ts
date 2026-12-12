@@ -30,7 +30,8 @@ export const DEFAULT_GROUPWARE_SUBNET = '10.213.66.0/28';
 
 export const DEFAULT_MEMORY: Record<Service, string> = {
   web: '64m',
-  core: '384m',
+  // Dont 192 Mio au plus pour l'assainissement des messages (D-77), dans un fil à part.
+  core: '512m',
   worker: '256m',
   keycloak: '768m',
   postgres: '512m',
@@ -111,10 +112,15 @@ const schema = z
     profile: z.enum(PROFILES, `profil inconnu ; profils connus : ${PROFILES.join(', ')}`),
     // dav : CalDAV et CardDAV (D-63), sur leur propre hôte, distinct de l'appli et de Keycloak.
     hosts: z
-      .strictObject({ app: host, auth: host, dav: host })
+      // content : messages et pièces jointes (D-77), exigé avec la section mail.
+      .strictObject({ app: host, auth: host, dav: host, content: host.optional() })
       .refine((h) => h.dav !== h.app && h.dav !== h.auth, {
         path: ['dav'],
         error: 'hôte distinct de app et de auth attendu',
+      })
+      .refine((h) => h.content === undefined || ![h.app, h.auth, h.dav].includes(h.content), {
+        path: ['content'],
+        error: 'hôte distinct de app, de auth et de dav attendu',
       }),
     traefik: z.strictObject({
       network: z.string().regex(NAME, 'nom de réseau Docker attendu'),
@@ -170,6 +176,13 @@ const schema = z
   .superRefine((instance, ctx) => {
     const mail = instance.mail;
     if (!mail) return;
+    if (instance.hosts.content === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['hosts', 'content'],
+        message: 'hôte des messages attendu avec la section mail (D-77)',
+      });
+    }
     const technical = instance.hosts.dav;
     if (mail.domains.primary === technical) {
       ctx.addIssue({
@@ -209,7 +222,7 @@ const schema = z
 
 export interface Instance {
   profile: (typeof PROFILES)[number];
-  hosts: { app: string; auth: string; dav: string };
+  hosts: { app: string; auth: string; dav: string; content?: string | undefined };
   traefik: { network: string; entrypoint: string; tlsOptions: string; hstsSeconds: number };
   paths: { data: string; secretsDir: string };
   trustedProxies: string[];

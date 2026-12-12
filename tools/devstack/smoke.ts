@@ -321,6 +321,18 @@ const checks: Check[] = [
     },
   },
   {
+    name: 'caddy: content host serves only messages and attachments (D-77)',
+    run: async () => {
+      for (const path of ['/', '/api/v1/me', '/health/ready', '/m', '/m/%2e%2e/api/v1/me']) {
+        const status = await rawStatus(publicUrl('content', path));
+        if (status !== 404) throw new Error(`${path} → ${String(status)} (attendu 404)`);
+      }
+      // core lancé → 404 (ticket inconnu) ; arrêté → 502.
+      const status = await rawStatus(publicUrl('content', '/m/inconnu'));
+      if (![404, 502].includes(status)) throw new Error(`/m/inconnu → ${String(status)}`);
+    },
+  },
+  {
     name: 'caddy: autoconfig host serves only the mail client configuration (D-74)',
     run: async () => {
       const base = publicUrl('autoconfig', '/').replace(/\/$/, '');

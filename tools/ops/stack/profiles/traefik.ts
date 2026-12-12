@@ -54,6 +54,19 @@ export function traefikLabels(instance: Instance): Record<RoutedService, Record<
     p.endsWith('/') ? `PathPrefix(\`${p}\`)` : `Path(\`${p}\`)`,
   ).join(' || ');
   const imports = `${app} && (Path(\`/api/v1/calendar/imports\`) || Path(\`/api/v1/contacts/imports\`))`;
+  // Messages et pièces jointes (D-77) : ces deux chemins seulement, l'API n'est pas sur cet hôte.
+  const content =
+    instance.mail === undefined || instance.hosts.content === undefined
+      ? {}
+      : {
+          ...router(
+            instance,
+            'newgate-content',
+            `Host(\`${instance.hosts.content}\`) && (PathPrefix(\`/m/\`) || PathPrefix(\`/a/\`))`,
+            3000,
+          ),
+          'traefik.http.routers.newgate-content.observability.accessLogs': 'false',
+        };
   return {
     core: {
       // Imports .ics et .vcf : corps borné au proxy, en plus de core. Priorité au-dessus de /api/.
@@ -69,6 +82,7 @@ export function traefikLabels(instance: Instance): Record<RoutedService, Record<
       ),
       // L'URL d'un téléchargement porte un ticket (D-46) : pas de journal d'accès de Traefik.
       'traefik.http.routers.newgate-api.observability.accessLogs': 'false',
+      ...content,
     },
     web: router(instance, 'newgate-web', app, 8080),
     keycloak: router(

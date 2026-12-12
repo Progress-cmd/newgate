@@ -1,18 +1,17 @@
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import { parseInstance } from '../instance.ts';
-import { exampleInstance } from './fixtures.ts';
+import { exampleInstance, exampleMailInstance } from './fixtures.ts';
 import { renderMailAddresses } from './mail-addresses.ts';
 import { loadTemplates, renderStack } from './render.ts';
 
-const instance = parseInstance({
-  ...exampleInstance(),
-  mail: {
+const instance = parseInstance(
+  exampleMailInstance({
     domains: { primary: 'example.org', secondary: ['ancien.example.org'] },
     addresses: { francis: ['francis@example.org', 'francis@ancien.example.org'] },
     outbound: { mode: 'direct' },
-  },
-});
+  }),
+);
 
 const coreEnv = (i: typeof instance) => {
   const files = renderStack(

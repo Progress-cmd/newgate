@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BlobTooLargeError,
+  NotFoundError,
   StalwartResponseTooLargeError,
   StalwartUnavailableError,
 } from '../domain/errors.ts';
@@ -85,7 +86,13 @@ describe('createJmapClient', () => {
   });
 
   it('streams an upload to the internal upload URL and stops past the size limit', async () => {
-    const { fetch, seen } = fakeFetch(() => json({ blobId: 'G1', size: 3, type: 'text/calendar' }));
+    const { fetch: reply, seen } = fakeFetch(() =>
+      json({ blobId: 'G1', size: 3, type: 'text/calendar' }),
+    );
+    const fetch: typeof reply = async (input, init) => {
+      await new Response(init?.body).arrayBuffer();
+      return reply(input, init);
+    };
     const client = createJmapClient({ baseUrl: BASE, fetch });
     const body = (bytes: number) =>
       new Response(new Uint8Array(bytes)).body ?? new ReadableStream();
@@ -95,5 +102,51 @@ describe('createJmapClient', () => {
     await expect(client.upload('tok', 'b', body(11), 'text/calendar', 10)).rejects.toBeInstanceOf(
       BlobTooLargeError,
     );
+  });
+
+  it('sends an upload as it arrives, without holding it in memory', async () => {
+    const received: number[] = [];
+    let produced = 0;
+    const fetchLike = async (_url: unknown, init: RequestInit = {}) => {
+      const reader = (init.body as ReadableStream<Uint8Array>).getReader();
+      for (;;) {
+        const { done } = await reader.read();
+        if (done) break;
+        received.push(produced);
+      }
+      return json({ blobId: 'G2' });
+    };
+    const client = createJmapClient({ baseUrl: BASE, fetch: fetchLike });
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(c) {
+          produced++;
+          if (produced > 20) c.close();
+          else c.enqueue(new Uint8Array(10));
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    expect(await client.upload('tok', 'b', body, 'image/png', 1_000)).toEqual({ blobId: 'G2' });
+    // Le premier morceau est parti avant que les suivants soient lus.
+    expect(received[0]).toBeLessThan(5);
+  });
+
+  it('downloads a blob as a stream from the internal base; unknown gives NotFoundError', async () => {
+    const { fetch, seen } = fakeFetch((url) =>
+      url.includes('/G1/')
+        ? new Response(new Uint8Array([1, 2, 3]), {
+            headers: { 'content-type': 'image/png', 'content-length': '3' },
+          })
+        : new Response('not found: detail', { status: 404 }),
+    );
+    const client = createJmapClient({ baseUrl: BASE, fetch });
+    const blob = await client.download('tok', 'b', 'G1');
+    expect([blob.type, blob.size]).toEqual(['image/png', 3]);
+    expect(new Uint8Array(await new Response(blob.body).arrayBuffer())).toEqual(
+      new Uint8Array([1, 2, 3]),
+    );
+    expect(seen[0]?.url).toMatch(new RegExp(`^${BASE}/jmap/download/b/G1/`));
+    await expect(client.download('tok', 'b', 'G9')).rejects.toBeInstanceOf(NotFoundError);
   });
 });

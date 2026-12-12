@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { parseInstance } from '../instance.ts';
-import { exampleInstance } from './fixtures.ts';
+import { exampleInstance, exampleMailInstance } from './fixtures.ts';
 import { loadTemplates, renderStack } from './render.ts';
 import { SECRET_FILES } from './secrets.ts';
 
@@ -317,6 +317,47 @@ describe('Traefik routers (profile traefik)', () => {
     for (const name of ['postgres', 'seaweedfs', 'worker', 'admin']) {
       expect(labels(name)['traefik.enable'] ?? 'false').toBe('false');
     }
+  });
+});
+
+describe('content origin (D-77)', () => {
+  const withMail = renderStack(
+    parseInstance(exampleMailInstance({ domains: { primary: 'example.org' } })),
+    { commit: COMMIT, digests: DIGESTS },
+    '2026-12-08',
+    loadTemplates(),
+  );
+  const mailServices = (parse(withMail['compose.yaml']) as typeof compose).services;
+
+  it('routes only messages and attachments to core on the content host, without access logs', () => {
+    expect(mailServices.core?.labels).toMatchObject({
+      'traefik.http.routers.newgate-content.rule':
+        'Host(`newgate-content.example.org`) && (PathPrefix(`/m/`) || PathPrefix(`/a/`))',
+      'traefik.http.routers.newgate-content.entrypoints': 'private',
+      'traefik.http.routers.newgate-content.tls.options': 'tls13@file',
+      'traefik.http.routers.newgate-content.middlewares': 'newgate-content-hsts@docker',
+      'traefik.http.routers.newgate-content.observability.accessLogs': 'false',
+      'traefik.http.services.newgate-content.loadbalancer.server.port': '3000',
+    });
+    const others = Object.entries(mailServices).filter(([name]) => name !== 'core');
+    expect(JSON.stringify(others.map(([, s]) => s.labels))).not.toContain('newgate-content');
+  });
+
+  it('gives core both origins and web the content origin', () => {
+    expect(mailServices.core?.environment).toMatchObject({
+      NEWGATE_APP_URL: 'https://newgate.example.org',
+      NEWGATE_CONTENT_URL: 'https://newgate-content.example.org',
+    });
+    expect(mailServices.web?.environment).toMatchObject({
+      NEWGATE_CONTENT_ORIGIN: 'https://newgate-content.example.org',
+    });
+    expect(withMail['README.md']).toContain('| `https://newgate-content.example.org` |');
+  });
+
+  it('leaves an instance without mail unchanged', () => {
+    expect(Object.values(files).join('\n')).not.toMatch(
+      /newgate-content|NEWGATE_CONTENT|NEWGATE_APP_URL/,
+    );
   });
 });
 

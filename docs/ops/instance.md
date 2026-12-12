@@ -15,7 +15,7 @@ Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<au
    - dans la stack Traefik : déclarer `newgate-proxy` en réseau externe (`networks: newgate-proxy: {external: true}`) et y attacher Traefik avec une **adresse fixe** hors de `--ip-range` (`ipv4_address: 10.213.78.2`), en plus de ses réseaux actuels, sans changer `providers.docker.network` : les routeurs de NewGate désignent leur réseau par `traefik.docker.network`. Cette adresse en `/32` est `trustedProxies` dans `instance.yaml` (seule forme acceptée) : `web`, voisin sur ce réseau, n'est pas cru quand il pose `X-Forwarded-For` ;
    - ordre : créer le réseau, recréer Traefik (courte coupure des autres stacks), commit de `/srv/stacks`, puis `deploy.sh`. Jamais de `docker network connect` à la main : non versionné, perdu à la recréation, et refusé par `deploy.sh`, qui arrête la stack si un conteneur d'une autre stack est sur le réseau, si l'adresse de Traefik manque ou si un service de NewGate la porte ;
    - l'hôte et les conteneurs en réseau hôte (agent Netbird) joignent encore les services par leur adresse sur `newgate-proxy` sans passer par Traefik : c'est root, accepté.
-3. **DNS** : CNAME `newgate`, `newgate-auth` et `newgate-dav` vers le nom Netbird du serveur, couverts par le certificat générique du domaine.
+3. **DNS** (avec la section `mail` de `instance.yaml`, ajouter `newgate-content` pour l'affichage des messages, D-77) : CNAME `newgate`, `newgate-auth` et `newgate-dav` vers le nom Netbird du serveur, couverts par le certificat générique du domaine.
 
 ## 2. Configurer et rendre la stack (sur le poste de développement)
 

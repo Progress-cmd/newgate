@@ -19,6 +19,7 @@
     "@newgate/module-calendar": "workspace:*",
     "@newgate/module-contacts": "workspace:*",
     "@newgate/module-drive": "workspace:*",
+    "@newgate/module-email": "workspace:*",
     "@newgate/module-identity": "workspace:*",
     "@newgate/module-mail": "workspace:*",
     "@newgate/module-tenancy": "workspace:*",

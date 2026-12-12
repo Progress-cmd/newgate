@@ -12,6 +12,7 @@ export const layers: Readonly<Record<string, number>> = {
   pages: 5,
   calendar: 5,
   contacts: 5,
+  email: 5,
   meet: 6,
   ai: 6,
   admin: 7,

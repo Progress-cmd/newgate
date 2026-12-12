@@ -58,6 +58,14 @@ newgate.localhost {
 		reverse_proxy 127.0.0.1:3000
 	}
 
+	# Pièce jointe d'un message : 50 Mio, la taille maximale d'un message ; core applique le droit d'usage.
+	handle /api/v1/email/attachments {
+		request_body {
+			max_size 52428800
+		}
+		reverse_proxy 127.0.0.1:3000
+	}
+
 	handle /api/* {
 		request_body {
 			max_size 1048576
@@ -86,6 +94,21 @@ newgate.localhost {
 				status 200
 			}
 		}
+	}
+}
+
+# Messages et pièces jointes (D-77) : origine à part, deux chemins servis par core, rien d'autre.
+# Aucun journal d'accès : l'URL contient un ticket.
+content.newgate.localhost {
+	import security_headers
+
+	@content path /m/* /a/*
+	handle @content {
+		reverse_proxy 127.0.0.1:3000
+	}
+
+	handle {
+		respond 404
 	}
 }
 

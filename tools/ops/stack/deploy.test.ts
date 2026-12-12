@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseInstance } from '../instance.ts';
-import { exampleInstance } from './fixtures.ts';
+import { exampleInstance, exampleMailInstance } from './fixtures.ts';
 import { loadTemplates, renderStack } from './render.ts';
 
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
@@ -72,9 +72,8 @@ function deploy(
   );
   const files = renderStack(
     parseInstance({
-      ...exampleInstance(),
+      ...(opts.mail === true ? exampleMailInstance(MAIL) : exampleInstance()),
       paths: { data: join(root, 'data'), secretsDir: secrets },
-      ...(opts.mail === true ? { mail: MAIL } : {}),
     }),
     {
       commit: COMMIT,

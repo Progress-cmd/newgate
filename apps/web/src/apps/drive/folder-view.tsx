@@ -24,7 +24,7 @@ import { readDroppedTree } from '../../lib/read-dropped-tree.ts';
 import { useServices } from '../../lib/services.ts';
 import type { UploadItem } from '../../lib/upload.ts';
 import { ShellLayout } from '../../shell/shell-layout.tsx';
-import { formatBytes, formatDate } from './format.ts';
+import { formatBytes, formatDate } from '../../lib/format.ts';
 import { KindIcon } from './icons.tsx';
 import { MoveDialog } from './move-dialog.tsx';
 import { NameDialog } from './name-dialog.tsx';

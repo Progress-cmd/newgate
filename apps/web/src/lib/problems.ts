@@ -33,6 +33,13 @@ const KNOWN = [
   'unsupported-media-type',
   'app-password-limit',
   'mail-not-available',
+  'forbidden-sender',
+  'send-limit-reached',
+  'message-too-large',
+  'no-recipient',
+  'recipients-refused',
+  'draft-busy',
+  'draft-already-sent',
 ] as const;
 
 export function problemMessage(t: TFunction, error: unknown): string {

@@ -30,5 +30,7 @@ export function loadWebConfig(env: Env): WebConfig {
       httpsUrl(env, 'VITE_OIDC_ISSUER', 'https://auth.newgate.localhost/realms/newgate') ?? '',
     oidcClientId: read(env, 'VITE_OIDC_CLIENT_ID') ?? 'newgate-web',
     sourceUrl: httpsUrl(env, 'VITE_NEWGATE_SOURCE_URL') ?? null,
+    contentOrigin:
+      httpsUrl(env, 'VITE_NEWGATE_CONTENT_ORIGIN', 'https://content.newgate.localhost') ?? null,
   };
 }

@@ -22,6 +22,7 @@ function valid(): Record<string, unknown> {
       app: 'newgate.example.org',
       auth: 'newgate-auth.example.org',
       dav: 'newgate-dav.example.org',
+      content: 'newgate-content.example.org',
     },
     traefik: {
       network: 'edge',
@@ -122,6 +123,19 @@ describe('instance configuration', () => {
     expect(parseInstance({ ...valid(), memory: { stalwart: '512m' } }).memory.stalwart).toBe(
       '512m',
     );
+  });
+
+  it('requires a host of its own for the messages when mail is declared, and only then (D-77)', () => {
+    const { content, ...hosts } = valid().hosts as Record<string, string>;
+    const mail = { domains: { primary: 'example.org' } };
+    expect(content).toBeDefined();
+    expect(issuesOf({ ...valid(), hosts })).toEqual([]);
+    expect(issuesOf({ ...valid(), hosts, mail })).toEqual(['hosts.content']);
+    for (const taken of ['app', 'auth', 'dav']) {
+      expect(issuesOf({ ...valid(), hosts: { ...hosts, content: hosts[taken] }, mail })).toEqual([
+        'hosts.content',
+      ]);
+    }
   });
 
   it('fixes the subnet of the groupware network, outside the default Docker pools (D-66)', () => {

@@ -2,7 +2,8 @@
 # Démarrage de l'image web (D-50) : la configuration de l'interface est lue dans l'environnement au
 # démarrage, pas à la construction. Une même image sert donc toutes les instances.
 #   NEWGATE_OIDC_ISSUER     émetteur OIDC (https://hôte[:port]/chemin)
-#   NEWGATE_OIDC_ORIGIN     son origine (https://hôte[:port]), seule origine externe de la CSP
+#   NEWGATE_OIDC_ORIGIN     son origine (https://hôte[:port]), ajoutée à la CSP
+#   NEWGATE_CONTENT_ORIGIN  origine des messages du webmail (D-77) ; vide ou absente sans webmail
 #   NEWGATE_OIDC_CLIENT_ID  client public de l'interface (défaut : newgate-web)
 #   NEWGATE_SOURCE_URL      dépôt du code source (AGPL §13), https:// ou vide
 # Chaque valeur est validée par un motif strict avant d'être écrite : aucune ne peut injecter une
@@ -12,6 +13,7 @@ set -eu
 RUNTIME_DIR="${NEWGATE_WEB_RUNTIME_DIR:-/tmp/newgate}"
 CSP_TEMPLATE="${NEWGATE_CSP_TEMPLATE:-/etc/caddy/csp.template}"
 TOKEN='__NEWGATE_OIDC_ORIGIN__'
+CONTENT_TOKEN='__NEWGATE_CONTENT_ORIGIN__'
 
 HOST='[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?'
 PATH_PART='(/[A-Za-z0-9._~/-]*)?'
@@ -29,6 +31,7 @@ issuer="${NEWGATE_OIDC_ISSUER:-}"
 origin="${NEWGATE_OIDC_ORIGIN:-}"
 client_id="${NEWGATE_OIDC_CLIENT_ID:-newgate-web}"
 source_url="${NEWGATE_SOURCE_URL:-}"
+content="${NEWGATE_CONTENT_ORIGIN:-}"
 
 matches "$issuer" "https://${HOST}${PATH_PART}" ||
 	fail NEWGATE_OIDC_ISSUER 'URL https:// attendue'
@@ -44,6 +47,10 @@ if [ -n "$source_url" ]; then
 	matches "$source_url" "https://${HOST}${PATH_PART}" ||
 		fail NEWGATE_SOURCE_URL 'URL https:// ou vide attendue'
 fi
+if [ -n "$content" ]; then
+	matches "$content" "https://${HOST}" ||
+		fail NEWGATE_CONTENT_ORIGIN 'origine https:// stricte ou vide attendue'
+fi
 
 template="$(cat "$CSP_TEMPLATE")"
 case "$template" in
@@ -52,12 +59,12 @@ case "$template" in
 esac
 
 mkdir -p "$RUNTIME_DIR"
-printf '{"oidcIssuer":"%s","oidcClientId":"%s","sourceUrl":"%s"}\n' \
-	"$issuer" "$client_id" "$source_url" >"$RUNTIME_DIR/config.json.tmp"
+printf '{"oidcIssuer":"%s","oidcClientId":"%s","sourceUrl":"%s","contentOrigin":"%s"}\n' \
+	"$issuer" "$client_id" "$source_url" "$content" >"$RUNTIME_DIR/config.json.tmp"
 mv "$RUNTIME_DIR/config.json.tmp" "$RUNTIME_DIR/config.json"
 
-# L'origine validée ne contient ni « | » ni « & » ni « \ » : sans danger pour sed.
-NEWGATE_CSP="$(printf '%s' "$template" | sed "s|$TOKEN|$origin|g")"
+# Les origines validées ne contiennent ni « | » ni « & » ni « \ » : sans danger pour sed.
+NEWGATE_CSP="$(printf '%s' "$template" | sed "s|$TOKEN|$origin|g; s| $CONTENT_TOKEN|${content:+ $content}|g")"
 export NEWGATE_CSP
 
 exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile

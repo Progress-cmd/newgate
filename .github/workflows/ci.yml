@@ -60,6 +60,8 @@ jobs:
       - run: pnpm dev:infra:check
       # Client CalDAV et CardDAV (tsdav) avec un mot de passe d'application, contre la pile de dev.
       - run: pnpm dav:sync
+      # Les comptes mail existent depuis dav:sync : leur donner les adresses de la pile de dev.
+      - run: pnpm dev:mail:addresses
       - run: pnpm e2e:install
       - run: pnpm e2e
       - name: rapport Playwright

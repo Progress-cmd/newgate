@@ -7,7 +7,7 @@ import type { AuthUser } from '../../lib/auth.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { ShellLayout } from '../../shell/shell-layout.tsx';
-import { formatDate } from './format.ts';
+import { formatDate } from '../../lib/format.ts';
 import { KindIcon } from './icons.tsx';
 import { flatten, useDriveTrash, useRefreshDrive } from './queries.ts';
 

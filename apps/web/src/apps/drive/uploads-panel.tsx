@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import type { UploadEntry } from '../../lib/upload.ts';
-import { formatPercent } from './format.ts';
+import { formatPercent } from '../../lib/format.ts';
 
 /** File des téléversements : barres nommées et statut en texte ; ne prend jamais le focus. */
 export function UploadsPanel() {
