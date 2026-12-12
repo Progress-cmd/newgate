@@ -33,8 +33,8 @@ const apply = async (value: MailAddressesInput) => {
   const { ndjson, missing } = aliasPlan(
     value,
     new Map([
-      ['alice', ALICE],
-      ['bob', BOB],
+      ['alice', { userId: ALICE, sendPerDay: 50, maxMessageMb: 10 }],
+      ['bob', { userId: BOB, sendPerDay: 50, maxMessageMb: 10 }],
     ]),
   );
   expect(missing).toEqual([]);

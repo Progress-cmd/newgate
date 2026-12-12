@@ -5,7 +5,14 @@ import { text } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
 import { createS3BlobStorage, loadDriveStorageConfig } from '@newgate/module-drive';
 import { createIdentityModule } from '@newgate/module-identity';
-import { createTokenIssuer, isAccountProvisioned, loadMailConfig } from '@newgate/module-mail';
+import {
+  createJmapClient,
+  createMailModule,
+  createTokenIssuer,
+  loadMailConfig,
+  mailAccountStatus,
+  NotFoundError,
+} from '@newgate/module-mail';
 import { createTenancyModule, PLAN_IDS, type PlanId } from '@newgate/module-tenancy';
 import { ConfigError, createModuleDatabase, loadConfig, parseTenantId } from '@newgate/platform';
 import pg from 'pg';
@@ -40,8 +47,10 @@ export const USAGE = `usage : admin <commande>
   create-tenant    --org <alias> --name <nom> --plan <${PLAN_IDS.join('|')}>
   verify-storage   [--tenant <uuid>] ; code 2 si un contenu manque ou diffère
   check-stalwart   Stalwart accepte un jeton dérivé (D-69) ; lancé dans le conteneur core
-  mail-addresses   lit mail-addresses.json sur l'entrée standard, écrit le plan des alias (D-74)
-  mail-dns         lit mail-addresses.json puis les zones de Stalwart, écrit les enregistrements DNS`;
+  mail-addresses   lit mail-addresses.json sur l'entrée standard, écrit le plan des alias et des plafonds (D-74, D-78)
+  mail-dns         lit mail-addresses.json puis les zones de Stalwart, écrit les enregistrements DNS
+  mail-suspend     --tenant <uuid> --user <uuid> ; coupe l'envoi et les clients (D-78) ; dans le conteneur core
+  mail-resume      --tenant <uuid> --user <uuid> ; rétablit le compte ; dans le conteneur core`;
 
 /**
  * Compte de sonde de check-stalwart : fixe, jamais celui d'un utilisateur (identifiants Keycloak
@@ -108,6 +117,44 @@ function options(
     return values;
   } catch {
     throw new UsageError(`options attendues : ${names.map((n) => `--${n}`).join(', ')}`);
+  }
+}
+
+/** mail-suspend et mail-resume : lancés dans core, seul à pouvoir signer un jeton dérivé (D-69). */
+async function changeMailAccount(
+  action: 'suspendAccount' | 'resumeAccount',
+  args: readonly string[],
+  env: Record<string, string | undefined>,
+): Promise<string> {
+  const { tenant, user } = options(args, ['tenant', 'user']);
+  if (tenant === undefined || user === undefined || !UUID.test(tenant) || !UUID.test(user)) {
+    throw new UsageError('--tenant <uuid> --user <uuid> attendus');
+  }
+  const config = loadMailConfig(env);
+  const { NEWGATE_DATABASE_URL_MAIL } = loadConfig(
+    z.object({ NEWGATE_DATABASE_URL_MAIL: pgUrl }),
+    env,
+  );
+  const db = createModuleDatabase({ module: 'mail', connectionString: NEWGATE_DATABASE_URL_MAIL });
+  try {
+    const mail = createMailModule({
+      db,
+      tokens: createTokenIssuer({
+        issuerUrl: config.issuerUrl,
+        accountDomain: config.accountDomain,
+        privateKey: config.privateKey,
+      }),
+      jmap: createJmapClient({ baseUrl: config.jmapUrl }),
+      accountDomain: config.accountDomain,
+      davUrl: config.davUrl,
+    });
+    await mail[action]({ tenantId: parseTenantId(tenant), userId: user });
+    return user;
+  } catch (error) {
+    if (error instanceof NotFoundError) throw new AdminError('compte inconnu dans ce tenant');
+    throw error;
+  } finally {
+    await db.close();
   }
 }
 
@@ -236,10 +283,23 @@ const commands: Record<
     }
   },
 
+  async 'mail-suspend'(args, env, io) {
+    const user = await changeMailAccount('suspendAccount', args, env);
+    io.out(`✓ ${user} : suspendu, mots de passe d'application détruits`);
+    return 0;
+  },
+
+  async 'mail-resume'(args, env, io) {
+    const user = await changeMailAccount('resumeAccount', args, env);
+    io.out(`✓ ${user} : rétabli ; s'il y a eu un déploiement depuis, relancer deploy.sh`);
+    return 0;
+  },
+
   async 'mail-addresses'(args, env, io) {
     options(args, []);
     const c = loadConfig(
       z.object({
+        NEWGATE_DATABASE_URL_TENANCY: pgUrl,
         NEWGATE_DATABASE_URL_IDENTITY: pgUrl,
         NEWGATE_DATABASE_URL_MAIL: pgUrl,
         ...keycloakEnv,
@@ -248,6 +308,10 @@ const commands: Record<
     );
     const [first] = await stdinJson(io);
     const input = parseMailAddressesInput(first);
+    const tenancyDb = createModuleDatabase({
+      module: 'tenancy',
+      connectionString: c.NEWGATE_DATABASE_URL_TENANCY,
+    });
     const identityDb = createModuleDatabase({
       module: 'identity',
       connectionString: c.NEWGATE_DATABASE_URL_IDENTITY,
@@ -257,14 +321,9 @@ const commands: Record<
       connectionString: c.NEWGATE_DATABASE_URL_MAIL,
     });
     try {
-      const identity = createIdentityModule({
-        db: identityDb,
-        // Lecture seule : les droits d'usage ne servent qu'à créer un utilisateur.
-        tenancy: {
-          getEntitlements: () => Promise.reject(new AdminError('lecture seule')),
-        },
-      });
-      const userIds = await resolveMailUsers(Object.keys(input.addresses), {
+      const tenancy = createTenancyModule({ db: tenancyDb });
+      const identity = createIdentityModule({ db: identityDb, tenancy });
+      const users = await resolveMailUsers(Object.keys(input.addresses), {
         keycloak: keycloakOf(c),
         identity: {
           getUserBySub: async (tenantId, sub) => {
@@ -272,10 +331,13 @@ const commands: Record<
             return user === null ? null : { id: user.userId };
           },
         },
-        hasMailAccount: (tenantId, userId) =>
-          isAccountProvisioned(mailDb, { tenantId: parseTenantId(tenantId), userId }),
+        tenancy: {
+          getEntitlements: (tenantId) => tenancy.getEntitlements(parseTenantId(tenantId)),
+        },
+        mailAccountStatus: (tenantId, userId) =>
+          mailAccountStatus(mailDb, { tenantId: parseTenantId(tenantId), userId }),
       });
-      const { ndjson, missing } = aliasPlan(input, userIds);
+      const { ndjson, missing } = aliasPlan(input, users);
       io.out(ndjson.trimEnd());
       for (const username of missing) {
         io.err(
@@ -284,7 +346,7 @@ const commands: Record<
       }
       return 0;
     } finally {
-      await Promise.all([identityDb.close(), mailDb.close()]);
+      await Promise.all([tenancyDb.close(), identityDb.close(), mailDb.close()]);
     }
   },
 

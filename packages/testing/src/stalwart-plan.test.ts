@@ -224,12 +224,43 @@ describe('renderStalwartPlan with mail (D-74, D-75, D-78)', () => {
   it('caps the message size at the highest entitlement', () => {
     expect(MAIL_MAX_MESSAGE_BYTES).toBe(50 * 1024 * 1024);
     expect(expression('MtaStageData', 'maxMessageSize')).toEqual({
-      match: {},
-      else: String(MAIL_MAX_MESSAGE_BYTES),
+      match: {
+        0: { if: 'is_empty(authenticated_as)', then: String(MAIL_MAX_MESSAGE_BYTES) },
+        1: {
+          if: "key_exists('newgate-size', authenticated_as)",
+          then: "key_get('newgate-size', authenticated_as)",
+        },
+      },
+      // Compte sans plafond déclaré : le plus bas droit d'usage.
+      else: String(10 * 1024 * 1024),
     });
     expect(bodies(plan, 'Email')).toContainEqual(
       expect.objectContaining({ maxMessageSize: MAIL_MAX_MESSAGE_BYTES }),
     );
+  });
+
+  it('gives an account without a declared limit the lowest one, and lets no suspended account send', () => {
+    expect(bodies(plan, 'MtaInboundThrottle')).toEqual([
+      {
+        enable: true,
+        description: "NewGate : plafond d'envoi par défaut",
+        key: { authenticatedAs: true },
+        match: {
+          match: {},
+          else: "rcpt != '' && !is_empty(authenticated_as) && !key_exists('newgate-send', authenticated_as)",
+        },
+        rate: { count: 50, period: 86_400_000 },
+      },
+    ]);
+    expect(expression('MtaStageMail', 'isSenderAllowed')).toEqual({
+      match: {
+        0: {
+          if: '!is_empty(authenticated_as)',
+          then: "key_get('newgate-send', authenticated_as) != '0'",
+        },
+      },
+      else: "!key_exists('spam-block', sender_domain)",
+    });
   });
 
   it('checks SPF, DKIM and DMARC on the MX, and rejects a DMARC failure during the session', () => {

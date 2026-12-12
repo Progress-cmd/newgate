@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
+import { PLANS } from '@newgate/module-tenancy';
 import { describe, expect, it } from 'vitest';
 import {
   aliasPlan,
   parseMailAddressesInput,
   resolveMailUsers,
   type MailAddressesInput,
+  type MailUser,
 } from './mail-addresses.ts';
 
 const ALICE = '0190c3d2-0000-7000-8000-00000000a11c';
@@ -18,6 +21,13 @@ const input: MailAddressesInput = {
     bob: ['bob@ancien.example.org'],
   },
 };
+
+const user = (userId: string, over: Partial<MailUser> = {}): MailUser => ({
+  userId,
+  sendPerDay: 50,
+  maxMessageMb: 10,
+  ...over,
+});
 
 type Op = { '@type': string; object: string; matchOn: string[]; value: Record<string, unknown> };
 const ops = (ndjson: string) =>
@@ -37,8 +47,8 @@ describe('aliasPlan', () => {
     const { ndjson } = aliasPlan(
       input,
       new Map([
-        ['alice', ALICE],
-        ['bob', BOB],
+        ['alice', user(ALICE)],
+        ['bob', user(BOB)],
       ]),
     );
     const accounts = ops(ndjson).filter((l) => l.object === 'Account');
@@ -49,8 +59,8 @@ describe('aliasPlan', () => {
     const { ndjson, missing } = aliasPlan(
       input,
       new Map([
-        ['alice', ALICE],
-        ['bob', BOB],
+        ['alice', user(ALICE)],
+        ['bob', user(BOB)],
       ]),
     );
     expect(missing).toEqual([]);
@@ -101,7 +111,7 @@ describe('aliasPlan', () => {
   });
 
   it('reports a user without account, never an error, and sets nothing for them', () => {
-    const { ndjson, missing } = aliasPlan(input, new Map([['alice', ALICE]]));
+    const { ndjson, missing } = aliasPlan(input, new Map([['alice', user(ALICE)]]));
     expect(missing).toEqual(['bob']);
     expect(ndjson).not.toContain('"bob"');
     expect(accountsSet(ops(ndjson))).toHaveLength(1);
@@ -114,13 +124,83 @@ describe('aliasPlan', () => {
         domains: ['nouveau.example', 'example.org'],
         addresses: { alice: ['alice@example.org', 'alice@nouveau.example'] },
       },
-      new Map([['alice', ALICE]]),
+      new Map([['alice', user(ALICE)]]),
     );
     const [account] = accountsSet(ops(ndjson));
     expect(account?.value['acc-0']).toMatchObject({
       aliases: {
         0: { name: 'alice', domainId: '#dom-0' },
         1: { name: 'alice', domainId: '#dom-1' },
+      },
+    });
+  });
+});
+
+describe('aliasPlan, send limits (D-78)', () => {
+  const limits = (ndjson: string) =>
+    ops(ndjson)
+      .filter((l) => l.object === 'MemoryLookupKeyValue')
+      .map((l) => Object.values(l.value)[0]);
+  const throttles = (ndjson: string) =>
+    ops(ndjson)
+      .filter((l) => l.object === 'MtaInboundThrottle')
+      .map((l) => Object.values(l.value)[0]);
+
+  it('declares the limits of each account, then one daily throttle per distinct value', () => {
+    const { ndjson } = aliasPlan(
+      input,
+      new Map([
+        ['alice', user(ALICE, { sendPerDay: 1000, maxMessageMb: 25 })],
+        ['bob', user(BOB, { sendPerDay: 1000, maxMessageMb: 5 })],
+      ]),
+    );
+    const entry = (namespace: string, userId: string, value: string) => ({
+      namespace,
+      key: `${userId}@newgate-dav.example.org`,
+      value,
+      isGlobPattern: false,
+    });
+    expect(limits(ndjson)).toEqual([
+      entry('newgate-send', ALICE, '1000'),
+      entry('newgate-size', ALICE, String(25 * 1024 * 1024)),
+      entry('newgate-send', BOB, '1000'),
+      entry('newgate-size', BOB, String(5 * 1024 * 1024)),
+    ]);
+    expect(throttles(ndjson)).toEqual([
+      {
+        enable: true,
+        description: "NewGate : plafond d'envoi 1000",
+        key: { authenticatedAs: true },
+        match: {
+          match: {},
+          else: "rcpt != '' && key_get('newgate-send', authenticated_as) == '1000'",
+        },
+        rate: { count: 1000, period: 86_400_000 },
+      },
+    ]);
+  });
+
+  it('writes 0 for an account that may not send, without a throttle (Stalwart refuses a rate of 0)', () => {
+    const { ndjson } = aliasPlan(input, new Map([['alice', user(ALICE, { sendPerDay: 0 })]]));
+    expect(limits(ndjson)).toContainEqual(
+      expect.objectContaining({ namespace: 'newgate-send', value: '0' }),
+    );
+    expect(throttles(ndjson)).toEqual([]);
+  });
+
+  it('leaves to an undeclared account the lowest entitlements of the catalog', () => {
+    const plan = ops(
+      readFileSync(new URL('../../../../infra/stalwart/plan.ndjson.tmpl', import.meta.url), 'utf8'),
+    );
+    const throttle = plan.find((l) => l.object === 'MtaInboundThrottle');
+    expect(Object.values(throttle?.value ?? {})[0]).toMatchObject({
+      rate: { count: Math.min(...Object.values(PLANS).map((p) => p.mailSendPerDay)) },
+    });
+    expect(plan.find((l) => l.object === 'MtaStageData')?.value).toMatchObject({
+      maxMessageSize: {
+        else: String(
+          Math.min(...Object.values(PLANS).map((p) => p.mailMaxMessageMb)) * 1024 * 1024,
+        ),
       },
     });
   });
@@ -155,17 +235,30 @@ describe('resolveMailUsers', () => {
       ),
   };
 
-  it('maps a Keycloak username to the NewGate user whose mail account exists', async () => {
+  const getEntitlements = () => Promise.resolve({ mailSendPerDay: 1000, mailMaxMessageMb: 25 });
+
+  it('maps a Keycloak username to the NewGate user whose mail account exists, with its limits', async () => {
     const resolved = await resolveMailUsers(['alice', 'bob', 'carol', 'dave'], {
       keycloak,
       identity,
-      hasMailAccount: (_tenant, userId) => Promise.resolve(userId === ALICE),
+      tenancy: { getEntitlements },
+      mailAccountStatus: (_tenant, userId) => Promise.resolve(userId === ALICE ? 'active' : null),
     });
     expect([...resolved]).toEqual([
-      ['alice', ALICE],
+      ['alice', { userId: ALICE, sendPerDay: 1000, maxMessageMb: 25 }],
       ['bob', null],
       ['carol', null],
       ['dave', null],
     ]);
+  });
+
+  it('keeps a suspended account from sending', async () => {
+    const resolved = await resolveMailUsers(['alice'], {
+      keycloak,
+      identity,
+      tenancy: { getEntitlements },
+      mailAccountStatus: () => Promise.resolve('disabled' as const),
+    });
+    expect(resolved.get('alice')).toMatchObject({ userId: ALICE, sendPerDay: 0 });
   });
 });

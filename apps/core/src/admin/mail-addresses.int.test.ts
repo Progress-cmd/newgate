@@ -3,16 +3,18 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createIdentityModule, IDENTITY_MIGRATIONS_DIR } from '@newgate/module-identity';
 import { MAIL_MIGRATIONS_DIR } from '@newgate/module-mail';
-import { newId, parseTenantId } from '@newgate/platform';
+import { createTenancyModule, TENANCY_MIGRATIONS_DIR } from '@newgate/module-tenancy';
+import { newId, parseTenantId, type TenantId } from '@newgate/platform';
 import {
   modulePassword,
   type ModuleTestDatabase,
   startModuleTestDatabase,
 } from '@newgate/platform/testing';
+import { exportJWK, generateKeyPair } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runAdmin } from './cli.ts';
 
-const tenantId = parseTenantId(newId());
+let tenantId: TenantId;
 let mdb: ModuleTestDatabase;
 let keycloak: Server;
 let env: Record<string, string>;
@@ -21,10 +23,18 @@ let aliceId = '';
 beforeAll(async () => {
   mdb = await startModuleTestDatabase({
     modules: [
+      { module: 'tenancy', migrationsDir: TENANCY_MIGRATIONS_DIR },
       { module: 'identity', migrationsDir: IDENTITY_MIGRATIONS_DIR },
       { module: 'mail', migrationsDir: MAIL_MIGRATIONS_DIR },
     ],
   });
+  const tenancy = createTenancyModule({ db: mdb.open('tenancy') });
+  const tenant = await tenancy.createTenant({
+    kind: 'organization',
+    name: 'Acme',
+    planId: 'pro',
+  });
+  tenantId = parseTenantId(tenant.tenantId);
   const identity = createIdentityModule({
     db: mdb.open('identity'),
     tenancy: { getEntitlements: () => Promise.resolve({ maxMembers: 10 } as never) },
@@ -59,6 +69,7 @@ beforeAll(async () => {
   });
   await new Promise<void>((resolve) => keycloak.listen(0, '127.0.0.1', resolve));
   env = {
+    NEWGATE_DATABASE_URL_TENANCY: mdb.env.db.urlFor('ng_tenancy', modulePassword('tenancy')),
     NEWGATE_DATABASE_URL_IDENTITY: mdb.env.db.urlFor('ng_identity', modulePassword('identity')),
     NEWGATE_DATABASE_URL_MAIL: mdb.env.db.urlFor('ng_mail', modulePassword('mail')),
     NEWGATE_KEYCLOAK_URL: `http://127.0.0.1:${String((keycloak.address() as AddressInfo).port)}`,
@@ -95,6 +106,48 @@ describe('admin mail-addresses', () => {
     expect(out.join('\n')).toContain(aliceId);
     expect(out.join('\n')).toContain('"name":"alice"');
     expect(out.join('\n')).not.toMatch(/bob|inconnu/);
+    // Plafonds de l'offre du tenant (D-78).
+    expect(out.join('\n')).toContain('"rate":{"count":1000,');
     expect(err.map((line) => line.split(' ')[0])).toEqual(['bob', 'inconnu']);
+  });
+});
+
+describe('admin mail-suspend, mail-resume (D-78)', () => {
+  it('changes the status of an account of the tenant, and names one it does not know', async () => {
+    const { privateKey } = await generateKeyPair('ES256', { extractable: true });
+    const coreEnv = {
+      NEWGATE_DATABASE_URL_MAIL: env.NEWGATE_DATABASE_URL_MAIL,
+      NEWGATE_STALWART_JMAP_URL: 'http://127.0.0.1:1',
+      NEWGATE_STALWART_ISSUER: 'http://127.0.0.1:1',
+      NEWGATE_STALWART_TOKEN_KEY: JSON.stringify({ ...(await exportJWK(privateKey)), kid: 'k' }),
+      NEWGATE_STALWART_ACCOUNT_DOMAIN: 'dav.example.org',
+      NEWGATE_DAV_URL: 'https://dav.example.org',
+    };
+    // Compte encore absent de Stalwart : l'état suffit, aucun appel.
+    const userId = newId();
+    await mdb.env.superuser.query(
+      'insert into mail.accounts (tenant_id, user_id, account_name) values ($1, $2, $3)',
+      [tenantId, userId, `${userId}@dav.example.org`],
+    );
+    const status = async () =>
+      (
+        await mdb.env.superuser.query<{ status: string }>(
+          'select status from mail.accounts where user_id = $1',
+          [userId],
+        )
+      ).rows[0]?.status;
+    const err: string[] = [];
+    const run = (name: string, tenant: string) =>
+      runAdmin([name, '--tenant', tenant, '--user', userId], coreEnv, {
+        out: () => undefined,
+        err: (line) => err.push(line),
+      });
+    expect(await run('mail-suspend', tenantId), err.join('\n')).toBe(0);
+    expect(await status()).toBe('disabled');
+    expect(await run('mail-resume', newId())).toBe(1);
+    expect(err.join('\n')).toContain('compte inconnu');
+    expect(await status()).toBe('disabled');
+    expect(await run('mail-resume', tenantId)).toBe(0);
+    expect(await status()).toBe('active');
   });
 });

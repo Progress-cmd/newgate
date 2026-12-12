@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { runAdmin } from './cli.ts';
 
 const MAIL_ENV = {
+  NEWGATE_DATABASE_URL_TENANCY: 'postgres://ng_tenancy:dev-x@127.0.0.1:1/newgate',
   NEWGATE_DATABASE_URL_IDENTITY: 'postgres://ng_identity:dev-x@127.0.0.1:1/newgate',
   NEWGATE_DATABASE_URL_MAIL: 'postgres://ng_mail:dev-x@127.0.0.1:1/newgate',
   NEWGATE_KEYCLOAK_URL: 'http://127.0.0.1:1',
@@ -74,6 +75,15 @@ describe('admin CLI', () => {
     expect(await runAdmin(['verify-storage', '--tenant', 'acme'], {}, io)).toBe(1);
     expect(err.join('\n')).toContain('--tenant');
   });
+
+  it.each(['mail-suspend', 'mail-resume'])(
+    'refuses %s without a tenant and a user',
+    async (name) => {
+      const { io, err } = capture();
+      expect(await runAdmin([name, '--tenant', 'acme'], {}, io)).toBe(1);
+      expect(err.join('\n')).toContain('--tenant <uuid> --user <uuid>');
+    },
+  );
 
   it('reads mail-addresses.json on stdin and refuses an invalid one without quoting it', async () => {
     const { io, out, err } = capture();

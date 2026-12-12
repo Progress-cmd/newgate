@@ -1,7 +1,8 @@
 // Adresses lisibles (D-74) : alias des comptes Stalwart, déclarés dans instance.yaml et appliqués en
 // mode récupération par deploy.sh, avec le plan. `admin mail-addresses` lit le fichier rendu par la
 // stack (mail-addresses.json), retrouve le compte de chaque utilisateur Keycloak et écrit le NDJSON
-// des alias sur la sortie standard. core ne crée jamais de domaine ni d'alias lui-même.
+// des alias et des plafonds d'envoi (D-78) sur la sortie standard. core ne crée jamais de domaine, d'alias
+// ni de plafond lui-même : un changement d'offre vaut donc au déploiement suivant.
 import { z } from 'zod';
 import { AdminError } from './errors.ts';
 import { ATTRIBUTE } from './tenant.ts';
@@ -31,6 +32,19 @@ const inputSchema = z
     'adresse hors des domaines déclarés',
   );
 
+/** Utilisateur dont le compte mail existe, avec ses plafonds d'envoi (D-78). */
+export interface MailUser {
+  userId: string;
+  /** Destinataires par jour ; 0 : aucun envoi (compte suspendu, ou droit d'usage nul). */
+  sendPerDay: number;
+  maxMessageMb: number;
+}
+
+/** Tables de Stalwart lues par infra/stalwart/plan.ndjson.tmpl : nom du compte → plafond. */
+const SEND_LIMITS = 'newgate-send';
+const SIZE_LIMITS = 'newgate-size';
+const DAY_MS = 86_400_000;
+
 function domainOf(address: string): string {
   return address.slice(address.lastIndexOf('@') + 1).toLowerCase();
 }
@@ -51,11 +65,13 @@ export function parseMailAddressesInput(raw: unknown): MailAddressesInput {
  * `upsert` qui vide sa liste d'alias, enfin un second qui la pose. Une adresse est unique : la vider
  * d'abord partout permet de la donner à un autre utilisateur. Stalwart est en mode récupération :
  * personne ne voit l'état intermédiaire. Les adresses du domaine principal viennent en premier.
- * `userIds` donne, pour chaque nom d'utilisateur, l'identifiant NewGate de son compte, ou `null`.
+ * Suivent les plafonds d'envoi (D-78) : une entrée par compte et par table, et une limite de débit par
+ * valeur distincte ; Stalwart compte par compte authentifié, quelle que soit l'adresse utilisée.
+ * `users` donne, pour chaque nom d'utilisateur, son compte et ses plafonds, ou `null`.
  */
 export function aliasPlan(
   input: MailAddressesInput,
-  userIds: ReadonlyMap<string, string | null>,
+  users: ReadonlyMap<string, MailUser | null>,
 ): { ndjson: string; missing: string[] } {
   const lines = input.domains.map((name, index) =>
     JSON.stringify({
@@ -67,9 +83,10 @@ export function aliasPlan(
   );
   const missing: string[] = [];
   const known: { name: string; aliases: Record<string, unknown> }[] = [];
+  const limited: MailUser[] = [];
   for (const [username, addresses] of Object.entries(input.addresses)) {
-    const userId = userIds.get(username) ?? null;
-    if (userId === null) {
+    const user = users.get(username) ?? null;
+    if (user === null) {
       missing.push(username);
       continue;
     }
@@ -86,7 +103,8 @@ export function aliasPlan(
         },
       ]),
     );
-    known.push({ name: userId, aliases });
+    known.push({ name: user.userId, aliases });
+    limited.push(user);
   }
   const upsert = (index: number, value: Record<string, unknown>) =>
     JSON.stringify({
@@ -97,7 +115,52 @@ export function aliasPlan(
     });
   lines.push(...known.map(({ name }, index) => upsert(index, { name, aliases: {} })));
   lines.push(...known.map((account, index) => upsert(index, account)));
+  lines.push(...sendLimitPlan(limited, input.technicalDomain));
   return { ndjson: `${lines.join('\n')}\n`, missing };
+}
+
+function sendLimitPlan(users: readonly MailUser[], technicalDomain: string): string[] {
+  const entry = (namespace: string, { userId }: MailUser, value: number) =>
+    JSON.stringify({
+      '@type': 'upsert',
+      object: 'MemoryLookupKeyValue',
+      matchOn: ['namespace', 'key'],
+      value: {
+        [`${namespace}-${userId}`]: {
+          namespace,
+          key: `${userId}@${technicalDomain}`,
+          value: String(value),
+          isGlobPattern: false,
+        },
+      },
+    });
+  // Une limite de débit vaut au moins 1 dans Stalwart : 0 est refusé à MAIL FROM par le plan.
+  const rates = [...new Set(users.map((user) => user.sendPerDay))].filter((rate) => rate > 0);
+  return [
+    ...users.flatMap((user) => [
+      entry(SEND_LIMITS, user, user.sendPerDay),
+      entry(SIZE_LIMITS, user, user.maxMessageMb * 1024 * 1024),
+    ]),
+    ...rates.map((rate) =>
+      JSON.stringify({
+        '@type': 'upsert',
+        object: 'MtaInboundThrottle',
+        matchOn: ['description'],
+        value: {
+          [`send-${String(rate)}`]: {
+            enable: true,
+            description: `NewGate : plafond d'envoi ${String(rate)}`,
+            key: { authenticatedAs: true },
+            match: {
+              match: {},
+              else: `rcpt != '' && key_get('${SEND_LIMITS}', authenticated_as) == '${String(rate)}'`,
+            },
+            rate: { count: rate, period: DAY_MS },
+          },
+        },
+      }),
+    ),
+  ];
 }
 
 export interface MailUserDirectory {
@@ -107,26 +170,40 @@ export interface MailUserDirectory {
     ): Promise<{ id: string; attributes?: Record<string, string[]> } | null>;
   };
   identity: { getUserBySub(tenantId: string, sub: string): Promise<{ id: string } | null> };
-  /** Le compte Stalwart de l'utilisateur existe (approvisionné par sa première connexion). */
-  hasMailAccount(tenantId: string, userId: string): Promise<boolean>;
+  tenancy: {
+    getEntitlements(
+      tenantId: string,
+    ): Promise<{ mailSendPerDay: number; mailMaxMessageMb: number }>;
+  };
+  /** État du compte Stalwart de l'utilisateur ; `null` avant sa première connexion. */
+  mailAccountStatus(tenantId: string, userId: string): Promise<'active' | 'disabled' | null>;
 }
 
 /**
- * Nom d'utilisateur Keycloak → identifiant NewGate dont le compte mail existe, sinon `null`
+ * Nom d'utilisateur Keycloak → utilisateur NewGate dont le compte mail existe, sinon `null`
  * (inconnu, hors tenant, jamais connecté) : l'alias d'un compte absent créerait un compte local.
  */
 export async function resolveMailUsers(
   usernames: readonly string[],
   directory: MailUserDirectory,
-): Promise<Map<string, string | null>> {
-  const resolved = new Map<string, string | null>();
+): Promise<Map<string, MailUser | null>> {
+  const resolved = new Map<string, MailUser | null>();
   for (const username of usernames) {
     const user = await directory.keycloak.findUserByUsername(username);
     const tenantId = user?.attributes?.[ATTRIBUTE]?.[0];
     const found =
       user && tenantId ? await directory.identity.getUserBySub(tenantId, user.id) : null;
-    const ok = found && tenantId ? await directory.hasMailAccount(tenantId, found.id) : false;
-    resolved.set(username, ok && found ? found.id : null);
+    const status = found && tenantId ? await directory.mailAccountStatus(tenantId, found.id) : null;
+    if (!found || !tenantId || status === null) {
+      resolved.set(username, null);
+      continue;
+    }
+    const entitlements = await directory.tenancy.getEntitlements(tenantId);
+    resolved.set(username, {
+      userId: found.id,
+      sendPerDay: status === 'active' ? entitlements.mailSendPerDay : 0,
+      maxMessageMb: entitlements.mailMaxMessageMb,
+    });
   }
   return resolved;
 }

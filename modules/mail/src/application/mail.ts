@@ -80,6 +80,14 @@ export interface MailApi {
   ): Promise<CreatedAppPassword>;
   /** Révoque un mot de passe de l'utilisateur ; NotFoundError s'il n'est pas à lui. */
   revokeAppPassword(ctx: MailContext, id: string): Promise<void>;
+  /**
+   * Suspend le compte (D-78) : plus aucun jeton dérivé, et tous ses mots de passe d'application
+   * détruits, donc ni SMTP, ni IMAP, ni DAV. Le compte reçoit toujours. NotFoundError s'il n'existe
+   * pas dans ce tenant ; relancer la commande est sans effet.
+   */
+  suspendAccount(ctx: MailContext): Promise<void>;
+  /** Rétablit le compte ; ses anciens mots de passe d'application restent détruits. */
+  resumeAccount(ctx: MailContext): Promise<void>;
 }
 
 export interface MailIdentity {
@@ -180,15 +188,18 @@ type MethodResponse = [string, Record<string, unknown>, string];
 const contextSchema = z.object({ tenantId: z.uuid(), userId: z.uuid() });
 
 /**
- * Le compte Stalwart de l'utilisateur existe-t-il ? Lecture de la base seule, pour
- * `admin mail-addresses`, lancé sans Stalwart ni clé de signature.
+ * État du compte Stalwart de l'utilisateur, ou null s'il n'existe pas encore. Lecture de la base
+ * seule, pour `admin mail-addresses`, lancé sans Stalwart ni clé de signature.
  */
-export async function isAccountProvisioned(db: ModuleDatabase, raw: MailContext): Promise<boolean> {
+export async function mailAccountStatus(
+  db: ModuleDatabase,
+  raw: MailContext,
+): Promise<'active' | 'disabled' | null> {
   const { tenantId, userId } = contextSchema.parse(raw);
   const row = await db.withTenant(parseTenantId(tenantId), (tx) =>
     accounts.findAccount(tx, userId.toLowerCase()),
   );
-  return row !== null && row.stalwartAccountId !== null;
+  return row === null || row.stalwartAccountId === null ? null : row.status;
 }
 
 export function createMailModule(deps: {
@@ -426,7 +437,50 @@ export function createMailModule(deps: {
       }
       throw new StalwartUnavailableError('mot de passe non révoqué');
     },
+
+    async suspendAccount(raw) {
+      // L'état d'abord : core ne signe plus rien pour ce compte, même si Stalwart ne répond pas.
+      const { accountName, stalwartAccountId } = await setStatus(raw, 'disabled');
+      if (stalwartAccountId === null) return;
+      // Deuxième tour : une création déjà en cours au moment de la suspension a pu aboutir.
+      for (let pass = 1; pass <= 3; pass++) {
+        const response = await securityCall(
+          accountName,
+          stalwartAccountId,
+          ['security'],
+          [['x:AppPassword/get', { ids: null, properties: ['id'] }, 'g']],
+        );
+        const ids = z
+          .array(z.object({ id: z.string() }))
+          .parse(response.list)
+          .map(({ id }) => id);
+        if (ids.length === 0) return;
+        await securityCall(
+          accountName,
+          stalwartAccountId,
+          ['security'],
+          [['x:AppPassword/set', { destroy: ids }, 'd']],
+        );
+      }
+      throw new StalwartUnavailableError('mots de passe non révoqués');
+    },
+
+    async resumeAccount(raw) {
+      await setStatus(raw, 'active');
+    },
   };
+
+  async function setStatus(
+    raw: MailContext,
+    status: accounts.AccountRow['status'],
+  ): Promise<accounts.AccountRow> {
+    const ctx = parse(raw);
+    const row = await db.withTenant(ctx.tenantId, (tx) =>
+      accounts.setAccountStatus(tx, ctx.userId, status),
+    );
+    if (row === null) throw new NotFoundError();
+    return row;
+  }
 
   /**
    * Un appel de la capacité Stalwart (x:AppPassword) sur le compte de l'utilisateur ; rend les
@@ -438,6 +492,16 @@ export function createMailModule(deps: {
     methodCalls: unknown[],
   ): Promise<Record<string, unknown>> {
     const { accountName, accountId } = await ensureAccount(raw);
+    return securityCall(accountName, accountId, scopes, methodCalls);
+  }
+
+  /** Sans contrôle de l'état du compte : réservé à `security` et à la suspension. */
+  async function securityCall(
+    accountName: string,
+    accountId: string,
+    scopes: MailScope[],
+    methodCalls: unknown[],
+  ): Promise<Record<string, unknown>> {
     const calls = guardCalls('security', SECURITY_USING, methodCalls, accountId);
     const { methodResponses } = await perAccount.run(accountName, async () =>
       jmap.call(await tokens.sign(accountName, scopes), SECURITY_USING, calls),

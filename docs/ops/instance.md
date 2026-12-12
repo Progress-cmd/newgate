@@ -74,6 +74,13 @@ Puis commit de la stack : `git -C /srv/stacks add -A && git -C /srv/stacks commi
 
 Le lendemain, à partir de la sauvegarde du serveur, sur une autre machine : suivre `docs/ops/restauration.md`, puis `admin verify-storage` → code 0 et liste des fichiers identique. Consigner le résultat (date, durée, écarts) dans `docs/ops/restauration.md`, et ajouter l'exercice à la routine mensuelle du serveur.
 
+## Envoi de mail : plafonds et suspension (D-78)
+
+- Plafonds par utilisateur, tirés des droits d'usage du tenant : `mailSendPerDay` (destinataires par jour) et `mailMaxMessageMb`. `deploy.sh` les pose avec les adresses. Un changement d'offre ou de dérogation vaut donc **au déploiement suivant** ; d'ici là, un compte ouvert depuis le dernier déploiement a les plafonds les plus bas.
+- Couper un compte tout de suite (envoi abusif, mot de passe volé), depuis `/srv/stacks/newgate` : `sudo docker compose exec core node apps/core/src/main.ts admin mail-suspend --tenant <uuid> --user <uuid>`. Les journaux de Stalwart nomment le compte `<uuid de l'utilisateur>@<domaine technique>` ; `admin create-tenant`, relancé avec les mêmes options, affiche l'identifiant du tenant.
+- L'utilisateur perd mail, agenda et contacts (web et clients), et tous ses mots de passe d'application ; il reçoit toujours. Les messages déjà en file partent.
+- Rétablir : même commande avec `mail-resume`. Si un déploiement a eu lieu pendant la suspension, relancer `sudo ./deploy.sh`, sinon l'envoi reste refusé. L'utilisateur recrée ses mots de passe d'application.
+
 ## Mise à jour et retour arrière
 
 README de la stack : nouveau rendu pour le nouveau commit, sauvegarde juste avant, `sudo ./deploy.sh`. Les migrations ne reviennent pas en arrière : après une migration, le retour arrière passe par la restauration.

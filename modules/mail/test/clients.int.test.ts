@@ -12,7 +12,14 @@ import {
 } from '@newgate/testing';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { CAPABILITIES, MailNotAvailableError, type MailContext } from '../src/index.ts';
+import {
+  AccountDisabledError,
+  CAPABILITIES,
+  mailAccountStatus,
+  MailNotAvailableError,
+  NotFoundError,
+  type MailContext,
+} from '../src/index.ts';
 import { startMailClientsFixture } from './support.ts';
 
 let f: Awaited<ReturnType<typeof startMailClientsFixture>>;
@@ -22,34 +29,34 @@ let bob: MailContext;
 const ALICE = 'alice@un.test';
 const BOB = 'bob@un.test';
 
+const DOMAIN = {
+  '@type': 'upsert',
+  object: 'Domain',
+  matchOn: ['name'],
+  value: { dom: { name: 'un.test' } },
+};
+
+/** Plan qui donne `<name>@un.test` au compte (le domaine précède dans le même plan). */
+const withAlias = (ctx: MailContext, name: string) => ({
+  '@type': 'upsert',
+  object: 'Account',
+  matchOn: ['name'],
+  value: {
+    [`acc-${name}`]: {
+      '@type': 'User',
+      name: ctx.userId,
+      aliases: { 0: { name, domainId: '#dom', enable: true } },
+    },
+  },
+});
+
 beforeAll(async () => {
   f = await startMailClientsFixture();
   alice = f.user();
   bob = f.user();
   for (const ctx of [alice, bob]) await f.mail.ensureAccount(ctx);
-  const account = (ctx: MailContext, name: string) => ({
-    '@type': 'upsert',
-    object: 'Account',
-    matchOn: ['name'],
-    value: {
-      [`acc-${name}`]: {
-        '@type': 'User',
-        name: ctx.userId,
-        aliases: { 0: { name, domainId: '#dom', enable: true } },
-      },
-    },
-  });
   await f.stalwart.applyPlan(
-    [
-      {
-        '@type': 'upsert',
-        object: 'Domain',
-        matchOn: ['name'],
-        value: { dom: { name: 'un.test' } },
-      },
-      account(alice, 'alice'),
-      account(bob, 'bob'),
-    ]
+    [DOMAIN, withAlias(alice, 'alice'), withAlias(bob, 'bob')]
       .map((op) => JSON.stringify(op))
       .join('\n'),
   );
@@ -236,6 +243,43 @@ describe('other credentials', () => {
       500,
     );
     smtp.close();
+  });
+});
+
+describe('suspension (D-78)', () => {
+  it('closes every access at once, and gives none of the old passwords back', async () => {
+    const carol = f.user();
+    await f.mail.ensureAccount(carol);
+    await f.stalwart.applyPlan(
+      [DOMAIN, withAlias(carol, 'carol')].map((op) => JSON.stringify(op)).join('\n'),
+    );
+    const mailPassword = await f.mail.createAppPassword(carol, 'Courrier', 'mail');
+    const davPassword = await f.mail.createAppPassword(carol, 'Agenda');
+    expect(await smtpAuth('carol@un.test', mailPassword.secret)).toBe(235);
+
+    await f.mail.suspendAccount(carol);
+    expect(await mailAccountStatus(f.mdb.open('mail'), carol)).toBe('disabled');
+    expect(await smtpAuth('carol@un.test', mailPassword.secret)).toBeGreaterThanOrEqual(500);
+    expect(await imapLogin('carol@un.test', mailPassword.secret)).not.toBe('OK');
+    expect(await davStatus(carol, davPassword.username, davPassword.secret)).toBe(401);
+    await expect(f.mail.createAppPassword(carol, 'x', 'mail')).rejects.toBeInstanceOf(
+      AccountDisabledError,
+    );
+    // Relancer la commande ne casse rien.
+    await f.mail.suspendAccount(carol);
+
+    await f.mail.resumeAccount(carol);
+    expect(await f.mail.listAppPasswords(carol)).toEqual([]);
+    expect(await smtpAuth('carol@un.test', mailPassword.secret)).toBeGreaterThanOrEqual(500);
+    const renewed = await f.mail.createAppPassword(carol, 'Courrier', 'mail');
+    expect(await smtpAuth('carol@un.test', renewed.secret)).toBe(235);
+  });
+
+  it('knows no account of another tenant', async () => {
+    const other = { ...f.user(), userId: bob.userId };
+    await expect(f.mail.suspendAccount(other)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(f.mail.resumeAccount(other)).rejects.toBeInstanceOf(NotFoundError);
+    expect(await mailAccountStatus(f.mdb.open('mail'), bob)).toBe('active');
   });
 });
 

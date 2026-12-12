@@ -45,6 +45,9 @@ Les conteneurs partagent le réseau de l'hôte, pour joindre l'émetteur de test
 | 27 | Un alias peut passer d'un compte à un autre par `upsert` | Faux tant que l'autre le détient (`primaryKeyViolation`) ; créer un compte absent par ce plan échoue aussi (`domainId` requis) | `admin mail-addresses` vide toutes les listes, puis les pose |
 | 28 | Le DKIM automatique garde ses clés | Faux : rotation tous les 90 jours par défaut (`rotateAfter`), même quand le DNS est tenu à la main | Rotation portée à dix ans par le plan (`DKIM_ROTATE_AFTER_MS`) |
 | 29 | L'autoconfiguration n'annonce que les services ouverts | Faux par défaut (POP3 et `/dav/file` annoncés) ; `SystemSettings.services` la restreint, mais pas la zone `dnsZoneFile` | Le plan n'annonce que CalDAV, CardDAV, IMAP et soumission ; `admin mail-dns` retire `_jmap`, `_pop3s`, `autodiscover` et `ua-auto-config` |
+| 30 | Le plafond d'envoi peut dépendre du compte sans administrer Stalwart en service | Vrai : une limite de débit et une expression SMTP lisent une table en mémoire (`MemoryLookupKeyValue`, `key_get('newgate-send', authenticated_as)`). `authenticated_as` est le nom technique du compte, même connecté par un alias : un seul compteur pour toutes ses adresses. Une limite de débit vaut au moins 1 | `admin mail-addresses` écrit les tables `newgate-send` et `newgate-size` ; un compte qui n'y est pas a le plus bas droit du catalogue ; 0 est refusé à MAIL FROM |
+| 31 | `maxMessageSize` de l'étape DATA vaut aussi pour les soumissions JMAP | Faux : un message trop gros pour son compte part quand même. En SMTP, 552 après DATA ; l'EHLO annonce toujours 50 Mio | Tâche 11 : le webmail vérifie `mailMaxMessageMb` avant de soumettre |
+| 32 | Les connexions SMTP d'une même adresse sont limitées | Vrai par défaut : 5 par seconde (« Sender IP throttle »), la suivante est fermée sans bannière | Gardé tel quel |
 
 ## Autres constats
 

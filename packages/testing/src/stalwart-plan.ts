@@ -26,7 +26,10 @@ export interface StalwartMailValues {
  */
 export const DKIM_ROTATE_AFTER_MS = 10 * 365 * 24 * 60 * 60 * 1000;
 
-/** Taille maximale d'un message : le plus haut droit d'usage `mailMaxMessageMb` (tâche 8). */
+/**
+ * Taille maximale d'un message reçu, et le plus haut droit d'usage `mailMaxMessageMb`. Un compte sans
+ * plafond déclaré par `admin mail-addresses` a le plus bas droit du catalogue (D-78).
+ */
 export const MAIL_MAX_MESSAGE_BYTES = 50 * 1024 * 1024;
 
 /** Règles antispam épinglées dans l'image newgate-stalwart (D-78, tâche 3 du plan 2.2). */

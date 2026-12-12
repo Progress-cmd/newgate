@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 export {
   createMailModule,
-  isAccountProvisioned,
+  mailAccountStatus,
   APP_PASSWORD_PROFILES,
   type AppPasswordProfile,
   type MailClientSettings,

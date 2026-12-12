@@ -1,6 +1,6 @@
 // Adresses lisibles vues du module mail (D-74) : compte approvisionné, identités de l'utilisateur.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { isAccountProvisioned, type MailContext } from '../src/index.ts';
+import { mailAccountStatus, type MailContext } from '../src/index.ts';
 import { type MailFixture, startMailFixture } from './support.ts';
 
 let f: MailFixture;
@@ -51,14 +51,14 @@ function aliases(ctx: MailContext, addresses: string[]): string {
 
 const emails = async (ctx: MailContext) => (await f.mail.listIdentities(ctx)).map((i) => i.email);
 
-describe('isAccountProvisioned', () => {
-  it('is true only once the Stalwart account exists, and only in its own tenant', async () => {
+describe('mailAccountStatus', () => {
+  it('is known only once the Stalwart account exists, and only in its own tenant', async () => {
     const db = f.mdb.open('mail');
     const ctx = f.user();
-    expect(await isAccountProvisioned(db, ctx)).toBe(false);
+    expect(await mailAccountStatus(db, ctx)).toBeNull();
     await f.mail.ensureAccount(ctx);
-    expect(await isAccountProvisioned(db, ctx)).toBe(true);
-    expect(await isAccountProvisioned(db, { ...f.user(), userId: ctx.userId })).toBe(false);
+    expect(await mailAccountStatus(db, ctx)).toBe('active');
+    expect(await mailAccountStatus(db, { ...f.user(), userId: ctx.userId })).toBeNull();
   });
 });
 

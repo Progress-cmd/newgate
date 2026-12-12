@@ -60,3 +60,20 @@ describe('maxFileSizeMb (D-47)', () => {
     expect(entitlementOverridesSchema.parse({ maxFileSizeMb: 1 })).toEqual({ maxFileSizeMb: 1 });
   });
 });
+
+describe('mailMaxMessageMb (D-78)', () => {
+  it('grows with the plan, within the 50 MiB the mail server accepts', () => {
+    expect([
+      PLANS.free.mailMaxMessageMb,
+      PLANS.pro.mailMaxMessageMb,
+      PLANS.business.mailMaxMessageMb,
+    ]).toEqual([10, 25, 50]);
+  });
+
+  it('can be overridden, never above what the mail server accepts', () => {
+    expect(entitlementOverridesSchema.parse({ mailMaxMessageMb: 5 })).toEqual({
+      mailMaxMessageMb: 5,
+    });
+    expect(entitlementOverridesSchema.safeParse({ mailMaxMessageMb: 51 }).success).toBe(false);
+  });
+});
