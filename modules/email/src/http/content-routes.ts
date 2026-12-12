@@ -7,6 +7,7 @@ import { StalwartResponseTooLargeError, StalwartUnavailableError } from '@newgat
 import { type AnyFastifyInstance, contentDisposition } from '@newgate/platform/http';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { EmailApi } from '../application/email.ts';
+import { BusyError } from '../domain/errors.ts';
 
 /** Un ticket n'apparaît jamais dans un journal. */
 export const redactContentTicket = (url: string): string =>
@@ -69,6 +70,7 @@ export function registerEmailContentRoutes(
       return await serve((request.params as { '*': string })['*']);
     } catch (error) {
       if (
+        error instanceof BusyError ||
         error instanceof StalwartUnavailableError ||
         error instanceof StalwartResponseTooLargeError
       ) {

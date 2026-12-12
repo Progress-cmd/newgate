@@ -1,6 +1,6 @@
 # Sécurité du mail (Stalwart, webmail)
 
-> Phase 2.2 (`modules/mail`, nouveau `modules/email`, image `newgate-stalwart`, hôtes `content` et `autoconfig`, ports 25, 465, 587, 993). Décisions D-22, D-27, D-46, D-59 à D-80. Faits de Stalwart : `docs/notes/stalwart-1.2.md` (faits 15 à 35). Modèle STRIDE rédigé avant le code à partir du cadrage de l'agent `securite` (2026-12-10, `docs/notes/cadrage-2.2-mail.md`). Mise à jour : 2026-12-12 (serveur et clients, tâches 5 à 9 ; le webmail reste à faire).
+> Phase 2.2 (`modules/mail`, nouveau `modules/email`, image `newgate-stalwart`, hôtes `content` et `autoconfig`, ports 25, 465, 587, 993). Décisions D-22, D-27, D-46, D-59 à D-80. Faits de Stalwart : `docs/notes/stalwart-1.2.md` (faits 15 à 35). Modèle STRIDE rédigé avant le code à partir du cadrage de l'agent `securite` (2026-12-10, `docs/notes/cadrage-2.2-mail.md`). Mise à jour : 2026-12-12 (serveur, clients et webmail, tâches 5 à 14 ; revue `securite` du webmail le même jour).
 
 ## Verdict sur le plan
 
@@ -43,11 +43,14 @@
 
 | | Menace | Parade | Preuve |
 |---|---|---|---|
-| S | Appel avec le jeton d'un autre tenant, ou identifiant d'un autre compte | `ctx` vient du jeton ; `accountId` posé par `mail` ; Bob et Carol → 404 au même corps qu'un identifiant inexistant | Tâche 11 : `isolation.int.test.ts` du module `email` |
-| S | Envoi « en tant que » une autre adresse | `From` construit par `core` depuis une identité du compte (alias compris) ; enveloppe contrôlée par Stalwart (fait 18) | Tâche 11 : identité étrangère → `/problems/forbidden-sender` |
-| T | Réponse ou transfert qui injecte du HTML cité dans l'origine de l'appli | Rédaction en texte brut en 2.2 ; plus tard, HTML régénéré depuis le modèle de l'éditeur, jamais collé (D-76) | Tâche 13 : message cité affiché comme texte |
+| S | Appel avec le jeton d'un autre tenant, ou identifiant d'un autre compte | `ctx` vient du jeton ; `accountId` posé par `mail` ; Bob et Carol → 404 au même corps qu'un identifiant inexistant | `isolation.int.test.ts` du module `email` |
+| S | Envoi « en tant que » une autre adresse | `From` construit par `core` depuis une identité du compte (alias compris) ; enveloppe contrôlée par Stalwart (fait 18) | `email.int.test.ts` : identité étrangère → `/problems/forbidden-sender` |
+| T | Réponse ou transfert qui injecte du HTML cité dans l'origine de l'appli | Rédaction en texte brut en 2.2 ; plus tard, HTML régénéré depuis le modèle de l'éditeur, jamais collé (D-76) | `mail.test.tsx` : message cité affiché comme texte |
+| S | Un expéditeur (ou un utilisateur, par IMAP `APPEND`) écrit lui-même un en-tête `Authentication-Results` favorable | Seul le premier en-tête est lu ; il n'est de Stalwart que pour un message entré par le port 25. Valeurs entre guillemets et en-têtes de plus de 8 Kio jamais crus ; sans politique DMARC, un sous-domaine ne répond pas de son domaine parent. Un utilisateur ne peut se tromper ainsi que lui-même | `sender-check.test.ts`, `content.int.test.ts` |
+| D | Un message piégé arrête ou gèle `core`, donc tous les tenants (mémoire du worker, expression rationnelle, images lourdes) | Worker isolé dont aucune erreur n'atteint `core` ; en-têtes lus en temps linéaire et bornés ; messages ouverts à tour de rôle, un par utilisateur et 4 en tout, 8 demandes au plus par utilisateur, 429 au-delà | `sanitize.test.ts`, `gate.test.ts`, `content.int.test.ts` |
+| D | Message aux en-têtes ou aux parties démesurés qui rend un dossier illisible, ou qu'on ne peut plus supprimer | Liste relue par petits groupes, aperçu seul au-delà des bornes, suppression sans lire le corps | `content.int.test.ts` |
 | I | Objet, adresse ou corps dans les journaux | Redaction dans `core` ; outbox sans contenu (D-31) | Tâche 10 : marqueurs absents des journaux |
-| D | Envois en rafale par le webmail | Limitation par utilisateur (D-51) et plafonds de D-78 | Tâche 8 |
+| D | Envois en rafale par le webmail | Limitation par utilisateur (D-51 ; 300 par minute, pour les écritures seulement) et plafonds de D-78 | `limits.int.test.ts` |
 
 ## F2 : `core` → Stalwart (JMAP Mail)
 
@@ -55,7 +58,7 @@
 |---|---|---|---|
 | E | Appel JMAP qui atteint un autre compte par une référence (`#accountId`, `#fromAccountId`, `#toAccountId`) ou un `blobId` étranger | Garde `mail` en liste fermée de méthodes et d'arguments ; références refusées ; blobs du seul compte | Tâche 7 : appels refusés avant l'envoi |
 | E | Partage d'une boîte (`Mailbox/set shareWith`, `SETACL`) | Permissions ACL retirées du rôle `user` ; garde | Tâche 7 : `SETACL` → `NO` ; `shareWith` refusé |
-| I | Téléchargement d'une pièce d'un autre compte | `downloadBlob` sur le compte du jeton seulement | Tâche 11 |
+| I | Téléchargement d'une pièce d'un autre compte | `downloadBlob` sur le compte du jeton seulement | `isolation.int.test.ts` |
 
 ## F3 : clients IMAP et SMTP → Stalwart
 
@@ -88,14 +91,14 @@ Entrée : TLS opportuniste (un MX public ne peut pas l'exiger, RFC 3207). Pièce
 
 | | Menace | Parade | Preuve |
 |---|---|---|---|
-| E | Script dans un message (XSS, mXSS) qui atteint l'appli | Origine de contenu distincte ; iframe `sandbox` sans `allow-scripts` ni `allow-same-origin` ; CSP `sandbox` et `default-src 'none'` sur l'origine de contenu ; assainissement serveur par DOMPurify sur jsdom | Tâche 12 : corpus de vecteurs ; tâche 13 : E2E, aucun script exécuté |
-| I | Pistage à la lecture (`<img>`, `background:url`, `@import`, `dns-prefetch`, `meta refresh`, `ping`) | Images distantes bloquées (`img-src data:`) ; CSS analysé sans `url()` ni `@import` ; balises et attributs interdits | Tâche 12 : zéro requête vers un témoin sans opt-in |
-| I | Opt-in des images qui fuit cookies ou `Referer` | Chargement direct sur l'origine de contenu, `Referrer-Policy: no-referrer`, aucun cookie sur cette origine | Tâche 12 |
-| S | Hameçonnage par nom affiché ou domaine international trompeur | Adresse réelle affichée à côté du nom ; punycode quand le domaine est trompeur ; bandeau si l'authentification a échoué | Tâche 13 |
-| T | `cid:` qui désigne la partie d'un autre message | Réécriture vers une partie du même message, ticket lié à la partie | Tâche 12 |
-| E | Pièce jointe HTML ou SVG ouverte dans une origine sensible | Servie par l'origine de contenu, `attachment`, `application/octet-stream`, `nosniff`, `CSP: sandbox` ; images raster seules en ligne | Tâche 12 |
-| D | Assainissement qui bloque `core` (message énorme, imbrication) | `worker_thread` borné (2 s, 64 Mio) ; texte seul au-delà de 2 Mio | Tâche 12 : réponse en moins de 5 s |
-| S | Ticket rejoué par un autre utilisateur | Ticket de 5 min lié à l'utilisateur, au message et à la partie (D-46) | Tâche 12 : autre utilisateur ou expiré → 404 |
+| E | Script dans un message (XSS, mXSS) qui atteint l'appli | Origine de contenu distincte ; iframe `sandbox` sans `allow-scripts` ni `allow-same-origin` ; CSP `sandbox` et `default-src 'none'` sur l'origine de contenu ; assainissement serveur par DOMPurify sur jsdom | `sanitize.test.ts` : corpus de vecteurs ; `mail.e2e.ts` : aucun script exécuté |
+| I | Pistage à la lecture (`<img>`, `background:url`, `@import`, `dns-prefetch`, `meta refresh`, `ping`) | Images distantes bloquées (`img-src data:`) ; CSS analysé sans `url()` ni `@import` ; balises et attributs interdits | `mail.e2e.ts` : zéro requête hors de l'instance |
+| I | Opt-in des images qui fuit cookies ou `Referer` | Chargement direct sur l'origine de contenu, `Referrer-Policy: no-referrer`, aucun cookie sur cette origine | `email.int.test.ts` de `core` |
+| S | Hameçonnage par nom affiché ou domaine international trompeur | Adresse réelle affichée à côté du nom, et dans la liste quand le nom imite une adresse ; domaine hors alphabet latin montré en punycode ; caractères invisibles ou inversant la lecture remplacés ; bandeau si l'authentification a échoué, ou si le domaine ne publie aucun contrôle | `content.int.test.ts`, `mail.test.tsx` |
+| T | `cid:` qui désigne la partie d'un autre message | Réécriture vers une partie du même message, ticket lié à la partie | `sanitize.test.ts` |
+| E | Pièce jointe HTML ou SVG ouverte dans une origine sensible | Servie par l'origine de contenu, `attachment`, `application/octet-stream`, `nosniff`, `CSP: sandbox` ; images raster seules en ligne | `content.int.test.ts` |
+| D | Assainissement qui bloque `core` (message énorme, imbrication) | `worker_thread` borné (2 s, 192 Mio) ; texte seul au-delà de 2 Mio ; un message refusé n'est pas rejoué pendant 5 min. Sous charge, l'attente s'ajoute (voir F1) | `sanitize.test.ts` |
+| S | Ticket volé | Droit au porteur (D-46) : 5 min, limité à un message et à une partie du compte qui l'a reçu, compte revérifié à l'ouverture, jamais journalisé ; clé propre au processus (une seule instance de `core`, D-51) | `tickets.test.ts`, `content.int.test.ts` |
 
 Tous les dossiers sont non fiables, Brouillons et Envoyés compris : un `APPEND` IMAP y dépose n'importe quoi.
 
@@ -115,6 +118,10 @@ Stalwart n'a pas de tenants : domaines, alias et ACL sont globaux. L'isolation r
 | TLS opportuniste en entrée sur le port 25 | Imposé par l'interopérabilité (RFC 3207) | Permanent |
 | Pas d'antivirus | ClamAV coûte environ 1,2 Gio et une sortie réseau de plus ; extensions dangereuses refusées | Avant tout utilisateur tiers |
 | Opt-in des images : l'expéditeur voit l'IP du lecteur | Choix explicite par message, sans cookie ni `Referer` ; proxy d'images au backlog | Proxy d'images |
+| Qui détient l'URL d'un contenu le lit pendant 5 minutes | Le navigateur n'envoie ni cookie ni jeton à l'origine de contenu ; l'URL ne sort pas de la page (`no-referrer`) | Permanent |
+| Origine de contenu sous le même domaine enregistrable que l'appli | Suffit avec la CSP `sandbox` et sans cookie | Ouverture du SaaS : domaine distinct (D-77) |
+| Un lien de message ouvre un onglet normal (`allow-popups-to-escape-sandbox`) | Sans cela, les sites ouverts ne marchent pas ; `noopener noreferrer` posé sur chaque lien | Permanent |
+| Pièces envoyées et jamais rattachées à un brouillon | Bornées par la taille du message et la limite de débit ; quota d'envoi de Stalwart non vérifié | Avant l'ouverture du SaaS |
 | Profondeur MIME et nombre de parties non plafonnés par Stalwart | Aucun réglage en 1.2.4 ; bornés par la taille du message et les limites internes de son analyseur | Montée de version de Stalwart |
 | Enveloppes gardées dans les journaux de Stalwart | Nécessaires au diagnostic ; durée courte à fixer avec `juridique` | Revue `juridique` de la PR D |
 

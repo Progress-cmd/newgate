@@ -1,6 +1,6 @@
-import { Alert, Button, cx, Spinner, useAnnounce, VisuallyHidden } from '@newgate/ui';
+import { Alert, Button, cx, useAnnounce, VisuallyHidden } from '@newgate/ui';
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MailAddress, MessageSummary } from '../../lib/api.ts';
 import type { AuthUser } from '../../lib/auth.ts';
@@ -9,9 +9,16 @@ import { useServices } from '../../lib/services.ts';
 import { ConfirmDialog } from './confirm-dialog.tsx';
 import { MailLayout } from './mail-layout.tsx';
 import { mailboxName, useMailboxes, useMessageList, useRefreshMail } from './queries.ts';
+import { Loading, Notice, PageHeading } from './screen.tsx';
 
 const names = (list: readonly MailAddress[]) =>
-  list.map(({ name, email }) => (name === null || name === '' ? email : name)).join(', ');
+  list
+    .map(({ name, email }) => {
+      if (name === null || name === '' || name === email) return email;
+      // Un nom qui se fait passer pour une adresse : la vraie est montrée aussi.
+      return name.includes('@') ? `${name} <${email}>` : name;
+    })
+    .join(', ');
 
 /** Heure pour un message du jour, sinon la date. */
 function shortDate(iso: string, locale: string): string {
@@ -103,6 +110,36 @@ export function MessageList({ user, mailboxId }: { user: AuthUser; mailboxId?: s
   const name = box === undefined ? t('mail.title') : mailboxName(t, box);
   const items = list.data?.pages.flatMap((page) => page.items) ?? [];
 
+  const rows = useRef<HTMLUListElement>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  // Page ajoutée : le bouton a pu disparaître, le focus va au premier message de plus.
+  const firstAdded = useRef<number | null>(null);
+  useEffect(() => {
+    if (firstAdded.current === null) return;
+    rows.current?.querySelectorAll('a')[firstAdded.current]?.focus();
+    firstAdded.current = null;
+  }, [items.length]);
+
+  const reload = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    await refresh();
+    setRefreshing(false);
+    announce(t('mail.announce.refreshed'));
+  };
+  const more = async () => {
+    if (list.isFetchingNextPage) return;
+    const before = items.length;
+    firstAdded.current = before;
+    const { data, isError } = await list.fetchNextPage();
+    const added = (data?.pages.flatMap((page) => page.items).length ?? before) - before;
+    if (isError || added <= 0) {
+      firstAdded.current = null;
+      return;
+    }
+    announce(t('mail.announce.more', { count: added }));
+  };
+
   const empty = async (id: string) => {
     setConfirming(false);
     setError(null);
@@ -118,7 +155,7 @@ export function MessageList({ user, mailboxId }: { user: AuthUser; mailboxId?: s
   return (
     <MailLayout user={user} title={name} current={current}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="min-w-0 text-xl font-semibold [overflow-wrap:anywhere]">{name}</h1>
+        <PageHeading ready={box !== undefined || boxes.isFetched}>{name}</PageHeading>
         <div className="flex flex-wrap gap-2">
           {(box?.role === 'trash' || box?.role === 'junk') && items.length > 0 && (
             <Button
@@ -130,19 +167,21 @@ export function MessageList({ user, mailboxId }: { user: AuthUser; mailboxId?: s
               {t(box.role === 'trash' ? 'mail.list.emptyTrash' : 'mail.list.emptyJunk')}
             </Button>
           )}
-          <Button variant="secondary" disabled={list.isFetching} onClick={() => void refresh()}>
+          <Button variant="secondary" onClick={() => void reload()}>
             {t('mail.refresh')}
           </Button>
         </div>
       </div>
+      <Notice />
       {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
       {list.isError && <Alert tone="error">{problemMessage(t, list.error)}</Alert>}
-      {list.isPending && !boxes.isError && <Spinner label={t('app.loading')} />}
+      {list.isPending && !boxes.isError && <Loading queries={[boxes, list]} />}
       {list.data !== undefined && items.length === 0 && (
         <p className="text-muted">{t('mail.list.empty')}</p>
       )}
       {items.length > 0 && current !== undefined && (
         <ul
+          ref={rows}
           aria-label={t('mail.list.label', { name })}
           className="flex flex-col divide-y divide-border rounded-md border border-border"
         >
@@ -158,12 +197,7 @@ export function MessageList({ user, mailboxId }: { user: AuthUser; mailboxId?: s
         </ul>
       )}
       {list.hasNextPage && (
-        <Button
-          variant="secondary"
-          className="self-center"
-          disabled={list.isFetchingNextPage}
-          onClick={() => void list.fetchNextPage()}
-        >
+        <Button variant="secondary" className="self-center" onClick={() => void more()}>
           {t('mail.list.more')}
         </Button>
       )}

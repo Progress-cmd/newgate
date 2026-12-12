@@ -1,3 +1,4 @@
+import { onlineManager } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -196,6 +197,15 @@ describe('mail: folders and list', () => {
     expect(row.getAttribute('href')).toBe('/mail/compose?draft=d9');
   });
 
+  it('shows the real address when the name pretends to be one', async () => {
+    const from = [{ name: 'contact@banque.test', email: 'x@mal.test' }];
+    openMail('/mail/in', {
+      listMessages: vi.fn(() => Promise.resolve({ items: [summary('m1', { from })], next: null })),
+    });
+    const row = await screen.findByRole('link', { name: /Sujet m1/ });
+    expect(row.textContent).toContain('contact@banque.test <x@mal.test>');
+  });
+
   it('empties the trash after a confirmation', async () => {
     const user = userEvent.setup();
     const { api } = openMail('/mail/tr');
@@ -335,12 +345,13 @@ describe('mail: reading', () => {
     first.view.unmount();
 
     for (const [name, expected] of [
-      ['Indésirable', { mailboxId: 'ju' }],
+      ['Marquer comme indésirable', { mailboxId: 'ju' }],
       ['Marquer comme non lu', { seen: false }],
     ] as const) {
       const { api, view } = openMail('/mail/in/m1');
       await heading('Réunion d’été');
-      await user.click(button(name));
+      await user.click(button("Plus d'actions"));
+      await user.click(await screen.findByRole('menuitem', { name }));
       await heading('Boîte de réception');
       expect(api.updateMessage).toHaveBeenLastCalledWith('m1', expected);
       view.unmount();
@@ -368,7 +379,8 @@ describe('mail: reading', () => {
 
     const junk = openMail('/mail/ju/m1');
     await heading('Réunion d’été');
-    await user.click(button('Pas indésirable'));
+    await user.click(button("Plus d'actions"));
+    await user.click(await screen.findByRole('menuitem', { name: 'Marquer comme légitime' }));
     await heading('Indésirables');
     expect(junk.api.updateMessage).toHaveBeenLastCalledWith('m1', { mailboxId: 'in' });
   });
@@ -468,7 +480,7 @@ describe('mail: writing', () => {
     await form('Nouveau message');
     await user.upload(screen.getByLabelText('Joindre des fichiers'), new File(['a'], 'gros.bin'));
     expect((await screen.findByRole('alert')).textContent).toContain('trop volumineux');
-    expect(screen.queryByText('gros.bin')).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Pièces jointes' })).toBeNull();
     await user.type(screen.getByLabelText('À'), 'a@x.test');
     await user.click(button('Envoyer'));
     await waitFor(() => {
@@ -521,5 +533,135 @@ describe('mail: writing', () => {
     openMail('/mail/compose', { listMailIdentities: vi.fn(() => Promise.resolve([])) });
     expect(await screen.findByText(/pas encore d'adresse mail/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Envoyer' })).toBeNull();
+  });
+
+  it('never sends on Enter in a single-line field', async () => {
+    const user = userEvent.setup();
+    const { api } = openMail('/mail/compose');
+    await form('Nouveau message');
+    await user.type(screen.getByLabelText('À'), 'a@x.test{Enter}');
+    await user.type(screen.getByLabelText('Objet'), 'Début{Enter}');
+    expect(api.createDraft).not.toHaveBeenCalled();
+    expect(api.sendDraft).not.toHaveBeenCalled();
+    expect(button('Envoyer')).toBeTruthy();
+  });
+
+  it('starts over on « Nouveau message », even from an unfinished new message', async () => {
+    const user = userEvent.setup();
+    const { api } = openMail('/mail/compose');
+    await form('Nouveau message');
+    await user.type(screen.getByLabelText('Message'), 'Ancien');
+    await user.click(screen.getByRole('link', { name: 'Nouveau message' }));
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLTextAreaElement>('Message').value).toBe('');
+    });
+    // L'ancien texte n'est pas perdu : il part dans les brouillons.
+    await waitFor(() => {
+      expect(api.createDraft).toHaveBeenCalledWith(expect.objectContaining({ text: 'Ancien' }));
+    });
+  });
+
+  it('starts over on « Nouveau message » after a partly refused message', async () => {
+    const user = userEvent.setup();
+    openMail('/mail/compose', {
+      sendDraft: vi.fn(() =>
+        Promise.resolve({ refused: [{ email: 'b@x.test', reason: 'unknown' as const }] }),
+      ),
+    });
+    await form('Nouveau message');
+    await user.type(screen.getByLabelText('À'), 'a@x.test, b@x.test');
+    await user.click(button('Envoyer'));
+    await screen.findByText('b@x.test : adresse refusée');
+    expect(document.activeElement?.textContent).toContain('Message envoyé, sauf');
+    await user.click(screen.getByRole('link', { name: 'Nouveau message' }));
+    expect((await screen.findByLabelText<HTMLInputElement>('À')).value).toBe('');
+  });
+
+  it('names the refused file, and forgets a failed save once a later one succeeds', async () => {
+    const user = userEvent.setup();
+    let down = true;
+    const { api } = openMail('/mail/compose', {
+      uploadMailAttachment: vi.fn(() =>
+        Promise.reject(new ApiError(413, '/problems/message-too-large')),
+      ),
+      createDraft: vi.fn((draft: MailDraft) =>
+        down
+          ? Promise.reject(new ApiError(503, '/problems/unavailable'))
+          : Promise.resolve(asMessage('d1', draft)),
+      ),
+    });
+    await form('Nouveau message');
+    await user.upload(screen.getByLabelText('Joindre des fichiers'), new File(['a'], 'gros.bin'));
+    expect((await screen.findByRole('alert')).textContent).toContain('gros.bin');
+    await user.upload(screen.getByLabelText('Joindre des fichiers'), []);
+    await user.type(screen.getByLabelText('Objet'), 'Un');
+    await waitFor(
+      () => {
+        expect(api.createDraft).toHaveBeenCalledTimes(1);
+      },
+      { timeout: 4000 },
+    );
+    expect(await screen.findByText(/momentanément indisponible/)).toBeTruthy();
+    down = false;
+    // Retour en ligne : nouvel essai sans attendre une frappe.
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    fireEvent(window, new Event('offline'));
+    online.mockReturnValue(true);
+    fireEvent(window, new Event('online'));
+    await screen.findByText('Brouillon enregistré', undefined, { timeout: 4000 });
+    expect(screen.queryByText(/momentanément indisponible/)).toBeNull();
+    online.mockRestore();
+  }, 15_000);
+
+  it('says when leaving the field that an address is wrong and not saved', async () => {
+    const user = userEvent.setup();
+    openMail('/mail/compose');
+    await form('Nouveau message');
+    const to = screen.getByLabelText('À');
+    expect(document.activeElement).toBe(to);
+    await user.type(to, 'marie');
+    expect(screen.queryByText('Adresse incorrecte : marie')).toBeNull();
+    await user.tab();
+    expect(screen.getByText('Adresse incorrecte : marie')).toBeTruthy();
+    expect(screen.getByText('Les adresses incorrectes ne sont pas enregistrées')).toBeTruthy();
+    const leaving = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(true);
+  });
+
+  it('confirms a sent message on screen and puts the focus on the folder', async () => {
+    const user = userEvent.setup();
+    openMail('/mail/compose');
+    await form('Nouveau message');
+    await user.type(screen.getByLabelText('À'), 'a@x.test');
+    await user.click(button('Envoyer'));
+    const title = await heading('Boîte de réception');
+    expect(within(screen.getByRole('main')).getByText('Message envoyé')).toBeTruthy();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(title);
+    });
+  });
+});
+
+describe('mail: focus and connection', () => {
+  it('puts the focus on the title of the opened message', async () => {
+    const user = userEvent.setup();
+    openMail('/mail');
+    await user.click(await screen.findByRole('link', { name: /Sujet m1/ }));
+    const title = await heading('Réunion d’été');
+    expect(document.activeElement).toBe(title);
+  });
+
+  it('says that a content is not available offline instead of loading forever', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    onlineManager.setOnline(false);
+    try {
+      openMail('/mail/in/m1');
+      expect(await screen.findByText(/n'est pas disponible hors ligne/)).toBeTruthy();
+      expect(screen.queryByText('Chargement…')).toBeNull();
+    } finally {
+      onlineManager.setOnline(true);
+      online.mockRestore();
+    }
   });
 });

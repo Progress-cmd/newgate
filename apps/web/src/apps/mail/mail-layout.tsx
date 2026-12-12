@@ -13,12 +13,15 @@ export function MailLayout({
   user,
   title,
   current,
+  onNew,
   children,
 }: {
   user: AuthUser;
   title: string;
   /** Dossier affiché. */
   current?: string | undefined;
+  /** « Nouveau message » activé dans cet onglet. */
+  onNew?: (() => void) | undefined;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -35,7 +38,13 @@ export function MailLayout({
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap gap-2">
             <Button asChild className="md:w-full">
-              <Link to="/mail/compose" onClick={close}>
+              <Link
+                to="/mail/compose"
+                onClick={(e) => {
+                  close();
+                  if (!e.ctrlKey && !e.metaKey && !e.shiftKey) onNew?.();
+                }}
+              >
                 {t('mail.new')}
               </Link>
             </Button>

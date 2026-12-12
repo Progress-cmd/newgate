@@ -62,3 +62,11 @@ export class DraftBusyError extends Error {
     this.name = 'DraftBusyError';
   }
 }
+
+/** Trop de messages demandés à la fois par cet utilisateur. */
+export class BusyError extends Error {
+  constructor() {
+    super('Trop de messages demandés à la fois');
+    this.name = 'BusyError';
+  }
+}

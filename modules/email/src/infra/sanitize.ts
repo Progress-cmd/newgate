@@ -47,7 +47,9 @@ export interface SanitizeRequest {
 
 const TEXT_ONLY = { textOnly: true } as const;
 
-export function createSanitizer(opts: { timeoutMs?: number } = {}): Sanitizer {
+export function createSanitizer(
+  opts: { timeoutMs?: number; /** Pour les tests. */ onWorker?: (worker: Worker) => void } = {},
+): Sanitizer {
   const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS;
   let worker: Promise<Worker> | null = null;
   let idle: NodeJS.Timeout | undefined;
@@ -63,6 +65,10 @@ export function createSanitizer(opts: { timeoutMs?: number } = {}): Sanitizer {
       stderr: true,
     });
     created.unref();
+    // Un worker abandonné peut encore épuiser sa mémoire avant de s'arrêter : sans écouteur, cette
+    // erreur arrêterait core.
+    created.on('error', () => undefined);
+    opts.onWorker?.(created);
     const ready = await once(created, STARTUP_TIMEOUT_MS);
     if (ready !== 'ready') {
       await created.terminate();

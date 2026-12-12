@@ -1,7 +1,7 @@
 import { Alert, Button, Spinner, useAnnounce } from '@newgate/ui';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { type KeyboardEvent, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   type ApiClient,
@@ -13,6 +13,7 @@ import {
 } from '../../lib/api.ts';
 import type { AuthUser } from '../../lib/auth.ts';
 import { formatBytes } from '../../lib/format.ts';
+import { useOnline } from '../../lib/online.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { useMe } from '../../shell/shell-layout.tsx';
@@ -21,10 +22,14 @@ import { ConfirmDialog } from './confirm-dialog.tsx';
 import { createDraftSaver } from './draft-saver.ts';
 import { MailLayout } from './mail-layout.tsx';
 import { useIdentities, useRefreshMail } from './queries.ts';
+import { focusIsLost, Loading, PageHeading, useLeaveNotice } from './screen.tsx';
 import type { ComposeSearch } from './search.ts';
 
 /** Attente après la frappe avant d'enregistrer. */
 const AUTOSAVE_MS = 2_000;
+/** Premier nouvel essai après un échec, doublé à chaque fois jusqu'au plafond. */
+const RETRY_MS = 10_000;
+const MAX_RETRY_MS = 300_000;
 const FIELDS = ['to', 'cc', 'bcc'] as const;
 type RecipientField = (typeof FIELDS)[number];
 
@@ -62,14 +67,26 @@ interface Attached extends MailAttachment {
 const mimeType = (type: string) =>
   /^[\w.+-]+\/[\w.+-]+$/.test(type) ? type : 'application/octet-stream';
 
+/** Entrée dans un champ d'une ligne : ne pas envoyer un message inachevé. */
+const keepInForm = (event: KeyboardEvent<HTMLInputElement>) => {
+  if (event.key === 'Enter') event.preventDefault();
+};
+
+const focusOnMount = (element: HTMLElement | null) => {
+  element?.focus();
+};
+
 export function Composer({
   user,
   initial,
   onDraftSaved,
+  onNew,
 }: {
   user: AuthUser;
   initial: ComposeSearch;
   onDraftSaved: (draftId: string) => void;
+  /** Abandon de cette rédaction pour un nouveau message. */
+  onNew: () => void;
 }) {
   const { t } = useTranslation();
   const { api } = useServices();
@@ -93,10 +110,13 @@ export function Composer({
   );
   const error = loaded.error ?? identities.error;
   return (
-    <MailLayout user={user} title={title}>
-      <h1 className="text-xl font-semibold">{title}</h1>
+    <MailLayout user={user} title={title} onNew={onNew}>
+      {/* Ailleurs, le focus va au premier champ à remplir. */}
+      <PageHeading ready={source.draft !== undefined && loaded.data !== undefined}>
+        {title}
+      </PageHeading>
       {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
-      {(loaded.isPending || identities.isPending) && <Spinner label={t('app.loading')} />}
+      {(loaded.isPending || identities.isPending) && <Loading queries={[loaded, identities]} />}
       {identities.data?.length === 0 && <Alert tone="info">{t('mail.compose.noAddress')}</Alert>}
       {loaded.data !== undefined && identities.data?.[0] !== undefined && (
         <ComposeForm
@@ -128,6 +148,8 @@ function ComposeForm({
   const { api } = useServices();
   const navigate = useNavigate();
   const announce = useAnnounce();
+  const leaveNotice = useLeaveNotice();
+  const online = useOnline();
   const refresh = useRefreshMail();
   const me = useMe(user);
   const prefix = useId();
@@ -165,29 +187,39 @@ function ComposeForm({
   const [savedContent, setSavedContent] = useState(content);
   const [everSaved, setEverSaved] = useState(false);
   const dirty = content !== savedContent;
+  /** Adresses incorrectes : le brouillon ne les garde pas. */
+  const incomplete = FIELDS.some((field) => parseAddresses(recipients[field]).invalid.length > 0);
 
   const [saver] = useState(() =>
     createDraftSaver({ api, draftId: source.draft ?? null, inReplyTo: loaded.draft.inReplyTo }),
   );
-  const [draftId, setDraftId] = useState(source.draft ?? null);
   const [saving, setSaving] = useState(false);
   const [uploads, setUploads] = useState(0);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [saveError, setSaveError] = useState<unknown>(null);
+  const [failures, setFailures] = useState(0);
+  const [fileError, setFileError] = useState<{ name: string; error: unknown } | null>(null);
   const [showErrors, setShowErrors] = useState(false);
+  const [left, setLeft] = useState<Partial<Record<RecipientField, boolean>>>({});
   const [confirming, setConfirming] = useState(false);
   const [refused, setRefused] = useState<SentResult['refused']>([]);
   /** Message parti, jeté ou page quittée : plus rien à enregistrer ni à suivre dans l'URL. */
   const finished = useRef(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const filesInput = useRef<HTMLInputElement>(null);
+  const attachButton = useRef<HTMLButtonElement>(null);
 
   const persist = async (): Promise<string> => {
     setSaving(true);
     try {
       const saved = await saver.save(draft);
       setSavedContent(content);
+      setSaveError(null);
+      setFailures(0);
+      // Annoncé une fois : pas à chaque enregistrement, toutes les deux secondes.
+      if (!everSaved && !sending) announce(t('mail.compose.saved'));
       setEverSaved(true);
-      setDraftId(saved);
       if (!finished.current) onDraftSaved(saved);
       return saved;
     } finally {
@@ -196,15 +228,29 @@ function ComposeForm({
   };
 
   const autosave = useEffectEvent(() => {
-    persist().catch(setError);
+    persist().catch((caught: unknown) => {
+      setSaveError(caught);
+      setFailures((n) => n + 1);
+    });
   });
   useEffect(() => {
-    if (!dirty || sending) return undefined;
-    const timer = setTimeout(autosave, AUTOSAVE_MS);
+    // Hors ligne, l'essai attend le retour de la connexion.
+    if (!dirty || sending || confirming || !online) return undefined;
+    const delay =
+      failures === 0 ? AUTOSAVE_MS : Math.min(RETRY_MS * 2 ** (failures - 1), MAX_RETRY_MS);
+    const timer = setTimeout(autosave, delay);
     return () => {
       clearTimeout(timer);
     };
-  }, [content, dirty, sending]);
+  }, [content, dirty, sending, confirming, online, failures]);
+
+  // Retour en ligne : essai rapide, sans attendre le délai d'un échec.
+  useEffect(() => {
+    if (!online) return undefined;
+    return () => {
+      setFailures(0);
+    };
+  }, [online]);
 
   // Page quittée avant l'enregistrement : le faire maintenant.
   const leaving = useEffectEvent(() => {
@@ -219,7 +265,7 @@ function ComposeForm({
     [],
   );
   useEffect(() => {
-    if (!dirty && uploads === 0) return undefined;
+    if (!dirty && !incomplete && uploads === 0) return undefined;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
     };
@@ -227,30 +273,39 @@ function ComposeForm({
     return () => {
       globalThis.removeEventListener('beforeunload', warn);
     };
-  }, [dirty, uploads]);
+  }, [dirty, incomplete, uploads]);
 
-  // Réponse : le curseur au-dessus de la citation.
+  // Réponse : le curseur au-dessus de la citation ; nouveau message et transfert : les destinataires.
+  const firstField = id('to');
   useEffect(() => {
-    if (source.reply === undefined) return;
+    if (source.reply === undefined) {
+      if (source.draft === undefined && focusIsLost()) document.getElementById(firstField)?.focus();
+      return;
+    }
     textarea.current?.focus();
     textarea.current?.setSelectionRange(0, 0);
-  }, [source]);
+  }, [source, firstField]);
 
   const problemOf = (field: RecipientField): string | null => {
     const { invalid } = parseAddresses(recipients[field]);
     if (invalid.length > 0) return t('mail.compose.invalid', { list: invalid.join(', ') });
+    if (!showErrors) return null;
     const none = draft.to.length + draft.cc.length + draft.bcc.length === 0;
     return field === 'to' && none ? t('mail.compose.noRecipient') : null;
   };
 
   const send = async () => {
-    const wrong = FIELDS.find((field) => problemOf(field) !== null);
+    const none = draft.to.length + draft.cc.length + draft.bcc.length === 0;
+    const wrong =
+      FIELDS.find((field) => parseAddresses(recipients[field]).invalid.length > 0) ??
+      (none ? 'to' : undefined);
     if (wrong !== undefined) {
       setShowErrors(true);
       document.getElementById(id(wrong))?.focus();
       return;
     }
     setError(null);
+    setFileError(null);
     setSending(true);
     try {
       const result = await api.sendDraft(await persist());
@@ -258,7 +313,10 @@ function ComposeForm({
       void refresh();
       announce(t('mail.compose.sent'));
       if (result.refused.length > 0) setRefused(result.refused);
-      else await navigate({ to: '/mail' });
+      else {
+        leaveNotice(t('mail.compose.sent'));
+        await navigate({ to: '/mail' });
+      }
     } catch (caught) {
       setError(caught);
       setSending(false);
@@ -269,9 +327,10 @@ function ComposeForm({
     setConfirming(false);
     finished.current = true;
     try {
-      if (draftId !== null) await api.deleteMessage(draftId);
+      await saver.discard();
       void refresh();
       announce(t('mail.announce.discarded'));
+      leaveNotice(t('mail.announce.discarded'));
       await navigate({ to: '/mail' });
     } catch (caught) {
       finished.current = false;
@@ -280,7 +339,7 @@ function ComposeForm({
   };
 
   const attach = async (files: readonly File[]) => {
-    setError(null);
+    setFileError(null);
     const limit = Number(me.data?.entitlements.mailMaxMessageMb ?? Infinity) * 2 ** 20;
     for (const file of files) {
       setUploads((n) => n + 1);
@@ -295,7 +354,7 @@ function ComposeForm({
         setAttachments((list) => [...list, added]);
         announce(t('mail.announce.attached', { name }));
       } catch (caught) {
-        setError(caught);
+        setFileError({ name: file.name, error: caught });
       } finally {
         setUploads((n) => n - 1);
       }
@@ -306,7 +365,9 @@ function ComposeForm({
     return (
       <>
         <Alert tone="error">
-          <p>{t('mail.compose.partlySent')}</p>
+          <p ref={focusOnMount} tabIndex={-1} className="outline-none">
+            {t('mail.compose.partlySent')}
+          </p>
           <ul className="list-disc ps-5">
             {refused.map(({ email, reason }) => (
               <li key={email} className="[overflow-wrap:anywhere]">
@@ -332,7 +393,6 @@ function ComposeForm({
         if (!sending && uploads === 0) void send();
       }}
     >
-      {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
       {loaded.hasHtml && <Alert tone="info">{t('mail.compose.convertsHtml')}</Alert>}
       {identities.length > 1 && (
         <div className="flex flex-col gap-1">
@@ -356,7 +416,7 @@ function ComposeForm({
         </div>
       )}
       {FIELDS.map((field) => {
-        const problem = showErrors ? problemOf(field) : null;
+        const problem = showErrors || left[field] === true ? problemOf(field) : null;
         return (
           <div key={field} className="flex flex-col gap-1">
             <label htmlFor={id(field)} className="font-medium">
@@ -374,6 +434,10 @@ function ComposeForm({
                 problem !== null ? id(`${field}-error`) : field === 'to' ? id('hint') : undefined
               }
               className={input}
+              onKeyDown={keepInForm}
+              onBlur={() => {
+                setLeft((fields) => ({ ...fields, [field]: true }));
+              }}
               onChange={(e) => {
                 setRecipients((r) => ({ ...r, [field]: e.target.value }));
               }}
@@ -400,6 +464,7 @@ function ComposeForm({
           value={subject}
           maxLength={900}
           className={input}
+          onKeyDown={keepInForm}
           onChange={(e) => {
             setSubject(e.target.value);
           }}
@@ -422,14 +487,20 @@ function ComposeForm({
         />
       </div>
       <div className="flex flex-col gap-2">
-        <label htmlFor={id('files')} className="font-medium">
+        <Button
+          ref={attachButton}
+          variant="secondary"
+          className="self-start"
+          onClick={() => filesInput.current?.click()}
+        >
           {t('mail.compose.attach')}
-        </label>
+        </Button>
         <input
-          id={id('files')}
+          ref={filesInput}
           type="file"
           multiple
-          className="w-full max-w-full text-sm"
+          hidden
+          aria-label={t('mail.compose.attach')}
           onChange={(e) => {
             const files = [...(e.target.files ?? [])];
             e.target.value = '';
@@ -454,27 +525,36 @@ function ComposeForm({
                 </span>
                 <Button
                   variant="ghost"
+                  aria-label={t('mail.compose.removeNamed', { name: item.name })}
                   onClick={() => {
                     setAttachments((list) => list.filter((a) => a.key !== item.key));
                     announce(t('mail.announce.removed', { name: item.name }));
-                    document.getElementById(id('files'))?.focus();
+                    attachButton.current?.focus();
                   }}
                 >
-                  {t('mail.compose.remove', { name: item.name })}
+                  {t('mail.compose.remove')}
                 </Button>
               </li>
             ))}
           </ul>
         )}
         {uploads > 0 && <Spinner label={t('mail.compose.uploading')} />}
+        {fileError !== null && (
+          <Alert tone="error">
+            <bdi>{fileError.name}</bdi> {problemMessage(t, fileError.error)}
+          </Alert>
+        )}
       </div>
+      {(error ?? saveError) !== null && (
+        <Alert tone="error">{problemMessage(t, error ?? saveError)}</Alert>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={sending || uploads > 0}>
           {t(sending ? 'mail.compose.sending' : 'mail.compose.send')}
         </Button>
         <Button
           variant="secondary"
-          disabled={sending || saving}
+          disabled={sending}
           onClick={() => {
             setConfirming(true);
           }}
@@ -486,7 +566,9 @@ function ComposeForm({
             ? t('mail.compose.saving')
             : dirty
               ? t('mail.compose.unsaved')
-              : everSaved && t('mail.compose.saved')}
+              : incomplete
+                ? t('mail.compose.savedExceptInvalid')
+                : everSaved && t('mail.compose.saved')}
         </span>
       </div>
       {confirming && (

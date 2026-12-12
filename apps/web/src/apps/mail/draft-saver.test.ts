@@ -26,6 +26,7 @@ function fakeApi() {
   };
   return {
     createDraft: vi.fn((input: MailDraft) => Promise.resolve(saved(input))),
+    deleteMessage: vi.fn(() => Promise.resolve()),
     updateDraft: vi.fn((_id: string, input: MailDraft) => Promise.resolve(saved(input))),
   };
 }
@@ -62,5 +63,20 @@ describe('draft saver', () => {
     api.updateDraft.mockRejectedValueOnce(new ApiError(0, '/problems/network'));
     await expect(saver.save(draft('b'))).rejects.toThrow('network');
     expect(await saver.save(draft('b'))).toBe('d2');
+  });
+
+  it('discards the version being written, not the one it replaces', async () => {
+    const api = fakeApi();
+    const saver = createDraftSaver({ api, draftId: 'old' });
+    const saving = saver.save(draft('a'));
+    await saver.discard();
+    await saving;
+    expect(api.deleteMessage).toHaveBeenCalledExactlyOnceWith('d1');
+  });
+
+  it('discards nothing when nothing was ever saved', async () => {
+    const api = fakeApi();
+    await createDraftSaver({ api, draftId: null }).discard();
+    expect(api.deleteMessage).not.toHaveBeenCalled();
   });
 });

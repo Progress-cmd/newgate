@@ -10,6 +10,7 @@ import {
   type MailIdentity,
   MailNotAvailableError,
   NotFoundError,
+  StalwartResponseTooLargeError,
   StalwartUnavailableError,
 } from '@newgate/module-mail';
 import {
@@ -49,7 +50,8 @@ import {
   toSummary,
 } from '../domain/views.ts';
 import { type Args, createEmailGateway, refusal, succeeded } from '../infra/email-jmap.ts';
-import { createSanitizer, MAX_HTML_BYTES } from '../infra/sanitize.ts';
+import { createGate } from '../infra/gate.ts';
+import { createSanitizer, MAX_HTML_BYTES, type SanitizeOptions } from '../infra/sanitize.ts';
 import { type ContentGrant, createTicketBox } from '../infra/tickets.ts';
 
 export const EMAIL_MODULE = 'email';
@@ -65,6 +67,13 @@ const UPLOAD_TIMEOUT_MS = 5 * 60_000;
 const WRITE_OPTIONS = { timeoutMs: 30_000 };
 /** Au-delà, un brouillon est récrit avant l'envoi : sa date est celle de son enregistrement. */
 const STALE_DRAFT_MS = 60_000;
+/** Messages ouverts à la fois dans core : chacun peut tenir une vingtaine de Mio en mémoire. */
+const OPEN_SLOTS = 4;
+/** Ouvertures en cours ou en attente par utilisateur (onglets, message puis son contenu). */
+const OPEN_PER_USER = 8;
+/** Un message que l'assainissement refuse n'est pas rejoué pendant ce temps, ni n'importe combien. */
+const TEXT_ONLY_MS = 5 * 60_000;
+const MAX_TEXT_ONLY = 1_000;
 
 /** Utilisateur authentifié, et ce que la façade doit savoir de lui. */
 export interface EmailContext extends MailContext {
@@ -184,6 +193,9 @@ const MESSAGE_PROPERTIES = [
   AUTH_RESULTS,
 ];
 
+/** Ce qu'il faut pour ranger un message ou servir ses pièces, sans lire son corps. */
+const LIGHT_PROPERTIES = ['id', 'mailboxIds', 'attachments'];
+
 /** Curseur : position du prochain message et dernier message rendu. */
 const encodeCursor = (position: number, last: string) =>
   Buffer.from(`${String(position)}:${last}`).toString('base64url');
@@ -217,6 +229,25 @@ export function createEmailModule(deps: {
   const gateway = createEmailGateway(mail);
   const tickets = createTicketBox();
   const sanitizer = createSanitizer();
+  const gate = createGate({ slots: OPEN_SLOTS, perUser: OPEN_PER_USER });
+  /** Ouvre un message reçu, à son tour. */
+  const opening = <T>(ctx: MailContext, task: () => Promise<T>) =>
+    gate.run(`${ctx.tenantId}:${ctx.userId}`, task);
+  /** Messages que l'assainissement a refusés, jusqu'à cette heure. */
+  const textOnly = new Map<string, number>();
+
+  /** Assainit un message ; null : à montrer en texte seul. */
+  async function sanitize(ctx: MailContext, id: string, raw: string, options: SanitizeOptions) {
+    const key = `${ctx.tenantId}:${ctx.userId}:${id}`;
+    if ((textOnly.get(key) ?? 0) > Date.now()) return null;
+    textOnly.delete(key);
+    const clean = await sanitizer.sanitize(raw, options);
+    if (!('textOnly' in clean)) return clean;
+    const [oldest] = textOnly.keys();
+    if (oldest !== undefined && textOnly.size >= MAX_TEXT_ONLY) textOnly.delete(oldest);
+    textOnly.set(key, Date.now() + TEXT_ONLY_MS);
+    return null;
+  }
   /** Brouillons en cours d'écriture ou d'envoi dans ce processus (une instance de core, D-51). */
   const busy = new Set<string>();
 
@@ -245,24 +276,51 @@ export function createEmailModule(deps: {
     return box.id;
   }
 
-  async function load(ctx: MailContext, rawId: string): Promise<JmapEmail> {
+  async function load(
+    ctx: MailContext,
+    rawId: string,
+    opts: { light?: boolean } = {},
+  ): Promise<JmapEmail> {
     const id = messageId.safeParse(rawId);
     if (!id.success) throw new NotFoundError();
-    const result = await gateway.call(ctx, [
-      [
-        'Email/get',
-        {
-          ids: [id.data],
-          properties: MESSAGE_PROPERTIES,
-          fetchTextBodyValues: true,
-          maxBodyValueBytes: MAX_TEXT_BYTES,
-        },
-        'g',
-      ],
-    ]);
+    const get = (args: Args) =>
+      gateway.call(ctx, [['Email/get', { ids: [id.data], ...args }, 'g']]);
+    const light = { properties: opts.light === true ? LIGHT_PROPERTIES : MESSAGE_PROPERTIES };
+    const result =
+      opts.light === true
+        ? await get(light)
+        : await get({
+            ...light,
+            fetchTextBodyValues: true,
+            maxBodyValueBytes: MAX_TEXT_BYTES,
+          }).catch((error: unknown) => {
+            // Le plafond de lecture vaut par partie : avec beaucoup de parties, seul l'aperçu reste.
+            if (error instanceof StalwartResponseTooLargeError) return get(light);
+            throw error;
+          });
     const [email] = succeeded(result('g')).list as JmapEmail[];
     if (email === undefined) throw new NotFoundError();
     return email;
+  }
+
+  /** Résumés lus par moitiés tant que la réponse est trop volumineuse. */
+  async function summaries(ctx: MailContext, ids: readonly string[]): Promise<JmapEmail[]> {
+    try {
+      const result = await gateway.call(ctx, [
+        ['Email/get', { ids, properties: SUMMARY_PROPERTIES }, 'g'],
+      ]);
+      // Réduits tout de suite : seules les vues courtes restent en mémoire.
+      return (succeeded(result('g')).list as JmapEmail[]).map((email) => ({
+        ...email,
+        to: (email.to ?? []).slice(0, 100),
+        from: (email.from ?? []).slice(0, 100),
+      }));
+    } catch (error) {
+      if (!(error instanceof StalwartResponseTooLargeError) || ids.length < 2) throw error;
+      const half = Math.ceil(ids.length / 2);
+      const first = await summaries(ctx, ids.slice(0, half));
+      return [...first, ...(await summaries(ctx, ids.slice(half)))];
+    }
   }
 
   async function loadDraft(ctx: MailContext, id: string): Promise<JmapEmail> {
@@ -400,18 +458,24 @@ export function createEmailModule(deps: {
 
   /** Version HTML brute d'un message, ses parties à la suite ; null au-delà de 2 Mio. */
   async function rawHtml(ctx: MailContext, id: string): Promise<string | null> {
-    const result = await gateway.call(ctx, [
-      [
-        'Email/get',
-        {
-          ids: [id],
-          properties: ['htmlBody', 'bodyValues'],
-          fetchHTMLBodyValues: true,
-          maxBodyValueBytes: MAX_HTML_BYTES,
-        },
-        'h',
-      ],
-    ]);
+    const result = await gateway
+      .call(ctx, [
+        [
+          'Email/get',
+          {
+            ids: [id],
+            properties: ['htmlBody', 'bodyValues'],
+            fetchHTMLBodyValues: true,
+            maxBodyValueBytes: MAX_HTML_BYTES,
+          },
+          'h',
+        ],
+      ])
+      .catch((error: unknown) => {
+        if (error instanceof StalwartResponseTooLargeError) return null;
+        throw error;
+      });
+    if (result === null) return null;
     const [email] = succeeded(result('h')).list as JmapEmail[];
     if (email === undefined) throw new NotFoundError();
     const parts = (email.htmlBody ?? []).map((part) => ({
@@ -434,15 +498,16 @@ export function createEmailModule(deps: {
     email: JmapEmail,
   ): Promise<{ message: Message; html: { remoteImages: boolean } | null }> {
     const message = toMessage(email);
-    if (!message.hasHtml) return { message, html: null };
-    const raw = await rawHtml(ctx, email.id);
-    const clean =
-      raw === null ? null : await sanitizer.sanitize(raw, { cids: new Map(), remoteImages: false });
-    const html = clean === null || 'textOnly' in clean ? null : clean;
+    const raw = message.hasHtml ? await rawHtml(ctx, email.id) : null;
+    const html =
+      raw === null
+        ? null
+        : await sanitize(ctx, email.id, raw, { cids: new Map(), remoteImages: false });
     if (message.text.trim() !== '') return { message, html };
-    return html === null
+    if (html !== null) return { message: { ...message, text: html.text }, html };
+    return message.hasHtml || message.textTruncated
       ? { message: { ...message, text: email.preview ?? '', textTruncated: true }, html }
-      : { message: { ...message, text: html.text }, html };
+      : { message, html };
   }
 
   async function view(ctx: MailContext, email: JmapEmail): Promise<MessageView> {
@@ -494,7 +559,7 @@ export function createEmailModule(deps: {
     try {
       return await serve(
         grant as Extract<ContentGrant, { kind: K }>,
-        await load(grant, grant.messageId),
+        await load(grant, grant.messageId, { light: true }),
       );
     } catch (error) {
       if (
@@ -609,7 +674,7 @@ export function createEmailModule(deps: {
       const from = cursor === undefined ? null : decodeCursor(cursor);
       const box = messageId.safeParse(mailboxId);
       if (!box.success) throw new NotFoundError();
-      const page = (start: Args) =>
+      const page = (start: Args, opts = { summaries: true }) =>
         gateway.call(ctx, [
           ['Mailbox/get', { ids: [box.data], properties: ['id'] }, 'm'],
           [
@@ -623,25 +688,39 @@ export function createEmailModule(deps: {
             },
             'q',
           ],
-          [
-            'Email/get',
-            {
-              '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
-              properties: SUMMARY_PROPERTIES,
-            },
-            'g',
-          ],
+          ...(opts.summaries
+            ? ([
+                [
+                  'Email/get',
+                  {
+                    '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
+                    properties: SUMMARY_PROPERTIES,
+                  },
+                  'g',
+                ],
+              ] as const)
+            : []),
         ]);
-      let result = await page(from === null ? {} : { anchor: from.last, anchorOffset: 1 });
-      if (from !== null && result('q').error === 'anchorNotFound') {
-        // Le repère a quitté le dossier : tout a remonté d'au moins un rang.
-        result = await page({ position: Math.max(0, from.position - 1) });
-      }
-      if ((succeeded(result('m')).list as unknown[]).length === 0) throw new NotFoundError();
-      const query = succeeded(result('q')) as { ids: string[]; position: number; total: number };
-      const byId = new Map(
-        (succeeded(result('g')).list as JmapEmail[]).map((email) => [email.id, email]),
-      );
+      const read = async (opts?: { summaries: boolean }) => {
+        const found = await page(from === null ? {} : { anchor: from.last, anchorOffset: 1 }, opts);
+        return from !== null && found('q').error === 'anchorNotFound'
+          ? // Le repère a quitté le dossier : tout a remonté d'au moins un rang.
+            page({ position: Math.max(0, from.position - 1) }, opts)
+          : found;
+      };
+      // En-têtes démesurés : les messages sont relus par petits groupes, la liste reste lisible.
+      const result = await read().catch((error: unknown) => {
+        if (error instanceof StalwartResponseTooLargeError) return null;
+        throw error;
+      });
+      const listed = result ?? (await read({ summaries: false }));
+      if ((succeeded(listed('m')).list as unknown[]).length === 0) throw new NotFoundError();
+      const query = succeeded(listed('q')) as { ids: string[]; position: number; total: number };
+      const emails =
+        result === null
+          ? await opening(ctx, () => summaries(ctx, query.ids))
+          : (succeeded(result('g')).list as JmapEmail[]);
+      const byId = new Map(emails.map((email) => [email.id, email]));
       const items = query.ids.flatMap((id) => {
         const email = byId.get(id);
         return email === undefined ? [] : [{ ...toSummary(email), mailboxId: box.data }];
@@ -655,7 +734,7 @@ export function createEmailModule(deps: {
     },
 
     async getMessage(ctx, id) {
-      return view(ctx, await load(ctx, id));
+      return opening(ctx, async () => view(ctx, await load(ctx, id)));
     },
 
     async updateMessage(ctx, id, { seen, mailboxId }) {
@@ -673,7 +752,7 @@ export function createEmailModule(deps: {
     },
 
     async deleteMessage(ctx, id) {
-      const email = await load(ctx, id);
+      const email = await load(ctx, id, { light: true });
       const trash = await mailboxWith(ctx, 'trash');
       if (email.mailboxIds?.[trash] !== true) {
         await update(ctx, email.id, { mailboxIds: { [trash]: true } });
@@ -739,13 +818,13 @@ export function createEmailModule(deps: {
     },
 
     async prepareReply(ctx, id, opts) {
-      const parent = await toParent(ctx, await load(ctx, id));
+      const parent = await opening(ctx, async () => toParent(ctx, await load(ctx, id)));
       const identities = await mail.listIdentities(ctx);
       return replyOf(parent, identities, { ...opts, locale: ctx.locale }).draft;
     },
 
     async prepareForward(ctx, id, opts) {
-      const parent = await toParent(ctx, await load(ctx, id));
+      const parent = await opening(ctx, async () => toParent(ctx, await load(ctx, id)));
       const identities = await mail.listIdentities(ctx);
       return forwardOf(parent, identities, { ...opts, locale: ctx.locale });
     },
@@ -767,13 +846,16 @@ export function createEmailModule(deps: {
     },
 
     openHtml: (ticket) =>
-      redeem(ticket, 'html', async (grant, email) => {
-        const raw = await rawHtml(grant, email.id);
-        if (raw === null) return null;
-        const cids = /cid:/i.test(raw) ? await inlineImages(grant, email) : new Map();
-        const clean = await sanitizer.sanitize(raw, { cids, remoteImages: grant.images });
-        return 'textOnly' in clean ? null : { html: clean.html, remoteImages: grant.images };
-      }),
+      redeem(ticket, 'html', (grant, email) =>
+        opening(grant, async () => {
+          const raw = await rawHtml(grant, email.id);
+          if (raw === null) return null;
+          const cids = /cid:/i.test(raw) ? await inlineImages(grant, email) : new Map();
+          const options = { cids, remoteImages: grant.images };
+          const clean = await sanitize(grant, email.id, raw, options);
+          return clean === null ? null : { html: clean.html, remoteImages: grant.images };
+        }),
+      ),
 
     openAttachment: (ticket) =>
       redeem(ticket, 'attachment', async (grant, email) => {

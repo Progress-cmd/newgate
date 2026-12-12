@@ -4,6 +4,28 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-12 — Session 16 : webmail (PR C, tâches 11 à 14)
+
+**Fait** (branche `feat/phase-2.2-webmail`, mode « Native », TDD)
+- Module `email` : façade REST sur Stalwart (dossiers, messages, brouillons, envoi, réponse, transfert, pièces jointes), sans table ni cache.
+- Origine de contenu séparée : messages HTML assainis dans un worker, pièces jointes, tickets de 5 minutes ; hôte `content` dans Caddy (dev) et Traefik (`ops:stack`), facultatif sans mail.
+- Appli « Mail » : lecture isolée, images distantes bloquées, bandeau si l'expéditeur n'est pas vérifié, rédaction en texte brut avec brouillon automatique. Masquée sur une instance sans origine de contenu.
+- Revues `designer` et `securite` : leurs points critiques et importants sont corrigés, avec un test pour chacun.
+
+**Appris**
+- Un worker arrêté après son délai peut encore émettre `error` : sans écouteur permanent, Node arrête tout le processus.
+- Une expression rationnelle sur un en-tête reçu se mesure sur 512 Kio : la première version bloquait `core` 35 secondes.
+- Stalwart n'ajoute `Authentication-Results` que sur le port 25, au-dessus de ceux de l'expéditeur, sans les retirer. Il admet 512 Kio par en-tête : une liste de 50 messages peut dépasser la réponse JMAP admise.
+- Touche Entrée dans un champ d'une ligne : le navigateur envoie le formulaire, donc le message.
+- `eslint .` dépasse les 2 Gio de tas par défaut de Node : mémoire fixée dans le script.
+
+**Reste**
+- Francis : essayer l'appli sur la pile de dev, ouvrir et fusionner la PR C.
+- Bordure des champs trop pâle dans toute la suite (1,7:1 pour 3:1 demandé, WCAG 1.4.11) : jeton à corriger dans `packages/ui`.
+- PR D : mise en service du mail, après l'amendement de D-72 (serveur chez Francis, pas un VPS).
+
+---
+
 ## 2026-12-12 — Session 15 : première instance en service (D-81)
 
 **Fait**

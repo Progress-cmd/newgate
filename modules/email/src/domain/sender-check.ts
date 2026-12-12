@@ -5,8 +5,32 @@ import type { Address } from './views.ts';
 
 const domainOf = (email: string) => email.slice(email.lastIndexOf('@') + 1).toLowerCase();
 
-/** Même domaine, ou sous-domaine l'un de l'autre (alignement souple de DMARC). */
-const aligned = (a: string, b: string) => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
+/** L'en-tête de Stalwart tient en quelques centaines d'octets. */
+const MAX_HEADER = 8 * 1024;
+
+/**
+ * Un domaine répond de lui-même et de ses sous-domaines. Pas l'inverse, contrairement à DMARC : un
+ * hébergeur donne des sous-domaines à n'importe qui, et rien ne le dit ici.
+ */
+const vouches = (signer: string, sender: string) =>
+  sender === signer || sender.endsWith(`.${signer}`);
+
+/**
+ * Domaine qui a signé. Seule la première propriété compte, et jamais une valeur entre guillemets :
+ * elle porte une partie locale choisie par l'expéditeur, espaces et fausses propriétés comprises.
+ */
+const signerOf = (result: string) =>
+  /^dkim=pass header\.(?:d=|i=[^\s"]*@)([^\s@"]+)(?: |$)/.exec(result)?.[1];
+
+/** Domaine du MAIL FROM, dernière propriété du résultat. */
+function envelopeOf(result: string): string | undefined {
+  const property = ' smtp.mailfrom=';
+  const at = result.lastIndexOf(property);
+  if (!result.startsWith('spf=pass ') || at === -1) return undefined;
+  const address = result.slice(at + property.length);
+  const domain = domainOf(address);
+  return address.includes('@') && /^[^\s"]+$/.test(domain) ? domain : undefined;
+}
 
 /**
  * `true` : le domaine de l'adresse affichée est authentifié ; `false` : il ne l'est pas ; `null` :
@@ -18,6 +42,8 @@ export function senderVerified(
 ): boolean | null {
   const own = headers?.[0];
   if (own === undefined) return null;
+  // Lu dans le fil principal : un en-tête démesuré vient d'un expéditeur, pas de Stalwart.
+  if (own.length > MAX_HEADER) return false;
   const sender = from.length === 1 ? domainOf(from[0]?.email ?? '') : '';
   if (sender === '') return false;
   // Un résultat par ligne repliée : une adresse ne peut pas contenir de saut de ligne, donc pas
@@ -27,9 +53,7 @@ export function senderVerified(
   if (dmarc === 'pass') return true;
   if (dmarc !== 'none') return false;
   return results.some((result) => {
-    const domain =
-      /^dkim=pass\b.*?\sheader\.(?:d=|i=\S*@)([^\s@]+)/.exec(result)?.[1] ??
-      /^spf=pass\b.*\ssmtp\.mailfrom=.*@([^\s@"]+)$/.exec(result)?.[1];
-    return domain !== undefined && aligned(domain.toLowerCase(), sender);
+    const domain = signerOf(result) ?? envelopeOf(result);
+    return domain !== undefined && vouches(domain.toLowerCase(), sender);
   });
 }

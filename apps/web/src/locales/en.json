@@ -96,7 +96,7 @@
     "malformed-file": "This file is unreadable or damaged: nothing was imported.",
     "unsupported-media-type": "This type of file is not accepted.",
     "app-password-limit": "You have reached the maximum number of app passwords. Revoke one to continue.",
-    "mail-not-available": "Your account has no mail address yet. Contact your administrator.",
+    "mail-not-available": "Your account has no email address yet. Contact your administrator.",
     "forbidden-sender": "You cannot send from this address.",
     "send-limit-reached": "You have reached your sending limit for today. Try again tomorrow.",
     "message-too-large": "This message is too large. Remove an attachment or choose a smaller file.",
@@ -520,7 +520,8 @@
       "downloadNamed": "Download {{name}}",
       "preview": "Preview",
       "previewNamed": "Preview of {{name}}",
-      "actions": "Message actions"
+      "actions": "Message actions",
+      "unverifiedNoAddress": "The sender of this message could not be verified, and no address is given: do not open links or attachments if in doubt."
     },
     "actions": {
       "reply": "Reply",
@@ -529,15 +530,16 @@
       "edit": "Continue draft",
       "move": "Move",
       "moveTo": "Move to",
-      "junk": "Junk",
-      "notJunk": "Not junk",
+      "junk": "Mark as junk",
+      "notJunk": "Mark as not junk",
       "unread": "Mark as unread",
       "delete": "Delete",
       "deleteForever": "Delete permanently",
       "confirmDelete": "Permanently delete this message?",
       "confirmDeleteText": "This cannot be undone.",
       "cancel": "Cancel",
-      "close": "Close"
+      "close": "Close",
+      "more": "More actions"
     },
     "compose": {
       "title": "New message",
@@ -553,19 +555,19 @@
       "text": "Message",
       "attach": "Attach files",
       "attachments": "Attachments",
-      "uploading": "Uploading…",
-      "remove": "Remove {{name}}",
+      "uploading": "Adding attachments…",
+      "remove": "Remove",
       "send": "Send",
       "sending": "Sending…",
       "discard": "Delete draft",
       "confirmDiscard": "Delete this draft?",
-      "confirmDiscardText": "The text and attachments will be lost.",
+      "confirmDiscardText": "The draft will be moved to the trash.",
       "saved": "Draft saved",
       "saving": "Saving…",
       "unsaved": "Unsaved changes",
       "invalid": "Invalid address: {{list}}",
       "noRecipient": "Add at least one recipient.",
-      "noAddress": "Your account does not have a mail address yet. Contact your administrator.",
+      "noAddress": "Your account does not have an email address yet. Contact your administrator.",
       "convertsHtml": "This draft was formatted in another application: saving it here keeps only the text.",
       "sent": "Message sent",
       "partlySent": "Message sent, except to these recipients:",
@@ -573,16 +575,24 @@
         "unknown": "{{email}}: address refused",
         "limit": "{{email}}: sending limit reached"
       },
-      "backToMail": "Back to mail"
+      "backToMail": "Back to mail",
+      "removeNamed": "Remove {{name}}",
+      "savedExceptInvalid": "Invalid addresses are not saved"
     },
     "announce": {
       "moved": "Message moved to “{{name}}”",
-      "deleted": "Message deleted",
+      "deleted": "Message moved to trash",
       "unread": "Message marked as unread",
       "emptied": "Folder emptied",
-      "discarded": "Draft deleted",
+      "discarded": "Draft moved to trash",
       "attached": "{{name}} attached",
-      "removed": "{{name}} removed"
-    }
+      "removed": "{{name}} removed",
+      "deletedForever": "Message permanently deleted",
+      "images": "Images shown",
+      "refreshed": "List up to date",
+      "more_one": "{{count}} more message",
+      "more_other": "{{count}} more messages"
+    },
+    "unavailableOffline": "This content is not available offline. It will appear when you are back online."
   }
 }

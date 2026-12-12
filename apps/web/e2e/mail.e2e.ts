@@ -124,7 +124,7 @@ test('alice writes to bob with a file, bob replies, alice reads the answer', asy
     .getByLabel('Joindre des fichiers')
     .setInputFiles({ name: 'plan été.txt', mimeType: 'text/plain', buffer: file });
   await expect(page.getByRole('list', { name: 'Pièces jointes' })).toContainText('plan été.txt');
-  await expect(page.getByText('Brouillon enregistré')).toBeVisible();
+  await expect(page.getByRole('main').getByText('Brouillon enregistré')).toBeVisible();
   await expectUsableScreen(page);
   // L'adresse de la page suit le brouillon : un rechargement le retrouve.
   await page.reload();

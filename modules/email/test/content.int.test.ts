@@ -2,6 +2,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createEmailModule, type EmailApi, type EmailContext } from '../src/index.ts';
+import { BusyError } from '../src/domain/errors.ts';
 import { type EmailFixture, startEmailFixture } from './support.ts';
 import { CAPABILITIES } from '@newgate/module-mail';
 import { smtpCommand, smtpData, smtpReply, WireClient } from '@newgate/testing';
@@ -215,4 +216,103 @@ it('tells whether the sender was authenticated, whatever the message claims itse
   // Sans passage par le MX, rien à dire.
   const own = await append('From: alice@un.test\nSubject: moi\n\nBonjour.\n');
   expect((await email.getMessage(alice, own)).senderVerified).toBeNull();
+});
+
+describe('a message made to harm', () => {
+  const htmlPart = (n: number) =>
+    `--m\nContent-Type: text/html\n\n<p>partie ${String(n)} ${'x '.repeat(950_000)}</p>\n`;
+  const textPart = (n: number) =>
+    `--m\nContent-Type: text/plain\n\npartie ${String(n)} ${'x '.repeat(500_000)}\n`;
+  const multipart = (parts: string) =>
+    `From: b@autre.test\nSubject: lourd\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=m\n\n${parts}--m--\n`;
+
+  it('stays readable in part, and can always be deleted', async () => {
+    for (const part of [htmlPart, textPart]) {
+      const id = await append(multipart([1, 2, 3, 4, 5, 6].map(part).join('')));
+      const message = await email.getMessage(alice, id);
+      expect(message).toMatchObject({ subject: 'lourd', html: null, textTruncated: true });
+      await email.deleteMessage(alice, id);
+      expect((await email.getMessage(alice, id)).mailboxId).not.toBe('');
+    }
+  }, 60_000);
+
+  it('never blocks the list of its folder', async () => {
+    // Stalwart admet 512 Kio par en-tête : une dizaine de messages remplirait une réponse JMAP.
+    const to = Array.from(
+      { length: 6_000 },
+      (_, i) => `"${'n'.repeat(60)}" <a${String(i)}@x.test>`,
+    );
+    const ids: string[] = [];
+    for (let n = 0; n < 14; n += 1) {
+      ids.push(await append(`From: b@autre.test\nTo: ${to.join(',\n ')}\nSubject: long\n\nx\n`));
+    }
+    const inbox = (await email.listMailboxes(alice)).find((m) => m.role === 'inbox')?.id ?? '';
+    const { items } = await email.listMessages(alice, { mailboxId: inbox });
+    const found = items.filter((item) => ids.includes(item.id));
+    expect(found).toHaveLength(14);
+    for (const { to: shown } of found) expect(shown).toHaveLength(20);
+    for (const id of ids) await email.deleteMessage(alice, id);
+  }, 60_000);
+
+  it('keeps few messages in memory at a time for one user, and serves the others', async () => {
+    let reading = 0;
+    let most = 0;
+    const slow = createEmailModule({
+      mail: {
+        jmap: (...args) => f.mail.jmap(...args),
+        uploadBlob: (...args) => f.mail.uploadBlob(...args),
+        listIdentities: (...args) => f.mail.listIdentities(...args),
+        downloadBlob: async (...args) => {
+          reading += 1;
+          most = Math.max(most, reading);
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          reading -= 1;
+          return f.mail.downloadBlob(...args);
+        },
+      },
+      contentUrl: CONTENT,
+      isActive: () => Promise.resolve(true),
+    });
+    try {
+      const message = await slow.getMessage(alice, await append(related));
+      const ticket = ticketOf(message.html?.url, 'm');
+      const all = await Promise.allSettled(Array.from({ length: 25 }, () => slow.openHtml(ticket)));
+      expect(most).toBe(1);
+      expect(all.filter((r) => r.status === 'fulfilled').length).toBeGreaterThanOrEqual(5);
+      for (const result of all) {
+        if (result.status === 'rejected') expect(result.reason).toBeInstanceOf(BusyError);
+      }
+    } finally {
+      await slow.close();
+    }
+  });
+});
+
+describe('what the sender writes', () => {
+  it('hides nothing behind invisible characters, and shows look-alike domains as they are', async () => {
+    const id = await append(
+      [
+        'From: "Banque‮euq" <x@bаnque.test>',
+        'Subject: fac‮ture',
+        'MIME-Version: 1.0',
+        'Content-Type: multipart/mixed; boundary=m',
+        '',
+        '--m',
+        'Content-Type: text/plain',
+        '',
+        'x',
+        '--m',
+        'Content-Type: application/pdf',
+        "Content-Disposition: attachment; filename*=UTF-8''facture%E2%80%AEfdp.exe",
+        '',
+        'x',
+        '--m--',
+        '',
+      ].join('\n'),
+    );
+    const message = await email.getMessage(alice, id);
+    expect(message.subject).toBe('fac_ture');
+    expect(message.from).toEqual([{ name: 'Banque_euq', email: 'x@xn--bnque-4ve.test' }]);
+    expect(message.attachments.map((a) => a.name)).toEqual(['facture_fdp.exe']);
+  });
 });

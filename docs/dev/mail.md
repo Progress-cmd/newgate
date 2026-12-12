@@ -1,6 +1,6 @@
 # Mail en développement
 
-Serveur et clients de la phase 2.2 (D-72 à D-79). Le webmail arrive avec la PR C.
+Serveur et clients de la phase 2.2 (D-72 à D-79). Le webmail est l'appli « Mail » de https://newgate.localhost (module `email`, D-76 et D-77) : lancer `pnpm dev:mail:addresses` une fois pour que les comptes de démonstration aient une adresse.
 
 ## Sur la pile de dev
 

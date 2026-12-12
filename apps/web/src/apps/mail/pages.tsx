@@ -47,14 +47,26 @@ export function ComposePage() {
   // neuf : la même rédaction garde sa clé tant que l'URL porte un de ses propres brouillons.
   const [session, setSession] = useState<{ key: string; drafts: string[] } | null>(null);
   const own = session !== null && session.drafts.includes(search.draft ?? '');
-  const key = own ? session.key : JSON.stringify(search);
+  // « Nouveau message » demandé depuis une rédaction : l'URL peut rester la même, pas la clé.
+  const [fresh, setFresh] = useState(0);
+  const key = own ? session.key : `${String(fresh)} ${JSON.stringify(search)}`;
   const followDraft = (draft: string) => {
     setSession((s) => ({ key, drafts: [...(s?.key === key ? s.drafts : []), draft] }));
     void navigate({ to: '/mail/compose', search: { draft }, replace: true });
   };
   return (
     <RequireSession>
-      {(user) => <Composer key={key} user={user} initial={search} onDraftSaved={followDraft} />}
+      {(user) => (
+        <Composer
+          key={key}
+          user={user}
+          initial={search}
+          onDraftSaved={followDraft}
+          onNew={() => {
+            setFresh((n) => n + 1);
+          }}
+        />
+      )}
     </RequireSession>
   );
 }

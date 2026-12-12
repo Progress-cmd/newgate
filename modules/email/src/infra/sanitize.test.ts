@@ -1,4 +1,5 @@
 // Assainissement des messages HTML (D-77) : corpus d'injections, CSS, images et bornes du worker.
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -135,6 +136,34 @@ describe('what a message keeps', () => {
 });
 
 describe('limits', () => {
+  it('survives a worker that runs out of memory after its time', () => {
+    // Dans un processus à part : sans écouteur, l'événement arrêterait core.
+    const script = `
+      import { createSanitizer } from ${JSON.stringify(new URL('./sanitize.ts', import.meta.url).href)};
+      let late = 0;
+      const sanitizer = createSanitizer({
+        timeoutMs: 20,
+        onWorker: (worker) => {
+          const terminate = worker.terminate.bind(worker);
+          worker.terminate = () => {
+            late += 1;
+            // Hors de l'appel, comme un vrai événement.
+            process.nextTick(() => worker.emit('error', new Error('ERR_WORKER_OUT_OF_MEMORY')));
+            return terminate();
+          };
+        },
+      });
+      await sanitizer.sanitize('<p>a</p>'.repeat(200000), { cids: new Map(), remoteImages: false });
+      await sanitizer.close();
+      console.log('vivant', late);`;
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      ['--input-type=module', '-e', script],
+      { encoding: 'utf8', timeout: 60_000 },
+    );
+    expect({ status, stdout, stderr }).toMatchObject({ status: 0, stdout: 'vivant 1\n' });
+  }, 60_000);
+
   it('falls back to text for a message that is too big or too deep, quickly', async () => {
     const started = Date.now();
     expect(await run('x'.repeat(50 * 2 ** 20))).toEqual({ textOnly: true });

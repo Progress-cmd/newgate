@@ -25,6 +25,7 @@ import { z, ZodError } from 'zod';
 import type { EmailApi, EmailContext } from '../application/email.ts';
 import { draftInput, messageId as id } from '../domain/compose.ts';
 import {
+  BusyError,
   DraftBusyError,
   ForbiddenSenderError,
   InvalidCursorError,
@@ -47,6 +48,7 @@ const PROBLEMS: readonly (readonly [new (...args: never[]) => Error, number, str
   [ForbiddenSenderError, 403, 'forbidden-sender', 'Adresse d’expédition refusée'],
   [SendLimitReachedError, 429, 'send-limit-reached', 'Plafond d’envoi du jour atteint'],
   [MessageTooLargeError, 413, 'message-too-large', 'Message trop volumineux'],
+  [BusyError, 429, 'rate-limited', 'Trop de messages demandés à la fois'],
   [NoRecipientError, 422, 'no-recipient', 'Aucun destinataire'],
   [RecipientsRefusedError, 422, 'recipients-refused', 'Aucun destinataire accepté'],
   [MailboxNotEmptiableError, 409, 'mailbox-not-emptiable', 'Ce dossier ne se vide pas'],

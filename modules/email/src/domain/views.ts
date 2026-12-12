@@ -1,6 +1,7 @@
 // Vues du webmail rendues par la façade (D-76) et lecture des objets JMAP Mail de Stalwart. Tout ce
 // qui vient d'un message (noms, sujet, types) est écrit par l'expéditeur : jamais de confiance.
 
+import { domainToASCII } from 'node:url';
 import { senderVerified } from './sender-check.ts';
 
 export type Locale = 'fr' | 'en';
@@ -170,8 +171,31 @@ export function toMailboxes(boxes: readonly JmapMailbox[], locale: Locale): Mail
     .sort((a, b) => rank(a.role) - rank(b.role) || collator.compare(a.name, b.name));
 }
 
+/** Destinataires rendus au plus par message d'une liste. */
+const SUMMARY_ADDRESSES = 20;
+/** Adresses rendues au plus par champ. */
+const MAX_ADDRESSES = 1_000;
+
+/**
+ * Caractères de commande, et ceux qui inversent le sens de lecture : un nom ne peut pas cacher une
+ * extension ni une adresse. Les liaisons des émojis et de certaines écritures sont gardées.
+ */
+const visible = (text: string) =>
+  text.replace(/[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, '_');
+
+/** Domaine hors de l'alphabet latin : montré en punycode, car il peut imiter un autre domaine. */
+function asciiDomain(email: string): string {
+  const at = email.lastIndexOf('@') + 1;
+  const domain = email.slice(at);
+  if (/^[\p{Script=Latin}\d.-]*$/u.test(domain)) return email;
+  return email.slice(0, at) + (domainToASCII(domain) || domain);
+}
+
 const addresses = (list: Address[] | null | undefined): Address[] =>
-  (list ?? []).map(({ name, email }) => ({ name, email }));
+  (list ?? []).slice(0, MAX_ADDRESSES).map(({ name, email }) => ({
+    name: name === null ? null : visible(name),
+    email: visible(asciiDomain(email)),
+  }));
 
 const mailboxOf = (email: JmapEmail) => Object.keys(email.mailboxIds ?? {})[0] ?? '';
 
@@ -180,8 +204,8 @@ export function toSummary(email: JmapEmail): MessageSummary {
     id: email.id,
     mailboxId: mailboxOf(email),
     from: addresses(email.from),
-    to: addresses(email.to),
-    subject: email.subject ?? '',
+    to: addresses(email.to?.slice(0, SUMMARY_ADDRESSES)),
+    subject: visible(email.subject ?? '').slice(0, 1_000),
     preview: email.preview ?? '',
     receivedAt: email.receivedAt,
     seen: email.keywords?.$seen === true,
@@ -206,20 +230,20 @@ export function toMessage(email: JmapEmail): Message {
     to: addresses(email.to),
     cc: addresses(email.cc),
     bcc: addresses(email.bcc),
-    subject: email.subject ?? '',
+    subject: visible(email.subject ?? '').slice(0, 1_000),
     date: email.sentAt ?? email.receivedAt,
     receivedAt: email.receivedAt,
     seen: email.keywords?.$seen === true,
     draft: email.keywords?.$draft === true,
     text: texts.map((value) => value?.value ?? '').join('\n'),
-    textTruncated: texts.some((value) => value?.isTruncated === true),
+    textTruncated: texts.some((value) => value === undefined || value.isTruncated === true),
     hasHtml: hasHtml(email),
     attachments: (email.attachments ?? []).flatMap((part) =>
       typeof part.blobId === 'string'
         ? [
             {
               blobId: part.blobId,
-              name: part.name ?? '',
+              name: visible(part.name ?? '').slice(0, 255),
               type: part.type ?? 'application/octet-stream',
               size: part.size ?? 0,
               inline: hasHtml(email) && typeof part.cid === 'string' && isRaster(part.type ?? ''),

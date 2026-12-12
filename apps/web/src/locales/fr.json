@@ -520,7 +520,8 @@
       "downloadNamed": "Télécharger {{name}}",
       "preview": "Aperçu",
       "previewNamed": "Aperçu de {{name}}",
-      "actions": "Actions sur le message"
+      "actions": "Actions sur le message",
+      "unverifiedNoAddress": "L'expéditeur de ce message n'a pas pu être vérifié, et aucune adresse n'est indiquée : n'ouvrez ni lien ni pièce jointe si vous avez un doute."
     },
     "actions": {
       "reply": "Répondre",
@@ -529,15 +530,16 @@
       "edit": "Reprendre le brouillon",
       "move": "Déplacer",
       "moveTo": "Déplacer vers",
-      "junk": "Indésirable",
-      "notJunk": "Pas indésirable",
+      "junk": "Marquer comme indésirable",
+      "notJunk": "Marquer comme légitime",
       "unread": "Marquer comme non lu",
       "delete": "Supprimer",
       "deleteForever": "Supprimer définitivement",
       "confirmDelete": "Supprimer définitivement ce message ?",
       "confirmDeleteText": "Cette action est irréversible.",
       "cancel": "Annuler",
-      "close": "Fermer"
+      "close": "Fermer",
+      "more": "Plus d'actions"
     },
     "compose": {
       "title": "Nouveau message",
@@ -553,13 +555,13 @@
       "text": "Message",
       "attach": "Joindre des fichiers",
       "attachments": "Pièces jointes",
-      "uploading": "Envoi en cours…",
-      "remove": "Retirer {{name}}",
+      "uploading": "Ajout des pièces jointes…",
+      "remove": "Retirer",
       "send": "Envoyer",
       "sending": "Envoi…",
       "discard": "Supprimer le brouillon",
       "confirmDiscard": "Supprimer ce brouillon ?",
-      "confirmDiscardText": "Le texte et les pièces jointes seront perdus.",
+      "confirmDiscardText": "Le brouillon sera mis à la corbeille.",
       "saved": "Brouillon enregistré",
       "saving": "Enregistrement…",
       "unsaved": "Modifications non enregistrées",
@@ -573,16 +575,24 @@
         "unknown": "{{email}} : adresse refusée",
         "limit": "{{email}} : plafond d'envoi atteint"
       },
-      "backToMail": "Retour au mail"
+      "backToMail": "Retour au mail",
+      "removeNamed": "Retirer {{name}}",
+      "savedExceptInvalid": "Les adresses incorrectes ne sont pas enregistrées"
     },
     "announce": {
       "moved": "Message déplacé vers « {{name}} »",
-      "deleted": "Message supprimé",
+      "deleted": "Message mis à la corbeille",
       "unread": "Message marqué comme non lu",
       "emptied": "Dossier vidé",
-      "discarded": "Brouillon supprimé",
+      "discarded": "Brouillon mis à la corbeille",
       "attached": "{{name}} joint",
-      "removed": "{{name}} retiré"
-    }
+      "removed": "{{name}} retiré",
+      "deletedForever": "Message supprimé définitivement",
+      "images": "Images affichées",
+      "refreshed": "Liste à jour",
+      "more_one": "{{count}} message de plus",
+      "more_other": "{{count}} messages de plus"
+    },
+    "unavailableOffline": "Ce contenu n'est pas disponible hors ligne. Il s'affichera au retour de la connexion."
   }
 }

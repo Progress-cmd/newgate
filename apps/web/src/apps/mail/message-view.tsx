@@ -6,11 +6,10 @@ import {
   MenuItem,
   MenuLabel,
   MenuTrigger,
-  Spinner,
   useAnnounce,
 } from '@newgate/ui';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MailAddress, MailMessage } from '../../lib/api.ts';
 import type { AuthUser } from '../../lib/auth.ts';
@@ -22,6 +21,7 @@ import { ConfirmDialog } from './confirm-dialog.tsx';
 import { useContentUrl } from './content-url.ts';
 import { MailLayout } from './mail-layout.tsx';
 import { mailboxName, useMailboxes, useMessage, useRefreshMail } from './queries.ts';
+import { Loading, PageHeading, useLeaveNotice } from './screen.tsx';
 
 /** Nom et adresse : l'adresse est toujours montrée, un nom se choisit librement. */
 function People({ list }: { list: readonly MailAddress[] }) {
@@ -71,6 +71,8 @@ function Body({ message, onError }: { message: MailMessage; onError: (error: unk
   const { api } = useServices();
   const contentUrl = useContentUrl();
   const [withImages, setWithImages] = useState<string | null>(null);
+  const announce = useAnnounce();
+  const frame = useRef<HTMLIFrameElement>(null);
   const plain = contentUrl(message.html?.url);
 
   const showImages = async () => {
@@ -78,6 +80,9 @@ function Body({ message, onError }: { message: MailMessage; onError: (error: unk
       // Adresse fraîche : celles reçues à l'ouverture expirent en 5 minutes.
       const { html } = await api.getMessage(message.id);
       setWithImages(contentUrl(html?.urlWithImages));
+      // Le bandeau disparaît avec son bouton : le focus passe au contenu.
+      frame.current?.focus();
+      announce(t('mail.announce.images'));
     } catch (error) {
       onError(error);
     }
@@ -104,6 +109,7 @@ function Body({ message, onError }: { message: MailMessage; onError: (error: unk
         </div>
       ) : (
         <iframe
+          ref={frame}
           title={t('mail.message.content')}
           src={withImages ?? plain}
           // Ni script ni origine : les liens s'ouvrent dans un onglet normal.
@@ -129,6 +135,7 @@ export function MessageView({
   const { api } = useServices();
   const navigate = useNavigate();
   const announce = useAnnounce();
+  const leaveNotice = useLeaveNotice();
   const refresh = useRefreshMail();
   const boxes = useMailboxes();
   const query = useMessage(messageId);
@@ -158,6 +165,7 @@ export function MessageView({
       await action();
       void refresh();
       announce(announcement);
+      leaveNotice(announcement);
       await navigate({ to: '/mail/$mailboxId', params: { mailboxId } });
     } catch (caught) {
       setError(caught);
@@ -169,9 +177,13 @@ export function MessageView({
       () => api.updateMessage(messageId, { mailboxId: target.id }),
       t('mail.announce.moved', { name: mailboxName(t, target) }),
     );
-  const remove = () => leave(() => api.deleteMessage(messageId), t('mail.announce.deleted'));
-
   const inTrash = box?.role === 'trash';
+  const remove = () =>
+    leave(
+      () => api.deleteMessage(messageId),
+      t(inTrash ? 'mail.announce.deletedForever' : 'mail.announce.deleted'),
+    );
+
   const spamTarget = withRole(box?.role === 'junk' ? 'inbox' : 'junk');
   const subject =
     message === undefined || message.subject === '' ? t('mail.list.noSubject') : message.subject;
@@ -185,14 +197,14 @@ export function MessageView({
       >
         {t('mail.message.back', { name: boxName })}
       </Link>
-      {query.isPending && <Spinner label={t('app.loading')} />}
+      {query.isPending && <Loading queries={[query]} />}
       {query.isError && <Alert tone="error">{problemMessage(t, query.error)}</Alert>}
       {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
       {message !== undefined && (
         <>
-          <h1 className="text-xl font-semibold [overflow-wrap:anywhere]">
+          <PageHeading>
             <bdi>{subject}</bdi>
-          </h1>
+          </PageHeading>
           <div role="group" aria-label={t('mail.message.actions')} className="flex flex-wrap gap-2">
             {message.draft ? (
               <Button asChild>
@@ -207,12 +219,12 @@ export function MessageView({
                     {t('mail.actions.reply')}
                   </Link>
                 </Button>
-                <Button asChild variant="secondary">
+                <Button asChild variant="secondary" className="max-sm:hidden">
                   <Link to="/mail/compose" search={{ reply: messageId, all: true }}>
                     {t('mail.actions.replyAll')}
                   </Link>
                 </Button>
-                <Button asChild variant="secondary">
+                <Button asChild variant="secondary" className="max-sm:hidden">
                   <Link to="/mail/compose" search={{ forward: messageId }}>
                     {t('mail.actions.forward')}
                   </Link>
@@ -220,7 +232,7 @@ export function MessageView({
               </>
             )}
             <Menu>
-              <MenuTrigger disabled={busy} className="border border-border bg-surface">
+              <MenuTrigger disabled={busy} className="border border-border bg-surface px-4">
                 {t('mail.actions.move')}
               </MenuTrigger>
               <MenuContent align="start">
@@ -234,23 +246,6 @@ export function MessageView({
                   ))}
               </MenuContent>
             </Menu>
-            {spamTarget !== undefined && !message.draft && (
-              <Button variant="secondary" disabled={busy} onClick={() => void moveTo(spamTarget)}>
-                {t(box?.role === 'junk' ? 'mail.actions.notJunk' : 'mail.actions.junk')}
-              </Button>
-            )}
-            <Button
-              variant="secondary"
-              disabled={busy}
-              onClick={() =>
-                void leave(
-                  () => api.updateMessage(messageId, { seen: false }),
-                  t('mail.announce.unread'),
-                )
-              }
-            >
-              {t('mail.actions.unread')}
-            </Button>
             <Button
               variant="secondary"
               disabled={busy}
@@ -261,12 +256,48 @@ export function MessageView({
             >
               {t(inTrash ? 'mail.actions.deleteForever' : 'mail.actions.delete')}
             </Button>
+            <Menu>
+              <MenuTrigger disabled={busy} className="border border-border bg-surface px-4">
+                {t('mail.actions.more')}
+              </MenuTrigger>
+              <MenuContent align="start">
+                {!message.draft && (
+                  <>
+                    <MenuItem asChild className="sm:hidden">
+                      <Link to="/mail/compose" search={{ reply: messageId, all: true }}>
+                        {t('mail.actions.replyAll')}
+                      </Link>
+                    </MenuItem>
+                    <MenuItem asChild className="sm:hidden">
+                      <Link to="/mail/compose" search={{ forward: messageId }}>
+                        {t('mail.actions.forward')}
+                      </Link>
+                    </MenuItem>
+                  </>
+                )}
+                <MenuItem
+                  onSelect={() =>
+                    void leave(
+                      () => api.updateMessage(messageId, { seen: false }),
+                      t('mail.announce.unread'),
+                    )
+                  }
+                >
+                  {t('mail.actions.unread')}
+                </MenuItem>
+                {spamTarget !== undefined && !message.draft && (
+                  <MenuItem onSelect={() => void moveTo(spamTarget)}>
+                    {t(box?.role === 'junk' ? 'mail.actions.notJunk' : 'mail.actions.junk')}
+                  </MenuItem>
+                )}
+              </MenuContent>
+            </Menu>
           </div>
           {message.senderVerified === false && (
             <Alert tone="error">
-              {t('mail.message.unverified', {
-                address: message.from[0]?.email ?? t('mail.list.noSender'),
-              })}
+              {message.from[0] === undefined
+                ? t('mail.message.unverifiedNoAddress')
+                : t('mail.message.unverified', { address: message.from[0].email })}
             </Alert>
           )}
           <Headers message={message} />
