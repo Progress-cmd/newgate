@@ -4,12 +4,17 @@
 /** Jeton remplacé par l'origine de l'émetteur au démarrage de l'image web (D-50). */
 export const RUNTIME_ISSUER_ORIGIN = '__NEWGATE_OIDC_ORIGIN__';
 
+/** Jeton de l'origine des messages (D-77), remplacé ou retiré au démarrage de l'image web. */
+export const RUNTIME_CONTENT_ORIGIN = '__NEWGATE_CONTENT_ORIGIN__';
+
 export type CspOptions =
   | {
       /** strict : la version construite. dev : le serveur Vite, avec rechargement à chaud. */
       mode: 'strict' | 'dev';
       /** Origine de l'émetteur OIDC (Keycloak), seule origine externe autorisée. */
       issuerOrigin: string;
+      /** Origine où sont servis les messages (D-77) ; absente sans webmail. */
+      contentOrigin?: string;
       /** Origine WebSocket du rechargement à chaud (mode dev). */
       hmrOrigin?: string;
     }
@@ -32,6 +37,11 @@ export function contentSecurityPolicy(options: CspOptions): string {
     options.mode === 'runtime'
       ? RUNTIME_ISSUER_ORIGIN
       : origin(options.issuerOrigin, 'https', 'issuerOrigin');
+  let content: string[] = [];
+  if (options.mode === 'runtime') content = [RUNTIME_CONTENT_ORIGIN];
+  else if (options.contentOrigin !== undefined) {
+    content = [origin(options.contentOrigin, 'https', 'contentOrigin')];
+  }
   const dev = options.mode === 'dev';
   // En dev seulement : le préambule de React Refresh est un script en ligne, et Vite injecte le CSS
   // dans des balises <style>. La version construite n'a ni l'un ni l'autre (build.test.ts).
@@ -49,7 +59,8 @@ export function contentSecurityPolicy(options: CspOptions): string {
     ['font-src', ["'self'"]],
     ['connect-src', ["'self'", issuer, ...hmr]],
     // Renouvellement silencieux : Keycloak dans une iframe, qui revient sur /silent-renew.html.
-    ['frame-src', ["'self'", issuer]],
+    // Messages du webmail : dans une iframe sandbox, depuis leur propre origine (D-77).
+    ['frame-src', ["'self'", issuer, ...content]],
     ['frame-ancestors', ["'self'"]],
     ['base-uri', ["'none'"]],
     ['form-action', ["'self'", issuer]],

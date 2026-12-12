@@ -30,6 +30,12 @@ export interface EmailFixture {
 
 export const DOMAIN = 'un.test';
 
+/** Origine de contenu des tests, et comptes toujours actifs. */
+export const CONTENT = {
+  contentUrl: 'https://content.example.test',
+  isActive: () => Promise.resolve(true),
+};
+
 /**
  * Les requêtes de core ne comptent pas dans la limite par adresse, comme en production (fait 13) :
  * ici, core arrive par la passerelle d'un réseau Docker.

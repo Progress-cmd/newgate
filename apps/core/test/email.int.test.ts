@@ -3,7 +3,8 @@
 import { randomBytes } from 'node:crypto';
 import { parseTenantId } from '@newgate/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type Groupware, startGroupware, type Who } from './groupware.ts';
+import { APP_URL, CONTENT_URL, type Groupware, startGroupware, type Who } from './groupware.ts';
+import { CAPABILITIES } from '@newgate/module-mail';
 
 let g: Groupware;
 let alice: Who;
@@ -228,5 +229,137 @@ describe('email routes', () => {
       expect((await g.call(bob, 'GET', url)).status).toBeGreaterThanOrEqual(400);
     }
     expect((await g.call(alice, 'GET', `/email/messages/${id}`)).json.subject).toBe('privé');
+  });
+});
+
+describe('content origin (D-77)', () => {
+  const content = (path: string, headers: Record<string, string> = {}) =>
+    g.app.inject({ url: path, headers: { host: new URL(CONTENT_URL).host, ...headers } });
+  const policy = (images: string) =>
+    "sandbox allow-popups allow-popups-to-escape-sandbox; default-src 'none'; " +
+    `style-src 'unsafe-inline'; img-src ${images}; form-action 'none'; base-uri 'none'; ` +
+    `frame-ancestors ${APP_URL}`;
+  const secured = {
+    'referrer-policy': 'no-referrer',
+    'x-content-type-options': 'nosniff',
+    'x-dns-prefetch-control': 'off',
+    'cache-control': 'private, no-store',
+  };
+
+  /** Message d'Alice à Bob écrit par un client quelconque, pièces jointes comprises. */
+  async function open(parts: { name: string; type: string; body: string }[]) {
+    const user = async (who: Who) => ({
+      tenantId: parseTenantId(who.tenant),
+      userId: ((await g.call(who, 'GET', '/me')).json.user as { id: string }).id,
+    });
+    const ctx = await user(bob);
+    const raw = [
+      'From: x@autre.test',
+      'Subject: contenu',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/mixed; boundary=b',
+      '',
+      '--b',
+      'Content-Type: text/html; charset=utf-8',
+      '',
+      '<p>Bonjour<img src="https://t.autre.test/a.png"></p><script>alert(1)</script>',
+      ...parts.flatMap(({ name, type, body }) => [
+        '--b',
+        `Content-Type: ${type}`,
+        `Content-Disposition: attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+        'Content-Transfer-Encoding: base64',
+        '',
+        Buffer.from(body).toString('base64'),
+      ]),
+      '--b--',
+      '',
+    ].join('\r\n');
+    const mail = g.modules.mail;
+    if (mail === undefined) throw new Error('mail absent');
+    const { blobId } = await mail.uploadBlob(
+      ctx,
+      'mail',
+      new Response(raw).body ?? new ReadableStream(),
+      'message/rfc822',
+      2 ** 20,
+    );
+    const inbox = await mailboxId(bob, 'inbox');
+    const { methodResponses } = await mail.jmap(
+      ctx,
+      'mail',
+      [CAPABILITIES.core, CAPABILITIES.mail],
+      [['Email/import', { emails: { i: { blobId, mailboxIds: { [inbox]: true } } } }, 'i']],
+    );
+    const [, result] = methodResponses[0] as [string, { created: { i: { id: string } } }];
+    const { json } = await g.call(bob, 'GET', `/email/messages/${result.created.i.id}`);
+    return json as {
+      html: { url: string; urlWithImages: string };
+      attachments: { url: string; previewUrl: string | null }[];
+    };
+  }
+  const pathOf = (url: string | null | undefined) => new URL(url ?? '').pathname;
+
+  it('serves the message with exactly the planned headers, and logs no ticket', async () => {
+    const { html } = await open([]);
+    expect(new URL(html.url).origin).toBe(CONTENT_URL);
+    const page = await content(pathOf(html.url));
+    expect(page.statusCode).toBe(200);
+    expect(page.headers).toMatchObject({
+      ...secured,
+      'content-security-policy': policy('data:'),
+      'content-type': 'text/html; charset=utf-8',
+    });
+    expect(page.headers['set-cookie']).toBeUndefined();
+    expect(page.body).toContain('Bonjour');
+    expect(page.body).not.toMatch(/script|autre\.test/);
+    const withImages = await content(pathOf(html.urlWithImages));
+    expect(withImages.headers['content-security-policy']).toBe(policy('data: https:'));
+    expect(withImages.body).toContain('https://t.autre.test/a.png');
+
+    const logs = g.logLines.join('\n');
+    expect(logs).toContain('/m/[ticket]');
+    expect(logs).not.toContain(pathOf(html.url).slice(3));
+  });
+
+  it('downloads a hostile attachment as plain bytes under a harmless name', async () => {
+    const name = 'fac"ture\r\nSet-Cookie: a=b\u202egpj.exe';
+    const { attachments } = await open([
+      { name, type: 'text/html', body: '<script>alert(1)</script>' },
+      { name: 'x.svg', type: 'image/svg+xml', body: '<svg onload="alert(1)"/>' },
+    ]);
+    for (const part of attachments) {
+      expect(part.previewUrl).toBeNull();
+      const served = await content(pathOf(part.url));
+      expect(served.statusCode).toBe(200);
+      expect(served.headers).toMatchObject({
+        ...secured,
+        'content-type': 'application/octet-stream',
+        'content-security-policy': policy('data:'),
+      });
+      expect(served.headers['set-cookie']).toBeUndefined();
+      const disposition = String(served.headers['content-disposition']);
+      expect(disposition).toMatch(/^attachment; filename="[ -~]*"; filename\*=UTF-8''[!-~]+$/);
+      expect(decodeURIComponent(disposition)).not.toMatch(/[\r\n\u202e]/);
+    }
+  });
+
+  it('answers the same 404 page to any ticket that gives nothing, and only on its host', async () => {
+    const { html } = await open([]);
+    const path = pathOf(html.url);
+    const missing = await content('/m/zzzz');
+    expect([missing.statusCode, missing.headers['content-security-policy']]).toEqual([
+      404,
+      policy('data:'),
+    ]);
+    const elsewhere = await g.app.inject({ url: path, headers: { host: 'app.example.test' } });
+    expect([elsewhere.statusCode, elsewhere.body]).toEqual([404, missing.body]);
+    expect((await content(path.replace('/m/', '/a/'))).body).toBe(missing.body);
+    expect((await content(`${path.slice(0, -2)}AA`)).body).toBe(missing.body);
+    const head = await g.app.inject({
+      method: 'HEAD',
+      url: path,
+      headers: { host: new URL(CONTENT_URL).host },
+    });
+    expect(head.statusCode).toBe(404);
   });
 });

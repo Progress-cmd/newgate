@@ -38,6 +38,20 @@ export interface Attachment {
   size: number;
 }
 
+/** Pièce d'un message reçu ; `inline` : image citée par la version HTML. */
+export interface MessagePart extends Attachment {
+  inline: boolean;
+}
+
+/** Images affichables sans risque : jamais SVG, qui est un document. */
+export const RASTER_TYPES: readonly string[] = [
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+];
+export const isRaster = (type: string): boolean => RASTER_TYPES.includes(type.toLowerCase());
+
 export interface Message {
   id: string;
   mailboxId: string;
@@ -56,7 +70,7 @@ export interface Message {
   text: string;
   textTruncated: boolean;
   hasHtml: boolean;
-  attachments: Attachment[];
+  attachments: MessagePart[];
 }
 
 /** Rôles standards, dans l'ordre d'affichage. */
@@ -91,12 +105,13 @@ export interface JmapMailbox {
   unreadEmails?: number;
 }
 
-interface JmapPart {
+export interface JmapPart {
   partId?: string | null;
   blobId?: string | null;
   size?: number;
   name?: string | null;
   type?: string | null;
+  cid?: string | null;
 }
 
 export interface JmapEmail {
@@ -198,6 +213,7 @@ export function toMessage(email: JmapEmail): Message {
               name: part.name ?? '',
               type: part.type ?? 'application/octet-stream',
               size: part.size ?? 0,
+              inline: hasHtml(email) && typeof part.cid === 'string' && isRaster(part.type ?? ''),
             },
           ]
         : [],

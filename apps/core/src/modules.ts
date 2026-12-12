@@ -18,7 +18,13 @@ import {
   registerDriveRoutes,
   type S3BlobStorage,
 } from '@newgate/module-drive';
-import { createEmailModule, type EmailApi, registerEmailRoutes } from '@newgate/module-email';
+import {
+  createEmailModule,
+  type EmailApi,
+  type EmailConfig,
+  registerEmailContentRoutes,
+  registerEmailRoutes,
+} from '@newgate/module-email';
 import {
   createIdentityModule,
   IDENTITY_MIGRATIONS_DIR,
@@ -92,7 +98,7 @@ export interface CoreModules {
   mail?: MailApi;
   calendar?: CalendarApi;
   contacts?: ContactsApi;
-  email?: EmailApi;
+  email?: EmailApi & { config: EmailConfig };
   /** Bases ouvertes, à fermer à l'arrêt et à sonder pour /health/ready. */
   databases: readonly ModuleDatabase[];
   /** Autres dépendances sondées par /health/ready (bucket S3). */
@@ -111,6 +117,7 @@ export function composeModules(
   openDatabase: (module: string) => ModuleDatabase,
   drive?: DriveResources,
   mail?: MailConfig,
+  email?: EmailConfig,
 ): CoreModules {
   const databases: ModuleDatabase[] = [];
   const open = (module: string): ModuleDatabase => {
@@ -169,8 +176,20 @@ export function composeModules(
     modules.contacts = createContactsModule({ mail: modules.mail });
   }
   if (enabled.includes('email')) {
-    if (modules.mail === undefined) throw new Error('email requiert mail');
-    modules.email = createEmailModule({ mail: modules.mail });
+    const { identity, mail: api } = modules;
+    if (api === undefined || identity === undefined) {
+      throw new Error('email requiert identity et mail');
+    }
+    if (email === undefined) throw new Error('email requiert une origine de contenu');
+    modules.email = {
+      ...createEmailModule({
+        mail: api,
+        contentUrl: email.contentUrl,
+        isActive: async ({ tenantId, userId }) =>
+          (await identity.getUser(tenantId, userId))?.status === 'active',
+      }),
+      config: email,
+    };
   }
   return modules;
 }
@@ -240,4 +259,10 @@ export function registerModuleRoutes(
       tenancy: modules.tenancy,
     });
   }
+}
+
+/** Routes hors de l'API : l'origine de contenu du webmail, à la racine (D-77). */
+export function registerContentRoutes(app: AnyFastifyInstance, modules: CoreModules): void {
+  if (modules.email === undefined) return;
+  registerEmailContentRoutes(app, { email: modules.email, ...modules.email.config });
 }

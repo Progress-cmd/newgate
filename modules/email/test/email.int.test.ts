@@ -14,7 +14,7 @@ import {
   RecipientsRefusedError,
 } from '../src/index.ts';
 import { CAPABILITIES, MailNotAvailableError, NotFoundError } from '@newgate/module-mail';
-import { type EmailFixture, startEmailFixture } from './support.ts';
+import { CONTENT, type EmailFixture, startEmailFixture } from './support.ts';
 
 const MIB = 2 ** 20;
 let f: EmailFixture;
@@ -28,7 +28,7 @@ function context(displayName: string, changes: Partial<EmailContext> = {}): Emai
 
 beforeAll(async () => {
   f = await startEmailFixture();
-  email = createEmailModule({ mail: f.mail });
+  email = createEmailModule({ mail: f.mail, ...CONTENT });
   alice = context('Alice Martin');
   bob = context('Bob');
   await f.addresses([
@@ -144,7 +144,7 @@ describe('liste', () => {
     const all = (await email.listMessages(reader, { mailboxId })).items.map((m) => m.id);
     expect(all).toHaveLength(7);
 
-    const paged = createEmailModule({ mail: f.mail, pageSize: 3 });
+    const paged = createEmailModule({ mail: f.mail, ...CONTENT, pageSize: 3 });
     const first = await paged.listMessages(reader, { mailboxId });
     const second = await paged.listMessages(reader, { mailboxId, cursor: first.next ?? '' });
     const third = await paged.listMessages(reader, { mailboxId, cursor: second.next ?? '' });

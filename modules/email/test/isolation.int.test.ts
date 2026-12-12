@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { NotFoundError } from '@newgate/module-mail';
 import { createEmailModule, type EmailApi, type EmailContext } from '../src/index.ts';
-import { type EmailFixture, startEmailFixture } from './support.ts';
+import { CONTENT, type EmailFixture, startEmailFixture } from './support.ts';
 
 let f: EmailFixture;
 let email: EmailApi;
@@ -14,7 +14,7 @@ const empty = { to: [], cc: [], bcc: [], subject: '', text: '', attachments: [] 
 
 beforeAll(async () => {
   f = await startEmailFixture();
-  email = createEmailModule({ mail: f.mail });
+  email = createEmailModule({ mail: f.mail, ...CONTENT });
   const context = (user: ReturnType<EmailFixture['user']>): EmailContext => ({
     ...user,
     displayName: 'x',
@@ -76,5 +76,14 @@ it('gives nothing of Alice to Bob nor to Carol', async () => {
     const drafts = (await email.listMailboxes(ctx)).find((m) => m.role === 'drafts');
     expect((await email.listMessages(ctx, { mailboxId: drafts?.id ?? '' })).items).toEqual([]);
   }
-  expect(await email.getMessage(alice, draft.id)).toEqual(before);
+  // Les adresses de contenu changent à chaque lecture : un ticket neuf chaque fois.
+  const stable = (view: typeof before) => ({
+    ...view,
+    html: view.html !== null,
+    attachments: view.attachments.map(({ url, previewUrl, ...part }) => ({
+      ...part,
+      urls: [typeof url, previewUrl === null],
+    })),
+  });
+  expect(stable(await email.getMessage(alice, draft.id))).toEqual(stable(before));
 });

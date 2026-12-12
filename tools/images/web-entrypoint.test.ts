@@ -9,7 +9,8 @@ import { ROOT } from '../devstack/dev-env.ts';
 
 const SCRIPT = join(ROOT, 'infra', 'docker', 'web-entrypoint.sh');
 const TOKEN = '__NEWGATE_OIDC_ORIGIN__';
-const TEMPLATE = `default-src 'self'; connect-src 'self' ${TOKEN}; frame-src 'self' ${TOKEN}`;
+const CONTENT = '__NEWGATE_CONTENT_ORIGIN__';
+const TEMPLATE = `default-src 'self'; frame-src 'self' ${TOKEN} ${CONTENT}; connect-src 'self' ${TOKEN}`;
 
 const VALID = {
   NEWGATE_OIDC_ISSUER: 'https://auth.example.org/realms/newgate',
@@ -62,8 +63,19 @@ describe('web entrypoint', () => {
       oidcClientId: 'newgate-web',
       sourceUrl: VALID.NEWGATE_SOURCE_URL,
     });
-    expect(run.csp).toBe(TEMPLATE.replaceAll(TOKEN, VALID.NEWGATE_OIDC_ORIGIN));
+    // Sans webmail, aucune origine de contenu dans la CSP.
+    expect(run.csp).toBe(
+      "default-src 'self'; frame-src 'self' https://auth.example.org; connect-src 'self' https://auth.example.org",
+    );
     expect(run.args).toContain('run --config /etc/caddy/Caddyfile');
+  });
+
+  it('adds the content origin of the messages to the CSP when there is one (D-77)', () => {
+    const run = start({ ...VALID, NEWGATE_CONTENT_ORIGIN: 'https://content.example.org' });
+    expect(run.status).toBe(0);
+    expect(run.csp).toContain(
+      "frame-src 'self' https://auth.example.org https://content.example.org;",
+    );
   });
 
   it('accepts an empty source URL and a custom client id', () => {
@@ -82,6 +94,8 @@ describe('web entrypoint', () => {
     ['NEWGATE_OIDC_ORIGIN', 'https://other.example.org'],
     ['NEWGATE_OIDC_CLIENT_ID', 'a b'],
     ['NEWGATE_SOURCE_URL', 'javascript:alert(1)'],
+    ['NEWGATE_CONTENT_ORIGIN', 'https://content.example.org; script-src *'],
+    ['NEWGATE_CONTENT_ORIGIN', 'https://content.example.org/m'],
   ])('refuses %s = %j before starting Caddy', (name, value) => {
     const others = Object.entries(VALID).filter(([key]) => key !== name);
     const env = Object.fromEntries(value === undefined ? others : [...others, [name, value]]);

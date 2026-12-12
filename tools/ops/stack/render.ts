@@ -38,6 +38,12 @@ export const STACK_MODULES = [
 export const stackModules = (instance: Instance): readonly string[] =>
   instance.mail === undefined ? STACK_MODULES : [...STACK_MODULES, 'email'];
 
+/** Origine des messages et des pièces jointes (D-77), ou null sur une instance sans mail. */
+export const contentOrigin = (instance: Instance): string | null =>
+  instance.mail === undefined || instance.hosts.content === undefined
+    ? null
+    : `https://${instance.hosts.content}`;
+
 /** Images tierces, épinglées par empreinte d'index (multi-architecture). */
 export const THIRD_PARTY_IMAGES = {
   postgres:
@@ -104,6 +110,7 @@ function composeOf(instance: Instance, release: Release) {
     `${instance.images.registry}/${instance.images.owner}/newgate-${name}:sha-${release.commit}@${release.digests[name]}`;
   const stalwartImage = `${instance.images.registry}/${instance.images.owner}/newgate-stalwart:sha-${STALWART_PIN.commit}@${release.digests.stalwart}`;
   const modules = stackModules(instance).join(',');
+  const content = contentOrigin(instance);
   const stalwartConfigMount = './stalwart-config.json:/etc/stalwart/config.json:ro';
   const user = `${String(instance.uid)}:${String(instance.gid)}`;
   const data = instance.paths.data;
@@ -229,6 +236,12 @@ function composeOf(instance: Instance, release: Release) {
           NEWGATE_STALWART_ACCOUNT_DOMAIN: instance.hosts.dav,
           NEWGATE_DAV_URL: `https://${instance.hosts.dav}`,
           ...(instance.mail ? { NEWGATE_MAIL_DOMAINS: mailDomains(instance).join(',') } : {}),
+          ...(content === null
+            ? {}
+            : {
+                NEWGATE_APP_URL: `https://${instance.hosts.app}`,
+                NEWGATE_CONTENT_URL: content,
+              }),
           ...s3,
         },
         networks: ['db', 'storage', 'proxy', 'groupware'],
@@ -261,6 +274,7 @@ function composeOf(instance: Instance, release: Release) {
           NEWGATE_OIDC_ORIGIN: `https://${instance.hosts.auth}`,
           NEWGATE_OIDC_CLIENT_ID: 'newgate-web',
           NEWGATE_SOURCE_URL: instance.sourceUrl,
+          ...(content === null ? {} : { NEWGATE_CONTENT_ORIGIN: content }),
           // Caddy écrit ses données et sa configuration : dans /tmp, le reste étant en lecture seule.
           XDG_DATA_HOME: '/tmp/caddy',
           XDG_CONFIG_HOME: '/tmp/caddy',
@@ -393,7 +407,12 @@ function renderReadme(
   date: string,
   template: string,
 ): string {
+  const content = contentOrigin(instance);
   const values: Record<string, string> = {
+    contentRow:
+      content === null
+        ? ''
+        : `\n| \`${content}\` | messages et pièces jointes du webmail (\`/m/\` et \`/a/\` → \`core\`), isolés de l’interface |`,
     date,
     commit: release.commit,
     app: instance.hosts.app,

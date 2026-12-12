@@ -1,4 +1,5 @@
 import { loadDriveStorageConfig, type S3BlobStorageConfig } from '@newgate/module-drive';
+import { type EmailConfig, loadEmailConfig } from '@newgate/module-email';
 import { loadMailConfig, type MailConfig } from '@newgate/module-mail';
 import {
   ConfigError,
@@ -28,6 +29,8 @@ export interface CoreConfig {
   drive: { storage: S3BlobStorageConfig; maxUploadBytes: number } | null;
   /** Stalwart, jetons dérivés et hôte DAV, quand mail est activé (D-60, D-61, D-69). */
   mail: MailConfig | null;
+  /** Origines de l'appli et du contenu des messages, quand email est activé (D-77). */
+  email: EmailConfig | null;
 }
 
 /** Plafond de déploiement par défaut d'un fichier : 20 Gio (D-47). */
@@ -96,6 +99,7 @@ export function loadCoreConfig(env: Record<string, string | undefined> = process
       ? null
       : { storage, maxUploadBytes: cap.NEWGATE_DRIVE_MAX_UPLOAD_BYTES };
   const mail = modules.includes('mail') ? attempt(() => loadMailConfig(env)) : null;
+  const email = modules.includes('email') ? attempt(() => loadEmailConfig(env)) : null;
   if (base === null || databaseUrls === null || issues.length > 0) throw new ConfigError(issues);
   return {
     modules,
@@ -111,6 +115,7 @@ export function loadCoreConfig(env: Record<string, string | undefined> = process
     trustedProxies: base.NEWGATE_TRUSTED_PROXIES,
     logLevel: base.NEWGATE_LOG_LEVEL,
     mail,
+    email,
     drive,
   };
 }

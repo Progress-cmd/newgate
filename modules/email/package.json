@@ -17,13 +17,18 @@
     "@newgate/module-mail": "workspace:*",
     "@newgate/module-tenancy": "workspace:*",
     "@newgate/platform": "workspace:*",
+    "css-tree": "3.2.1",
+    "dompurify": "3.5.1",
     "fastify": "5.12.8",
     "fastify-type-provider-zod": "7.0.0",
+    "jsdom": "31.2.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@newgate/config": "workspace:*",
     "@newgate/testing": "workspace:*",
+    "@types/css-tree": "3.2.0",
+    "@types/jsdom": "30.0.0",
     "@types/node": "24.19.4",
     "jose": "6.3.0",
     "typescript": "6.0.3",

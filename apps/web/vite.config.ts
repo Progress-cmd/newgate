@@ -40,6 +40,8 @@ export default defineConfig(({ mode }) => {
   const httpsPort = Number(process.env.NEWGATE_HTTPS_PORT ?? '443');
   const publicPort = httpsPort === 443 ? '' : `:${String(httpsPort)}`;
 
+  const contentOrigin = `https://content.${PUBLIC_HOST}${publicPort}`;
+
   const common = { host: HOST, port: PORT, strictPort: true, allowedHosts: [PUBLIC_HOST] };
   return {
     plugins: [react(), tailwindcss(), runtimeConfig(config)],
@@ -51,6 +53,7 @@ export default defineConfig(({ mode }) => {
         'Content-Security-Policy': contentSecurityPolicy({
           mode: 'dev',
           issuerOrigin,
+          contentOrigin,
           hmrOrigin: `wss://${PUBLIC_HOST}${publicPort}`,
         }),
       },
@@ -58,7 +61,11 @@ export default defineConfig(({ mode }) => {
     preview: {
       ...common,
       headers: {
-        'Content-Security-Policy': contentSecurityPolicy({ mode: 'strict', issuerOrigin }),
+        'Content-Security-Policy': contentSecurityPolicy({
+          mode: 'strict',
+          issuerOrigin,
+          contentOrigin,
+        }),
       },
     },
     build: {

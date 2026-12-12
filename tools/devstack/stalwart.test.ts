@@ -194,6 +194,20 @@ describe('Caddyfile', () => {
     expect(dav).toMatch(/handle \{\s*respond 404\s*\}/);
   });
 
+  it('routes only messages and attachments on the content host (D-77)', () => {
+    const content = site('content.newgate.localhost');
+    expect(/@content path (.+)/.exec(content)?.[1]).toBe('/m/* /a/*');
+    expect(content).toMatch(/handle \{\s*respond 404\s*\}/);
+  });
+
+  it('accepts 50 MiB on the attachment upload only, 1 MiB on the rest of the API', () => {
+    const app = site('newgate.localhost');
+    expect(app).toMatch(
+      /handle \/api\/v1\/email\/attachments \{\s*request_body \{\s*max_size 52428800/,
+    );
+    expect(app).toMatch(/handle \/api\/\* \{\s*request_body \{\s*max_size 1048576/);
+  });
+
   it('redirects the well-known DAV paths of the app host to the dav host', () => {
     const app = site('newgate.localhost');
     expect(app).toMatch(/redir \/\.well-known\/caldav https:\/\/dav\.newgate\.localhost/);

@@ -82,6 +82,9 @@ export function devAppEnv(): Record<string, string> {
     NEWGATE_STALWART_ACCOUNT_DOMAIN: 'dav.newgate.localhost',
     NEWGATE_DAV_URL: publicUrl('dav', '/').replace(/\/$/, ''),
     NEWGATE_MAIL_DOMAINS: 'newgate.localhost',
+    // Messages affichés depuis leur propre origine (D-77).
+    NEWGATE_APP_URL: publicUrl('', ''),
+    NEWGATE_CONTENT_URL: publicUrl('content', ''),
   };
   for (const module of DEV_MODULES.filter((m) => !WITHOUT_DATABASE.includes(m))) {
     const { password, relayPassword } = modulePasswords(module);

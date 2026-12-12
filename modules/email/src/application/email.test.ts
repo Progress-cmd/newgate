@@ -43,13 +43,21 @@ function fake(submission: object, deliveryStatus: object = {}) {
     };
     return [method, (result[method] ?? {}) as Record<string, unknown>, id];
   };
-  const mail: Pick<MailApi, 'jmap' | 'uploadBlob' | 'listIdentities'> = {
+  const mail: Pick<MailApi, 'jmap' | 'uploadBlob' | 'downloadBlob' | 'listIdentities'> = {
     jmap: (_ctx, _scope, _using, calls) =>
       Promise.resolve({ methodResponses: (calls as Call[]).map(answer) }),
     uploadBlob: () => Promise.reject(new Error('inattendu')),
+    downloadBlob: () => Promise.reject(new Error('inattendu')),
     listIdentities: () => Promise.resolve([{ id: 'i', email: 'alice@un.test', name: '' }]),
   };
-  return { email: createEmailModule({ mail }), updates };
+  return {
+    email: createEmailModule({
+      mail,
+      contentUrl: 'https://content.example.test',
+      isActive: () => Promise.resolve(true),
+    }),
+    updates,
+  };
 }
 
 const created = { created: { s: { id: 'x' } } };

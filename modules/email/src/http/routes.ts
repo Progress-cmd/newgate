@@ -79,6 +79,12 @@ const attachment = z.object({
   type: z.string(),
   size: z.number().int(),
 });
+const part = attachment.extend({
+  inline: z.boolean(),
+  /** Téléchargement depuis l'origine de contenu, 5 minutes. */
+  url: z.string(),
+  previewUrl: z.string().nullable(),
+});
 const mailbox = z.object({
   id: z.string(),
   role: z.enum(MAILBOX_ROLES).nullable(),
@@ -115,7 +121,8 @@ const message = z.object({
   text: z.string(),
   textTruncated: z.boolean(),
   hasHtml: z.boolean(),
-  attachments: z.array(attachment),
+  html: z.object({ url: z.string(), urlWithImages: z.string().nullable() }).nullable(),
+  attachments: z.array(part),
 });
 const prepared = z.object({
   identityId: z.string().optional(),

@@ -2,7 +2,7 @@
 
 Suite collaborative open source, alternative à Microsoft 365 (mail, agenda, contacts, drive, documents, tableur, présentations, visio, chat). **Version cloud (SaaS multi-tenant, freemium) d'abord**, auto-hébergement libre. Licence AGPL-3.0. Développeur unique (Francis), assisté d'agents IA. « NewGate » est un nom de code (D-25).
 
-Stack : TypeScript 6.0 partout (Node ≥ 22.12, cible 24, pnpm, Turborepo, React+Vite, Fastify, Drizzle), PostgreSQL+RLS, Valkey, S3 (SeaweedFS), Keycloak ; puis Collabora (WOPI), Stalwart (JMAP), Matrix, LiveKit.
+Stack : TypeScript 6.0 partout (Node ≥ 22.22, cible 24, pnpm, Turborepo, React+Vite, Fastify, Drizzle), PostgreSQL+RLS, Valkey, S3 (SeaweedFS), Keycloak ; puis Collabora (WOPI), Stalwart (JMAP), Matrix, LiveKit.
 
 ## À lire en début de session
 1. `docs/notes/journal.md` : où on en est, ce qui reste à faire.

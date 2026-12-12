@@ -2,6 +2,8 @@
 // vient toujours d'une identité du compte ; un objet d'un autre compte est introuvable.
 import { randomUUID } from 'node:crypto';
 import {
+  AccountConflictError,
+  AccountDisabledError,
   BlobTooLargeError,
   type MailApi,
   type MailContext,
@@ -32,18 +34,22 @@ import {
   SendLimitReachedError,
 } from '../domain/errors.ts';
 import {
+  isRaster,
   type JmapEmail,
   type JmapMailbox,
   type Locale,
   type Mailbox,
   type MailboxRole,
   type Message,
+  type MessagePart,
   type MessageSummary,
   toMailboxes,
   toMessage,
   toSummary,
 } from '../domain/views.ts';
 import { type Args, createEmailGateway, refusal, succeeded } from '../infra/email-jmap.ts';
+import { createSanitizer, MAX_HTML_BYTES } from '../infra/sanitize.ts';
+import { type ContentGrant, createTicketBox } from '../infra/tickets.ts';
 
 export const EMAIL_MODULE = 'email';
 /** Messages par page de la liste. */
@@ -74,6 +80,33 @@ export interface RefusedRecipient {
   reason: 'unknown' | 'limit';
 }
 
+/** Message tel que l'interface l'affiche : les URL vont vers l'origine de contenu, 5 minutes. */
+export interface MessageView extends Omit<Message, 'attachments'> {
+  /** Version HTML assainie ; null si le message n'en a pas, ou ne peut être montré qu'en texte. */
+  html: {
+    url: string;
+    /** Avec ses images distantes, s'il en cite. */ urlWithImages: string | null;
+  } | null;
+  attachments: (MessagePart & {
+    url: string;
+    /** Image affichable. */ previewUrl: string | null;
+  })[];
+}
+
+export interface ServedHtml {
+  html: string;
+  /** Images distantes permises par ce ticket. */
+  remoteImages: boolean;
+}
+
+export interface ServedAttachment {
+  name: string;
+  type: string;
+  disposition: 'attachment' | 'inline';
+  size: number;
+  body: ReadableStream<Uint8Array>;
+}
+
 export interface EmailApi {
   listMailboxes(ctx: EmailContext): Promise<Mailbox[]>;
   /** Détruit le contenu de la Corbeille ou des Indésirables. */
@@ -82,7 +115,7 @@ export interface EmailApi {
     ctx: EmailContext,
     q: { mailboxId: string; cursor?: string },
   ): Promise<{ items: MessageSummary[]; next: string | null }>;
-  getMessage(ctx: EmailContext, id: string): Promise<Message>;
+  getMessage(ctx: EmailContext, id: string): Promise<MessageView>;
   updateMessage(
     ctx: EmailContext,
     id: string,
@@ -91,9 +124,9 @@ export interface EmailApi {
   /** Vers la Corbeille ; définitif depuis la Corbeille. */
   deleteMessage(ctx: EmailContext, id: string): Promise<void>;
   listIdentities(ctx: EmailContext): Promise<MailIdentity[]>;
-  createDraft(ctx: EmailContext, input: DraftInput): Promise<Message>;
+  createDraft(ctx: EmailContext, input: DraftInput): Promise<MessageView>;
   /** Remplace un brouillon : le nouveau message a un autre identifiant (D-76). */
-  updateDraft(ctx: EmailContext, id: string, input: DraftInput): Promise<Message>;
+  updateDraft(ctx: EmailContext, id: string, input: DraftInput): Promise<MessageView>;
   /** Envoie un brouillon, rangé ensuite dans Envoyés ; rend les destinataires refusés. */
   sendDraft(ctx: EmailContext, id: string): Promise<{ refused: RefusedRecipient[] }>;
   /** Brouillon de réponse prérempli, pas encore enregistré. */
@@ -107,6 +140,11 @@ export interface EmailApi {
     ctx: EmailContext,
     body: ReadableStream<Uint8Array>,
   ): Promise<{ blobId: string }>;
+  /** Version HTML d'un ticket, ou null : ticket périmé, message ou compte disparu. */
+  openHtml(ticket: string): Promise<ServedHtml | null>;
+  openAttachment(ticket: string): Promise<ServedAttachment | null>;
+  /** Arrête le worker d'assainissement. */
+  close(): Promise<void>;
 }
 
 const SUMMARY_PROPERTIES = [
@@ -125,6 +163,7 @@ const MESSAGE_PROPERTIES = [
   'id',
   'mailboxIds',
   'keywords',
+  'preview',
   'from',
   'replyTo',
   'to',
@@ -155,15 +194,27 @@ function decodeCursor(cursor: string): { position: number; last: string } {
   return { position: Number(match[1]), last: match[2] };
 }
 
+/** Images incluses dans un message affiché, en octets, au plus. */
+const MAX_INLINE_BYTES = 10 * 2 ** 20;
+
+const escapeHtml = (text: string) =>
+  text.replace(/[&<>"']/g, (char) => `&#${String(char.charCodeAt(0))};`);
+
 const domainOf = (email: string) => email.slice(email.lastIndexOf('@') + 1);
 
 export function createEmailModule(deps: {
-  mail: Pick<MailApi, 'jmap' | 'uploadBlob' | 'listIdentities'>;
+  mail: Pick<MailApi, 'jmap' | 'uploadBlob' | 'downloadBlob' | 'listIdentities'>;
+  /** Origine de contenu (`hosts.content`), sans barre finale. */
+  contentUrl: string;
+  /** Statut du compte (identity) : revérifié à l'ouverture d'un ticket. */
+  isActive(ctx: MailContext): Promise<boolean>;
   pageSize?: number;
 }): EmailApi {
   const { mail } = deps;
   const pageSize = deps.pageSize ?? PAGE_SIZE;
   const gateway = createEmailGateway(mail);
+  const tickets = createTicketBox();
+  const sanitizer = createSanitizer();
   /** Brouillons en cours d'écriture ou d'envoi dans ce processus (une instance de core, D-51). */
   const busy = new Set<string>();
 
@@ -335,13 +386,124 @@ export function createEmailModule(deps: {
     return threadOf({ ...ownThread(parent), messageId: parent.messageId?.[0] ?? null });
   };
 
-  function toParent(email: JmapEmail): ParentMessage {
-    const { id, from, replyTo, to, cc, subject, date, text, attachments } = toMessage(email);
+  async function toParent(ctx: MailContext, email: JmapEmail): Promise<ParentMessage> {
+    const { id, from, replyTo, to, cc, subject, date, attachments } = toMessage(email);
+    const { text } = (await readable(ctx, email)).message;
     return {
       ...{ id, from, replyTo, to, cc, subject, date, text, attachments },
       ...ownThread(email),
       messageId: email.messageId?.[0] ?? null,
     };
+  }
+
+  /** Version HTML brute d'un message, ses parties à la suite ; null au-delà de 2 Mio. */
+  async function rawHtml(ctx: MailContext, id: string): Promise<string | null> {
+    const result = await gateway.call(ctx, [
+      [
+        'Email/get',
+        {
+          ids: [id],
+          properties: ['htmlBody', 'bodyValues'],
+          fetchHTMLBodyValues: true,
+          maxBodyValueBytes: MAX_HTML_BYTES,
+        },
+        'h',
+      ],
+    ]);
+    const [email] = succeeded(result('h')).list as JmapEmail[];
+    if (email === undefined) throw new NotFoundError();
+    const parts = (email.htmlBody ?? []).map((part) => ({
+      html: part.type?.toLowerCase() === 'text/html',
+      value: email.bodyValues?.[part.partId ?? ''],
+    }));
+    if (parts.some(({ value }) => value?.isTruncated === true)) return null;
+    return parts
+      .map(({ html, value }) =>
+        html
+          ? (value?.value ?? '')
+          : `<div style="white-space:pre-wrap">${escapeHtml(value?.value ?? '')}</div>`,
+      )
+      .join('\n');
+  }
+
+  /** Message et son texte ; pour un message en HTML seul, le texte est tiré du HTML. */
+  async function readable(
+    ctx: MailContext,
+    email: JmapEmail,
+  ): Promise<{ message: Message; html: { remoteImages: boolean } | null }> {
+    const message = toMessage(email);
+    if (!message.hasHtml) return { message, html: null };
+    const raw = await rawHtml(ctx, email.id);
+    const clean =
+      raw === null ? null : await sanitizer.sanitize(raw, { cids: new Map(), remoteImages: false });
+    const html = clean === null || 'textOnly' in clean ? null : clean;
+    if (message.text.trim() !== '') return { message, html };
+    return html === null
+      ? { message: { ...message, text: email.preview ?? '', textTruncated: true }, html }
+      : { message: { ...message, text: html.text }, html };
+  }
+
+  async function view(ctx: MailContext, email: JmapEmail): Promise<MessageView> {
+    const { message, html } = await readable(ctx, email);
+    const base = { tenantId: ctx.tenantId, userId: ctx.userId, messageId: email.id };
+    const htmlUrl = (images: boolean) =>
+      `${deps.contentUrl}/m/${tickets.seal({ ...base, kind: 'html', images })}`;
+    const partUrl = (blobId: string, inline: boolean) =>
+      `${deps.contentUrl}/a/${tickets.seal({ ...base, kind: 'attachment', blobId, inline })}`;
+    return {
+      ...message,
+      html:
+        html === null
+          ? null
+          : { url: htmlUrl(false), urlWithImages: html.remoteImages ? htmlUrl(true) : null },
+      attachments: message.attachments.map((part) => ({
+        ...part,
+        url: partUrl(part.blobId, false),
+        previewUrl: isRaster(part.type) ? partUrl(part.blobId, true) : null,
+      })),
+    };
+  }
+
+  /** Images du message citées par `cid:`, en URL `data:` ; au-delà des bornes, elles manquent. */
+  async function inlineImages(ctx: MailContext, email: JmapEmail): Promise<Map<string, string>> {
+    const images = new Map<string, string>();
+    let budget = MAX_INLINE_BYTES;
+    for (const part of (email.attachments ?? []).slice(0, 100)) {
+      const { cid, blobId, type } = part;
+      const size = part.size ?? Infinity;
+      if (typeof cid !== 'string' || typeof blobId !== 'string' || size > budget) continue;
+      if (!isRaster(type ?? '') || images.has(cid)) continue;
+      budget -= size;
+      const { body } = await mail.downloadBlob(ctx, 'mail', blobId);
+      const bytes = Buffer.from(await new Response(body).arrayBuffer());
+      images.set(cid, `data:${(type ?? '').toLowerCase()};base64,${bytes.toString('base64')}`);
+    }
+    return images;
+  }
+
+  /** Ce que donne un ticket, ou null s'il ne donne plus rien (404 identique dans tous les cas). */
+  async function redeem<K extends ContentGrant['kind'], R>(
+    ticket: string,
+    kind: K,
+    serve: (grant: Extract<ContentGrant, { kind: K }>, email: JmapEmail) => Promise<R | null>,
+  ): Promise<R | null> {
+    const grant = tickets.open(ticket);
+    if (grant?.kind !== kind || !(await deps.isActive(grant))) return null;
+    try {
+      return await serve(
+        grant as Extract<ContentGrant, { kind: K }>,
+        await load(grant, grant.messageId),
+      );
+    } catch (error) {
+      if (
+        error instanceof NotFoundError ||
+        error instanceof AccountDisabledError ||
+        error instanceof AccountConflictError
+      ) {
+        return null;
+      }
+      throw error;
+    }
   }
 
   /** Dépose le message ; rend les destinataires refusés, ou lève si aucun n'est accepté. */
@@ -491,7 +653,7 @@ export function createEmailModule(deps: {
     },
 
     async getMessage(ctx, id) {
-      return toMessage(await load(ctx, id));
+      return view(ctx, await load(ctx, id));
     },
 
     async updateMessage(ctx, id, { seen, mailboxId }) {
@@ -529,7 +691,7 @@ export function createEmailModule(deps: {
         input.inReplyTo === undefined
           ? { inReplyTo: [], references: [] }
           : await parentThread(ctx, input.inReplyTo);
-      return toMessage(await load(ctx, await write(ctx, input, thread)));
+      return view(ctx, await load(ctx, await write(ctx, input, thread)));
     },
 
     async updateDraft(ctx, id, raw) {
@@ -538,7 +700,7 @@ export function createEmailModule(deps: {
         const old = await loadDraft(ctx, id);
         const thread =
           input.inReplyTo === undefined ? ownThread(old) : await parentThread(ctx, input.inReplyTo);
-        return toMessage(await load(ctx, await replace(ctx, old, input, thread)));
+        return view(ctx, await load(ctx, await replace(ctx, old, input, thread)));
       });
     },
 
@@ -575,13 +737,13 @@ export function createEmailModule(deps: {
     },
 
     async prepareReply(ctx, id, opts) {
-      const parent = toParent(await load(ctx, id));
+      const parent = await toParent(ctx, await load(ctx, id));
       const identities = await mail.listIdentities(ctx);
       return replyOf(parent, identities, { ...opts, locale: ctx.locale }).draft;
     },
 
     async prepareForward(ctx, id, opts) {
-      const parent = toParent(await load(ctx, id));
+      const parent = await toParent(ctx, await load(ctx, id));
       const identities = await mail.listIdentities(ctx);
       return forwardOf(parent, identities, { ...opts, locale: ctx.locale });
     },
@@ -601,5 +763,32 @@ export function createEmailModule(deps: {
         throw error instanceof BlobTooLargeError ? new MessageTooLargeError() : error;
       }
     },
+
+    openHtml: (ticket) =>
+      redeem(ticket, 'html', async (grant, email) => {
+        const raw = await rawHtml(grant, email.id);
+        if (raw === null) return null;
+        const cids = /cid:/i.test(raw) ? await inlineImages(grant, email) : new Map();
+        const clean = await sanitizer.sanitize(raw, { cids, remoteImages: grant.images });
+        return 'textOnly' in clean ? null : { html: clean.html, remoteImages: grant.images };
+      }),
+
+    openAttachment: (ticket) =>
+      redeem(ticket, 'attachment', async (grant, email) => {
+        const part = toMessage(email).attachments.find((a) => a.blobId === grant.blobId);
+        if (part === undefined) return null;
+        const inline = grant.inline && isRaster(part.type);
+        const { size, body } = await mail.downloadBlob(grant, 'mail', part.blobId);
+        return {
+          name: part.name,
+          // Le type déclaré par l'expéditeur ne sort que pour une image affichée.
+          type: inline ? part.type.toLowerCase() : 'application/octet-stream',
+          disposition: inline ? ('inline' as const) : ('attachment' as const),
+          size,
+          body,
+        };
+      }),
+
+    close: () => sanitizer.close(),
   };
 }
