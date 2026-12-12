@@ -61,11 +61,13 @@ function nodeAppChecks(image: ImageSpec): CheckResult[] {
 
 /** Jeton de l'origine de l'émetteur dans le modèle de CSP (apps/web/csp.ts). */
 const RUNTIME_ISSUER_TOKEN = '__NEWGATE_OIDC_ORIGIN__';
+const RUNTIME_CONTENT_TOKEN = '__NEWGATE_CONTENT_ORIGIN__';
 
 /** Configuration de test passée au conteneur web (D-50). */
 const WEB_ENV = {
   NEWGATE_OIDC_ISSUER: 'https://auth.example.org/realms/newgate',
   NEWGATE_OIDC_ORIGIN: 'https://auth.example.org',
+  NEWGATE_CONTENT_ORIGIN: 'https://content.example.org',
   NEWGATE_SOURCE_URL: 'https://code.example.org/newgate',
 } as const;
 
@@ -76,7 +78,10 @@ function expectedWebCsp(): string {
     env: { PATH: process.env.PATH ?? '' },
   });
   if (result.status !== 0) throw new Error(`emit-csp.ts a échoué : ${result.stderr}`);
-  return result.stdout.trim().replaceAll(RUNTIME_ISSUER_TOKEN, WEB_ENV.NEWGATE_OIDC_ORIGIN);
+  return result.stdout
+    .trim()
+    .replaceAll(RUNTIME_ISSUER_TOKEN, WEB_ENV.NEWGATE_OIDC_ORIGIN)
+    .replaceAll(RUNTIME_CONTENT_TOKEN, WEB_ENV.NEWGATE_CONTENT_ORIGIN);
 }
 
 async function get(base: string, path: string): Promise<Response> {
@@ -141,6 +146,7 @@ async function webChecks(image: ImageSpec, files: readonly string[]): Promise<Ch
         oidcIssuer: WEB_ENV.NEWGATE_OIDC_ISSUER,
         oidcClientId: 'newgate-web',
         sourceUrl: WEB_ENV.NEWGATE_SOURCE_URL,
+        contentOrigin: WEB_ENV.NEWGATE_CONTENT_ORIGIN,
       }),
       checkStatus('accueil', home.status, 200),
       checkWebHeaders(Object.fromEntries(home.headers), expectedCsp),

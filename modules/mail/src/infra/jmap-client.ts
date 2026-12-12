@@ -2,6 +2,7 @@
 // publiques de la session ; délai par requête ; réponse bornée ; erreurs sans corps de Stalwart.
 import {
   BlobTooLargeError,
+  NotFoundError,
   StalwartResponseTooLargeError,
   StalwartUnavailableError,
 } from '../domain/errors.ts';
@@ -10,6 +11,8 @@ import {
 export const MAX_RESPONSE_BYTES = 5 * 2 ** 20;
 /** Délai par requête (D-60) ; l'import passe 30 s. */
 export const DEFAULT_TIMEOUT_MS = 5_000;
+/** Durée maximale d'un téléchargement, au rythme du client qui le lit. */
+const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 
 export interface JmapSession {
   primaryAccounts: Record<string, string>;
@@ -30,7 +33,10 @@ export interface JmapClient {
     methodCalls: readonly unknown[],
     opts?: JmapCallOptions,
   ): Promise<{ methodResponses: unknown[] }>;
-  /** Envoie un contenu d'au plus `maxBytes` octets (lu en entier avant l'envoi). */
+  /**
+   * Envoie un contenu au fil de sa lecture (D-76) ; au-delà de `maxBytes` octets, l'envoi est
+   * interrompu et Stalwart ne garde rien.
+   */
   upload(
     token: string,
     accountId: string,
@@ -39,6 +45,14 @@ export interface JmapClient {
     maxBytes: number,
     opts?: { timeoutMs?: number },
   ): Promise<{ blobId: string }>;
+  /** Contenu d'un blob, en flux ; NotFoundError s'il n'existe pas ou n'est pas à ce compte. */
+  download(token: string, accountId: string, blobId: string): Promise<JmapBlob>;
+}
+
+export interface JmapBlob {
+  type: string;
+  size: number;
+  body: ReadableStream<Uint8Array>;
 }
 
 /** Garde le chemin d'une URL de Stalwart (publique ou relative) et la pose sur la base interne. */
@@ -75,6 +89,22 @@ async function readLimited(
   return out;
 }
 
+/** Laisse passer au plus `max` octets, puis fait échouer le flux. */
+function limited(max: number, onExceeded: () => void) {
+  let size = 0;
+  return new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      size += chunk.byteLength;
+      if (size <= max) {
+        controller.enqueue(chunk);
+        return;
+      }
+      onExceeded();
+      controller.error(new BlobTooLargeError());
+    },
+  });
+}
+
 export function createJmapClient(opts: { baseUrl: string; fetch?: typeof fetch }): JmapClient {
   const doFetch = opts.fetch ?? fetch;
   const url = (path: string) => internalUrl(path, opts.baseUrl);
@@ -82,7 +112,7 @@ export function createJmapClient(opts: { baseUrl: string; fetch?: typeof fetch }
   async function request(
     target: string,
     token: string,
-    init: { method: string; body?: Uint8Array | string; type?: string },
+    init: { method: string; body?: ReadableStream<Uint8Array> | string; type?: string },
     timeoutMs = DEFAULT_TIMEOUT_MS,
     maxResponseBytes = MAX_RESPONSE_BYTES,
   ): Promise<unknown> {
@@ -96,6 +126,8 @@ export function createJmapClient(opts: { baseUrl: string; fetch?: typeof fetch }
           ...(init.type === undefined ? {} : { 'content-type': init.type }),
         },
         ...(init.body === undefined ? {} : { body: init.body }),
+        // Exigé par fetch pour un corps en flux.
+        ...(typeof init.body === 'object' ? { duplex: 'half' as const } : {}),
         redirect: 'error',
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -150,16 +182,59 @@ export function createJmapClient(opts: { baseUrl: string; fetch?: typeof fetch }
       return { methodResponses: body.methodResponses };
     },
     async upload(token, accountId, body, type, maxBytes, uploadOpts = {}) {
-      const bytes = await readLimited(body, maxBytes, () => new BlobTooLargeError());
-      const result = (await request(
-        url(`/jmap/upload/${encodeURIComponent(accountId)}/`),
-        token,
-        { method: 'POST', type, body: bytes },
-        uploadOpts.timeoutMs,
-      )) as { blobId?: unknown };
+      const limit = { exceeded: false };
+      const source = body.pipeThrough(
+        limited(maxBytes, () => {
+          limit.exceeded = true;
+        }),
+      );
+      let result: { blobId?: unknown };
+      try {
+        result = (await request(
+          url(`/jmap/upload/${encodeURIComponent(accountId)}/`),
+          token,
+          { method: 'POST', type, body: source },
+          uploadOpts.timeoutMs,
+        )) as { blobId?: unknown };
+      } catch (error) {
+        throw limit.exceeded ? new BlobTooLargeError() : error;
+      }
       if (typeof result.blobId !== 'string')
         throw new StalwartUnavailableError('envoi sans blobId');
       return { blobId: result.blobId };
+    },
+    async download(token, accountId, blobId) {
+      // 5 s pour les en-têtes ; le corps suit le rythme du client, sous une durée maximale.
+      const headers = new AbortController();
+      const timer = setTimeout(() => {
+        headers.abort();
+      }, DEFAULT_TIMEOUT_MS);
+      let response: Response;
+      try {
+        response = await doFetch(
+          url(`/jmap/download/${encodeURIComponent(accountId)}/${encodeURIComponent(blobId)}/blob`),
+          {
+            headers: { authorization: `Bearer ${token}` },
+            redirect: 'error',
+            signal: AbortSignal.any([headers.signal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)]),
+          },
+        );
+      } catch (error) {
+        throw new StalwartUnavailableError('requête impossible', { cause: error });
+      } finally {
+        clearTimeout(timer);
+      }
+      const size = Number(response.headers.get('content-length') ?? Number.NaN);
+      if (!response.ok || response.body === null || !Number.isSafeInteger(size)) {
+        await response.body?.cancel();
+        if (response.status === 404) throw new NotFoundError();
+        throw new StalwartUnavailableError(`HTTP ${String(response.status)}`);
+      }
+      return {
+        type: response.headers.get('content-type') ?? 'application/octet-stream',
+        size,
+        body: response.body,
+      };
     },
   };
 }

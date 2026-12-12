@@ -19,6 +19,8 @@ import { composeModules, type CoreModules } from '../src/modules.ts';
 
 const ISSUER = 'https://issuer.test/realms/newgate';
 export const DAV_URL = 'https://dav.example.test';
+export const CONTENT_URL = 'https://content.example.test';
+export const APP_URL = 'https://app.example.test';
 
 export interface Who {
   sub: string;
@@ -38,7 +40,7 @@ export interface Groupware {
   token(who: Who, authAge?: number | null): Promise<string>;
   call(
     who: Who | null,
-    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     url: string,
     opts?: { json?: unknown; authAge?: number | null },
   ): Promise<{
@@ -77,13 +79,17 @@ export async function startGroupware(enabled: readonly string[]): Promise<Groupw
     }),
     startStalwartTestServer({ issuer: stalwartIssuer }),
   ]);
-  const modules = composeModules(enabled, (m) => mdb.open(m), undefined, {
+  const mail = {
     jmapUrl: stalwart.baseUrl,
     issuerUrl: stalwartIssuer.url,
     privateKey: derivedJwk,
     accountDomain: stalwart.technicalDomain,
     davUrl: DAV_URL,
     mailDomains: [],
+  };
+  const modules = composeModules(enabled, (m) => mdb.open(m), undefined, mail, {
+    contentUrl: CONTENT_URL,
+    appUrl: APP_URL,
   });
   const tenancy = modules.tenancy;
   if (tenancy === undefined) throw new Error('tenancy absent');

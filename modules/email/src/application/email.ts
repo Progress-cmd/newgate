@@ -1,0 +1,888 @@
+// Cas d'usage du webmail (D-76) : façade REST sur Stalwart, sans table ni cache. L'en-tête `From`
+// vient toujours d'une identité du compte ; un objet d'un autre compte est introuvable.
+import { randomUUID } from 'node:crypto';
+import {
+  AccountConflictError,
+  AccountDisabledError,
+  BlobTooLargeError,
+  type MailApi,
+  type MailContext,
+  type MailIdentity,
+  MailNotAvailableError,
+  NotFoundError,
+  StalwartResponseTooLargeError,
+  StalwartUnavailableError,
+} from '@newgate/module-mail';
+import {
+  type DraftInput,
+  draftInput,
+  forwardOf,
+  messageId,
+  type ParentMessage,
+  type PreparedDraft,
+  replyOf,
+  type ThreadHeaders,
+  threadOf,
+} from '../domain/compose.ts';
+import {
+  DraftBusyError,
+  ForbiddenSenderError,
+  InvalidCursorError,
+  MailboxNotEmptiableError,
+  MessageTooLargeError,
+  NoRecipientError,
+  NotDraftError,
+  RecipientsRefusedError,
+  SendLimitReachedError,
+} from '../domain/errors.ts';
+import {
+  AUTH_RESULTS,
+  isRaster,
+  type JmapEmail,
+  type JmapMailbox,
+  type Locale,
+  type Mailbox,
+  type MailboxRole,
+  type Message,
+  type MessagePart,
+  type MessageSummary,
+  toMailboxes,
+  toMessage,
+  toSummary,
+} from '../domain/views.ts';
+import { type Args, createEmailGateway, refusal, succeeded } from '../infra/email-jmap.ts';
+import { createGate } from '../infra/gate.ts';
+import { createSanitizer, MAX_HTML_BYTES, type SanitizeOptions } from '../infra/sanitize.ts';
+import { type ContentGrant, createTicketBox } from '../infra/tickets.ts';
+
+export const EMAIL_MODULE = 'email';
+/** Messages par page de la liste. */
+export const PAGE_SIZE = 50;
+/** Texte lu au plus par message. */
+const MAX_TEXT_BYTES = 2 ** 20;
+/** Objets par appel `/set` de Stalwart. */
+const SET_CHUNK = 500;
+/** Délai d'un envoi de pièce jointe, au débit du client. */
+const UPLOAD_TIMEOUT_MS = 5 * 60_000;
+/** Enregistrement et envoi d'un message qui peut peser 50 Mio. */
+const WRITE_OPTIONS = { timeoutMs: 30_000 };
+/** Au-delà, un brouillon est récrit avant l'envoi : sa date est celle de son enregistrement. */
+const STALE_DRAFT_MS = 60_000;
+/** Messages ouverts à la fois dans core : chacun peut tenir une vingtaine de Mio en mémoire. */
+const OPEN_SLOTS = 4;
+/** Ouvertures en cours ou en attente par utilisateur (onglets, message puis son contenu). */
+const OPEN_PER_USER = 8;
+/** Un message que l'assainissement refuse n'est pas rejoué pendant ce temps, ni n'importe combien. */
+const TEXT_ONLY_MS = 5 * 60_000;
+const MAX_TEXT_ONLY = 1_000;
+
+/** Utilisateur authentifié, et ce que la façade doit savoir de lui. */
+export interface EmailContext extends MailContext {
+  /** Nom affiché dans `From`. */
+  displayName: string;
+  locale: Locale;
+  /** Droit d'usage `mailMaxMessageMb`, en octets. */
+  maxMessageBytes: number;
+}
+
+export interface RefusedRecipient {
+  email: string;
+  /** `unknown` : adresse refusée ; `limit` : plafond d'envoi atteint. */
+  reason: 'unknown' | 'limit';
+}
+
+/** Message tel que l'interface l'affiche : les URL vont vers l'origine de contenu, 5 minutes. */
+export interface MessageView extends Omit<Message, 'attachments'> {
+  /** Version HTML assainie ; null si le message n'en a pas, ou ne peut être montré qu'en texte. */
+  html: {
+    url: string;
+    /** Avec ses images distantes, s'il en cite. */ urlWithImages: string | null;
+  } | null;
+  attachments: (MessagePart & {
+    url: string;
+    /** Image affichable. */ previewUrl: string | null;
+  })[];
+}
+
+export interface ServedHtml {
+  html: string;
+  /** Images distantes permises par ce ticket. */
+  remoteImages: boolean;
+}
+
+export interface ServedAttachment {
+  name: string;
+  type: string;
+  disposition: 'attachment' | 'inline';
+  size: number;
+  body: ReadableStream<Uint8Array>;
+}
+
+export interface EmailApi {
+  listMailboxes(ctx: EmailContext): Promise<Mailbox[]>;
+  /** Détruit le contenu de la Corbeille ou des Indésirables. */
+  emptyMailbox(ctx: EmailContext, mailboxId: string): Promise<void>;
+  listMessages(
+    ctx: EmailContext,
+    q: { mailboxId: string; cursor?: string },
+  ): Promise<{ items: MessageSummary[]; next: string | null }>;
+  getMessage(ctx: EmailContext, id: string): Promise<MessageView>;
+  updateMessage(
+    ctx: EmailContext,
+    id: string,
+    changes: { seen?: boolean | undefined; mailboxId?: string | undefined },
+  ): Promise<void>;
+  /** Vers la Corbeille ; définitif depuis la Corbeille. */
+  /** Met à la corbeille ; `permanent` détruit un message qui y est déjà, et lui seul. */
+  deleteMessage(ctx: EmailContext, id: string, opts?: { permanent?: boolean }): Promise<void>;
+  listIdentities(ctx: EmailContext): Promise<MailIdentity[]>;
+  createDraft(ctx: EmailContext, input: DraftInput): Promise<MessageView>;
+  /** Remplace un brouillon : le nouveau message a un autre identifiant (D-76). */
+  updateDraft(ctx: EmailContext, id: string, input: DraftInput): Promise<MessageView>;
+  /** Envoie un brouillon, rangé ensuite dans Envoyés ; rend les destinataires refusés. */
+  sendDraft(ctx: EmailContext, id: string): Promise<{ refused: RefusedRecipient[] }>;
+  /** Brouillon de réponse prérempli, pas encore enregistré. */
+  prepareReply(
+    ctx: EmailContext,
+    id: string,
+    opts: { all: boolean; timeZone: string },
+  ): Promise<PreparedDraft>;
+  prepareForward(ctx: EmailContext, id: string, opts: { timeZone: string }): Promise<PreparedDraft>;
+  uploadAttachment(
+    ctx: EmailContext,
+    body: ReadableStream<Uint8Array>,
+  ): Promise<{ blobId: string }>;
+  /** Version HTML d'un ticket, ou null : ticket périmé, message ou compte disparu. */
+  openHtml(ticket: string): Promise<ServedHtml | null>;
+  openAttachment(ticket: string): Promise<ServedAttachment | null>;
+  /** Arrête le worker d'assainissement. */
+  close(): Promise<void>;
+}
+
+const SUMMARY_PROPERTIES = [
+  'id',
+  'mailboxIds',
+  'keywords',
+  'from',
+  'to',
+  'subject',
+  'preview',
+  'receivedAt',
+  'hasAttachment',
+];
+
+const MESSAGE_PROPERTIES = [
+  'id',
+  'mailboxIds',
+  'keywords',
+  'preview',
+  'from',
+  'replyTo',
+  'to',
+  'cc',
+  'bcc',
+  'subject',
+  'receivedAt',
+  'sentAt',
+  'size',
+  'messageId',
+  'inReplyTo',
+  'references',
+  'textBody',
+  'htmlBody',
+  'attachments',
+  'bodyValues',
+  AUTH_RESULTS,
+];
+
+/** Ce qu'il faut pour ranger un message ou servir ses pièces, sans lire son corps. */
+const LIGHT_PROPERTIES = ['id', 'mailboxIds', 'attachments'];
+
+/** Curseur : position du prochain message et dernier message rendu. */
+const encodeCursor = (position: number, last: string) =>
+  Buffer.from(`${String(position)}:${last}`).toString('base64url');
+
+function decodeCursor(cursor: string): { position: number; last: string } {
+  const match = /^(\d{1,9}):([A-Za-z0-9_-]{1,64})$/.exec(
+    Buffer.from(cursor, 'base64url').toString('utf8'),
+  );
+  if (match?.[1] === undefined || match[2] === undefined) throw new InvalidCursorError();
+  return { position: Number(match[1]), last: match[2] };
+}
+
+/** Images incluses dans un message affiché, en octets, au plus. */
+const MAX_INLINE_BYTES = 10 * 2 ** 20;
+
+const escapeHtml = (text: string) =>
+  text.replace(/[&<>"']/g, (char) => `&#${String(char.charCodeAt(0))};`);
+
+const domainOf = (email: string) => email.slice(email.lastIndexOf('@') + 1);
+
+export function createEmailModule(deps: {
+  mail: Pick<MailApi, 'jmap' | 'uploadBlob' | 'downloadBlob' | 'listIdentities'>;
+  /** Origine de contenu (`hosts.content`), sans barre finale. */
+  contentUrl: string;
+  /** Statut du compte (identity) : revérifié à l'ouverture d'un ticket. */
+  isActive(ctx: MailContext): Promise<boolean>;
+  pageSize?: number;
+}): EmailApi {
+  const { mail } = deps;
+  const pageSize = deps.pageSize ?? PAGE_SIZE;
+  const gateway = createEmailGateway(mail);
+  const tickets = createTicketBox();
+  const sanitizer = createSanitizer();
+  const gate = createGate({ slots: OPEN_SLOTS, perUser: OPEN_PER_USER });
+  /** Ouvre un message reçu, à son tour. */
+  const opening = <T>(ctx: MailContext, task: () => Promise<T>) =>
+    gate.run(`${ctx.tenantId}:${ctx.userId}`, task);
+  /** Messages que l'assainissement a refusés, jusqu'à cette heure. */
+  const textOnly = new Map<string, number>();
+
+  /** Assainit un message ; null : à montrer en texte seul. */
+  async function sanitize(ctx: MailContext, id: string, raw: string, options: SanitizeOptions) {
+    const key = `${ctx.tenantId}:${ctx.userId}:${id}`;
+    if ((textOnly.get(key) ?? 0) > Date.now()) return null;
+    textOnly.delete(key);
+    const clean = await sanitizer.sanitize(raw, options);
+    if (!('textOnly' in clean)) return clean;
+    const [oldest] = textOnly.keys();
+    if (oldest !== undefined && textOnly.size >= MAX_TEXT_ONLY) textOnly.delete(oldest);
+    textOnly.set(key, Date.now() + TEXT_ONLY_MS);
+    return null;
+  }
+  /** Brouillons en cours d'écriture ou d'envoi dans ce processus (une instance de core, D-51). */
+  const busy = new Set<string>();
+
+  async function readMailboxes(ctx: MailContext): Promise<JmapMailbox[]> {
+    const result = await gateway.call(ctx, [['Mailbox/get', { ids: null }, 'm']]);
+    return succeeded(result('m')).list as JmapMailbox[];
+  }
+
+  /** Dossiers du compte ; l'Archive, que Stalwart ne crée pas, est ajoutée à la première visite. */
+  async function mailboxes(ctx: MailContext): Promise<JmapMailbox[]> {
+    const boxes = await readMailboxes(ctx);
+    if (boxes.some((box) => box.role === 'archive')) return boxes;
+    await gateway.call(ctx, [
+      [
+        'Mailbox/set',
+        { create: { a: { name: 'Archive', role: 'archive', isSubscribed: true } } },
+        's',
+      ],
+    ]);
+    return readMailboxes(ctx);
+  }
+
+  async function mailboxWith(ctx: MailContext, role: MailboxRole): Promise<string> {
+    const box = (await readMailboxes(ctx)).find((m) => m.role === role);
+    if (box === undefined) throw new StalwartUnavailableError(`dossier ${role} absent`);
+    return box.id;
+  }
+
+  async function load(
+    ctx: MailContext,
+    rawId: string,
+    opts: { light?: boolean } = {},
+  ): Promise<JmapEmail> {
+    const id = messageId.safeParse(rawId);
+    if (!id.success) throw new NotFoundError();
+    const get = (args: Args) =>
+      gateway.call(ctx, [['Email/get', { ids: [id.data], ...args }, 'g']]);
+    const light = { properties: opts.light === true ? LIGHT_PROPERTIES : MESSAGE_PROPERTIES };
+    const result =
+      opts.light === true
+        ? await get(light)
+        : await get({
+            ...light,
+            fetchTextBodyValues: true,
+            maxBodyValueBytes: MAX_TEXT_BYTES,
+          }).catch((error: unknown) => {
+            // Le plafond de lecture vaut par partie : avec beaucoup de parties, seul l'aperçu reste.
+            if (error instanceof StalwartResponseTooLargeError) return get(light);
+            throw error;
+          });
+    const [email] = succeeded(result('g')).list as JmapEmail[];
+    if (email === undefined) throw new NotFoundError();
+    return email;
+  }
+
+  /** Résumés lus par moitiés tant que la réponse est trop volumineuse. */
+  async function summaries(ctx: MailContext, ids: readonly string[]): Promise<JmapEmail[]> {
+    try {
+      const result = await gateway.call(ctx, [
+        ['Email/get', { ids, properties: SUMMARY_PROPERTIES }, 'g'],
+      ]);
+      // Réduits tout de suite : seules les vues courtes restent en mémoire.
+      return (succeeded(result('g')).list as JmapEmail[]).map((email) => ({
+        ...email,
+        to: (email.to ?? []).slice(0, 100),
+        from: (email.from ?? []).slice(0, 100),
+      }));
+    } catch (error) {
+      if (!(error instanceof StalwartResponseTooLargeError) || ids.length < 2) throw error;
+      const half = Math.ceil(ids.length / 2);
+      const first = await summaries(ctx, ids.slice(0, half));
+      return [...first, ...(await summaries(ctx, ids.slice(half)))];
+    }
+  }
+
+  async function loadDraft(ctx: MailContext, id: string): Promise<JmapEmail> {
+    const email = await load(ctx, id);
+    if (email.keywords?.$draft !== true) throw new NotDraftError();
+    return email;
+  }
+
+  async function update(ctx: MailContext, id: string, patch: Args): Promise<void> {
+    const result = await gateway.call(ctx, [['Email/set', { update: { [id]: patch } }, 'u']]);
+    const refused = refusal(succeeded(result('u')), 'notUpdated', id);
+    if (refused?.type === 'notFound') throw new NotFoundError();
+    if (refused !== undefined) throw new StalwartUnavailableError(`refus ${refused.type}`);
+  }
+
+  async function destroy(ctx: MailContext, ids: string[]): Promise<Args> {
+    const result = await gateway.call(ctx, [['Email/set', { destroy: ids }, 'd']], WRITE_OPTIONS);
+    return succeeded(result('d'));
+  }
+
+  /** Une seule écriture à la fois par brouillon : un double clic n'envoie pas deux messages. */
+  async function exclusively<T>(ctx: MailContext, id: string, task: () => Promise<T>): Promise<T> {
+    const key = `${ctx.userId}:${id}`;
+    if (busy.has(key)) throw new DraftBusyError();
+    busy.add(key);
+    try {
+      return await task();
+    } finally {
+      busy.delete(key);
+    }
+  }
+
+  /** Enregistre un message neuf dans Brouillons ; rien ne reste s'il est trop lourd. */
+  async function write(
+    ctx: EmailContext,
+    input: DraftInput,
+    thread: ThreadHeaders,
+  ): Promise<string> {
+    const identities = await mail.listIdentities(ctx);
+    if (identities.length === 0) throw new MailNotAvailableError();
+    const identity =
+      input.identityId === undefined
+        ? identities[0]
+        : identities.find((i) => i.id === input.identityId);
+    if (identity === undefined) throw new ForbiddenSenderError();
+    const people = (list: DraftInput['to']) =>
+      list.map(({ name, email }) => ({ name: name ?? null, email }));
+    const result = await gateway.call(
+      ctx,
+      [
+        [
+          'Email/set',
+          {
+            create: {
+              d: {
+                mailboxIds: { [await mailboxWith(ctx, 'drafts')]: true },
+                keywords: { $draft: true, $seen: true },
+                from: [{ name: ctx.displayName, email: identity.email }],
+                to: people(input.to),
+                cc: people(input.cc),
+                bcc: people(input.bcc),
+                subject: input.subject,
+                // Sans lui, Stalwart en écrit un au domaine technique des comptes.
+                messageId: [`${randomUUID()}@${domainOf(identity.email)}`],
+                ...(thread.inReplyTo.length === 0 ? {} : { inReplyTo: thread.inReplyTo }),
+                ...(thread.references.length === 0 ? {} : { references: thread.references }),
+                bodyValues: { text: { value: input.text } },
+                textBody: [{ partId: 'text', type: 'text/plain' }],
+                attachments: input.attachments.map(({ blobId, name, type }) => ({
+                  blobId,
+                  name,
+                  // Une pièce n'est jamais une enveloppe MIME que Stalwart irait interpréter.
+                  type: /^(multipart|message)\//i.test(type) ? 'application/octet-stream' : type,
+                  disposition: 'attachment',
+                })),
+              },
+            },
+          },
+          'c',
+        ],
+      ],
+      WRITE_OPTIONS,
+    );
+    const args = succeeded(result('c'));
+    const created = (args.created as Record<string, { id: string; size: number }> | undefined)?.d;
+    if (created === undefined) {
+      const type = refusal(args, 'notCreated', 'd')?.type ?? 'inconnu';
+      // Contenu inexistant ou d'un autre compte : même réponse.
+      if (type === 'blobNotFound') throw new NotFoundError();
+      if (type === 'tooLarge') throw new MessageTooLargeError();
+      throw new StalwartUnavailableError(`brouillon refusé (${type})`);
+    }
+    if (created.size > ctx.maxMessageBytes) {
+      await destroy(ctx, [created.id]);
+      throw new MessageTooLargeError();
+    }
+    return created.id;
+  }
+
+  /** Écrit le nouveau brouillon avant de détruire l'ancien : une panne ne perd rien. */
+  async function replace(
+    ctx: EmailContext,
+    old: JmapEmail,
+    input: DraftInput,
+    thread: ThreadHeaders,
+  ): Promise<string> {
+    const id = await write(ctx, input, thread);
+    if (refusal(await destroy(ctx, [old.id]), 'notDestroyed', old.id) !== undefined) {
+      // L'ancien a disparu entre-temps (autre onglet, autre client) : pas de doublon.
+      await destroy(ctx, [id]);
+      throw new NotFoundError();
+    }
+    return id;
+  }
+
+  const ownThread = (email: JmapEmail): ThreadHeaders => ({
+    inReplyTo: email.inReplyTo ?? [],
+    references: email.references ?? [],
+  });
+
+  const parentThread = async (ctx: MailContext, id: string): Promise<ThreadHeaders> => {
+    const parent = await load(ctx, id);
+    return threadOf({ ...ownThread(parent), messageId: parent.messageId?.[0] ?? null });
+  };
+
+  async function toParent(ctx: MailContext, email: JmapEmail): Promise<ParentMessage> {
+    const { id, from, replyTo, to, cc, subject, date, attachments } = toMessage(email);
+    const { text } = (await readable(ctx, email)).message;
+    return {
+      ...{ id, from, replyTo, to, cc, subject, date, text, attachments },
+      ...ownThread(email),
+      messageId: email.messageId?.[0] ?? null,
+    };
+  }
+
+  /** Version HTML brute d'un message, ses parties à la suite ; null au-delà de 2 Mio. */
+  async function rawHtml(ctx: MailContext, id: string): Promise<string | null> {
+    const result = await gateway
+      .call(ctx, [
+        [
+          'Email/get',
+          {
+            ids: [id],
+            properties: ['htmlBody', 'bodyValues'],
+            fetchHTMLBodyValues: true,
+            maxBodyValueBytes: MAX_HTML_BYTES,
+          },
+          'h',
+        ],
+      ])
+      .catch((error: unknown) => {
+        if (error instanceof StalwartResponseTooLargeError) return null;
+        throw error;
+      });
+    if (result === null) return null;
+    const [email] = succeeded(result('h')).list as JmapEmail[];
+    if (email === undefined) throw new NotFoundError();
+    const parts = (email.htmlBody ?? []).map((part) => ({
+      html: part.type?.toLowerCase() === 'text/html',
+      value: email.bodyValues?.[part.partId ?? ''],
+    }));
+    if (parts.some(({ value }) => value?.isTruncated === true)) return null;
+    return parts
+      .map(({ html, value }) =>
+        html
+          ? (value?.value ?? '')
+          : `<div style="white-space:pre-wrap">${escapeHtml(value?.value ?? '')}</div>`,
+      )
+      .join('\n');
+  }
+
+  /** Message et son texte ; pour un message en HTML seul, le texte est tiré du HTML. */
+  async function readable(
+    ctx: MailContext,
+    email: JmapEmail,
+  ): Promise<{ message: Message; html: { remoteImages: boolean } | null }> {
+    const message = toMessage(email);
+    const raw = message.hasHtml ? await rawHtml(ctx, email.id) : null;
+    const html =
+      raw === null
+        ? null
+        : await sanitize(ctx, email.id, raw, { cids: new Map(), remoteImages: false });
+    if (message.text.trim() !== '') return { message, html };
+    if (html !== null) return { message: { ...message, text: html.text }, html };
+    return message.hasHtml || message.textTruncated
+      ? { message: { ...message, text: email.preview ?? '', textTruncated: true }, html }
+      : { message, html };
+  }
+
+  async function view(ctx: MailContext, email: JmapEmail): Promise<MessageView> {
+    const { message, html } = await readable(ctx, email);
+    const base = { tenantId: ctx.tenantId, userId: ctx.userId, messageId: email.id };
+    const htmlUrl = (images: boolean) =>
+      `${deps.contentUrl}/m/${tickets.seal({ ...base, kind: 'html', images })}`;
+    const partUrl = (blobId: string, inline: boolean) =>
+      `${deps.contentUrl}/a/${tickets.seal({ ...base, kind: 'attachment', blobId, inline })}`;
+    return {
+      ...message,
+      html:
+        html === null
+          ? null
+          : { url: htmlUrl(false), urlWithImages: html.remoteImages ? htmlUrl(true) : null },
+      attachments: message.attachments.map((part) => ({
+        ...part,
+        url: partUrl(part.blobId, false),
+        previewUrl: isRaster(part.type) ? partUrl(part.blobId, true) : null,
+      })),
+    };
+  }
+
+  /** Images du message citées par `cid:`, en URL `data:` ; au-delà des bornes, elles manquent. */
+  async function inlineImages(ctx: MailContext, email: JmapEmail): Promise<Map<string, string>> {
+    const images = new Map<string, string>();
+    let budget = MAX_INLINE_BYTES;
+    for (const part of (email.attachments ?? []).slice(0, 100)) {
+      const { cid, blobId, type } = part;
+      const size = part.size ?? Infinity;
+      if (typeof cid !== 'string' || typeof blobId !== 'string' || size > budget) continue;
+      if (!isRaster(type ?? '') || images.has(cid)) continue;
+      budget -= size;
+      const { body } = await mail.downloadBlob(ctx, 'mail', blobId);
+      const bytes = Buffer.from(await new Response(body).arrayBuffer());
+      images.set(cid, `data:${(type ?? '').toLowerCase()};base64,${bytes.toString('base64')}`);
+    }
+    return images;
+  }
+
+  /** Ce que donne un ticket, ou null s'il ne donne plus rien (404 identique dans tous les cas). */
+  async function redeem<K extends ContentGrant['kind'], R>(
+    ticket: string,
+    kind: K,
+    serve: (grant: Extract<ContentGrant, { kind: K }>, email: JmapEmail) => Promise<R | null>,
+  ): Promise<R | null> {
+    const grant = tickets.open(ticket);
+    if (grant?.kind !== kind || !(await deps.isActive(grant))) return null;
+    try {
+      return await serve(
+        grant as Extract<ContentGrant, { kind: K }>,
+        await load(grant, grant.messageId, { light: true }),
+      );
+    } catch (error) {
+      if (
+        error instanceof NotFoundError ||
+        error instanceof AccountDisabledError ||
+        error instanceof AccountConflictError
+      ) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /** Dépose le message ; rend les destinataires refusés, ou lève si aucun n'est accepté. */
+  async function submit(
+    ctx: EmailContext,
+    emailId: string,
+    identityId: string,
+  ): Promise<RefusedRecipient[]> {
+    const boxes = await readMailboxes(ctx);
+    const boxId = (role: MailboxRole) => {
+      const box = boxes.find((m) => m.role === role);
+      if (box === undefined) throw new StalwartUnavailableError(`dossier ${role} absent`);
+      return box.id;
+    };
+    const [sent, drafts] = [boxId('sent'), boxId('drafts')];
+    const result = await gateway.call(
+      ctx,
+      [
+        [
+          'EmailSubmission/set',
+          {
+            create: { s: { identityId, emailId } },
+            // Dans la même requête : un message parti ne reste jamais un brouillon à renvoyer.
+            onSuccessUpdateEmail: {
+              '#s': {
+                mailboxIds: { [sent]: true },
+                'keywords/$draft': null,
+                'keywords/$seen': true,
+              },
+            },
+          },
+          's',
+        ],
+      ],
+      WRITE_OPTIONS,
+    );
+    const args = succeeded(result('s'));
+    const created = (args.created as Record<string, { id: string }> | undefined)?.s;
+    if (created === undefined) {
+      const type = refusal(args, 'notCreated', 's')?.type ?? 'inconnu';
+      if (type === 'forbiddenFrom') throw new ForbiddenSenderError();
+      // MAIL FROM refusé : aucun envoi permis à ce compte (plafond à zéro, D-78).
+      if (type === 'forbiddenMailFrom' || type === 'forbiddenToSend') {
+        throw new SendLimitReachedError();
+      }
+      if (type === 'noRecipients') throw new NoRecipientError();
+      if (type === 'invalidRecipients' || type === 'tooManyRecipients') {
+        throw new RecipientsRefusedError();
+      }
+      if (type === 'tooLarge') throw new MessageTooLargeError();
+      throw new StalwartUnavailableError(`envoi refusé (${type})`);
+    }
+    // Un destinataire refusé n'est pas un échec de la soumission (fait 21) : lire son état.
+    const readStates = async () => {
+      const status = await gateway.call(ctx, [
+        ['EmailSubmission/get', { ids: [created.id], properties: ['deliveryStatus'] }, 'g'],
+      ]);
+      const [submission] = succeeded(status('g')).list as {
+        deliveryStatus?: Record<string, { delivered?: string; smtpReply?: string }>;
+      }[];
+      return Object.entries(submission?.deliveryStatus ?? {});
+    };
+    // Le message est parti : un état illisible n'est pas un échec, qui ferait envoyer deux fois.
+    const states = await readStates()
+      .catch(readStates)
+      .catch(() => []);
+    const refused = states
+      .filter(([, state]) => state.delivered === 'no')
+      .map(([email, state]): RefusedRecipient => ({
+        email,
+        // 4xx : limite de débit de Stalwart ; 5xx : adresse refusée.
+        reason: /^\s*4\d\d\b/.test(state.smtpReply ?? '') ? 'limit' : 'unknown',
+      }));
+    if (states.length > 0 && refused.length === states.length) {
+      await update(ctx, emailId, { mailboxIds: { [drafts]: true }, 'keywords/$draft': true });
+      throw refused.some((r) => r.reason === 'limit')
+        ? new SendLimitReachedError()
+        : new RecipientsRefusedError();
+    }
+    return refused;
+  }
+
+  return {
+    async listMailboxes(ctx) {
+      return toMailboxes(await mailboxes(ctx), ctx.locale);
+    },
+
+    async emptyMailbox(ctx, mailboxId) {
+      const box = (await readMailboxes(ctx)).find((m) => m.id === mailboxId);
+      if (box === undefined) throw new NotFoundError();
+      if (box.role !== 'trash' && box.role !== 'junk') throw new MailboxNotEmptiableError();
+      for (;;) {
+        const result = await gateway.call(ctx, [
+          ['Email/query', { filter: { inMailbox: box.id }, limit: SET_CHUNK }, 'q'],
+        ]);
+        const ids = succeeded(result('q')).ids as string[];
+        if (ids.length === 0) return;
+        const destroyed = (await destroy(ctx, ids)).destroyed as string[] | null | undefined;
+        // Rien ne part : ne pas tourner sans fin.
+        if ((destroyed ?? []).length === 0) {
+          throw new StalwartUnavailableError('dossier non vidé');
+        }
+      }
+    },
+
+    async listMessages(ctx, { mailboxId, cursor }) {
+      const from = cursor === undefined ? null : decodeCursor(cursor);
+      const box = messageId.safeParse(mailboxId);
+      if (!box.success) throw new NotFoundError();
+      const page = (start: Args, opts = { summaries: true }) =>
+        gateway.call(ctx, [
+          ['Mailbox/get', { ids: [box.data], properties: ['id'] }, 'm'],
+          [
+            'Email/query',
+            {
+              filter: { inMailbox: box.data },
+              sort: [{ property: 'receivedAt', isAscending: false }],
+              limit: pageSize,
+              calculateTotal: true,
+              ...start,
+            },
+            'q',
+          ],
+          ...(opts.summaries
+            ? ([
+                [
+                  'Email/get',
+                  {
+                    '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
+                    properties: SUMMARY_PROPERTIES,
+                  },
+                  'g',
+                ],
+              ] as const)
+            : []),
+        ]);
+      const read = async (opts?: { summaries: boolean }) => {
+        const found = await page(from === null ? {} : { anchor: from.last, anchorOffset: 1 }, opts);
+        return from !== null && found('q').error === 'anchorNotFound'
+          ? // Le repère a quitté le dossier : tout a remonté d'au moins un rang.
+            page({ position: Math.max(0, from.position - 1) }, opts)
+          : found;
+      };
+      // En-têtes démesurés : les messages sont relus par petits groupes, la liste reste lisible.
+      const result = await read().catch((error: unknown) => {
+        if (error instanceof StalwartResponseTooLargeError) return null;
+        throw error;
+      });
+      const listed = result ?? (await read({ summaries: false }));
+      if ((succeeded(listed('m')).list as unknown[]).length === 0) throw new NotFoundError();
+      const query = succeeded(listed('q')) as { ids: string[]; position: number; total: number };
+      const emails =
+        result === null
+          ? await opening(ctx, () => summaries(ctx, query.ids))
+          : (succeeded(result('g')).list as JmapEmail[]);
+      const byId = new Map(emails.map((email) => [email.id, email]));
+      const items = query.ids.flatMap((id) => {
+        const email = byId.get(id);
+        return email === undefined ? [] : [{ ...toSummary(email), mailboxId: box.data }];
+      });
+      const last = query.ids.at(-1);
+      const end = query.position + query.ids.length;
+      return {
+        items,
+        next: last !== undefined && end < query.total ? encodeCursor(end, last) : null,
+      };
+    },
+
+    async getMessage(ctx, id) {
+      return opening(ctx, async () => view(ctx, await load(ctx, id)));
+    },
+
+    async updateMessage(ctx, id, { seen, mailboxId }) {
+      if (!messageId.safeParse(id).success) throw new NotFoundError();
+      if (
+        mailboxId !== undefined &&
+        !(await readMailboxes(ctx)).some((box) => box.id === mailboxId)
+      ) {
+        throw new NotFoundError();
+      }
+      await update(ctx, id, {
+        ...(seen === undefined ? {} : { 'keywords/$seen': seen ? true : null }),
+        ...(mailboxId === undefined ? {} : { mailboxIds: { [mailboxId]: true } }),
+      });
+    },
+
+    async deleteMessage(ctx, id, { permanent = false } = {}) {
+      const email = await load(ctx, id, { light: true });
+      const trash = await mailboxWith(ctx, 'trash');
+      if (email.mailboxIds?.[trash] !== true) {
+        await update(ctx, email.id, { mailboxIds: { [trash]: true } });
+        return;
+      }
+      // Demande répétée : le message est déjà là où on le voulait.
+      if (!permanent) return;
+      const refused = refusal(await destroy(ctx, [email.id]), 'notDestroyed', email.id);
+      if (refused !== undefined) throw new NotFoundError();
+    },
+
+    async listIdentities(ctx) {
+      return (await mail.listIdentities(ctx)).map((i) => ({ ...i, name: ctx.displayName }));
+    },
+
+    async createDraft(ctx, raw) {
+      const input = draftInput.parse(raw);
+      const thread =
+        input.inReplyTo === undefined
+          ? { inReplyTo: [], references: [] }
+          : await parentThread(ctx, input.inReplyTo);
+      return view(ctx, await load(ctx, await write(ctx, input, thread)));
+    },
+
+    async updateDraft(ctx, id, raw) {
+      const input = draftInput.parse(raw);
+      return exclusively(ctx, id, async () => {
+        const old = await loadDraft(ctx, id);
+        const thread =
+          input.inReplyTo === undefined ? ownThread(old) : await parentThread(ctx, input.inReplyTo);
+        return view(ctx, await load(ctx, await replace(ctx, old, input, thread)));
+      });
+    },
+
+    async sendDraft(ctx, id) {
+      return exclusively(ctx, id, async () => {
+        const draft = await loadDraft(ctx, id);
+        const message = toMessage(draft);
+        const [from, ...more] = message.from;
+        const identity =
+          more.length > 0
+            ? undefined
+            : (await mail.listIdentities(ctx)).find(
+                (i) => i.email.toLowerCase() === from?.email.toLowerCase(),
+              );
+        if (identity === undefined) throw new ForbiddenSenderError();
+        if (message.to.length + message.cc.length + message.bcc.length === 0) {
+          throw new NoRecipientError();
+        }
+        // La soumission JMAP ignore la taille permise au compte (fait 31).
+        if ((draft.size ?? Infinity) > ctx.maxMessageBytes) throw new MessageTooLargeError();
+
+        let emailId = draft.id;
+        const stale = Date.now() - Date.parse(message.date) > STALE_DRAFT_MS;
+        // Un brouillon d'un autre client (HTML, adresse inhabituelle) part tel qu'il est.
+        if (stale && !message.hasHtml && !message.textTruncated) {
+          const { to, cc, bcc, subject, text, attachments } = message;
+          const input = draftInput.safeParse({
+            ...{ identityId: identity.id, to, cc, bcc, subject, text, attachments },
+          });
+          if (input.success) emailId = await replace(ctx, draft, input.data, ownThread(draft));
+        }
+        return { refused: await submit(ctx, emailId, identity.id) };
+      });
+    },
+
+    async prepareReply(ctx, id, opts) {
+      const parent = await opening(ctx, async () => toParent(ctx, await load(ctx, id)));
+      const identities = await mail.listIdentities(ctx);
+      return replyOf(parent, identities, { ...opts, locale: ctx.locale }).draft;
+    },
+
+    async prepareForward(ctx, id, opts) {
+      const parent = await opening(ctx, async () => toParent(ctx, await load(ctx, id)));
+      const identities = await mail.listIdentities(ctx);
+      return forwardOf(parent, identities, { ...opts, locale: ctx.locale });
+    },
+
+    async uploadAttachment(ctx, body) {
+      try {
+        // Le type déclaré n'est donné qu'au brouillon : ici, des octets.
+        return await mail.uploadBlob(
+          ctx,
+          'mail',
+          body,
+          'application/octet-stream',
+          ctx.maxMessageBytes,
+          { timeoutMs: UPLOAD_TIMEOUT_MS },
+        );
+      } catch (error) {
+        throw error instanceof BlobTooLargeError ? new MessageTooLargeError() : error;
+      }
+    },
+
+    openHtml: (ticket) =>
+      redeem(ticket, 'html', (grant, email) =>
+        opening(grant, async () => {
+          const raw = await rawHtml(grant, email.id);
+          if (raw === null) return null;
+          const cids = /cid:/i.test(raw) ? await inlineImages(grant, email) : new Map();
+          const options = { cids, remoteImages: grant.images };
+          const clean = await sanitize(grant, email.id, raw, options);
+          return clean === null ? null : { html: clean.html, remoteImages: grant.images };
+        }),
+      ),
+
+    openAttachment: (ticket) =>
+      redeem(ticket, 'attachment', async (grant, email) => {
+        const part = toMessage(email).attachments.find((a) => a.blobId === grant.blobId);
+        if (part === undefined) return null;
+        const inline = grant.inline && isRaster(part.type);
+        const { size, body } = await mail.downloadBlob(grant, 'mail', part.blobId);
+        return {
+          name: part.name,
+          // Le type déclaré par l'expéditeur ne sort que pour une image affichée.
+          type: inline ? part.type.toLowerCase() : 'application/octet-stream',
+          disposition: inline ? ('inline' as const) : ('attachment' as const),
+          size,
+          body,
+        };
+      }),
+
+    close: () => sanitizer.close(),
+  };
+}

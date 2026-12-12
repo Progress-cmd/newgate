@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { contentSecurityPolicy, RUNTIME_ISSUER_ORIGIN } from './csp.ts';
+import { contentSecurityPolicy, RUNTIME_CONTENT_ORIGIN, RUNTIME_ISSUER_ORIGIN } from './csp.ts';
 
 const issuerOrigin = 'https://auth.newgate.localhost';
 
@@ -42,6 +42,20 @@ describe('content security policy', () => {
     expect(strict.get('form-action')).toEqual(["'self'", issuerOrigin]);
   });
 
+  it('lets the messages of the content origin in a frame, and nowhere else (D-77)', () => {
+    const contentOrigin = 'https://content.newgate.localhost';
+    const withContent = directives(
+      contentSecurityPolicy({ mode: 'strict', issuerOrigin, contentOrigin }),
+    );
+    for (const [name, sources] of withContent) {
+      const base = strict.get(name) ?? [];
+      expect(sources, name).toEqual(name === 'frame-src' ? [...base, contentOrigin] : base);
+    }
+    expect(() =>
+      contentSecurityPolicy({ mode: 'strict', issuerOrigin, contentOrigin: 'https://x; a' }),
+    ).toThrow('contentOrigin');
+  });
+
   it('dev CSP adds only what hot reload needs', () => {
     const added: string[] = [];
     for (const [name, sources] of dev) {
@@ -70,8 +84,11 @@ describe('content security policy', () => {
   it('runtime CSP is the strict CSP with a placeholder issuer origin', () => {
     const runtime = contentSecurityPolicy({ mode: 'runtime' });
     expect(runtime).toContain(RUNTIME_ISSUER_ORIGIN);
-    expect(runtime.replaceAll(RUNTIME_ISSUER_ORIGIN, issuerOrigin)).toBe(
-      contentSecurityPolicy({ mode: 'strict', issuerOrigin }),
-    );
+    const contentOrigin = 'https://content.newgate.localhost';
+    expect(
+      runtime
+        .replaceAll(RUNTIME_ISSUER_ORIGIN, issuerOrigin)
+        .replace(RUNTIME_CONTENT_ORIGIN, contentOrigin),
+    ).toBe(contentSecurityPolicy({ mode: 'strict', issuerOrigin, contentOrigin }));
   });
 });

@@ -82,10 +82,10 @@ describe('loadWorkerConfig', () => {
     ).toBeNull();
   });
 
-  it('accepts calendar, which has no table and no outbox (D-58)', () => {
+  it('accepts calendar, contacts and email, which have no table and no outbox (D-58)', () => {
     expect(
       loadWorkerConfig({
-        NEWGATE_MODULES: 'identity,calendar,contacts',
+        NEWGATE_MODULES: 'identity,calendar,contacts,email',
         NEWGATE_RELAY_DATABASE_URL_IDENTITY: 'postgres://ngr_identity:p@db/newgate',
       }).modules,
     ).toEqual(['identity']);

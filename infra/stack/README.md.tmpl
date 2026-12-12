@@ -8,11 +8,11 @@ Suite collaborative NewGate (fichiers, agenda, contacts, puis mail…), instance
 |---|---|
 | `https://{{app}}` | interface (`web`) ; API (`/api/` et `/health/ready` → `core`) |
 | `https://{{auth}}` | Keycloak, realm `newgate` seulement (`/admin` et `/realms/master` ne sont pas routés) |
-| `https://{{dav}}` | CalDAV et CardDAV (Stalwart) : `/dav/cal`, `/dav/card`, `/dav/pal` et `/.well-known/caldav`, `/.well-known/carddav` seulement ; mots de passe d'application créés dans NewGate (Agenda → Synchronisation) |
+| `https://{{dav}}` | CalDAV et CardDAV (Stalwart) : `/dav/cal`, `/dav/card`, `/dav/pal` et `/.well-known/caldav`, `/.well-known/carddav` seulement ; mots de passe d'application créés dans NewGate (Agenda → Synchronisation) |{{contentRow}}
 
-Les trois noms pointent vers ce serveur (enregistrements DNS). `https://{{app}}/.well-known/caldav` et `/.well-known/carddav` redirigent vers `https://{{dav}}`, pour les clients qui cherchent sur l'adresse de l'appli.
+Ces noms pointent vers ce serveur (enregistrements DNS). `https://{{app}}/.well-known/caldav` et `/.well-known/carddav` redirigent vers `https://{{dav}}`, pour les clients qui cherchent sur l'adresse de l'appli.
 
-Entrée Traefik `{{entrypoint}}`, TLS 1.3 (`{{tlsOptions}}`), HSTS. Aucun port publié sur l'hôte. Traefik 3.1 ou plus récent : le routeur de l'API coupe son journal d'accès (`observability.accessLogs`), parce que l'URL d'un téléchargement porte un ticket.
+Entrée Traefik `{{entrypoint}}`, TLS 1.3 (`{{tlsOptions}}`), HSTS. Aucun port publié sur l'hôte. Traefik 3.1 ou plus récent : le routeur de l'API coupe son journal d'accès (`observability.accessLogs`), parce que l'URL d'un téléchargement porte un ticket ; de même pour l'hôte des messages, s'il y en a un.
 
 ## Données
 

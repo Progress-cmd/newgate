@@ -146,10 +146,11 @@ describe('devAppEnv', () => {
   it('points core at the Stalwart, issuer, key and domain of the dev stack', () => {
     const env = devAppEnv();
     expect(env.NEWGATE_MODULES?.split(',')).toEqual(
-      expect.arrayContaining(['mail', 'calendar', 'contacts']),
+      expect.arrayContaining(['mail', 'calendar', 'contacts', 'email']),
     );
     expect(env.NEWGATE_DATABASE_URL_CALENDAR).toBeUndefined();
     expect(env.NEWGATE_DATABASE_URL_CONTACTS).toBeUndefined();
+    expect(env.NEWGATE_DATABASE_URL_EMAIL).toBeUndefined();
     expect(env).toMatchObject({
       NEWGATE_STALWART_JMAP_URL: `http://${DEV_STALWART.httpBind}`,
       NEWGATE_STALWART_ISSUER: DEV_STALWART.issuerUrl,
@@ -191,6 +192,20 @@ describe('Caddyfile', () => {
     const matcher = /@dav path (.+)/.exec(dav)?.[1]?.split(/\s+/) ?? [];
     expect(matcher.sort()).toEqual(DAV_PATHS.map((p) => (p.endsWith('/') ? `${p}*` : p)).sort());
     expect(dav).toMatch(/handle \{\s*respond 404\s*\}/);
+  });
+
+  it('routes only messages and attachments on the content host (D-77)', () => {
+    const content = site('content.newgate.localhost');
+    expect(/@content path (.+)/.exec(content)?.[1]).toBe('/m/* /a/*');
+    expect(content).toMatch(/handle \{\s*respond 404\s*\}/);
+  });
+
+  it('accepts 50 MiB on the attachment upload only, 1 MiB on the rest of the API', () => {
+    const app = site('newgate.localhost');
+    expect(app).toMatch(
+      /handle \/api\/v1\/email\/attachments \{\s*request_body \{\s*max_size 52428800/,
+    );
+    expect(app).toMatch(/handle \/api\/\* \{\s*request_body \{\s*max_size 1048576/);
   });
 
   it('redirects the well-known DAV paths of the app host to the dav host', () => {

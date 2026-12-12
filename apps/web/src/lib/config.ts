@@ -8,6 +8,8 @@ export interface WebConfig {
   oidcClientId: string;
   /** URL du dépôt public du code source (AGPL §13), ou null tant qu'il n'est pas ouvert. */
   sourceUrl: string | null;
+  /** Origine où sont servis les messages (D-77) ; null : cette instance n'a pas de webmail. */
+  contentOrigin: string | null;
 }
 
 const SOURCE = '/config.json';
@@ -35,10 +37,15 @@ export function parseWebConfig(raw: unknown): WebConfig {
     throw new Error(`${SOURCE} : oidcClientId absent`);
   }
   const source = record.sourceUrl;
+  const content = record.contentOrigin;
   return {
     oidcIssuer: httpsUrl(record.oidcIssuer, 'oidcIssuer'),
     oidcClientId: clientId,
     sourceUrl: source === undefined || source === '' ? null : httpsUrl(source, 'sourceUrl'),
+    contentOrigin:
+      content === undefined || content === ''
+        ? null
+        : new URL(httpsUrl(content, 'contentOrigin')).origin,
   };
 }
 

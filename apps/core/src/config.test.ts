@@ -1,3 +1,4 @@
+import { loadEmailConfig } from '@newgate/module-email';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -73,6 +74,7 @@ describe('loadCoreConfig', () => {
       trustedProxies: [],
       logLevel: 'info',
       mail: null,
+      email: null,
       drive: {
         storage: {
           endpoint: 'http://seaweedfs:8333',
@@ -208,14 +210,50 @@ describe('loadCoreConfig', () => {
     };
     const config = loadCoreConfig({
       ...env,
-      NEWGATE_MODULES: 'tenancy,identity,mail,calendar,contacts',
+      NEWGATE_CONTENT_URL: 'https://content.example.org',
+      NEWGATE_APP_URL: 'https://app.example.org/',
+      NEWGATE_MODULES: 'tenancy,identity,mail,calendar,contacts,email',
     });
-    expect(config.modules).toEqual(['tenancy', 'identity', 'mail', 'calendar', 'contacts']);
+    expect(config.modules).toEqual([
+      'tenancy',
+      'identity',
+      'mail',
+      'calendar',
+      'contacts',
+      'email',
+    ]);
+    expect(config.email).toEqual({
+      contentUrl: 'https://content.example.org',
+      appUrl: 'https://app.example.org',
+    });
     expect(Object.keys(config.databaseUrls)).not.toContain('calendar');
     expect(Object.keys(config.databaseUrls)).not.toContain('contacts');
     expect(() => loadCoreConfig({ ...env, NEWGATE_MODULES: 'tenancy,identity,calendar' })).toThrow(
       ConfigError,
     );
+  });
+
+  it('refuses a content origin missing, shared with the app or wider than an origin (D-77)', () => {
+    const issuesOf = (env: Record<string, string>) => {
+      try {
+        loadEmailConfig(env);
+        return [];
+      } catch (error) {
+        return error instanceof ConfigError ? error.issues.map((issue) => issue.key) : [error];
+      }
+    };
+    const NEWGATE_APP_URL = 'https://app.example.org';
+    expect(issuesOf({ NEWGATE_APP_URL })).toEqual(['NEWGATE_CONTENT_URL']);
+    for (const url of [
+      NEWGATE_APP_URL,
+      'http://content.example.org',
+      'https://content.example.org/x',
+      "https://content.example.org; script-src 'unsafe-inline'",
+    ]) {
+      expect(issuesOf({ NEWGATE_APP_URL, NEWGATE_CONTENT_URL: url }), url).toEqual([
+        'NEWGATE_CONTENT_URL',
+      ]);
+    }
   });
 
   it('keeps mail off by default until the production stack runs Stalwart (task 13)', () => {

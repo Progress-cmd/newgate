@@ -6,6 +6,7 @@ hosts:
   app: newgate.example.org # interface et API (/api)
   auth: newgate-auth.example.org # Keycloak
   dav: newgate-dav.example.org # CalDAV et CardDAV (DAVx⁵, Thunderbird, iOS)
+  # content: newgate-content.example.org # messages du webmail, isolés de l'interface (D-77) ; avec mail
 
 traefik:
   network: newgate-proxy # réseau dédié Traefik ↔ NewGate, interne (D-71) : voir docs/ops/instance.md
@@ -28,7 +29,7 @@ trustedProxies:
 uid: 1000 # propriétaire des dossiers de données
 gid: 1000
 
-# Plafonds de mémoire (mem_limit). Valeurs par défaut : web 64m, core 384m, worker 256m,
+# Plafonds de mémoire (mem_limit). Valeurs par défaut : web 64m, core 512m, worker 256m,
 # keycloak 768m, postgres 512m, seaweedfs 512m, stalwart 384m.
 # memory:
 #   keycloak: 1g
@@ -44,6 +45,7 @@ sourceUrl: https://code.example.org/newgate # lien vers le code source (AGPL §1
 # domaine déclaré, unique sur l'instance. Changer de domaine : ajouter le nouveau en principal,
 # garder l'ancien en secondaire le temps de la transition. Retirer toutes les adresses d'un
 # utilisateur : lui laisser une liste vide (`paul: []`), une clé supprimée ne change rien.
+# Demande aussi hosts.content.
 # mail:
 #   domains:
 #     primary: example.org

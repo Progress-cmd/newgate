@@ -62,6 +62,7 @@ base-uri 'none'; form-action 'self' <émetteur>; object-src 'none'
 
 `infra/docker/web.Dockerfile`, `infra/docker/web-entrypoint.sh`, `infra/services/caddy/web.Caddyfile`. Caddy, utilisateur non-root, port 8080, derrière le proxy de bord qui porte le TLS (Traefik pour l'instance personnelle). Contrôlé par `pnpm images:check web` :
 
+- **origine des messages (D-77)** : `NEWGATE_CONTENT_ORIGIN`, facultative, n'est ajoutée qu'à `frame-src` ; sans elle, le modèle de CSP perd son jeton et aucune origine de contenu n'est admise ;
 - **configuration lue au démarrage (D-50)** : `NEWGATE_OIDC_ISSUER`, `NEWGATE_OIDC_ORIGIN`, `NEWGATE_OIDC_CLIENT_ID` (défaut `newgate-web`) et `NEWGATE_SOURCE_URL`. Le script de démarrage les valide par des motifs stricts (origine `https://hôte[:port]` égale à celle de l'émetteur ; ni `;`, ni `*`, ni espace, ni guillemet), écrit `/config.json` dans `/tmp/newgate` et complète le modèle de CSP. Une valeur absente ou invalide arrête le conteneur avant Caddy, avec un message qui nomme la variable. L'image ne contient aucune URL propre à une instance ; elle tourne en `--read-only` avec un `tmpfs` sur `/tmp` ;
 - `/config.json` en `application/json` et `no-store` ; l'interface le lit avant tout rendu, et affiche un écran d'erreur traduit s'il manque ;
 

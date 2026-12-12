@@ -25,7 +25,8 @@ function start(config: WebConfig): void {
     config,
     auth,
     i18n,
-    api: ({ onUnauthenticated }) => createApiClient({ auth, onUnauthenticated }),
+    api: ({ onUnauthenticated }) =>
+      createApiClient({ auth, onUnauthenticated, language: () => i18n.language }),
   });
   root.render(
     <StrictMode>

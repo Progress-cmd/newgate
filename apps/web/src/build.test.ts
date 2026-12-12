@@ -95,7 +95,11 @@ describe('production build', () => {
       const response = await getWithHost(String(url), 'newgate.localhost');
       expect(response.status).toBe(200);
       expect(response.headers['content-security-policy']).toBe(
-        contentSecurityPolicy({ mode: 'strict', issuerOrigin: 'https://auth.newgate.localhost' }),
+        contentSecurityPolicy({
+          mode: 'strict',
+          issuerOrigin: 'https://auth.newgate.localhost',
+          contentOrigin: 'https://content.newgate.localhost',
+        }),
       );
     });
 
@@ -108,6 +112,7 @@ describe('production build', () => {
         oidcIssuer: 'https://auth.newgate.localhost/realms/newgate',
         oidcClientId: 'newgate-web',
         sourceUrl: '',
+        contentOrigin: 'https://content.newgate.localhost',
       });
     });
 

@@ -7,6 +7,7 @@ const config: WebConfig = {
   oidcIssuer: 'https://auth.newgate.localhost/realms/newgate',
   oidcClientId: 'newgate-web',
   sourceUrl: null,
+  contentOrigin: null,
 };
 const ORIGIN = 'https://newgate.localhost';
 const SECRET = 'eyJ-secret-access-token';

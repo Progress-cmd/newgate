@@ -14,7 +14,7 @@ import {
 import { ACCOUNT_PROVISIONED } from '../events.ts';
 import * as accounts from '../infra/accounts.ts';
 import { createPerAccount } from '../infra/per-account.ts';
-import type { JmapCallOptions, JmapClient } from '../infra/jmap-client.ts';
+import type { JmapBlob, JmapCallOptions, JmapClient } from '../infra/jmap-client.ts';
 import type { TokenIssuer } from '../infra/token-issuer.ts';
 
 export const MAIL_MODULE = 'mail';
@@ -55,6 +55,11 @@ export interface MailApi {
     maxBytes: number,
     opts?: { timeoutMs?: number },
   ): Promise<{ blobId: string }>;
+  /**
+   * Contenu d'un blob du compte (message ou pièce jointe), en flux ; NotFoundError s'il n'existe
+   * pas ou appartient à un autre compte. `type` est déclaré par l'expéditeur : jamais de confiance.
+   */
+  downloadBlob(ctx: MailContext, scope: MailScope, blobId: string): Promise<JmapBlob>;
   /** Adresse du serveur DAV et identifiant à saisir dans DAVx⁵ ou Thunderbird. */
   getDavSettings(ctx: MailContext): Promise<{ server: string; username: string }>;
   /**
@@ -178,6 +183,9 @@ export const appPasswordLabel = z
 
 /** Identifiant JMAP d'un objet de Stalwart, tel qu'il peut figurer dans une URL. */
 export const jmapId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+
+/** Identifiant d'un blob : celui d'une partie de message dépasse 64 caractères (RFC 8620 : 255). */
+const jmapBlobId = z.string().regex(/^[A-Za-z0-9_-]{1,255}$/);
 
 /** Portées du jeton qui crée un mot de passe d'application (D-68, D-75). */
 const APP_PASSWORD_SCOPES: MailScope[] = ['security', 'calendars', 'contacts', 'mail'];
@@ -338,6 +346,15 @@ export function createMailModule(deps: {
       const { accountName, accountId } = await ensureAccount(ctx);
       return perAccount.run(accountName, async () =>
         jmap.upload(await tokens.sign(accountName, [scope]), accountId, body, type, maxBytes, opts),
+      );
+    },
+
+    async downloadBlob(ctx, scope, rawId) {
+      const blobId = jmapBlobId.safeParse(rawId);
+      if (!blobId.success) throw new NotFoundError();
+      const { accountName, accountId } = await ensureAccount(ctx);
+      return perAccount.run(accountName, async () =>
+        jmap.download(await tokens.sign(accountName, [scope]), accountId, blobId.data),
       );
     },
 

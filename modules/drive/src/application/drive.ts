@@ -10,6 +10,7 @@ import {
   type TenantId,
 } from '@newgate/platform';
 import { createHash, randomBytes } from 'node:crypto';
+import { contentDisposition } from '@newgate/platform/http';
 import { z } from 'zod';
 import {
   DepthLimitError,
@@ -21,7 +22,6 @@ import {
   TooManyUploadsError,
   UploadNotPendingError,
 } from '../domain/errors.ts';
-import { contentDisposition } from '../domain/content-disposition.ts';
 import { normalizeName, withCopySuffix } from '../domain/names.ts';
 import { effectiveMaxFileBytes, quotaLimitBytes } from '../domain/quota.ts';
 import { parseRange } from '../domain/range.ts';

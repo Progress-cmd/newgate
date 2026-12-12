@@ -58,10 +58,11 @@ Keycloak n'importe `infra/services/keycloak/realm-newgate.json` que si le realm 
 | Valkey | `127.0.0.1:63790` | Cache, files, verrous |
 | SMTP (Mailpit) | `127.0.0.1:1025` | Envoi de courriels de test |
 | CalDAV et CardDAV (Stalwart) | https://dav.newgate.localhost | Clients tiers (Thunderbird, DAVx⁵) avec un mot de passe d'application. Seuls `/dav/cal/`, `/dav/card/`, `/dav/pal/`, `/.well-known/caldav` et `/.well-known/carddav` atteignent Stalwart ; le reste répond 404 (D-63). `https://newgate.localhost/.well-known/caldav` et `carddav` redirigent ici |
+| Messages et pièces jointes du webmail | https://content.newgate.localhost | Origine de contenu (D-77) : `/m/<ticket>` et `/a/<ticket>` seulement, servis par `core` ; le reste répond 404. Ouvrir une fois `https://newgate.localhost` avec la CA de Caddy importée suffit, les deux hôtes ont la même CA |
 | Stalwart, accès direct | `http://127.0.0.1:18090` | Amont de Caddy ; `core` y appelle JMAP avec des jetons dérivés (D-60, D-61) |
 | Émetteur des jetons dérivés | `http://127.0.0.1:18091` | Découverte et JWKS statiques servis par Caddy, lus par Stalwart à son démarrage (D-69) |
 
-`core` et le worker, lancés sur l'hôte, joignent S3 directement par `http://127.0.0.1:18333` (variables `NEWGATE_S3_*` posées par `tools/devstack/dev-env.ts`). La taille maximale d'un fichier téléversé vaut 20 Gio par défaut (`NEWGATE_DRIVE_MAX_UPLOAD_BYTES` pour `core` ; le Caddyfile de dev a la même valeur par défaut) ; les autres routes de l'API acceptent 1 Mio au plus.
+`core` et le worker, lancés sur l'hôte, joignent S3 directement par `http://127.0.0.1:18333` (variables `NEWGATE_S3_*` posées par `tools/devstack/dev-env.ts`). La taille maximale d'un fichier téléversé vaut 20 Gio par défaut (`NEWGATE_DRIVE_MAX_UPLOAD_BYTES` pour `core` ; le Caddyfile de dev a la même valeur par défaut) ; l'envoi d'une pièce jointe de mail (`/api/v1/email/attachments`) accepte 50 Mio, les imports `.ics` et `.vcf` 10 Mio, les autres routes de l'API 1 Mio au plus.
 
 Les ports ne sont ouverts que sur `127.0.0.1`. Il n'y a pas de port 80 : tout passe en HTTPS. Keycloak, Mailpit et SeaweedFS sont aussi publiés en HTTP sur `127.0.0.1:18080`, `:18025` et `:18333` : ce sont les amonts de Caddy. Passer par les URL `https://` ci-dessus, seules connues de Keycloak et des clients OIDC.
 
