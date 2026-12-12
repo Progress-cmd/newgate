@@ -4,6 +4,27 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-12 — Session 18 : mise en service du mail, étapes 1 et 2 (tâche 17)
+
+**Fait** (avec Francis, sur son instance)
+- Étape 1 : instance mise à jour avec le mail, redémarrage complet de la machine, tout revient seul.
+- `deploy.sh` redémarre un Keycloak plus ancien que Postgres (PR #16, fusionnée).
+- Étape 2, réception : DNS du sous-domaine d'essai publié, port 25 redirigé, messages de Gmail reçus et affichés (mise en forme, image, pièce jointe), expéditeur vérifié. Relais refusé aux inconnus.
+
+**Appris**
+- Les entrées mail de Traefik doivent garder leurs vrais ports dans le conteneur : Stalwart reçoit ce numéro et exige une identification hors du 25. Premier message de Gmail refusé (503) pour cette raison.
+- Un contrôle du port 25 qui ne lit que la bannière passe au vert quand aucun message n'entre. Il faut aller jusqu'à `RCPT TO`, pour une adresse à soi et pour une adresse étrangère.
+- Un CNAME sur `hosts.dav` empêche de publier son MX et son TXT.
+
+**Reste**
+- Nom inverse demandé chez le fournisseur d'accès, en cours de création. Aucun envoi vers l'extérieur avant qu'il soit visible.
+- Puis : envois vers Gmail et Outlook (relais si classés en spam), étape 3 (machine éteinte une heure, téléphone, Thunderbird), étape 4 (migration).
+- `docs/ops/mail.md` à écrire. Rétention des sauvegardes (`restic forget`) et copie hors du site avant la migration.
+- Mineur : une image insérée dans le corps apparaît aussi dans la liste des pièces jointes.
+- La répétition ne joue pas la mise à jour d'une instance existante.
+
+---
+
 ## 2026-12-12 — Session 17 : mail à domicile, réseau et sauvegarde (PR D, tâches 15 et 16)
 
 **Fait** (branche `feat/phase-2.2-mise-en-service`, mode « Native », TDD ; rien n'est ouvert sur Internet, l'instance en service n'est pas touchée)

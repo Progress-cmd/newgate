@@ -47,6 +47,7 @@ Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<au
 
    - `asDefault` compte : sans lui, un routeur HTTP d'une autre stack qui ne nomme pas son entrée s'attache à **toutes**, y compris au port 25 ouvert sur Internet.
    - L'adresse Netbird peut manquer quand Docker démarre (agent en conteneur, VPN lent), et Traefik ne démarre alors pas. Parade : `net.ipv4.ip_nonlocal_bind = 1` dans `/etc/sysctl.d/`, qui permet d'écouter sur une adresse pas encore là. Essayer un redémarrage de l'hôte avant d'ouvrir le 25.
+   - Garder ces numéros **dans le conteneur** aussi. Traefik transmet le port de son entrée à Stalwart (PROXY v2) : avec `:8025` publié en 25, Stalwart exige une identification et refuse tout le courrier entrant (`503 5.5.1 You must authenticate first`).
    - `deploy.sh` arrête la stack si 465, 587 ou 993 écoutent sur toutes les adresses de l'hôte.
 4. **`instance.yaml`** : `hosts.mail`, `hosts.content`, `traefik.acmeFile`, section `mail`, et `mailOutSubnet` s'il chevauche un réseau du serveur. Le certificat de Traefik doit couvrir `hosts.mail` et `hosts.dav` (générique du domaine).
 5. Après la copie de la stack et avant `deploy.sh` : `sudo ./mail-host.sh install` (pare-feu et minuterie), puis `sudo ./wal-backup.sh install` (sauvegarde continue, vers le dépôt restic d'une autre machine). README de la stack, section Mail. `deploy.sh` refuse de démarrer sans les deux.
@@ -54,8 +55,8 @@ Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<au
 7. **Contrôles avant d'ouvrir** :
    - `sudo docker exec newgate-stalwart curl -s -m 5 http://1.1.1.1/` échoue ;
    - `openssl s_client -connect <dav>:993 -verify_return_error </dev/null` aboutit par Netbird, et échoue depuis le réseau local ;
-   - `nc <adresse locale du serveur> 25` annonce `hosts.mail`.
-8. **DNS** : publier `dns-records.txt`, avec l'enregistrement A de `hosts.mail` vers l'adresse publique. Pas d'AAAA. Puis le nom inverse, chez le fournisseur d'accès, une fois l'enregistrement A visible.
+   - `nc <adresse locale du serveur> 25` annonce `hosts.mail`, puis, dans la même session : `EHLO test.example.org`, `MAIL FROM:<>` et `RCPT TO:<une de tes adresses>` répondent 250 ; `RCPT TO:<inconnu@example.com>` répond 550 (pas de relais ouvert). La bannière seule ne prouve rien. Finir par `QUIT`, sans `DATA` : rien n'est envoyé.
+8. **DNS** : publier `dns-records.txt`, avec l'enregistrement A de `hosts.mail` vers l'adresse publique. Pas d'AAAA. Si `hosts.dav` est un CNAME, le remplacer par un enregistrement A : un CNAME interdit le MX et le TXT du même nom. Puis le nom inverse, chez le fournisseur d'accès, une fois l'enregistrement A visible.
 9. **Sauvegarde** : `sudo ./wal-backup.sh base` réussit, et `restic snapshots --tag newgate-wal` montre une copie de moins de 10 minutes.
 10. **Box** : rediriger le port 25 TCP, et lui seul, vers le serveur. Depuis l'extérieur (téléphone hors Wi-Fi et hors Netbird), 25 répond, 443, 465, 587 et 993 ne répondent pas.
 
