@@ -69,11 +69,12 @@ describe('monde mail de test', () => {
   it('serves the test zones from CoreDNS, and zones set by the test', async () => {
     const resolver = new Resolver();
     resolver.setServers([`127.0.0.1:${String(world.dns.port)}`]);
+    // Node 24 ajoute `type: 'MX'` à chaque enregistrement, Node 22 non.
     expect(await resolver.resolveMx('externe.test')).toEqual([
-      { exchange: 'mx.externe.internal', priority: 10 },
+      expect.objectContaining({ exchange: 'mx.externe.internal', priority: 10 }),
     ]);
     expect(await resolver.resolveMx('newgate.test')).toEqual([
-      { exchange: 'mx.newgate.internal', priority: 10 },
+      expect.objectContaining({ exchange: 'mx.newgate.internal', priority: 10 }),
     ]);
     await world.dns.set('exemple.test', 'txt 300 IN TXT "v=spf1 -all"');
     expect(await resolver.resolveTxt('txt.exemple.test')).toEqual([['v=spf1 -all']]);
