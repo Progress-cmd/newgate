@@ -20,6 +20,12 @@ export interface StalwartMailValues {
   domains?: readonly string[];
 }
 
+/**
+ * Rotation des clés DKIM : dix ans, donc jamais d'office (90 jours par défaut dans Stalwart). Le DNS
+ * est tenu à la main (dns-records.txt) : une clé tournée seule signerait sans être publiée.
+ */
+export const DKIM_ROTATE_AFTER_MS = 10 * 365 * 24 * 60 * 60 * 1000;
+
 /** Taille maximale d'un message : le plus haut droit d'usage `mailMaxMessageMb` (tâche 8). */
 export const MAIL_MAX_MESSAGE_BYTES = 50 * 1024 * 1024;
 
@@ -93,7 +99,7 @@ function withMail(lines: unknown[], mail: StalwartMailValues): string {
       [`dom-mail-${String(index)}`]: {
         name,
         certificateManagement: { '@type': 'Manual' },
-        dkimManagement: { '@type': 'Automatic' },
+        dkimManagement: { '@type': 'Automatic', rotateAfter: DKIM_ROTATE_AFTER_MS },
         dnsManagement: { '@type': 'Manual' },
       },
     },

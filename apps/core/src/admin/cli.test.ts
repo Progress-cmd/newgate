@@ -2,6 +2,13 @@
 import { describe, expect, it } from 'vitest';
 import { runAdmin } from './cli.ts';
 
+const MAIL_ENV = {
+  NEWGATE_DATABASE_URL_IDENTITY: 'postgres://ng_identity:dev-x@127.0.0.1:1/newgate',
+  NEWGATE_DATABASE_URL_MAIL: 'postgres://ng_mail:dev-x@127.0.0.1:1/newgate',
+  NEWGATE_KEYCLOAK_URL: 'http://127.0.0.1:1',
+  NEWGATE_KEYCLOAK_ADMIN_CLIENT_SECRET: 'dev-admin-client-secret',
+};
+
 function capture() {
   const out: string[] = [];
   const err: string[] = [];
@@ -66,5 +73,32 @@ describe('admin CLI', () => {
     const { io, err } = capture();
     expect(await runAdmin(['verify-storage', '--tenant', 'acme'], {}, io)).toBe(1);
     expect(err.join('\n')).toContain('--tenant');
+  });
+
+  it('reads mail-addresses.json on stdin and refuses an invalid one without quoting it', async () => {
+    const { io, out, err } = capture();
+    const code = await runAdmin(['mail-addresses'], MAIL_ENV, {
+      ...io,
+      stdin: () => Promise.resolve('{"technicalDomain":"pas un nom d’hôte"}'),
+    });
+    expect(code).toBe(1);
+    expect(out).toEqual([]);
+    expect(err.join('\n')).toContain('mail-addresses.json');
+    expect(err.join('\n')).not.toContain('pas un nom');
+  });
+
+  it('prints the DNS records from the addresses file followed by the zones of Stalwart', async () => {
+    const { io, out, err } = capture();
+    const stdin = [
+      { technicalDomain: 'dav.example.org', domains: ['example.org'], addresses: {} },
+      { id: 'b', name: 'example.org', dnsZoneFile: 'example.org. IN MX 10 dav.example.org.\n' },
+    ]
+      .map((l) => JSON.stringify(l))
+      .join('\n');
+    const code = await runAdmin(['mail-dns'], {}, { ...io, stdin: () => Promise.resolve(stdin) });
+    expect(code).toBe(0);
+    expect(out.join('\n')).toContain('example.org. IN MX 10 dav.example.org.');
+    // Clés DKIM créées par une tâche de Stalwart après son démarrage : à relancer, pas une erreur.
+    expect(err.join('\n')).toMatch(/example\.org.*DKIM/);
   });
 });

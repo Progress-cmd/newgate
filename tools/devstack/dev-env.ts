@@ -78,6 +78,7 @@ export function devAppEnv(): Record<string, string> {
     NEWGATE_STALWART_TOKEN_KEY_FILE: STALWART_SIGNING_KEY_FILE,
     NEWGATE_STALWART_ACCOUNT_DOMAIN: 'dav.newgate.localhost',
     NEWGATE_DAV_URL: publicUrl('dav', '/').replace(/\/$/, ''),
+    NEWGATE_MAIL_DOMAINS: 'newgate.localhost',
   };
   for (const module of DEV_MODULES.filter((m) => !WITHOUT_DATABASE.includes(m))) {
     const { password, relayPassword } = modulePasswords(module);

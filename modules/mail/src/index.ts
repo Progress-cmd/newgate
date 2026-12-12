@@ -4,12 +4,14 @@ import { join } from 'node:path';
 
 export {
   createMailModule,
+  isAccountProvisioned,
   MAIL_MODULE,
   type MailAccount,
   type MailApi,
   type AppPassword,
   type CreatedAppPassword,
   type MailContext,
+  type MailIdentity,
 } from './application/mail.ts';
 export { registerMailRoutes, type MailLimits } from './http/routes.ts';
 export {

@@ -129,6 +129,23 @@ dav.newgate.localhost {
 	}
 }
 
+# Autoconfiguration des clients de mail (D-74) : deux chemins, servis par Stalwart ; le reste répond
+# 404 ici. Même liste que AUTOCONFIG_PATHS (tools/devstack/stalwart.ts).
+autoconfig.newgate.localhost {
+	import security_headers
+
+	@autoconfig path /mail/config-v1.1.xml /.well-known/autoconfig/mail/config-v1.1.xml
+	handle @autoconfig {
+		reverse_proxy 127.0.0.1:18090 {
+			header_up X-Forwarded-For 192.0.2.10
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}
+
 # Émetteur des jetons dérivés (D-69) : découverte et JWKS statiques, écrits par
 # tools/devstack/stalwart.ts. En HTTP sur la boucle locale pour Stalwart seul, jamais sur un hôte
 # HTTPS de la pile ; la racine /issuer n'est pas sous /srv, servi par la page d'attente.

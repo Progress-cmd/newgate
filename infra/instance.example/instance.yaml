@@ -42,7 +42,8 @@ sourceUrl: https://code.example.org/newgate # lien vers le code source (AGPL §1
 # Mail (D-72 à D-74), facultatif : sans cette section, Stalwart ne sert que l'agenda et les contacts.
 # Adresses lisibles = alias des comptes, par nom d'utilisateur Keycloak ; chaque adresse sur un
 # domaine déclaré, unique sur l'instance. Changer de domaine : ajouter le nouveau en principal,
-# garder l'ancien en secondaire le temps de la transition.
+# garder l'ancien en secondaire le temps de la transition. Retirer toutes les adresses d'un
+# utilisateur : lui laisser une liste vide (`paul: []`), une clé supprimée ne change rien.
 # mail:
 #   domains:
 #     primary: example.org

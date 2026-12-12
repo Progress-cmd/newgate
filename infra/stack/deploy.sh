@@ -13,6 +13,8 @@ ENV_DIR='__NEWGATE_SECRETS_DIR__'
 PROXY_NETWORK='__NEWGATE_PROXY_NETWORK__'
 # Adresses fixes de Traefik sur ce réseau (trustedProxies, D-71).
 TRAEFIK_IPS='__NEWGATE_TRUSTED_PROXIES__'
+# yes si l'instance a une section mail (D-72 à D-74).
+MAIL='__NEWGATE_MAIL__'
 CREATE="docker network create --internal --subnet <sous-réseau> --ip-range <moitié haute> $PROXY_NETWORK"
 WAIT='--wait --wait-timeout 300'
 
@@ -71,7 +73,9 @@ docker compose --profile admin pull || fail "téléchargement des images en éch
 
 BEFORE=$(mktemp)
 AFTER=$(mktemp)
-trap 'rm -f "$BEFORE" "$AFTER"' EXIT
+ALIASES=$(mktemp)
+ZONES=$(mktemp)
+trap 'rm -f "$BEFORE" "$AFTER" "$ALIASES" "$ZONES"' EXIT
 ports >"$BEFORE" || fail "ss en échec : impossible de relever les ports en écoute"
 
 step "démarrage des bases (postgres, seaweedfs)"
@@ -83,6 +87,16 @@ for command in bootstrap create-bucket migrate; do
   docker compose run --rm admin "$command" ||
     fail "admin $command en échec : aucun autre service n'est démarré"
 done
+
+if [ "$MAIL" = yes ]; then
+  step "adresses mail (D-74)"
+  # Calculées avant d'arrêter Stalwart : un échec ici laisse le mail en service. Keycloak donne le
+  # compte de chaque nom d'utilisateur ; un utilisateur jamais connecté est signalé, sans échec.
+  # shellcheck disable=SC2086
+  docker compose up -d $WAIT keycloak || unhealthy
+  docker compose run --rm -T admin mail-addresses <mail-addresses.json >"$ALIASES" ||
+    fail "admin mail-addresses en échec : plan Stalwart non appliqué"
+fi
 
 step "plan Stalwart (D-66)"
 # Stalwart arrêté, un conteneur jetable en mode récupération (API d'administration sur sa boucle
@@ -100,6 +114,14 @@ docker compose --profile setup up -d $WAIT stalwart-plan || plan_failed
 # shellcheck disable=SC2016
 docker compose --profile setup exec -T stalwart-plan sh -c 'exec stalwart-cli --url http://127.0.0.1:8081 --user admin --password "${STALWART_RECOVERY_ADMIN#admin:}" apply --file /etc/stalwart/plan.ndjson' ||
   plan_failed
+if [ "$MAIL" = yes ]; then
+  # shellcheck disable=SC2016
+  docker compose --profile setup exec -T stalwart-plan sh -c 'exec stalwart-cli --url http://127.0.0.1:8081 --user admin --password "${STALWART_RECOVERY_ADMIN#admin:}" apply --stdin' <"$ALIASES" ||
+    plan_failed
+  # shellcheck disable=SC2016
+  docker compose --profile setup exec -T stalwart-plan sh -c 'exec stalwart-cli --url http://127.0.0.1:8081 --user admin --password "${STALWART_RECOVERY_ADMIN#admin:}" query Domain --fields name,dnsZoneFile --json' >"$ZONES" ||
+    plan_failed
+fi
 docker compose --profile setup rm -sf stalwart-plan || fail "suppression de stalwart-plan en échec"
 unset STALWART_RECOVERY_ADMIN
 
@@ -150,6 +172,13 @@ for id in $(docker compose ps -q); do
     *) stop_and_fail "port publié par le conteneur $id : $bindings ; stack arrêtée" ;;
   esac
 done
+
+if [ "$MAIL" = yes ]; then
+  step "enregistrements DNS du mail (D-74)"
+  cat mail-addresses.json "$ZONES" | docker compose run --rm -T admin mail-dns >dns-records.txt ||
+    fail "admin mail-dns en échec (la stack est démarrée)"
+  echo "À publier : $STACK/dns-records.txt"
+fi
 
 step "déployé : commit $COMMIT"
 echo "À faire : git -C $STACKS add -A && git -C $STACKS commit -m 'newgate : $COMMIT'"

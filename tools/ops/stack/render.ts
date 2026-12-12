@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stringify } from 'yaml';
 import type { Instance } from '../instance.ts';
+import { mailDomains, renderMailAddresses } from './mail-addresses.ts';
 import { traefikLabels } from './profiles/traefik.ts';
 import { internalHost, renderSecretsScript, type SecretFile, secretPath } from './secrets.ts';
 import {
@@ -223,6 +224,7 @@ function composeOf(instance: Instance, release: Release) {
           NEWGATE_STALWART_ISSUER: ISSUER_URL,
           NEWGATE_STALWART_ACCOUNT_DOMAIN: instance.hosts.dav,
           NEWGATE_DAV_URL: `https://${instance.hosts.dav}`,
+          ...(instance.mail ? { NEWGATE_MAIL_DOMAINS: mailDomains(instance).join(',') } : {}),
           ...s3,
         },
         networks: ['db', 'storage', 'proxy', 'groupware'],
@@ -416,7 +418,8 @@ export function renderStack(
   | 'secrets.sh'
   | 'realm-newgate.json'
   | 'stalwart-config.json'
-  | 'stalwart-plan.ndjson',
+  | 'stalwart-plan.ndjson'
+  | 'mail-addresses.json',
   string
 > {
   return {
@@ -425,6 +428,7 @@ export function renderStack(
     'deploy.sh': templates.deploy
       .replaceAll('__NEWGATE_COMMIT__', release.commit)
       .replaceAll('__NEWGATE_SECRETS_DIR__', instance.paths.secretsDir)
+      .replaceAll('__NEWGATE_MAIL__', instance.mail ? 'yes' : 'no')
       .replaceAll('__NEWGATE_PROXY_NETWORK__', instance.traefik.network)
       .replaceAll(
         '__NEWGATE_TRUSTED_PROXIES__',
@@ -434,5 +438,6 @@ export function renderStack(
     'realm-newgate.json': renderRealm(instance, templates),
     'stalwart-config.json': stalwartConfig(),
     'stalwart-plan.ndjson': stalwartPlan(instance),
+    'mail-addresses.json': renderMailAddresses(instance),
   };
 }

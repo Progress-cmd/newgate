@@ -28,7 +28,7 @@ import {
   REALM_ISSUER,
 } from './dev-env.ts';
 import { closeDevAgent, devAgent as httpsAgent, devFetch } from './http.ts';
-import { DEV_STALWART, davProbes, signDerivedToken } from './stalwart.ts';
+import { autoconfigProbes, DEV_STALWART, davProbes, signDerivedToken } from './stalwart.ts';
 
 /** Client réservé au realm de développement (password grant) : n'existe nulle part ailleurs. */
 const DEVTOOLS = { id: 'newgate-devtools', secret: 'dev-devtools-secret' };
@@ -300,6 +300,27 @@ const checks: Check[] = [
         if (status !== probe.expect) {
           wrong.push(`${probe.url} → ${String(status)} (attendu ${String(probe.expect)})`);
         }
+      }
+      if (wrong.length > 0) throw new Error(wrong.join(' ; '));
+    },
+  },
+  {
+    name: 'caddy: autoconfig host serves only the mail client configuration (D-74)',
+    run: async () => {
+      const base = publicUrl('autoconfig', '/').replace(/\/$/, '');
+      const wrong: string[] = [];
+      for (const probe of autoconfigProbes(base)) {
+        const status = await rawStatus(probe.url);
+        if (status !== probe.expect) {
+          wrong.push(`${probe.url} → ${String(status)} (attendu ${String(probe.expect)})`);
+        }
+      }
+      const xml = await getText(
+        `${base}/mail/config-v1.1.xml?emailaddress=alice@newgate.localhost`,
+      );
+      const ports = [...xml.matchAll(/<port>(\d+)<\/port>\s*<socketType>SSL</g)].map((m) => m[1]);
+      if (ports.join() !== '993,465' || !xml.includes('<username>%EMAILADDRESS%</username>')) {
+        wrong.push(`configuration inattendue (ports ${ports.join(', ')})`);
       }
       if (wrong.length > 0) throw new Error(wrong.join(' ; '));
     },

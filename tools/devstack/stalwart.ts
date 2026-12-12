@@ -44,6 +44,15 @@ export const DAV_PATHS = [
   '/.well-known/carddav',
 ] as const;
 
+/**
+ * Autoconfiguration de Thunderbird (D-74) : seuls chemins transmis à Stalwart sur l'hôte
+ * `autoconfig.<domaine>` ; le reste répond 404 au proxy. Même liste pour Traefik (PR D).
+ */
+export const AUTOCONFIG_PATHS = [
+  '/mail/config-v1.1.xml',
+  '/.well-known/autoconfig/mail/config-v1.1.xml',
+] as const;
+
 /** Permissions qui traversent les comptes ou l'annuaire : jamais dans le rôle utilisateur. */
 export const NEVER_GRANTED = [
   'davPrincipalAcl',
@@ -82,6 +91,13 @@ export const DEV_MAIL = {
     imaps: '127.0.0.1:1993',
   },
   relay: { host: '127.0.0.1', port: 1025 },
+  /** Domaine des adresses lisibles ; `autoconfig.newgate.localhost` sert l'autoconfiguration. */
+  domain: 'newgate.localhost',
+  /** Adresses par utilisateur Keycloak de dev, posées par `pnpm dev:mail:addresses`. */
+  addresses: {
+    'alice@acme.test': ['alice@newgate.localhost', 'contact@newgate.localhost'],
+    'bob@globex.test': ['bob@newgate.localhost'],
+  },
 } as const;
 
 /** Relais de tout message non local vers Mailpit. */
@@ -123,7 +139,7 @@ export function devStalwartPlan(): string {
       issuerUrl: DEV_STALWART.issuerUrl,
       technicalDomain: DEV_STALWART.technicalDomain,
       httpBind: DEV_STALWART.httpBind,
-      mail: { binds: DEV_MAIL.binds },
+      mail: { binds: DEV_MAIL.binds, domains: [DEV_MAIL.domain] },
     }).trimEnd(),
     ...devRelayPlan(),
     '',
@@ -196,6 +212,25 @@ export function davProbes(davBase: string, appBase: string): Probe[] {
     { url: `${davBase}/dav/card/`, expect: 401 },
     { url: `${appBase}/.well-known/caldav`, expect: 301 },
     { url: `${appBase}/.well-known/carddav`, expect: 301 },
+  ];
+}
+
+/** Sondes de l'hôte autoconfig : la liste blanche répond, le reste s'arrête au proxy. */
+export function autoconfigProbes(base: string): Probe[] {
+  const blocked = [
+    '/',
+    '/mail/',
+    '/mail/config-v1.1.xml/..%2f..%2fjmap/session',
+    '/jmap/session',
+    '/.well-known/jmap',
+    '/.well-known/autoconfig/',
+    '/dav/cal/',
+    '/admin',
+    '/api/',
+  ];
+  return [
+    ...blocked.map((path) => ({ url: `${base}${path}`, expect: 404 })),
+    ...AUTOCONFIG_PATHS.map((path) => ({ url: `${base}${path}`, expect: 200 })),
   ];
 }
 
@@ -318,8 +353,8 @@ async function waitForHealth(baseUrl: string, timeoutMs: number): Promise<void> 
  * d'administration sur la boucle locale, `stalwart-cli apply` y pousse le plan, puis le conteneur
  * disparaît avec son mot de passe d'administration. Stalwart redémarre ensuite normalement.
  */
-export async function applyPlanAndStart(): Promise<void> {
-  writeFileSync(PLAN_FILE, devStalwartPlan());
+export async function applyPlanAndStart(plan = devStalwartPlan()): Promise<void> {
+  writeFileSync(PLAN_FILE, plan);
   compose('stop', 'stalwart');
   const name = `newgate-dev-stalwart-apply-${String(process.pid)}`;
   const adminPassword = `dev-${randomUUID()}`;

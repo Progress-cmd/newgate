@@ -51,6 +51,7 @@ export async function startMailFixture(): Promise<MailFixture> {
     jmap: createJmapClient({ baseUrl: stalwart.baseUrl }),
     accountDomain: stalwart.technicalDomain,
     davUrl: DAV_URL,
+    mailDomains: ['deux.test', 'un.test'],
   });
   return {
     mdb,

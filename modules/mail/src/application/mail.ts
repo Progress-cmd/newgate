@@ -56,12 +56,23 @@ export interface MailApi {
   ): Promise<{ blobId: string }>;
   /** Adresse du serveur DAV et identifiant à saisir dans DAVx⁵ ou Thunderbird. */
   getDavSettings(ctx: MailContext): Promise<{ server: string; username: string }>;
+  /**
+   * Adresses d'expédition de l'utilisateur, celles du domaine principal d'abord ; jamais l'adresse
+   * technique du compte (D-74). Vide tant qu'aucune adresse lisible ne lui est attribuée.
+   */
+  listIdentities(ctx: MailContext): Promise<MailIdentity[]>;
   /** Mots de passe d'application de l'utilisateur, sans leur secret. */
   listAppPasswords(ctx: MailContext): Promise<AppPassword[]>;
   /** Crée un mot de passe restreint au DAV (D-62) ; le secret n'est rendu qu'ici, une fois. */
   createAppPassword(ctx: MailContext, label: string): Promise<CreatedAppPassword>;
   /** Révoque un mot de passe de l'utilisateur ; NotFoundError s'il n'est pas à lui. */
   revokeAppPassword(ctx: MailContext, id: string): Promise<void>;
+}
+
+export interface MailIdentity {
+  id: string;
+  email: string;
+  name: string;
 }
 
 export interface AppPassword {
@@ -111,6 +122,18 @@ type MethodResponse = [string, Record<string, unknown>, string];
 
 const contextSchema = z.object({ tenantId: z.uuid(), userId: z.uuid() });
 
+/**
+ * Le compte Stalwart de l'utilisateur existe-t-il ? Lecture de la base seule, pour
+ * `admin mail-addresses`, lancé sans Stalwart ni clé de signature.
+ */
+export async function isAccountProvisioned(db: ModuleDatabase, raw: MailContext): Promise<boolean> {
+  const { tenantId, userId } = contextSchema.parse(raw);
+  const row = await db.withTenant(parseTenantId(tenantId), (tx) =>
+    accounts.findAccount(tx, userId.toLowerCase()),
+  );
+  return row !== null && row.stalwartAccountId !== null;
+}
+
 export function createMailModule(deps: {
   db: ModuleDatabase;
   tokens: TokenIssuer;
@@ -119,6 +142,8 @@ export function createMailModule(deps: {
   accountDomain: string;
   /** URL publique de l'hôte DAV (D-63). */
   davUrl: string;
+  /** Domaines des adresses lisibles, le principal d'abord : ordre de `listIdentities` (D-74). */
+  mailDomains?: readonly string[];
   /** Requêtes simultanées par compte : `maxConcurrentRequests` de Stalwart (4 en 1.2.4). */
   maxConcurrentPerAccount?: number;
   /** Attente entre deux essais d'approvisionnement (fait 12), en millisecondes. */
@@ -132,6 +157,13 @@ export function createMailModule(deps: {
     const { tenantId, userId } = contextSchema.parse(ctx);
     return { tenantId: parseTenantId(tenantId), userId: userId.toLowerCase() };
   }
+
+  // Stalwart rend les identités dans l'ordre de leur création : l'ancien domaine resterait en tête.
+  const domains = deps.mailDomains ?? [];
+  const domainRank = (email: string) => {
+    const rank = domains.indexOf(email.slice(email.lastIndexOf('@') + 1));
+    return rank === -1 ? domains.length : rank;
+  };
 
   const nameOf = (userId: string) => `${userId}@${deps.accountDomain}`;
 
@@ -219,6 +251,22 @@ export function createMailModule(deps: {
     async getDavSettings(raw) {
       const { accountName } = await ensureAccount(raw);
       return { server: deps.davUrl, username: accountName };
+    },
+
+    async listIdentities(raw) {
+      const { accountName, accountId } = await ensureAccount(raw);
+      const using = [CAPABILITIES.core, CAPABILITIES.submission];
+      const calls = guardCalls('mail', using, [['Identity/get', { ids: null }, 'i']], accountId);
+      const { methodResponses } = await perAccount.run(accountName, async () =>
+        jmap.call(await tokens.sign(accountName, ['mail']), using, calls),
+      );
+      const [name, result] = (methodResponses[0] ?? []) as Partial<MethodResponse>;
+      if (name !== 'Identity/get') throw new StalwartUnavailableError('identités illisibles');
+      return z
+        .array(z.object({ id: z.string(), email: z.string(), name: z.string() }))
+        .parse(result?.list)
+        .filter((identity) => identity.email !== accountName)
+        .sort((a, b) => domainRank(a.email) - domainRank(b.email));
     },
 
     async listAppPasswords(raw) {

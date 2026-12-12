@@ -3,13 +3,15 @@
 // refuse déjà ces appels (rôle en liste blanche) : la garde est une seconde barrière.
 import { ForbiddenCallError } from './errors.ts';
 
-export const MAIL_SCOPES = ['calendars', 'contacts', 'security'] as const;
+export const MAIL_SCOPES = ['calendars', 'contacts', 'mail', 'security'] as const;
 export type MailScope = (typeof MAIL_SCOPES)[number];
 
 export const CAPABILITIES = {
   core: 'urn:ietf:params:jmap:core',
   calendars: 'urn:ietf:params:jmap:calendars',
   contacts: 'urn:ietf:params:jmap:contacts',
+  mail: 'urn:ietf:params:jmap:mail',
+  submission: 'urn:ietf:params:jmap:submission',
   stalwart: 'urn:stalwart:jmap',
 } as const;
 
@@ -17,6 +19,7 @@ export const CAPABILITIES = {
 export const PRIMARY_CAPABILITY: Readonly<Record<MailScope, string>> = {
   calendars: CAPABILITIES.calendars,
   contacts: CAPABILITIES.contacts,
+  mail: CAPABILITIES.mail,
   security: CAPABILITIES.stalwart,
 };
 
@@ -49,6 +52,11 @@ const RULES: Readonly<Record<MailScope, { using: readonly string[]; methods: rea
         'ContactCard/set',
         'ContactCard/parse',
       ],
+    },
+    // Les identités seulement ; les boîtes et messages viennent avec le webmail.
+    mail: {
+      using: [CAPABILITIES.core, CAPABILITIES.mail, CAPABILITIES.submission],
+      methods: ['Identity/get'],
     },
     security: {
       using: [CAPABILITIES.core, CAPABILITIES.stalwart],

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAIL_PERMISSIONS } from './stalwart-mail.ts';
 import {
+  DKIM_ROTATE_AFTER_MS,
   MAIL_MAX_MESSAGE_BYTES,
   recoveryAdminPassword,
   renderStalwartPlan,
@@ -276,10 +277,13 @@ describe('renderStalwartPlan with mail (D-74, D-75, D-78)', () => {
           name: values.technicalDomain,
           dkimManagement: { '@type': 'Manual' },
         }),
-        expect.objectContaining({ name: 'example.org', dkimManagement: { '@type': 'Automatic' } }),
+        expect.objectContaining({
+          name: 'example.org',
+          dkimManagement: { '@type': 'Automatic', rotateAfter: DKIM_ROTATE_AFTER_MS },
+        }),
         expect.objectContaining({
           name: 'ancien.example.org',
-          dkimManagement: { '@type': 'Automatic' },
+          dkimManagement: { '@type': 'Automatic', rotateAfter: DKIM_ROTATE_AFTER_MS },
         }),
       ]),
     );

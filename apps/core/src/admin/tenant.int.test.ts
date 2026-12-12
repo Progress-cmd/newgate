@@ -26,6 +26,12 @@ function fakeKeycloak(orgs: Record<string, { id: string; members: KeycloakUser[]
       const org = orgs[alias];
       return Promise.resolve(org === undefined ? null : { id: org.id, alias });
     },
+    findUserByUsername: (username) =>
+      Promise.resolve(
+        Object.values(orgs)
+          .flatMap((o) => o.members)
+          .find((m) => m.username === username) ?? null,
+      ),
     members: (orgId) =>
       Promise.resolve(Object.values(orgs).find((o) => o.id === orgId)?.members ?? []),
     updateUser: (user) => {

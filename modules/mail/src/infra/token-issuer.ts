@@ -12,6 +12,7 @@ export const TOKEN_TTL_SECONDS = 60;
 const SCOPE_NAMES: Readonly<Record<MailScope, string>> = {
   calendars: 'urn:ietf:params:oauth:scope:calendars',
   contacts: 'urn:ietf:params:oauth:scope:contacts',
+  mail: 'urn:ietf:params:oauth:scope:mail',
   security: 'urn:stalwart:oauth:scope:security',
 };
 

@@ -23,3 +23,12 @@ export {
   openMailAccount,
   type MailAccount,
 } from './stalwart-mail.ts';
+export {
+  imapCommand,
+  imapQuote,
+  plainAuth,
+  smtpCommand,
+  smtpData,
+  smtpReply,
+  WireClient,
+} from './mail-wire.ts';

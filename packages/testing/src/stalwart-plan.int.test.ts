@@ -7,7 +7,7 @@ import {
   type StalwartTestServer,
 } from './stalwart.ts';
 import { createTestIssuer, type TestIssuer } from './stalwart-issuer.ts';
-import { renderStalwartPlan } from './stalwart-plan.ts';
+import { DKIM_ROTATE_AFTER_MS, renderStalwartPlan } from './stalwart-plan.ts';
 
 /*
  * Contrat du plan mail (tâche 5 du plan 2.2) contre la version épinglée : le plan rendu avec le
@@ -91,7 +91,7 @@ describe('plan mail appliqué à la version épinglée', () => {
     );
   });
 
-  it('creates the mail domain with an automatic DKIM key', async () => {
+  it('creates the mail domain with an automatic DKIM key, never rotated on its own', async () => {
     const domains = await server.withRecovery((admin) =>
       list(admin, 'Domain', ['name', 'dkimManagement']),
     );
@@ -99,7 +99,11 @@ describe('plan mail appliqué à la version épinglée', () => {
       expect.arrayContaining([
         expect.objectContaining({
           name: 'courrier.test',
-          dkimManagement: expect.objectContaining({ '@type': 'Automatic' }) as unknown,
+          // DNS tenu à la main : une clé tournée d'office (90 jours par défaut) ne serait pas publiée.
+          dkimManagement: expect.objectContaining({
+            '@type': 'Automatic',
+            rotateAfter: DKIM_ROTATE_AFTER_MS,
+          }) as unknown,
         }),
       ]),
     );

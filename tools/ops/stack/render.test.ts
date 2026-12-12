@@ -342,6 +342,7 @@ describe('other rendered files', () => {
         'README.md',
         'compose.yaml',
         'deploy.sh',
+        'mail-addresses.json',
         'realm-newgate.json',
         'secrets.sh',
         'stalwart-config.json',

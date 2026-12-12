@@ -24,6 +24,10 @@ case "$*" in
   "compose ps -q") printf 'c1\\nc2\\n' ;;
   "compose ps --format {{.Name}}") printf 'newgate-web\\nnewgate-core\\n' ;;
   "inspect --format"*) case "$*" in *c2) echo "\${FAKE_BINDING:-{\\}}" ;; *) echo '{}' ;; esac ;;
+  "compose run --rm -T admin mail-addresses") echo "stdin-addresses $(cat)" >>"$FAKE_LOG"; echo '{"fake":"aliases"}' ;;
+  *"apply --stdin") echo "stdin-aliases $(cat)" >>"$FAKE_LOG" ;;
+  *"query Domain --fields name,dnsZoneFile --json") echo '{"fake":"zones"}' ;;
+  "compose run --rm -T admin mail-dns") echo "stdin-dns $(cat | tr '\\n' ' ')" >>"$FAKE_LOG"; echo '; enregistrements' ;;
   "compose logs --tail 50 core") echo "journal de core" ;;
   "network inspect --format {{.Internal}}"*) echo "\${FAKE_PROXY_INTERNAL:-true}" ;;
   "network inspect --format {{range"*) printf '%b' "\${FAKE_PROXY_MEMBERS:-traefik 10.213.78.2/24\\nnewgate-web 10.213.78.130/24\\n}" ;;
@@ -52,7 +56,7 @@ if [ "$n" -lt 2 ] || [ -z "\${FAKE_GONE_PORT:-}" ]; then echo "LISTEN 0 4096 0.0
 
 function deploy(
   env: Record<string, string> = {},
-  opts: { keycloakEnv?: string; secretsUnderStacks?: boolean } = {},
+  opts: { keycloakEnv?: string; secretsUnderStacks?: boolean; mail?: boolean } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'ng-deploy-'));
   const stack = join(root, 'stacks', 'newgate');
@@ -70,6 +74,7 @@ function deploy(
     parseInstance({
       ...exampleInstance(),
       paths: { data: join(root, 'data'), secretsDir: secrets },
+      ...(opts.mail === true ? { mail: MAIL } : {}),
     }),
     {
       commit: COMMIT,
@@ -80,6 +85,7 @@ function deploy(
   );
   writeFileSync(join(stack, 'deploy.sh'), files['deploy.sh'], { mode: 0o755 });
   writeFileSync(join(stack, 'compose.yaml'), files['compose.yaml']);
+  writeFileSync(join(stack, 'mail-addresses.json'), files['mail-addresses.json']);
   writeFileSync(join(bin, 'docker'), FAKE_DOCKER);
   writeFileSync(join(bin, 'ss'), FAKE_SS);
   chmodSync(join(bin, 'docker'), 0o755);
@@ -97,8 +103,22 @@ function deploy(
     },
   });
   const calls = readFileSync(log, 'utf8').trim().split('\n');
-  return { ...result, calls, stacks: join(root, 'stacks') };
+  return { ...result, calls, stack, stacks: join(root, 'stacks') };
 }
+
+const MAIL = {
+  domains: { primary: 'example.org', secondary: [] },
+  addresses: { francis: ['francis@example.org'] },
+  outbound: { mode: 'direct' },
+};
+
+const CLI =
+  'docker compose --profile setup exec -T stalwart-plan sh -c exec stalwart-cli --url http://127.0.0.1:8081 --user admin --password "${STALWART_RECOVERY_ADMIN#admin:}"';
+const KEYCLOAK_UP = 'docker compose up -d --wait --wait-timeout 300 keycloak';
+const MAIL_ADDRESSES = 'docker compose run --rm -T admin mail-addresses';
+const ALIASES_APPLY = `${CLI} apply --stdin`;
+const ZONES = `${CLI} query Domain --fields name,dnsZoneFile --json`;
+const MAIL_DNS = 'docker compose run --rm -T admin mail-dns';
 
 const PLAN_APPLY =
   'docker compose --profile setup exec -T stalwart-plan sh -c exec stalwart-cli --url http://127.0.0.1:8081 --user admin --password "${STALWART_RECOVERY_ADMIN#admin:}" apply --file /etc/stalwart/plan.ndjson';
@@ -227,6 +247,57 @@ describe('deploy.sh', () => {
     expect(r.stderr).toContain('plan Stalwart');
     expect(r.calls).toContain('docker compose --profile setup rm -sf stalwart-plan');
     expect(fullUp(r.calls)).toBe(false);
+  });
+
+  it('applies the readable addresses after the plan and before the full start (D-74)', () => {
+    const r = deploy({}, { mail: true });
+    expect(r.status, r.stderr).toBe(0);
+    const order = [
+      'docker compose run --rm admin migrate',
+      KEYCLOAK_UP,
+      MAIL_ADDRESSES,
+      'docker compose stop stalwart',
+      PLAN_APPLY,
+      ALIASES_APPLY,
+      ZONES,
+      'docker compose --profile setup rm -sf stalwart-plan',
+      'docker compose up -d --remove-orphans --wait --wait-timeout 300',
+      PROBE,
+      MAIL_DNS,
+    ];
+    const positions = order.map((c) => r.calls.indexOf(c));
+    expect(
+      positions.every((p) => p >= 0),
+      r.calls.join('\n'),
+    ).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    expect(r.calls.find((c) => c.startsWith('stdin-addresses '))).toContain('francis@example.org');
+    expect(r.calls).toContain('stdin-aliases {"fake":"aliases"}');
+    expect(r.calls.find((c) => c.startsWith('stdin-dns '))).toMatch(
+      /francis@example\.org.*\{"fake":"zones"\}/,
+    );
+    expect(readFileSync(join(r.stack, 'dns-records.txt'), 'utf8')).toBe('; enregistrements\n');
+    expect(r.stdout).toContain('dns-records.txt');
+  });
+
+  it('leaves Stalwart running when the addresses cannot be computed', () => {
+    const r = deploy({ FAKE_FAIL: 'admin mail-addresses' }, { mail: true });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('mail-addresses');
+    expect(r.calls).not.toContain('docker compose stop stalwart');
+  });
+
+  it('starts nothing more and removes the recovery container when the addresses are refused', () => {
+    const r = deploy({ FAKE_FAIL: 'apply --stdin' }, { mail: true });
+    expect(r.status).toBe(1);
+    expect(r.calls).toContain('docker compose --profile setup rm -sf stalwart-plan');
+    expect(fullUp(r.calls)).toBe(false);
+  });
+
+  it('has no mail step without a mail section', () => {
+    const r = deploy();
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.calls.filter((c) => c.includes('mail-'))).toEqual([]);
   });
 
   it('fails when Stalwart refuses the derived tokens of core, naming the way out (D-69)', () => {

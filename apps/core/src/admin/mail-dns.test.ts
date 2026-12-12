@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest';
+import { mailDns } from './mail-dns.ts';
+
+// Forme réelle de `dnsZoneFile` (Stalwart 1.2.4), clés abrégées.
+const zone = (domain: string, dkim = true) =>
+  [
+    ...(dkim
+      ? [
+          `v1-ed25519-20261212._domainkey.${domain}. IN TXT "v=DKIM1; k=ed25519; h=sha256; p=AAA="`,
+          `v1-rsa-20261212._domainkey.${domain}. IN TXT (`,
+          '    "v=DKIM1; k=rsa; h=sha256; p=BBB"',
+          '    "CCC"',
+          ')',
+        ]
+      : []),
+    `${domain}. IN TXT "v=spf1 mx -all"`,
+    `${domain}. IN MX 10 dav.example.org.`,
+    `_dmarc.${domain}. IN TXT "v=DMARC1; p=reject; rua=mailto:postmaster@${domain}"`,
+    `_caldavs._tcp.${domain}. IN SRV 0 1 443 dav.example.org.`,
+    `_imaps._tcp.${domain}. IN SRV 0 1 993 dav.example.org.`,
+    `_jmap._tcp.${domain}. IN SRV 0 1 443 dav.example.org.`,
+    `_pop3s._tcp.${domain}. IN SRV 0 1 995 dav.example.org.`,
+    `_submissions._tcp.${domain}. IN SRV 0 1 465 dav.example.org.`,
+    `mta-sts.${domain}. IN CNAME dav.example.org.`,
+    `_mta-sts.${domain}. IN TXT "v=STSv1; id=1"`,
+    `_smtp._tls.${domain}. IN TXT "v=TLSRPTv1; rua=mailto:postmaster@${domain}"`,
+    `ua-auto-config.${domain}. IN CNAME dav.example.org.`,
+    `_ua-auto-config.${domain}. IN TXT "v=UAAC1; a=sha256; d=x"`,
+    `autoconfig.${domain}. IN CNAME dav.example.org.`,
+    `autodiscover.${domain}. IN CNAME dav.example.org.`,
+    '',
+  ].join('\n');
+
+const input = { technicalDomain: 'dav.example.org', domains: ['example.org', 'ancien.example'] };
+const zones = [
+  { name: 'ancien.example', dnsZoneFile: zone('ancien.example') },
+  { name: 'retire.example', dnsZoneFile: zone('retire.example') },
+  { name: 'dav.example.org', dnsZoneFile: zone('dav.example.org', false) },
+  { name: 'example.org', dnsZoneFile: zone('example.org') },
+];
+
+const records = (text: string) =>
+  text
+    .split('\n')
+    .filter((l) => l.trim() !== '' && !l.startsWith(';'))
+    .join('\n');
+
+describe('mailDns', () => {
+  it('lists the records of each declared domain, the primary one first, and no other domain', () => {
+    const { text, pending } = mailDns(input, zones);
+    expect(pending).toEqual([]);
+    expect(text).toContain('example.org. IN MX 10 dav.example.org.');
+    expect(text).toContain('example.org. IN TXT "v=spf1 mx -all"');
+    expect(text).toContain('_mta-sts.example.org. IN TXT "v=STSv1; id=1"');
+    expect(text).toContain('_smtp._tls.example.org. IN TXT');
+    expect(text).toContain('autoconfig.example.org. IN CNAME dav.example.org.');
+    expect(text.indexOf('; example.org')).toBeLessThan(text.indexOf('; ancien.example'));
+    expect(text).not.toContain('retire.example');
+  });
+
+  it('keeps a key split over several lines whole', () => {
+    expect(mailDns(input, zones).text).toContain(
+      [
+        'v1-rsa-20261212._domainkey.example.org. IN TXT (',
+        '    "v=DKIM1; k=rsa; h=sha256; p=BBB"',
+        '    "CCC"',
+        ')',
+      ].join('\n'),
+    );
+  });
+
+  it('never advertises a service NewGate does not open', () => {
+    expect(records(mailDns(input, zones).text)).not.toMatch(
+      /_jmap|_pop3s|autodiscover|ua-auto-config/,
+    );
+  });
+
+  it('starts DMARC at p=none, to be tightened once the reports are clean', () => {
+    const { text } = mailDns(input, zones);
+    expect(text).toContain('_dmarc.example.org. IN TXT "v=DMARC1; p=none; rua=');
+    expect(text).not.toContain('_dmarc.example.org. IN TXT "v=DMARC1; p=reject');
+  });
+
+  it('gives the technical domain a null MX (RFC 7505), the SPF of its bounces, and the PTR to ask for', () => {
+    const { text } = mailDns(input, zones);
+    expect(text).toContain('dav.example.org. IN MX 0 .');
+    expect(text).toContain('dav.example.org. IN TXT "v=spf1 a -all"');
+    expect(text).not.toContain('dav.example.org. IN MX 10');
+    expect(text).toMatch(/^; PTR .* dav\.example\.org\.$/m);
+  });
+
+  it('reports a domain whose DKIM keys are not created yet, or that Stalwart does not know', () => {
+    const { pending } = mailDns(input, [
+      { name: 'example.org', dnsZoneFile: zone('example.org', false) },
+    ]);
+    expect(pending).toEqual(['example.org', 'ancien.example']);
+  });
+
+  it('waits for both keys: the RSA one takes longer to create than the Ed25519 one', () => {
+    const onlyEd25519 = zone('example.org', false).concat(
+      'v1-ed25519-20261212._domainkey.example.org. IN TXT "v=DKIM1; k=ed25519; h=sha256; p=AAA="\n',
+    );
+    const { pending } = mailDns({ ...input, domains: ['example.org'] }, [
+      { name: 'example.org', dnsZoneFile: onlyEd25519 },
+    ]);
+    expect(pending).toEqual(['example.org']);
+  });
+});

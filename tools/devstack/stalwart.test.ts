@@ -7,7 +7,9 @@ import { PUBLISHED_STALWART_IMAGE } from '@newgate/testing';
 import { parse } from 'yaml';
 import { devAppEnv, ROOT } from './dev-env.ts';
 import {
+  AUTOCONFIG_PATHS,
   DAV_PATHS,
+  DEV_MAIL,
   DEV_STALWART,
   SIGNING_KEY_FILE,
   davProbes,
@@ -241,5 +243,33 @@ describe('davProbes', () => {
     expect(
       probes.find((p) => p.url === 'https://newgate.localhost/.well-known/caldav')?.expect,
     ).toBe(301);
+  });
+});
+
+describe('autoconfig host (D-74)', () => {
+  it('forwards exactly AUTOCONFIG_PATHS to Stalwart, everything else answers 404', () => {
+    const caddyfile = readFileSync(
+      join(import.meta.dirname, '..', '..', 'infra', 'services', 'caddy', 'Caddyfile'),
+      'utf8',
+    );
+    const site = /^autoconfig\.newgate\.localhost \{\n([\s\S]*?)^\}/m.exec(caddyfile)?.[1] ?? '';
+    expect(/@autoconfig path (.+)/.exec(site)?.[1]?.split(' ')).toEqual([...AUTOCONFIG_PATHS]);
+    expect(site).toMatch(/handle \{\s+respond 404\s+\}/);
+  });
+
+  it('advertises only the services NewGate opens: no POP3, JMAP nor WebDAV files', () => {
+    expect(Object.keys(bodies('SystemSettings')[0]?.services as object)).toEqual([
+      'caldav',
+      'carddav',
+      'imap',
+      'smtp',
+    ]);
+  });
+
+  it('declares every dev address on the dev mail domain', () => {
+    for (const address of Object.values(DEV_MAIL.addresses).flat()) {
+      expect(address.endsWith(`@${DEV_MAIL.domain}`)).toBe(true);
+    }
+    expect(bodies('Domain').map((d) => d.name)).toContain(DEV_MAIL.domain);
   });
 });
