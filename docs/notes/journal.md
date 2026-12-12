@@ -29,7 +29,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 **Reste**
 - Francis ouvre la PR B ; CI verte (`check`, `e2e`, `images`, `restore`, `mail`) ; fusion.
-- Recette Thunderbird sur la pile de dev (grille de `docs/compat/mail.md`), à la main.
+- Thunderbird : connexion mail, agenda et contacts faite sur la pile de dev ; finir la grille de `docs/compat/mail.md` (envoi, réception, dossiers, révocation).
+- Serveur disponible : un ordinateur chez Francis, pas un VPS. D-72 (VPS, IPv4 fixe, PTR, port 25) est à amender par une nouvelle décision avant la PR D.
 - PR C : webmail (tâches 11 à 14). PR D : mise en service, attend le serveur ; la livraison vers une adresse privée n'est pas bloquée avant elle (M7).
 - Recette sur téléphone de la 2.1, une fois le serveur en place.
 
