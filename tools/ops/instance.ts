@@ -28,6 +28,27 @@ export type Service = (typeof SERVICES)[number];
  */
 export const DEFAULT_GROUPWARE_SUBNET = '10.213.66.0/28';
 
+/** Sous-réseau de mail-out (D-73) : Unbound en .2, Stalwart en .3, filtrés sur l'hôte. */
+export const DEFAULT_MAIL_OUT_SUBNET = '10.213.79.0/28';
+
+/** Entrées TCP de Traefik, une par port du mail : smtp publique, les autres privées (D-82). */
+export const DEFAULT_MAIL_ENTRYPOINTS = {
+  smtp: 'smtp',
+  submissions: 'submissions',
+  submission: 'submission',
+  imaps: 'imaps',
+};
+export type MailEntrypoint = keyof typeof DEFAULT_MAIL_ENTRYPOINTS;
+
+/** Bloc aligné sur son masque, d'au plus /29 : la passerelle, Unbound et Stalwart y tiennent. */
+function isSmallSubnet(cidr: string): boolean {
+  const [ip = '', bits = ''] = cidr.split('/');
+  const prefix = Number(bits);
+  if (prefix < 16 || prefix > 29) return false;
+  const value = ip.split('.').reduce((sum, byte) => sum * 256 + Number(byte), 0);
+  return value % 2 ** (32 - prefix) === 0;
+}
+
 export const DEFAULT_MEMORY: Record<Service, string> = {
   web: '64m',
   // Dont 192 Mio au plus pour l'assainissement des messages (D-77), dans un fil à part.
@@ -71,6 +92,7 @@ const absolute = z
     isSafeAbsolute,
     'chemin absolu normalisé attendu (lettres, chiffres, . _ - / ; ni /, ni .., ni / final)',
   );
+const entrypoint = z.string().regex(NAME, 'nom d’entrée Traefik attendu');
 const memory = z.string().regex(MEMORY, 'taille Docker attendue (ex. 384m, 1g)');
 
 const EMAIL = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}@[^@]+$/;
@@ -113,7 +135,14 @@ const schema = z
     // dav : CalDAV et CardDAV (D-63), sur leur propre hôte, distinct de l'appli et de Keycloak.
     hosts: z
       // content : messages et pièces jointes (D-77), exigé avec la section mail.
-      .strictObject({ app: host, auth: host, dav: host, content: host.optional() })
+      // mail : nom public du serveur (MX, PTR, EHLO, D-82), exigé de même.
+      .strictObject({
+        app: host,
+        auth: host,
+        dav: host,
+        content: host.optional(),
+        mail: host.optional(),
+      })
       .refine((h) => h.dav !== h.app && h.dav !== h.auth, {
         path: ['dav'],
         error: 'hôte distinct de app et de auth attendu',
@@ -121,14 +150,33 @@ const schema = z
       .refine((h) => h.content === undefined || ![h.app, h.auth, h.dav].includes(h.content), {
         path: ['content'],
         error: 'hôte distinct de app, de auth et de dav attendu',
+      })
+      .refine((h) => h.mail === undefined || ![h.app, h.auth, h.dav, h.content].includes(h.mail), {
+        path: ['mail'],
+        error: 'nom public distinct des autres hôtes attendu',
       }),
-    traefik: z.strictObject({
-      network: z.string().regex(NAME, 'nom de réseau Docker attendu'),
-      entrypoint: z.string().regex(NAME, 'nom d’entrée Traefik attendu'),
-      // Option TLS de Traefik qui impose TLS 1.3 (critère de la 1.2) : obligatoire.
-      tlsOptions: z.string().regex(NAME, 'nom d’option TLS Traefik attendu (TLS 1.3)'),
-      hstsSeconds: z.number().int().min(86_400, 'au moins un jour (86400)'),
-    }),
+    traefik: z
+      .strictObject({
+        network: z.string().regex(NAME, 'nom de réseau Docker attendu'),
+        entrypoint,
+        // Option TLS de Traefik qui impose TLS 1.3 (critère de la 1.2) : obligatoire.
+        tlsOptions: z.string().regex(NAME, 'nom d’option TLS Traefik attendu (TLS 1.3)'),
+        hstsSeconds: z.number().int().min(86_400, 'au moins un jour (86400)'),
+        mailEntrypoints: z
+          .strictObject({
+            smtp: entrypoint.default(DEFAULT_MAIL_ENTRYPOINTS.smtp),
+            submissions: entrypoint.default(DEFAULT_MAIL_ENTRYPOINTS.submissions),
+            submission: entrypoint.default(DEFAULT_MAIL_ENTRYPOINTS.submission),
+            imaps: entrypoint.default(DEFAULT_MAIL_ENTRYPOINTS.imaps),
+          })
+          .default(DEFAULT_MAIL_ENTRYPOINTS),
+        // Certificats de Traefik (stockage ACME), d'où mail-cert.sh exporte celui de Stalwart (D-82).
+        acmeFile: absolute.optional(),
+      })
+      .refine((t) => new Set([t.entrypoint, ...Object.values(t.mailEntrypoints)]).size === 5, {
+        path: ['mailEntrypoints'],
+        error: 'entrées Traefik distinctes attendues',
+      }),
     paths: z
       .strictObject({ data: absolute, secretsDir: absolute })
       .refine((p) => !isInside(p.secretsDir, p.data) && !isInside(p.data, p.secretsDir), {
@@ -150,6 +198,13 @@ const schema = z
       .string()
       .refine(isPrivateIpv4Cidr, 'bloc CIDR privé (RFC 1918) d’au plus /8 attendu')
       .default(DEFAULT_GROUPWARE_SUBNET),
+    mailOutSubnet: z
+      .string()
+      .refine(
+        (cidr) => isPrivateIpv4Cidr(cidr) && isSmallSubnet(cidr),
+        'bloc CIDR privé (RFC 1918) de /16 à /29, aligné sur son masque, attendu',
+      )
+      .default(DEFAULT_MAIL_OUT_SUBNET),
     uid: z.number().int().min(1, 'utilisateur non-root attendu'),
     gid: z.number().int().min(1, 'groupe non-root attendu'),
     memory: z
@@ -175,12 +230,33 @@ const schema = z
   })
   .superRefine((instance, ctx) => {
     const mail = instance.mail;
+    if (instance.mailOutSubnet === instance.groupwareSubnet) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['mailOutSubnet'],
+        message: 'sous-réseau distinct de groupwareSubnet attendu',
+      });
+    }
     if (!mail) return;
     if (instance.hosts.content === undefined) {
       ctx.addIssue({
         code: 'custom',
         path: ['hosts', 'content'],
         message: 'hôte des messages attendu avec la section mail (D-77)',
+      });
+    }
+    if (instance.hosts.mail === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['hosts', 'mail'],
+        message: 'nom public du serveur de mail (MX) attendu avec la section mail (D-82)',
+      });
+    }
+    if (instance.traefik.acmeFile === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['traefik', 'acmeFile'],
+        message: 'stockage ACME de Traefik attendu avec la section mail (D-82)',
       });
     }
     const technical = instance.hosts.dav;
@@ -222,11 +298,25 @@ const schema = z
 
 export interface Instance {
   profile: (typeof PROFILES)[number];
-  hosts: { app: string; auth: string; dav: string; content?: string | undefined };
-  traefik: { network: string; entrypoint: string; tlsOptions: string; hstsSeconds: number };
+  hosts: {
+    app: string;
+    auth: string;
+    dav: string;
+    content?: string | undefined;
+    mail?: string | undefined;
+  };
+  traefik: {
+    network: string;
+    entrypoint: string;
+    tlsOptions: string;
+    hstsSeconds: number;
+    mailEntrypoints: Record<MailEntrypoint, string>;
+    acmeFile?: string | undefined;
+  };
   paths: { data: string; secretsDir: string };
   trustedProxies: string[];
   groupwareSubnet: string;
+  mailOutSubnet: string;
   uid: number;
   gid: number;
   memory: Record<Service, string>;

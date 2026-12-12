@@ -13,12 +13,17 @@ export const EXAMPLE_FILE = join(
   'instance.yaml',
 );
 
-/** L'exemple avec le mail activé : section `mail` et hôte de contenu (D-77). */
+/** L'exemple avec le mail activé : section `mail`, hôtes de contenu (D-77) et du MX (D-82). */
 export function exampleMailInstance(mail: Record<string, unknown>): Record<string, unknown> {
   const example = exampleInstance();
   return {
     ...example,
-    hosts: { ...(example.hosts as object), content: 'newgate-content.example.org' },
+    hosts: {
+      ...(example.hosts as object),
+      content: 'newgate-content.example.org',
+      mail: 'newgate-mail.example.org',
+    },
+    traefik: { ...(example.traefik as object), acmeFile: '/srv/data/traefik/acme.json' },
     mail,
   };
 }

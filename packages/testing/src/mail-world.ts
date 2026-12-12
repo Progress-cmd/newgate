@@ -415,3 +415,29 @@ export async function startMailWorld(opts: MailWorldOptions = {}): Promise<MailW
     throw error;
   }
 }
+
+/**
+ * Unbound dans le réseau du monde, avec la configuration et l'image de la stack de production. Rend
+ * son adresse dans ce réseau ; à arrêter avant le monde.
+ */
+export async function startUnbound(
+  world: Pick<MailWorld, 'network'>,
+  opts: { image: string; conf: string },
+): Promise<{ address: string; stop(): Promise<void> }> {
+  const container = await new GenericContainer(opts.image)
+    .withResourcesQuota(CONTAINER_QUOTA)
+    .withNetwork(world.network)
+    .withUser('101:102')
+    .withCopyContentToContainer([
+      { target: '/etc/unbound/unbound.conf', content: opts.conf, mode: 0o644 },
+    ])
+    .withCommand(['-d', '-c', '/etc/unbound/unbound.conf'])
+    .withWaitStrategy(Wait.forLogMessage(/start of service/))
+    .start();
+  return {
+    address: container.getIpAddress(world.network.getName()),
+    stop: async () => {
+      await container.stop();
+    },
+  };
+}

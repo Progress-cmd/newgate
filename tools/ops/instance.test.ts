@@ -23,12 +23,14 @@ function valid(): Record<string, unknown> {
       auth: 'newgate-auth.example.org',
       dav: 'newgate-dav.example.org',
       content: 'newgate-content.example.org',
+      mail: 'newgate-mail.example.org',
     },
     traefik: {
       network: 'edge',
       entrypoint: 'private',
       tlsOptions: 'tls13@file',
       hstsSeconds: 15552000,
+      acmeFile: '/srv/data/traefik/acme.json',
     },
     paths: { data: '/srv/data/newgate', secretsDir: '/srv/secrets' },
     trustedProxies: ['10.213.78.2/32'],
@@ -136,6 +138,50 @@ describe('instance configuration', () => {
         'hosts.content',
       ]);
     }
+  });
+
+  it('requires with mail a public name for the server and the certificates of Traefik (D-82)', () => {
+    const { mail: name, ...hosts } = valid().hosts as Record<string, string>;
+    const { acmeFile, ...traefik } = valid().traefik as Record<string, unknown>;
+    const mail = { domains: { primary: 'example.org' } };
+    expect([name, acmeFile]).not.toContain(undefined);
+    expect(issuesOf({ ...valid(), hosts, traefik })).toEqual([]);
+    expect(issuesOf({ ...valid(), hosts, mail })).toEqual(['hosts.mail']);
+    expect(issuesOf({ ...valid(), traefik, mail })).toEqual(['traefik.acmeFile']);
+    // Nom public (MX) : un hôte de l'instance, privé, ne peut pas le porter.
+    for (const taken of ['app', 'auth', 'dav', 'content']) {
+      expect(issuesOf({ ...valid(), hosts: { ...hosts, mail: hosts[taken] }, mail })).toEqual([
+        'hosts.mail',
+      ]);
+    }
+  });
+
+  it('names one Traefik entrypoint per mail port, the public one apart (D-82)', () => {
+    expect(parseInstance(valid()).traefik.mailEntrypoints).toEqual({
+      smtp: 'smtp',
+      submissions: 'submissions',
+      submission: 'submission',
+      imaps: 'imaps',
+    });
+    const withEntrypoints = (mailEntrypoints: Record<string, string>) => ({
+      ...valid(),
+      traefik: { ...(valid().traefik as object), mailEntrypoints },
+    });
+    expect(
+      parseInstance(withEntrypoints({ smtp: 'smtp-public' })).traefik.mailEntrypoints,
+    ).toMatchObject({ smtp: 'smtp-public', imaps: 'imaps' });
+    expect(issuesOf(withEntrypoints({ smtp: 'imaps' }))).toEqual(['traefik.mailEntrypoints']);
+    expect(issuesOf(withEntrypoints({ imaps: 'private' }))).toEqual(['traefik.mailEntrypoints']);
+  });
+
+  it('fixes the subnet of the outgoing mail network, with room for its two addresses (D-73)', () => {
+    expect(parseInstance(valid()).mailOutSubnet).toBe('10.213.79.0/28');
+    const at = (mailOutSubnet: string) => issuesOf({ ...valid(), mailOutSubnet });
+    expect(at('192.168.251.0/29')).toEqual([]);
+    expect(at('192.168.251.0/30')).toEqual(['mailOutSubnet']);
+    expect(at('192.168.251.5/28')).toEqual(['mailOutSubnet']);
+    expect(at('8.8.8.0/28')).toEqual(['mailOutSubnet']);
+    expect(at('10.213.66.0/28')).toEqual(['mailOutSubnet']);
   });
 
   it('fixes the subnet of the groupware network, outside the default Docker pools (D-66)', () => {

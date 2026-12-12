@@ -228,14 +228,14 @@ describe('Stalwart files', () => {
         .filter((d) => (d.dkimManagement as { '@type': string })['@type'] === 'Automatic')
         .map((d) => d.name),
     ).toEqual(['example.org', 'ancien.example.org']);
-    expect(objects(plan, 'MtaRoute')).toEqual([]);
+    expect(objects(plan, 'MtaOutboundStrategy')).toEqual([]);
   });
 
   it('sends through the relay in implicit TLS with a password file, never the direct MX, in relay mode', () => {
     const plan = stalwartPlan(
       withMail({ mode: 'relay', host: 'smtp.relais.example', port: 465, username: 'newgate' }),
     );
-    expect(objects(plan, 'MtaRoute')).toEqual([
+    expect(objects(plan, 'MtaRoute').filter((r) => r['@type'] === 'Relay')).toEqual([
       {
         '@type': 'Relay',
         name: 'relay',
