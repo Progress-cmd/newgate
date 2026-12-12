@@ -48,10 +48,10 @@ function extract(hosts) {
 function probe(days) {
   const expected = new X509Certificate(readFileSync(0, 'utf8'));
   // Seul le certificat présenté compte ici : il est comparé à celui du fichier.
+  // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
   const socket = connect({
     host: '127.0.0.1',
     port: Number(process.env.PORT || 993),
-    // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
     rejectUnauthorized: false,
     timeout: 10_000,
   });

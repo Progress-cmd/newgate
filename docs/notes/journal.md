@@ -4,6 +4,31 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-12 — Session 17 : mail à domicile, réseau et sauvegarde (PR D, tâches 15 et 16)
+
+**Fait** (branche `feat/phase-2.2-mise-en-service`, mode « Native », TDD ; rien n'est ouvert sur Internet, l'instance en service n'est pas touchée)
+- D-82 acceptée : mail à domicile, seul le port 25 redirigé, le reste derrière Netbird.
+- Entrées TCP par Traefik avec l'adresse réelle du correspondant (PROXY v2), certificat de Traefik copié vers Stalwart, résolveur Unbound (DNSSEC, adresses privées refusées), pare-feu de sortie. Sur l'hôte : `mail-host.sh`.
+- Sauvegarde continue : journaux de Postgres vers une autre machine toutes les 5 minutes, copie complète chaque jour, restauration en une commande (`wal-backup.sh`).
+- Répétition : un message reçu par Traefik, lu en IMAP, retrouvé après deux restaurations (vidage, puis journaux) avec ses dossiers, ses drapeaux et les mêmes clés DKIM.
+- Relecture finale : sept points importants traités, dont deux façons d'avoir des copies réussies et impossibles à restaurer.
+- Port 25 sortant ouvert depuis le poste et le serveur (Gmail et Free répondent).
+
+**Appris**
+- Stalwart ne relit pas un certificat changé sur le disque : il faut le redémarrer (fait 37). Un résolveur muet retarde le courrier sans le perdre (fait 38).
+- `pg_basebackup` réussit même quand Postgres n'archive pas, et la copie ne démarre alors jamais : vérifier `archive_mode` avant de s'y fier.
+- La sortie d'un conteneur passe par les journaux de Docker, clé privée comprise : `--log-driver none`.
+- Une variable d'environnement est limitée à 128 Kio : passer un gros message par l'entrée standard.
+- IMAP : copier « le message 1 » d'un dossier vide répond OK. Un contrôle qui ne compte pas ce qu'il compare peut être vert pour rien.
+- La répétition échoue si un programme du poste ouvre un port pendant `deploy.sh` (LocalSend) : le relever avant de chercher un défaut.
+
+**Reste**
+- Tâche 17, avec Francis : mise à jour de son instance, essai sur un sous-domaine, nom inverse, délivrabilité, copie hors du site, migration. Sa sauvegarde quotidienne est à adapter (vidage non compressé, `wal/` exclu, étiquettes).
+- `ufw` de l'hôte : vérifier qu'il refuse les connexions entrantes par défaut.
+- Courriels de Keycloak non branchés (le realm n'en envoie aucun). MTA-STS non publié (443 fermé à Internet).
+
+---
+
 ## 2026-12-12 — Session 16 : webmail (PR C, tâches 11 à 14)
 
 **Fait** (branche `feat/phase-2.2-webmail`, mode « Native », TDD)

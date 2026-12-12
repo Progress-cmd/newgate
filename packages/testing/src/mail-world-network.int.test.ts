@@ -57,11 +57,11 @@ afterAll(async () => {
 /** Noms du certificat présenté sur l'IMAP, pour un client qui demande `servername`. */
 async function presented(servername?: string): Promise<string | undefined> {
   return new Promise((resolve, reject) => {
+    // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
     const socket = connect({
       host: '127.0.0.1',
       port: world.newgate.imapPort,
       // Lecture du certificat seulement : il est signé par une AC de test.
-      // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
       rejectUnauthorized: false,
       ...(servername ? { servername } : {}),
     });

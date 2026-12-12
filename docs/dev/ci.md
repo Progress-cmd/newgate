@@ -11,7 +11,7 @@ Le YAML ne contient aucune logique : il installe l'outillage et appelle des scri
 | `check` | PR et `main` | Format, lint, typage, frontières, licences, sécurité, tests | `pnpm check` |
 | `e2e` | PR et `main` | Pile de dev, contrôle, synchronisation CalDAV et CardDAV scriptée (`pnpm dav:sync`), navigateur (`pnpm e2e:install`), parcours Playwright sur la version construite | `pnpm dev:infra && pnpm dav:sync && pnpm e2e` |
 | `images` | PR et `main` | Construction et contrôle des trois images | `pnpm images:build && pnpm images:check` |
-| `restore` | PR et `main` | Répétition de restauration : stack rendue et déployée comme sur le serveur, 40 fichiers, sauvegarde (`pg_dumpall` + restic), machine vierge, restauration, `verify-storage`, mémoire au repos dans le résumé (`docs/ops/restauration.md`) | `pnpm ops:rehearse` |
+| `restore` | PR et `main` | Répétition de restauration : stack rendue et déployée comme sur le serveur, 40 fichiers, message reçu par Traefik, pare-feu de sortie du mail (`sudo`), sauvegarde (`pg_dumpall` + restic), machine vierge, restauration par le vidage puis par les journaux, `verify-storage`, mémoire au repos dans le résumé (`docs/ops/restauration.md`) | `pnpm ops:rehearse` |
 | `publish` | `main` seulement | Poussée sur GHCR, SBOM, signature et attestation | voir plus bas |
 | `mirror` | `main` seulement | Poussée de `main` et des étiquettes vers Codeberg | `bash tools/release/mirror.sh` |
 
