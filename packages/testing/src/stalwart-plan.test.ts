@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { renderStalwartPlan, type StalwartPlanValues } from './stalwart-plan.ts';
+import {
+  recoveryAdminPassword,
+  renderStalwartPlan,
+  type StalwartPlanValues,
+} from './stalwart-plan.ts';
 
 const values: StalwartPlanValues = {
   issuerUrl: 'http://127.0.0.1:3000/internal/stalwart-oidc',
@@ -106,5 +110,13 @@ describe('renderStalwartPlan with the versioned template (D-59, D-66)', () => {
 
   it('never grants the full scope, a tenant or a licence', () => {
     expect(plan).not.toMatch(/scope:full|Tenant|Enterprise|licen[cs]e/i);
+  });
+});
+
+describe('recoveryAdminPassword', () => {
+  it('never starts with a dash (read as an option) nor an underscore (read as a hash)', () => {
+    const passwords = Array.from({ length: 500 }, () => recoveryAdminPassword());
+    for (const password of passwords) expect(password).toMatch(/^[0-9a-f]{48}$/);
+    expect(new Set(passwords).size).toBe(passwords.length);
   });
 });
