@@ -188,6 +188,89 @@ export const mailSettingsSchema = z.object({
 });
 export type MailSettings = z.infer<typeof mailSettingsSchema>;
 
+/** Contrats du webmail (modules/email/src/http/routes.ts). */
+const mailAddressSchema = z.object({ name: z.string().nullable(), email: z.string() });
+export type MailAddress = z.infer<typeof mailAddressSchema>;
+export const MAILBOX_ROLES = ['inbox', 'drafts', 'sent', 'archive', 'junk', 'trash'] as const;
+const mailboxSchema = z.object({
+  id: z.string(),
+  /** Rôle standard, dont le nom est traduit par l'interface ; null : dossier de l'utilisateur. */
+  role: z.enum(MAILBOX_ROLES).nullable(),
+  name: z.string(),
+  total: z.number(),
+  unread: z.number(),
+});
+export type Mailbox = z.infer<typeof mailboxSchema>;
+const messageSummarySchema = z.object({
+  id: z.string(),
+  from: z.array(mailAddressSchema),
+  to: z.array(mailAddressSchema),
+  subject: z.string(),
+  preview: z.string(),
+  receivedAt: z.string(),
+  seen: z.boolean(),
+  draft: z.boolean(),
+  hasAttachment: z.boolean(),
+});
+export type MessageSummary = z.infer<typeof messageSummarySchema>;
+const messagePageSchema = z.object({
+  items: z.array(messageSummarySchema),
+  next: z.string().nullable(),
+});
+export type MessagePage = z.infer<typeof messagePageSchema>;
+const mailAttachmentSchema = z.object({
+  blobId: z.string(),
+  name: z.string(),
+  type: z.string(),
+  size: z.number(),
+});
+export type MailAttachment = z.infer<typeof mailAttachmentSchema>;
+const messageSchema = z.object({
+  id: z.string(),
+  mailboxId: z.string(),
+  from: z.array(mailAddressSchema),
+  /** false : l'adresse affichée n'est pas authentifiée ; null : message de la même instance. */
+  senderVerified: z.boolean().nullable(),
+  to: z.array(mailAddressSchema),
+  cc: z.array(mailAddressSchema),
+  bcc: z.array(mailAddressSchema),
+  subject: z.string(),
+  date: z.string(),
+  seen: z.boolean(),
+  draft: z.boolean(),
+  text: z.string(),
+  textTruncated: z.boolean(),
+  hasHtml: z.boolean(),
+  /** Version HTML, sur l'origine de contenu (D-77) : valable 5 minutes. */
+  html: z.object({ url: z.url(), urlWithImages: z.url().nullable() }).nullable(),
+  attachments: z.array(
+    mailAttachmentSchema.extend({
+      inline: z.boolean(),
+      url: z.url(),
+      previewUrl: z.url().nullable(),
+    }),
+  ),
+});
+export type MailMessage = z.infer<typeof messageSchema>;
+const mailIdentitySchema = z.object({ id: z.string(), email: z.string(), name: z.string() });
+export type MailIdentity = z.infer<typeof mailIdentitySchema>;
+const preparedDraftSchema = z.object({
+  identityId: z.string().optional(),
+  to: z.array(mailAddressSchema),
+  cc: z.array(mailAddressSchema),
+  bcc: z.array(mailAddressSchema),
+  subject: z.string(),
+  text: z.string(),
+  attachments: z.array(mailAttachmentSchema),
+  inReplyTo: z.string().optional(),
+});
+/** Contenu d'un brouillon, en texte brut (D-76). */
+export type MailDraft = z.infer<typeof preparedDraftSchema>;
+const sentSchema = z.object({
+  refused: z.array(z.object({ email: z.string(), reason: z.enum(['unknown', 'limit']) })),
+});
+export type SentResult = z.infer<typeof sentSchema>;
+
 const PROBLEM_TYPE = /^\/problems\/[a-z0-9-]{1,64}$/;
 const REAUTHENTICATE = '/problems/reauthentication-required';
 
@@ -296,6 +379,28 @@ export interface ApiClient {
   getDavSettings: () => Promise<DavSettings>;
   /** Réglages IMAP et SMTP, ou null pour un utilisateur sans adresse mail. */
   getMailSettings: () => Promise<MailSettings | null>;
+  listMailboxes: () => Promise<Mailbox[]>;
+  /** Vide la Corbeille ou les Indésirables, définitivement. */
+  emptyMailbox: (mailboxId: string) => Promise<void>;
+  listMessages: (mailboxId: string, cursor?: string) => Promise<MessagePage>;
+  getMessage: (messageId: string) => Promise<MailMessage>;
+  updateMessage: (
+    messageId: string,
+    changes: { seen?: boolean; mailboxId?: string },
+  ) => Promise<void>;
+  /** Vers la Corbeille ; définitif depuis la Corbeille. */
+  deleteMessage: (messageId: string) => Promise<void>;
+  listMailIdentities: () => Promise<MailIdentity[]>;
+  prepareReply: (
+    messageId: string,
+    options: { all: boolean; timeZone: string },
+  ) => Promise<MailDraft>;
+  prepareForward: (messageId: string, options: { timeZone: string }) => Promise<MailDraft>;
+  createDraft: (draft: MailDraft) => Promise<MailMessage>;
+  /** Le brouillon enregistré reçoit un nouvel identifiant. */
+  updateDraft: (draftId: string, draft: MailDraft) => Promise<MailMessage>;
+  sendDraft: (draftId: string) => Promise<SentResult>;
+  uploadMailAttachment: (file: Blob) => Promise<{ blobId: string }>;
 }
 
 export interface CreateApiClientOptions {
@@ -307,6 +412,8 @@ export interface CreateApiClientOptions {
    */
   onUnauthenticated: (reason: 'expired' | 'rejected') => void;
   baseUrl?: string;
+  /** Langue de l'interface, pour les textes que l'API écrit (citation d'une réponse). */
+  language?: () => string;
 }
 
 async function problemType(response: Response): Promise<string> {
@@ -337,6 +444,7 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
 
   async function send(call: Call, token: string | undefined): Promise<Response> {
     const headers = new Headers({ accept: 'application/json' });
+    if (options.language !== undefined) headers.set('accept-language', options.language());
     if (token !== undefined) headers.set('authorization', `Bearer ${token}`);
     if (call.body !== undefined) headers.set('content-type', 'application/json');
     if (call.raw !== undefined) headers.set('content-type', call.raw.type);
@@ -482,6 +590,52 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
           z.object({ settings: mailSettingsSchema.nullable() }),
         )
       ).settings,
+    listMailboxes: async () =>
+      (await get('/email/mailboxes', z.object({ items: z.array(mailboxSchema) }))).items,
+    emptyMailbox: (mailboxId) =>
+      call({ method: 'DELETE', path: `/email/mailboxes/${id(mailboxId)}/messages` }, z.undefined()),
+    listMessages: (mailboxId, cursor) =>
+      get(
+        `/email/messages?${new URLSearchParams({
+          mailbox: mailboxId,
+          ...(cursor === undefined ? {} : { cursor }),
+        }).toString()}`,
+        messagePageSchema,
+      ),
+    getMessage: (messageId) => get(`/email/messages/${id(messageId)}`, messageSchema),
+    updateMessage: (messageId, changes) =>
+      call(
+        { method: 'PATCH', path: `/email/messages/${id(messageId)}`, body: changes },
+        z.undefined(),
+      ),
+    deleteMessage: (messageId) =>
+      call({ method: 'DELETE', path: `/email/messages/${id(messageId)}` }, z.undefined()),
+    listMailIdentities: async () =>
+      (await get('/email/identities', z.object({ items: z.array(mailIdentitySchema) }))).items,
+    prepareReply: (messageId, body) =>
+      call(
+        { method: 'POST', path: `/email/messages/${id(messageId)}/reply`, body },
+        preparedDraftSchema,
+      ),
+    prepareForward: (messageId, body) =>
+      call(
+        { method: 'POST', path: `/email/messages/${id(messageId)}/forward`, body },
+        preparedDraftSchema,
+      ),
+    createDraft: (body) => call({ method: 'POST', path: '/email/drafts', body }, messageSchema),
+    updateDraft: (draftId, body) =>
+      call({ method: 'PUT', path: `/email/drafts/${id(draftId)}`, body }, messageSchema),
+    sendDraft: (draftId) =>
+      call({ method: 'POST', path: `/email/drafts/${id(draftId)}/send` }, sentSchema),
+    uploadMailAttachment: (file) =>
+      call(
+        {
+          method: 'POST',
+          path: '/email/attachments',
+          raw: { type: 'application/octet-stream', body: file },
+        },
+        z.object({ blobId: z.string() }),
+      ),
     importCalendar: (file, calendarId) =>
       call(
         {

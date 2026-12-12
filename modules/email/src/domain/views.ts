@@ -1,6 +1,8 @@
 // Vues du webmail rendues par la façade (D-76) et lecture des objets JMAP Mail de Stalwart. Tout ce
 // qui vient d'un message (noms, sujet, types) est écrit par l'expéditeur : jamais de confiance.
 
+import { senderVerified } from './sender-check.ts';
+
 export type Locale = 'fr' | 'en';
 
 export interface Address {
@@ -56,6 +58,8 @@ export interface Message {
   id: string;
   mailboxId: string;
   from: Address[];
+  /** Domaine de l'expéditeur authentifié ; null pour un message venu de la même instance. */
+  senderVerified: boolean | null;
   replyTo: Address[];
   to: Address[];
   cc: Address[];
@@ -114,7 +118,11 @@ export interface JmapPart {
   cid?: string | null;
 }
 
+/** En-têtes Authentication-Results bruts, dans l'ordre du message (RFC 8621 §4.1.3). */
+export const AUTH_RESULTS = 'header:Authentication-Results:asRaw:all';
+
 export interface JmapEmail {
+  [AUTH_RESULTS]?: string[] | null;
   id: string;
   mailboxIds?: Record<string, boolean>;
   keywords?: Record<string, boolean>;
@@ -193,6 +201,7 @@ export function toMessage(email: JmapEmail): Message {
     id: email.id,
     mailboxId: mailboxOf(email),
     from: addresses(email.from),
+    senderVerified: senderVerified(email[AUTH_RESULTS], addresses(email.from)),
     replyTo: addresses(email.replyTo),
     to: addresses(email.to),
     cc: addresses(email.cc),

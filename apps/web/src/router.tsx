@@ -8,6 +8,7 @@ import {
   type RouterHistory,
 } from '@tanstack/react-router';
 import { calendarSearch } from './apps/calendar/search.ts';
+import { composeSearch } from './apps/mail/search.ts';
 import { CALLBACK_PATH } from './lib/auth.ts';
 import { CallbackPage } from './shell/callback.tsx';
 import { HomePage } from './shell/home.tsx';
@@ -37,6 +38,28 @@ const routeTree = rootRoute.addChildren([
     getParentRoute: () => rootRoute,
     path: '/drive/$folderId',
     component: lazyRouteComponent(() => import('./apps/drive/pages.tsx'), 'DriveFolderPage'),
+  }),
+  // Appli Mail : chargée à la demande ; brouillon, réponse ou transfert dans l'URL de rédaction.
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/mail',
+    component: lazyRouteComponent(() => import('./apps/mail/pages.tsx'), 'MailPage'),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/mail/compose',
+    validateSearch: composeSearch,
+    component: lazyRouteComponent(() => import('./apps/mail/pages.tsx'), 'ComposePage'),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/mail/$mailboxId',
+    component: lazyRouteComponent(() => import('./apps/mail/pages.tsx'), 'MailPage'),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/mail/$mailboxId/$messageId',
+    component: lazyRouteComponent(() => import('./apps/mail/pages.tsx'), 'MessagePage'),
   }),
   // Appli Contacts : chargée à la demande.
   createRoute({

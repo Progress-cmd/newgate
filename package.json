@@ -14,7 +14,7 @@
     "test": "tsx tools/limits/run.ts 'turbo run test'",
     "test:stalwart": "tsx tools/limits/run.ts 'pnpm --filter @newgate/testing test:stalwart'",
     "test:mail": "tsx tools/limits/run.ts 'pnpm --filter @newgate/testing test:mail && pnpm --filter @newgate/tools exec vitest run --config compat/mail/vitest.config.ts'",
-    "lint": "eslint .",
+    "lint": "node --max-old-space-size=3072 node_modules/eslint/bin/eslint.js .",
     "typecheck": "turbo run typecheck",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

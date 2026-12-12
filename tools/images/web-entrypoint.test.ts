@@ -62,6 +62,7 @@ describe('web entrypoint', () => {
       oidcIssuer: VALID.NEWGATE_OIDC_ISSUER,
       oidcClientId: 'newgate-web',
       sourceUrl: VALID.NEWGATE_SOURCE_URL,
+      contentOrigin: '',
     });
     // Sans webmail, aucune origine de contenu dans la CSP.
     expect(run.csp).toBe(
@@ -73,6 +74,9 @@ describe('web entrypoint', () => {
   it('adds the content origin of the messages to the CSP when there is one (D-77)', () => {
     const run = start({ ...VALID, NEWGATE_CONTENT_ORIGIN: 'https://content.example.org' });
     expect(run.status).toBe(0);
+    expect(JSON.parse(run.config ?? '')).toMatchObject({
+      contentOrigin: 'https://content.example.org',
+    });
     expect(run.csp).toContain(
       "frame-src 'self' https://auth.example.org https://content.example.org;",
     );

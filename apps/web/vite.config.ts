@@ -13,7 +13,11 @@ const PUBLIC_HOST = 'newgate.localhost';
 
 /** Sert /config.json comme l'image web en production (D-50), à partir des variables VITE_*. */
 function runtimeConfig(config: WebConfig): Plugin {
-  const body = JSON.stringify({ ...config, sourceUrl: config.sourceUrl ?? '' });
+  const body = JSON.stringify({
+    ...config,
+    sourceUrl: config.sourceUrl ?? '',
+    contentOrigin: config.contentOrigin ?? '',
+  });
   const serve: Connect.NextHandleFunction = (req, res, next) => {
     if (req.url?.split('?')[0] !== '/config.json') {
       next();
@@ -40,7 +44,7 @@ export default defineConfig(({ mode }) => {
   const httpsPort = Number(process.env.NEWGATE_HTTPS_PORT ?? '443');
   const publicPort = httpsPort === 443 ? '' : `:${String(httpsPort)}`;
 
-  const contentOrigin = `https://content.${PUBLIC_HOST}${publicPort}`;
+  const content = config.contentOrigin === null ? {} : { contentOrigin: config.contentOrigin };
 
   const common = { host: HOST, port: PORT, strictPort: true, allowedHosts: [PUBLIC_HOST] };
   return {
@@ -53,7 +57,7 @@ export default defineConfig(({ mode }) => {
         'Content-Security-Policy': contentSecurityPolicy({
           mode: 'dev',
           issuerOrigin,
-          contentOrigin,
+          ...content,
           hmrOrigin: `wss://${PUBLIC_HOST}${publicPort}`,
         }),
       },
@@ -64,7 +68,7 @@ export default defineConfig(({ mode }) => {
         'Content-Security-Policy': contentSecurityPolicy({
           mode: 'strict',
           issuerOrigin,
-          contentOrigin,
+          ...content,
         }),
       },
     },

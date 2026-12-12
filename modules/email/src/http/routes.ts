@@ -109,6 +109,7 @@ const message = z.object({
   id: z.string(),
   mailboxId: z.string(),
   from: z.array(address),
+  senderVerified: z.boolean().nullable(),
   replyTo: z.array(address),
   to: z.array(address),
   cc: z.array(address),

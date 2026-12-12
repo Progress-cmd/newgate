@@ -34,6 +34,7 @@ import {
   SendLimitReachedError,
 } from '../domain/errors.ts';
 import {
+  AUTH_RESULTS,
   isRaster,
   type JmapEmail,
   type JmapMailbox,
@@ -180,6 +181,7 @@ const MESSAGE_PROPERTIES = [
   'htmlBody',
   'attachments',
   'bodyValues',
+  AUTH_RESULTS,
 ];
 
 /** Curseur : position du prochain message et dernier message rendu. */

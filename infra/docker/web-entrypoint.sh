@@ -59,8 +59,8 @@ case "$template" in
 esac
 
 mkdir -p "$RUNTIME_DIR"
-printf '{"oidcIssuer":"%s","oidcClientId":"%s","sourceUrl":"%s"}\n' \
-	"$issuer" "$client_id" "$source_url" >"$RUNTIME_DIR/config.json.tmp"
+printf '{"oidcIssuer":"%s","oidcClientId":"%s","sourceUrl":"%s","contentOrigin":"%s"}\n' \
+	"$issuer" "$client_id" "$source_url" "$content" >"$RUNTIME_DIR/config.json.tmp"
 mv "$RUNTIME_DIR/config.json.tmp" "$RUNTIME_DIR/config.json"
 
 # Les origines validées ne contiennent ni « | » ni « & » ni « \ » : sans danger pour sed.

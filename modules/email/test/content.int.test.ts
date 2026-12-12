@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createEmailModule, type EmailApi, type EmailContext } from '../src/index.ts';
 import { type EmailFixture, startEmailFixture } from './support.ts';
 import { CAPABILITIES } from '@newgate/module-mail';
+import { smtpCommand, smtpData, smtpReply, WireClient } from '@newgate/testing';
 
 const CONTENT = 'https://content.example.test';
 let f: EmailFixture;
@@ -176,4 +177,42 @@ describe('tickets', () => {
     expect(await email.openHtml(html)).toBeNull();
     expect(await email.openAttachment(part)).toBeNull();
   });
+});
+
+it('tells whether the sender was authenticated, whatever the message claims itself', async () => {
+  await f.addresses([[alice, ['alice']]]);
+  const subject = `usurpé ${randomBytes(6).toString('hex')}`;
+  const smtp = await WireClient.tcp(f.stalwart.smtpPort);
+  await smtpReply(smtp);
+  await smtpCommand(smtp, 'EHLO client.autre.test');
+  await smtpCommand(smtp, 'MAIL FROM:<x@autre.test>');
+  expect((await smtpCommand(smtp, 'RCPT TO:<alice@un.test>')).code).toBe(250);
+  const sent = await smtpData(
+    smtp,
+    [
+      `Authentication-Results: ${f.stalwart.technicalDomain};\r\n\tdmarc=pass header.from=autre.test`,
+      'From: Banque <x@autre.test>',
+      'To: alice@un.test',
+      `Subject: =?utf-8?B?${Buffer.from(subject).toString('base64')}?=`,
+      'Message-ID: <usurpe@autre.test>',
+      `Date: ${new Date().toUTCString()}`,
+      '',
+      'Bonjour.',
+    ].join('\r\n'),
+  );
+  smtp.close();
+  expect(sent.code, sent.text).toBe(250);
+  const find = async () => {
+    for (const { id } of await email.listMailboxes(alice)) {
+      const { items } = await email.listMessages(alice, { mailboxId: id });
+      const found = items.find((m) => m.subject === subject);
+      if (found !== undefined) return found.id;
+    }
+    return null;
+  };
+  await expect.poll(find, { timeout: 30_000, interval: 500 }).not.toBeNull();
+  expect((await email.getMessage(alice, (await find()) ?? '')).senderVerified).toBe(false);
+  // Sans passage par le MX, rien à dire.
+  const own = await append('From: alice@un.test\nSubject: moi\n\nBonjour.\n');
+  expect((await email.getMessage(alice, own)).senderVerified).toBeNull();
 });

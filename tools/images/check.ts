@@ -146,6 +146,7 @@ async function webChecks(image: ImageSpec, files: readonly string[]): Promise<Ch
         oidcIssuer: WEB_ENV.NEWGATE_OIDC_ISSUER,
         oidcClientId: 'newgate-web',
         sourceUrl: WEB_ENV.NEWGATE_SOURCE_URL,
+        contentOrigin: WEB_ENV.NEWGATE_CONTENT_ORIGIN,
       }),
       checkStatus('accueil', home.status, 200),
       checkWebHeaders(Object.fromEntries(home.headers), expectedCsp),

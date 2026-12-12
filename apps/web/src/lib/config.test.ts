@@ -5,6 +5,7 @@ const valid = {
   oidcIssuer: 'https://auth.example.org/realms/newgate',
   oidcClientId: 'newgate-web',
   sourceUrl: 'https://code.example.org/newgate',
+  contentOrigin: 'https://content.example.org',
 };
 
 function fakeFetch(response: Response) {
@@ -23,6 +24,14 @@ describe('runtime web config', () => {
 
   it('treats an empty source URL as absent', () => {
     expect(parseWebConfig({ ...valid, sourceUrl: '' }).sourceUrl).toBeNull();
+  });
+
+  it('has no webmail without a content origin', () => {
+    expect(parseWebConfig({ ...valid, contentOrigin: '' }).contentOrigin).toBeNull();
+    expect(parseWebConfig({ ...valid, contentOrigin: undefined }).contentOrigin).toBeNull();
+    expect(() => parseWebConfig({ ...valid, contentOrigin: 'http://x.test' })).toThrow(
+      'contentOrigin',
+    );
   });
 
   it('rejects a non-https issuer or source URL, naming the key', () => {

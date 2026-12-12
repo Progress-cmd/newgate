@@ -31,6 +31,7 @@ export const CONFIG: WebConfig = {
   oidcIssuer: 'https://auth.newgate.localhost/realms/newgate',
   oidcClientId: 'newgate-web',
   sourceUrl: null,
+  contentOrigin: 'https://content.newgate.localhost',
 };
 
 export interface Setup {

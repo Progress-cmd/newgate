@@ -1,0 +1,505 @@
+import { Alert, Button, Spinner, useAnnounce } from '@newgate/ui';
+import { useQuery } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import {
+  type ApiClient,
+  ApiError,
+  type MailAttachment,
+  type MailDraft,
+  type MailIdentity,
+  type SentResult,
+} from '../../lib/api.ts';
+import type { AuthUser } from '../../lib/auth.ts';
+import { formatBytes } from '../../lib/format.ts';
+import { problemMessage } from '../../lib/problems.ts';
+import { useServices } from '../../lib/services.ts';
+import { useMe } from '../../shell/shell-layout.tsx';
+import { formatAddresses, parseAddresses } from './addresses.ts';
+import { ConfirmDialog } from './confirm-dialog.tsx';
+import { createDraftSaver } from './draft-saver.ts';
+import { MailLayout } from './mail-layout.tsx';
+import { useIdentities, useRefreshMail } from './queries.ts';
+import type { ComposeSearch } from './search.ts';
+
+/** Attente après la frappe avant d'enregistrer. */
+const AUTOSAVE_MS = 2_000;
+const FIELDS = ['to', 'cc', 'bcc'] as const;
+type RecipientField = (typeof FIELDS)[number];
+
+const EMPTY: MailDraft = { to: [], cc: [], bcc: [], subject: '', text: '', attachments: [] };
+
+interface Loaded {
+  draft: MailDraft;
+  /** Adresse d'expédition d'un brouillon repris. */
+  from?: string | undefined;
+  hasHtml: boolean;
+}
+
+async function load(api: ApiClient, search: ComposeSearch): Promise<Loaded> {
+  const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+  if (search.draft !== undefined) {
+    const { from, to, cc, bcc, subject, text, attachments, hasHtml } = await api.getMessage(
+      search.draft,
+    );
+    return { draft: { to, cc, bcc, subject, text, attachments }, from: from[0]?.email, hasHtml };
+  }
+  if (search.reply !== undefined) {
+    const all = search.all === true;
+    return { draft: await api.prepareReply(search.reply, { all, timeZone }), hasHtml: false };
+  }
+  if (search.forward !== undefined) {
+    return { draft: await api.prepareForward(search.forward, { timeZone }), hasHtml: false };
+  }
+  return { draft: EMPTY, hasHtml: false };
+}
+
+interface Attached extends MailAttachment {
+  key: number;
+}
+
+const mimeType = (type: string) =>
+  /^[\w.+-]+\/[\w.+-]+$/.test(type) ? type : 'application/octet-stream';
+
+export function Composer({
+  user,
+  initial,
+  onDraftSaved,
+}: {
+  user: AuthUser;
+  initial: ComposeSearch;
+  onDraftSaved: (draftId: string) => void;
+}) {
+  const { t } = useTranslation();
+  const { api } = useServices();
+  const identities = useIdentities();
+  // Figé au montage : l'URL change ensuite avec chaque version du brouillon.
+  const [source] = useState(initial);
+  const loaded = useQuery({
+    queryKey: ['mail', 'compose', source],
+    queryFn: () => load(api, source),
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+  const title = t(
+    source.draft !== undefined
+      ? 'mail.compose.draftTitle'
+      : source.reply !== undefined
+        ? 'mail.compose.replyTitle'
+        : source.forward !== undefined
+          ? 'mail.compose.forwardTitle'
+          : 'mail.compose.title',
+  );
+  const error = loaded.error ?? identities.error;
+  return (
+    <MailLayout user={user} title={title}>
+      <h1 className="text-xl font-semibold">{title}</h1>
+      {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
+      {(loaded.isPending || identities.isPending) && <Spinner label={t('app.loading')} />}
+      {identities.data?.length === 0 && <Alert tone="info">{t('mail.compose.noAddress')}</Alert>}
+      {loaded.data !== undefined && identities.data?.[0] !== undefined && (
+        <ComposeForm
+          user={user}
+          loaded={loaded.data}
+          source={source}
+          identities={identities.data}
+          onDraftSaved={onDraftSaved}
+        />
+      )}
+    </MailLayout>
+  );
+}
+
+function ComposeForm({
+  user,
+  loaded,
+  source,
+  identities,
+  onDraftSaved,
+}: {
+  user: AuthUser;
+  loaded: Loaded;
+  source: ComposeSearch;
+  identities: readonly MailIdentity[];
+  onDraftSaved: (draftId: string) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const { api } = useServices();
+  const navigate = useNavigate();
+  const announce = useAnnounce();
+  const refresh = useRefreshMail();
+  const me = useMe(user);
+  const prefix = useId();
+  const id = (name: string) => `${prefix}-${name}`;
+
+  const [recipients, setRecipients] = useState(() => ({
+    to: formatAddresses(loaded.draft.to),
+    cc: formatAddresses(loaded.draft.cc),
+    bcc: formatAddresses(loaded.draft.bcc),
+  }));
+  const [subject, setSubject] = useState(loaded.draft.subject);
+  const [text, setText] = useState(loaded.draft.text);
+  const [identityId, setIdentityId] = useState(
+    () =>
+      identities.find((i) => i.id === loaded.draft.identityId || i.email === loaded.from)?.id ??
+      identities[0]?.id,
+  );
+  const [attachments, setAttachments] = useState<Attached[]>(() =>
+    loaded.draft.attachments.map(({ blobId, name, type, size }, key) => ({
+      ...{ key, blobId, name, type: mimeType(type), size },
+    })),
+  );
+  const nextKey = useRef(loaded.draft.attachments.length);
+
+  const draft: MailDraft = {
+    ...(identityId === undefined ? {} : { identityId }),
+    to: parseAddresses(recipients.to).valid,
+    cc: parseAddresses(recipients.cc).valid,
+    bcc: parseAddresses(recipients.bcc).valid,
+    subject,
+    text,
+    attachments: attachments.map(({ blobId, name, type, size }) => ({ blobId, name, type, size })),
+  };
+  const content = JSON.stringify(draft);
+  const [savedContent, setSavedContent] = useState(content);
+  const [everSaved, setEverSaved] = useState(false);
+  const dirty = content !== savedContent;
+
+  const [saver] = useState(() =>
+    createDraftSaver({ api, draftId: source.draft ?? null, inReplyTo: loaded.draft.inReplyTo }),
+  );
+  const [draftId, setDraftId] = useState(source.draft ?? null);
+  const [saving, setSaving] = useState(false);
+  const [uploads, setUploads] = useState(0);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [showErrors, setShowErrors] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [refused, setRefused] = useState<SentResult['refused']>([]);
+  /** Message parti, jeté ou page quittée : plus rien à enregistrer ni à suivre dans l'URL. */
+  const finished = useRef(false);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+
+  const persist = async (): Promise<string> => {
+    setSaving(true);
+    try {
+      const saved = await saver.save(draft);
+      setSavedContent(content);
+      setEverSaved(true);
+      setDraftId(saved);
+      if (!finished.current) onDraftSaved(saved);
+      return saved;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const autosave = useEffectEvent(() => {
+    persist().catch(setError);
+  });
+  useEffect(() => {
+    if (!dirty || sending) return undefined;
+    const timer = setTimeout(autosave, AUTOSAVE_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [content, dirty, sending]);
+
+  // Page quittée avant l'enregistrement : le faire maintenant.
+  const leaving = useEffectEvent(() => {
+    if (finished.current || !dirty) return;
+    finished.current = true;
+    void saver.save(draft).then(refresh, () => undefined);
+  });
+  useEffect(
+    () => () => {
+      leaving();
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!dirty && uploads === 0) return undefined;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    globalThis.addEventListener('beforeunload', warn);
+    return () => {
+      globalThis.removeEventListener('beforeunload', warn);
+    };
+  }, [dirty, uploads]);
+
+  // Réponse : le curseur au-dessus de la citation.
+  useEffect(() => {
+    if (source.reply === undefined) return;
+    textarea.current?.focus();
+    textarea.current?.setSelectionRange(0, 0);
+  }, [source]);
+
+  const problemOf = (field: RecipientField): string | null => {
+    const { invalid } = parseAddresses(recipients[field]);
+    if (invalid.length > 0) return t('mail.compose.invalid', { list: invalid.join(', ') });
+    const none = draft.to.length + draft.cc.length + draft.bcc.length === 0;
+    return field === 'to' && none ? t('mail.compose.noRecipient') : null;
+  };
+
+  const send = async () => {
+    const wrong = FIELDS.find((field) => problemOf(field) !== null);
+    if (wrong !== undefined) {
+      setShowErrors(true);
+      document.getElementById(id(wrong))?.focus();
+      return;
+    }
+    setError(null);
+    setSending(true);
+    try {
+      const result = await api.sendDraft(await persist());
+      finished.current = true;
+      void refresh();
+      announce(t('mail.compose.sent'));
+      if (result.refused.length > 0) setRefused(result.refused);
+      else await navigate({ to: '/mail' });
+    } catch (caught) {
+      setError(caught);
+      setSending(false);
+    }
+  };
+
+  const discard = async () => {
+    setConfirming(false);
+    finished.current = true;
+    try {
+      if (draftId !== null) await api.deleteMessage(draftId);
+      void refresh();
+      announce(t('mail.announce.discarded'));
+      await navigate({ to: '/mail' });
+    } catch (caught) {
+      finished.current = false;
+      setError(caught);
+    }
+  };
+
+  const attach = async (files: readonly File[]) => {
+    setError(null);
+    const limit = Number(me.data?.entitlements.mailMaxMessageMb ?? Infinity) * 2 ** 20;
+    for (const file of files) {
+      setUploads((n) => n + 1);
+      try {
+        // Refus du serveur annoncé sans envoyer le fichier pour rien.
+        if (file.size > limit) throw new ApiError(413, '/problems/message-too-large');
+        const { blobId } = await api.uploadMailAttachment(file);
+        const key = nextKey.current;
+        nextKey.current += 1;
+        const name = file.name.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, '_').slice(0, 255);
+        const added = { key, blobId, name, type: mimeType(file.type), size: file.size };
+        setAttachments((list) => [...list, added]);
+        announce(t('mail.announce.attached', { name }));
+      } catch (caught) {
+        setError(caught);
+      } finally {
+        setUploads((n) => n - 1);
+      }
+    }
+  };
+
+  if (refused.length > 0) {
+    return (
+      <>
+        <Alert tone="error">
+          <p>{t('mail.compose.partlySent')}</p>
+          <ul className="list-disc ps-5">
+            {refused.map(({ email, reason }) => (
+              <li key={email} className="[overflow-wrap:anywhere]">
+                {t(`mail.compose.refused.${reason}`, { email })}
+              </li>
+            ))}
+          </ul>
+        </Alert>
+        <Link to="/mail" className="self-start text-accent underline">
+          {t('mail.compose.backToMail')}
+        </Link>
+      </>
+    );
+  }
+
+  const input = 'w-full min-w-0 rounded-md border border-border bg-bg px-3 py-2 text-text';
+  return (
+    <form
+      noValidate
+      className="flex flex-col gap-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!sending && uploads === 0) void send();
+      }}
+    >
+      {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
+      {loaded.hasHtml && <Alert tone="info">{t('mail.compose.convertsHtml')}</Alert>}
+      {identities.length > 1 && (
+        <div className="flex flex-col gap-1">
+          <label htmlFor={id('from')} className="font-medium">
+            {t('mail.compose.from')}
+          </label>
+          <select
+            id={id('from')}
+            value={identityId}
+            className={input}
+            onChange={(e) => {
+              setIdentityId(e.target.value);
+            }}
+          >
+            {identities.map((identity) => (
+              <option key={identity.id} value={identity.id}>
+                {identity.email}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {FIELDS.map((field) => {
+        const problem = showErrors ? problemOf(field) : null;
+        return (
+          <div key={field} className="flex flex-col gap-1">
+            <label htmlFor={id(field)} className="font-medium">
+              {t(`mail.compose.${field}`)}
+            </label>
+            <input
+              id={id(field)}
+              value={recipients[field]}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              inputMode="email"
+              aria-invalid={problem === null ? undefined : true}
+              aria-describedby={
+                problem !== null ? id(`${field}-error`) : field === 'to' ? id('hint') : undefined
+              }
+              className={input}
+              onChange={(e) => {
+                setRecipients((r) => ({ ...r, [field]: e.target.value }));
+              }}
+            />
+            {problem !== null && (
+              <p id={id(`${field}-error`)} className="text-sm text-danger-text">
+                {problem}
+              </p>
+            )}
+            {field === 'to' && problem === null && (
+              <p id={id('hint')} className="text-sm text-muted">
+                {t('mail.compose.recipientsHint')}
+              </p>
+            )}
+          </div>
+        );
+      })}
+      <div className="flex flex-col gap-1">
+        <label htmlFor={id('subject')} className="font-medium">
+          {t('mail.compose.subject')}
+        </label>
+        <input
+          id={id('subject')}
+          value={subject}
+          maxLength={900}
+          className={input}
+          onChange={(e) => {
+            setSubject(e.target.value);
+          }}
+        />
+      </div>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={id('text')} className="font-medium">
+          {t('mail.compose.text')}
+        </label>
+        <textarea
+          ref={textarea}
+          id={id('text')}
+          value={text}
+          rows={14}
+          maxLength={1_000_000}
+          className={input}
+          onChange={(e) => {
+            setText(e.target.value);
+          }}
+        />
+      </div>
+      <div className="flex flex-col gap-2">
+        <label htmlFor={id('files')} className="font-medium">
+          {t('mail.compose.attach')}
+        </label>
+        <input
+          id={id('files')}
+          type="file"
+          multiple
+          className="w-full max-w-full text-sm"
+          onChange={(e) => {
+            const files = [...(e.target.files ?? [])];
+            e.target.value = '';
+            void attach(files);
+          }}
+        />
+        {attachments.length > 0 && (
+          <ul
+            aria-label={t('mail.compose.attachments')}
+            className="flex flex-col divide-y divide-border rounded-md border border-border"
+          >
+            {attachments.map((item) => (
+              <li
+                key={item.key}
+                className="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
+              >
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  <bdi>{item.name}</bdi>{' '}
+                  <span className="text-sm text-muted">
+                    {formatBytes(item.size, i18n.language)}
+                  </span>
+                </span>
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setAttachments((list) => list.filter((a) => a.key !== item.key));
+                    announce(t('mail.announce.removed', { name: item.name }));
+                    document.getElementById(id('files'))?.focus();
+                  }}
+                >
+                  {t('mail.compose.remove', { name: item.name })}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {uploads > 0 && <Spinner label={t('mail.compose.uploading')} />}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="submit" disabled={sending || uploads > 0}>
+          {t(sending ? 'mail.compose.sending' : 'mail.compose.send')}
+        </Button>
+        <Button
+          variant="secondary"
+          disabled={sending || saving}
+          onClick={() => {
+            setConfirming(true);
+          }}
+        >
+          {t('mail.compose.discard')}
+        </Button>
+        <span className="text-sm text-muted">
+          {saving
+            ? t('mail.compose.saving')
+            : dirty
+              ? t('mail.compose.unsaved')
+              : everSaved && t('mail.compose.saved')}
+        </span>
+      </div>
+      {confirming && (
+        <ConfirmDialog
+          title={t('mail.compose.confirmDiscard')}
+          text={t('mail.compose.confirmDiscardText')}
+          action={t('mail.compose.discard')}
+          onConfirm={() => void discard()}
+          onClose={() => {
+            setConfirming(false);
+          }}
+        />
+      )}
+    </form>
+  );
+}

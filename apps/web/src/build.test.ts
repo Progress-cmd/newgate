@@ -112,6 +112,7 @@ describe('production build', () => {
         oidcIssuer: 'https://auth.newgate.localhost/realms/newgate',
         oidcClientId: 'newgate-web',
         sourceUrl: '',
+        contentOrigin: 'https://content.newgate.localhost',
       });
     });
 
