@@ -122,6 +122,7 @@ Stalwart n'a pas de tenants : domaines, alias et ACL sont globaux. L'isolation r
 | Origine de contenu sous le même domaine enregistrable que l'appli | Suffit avec la CSP `sandbox` et sans cookie | Ouverture du SaaS : domaine distinct (D-77) |
 | Un lien de message ouvre un onglet normal (`allow-popups-to-escape-sandbox`) | Sans cela, les sites ouverts ne marchent pas ; `noopener noreferrer` posé sur chaque lien | Permanent |
 | Pièces envoyées et jamais rattachées à un brouillon | Bornées par la taille du message et la limite de débit ; quota d'envoi de Stalwart non vérifié | Avant l'ouverture du SaaS |
+| Mémoire du fil d'assainissement | Bornée à 192 Mio, mais la borne de Node n'est pas étanche : une allocation très rapide peut arrêter tout le processus. 20 formes de messages hostiles essayées sous Node 24, 120 essais : `core` survit toujours | Processus séparé à étudier avant l'ouverture du SaaS |
 | Profondeur MIME et nombre de parties non plafonnés par Stalwart | Aucun réglage en 1.2.4 ; bornés par la taille du message et les limites internes de son analyseur | Montée de version de Stalwart |
 | Enveloppes gardées dans les journaux de Stalwart | Nécessaires au diagnostic ; durée courte à fixer avec `juridique` | Revue `juridique` de la PR D |
 

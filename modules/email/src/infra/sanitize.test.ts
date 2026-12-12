@@ -179,7 +179,7 @@ describe('limits', () => {
       import { createSanitizer } from ${JSON.stringify(new URL('./sanitize.ts', import.meta.url).href)};
       let late = 0;
       const sanitizer = createSanitizer({
-        timeoutMs: 20,
+        timeoutMs: 1,
         onWorker: (worker) => {
           const terminate = worker.terminate.bind(worker);
           worker.terminate = () => {
@@ -190,7 +190,9 @@ describe('limits', () => {
           };
         },
       });
-      await sanitizer.sanitize('<p>a</p>'.repeat(200000), { cids: new Map(), remoteImages: false });
+      // Trop long pour le délai, trop petit pour épuiser la mémoire : le worker est encore vivant
+      // quand l'erreur arrive (Node retire les écouteurs d'un worker arrêté).
+      await sanitizer.sanitize('<p>a</p>'.repeat(20000), { cids: new Map(), remoteImages: false });
       await sanitizer.close();
       console.log('vivant', late);`;
     const { status, stdout, stderr } = spawnSync(
@@ -198,7 +200,7 @@ describe('limits', () => {
       ['--input-type=module', '-e', script],
       { encoding: 'utf8', timeout: 60_000 },
     );
-    expect({ status, stdout, stderr }).toMatchObject({ status: 0, stdout: 'vivant 1\n' });
+    expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: 'vivant 1\n', stderr: '' });
   }, 60_000);
 
   it('falls back to text for a message that is too big or too deep, quickly', async () => {
