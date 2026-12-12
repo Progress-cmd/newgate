@@ -15,9 +15,11 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Les entrées mail de Traefik doivent garder leurs vrais ports dans le conteneur : Stalwart reçoit ce numéro et exige une identification hors du 25. Premier message de Gmail refusé (503) pour cette raison.
 - Un contrôle du port 25 qui ne lit que la bannière passe au vert quand aucun message n'entre. Il faut aller jusqu'à `RCPT TO`, pour une adresse à soi et pour une adresse étrangère.
 - Un CNAME sur `hosts.dav` empêche de publier son MX et son TXT.
+- Nom inverse : les serveurs du fournisseur d'accès ne changent pas ensemble, et les caches publics gardent l'ancien nom des heures. Interroger chaque serveur faisant autorité, et plusieurs fois le même résolveur, avant le premier envoi.
+- `pool.end()` (`pg`) rend la main avant la coupure de ses connexions : l'arrêt du Postgres de test faisait échouer la CI au hasard, tous les tests verts (branche `fix/arret-postgres-de-test`).
 
 **Reste**
-- Nom inverse demandé chez le fournisseur d'accès, en cours de création. Aucun envoi vers l'extérieur avant qu'il soit visible.
+- Nom inverse accepté par le fournisseur d'accès, en cours de propagation. Aucun envoi vers l'extérieur avant qu'il soit visible.
 - Puis : envois vers Gmail et Outlook (relais si classés en spam), étape 3 (machine éteinte une heure, téléphone, Thunderbird), étape 4 (migration).
 - `docs/ops/mail.md` à écrire. Rétention des sauvegardes (`restic forget`) et copie hors du site avant la migration.
 - Mineur : une image insérée dans le corps apparaît aussi dans la liste des pièces jointes.
