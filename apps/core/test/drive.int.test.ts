@@ -11,7 +11,7 @@ import { startS3, type TestS3 } from '@newgate/testing';
 import type { FastifyInstance, InjectOptions } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { pino } from 'pino';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildCoreApp } from '../src/app.ts';
 import { composeModules, type CoreModules } from '../src/modules.ts';
 
@@ -494,6 +494,14 @@ describe('drive routes: limits (D-51)', () => {
     });
     return {
       pending,
+      // La route ne lit le corps qu'après avoir pris sa place : le premier octet lu le prouve.
+      holdsSlot: () =>
+        vi.waitFor(
+          () => {
+            expect(stream.readableLength).toBe(0);
+          },
+          { timeout: 10_000, interval: 10 },
+        ),
       finish: () => {
         stream.end(Buffer.alloc(size - 1));
       },
@@ -539,7 +547,7 @@ describe('drive routes: limits (D-51)', () => {
     ]);
     const t1 = openTransfer(gil, s1, size);
     const t2 = openTransfer(gil, s2, size);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await Promise.all([t1.holdsSlot(), t2.holdsSlot()]);
     const third = await call(gil, 'PUT', `/drive/uploads/${s3}/content`, {
       target: limited,
       payload: Buffer.alloc(size),
@@ -548,7 +556,7 @@ describe('drive routes: limits (D-51)', () => {
     expect(third.res.statusCode).toBe(429);
     expect(third.json.type).toBe('/problems/too-many-transfers');
     const t4 = openTransfer(hal, s4, size);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await t4.holdsSlot();
     const ivy = fresh();
     const s5 = await session(ivy, 1);
     const full = await call(ivy, 'PUT', `/drive/uploads/${s5}/content`, {

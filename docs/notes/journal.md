@@ -23,6 +23,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Un secret tiré en base64url peut commencer par « - » ou « _ » : la CLI ou Stalwart le lisent de travers. Hexadécimal pour tout mot de passe passé à Stalwart.
 - Une clé DKIM RSA ne tient pas dans une réponse DNS en UDP : un résolveur de test doit aussi répondre en TCP.
 - Node 24 ajoute `type` aux réponses de `resolveMx` : la tâche CI `mail` échouait alors que tout passait en Node 22. Lancer les suites avec la version de `.nvmrc` avant de pousser.
+- Thunderbird refuse sans message une autoconfiguration dont la CA lui est inconnue, même si l'agenda marche par exception : importer la CA de dev.
+- Un test qui attend une durée fixe finit par échouer en CI : attendre un état observable (`drive.int.test.ts`).
 - imapflow ne voit les nouveaux messages d'une boîte déjà ouverte qu'après un `NOOP`.
 
 **Reste**

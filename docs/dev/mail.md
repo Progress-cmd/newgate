@@ -16,7 +16,7 @@ pnpm dev:web               # dans un autre terminal
 
 ### Brancher Thunderbird
 
-1. Faire confiance à la CA de dev, une seule fois : Paramètres → Vie privée et sécurité → Certificats → Gérer les certificats → Autorités → Importer `infra/compose/.local/caddy-root.crt`, cocher « identifier des sites web ».
+1. Faire confiance à la CA de dev, une seule fois : Paramètres → Vie privée et sécurité → Certificats → Gérer les certificats → Autorités → Importer `infra/compose/.local/caddy-root.crt`, cocher « identifier des sites web », puis redémarrer Thunderbird. Le sélecteur de fichiers cache le dossier `.local` : copier d'abord le fichier ailleurs, par exemple `cp infra/compose/.local/caddy-root.crt ~/newgate-ca.crt`. Les exceptions acceptées pour l'agenda ne suffisent pas : elles ne valent que pour un hôte et un port, et Thunderbird ne signale pas que l'autoconfiguration a été refusée.
 2. Nouveau compte → Courrier électronique. Adresse électronique : `alice@newgate.localhost`, et non `alice@acme.test`, qui ne sert qu'à se connecter à NewGate. Mot de passe : le mot de passe d'application `app_…` de profil « Mail », et non celui de NewGate.
 3. Thunderbird trouve seul les réglages. S'il propose aussi des agendas ou des carnets d'adresses, les décocher : ils demandent un mot de passe d'application de profil « Agenda et contacts ».
 
