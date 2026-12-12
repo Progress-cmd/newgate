@@ -31,6 +31,10 @@ case "$*" in
   "compose ps --all --format"*) printf 'core unhealthy\\nweb healthy\\n' ;;
   *"curl -s -m 5 http://1.1.1.1/") exit "\${FAKE_EGRESS:-28}" ;;
   "inspect --format {{range \\$p, \\$b := .HostConfig.PortBindings}}"*) printf '%b' "\${FAKE_TRAEFIK_PORTS:-100.64.0.1 993\\n0.0.0.0 25\\n}" ;;
+  "compose ps -q postgres") echo "\${FAKE_PG_STARTED:+pg}" ;;
+  "compose ps -q keycloak") echo "\${FAKE_KC_STARTED:+kc}" ;;
+  "inspect --format {{.State.StartedAt}} pg") echo "$FAKE_PG_STARTED" ;;
+  "inspect --format {{.State.StartedAt}} kc") echo "$FAKE_KC_STARTED" ;;
   "compose ps -q") printf 'c1\\nc2\\n' ;;
   "compose ps --format {{.Name}}") printf 'newgate-web\\nnewgate-core\\n' ;;
   "inspect --format"*) case "$*" in *c2) echo "\${FAKE_BINDING:-{\\}}" ;; *) echo '{}' ;; esac ;;
@@ -335,6 +339,25 @@ describe('deploy.sh', () => {
       r.calls.join('\n'),
     ).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+  });
+
+  it('restarts a Keycloak older than Postgres: its database connections are dead', () => {
+    const restart = 'docker compose restart keycloak';
+    const FAKE_PG_STARTED = '2026-12-12T20:00:05.5Z';
+    for (const mail of [true, false]) {
+      const r = deploy({ FAKE_PG_STARTED, FAKE_KC_STARTED: '2026-12-01T08:00:00.123Z' }, { mail });
+      expect(r.status, r.stderr).toBe(0);
+      const at = r.calls.indexOf(restart);
+      expect(at).toBeGreaterThan(
+        r.calls.indexOf('docker compose up -d --wait --wait-timeout 300 postgres seaweedfs'),
+      );
+      // Avant les migrations : leur échec ne laisse pas la connexion en panne.
+      expect(at).toBeLessThan(r.calls.indexOf('docker compose run --rm admin bootstrap'));
+    }
+    const recent = deploy({ FAKE_PG_STARTED, FAKE_KC_STARTED: '2026-12-12T20:00:09Z' });
+    expect(recent.calls).not.toContain(restart);
+    // Première installation : Keycloak n'existe pas encore.
+    expect(deploy({ FAKE_PG_STARTED }).calls).not.toContain(restart);
   });
 
   it('changes nothing when the firewall is not installed, or no certificate covers the mail host', () => {
