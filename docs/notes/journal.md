@@ -21,6 +21,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Une variable d'environnement est limitée à 128 Kio : passer un gros message par l'entrée standard.
 - IMAP : copier « le message 1 » d'un dossier vide répond OK. Un contrôle qui ne compte pas ce qu'il compare peut être vert pour rien.
 - La répétition échoue si un programme du poste ouvre un port pendant `deploy.sh` (LocalSend) : le relever avant de chercher un défaut.
+- Postgres recréé sous un Keycloak qui tourne : Keycloak garde des connexions mortes et refuse les jetons (HTTP 400 `unauthorized_client`, ou 500). `deploy.sh` redémarre désormais un Keycloak plus ancien que Postgres. La répétition ne pouvait pas le voir : elle démarre toujours les deux ensemble, sans jouer une mise à jour.
 
 **Reste**
 - Tâche 17, avec Francis : mise à jour de son instance, essai sur un sous-domaine, nom inverse, délivrabilité, copie hors du site, migration. Sa sauvegarde quotidienne est à adapter (vidage non compressé, `wal/` exclu, étiquettes).

@@ -111,6 +111,19 @@ ports >"$BEFORE" || fail "ss en échec : impossible de relever les ports en éco
 step "démarrage des bases (postgres, seaweedfs)"
 # shellcheck disable=SC2086
 docker compose up -d $WAIT postgres seaweedfs || unhealthy
+# Postgres recréé (nouvelle image, nouveaux réglages) : un Keycloak resté en marche garde des connexions
+# mortes et refuse les demandes (HTTP 400 ou 500). Plus ancien que Postgres, il redémarre ; les dates de
+# Docker sont en UTC, comparées à la seconde.
+PG_ID=$(docker compose ps -q postgres) || fail "conteneur postgres illisible"
+KC_ID=$(docker compose ps -q keycloak) || fail "conteneur keycloak illisible"
+if [ -n "$PG_ID" ] && [ -n "$KC_ID" ]; then
+  PG_START=$(docker inspect --format '{{.State.StartedAt}}' "$PG_ID") || fail "date de démarrage de postgres illisible"
+  KC_START=$(docker inspect --format '{{.State.StartedAt}}' "$KC_ID") || fail "date de démarrage de keycloak illisible"
+  OLDEST=$(printf '%.19s\n%.19s\n' "$KC_START" "$PG_START" | sort | head -n 1)
+  if [ "$OLDEST" = "$(printf '%.19s' "$KC_START")" ]; then
+    docker compose restart keycloak || fail "redémarrage de keycloak en échec"
+  fi
+fi
 
 step "préparation : base, bucket, migrations"
 for command in bootstrap create-bucket migrate; do
