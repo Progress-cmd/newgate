@@ -456,6 +456,11 @@ function publishLocalImages(ctx: Context): Record<VerifiedImage, string> {
     `127.0.0.1:${String(REGISTRY_PORT)}:5000`,
     REGISTRY_IMAGE,
   ]);
+  // Le port est publié avant que le registre écoute, et docker push ne réessaie pas.
+  run('curl', [
+    ...['-fsS', '--retry', '30', '--retry-delay', '1', '--retry-all-errors', '-o', '/dev/null'],
+    `http://localhost:${String(REGISTRY_PORT)}/v2/`,
+  ]);
   const digests = {} as Record<VerifiedImage, string>;
   for (const name of REHEARSAL_IMAGES) {
     digests[name] = pushLocal(localTag(name), `newgate-${name}`, `sha-${ctx.commit}`);
