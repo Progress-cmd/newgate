@@ -33,7 +33,12 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # 4 processeurs pour les tests et leurs conteneurs (Postgres, Keycloak, S3, Stalwart). Sans
+      # borne, turbo lance dix paquets à la fois et des tests dépassent leur délai au hasard.
       - run: pnpm check
+        env:
+          TURBO_CONCURRENCY: 2
+          VITEST_MAX_WORKERS: 2
 
   e2e:
     name: e2e
