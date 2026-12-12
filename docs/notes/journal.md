@@ -15,11 +15,14 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Plafonds d'envoi par droit d'usage (`mailSendPerDay`, `mailMaxMessageMb`), suspension immédiate d'un compte (`admin mail-suspend`, `admin mail-resume`).
 - Échanges avec un serveur extérieur simulé : DKIM, SPF et DMARC vérifiés par `mailauth`, refus à l'entrée, corpus identique octet pour octet.
 - Docs : `docs/dev/mail.md`, `docs/compat/mail.md`, modèle de menace mis à jour.
+- Mail de dev aux vrais ports (465, 587, 993), avec un certificat signé par la CA de Caddy : Thunderbird peut se configurer seul.
+- Plafond de CPU et de RAM (90 %) sur les commandes lourdes, quota sur chaque conteneur de test (`tools/limits`).
 
 **Appris**
 - Voir les faits 15 à 35 de `docs/notes/stalwart-1.2.md`.
 - Un secret tiré en base64url peut commencer par « - » ou « _ » : la CLI ou Stalwart le lisent de travers. Hexadécimal pour tout mot de passe passé à Stalwart.
 - Une clé DKIM RSA ne tient pas dans une réponse DNS en UDP : un résolveur de test doit aussi répondre en TCP.
+- Node 24 ajoute `type` aux réponses de `resolveMx` : la tâche CI `mail` échouait alors que tout passait en Node 22. Lancer les suites avec la version de `.nvmrc` avant de pousser.
 - imapflow ne voit les nouveaux messages d'une boîte déjà ouverte qu'après un `NOOP`.
 
 **Reste**

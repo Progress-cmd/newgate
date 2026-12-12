@@ -26,6 +26,7 @@ import {
   type MailAccount,
   openMailAccount,
 } from './stalwart-mail.ts';
+import { CONTAINER_QUOTA } from './quota.ts';
 
 /*
  * Monde mail de test (plan 2.2, tâche 4). Sur un réseau Docker dédié :
@@ -250,6 +251,7 @@ export async function startMailWorld(opts: MailWorldOptions = {}): Promise<MailW
     };
     const dnsPort = await freePort();
     const dnsContainer: StartedTestContainer = await new GenericContainer(COREDNS_IMAGE)
+      .withResourcesQuota(CONTAINER_QUOTA)
       .withNetwork(network)
       .withNetworkAliases('ns.internal')
       .withCopyContentToContainer([
@@ -270,6 +272,7 @@ export async function startMailWorld(opts: MailWorldOptions = {}): Promise<MailW
     const dnsAddress = dnsContainer.getIpAddress(network.getName());
 
     const mailpitContainer = await new GenericContainer(MAILPIT_IMAGE)
+      .withResourcesQuota(CONTAINER_QUOTA)
       .withNetwork(network)
       .withNetworkAliases(MAILPIT_HOST)
       .withEnvironment({ MP_SMTP_BIND_ADDR: '0.0.0.0:25' })

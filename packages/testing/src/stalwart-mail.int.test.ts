@@ -26,6 +26,7 @@ import {
   MAIL_SCOPE,
   MAILPIT_IMAGE,
 } from './stalwart-mail.ts';
+import { CONTAINER_QUOTA } from './quota.ts';
 
 /*
  * Faits de la version épinglée de Stalwart pour le mail (tâche 2 du plan 2.2, faits 15 à 25).
@@ -652,6 +653,7 @@ describe('fait 22 : MX en boucle locale ou sur une adresse privée', () => {
 
   beforeAll(async () => {
     sink = await new GenericContainer(MAILPIT_IMAGE)
+      .withResourcesQuota(CONTAINER_QUOTA)
       .withNetwork(server.network)
       .withEnvironment({ MP_SMTP_BIND_ADDR: '0.0.0.0:25' })
       .withExposedPorts(8025)
@@ -669,6 +671,7 @@ describe('fait 22 : MX en boucle locale ou sur une adresse privée', () => {
         '',
       ].join('\n');
     dns = await new GenericContainer(COREDNS_IMAGE)
+      .withResourcesQuota(CONTAINER_QUOTA)
       .withNetwork(server.network)
       .withCopyContentToContainer([
         {

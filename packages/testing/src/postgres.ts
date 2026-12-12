@@ -1,5 +1,6 @@
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import type { StartedNetwork } from 'testcontainers';
+import { CONTAINER_QUOTA } from './quota.ts';
 
 export interface TestPostgres {
   /** URL du rôle d'administration (superutilisateur du conteneur). */
@@ -17,7 +18,7 @@ export async function startPostgres(
   opts: { network?: StartedNetwork; alias?: string } = {},
 ): Promise<TestPostgres> {
   const alias = opts.alias ?? 'postgres';
-  const builder = new PostgreSqlContainer(POSTGRES_IMAGE);
+  const builder = new PostgreSqlContainer(POSTGRES_IMAGE).withResourcesQuota(CONTAINER_QUOTA);
   if (opts.network) builder.withNetwork(opts.network).withNetworkAliases(alias);
   const container = await builder.start();
   const host = container.getHost();

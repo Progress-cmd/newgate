@@ -12,6 +12,7 @@ import {
 import { startPostgres, type TestPostgres } from './postgres.ts';
 import type { TestIssuer } from './stalwart-issuer.ts';
 import { recoveryAdminPassword, renderStalwartPlan } from './stalwart-plan.ts';
+import { CONTAINER_QUOTA } from './quota.ts';
 
 /**
  * Image publiée par le workflow stalwart.yml depuis main (D-59), épinglée par empreinte. À mettre à
@@ -263,6 +264,7 @@ async function placement(
   cleanups.push(() => postgres.stop());
   if (opts.serveIssuer ?? true) {
     const issuer = await new GenericContainer(CADDY_IMAGE)
+      .withResourcesQuota(CONTAINER_QUOTA)
       .withNetwork(network)
       .withNetworkAliases(issuerUrl.hostname)
       .withCopyContentToContainer(
@@ -367,7 +369,7 @@ async function inRecovery<T>(
 ): Promise<T> {
   const adminPassword = recoveryAdminPassword();
   const recovery = await where
-    .network(new GenericContainer(image))
+    .network(new GenericContainer(image).withResourcesQuota(CONTAINER_QUOTA))
     .withEnvironment({
       STALWART_RECOVERY_MODE: '1',
       STALWART_RECOVERY_MODE_BIND: where.recoveryBind,
@@ -436,7 +438,7 @@ async function startNormal(
   baseUrl: string,
 ) {
   const server = await where
-    .network(new GenericContainer(image))
+    .network(new GenericContainer(image).withResourcesQuota(CONTAINER_QUOTA))
     .withCopyContentToContainer(files)
     // La sonde de l'image vise le port 8080 ; en réseau hôte, l'écoute est sur un port libre.
     .withWaitStrategy(Wait.forLogMessage(/Network listener started|listen-start/))

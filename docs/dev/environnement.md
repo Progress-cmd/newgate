@@ -7,7 +7,7 @@ La pile locale fait tourner les services tiers de NewGate (base de données, cac
 - Docker avec Compose v2 ou plus récent (`docker compose version`).
 - Node.js 24 et pnpm (`corepack enable`), puis `pnpm install` à la racine.
 - Le port 443 libre sur `127.0.0.1`. Sinon, choisir un autre port : `export NEWGATE_HTTPS_PORT=8443` avant toutes les commandes ci-dessous. Les URL deviennent alors `https://newgate.localhost:8443`, etc.
-- Les ports `127.0.0.1` 2019 (administration de Caddy), 3000 (`core`), 5173 (Vite), 18080 (Keycloak), 18025 (Mailpit) et 18333 (S3) libres.
+- Les ports `127.0.0.1` 465, 587 et 993 (mail), 2019 (administration de Caddy), 3000 (`core`), 5173 (Vite), 18080 (Keycloak), 18025 (Mailpit) et 18333 (S3) libres.
 - **Réseau hôte de Docker** : Caddy tourne en `network_mode: host` pour joindre `core` et Vite, lancés sur l'hôte (D-39). C'est natif sous Linux. Sous Docker Desktop (macOS, Windows), l'activer dans Settings → Resources → Network → « Enable host networking ».
 
 ## Commandes
@@ -25,6 +25,14 @@ La pile locale fait tourner les services tiers de NewGate (base de données, cac
 | `pnpm dev:web` | Lance l'interface web (`apps/web`, Vite) sur `127.0.0.1:5173`, servie par Caddy sur `https://newgate.localhost`, avec rechargement à chaud. |
 | `pnpm e2e` | Construit l'interface et lance les parcours Playwright (`apps/web/e2e/`) contre la pile : connexion, shell, langue, clavier, déconnexion, accessibilité (axe), CSP. Démarre `core` et `vite preview` s'ils ne tournent pas déjà. Prérequis : `pnpm dev:infra`, et une fois `pnpm --filter @newgate/web exec playwright install chromium`. Arrêter `pnpm dev:web` avant : sinon le serveur de dev (CSP assouplie) est réutilisé et le test de CSP échoue. |
 | `pnpm dev:realm:reset` | Supprime le realm `newgate`, redémarre Keycloak (qui réimporte `realm-newgate.json`), puis relance `pnpm db:seed`. Les autres données sont conservées. |
+
+### Plafond de CPU et de mémoire
+
+`pnpm check`, `test`, `test:mail`, `test:stalwart`, `e2e`, `dav:sync` et `ops:rehearse` passent par `tools/limits/run.ts` : 90 % des processeurs et 90 % de la mémoire disponible au lancement, sans échange sur disque (portée `systemd-run`). Le nombre de processus de test suit la mémoire disponible. Une commande qui dépasse la mémoire est tuée, pas le reste du poste.
+
+- Chaque conteneur démarré par `@newgate/testing` a son propre plafond (2 processeurs, 1 Gio) : Docker échappe à la portée systemd. Les conteneurs de la pile de dev et de `ops:rehearse` ne sont pas plafonnés.
+- Pour une autre commande lourde : `pnpm exec tsx tools/limits/run.ts '<commande>'`.
+- Sans systemd, seul le parallélisme est borné. En CI, aucun plafond.
 
 ### Remise à zéro
 
