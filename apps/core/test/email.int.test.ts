@@ -175,6 +175,30 @@ describe('email routes', () => {
     ]);
   });
 
+  it('destroys a message only when asked to, and tells one already sent', async () => {
+    const draft = async () =>
+      (
+        await g.call(alice, 'POST', '/email/drafts', {
+          json: { to: [{ email: 'bob@un.test' }], subject: 'suppression' },
+        })
+      ).json.id as string;
+    const id = await draft();
+    const path = `/email/messages/${id}`;
+    const status = async (method: 'GET' | 'DELETE', url = path) =>
+      (await g.call(alice, method, url)).status;
+    expect(await status('DELETE')).toBe(204);
+    expect(await status('DELETE')).toBe(204);
+    expect(await status('GET')).toBe(200);
+    expect(await status('DELETE', `${path}?permanent=true`)).toBe(204);
+    expect(await status('GET')).toBe(404);
+
+    const sent = await draft();
+    const send = () => g.call(alice, 'POST', `/email/drafts/${sent}/send`);
+    expect((await send()).status).toBe(200);
+    const again = await send();
+    expect([again.status, again.json.type]).toEqual([409, '/problems/draft-already-sent']);
+  });
+
   it('applies the message size of the plan (mailMaxMessageMb)', async () => {
     const tenancy = g.modules.tenancy;
     const small = await tenancy?.createTenant({ kind: 'organization', name: 'P', planId: 'pro' });

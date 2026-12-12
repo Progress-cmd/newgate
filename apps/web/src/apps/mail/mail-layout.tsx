@@ -20,7 +20,7 @@ export function MailLayout({
   title: string;
   /** Dossier affiché. */
   current?: string | undefined;
-  /** « Nouveau message » activé dans cet onglet. */
+  /** « Nouveau message » activé dans cet onglet : remplace la navigation. */
   onNew?: (() => void) | undefined;
   children: ReactNode;
 }) {
@@ -42,7 +42,9 @@ export function MailLayout({
                 to="/mail/compose"
                 onClick={(e) => {
                   close();
-                  if (!e.ctrlKey && !e.metaKey && !e.shiftKey) onNew?.();
+                  if (onNew === undefined || e.ctrlKey || e.metaKey || e.shiftKey) return;
+                  e.preventDefault();
+                  onNew();
                 }}
               >
                 {t('mail.new')}

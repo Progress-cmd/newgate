@@ -19,6 +19,7 @@ export {
   MailboxNotEmptiableError,
   MessageTooLargeError,
   NoRecipientError,
+  NotDraftError,
   RecipientsRefusedError,
   SendLimitReachedError,
 } from './domain/errors.ts';

@@ -102,7 +102,8 @@
     "message-too-large": "This message is too large. Remove an attachment or choose a smaller file.",
     "no-recipient": "Add at least one recipient.",
     "recipients-refused": "No recipient was accepted. Check the addresses: the message is still in your drafts.",
-    "draft-busy": "This draft is already being saved or sent. Wait a moment."
+    "draft-busy": "This draft is already being saved or sent. Wait a moment.",
+    "draft-already-sent": "This message has probably been sent already. Check the Sent folder before writing it again."
   },
   "drive": {
     "title": "Files",
@@ -562,6 +563,9 @@
       "discard": "Delete draft",
       "confirmDiscard": "Delete this draft?",
       "confirmDiscardText": "The draft will be moved to the trash.",
+      "confirmLeave": "Leave without saving?",
+      "confirmLeaveText": "This message could not be fully saved. If you leave, you will lose what is missing.",
+      "leave": "Leave without saving",
       "saved": "Draft saved",
       "saving": "Saving…",
       "unsaved": "Unsaved changes",

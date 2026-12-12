@@ -52,7 +52,7 @@ export function ComposePage() {
   const key = own ? session.key : `${String(fresh)} ${JSON.stringify(search)}`;
   const followDraft = (draft: string) => {
     setSession((s) => ({ key, drafts: [...(s?.key === key ? s.drafts : []), draft] }));
-    void navigate({ to: '/mail/compose', search: { draft }, replace: true });
+    void navigate({ to: '/mail/compose', search: { draft }, replace: true, ignoreBlocker: true });
   };
   return (
     <RequireSession>
@@ -64,6 +64,8 @@ export function ComposePage() {
           onDraftSaved={followDraft}
           onNew={() => {
             setFresh((n) => n + 1);
+            // La rédaction a déjà donné son accord.
+            void navigate({ to: '/mail/compose', ignoreBlocker: true });
           }}
         />
       )}

@@ -11,6 +11,7 @@ import {
   MailboxNotEmptiableError,
   MessageTooLargeError,
   NoRecipientError,
+  NotDraftError,
   RecipientsRefusedError,
 } from '../src/index.ts';
 import { CAPABILITIES, MailNotAvailableError, NotFoundError } from '@newgate/module-mail';
@@ -193,9 +194,17 @@ describe('liste', () => {
     const id = await add();
     await email.deleteMessage(reader, id);
     expect((await list(reader, 'trash')).map((m) => m.id)).toEqual([id]);
+    // Demande répétée (réponse perdue, autre appareil) : rien n'est détruit sans l'avoir dit.
     await email.deleteMessage(reader, id);
+    expect((await list(reader, 'trash')).map((m) => m.id)).toEqual([id]);
+    await email.deleteMessage(reader, id, { permanent: true });
     expect(await list(reader, 'trash')).toEqual([]);
     await expect(email.getMessage(reader, id)).rejects.toBeInstanceOf(NotFoundError);
+
+    // Ressorti de la corbeille ailleurs : il y retourne, il n'est pas détruit.
+    const restored = await add();
+    await email.deleteMessage(reader, restored, { permanent: true });
+    expect((await list(reader, 'trash')).map((m) => m.id)).toEqual([restored]);
 
     const others = [await add(), await add()];
     const kept = await add();
@@ -266,8 +275,8 @@ describe('brouillons', () => {
 
   it('never rewrites or sends a message that is not a draft', async () => {
     const id = await append(alice, 'inbox', rawMessage(['Subject: reçu', 'From: x@autre.test']));
-    await expect(email.updateDraft(alice, id, draft({}))).rejects.toBeInstanceOf(NotFoundError);
-    await expect(email.sendDraft(alice, id)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(email.updateDraft(alice, id, draft({}))).rejects.toBeInstanceOf(NotDraftError);
+    await expect(email.sendDraft(alice, id)).rejects.toBeInstanceOf(NotDraftError);
     expect((await email.getMessage(alice, id)).subject).toBe('reçu');
   });
 
@@ -336,6 +345,14 @@ describe('envoi', () => {
     await received(bob, 'inbox', subject);
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     expect((await list(bob, 'inbox')).filter((m) => m.subject === subject)).toHaveLength(1);
+  });
+
+  it('tells a message already sent from a deleted one', async () => {
+    const input = draft({ to: to('bob@un.test'), subject: unique('déjà parti') });
+    const { id } = await email.createDraft(alice, input);
+    await email.sendDraft(alice, id);
+    await expect(email.updateDraft(alice, id, input)).rejects.toBeInstanceOf(NotDraftError);
+    await expect(email.sendDraft(alice, id)).rejects.toBeInstanceOf(NotDraftError);
   });
 
   it('keeps the draft when there is no recipient, or when none is accepted', async () => {

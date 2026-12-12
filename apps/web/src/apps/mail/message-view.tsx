@@ -145,6 +145,8 @@ export function MessageView({
   const [confirming, setConfirming] = useState(false);
   const box = boxes.data?.find((b) => b.id === mailboxId);
   const boxName = box === undefined ? t('mail.title') : mailboxName(t, box);
+  /** Dossier réel : le message a pu bouger depuis (autre appareil, retour du navigateur). */
+  const actual = boxes.data?.find((b) => b.id === message?.mailboxId) ?? box;
   const withRole = (role: string) => boxes.data?.find((b) => b.role === role);
 
   const markRead = useEffectEvent(() => {
@@ -177,14 +179,14 @@ export function MessageView({
       () => api.updateMessage(messageId, { mailboxId: target.id }),
       t('mail.announce.moved', { name: mailboxName(t, target) }),
     );
-  const inTrash = box?.role === 'trash';
+  const inTrash = actual?.role === 'trash';
   const remove = () =>
     leave(
-      () => api.deleteMessage(messageId),
+      () => api.deleteMessage(messageId, { permanent: inTrash }),
       t(inTrash ? 'mail.announce.deletedForever' : 'mail.announce.deleted'),
     );
 
-  const spamTarget = withRole(box?.role === 'junk' ? 'inbox' : 'junk');
+  const spamTarget = withRole(actual?.role === 'junk' ? 'inbox' : 'junk');
   const subject =
     message === undefined || message.subject === '' ? t('mail.list.noSubject') : message.subject;
 
@@ -238,7 +240,7 @@ export function MessageView({
               <MenuContent align="start">
                 <MenuLabel>{t('mail.actions.moveTo')}</MenuLabel>
                 {boxes.data
-                  ?.filter((b) => b.id !== mailboxId && b.role !== 'drafts')
+                  ?.filter((b) => b.id !== actual?.id && b.role !== 'drafts')
                   .map((b) => (
                     <MenuItem key={b.id} onSelect={() => void moveTo(b)}>
                       {mailboxName(t, b)}
@@ -287,7 +289,7 @@ export function MessageView({
                 </MenuItem>
                 {spamTarget !== undefined && !message.draft && (
                   <MenuItem onSelect={() => void moveTo(spamTarget)}>
-                    {t(box?.role === 'junk' ? 'mail.actions.notJunk' : 'mail.actions.junk')}
+                    {t(actual?.role === 'junk' ? 'mail.actions.notJunk' : 'mail.actions.junk')}
                   </MenuItem>
                 )}
               </MenuContent>

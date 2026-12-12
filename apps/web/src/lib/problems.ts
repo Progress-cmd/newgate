@@ -39,6 +39,7 @@ const KNOWN = [
   'no-recipient',
   'recipients-refused',
   'draft-busy',
+  'draft-already-sent',
 ] as const;
 
 export function problemMessage(t: TFunction, error: unknown): string {

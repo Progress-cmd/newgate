@@ -9,6 +9,7 @@ import {
   type MailDraft,
   type MailMessage,
   type MessageSummary,
+  type SentResult,
 } from '../../lib/api.ts';
 import { axeViolations, CONFIG, renderApp } from '../../test-support.tsx';
 
@@ -361,12 +362,13 @@ describe('mail: reading', () => {
     await heading('Réunion d’été');
     await user.click(button('Supprimer'));
     await heading('Boîte de réception');
-    expect(last.api.deleteMessage).toHaveBeenCalledWith('m1');
+    expect(last.api.deleteMessage).toHaveBeenCalledWith('m1', { permanent: false });
   });
 
   it('asks before deleting for good from the trash, and puts junk back in the inbox', async () => {
     const user = userEvent.setup();
-    const trash = openMail('/mail/tr/m1');
+    const getMessage = vi.fn(() => Promise.resolve(message({ mailboxId: 'tr' })));
+    const trash = openMail('/mail/tr/m1', { getMessage });
     await heading('Réunion d’été');
     await user.click(button('Supprimer définitivement'));
     expect(trash.api.deleteMessage).not.toHaveBeenCalled();
@@ -374,15 +376,144 @@ describe('mail: reading', () => {
       within(screen.getByRole('dialog')).getByRole('button', { name: 'Supprimer définitivement' }),
     );
     await heading('Corbeille');
-    expect(trash.api.deleteMessage).toHaveBeenCalledWith('m1');
+    expect(trash.api.deleteMessage).toHaveBeenCalledWith('m1', { permanent: true });
     trash.view.unmount();
 
-    const junk = openMail('/mail/ju/m1');
+    const junk = openMail('/mail/ju/m1', {
+      getMessage: vi.fn(() => Promise.resolve(message({ mailboxId: 'ju' }))),
+    });
     await heading('Réunion d’été');
     await user.click(button("Plus d'actions"));
     await user.click(await screen.findByRole('menuitem', { name: 'Marquer comme légitime' }));
     await heading('Indésirables');
     expect(junk.api.updateMessage).toHaveBeenLastCalledWith('m1', { mailboxId: 'in' });
+  });
+});
+
+describe('mail: a message that moved elsewhere', () => {
+  it('asks before destroying it when it is already in the trash, whatever the address says', async () => {
+    const user = userEvent.setup();
+    const { api } = openMail('/mail/in/m1', {
+      getMessage: vi.fn(() => Promise.resolve(message({ mailboxId: 'tr' }))),
+    });
+    await heading('Réunion d’été');
+    expect(screen.queryByRole('button', { name: 'Supprimer' })).toBeNull();
+    await user.click(button('Supprimer définitivement'));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(api.deleteMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('mail: leaving the composer', () => {
+  const folder = (name: string) =>
+    within(screen.getByRole('navigation', { name: 'Dossiers' })).getByRole('link', { name });
+  const down = () => Promise.reject(new ApiError(503, '/problems/unavailable'));
+  const dialog = () => screen.findByRole('dialog', { name: 'Quitter sans enregistrer ?' });
+
+  it('saves first, without asking, when all goes well', async () => {
+    const user = userEvent.setup();
+    const { api } = openMail('/mail/compose');
+    await form('Nouveau message');
+    await user.type(screen.getByLabelText('Message'), 'Bonjour');
+    await user.click(folder('Archives'));
+    await heading('Archives');
+    expect(api.createDraft).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: 'Bonjour' }),
+    );
+    expect(api.updateDraft).not.toHaveBeenCalled();
+  });
+
+  it('asks before losing a text that could not be saved', async () => {
+    const user = userEvent.setup();
+    openMail('/mail/compose', { createDraft: vi.fn(down) });
+    await form('Nouveau message');
+    await user.type(screen.getByLabelText('Message'), 'Long texte');
+    await user.click(folder('Archives'));
+    expect(await axeViolations()).toEqual([]);
+    await user.click(within(await dialog()).getByRole('button', { name: 'Annuler' }));
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Message').value).toBe('Long texte');
+    expect(screen.getByText(/momentanément indisponible/)).toBeTruthy();
+
+    // Même garde pour « Nouveau message », qui ne change pas forcément d'adresse.
+    await user.click(screen.getByRole('link', { name: 'Nouveau message' }));
+    await user.click(within(await dialog()).getByRole('button', { name: 'Annuler' }));
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Message').value).toBe('Long texte');
+
+    await user.click(folder('Archives'));
+    await user.click(
+      within(await dialog()).getByRole('button', { name: 'Quitter sans enregistrer' }),
+    );
+    await heading('Archives');
+  });
+
+  it('asks before dropping a wrong address', async () => {
+    const user = userEvent.setup();
+    openMail('/mail/compose');
+    await form('Nouveau message');
+    await user.type(screen.getByLabelText('À'), 'marie');
+    await user.click(folder('Archives'));
+    expect(await dialog()).toBeTruthy();
+  });
+
+  it('waits for a message being sent, then goes where asked', async () => {
+    const user = userEvent.setup();
+    let arrive: (value: SentResult) => void = () => undefined;
+    const { api } = openMail('/mail/compose', {
+      sendDraft: vi.fn(() => new Promise<SentResult>((resolve) => (arrive = resolve))),
+    });
+    await form('Nouveau message');
+    await user.type(screen.getByLabelText('À'), 'a@x.test');
+    await user.click(button('Envoyer'));
+    await waitFor(() => {
+      expect(api.sendDraft).toHaveBeenCalled();
+    });
+    const unload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+    // Ce qui serait écrit maintenant ne partirait pas.
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Message').readOnly).toBe(true);
+    await user.click(folder('Archives'));
+    expect(screen.getByLabelText('Message')).toBeTruthy();
+    arrive({ refused: [] });
+    await heading('Archives');
+    expect(api.createDraft).toHaveBeenCalledTimes(1);
+    expect(api.updateDraft).not.toHaveBeenCalled();
+  });
+
+  it('stays on the message when the sending it waited for fails', async () => {
+    const user = userEvent.setup();
+    let fail: (error: unknown) => void = () => undefined;
+    const { api } = openMail('/mail/compose', {
+      sendDraft: vi.fn(() => new Promise<SentResult>((_resolve, reject) => (fail = reject))),
+    });
+    await form('Nouveau message');
+    await user.type(screen.getByLabelText('À'), 'a@x.test');
+    await user.click(button('Envoyer'));
+    await waitFor(() => {
+      expect(api.sendDraft).toHaveBeenCalled();
+    });
+    await user.click(folder('Archives'));
+    fail(new ApiError(429, '/problems/send-limit-reached'));
+    expect((await screen.findByRole('alert')).textContent).toContain('plafond');
+    expect(screen.getByLabelText<HTMLInputElement>('À').value).toBe('a@x.test');
+  });
+
+  it('does not send twice after a lost answer', async () => {
+    const user = userEvent.setup();
+    const { api } = openMail('/mail/compose', {
+      sendDraft: vi.fn(() => Promise.reject(new ApiError(0, '/problems/network'))),
+      updateDraft: vi.fn(() => Promise.reject(new ApiError(404, '/problems/not-found'))),
+    });
+    await form('Nouveau message');
+    await user.type(screen.getByLabelText('À'), 'a@x.test');
+    await user.click(button('Envoyer'));
+    await screen.findByRole('alert');
+    await user.click(button('Envoyer'));
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('déjà parti');
+    });
+    expect(api.createDraft).toHaveBeenCalledTimes(1);
+    expect(api.sendDraft).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -500,6 +631,9 @@ describe('mail: writing', () => {
     await user.type(screen.getByLabelText('À'), 'a@x.test, b@x.test');
     await user.click(button('Envoyer'));
     expect(await screen.findByText('b@x.test : adresse refusée')).toBeTruthy();
+    const unload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(false);
     expect(screen.queryByRole('button', { name: 'Envoyer' })).toBeNull();
   });
 

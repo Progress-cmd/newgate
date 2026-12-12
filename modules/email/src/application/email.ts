@@ -31,6 +31,7 @@ import {
   MailboxNotEmptiableError,
   MessageTooLargeError,
   NoRecipientError,
+  NotDraftError,
   RecipientsRefusedError,
   SendLimitReachedError,
 } from '../domain/errors.ts';
@@ -132,7 +133,8 @@ export interface EmailApi {
     changes: { seen?: boolean | undefined; mailboxId?: string | undefined },
   ): Promise<void>;
   /** Vers la Corbeille ; définitif depuis la Corbeille. */
-  deleteMessage(ctx: EmailContext, id: string): Promise<void>;
+  /** Met à la corbeille ; `permanent` détruit un message qui y est déjà, et lui seul. */
+  deleteMessage(ctx: EmailContext, id: string, opts?: { permanent?: boolean }): Promise<void>;
   listIdentities(ctx: EmailContext): Promise<MailIdentity[]>;
   createDraft(ctx: EmailContext, input: DraftInput): Promise<MessageView>;
   /** Remplace un brouillon : le nouveau message a un autre identifiant (D-76). */
@@ -325,7 +327,7 @@ export function createEmailModule(deps: {
 
   async function loadDraft(ctx: MailContext, id: string): Promise<JmapEmail> {
     const email = await load(ctx, id);
-    if (email.keywords?.$draft !== true) throw new NotFoundError();
+    if (email.keywords?.$draft !== true) throw new NotDraftError();
     return email;
   }
 
@@ -624,13 +626,19 @@ export function createEmailModule(deps: {
       throw new StalwartUnavailableError(`envoi refusé (${type})`);
     }
     // Un destinataire refusé n'est pas un échec de la soumission (fait 21) : lire son état.
-    const status = await gateway.call(ctx, [
-      ['EmailSubmission/get', { ids: [created.id], properties: ['deliveryStatus'] }, 'g'],
-    ]);
-    const [submission] = succeeded(status('g')).list as {
-      deliveryStatus?: Record<string, { delivered?: string; smtpReply?: string }>;
-    }[];
-    const states = Object.entries(submission?.deliveryStatus ?? {});
+    const readStates = async () => {
+      const status = await gateway.call(ctx, [
+        ['EmailSubmission/get', { ids: [created.id], properties: ['deliveryStatus'] }, 'g'],
+      ]);
+      const [submission] = succeeded(status('g')).list as {
+        deliveryStatus?: Record<string, { delivered?: string; smtpReply?: string }>;
+      }[];
+      return Object.entries(submission?.deliveryStatus ?? {});
+    };
+    // Le message est parti : un état illisible n'est pas un échec, qui ferait envoyer deux fois.
+    const states = await readStates()
+      .catch(readStates)
+      .catch(() => []);
     const refused = states
       .filter(([, state]) => state.delivered === 'no')
       .map(([email, state]): RefusedRecipient => ({
@@ -751,13 +759,15 @@ export function createEmailModule(deps: {
       });
     },
 
-    async deleteMessage(ctx, id) {
+    async deleteMessage(ctx, id, { permanent = false } = {}) {
       const email = await load(ctx, id, { light: true });
       const trash = await mailboxWith(ctx, 'trash');
       if (email.mailboxIds?.[trash] !== true) {
         await update(ctx, email.id, { mailboxIds: { [trash]: true } });
         return;
       }
+      // Demande répétée : le message est déjà là où on le voulait.
+      if (!permanent) return;
       const refused = refusal(await destroy(ctx, [email.id]), 'notDestroyed', email.id);
       if (refused !== undefined) throw new NotFoundError();
     },

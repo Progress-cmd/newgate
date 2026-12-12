@@ -55,6 +55,14 @@ export class RecipientsRefusedError extends Error {
   }
 }
 
+/** Le message existe mais n'est plus un brouillon : le plus souvent, il est déjà parti. */
+export class NotDraftError extends Error {
+  constructor() {
+    super('Ce message n’est plus un brouillon');
+    this.name = 'NotDraftError';
+  }
+}
+
 /** Ce brouillon est déjà en cours d'envoi ou d'enregistrement. */
 export class DraftBusyError extends Error {
   constructor() {

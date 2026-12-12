@@ -102,7 +102,8 @@
     "message-too-large": "Ce message est trop volumineux. Retirez une pièce jointe ou choisissez un fichier plus léger.",
     "no-recipient": "Ajoutez au moins un destinataire.",
     "recipients-refused": "Aucun destinataire n'a été accepté. Vérifiez les adresses : le message est resté dans les brouillons.",
-    "draft-busy": "Ce brouillon est déjà en cours d'enregistrement ou d'envoi. Patientez un instant."
+    "draft-busy": "Ce brouillon est déjà en cours d'enregistrement ou d'envoi. Patientez un instant.",
+    "draft-already-sent": "Ce message est sans doute déjà parti. Vérifiez le dossier Envoyés avant de le récrire."
   },
   "drive": {
     "title": "Fichiers",
@@ -562,6 +563,9 @@
       "discard": "Supprimer le brouillon",
       "confirmDiscard": "Supprimer ce brouillon ?",
       "confirmDiscardText": "Le brouillon sera mis à la corbeille.",
+      "confirmLeave": "Quitter sans enregistrer ?",
+      "confirmLeaveText": "Ce message n'a pas pu être enregistré en entier. En quittant, vous perdrez ce qui manque.",
+      "leave": "Quitter sans enregistrer",
       "saved": "Brouillon enregistré",
       "saving": "Enregistrement…",
       "unsaved": "Modifications non enregistrées",

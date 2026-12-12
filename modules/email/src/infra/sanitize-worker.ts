@@ -18,7 +18,7 @@ const ALLOWED_TAGS = [
   ...['center', 'cite', 'code', 'col', 'colgroup', 'dd', 'del', 'details', 'dfn', 'div', 'dl'],
   ...['dt', 'em', 'figcaption', 'figure', 'font', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
   ...['header', 'hr', 'i', 'img', 'ins', 'kbd', 'li', 'main', 'mark', 'nav', 'ol', 'p', 'pre'],
-  ...['q', 's', 'samp', 'section', 'small', 'span', 'strike', 'strong', 'style', 'sub', 'summary'],
+  ...['q', 's', 'samp', 'section', 'small', 'span', 'strike', 'strong', 'sub', 'summary'],
   ...['sup', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'time', 'tr', 'tt', 'u', 'ul', 'var'],
   'wbr',
 ];
@@ -27,8 +27,12 @@ const ALLOWED_ATTR = [
   ...['colspan', 'dir', 'face', 'height', 'href', 'hspace', 'id', 'lang', 'nowrap', 'rowspan'],
   ...['size', 'span', 'src', 'start', 'style', 'title', 'type', 'valign', 'vspace', 'width'],
 ];
-/** Éléments dont le contenu n'est pas du texte à lire : retirés avec ce qu'ils contiennent. */
+/**
+ * Éléments dont le contenu n'est pas du texte à lire : retirés avec ce qu'ils contiennent. Les
+ * feuilles de style sont lues à part : DOMPurify jette celles d'Outlook, écrites entre `<!--` et `-->`.
+ */
 const FORBID_CONTENTS = [
+  'style',
   ...['script', 'noscript', 'template', 'svg', 'math', 'iframe', 'object', 'embed', 'audio'],
   ...['video', 'title', 'select', 'textarea', 'noembed', 'noframes', 'xmp', 'plaintext'],
 ];
@@ -40,6 +44,9 @@ const FORBIDDEN_FUNCTION =
   /^(?:url|src|image|(?:-webkit-|-moz-)?image-set|(?:-webkit-)?cross-fade|element|-moz-element|expression|paint|attr)$/i;
 const FORBIDDEN_PROPERTY = /^(?:behavior|-moz-binding|-ms-.*|src)$/i;
 const ALLOWED_AT_RULES = new Set(['media']);
+
+/** Écriture CSS qui redeviendrait du HTML ou un chargement une fois relue (`\3c/style>`). */
+const UNSAFE_CSS = /[<\\]|url\(|@import|image-set|expression\(/i;
 
 type CssItem = csstree.ListItem<csstree.CssNode> | null;
 type CssList = csstree.List<csstree.CssNode> | null;
@@ -57,17 +64,21 @@ function unsafeValue(node: csstree.CssNode): boolean {
   );
 }
 
+const unsafeText = (node: csstree.CssNode | null) =>
+  node !== null && UNSAFE_CSS.test(csstree.generate(node));
+
 /** Garde les règles et déclarations connues pour être inertes. */
 function cleanCss(css: string, context: 'stylesheet' | 'declarationList'): string {
   const ast = csstree.parse(css, { context, parseCustomProperty: true });
   csstree.walk(ast, {
     enter(node: csstree.CssNode, item: CssItem, list: CssList) {
       const drop =
-        node.type === 'Raw' ||
-        node.type === 'Comment' ||
-        (node.type === 'Atrule' && !ALLOWED_AT_RULES.has(node.name.toLowerCase())) ||
+        ['Raw', 'Comment', 'CDO', 'CDC'].includes(node.type) ||
+        (node.type === 'Atrule' &&
+          (!ALLOWED_AT_RULES.has(node.name.toLowerCase()) || unsafeText(node.prelude))) ||
+        (node.type === 'Rule' && unsafeText(node.prelude)) ||
         (node.type === 'Declaration' &&
-          (FORBIDDEN_PROPERTY.test(node.property) || unsafeValue(node.value)));
+          (FORBIDDEN_PROPERTY.test(node.property) || unsafeValue(node.value) || unsafeText(node)));
       if (drop && item !== null && list !== null) {
         list.remove(item);
         return csstree.walk.skip;
@@ -76,8 +87,8 @@ function cleanCss(css: string, context: 'stylesheet' | 'declarationList'): strin
     },
   });
   const out = csstree.generate(ast);
-  // Une chaîne CSS échappée (`\3c/style>`) redevient du HTML une fois récrite : tout est jeté.
-  return /[<\\]|url\(|@import|image-set|expression\(/i.test(out) ? '' : out;
+  // Filet : chaque règle a déjà été contrôlée.
+  return UNSAFE_CSS.test(out) ? '' : out;
 }
 
 function safely(css: string, context: 'stylesheet' | 'declarationList'): string {
@@ -156,7 +167,6 @@ function textOf(root: Element): string {
     if (node.nodeType !== 1) return;
     const element = node as Element;
     const tag = element.localName;
-    if (tag === 'style') return;
     if (tag === 'br') {
       out = `${out.replace(/ +$/, '')}\n`;
       return;
@@ -187,6 +197,11 @@ function sanitize({ html, cids, remoteImages }: SanitizeRequest): SanitizeResult
   try {
     const parsed = new window.DOMParser().parseFromString(html, 'text/html');
     if (tooDeep(parsed.documentElement)) return { textOnly: true };
+    const styles = [...parsed.querySelectorAll('style')].filter(
+      (style) =>
+        style.namespaceURI === 'http://www.w3.org/1999/xhtml' &&
+        style.parentElement?.closest(FORBID_CONTENTS.join()) === null,
+    );
     const purify = createDOMPurify(window);
     const root = purify.sanitize(html, {
       ALLOWED_TAGS,
@@ -243,10 +258,9 @@ function sanitize({ html, cids, remoteImages }: SanitizeRequest): SanitizeResult
       document.head.append(element);
     };
     addStyle(BASE_STYLE);
-    for (const style of [...root.querySelectorAll('style')]) {
+    for (const style of styles) {
       const css = safely(style.textContent, 'stylesheet');
       if (css !== '') addStyle(css);
-      style.remove();
     }
     const body = root.localName === 'body' ? root : root.querySelector('body');
     if (body !== null) document.body.replaceWith(document.importNode(body, true));

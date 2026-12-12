@@ -389,7 +389,8 @@ export interface ApiClient {
     changes: { seen?: boolean; mailboxId?: string },
   ) => Promise<void>;
   /** Vers la Corbeille ; définitif depuis la Corbeille. */
-  deleteMessage: (messageId: string) => Promise<void>;
+  /** Met à la corbeille ; `permanent` détruit un message qui y est déjà. */
+  deleteMessage: (messageId: string, opts?: { permanent: boolean }) => Promise<void>;
   listMailIdentities: () => Promise<MailIdentity[]>;
   prepareReply: (
     messageId: string,
@@ -608,8 +609,14 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         { method: 'PATCH', path: `/email/messages/${id(messageId)}`, body: changes },
         z.undefined(),
       ),
-    deleteMessage: (messageId) =>
-      call({ method: 'DELETE', path: `/email/messages/${id(messageId)}` }, z.undefined()),
+    deleteMessage: (messageId, opts) =>
+      call(
+        {
+          method: 'DELETE',
+          path: `/email/messages/${id(messageId)}${opts?.permanent === true ? '?permanent=true' : ''}`,
+        },
+        z.undefined(),
+      ),
     listMailIdentities: async () =>
       (await get('/email/identities', z.object({ items: z.array(mailIdentitySchema) }))).items,
     prepareReply: (messageId, body) =>

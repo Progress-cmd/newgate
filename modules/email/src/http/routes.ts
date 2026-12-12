@@ -32,6 +32,7 @@ import {
   MailboxNotEmptiableError,
   MessageTooLargeError,
   NoRecipientError,
+  NotDraftError,
   RecipientsRefusedError,
   SendLimitReachedError,
 } from '../domain/errors.ts';
@@ -52,6 +53,7 @@ const PROBLEMS: readonly (readonly [new (...args: never[]) => Error, number, str
   [NoRecipientError, 422, 'no-recipient', 'Aucun destinataire'],
   [RecipientsRefusedError, 422, 'recipients-refused', 'Aucun destinataire accepté'],
   [MailboxNotEmptiableError, 409, 'mailbox-not-emptiable', 'Ce dossier ne se vide pas'],
+  [NotDraftError, 409, 'draft-already-sent', 'Ce message n’est plus un brouillon'],
   [DraftBusyError, 409, 'draft-busy', 'Brouillon déjà en cours d’enregistrement ou d’envoi'],
   [MailNotAvailableError, 409, 'mail-not-available', 'Aucune adresse mail pour ce compte'],
   [AccountDisabledError, 403, 'account-disabled', 'Mail désactivé pour ce compte'],
@@ -300,12 +302,14 @@ export function registerEmailRoutes(
       schema: {
         tags,
         operationId: 'deleteMessage',
-        summary: 'Mettre à la Corbeille, ou supprimer définitivement depuis la Corbeille',
+        summary: 'Mettre à la Corbeille ; avec permanent=true, détruire un message qui y est déjà',
         params: z.object({ id }),
+        querystring: z.object({ permanent: z.enum(['true', 'false']).default('false') }).strict(),
       },
     },
     async (request, reply) => {
-      await run(request, (ctx) => email.deleteMessage(ctx, request.params.id));
+      const permanent = request.query.permanent === 'true';
+      await run(request, (ctx) => email.deleteMessage(ctx, request.params.id, { permanent }));
       return reply.status(204).send();
     },
   );

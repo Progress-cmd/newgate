@@ -1,6 +1,6 @@
 // Refus d'envoi (D-78) : ce que Stalwart répond à un compte plafonné, rejoué par un faux module
 // mail. Le plafond lui-même est mesuré contre un vrai serveur dans tools/compat/mail.
-import type { MailApi } from '@newgate/module-mail';
+import { type MailApi, StalwartUnavailableError } from '@newgate/module-mail';
 import { newId, parseTenantId } from '@newgate/platform';
 import { describe, expect, it } from 'vitest';
 import { ForbiddenSenderError, RecipientsRefusedError, SendLimitReachedError } from '../index.ts';
@@ -17,7 +17,8 @@ const ctx: EmailContext = {
 type Call = [string, Record<string, unknown>, string];
 
 /** Module mail dont la soumission répond `submission` ; garde les modifications de messages. */
-function fake(submission: object, deliveryStatus: object = {}) {
+function fake(submission: object, deliveryStatus: object = {}, statusFailures = 0) {
+  let failures = statusFailures;
   const updates: unknown[] = [];
   const answer = ([method, args, id]: Call): Call => {
     const email = {
@@ -44,8 +45,13 @@ function fake(submission: object, deliveryStatus: object = {}) {
     return [method, (result[method] ?? {}) as Record<string, unknown>, id];
   };
   const mail: Pick<MailApi, 'jmap' | 'uploadBlob' | 'downloadBlob' | 'listIdentities'> = {
-    jmap: (_ctx, _scope, _using, calls) =>
-      Promise.resolve({ methodResponses: (calls as Call[]).map(answer) }),
+    jmap: (_ctx, _scope, _using, calls) => {
+      if ((calls as Call[])[0]?.[0] === 'EmailSubmission/get' && failures > 0) {
+        failures -= 1;
+        return Promise.reject(new StalwartUnavailableError('délai dépassé'));
+      }
+      return Promise.resolve({ methodResponses: (calls as Call[]).map(answer) });
+    },
     uploadBlob: () => Promise.reject(new Error('inattendu')),
     downloadBlob: () => Promise.reject(new Error('inattendu')),
     listIdentities: () => Promise.resolve([{ id: 'i', email: 'alice@un.test', name: '' }]),
@@ -84,6 +90,18 @@ describe('sendDraft', () => {
       refused: [{ email: 'x@un.test', reason: 'limit' }],
     });
     expect(partly.updates).toEqual([]);
+  });
+
+  it('never reports a message that has left as a failure', async () => {
+    const status = { 'x@un.test': { delivered: 'no', smtpReply: '550 5.1.1 Unknown' } };
+    const ok = { 'bob@un.test': { delivered: 'queued', smtpReply: '250 2.1.5 Queued' } };
+    // Un raté passager : l'état est relu.
+    const once = fake(created, { ...ok, ...status }, 1);
+    expect(await once.email.sendDraft(ctx, 'd1')).toEqual({
+      refused: [{ email: 'x@un.test', reason: 'unknown' }],
+    });
+    const down = fake(created, ok, 99);
+    expect(await down.email.sendDraft(ctx, 'd1')).toEqual({ refused: [] });
   });
 
   it('maps the refusals of the submission itself', async () => {

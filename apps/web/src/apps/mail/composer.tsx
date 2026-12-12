@@ -1,7 +1,16 @@
 import { Alert, Button, Spinner, useAnnounce } from '@newgate/ui';
 import { useQuery } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
-import { type KeyboardEvent, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { Link, useBlocker, useNavigate } from '@tanstack/react-router';
+import {
+  type KeyboardEvent,
+  type Ref,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   type ApiClient,
@@ -30,6 +39,8 @@ const AUTOSAVE_MS = 2_000;
 /** Premier nouvel essai après un échec, doublé à chaque fois jusqu'au plafond. */
 const RETRY_MS = 10_000;
 const MAX_RETRY_MS = 300_000;
+/** Enregistrement en quittant : au-delà, demander plutôt que faire attendre. */
+const LEAVE_SAVE_MS = 5_000;
 const FIELDS = ['to', 'cc', 'bcc'] as const;
 type RecipientField = (typeof FIELDS)[number];
 
@@ -58,6 +69,11 @@ async function load(api: ApiClient, search: ComposeSearch): Promise<Loaded> {
     return { draft: await api.prepareForward(search.forward, { timeZone }), hasHtml: false };
   }
   return { draft: EMPTY, hasHtml: false };
+}
+
+/** Accord de la rédaction en cours avant de la quitter. */
+interface LeaveGuard {
+  mayLeave: () => Promise<boolean>;
 }
 
 interface Attached extends MailAttachment {
@@ -109,8 +125,12 @@ export function Composer({
           : 'mail.compose.title',
   );
   const error = loaded.error ?? identities.error;
+  const guard = useRef<LeaveGuard>(null);
+  const startNew = async () => {
+    if ((await guard.current?.mayLeave()) ?? true) onNew();
+  };
   return (
-    <MailLayout user={user} title={title} onNew={onNew}>
+    <MailLayout user={user} title={title} onNew={() => void startNew()}>
       {/* Ailleurs, le focus va au premier champ à remplir. */}
       <PageHeading ready={source.draft !== undefined && loaded.data !== undefined}>
         {title}
@@ -120,6 +140,7 @@ export function Composer({
       {identities.data?.length === 0 && <Alert tone="info">{t('mail.compose.noAddress')}</Alert>}
       {loaded.data !== undefined && identities.data?.[0] !== undefined && (
         <ComposeForm
+          guard={guard}
           user={user}
           loaded={loaded.data}
           source={source}
@@ -132,12 +153,14 @@ export function Composer({
 }
 
 function ComposeForm({
+  guard,
   user,
   loaded,
   source,
   identities,
   onDraftSaved,
 }: {
+  guard: Ref<LeaveGuard>;
   user: AuthUser;
   loaded: Loaded;
   source: ComposeSearch;
@@ -206,6 +229,12 @@ function ComposeForm({
   const [refused, setRefused] = useState<SentResult['refused']>([]);
   /** Message parti, jeté ou page quittée : plus rien à enregistrer ni à suivre dans l'URL. */
   const finished = useRef(false);
+  /** Départ en cours : l'URL ne suit plus le brouillon. */
+  const quitting = useRef(false);
+  /** Envoi en cours ; vrai s'il n'y a plus rien à voir ici. */
+  const outcome = useRef<Promise<boolean> | null>(null);
+  /** Réponse attendue à « Quitter sans enregistrer ? ». */
+  const [asking, setAsking] = useState<{ answer: (leave: boolean) => void } | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const filesInput = useRef<HTMLInputElement>(null);
   const attachButton = useRef<HTMLButtonElement>(null);
@@ -220,7 +249,7 @@ function ComposeForm({
       // Annoncé une fois : pas à chaque enregistrement, toutes les deux secondes.
       if (!everSaved && !sending) announce(t('mail.compose.saved'));
       setEverSaved(true);
-      if (!finished.current) onDraftSaved(saved);
+      if (!finished.current && !quitting.current) onDraftSaved(saved);
       return saved;
     } finally {
       setSaving(false);
@@ -252,9 +281,47 @@ function ComposeForm({
     };
   }, [online]);
 
-  // Page quittée avant l'enregistrement : le faire maintenant.
+  /** Rien ne se perd en quittant, ou la personne l'accepte. */
+  const mayLeave = async (): Promise<boolean> => {
+    if (finished.current) return true;
+    if (outcome.current !== null) {
+      quitting.current = true;
+      const gone = await outcome.current;
+      quitting.current = gone;
+      return gone;
+    }
+    const whole = !incomplete && uploads === 0;
+    if (whole && !dirty) return true;
+    quitting.current = true;
+    if (whole && online) {
+      const saved = persist().then(
+        () => true,
+        (caught: unknown) => {
+          setSaveError(caught);
+          return false;
+        },
+      );
+      const late = new Promise<boolean>((resolve) => {
+        setTimeout(resolve, LEAVE_SAVE_MS, false);
+      });
+      if (await Promise.race([saved, late])) return true;
+    }
+    const leave = await new Promise<boolean>((answer) => {
+      setAsking({ answer });
+    });
+    setAsking(null);
+    quitting.current = leave;
+    return leave;
+  };
+  useImperativeHandle(guard, () => ({ mayLeave }));
+  useBlocker({ shouldBlockFn: async () => !(await mayLeave()), enableBeforeUnload: false });
+
+  // Page quittée malgré tout (déconnexion, abandon accepté) : enregistrer ce qui peut l'être.
   const leaving = useEffectEvent(() => {
-    if (finished.current || !dirty) return;
+    // Un envoi enregistre lui-même son contenu : une écriture de plus le ferait échouer.
+    const busy = outcome.current !== null;
+    quitting.current = true;
+    if (finished.current || busy || !dirty) return;
     finished.current = true;
     void saver.save(draft).then(refresh, () => undefined);
   });
@@ -265,7 +332,7 @@ function ComposeForm({
     [],
   );
   useEffect(() => {
-    if (!dirty && !incomplete && uploads === 0) return undefined;
+    if (!dirty && !incomplete && uploads === 0 && !sending) return undefined;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
     };
@@ -273,7 +340,7 @@ function ComposeForm({
     return () => {
       globalThis.removeEventListener('beforeunload', warn);
     };
-  }, [dirty, incomplete, uploads]);
+  }, [dirty, incomplete, uploads, sending]);
 
   // Réponse : le curseur au-dessus de la citation ; nouveau message et transfert : les destinataires.
   const firstField = id('to');
@@ -294,6 +361,28 @@ function ComposeForm({
     return field === 'to' && none ? t('mail.compose.noRecipient') : null;
   };
 
+  /** Vrai si le message est parti sans rien laisser à lire ici. */
+  const deliver = async (): Promise<boolean> => {
+    try {
+      await persist();
+      const result = await saver.send();
+      finished.current = true;
+      void refresh();
+      announce(t('mail.compose.sent'));
+      setRefused(result.refused);
+      if (result.refused.length > 0) {
+        setSending(false);
+        return false;
+      }
+      leaveNotice(t('mail.compose.sent'));
+      return true;
+    } catch (caught) {
+      setError(caught);
+      setSending(false);
+      return false;
+    }
+  };
+
   const send = async () => {
     const none = draft.to.length + draft.cc.length + draft.bcc.length === 0;
     const wrong =
@@ -307,20 +396,11 @@ function ComposeForm({
     setError(null);
     setFileError(null);
     setSending(true);
-    try {
-      const result = await api.sendDraft(await persist());
-      finished.current = true;
-      void refresh();
-      announce(t('mail.compose.sent'));
-      if (result.refused.length > 0) setRefused(result.refused);
-      else {
-        leaveNotice(t('mail.compose.sent'));
-        await navigate({ to: '/mail' });
-      }
-    } catch (caught) {
-      setError(caught);
-      setSending(false);
-    }
+    outcome.current = deliver();
+    const gone = await outcome.current;
+    outcome.current = null;
+    // Déjà en route vers la page demandée pendant l'envoi : ne pas l'en détourner.
+    if (gone && !quitting.current) await navigate({ to: '/mail' });
   };
 
   const discard = async () => {
@@ -402,6 +482,7 @@ function ComposeForm({
           <select
             id={id('from')}
             value={identityId}
+            disabled={sending}
             className={input}
             onChange={(e) => {
               setIdentityId(e.target.value);
@@ -429,6 +510,7 @@ function ComposeForm({
               autoCapitalize="none"
               spellCheck={false}
               inputMode="email"
+              readOnly={sending}
               aria-invalid={problem === null ? undefined : true}
               aria-describedby={
                 problem !== null ? id(`${field}-error`) : field === 'to' ? id('hint') : undefined
@@ -463,6 +545,7 @@ function ComposeForm({
           id={id('subject')}
           value={subject}
           maxLength={900}
+          readOnly={sending}
           className={input}
           onKeyDown={keepInForm}
           onChange={(e) => {
@@ -480,6 +563,7 @@ function ComposeForm({
           value={text}
           rows={14}
           maxLength={1_000_000}
+          readOnly={sending}
           className={input}
           onChange={(e) => {
             setText(e.target.value);
@@ -491,6 +575,7 @@ function ComposeForm({
           ref={attachButton}
           variant="secondary"
           className="self-start"
+          disabled={sending}
           onClick={() => filesInput.current?.click()}
         >
           {t('mail.compose.attach')}
@@ -525,6 +610,7 @@ function ComposeForm({
                 </span>
                 <Button
                   variant="ghost"
+                  disabled={sending}
                   aria-label={t('mail.compose.removeNamed', { name: item.name })}
                   onClick={() => {
                     setAttachments((list) => list.filter((a) => a.key !== item.key));
@@ -571,6 +657,19 @@ function ComposeForm({
                 : everSaved && t('mail.compose.saved')}
         </span>
       </div>
+      {asking !== null && (
+        <ConfirmDialog
+          title={t('mail.compose.confirmLeave')}
+          text={t('mail.compose.confirmLeaveText')}
+          action={t('mail.compose.leave')}
+          onConfirm={() => {
+            asking.answer(true);
+          }}
+          onClose={() => {
+            asking.answer(false);
+          }}
+        />
+      )}
       {confirming && (
         <ConfirmDialog
           title={t('mail.compose.confirmDiscard')}

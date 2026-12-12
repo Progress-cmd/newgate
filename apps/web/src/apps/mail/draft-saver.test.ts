@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, type MailDraft, type MailMessage } from '../../lib/api.ts';
+import { ApiError, type MailDraft, type MailMessage, type SentResult } from '../../lib/api.ts';
 import { createDraftSaver } from './draft-saver.ts';
 
 const draft = (text: string, blobs: string[] = []): MailDraft => ({
@@ -27,6 +27,7 @@ function fakeApi() {
   return {
     createDraft: vi.fn((input: MailDraft) => Promise.resolve(saved(input))),
     deleteMessage: vi.fn(() => Promise.resolve()),
+    sendDraft: vi.fn((): Promise<SentResult> => Promise.resolve({ refused: [] })),
     updateDraft: vi.fn((_id: string, input: MailDraft) => Promise.resolve(saved(input))),
   };
 }
@@ -62,6 +63,32 @@ describe('draft saver', () => {
     expect(await saver.save(draft('a'))).toBe('d1');
     api.updateDraft.mockRejectedValueOnce(new ApiError(0, '/problems/network'));
     await expect(saver.save(draft('b'))).rejects.toThrow('network');
+    expect(await saver.save(draft('b'))).toBe('d2');
+  });
+
+  it('never recreates a message that may have left', async () => {
+    for (const lost of [new ApiError(0, '/problems/network'), new ApiError(503, '/problems/x')]) {
+      const api = fakeApi();
+      const saver = createDraftSaver({ api, draftId: null });
+      await saver.save(draft('a'));
+      api.sendDraft.mockRejectedValueOnce(lost);
+      await expect(saver.send()).rejects.toBe(lost);
+      expect(api.sendDraft).toHaveBeenCalledWith('d1');
+      api.updateDraft.mockRejectedValueOnce(new ApiError(404, '/problems/not-found'));
+      await expect(saver.save(draft('a'))).rejects.toMatchObject({
+        type: '/problems/draft-already-sent',
+      });
+      expect(api.createDraft).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('recreates a draft deleted after a clear refusal to send', async () => {
+    const api = fakeApi();
+    const saver = createDraftSaver({ api, draftId: null });
+    await saver.save(draft('a'));
+    api.sendDraft.mockRejectedValueOnce(new ApiError(429, '/problems/send-limit-reached'));
+    await expect(saver.send()).rejects.toThrow();
+    api.updateDraft.mockRejectedValueOnce(new ApiError(404, '/problems/not-found'));
     expect(await saver.save(draft('b'))).toBe('d2');
   });
 

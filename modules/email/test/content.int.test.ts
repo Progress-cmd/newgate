@@ -174,7 +174,7 @@ describe('tickets', () => {
     await f.mail.resumeAccount(alice);
     expect(await email.openHtml(html)).not.toBeNull();
     await email.deleteMessage(alice, id);
-    await email.deleteMessage(alice, id);
+    await email.deleteMessage(alice, id, { permanent: true });
     expect(await email.openHtml(html)).toBeNull();
     expect(await email.openAttachment(part)).toBeNull();
   });

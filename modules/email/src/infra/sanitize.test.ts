@@ -97,6 +97,43 @@ describe('what a message keeps', () => {
     expect(document.body.textContent).not.toContain('T\n');
   });
 
+  it('keeps the stylesheet of an Outlook message, hidden in a comment', async () => {
+    const html = await clean(
+      `<html xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta name=Generator content="Microsoft Word 15"><style><!--
+/* Font Definitions */
+@font-face {font-family:Calibri; panose-1:2 15 5 2 2 2 4 3 2 4;}
+/* Style Definitions */
+p.MsoNormal, li.MsoNormal, div.MsoNormal {margin:0cm; font-size:11.0pt; font-family:"Calibri",sans-serif; mso-fareast-language:EN-US;}
+a:link, span.MsoHyperlink {mso-style-priority:99; color:#0563C1; text-decoration:underline;}
+@page WordSection1 {size:612.0pt 792.0pt; margin:70.85pt 70.85pt 70.85pt 70.85pt;}
+div.WordSection1 {page:WordSection1;}
+@list l0:level1 {mso-level-text:"\\F0B7"; font-family:Symbol;}
+ol {margin-bottom:0cm;}
+--></style><!--[if gte mso 9]><xml><o:shapedefaults v:ext="edit"/></xml><![endif]--></head><body lang=FR><div class=WordSection1><p class=MsoNormal>Bonjour<o:p></o:p></p></div></body></html>`,
+    );
+    expect(html).toContain('p.MsoNormal,li.MsoNormal,div.MsoNormal{margin:0cm;font-size:11.0pt');
+    expect(html).toContain('ol{margin-bottom:0cm}');
+    expect(html).not.toMatch(/@font-face|@page|@list|<!--/);
+    expect(violations(html, false)).toEqual([]);
+  });
+
+  it('drops only the rule or declaration that holds an escape', async () => {
+    const html = await clean(
+      '<style>.sm\\:w{width:1px} p{color:red;font-family:"\\3c/style>"} @media (max-width:600px){.md\\:x{width:2px} h1{margin:0}}</style><p>x</p>',
+    );
+    expect(html).toContain('p{color:red}');
+    expect(html).toContain('h1{margin:0}');
+    expect(html).not.toContain('width:1px');
+    expect(violations(html, false)).toEqual([]);
+  });
+
+  it('ignores the style of removed content', async () => {
+    const html = await clean(
+      '<svg><style>p{color:red}</style></svg><template><style>p{color:red}</style></template><noscript><style>p{color:red}</style></noscript><p>x</p>',
+    );
+    expect(html).not.toContain('color:red');
+  });
+
   it('drops only the faulty declaration of a style', async () => {
     const html = await clean(
       '<p style="color:red;background:url(https://t.autre.test/a);margin:1px">x</p>',
