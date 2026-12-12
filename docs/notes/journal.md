@@ -25,7 +25,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 **Reste**
 - Avant la migration (tâche 17) : un message importé de Gmail ou d'Outlook porte l'`Authentication-Results` de son ancien serveur ; vérifier que le bandeau « expéditeur non vérifié » ne s'affiche pas à tort.
 - Bordure des champs trop pâle dans toute la suite (1,7:1 pour 3:1 demandé, WCAG 1.4.11) : jeton à corriger dans `packages/ui`.
-- PR D : mise en service du mail à domicile ; D-82 proposée, plan des tâches 15 à 17 révisé. Vérifié : IPv4 entière. Reste à lever : port 25 sortant encore bloqué par la box (redémarrage attendu), nom inverse à régler.
+- PR D : mise en service du mail à domicile ; D-82, plan des tâches 15 à 17 révisé. Vérifié : IPv4 entière. Reste à lever : port 25 sortant encore bloqué par la box (redémarrage attendu), nom inverse à régler.
 
 ---
 
