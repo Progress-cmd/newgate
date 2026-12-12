@@ -1,0 +1,463 @@
+// Façade du webmail contre un vrai Stalwart (D-76) : dossiers, liste, rédaction, envoi, réponse,
+// transfert et pièces jointes.
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  type DraftInput,
+  type EmailApi,
+  type EmailContext,
+  createEmailModule,
+  ForbiddenSenderError,
+  MailboxNotEmptiableError,
+  MessageTooLargeError,
+  NoRecipientError,
+  RecipientsRefusedError,
+} from '../src/index.ts';
+import { CAPABILITIES, MailNotAvailableError, NotFoundError } from '@newgate/module-mail';
+import { type EmailFixture, startEmailFixture } from './support.ts';
+
+const MIB = 2 ** 20;
+let f: EmailFixture;
+let email: EmailApi;
+let alice: EmailContext;
+let bob: EmailContext;
+
+function context(displayName: string, changes: Partial<EmailContext> = {}): EmailContext {
+  return { ...f.user(), displayName, locale: 'fr', maxMessageBytes: 5 * MIB, ...changes };
+}
+
+beforeAll(async () => {
+  f = await startEmailFixture();
+  email = createEmailModule({ mail: f.mail });
+  alice = context('Alice Martin');
+  bob = context('Bob');
+  await f.addresses([
+    [alice, ['alice', 'contact']],
+    [bob, ['bob']],
+  ]);
+}, 300_000);
+
+afterAll(async () => {
+  await f.close();
+});
+
+const unique = (label: string) => `${label} ${randomUUID()}`;
+const to = (...addresses: string[]) => addresses.map((address) => ({ email: address }));
+const draft = (changes: Partial<DraftInput>): DraftInput => ({
+  to: [],
+  cc: [],
+  bcc: [],
+  subject: '',
+  text: '',
+  attachments: [],
+  ...changes,
+});
+
+async function box(ctx: EmailContext, role: string) {
+  const found = (await email.listMailboxes(ctx)).find((m) => m.role === role);
+  if (found === undefined) throw new Error(`dossier ${role} absent`);
+  return found;
+}
+
+const list = async (ctx: EmailContext, role: string) =>
+  (await email.listMessages(ctx, { mailboxId: (await box(ctx, role)).id })).items;
+
+/** Message de ce sujet dans un dossier, attendu quelques secondes. */
+async function received(ctx: EmailContext, role: string, subject: string) {
+  const deadline = Date.now() + 20_000;
+  for (;;) {
+    const found = (await list(ctx, role)).find((m) => m.subject === subject);
+    if (found !== undefined) return email.getMessage(ctx, found.id);
+    if (Date.now() > deadline) throw new Error(`« ${subject} » absent de ${role}`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
+async function send(ctx: EmailContext, input: Partial<DraftInput>) {
+  const { id } = await email.createDraft(ctx, draft(input));
+  return email.sendDraft(ctx, id);
+}
+
+/** Message posé tel quel dans un dossier, comme le ferait un client IMAP. */
+async function append(ctx: EmailContext, role: string, raw: string, keywords = {}) {
+  const { blobId } = await f.mail.uploadBlob(
+    ctx,
+    'mail',
+    new Response(raw.replaceAll('\n', '\r\n')).body ?? new ReadableStream(),
+    'message/rfc822',
+    MIB,
+  );
+  const mailboxId = (await box(ctx, role)).id;
+  const { methodResponses } = await f.mail.jmap(
+    ctx,
+    'mail',
+    [CAPABILITIES.core, CAPABILITIES.mail],
+    [
+      [
+        'Email/import',
+        { emails: { i: { blobId, mailboxIds: { [mailboxId]: true }, keywords } } },
+        'i',
+      ],
+    ],
+  );
+  const [, result] = methodResponses[0] as [string, { created?: { i?: { id: string } } }];
+  const id = result.created?.i?.id;
+  if (id === undefined) throw new Error(JSON.stringify(methodResponses));
+  return id;
+}
+
+const rawMessage = (headers: string[], body = 'Bonjour.') =>
+  ['MIME-Version: 1.0', ...headers, '', body].join('\n');
+
+describe('dossiers', () => {
+  it('opens six standard mailboxes, in order, named in the language of the user', async () => {
+    const boxes = await email.listMailboxes(alice);
+    expect(boxes.map((m) => [m.role, m.name])).toEqual([
+      ['inbox', 'Boîte de réception'],
+      ['drafts', 'Brouillons'],
+      ['sent', 'Envoyés'],
+      ['archive', 'Archives'],
+      ['junk', 'Indésirables'],
+      ['trash', 'Corbeille'],
+    ]);
+    const english = await email.listMailboxes({ ...alice, locale: 'en' });
+    expect(english.map((m) => m.name)).toEqual([
+      'Inbox',
+      'Drafts',
+      'Sent',
+      'Archive',
+      'Junk',
+      'Trash',
+    ]);
+    // Rien n'est recréé à la visite suivante.
+    expect(english.map((m) => m.id)).toEqual(boxes.map((m) => m.id));
+  });
+});
+
+describe('liste', () => {
+  it('pages through a mailbox, newest first, without a gap when the last item leaves', async () => {
+    const reader = context('Lectrice');
+    for (let i = 0; i < 7; i++) {
+      await append(reader, 'inbox', rawMessage([`Subject: n${String(i)}`, 'From: x@autre.test']));
+    }
+    const { id: mailboxId } = await box(reader, 'inbox');
+    const all = (await email.listMessages(reader, { mailboxId })).items.map((m) => m.id);
+    expect(all).toHaveLength(7);
+
+    const paged = createEmailModule({ mail: f.mail, pageSize: 3 });
+    const first = await paged.listMessages(reader, { mailboxId });
+    const second = await paged.listMessages(reader, { mailboxId, cursor: first.next ?? '' });
+    const third = await paged.listMessages(reader, { mailboxId, cursor: second.next ?? '' });
+    expect([...first.items, ...second.items, ...third.items].map((m) => m.id)).toEqual(all);
+    expect(third.next).toBeNull();
+
+    // Le dernier message de la page est parti : la suite reprend sans en sauter.
+    await email.deleteMessage(reader, all[2] ?? '');
+    const resumed = await paged.listMessages(reader, { mailboxId, cursor: first.next ?? '' });
+    expect(resumed.items.map((m) => m.id)).toEqual(expect.arrayContaining([all[3], all[4]]));
+  });
+
+  it('refuses an unreadable cursor and an unknown mailbox', async () => {
+    const { id: mailboxId } = await box(alice, 'inbox');
+    await expect(email.listMessages(alice, { mailboxId, cursor: 'zz' })).rejects.toMatchObject({
+      name: 'InvalidCursorError',
+    });
+    await expect(email.listMessages(alice, { mailboxId: 'zz' })).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+
+  it('counts unread messages, marks and moves them', async () => {
+    const reader = context('Lecteur');
+    const id = await append(reader, 'inbox', rawMessage(['Subject: s', 'From: x@autre.test']));
+    expect(await box(reader, 'inbox')).toMatchObject({ total: 1, unread: 1 });
+    await email.updateMessage(reader, id, { seen: true });
+    expect(await box(reader, 'inbox')).toMatchObject({ total: 1, unread: 0 });
+    expect((await list(reader, 'inbox'))[0]?.seen).toBe(true);
+    await email.updateMessage(reader, id, { seen: false });
+    expect(await box(reader, 'inbox')).toMatchObject({ unread: 1 });
+
+    for (const role of ['junk', 'archive']) {
+      await email.updateMessage(reader, id, { mailboxId: (await box(reader, role)).id });
+      expect((await list(reader, role)).map((m) => m.id)).toEqual([id]);
+    }
+    expect(await list(reader, 'junk')).toEqual([]);
+    await expect(email.updateMessage(reader, id, { mailboxId: 'zz' })).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+
+  it('deletes towards the trash, then for good; empties the trash and junk only', async () => {
+    const reader = context('Rangeuse');
+    const add = () => append(reader, 'inbox', rawMessage(['Subject: s', 'From: x@autre.test']));
+    const id = await add();
+    await email.deleteMessage(reader, id);
+    expect((await list(reader, 'trash')).map((m) => m.id)).toEqual([id]);
+    await email.deleteMessage(reader, id);
+    expect(await list(reader, 'trash')).toEqual([]);
+    await expect(email.getMessage(reader, id)).rejects.toBeInstanceOf(NotFoundError);
+
+    const others = [await add(), await add()];
+    const kept = await add();
+    for (const other of others) await email.deleteMessage(reader, other);
+    await email.emptyMailbox(reader, (await box(reader, 'trash')).id);
+    expect(await list(reader, 'trash')).toEqual([]);
+    const inbox = (await box(reader, 'inbox')).id;
+    await expect(email.emptyMailbox(reader, inbox)).rejects.toBeInstanceOf(
+      MailboxNotEmptiableError,
+    );
+    expect((await list(reader, 'inbox')).map((m) => m.id)).toEqual([kept]);
+  });
+});
+
+describe('lecture', () => {
+  it('reads the text of a message, and tells when an HTML version exists', async () => {
+    const id = await append(
+      alice,
+      'inbox',
+      rawMessage(
+        [
+          'From: =?utf-8?Q?H=C3=A9l=C3=A8ne?= <helene@autre.test>',
+          'To: alice@un.test',
+          'Subject: =?utf-8?Q?=C3=A9t=C3=A9?=',
+          'Content-Type: multipart/alternative; boundary=b',
+        ],
+        '--b\nContent-Type: text/plain; charset=utf-8\n\nBonjour é\n--b\nContent-Type: text/html\n\n<p>Bonjour</p>\n--b--\n',
+      ),
+    );
+    expect(await email.getMessage(alice, id)).toMatchObject({
+      id,
+      from: [{ name: 'Hélène', email: 'helene@autre.test' }],
+      subject: 'été',
+      text: 'Bonjour é',
+      hasHtml: true,
+      draft: false,
+      seen: false,
+      attachments: [],
+    });
+  });
+});
+
+describe('brouillons', () => {
+  it('saves a draft from the chosen identity; saving again leaves a single one', async () => {
+    const subject = unique('brouillon');
+    const contact = (await email.listIdentities(alice)).find((i) => i.email === 'contact@un.test');
+    const first = await email.createDraft(
+      alice,
+      draft({ identityId: contact?.id, to: to('bob@un.test'), subject, text: 'un' }),
+    );
+    expect(first).toMatchObject({
+      draft: true,
+      from: [{ name: 'Alice Martin', email: 'contact@un.test' }],
+      text: 'un',
+    });
+    const second = await email.updateDraft(
+      alice,
+      first.id,
+      draft({ identityId: contact?.id, to: to('bob@un.test'), subject, text: 'deux' }),
+    );
+    expect(second.text).toBe('deux');
+    const mine = (await list(alice, 'drafts')).filter((m) => m.subject === subject);
+    expect(mine.map((m) => m.id)).toEqual([second.id]);
+    await expect(email.updateDraft(alice, first.id, draft({}))).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+
+  it('never rewrites or sends a message that is not a draft', async () => {
+    const id = await append(alice, 'inbox', rawMessage(['Subject: reçu', 'From: x@autre.test']));
+    await expect(email.updateDraft(alice, id, draft({}))).rejects.toBeInstanceOf(NotFoundError);
+    await expect(email.sendDraft(alice, id)).rejects.toBeInstanceOf(NotFoundError);
+    expect((await email.getMessage(alice, id)).subject).toBe('reçu');
+  });
+
+  it('needs an address', async () => {
+    await expect(email.createDraft(context('Sans adresse'), draft({}))).rejects.toBeInstanceOf(
+      MailNotAvailableError,
+    );
+  });
+});
+
+describe('envoi', () => {
+  it('sends from the identity, keeps a copy in Sent and no draft; hides Bcc', async () => {
+    const subject = unique('envoi');
+    const contact = (await email.listIdentities(alice)).find((i) => i.email === 'contact@un.test');
+    const result = await send(alice, {
+      identityId: contact?.id,
+      to: to('bob@un.test'),
+      bcc: to('alice@un.test'),
+      subject,
+      text: 'Bonjour é\nà bientôt',
+    });
+    expect(result.refused).toEqual([]);
+    const got = await received(bob, 'inbox', subject);
+    expect(got).toMatchObject({
+      from: [{ name: 'Alice Martin', email: 'contact@un.test' }],
+      to: [{ email: 'bob@un.test' }],
+      bcc: [],
+      text: 'Bonjour é\nà bientôt',
+    });
+    const copy = await received(alice, 'sent', subject);
+    expect(copy).toMatchObject({ draft: false, seen: true, bcc: [{ email: 'alice@un.test' }] });
+    expect((await list(alice, 'drafts')).some((m) => m.subject === subject)).toBe(false);
+    // L'identifiant du message ne montre pas le domaine technique des comptes.
+    const raw = await source(bob, got.id);
+    expect(raw).toMatch(/^Message-ID: <[^>]+@un\.test>/m);
+    expect(raw).not.toContain(alice.userId);
+  });
+
+  it('refuses an identity that is not one’s own', async () => {
+    const [foreign] = await email.listIdentities(bob);
+    const hidden = `${alice.userId}@${f.stalwart.technicalDomain}`;
+    expect((await email.listIdentities(alice)).map((i) => i.email)).not.toContain(hidden);
+    await expect(
+      email.createDraft(alice, draft({ identityId: `${foreign?.id ?? ''}zz` })),
+    ).rejects.toBeInstanceOf(ForbiddenSenderError);
+    // Brouillon posé par un client IMAP avec l'adresse d'un autre.
+    for (const from of ['bob@un.test', hidden, 'alice@un.test, bob@un.test']) {
+      const id = await append(
+        alice,
+        'drafts',
+        rawMessage([`From: ${from}`, 'To: bob@un.test', 'Subject: usurpé']),
+        { $draft: true },
+      );
+      await expect(email.sendDraft(alice, id), from).rejects.toBeInstanceOf(ForbiddenSenderError);
+    }
+  });
+
+  it('sends once when asked twice at the same time', async () => {
+    const subject = unique('double');
+    const { id } = await email.createDraft(alice, draft({ to: to('bob@un.test'), subject }));
+    const results = await Promise.allSettled([
+      email.sendDraft(alice, id),
+      email.sendDraft(alice, id),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    await received(bob, 'inbox', subject);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect((await list(bob, 'inbox')).filter((m) => m.subject === subject)).toHaveLength(1);
+  });
+
+  it('keeps the draft when there is no recipient, or when none is accepted', async () => {
+    const empty = await email.createDraft(alice, draft({ subject: unique('vide') }));
+    await expect(email.sendDraft(alice, empty.id)).rejects.toBeInstanceOf(NoRecipientError);
+    const subject = unique('inconnu');
+    const lost = await email.createDraft(alice, draft({ to: to('personne@un.test'), subject }));
+    await expect(email.sendDraft(alice, lost.id)).rejects.toBeInstanceOf(RecipientsRefusedError);
+    expect((await email.getMessage(alice, lost.id)).draft).toBe(true);
+    expect((await list(alice, 'drafts')).some((m) => m.subject === subject)).toBe(true);
+    expect((await list(alice, 'sent')).some((m) => m.subject === subject)).toBe(false);
+  });
+
+  it('tells which recipients were refused when the others got the message', async () => {
+    const subject = unique('partiel');
+    const result = await send(alice, { to: to('bob@un.test', 'personne@un.test'), subject });
+    expect(result.refused).toEqual([{ email: 'personne@un.test', reason: 'unknown' }]);
+    await received(bob, 'inbox', subject);
+  });
+});
+
+describe('réponse et transfert', () => {
+  it('answers in the same thread', async () => {
+    const subject = unique('fil');
+    const id = await append(
+      alice,
+      'inbox',
+      rawMessage([
+        'From: Bob <bob@un.test>',
+        'To: alice@un.test, dan@autre.test',
+        `Subject: ${subject}`,
+        'Message-ID: <parent@autre.test>',
+        'References: <racine@autre.test>',
+      ]),
+    );
+    const prepared = await email.prepareReply(alice, id, { all: true, timeZone: 'UTC' });
+    expect(prepared.to.map((a) => a.email)).toEqual(['bob@un.test']);
+    expect(prepared.cc.map((a) => a.email)).toEqual(['dan@autre.test']);
+    expect(prepared.text).toContain('> Bonjour.');
+
+    const saved = await email.createDraft(alice, { ...prepared, cc: [] });
+    // Enregistrer de nouveau sans redire le parent garde le fil.
+    const again = await email.updateDraft(
+      alice,
+      saved.id,
+      draft({ to: prepared.to, subject: prepared.subject, text: 'Oui.' }),
+    );
+    await email.sendDraft(alice, again.id);
+    const got = await received(bob, 'inbox', `Re: ${subject}`);
+    const raw = (await source(bob, got.id)).replace(/\r\n[ \t]+/g, ' ');
+    expect(raw).toMatch(/^In-Reply-To: <parent@autre\.test>\r$/m);
+    expect(raw).toMatch(/^References: <racine@autre\.test> <parent@autre\.test>\r$/m);
+  });
+
+  it('forwards the attachments, byte for byte', async () => {
+    const file = randomBytes(300_000);
+    const { blobId } = await email.uploadAttachment(alice, streamOf(file));
+    const subject = unique('pièce');
+    await send(alice, {
+      to: to('bob@un.test'),
+      subject,
+      attachments: [{ blobId, name: 'été 2026.bin', type: 'application/octet-stream' }],
+    });
+    const got = await received(bob, 'inbox', subject);
+    expect(got.attachments).toMatchObject([{ name: 'été 2026.bin', size: file.length }]);
+    expect(await digest(bob, got.attachments[0]?.blobId)).toBe(sha256(file));
+
+    const forwarded = await email.prepareForward(bob, got.id, { timeZone: 'UTC' });
+    await send(bob, { ...forwarded, to: to('alice@un.test') });
+    const back = await received(alice, 'inbox', `Fwd: ${subject}`);
+    expect(back.attachments).toMatchObject([{ name: 'été 2026.bin' }]);
+    expect(await digest(alice, back.attachments[0]?.blobId)).toBe(sha256(file));
+  });
+});
+
+describe('taille (mailMaxMessageMb)', () => {
+  it('stops an attachment and refuses a message past the limit, leaving the old draft', async () => {
+    const small = { ...alice, maxMessageBytes: MIB };
+    await expect(
+      email.uploadAttachment(small, streamOf(randomBytes(MIB + 1))),
+    ).rejects.toBeInstanceOf(MessageTooLargeError);
+
+    // Deux pièces admises une à une, trop lourdes ensemble.
+    const half = await email.uploadAttachment(small, streamOf(randomBytes(400_000)));
+    const part = { blobId: half.blobId, name: 'a.bin', type: 'application/octet-stream' };
+    const subject = unique('gros');
+    const saved = await email.createDraft(
+      small,
+      draft({ to: to('bob@un.test'), subject, attachments: [part] }),
+    );
+    await expect(
+      email.updateDraft(small, saved.id, draft({ subject, attachments: [part, part] })),
+    ).rejects.toBeInstanceOf(MessageTooLargeError);
+    const mine = (await list(alice, 'drafts')).filter((m) => m.subject === subject);
+    expect(mine.map((m) => m.id)).toEqual([saved.id]);
+
+    // Le droit d'usage a baissé depuis l'enregistrement : vérifié de nouveau à l'envoi.
+    await expect(
+      email.sendDraft({ ...alice, maxMessageBytes: 100_000 }, saved.id),
+    ).rejects.toBeInstanceOf(MessageTooLargeError);
+  });
+});
+
+function streamOf(bytes: Uint8Array): ReadableStream<Uint8Array> {
+  return new Response(new Uint8Array(bytes)).body ?? new ReadableStream();
+}
+
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+async function digest(ctx: EmailContext, blobId = ''): Promise<string> {
+  const { body } = await f.mail.downloadBlob(ctx, 'mail', blobId);
+  return sha256(new Uint8Array(await new Response(body).arrayBuffer()));
+}
+
+async function source(ctx: EmailContext, id: string): Promise<string> {
+  const { methodResponses } = await f.mail.jmap(
+    ctx,
+    'mail',
+    [CAPABILITIES.core, CAPABILITIES.mail],
+    [['Email/get', { ids: [id], properties: ['blobId'] }, 'g']],
+  );
+  const [, result] = methodResponses[0] as [string, { list: { blobId: string }[] }];
+  const { body } = await f.mail.downloadBlob(ctx, 'mail', result.list[0]?.blobId ?? '');
+  return new Response(body).text();
+}

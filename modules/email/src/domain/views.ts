@@ -1,0 +1,206 @@
+// Vues du webmail rendues par la façade (D-76) et lecture des objets JMAP Mail de Stalwart. Tout ce
+// qui vient d'un message (noms, sujet, types) est écrit par l'expéditeur : jamais de confiance.
+
+export type Locale = 'fr' | 'en';
+
+export interface Address {
+  name: string | null;
+  email: string;
+}
+
+export interface Mailbox {
+  id: string;
+  /** Rôle standard, ou null pour un dossier créé par l'utilisateur dans un autre client. */
+  role: MailboxRole | null;
+  name: string;
+  parentId: string | null;
+  total: number;
+  unread: number;
+}
+
+export interface MessageSummary {
+  id: string;
+  mailboxId: string;
+  from: Address[];
+  to: Address[];
+  subject: string;
+  preview: string;
+  receivedAt: string;
+  seen: boolean;
+  draft: boolean;
+  hasAttachment: boolean;
+}
+
+export interface Attachment {
+  blobId: string;
+  name: string;
+  type: string;
+  size: number;
+}
+
+export interface Message {
+  id: string;
+  mailboxId: string;
+  from: Address[];
+  replyTo: Address[];
+  to: Address[];
+  cc: Address[];
+  bcc: Address[];
+  subject: string;
+  /** Date écrite par l'expéditeur, sinon celle de la réception. */
+  date: string;
+  receivedAt: string;
+  seen: boolean;
+  draft: boolean;
+  /** Version texte ; vide si le message n'a qu'une version HTML. */
+  text: string;
+  textTruncated: boolean;
+  hasHtml: boolean;
+  attachments: Attachment[];
+}
+
+/** Rôles standards, dans l'ordre d'affichage. */
+export const MAILBOX_ROLES = ['inbox', 'drafts', 'sent', 'archive', 'junk', 'trash'] as const;
+export type MailboxRole = (typeof MAILBOX_ROLES)[number];
+
+const MAILBOX_NAMES: Readonly<Record<Locale, Readonly<Record<MailboxRole, string>>>> = {
+  fr: {
+    inbox: 'Boîte de réception',
+    drafts: 'Brouillons',
+    sent: 'Envoyés',
+    archive: 'Archives',
+    junk: 'Indésirables',
+    trash: 'Corbeille',
+  },
+  en: {
+    inbox: 'Inbox',
+    drafts: 'Drafts',
+    sent: 'Sent',
+    archive: 'Archive',
+    junk: 'Junk',
+    trash: 'Trash',
+  },
+};
+
+export interface JmapMailbox {
+  id: string;
+  name?: string | null;
+  role?: string | null;
+  parentId?: string | null;
+  totalEmails?: number;
+  unreadEmails?: number;
+}
+
+interface JmapPart {
+  partId?: string | null;
+  blobId?: string | null;
+  size?: number;
+  name?: string | null;
+  type?: string | null;
+}
+
+export interface JmapEmail {
+  id: string;
+  mailboxIds?: Record<string, boolean>;
+  keywords?: Record<string, boolean>;
+  from?: Address[] | null;
+  replyTo?: Address[] | null;
+  to?: Address[] | null;
+  cc?: Address[] | null;
+  bcc?: Address[] | null;
+  subject?: string | null;
+  preview?: string | null;
+  receivedAt: string;
+  sentAt?: string | null;
+  size?: number;
+  hasAttachment?: boolean;
+  messageId?: string[] | null;
+  inReplyTo?: string[] | null;
+  references?: string[] | null;
+  textBody?: JmapPart[];
+  htmlBody?: JmapPart[];
+  attachments?: JmapPart[];
+  bodyValues?: Record<string, { value: string; isTruncated?: boolean }>;
+}
+
+const isRole = (role: string | null | undefined): role is MailboxRole =>
+  (MAILBOX_ROLES as readonly (string | null | undefined)[]).includes(role);
+
+const rank = (role: MailboxRole | null) =>
+  role === null ? MAILBOX_ROLES.length : MAILBOX_ROLES.indexOf(role);
+
+/** Dossiers standards d'abord, dans leur ordre ; les autres ensuite, par nom. */
+export function toMailboxes(boxes: readonly JmapMailbox[], locale: Locale): Mailbox[] {
+  const collator = new Intl.Collator(locale);
+  return boxes
+    .map((box) => {
+      const role = isRole(box.role) ? box.role : null;
+      return {
+        id: box.id,
+        role,
+        name: role === null ? (box.name ?? '') : MAILBOX_NAMES[locale][role],
+        parentId: box.parentId ?? null,
+        total: box.totalEmails ?? 0,
+        unread: box.unreadEmails ?? 0,
+      };
+    })
+    .sort((a, b) => rank(a.role) - rank(b.role) || collator.compare(a.name, b.name));
+}
+
+const addresses = (list: Address[] | null | undefined): Address[] =>
+  (list ?? []).map(({ name, email }) => ({ name, email }));
+
+const mailboxOf = (email: JmapEmail) => Object.keys(email.mailboxIds ?? {})[0] ?? '';
+
+export function toSummary(email: JmapEmail): MessageSummary {
+  return {
+    id: email.id,
+    mailboxId: mailboxOf(email),
+    from: addresses(email.from),
+    to: addresses(email.to),
+    subject: email.subject ?? '',
+    preview: email.preview ?? '',
+    receivedAt: email.receivedAt,
+    seen: email.keywords?.$seen === true,
+    draft: email.keywords?.$draft === true,
+    hasAttachment: email.hasAttachment === true,
+  };
+}
+
+export const hasHtml = (email: JmapEmail): boolean =>
+  (email.htmlBody ?? []).some((part) => part.type?.toLowerCase() === 'text/html');
+
+export function toMessage(email: JmapEmail): Message {
+  const texts = (email.textBody ?? [])
+    .filter((part) => part.type?.toLowerCase() === 'text/plain')
+    .map((part) => email.bodyValues?.[part.partId ?? '']);
+  return {
+    id: email.id,
+    mailboxId: mailboxOf(email),
+    from: addresses(email.from),
+    replyTo: addresses(email.replyTo),
+    to: addresses(email.to),
+    cc: addresses(email.cc),
+    bcc: addresses(email.bcc),
+    subject: email.subject ?? '',
+    date: email.sentAt ?? email.receivedAt,
+    receivedAt: email.receivedAt,
+    seen: email.keywords?.$seen === true,
+    draft: email.keywords?.$draft === true,
+    text: texts.map((value) => value?.value ?? '').join('\n'),
+    textTruncated: texts.some((value) => value?.isTruncated === true),
+    hasHtml: hasHtml(email),
+    attachments: (email.attachments ?? []).flatMap((part) =>
+      typeof part.blobId === 'string'
+        ? [
+            {
+              blobId: part.blobId,
+              name: part.name ?? '',
+              type: part.type ?? 'application/octet-stream',
+              size: part.size ?? 0,
+            },
+          ]
+        : [],
+    ),
+  };
+}

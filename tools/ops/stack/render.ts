@@ -34,6 +34,10 @@ export const STACK_MODULES = [
   'contacts',
 ] as const;
 
+/** Le webmail (D-76) n'a de sens que si l'instance reçoit du courrier (`mail` dans instance.yaml). */
+export const stackModules = (instance: Instance): readonly string[] =>
+  instance.mail === undefined ? STACK_MODULES : [...STACK_MODULES, 'email'];
+
 /** Images tierces, épinglées par empreinte d'index (multi-architecture). */
 export const THIRD_PARTY_IMAGES = {
   postgres:
@@ -99,7 +103,7 @@ function composeOf(instance: Instance, release: Release) {
   const image = (name: NewgateImage) =>
     `${instance.images.registry}/${instance.images.owner}/newgate-${name}:sha-${release.commit}@${release.digests[name]}`;
   const stalwartImage = `${instance.images.registry}/${instance.images.owner}/newgate-stalwart:sha-${STALWART_PIN.commit}@${release.digests.stalwart}`;
-  const modules = STACK_MODULES.join(',');
+  const modules = stackModules(instance).join(',');
   const stalwartConfigMount = './stalwart-config.json:/etc/stalwart/config.json:ro';
   const user = `${String(instance.uid)}:${String(instance.gid)}`;
   const data = instance.paths.data;

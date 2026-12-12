@@ -18,6 +18,7 @@ import {
   registerDriveRoutes,
   type S3BlobStorage,
 } from '@newgate/module-drive';
+import { createEmailModule, type EmailApi, registerEmailRoutes } from '@newgate/module-email';
 import {
   createIdentityModule,
   IDENTITY_MIGRATIONS_DIR,
@@ -50,6 +51,7 @@ export const CORE_MODULE_NAMES: readonly string[] = [
   'mail',
   'calendar',
   'contacts',
+  'email',
 ];
 
 /**
@@ -58,8 +60,8 @@ export const CORE_MODULE_NAMES: readonly string[] = [
  */
 export const DEFAULT_CORE_MODULES: readonly string[] = ['tenancy', 'identity', 'authz', 'drive'];
 
-/** Modules sans table ni base en 2.1 (D-58) : ni URL de base, ni rôle, ni outbox. */
-export const MODULES_WITHOUT_DATABASE: readonly string[] = ['calendar', 'contacts'];
+/** Modules sans table ni base (D-58, D-76) : ni URL de base, ni rôle, ni outbox. */
+export const MODULES_WITHOUT_DATABASE: readonly string[] = ['calendar', 'contacts', 'email'];
 
 /** Migrations de chaque module, dans l'ordre des couches (admin migrate). */
 export const CORE_MIGRATIONS: readonly { module: string; migrationsDir: string }[] = [
@@ -79,6 +81,7 @@ export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = 
   // calendar n'a pas de table en 2.1 (D-58) : pas de base, seulement l'API de mail.
   calendar: ['tenancy', 'identity', 'mail'],
   contacts: ['tenancy', 'identity', 'mail'],
+  email: ['tenancy', 'identity', 'mail'],
 };
 
 export interface CoreModules {
@@ -89,6 +92,7 @@ export interface CoreModules {
   mail?: MailApi;
   calendar?: CalendarApi;
   contacts?: ContactsApi;
+  email?: EmailApi;
   /** Bases ouvertes, à fermer à l'arrêt et à sonder pour /health/ready. */
   databases: readonly ModuleDatabase[];
   /** Autres dépendances sondées par /health/ready (bucket S3). */
@@ -164,6 +168,10 @@ export function composeModules(
     if (modules.mail === undefined) throw new Error('contacts requiert mail');
     modules.contacts = createContactsModule({ mail: modules.mail });
   }
+  if (enabled.includes('email')) {
+    if (modules.mail === undefined) throw new Error('email requiert mail');
+    modules.email = createEmailModule({ mail: modules.mail });
+  }
   return modules;
 }
 
@@ -217,6 +225,17 @@ export function registerModuleRoutes(
   ) {
     registerContactsRoutes(api, {
       contacts: modules.contacts,
+      identity: modules.identity,
+      tenancy: modules.tenancy,
+    });
+  }
+  if (
+    modules.email !== undefined &&
+    modules.identity !== undefined &&
+    modules.tenancy !== undefined
+  ) {
+    registerEmailRoutes(api, {
+      email: modules.email,
       identity: modules.identity,
       tenancy: modules.tenancy,
     });

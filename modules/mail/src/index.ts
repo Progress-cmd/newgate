@@ -41,6 +41,7 @@ export { loadMailConfig, type MailConfig } from './config.ts';
 export {
   createJmapClient,
   DEFAULT_TIMEOUT_MS,
+  type JmapBlob,
   type JmapCallOptions,
   type JmapClient,
   MAX_RESPONSE_BYTES,

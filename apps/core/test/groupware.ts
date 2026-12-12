@@ -38,7 +38,7 @@ export interface Groupware {
   token(who: Who, authAge?: number | null): Promise<string>;
   call(
     who: Who | null,
-    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     url: string,
     opts?: { json?: unknown; authAge?: number | null },
   ): Promise<{
