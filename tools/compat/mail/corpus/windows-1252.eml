@@ -1,0 +1,12 @@
+From: Vieux client <vieux@ancien.test>
+To: alice@newgate.test
+Subject: Corps en windows-1252 sans encodage
+Date: Fri, 4 Dec 2026 07:00:00 +0000
+Message-ID: <cp1252-1@ancien.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=windows-1252
+Content-Transfer-Encoding: 8bit
+
+L’été à 20 €, « déjà » passé.
+.
+..une ligne qui commence par deux points

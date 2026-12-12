@@ -167,9 +167,10 @@ async function submitJmap(name: string, rcpts: readonly string[], subject: strin
     ['EmailSubmission/get', { accountId, ids: [created.id], properties: ['deliveryStatus'] }, 'g'],
   ]);
   const { deliveryStatus } = (
-    got?.[1].list as { deliveryStatus: Record<string, { smtpReply: string }> }[]
+    got?.[1].list as { deliveryStatus: Record<string, { delivered: string }> }[]
   )[0] ?? { deliveryStatus: {} };
-  return { replies: rcpts.map((r) => Number(deliveryStatus[r]?.smtpReply.slice(0, 3))) };
+  // `smtpReply` change de format une fois le message remis : seul `delivered` est stable.
+  return { delivered: rcpts.map((r) => deliveryStatus[r]?.delivered) };
 }
 
 async function sunk(subject: string): Promise<boolean> {
@@ -192,10 +193,11 @@ describe('destinataires par jour (mailSendPerDay)', () => {
   it('refuses it in JMAP too, and queues nothing', async () => {
     const accepted = `accepté ${randomUUID()}`.replace('é', 'e');
     const ok = await submitJmap('webmail', sink(50, 'c'), accepted);
-    expect(ok.replies).toEqual(Array.from({ length: 50 }, () => 250));
+    expect(ok.delivered).toHaveLength(50);
+    for (const status of ok.delivered ?? []) expect(['queued', 'yes']).toContain(status);
     const refused = `refuse ${randomUUID()}`;
     const over = await submitJmap('webmail', sink(1, 'd'), refused);
-    expect(over.replies?.[0]).toBeGreaterThanOrEqual(400);
+    expect(over.delivered).toEqual(['no']);
     await expect.poll(() => sunk(accepted), { timeout: 60_000, interval: 1_000 }).toBe(true);
     expect(await sunk(refused)).toBe(false);
   }, 120_000);

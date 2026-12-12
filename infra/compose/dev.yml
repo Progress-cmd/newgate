@@ -134,7 +134,7 @@ services:
   # stalwart.
   stalwart:
     # Image publiée, épinglée par empreinte (même valeur que PUBLISHED_STALWART_IMAGE).
-    image: ${NEWGATE_STALWART_IMAGE:-ghcr.io/progress-cmd/newgate-stalwart:sha-b165084c10b5c2b51da67dbad7f2ac963afe93c1@sha256:430019950098e454d0b56f0336ae5016df26456e54ef9185c249599d2df76686}
+    image: ${NEWGATE_STALWART_IMAGE:-ghcr.io/progress-cmd/newgate-stalwart:sha-fd74aa3d81821cf8f478cfa67666eb678fc3159a@sha256:948e1d7feb23f01d66e32591b0a1852559694b7df7dfce975434e08009491798}
     profiles: [stalwart]
     network_mode: host
     environment:

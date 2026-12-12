@@ -163,10 +163,11 @@ export async function openMailAccount(
   )?.p?.secret;
   if (!secret) throw new Error(`AppPassword/set failed: ${created.text}`);
 
-  const mail = await bearer(MAIL_SCOPE.mail);
-  const mailId = await primaryAccount(mail, JMAP_CAPABILITY.mail);
+  const mailId = await primaryAccount(await bearer(MAIL_SCOPE.mail), JMAP_CAPABILITY.mail);
 
   const rawMessages = async () => {
+    // Un jeton par lecture : celui de l'ouverture a pu expirer.
+    const mail = await bearer(MAIL_SCOPE.mail);
     const result = await jmap(
       mail,
       [JMAP_CAPABILITY.core, JMAP_CAPABILITY.mail],

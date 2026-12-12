@@ -11,9 +11,13 @@
   "devDependencies": {
     "@newgate/config": "workspace:*",
     "@types/node": "24.19.4",
+    "@types/nodemailer": "8.0.2",
     "@types/pg": "8.23.1",
     "@types/spdx-expression-parse": "4.0.0",
     "dependency-cruiser": "18.9.0",
+    "imapflow": "2.12.2",
+    "mailauth": "8.2.1",
+    "nodemailer": "10.6.6",
     "tsdav": "2.5.2",
     "typescript": "6.0.3",
     "vitest": "5.1.2",

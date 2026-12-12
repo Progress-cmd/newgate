@@ -1,0 +1,43 @@
+MIME-Version: 1.0
+Date: Mon, 7 Dec 2026 09:12:44 +0100
+Message-ID: <CAExempleGmail0001=x@mail.gmail.test>
+Subject: =?UTF-8?Q?Compte_rendu_de_la_r=C3=A9union_=E2=9C=85?=
+From: =?UTF-8?Q?Zo=C3=A9_Martin?= <zoe.martin@gmail.test>
+To: Alice <alice@newgate.test>
+Content-Type: multipart/mixed; boundary="0000000000009c1f2a0645aa0001"
+
+--0000000000009c1f2a0645aa0001
+Content-Type: multipart/alternative; boundary="0000000000009c1f280645aa0002"
+
+--0000000000009c1f280645aa0002
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+Bonjour,
+
+Voici le compte rendu de la r=C3=A9union =E2=9C=85 avec une ligne assez longu=
+e pour =C3=AAtre coup=C3=A9e.
+
+--=20
+Zo=C3=A9
+
+--0000000000009c1f280645aa0002
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+<div dir=3D"ltr">Bonjour,<div><br></div><div>Voici le compte rendu de la r=
+=C3=A9union =E2=9C=85</div><br clear=3D"all"><span class=3D"gmail_signature=
+_prefix">-- </span><br><div dir=3D"ltr" class=3D"gmail_signature">Zo=C3=A9<=
+/div></div>
+
+--0000000000009c1f280645aa0002--
+--0000000000009c1f2a0645aa0001
+Content-Type: application/pdf; name="=?UTF-8?B?csOpdW5pb24gw6l0w6kucGRm?="
+Content-Disposition: attachment; filename="=?UTF-8?B?csOpdW5pb24gw6l0w6kucGRm?="
+Content-Transfer-Encoding: base64
+Content-ID: <f_mgexemple0>
+X-Attachment-Id: f_mgexemple0
+
+JVBERi0xLjQKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZz4+ZW5kb2JqCnRyYWlsZXI8PC9Sb290IDEg
+MCBSPj4KJSVFT0YK
+--0000000000009c1f2a0645aa0001--

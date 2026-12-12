@@ -12,6 +12,7 @@ import {
 } from 'testcontainers';
 import {
   type ContainerFile,
+  freePort,
   MAIL_TEST_ISSUER_URL,
   startStalwartTestServer,
   type StalwartMailPorts,
@@ -60,7 +61,7 @@ export interface MailWorld {
   dns: {
     /** Adresse de CoreDNS dans le réseau du monde. */
     address: string;
-    /** Port UDP de l'hôte publié pour CoreDNS. */
+    /** Port de l'hôte (UDP et TCP) publié pour CoreDNS. */
     port: number;
     /**
      * Remplace la zone `zone` par ces enregistrements (format de fichier de zone, noms relatifs
@@ -74,6 +75,8 @@ export interface MailWorld {
     /** Messages bruts reçus par le puits. */
     messages(): Promise<string[]>;
   };
+  /** AC de test (PEM) : les deux serveurs présentent un certificat à leur nom (`smtpHost`). */
+  ca: string;
   /** Conteneurs rattachés au réseau du monde. */
   containerIds(): string[];
   /** Arrête tout, réseau compris. Idempotent. */
@@ -245,6 +248,7 @@ export async function startMailWorld(opts: MailWorldOptions = {}): Promise<MailW
       serials.set(zone, 1);
       return { target: `/zones/db.${zone}`, content: zoneFile(zone, 1, records) };
     };
+    const dnsPort = await freePort();
     const dnsContainer: StartedTestContainer = await new GenericContainer(COREDNS_IMAGE)
       .withNetwork(network)
       .withNetworkAliases('ns.internal')
@@ -255,12 +259,15 @@ export async function startMailWorld(opts: MailWorldOptions = {}): Promise<MailW
         initialZone(STALWART_TEST_DOMAIN, `@ 5 IN MX 10 ${NEWGATE_MX}.`),
       ])
       .withCommand(['-conf', '/Corefile'])
-      .withExposedPorts('53/udp')
+      // Même port en UDP et en TCP : une réponse longue (clé DKIM RSA) se redemande en TCP.
+      .withExposedPorts(
+        { container: 53, host: dnsPort, protocol: 'udp' },
+        { container: 53, host: dnsPort, protocol: 'tcp' },
+      )
       .withWaitStrategy(Wait.forLogMessage(/CoreDNS-/))
       .start();
     cleanups.push(() => dnsContainer.stop());
     const dnsAddress = dnsContainer.getIpAddress(network.getName());
-    const dnsPort = dnsContainer.getMappedPort('53/udp');
 
     const mailpitContainer = await new GenericContainer(MAILPIT_IMAGE)
       .withNetwork(network)
@@ -377,6 +384,7 @@ export async function startMailWorld(opts: MailWorldOptions = {}): Promise<MailW
           );
         },
       },
+      ca: certificates.ca,
       containerIds: () => {
         const result = spawnSync(
           'docker',

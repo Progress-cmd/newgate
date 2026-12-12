@@ -18,7 +18,7 @@ import { recoveryAdminPassword, renderStalwartPlan } from './stalwart-plan.ts';
  * jour, avec infra/compose/dev.yml, après chaque publication d'une nouvelle version.
  */
 export const PUBLISHED_STALWART_IMAGE =
-  'ghcr.io/progress-cmd/newgate-stalwart:sha-b165084c10b5c2b51da67dbad7f2ac963afe93c1@sha256:430019950098e454d0b56f0336ae5016df26456e54ef9185c249599d2df76686';
+  'ghcr.io/progress-cmd/newgate-stalwart:sha-fd74aa3d81821cf8f478cfa67666eb678fc3159a@sha256:948e1d7feb23f01d66e32591b0a1852559694b7df7dfce975434e08009491798';
 
 /**
  * Image des tests : la publiée, ou celle de NEWGATE_STALWART_IMAGE (`newgate-stalwart:local`,
@@ -122,7 +122,7 @@ export interface StalwartTestServerOptions {
 
 const DB_PASSWORD = 'dev-stalwart-test-db';
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = createServer();
     server.once('error', reject);
@@ -451,6 +451,24 @@ async function startNormal(
   return server;
 }
 
+/**
+ * Étiquettes antispam remises à zéro dans les tests seulement : elles sanctionnent un domaine hors
+ * de la liste publique des suffixes (`.test`) ou une adresse sans nom inverse, donc tout message du
+ * réseau de test. Sans cela, un message ordinaire serait classé indésirable.
+ */
+const TEST_NETWORK_TAGS = ['FROM_INVALID', 'ENV_FROM_INVALID', 'HELO_NOT_FQDN', 'RDNS_NONE'];
+
+function testNetworkTagsPlan(): string {
+  return JSON.stringify({
+    '@type': 'upsert',
+    object: 'SpamTag',
+    matchOn: ['tag'],
+    value: Object.fromEntries(
+      TEST_NETWORK_TAGS.map((tag) => [`test-${tag}`, { '@type': 'Score', tag, score: 0 }]),
+    ),
+  });
+}
+
 async function startOnce(opts: StalwartTestServerOptions): Promise<StalwartTestServer> {
   const image = opts.image ?? STALWART_IMAGE;
   const cleanups: (() => Promise<unknown>)[] = [];
@@ -483,6 +501,7 @@ async function startOnce(opts: StalwartTestServerOptions): Promise<StalwartTestS
         httpBind: where.httpBind,
         ...(where.mail ? { mail: { binds: MAIL_BINDS, domains: opts.mailDomains ?? [] } } : {}),
       }).trimEnd(),
+      ...(where.mail ? [testNetworkTagsPlan()] : []),
       ...(opts.dnsServer ? [dnsResolverPlan(opts.dnsServer)] : []),
       ...(opts.extraPlan ? [opts.extraPlan.trim()] : []),
     ].join('\n');

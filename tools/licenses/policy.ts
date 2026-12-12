@@ -4,6 +4,7 @@ import type { LicensePolicy } from './evaluate.ts';
 export const policy: LicensePolicy = {
   allowed: [
     'MIT',
+    'MIT-0',
     'ISC',
     'BSD-2-Clause',
     'BSD-3-Clause',
