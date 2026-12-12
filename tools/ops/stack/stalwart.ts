@@ -2,6 +2,7 @@
 // configuration de démarrage, plan rendu pour l'instance et émetteur statique des jetons dérivés.
 import { PUBLISHED_STALWART_IMAGE, renderStalwartPlan } from '@newgate/testing';
 import type { Instance } from '../instance.ts';
+import { unboundIp } from './mail-out.ts';
 import { internalHost } from './secrets.ts';
 
 /**
@@ -67,6 +68,7 @@ export function stalwartPlan(instance: Instance): string {
               submission: '0.0.0.0:587',
               imaps: '0.0.0.0:993',
             },
+            proxyTrustedNetworks: instance.trustedProxies,
             domains: [mail.domains.primary, ...mail.domains.secondary],
           },
         }
@@ -83,8 +85,64 @@ export function stalwartPlan(instance: Instance): string {
       },
     },
   };
+  const network = mail ? mailNetworkPlan(instance) : [];
   const relay = mail?.outbound.mode === 'relay' ? relayPlan(mail.outbound) : [];
-  return `${[plan.trimEnd(), JSON.stringify(allowCore), ...relay].join('\n')}\n`;
+  return `${[plan.trimEnd(), JSON.stringify(allowCore), ...network, ...relay].join('\n')}\n`;
+}
+
+/** Dossier du certificat dans le conteneur : celui que mail-host.sh exporte de Traefik (D-82). */
+export const STALWART_TLS_DIR = '/etc/newgate-tls';
+
+/**
+ * Réseau du mail (D-82). `hosts.mail` est le nom public du serveur : MX, PTR et EHLO doivent
+ * concorder. Les clients gardent `hosts.dav`, qu'ils joignent déjà par le réseau privé : un seul nom
+ * demanderait un DNS qui réponde autrement selon le réseau. Livraison en IPv4 seulement, noms résolus
+ * par Unbound.
+ */
+function mailNetworkPlan(instance: Instance): string[] {
+  const client = { hostname: instance.hosts.dav };
+  return [
+    {
+      // Lu au démarrage seulement (fait 37) : mail-host.sh redémarre Stalwart quand il change.
+      '@type': 'reconcile',
+      object: 'Certificate',
+      matchOn: ['certificate'],
+      value: {
+        'cert-mail': {
+          certificate: { '@type': 'File', filePath: `${STALWART_TLS_DIR}/tls.crt` },
+          privateKey: { '@type': 'File', filePath: `${STALWART_TLS_DIR}/tls.key` },
+        },
+      },
+    },
+    {
+      '@type': 'update',
+      object: 'SystemSettings',
+      value: {
+        defaultHostname: instance.hosts.mail,
+        defaultCertificateId: '#cert-mail',
+        mailExchangers: { 0: { hostname: instance.hosts.mail, priority: 10 } },
+        services: { caldav: client, carddav: client, imap: client, smtp: client },
+      },
+    },
+    {
+      '@type': 'update',
+      object: 'DnsResolver',
+      value: {
+        '@type': 'Custom',
+        // TCP aussi : une réponse longue (clé DKIM RSA, DNSSEC) ne tient pas toujours en UDP.
+        servers: {
+          0: { protocol: 'udp', address: unboundIp(instance), port: 53 },
+          1: { protocol: 'tcp', address: unboundIp(instance), port: 53 },
+        },
+      },
+    },
+    {
+      '@type': 'upsert',
+      object: 'MtaRoute',
+      matchOn: ['name'],
+      value: { 'route-mx': { '@type': 'Mx', name: 'mx', ipLookupStrategy: 'v4Only' } },
+    },
+  ].map((operation) => JSON.stringify(operation));
 }
 
 /**

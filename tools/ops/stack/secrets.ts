@@ -43,6 +43,14 @@ export const SECRET_FILES = {
   'newgate-stalwart-jwks.json': [],
 } as const satisfies Record<string, readonly string[]>;
 
+/**
+ * Hors de secrets.sh : le certificat exporté de Traefik par mail-host.sh (dossier lu par Stalwart
+ * seul), et le mot de passe du relais sortant, posé à la main (D-73). Préfixe newgate- : la sauvegarde
+ * du serveur les prend avec les autres.
+ */
+export const MAIL_TLS_DIR = 'newgate-stalwart-tls';
+export const MAIL_RELAY_FILE = 'newgate-mail-relay';
+
 export type SecretFile = keyof typeof SECRET_FILES;
 
 /** Chemin d'un fichier de secrets sur le serveur. */

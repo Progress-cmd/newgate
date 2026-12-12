@@ -1,6 +1,6 @@
 # Mise en service d'une instance personnelle
 
-> Phase 1.2 (D-49 à D-55). Instance derrière un Traefik existant (profil `traefik`), au modèle `/srv/stacks`. Phase 2.1 : Stalwart (agenda, contacts, CalDAV et CardDAV, D-63, D-66). Les valeurs propres au serveur (domaine, adresses, chemins) ne vont **jamais** dans le dépôt : elles sont dans `instance.yaml`, gardé hors du dépôt public. Mise à jour : 2026-12-09.
+> Phase 1.2 (D-49 à D-55). Instance derrière un Traefik existant (profil `traefik`), au modèle `/srv/stacks`. Phase 2.1 : Stalwart (agenda, contacts, CalDAV et CardDAV, D-63, D-66). Les valeurs propres au serveur (domaine, adresses, chemins) ne vont **jamais** dans le dépôt : elles sont dans `instance.yaml`, gardé hors du dépôt public. Phase 2.2 : mail à domicile (D-82). Mise à jour : 2026-12-12.
 
 Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<auth>` = `newgate-auth.<domaine>`, `<dav>` = `newgate-dav.<domaine>`, `<commit>` (commit de `main` dont les images sont publiées).
 
@@ -16,6 +16,48 @@ Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<au
    - ordre : créer le réseau, recréer Traefik (courte coupure des autres stacks), commit de `/srv/stacks`, puis `deploy.sh`. Jamais de `docker network connect` à la main : non versionné, perdu à la recréation, et refusé par `deploy.sh`, qui arrête la stack si un conteneur d'une autre stack est sur le réseau, si l'adresse de Traefik manque ou si un service de NewGate la porte ;
    - l'hôte et les conteneurs en réseau hôte (agent Netbird) joignent encore les services par leur adresse sur `newgate-proxy` sans passer par Traefik : c'est root, accepté.
 3. **DNS** (avec la section `mail` de `instance.yaml`, ajouter `newgate-content` pour l'affichage des messages, D-77) : CNAME `newgate`, `newgate-auth` et `newgate-dav` vers le nom Netbird du serveur, couverts par le certificat générique du domaine.
+
+### Avec le mail (D-82)
+
+À faire en plus, dans cet ordre. Rien n'est visible d'Internet avant la dernière étape, la redirection du port 25.
+
+1. **Prérequis de la connexion** : adresse IPv4 entière et fixe, port 25 ouvert en sortie, nom inverse (PTR) réglable. Essai de la sortie, depuis le serveur : `nc -zvw 5 gmail-smtp-in.l.google.com 25`.
+2. **Hôte** : paquet `nftables`, et pare-feu qui refuse les connexions entrantes par défaut (`ufw status verbose` : `deny (incoming)`), SSH permis depuis le réseau privé.
+3. **Traefik** : quatre entrées TCP, nommées comme `traefik.mailEntrypoints` dans `instance.yaml`.
+
+   ```yaml
+   # configuration statique
+   entryPoints:
+     private:
+       asDefault: true # et toute autre entrée web utilisée sans être nommée
+     smtp: { address: ':25' }
+     submissions: { address: ':465' }
+     submission: { address: ':587' }
+     imaps: { address: ':993' }
+   ```
+
+   ```yaml
+   # compose.yaml de Traefik
+   ports:
+     - '0.0.0.0:25:25' # IPv4 seulement ; atteint par la redirection de la box
+     - '<adresse Netbird du serveur>:465:465'
+     - '<adresse Netbird du serveur>:587:587'
+     - '<adresse Netbird du serveur>:993:993'
+   ```
+
+   - `asDefault` compte : sans lui, un routeur HTTP d'une autre stack qui ne nomme pas son entrée s'attache à **toutes**, y compris au port 25 ouvert sur Internet.
+   - L'adresse Netbird peut manquer quand Docker démarre (agent en conteneur, VPN lent), et Traefik ne démarre alors pas. Parade : `net.ipv4.ip_nonlocal_bind = 1` dans `/etc/sysctl.d/`, qui permet d'écouter sur une adresse pas encore là. Essayer un redémarrage de l'hôte avant d'ouvrir le 25.
+   - `deploy.sh` arrête la stack si 465, 587 ou 993 écoutent sur toutes les adresses de l'hôte.
+4. **`instance.yaml`** : `hosts.mail`, `hosts.content`, `traefik.acmeFile`, section `mail`, et `mailOutSubnet` s'il chevauche un réseau du serveur. Le certificat de Traefik doit couvrir `hosts.mail` et `hosts.dav` (générique du domaine).
+5. Après la copie de la stack et avant `deploy.sh` : `sudo ./mail-host.sh install` (pare-feu et minuterie), puis `sudo ./wal-backup.sh install` (sauvegarde continue, vers le dépôt restic d'une autre machine). README de la stack, section Mail. `deploy.sh` refuse de démarrer sans les deux.
+6. `sudo ./deploy.sh`, deux fois au premier déploiement : le second donne les clés DKIM dans `dns-records.txt`.
+7. **Contrôles avant d'ouvrir** :
+   - `sudo docker exec newgate-stalwart curl -s -m 5 http://1.1.1.1/` échoue ;
+   - `openssl s_client -connect <dav>:993 -verify_return_error </dev/null` aboutit par Netbird, et échoue depuis le réseau local ;
+   - `nc <adresse locale du serveur> 25` annonce `hosts.mail`.
+8. **DNS** : publier `dns-records.txt`, avec l'enregistrement A de `hosts.mail` vers l'adresse publique. Pas d'AAAA. Puis le nom inverse, chez le fournisseur d'accès, une fois l'enregistrement A visible.
+9. **Sauvegarde** : `sudo ./wal-backup.sh base` réussit, et `restic snapshots --tag newgate-wal` montre une copie de moins de 10 minutes.
+10. **Box** : rediriger le port 25 TCP, et lui seul, vers le serveur. Depuis l'extérieur (téléphone hors Wi-Fi et hors Netbird), 25 répond, 443, 465, 587 et 993 ne répondent pas.
 
 ## 2. Configurer et rendre la stack (sur le poste de développement)
 
@@ -44,7 +86,7 @@ Attendu :
 - `curl -s -o /dev/null -w '%{http_code}' https://<dav>/dav/cal` répond `401`, `https://<dav>/healthz/live` et `https://<dav>/jmap` répondent `404` (seuls les chemins DAV sont routés, D-70) ;
 - `curl -sI https://<app>/.well-known/caldav` redirige (`301`) vers `https://<dav>/.well-known/caldav` ;
 - depuis un conteneur du réseau partagé, rien de NewGate ne répond (D-71) : `sudo docker run --rm --network edge curlimages/curl -s -m 3 http://newgate-stalwart:8080/healthz/live` échoue, de même pour `newgate-core:3000`, `newgate-keycloak:8080` et `newgate-web:8080`, et par leur adresse sur `newgate-proxy` (`docker network inspect newgate-proxy`) ;
-- `sudo docker exec newgate-stalwart curl -s -m 5 http://1.1.1.1/` échoue (aucune sortie Internet).
+- `sudo docker exec newgate-stalwart curl -s -m 5 http://1.1.1.1/` échoue (aucune sortie Internet sans mail ; avec le mail, seulement les ports de la livraison).
 
 `core` lit la découverte OIDC par le réseau interne (`http://newgate-keycloak:8080`) et joint Stalwart par le réseau interne `groupware` (JMAP, jetons dérivés signés par `core`, publiés par `newgate-stalwart-issuer`) : aucun alias réseau n'est nécessaire dans la stack `traefik`. Les services se joignent par leur `container_name` (`newgate-…`), unique sur l'hôte : sur un réseau commun (`newgate-proxy`, que Traefik partage), un voisin nommé `keycloak` ou `postgres` répondrait au nom court.
 
@@ -53,9 +95,9 @@ Puis commit de la stack : `git -C /srv/stacks add -A && git -C /srv/stacks commi
 ## 4. Intégrer au serveur
 
 1. **Sauvegarde** : ajouter à la routine, dans cet ordre (README de la stack, section Données) :
-   - `docker exec newgate-postgres pg_dumpall --clean --if-exists -U postgres | gzip` ;
+   - `docker exec newgate-postgres pg_dumpall --clean --if-exists -U postgres`, non compressé (D-80) ;
    - `printf 'fs.meta.save -o /data/filer.meta /\nexit\n' | docker exec -i newgate-seaweedfs weed shell` ;
-   - restic : `/srv/data/newgate` **sans** `/srv/data/newgate/postgres`, `/srv/secrets/newgate-*` et le vidage.
+   - restic : `/srv/data/newgate` **sans** `/srv/data/newgate/postgres` ni `/srv/data/newgate/wal`, avec `--tag newgate`, `/srv/secrets/newgate-*` et le vidage.
 
    Agenda et contacts sont dans la base `stalwart` du même Postgres : le vidage les couvre.
 

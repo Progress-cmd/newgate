@@ -3,6 +3,7 @@ export {
   type MailWorld,
   type MailWorldOptions,
   type MailWorldServer,
+  startUnbound,
 } from './mail-world.ts';
 export { POSTGRES_IMAGE, startPostgres, type TestPostgres } from './postgres.ts';
 export { assertRlsCoverage } from './rls-coverage.ts';
@@ -32,4 +33,5 @@ export {
   smtpData,
   smtpReply,
   WireClient,
+  proxyV2Header,
 } from './mail-wire.ts';

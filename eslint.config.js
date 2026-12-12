@@ -31,7 +31,12 @@ export default tseslint.config(
     ...reactHooks.configs.flat.recommended,
   },
   {
-    files: ['**/*.js', '**/*.cjs'],
+    files: ['**/*.js', '**/*.cjs', '**/*.mjs'],
     ...tseslint.configs.disableTypeChecked,
+  },
+  {
+    // Script sans dépendance, lancé par `node -e` sur le serveur : hors de tout projet TypeScript.
+    files: ['infra/**/*.mjs'],
+    languageOptions: { parserOptions: { projectService: false } },
   },
 );

@@ -1,6 +1,14 @@
 // deploy.sh (D-53), lancé avec des commandes docker et ss factices.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -21,6 +29,8 @@ case "$*" in
 esac
 case "$*" in
   "compose ps --all --format"*) printf 'core unhealthy\\nweb healthy\\n' ;;
+  *"curl -s -m 5 http://1.1.1.1/") exit "\${FAKE_EGRESS:-28}" ;;
+  "inspect --format {{range \\$p, \\$b := .HostConfig.PortBindings}}"*) printf '%b' "\${FAKE_TRAEFIK_PORTS:-100.64.0.1 993\\n0.0.0.0 25\\n}" ;;
   "compose ps -q") printf 'c1\\nc2\\n' ;;
   "compose ps --format {{.Name}}") printf 'newgate-web\\nnewgate-core\\n' ;;
   "inspect --format"*) case "$*" in *c2) echo "\${FAKE_BINDING:-{\\}}" ;; *) echo '{}' ;; esac ;;
@@ -32,6 +42,13 @@ case "$*" in
   "network inspect --format {{.Internal}}"*) echo "\${FAKE_PROXY_INTERNAL:-true}" ;;
   "network inspect --format {{range"*) printf '%b' "\${FAKE_PROXY_MEMBERS:-traefik 10.213.78.2/24\\nnewgate-web 10.213.78.130/24\\n}" ;;
 esac
+exit 0
+`;
+
+// mail-host.sh factice : son vrai comportement est dans mail-host.test.ts.
+const FAKE_HOST = `#!/bin/sh
+echo "mail-host $*" >>"$FAKE_LOG"
+case "$*" in "\${FAKE_HOST_FAIL:-@}") exit 1 ;; esac
 exit 0
 `;
 
@@ -56,7 +73,12 @@ if [ "$n" -lt 2 ] || [ -z "\${FAKE_GONE_PORT:-}" ]; then echo "LISTEN 0 4096 0.0
 
 function deploy(
   env: Record<string, string> = {},
-  opts: { keycloakEnv?: string; secretsUnderStacks?: boolean; mail?: boolean } = {},
+  opts: {
+    keycloakEnv?: string;
+    secretsUnderStacks?: boolean;
+    mail?: boolean;
+    relayPassword?: string;
+  } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'ng-deploy-'));
   const stack = join(root, 'stacks', 'newgate');
@@ -72,8 +94,12 @@ function deploy(
   );
   const files = renderStack(
     parseInstance({
-      ...(opts.mail === true ? exampleMailInstance(MAIL) : exampleInstance()),
+      ...(opts.mail === true || opts.relayPassword !== undefined
+        ? exampleMailInstance({ ...MAIL, ...(opts.relayPassword === undefined ? {} : RELAY) })
+        : exampleInstance()),
       paths: { data: join(root, 'data'), secretsDir: secrets },
+      uid: process.getuid?.() ?? 1000,
+      gid: process.getgid?.() ?? 1000,
     }),
     {
       commit: COMMIT,
@@ -84,6 +110,11 @@ function deploy(
   );
   writeFileSync(join(stack, 'deploy.sh'), files['deploy.sh'], { mode: 0o755 });
   writeFileSync(join(stack, 'compose.yaml'), files['compose.yaml']);
+  writeFileSync(join(stack, 'mail-host.sh'), FAKE_HOST, { mode: 0o755 });
+  writeFileSync(join(stack, 'wal-backup.sh'), FAKE_HOST.replace('mail-host', 'wal-backup'), {
+    mode: 0o755,
+  });
+  if (opts.relayPassword) writeFileSync(join(secrets, 'newgate-mail-relay'), opts.relayPassword);
   writeFileSync(join(stack, 'mail-addresses.json'), files['mail-addresses.json']);
   writeFileSync(join(bin, 'docker'), FAKE_DOCKER);
   writeFileSync(join(bin, 'ss'), FAKE_SS);
@@ -102,13 +133,17 @@ function deploy(
     },
   });
   const calls = readFileSync(log, 'utf8').trim().split('\n');
-  return { ...result, calls, stack, stacks: join(root, 'stacks') };
+  return { ...result, calls, root, stack, stacks: join(root, 'stacks') };
 }
 
 const MAIL = {
   domains: { primary: 'example.org', secondary: [] },
   addresses: { francis: ['francis@example.org'] },
   outbound: { mode: 'direct' },
+};
+
+const RELAY = {
+  outbound: { mode: 'relay', host: 'smtp.relais.example', port: 465, username: 'newgate' },
 };
 
 const CLI =
@@ -277,6 +312,74 @@ describe('deploy.sh', () => {
     );
     expect(readFileSync(join(r.stack, 'dns-records.txt'), 'utf8')).toBe('; enregistrements\n');
     expect(r.stdout).toContain('dns-records.txt');
+  });
+
+  it('checks the firewall and exports the certificate before anything starts (D-82)', () => {
+    const r = deploy({}, { mail: true });
+    const order = [
+      'mail-host check',
+      // Les règles de ce rendu, pas celles du dernier « install ».
+      'mail-host firewall',
+      'wal-backup check',
+      'docker compose --profile admin pull',
+      'mail-host export',
+      'docker compose stop stalwart',
+      'docker compose up -d --remove-orphans --wait --wait-timeout 300',
+      'docker compose exec -T stalwart curl -s -m 5 http://1.1.1.1/',
+      // Stalwart sert bien ce certificat.
+      'mail-host cert',
+    ];
+    const positions = order.map((c) => r.calls.indexOf(c));
+    expect(
+      positions.every((p) => p >= 0),
+      r.calls.join('\n'),
+    ).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+  });
+
+  it('changes nothing when the firewall is not installed, or no certificate covers the mail host', () => {
+    for (const [FAKE_HOST_FAIL, forbidden] of [
+      ['check', ' pull'],
+      ['export', 'compose stop stalwart'],
+    ] as const) {
+      const r = deploy({ FAKE_HOST_FAIL }, { mail: true });
+      expect(r.status).toBe(1);
+      expect(r.calls.some((c) => c.includes(forbidden))).toBe(false);
+    }
+  });
+
+  it('creates the journal directory for Postgres, and wants its copy in place (D-82)', () => {
+    const r = deploy({}, { mail: true });
+    expect(statSync(join(r.root, 'data', 'wal')).mode & 0o777).toBe(0o700);
+    expect(existsSync(join(deploy().root, 'data', 'wal'))).toBe(false);
+    const skipped = deploy({ NEWGATE_WAL_SKIP: '1' }, { mail: true });
+    expect(skipped.status).toBe(0);
+    expect(skipped.calls).not.toContain('wal-backup check');
+  });
+
+  it('stops the stack when Stalwart reaches the Internet outside the allowed ports', () => {
+    const r = deploy({ FAKE_EGRESS: '0' }, { mail: true });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('mail-host.sh');
+    expect(r.calls).toContain('docker compose down');
+  });
+
+  it('stops the stack when Traefik opens a private mail port on every address (D-82)', () => {
+    for (const ports of ['0.0.0.0 993\\n', ' 465\\n', ':: 587\\n']) {
+      const r = deploy({ FAKE_TRAEFIK_PORTS: ports }, { mail: true });
+      expect(r.status, ports).toBe(1);
+      expect(r.stderr).toMatch(/993|465|587/);
+      expect(r.calls).toContain('docker compose down');
+    }
+  });
+
+  it('needs the password of the relay before anything starts, in relay mode only', () => {
+    const missing = deploy({}, { relayPassword: '' });
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain('newgate-mail-relay');
+    expect(missing.calls.some((c) => c.includes(' pull'))).toBe(false);
+    const present = deploy({}, { relayPassword: 'dev-relais' });
+    expect(present.status, present.stderr).toBe(0);
   });
 
   it('leaves Stalwart running when the addresses cannot be computed', () => {

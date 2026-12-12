@@ -31,7 +31,7 @@ Décision D-56 (2026-12-08) : poser d'abord **la base de chaque appli**, puis re
 
 ## Risques de la tournée
 
-- **2.2, exposition** : une boîte mail principale exige un SMTP entrant joignable depuis Internet (port 25), ce que D-49 excluait. Tranché par D-72 et D-73 (VPS public, sortie réservée à Stalwart) ; la 2.2 se construit en dev en attendant le VPS (PR D).
+- **2.2, exposition** : une boîte mail principale exige un SMTP entrant joignable depuis Internet (port 25), ce que D-49 excluait. Tranché par D-72 et D-73 (VPS public, sortie réservée à Stalwart) ; la 2.2 se construit en dev en attendant la PR D. D-82 remplace le VPS par l'instance à domicile, port 25 seul ouvert.
 - **Bases non validées** : la 2.1 et la 2.2 ne tournent pas encore sur une instance (pas de serveur). Écart à D-56 accepté par Francis (2026-12-10) ; la 2.3 n'est lancée qu'après la mise en service des deux.
 - **2.2, invitations** : la planification CalDAV (RFC 6638) est coupée en 2.1. Elle ne sera rallumée qu'avec un cadrage iTIP, pour qu'aucune invitation ne parte par surprise.
 - **2.3** : sans le banc 1.4, D-08 reste « Proposée », et la licence de Collabora CODE n'est pas instruite pour le SaaS (acceptable pour l'instance personnelle).

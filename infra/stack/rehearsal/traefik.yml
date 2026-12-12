@@ -2,7 +2,8 @@
 # Deux réseaux, comme sur le serveur (D-71) : edge, partagé avec les autres stacks (la répétition y
 # pose un voisin), et proxy, interne, dédié à NewGate, où Traefik a une adresse fixe (trustedProxies).
 # Entrée « private », option TLS 1.3 « tls13@file », certificat auto-signé (celui que Traefik génère
-# par défaut). Seul port publié : 127.0.0.1:28443, par edge (un réseau interne ne publie rien).
+# par défaut). Entrées TCP du mail, une par port (D-82). Ports publiés sur la boucle locale seulement,
+# par edge (un réseau interne ne publie rien).
 name: newgate-rehearsal-proxy
 services:
   traefik:
@@ -14,10 +15,18 @@ services:
       - --providers.docker.network=newgate-rehearsal-proxy
       - --providers.file.filename=/etc/traefik/dynamic.yml
       - --entrypoints.private.address=:8443
+      - --entrypoints.smtp.address=:25
+      - --entrypoints.submissions.address=:465
+      - --entrypoints.submission.address=:587
+      - --entrypoints.imaps.address=:993
       - --ping=true
       - --log.level=WARN
     ports:
       - 127.0.0.1:28443:8443
+      - 127.0.0.1:28025:25
+      - 127.0.0.1:28465:465
+      - 127.0.0.1:28587:587
+      - 127.0.0.1:28993:993
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     configs:

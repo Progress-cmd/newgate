@@ -5,13 +5,30 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stringify } from 'yaml';
 import type { Instance } from '../instance.ts';
+import {
+  MAIL_OUT_BRIDGE,
+  renderMailFirewall,
+  renderUnboundConf,
+  stalwartOutIp,
+  UNBOUND_IMAGE,
+  unboundIp,
+} from './mail-out.ts';
 import { mailDomains, renderMailAddresses } from './mail-addresses.ts';
 import { traefikLabels } from './profiles/traefik.ts';
-import { internalHost, renderSecretsScript, type SecretFile, secretPath } from './secrets.ts';
+import {
+  internalHost,
+  MAIL_RELAY_FILE,
+  MAIL_TLS_DIR,
+  renderSecretsScript,
+  type SecretFile,
+  secretPath,
+} from './secrets.ts';
 import {
   ISSUER_SCRIPT,
   ISSUER_URL,
+  MAIL_RELAY_SECRET_PATH,
   STALWART_PIN,
+  STALWART_TLS_DIR,
   STALWART_RECOVERY_PORT,
   STALWART_GROUPWARE_ALIAS,
   STALWART_URL,
@@ -52,6 +69,7 @@ export const THIRD_PARTY_IMAGES = {
     'quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43',
   seaweedfs:
     'chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d',
+  unbound: UNBOUND_IMAGE,
 } as const;
 
 const ROOT = join(import.meta.dirname, '..', '..', '..');
@@ -59,7 +77,15 @@ const ROOT = join(import.meta.dirname, '..', '..', '..');
 export interface Templates {
   deploy: string;
   readme: string;
+  /** Partie du README propre au mail (D-82). */
+  readmeMail: string;
   realm: string;
+  unbound: string;
+  mailFirewall: string;
+  mailHost: string;
+  mailCert: string;
+  walArchive: string;
+  walBackup: string;
 }
 
 export function loadTemplates(): Templates {
@@ -67,7 +93,14 @@ export function loadTemplates(): Templates {
   return {
     deploy: read('infra', 'stack', 'deploy.sh'),
     readme: read('infra', 'stack', 'README.md.tmpl'),
+    readmeMail: read('infra', 'stack', 'README.mail.md.tmpl'),
     realm: read('infra', 'services', 'keycloak', 'realm-prod.json'),
+    unbound: read('infra', 'stack', 'unbound.conf'),
+    mailFirewall: read('infra', 'stack', 'mail-firewall.nft'),
+    mailHost: read('infra', 'stack', 'mail-host.sh'),
+    mailCert: read('infra', 'stack', 'mail-cert.mjs'),
+    walArchive: read('infra', 'stack', 'wal-archive.sh'),
+    walBackup: read('infra', 'stack', 'wal-backup.sh'),
   };
 }
 
@@ -105,9 +138,36 @@ const health = (test: string[], startPeriod = '30s') => ({
 
 const envFile = (i: Instance, file: SecretFile) => [secretPath(i, file)];
 
+const newgateImage = (instance: Instance, release: Release, name: NewgateImage) =>
+  `${instance.images.registry}/${instance.images.owner}/newgate-${name}:sha-${release.commit}@${release.digests[name]}`;
+
+/** Résolveur récursif du mail (D-73) : DNSSEC, et aucune adresse privée dans une réponse publique. */
+const unboundOf = (instance: Instance) => ({
+  image: THIRD_PARTY_IMAGES.unbound,
+  ...hardened('unbound', '96m', 50),
+  restart: 'unless-stopped',
+  // Utilisateur unbound de l'image.
+  user: '101:102',
+  command: ['-d', '-c', '/etc/unbound/unbound.conf'],
+  volumes: ['./unbound.conf:/etc/unbound/unbound.conf:ro'],
+  networks: { 'mail-out': { ipv4_address: unboundIp(instance) } },
+  // Répond-il, et non résout-il : une coupure d'Internet ne doit pas empêcher Stalwart de démarrer.
+  healthcheck: health(['CMD', 'drill', '@127.0.0.1', 'version.bind', 'CH', 'TXT']),
+});
+
+/**
+ * Archivage continu des journaux (D-82) : un message accepté sur le port 25 ne se perd pas avec la
+ * journée. restore_command ne sert qu'à la restauration (recovery.signal, wal-backup.sh restore).
+ */
+const WAL_SETTINGS = [
+  'archive_mode=on',
+  'archive_timeout=300',
+  'archive_command=sh /etc/newgate/wal-archive.sh %p %f',
+  'restore_command=gunzip -c /wal/%f.gz > %p',
+];
+
 function composeOf(instance: Instance, release: Release) {
-  const image = (name: NewgateImage) =>
-    `${instance.images.registry}/${instance.images.owner}/newgate-${name}:sha-${release.commit}@${release.digests[name]}`;
+  const image = (name: NewgateImage) => newgateImage(instance, release, name);
   const stalwartImage = `${instance.images.registry}/${instance.images.owner}/newgate-stalwart:sha-${STALWART_PIN.commit}@${release.digests.stalwart}`;
   const modules = stackModules(instance).join(',');
   const content = contentOrigin(instance);
@@ -118,6 +178,14 @@ function composeOf(instance: Instance, release: Release) {
   const proxies = instance.trustedProxies.join(',');
   const s3 = { NEWGATE_S3_ENDPOINT: S3_ENDPOINT, NEWGATE_S3_BUCKET: BUCKET };
   const healthy = { condition: 'service_healthy' };
+  const mail = instance.mail;
+  const tlsMount = mail
+    ? [`${instance.paths.secretsDir}/${MAIL_TLS_DIR}:${STALWART_TLS_DIR}:ro`]
+    : [];
+  const relayMount =
+    mail?.outbound.mode === 'relay'
+      ? [`${instance.paths.secretsDir}/${MAIL_RELAY_FILE}:${MAIL_RELAY_SECRET_PATH}:ro`]
+      : [];
 
   return {
     name: 'newgate',
@@ -136,7 +204,11 @@ function composeOf(instance: Instance, release: Release) {
           // serveur) : seul qui entre dans le conteneur l'atteint.
           POSTGRES_INITDB_ARGS: '--auth-host=scram-sha-256',
         },
-        volumes: [`${data}/postgres:/var/lib/postgresql`],
+        ...(mail ? { command: ['postgres', ...WAL_SETTINGS.flatMap((s) => ['-c', s])] } : {}),
+        volumes: [
+          `${data}/postgres:/var/lib/postgresql`,
+          ...(mail ? [`${data}/wal:/wal`, './wal-archive.sh:/etc/newgate/wal-archive.sh:ro'] : []),
+        ],
         networks: ['db'],
         healthcheck: health(['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres']),
       },
@@ -320,17 +392,26 @@ function composeOf(instance: Instance, release: Release) {
           `until curl -fsS -o /dev/null ${ISSUER_URL}/jwks.json; do sleep 1; done; exec /usr/local/bin/stalwart --config /etc/stalwart/config.json`,
         ],
         env_file: envFile(instance, 'newgate-stalwart.env'),
-        volumes: [stalwartConfigMount],
+        volumes: [stalwartConfigMount, ...tlsMount, ...relayMount],
         networks: {
           db: null,
           groupware: { aliases: [STALWART_GROUPWARE_ALIAS] },
           proxy: null,
+          ...(mail ? { 'mail-out': { ipv4_address: stalwartOutIp(instance) } } : {}),
         },
         // Stalwart ne lit la découverte et les clés de l'émetteur qu'au démarrage (D-69).
-        depends_on: { postgres: healthy, 'stalwart-issuer': healthy },
+        // Noms hors de la stack (politiques MTA-STS en HTTPS) : le DNS de Docker les demande à Unbound.
+        ...(mail ? { dns: [unboundIp(instance)] } : {}),
+        // Il ne juge la validation DNSSEC d'Unbound qu'au démarrage, lui aussi (fait 38).
+        depends_on: {
+          postgres: healthy,
+          'stalwart-issuer': healthy,
+          ...(mail ? { unbound: healthy } : {}),
+        },
         labels: labels.stalwart,
         healthcheck: health(['CMD', 'curl', '-fsS', 'http://127.0.0.1:8080/healthz/live'], '60s'),
       },
+      ...(mail ? { unbound: unboundOf(instance) } : {}),
       // Application du plan (D-66) par deploy.sh : mode récupération sur la boucle locale, administrateur
       // éphémère tiré par deploy.sh et passé par son environnement, jamais écrit.
       'stalwart-plan': {
@@ -345,7 +426,12 @@ function composeOf(instance: Instance, release: Release) {
           STALWART_RECOVERY_MODE_PORT: String(STALWART_RECOVERY_PORT),
           STALWART_RECOVERY_ADMIN: null,
         },
-        volumes: [stalwartConfigMount, './stalwart-plan.ndjson:/etc/stalwart/plan.ndjson:ro'],
+        volumes: [
+          stalwartConfigMount,
+          './stalwart-plan.ndjson:/etc/stalwart/plan.ndjson:ro',
+          ...tlsMount,
+          ...relayMount,
+        ],
         networks: ['db'],
         depends_on: { postgres: healthy },
         healthcheck: health([
@@ -376,6 +462,16 @@ function composeOf(instance: Instance, release: Release) {
       // Réseau dédié Traefik ↔ NewGate, créé interne sur le serveur et vérifié par deploy.sh (D-71) :
       // aucune autre stack n'y joint web, core, Keycloak ni Stalwart, et aucun n'a de sortie Internet.
       proxy: { external: true, name: instance.traefik.network },
+      // Seule sortie de la stack (D-73) : Stalwart et Unbound, IPv4, filtrée sur l'hôte (mail-host.sh).
+      ...(mail
+        ? {
+            'mail-out': {
+              enable_ipv6: false,
+              ipam: { config: [{ subnet: instance.mailOutSubnet }] },
+              driver_opts: { 'com.docker.network.bridge.name': MAIL_OUT_BRIDGE },
+            },
+          }
+        : {}),
     },
   };
 }
@@ -405,7 +501,7 @@ function renderReadme(
   instance: Instance,
   release: Release,
   date: string,
-  template: string,
+  templates: Templates,
 ): string {
   const content = contentOrigin(instance);
   const values: Record<string, string> = {
@@ -425,16 +521,44 @@ function renderReadme(
     uid: String(instance.uid),
     gid: String(instance.gid),
     sourceUrl: instance.sourceUrl,
+    mailHost: instance.hosts.mail ?? '',
+    acmeFile: instance.traefik.acmeFile ?? '',
+    smtpEntrypoint: instance.traefik.mailEntrypoints.smtp,
+    imapsEntrypoint: instance.traefik.mailEntrypoints.imaps,
+    submissionsEntrypoint: instance.traefik.mailEntrypoints.submissions,
+    submissionEntrypoint: instance.traefik.mailEntrypoints.submission,
   };
+  const mailSection = instance.mail ? `${templates.readmeMail.trim()}\n\n` : '';
+  const template = templates.readme.replace('{{mailSection}}', () => mailSection);
   return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) => values[key] ?? match);
 }
 
-export function renderStack(
+/** Fichiers propres au mail : résolveur, et la part de l'hôte (pare-feu, certificat). */
+function mailFiles(
   instance: Instance,
   release: Release,
-  date: string,
   templates: Templates,
-): Record<
+): Record<MailStackFile, string> {
+  // Nom du MX, et celui que les clients joignent (hosts.dav) : Stalwart présente un seul certificat.
+  const hosts = [instance.hosts.mail ?? '', instance.hosts.dav].join(' ');
+  return {
+    'unbound.conf': renderUnboundConf(templates.unbound, instance.mailOutSubnet),
+    'mail-firewall.nft': renderMailFirewall(instance, templates.mailFirewall),
+    'mail-cert.mjs': templates.mailCert,
+    'wal-archive.sh': templates.walArchive,
+    'wal-backup.sh': templates.walBackup
+      .replaceAll('__NEWGATE_DATA_DIR__', instance.paths.data)
+      .replaceAll('__NEWGATE_SECRETS_DIR__', instance.paths.secretsDir),
+    'mail-host.sh': templates.mailHost
+      .replaceAll('__NEWGATE_ACME_FILE__', instance.traefik.acmeFile ?? '')
+      .replaceAll('__NEWGATE_MAIL_TLS_DIR__', `${instance.paths.secretsDir}/${MAIL_TLS_DIR}`)
+      .replaceAll('__NEWGATE_CORE_IMAGE__', newgateImage(instance, release, 'core'))
+      .replaceAll('__NEWGATE_MAIL_CERT_HOSTS__', hosts),
+  };
+}
+
+/** Fichiers de toute stack, puis ceux d'une instance avec mail. */
+export type StackFile =
   | 'compose.yaml'
   | 'README.md'
   | 'deploy.sh'
@@ -442,16 +566,37 @@ export function renderStack(
   | 'realm-newgate.json'
   | 'stalwart-config.json'
   | 'stalwart-plan.ndjson'
-  | 'mail-addresses.json',
-  string
-> {
+  | 'mail-addresses.json';
+export type MailStackFile =
+  | 'unbound.conf'
+  | 'mail-firewall.nft'
+  | 'mail-host.sh'
+  | 'mail-cert.mjs'
+  | 'wal-archive.sh'
+  | 'wal-backup.sh';
+
+export function renderStack(
+  instance: Instance,
+  release: Release,
+  date: string,
+  templates: Templates,
+): Record<StackFile, string> & Partial<Record<MailStackFile, string>> {
   return {
+    ...(instance.mail ? mailFiles(instance, release, templates) : {}),
     'compose.yaml': renderCompose(instance, release, date),
-    'README.md': renderReadme(instance, release, date, templates.readme),
+    'README.md': renderReadme(instance, release, date, templates),
     'deploy.sh': templates.deploy
       .replaceAll('__NEWGATE_COMMIT__', release.commit)
       .replaceAll('__NEWGATE_SECRETS_DIR__', instance.paths.secretsDir)
       .replaceAll('__NEWGATE_MAIL__', instance.mail ? 'yes' : 'no')
+      .replaceAll('__NEWGATE_WAL_DIR__', `${instance.paths.data}/wal`)
+      .replaceAll('__NEWGATE_OWNER__', `${String(instance.uid)}:${String(instance.gid)}`)
+      .replaceAll(
+        '__NEWGATE_MAIL_RELAY_FILE__',
+        instance.mail?.outbound.mode === 'relay'
+          ? `${instance.paths.secretsDir}/${MAIL_RELAY_FILE}`
+          : '',
+      )
       .replaceAll('__NEWGATE_PROXY_NETWORK__', instance.traefik.network)
       .replaceAll(
         '__NEWGATE_TRUSTED_PROXIES__',

@@ -354,6 +354,15 @@ describe('content origin (D-77)', () => {
     expect(withMail['README.md']).toContain('| `https://newgate-content.example.org` |');
   });
 
+  it('documents the host part of the mail in the README, only with mail (D-82)', () => {
+    const readme = withMail['README.md'];
+    expect(readme).toContain('sudo ./mail-host.sh install');
+    expect(readme).toContain('`newgate-mail.example.org`');
+    expect(readme).toContain('/newgate-stalwart-tls/');
+    expect(readme).not.toMatch(/\{\{|\}\}/);
+    expect(files['README.md']).not.toContain('mail-host.sh');
+  });
+
   it('leaves an instance without mail unchanged', () => {
     expect(Object.values(files).join('\n')).not.toMatch(
       /newgate-content|NEWGATE_CONTENT|NEWGATE_APP_URL/,

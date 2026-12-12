@@ -3,7 +3,7 @@
 // realm newgate et ses ressources sont routés : /admin et /realms/master donnent 404 (Traefik). Sur
 // l'hôte dav, seule la liste blanche DAV atteint Stalwart (D-63, D-70).
 import { DAV_PATHS } from '../../../devstack/stalwart.ts';
-import type { Instance } from '../../instance.ts';
+import type { Instance, MailEntrypoint } from '../../instance.ts';
 
 export type RoutedService = 'core' | 'web' | 'keycloak' | 'stalwart';
 
@@ -44,6 +44,37 @@ function router(
     [`${r}.service`]: name,
     [`traefik.http.services.${name}.loadbalancer.server.port`]: String(port),
   };
+}
+
+/** Ports de Stalwart par entrée TCP ; `passthrough` : TLS implicite, terminé par Stalwart. */
+const MAIL_PORTS: Record<MailEntrypoint, { port: number; passthrough: boolean }> = {
+  smtp: { port: 25, passthrough: false },
+  submissions: { port: 465, passthrough: true },
+  submission: { port: 587, passthrough: false },
+  imaps: { port: 993, passthrough: true },
+};
+
+/**
+ * Routeurs TCP du mail (D-82) : une entrée Traefik par port, et l'adresse réelle du client transmise
+ * par PROXY v2 (antispam, bannissements). Sur 25 et 587 le serveur parle le premier : `HostSNI(*)`
+ * sans TLS, seul routeur de son entrée.
+ */
+function mailRouters(instance: Instance): Record<string, string> {
+  if (instance.mail === undefined) return {};
+  return Object.fromEntries(
+    (Object.keys(MAIL_PORTS) as MailEntrypoint[]).flatMap((entry) => {
+      const name = `newgate-${entry}`;
+      const { port, passthrough } = MAIL_PORTS[entry];
+      return Object.entries({
+        [`traefik.tcp.routers.${name}.rule`]: 'HostSNI(`*`)',
+        [`traefik.tcp.routers.${name}.entrypoints`]: instance.traefik.mailEntrypoints[entry],
+        [`traefik.tcp.routers.${name}.service`]: name,
+        ...(passthrough ? { [`traefik.tcp.routers.${name}.tls.passthrough`]: 'true' } : {}),
+        [`traefik.tcp.services.${name}.loadbalancer.server.port`]: String(port),
+        [`traefik.tcp.services.${name}.loadbalancer.proxyprotocol.version`]: '2',
+      });
+    }),
+  );
 }
 
 export function traefikLabels(instance: Instance): Record<RoutedService, Record<string, string>> {
@@ -92,6 +123,7 @@ export function traefikLabels(instance: Instance): Record<RoutedService, Record<
       8080,
     ),
     stalwart: {
+      ...mailRouters(instance),
       ...router(instance, 'newgate-dav', `${dav} && (${davPaths})`, 8080, ['newgate-dav-limit']),
       ...bodyLimit('newgate-dav-limit'),
       // Découverte RFC 6764 depuis l'hôte de l'appli : renvoyée (301) vers l'hôte dav.

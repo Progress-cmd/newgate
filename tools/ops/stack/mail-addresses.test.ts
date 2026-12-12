@@ -35,6 +35,7 @@ describe('mail-addresses.json (D-74)', () => {
     expect(text.trimEnd()).not.toContain('\n');
     expect(JSON.parse(text)).toEqual({
       technicalDomain: instance.hosts.dav,
+      mailHost: 'newgate-mail.example.org',
       domains: ['example.org', 'ancien.example.org'],
       addresses: { francis: ['francis@example.org', 'francis@ancien.example.org'] },
     });

@@ -1,6 +1,6 @@
 # Sécurité du mail (Stalwart, webmail)
 
-> Phase 2.2 (`modules/mail`, nouveau `modules/email`, image `newgate-stalwart`, hôtes `content` et `autoconfig`, ports 25, 465, 587, 993). Décisions D-22, D-27, D-46, D-59 à D-80. Faits de Stalwart : `docs/notes/stalwart-1.2.md` (faits 15 à 35). Modèle STRIDE rédigé avant le code à partir du cadrage de l'agent `securite` (2026-12-10, `docs/notes/cadrage-2.2-mail.md`). Mise à jour : 2026-12-12 (serveur, clients et webmail, tâches 5 à 14 ; revue `securite` du webmail le même jour).
+> Phase 2.2 (`modules/mail`, nouveau `modules/email`, image `newgate-stalwart`, hôte `content`, ports 25, 465, 587, 993). Décisions D-22, D-27, D-46, D-59 à D-82. Faits de Stalwart : `docs/notes/stalwart-1.2.md` (faits 15 à 38). Modèle STRIDE rédigé avant le code à partir du cadrage de l'agent `securite` (2026-12-10, `docs/notes/cadrage-2.2-mail.md`). Mise à jour : 2026-12-12 (serveur, clients et webmail, tâches 5 à 14 ; revue `securite` du webmail ; réseau et certificat, tâche 15).
 
 ## Verdict sur le plan
 
@@ -32,7 +32,7 @@
  Navigateur (SPA)          Gmail, Outlook, Thunderbird        Internet (MTA)
     | HTTPS app/api            | 993, 465, 587                    | 25
     |  + iframe content        |                                  |
- ===|======== Traefik : HTTP (app, content, autoconfig) ; TCP + PROXY v2 (mail) ======
+ ===|======== Traefik : HTTP (app, content) ; TCP + PROXY v2 (mail) ======
     v                          v                                  v
   core ── groupware (JMAP, jeton dérivé `mail`) ──> Stalwart ── mail-out ──> Unbound, MTA distants
   (email : façade, assainissement,                    (IMAP, SMTP, DKIM, antispam)
@@ -66,7 +66,7 @@
 |---|---|---|---|
 | S | Mot de passe Keycloak ou jeton Keycloak (`OAUTHBEARER`) sur IMAP ou SMTP | Seuls les mots de passe d'application ouvrent IMAP et SMTP | Tâche 7 |
 | S | Mot de passe DAV de la 2.1 qui ouvre le mail | Profils séparés (D-75) | Tâche 7 : IMAP `NO`, SMTP AUTH refusé |
-| S | Force brute | Bannissement par IP réelle (PROXY v2, confiance limitée à Traefik en /32) ; mots de passe longs tirés par Stalwart | Tâche 15 : IP réelle vue ; en-tête PROXY d'un voisin ignoré |
+| S | Force brute | Bannissement par IP réelle (PROXY v2, confiance limitée à Traefik en /32) ; mots de passe longs tirés par Stalwart | `rehearsal/mail.ts` : adresse réelle dans `Received`, en-tête PROXY forgé jamais cru, depuis le réseau partagé comme depuis celui de Traefik |
 | S | Usurpation de l'expéditeur en SMTP authentifié | `must-match-sender` ou équivalent (fait 19) | Tâche 9 : `MAIL FROM` ou `From` de Bob → refusé, file vide |
 | E | Mot de passe volé utilisé pour JMAP, Sieve (redirection cachée) ou POP3 | Ni JMAP, ni Sieve, ni POP3 pour un mot de passe d'application (D-75) | Tâche 7 |
 | R | Révocation sans effet sur une session ouverte | Révocation qui ferme les sessions `IDLE` (fait 20) | Tâche 7 |
@@ -80,12 +80,20 @@
 | S | Relais ouvert | Aucun `allowRelaying` ; la confiance PROXY n'est pas une confiance de relais | Tâche 9 : port 25 sans AUTH, `RCPT` externe → `550` |
 | S | Message externe qui prétend venir de notre domaine | SPF, DKIM, DMARC vérifiés, rejet pendant la session | Tâche 9 → `5xx` |
 | I | Rebonds vers des adresses usurpées (backscatter) | Destinataire inconnu rejeté au `RCPT` ; aucun rebond après acceptation pour un refus de contenu | Tâche 9 : aucun rebond |
-| T | Rétrogradation TLS en sortie | MTA-STS et DANE appliqués quand le destinataire les publie ; résolveur validant DNSSEC (Unbound) | Tâche 15 |
-| E | SSRF : MX vers `127.0.0.1`, un réseau privé ou `groupware` | Livraison refusée vers les adresses privées et réservées (fait 22) ; réseau `mail-out` sans voisin | **Pas encore tenu** pour une adresse privée (fait 22) ; tâche 15 : rien livré, aucune connexion vue par le témoin |
+| T | Rétrogradation TLS en sortie | MTA-STS et DANE appliqués quand le destinataire les publie ; résolveur validant DNSSEC (Unbound) | `resolver.int.test.ts` ; résidu ci-dessous après un redémarrage de l'hôte |
+| E | SSRF : MX vers `127.0.0.1`, un réseau privé ou `groupware` | Stalwart ne refuse pas lui-même une adresse privée (fait 22). Deux barrières : Unbound retire les adresses privées des réponses publiques ; le pare-feu de l'hôte les refuse, adresse écrite en clair comprise | `resolver.int.test.ts` : rien livré, aucune connexion vue par le témoin ; `mail-firewall.test.ts` : règles essayées dans un réseau isolé |
 | D | Messages énormes ou imbriqués | Taille plafonnée (50 Mio) ; nombre de parties et profondeur MIME non réglables dans Stalwart 1.2.4 | Plan (taille) ; résidu accepté ci-dessous |
 | I | Code téléchargé à l'exécution (règles antispam, ASN) | Règles épinglées dans l'image ; ASN désactivé ; sortie limitée (D-73) | Tâches 2 (fait 24) et 3 |
 
 Entrée : TLS opportuniste (un MX public ne peut pas l'exiger, RFC 3207). Pièces jointes dangereuses : extensions refusées ; pas d'antivirus en 2.2.
+
+### Sauvegarde du mail
+
+| | Menace | Parade | Preuve |
+|---|---|---|---|
+| D | Messages acceptés puis perdus avec le disque | Journaux de Postgres copiés toutes les 5 minutes vers une autre machine (D-82) ; `deploy.sh` refuse de démarrer sans la minuterie ; une copie en échec fait échouer l'unité, et la sonde se tait | `wal.test.ts` ; répétition : message arrivé après la copie complète, retrouvé |
+| T | Un intrus sur le serveur efface aussi les sauvegardes | Dépôt en ajout seulement, ménage depuis la machine qui reçoit | Réglage de l'hôte, hors de la répétition |
+| I | Les journaux contiennent messages, clés DKIM privées et vérificateurs de mots de passe | Dépôt restic chiffré ; `wal/` en 700, au propriétaire de la base, comme `postgres/` | `deploy.test.ts` (mode) |
 
 ## F5 : affichage des messages
 
@@ -124,6 +132,10 @@ Stalwart n'a pas de tenants : domaines, alias et ACL sont globaux. L'isolation r
 | Pièces envoyées et jamais rattachées à un brouillon | Bornées par la taille du message et la limite de débit ; quota d'envoi de Stalwart non vérifié | Avant l'ouverture du SaaS |
 | Mémoire du fil d'assainissement | Bornée à 192 Mio, mais la borne de Node n'est pas étanche : une allocation très rapide peut arrêter tout le processus. 20 formes de messages hostiles essayées sous Node 24, 120 essais : `core` survit toujours | Processus séparé à étudier avant l'ouverture du SaaS |
 | Profondeur MIME et nombre de parties non plafonnés par Stalwart | Aucun réglage en 1.2.4 ; bornés par la taille du message et les limites internes de son analyseur | Montée de version de Stalwart |
+| DANE inactif si Stalwart démarre avant Unbound (redémarrage de l'hôte) | Stalwart ne juge DNSSEC qu'à son démarrage (fait 38) ; le TLS opportuniste et MTA-STS restent | Montée de version de Stalwart |
+| Stalwart compromis joint l'hôte par ses réseaux internes (base, Traefik) | Notre pare-feu ne filtre que sa sortie Internet ; l'hôte doit refuser les connexions entrantes par défaut, prérequis de `docs/ops/instance.md` | `gateway_mode_ipv4=isolated` (Docker 28) à étudier |
+| Adresse publique du domicile visible dans le DNS et les en-têtes | Conséquence de l'hébergement à domicile (D-82) ; seul le port 25 y répond | Permanent |
+| Un message en file au moment de la sauvegarde peut partir deux fois après une restauration | Mieux qu'un message perdu | Permanent |
 | Enveloppes gardées dans les journaux de Stalwart | Nécessaires au diagnostic ; durée courte à fixer avec `juridique` | Revue `juridique` de la PR D |
 
 ## Points ouverts
@@ -132,7 +144,6 @@ Stalwart n'a pas de tenants : domaines, alias et ACL sont globaux. L'isolation r
 |---|---|---|---|
 | M1 | Plafonds d'envoi posés au déploiement seulement : un changement d'offre attend le suivant (`mail-suspend`, lui, agit tout de suite) | Élevé (SaaS), faible (instance) | Avant l'ouverture du SaaS : application en continu |
 | M6 | DMARC `p=none` au départ : un message externe au nom de notre domaine est accepté | Moyen | Durcir quand les rapports sont propres (tâche 17) |
-| M7 | MX vers une adresse privée (SSRF par SMTP) | Élevé | Tâche 15, avant toute mise en service |
 | M3 | Désactivation dans Keycloak sans effet sur IMAP et SMTP | Élevé (tiers) | Préalable à tout utilisateur tiers |
 | M4 | Rotation des clés DKIM : procédure seulement (pas de gestion DNS automatique) | Moyen | Runbook de la PR D |
 | M5 | Date de dernière utilisation des mots de passe d'application (D-62), absente du code | Moyen | Selon ce que Stalwart expose (tâche 7) |

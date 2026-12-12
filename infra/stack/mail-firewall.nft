@@ -1,0 +1,35 @@
+# Sortie du mail (D-73, D-82), rendu par pnpm ops:stack et chargé par mail-host.sh. Table à part,
+# avant celles de Docker : un refus ici est définitif, un accord laisse Docker décider ensuite.
+table inet newgate_mail
+delete table inet newgate_mail
+table inet newgate_mail {
+  chain forward {
+    type filter hook forward priority filter - 10; policy accept;
+    iifname "__NEWGATE_MAIL_OUT_BRIDGE__" jump egress
+    oifname "__NEWGATE_MAIL_OUT_BRIDGE__" jump ingress
+  }
+  chain egress {
+    ct state established,related accept
+    # Stalwart et Unbound entre eux.
+    oifname "__NEWGATE_MAIL_OUT_BRIDGE__" accept
+    # Ni le réseau du domicile, ni les autres stacks, ni le VPN.
+    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } drop
+    # Unbound interroge les serveurs DNS ; Stalwart livre le courrier et lit les politiques MTA-STS.
+    ip saddr __NEWGATE_UNBOUND_IP__ udp dport 53 accept
+    ip saddr __NEWGATE_UNBOUND_IP__ tcp dport 53 accept
+    ip saddr __NEWGATE_STALWART_IP__ tcp dport { __NEWGATE_MAIL_OUT_PORTS__ } accept
+    drop
+  }
+  chain ingress {
+    ct state established,related accept
+    iifname "__NEWGATE_MAIL_OUT_BRIDGE__" accept
+    drop
+  }
+  # L'hôte lui-même (SSH, agent de supervision), fermé par ce réseau. Les autres réseaux de Stalwart sont
+  # l'affaire du pare-feu de l'hôte.
+  chain input {
+    type filter hook input priority filter - 10; policy accept;
+    iifname "__NEWGATE_MAIL_OUT_BRIDGE__" ct state established,related accept
+    iifname "__NEWGATE_MAIL_OUT_BRIDGE__" drop
+  }
+}

@@ -16,6 +16,8 @@ export interface StalwartPlanValues {
 export interface StalwartMailValues {
   /** Adresses (`hôte:port`) : MX (25), soumission TLS (465), soumission STARTTLS (587), IMAP (993). */
   binds: { smtp: string; submissions: string; submission: string; imaps: string };
+  /** Adresses dont les écoutes mail croient l'en-tête PROXY v2 (Traefik, D-82) ; aucune par défaut. */
+  proxyTrustedNetworks?: readonly string[];
   /** Domaines des adresses lisibles (D-74), signés par DKIM automatique. */
   domains?: readonly string[];
 }
@@ -78,7 +80,20 @@ interface PlanOperation {
  */
 function withMail(lines: unknown[], mail: StalwartMailValues): string {
   const listener = (name: string, protocol: string, bind: string, implicitTls: boolean) => ({
-    [name]: { name, protocol, bind: { [bind]: true }, useTls: true, implicitTls },
+    [name]: {
+      name,
+      protocol,
+      bind: { [bind]: true },
+      useTls: true,
+      implicitTls,
+      ...(mail.proxyTrustedNetworks
+        ? {
+            overrideProxyTrustedNetworks: Object.fromEntries(
+              mail.proxyTrustedNetworks.map((network) => [network, true]),
+            ),
+          }
+        : {}),
+    },
   });
   const isListeners = (line: unknown): line is PlanOperation =>
     typeof line === 'object' &&

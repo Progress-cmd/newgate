@@ -69,6 +69,9 @@ export interface MailWorld {
      * à la zone) et attend que CoreDNS la serve.
      */
     set(zone: string, records: string): Promise<void>;
+    /** Gèle CoreDNS : les questions restent sans réponse (résolveur muet). */
+    pause(): Promise<void>;
+    resume(): Promise<void>;
   };
   mailpit: {
     url: string;
@@ -126,8 +129,14 @@ function openssl(args: string[], cwd: string): void {
   if (result.status !== 0) throw new Error(`openssl ${args[0] ?? ''}: ${result.stderr}`);
 }
 
+function docker(command: 'pause' | 'unpause', id: string): Promise<void> {
+  const result = spawnSync('docker', [command, id], { encoding: 'utf8' });
+  if (result.status !== 0) return Promise.reject(new Error(`docker ${command}: ${result.stderr}`));
+  return Promise.resolve();
+}
+
 /** AC de test et un certificat serveur par nom (EC P-256, deux jours). */
-function testCertificates(hosts: string[]): {
+export function testCertificates(hosts: string[]): {
   ca: string;
   servers: Map<string, { cert: string; key: string }>;
 } {
@@ -358,6 +367,8 @@ export async function startMailWorld(opts: MailWorldOptions = {}): Promise<MailW
       dns: {
         address: dnsAddress,
         port: dnsPort,
+        pause: () => docker('pause', dnsContainer.getId()),
+        resume: () => docker('unpause', dnsContainer.getId()),
         set: async (zone, records) => {
           const serial = (serials.get(zone) ?? 0) + 1;
           serials.set(zone, serial);
@@ -403,4 +414,30 @@ export async function startMailWorld(opts: MailWorldOptions = {}): Promise<MailW
     await close();
     throw error;
   }
+}
+
+/**
+ * Unbound dans le réseau du monde, avec la configuration et l'image de la stack de production. Rend
+ * son adresse dans ce réseau ; à arrêter avant le monde.
+ */
+export async function startUnbound(
+  world: Pick<MailWorld, 'network'>,
+  opts: { image: string; conf: string },
+): Promise<{ address: string; stop(): Promise<void> }> {
+  const container = await new GenericContainer(opts.image)
+    .withResourcesQuota(CONTAINER_QUOTA)
+    .withNetwork(world.network)
+    .withUser('101:102')
+    .withCopyContentToContainer([
+      { target: '/etc/unbound/unbound.conf', content: opts.conf, mode: 0o644 },
+    ])
+    .withCommand(['-d', '-c', '/etc/unbound/unbound.conf'])
+    .withWaitStrategy(Wait.forLogMessage(/start of service/))
+    .start();
+  return {
+    address: container.getIpAddress(world.network.getName()),
+    stop: async () => {
+      await container.stop();
+    },
+  };
 }

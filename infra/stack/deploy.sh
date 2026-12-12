@@ -15,6 +15,11 @@ PROXY_NETWORK='__NEWGATE_PROXY_NETWORK__'
 TRAEFIK_IPS='__NEWGATE_TRUSTED_PROXIES__'
 # yes si l'instance a une section mail (D-72 à D-74).
 MAIL='__NEWGATE_MAIL__'
+# Fichier attendu quand un relais porte l'envoi (D-73) ; vide sinon.
+RELAY_FILE='__NEWGATE_MAIL_RELAY_FILE__'
+# Journaux archivés de Postgres (avec mail), et leur propriétaire.
+WAL_DIR='__NEWGATE_WAL_DIR__'
+OWNER='__NEWGATE_OWNER__'
 CREATE="docker network create --internal --subnet <sous-réseau> --ip-range <moitié haute> $PROXY_NETWORK"
 WAIT='--wait --wait-timeout 300'
 
@@ -57,6 +62,26 @@ KEY=NEWGATE_ADMIN_CLIENT_SECRET
 grep -q "^$KEY=." "$ENV_DIR/newgate-keycloak.env" ||
   fail "$KEY absente ou vide dans $ENV_DIR/newgate-keycloak.env (lancer ./secrets.sh)"
 
+[ -z "$RELAY_FILE" ] || [ -s "$RELAY_FILE" ] ||
+  fail "$RELAY_FILE absent ou vide : y écrire le mot de passe du relais (propriétaire 2000, mode 400)"
+
+if [ "$MAIL" = yes ] && [ "${NEWGATE_FIREWALL_SKIP:-}" != 1 ]; then
+  step "contrôle du pare-feu du mail (D-73)"
+  ./mail-host.sh check || fail "pare-feu de la sortie du mail absent : rien n'est démarré"
+  # Celles de ce rendu : un passage au relais change les ports permis.
+  ./mail-host.sh firewall || fail "pare-feu de la sortie du mail refusé : rien n'est démarré"
+fi
+
+if [ "$MAIL" = yes ]; then
+  if [ "${NEWGATE_WAL_SKIP:-}" != 1 ]; then
+    step "contrôle de la sauvegarde continue (D-82)"
+    ./wal-backup.sh check || fail "sauvegarde des journaux absente : rien n'est démarré"
+  fi
+  # Absent, Docker le créerait au nom de root, et Postgres ne pourrait rien y écrire.
+  [ -d "$WAL_DIR" ] || install -d -m 700 -o "${OWNER%:*}" -g "${OWNER#*:}" "$WAL_DIR" ||
+    fail "dossier $WAL_DIR non créé"
+fi
+
 step "contrôle du réseau $PROXY_NETWORK (D-71)"
 # Réseau dédié Traefik ↔ NewGate : interne, il ne donne ni accès direct aux autres stacks ni sortie
 # Internet. Le réseau partagé du serveur laisserait un voisin joindre Stalwart sans passer par Traefik.
@@ -70,6 +95,11 @@ docker compose config -q || fail "compose.yaml invalide"
 
 step "téléchargement des images"
 docker compose --profile admin pull || fail "téléchargement des images en échec"
+
+if [ "$MAIL" = yes ]; then
+  step "certificat du mail (D-82)"
+  ./mail-host.sh export || fail "certificat du mail en échec : aucun service n'est arrêté ni démarré"
+fi
 
 BEFORE=$(mktemp)
 AFTER=$(mktemp)
@@ -142,6 +172,13 @@ for ip in $TRAEFIK_IPS; do
   holder=$(printf '%s\n' "$MEMBERS" | awk -v ip="$ip" '{ split($2, a, "/") } a[1] == ip { print $1 }')
   [ -n "$holder" ] ||
     stop_and_fail "aucun conteneur n'a l'adresse de Traefik $ip sur $PROXY_NETWORK ; stack arrêtée"
+  if [ "$MAIL" = yes ]; then
+    # Lecture et envoi restent privés : seul le 25 de Traefik peut écouter sur toutes les adresses.
+    OPEN=$(docker inspect --format '{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}{{println .HostIp .HostPort}}{{end}}{{end}}' "$holder" |
+      awk '{ ip = NF > 1 ? $1 : ""; port = $NF } port ~ /^(465|587|993)$/ && (ip == "" || ip == "0.0.0.0" || ip == "::") { print port }')
+    [ -z "$OPEN" ] ||
+      stop_and_fail "Traefik ouvre sur toutes les adresses de l'hôte : $(printf '%s\n' "$OPEN" | tr '\n' ' '); les lier à l'adresse du réseau privé (D-82) ; stack arrêtée"
+  fi
   case "$OURS" in
     *" $holder "*) stop_and_fail "$holder a l'adresse de Traefik $ip (réseau créé sans --ip-range ?) ; stack arrêtée" ;;
   esac
@@ -155,6 +192,15 @@ step "contrôle de Stalwart (D-69)"
 # Stalwart ne lit l'émetteur des jetons dérivés qu'au démarrage : healthy ne prouve pas qu'il les accepte.
 docker compose exec -T core node apps/core/src/main.ts admin check-stalwart ||
   fail "Stalwart refuse les jetons de core : sudo docker compose restart stalwart, puis relancer ./deploy.sh"
+
+if [ "$MAIL" = yes ]; then
+  step "contrôle du mail (D-73, D-82)"
+  if [ "${NEWGATE_FIREWALL_SKIP:-}" != 1 ] &&
+    docker compose exec -T stalwart curl -s -m 5 http://1.1.1.1/ >/dev/null; then
+    stop_and_fail "Stalwart sort vers Internet hors des ports permis : sudo ./mail-host.sh install ; stack arrêtée"
+  fi
+  ./mail-host.sh cert || fail "Stalwart ne sert pas le certificat de Traefik (la stack est démarrée)"
+fi
 
 step "contrôle des ports"
 # Seules les adresses apparues comptent : une autre stack a pu en fermer entre-temps.

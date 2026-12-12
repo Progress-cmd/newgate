@@ -4,6 +4,31 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-12 — Session 17 : mail à domicile, réseau et sauvegarde (PR D, tâches 15 et 16)
+
+**Fait** (branche `feat/phase-2.2-mise-en-service`, mode « Native », TDD ; rien n'est ouvert sur Internet, l'instance en service n'est pas touchée)
+- D-82 acceptée : mail à domicile, seul le port 25 redirigé, le reste derrière Netbird.
+- Entrées TCP par Traefik avec l'adresse réelle du correspondant (PROXY v2), certificat de Traefik copié vers Stalwart, résolveur Unbound (DNSSEC, adresses privées refusées), pare-feu de sortie. Sur l'hôte : `mail-host.sh`.
+- Sauvegarde continue : journaux de Postgres vers une autre machine toutes les 5 minutes, copie complète chaque jour, restauration en une commande (`wal-backup.sh`).
+- Répétition : un message reçu par Traefik, lu en IMAP, retrouvé après deux restaurations (vidage, puis journaux) avec ses dossiers, ses drapeaux et les mêmes clés DKIM.
+- Relecture finale : sept points importants traités, dont deux façons d'avoir des copies réussies et impossibles à restaurer.
+- Port 25 sortant ouvert depuis le poste et le serveur (Gmail et Free répondent).
+
+**Appris**
+- Stalwart ne relit pas un certificat changé sur le disque : il faut le redémarrer (fait 37). Un résolveur muet retarde le courrier sans le perdre (fait 38).
+- `pg_basebackup` réussit même quand Postgres n'archive pas, et la copie ne démarre alors jamais : vérifier `archive_mode` avant de s'y fier.
+- La sortie d'un conteneur passe par les journaux de Docker, clé privée comprise : `--log-driver none`.
+- Une variable d'environnement est limitée à 128 Kio : passer un gros message par l'entrée standard.
+- IMAP : copier « le message 1 » d'un dossier vide répond OK. Un contrôle qui ne compte pas ce qu'il compare peut être vert pour rien.
+- La répétition échoue si un programme du poste ouvre un port pendant `deploy.sh` (LocalSend) : le relever avant de chercher un défaut.
+
+**Reste**
+- Tâche 17, avec Francis : mise à jour de son instance, essai sur un sous-domaine, nom inverse, délivrabilité, copie hors du site, migration. Sa sauvegarde quotidienne est à adapter (vidage non compressé, `wal/` exclu, étiquettes).
+- `ufw` de l'hôte : vérifier qu'il refuse les connexions entrantes par défaut.
+- Courriels de Keycloak non branchés (le realm n'en envoie aucun). MTA-STS non publié (443 fermé à Internet).
+
+---
+
 ## 2026-12-12 — Session 16 : webmail (PR C, tâches 11 à 14)
 
 **Fait** (branche `feat/phase-2.2-webmail`, mode « Native », TDD)
@@ -14,6 +39,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Relecture finale de la branche : cinq points corrigés, test d'abord. Un envoi sans réponse claire ne repart plus en double ; quitter une rédaction enregistre d'abord et demande si l'enregistrement échoue ; quitter pendant l'envoi attend son résultat ; un message déjà à la corbeille n'est détruit que sur demande explicite (`permanent=true`) ; la feuille de style des messages Outlook est gardée.
 
 **Appris**
+- La CI joue les parcours sur Safari, que le poste ne lançait pas : y penser avant de dire un parcours vert.
 - Un worker arrêté après son délai peut encore émettre `error` : sans écouteur permanent, Node arrête tout le processus.
 - Une expression rationnelle sur un en-tête reçu se mesure sur 512 Kio : la première version bloquait `core` 35 secondes.
 - Stalwart n'ajoute `Authentication-Results` que sur le port 25, au-dessus de ceux de l'expéditeur, sans les retirer. Il admet 512 Kio par en-tête : une liste de 50 messages peut dépasser la réponse JMAP admise.
@@ -22,10 +48,9 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - `eslint .` dépasse les 2 Gio de tas par défaut de Node : mémoire fixée dans le script.
 
 **Reste**
-- Francis : essayer l'appli sur la pile de dev, ouvrir et fusionner la PR C.
 - Avant la migration (tâche 17) : un message importé de Gmail ou d'Outlook porte l'`Authentication-Results` de son ancien serveur ; vérifier que le bandeau « expéditeur non vérifié » ne s'affiche pas à tort.
 - Bordure des champs trop pâle dans toute la suite (1,7:1 pour 3:1 demandé, WCAG 1.4.11) : jeton à corriger dans `packages/ui`.
-- PR D : mise en service du mail, après l'amendement de D-72 (serveur chez Francis, pas un VPS).
+- PR D : mise en service du mail à domicile ; D-82, plan des tâches 15 à 17 révisé. Vérifié : IPv4 entière. Reste à lever : port 25 sortant encore bloqué par la box (redémarrage attendu), nom inverse à régler.
 
 ---
 

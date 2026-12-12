@@ -326,7 +326,7 @@ export function createMailModule(deps: {
     if (domains.length === 0) return null;
     const [identity] = await listIdentities(raw);
     if (identity === undefined) return null;
-    // Nom d'hôte du serveur (defaultHostname du plan) : celui du MX et de l'autoconfiguration.
+    // Les clients joignent Stalwart par l'hôte DAV ; le nom du MX est public et n'ouvre que le 25 (D-82).
     const host = deps.accountDomain;
     return { imap: { host, port: 993 }, smtp: { host, port: 465 }, username: identity.email };
   }

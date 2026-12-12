@@ -1,0 +1,47 @@
+
+## Mail
+
+| Port | Entrée Traefik | Qui la joint |
+|---|---|---|
+| 25 | `{{smtpEntrypoint}}` | Internet : c'est le seul port que la box redirige (D-82) |
+| 993, 465, 587 | `{{imapsEntrypoint}}`, `{{submissionsEntrypoint}}`, `{{submissionEntrypoint}}` | le réseau privé seulement, par `{{dav}}` ; `deploy.sh` arrête la stack si Traefik les ouvre sur toutes les adresses de l'hôte |
+
+`{{mailHost}}` est le nom public du serveur : MX, nom inverse (PTR) et nom annoncé aux autres serveurs. Pas d'enregistrement AAAA.
+
+### Sur l'hôte
+
+`mail-host.sh` tient ce qui ne peut pas vivre dans un conteneur. Prérequis : le paquet `nftables`. Une fois, avant le premier déploiement avec mail, puis après un déplacement de ce dossier :
+
+```sh
+sudo ./mail-host.sh install
+```
+
+- **Pare-feu de sortie** (`mail-firewall.nft`, table `inet newgate_mail`) : Stalwart ne sort que pour livrer le courrier, Unbound que pour interroger le DNS ; par ce réseau, ni l'un ni l'autre n'atteint l'hôte, le réseau local, le VPN ou les autres stacks. Stalwart a aussi des réseaux internes (base, Traefik), d'où il voit l'hôte : c'est le pare-feu de l'hôte qui doit refuser les connexions entrantes par défaut (`sudo ufw status` : `deny (incoming)`). `newgate-mail-firewall.service` le recharge avant Docker au démarrage. `deploy.sh` ne démarre rien sans lui.
+- **Certificat** : copié de `{{acmeFile}}` (Traefik) vers `{{secretsDir}}/newgate-stalwart-tls/`, lisible par Stalwart seul. `newgate-mail-maintain.timer` compare deux fois par jour ; un certificat renouvelé redémarre Stalwart (quelques secondes, les clients se reconnectent).
+- **Surveillance** : `systemctl --failed` montre un certificat absent, non servi ou à moins de 10 jours de sa fin. `journalctl -u newgate-mail-maintain` dit pourquoi.
+
+Après un redémarrage de l'hôte, Docker ne respecte pas l'ordre entre Unbound et Stalwart. Si Stalwart démarre le premier, il livre le courrier sans vérifier DANE jusqu'à son prochain démarrage : `sudo docker compose restart stalwart`.
+
+### Envoi par un relais
+
+Avec `outbound.mode: relay`, le mot de passe du relais est à poser à la main, sans qu'il passe par l'historique du shell :
+
+```sh
+sudo install -m 400 -o 2000 -g 2000 /dev/null {{secretsDir}}/newgate-mail-relay
+sudo sh -c 'stty -echo; IFS= read -r p; stty echo; printf %s "$p" > {{secretsDir}}/newgate-mail-relay'
+```
+
+### Sauvegarde continue
+
+Un message accepté sur le port 25 ne sera pas renvoyé : la sauvegarde quotidienne ne suffit pas. Postgres archive ses journaux au moins toutes les 5 minutes dans `{{data}}/wal` (créé par `deploy.sh`), et `wal-backup.sh` les copie vers le dépôt restic, avec une copie complète par jour. En cas de perte du disque, il manque au plus une dizaine de minutes.
+
+Prérequis : `restic`, et `{{secretsDir}}/restic.env` (`RESTIC_REPOSITORY`, `RESTIC_PASSWORD`…), le dépôt étant sur **une autre machine**, en ajout seulement. Une fois, avant le premier déploiement avec mail (sur une instance déjà en service, les copies échouent jusqu'à la fin de `deploy.sh`, qui allume l'archivage) :
+
+```sh
+sudo ./wal-backup.sh install
+```
+
+- `systemctl --failed` montre une copie en échec. `NEWGATE_WAL_PUSH_URL` dans `restic.env` désigne une sonde « push » (Uptime Kuma), appelée après chaque réussite : elle voit aussi une machine éteinte, et se tait quand la dernière copie complète a plus de 2 jours. Délai conseillé : 15 minutes.
+- Si l'autre machine ne répond pas, les journaux s'accumulent dans `{{data}}/wal` et partent à son retour.
+- Exclure `{{data}}/wal` de la sauvegarde quotidienne, comme `{{data}}/postgres`.
+- Ménage, depuis la machine qui reçoit : `restic forget --tag newgate-wal --keep-within 2d --keep-daily 14 --prune`, et `restic forget --tag newgate-base --keep-within 16d --prune`. Une copie complète doit vivre plus longtemps que les journaux qui partent d'elle, et une copie coupée en route, que restic garde aussi, ne doit pas chasser la bonne du même jour : d'où `--keep-within`.
