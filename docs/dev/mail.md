@@ -14,16 +14,25 @@ pnpm dev:web               # dans un autre terminal
 2. `pnpm dev:mail:addresses` : donne à Alice et à Bob leurs adresses lisibles et leurs plafonds d'envoi, comme `deploy.sh` en production. À relancer après un changement de droits d'usage.
 3. Dans la page « Synchronisation », créer un mot de passe d'application de profil « Mail ».
 
+### Brancher Thunderbird
+
+1. Faire confiance à la CA de dev, une seule fois : Paramètres → Vie privée et sécurité → Certificats → Gérer les certificats → Autorités → Importer `infra/compose/.local/caddy-root.crt`, cocher « identifier des sites web ».
+2. Nouveau compte → Courrier électronique. Adresse électronique : `alice@newgate.localhost`, et non `alice@acme.test`, qui ne sert qu'à se connecter à NewGate. Mot de passe : le mot de passe d'application `app_…` de profil « Mail », et non celui de NewGate.
+3. Thunderbird trouve seul les réglages. S'il propose aussi des agendas ou des carnets d'adresses, les décocher : ils demandent un mot de passe d'application de profil « Agenda et contacts ».
+
+S'il ne trouve rien, choisir la configuration manuelle :
+
 | Réglage | Valeur en dev | En production |
 |---|---|---|
 | Identifiant | `alice@newgate.localhost` | l'adresse lisible |
-| IMAP (TLS) | `127.0.0.1:1993` | `<serveur>:993` |
-| SMTP (TLS) | `127.0.0.1:1465` | `<serveur>:465` |
-| SMTP (STARTTLS) | `127.0.0.1:1587` | `<serveur>:587` |
+| IMAP (SSL/TLS) | `dav.newgate.localhost`, port 993 | `<serveur>`, port 993 |
+| SMTP (SSL/TLS) | `dav.newgate.localhost`, port 465 | `<serveur>`, port 465 |
+| SMTP (STARTTLS) | `dav.newgate.localhost`, port 587 | `<serveur>`, port 587 |
+| Authentification | Mot de passe normal | Mot de passe normal |
 | Entrée entre serveurs | `127.0.0.1:2525` | port 25 |
 
-- Le certificat n'est pas reconnu en dev : le client demandera une exception.
-- L'autoconfiguration répond sur `https://autoconfig.newgate.localhost`, mais annonce les ports de production : saisir les réglages à la main.
+- `pnpm dev:infra` refait le certificat de Stalwart à chaque lancement, signé par la CA de Caddy. Supprimer le volume `caddy-data` change la CA : l'importer de nouveau.
+- Si un autre serveur de mail occupe les ports 465, 587 ou 993 du poste, l'arrêter avant `pnpm dev:infra`.
 - Un message pour une adresse extérieure finit toujours dans Mailpit (https://mail.newgate.localhost), jamais sur Internet. Un message d'Alice à Bob arrive dans la boîte de Bob.
 - Le port 2525 se comporte comme une soumission : les règles de Stalwart ne reconnaissent l'entrée qu'au port 25. Pour éprouver la réception, utiliser le monde mail de test.
 

@@ -129,18 +129,23 @@ services:
   # Agenda, contacts et mail (D-59, D-66, D-72). Profil : pnpm dev:infra le démarre après avoir créé
   # sa base et appliqué son plan (tools/devstack/stalwart.ts). Réseau hôte, boucle locale seulement :
   # HTTP en clair sur 127.0.0.1:18090 (publié par Caddy sur dav.newgate.localhost), SMTP 2525
-  # (STARTTLS), soumission 1465 (TLS implicite) et 1587 (STARTTLS), IMAP 1993 (TLS implicite). Tout
+  # (STARTTLS), soumission 465 (TLS implicite) et 587 (STARTTLS), IMAP 993 (TLS implicite). Tout
   # message non local part vers Mailpit (127.0.0.1:1025), jamais vers Internet. Données dans la base
-  # stalwart.
+  # stalwart. Les ports sous 1024 en réseau hôte demandent root, réduit à cette seule capacité.
   stalwart:
     # Image publiée, épinglée par empreinte (même valeur que PUBLISHED_STALWART_IMAGE).
     image: ${NEWGATE_STALWART_IMAGE:-ghcr.io/progress-cmd/newgate-stalwart:sha-fd74aa3d81821cf8f478cfa67666eb678fc3159a@sha256:948e1d7feb23f01d66e32591b0a1852559694b7df7dfce975434e08009491798}
     profiles: [stalwart]
     network_mode: host
+    user: '0:0'
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ['no-new-privileges:true']
     environment:
       STALWART_DB_PASSWORD: ${NEWGATE_STALWART_DB_PASSWORD:-dev-stalwart-db-password}
     volumes:
       - ../services/stalwart/config.json:/etc/stalwart/config.json:ro
+      - ./.local/stalwart-tls:/etc/newgate-dev-tls:ro
     depends_on:
       postgres:
         condition: service_healthy

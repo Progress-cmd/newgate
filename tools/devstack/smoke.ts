@@ -2,6 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import { connect } from 'node:net';
+import { connect as tlsConnect } from 'node:tls';
 import {
   CreateBucketCommand,
   DeleteBucketCommand,
@@ -35,6 +36,21 @@ const DEVTOOLS = { id: 'newgate-devtools', secret: 'dev-devtools-secret' };
 const ALICE = { username: 'alice@acme.test', password: 'dev-alice-password' };
 const BOB = { username: 'bob@globex.test', password: 'dev-bob-password' };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Première ligne reçue en TLS implicite, certificat vérifié contre la CA de Caddy, comme un client de mail. */
+function tlsBanner(servername: string, port: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = tlsConnect({ host: '127.0.0.1', port, servername, ca: caddyRootCa() });
+    socket.setTimeout(5000, () =>
+      socket.destroy(new Error(`port ${String(port)} : délai dépassé`)),
+    );
+    socket.once('error', reject);
+    socket.once('data', (data: Buffer) => {
+      resolve(data.toString('utf8').split('\r\n')[0] ?? '');
+      socket.destroy();
+    });
+  });
+}
 
 /**
  * Statut d'une requête GET envoyée avec son chemin tel quel : `fetch` et `URL` normalisent
@@ -323,6 +339,15 @@ const checks: Check[] = [
         wrong.push(`configuration inattendue (ports ${ports.join(', ')})`);
       }
       if (wrong.length > 0) throw new Error(wrong.join(' ; '));
+    },
+  },
+  {
+    name: 'stalwart: IMAP and submission on the announced ports, with a certificate of the dev CA',
+    run: async () => {
+      const imap = await tlsBanner(DEV_STALWART.technicalDomain, 993);
+      if (!imap.startsWith('* OK')) throw new Error(`IMAP : ${imap}`);
+      const smtp = await tlsBanner(DEV_STALWART.technicalDomain, 465);
+      if (!smtp.startsWith('220 ')) throw new Error(`SMTP : ${smtp}`);
     },
   },
   {

@@ -8,7 +8,14 @@ import { join } from 'node:path';
 import { PUBLISHED_STALWART_IMAGE, renderStalwartPlan } from '@newgate/testing';
 import { exportJWK, generateKeyPair, importJWK, SignJWT, type JWK } from 'jose';
 import pg from 'pg';
-import { COMPOSE_FILE, dev, LOCAL_DIR, ROOT, STALWART_SIGNING_KEY_FILE } from './dev-env.ts';
+import {
+  COMPOSE_FILE,
+  dev,
+  DEV_TLS_DIR,
+  LOCAL_DIR,
+  ROOT,
+  STALWART_SIGNING_KEY_FILE,
+} from './dev-env.ts';
 
 const env = (name: string, fallback: string): string => process.env[name] ?? fallback;
 
@@ -77,18 +84,18 @@ export const NEVER_GRANTED = [
 ] as const;
 
 /**
- * Mail de la pile de dev (plan 2.2, tâche 4) : écoutes sur la boucle locale seulement, ports
- * décalés (réseau hôte) ; tout message non local part vers Mailpit (127.0.0.1:1025), jamais vers
- * Internet. Les règles par défaut de Stalwart reconnaissent l'entrée MX au port 25 : le 2525 de
+ * Mail de la pile de dev (plan 2.2, tâche 4) : écoutes sur la boucle locale seulement, aux
+ * ports que l'autoconfiguration annonce ; tout message non local part vers Mailpit (127.0.0.1:1025),
+ * jamais vers Internet. Les règles par défaut de Stalwart reconnaissent l'entrée MX au port 25 : le 2525 de
  * dev se comporte comme une soumission (authentification exigée). Le comportement MX est
  * vérifié par le monde mail de test, sur le vrai port 25.
  */
 export const DEV_MAIL = {
   binds: {
     smtp: '127.0.0.1:2525',
-    submissions: '127.0.0.1:1465',
-    submission: '127.0.0.1:1587',
-    imaps: '127.0.0.1:1993',
+    submissions: '127.0.0.1:465',
+    submission: '127.0.0.1:587',
+    imaps: '127.0.0.1:993',
   },
   relay: { host: '127.0.0.1', port: 1025 },
   /** Domaine des adresses lisibles ; `autoconfig.newgate.localhost` sert l'autoconfiguration. */
@@ -99,6 +106,24 @@ export const DEV_MAIL = {
     'bob@globex.test': ['bob@newgate.localhost'],
   },
 } as const;
+
+/** Dossier du certificat dans le conteneur (DEV_TLS_DIR sur le poste). */
+const CONTAINER_TLS_DIR = '/etc/newgate-dev-tls';
+
+/** Un seul certificat, quel que soit le nombre de `pnpm dev:infra` : les autres sont retirés. */
+function devCertificatePlan(): string {
+  return JSON.stringify({
+    '@type': 'reconcile',
+    object: 'Certificate',
+    matchOn: ['certificate'],
+    value: {
+      'cert-dev': {
+        certificate: { '@type': 'File', filePath: `${CONTAINER_TLS_DIR}/server.pem` },
+        privateKey: { '@type': 'File', filePath: `${CONTAINER_TLS_DIR}/server.key` },
+      },
+    },
+  });
+}
 
 /** Relais de tout message non local vers Mailpit. */
 function devRelayPlan(): string[] {
@@ -141,6 +166,7 @@ export function devStalwartPlan(): string {
       httpBind: DEV_STALWART.httpBind,
       mail: { binds: DEV_MAIL.binds, domains: [DEV_MAIL.domain] },
     }).trimEnd(),
+    devCertificatePlan(),
     ...devRelayPlan(),
     '',
   ].join('\n');
@@ -381,6 +407,8 @@ export async function applyPlanAndStart(plan = devStalwartPlan()): Promise<void>
     `${CONFIG_FILE}:/etc/stalwart/config.json:ro`,
     '-v',
     `${PLAN_FILE}:/tmp/plan.ndjson:ro`,
+    '-v',
+    `${DEV_TLS_DIR}:${CONTAINER_TLS_DIR}:ro`,
     DEV_STALWART.image,
   ]);
   try {

@@ -76,25 +76,34 @@ describe('devStalwartPlan', () => {
       expect.objectContaining({
         name: 'submissions',
         protocol: 'smtp',
-        bind: { '127.0.0.1:1465': true },
+        bind: { '127.0.0.1:465': true },
         implicitTls: true,
       }),
       expect.objectContaining({
         name: 'submission',
         protocol: 'smtp',
-        bind: { '127.0.0.1:1587': true },
+        bind: { '127.0.0.1:587': true },
         useTls: true,
         implicitTls: false,
       }),
       expect.objectContaining({
         name: 'imaps',
         protocol: 'imap',
-        bind: { '127.0.0.1:1993': true },
+        bind: { '127.0.0.1:993': true },
         implicitTls: true,
       }),
     ]);
     expect(plan).not.toMatch(/"protocol":"(lmtp|pop3|manageSieve)"/i);
     expect(plan).not.toMatch(/0\.0\.0\.0|\[::\]/);
+  });
+
+  it('presents the certificate signed by the dev CA, so that a mail client that trusts it asks nothing', () => {
+    expect(bodies('Certificate')).toEqual([
+      {
+        certificate: { '@type': 'File', filePath: '/etc/newgate-dev-tls/server.pem' },
+        privateKey: { '@type': 'File', filePath: '/etc/newgate-dev-tls/server.key' },
+      },
+    ]);
   });
 
   it('relays every non-local message to Mailpit, never to the Internet', () => {
@@ -214,6 +223,15 @@ describe('dev.yml', () => {
       /^ghcr\.io\/progress-cmd\/newgate-stalwart:sha-[0-9a-f]{40}@sha256:[0-9a-f]{64}$/,
     );
     expect(stalwart.image).toBe(`\${NEWGATE_STALWART_IMAGE:-${PUBLISHED_STALWART_IMAGE}}`);
+  });
+
+  it('binds the privileged ports as root with that single capability', () => {
+    expect(stalwart).toMatchObject({
+      user: '0:0',
+      cap_drop: ['ALL'],
+      cap_add: ['NET_BIND_SERVICE'],
+      security_opt: ['no-new-privileges:true'],
+    });
   });
 
   it('never runs Stalwart with a recovery administrator', () => {

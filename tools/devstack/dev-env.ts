@@ -10,6 +10,8 @@ export const ROOT = join(import.meta.dirname, '..', '..');
 export const COMPOSE_FILE = join(ROOT, 'infra', 'compose', 'dev.yml');
 export const LOCAL_DIR = join(ROOT, 'infra', 'compose', '.local');
 export const CA_FILE = join(LOCAL_DIR, 'caddy-root.crt');
+/** Certificat de Stalwart signé par la CA de Caddy (dev-tls.ts), refait par pnpm dev:infra, hors Git. */
+export const DEV_TLS_DIR = join(LOCAL_DIR, 'stalwart-tls');
 /** Clé privée des jetons dérivés pour Stalwart (D-69), créée par pnpm dev:infra, hors Git. */
 export const STALWART_SIGNING_KEY_FILE = join(LOCAL_DIR, 'stalwart-issuer', 'signing-key.json');
 
