@@ -358,6 +358,7 @@ export async function startStalwartTestServer(
 export interface ContainerFile {
   content: string;
   target: string;
+  mode?: number;
 }
 
 /** Mode récupération : seule l'API d'administration tourne ; `work` s'y exécute, puis arrêt. */
