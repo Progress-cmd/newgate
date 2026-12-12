@@ -20,3 +20,14 @@ export const stalwartOutIp = (instance: Instance): string => address(instance.ma
 
 export const renderUnboundConf = (template: string, subnet: string): string =>
   template.replaceAll('__NEWGATE_MAIL_OUT_SUBNET__', subnet);
+
+/** Pare-feu de mail-out : 25 et 443 pour Stalwart (le port du relais au lieu de 25), 53 pour Unbound. */
+export function renderMailFirewall(instance: Instance, template: string): string {
+  const outbound = instance.mail?.outbound;
+  const delivery = outbound?.mode === 'relay' ? outbound.port : 25;
+  return template
+    .replaceAll('__NEWGATE_MAIL_OUT_BRIDGE__', MAIL_OUT_BRIDGE)
+    .replaceAll('__NEWGATE_UNBOUND_IP__', unboundIp(instance))
+    .replaceAll('__NEWGATE_STALWART_IP__', stalwartOutIp(instance))
+    .replaceAll('__NEWGATE_MAIL_OUT_PORTS__', [...new Set([delivery, 443])].join(', '));
+}

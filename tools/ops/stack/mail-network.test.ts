@@ -59,13 +59,12 @@ function render(outbound: Record<string, unknown> = { mode: 'direct' }, override
     return found;
   };
   /** Dernière valeur posée par le plan pour chaque propriété d'un singleton. */
-  const singleton = (object: string) =>
-    Object.assign(
-      {},
-      ...plan
+  const singleton = (object: string): Record<string, unknown> =>
+    Object.fromEntries<unknown>(
+      plan
         .filter((op) => op.object === object && op['@type'] === 'update')
-        .map((op) => op.value),
-    ) as Record<string, unknown>;
+        .flatMap((op) => Object.entries(op.value)),
+    );
   const values = (object: string) =>
     plan
       .filter((op) => op.object === object && op['@type'] !== 'update')
@@ -131,7 +130,7 @@ describe('mail entry through Traefik (D-82)', () => {
 
   it('trusts the PROXY header of Traefik only, on the mail listeners only', () => {
     const listeners = direct.values('NetworkListener');
-    const trusted = Object.fromEntries(
+    const trusted = Object.fromEntries<unknown>(
       listeners.map((l) => [l.name, l.overrideProxyTrustedNetworks]),
     );
     const traefik = { '10.213.78.2/32': true };

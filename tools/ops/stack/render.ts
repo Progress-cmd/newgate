@@ -7,6 +7,7 @@ import { stringify } from 'yaml';
 import type { Instance } from '../instance.ts';
 import {
   MAIL_OUT_BRIDGE,
+  renderMailFirewall,
   renderUnboundConf,
   stalwartOutIp,
   UNBOUND_IMAGE,
@@ -78,6 +79,9 @@ export interface Templates {
   readme: string;
   realm: string;
   unbound: string;
+  mailFirewall: string;
+  mailHost: string;
+  mailCert: string;
 }
 
 export function loadTemplates(): Templates {
@@ -87,6 +91,9 @@ export function loadTemplates(): Templates {
     readme: read('infra', 'stack', 'README.md.tmpl'),
     realm: read('infra', 'services', 'keycloak', 'realm-prod.json'),
     unbound: read('infra', 'stack', 'unbound.conf'),
+    mailFirewall: read('infra', 'stack', 'mail-firewall.nft'),
+    mailHost: read('infra', 'stack', 'mail-host.sh'),
+    mailCert: read('infra', 'stack', 'mail-cert.mjs'),
   };
 }
 
@@ -124,6 +131,9 @@ const health = (test: string[], startPeriod = '30s') => ({
 
 const envFile = (i: Instance, file: SecretFile) => [secretPath(i, file)];
 
+const newgateImage = (instance: Instance, release: Release, name: NewgateImage) =>
+  `${instance.images.registry}/${instance.images.owner}/newgate-${name}:sha-${release.commit}@${release.digests[name]}`;
+
 /** Résolveur récursif du mail (D-73) : DNSSEC, et aucune adresse privée dans une réponse publique. */
 const unboundOf = (instance: Instance) => ({
   image: THIRD_PARTY_IMAGES.unbound,
@@ -139,8 +149,7 @@ const unboundOf = (instance: Instance) => ({
 });
 
 function composeOf(instance: Instance, release: Release) {
-  const image = (name: NewgateImage) =>
-    `${instance.images.registry}/${instance.images.owner}/newgate-${name}:sha-${release.commit}@${release.digests[name]}`;
+  const image = (name: NewgateImage) => newgateImage(instance, release, name);
   const stalwartImage = `${instance.images.registry}/${instance.images.owner}/newgate-stalwart:sha-${STALWART_PIN.commit}@${release.digests.stalwart}`;
   const modules = stackModules(instance).join(',');
   const content = contentOrigin(instance);
@@ -492,6 +501,26 @@ function renderReadme(
   return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) => values[key] ?? match);
 }
 
+/** Fichiers propres au mail : résolveur, et la part de l'hôte (pare-feu, certificat). */
+function mailFiles(
+  instance: Instance,
+  release: Release,
+  templates: Templates,
+): Record<MailStackFile, string> {
+  // Nom du MX, et celui que les clients joignent (hosts.dav) : Stalwart présente un seul certificat.
+  const hosts = [instance.hosts.mail ?? '', instance.hosts.dav].join(' ');
+  return {
+    'unbound.conf': renderUnboundConf(templates.unbound, instance.mailOutSubnet),
+    'mail-firewall.nft': renderMailFirewall(instance, templates.mailFirewall),
+    'mail-cert.mjs': templates.mailCert,
+    'mail-host.sh': templates.mailHost
+      .replaceAll('__NEWGATE_ACME_FILE__', instance.traefik.acmeFile ?? '')
+      .replaceAll('__NEWGATE_MAIL_TLS_DIR__', `${instance.paths.secretsDir}/${MAIL_TLS_DIR}`)
+      .replaceAll('__NEWGATE_CORE_IMAGE__', newgateImage(instance, release, 'core'))
+      .replaceAll('__NEWGATE_MAIL_CERT_HOSTS__', hosts),
+  };
+}
+
 /** Fichiers de toute stack, puis ceux d'une instance avec mail. */
 export type StackFile =
   | 'compose.yaml'
@@ -502,7 +531,7 @@ export type StackFile =
   | 'stalwart-config.json'
   | 'stalwart-plan.ndjson'
   | 'mail-addresses.json';
-export type MailStackFile = 'unbound.conf';
+export type MailStackFile = 'unbound.conf' | 'mail-firewall.nft' | 'mail-host.sh' | 'mail-cert.mjs';
 
 export function renderStack(
   instance: Instance,
@@ -511,9 +540,7 @@ export function renderStack(
   templates: Templates,
 ): Record<StackFile, string> & Partial<Record<MailStackFile, string>> {
   return {
-    ...(instance.mail
-      ? { 'unbound.conf': renderUnboundConf(templates.unbound, instance.mailOutSubnet) }
-      : {}),
+    ...(instance.mail ? mailFiles(instance, release, templates) : {}),
     'compose.yaml': renderCompose(instance, release, date),
     'README.md': renderReadme(instance, release, date, templates.readme),
     'deploy.sh': templates.deploy
