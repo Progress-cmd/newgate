@@ -1,7 +1,6 @@
 // Vues du webmail rendues par la façade (D-76) et lecture des objets JMAP Mail de Stalwart. Tout ce
 // qui vient d'un message (noms, sujet, types) est écrit par l'expéditeur : jamais de confiance.
 
-import { domainToASCII } from 'node:url';
 import { senderVerified } from './sender-check.ts';
 
 export type Locale = 'fr' | 'en';
@@ -188,7 +187,8 @@ function asciiDomain(email: string): string {
   const at = email.lastIndexOf('@') + 1;
   const domain = email.slice(at);
   if (/^[\p{Script=Latin}\d.-]*$/u.test(domain)) return email;
-  return email.slice(0, at) + (domainToASCII(domain) || domain);
+  const url = URL.parse(`http://${domain}`);
+  return email.slice(0, at) + (url === null ? domain : url.hostname);
 }
 
 const addresses = (list: Address[] | null | undefined): Address[] =>

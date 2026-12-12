@@ -1,7 +1,6 @@
 // Authentification de l'expéditeur (SPF, DKIM, DMARC), telle que Stalwart l'a vérifiée à la réception.
 // Il ajoute son en-tête Authentication-Results au-dessus des autres sans retirer ceux qu'un
 // expéditeur aurait écrits : seul le premier fait foi.
-import type { Address } from './views.ts';
 
 const domainOf = (email: string) => email.slice(email.lastIndexOf('@') + 1).toLowerCase();
 
@@ -38,7 +37,7 @@ function envelopeOf(result: string): string | undefined {
  */
 export function senderVerified(
   headers: readonly string[] | null | undefined,
-  from: readonly Address[],
+  from: readonly { name: string | null; email: string }[],
 ): boolean | null {
   const own = headers?.[0];
   if (own === undefined) return null;

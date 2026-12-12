@@ -8,6 +8,9 @@ import type { Page } from '@playwright/test';
 import { ALICE, APP, BOB, expect, expectUsableScreen, login, test } from './fixtures.ts';
 
 const CORPUS = join(import.meta.dirname, '../../../tools/compat/mail/xss');
+/** CA de dev, exportée par `pnpm dev:infra`, et nom porté par le certificat de Stalwart. */
+const CA_FILE = join(import.meta.dirname, '../../../infra/compose/.local/caddy-root.crt');
+const MAIL_HOST = 'dav.newgate.localhost';
 const FRAME = 'iframe[title="Contenu du message"]';
 
 /** Crée un mot de passe d'application « Mail » par la page Synchronisation. */
@@ -39,8 +42,8 @@ async function append(
   password: string,
   messages: { subject: string; html: string }[],
 ): Promise<void> {
-  // Certificat autosigné de la pile de dev, sur la boucle locale seulement.
-  const socket = connect({ host: '127.0.0.1', port: 993, rejectUnauthorized: false });
+  const ca = await readFile(CA_FILE);
+  const socket = connect({ host: '127.0.0.1', port: 993, servername: MAIL_HOST, ca });
   socket.setEncoding('utf8');
   const replies = socket[Symbol.asyncIterator]() as AsyncIterator<string>;
   let buffer = '';
