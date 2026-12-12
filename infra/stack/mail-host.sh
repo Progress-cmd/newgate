@@ -2,6 +2,7 @@
 # Part du mail qui vit sur l'hôte (D-73, D-82), rendue par pnpm ops:stack. En root, depuis ce dossier :
 #   sudo ./mail-host.sh install    une fois : pare-feu avant Docker, entretien deux fois par jour
 #   sudo ./mail-host.sh firewall   charge mail-firewall.nft
+#   sudo ./mail-host.sh export     certificat de Traefik vers le dossier de Stalwart, sans y toucher (deploy.sh)
 #   sudo ./mail-host.sh cert       certificat de Traefik vers Stalwart, redémarré s'il a changé
 #   sudo ./mail-host.sh maintain   firewall puis cert (minuterie)
 #   sudo ./mail-host.sh check      règles chargées et gardées au redémarrage (deploy.sh)
@@ -41,7 +42,7 @@ firewall() {
   nft -f "$STACK/mail-firewall.nft" || fail "mail-firewall.nft refusé"
 }
 
-cert() {
+export_cert() {
   TMP=$(mktemp -d)
   trap 'rm -f "$TMP/all" "$TMP/tls.crt" "$TMP/tls.key"; rmdir "$TMP"' EXIT
   # shellcheck disable=SC2086
@@ -72,6 +73,10 @@ cert() {
       chmod 500 "$TLS_DIR"
     fi
   fi
+}
+
+cert() {
+  export_cert
   # Avant le premier déploiement, Stalwart n'existe pas encore : il lira les fichiers à son démarrage.
   id=$(docker compose ps -q stalwart) || id=
   [ -n "$id" ] || return 0
@@ -139,11 +144,12 @@ EOF
 case "${1:-}" in
   install) install_units ;;
   firewall) firewall ;;
+  export) export_cert ;;
   cert) cert ;;
   maintain)
     firewall
     cert
     ;;
   check) check ;;
-  *) fail "commande attendue : install, firewall, cert, maintain ou check" ;;
+  *) fail "commande attendue : install, firewall, export, cert, maintain ou check" ;;
 esac

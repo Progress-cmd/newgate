@@ -547,6 +547,12 @@ export function renderStack(
       .replaceAll('__NEWGATE_COMMIT__', release.commit)
       .replaceAll('__NEWGATE_SECRETS_DIR__', instance.paths.secretsDir)
       .replaceAll('__NEWGATE_MAIL__', instance.mail ? 'yes' : 'no')
+      .replaceAll(
+        '__NEWGATE_MAIL_RELAY_FILE__',
+        instance.mail?.outbound.mode === 'relay'
+          ? `${instance.paths.secretsDir}/${MAIL_RELAY_FILE}`
+          : '',
+      )
       .replaceAll('__NEWGATE_PROXY_NETWORK__', instance.traefik.network)
       .replaceAll(
         '__NEWGATE_TRUSTED_PROXIES__',

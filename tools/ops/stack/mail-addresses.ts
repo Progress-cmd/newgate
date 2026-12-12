@@ -8,6 +8,7 @@ export function renderMailAddresses(instance: Instance): string {
     mail
       ? {
           technicalDomain: instance.hosts.dav,
+          mailHost: instance.hosts.mail,
           domains: mailDomains(instance),
           addresses: mail.addresses,
         }

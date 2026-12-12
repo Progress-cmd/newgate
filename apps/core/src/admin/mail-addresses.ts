@@ -12,6 +12,8 @@ const EMAIL = /^([A-Za-z0-9][A-Za-z0-9._+-]{0,63})@([^@]+)$/;
 
 export interface MailAddressesInput {
   technicalDomain: string;
+  /** Nom public du serveur (MX, PTR, EHLO, D-82) ; le domaine technique s'il n'est pas donné. */
+  mailHost?: string | undefined;
   /** Domaine principal d'abord, puis les secondaires. */
   domains: string[];
   /** Adresses par nom d'utilisateur Keycloak. */
@@ -21,6 +23,7 @@ export interface MailAddressesInput {
 const inputSchema = z
   .strictObject({
     technicalDomain: z.string().regex(HOST),
+    mailHost: z.string().regex(HOST).optional(),
     domains: z.array(z.string().regex(HOST)).min(1),
     addresses: z.record(z.string().min(1), z.array(z.string().regex(EMAIL))),
   })

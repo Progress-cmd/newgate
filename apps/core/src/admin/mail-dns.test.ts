@@ -14,7 +14,7 @@ const zone = (domain: string, dkim = true) =>
         ]
       : []),
     `${domain}. IN TXT "v=spf1 mx -all"`,
-    `${domain}. IN MX 10 dav.example.org.`,
+    `${domain}. IN MX 10 mx.example.org.`,
     `_dmarc.${domain}. IN TXT "v=DMARC1; p=reject; rua=mailto:postmaster@${domain}"`,
     `_caldavs._tcp.${domain}. IN SRV 0 1 443 dav.example.org.`,
     `_imaps._tcp.${domain}. IN SRV 0 1 993 dav.example.org.`,
@@ -31,7 +31,11 @@ const zone = (domain: string, dkim = true) =>
     '',
   ].join('\n');
 
-const input = { technicalDomain: 'dav.example.org', domains: ['example.org', 'ancien.example'] };
+const input = {
+  technicalDomain: 'dav.example.org',
+  mailHost: 'mx.example.org',
+  domains: ['example.org', 'ancien.example'],
+};
 const zones = [
   { name: 'ancien.example', dnsZoneFile: zone('ancien.example') },
   { name: 'retire.example', dnsZoneFile: zone('retire.example') },
@@ -49,11 +53,10 @@ describe('mailDns', () => {
   it('lists the records of each declared domain, the primary one first, and no other domain', () => {
     const { text, pending } = mailDns(input, zones);
     expect(pending).toEqual([]);
-    expect(text).toContain('example.org. IN MX 10 dav.example.org.');
+    expect(text).toContain('example.org. IN MX 10 mx.example.org.');
     expect(text).toContain('example.org. IN TXT "v=spf1 mx -all"');
-    expect(text).toContain('_mta-sts.example.org. IN TXT "v=STSv1; id=1"');
     expect(text).toContain('_smtp._tls.example.org. IN TXT');
-    expect(text).toContain('autoconfig.example.org. IN CNAME dav.example.org.');
+    expect(text).toContain('_imaps._tcp.example.org. IN SRV 0 1 993 dav.example.org.');
     expect(text.indexOf('; example.org')).toBeLessThan(text.indexOf('; ancien.example'));
     expect(text).not.toContain('retire.example');
   });
@@ -70,8 +73,9 @@ describe('mailDns', () => {
   });
 
   it('never advertises a service NewGate does not open', () => {
+    // MTA-STS et autoconfiguration se lisent en HTTPS depuis Internet : seul le port 25 y est ouvert.
     expect(records(mailDns(input, zones).text)).not.toMatch(
-      /_jmap|_pop3s|autodiscover|ua-auto-config/,
+      /_jmap|_pop3s|autodiscover|auto-?config|mta-sts/,
     );
   });
 
@@ -81,12 +85,19 @@ describe('mailDns', () => {
     expect(text).not.toContain('_dmarc.example.org. IN TXT "v=DMARC1; p=reject');
   });
 
-  it('gives the technical domain a null MX (RFC 7505), the SPF of its bounces, and the PTR to ask for', () => {
+  it('gives the server name its address, the SPF of its EHLO and the PTR to ask for (D-82)', () => {
+    const { text } = mailDns(input, zones);
+    expect(text).toMatch(/^; mx\.example\.org\. IN A <.*IPv4.*>$/m);
+    expect(text).toMatch(/AAAA/);
+    expect(text).toContain('mx.example.org. IN TXT "v=spf1 a -all"');
+    expect(text).toMatch(/^; PTR .* mx\.example\.org\.$/m);
+  });
+
+  it('gives the technical domain a null MX (RFC 7505) and the SPF of its bounces', () => {
     const { text } = mailDns(input, zones);
     expect(text).toContain('dav.example.org. IN MX 0 .');
-    expect(text).toContain('dav.example.org. IN TXT "v=spf1 a -all"');
+    expect(text).toContain('dav.example.org. IN TXT "v=spf1 a:mx.example.org -all"');
     expect(text).not.toContain('dav.example.org. IN MX 10');
-    expect(text).toMatch(/^; PTR .* dav\.example\.org\.$/m);
   });
 
   it('reports a domain whose DKIM keys are not created yet, or that Stalwart does not know', () => {

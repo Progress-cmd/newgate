@@ -239,6 +239,15 @@ describe('mail-host.sh cert', () => {
     expect(result.calls.some((c) => c.includes('restart') || c.endsWith('probe'))).toBe(false);
   });
 
+  it('exports without touching a running Stalwart, which may not serve mail yet', () => {
+    const host = setup();
+    writeFileSync(host.acmeFile, acme(wildcard));
+    const result = host.run(['export'], { FAKE_PROBE: '1' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(join(host.tls, 'tls.crt'))).toBe(true);
+    expect(result.calls.filter((c) => !c.startsWith('docker run'))).toEqual([]);
+  });
+
   it('reads the store in a container without network, and never shows a key', () => {
     const host = setup();
     writeFileSync(host.acmeFile, acme(wildcard));

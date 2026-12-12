@@ -130,8 +130,8 @@ describe('mail entry through Traefik (D-82)', () => {
 
   it('trusts the PROXY header of Traefik only, on the mail listeners only', () => {
     const listeners = direct.values('NetworkListener');
-    const trusted = Object.fromEntries<unknown>(
-      listeners.map((l) => [l.name, l.overrideProxyTrustedNetworks]),
+    const trusted = Object.fromEntries(
+      listeners.map((l) => [String(l.name), l.overrideProxyTrustedNetworks]),
     );
     const traefik = { '10.213.78.2/32': true };
     expect(trusted).toEqual({

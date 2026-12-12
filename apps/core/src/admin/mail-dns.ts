@@ -8,9 +8,11 @@ export interface DomainZone {
 
 /**
  * Noms que Stalwart propose et que NewGate n'ouvre pas : JMAP (jamais public, D-60), POP3, et les
- * formats d'autoconfiguration non servis.
+ * adresses en HTTPS lues depuis Internet (MTA-STS, autoconfiguration) : seul le port 25 y est ouvert
+ * (D-82).
  */
-const NOT_OPENED = /^(_jmap\._tcp|_pop3s\._tcp|autodiscover|_?ua-auto-config)\./;
+const NOT_OPENED =
+  /^(_jmap\._tcp|_pop3s\._tcp|_?mta-sts|autoconfig|autodiscover|_?ua-auto-config)\./;
 
 /** Enregistrements d'un fichier de zone ; une valeur entre parenthèses tient sur plusieurs lignes. */
 function splitRecords(zone: string): string[] {
@@ -37,10 +39,11 @@ function splitRecords(zone: string): string[] {
  * clés DKIM (créées par une tâche après son démarrage) ; un second passage les donnera.
  */
 export function mailDns(
-  input: { technicalDomain: string; domains: readonly string[] },
+  input: { technicalDomain: string; mailHost?: string | undefined; domains: readonly string[] },
   zones: readonly DomainZone[],
 ): { text: string; pending: string[] } {
-  const host = input.technicalDomain;
+  const technical = input.technicalDomain;
+  const host = input.mailHost ?? technical;
   const pending: string[] = [];
   const lines = [
     '; Enregistrements DNS du mail, à publier chez le gestionnaire de chaque domaine.',
@@ -65,12 +68,17 @@ export function mailDns(
   }
   lines.push(
     '',
-    `; ${host} : serveur de mail et domaine technique des comptes, qui ne reçoit aucun message`,
-    `; (MX nul, RFC 7505). Son SPF couvre les avis de non-remise, envoyés à son nom.`,
-    `${host}. IN MX 0 .`,
+    `; ${host} : nom public du serveur (MX, PTR et EHLO). Pas d'AAAA : le mail n'entre et ne sort`,
+    `; qu'en IPv4 (D-82).`,
+    `; ${host}. IN A <adresse IPv4 publique du serveur>`,
     `${host}. IN TXT "v=spf1 a -all"`,
-    `_dmarc.${host}. IN TXT "v=DMARC1; p=reject"`,
-    `; PTR de chaque adresse IP publique du serveur, chez l'hébergeur : ${host}.`,
+    `; PTR de cette adresse, chez le fournisseur d'accès ou l'hébergeur : ${host}.`,
+    '',
+    `; ${technical} : domaine technique des comptes, qui ne reçoit aucun message (MX nul, RFC 7505).`,
+    `; Son SPF couvre les avis de non-remise, envoyés à son nom.`,
+    `${technical}. IN MX 0 .`,
+    `${technical}. IN TXT "v=spf1 a:${host} -all"`,
+    `_dmarc.${technical}. IN TXT "v=DMARC1; p=reject"`,
   );
   return { text: lines.join('\n'), pending };
 }
