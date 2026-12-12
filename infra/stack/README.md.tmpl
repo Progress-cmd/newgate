@@ -36,6 +36,8 @@ Un fichier par service dans `{{secretsDir}}`, mode 600, produits **une seule foi
 
 Stalwart garde tout dans sa base Postgres (`stalwart`, rôle `stalwart`) : le vidage de Postgres le sauvegarde. Sa configuration vient de `stalwart-config.json` et du plan `stalwart-plan.ndjson`, appliqué par `deploy.sh` à chaque déploiement.
 
+Avec une section `mail` dans `instance.yaml`, `deploy.sh` pose aussi les adresses lisibles (`mail-addresses.json`) sur les comptes et écrit `dns-records.txt`, les enregistrements DNS à publier. Le compte mail d'un utilisateur naît à sa première connexion : s'il est signalé « pas encore de compte mail », relancer `sudo ./deploy.sh` ensuite. Au premier déploiement, relancer aussi une fois pour obtenir les clés DKIM, que Stalwart crée après son démarrage.
+
 Les sauvegarder avec la routine du serveur : sans eux, une restauration est impossible. Attention : `docker compose config` **sans** `-q` affiche toutes les valeurs des `env_file`.
 
 ## Premier déploiement

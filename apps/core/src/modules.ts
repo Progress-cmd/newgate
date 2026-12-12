@@ -153,6 +153,7 @@ export function composeModules(
       jmap: createJmapClient({ baseUrl: mail.jmapUrl }),
       accountDomain: mail.accountDomain,
       davUrl: mail.davUrl,
+      mailDomains: mail.mailDomains,
     });
   }
   if (enabled.includes('calendar')) {

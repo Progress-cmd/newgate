@@ -1,17 +1,28 @@
 // Commandes d'administration de l'image core : `docker compose run --rm core admin <commande>`.
 // Configuration lue dans l'environnement (newgate-admin.env) ; aucun message ne cite une valeur
 // de variable, un secret ou un nom de fichier. Codes : 0 réussite, 1 erreur, 2 écarts trouvés.
+import { text } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
 import { createS3BlobStorage, loadDriveStorageConfig } from '@newgate/module-drive';
-import { createTokenIssuer, loadMailConfig } from '@newgate/module-mail';
+import { createIdentityModule } from '@newgate/module-identity';
+import {
+  createJmapClient,
+  createMailModule,
+  createTokenIssuer,
+  loadMailConfig,
+  mailAccountStatus,
+  NotFoundError,
+} from '@newgate/module-mail';
 import { createTenancyModule, PLAN_IDS, type PlanId } from '@newgate/module-tenancy';
-import { ConfigError, createModuleDatabase, loadConfig } from '@newgate/platform';
+import { ConfigError, createModuleDatabase, loadConfig, parseTenantId } from '@newgate/platform';
 import pg from 'pg';
 import { z } from 'zod';
 import { CORE_MIGRATIONS } from '../modules.ts';
 import { bootstrapInstance } from './bootstrap.ts';
 import { AdminError } from './errors.ts';
 import { createKeycloakAdmin } from './keycloak.ts';
+import { aliasPlan, parseMailAddressesInput, resolveMailUsers } from './mail-addresses.ts';
+import { type DomainZone, mailDns } from './mail-dns.ts';
 import { migrateInstance } from './migrate.ts';
 import { verifyStorage } from './storage.ts';
 import { ensureOrganizationTenant } from './tenant.ts';
@@ -19,11 +30,14 @@ import { ensureOrganizationTenant } from './tenant.ts';
 export interface AdminIo {
   out: (line: string) => void;
   err: (line: string) => void;
+  /** Entrée standard entière (mail-addresses, mail-dns). */
+  stdin?: () => Promise<string>;
 }
 
 const consoleIo: AdminIo = {
   out: (line) => process.stdout.write(`${line}\n`),
   err: (line) => process.stderr.write(`${line}\n`),
+  stdin: () => text(process.stdin),
 };
 
 export const USAGE = `usage : admin <commande>
@@ -32,7 +46,11 @@ export const USAGE = `usage : admin <commande>
   create-bucket    crée le bucket S3 des contenus
   create-tenant    --org <alias> --name <nom> --plan <${PLAN_IDS.join('|')}>
   verify-storage   [--tenant <uuid>] ; code 2 si un contenu manque ou diffère
-  check-stalwart   Stalwart accepte un jeton dérivé (D-69) ; lancé dans le conteneur core`;
+  check-stalwart   Stalwart accepte un jeton dérivé (D-69) ; lancé dans le conteneur core
+  mail-addresses   lit mail-addresses.json sur l'entrée standard, écrit le plan des alias et des plafonds (D-74, D-78)
+  mail-dns         lit mail-addresses.json puis les zones de Stalwart, écrit les enregistrements DNS
+  mail-suspend     --tenant <uuid> --user <uuid> ; coupe l'envoi et les clients (D-78) ; dans le conteneur core
+  mail-resume      --tenant <uuid> --user <uuid> ; rétablit le compte ; dans le conteneur core`;
 
 /**
  * Compte de sonde de check-stalwart : fixe, jamais celui d'un utilisateur (identifiants Keycloak
@@ -42,7 +60,45 @@ const PROBE_ACCOUNT = '00000000-0000-0000-0000-000000000000';
 
 const pgUrl = z.string().regex(/^postgres(ql)?:\/\/[^/]+\/[^/]+$/);
 const secret = z.string().min(16);
+const zoneSchema = z.object({ name: z.string(), dnsZoneFile: z.string() });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+const keycloakEnv = {
+  NEWGATE_KEYCLOAK_URL: z.url({ protocol: /^https?$/ }),
+  NEWGATE_KEYCLOAK_REALM: z
+    .string()
+    .regex(/^[a-z0-9-]+$/)
+    .default('newgate'),
+  NEWGATE_KEYCLOAK_ADMIN_CLIENT_ID: z.string().min(1).default('newgate-admin'),
+  NEWGATE_KEYCLOAK_ADMIN_CLIENT_SECRET: secret,
+};
+
+function keycloakOf(c: {
+  NEWGATE_KEYCLOAK_URL: string;
+  NEWGATE_KEYCLOAK_REALM: string;
+  NEWGATE_KEYCLOAK_ADMIN_CLIENT_ID: string;
+  NEWGATE_KEYCLOAK_ADMIN_CLIENT_SECRET: string;
+}) {
+  return createKeycloakAdmin({
+    baseUrl: c.NEWGATE_KEYCLOAK_URL,
+    realm: c.NEWGATE_KEYCLOAK_REALM,
+    clientId: c.NEWGATE_KEYCLOAK_ADMIN_CLIENT_ID,
+    clientSecret: c.NEWGATE_KEYCLOAK_ADMIN_CLIENT_SECRET,
+  });
+}
+
+/** Lignes JSON de l'entrée standard ; l'erreur ne cite pas leur contenu. */
+async function stdinJson(io: AdminIo): Promise<unknown[]> {
+  const input = (await io.stdin?.()) ?? '';
+  try {
+    return input
+      .split('\n')
+      .filter((line) => line.trim() !== '')
+      .map((line) => JSON.parse(line) as unknown);
+  } catch {
+    throw new AdminError('entrée standard illisible : une valeur JSON par ligne attendue');
+  }
+}
 
 /** Erreur d'usage (options) : code 1 avec l'usage. */
 class UsageError extends Error {}
@@ -61,6 +117,44 @@ function options(
     return values;
   } catch {
     throw new UsageError(`options attendues : ${names.map((n) => `--${n}`).join(', ')}`);
+  }
+}
+
+/** mail-suspend et mail-resume : lancés dans core, seul à pouvoir signer un jeton dérivé (D-69). */
+async function changeMailAccount(
+  action: 'suspendAccount' | 'resumeAccount',
+  args: readonly string[],
+  env: Record<string, string | undefined>,
+): Promise<string> {
+  const { tenant, user } = options(args, ['tenant', 'user']);
+  if (tenant === undefined || user === undefined || !UUID.test(tenant) || !UUID.test(user)) {
+    throw new UsageError('--tenant <uuid> --user <uuid> attendus');
+  }
+  const config = loadMailConfig(env);
+  const { NEWGATE_DATABASE_URL_MAIL } = loadConfig(
+    z.object({ NEWGATE_DATABASE_URL_MAIL: pgUrl }),
+    env,
+  );
+  const db = createModuleDatabase({ module: 'mail', connectionString: NEWGATE_DATABASE_URL_MAIL });
+  try {
+    const mail = createMailModule({
+      db,
+      tokens: createTokenIssuer({
+        issuerUrl: config.issuerUrl,
+        accountDomain: config.accountDomain,
+        privateKey: config.privateKey,
+      }),
+      jmap: createJmapClient({ baseUrl: config.jmapUrl }),
+      accountDomain: config.accountDomain,
+      davUrl: config.davUrl,
+    });
+    await mail[action]({ tenantId: parseTenantId(tenant), userId: user });
+    return user;
+  } catch (error) {
+    if (error instanceof NotFoundError) throw new AdminError('compte inconnu dans ce tenant');
+    throw error;
+  } finally {
+    await db.close();
   }
 }
 
@@ -164,13 +258,7 @@ const commands: Record<
     const c = loadConfig(
       z.object({
         NEWGATE_DATABASE_URL_TENANCY: pgUrl,
-        NEWGATE_KEYCLOAK_URL: z.url({ protocol: /^https?$/ }),
-        NEWGATE_KEYCLOAK_REALM: z
-          .string()
-          .regex(/^[a-z0-9-]+$/)
-          .default('newgate'),
-        NEWGATE_KEYCLOAK_ADMIN_CLIENT_ID: z.string().min(1).default('newgate-admin'),
-        NEWGATE_KEYCLOAK_ADMIN_CLIENT_SECRET: secret,
+        ...keycloakEnv,
       }),
       env,
     );
@@ -182,12 +270,7 @@ const commands: Record<
       const result = await ensureOrganizationTenant(
         {
           tenancy: createTenancyModule({ db }),
-          keycloak: createKeycloakAdmin({
-            baseUrl: c.NEWGATE_KEYCLOAK_URL,
-            realm: c.NEWGATE_KEYCLOAK_REALM,
-            clientId: c.NEWGATE_KEYCLOAK_ADMIN_CLIENT_ID,
-            clientSecret: c.NEWGATE_KEYCLOAK_ADMIN_CLIENT_SECRET,
-          }),
+          keycloak: keycloakOf(c),
         },
         { org: o.org, name: o.name.trim(), planId: o.plan as PlanId },
       );
@@ -198,6 +281,92 @@ const commands: Record<
     } finally {
       await db.close();
     }
+  },
+
+  async 'mail-suspend'(args, env, io) {
+    const user = await changeMailAccount('suspendAccount', args, env);
+    io.out(`✓ ${user} : suspendu, mots de passe d'application détruits`);
+    return 0;
+  },
+
+  async 'mail-resume'(args, env, io) {
+    const user = await changeMailAccount('resumeAccount', args, env);
+    io.out(`✓ ${user} : rétabli ; s'il y a eu un déploiement depuis, relancer deploy.sh`);
+    return 0;
+  },
+
+  async 'mail-addresses'(args, env, io) {
+    options(args, []);
+    const c = loadConfig(
+      z.object({
+        NEWGATE_DATABASE_URL_TENANCY: pgUrl,
+        NEWGATE_DATABASE_URL_IDENTITY: pgUrl,
+        NEWGATE_DATABASE_URL_MAIL: pgUrl,
+        ...keycloakEnv,
+      }),
+      env,
+    );
+    const [first] = await stdinJson(io);
+    const input = parseMailAddressesInput(first);
+    const tenancyDb = createModuleDatabase({
+      module: 'tenancy',
+      connectionString: c.NEWGATE_DATABASE_URL_TENANCY,
+    });
+    const identityDb = createModuleDatabase({
+      module: 'identity',
+      connectionString: c.NEWGATE_DATABASE_URL_IDENTITY,
+    });
+    const mailDb = createModuleDatabase({
+      module: 'mail',
+      connectionString: c.NEWGATE_DATABASE_URL_MAIL,
+    });
+    try {
+      const tenancy = createTenancyModule({ db: tenancyDb });
+      const identity = createIdentityModule({ db: identityDb, tenancy });
+      const users = await resolveMailUsers(Object.keys(input.addresses), {
+        keycloak: keycloakOf(c),
+        identity: {
+          getUserBySub: async (tenantId, sub) => {
+            const user = await identity.getUserBySub(parseTenantId(tenantId), sub);
+            return user === null ? null : { id: user.userId };
+          },
+        },
+        tenancy: {
+          getEntitlements: (tenantId) => tenancy.getEntitlements(parseTenantId(tenantId)),
+        },
+        mailAccountStatus: (tenantId, userId) =>
+          mailAccountStatus(mailDb, { tenantId: parseTenantId(tenantId), userId }),
+      });
+      const { ndjson, missing } = aliasPlan(input, users);
+      io.out(ndjson.trimEnd());
+      for (const username of missing) {
+        io.err(
+          `${username} : pas encore de compte mail ; ses adresses seront posées au déploiement qui suit sa première connexion`,
+        );
+      }
+      return 0;
+    } finally {
+      await Promise.all([tenancyDb.close(), identityDb.close(), mailDb.close()]);
+    }
+  },
+
+  async 'mail-dns'(args, _env, io) {
+    options(args, []);
+    const [first, ...zones] = await stdinJson(io);
+    const input = parseMailAddressesInput(first);
+    const { text: records, pending } = mailDns(
+      input,
+      zones.map((zone): DomainZone => {
+        const parsed = zoneSchema.safeParse(zone);
+        if (!parsed.success) throw new AdminError('zone de Stalwart illisible');
+        return parsed.data;
+      }),
+    );
+    io.out(records);
+    for (const domain of pending) {
+      io.err(`${domain} : clés DKIM pas encore créées par Stalwart ; relancer deploy.sh`);
+    }
+    return 0;
   },
 
   async 'verify-storage'(args, env, io) {

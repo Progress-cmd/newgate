@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { PLANS, type Entitlements, type PlanId, type TenantKind } from './catalog.ts';
+import {
+  MAIL_MAX_MESSAGE_MB,
+  PLANS,
+  type Entitlements,
+  type PlanId,
+  type TenantKind,
+} from './catalog.ts';
 
 const count = z.number().int().nonnegative();
 
@@ -9,6 +15,7 @@ export const entitlementsSchema = z.object({
   maxFileSizeMb: count,
   maxMembers: count,
   mailSendPerDay: count,
+  mailMaxMessageMb: count.max(MAIL_MAX_MESSAGE_MB),
   customDomain: z.boolean(),
   ssoSaml: z.boolean(),
   meetMaxParticipants: count,

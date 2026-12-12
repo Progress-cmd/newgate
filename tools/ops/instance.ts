@@ -72,65 +72,140 @@ const absolute = z
   );
 const memory = z.string().regex(MEMORY, 'taille Docker attendue (ex. 384m, 1g)');
 
-const schema = z.strictObject({
-  profile: z.enum(PROFILES, `profil inconnu ; profils connus : ${PROFILES.join(', ')}`),
-  // dav : CalDAV et CardDAV (D-63), sur leur propre hôte, distinct de l'appli et de Keycloak.
-  hosts: z
-    .strictObject({ app: host, auth: host, dav: host })
-    .refine((h) => h.dav !== h.app && h.dav !== h.auth, {
-      path: ['dav'],
-      error: 'hôte distinct de app et de auth attendu',
-    }),
-  traefik: z.strictObject({
-    network: z.string().regex(NAME, 'nom de réseau Docker attendu'),
-    entrypoint: z.string().regex(NAME, 'nom d’entrée Traefik attendu'),
-    // Option TLS de Traefik qui impose TLS 1.3 (critère de la 1.2) : obligatoire.
-    tlsOptions: z.string().regex(NAME, 'nom d’option TLS Traefik attendu (TLS 1.3)'),
-    hstsSeconds: z.number().int().min(86_400, 'au moins un jour (86400)'),
+const EMAIL = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}@[^@]+$/;
+const KEYCLOAK_USERNAME = /^[a-z0-9][a-z0-9._@-]{0,254}$/;
+
+// Mail (D-73, D-74) : domaines des adresses lisibles, adresses par utilisateur Keycloak, sortie.
+const mailSchema = z.strictObject({
+  domains: z.strictObject({
+    primary: host,
+    secondary: z.array(host).default([]),
   }),
-  paths: z
-    .strictObject({ data: absolute, secretsDir: absolute })
-    .refine((p) => !isInside(p.secretsDir, p.data) && !isInside(p.data, p.secretsDir), {
-      path: ['secretsDir'],
-      error: 'les secrets ne doivent ni contenir ni être dans le dossier de données',
-    }),
-  // Adresse fixe de Traefik sur le réseau proxy (D-71) : un sous-réseau ferait croire web, son voisin.
-  trustedProxies: z
-    .array(
-      z
-        .string()
-        .refine(
-          (cidr) => cidr.endsWith('/32') && isPrivateIpv4Cidr(cidr),
-          'adresse privée (RFC 1918) de Traefik en /32 attendue (D-71)',
-        ),
+  addresses: z
+    .record(
+      z.string().regex(KEYCLOAK_USERNAME, 'nom d’utilisateur Keycloak attendu'),
+      z.array(z.string().regex(EMAIL, 'adresse électronique attendue')),
     )
-    .min(1, 'adresse fixe de Traefik en /32 attendue (D-71)'),
-  groupwareSubnet: z
-    .string()
-    .refine(isPrivateIpv4Cidr, 'bloc CIDR privé (RFC 1918) d’au plus /8 attendu')
-    .default(DEFAULT_GROUPWARE_SUBNET),
-  uid: z.number().int().min(1, 'utilisateur non-root attendu'),
-  gid: z.number().int().min(1, 'groupe non-root attendu'),
-  memory: z
-    .strictObject({
-      web: memory.optional(),
-      core: memory.optional(),
-      worker: memory.optional(),
-      keycloak: memory.optional(),
-      postgres: memory.optional(),
-      seaweedfs: memory.optional(),
-      stalwart: memory.optional(),
-    })
-    .optional(),
-  images: z.strictObject({
-    registry: host,
-    owner: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'propriétaire en minuscules attendu'),
-  }),
-  sourceUrl: z.url({ protocol: /^https$/, error: 'URL https:// attendue' }).refine((u) => {
-    const url = new URL(u);
-    return url.username === '' && url.password === '';
-  }, 'URL sans identifiants attendue'),
+    .default({}),
+  outbound: z
+    .discriminatedUnion(
+      'mode',
+      [
+        z.strictObject({ mode: z.literal('direct') }),
+        // Relais : TLS implicite et authentification exigés (D-73) ; le mot de passe est un
+        // fichier du dossier de secrets, jamais ici.
+        z.strictObject({
+          mode: z.literal('relay'),
+          host,
+          port: z.number().int().min(1).max(65_535).default(465),
+          username: z.string().regex(NAME, 'identifiant du relais attendu'),
+        }),
+      ],
+      { error: 'mode de sortie attendu : direct ou relay' },
+    )
+    .default({ mode: 'direct' }),
 });
+
+const schema = z
+  .strictObject({
+    profile: z.enum(PROFILES, `profil inconnu ; profils connus : ${PROFILES.join(', ')}`),
+    // dav : CalDAV et CardDAV (D-63), sur leur propre hôte, distinct de l'appli et de Keycloak.
+    hosts: z
+      .strictObject({ app: host, auth: host, dav: host })
+      .refine((h) => h.dav !== h.app && h.dav !== h.auth, {
+        path: ['dav'],
+        error: 'hôte distinct de app et de auth attendu',
+      }),
+    traefik: z.strictObject({
+      network: z.string().regex(NAME, 'nom de réseau Docker attendu'),
+      entrypoint: z.string().regex(NAME, 'nom d’entrée Traefik attendu'),
+      // Option TLS de Traefik qui impose TLS 1.3 (critère de la 1.2) : obligatoire.
+      tlsOptions: z.string().regex(NAME, 'nom d’option TLS Traefik attendu (TLS 1.3)'),
+      hstsSeconds: z.number().int().min(86_400, 'au moins un jour (86400)'),
+    }),
+    paths: z
+      .strictObject({ data: absolute, secretsDir: absolute })
+      .refine((p) => !isInside(p.secretsDir, p.data) && !isInside(p.data, p.secretsDir), {
+        path: ['secretsDir'],
+        error: 'les secrets ne doivent ni contenir ni être dans le dossier de données',
+      }),
+    // Adresse fixe de Traefik sur le réseau proxy (D-71) : un sous-réseau ferait croire web, son voisin.
+    trustedProxies: z
+      .array(
+        z
+          .string()
+          .refine(
+            (cidr) => cidr.endsWith('/32') && isPrivateIpv4Cidr(cidr),
+            'adresse privée (RFC 1918) de Traefik en /32 attendue (D-71)',
+          ),
+      )
+      .min(1, 'adresse fixe de Traefik en /32 attendue (D-71)'),
+    groupwareSubnet: z
+      .string()
+      .refine(isPrivateIpv4Cidr, 'bloc CIDR privé (RFC 1918) d’au plus /8 attendu')
+      .default(DEFAULT_GROUPWARE_SUBNET),
+    uid: z.number().int().min(1, 'utilisateur non-root attendu'),
+    gid: z.number().int().min(1, 'groupe non-root attendu'),
+    memory: z
+      .strictObject({
+        web: memory.optional(),
+        core: memory.optional(),
+        worker: memory.optional(),
+        keycloak: memory.optional(),
+        postgres: memory.optional(),
+        seaweedfs: memory.optional(),
+        stalwart: memory.optional(),
+      })
+      .optional(),
+    images: z.strictObject({
+      registry: host,
+      owner: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'propriétaire en minuscules attendu'),
+    }),
+    sourceUrl: z.url({ protocol: /^https$/, error: 'URL https:// attendue' }).refine((u) => {
+      const url = new URL(u);
+      return url.username === '' && url.password === '';
+    }, 'URL sans identifiants attendue'),
+    mail: mailSchema.optional(),
+  })
+  .superRefine((instance, ctx) => {
+    const mail = instance.mail;
+    if (!mail) return;
+    const technical = instance.hosts.dav;
+    if (mail.domains.primary === technical) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['mail', 'domains', 'primary'],
+        message: 'domaine distinct du domaine technique (hosts.dav) attendu',
+      });
+    }
+    const seenDomains = new Set([mail.domains.primary, technical]);
+    mail.domains.secondary.forEach((domain, index) => {
+      if (seenDomains.has(domain)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['mail', 'domains', 'secondary', index],
+          message: 'domaine déjà déclaré (principal, secondaire ou technique)',
+        });
+      }
+      seenDomains.add(domain);
+    });
+    const declared = new Set([mail.domains.primary, ...mail.domains.secondary]);
+    const seenAddresses = new Set<string>();
+    for (const [user, addresses] of Object.entries(mail.addresses)) {
+      addresses.forEach((address, index) => {
+        const path = ['mail', 'addresses', user, index];
+        if (!EMAIL.test(address)) return; // déjà signalée par le schéma
+        const normalized = address.toLowerCase();
+        const domain = normalized.slice(normalized.indexOf('@') + 1);
+        if (!declared.has(domain)) {
+          ctx.addIssue({ code: 'custom', path, message: 'adresse hors des domaines déclarés' });
+        } else if (seenAddresses.has(normalized)) {
+          ctx.addIssue({ code: 'custom', path, message: 'adresse déjà attribuée sur l’instance' });
+        }
+        seenAddresses.add(normalized);
+      });
+    }
+  });
 
 export interface Instance {
   profile: (typeof PROFILES)[number];
@@ -144,6 +219,14 @@ export interface Instance {
   memory: Record<Service, string>;
   images: { registry: string; owner: string };
   sourceUrl: string;
+  mail?: InstanceMail;
+}
+
+export interface InstanceMail {
+  domains: { primary: string; secondary: string[] };
+  /** Adresses lisibles par nom d'utilisateur Keycloak (D-74). */
+  addresses: Record<string, string[]>;
+  outbound: { mode: 'direct' } | { mode: 'relay'; host: string; port: number; username: string };
 }
 
 export interface InstanceIssue {
@@ -192,13 +275,13 @@ export function parseInstance(raw: unknown): Instance {
       })),
     );
   }
-  const { memory: overrides, ...rest } = result.data;
+  const { memory: overrides, mail, ...rest } = result.data;
   const memoryLimits = { ...DEFAULT_MEMORY };
   for (const service of SERVICES) {
     const value = overrides?.[service];
     if (value !== undefined) memoryLimits[service] = value;
   }
-  return { ...rest, memory: memoryLimits };
+  return { ...rest, memory: memoryLimits, ...(mail ? { mail } : {}) };
 }
 
 export function loadInstance(file: string): Instance {

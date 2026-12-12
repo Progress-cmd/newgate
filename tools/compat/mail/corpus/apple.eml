@@ -1,0 +1,31 @@
+From: =?utf-8?Q?Ren=C3=A9e_Dupont?= <renee.dupont@icloud.test>
+Content-Type: multipart/mixed;
+	boundary="Apple-Mail=_8F0C0000-0000-4000-8000-00000000A001"
+Mime-Version: 1.0 (Mac OS X Mail 16.0 \(3826.200.121\))
+Subject: =?utf-8?Q?Photos_de_l=E2=80=99=C3=A9t=C3=A9?=
+Message-Id: <8F0C0000-0000-4000-8000-00000000A002@icloud.test>
+Date: Sun, 6 Dec 2026 18:05:10 +0100
+To: alice@newgate.test
+X-Mailer: Apple Mail (2.3826.200.121)
+
+
+--Apple-Mail=_8F0C0000-0000-4000-8000-00000000A001
+Content-Transfer-Encoding: quoted-printable
+Content-Type: text/plain;
+	charset=utf-8
+
+Les photos de l=E2=80=99=C3=A9t=C3=A9, =C3=A0 bient=C3=B4t =F0=9F=8C=9E
+
+
+--Apple-Mail=_8F0C0000-0000-4000-8000-00000000A001
+Content-Disposition: attachment;
+	filename*=utf-8''photo%20de%20l%E2%80%99e%CC%81te%CC%81.png
+Content-Type: image/png;
+	x-unix-mode=0644;
+	name="=?utf-8?Q?photo_de_l=E2=80=99e=CC=81te=CC=81=2Epng?="
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9
+awAAAABJRU5ErkJggg==
+
+--Apple-Mail=_8F0C0000-0000-4000-8000-00000000A001--

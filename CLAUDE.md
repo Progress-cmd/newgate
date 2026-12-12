@@ -39,6 +39,7 @@ Stack : TypeScript 6.0 partout (Node ≥ 22.12, cible 24, pnpm, Turborepo, React
 
 ## Commandes
 - `pnpm check` : tout vérifier avant de commiter (Docker requis).
+- Tests et commandes lourdes : toujours sous plafond de CPU et de RAM (90 % au plus). Les scripts `pnpm` le posent ; pour toute autre commande lourde, `pnpm exec tsx tools/limits/run.ts '<commande>'`.
 - `pnpm dev:infra` (démarre la pile locale), `pnpm dev:infra:check`, `pnpm dev:infra:down`, `pnpm db:bootstrap`, `pnpm db:migrate`, `pnpm db:seed`, `pnpm dev:realm:reset`.
 - `pnpm dev:core` (API sur `127.0.0.1:3000`), `pnpm dev:worker`, `pnpm dev:web` (interface sur `https://newgate.localhost`).
 - `pnpm e2e` : parcours Playwright de l'interface (pile de dev requise) ; `pnpm dav:sync` : synchronisation CalDAV et CardDAV scriptée.

@@ -1,13 +1,19 @@
 // Page « Synchronisation » : serveur et identifiant DAV, mots de passe d'application (secret montré une
-// seule fois, D-62), instructions pour DAVx⁵, Thunderbird et iOS (US-2.1.10, US-2.1.11).
+// seule fois, D-62) au profil « Agenda et contacts » ou « Mail » (D-75), instructions pour les clients
+// (US-2.1.10, US-2.1.11). Le mail n'apparaît que pour un utilisateur qui a une adresse.
 import { Alert, Button, Dialog, Spinner, useAnnounce } from '@newgate/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ApiError, type AppPassword, type CreatedAppPassword } from '../lib/api.ts';
+import {
+  ApiError,
+  type AppPassword,
+  type AppPasswordProfile,
+  type CreatedAppPassword,
+} from '../lib/api.ts';
 import type { AuthUser } from '../lib/auth.ts';
 import { problemMessage } from '../lib/problems.ts';
-import { rememberReauth, takeResumedLabel } from '../lib/reauth.ts';
+import { type PendingAppPassword, rememberReauth, takeResumedPassword } from '../lib/reauth.ts';
 import { useServices } from '../lib/services.ts';
 import { browserStorage } from '../lib/storage.ts';
 import { RequireSession } from './require-session.tsx';
@@ -15,6 +21,7 @@ import { ShellLayout } from './shell-layout.tsx';
 
 const syncKeys = {
   settings: ['sync', 'settings'] as const,
+  mailSettings: ['sync', 'mail-settings'] as const,
   passwords: ['sync', 'passwords'] as const,
 };
 
@@ -23,6 +30,13 @@ const CLIENTS = [
   { key: 'thunderbird', steps: 4 },
   { key: 'ios', steps: 3 },
 ] as const;
+
+const MAIL_CLIENTS = [
+  { key: 'mailThunderbird', steps: 3 },
+  { key: 'mailPhone', steps: 3 },
+] as const;
+
+const PROFILES = ['dav', 'mail'] as const satisfies readonly AppPasswordProfile[];
 
 const LABEL_MAX = 64;
 
@@ -64,6 +78,29 @@ function CopyButton({ value, label }: { value: string; label: string }) {
       </Button>
       {failed && <Alert tone="error">{t('sync.settings.copyFailed')}</Alert>}
     </>
+  );
+}
+
+/** Un réglage à recopier dans un client, avec son bouton. */
+function Setting({
+  name,
+  value,
+  text = value,
+  copy,
+}: {
+  name: string;
+  value: string;
+  text?: string;
+  copy: string;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <dt className="text-sm text-muted">{name}</dt>
+      <dd className="flex flex-wrap items-center gap-2">
+        <code className="font-mono break-all">{text}</code>
+        <CopyButton value={value} label={copy} />
+      </dd>
+    </div>
   );
 }
 
@@ -118,11 +155,17 @@ function SyncContent({ user }: { user: AuthUser }) {
   const queryClient = useQueryClient();
   const announce = useAnnounce();
   const settings = useQuery({ queryKey: syncKeys.settings, queryFn: () => api.getDavSettings() });
+  const mailSettings = useQuery({
+    queryKey: syncKeys.mailSettings,
+    queryFn: () => api.getMailSettings(),
+  });
+  const mail = mailSettings.data ?? null;
   const passwords = useQuery({
     queryKey: syncKeys.passwords,
     queryFn: () => api.listAppPasswords(),
   });
   const [label, setLabel] = useState('');
+  const [profile, setProfile] = useState<AppPasswordProfile>('dav');
   const [missing, setMissing] = useState(false);
   // Le secret ne vit que dans cet état : il disparaît au rechargement et n'est jamais relu.
   const [created, setCreated] = useState<{ password: CreatedAppPassword; label: string } | null>(
@@ -131,28 +174,30 @@ function SyncContent({ user }: { user: AuthUser }) {
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [revoking, setRevoking] = useState<AppPassword | null>(null);
-  // Création interrompue par une connexion trop ancienne : nom de l'appareil à reprendre.
-  const [reauth, setReauth] = useState<string | null>(null);
+  // Création interrompue par une connexion trop ancienne : ce qu'il faut reprendre.
+  const [reauth, setReauth] = useState<PendingAppPassword | null>(null);
   const revoked = useRef(false);
   const labelId = useId();
+  const profileId = useId();
+  const profileHelpId = useId();
   const helpId = useId();
   const errorId = useId();
   const input = useRef<HTMLInputElement>(null);
   const resumed = useRef(false);
   const dates = new Intl.DateTimeFormat(i18n.language, { dateStyle: 'long' });
 
-  const create = async (name: string) => {
+  const create = async (wanted: PendingAppPassword) => {
     setBusy(true);
     setError(null);
     try {
-      const password = await api.createAppPassword(name);
-      setCreated({ password, label: name });
+      const password = await api.createAppPassword(wanted.label, wanted.profile);
+      setCreated({ password, label: wanted.label });
       setLabel('');
       await queryClient.invalidateQueries({ queryKey: syncKeys.passwords });
     } catch (caught) {
       if (caught instanceof ApiError && caught.type === '/problems/reauthentication-required') {
         // Connexion trop ancienne : prévenir avant d'envoyer la personne chez Keycloak.
-        setReauth(name);
+        setReauth(wanted);
         return;
       }
       setError(caught);
@@ -165,15 +210,15 @@ function SyncContent({ user }: { user: AuthUser }) {
   useEffect(() => {
     if (resumed.current) return;
     resumed.current = true;
-    const pending = takeResumedLabel(browserStorage('sessionStorage'));
+    const pending = takeResumedPassword(browserStorage('sessionStorage'));
     // Hors du rendu de l'effet : la création met l'état à jour une fois la promesse lancée.
     if (pending !== null) void Promise.resolve(pending).then(create);
     // create ne change pas le sens de la reprise : une seule fois, au montage.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const confirmIdentity = async (name: string) => {
-    rememberReauth(browserStorage('sessionStorage'), { returnTo: '/sync', appPasswordLabel: name });
+  const confirmIdentity = async (appPassword: PendingAppPassword) => {
+    rememberReauth(browserStorage('sessionStorage'), { returnTo: '/sync', appPassword });
     await auth.reauthenticate();
   };
 
@@ -205,26 +250,44 @@ function SyncContent({ user }: { user: AuthUser }) {
           {settings.isPending && <Spinner label={t('app.loading')} />}
           {settings.data !== undefined && (
             <dl className="flex flex-col gap-3">
-              <div className="flex flex-col gap-1">
-                <dt className="text-sm text-muted">{t('sync.settings.server')}</dt>
-                <dd className="flex flex-wrap items-center gap-2">
-                  <code className="font-mono break-all">{settings.data.server}</code>
-                  <CopyButton value={settings.data.server} label={t('sync.settings.copyServer')} />
-                </dd>
-              </div>
-              <div className="flex flex-col gap-1">
-                <dt className="text-sm text-muted">{t('sync.settings.username')}</dt>
-                <dd className="flex flex-wrap items-center gap-2">
-                  <code className="font-mono break-all">{settings.data.username}</code>
-                  <CopyButton
-                    value={settings.data.username}
-                    label={t('sync.settings.copyUsername')}
-                  />
-                </dd>
-              </div>
+              <Setting
+                name={t('sync.settings.server')}
+                value={settings.data.server}
+                copy={t('sync.settings.copyServer')}
+              />
+              <Setting
+                name={t('sync.settings.username')}
+                value={settings.data.username}
+                copy={t('sync.settings.copyUsername')}
+              />
             </dl>
           )}
         </section>
+
+        {mail !== null && (
+          <section className="flex flex-col gap-3">
+            <h2 className="text-lg font-medium">{t('sync.mail.title')}</h2>
+            <dl className="flex flex-col gap-3">
+              <Setting
+                name={t('sync.mail.username')}
+                value={mail.username}
+                copy={t('sync.mail.copyUsername')}
+              />
+              <Setting
+                name={t('sync.mail.imap')}
+                value={mail.imap.host}
+                text={t('sync.mail.hostPort', mail.imap)}
+                copy={t('sync.mail.copyImap')}
+              />
+              <Setting
+                name={t('sync.mail.smtp')}
+                value={mail.smtp.host}
+                text={t('sync.mail.hostPort', mail.smtp)}
+                copy={t('sync.mail.copySmtp')}
+              />
+            </dl>
+          </section>
+        )}
 
         <section className="flex flex-col gap-3">
           <h2 className="text-lg font-medium">{t('sync.passwords.title')}</h2>
@@ -250,9 +313,43 @@ function SyncContent({ user }: { user: AuthUser }) {
                 return;
               }
               setMissing(false);
-              void create(label.trim());
+              void create({ label: label.trim(), profile });
             }}
           >
+            {mail !== null && (
+              <div className="flex flex-col gap-1">
+                <div
+                  role="radiogroup"
+                  aria-labelledby={profileId}
+                  aria-describedby={profileHelpId}
+                  className="flex flex-col gap-1"
+                >
+                  <span id={profileId} className="font-medium">
+                    {t('sync.passwords.profile')}
+                  </span>
+                  <div className="flex flex-wrap gap-x-6 gap-y-1">
+                    {PROFILES.map((value) => (
+                      <label key={value} className="flex min-h-11 items-center gap-2">
+                        <input
+                          type="radio"
+                          name="profile"
+                          value={value}
+                          checked={profile === value}
+                          className="size-5 accent-accent"
+                          onChange={() => {
+                            setProfile(value);
+                          }}
+                        />
+                        {t(`sync.passwords.profiles.${value}`)}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+                <p id={profileHelpId} className="text-sm text-muted">
+                  {t('sync.passwords.profileHelp')}
+                </p>
+              </div>
+            )}
             <label htmlFor={labelId} className="font-medium">
               {t('sync.passwords.label')}
             </label>
@@ -307,7 +404,8 @@ function SyncContent({ user }: { user: AuthUser }) {
                   <div className="flex min-w-0 flex-col">
                     <span className="font-medium break-words">{password.label}</span>
                     <span className="text-sm text-muted">
-                      {t('sync.passwords.createdAt', {
+                      {t('sync.passwords.createdAs', {
+                        profile: t(`sync.passwords.profiles.${password.profile}`),
                         date: dates.format(new Date(password.createdAt)),
                       })}
                     </span>
@@ -330,7 +428,7 @@ function SyncContent({ user }: { user: AuthUser }) {
 
         <section className="flex flex-col gap-4">
           <h2 className="text-lg font-medium">{t('sync.help.title')}</h2>
-          {CLIENTS.map((client) => (
+          {[...CLIENTS, ...(mail === null ? [] : MAIL_CLIENTS)].map((client) => (
             <div key={client.key} className="flex flex-col gap-2">
               <h3 className="font-semibold">{t(`sync.help.${client.key}.title`)}</h3>
               <ol className="list-decimal ps-6">

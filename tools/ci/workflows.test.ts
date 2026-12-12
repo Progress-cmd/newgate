@@ -200,6 +200,25 @@ describe('repository workflows', () => {
     expect(doc.jobs.publish?.needs).toContain('restore');
   });
 
+  it('runs the mail world on every PR and on main, and publishes only after it', () => {
+    const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
+      jobs: Record<
+        string,
+        {
+          if?: string;
+          needs?: string[];
+          permissions?: Record<string, string>;
+          steps: { run?: string }[];
+        }
+      >;
+    };
+    const mail = doc.jobs.mail;
+    expect(mail?.if).toBeUndefined();
+    expect(mail?.permissions).toEqual({ contents: 'read' });
+    expect((mail?.steps ?? []).map((step) => step.run).filter(Boolean)).toContain('pnpm test:mail');
+    expect(doc.jobs.publish?.needs).toContain('mail');
+  });
+
   it('syncs CalDAV and CardDAV against the dev stack in the e2e job', () => {
     const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
       jobs: Record<string, { steps: { run?: string }[] }>;

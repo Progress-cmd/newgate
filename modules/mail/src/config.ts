@@ -15,7 +15,11 @@ export interface MailConfig {
   accountDomain: string;
   /** URL publique de l'hôte DAV (D-63). */
   davUrl: string;
+  /** Domaines des adresses lisibles, le principal d'abord (D-74) ; vide sans mail. */
+  mailDomains: string[];
 }
+
+const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 
 const schema = z.object({
   NEWGATE_STALWART_JMAP_URL: z.url({ protocol: /^https?$/ }),
@@ -23,9 +27,12 @@ const schema = z.object({
   // Une seule source : un fichier (dev) ou la clé JWK elle-même (env_file de la stack, tâche 13).
   NEWGATE_STALWART_TOKEN_KEY_FILE: z.string().min(1).optional(),
   NEWGATE_STALWART_TOKEN_KEY: z.string().min(1).optional(),
-  NEWGATE_STALWART_ACCOUNT_DOMAIN: z
+  NEWGATE_STALWART_ACCOUNT_DOMAIN: z.string().regex(HOST),
+  NEWGATE_MAIL_DOMAINS: z
     .string()
-    .regex(/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/),
+    .transform((value) => (value === '' ? [] : value.split(',')))
+    .pipe(z.array(z.string().regex(HOST)))
+    .default([]),
   NEWGATE_DAV_URL: z.url({ protocol: /^https$/ }),
 });
 
@@ -64,5 +71,6 @@ export function loadMailConfig(env: Record<string, string | undefined>): MailCon
     privateKey,
     accountDomain: base.NEWGATE_STALWART_ACCOUNT_DOMAIN,
     davUrl: base.NEWGATE_DAV_URL.replace(/\/+$/, ''),
+    mailDomains: base.NEWGATE_MAIL_DOMAINS,
   };
 }

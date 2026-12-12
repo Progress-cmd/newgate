@@ -72,6 +72,9 @@ describe('secrets.sh', () => {
       admin.NEWGATE_PG_RELAY_PASSWORD_DRIVE,
     );
     expect(core.NEWGATE_DATABASE_URL_TENANCY).toBe(admin.NEWGATE_DATABASE_URL_TENANCY);
+    // admin mail-addresses (D-74) : utilisateur NewGate et compte mail d'un utilisateur Keycloak.
+    expect(admin.NEWGATE_DATABASE_URL_IDENTITY).toBe(core.NEWGATE_DATABASE_URL_IDENTITY);
+    expect(admin.NEWGATE_DATABASE_URL_MAIL).toBe(core.NEWGATE_DATABASE_URL_MAIL);
     expect(password(admin.NEWGATE_PG_SUPERUSER_URL)).toBe(postgres.POSTGRES_PASSWORD);
     expect(keycloak.KC_DB_PASSWORD).toBe(admin.NEWGATE_PG_KEYCLOAK_PASSWORD);
     expect(keycloak.NEWGATE_ADMIN_CLIENT_SECRET).toBe(admin.NEWGATE_KEYCLOAK_ADMIN_CLIENT_SECRET);

@@ -114,4 +114,63 @@ describe('guardCalls', () => {
     );
     expect(call?.[1].sendSchedulingMessages).toBe(false);
   });
+
+  describe('mail scope (D-76)', () => {
+    const using = [CAPABILITIES.core, CAPABILITIES.mail, CAPABILITIES.submission];
+    const guard = (...call: [string, Record<string, unknown>]) =>
+      guardCalls('mail', using, [[...call, 'c']], ACCOUNT);
+
+    it('opens mailboxes, messages, identities and submission on the own account', () => {
+      for (const method of [
+        'Mailbox/get',
+        'Mailbox/set',
+        'Email/query',
+        'Email/get',
+        'Email/set',
+        'Email/import',
+        'Thread/get',
+        'SearchSnippet/get',
+        'Identity/get',
+        'EmailSubmission/set',
+      ]) {
+        expect(guard(method, {})[0]?.[1].accountId, method).toBe(ACCOUNT);
+      }
+    });
+
+    it('never opens copies between accounts, identities in writing, nor vacation and Sieve', () => {
+      for (const method of [
+        'Email/copy',
+        'Identity/set',
+        'VacationResponse/set',
+        'SieveScript/set',
+        'Principal/get',
+        'Blob/copy',
+        'PushSubscription/set',
+      ]) {
+        expect(() => guard(method, {}), method).toThrow(ForbiddenCallError);
+      }
+    });
+
+    it('refuses another account, written or taken from an earlier result', () => {
+      const reference = { resultOf: 'a', name: 'Mailbox/get', path: '/accountId' };
+      for (const args of [
+        { accountId: 'other' },
+        { fromAccountId: 'other' },
+        { '#accountId': reference },
+        { '#fromAccountId': reference },
+        { '#toAccountId': reference },
+      ]) {
+        expect(() => guard('Email/get', args), JSON.stringify(args)).toThrow(ForbiddenCallError);
+      }
+    });
+
+    it('never shares a mailbox', () => {
+      for (const args of [
+        { create: { a: { name: 'x', shareWith: { b: { mayRead: true } } } } },
+        { update: { a: { 'shareWith/b': { mayRead: true } } } },
+      ]) {
+        expect(() => guard('Mailbox/set', args)).toThrow(ForbiddenCallError);
+      }
+    });
+  });
 });

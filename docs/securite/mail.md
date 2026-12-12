@@ -1,13 +1,13 @@
 # Sécurité du mail (Stalwart, webmail)
 
-> Phase 2.2 (`modules/mail`, nouveau `modules/email`, image `newgate-stalwart`, hôtes `content` et `autoconfig`, ports 25, 465, 587, 993). Décisions D-22, D-27, D-46, D-59 à D-80. Faits de Stalwart : `docs/notes/stalwart-1.2.md` (faits 15 à 25 établis en tâche 2 du plan). Modèle STRIDE rédigé avant le code à partir du cadrage de l'agent `securite` (2026-12-10, `docs/notes/cadrage-2.2-mail.md`). Mise à jour : 2026-12-10.
+> Phase 2.2 (`modules/mail`, nouveau `modules/email`, image `newgate-stalwart`, hôtes `content` et `autoconfig`, ports 25, 465, 587, 993). Décisions D-22, D-27, D-46, D-59 à D-80. Faits de Stalwart : `docs/notes/stalwart-1.2.md` (faits 15 à 35). Modèle STRIDE rédigé avant le code à partir du cadrage de l'agent `securite` (2026-12-10, `docs/notes/cadrage-2.2-mail.md`). Mise à jour : 2026-12-12 (serveur et clients, tâches 5 à 9 ; le webmail reste à faire).
 
 ## Verdict sur le plan
 
 **OK avec réserves.** Les trois points bloquants du cadrage sont tranchés : exposition et sorties (D-72, D-73), isolation du rendu HTML par une origine dédiée (D-77), façade REST plutôt qu'un passe-plat JMAP (D-76). Réserves :
 
-- **Plafonds d'envoi** : leur mécanisme hors Enterprise n'est pas encore établi (fait 21). Sans lui, un mot de passe d'application volé envoie sans limite en SMTP. Acceptable pour l'instance personnelle, bloquant pour le SaaS.
-- **Usurpation en SMTP** : dépend du fait 19 (`must-match-sender` ou équivalent).
+- **Plafonds d'envoi** : appliqués par compte dans Stalwart (faits 21 et 30), mais posés au déploiement : un changement d'offre n'agit qu'au suivant. Un compte non déclaré a les plafonds les plus bas. Acceptable pour l'instance personnelle, bloquant pour le SaaS (M1).
+- **Domaine récent** : DMARC est publié en `p=none` au départ. Tant qu'il n'est pas durci, un serveur externe peut prétendre écrire depuis notre domaine, y compris à nos propres utilisateurs (M6).
 - **Cycle de vie** : la désactivation dans Keycloak ne coupe pas encore IMAP et SMTP. Préalable à tout utilisateur tiers (déjà noté pour le DAV).
 
 ## Ce qu'on protège
@@ -68,7 +68,7 @@
 | E | Mot de passe volé utilisé pour JMAP, Sieve (redirection cachée) ou POP3 | Ni JMAP, ni Sieve, ni POP3 pour un mot de passe d'application (D-75) | Tâche 7 |
 | R | Révocation sans effet sur une session ouverte | Révocation qui ferme les sessions `IDLE` (fait 20) | Tâche 7 |
 | I | Authentification en clair | 465 et 993 en TLS implicite ; 587 exige STARTTLS avant AUTH ; ni 110, ni 143 | Tâche 9 : AUTH sans TLS → refusé |
-| D | Envoi massif avec un mot de passe volé | Plafonds par compte en destinataires et par message, appliqués dans Stalwart (D-78, fait 21) | Tâche 8 |
+| D | Envoi massif avec un mot de passe volé | Plafonds par compte en destinataires et par message, appliqués dans Stalwart (D-78, faits 21 et 30), communs à toutes les adresses du compte ; `admin mail-suspend` détruit les mots de passe d'application tout de suite | `tools/compat/mail/limits.int.test.ts` ; `modules/mail/test/clients.int.test.ts` (suspension) |
 
 ## F4 : SMTP entre serveurs
 
@@ -78,8 +78,8 @@
 | S | Message externe qui prétend venir de notre domaine | SPF, DKIM, DMARC vérifiés, rejet pendant la session | Tâche 9 → `5xx` |
 | I | Rebonds vers des adresses usurpées (backscatter) | Destinataire inconnu rejeté au `RCPT` ; aucun rebond après acceptation pour un refus de contenu | Tâche 9 : aucun rebond |
 | T | Rétrogradation TLS en sortie | MTA-STS et DANE appliqués quand le destinataire les publie ; résolveur validant DNSSEC (Unbound) | Tâche 15 |
-| E | SSRF : MX vers `127.0.0.1`, un réseau privé ou `groupware` | Livraison refusée vers les adresses privées et réservées (fait 22) ; réseau `mail-out` sans voisin | Tâche 9 : rien livré, aucune connexion vue par le témoin |
-| D | Messages énormes ou imbriqués | Taille, nombre de parties et profondeur MIME plafonnés | Tâche 5 |
+| E | SSRF : MX vers `127.0.0.1`, un réseau privé ou `groupware` | Livraison refusée vers les adresses privées et réservées (fait 22) ; réseau `mail-out` sans voisin | **Pas encore tenu** pour une adresse privée (fait 22) ; tâche 15 : rien livré, aucune connexion vue par le témoin |
+| D | Messages énormes ou imbriqués | Taille plafonnée (50 Mio) ; nombre de parties et profondeur MIME non réglables dans Stalwart 1.2.4 | Plan (taille) ; résidu accepté ci-dessous |
 | I | Code téléchargé à l'exécution (règles antispam, ASN) | Règles épinglées dans l'image ; ASN désactivé ; sortie limitée (D-73) | Tâches 2 (fait 24) et 3 |
 
 Entrée : TLS opportuniste (un MX public ne peut pas l'exiger, RFC 3207). Pièces jointes dangereuses : extensions refusées ; pas d'antivirus en 2.2.
@@ -115,14 +115,16 @@ Stalwart n'a pas de tenants : domaines, alias et ACL sont globaux. L'isolation r
 | TLS opportuniste en entrée sur le port 25 | Imposé par l'interopérabilité (RFC 3207) | Permanent |
 | Pas d'antivirus | ClamAV coûte environ 1,2 Gio et une sortie réseau de plus ; extensions dangereuses refusées | Avant tout utilisateur tiers |
 | Opt-in des images : l'expéditeur voit l'IP du lecteur | Choix explicite par message, sans cookie ni `Referer` ; proxy d'images au backlog | Proxy d'images |
+| Profondeur MIME et nombre de parties non plafonnés par Stalwart | Aucun réglage en 1.2.4 ; bornés par la taille du message et les limites internes de son analyseur | Montée de version de Stalwart |
 | Enveloppes gardées dans les journaux de Stalwart | Nécessaires au diagnostic ; durée courte à fixer avec `juridique` | Revue `juridique` de la PR D |
 
 ## Points ouverts
 
 | # | Point | Gravité | Traitement prévu |
 |---|---|---|---|
-| M1 | Plafonds d'envoi par compte hors Enterprise (fait 21) | Élevé (SaaS), moyen (instance) | Tâche 8, avec repli |
-| M2 | `must-match-sender` en SMTP (fait 19) | Élevé | Tâches 2 et 9 |
+| M1 | Plafonds d'envoi posés au déploiement seulement : un changement d'offre attend le suivant (`mail-suspend`, lui, agit tout de suite) | Élevé (SaaS), faible (instance) | Avant l'ouverture du SaaS : application en continu |
+| M6 | DMARC `p=none` au départ : un message externe au nom de notre domaine est accepté | Moyen | Durcir quand les rapports sont propres (tâche 17) |
+| M7 | MX vers une adresse privée (SSRF par SMTP) | Élevé | Tâche 15, avant toute mise en service |
 | M3 | Désactivation dans Keycloak sans effet sur IMAP et SMTP | Élevé (tiers) | Préalable à tout utilisateur tiers |
 | M4 | Rotation des clés DKIM : procédure seulement (pas de gestion DNS automatique) | Moyen | Runbook de la PR D |
 | M5 | Date de dernière utilisation des mots de passe d'application (D-62), absente du code | Moyen | Selon ce que Stalwart expose (tâche 7) |

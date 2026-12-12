@@ -161,9 +161,13 @@ export type NewContact = Partial<ContactFields> & {
 export type ContactChanges = Partial<ContactFields>;
 
 /** Contrats des mots de passe d'application (modules/mail/src/http/routes.ts). */
+export const appPasswordProfileSchema = z.enum(['dav', 'mail']);
+/** Usage d'un mot de passe d'application : agenda et contacts, ou mail (D-75). */
+export type AppPasswordProfile = z.infer<typeof appPasswordProfileSchema>;
 export const appPasswordSchema = z.object({
   id: z.string(),
   label: z.string(),
+  profile: appPasswordProfileSchema,
   createdAt: z.string(),
 });
 export type AppPassword = z.infer<typeof appPasswordSchema>;
@@ -176,6 +180,13 @@ export const createdAppPasswordSchema = z.object({
 export type CreatedAppPassword = z.infer<typeof createdAppPasswordSchema>;
 export const davSettingsSchema = z.object({ server: z.string(), username: z.string() });
 export type DavSettings = z.infer<typeof davSettingsSchema>;
+const mailServerSchema = z.object({ host: z.string(), port: z.number() });
+export const mailSettingsSchema = z.object({
+  imap: mailServerSchema,
+  smtp: mailServerSchema,
+  username: z.string(),
+});
+export type MailSettings = z.infer<typeof mailSettingsSchema>;
 
 const PROBLEM_TYPE = /^\/problems\/[a-z0-9-]{1,64}$/;
 const REAUTHENTICATE = '/problems/reauthentication-required';
@@ -280,9 +291,11 @@ export interface ApiClient {
   importContacts: (file: Blob, addressBookId?: string) => Promise<ImportResult>;
   listAppPasswords: () => Promise<AppPassword[]>;
   /** Secret rendu une seule fois ; 401 `reauthentication-required` sans connexion récente. */
-  createAppPassword: (label: string) => Promise<CreatedAppPassword>;
+  createAppPassword: (label: string, profile: AppPasswordProfile) => Promise<CreatedAppPassword>;
   revokeAppPassword: (id: string) => Promise<void>;
   getDavSettings: () => Promise<DavSettings>;
+  /** Réglages IMAP et SMTP, ou null pour un utilisateur sans adresse mail. */
+  getMailSettings: () => Promise<MailSettings | null>;
 }
 
 export interface CreateApiClientOptions {
@@ -454,11 +467,21 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       ),
     listAppPasswords: async () =>
       (await get('/app-passwords', z.object({ items: z.array(appPasswordSchema) }))).items,
-    createAppPassword: (label) =>
-      call({ method: 'POST', path: '/app-passwords', body: { label } }, createdAppPasswordSchema),
+    createAppPassword: (label, profile) =>
+      call(
+        { method: 'POST', path: '/app-passwords', body: { label, profile } },
+        createdAppPasswordSchema,
+      ),
     revokeAppPassword: (passwordId) =>
       call({ method: 'DELETE', path: `/app-passwords/${id(passwordId)}` }, z.undefined()),
     getDavSettings: () => get('/app-passwords/dav-settings', davSettingsSchema),
+    getMailSettings: async () =>
+      (
+        await get(
+          '/app-passwords/mail-settings',
+          z.object({ settings: mailSettingsSchema.nullable() }),
+        )
+      ).settings,
     importCalendar: (file, calendarId) =>
       call(
         {

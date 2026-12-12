@@ -204,4 +204,97 @@ describe('instance configuration', () => {
       expect(paths('/srv/data/newgate', bad), JSON.stringify(bad)).toEqual(['paths.secretsDir']);
     }
   });
+
+  describe('mail section (D-73, D-74)', () => {
+    const mail = () => ({
+      domains: { primary: 'example.org', secondary: ['ancien.example.org'] },
+      addresses: {
+        francis: ['francis@example.org', 'contact@example.org', 'francis@ancien.example.org'],
+        camille: ['camille@example.org'],
+      },
+      outbound: { mode: 'direct' },
+    });
+
+    it('reads domains, addresses per Keycloak user and the outbound mode', () => {
+      const instance = parseInstance({ ...valid(), mail: mail() });
+      expect(instance.mail).toEqual({
+        domains: { primary: 'example.org', secondary: ['ancien.example.org'] },
+        addresses: {
+          francis: ['francis@example.org', 'contact@example.org', 'francis@ancien.example.org'],
+          camille: ['camille@example.org'],
+        },
+        outbound: { mode: 'direct' },
+      });
+      expect(parseInstance(valid()).mail).toBeUndefined();
+    });
+
+    it('defaults to direct delivery, without any secondary domain or address', () => {
+      const instance = parseInstance({ ...valid(), mail: { domains: { primary: 'example.org' } } });
+      expect(instance.mail).toEqual({
+        domains: { primary: 'example.org', secondary: [] },
+        addresses: {},
+        outbound: { mode: 'direct' },
+      });
+    });
+
+    it('accepts a relay with implicit TLS, its credentials in the secrets directory', () => {
+      const instance = parseInstance({
+        ...valid(),
+        mail: {
+          ...mail(),
+          outbound: { mode: 'relay', host: 'smtp.relais.example', username: 'newgate' },
+        },
+      });
+      expect(instance.mail?.outbound).toEqual({
+        mode: 'relay',
+        host: 'smtp.relais.example',
+        port: 465,
+        username: 'newgate',
+      });
+    });
+
+    it('refuses an address outside the declared domains, without echoing it', () => {
+      const raw = {
+        ...valid(),
+        mail: { ...mail(), addresses: { francis: ['francis@autre.example'] } },
+      };
+      expect(issuesOf(raw)).toEqual(['mail.addresses.francis.0']);
+      expect(messageOf(raw)).not.toContain('autre.example');
+    });
+
+    it('refuses an address given twice on the instance, even with another case', () => {
+      const raw = {
+        ...valid(),
+        mail: {
+          ...mail(),
+          addresses: { francis: ['contact@example.org'], camille: ['Contact@Example.org'] },
+        },
+      };
+      expect(issuesOf(raw)).toEqual(['mail.addresses.camille.0']);
+    });
+
+    it('refuses a secondary domain equal to the primary one, or to the technical domain', () => {
+      expect(
+        issuesOf({
+          ...valid(),
+          mail: { domains: { primary: 'example.org', secondary: ['example.org'] } },
+        }),
+      ).toEqual(['mail.domains.secondary.0']);
+      expect(
+        issuesOf({
+          ...valid(),
+          mail: { domains: { primary: 'newgate-dav.example.org' } },
+        }),
+      ).toEqual(['mail.domains.primary']);
+    });
+
+    it('refuses a malformed address and an unknown outbound mode', () => {
+      expect(
+        issuesOf({ ...valid(), mail: { ...mail(), addresses: { francis: ['pas une adresse'] } } }),
+      ).toEqual(['mail.addresses.francis.0']);
+      expect(issuesOf({ ...valid(), mail: { ...mail(), outbound: { mode: 'ouvert' } } })).toEqual([
+        'mail.outbound.mode',
+      ]);
+    });
+  });
 });

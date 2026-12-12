@@ -1,5 +1,6 @@
 {
   "$schema": "https://turborepo.com/schema.json",
+  "globalPassThroughEnv": ["VITEST_MAX_WORKERS", "NEWGATE_LIMITED"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],

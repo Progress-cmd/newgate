@@ -15,6 +15,8 @@ export interface KeycloakAdmin {
   members(orgId: string): Promise<KeycloakUser[]>;
   /** Remplace la représentation complète de l'utilisateur. */
   updateUser(user: KeycloakUser): Promise<void>;
+  /** Utilisateur de ce nom exact (avec ses attributs), ou null. */
+  findUserByUsername(username: string): Promise<KeycloakUser | null>;
 }
 
 export function createKeycloakAdmin(opts: {
@@ -98,6 +100,13 @@ export function createKeycloakAdmin(opts: {
     },
     async updateUser(user) {
       await call('PUT', `/users/${encodeURIComponent(user.id)}`, user);
+    },
+    async findUserByUsername(username) {
+      const users = await call<KeycloakUser[]>(
+        'GET',
+        `/users?${new URLSearchParams({ username, exact: 'true', briefRepresentation: 'false' }).toString()}`,
+      );
+      return users.find((u) => u.username === username) ?? null;
     },
   };
 }

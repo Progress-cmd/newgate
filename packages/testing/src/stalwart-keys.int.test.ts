@@ -1,7 +1,7 @@
 import { createServer } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { startStalwartTestServer } from './stalwart.ts';
+import { startStalwartTestServer, type StalwartTestServer } from './stalwart.ts';
 import { createTestIssuer, type TestIssuer } from './stalwart-issuer.ts';
 
 /*
@@ -37,6 +37,18 @@ async function sessionStatus(baseUrl: string, token: string, headers: Record<str
   return response.status;
 }
 
+/**
+ * Attend la mise à jour des règles antispam qui suit le démarrage : elle reconstruit toute la
+ * configuration, donc relit l'émetteur une fois. Les faits ci-dessous valent après elle.
+ */
+async function rulesUpdated(server: StalwartTestServer): Promise<void> {
+  const deadline = Date.now() + 60_000;
+  while (!server.logs().includes('spam.rules-updated')) {
+    if (Date.now() > deadline) throw new Error('règles antispam jamais mises à jour');
+    await sleep(250);
+  }
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('fait 9 : une nouvelle clé de l’émetteur n’est lue qu’au redémarrage (D-69)', () => {
@@ -45,6 +57,7 @@ describe('fait 9 : une nouvelle clé de l’émetteur n’est lue qu’au redém
     let issuer = await createTestIssuer({ port });
     const server = await startStalwartTestServer({ issuer });
     try {
+      await rulesUpdated(server);
       const sub = randomUUID();
       expect(await sessionStatus(server.baseUrl, await tokenFrom(issuer, sub))).toBe(200);
 
@@ -72,6 +85,7 @@ describe('fait 10 : l’émetteur doit répondre au démarrage de Stalwart (D-69
     const server = await startStalwartTestServer({
       issuer: { url: `http://127.0.0.1:${String(port)}` },
     });
+    await rulesUpdated(server);
     const issuer = await createTestIssuer({ port });
     try {
       const sub = randomUUID();

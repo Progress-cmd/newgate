@@ -93,7 +93,9 @@
     "invalid-window": "Cette période est trop longue pour être affichée.",
     "import-too-large": "Ce fichier est trop volumineux (10 Mo et 5 000 éléments au plus).",
     "malformed-file": "Ce fichier est illisible ou abîmé : rien n'a été importé.",
-    "unsupported-media-type": "Ce type de fichier n'est pas accepté."
+    "unsupported-media-type": "Ce type de fichier n'est pas accepté.",
+    "app-password-limit": "Vous avez atteint le nombre maximal de mots de passe d'application. Révoquez-en un pour continuer.",
+    "mail-not-available": "Votre compte n'a pas encore d'adresse mail. Contactez votre administrateur."
   },
   "drive": {
     "title": "Fichiers",
@@ -273,9 +275,9 @@
   },
   "sync": {
     "title": "Synchronisation",
-    "intro": "Synchronisez votre agenda et vos contacts avec votre téléphone ou Thunderbird (CalDAV et CardDAV). Chaque appareil reçoit son propre mot de passe d'application : votre mot de passe principal n'y sert jamais.",
+    "intro": "Synchronisez votre mail, votre agenda et vos contacts avec votre téléphone ou Thunderbird. Chaque appareil reçoit son propre mot de passe d'application : votre mot de passe principal n'y sert jamais.",
     "settings": {
-      "title": "Connexion de vos appareils",
+      "title": "Connexion de vos appareils : agenda et contacts",
       "server": "Adresse du serveur",
       "username": "Identifiant",
       "copyServer": "Copier l'adresse du serveur",
@@ -289,7 +291,6 @@
       "labelHelp": "Par exemple « Téléphone » ou « Thunderbird au bureau ».",
       "create": "Créer un mot de passe",
       "empty": "Aucun mot de passe d'application.",
-      "createdAt": "Créé le {{date}}",
       "revoke": "Révoquer",
       "revokeNamed": "Révoquer {{label}}",
       "confirmTitle": "Révoquer « {{label}} » ?",
@@ -298,7 +299,14 @@
       "reauth": "Confirmez votre identité pour continuer.",
       "revoked": "Mot de passe « {{label}} » révoqué.",
       "labelMissing": "Indiquez le nom de l'appareil.",
-      "reauthContinue": "Continuer"
+      "reauthContinue": "Continuer",
+      "profile": "Usage du mot de passe",
+      "profiles": {
+        "dav": "Agenda et contacts",
+        "mail": "Mail"
+      },
+      "profileHelp": "Un mot de passe « Mail » n'ouvre pas l'agenda, et inversement.",
+      "createdAs": "{{profile}} · créé le {{date}}"
     },
     "secret": {
       "title": "Mot de passe pour « {{label}} »",
@@ -333,7 +341,33 @@
           "step2": "Choisissez « Ajouter un compte CalDAV » (ou CardDAV).",
           "step3": "Saisissez l'adresse du serveur, l'identifiant et le mot de passe d'application."
         }
+      },
+      "mailThunderbird": {
+        "title": "Mail dans Thunderbird",
+        "steps": {
+          "step1": "Ouvrez « Nouveau compte », puis « Courrier électronique ».",
+          "step2": "Saisissez votre nom, votre adresse et un mot de passe d'application « Mail ».",
+          "step3": "Si les réglages ne sont pas trouvés, saisissez à la main les serveurs indiqués plus haut."
+        }
+      },
+      "mailPhone": {
+        "title": "Mail sur un téléphone",
+        "steps": {
+          "step1": "Dans l'application de mail, ajoutez un compte « Autre » ou « IMAP ».",
+          "step2": "Saisissez votre adresse et un mot de passe d'application « Mail ».",
+          "step3": "Pour la réception et l'envoi, saisissez les serveurs indiqués plus haut, avec SSL/TLS."
+        }
       }
+    },
+    "mail": {
+      "title": "Connexion de vos appareils : mail",
+      "username": "Identifiant (votre adresse)",
+      "imap": "Réception (IMAP)",
+      "smtp": "Envoi (SMTP)",
+      "hostPort": "{{host}}, port {{port}}, SSL/TLS",
+      "copyUsername": "Copier l'adresse mail",
+      "copyImap": "Copier le serveur de réception",
+      "copySmtp": "Copier le serveur d'envoi"
     }
   },
   "contacts": {

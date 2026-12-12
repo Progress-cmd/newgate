@@ -43,3 +43,15 @@ export async function setStalwartAccountId(
     returning user_id`);
   return rows.length > 0;
 }
+
+/** Change l'état du compte ; rend sa ligne, ou null s'il n'existe pas dans ce tenant. */
+export async function setAccountStatus(
+  tx: TenantDb,
+  userId: string,
+  status: AccountRow['status'],
+): Promise<AccountRow | null> {
+  const { rows } = await tx.execute<AccountRow>(sql`
+    update mail.accounts set status = ${status} where user_id = ${userId}
+    returning account_name as "accountName", stalwart_account_id as "stalwartAccountId", status`);
+  return rows[0] ?? null;
+}

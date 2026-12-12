@@ -4,7 +4,9 @@ import { newId, parseTenantId, type TenantId } from '@newgate/platform';
 import { startModuleTestDatabase, type ModuleTestDatabase } from '@newgate/platform/testing';
 import {
   createTestIssuer,
+  MAIL_TEST_ISSUER_URL,
   startStalwartTestServer,
+  type StalwartMailPorts,
   type StalwartTestServer,
   type TestIssuer,
 } from '@newgate/testing';
@@ -32,13 +34,33 @@ export interface MailFixture {
   close(): Promise<void>;
 }
 
-export async function startMailFixture(): Promise<MailFixture> {
+/** Le même montage avec les écoutes SMTP et IMAP de Stalwart ; `un.test` reçoit les alias. */
+export async function startMailClientsFixture(): Promise<
+  MailFixture & { stalwart: StalwartTestServer & StalwartMailPorts }
+> {
+  const ports: { server?: StalwartTestServer & StalwartMailPorts } = {};
+  const fixture = await startMailFixture(async (issuer) => {
+    ports.server = await startStalwartTestServer({ issuer, mail: true, mailDomains: ['un.test'] });
+    return ports.server;
+  }, MAIL_TEST_ISSUER_URL);
+  if (ports.server === undefined) throw new Error('Stalwart absent');
+  return { ...fixture, stalwart: ports.server };
+}
+
+export async function startMailFixture(
+  start: (issuer: TestIssuer) => Promise<StalwartTestServer> = (issuer) =>
+    startStalwartTestServer({ issuer }),
+  issuerUrl?: string,
+): Promise<MailFixture> {
   const { privateKey } = await generateKeyPair('ES256', { extractable: true });
   const jwk = { ...(await exportJWK(privateKey)), kid: 'mail-test' };
-  const issuerServer = await createTestIssuer({ privateKey: jwk });
+  const issuerServer = await createTestIssuer({
+    privateKey: jwk,
+    ...(issuerUrl === undefined ? {} : { publicUrl: issuerUrl }),
+  });
   const [mdb, stalwart] = await Promise.all([
     startModuleTestDatabase({ modules: [{ module: 'mail', migrationsDir: MAIL_MIGRATIONS_DIR }] }),
-    startStalwartTestServer({ issuer: issuerServer }),
+    start(issuerServer),
   ]);
   const tokens = createTokenIssuer({
     issuerUrl: issuerServer.url,
@@ -51,6 +73,7 @@ export async function startMailFixture(): Promise<MailFixture> {
     jmap: createJmapClient({ baseUrl: stalwart.baseUrl }),
     accountDomain: stalwart.technicalDomain,
     davUrl: DAV_URL,
+    mailDomains: ['deux.test', 'un.test'],
   });
   return {
     mdb,

@@ -7,7 +7,9 @@ import { PUBLISHED_STALWART_IMAGE } from '@newgate/testing';
 import { parse } from 'yaml';
 import { devAppEnv, ROOT } from './dev-env.ts';
 import {
+  AUTOCONFIG_PATHS,
   DAV_PATHS,
+  DEV_MAIL,
   DEV_STALWART,
   SIGNING_KEY_FILE,
   davProbes,
@@ -54,16 +56,74 @@ describe('devStalwartPlan', () => {
     expect(granted).toContain('authenticate');
     expect(granted).toContain('davCalPropFind');
     for (const permission of NEVER_GRANTED) expect(granted).not.toContain(permission);
-    expect(granted.filter((p) => /Acl$|Copy$|Lock$|Principal|Scheduling|davFile/.test(p))).toEqual(
-      [],
-    );
+    expect(
+      granted.filter((p) =>
+        /^(dav|jmap).*(Acl|Copy|Lock)$|^imapAcl|Principal|Scheduling|davFile/.test(p),
+      ),
+    ).toEqual([]);
   });
 
-  it('listens on HTTP only, on the dev loopback port, never SMTP, IMAP or POP3', () => {
+  it('listens on the loopback only: HTTP, then SMTP, submissions (465 and 587) and IMAP in TLS, never POP3 or Sieve', () => {
     expect(bodies('NetworkListener')).toEqual([
       expect.objectContaining({ protocol: 'http', bind: { '127.0.0.1:18090': true } }),
+      expect.objectContaining({
+        name: 'smtp',
+        protocol: 'smtp',
+        bind: { '127.0.0.1:2525': true },
+        useTls: true,
+        implicitTls: false,
+      }),
+      expect.objectContaining({
+        name: 'submissions',
+        protocol: 'smtp',
+        bind: { '127.0.0.1:465': true },
+        implicitTls: true,
+      }),
+      expect.objectContaining({
+        name: 'submission',
+        protocol: 'smtp',
+        bind: { '127.0.0.1:587': true },
+        useTls: true,
+        implicitTls: false,
+      }),
+      expect.objectContaining({
+        name: 'imaps',
+        protocol: 'imap',
+        bind: { '127.0.0.1:993': true },
+        implicitTls: true,
+      }),
     ]);
-    expect(plan).not.toMatch(/"protocol":"(smtp|lmtp|imap|pop3|manageSieve)"/i);
+    expect(plan).not.toMatch(/"protocol":"(lmtp|pop3|manageSieve)"/i);
+    expect(plan).not.toMatch(/0\.0\.0\.0|\[::\]/);
+  });
+
+  it('presents the certificate signed by the dev CA, so that a mail client that trusts it asks nothing', () => {
+    expect(bodies('Certificate')).toEqual([
+      {
+        certificate: { '@type': 'File', filePath: '/etc/newgate-dev-tls/server.pem' },
+        privateKey: { '@type': 'File', filePath: '/etc/newgate-dev-tls/server.key' },
+      },
+    ]);
+  });
+
+  it('relays every non-local message to Mailpit, never to the Internet', () => {
+    expect(bodies('MtaRoute')).toEqual([
+      expect.objectContaining({
+        '@type': 'Relay',
+        name: 'mailpit',
+        host: '127.0.0.1',
+        port: 1025,
+        protocol: 'smtp',
+      }),
+    ]);
+    expect(bodies('MtaOutboundStrategy')).toEqual([
+      expect.objectContaining({
+        route: {
+          match: { 0: { if: 'is_local_domain(rcpt_domain)', then: "'local'" } },
+          else: "'mailpit'",
+        },
+      }),
+    ]);
   });
 
   it('reads the client address from the proxy header (D-63)', () => {
@@ -165,6 +225,15 @@ describe('dev.yml', () => {
     expect(stalwart.image).toBe(`\${NEWGATE_STALWART_IMAGE:-${PUBLISHED_STALWART_IMAGE}}`);
   });
 
+  it('binds the privileged ports as root with that single capability', () => {
+    expect(stalwart).toMatchObject({
+      user: '0:0',
+      cap_drop: ['ALL'],
+      cap_add: ['NET_BIND_SERVICE'],
+      security_opt: ['no-new-privileges:true'],
+    });
+  });
+
   it('never runs Stalwart with a recovery administrator', () => {
     expect(JSON.stringify(stalwart.environment ?? {})).not.toMatch(/RECOVERY/);
   });
@@ -192,5 +261,33 @@ describe('davProbes', () => {
     expect(
       probes.find((p) => p.url === 'https://newgate.localhost/.well-known/caldav')?.expect,
     ).toBe(301);
+  });
+});
+
+describe('autoconfig host (D-74)', () => {
+  it('forwards exactly AUTOCONFIG_PATHS to Stalwart, everything else answers 404', () => {
+    const caddyfile = readFileSync(
+      join(import.meta.dirname, '..', '..', 'infra', 'services', 'caddy', 'Caddyfile'),
+      'utf8',
+    );
+    const site = /^autoconfig\.newgate\.localhost \{\n([\s\S]*?)^\}/m.exec(caddyfile)?.[1] ?? '';
+    expect(/@autoconfig path (.+)/.exec(site)?.[1]?.split(' ')).toEqual([...AUTOCONFIG_PATHS]);
+    expect(site).toMatch(/handle \{\s+respond 404\s+\}/);
+  });
+
+  it('advertises only the services NewGate opens: no POP3, JMAP nor WebDAV files', () => {
+    expect(Object.keys(bodies('SystemSettings')[0]?.services as object)).toEqual([
+      'caldav',
+      'carddav',
+      'imap',
+      'smtp',
+    ]);
+  });
+
+  it('declares every dev address on the dev mail domain', () => {
+    for (const address of Object.values(DEV_MAIL.addresses).flat()) {
+      expect(address.endsWith(`@${DEV_MAIL.domain}`)).toBe(true);
+    }
+    expect(bodies('Domain').map((d) => d.name)).toContain(DEV_MAIL.domain);
   });
 });

@@ -31,6 +31,8 @@ const KNOWN = [
   'import-too-large',
   'malformed-file',
   'unsupported-media-type',
+  'app-password-limit',
+  'mail-not-available',
 ] as const;
 
 export function problemMessage(t: TFunction, error: unknown): string {

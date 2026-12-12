@@ -83,6 +83,7 @@ export async function startGroupware(enabled: readonly string[]): Promise<Groupw
     privateKey: derivedJwk,
     accountDomain: stalwart.technicalDomain,
     davUrl: DAV_URL,
+    mailDomains: [],
   });
   const tenancy = modules.tenancy;
   if (tenancy === undefined) throw new Error('tenancy absent');

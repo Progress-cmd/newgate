@@ -10,7 +10,8 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "test:stalwart": "vitest run --config vitest.stalwart.config.ts"
+    "test:stalwart": "vitest run --config vitest.stalwart.config.ts",
+    "test:mail": "vitest run --config vitest.mail.config.ts"
   },
   "dependencies": {
     "@testcontainers/postgresql": "12.2.2",

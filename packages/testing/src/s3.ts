@@ -1,4 +1,5 @@
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
+import { CONTAINER_QUOTA } from './quota.ts';
 
 /** Même image que la pile de dev (infra/compose/dev.yml). */
 export const SEAWEEDFS_IMAGE = 'chrislusf/seaweedfs:4.56';
@@ -26,6 +27,7 @@ export async function startS3(): Promise<TestS3> {
     ],
   };
   const container: StartedTestContainer = await new GenericContainer(SEAWEEDFS_IMAGE)
+    .withResourcesQuota(CONTAINER_QUOTA)
     .withCommand([
       'server',
       '-dir=/data',

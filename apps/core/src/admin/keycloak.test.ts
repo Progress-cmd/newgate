@@ -78,4 +78,27 @@ describe('keycloak admin client', () => {
     expect(String(error)).toContain('401');
     expect(String(error)).not.toContain('s3cret');
   });
+
+  it('finds a user by exact username, with its attributes, or null', async () => {
+    const fetch = vi.fn((url: string) => {
+      if (url.endsWith('/token')) return Promise.resolve(json(200, { access_token: 'tok' }));
+      const query = new URL(url).searchParams;
+      expect(query.get('exact')).toBe('true');
+      expect(query.get('briefRepresentation')).toBe('false');
+      return Promise.resolve(
+        json(
+          200,
+          query.get('username') === 'alice'
+            ? [{ id: 'kc-alice', username: 'alice', attributes: { newgate_tenant_id: ['t'] } }]
+            : [],
+        ),
+      );
+    });
+    const keycloak = createKeycloakAdmin({ ...OPTS, fetch });
+    expect(await keycloak.findUserByUsername('alice')).toMatchObject({
+      id: 'kc-alice',
+      attributes: { newgate_tenant_id: ['t'] },
+    });
+    expect(await keycloak.findUserByUsername('bob')).toBeNull();
+  });
 });

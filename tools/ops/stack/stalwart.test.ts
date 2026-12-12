@@ -11,7 +11,7 @@ import { DAV_PATHS } from '../../devstack/stalwart.ts';
 import { parseInstance } from '../instance.ts';
 import { exampleInstance } from './fixtures.ts';
 import { loadTemplates, renderStack } from './render.ts';
-import { ISSUER_SCRIPT, STALWART_PIN } from './stalwart.ts';
+import { ISSUER_SCRIPT, MAIL_RELAY_SECRET_PATH, STALWART_PIN, stalwartPlan } from './stalwart.ts';
 
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
 const DIGESTS = {
@@ -170,6 +170,85 @@ describe('Stalwart files', () => {
     expect(text).toContain('"issuerUrl":"http://newgate-stalwart-issuer:8080"');
     expect(text).toContain('"0.0.0.0:8080":true');
     expect(files['stalwart-plan.ndjson']).not.toContain('{{');
+  });
+
+  const planOps = (plan: string) =>
+    plan
+      .split('\n')
+      .filter((l) => l.trim() !== '')
+      .map(
+        (l) =>
+          JSON.parse(l) as {
+            '@type': string;
+            object: string;
+            value: Record<string, Record<string, unknown>>;
+          },
+      );
+  const objects = (plan: string, object: string) =>
+    planOps(plan)
+      .filter((op) => op.object === object)
+      .flatMap((op) => (op['@type'] === 'update' ? [op.value] : Object.values(op.value)));
+  const withMail = (outbound: Record<string, unknown>) =>
+    parseInstance({
+      ...exampleInstance(),
+      mail: {
+        domains: { primary: 'example.org', secondary: ['ancien.example.org'] },
+        addresses: { francis: ['francis@example.org'] },
+        outbound,
+      },
+    });
+
+  it('has no mail listener nor mail domain without a mail section', () => {
+    expect(objects(stalwartPlan(instance), 'NetworkListener')).toHaveLength(1);
+    expect(objects(stalwartPlan(instance), 'MtaRoute')).toEqual([]);
+  });
+
+  it('listens on 25, 465, 587 and 993 and signs the mail domains with DKIM when mail is declared', () => {
+    const plan = stalwartPlan(withMail({ mode: 'direct' }));
+    expect(objects(plan, 'NetworkListener').map((l) => Object.keys(l.bind as object)[0])).toEqual([
+      '0.0.0.0:8080',
+      '0.0.0.0:25',
+      '0.0.0.0:465',
+      '0.0.0.0:587',
+      '0.0.0.0:993',
+    ]);
+    expect(
+      objects(plan, 'Domain')
+        .filter((d) => (d.dkimManagement as { '@type': string })['@type'] === 'Automatic')
+        .map((d) => d.name),
+    ).toEqual(['example.org', 'ancien.example.org']);
+    expect(objects(plan, 'MtaRoute')).toEqual([]);
+  });
+
+  it('sends through the relay in implicit TLS with a password file, never the direct MX, in relay mode', () => {
+    const plan = stalwartPlan(
+      withMail({ mode: 'relay', host: 'smtp.relais.example', port: 465, username: 'newgate' }),
+    );
+    expect(objects(plan, 'MtaRoute')).toEqual([
+      {
+        '@type': 'Relay',
+        name: 'relay',
+        description: 'Relais sortant (instance.yaml, D-73)',
+        host: 'smtp.relais.example',
+        port: 465,
+        protocol: 'smtp',
+        implicitTls: true,
+        allowInvalidCerts: false,
+        auth: {
+          '@type': 'Basic',
+          username: 'newgate',
+          secret: { '@type': 'File', filePath: MAIL_RELAY_SECRET_PATH },
+        },
+      },
+    ]);
+    expect(objects(plan, 'MtaOutboundStrategy')).toEqual([
+      {
+        route: {
+          match: { 0: { if: 'is_local_domain(rcpt_domain)', then: "'local'" } },
+          else: "'relay'",
+        },
+      },
+    ]);
   });
 
   it('exempts the groupware network from rate limits and bans, and nothing else', () => {

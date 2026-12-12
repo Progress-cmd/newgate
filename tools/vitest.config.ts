@@ -5,7 +5,8 @@ export default defineConfig({
     // Les tests lancent sh, docker et node : 5 s (défaut de vitest) ne suffisent pas quand pnpm check fait
     // tourner tous les paquets à la fois, Testcontainers compris (même délai que les autres paquets).
     testTimeout: 60_000,
-    // La synchronisation DAV parle à la pile de dev : elle tourne à part (pnpm dav:sync).
-    exclude: [...configDefaults.exclude, 'compat/dav/**'],
+    // La synchronisation DAV parle à la pile de dev : elle tourne à part (pnpm dav:sync),
+    // comme le monde mail (pnpm test:mail).
+    exclude: [...configDefaults.exclude, 'compat/dav/**', 'compat/mail/**'],
   },
 });

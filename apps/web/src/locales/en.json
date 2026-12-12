@@ -93,7 +93,9 @@
     "invalid-window": "This period is too long to be shown.",
     "import-too-large": "This file is too large (10 MB and 5,000 items at most).",
     "malformed-file": "This file is unreadable or damaged: nothing was imported.",
-    "unsupported-media-type": "This type of file is not accepted."
+    "unsupported-media-type": "This type of file is not accepted.",
+    "app-password-limit": "You have reached the maximum number of app passwords. Revoke one to continue.",
+    "mail-not-available": "Your account has no mail address yet. Contact your administrator."
   },
   "drive": {
     "title": "Files",
@@ -273,9 +275,9 @@
   },
   "sync": {
     "title": "Synchronization",
-    "intro": "Sync your calendar and contacts with your phone or Thunderbird (CalDAV and CardDAV). Each device gets its own app password: your main password is never used there.",
+    "intro": "Sync your mail, calendar and contacts with your phone or Thunderbird. Each device gets its own app password: your main password is never used there.",
     "settings": {
-      "title": "Connecting your devices",
+      "title": "Connecting your devices: calendar and contacts",
       "server": "Server address",
       "username": "User name",
       "copyServer": "Copy the server address",
@@ -289,7 +291,6 @@
       "labelHelp": "For example “Phone” or “Thunderbird at work”.",
       "create": "Create a password",
       "empty": "No app passwords yet.",
-      "createdAt": "Created on {{date}}",
       "revoke": "Revoke",
       "revokeNamed": "Revoke {{label}}",
       "confirmTitle": "Revoke “{{label}}”?",
@@ -298,7 +299,14 @@
       "reauth": "Confirm your identity to continue.",
       "revoked": "Password “{{label}}” revoked.",
       "labelMissing": "Enter the device name.",
-      "reauthContinue": "Continue"
+      "reauthContinue": "Continue",
+      "profile": "Password use",
+      "profiles": {
+        "dav": "Calendar and contacts",
+        "mail": "Mail"
+      },
+      "profileHelp": "A “Mail” password does not open the calendar, and vice versa.",
+      "createdAs": "{{profile}} · created on {{date}}"
     },
     "secret": {
       "title": "Password for “{{label}}”",
@@ -333,7 +341,33 @@
           "step2": "Choose “Add CalDAV Account” (or CardDAV).",
           "step3": "Enter the server address, the user name and the app password."
         }
+      },
+      "mailThunderbird": {
+        "title": "Mail in Thunderbird",
+        "steps": {
+          "step1": "Open “New Account”, then “Email”.",
+          "step2": "Enter your name, your address and a “Mail” app password.",
+          "step3": "If the settings are not found, enter the servers shown above by hand."
+        }
+      },
+      "mailPhone": {
+        "title": "Mail on a phone",
+        "steps": {
+          "step1": "In the mail app, add an “Other” or “IMAP” account.",
+          "step2": "Enter your address and a “Mail” app password.",
+          "step3": "For incoming and outgoing mail, enter the servers shown above, with SSL/TLS."
+        }
       }
+    },
+    "mail": {
+      "title": "Connecting your devices: mail",
+      "username": "User name (your address)",
+      "imap": "Incoming (IMAP)",
+      "smtp": "Outgoing (SMTP)",
+      "hostPort": "{{host}}, port {{port}}, SSL/TLS",
+      "copyUsername": "Copy the mail address",
+      "copyImap": "Copy the incoming server",
+      "copySmtp": "Copy the outgoing server"
     }
   },
   "contacts": {

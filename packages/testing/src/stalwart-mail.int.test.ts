@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -20,6 +19,14 @@ import {
   type StalwartTestServer,
 } from './stalwart.ts';
 import { createTestIssuer, type TestIssuer } from './stalwart-issuer.ts';
+import {
+  COREDNS_IMAGE,
+  JMAP_CAPABILITY,
+  MAIL_APP_PERMISSIONS,
+  MAIL_SCOPE,
+  MAILPIT_IMAGE,
+} from './stalwart-mail.ts';
+import { CONTAINER_QUOTA } from './quota.ts';
 
 /*
  * Faits de la version épinglée de Stalwart pour le mail (tâche 2 du plan 2.2, faits 15 à 25).
@@ -28,100 +35,8 @@ import { createTestIssuer, type TestIssuer } from './stalwart-issuer.ts';
  * derniers changent des réglages globaux (DNS, antispam, PROXY).
  */
 
-const SCOPE = {
-  mail: 'urn:ietf:params:oauth:scope:mail',
-  security: 'urn:stalwart:oauth:scope:security',
-} as const;
-
-const CORE = 'urn:ietf:params:jmap:core';
-const MAIL = 'urn:ietf:params:jmap:mail';
-const SUBMISSION = 'urn:ietf:params:jmap:submission';
-const STALWART = 'urn:stalwart:jmap';
-
-const COREDNS_IMAGE =
-  'coredns/coredns:1.15.0@sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26';
-const MAILPIT_IMAGE =
-  'axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d';
-
-/** Permissions mail que la tâche 5 donnera au rôle `user` (D-75 : ni POP3, ni Sieve, ni ACL IMAP). */
-const MAIL_PERMISSIONS = [
-  'emailSend',
-  'emailReceive',
-  'jmapMailboxGet',
-  'jmapMailboxChanges',
-  'jmapMailboxQuery',
-  'jmapMailboxQueryChanges',
-  'jmapMailboxCreate',
-  'jmapMailboxUpdate',
-  'jmapMailboxDestroy',
-  'jmapThreadGet',
-  'jmapThreadChanges',
-  'jmapEmailGet',
-  'jmapEmailChanges',
-  'jmapEmailQuery',
-  'jmapEmailQueryChanges',
-  'jmapEmailCreate',
-  'jmapEmailUpdate',
-  'jmapEmailDestroy',
-  'jmapEmailCopy',
-  'jmapEmailImport',
-  'jmapEmailParse',
-  'jmapSearchSnippetGet',
-  'jmapIdentityGet',
-  'jmapEmailSubmissionGet',
-  'jmapEmailSubmissionChanges',
-  'jmapEmailSubmissionQuery',
-  'jmapEmailSubmissionQueryChanges',
-  'jmapEmailSubmissionCreate',
-  'imapAuthenticate',
-  'imapAppend',
-  'imapCapability',
-  'imapId',
-  'imapCopy',
-  'imapMove',
-  'imapCreate',
-  'imapDelete',
-  'imapEnable',
-  'imapExpunge',
-  'imapFetch',
-  'imapIdle',
-  'imapList',
-  'imapLsub',
-  'imapNamespace',
-  'imapRename',
-  'imapSearch',
-  'imapSort',
-  'imapSelect',
-  'imapExamine',
-  'imapStatus',
-  'imapStore',
-  'imapSubscribe',
-  'imapThread',
-] as const;
-
-/** Profil « Mail » d'un mot de passe d'application (D-75) : IMAP et soumission SMTP. */
-const MAIL_APP_PERMISSIONS = [
-  'authenticate',
-  'emailSend',
-  ...MAIL_PERMISSIONS.filter((p) => p.startsWith('imap')),
-];
-
-/** Le rôle `user` du plan, augmenté des permissions mail. */
-function mailRolePlan(): string {
-  const template = readFileSync(
-    new URL('../../../infra/stalwart/plan.ndjson.tmpl', import.meta.url),
-    'utf8',
-  );
-  const line = template.split('\n').find((l) => l.includes('"object":"Role"'));
-  if (!line) throw new Error('no Role in the plan');
-  const role = JSON.parse(line) as {
-    value: { 'role-user': { enabledPermissions: Record<string, boolean> } };
-  };
-  for (const permission of MAIL_PERMISSIONS) {
-    role.value['role-user'].enabledPermissions[permission] = true;
-  }
-  return JSON.stringify(role);
-}
+const SCOPE = MAIL_SCOPE;
+const { core: CORE, mail: MAIL, submission: SUBMISSION, stalwart: STALWART } = JMAP_CAPABILITY;
 
 /** Règles antispam locales minimales (F24) : le score de l'étiquette GTUBE des règles publiées. */
 const LOCAL_SPAM_RULES = JSON.stringify({
@@ -139,7 +54,6 @@ beforeAll(async () => {
   server = await startStalwartTestServer({
     issuer,
     mail: true,
-    extraPlan: mailRolePlan(),
     files: [{ content: LOCAL_SPAM_RULES, target: SPAM_RULES_PATH }],
   });
 }, 300_000);
@@ -520,7 +434,7 @@ describe('fait 18 : identités et contrôle de l’expéditeur en JMAP', () => {
     expect(refused, result.text).toBe(true);
   });
 
-  it('does not check the From header: a forged From is delivered (fact)', async () => {
+  it('does not check the From header by itself: the plan script refuses a forged From in JMAP too (D-78)', async () => {
     const alice = newUser();
     const bob = newUser();
     const carol = newUser();
@@ -532,9 +446,10 @@ describe('fait 18 : identités et contrôle de l’expéditeur en JMAP', () => {
       to: carol.account,
       subject,
     });
-    expect(submission.created, text).toHaveProperty('s');
-    const delivered = await waitForMessage(carol.userId, subject);
-    expect(delivered?.from).toBe(bob.account);
+    // Sans le script (étape DATA du plan), Stalwart livre ce message (fait de la 1.2.4).
+    expect(submission.created, text).toBeUndefined();
+    expect((submission.notCreated as Record<string, unknown> | undefined)?.s, text).toBeDefined();
+    expect(await waitForMessage(carol.userId, subject, 2_000)).toBeUndefined();
   });
 });
 
@@ -554,7 +469,7 @@ describe('fait 19 : contrôle de l’expéditeur en SMTP authentifié', () => {
     expect(result.mailFrom?.code).toBeGreaterThanOrEqual(500);
   });
 
-  it('does not check the From header: a forged From is delivered (fact)', async () => {
+  it('does not check the From header by itself: the plan refuses a From other than the sender (D-78)', async () => {
     const alice = newUser();
     const bob = newUser();
     const carol = newUser();
@@ -562,7 +477,7 @@ describe('fait 19 : contrôle de l’expéditeur en SMTP authentifié', () => {
     await mailSession(carol.userId);
     const { secret } = await createAppPassword(alice.userId, MAIL_APP_PERMISSIONS);
     const subject = `From usurpé en SMTP ${randomUUID()}`;
-    const result = await submit({
+    const forged = await submit({
       user: alice.account,
       secret,
       mailFrom: alice.account,
@@ -570,8 +485,21 @@ describe('fait 19 : contrôle de l’expéditeur en SMTP authentifié', () => {
       rcpts: [carol.account],
       subject,
     });
-    expect(result.data?.code).toBe(250);
-    expect((await waitForMessage(carol.userId, subject))?.from).toBe(bob.account);
+    expect(forged.data?.code).toBe(550);
+    expect(forged.data?.text).toMatch(/5\.7\.1/);
+
+    const honest = `From conforme ${randomUUID()}`;
+    const kept = await submit({
+      user: alice.account,
+      secret,
+      mailFrom: alice.account,
+      headerFrom: alice.account.toUpperCase(),
+      rcpts: [carol.account],
+      subject: honest,
+    });
+    expect(kept.data?.code).toBe(250);
+    expect(await waitForMessage(carol.userId, honest)).toBeDefined();
+    expect(await waitForMessage(carol.userId, subject, 2_000)).toBeUndefined();
   });
 });
 
@@ -725,6 +653,7 @@ describe('fait 22 : MX en boucle locale ou sur une adresse privée', () => {
 
   beforeAll(async () => {
     sink = await new GenericContainer(MAILPIT_IMAGE)
+      .withResourcesQuota(CONTAINER_QUOTA)
       .withNetwork(server.network)
       .withEnvironment({ MP_SMTP_BIND_ADDR: '0.0.0.0:25' })
       .withExposedPorts(8025)
@@ -742,6 +671,7 @@ describe('fait 22 : MX en boucle locale ou sur une adresse privée', () => {
         '',
       ].join('\n');
     dns = await new GenericContainer(COREDNS_IMAGE)
+      .withResourcesQuota(CONTAINER_QUOTA)
       .withNetwork(server.network)
       .withCopyContentToContainer([
         {

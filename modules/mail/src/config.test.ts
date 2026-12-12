@@ -38,6 +38,16 @@ describe('loadMailConfig', () => {
     expect(config.privateKey.kid).toBe('prod-1');
   });
 
+  it('reads the mail domains, the primary one first, and none without the mail section', () => {
+    expect(loadMailConfig(env()).mailDomains).toEqual([]);
+    expect(
+      loadMailConfig(env({ NEWGATE_MAIL_DOMAINS: 'example.org,ancien.example.org' })).mailDomains,
+    ).toEqual(['example.org', 'ancien.example.org']);
+    expect(() =>
+      loadMailConfig(env({ NEWGATE_MAIL_DOMAINS: 'example.org, pas un domaine' })),
+    ).toThrow(ConfigError);
+  });
+
   it('names the missing variables', () => {
     const error = (() => {
       try {
