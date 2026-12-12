@@ -4,6 +4,28 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-12 — Session 15 : première instance en service (D-81)
+
+**Fait**
+- PR B (#10) et correctif du test des transferts (#11) fusionnés ; images de `main` publiées et signées.
+- Instance installée sur un ordinateur dédié chez Francis : pare-feu, SSH par clé, Docker, Netbird, Traefik à elle (certificat par défi DNS, port 443 sur l'adresse Netbird seulement), puis NewGate. Configuration et scripts propres au serveur gardés hors du dépôt.
+- Contrôles de surface conformes à `docs/ops/instance.md`.
+- Deux arrêts forcés, dont un sans aucune extinction (`sysrq b`) : la stack revient seule en 30 s à 1 min, Postgres récupère, `verify-storage` rend 0 écart, données d'essai présentes.
+- Sauvegarde quotidienne restic vers une autre machine, par `rest-server` en ajout seulement (l'instance ne peut pas effacer ses sauvegardes), puis premier exercice de restauration réel réussi (`docs/ops/restauration.md`).
+
+**Appris**
+- Un nom DNS interrogé avant d'être créé reste en cache avec la réponse du générique (`*`) pendant tout son TTL : créer l'enregistrement avant de tester.
+- Publier un port sur l'adresse Netbird demande `net.ipv4.ip_nonlocal_bind=1` et Docker après Netbird, sinon Traefik peut ne pas démarrer après une coupure.
+- Quad9 (`9.9.9.9`) refuse des requêtes venant de France : ne pas l'utiliser comme résolveur du défi DNS.
+- Traefik : un routeur en TLS sans résolveur trouve le certificat demandé par un autre routeur.
+
+**Reste**
+- Ménage du dépôt de sauvegarde (`forget`, `prune`), à faire depuis la machine qui le reçoit ; copie hors du site.
+- Supervision (D-55), recette sur téléphone (DAVx⁵), démarrage au retour du courant (BIOS).
+- Puis PR C (webmail).
+
+---
+
 ## 2026-12-12 — Session 14 : phase 2.2, mail côté serveur et clients (PR A et B)
 
 **Fait** (plan `docs/plans/2026-12-10-phase-2.2-mail.md`, mode « Native », TDD ; PR A fusionnée, PR B sur `feat/phase-2.2-mail-dev`)

@@ -86,6 +86,9 @@ export async function startModuleTestDatabase(opts: {
         db = createModuleDatabase({
           module,
           connectionString: env.db.urlFor(moduleRole(module), modulePassword(module)),
+          // Les tests de concurrence font la queue devant le pool : sur une machine lente, les 5 s
+          // de production feraient échouer le dernier arrivé au lieu de mesurer le résultat.
+          connectionTimeoutMillis: 60_000,
         });
         opened.set(module, db);
       }
