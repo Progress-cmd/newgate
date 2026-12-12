@@ -16,11 +16,11 @@ const SCOPE_NAMES: Readonly<Record<MailScope, string>> = {
   security: 'urn:stalwart:oauth:scope:security',
 };
 
-/** Seule combinaison de plusieurs portées : créer un mot de passe d'application (D-68). */
-const APP_PASSWORD_SCOPES = ['calendars', 'contacts', 'security'];
+/** Seule combinaison de plusieurs portées : créer un mot de passe d'application (D-68, D-75). */
+const APP_PASSWORD_SCOPES = ['calendars', 'contacts', 'mail', 'security'];
 
 export interface TokenIssuer {
-  /** `sub` est un nom de compte `<uuid>@<domaine technique>` ; une portée, ou les trois de D-68. */
+  /** `sub` est un nom de compte `<uuid>@<domaine technique>` ; une portée, ou les quatre de D-75. */
   sign(accountName: string, scopes: readonly MailScope[]): Promise<string>;
 }
 

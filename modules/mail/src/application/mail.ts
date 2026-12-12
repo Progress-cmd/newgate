@@ -7,6 +7,7 @@ import {
   AccountConflictError,
   AccountDisabledError,
   AppPasswordLimitError,
+  MailNotAvailableError,
   NotFoundError,
   StalwartUnavailableError,
 } from '../domain/errors.ts';
@@ -63,8 +64,20 @@ export interface MailApi {
   listIdentities(ctx: MailContext): Promise<MailIdentity[]>;
   /** Mots de passe d'application de l'utilisateur, sans leur secret. */
   listAppPasswords(ctx: MailContext): Promise<AppPassword[]>;
-  /** Crée un mot de passe restreint au DAV (D-62) ; le secret n'est rendu qu'ici, une fois. */
-  createAppPassword(ctx: MailContext, label: string): Promise<CreatedAppPassword>;
+  /**
+   * Réglages IMAP et SMTP à saisir dans un client, ou null si l'utilisateur n'a pas d'adresse
+   * lisible (ou l'instance pas de mail).
+   */
+  getMailSettings(ctx: MailContext): Promise<MailClientSettings | null>;
+  /**
+   * Crée un mot de passe restreint à un profil (D-62, D-75) ; le secret n'est rendu qu'ici, une
+   * fois. MailNotAvailableError pour le profil `mail` quand getMailSettings rend null.
+   */
+  createAppPassword(
+    ctx: MailContext,
+    label: string,
+    profile?: AppPasswordProfile,
+  ): Promise<CreatedAppPassword>;
   /** Révoque un mot de passe de l'utilisateur ; NotFoundError s'il n'est pas à lui. */
   revokeAppPassword(ctx: MailContext, id: string): Promise<void>;
 }
@@ -75,9 +88,21 @@ export interface MailIdentity {
   name: string;
 }
 
+/** `dav` : agenda et contacts (CalDAV, CardDAV) ; `mail` : IMAP et soumission SMTP. */
+export const APP_PASSWORD_PROFILES = ['dav', 'mail'] as const;
+export type AppPasswordProfile = (typeof APP_PASSWORD_PROFILES)[number];
+
+export interface MailClientSettings {
+  imap: { host: string; port: 993 };
+  smtp: { host: string; port: 465 };
+  /** Adresse lisible de l'utilisateur. */
+  username: string;
+}
+
 export interface AppPassword {
   id: string;
   label: string;
+  profile: AppPasswordProfile;
   createdAt: string;
 }
 
@@ -90,18 +115,50 @@ export interface CreatedAppPassword {
 }
 
 /**
- * Seules permissions d'un mot de passe d'application (D-62) : lecture et écriture CalDAV et
- * CardDAV. Ni JMAP, ni IMAP, ni SMTP, ni administration.
+ * Seules permissions d'un mot de passe d'application, par profil (D-62, D-75). Jamais JMAP, POP3,
+ * Sieve, ACL IMAP ni administration ; toutes sont dans le rôle `user` du plan.
  */
-export const APP_PASSWORD_PERMISSIONS: readonly string[] = [
-  'authenticate',
-  'davSyncCollection',
-  ...['davCal', 'davCard'].flatMap((prefix) =>
-    ['PropFind', 'PropPatch', 'Get', 'MkCol', 'Delete', 'Put', 'Move', 'Query', 'MultiGet'].map(
-      (verb) => `${prefix}${verb}`,
+export const APP_PASSWORD_PERMISSIONS: Readonly<Record<AppPasswordProfile, readonly string[]>> = {
+  dav: [
+    'authenticate',
+    'davSyncCollection',
+    ...['davCal', 'davCard'].flatMap((prefix) =>
+      ['PropFind', 'PropPatch', 'Get', 'MkCol', 'Delete', 'Put', 'Move', 'Query', 'MultiGet'].map(
+        (verb) => `${prefix}${verb}`,
+      ),
     ),
-  ),
-];
+  ],
+  mail: [
+    'authenticate',
+    'emailSend',
+    ...[
+      'Authenticate',
+      'Capability',
+      'Id',
+      'Enable',
+      'Namespace',
+      'Select',
+      'Examine',
+      'Status',
+      'List',
+      'Lsub',
+      'Subscribe',
+      'Create',
+      'Delete',
+      'Rename',
+      'Append',
+      'Fetch',
+      'Store',
+      'Copy',
+      'Move',
+      'Expunge',
+      'Search',
+      'Sort',
+      'Thread',
+      'Idle',
+    ].map((verb) => `imap${verb}`),
+  ],
+};
 
 /** Libellé : 1 à 64 caractères visibles, sans caractère de contrôle. */
 export const appPasswordLabel = z
@@ -114,8 +171,8 @@ export const appPasswordLabel = z
 /** Identifiant JMAP d'un objet de Stalwart, tel qu'il peut figurer dans une URL. */
 export const jmapId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
-/** Portées du jeton qui crée un mot de passe d'application (D-68). */
-const APP_PASSWORD_SCOPES: MailScope[] = ['security', 'calendars', 'contacts'];
+/** Portées du jeton qui crée un mot de passe d'application (D-68, D-75). */
+const APP_PASSWORD_SCOPES: MailScope[] = ['security', 'calendars', 'contacts', 'mail'];
 const SECURITY_USING = [CAPABILITIES.core, CAPABILITIES.stalwart];
 
 type MethodResponse = [string, Record<string, unknown>, string];
@@ -230,6 +287,31 @@ export function createMailModule(deps: {
     return { accountName, accountId };
   }
 
+  async function listIdentities(raw: MailContext): Promise<MailIdentity[]> {
+    const { accountName, accountId } = await ensureAccount(raw);
+    const using = [CAPABILITIES.core, CAPABILITIES.submission];
+    const calls = guardCalls('mail', using, [['Identity/get', { ids: null }, 'i']], accountId);
+    const { methodResponses } = await perAccount.run(accountName, async () =>
+      jmap.call(await tokens.sign(accountName, ['mail']), using, calls),
+    );
+    const [name, result] = (methodResponses[0] ?? []) as Partial<MethodResponse>;
+    if (name !== 'Identity/get') throw new StalwartUnavailableError('identités illisibles');
+    return z
+      .array(z.object({ id: z.string(), email: z.string(), name: z.string() }))
+      .parse(result?.list)
+      .filter((identity) => identity.email !== accountName)
+      .sort((a, b) => domainRank(a.email) - domainRank(b.email));
+  }
+
+  async function getMailSettings(raw: MailContext): Promise<MailClientSettings | null> {
+    if (domains.length === 0) return null;
+    const [identity] = await listIdentities(raw);
+    if (identity === undefined) return null;
+    // Nom d'hôte du serveur (defaultHostname du plan) : celui du MX et de l'autoconfiguration.
+    const host = deps.accountDomain;
+    return { imap: { host, port: 993 }, smtp: { host, port: 465 }, username: identity.email };
+  }
+
   return {
     ensureAccount,
 
@@ -253,42 +335,48 @@ export function createMailModule(deps: {
       return { server: deps.davUrl, username: accountName };
     },
 
-    async listIdentities(raw) {
-      const { accountName, accountId } = await ensureAccount(raw);
-      const using = [CAPABILITIES.core, CAPABILITIES.submission];
-      const calls = guardCalls('mail', using, [['Identity/get', { ids: null }, 'i']], accountId);
-      const { methodResponses } = await perAccount.run(accountName, async () =>
-        jmap.call(await tokens.sign(accountName, ['mail']), using, calls),
-      );
-      const [name, result] = (methodResponses[0] ?? []) as Partial<MethodResponse>;
-      if (name !== 'Identity/get') throw new StalwartUnavailableError('identités illisibles');
-      return z
-        .array(z.object({ id: z.string(), email: z.string(), name: z.string() }))
-        .parse(result?.list)
-        .filter((identity) => identity.email !== accountName)
-        .sort((a, b) => domainRank(a.email) - domainRank(b.email));
-    },
+    listIdentities,
 
     async listAppPasswords(raw) {
       const response = await security(
         raw,
         ['security'],
-        [['x:AppPassword/get', { ids: null, properties: ['description', 'createdAt'] }, 'g']],
+        [
+          [
+            'x:AppPassword/get',
+            { ids: null, properties: ['description', 'createdAt', 'permissions'] },
+            'g',
+          ],
+        ],
       );
       const list = z
-        .array(z.object({ id: z.string(), description: z.string(), createdAt: z.string() }))
+        .array(
+          z.object({
+            id: z.string(),
+            description: z.string(),
+            createdAt: z.string(),
+            permissions: z.object({ permissions: z.record(z.string(), z.boolean()).optional() }),
+          }),
+        )
         .parse(response.list);
-      return list.map(({ id, description, createdAt }) => ({
+      return list.map(({ id, description, createdAt, permissions }) => ({
         id,
         label: description,
+        profile: permissions.permissions?.imapAuthenticate === true ? 'mail' : 'dav',
         createdAt,
       }));
     },
 
-    async createAppPassword(raw, rawLabel) {
+    getMailSettings,
+
+    async createAppPassword(raw, rawLabel, profile = 'dav') {
       const label = appPasswordLabel.parse(rawLabel);
       const { accountName } = await ensureAccount(raw);
-      const permissions = Object.fromEntries(APP_PASSWORD_PERMISSIONS.map((p) => [p, true]));
+      const mailSettings = profile === 'mail' ? await getMailSettings(raw) : null;
+      if (profile === 'mail' && mailSettings === null) throw new MailNotAvailableError();
+      const permissions = Object.fromEntries(
+        APP_PASSWORD_PERMISSIONS[profile].map((p) => [p, true]),
+      );
       const response = await security(raw, APP_PASSWORD_SCOPES, [
         [
           'x:AppPassword/set',
@@ -315,8 +403,8 @@ export function createMailModule(deps: {
       return {
         id: created.data.p.id,
         secret: created.data.p.secret,
-        username: accountName,
-        server: deps.davUrl,
+        username: mailSettings?.username ?? accountName,
+        server: mailSettings?.imap.host ?? deps.davUrl,
       };
     },
 

@@ -13,11 +13,18 @@ import {
 import type { FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z, ZodError } from 'zod';
-import { appPasswordLabel, jmapId, type MailApi, type MailContext } from '../application/mail.ts';
+import {
+  APP_PASSWORD_PROFILES,
+  appPasswordLabel,
+  jmapId,
+  type MailApi,
+  type MailContext,
+} from '../application/mail.ts';
 import {
   AccountConflictError,
   AccountDisabledError,
   AppPasswordLimitError,
+  MailNotAvailableError,
   NotFoundError,
   StalwartResponseTooLargeError,
   StalwartUnavailableError,
@@ -54,11 +61,25 @@ function toProblem(error: unknown): unknown {
   if (error instanceof AppPasswordLimitError) {
     return problem(409, 'app-password-limit', 'Nombre maximal de mots de passe atteint');
   }
+  if (error instanceof MailNotAvailableError) {
+    return problem(409, 'mail-not-available', 'Aucune adresse mail pour ce compte');
+  }
   if (error instanceof ZodError) return problem(400, 'bad-request', 'Requête invalide');
   return error;
 }
 
-const appPassword = z.object({ id: z.string(), label: z.string(), createdAt: z.string() });
+const profile = z.enum(APP_PASSWORD_PROFILES);
+const appPassword = z.object({
+  id: z.string(),
+  label: z.string(),
+  profile,
+  createdAt: z.string(),
+});
+const mailSettings = z.object({
+  imap: z.object({ host: z.string(), port: z.literal(993) }),
+  smtp: z.object({ host: z.string(), port: z.literal(465) }),
+  username: z.string(),
+});
 const davSettings = z.object({ server: z.string(), username: z.string() });
 
 export function registerMailRoutes(
@@ -131,8 +152,9 @@ export function registerMailRoutes(
       schema: {
         tags,
         operationId: 'createAppPassword',
-        summary: 'Créer un mot de passe d’application restreint au DAV (secret montré une fois)',
-        body: z.object({ label: appPasswordLabel }).strict(),
+        summary:
+          'Créer un mot de passe d’application restreint à un profil : agenda et contacts, ou mail (secret montré une fois)',
+        body: z.object({ label: appPasswordLabel, profile: profile.default('dav') }).strict(),
         response: {
           201: z.object({
             id: z.string(),
@@ -145,7 +167,9 @@ export function registerMailRoutes(
     },
     async (request, reply) => {
       const ctx = await who(request);
-      const created = await run(() => mail.createAppPassword(ctx, request.body.label));
+      const created = await run(() =>
+        mail.createAppPassword(ctx, request.body.label, request.body.profile),
+      );
       return reply.status(201).header('cache-control', 'no-store').send(created);
     },
   );
@@ -180,6 +204,22 @@ export function registerMailRoutes(
     async (request) => {
       const ctx = await who(request);
       return run(() => mail.getDavSettings(ctx));
+    },
+  );
+
+  api.get(
+    '/app-passwords/mail-settings',
+    {
+      schema: {
+        tags,
+        operationId: 'getMailSettings',
+        summary: 'Réglages IMAP et SMTP à saisir dans le client, ou null sans adresse mail',
+        response: { 200: z.object({ settings: mailSettings.nullable() }) },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return { settings: await run(() => mail.getMailSettings(ctx)) };
     },
   );
 }

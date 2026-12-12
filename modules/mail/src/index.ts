@@ -5,6 +5,9 @@ import { join } from 'node:path';
 export {
   createMailModule,
   isAccountProvisioned,
+  APP_PASSWORD_PROFILES,
+  type AppPasswordProfile,
+  type MailClientSettings,
   MAIL_MODULE,
   type MailAccount,
   type MailApi,
@@ -28,6 +31,7 @@ export {
   AppPasswordLimitError,
   BlobTooLargeError,
   ForbiddenCallError,
+  MailNotAvailableError,
   NotFoundError,
   StalwartResponseTooLargeError,
   StalwartUnavailableError,

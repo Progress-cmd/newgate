@@ -53,10 +53,32 @@ const RULES: Readonly<Record<MailScope, { using: readonly string[]; methods: rea
         'ContactCard/parse',
       ],
     },
-    // Les identités seulement ; les boîtes et messages viennent avec le webmail.
+    // Ni copie entre comptes, ni écriture d'identité, ni réponse automatique ou Sieve (D-75, D-76).
     mail: {
       using: [CAPABILITIES.core, CAPABILITIES.mail, CAPABILITIES.submission],
-      methods: ['Identity/get'],
+      methods: [
+        'Mailbox/get',
+        'Mailbox/changes',
+        'Mailbox/query',
+        'Mailbox/queryChanges',
+        'Mailbox/set',
+        'Thread/get',
+        'Thread/changes',
+        'Email/get',
+        'Email/changes',
+        'Email/query',
+        'Email/queryChanges',
+        'Email/set',
+        'Email/import',
+        'Email/parse',
+        'SearchSnippet/get',
+        'Identity/get',
+        'EmailSubmission/get',
+        'EmailSubmission/changes',
+        'EmailSubmission/query',
+        'EmailSubmission/queryChanges',
+        'EmailSubmission/set',
+      ],
     },
     security: {
       using: [CAPABILITIES.core, CAPABILITIES.stalwart],
@@ -68,6 +90,9 @@ const RULES: Readonly<Record<MailScope, { using: readonly string[]; methods: rea
 export const MAX_CALLS = 16;
 
 export type MethodCall = [string, Record<string, unknown>, string];
+
+/** Méthodes qui écrivent un objet partageable (`shareWith`). */
+const SHAREABLE = new Set(['Calendar/set', 'AddressBook/set', 'Mailbox/set']);
 
 const ACCOUNT_KEYS = ['accountId', 'fromAccountId', 'toAccountId'] as const;
 
@@ -114,9 +139,11 @@ export function guardCalls(
       if (key in rawArgs && rawArgs[key] !== accountId) {
         throw new ForbiddenCallError('autre compte');
       }
+      // Référence à un résultat précédent (RFC 8620 §3.7) : le compte ne serait connu que de Stalwart.
+      if (`#${key}` in rawArgs) throw new ForbiddenCallError('autre compte');
     }
     const args: Record<string, unknown> = { ...rawArgs, accountId };
-    if (method === 'Calendar/set' || method === 'AddressBook/set') {
+    if (SHAREABLE.has(method)) {
       if (touchesSharing(args.create) || touchesSharing(args.update)) {
         throw new ForbiddenCallError('partage');
       }

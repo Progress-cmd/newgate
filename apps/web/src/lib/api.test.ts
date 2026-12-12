@@ -243,13 +243,34 @@ describe('api client: contacts and app passwords', () => {
     const auth = fakeAuth();
     const onUnauthenticated = vi.fn();
     const api = createApiClient({ auth, fetch, onUnauthenticated });
-    await expect(api.createAppPassword('Téléphone')).rejects.toMatchObject({
+    await expect(api.createAppPassword('Téléphone', 'dav')).rejects.toMatchObject({
       status: 401,
       type: '/problems/reauthentication-required',
     });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(auth.renewals).toBe(0);
     expect(onUnauthenticated).not.toHaveBeenCalled();
+  });
+
+  it('creates an app password for a profile, and reads the mail settings or their absence', async () => {
+    const settings = {
+      imap: { host: 'dav.test', port: 993 },
+      smtp: { host: 'dav.test', port: 465 },
+      username: 'alice@acme.test',
+    };
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(json(201, { id: 'a', secret: 's', username: 'u', server: 'h' }))
+      .mockResolvedValueOnce(json(200, { settings }))
+      .mockResolvedValueOnce(json(200, { settings: null }));
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    await api.createAppPassword('Téléphone', 'mail');
+    expect(JSON.parse(fetch.mock.calls[0]?.[1]?.body as string)).toEqual({
+      label: 'Téléphone',
+      profile: 'mail',
+    });
+    expect(await api.getMailSettings()).toEqual(settings);
+    expect(await api.getMailSettings()).toBeNull();
   });
 
   it('searches the contacts with a cursor', async () => {

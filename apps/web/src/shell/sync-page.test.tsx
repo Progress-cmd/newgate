@@ -10,22 +10,29 @@ const SECRET = 'abcd-efgh-ijkl-mnop';
 const secretShown = () =>
   [...document.querySelectorAll('code')].some((code) => code.textContent === SECRET);
 
-function fakeSync(options: { reauthenticate?: boolean } = {}) {
+const MAIL_SETTINGS = {
+  imap: { host: 'dav.newgate.localhost', port: 993 },
+  smtp: { host: 'dav.newgate.localhost', port: 465 },
+  username: 'alice@newgate.localhost',
+} as const;
+
+function fakeSync(options: { reauthenticate?: boolean; mail?: boolean } = {}) {
   const passwords: AppPassword[] = [
-    { id: 'ap1', label: 'Ancien téléphone', createdAt: '2026-11-02T08:00:00Z' },
+    { id: 'ap1', label: 'Ancien téléphone', profile: 'dav', createdAt: '2026-11-02T08:00:00Z' },
   ];
   let refuse = options.reauthenticate === true;
   const api: Partial<ApiClient> = {
     getDavSettings: vi.fn(() =>
       Promise.resolve({ server: 'https://dav.newgate.localhost', username: 'u123@dav.test' }),
     ),
+    getMailSettings: vi.fn(() => Promise.resolve(options.mail === true ? MAIL_SETTINGS : null)),
     listAppPasswords: vi.fn(() => Promise.resolve([...passwords])),
-    createAppPassword: vi.fn((label: string) => {
+    createAppPassword: vi.fn((label: string, profile: 'dav' | 'mail') => {
       if (refuse) {
         refuse = false;
         return Promise.reject(new ApiError(401, '/problems/reauthentication-required'));
       }
-      passwords.push({ id: 'ap2', label, createdAt: '2026-12-09T10:00:00Z' });
+      passwords.push({ id: 'ap2', label, profile, createdAt: '2026-12-09T10:00:00Z' });
       return Promise.resolve({
         id: 'ap2',
         secret: SECRET,
@@ -110,7 +117,7 @@ describe('sync page', () => {
     renderApp({ path: '/auth/callback?code=c&state=s', api });
     expect(await screen.findByRole('heading', { level: 1, name: 'Synchronisation' })).toBeTruthy();
     await waitFor(() => {
-      expect(api.createAppPassword).toHaveBeenCalledWith('Téléphone');
+      expect(api.createAppPassword).toHaveBeenCalledWith('Téléphone', 'dav');
     });
     await waitFor(() => {
       expect(secretShown()).toBe(true);
@@ -118,11 +125,62 @@ describe('sync page', () => {
   });
 
   it('does not create anything from a pending label without the sign-in round trip', async () => {
-    rememberReauth(sessionStorage, { returnTo: '/sync', appPasswordLabel: 'Piège' }, 0);
+    rememberReauth(
+      sessionStorage,
+      { returnTo: '/sync', appPassword: { label: 'Piège', profile: 'dav' } },
+      0,
+    );
     const api = fakeSync();
     renderApp({ path: '/sync', api });
     await screen.findByText('Ancien téléphone');
     expect(api.createAppPassword).not.toHaveBeenCalled();
+  });
+
+  it('offers no mail profile nor mail settings to a user without a mail address', async () => {
+    renderApp({ path: '/sync', api: fakeSync() });
+    await screen.findByText('Ancien téléphone');
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.queryByText(/IMAP/)).toBeNull();
+  });
+
+  it('shows the mail settings and creates a mail password when chosen', async () => {
+    const user = userEvent.setup();
+    const api = fakeSync({ mail: true });
+    renderApp({ path: '/sync', api });
+    expect(await screen.findByText('alice@newgate.localhost')).toBeTruthy();
+    expect(screen.getByText('dav.newgate.localhost, port 993, SSL/TLS')).toBeTruthy();
+    expect(screen.getByText('dav.newgate.localhost, port 465, SSL/TLS')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Copier le serveur de réception' }));
+    expect(await navigator.clipboard.readText()).toBe('dav.newgate.localhost');
+
+    const group = screen.getByRole('radiogroup', { name: 'Usage du mot de passe' });
+    expect(
+      within(group).getByRole<HTMLInputElement>('radio', { name: 'Agenda et contacts' }).checked,
+    ).toBe(true);
+    await user.click(within(group).getByRole('radio', { name: 'Mail' }));
+    await user.type(screen.getByLabelText("Nom de l'appareil"), 'Téléphone');
+    await user.click(screen.getByRole('button', { name: 'Créer un mot de passe' }));
+    await waitFor(() => {
+      expect(api.createAppPassword).toHaveBeenCalledWith('Téléphone', 'mail');
+    });
+    expect(await screen.findByText('Mail · créé le 9 décembre 2026')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 3, name: 'Mail dans Thunderbird' })).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it('resumes a mail password after the sign-in, not a calendar one', async () => {
+    const user = userEvent.setup();
+    const first = renderApp({ path: '/sync', api: fakeSync({ reauthenticate: true, mail: true }) });
+    await user.click(await screen.findByRole('radio', { name: 'Mail' }));
+    await user.type(screen.getByLabelText("Nom de l'appareil"), 'Téléphone');
+    await user.click(screen.getByRole('button', { name: 'Créer un mot de passe' }));
+    await user.click(await screen.findByRole('button', { name: 'Continuer' }));
+    first.unmount();
+    const api = fakeSync({ mail: true });
+    renderApp({ path: '/auth/callback?code=c&state=s', api });
+    await waitFor(() => {
+      expect(api.createAppPassword).toHaveBeenCalledWith('Téléphone', 'mail');
+    });
   });
 
   it('revokes a password after a confirmation', async () => {

@@ -10,6 +10,7 @@ export { SEAWEEDFS_IMAGE, startS3, type TestS3 } from './s3.ts';
 export { renderStalwartPlan, type StalwartPlanValues } from './stalwart-plan.ts';
 export { createTestIssuer, type TestIssuer } from './stalwart-issuer.ts';
 export {
+  MAIL_TEST_ISSUER_URL,
   PUBLISHED_STALWART_IMAGE,
   STALWART_IMAGE,
   STALWART_TEST_DOMAIN,

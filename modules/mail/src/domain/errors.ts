@@ -64,3 +64,11 @@ export class AppPasswordLimitError extends Error {
     this.name = 'AppPasswordLimitError';
   }
 }
+
+/** L'utilisateur n'a pas d'adresse lisible, ou l'instance pas de mail : rien à ouvrir en IMAP. */
+export class MailNotAvailableError extends Error {
+  constructor() {
+    super('Aucune adresse mail pour ce compte');
+    this.name = 'MailNotAvailableError';
+  }
+}

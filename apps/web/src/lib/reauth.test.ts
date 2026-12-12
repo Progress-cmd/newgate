@@ -1,28 +1,43 @@
 import { describe, expect, it } from 'vitest';
-import { rememberReauth, takeResumedLabel, takeReturnPath } from './reauth.ts';
+import { rememberReauth, takeResumedPassword, takeReturnPath } from './reauth.ts';
 import { memoryStorage } from '../test-support.tsx';
 
 describe('reauthentication round trip', () => {
-  it('gives the return path, then the label to resume, once', () => {
+  it('gives the return path, then the password to resume, once', () => {
     const storage = memoryStorage();
-    rememberReauth(storage, { returnTo: '/sync', appPasswordLabel: 'Téléphone' }, 1_000);
+    rememberReauth(
+      storage,
+      { returnTo: '/sync', appPassword: { label: 'Téléphone', profile: 'mail' } },
+      1_000,
+    );
     expect(takeReturnPath(storage)).toBe('/sync');
-    expect(takeResumedLabel(storage, 2_000)).toBe('Téléphone');
-    expect(takeResumedLabel(storage, 2_000)).toBeNull();
+    expect(takeResumedPassword(storage, 2_000)).toEqual({
+      label: 'Téléphone',
+      profile: 'mail',
+    });
+    expect(takeResumedPassword(storage, 2_000)).toBeNull();
     expect(takeReturnPath(storage)).toBeNull();
   });
 
-  it('forgets a label older than 10 minutes', () => {
+  it('forgets a password older than 10 minutes', () => {
     const storage = memoryStorage();
-    rememberReauth(storage, { returnTo: '/sync', appPasswordLabel: 'Téléphone' }, 0);
+    rememberReauth(
+      storage,
+      { returnTo: '/sync', appPassword: { label: 'Téléphone', profile: 'mail' } },
+      0,
+    );
     takeReturnPath(storage);
-    expect(takeResumedLabel(storage, 10 * 60_000 + 1)).toBeNull();
+    expect(takeResumedPassword(storage, 10 * 60_000 + 1)).toBeNull();
   });
 
   it('resumes nothing without the return from the sign-in page', () => {
     const storage = memoryStorage();
-    rememberReauth(storage, { returnTo: '/sync', appPasswordLabel: 'Téléphone' }, 0);
-    expect(takeResumedLabel(storage, 1)).toBeNull();
+    rememberReauth(
+      storage,
+      { returnTo: '/sync', appPassword: { label: 'Téléphone', profile: 'mail' } },
+      0,
+    );
+    expect(takeResumedPassword(storage, 1)).toBeNull();
   });
 
   it('never returns to another site or a malformed path', () => {
@@ -34,6 +49,15 @@ describe('reauthentication round trip', () => {
     const storage = memoryStorage();
     storage.setItem('newgate.reauth', '{not json');
     expect(takeReturnPath(storage)).toBeNull();
-    expect(takeResumedLabel(storage, 0)).toBeNull();
+    expect(takeResumedPassword(storage, 0)).toBeNull();
+  });
+
+  it('resumes nothing for an unknown profile', () => {
+    const storage = memoryStorage();
+    storage.setItem(
+      'newgate.reauth',
+      JSON.stringify({ returnTo: '', at: 0, appPassword: { label: 'x', profile: 'jmap' } }),
+    );
+    expect(takeResumedPassword(storage, 1)).toBeNull();
   });
 });

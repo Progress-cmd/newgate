@@ -38,17 +38,19 @@ describe('createTokenIssuer', () => {
   });
 
   it('uses the full scope names of Stalwart (D-68)', async () => {
-    const scope = async (s: 'calendars' | 'contacts' | 'security') =>
+    const scope = async (s: 'calendars' | 'contacts' | 'mail' | 'security') =>
       decodeJwt(await issuer.sign(account(), [s])).scope;
     expect(await scope('contacts')).toBe('urn:ietf:params:oauth:scope:contacts');
+    expect(await scope('mail')).toBe('urn:ietf:params:oauth:scope:mail');
     expect(await scope('security')).toBe('urn:stalwart:oauth:scope:security');
   });
 
-  it('signs the three scopes together only for app-password creation (D-68)', async () => {
-    const token = await issuer.sign(account(), ['security', 'calendars', 'contacts']);
+  it('signs the four scopes together only for app-password creation (D-68, D-75)', async () => {
+    const token = await issuer.sign(account(), ['security', 'calendars', 'contacts', 'mail']);
     expect(String(decodeJwt(token).scope).split(' ').sort()).toEqual([
       'urn:ietf:params:oauth:scope:calendars',
       'urn:ietf:params:oauth:scope:contacts',
+      'urn:ietf:params:oauth:scope:mail',
       'urn:stalwart:oauth:scope:security',
     ]);
   });
@@ -57,6 +59,8 @@ describe('createTokenIssuer', () => {
     [[]],
     [['calendars', 'contacts']],
     [['security', 'calendars']],
+    [['security', 'calendars', 'contacts']],
+    [['mail', 'security']],
     [['full']],
     [['calendars', 'calendars']],
   ])('refuses the scope set %j (T17)', async (scopes) => {

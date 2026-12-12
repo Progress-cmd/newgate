@@ -175,7 +175,12 @@ describe('app passwords', () => {
     expect(list.res.statusCode).toBe(200);
     expect(list.json.items).toEqual(
       expect.arrayContaining([
-        { id: created.id, label: 'Téléphone', createdAt: expect.any(String) as string },
+        {
+          id: created.id,
+          label: 'Téléphone',
+          profile: 'dav',
+          createdAt: expect.any(String) as string,
+        },
       ]),
     );
     expect(list.res.body).not.toContain(created.secret);
@@ -240,12 +245,28 @@ describe('app passwords', () => {
     });
   });
 
+  it('offers the mail profile only to a user with a readable address (D-75)', async () => {
+    const settings = await call(bob, 'GET', '/app-passwords/mail-settings');
+    expect(settings.res.statusCode).toBe(200);
+    expect(settings.json).toEqual({ settings: null });
+    const refused = await call(bob, 'POST', '/app-passwords', {
+      json: { label: 'Courrier', profile: 'mail' },
+    });
+    expect(refused.res.statusCode).toBe(409);
+    expect(refused.json.type).toBe('/problems/mail-not-available');
+    const unknown = await call(bob, 'POST', '/app-passwords', {
+      json: { label: 'Courrier', profile: 'jmap' },
+    });
+    expect(unknown.res.statusCode).toBe(400);
+  });
+
   it('refuses every route without a token (T10)', async () => {
     for (const [method, url] of [
       ['GET', '/app-passwords'],
       ['POST', '/app-passwords'],
       ['DELETE', '/app-passwords/b'],
       ['GET', '/app-passwords/dav-settings'],
+      ['GET', '/app-passwords/mail-settings'],
     ] as const) {
       expect((await call(null, method, url)).res.statusCode).toBe(401);
     }
