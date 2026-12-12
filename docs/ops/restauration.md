@@ -177,6 +177,12 @@ Ce que la répétition ne couvre pas :
 - les propriétaires root des secrets (tout y appartient à l'utilisateur du runner) ;
 - l'extraction sélective par `--include`.
 
+## Exercices réels
+
+| Date | Cas | Résultat |
+|---|---|---|
+| 2026-12-12 | Première instance (D-81), même machine, données d'essai : sauvegarde relue depuis une autre machine, Postgres neuf, secrets et contenus restaurés | Réussi : même nombre de contenus, 0 écart, connexion et données retrouvées. Durée non relevée |
+
 ## Références
 
 - Décisions D-49 (instance personnelle), D-52 (sauvegardes et restauration), D-53 (déploiement), D-55 (supervision) ; voir aussi D-50, D-51, D-54.
