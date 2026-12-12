@@ -183,16 +183,22 @@ describe('limits', () => {
         onWorker: (worker) => {
           const terminate = worker.terminate.bind(worker);
           worker.terminate = () => {
-            late += 1;
-            // Hors de l'appel, comme un vrai événement.
-            process.nextTick(() => worker.emit('error', new Error('ERR_WORKER_OUT_OF_MEMORY')));
+            // Un worker déjà arrêté n'a plus d'écouteurs, et n'émet plus rien : l'erreur simulée
+            // arrêterait ce processus, pas une vraie.
+            if (worker.threadId !== -1) {
+              late += 1;
+              // Hors de l'appel, comme un vrai événement.
+              process.nextTick(() => worker.emit('error', new Error('ERR_WORKER_OUT_OF_MEMORY')));
+            }
             return terminate();
           };
         },
       });
       // Trop long pour le délai, trop petit pour épuiser la mémoire : le worker est encore vivant
-      // quand l'erreur arrive (Node retire les écouteurs d'un worker arrêté).
-      await sanitizer.sanitize('<p>a</p>'.repeat(20000), { cids: new Map(), remoteImages: false });
+      // quand l'erreur arrive. S'il est mort de lui-même (machine chargée), on recommence.
+      for (let i = 0; i < 5 && late === 0; i += 1) {
+        await sanitizer.sanitize('<p>a</p>'.repeat(20000), { cids: new Map(), remoteImages: false });
+      }
       await sanitizer.close();
       console.log('vivant', late);`;
     const { status, stdout, stderr } = spawnSync(
