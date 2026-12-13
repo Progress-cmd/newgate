@@ -2,7 +2,7 @@
 
 > Phase 2.3 (Collabora, hôte WOPI dans `modules/drive`, page d'édition d'`apps/web`). Décisions D-27, D-46, D-47, D-51, D-84 à D-87. Conception : `docs/notes/cadrage-2.3-office.md`. Modèle rédigé avant le code de l'hôte WOPI. Les tâches sont celles de `docs/plans/2026-12-13-phase-2.3-office.md`. Mise à jour : 2026-12-13 (tâche 4 : pile de développement, corrections de la revue 1 `securite`).
 
-Les parades des tâches 4 et 5 sont en place et vérifiées. Celles des tâches 6 à 12 sont **prévues**, pas encore écrites.
+Les parades des tâches 4 à 6 sont en place et vérifiées. Celles des tâches 7 à 12 sont **prévues**, pas encore écrites.
 
 ## Ce qu'on protège
 
@@ -92,6 +92,8 @@ Collabora ouvre par défaut la conversion de documents, les mesures, l'administr
 | Calcul sans fin dans un document | Conteneur plafonné en processeurs (4 en dev). | Tâche 4 : `office.test.ts`. Tâche 10 |
 | Enregistrements en boucle, quota dépassé | Transferts comptés dans le sémaphore de D-51, quota vérifié et réservé avant l'écriture, 30 versions par fichier. | Tâches 6 et 7 |
 | Enregistrement vide, tronqué ou tardif | Nouveau contenu entier dans S3 avant le remplacement ; taille vérifiée ; verrou revérifié dans la transaction finale. | Tâche 6 |
+| Enregistrement lent, terminé après un plus récent sous le même verrou | Numéro croissant pris par chaque enregistrement et gardé sur le fichier ; un enregistrement dépassé est refusé. | Tâche 6 |
+| Jeton volé qui garde le fichier verrouillé | Le propriétaire ne peut alors ni le mettre à la corbeille ni en restaurer une version, 8 h au plus. Risque résiduel : seule la révocation par l'administrateur le débloque avant. | Tâche 7 : `core admin office revoke` |
 
 ## Collabora compromis
 
