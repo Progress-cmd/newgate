@@ -204,7 +204,7 @@ Définis dans `.claude/agents/` (utilisables par Claude Code). Chacun a un rôle
 | **0. Fondations** | Monorepo, CI, Docker Compose de dev (Postgres, Valkey, S3, Keycloak, Caddy), module tenants/utilisateurs/droits, shell web + design system, observabilité, sauvegardes | Je me connecte en SSO, je vois le shell vide, la CI est verte, les tests d'isolation passent |
 | **1. Drive + Docs** | Fichiers (upload, dossiers, partage, corbeille, versions, aperçus, antivirus), Docs natifs (BlockNote + Yjs), édition Office via WOPI + Collabora | Je range et co-édite mes propres documents dans NewGate |
 | **2. Mail + Agenda + Contacts** | Stalwart, webmail JMAP, agenda, carnet d'adresses, domaines par tenant, import M365/IMAP | J'utilise NewGate comme boîte mail principale |
-| **3. Visio + Chat** | LiveKit, salles, invitations depuis l'agenda, chat natif, notifications | Je fais mes réunions dans NewGate |
+| **3. Visio + Chat** (retirée de la feuille de route, D-83) | LiveKit, salles, invitations depuis l'agenda, chat natif, notifications | Je fais mes réunions dans NewGate |
 | **4. Transverse** | Recherche unifiée, assistant IA, console d'admin, facturation, import M365 complet, applis mobiles (PWA d'abord) | Une petite équipe pilote utilise NewGate au quotidien |
 | **5. Durcissement** | HA, multi-région, pentest, conformité, tableur/présentations natifs | Ouverture commerciale |
 

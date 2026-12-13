@@ -1,8 +1,8 @@
 # NewGate : mémoire projet
 
-Suite collaborative open source, alternative à Microsoft 365 (mail, agenda, contacts, drive, documents, tableur, présentations, visio, chat). **Version cloud (SaaS multi-tenant, freemium) d'abord**, auto-hébergement libre. Licence AGPL-3.0. Développeur unique (Francis), assisté d'agents IA. « NewGate » est un nom de code (D-25).
+Suite collaborative open source, alternative à Microsoft 365 (mail, agenda, contacts, drive, documents, tableur, présentations ; chat et visio retirés de la feuille de route, D-83). **Version cloud (SaaS multi-tenant, freemium) d'abord**, auto-hébergement libre. Licence AGPL-3.0. Développeur unique (Francis), assisté d'agents IA. « NewGate » est un nom de code (D-25).
 
-Stack : TypeScript 6.0 partout (Node ≥ 22.22, cible 24, pnpm, Turborepo, React+Vite, Fastify, Drizzle), PostgreSQL+RLS, Valkey, S3 (SeaweedFS), Keycloak ; puis Collabora (WOPI), Stalwart (JMAP), Matrix, LiveKit.
+Stack : TypeScript 6.0 partout (Node ≥ 22.22, cible 24, pnpm, Turborepo, React+Vite, Fastify, Drizzle), PostgreSQL+RLS, Valkey, S3 (SeaweedFS), Keycloak ; puis Collabora (WOPI), Stalwart (JMAP).
 
 ## À lire en début de session
 1. `docs/notes/journal.md` : où on en est, ce qui reste à faire.
@@ -19,7 +19,7 @@ Stack : TypeScript 6.0 partout (Node ≥ 22.22, cible 24, pnpm, Turborepo, React
 - **Deux priorités qui priment sur le reste : compatibilité et sécurité** (D-27). Chaque fonctionnalité a des critères d'acceptation de compatibilité (formats Office/Google, clients Outlook/Thunderbird/mobiles) et de sécurité.
 - **Modules distincts sur socle commun** (D-26) : un paquet, un schéma Postgres, un rôle `ng_<module>` et un pool par module ; API asynchrone à données sérialisables ; aucune transaction entre modules.
 - Les fichiers Word/Excel/PowerPoint restent dans leur format, édités via WOPI ; BlockNote ne sert qu'aux « pages » (D-28).
-- **Assembler, unifier, remplacer** : ne pas réécrire ce qui existe en mieux (SMTP/IMAP → Stalwart, rendu Office → Collabora via WOPI, SFU → LiveKit, IdP → Keycloak). La valeur de NewGate est l'expérience unifiée.
+- **Assembler, unifier, remplacer** : ne pas réécrire ce qui existe en mieux (SMTP/IMAP → Stalwart, rendu Office → Collabora via WOPI, IdP → Keycloak). La valeur de NewGate est l'expérience unifiée.
 - **Standards ouverts** à chaque frontière (OIDC, SCIM, JMAP, IMAP/SMTP, CalDAV/CardDAV, WebDAV, WOPI, ODF/OOXML, WebRTC).
 - Un module n'importe que l'`index.ts` d'un autre module ; jamais les tables d'un autre module.
 - **Multi-tenant** : `tenant_id` partout, RLS PostgreSQL **forcée** (`NULLIF(current_setting('app.tenant_id', true), '')::uuid`), tests d'isolation sur chaque endpoint.
