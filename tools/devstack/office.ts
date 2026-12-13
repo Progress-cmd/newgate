@@ -36,8 +36,9 @@ export const COLLABORA_PARAMS: readonly string[] = [
   '--o:fetch_update_check=0',
   '--o:zotero.enable=false',
   '--o:document_signing.enable=false',
-  // Dès `error`, un refus de l'hôte WOPI écrit l'adresse de la demande, jeton compris, puis le nom du
-  // fichier. Un navigateur peut demander un autre niveau, jusqu'à cette borne (`notice` par défaut).
+  // Dès `error`, un refus de l'hôte WOPI écrit l'adresse de la demande, jeton compris ; dès `warning`,
+  // le nom du fichier aussi. Un navigateur peut demander un autre niveau, jusqu'à cette borne
+  // (`notice` par défaut).
   '--o:logging.level=fatal',
   '--o:logging.most_verbose_level_settable_from_client=fatal',
   // Au démarrage, aucun document n'est ouvert : les erreurs restent lisibles. `trace` par défaut.

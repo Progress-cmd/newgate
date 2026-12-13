@@ -137,7 +137,7 @@ export async function replaceContent(
   nodeId: string,
   next: { blobId: string; sizeBytes: number; authorId: string; saveSeq?: string },
   opts: { archive: boolean },
-): Promise<{ orphanBlobIds: string[] }> {
+): Promise<{ orphanBlobIds: string[]; at: Date }> {
   const current = await tx.execute<{ blobId: string }>(sql`
     select blob_id as "blobId" from drive.nodes
      where node_id = ${nodeId}::uuid and kind = 'file' for update`);
@@ -151,12 +151,15 @@ export async function replaceContent(
              coalesce(content_author_id, owner_id), coalesce(content_at, created_at)
         from drive.nodes where tenant_id = ${tenantId} and node_id = ${nodeId}::uuid`);
   }
-  await tx.execute(sql`
+  const updated = await tx.execute<{ at: string | Date }>(sql`
     update drive.nodes
        set blob_id = ${next.blobId}, size_bytes = ${next.sizeBytes},
            content_author_id = ${next.authorId}, content_at = clock_timestamp(), updated_at = now(),
            save_seq = coalesce(${next.saveSeq ?? null}::bigint, nextval('drive.save_order'))
-     where node_id = ${nodeId}::uuid`);
+     where node_id = ${nodeId}::uuid
+    returning content_at as at`);
+  const at = updated.rows[0]?.at;
+  if (at === undefined) throw new Error('fichier disparu au remplacement de son contenu');
   const dropped = await tx.execute<{ blobId: string }>(sql`
     delete from drive.versions where version_id in (
       select version_id from (
@@ -168,5 +171,5 @@ export async function replaceContent(
     returning blob_id as "blobId"`);
   const released = await releaseBlobs(tx, [old, ...dropped.rows.map((r) => r.blobId)]);
   await forget(tx, released.bytes);
-  return { orphanBlobIds: released.blobIds };
+  return { orphanBlobIds: released.blobIds, at: new Date(at) };
 }

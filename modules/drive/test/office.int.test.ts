@@ -497,7 +497,8 @@ describe('saving', () => {
     const contents = [docx(50), docx(60), docx(70)];
     for (const c of contents) {
       const result = await save(s, 'L1', c);
-      expect(result).toEqual({ ok: true, blobId: (await office.info(s)).blobId });
+      const { blobId, at } = await office.info(s);
+      expect(result).toEqual({ ok: true, blobId, at });
     }
     expect((await bytesOf(t, actor, nodeId)).equals(contents[2] ?? original)).toBe(true);
     const list = await versionsOf(t, actor, nodeId);

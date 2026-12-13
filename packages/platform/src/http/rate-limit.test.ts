@@ -2,7 +2,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { registerProblemHandling } from './problem.ts';
-import { registerRateLimit, userRateLimit } from './rate-limit.ts';
+import { keyedRateLimit, registerRateLimit, userRateLimit } from './rate-limit.ts';
 import type { AccessTokenClaims } from './token.ts';
 
 let app: FastifyInstance | undefined;
@@ -114,6 +114,25 @@ describe('per-user rate limit', () => {
     expect(third.statusCode).toBe(429);
     expect(third.json()).toMatchObject({ type: '/problems/rate-limited' });
     expect((await as('bob')).statusCode).toBe(200);
+  });
+});
+
+describe('rate limit by a key of the caller', () => {
+  it('counts each key apart, on routes out of the per-IP limit', async () => {
+    const target = await build([], 1);
+    const limit = keyedRateLimit(target, { name: 'session', perMinute: 2 });
+    target.get('/s/:key', { config: { rateLimit: false } }, async (request) => {
+      await limit(request, (request.params as { key: string }).key);
+      return {};
+    });
+    const statuses: number[] = [];
+    for (const key of ['a', 'a', 'a', 'b']) {
+      statuses.push((await get(target, `/s/${key}`)).statusCode);
+    }
+    expect(statuses).toEqual([200, 200, 429, 200]);
+    const refused = await get(target, '/s/a');
+    expect(Number(refused.headers['retry-after'])).toBeGreaterThan(0);
+    expect(refused.json()).toMatchObject({ type: '/problems/rate-limited' });
   });
 });
 

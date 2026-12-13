@@ -5,7 +5,7 @@
 import { PassThrough, Readable } from 'node:stream';
 import type {} from '@fastify/swagger'; // champs OpenAPI des schémas de route
 import type { IdentityApi } from '@newgate/module-identity';
-import { type AnyFastifyInstance, ProblemError } from '@newgate/platform/http';
+import { type AnyFastifyInstance, keyedRateLimit, ProblemError } from '@newgate/platform/http';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { LockResult, OfficeApi, OfficeSession } from '../application/office.ts';
 import {
@@ -36,12 +36,16 @@ export interface WopiLimits {
   startTimeoutMs: number;
   /** Débit minimal d'une lecture (D-51). */
   minimumRate: { bytes: number; windowMs: number };
+  /** Demandes d'une session d'édition par minute, toutes opérations confondues. */
+  perTokenPerMinute: number;
 }
 
 export const DEFAULT_WOPI_LIMITS: WopiLimits = {
   receiveTimeoutMs: 10 * 60_000,
   startTimeoutMs: 25_000,
   minimumRate: { bytes: 64 * 1024, windowMs: 60_000 },
+  // Très au-dessus d'une édition ; le validateur de Microsoft en demande entre 450 et 600.
+  perTokenPerMinute: 600,
 };
 
 const header = (request: FastifyRequest, name: string): string => {
@@ -51,6 +55,9 @@ const header = (request: FastifyRequest, name: string): string => {
 
 const refuse = (status: number, slug: string, title: string, headers?: Record<string, string>) =>
   new ProblemError({ status, slug, title, ...(headers === undefined ? {} : { headers }) });
+
+const lockMismatch = (currentLock: string) =>
+  refuse(409, 'lock-mismatch', 'Verrou différent', { 'x-wopi-lock': currentLock });
 
 /** Le jeton de l'adresse, s'il est seul et si `Authorization` ne dit pas autre chose ; null sinon. */
 function tokenOf(request: FastifyRequest): string | null {
@@ -85,6 +92,9 @@ export function registerWopiRoutes(
       app.log.warn({ reason: message }, 'clés de preuve de l’éditeur illisibles');
     },
   });
+  // Toutes les demandes viennent de l'adresse de Collabora : une limite par IP serait commune à toutes
+  // les sessions, et des jetons inventés suffiraient à les bloquer.
+  const perSession = keyedRateLimit(app, { name: 'wopi', perMinute: limits.perTokenPerMinute });
   const sessions = new WeakMap<FastifyRequest, OfficeSession>();
 
   const sessionOf = (request: FastifyRequest): OfficeSession => {
@@ -114,9 +124,7 @@ export function registerWopiRoutes(
 
   /** 200 avec la version du contenu, ou 409 avec le verrou en place. */
   async function answer(s: OfficeSession, reply: FastifyReply, result: LockResult) {
-    if (!result.ok) {
-      throw refuse(409, 'lock-mismatch', 'Verrou différent', { 'x-wopi-lock': result.currentLock });
-    }
+    if (!result.ok) throw lockMismatch(result.currentLock);
     const { blobId } = await office.info(s);
     return reply.status(200).header('x-wopi-itemversion', blobId).send();
   }
@@ -239,6 +247,7 @@ export function registerWopiRoutes(
     };
   }
 
+  /** Contenu écrit : la réponse ne relit pas la base, dont une panne ferait croire à un échec. */
   async function putFile(request: FastifyRequest, reply: FastifyReply) {
     const s = sessionOf(request);
     if (header(request, 'x-wopi-override') !== 'PUT') {
@@ -254,7 +263,11 @@ export function registerWopiRoutes(
       return await run(s, async () => {
         const lockId = header(request, 'x-wopi-lock');
         const result = await office.save(s, lockId, received.body, size, received.signal);
-        return answer(s, reply, result);
+        if (!result.ok) throw lockMismatch(result.currentLock);
+        return reply
+          .status(200)
+          .header('x-wopi-itemversion', result.blobId)
+          .send({ LastModifiedTime: result.at });
       });
     } catch (error) {
       if (received.isLate()) throw refuse(408, 'transfer-too-slow', 'Transfert trop lent');
@@ -296,11 +309,24 @@ export function registerWopiRoutes(
         const { fileId } = request.params as { fileId: string };
         const session = await office.resolve(token, fileId);
         if (session === null) throw toProblem(new NotFoundError());
+        // Après `resolve` : un jeton inconnu ne crée aucun compteur.
+        await perSession(request, session.tokenHash);
         sessions.set(request, session);
       });
 
+      // Collabora ne journalise presque plus rien (docs/securite/office.md) : le motif se lit ici.
+      scope.addHook('onError', async (request, _reply, error) => {
+        if (!(error instanceof ProblemError)) return;
+        const { status, slug } = error;
+        request.log.info({ status, slug }, 'demande WOPI refusée');
+      });
+
       // Pas de HEAD automatique : la signature ne couvre pas la méthode.
-      const options = { exposeHeadRoute: false, schema: { hide: true } } as const;
+      const options = {
+        exposeHeadRoute: false,
+        schema: { hide: true },
+        config: { rateLimit: false },
+      } as const;
       scope.get('/:fileId', options, checkFileInfo);
       scope.get('/:fileId/contents', options, getFile);
       scope.post('/:fileId', options, lockOperation);

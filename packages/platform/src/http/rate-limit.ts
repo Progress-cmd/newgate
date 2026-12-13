@@ -66,6 +66,28 @@ function userKey(request: FastifyRequest): string {
 }
 
 /**
+ * Limite par clé, à appeler quand l'appelant est reconnu : la clé vient d'une donnée vérifiée, sinon
+ * n'importe qui remplirait la mémoire ou prendrait la part d'un autre. `name` sépare les compteurs.
+ * Requiert `registerRateLimit`.
+ */
+export function keyedRateLimit(
+  app: AnyFastifyInstance,
+  opts: { name: string; perMinute: number },
+): (request: FastifyRequest, key: string) => Promise<void> {
+  const keys = new WeakMap<FastifyRequest, string>();
+  const check = app.createRateLimit({
+    max: opts.perMinute,
+    timeWindow: MINUTE,
+    keyGenerator: (request) => `${opts.name}:${keys.get(request) ?? ''}`,
+  });
+  return async (request, key) => {
+    keys.set(request, key);
+    const result = await check(request);
+    if (!result.isAllowed && result.isExceeded) throw rateLimited(result.ttlInSeconds);
+  };
+}
+
+/**
  * Limite par utilisateur, à placer en `preHandler` d'une route authentifiée. `name` sépare les
  * compteurs de deux routes limitées pour le même utilisateur. Requiert `registerRateLimit`.
  */

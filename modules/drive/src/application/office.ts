@@ -64,6 +64,10 @@ export interface OfficeSession {
 /** `currentLock` : verrou en place, vide s'il n'y en a pas. */
 export type LockResult = { ok: true } | { ok: false; currentLock: string };
 
+/** Contenu écrit et sa date (celle que rend `info`), ou verrou en place. */
+export type SaveResult =
+  { ok: true; blobId: string; at: string } | { ok: false; currentLock: string };
+
 export interface OfficeFile {
   name: string;
   sizeBytes: number;
@@ -116,7 +120,7 @@ export interface OfficeApi {
     body: ReadableStream<Uint8Array>,
     size: number,
     signal?: AbortSignal,
-  ): Promise<LockResult & { blobId?: string }>;
+  ): Promise<SaveResult>;
 }
 
 export interface OfficeRevocation {
@@ -477,7 +481,7 @@ export function createOfficeModule(
           });
           await uploads.release(tx, size, true);
           const archive = effect === 'archive';
-          const { orphanBlobIds } = await versions.replaceContent(
+          const { orphanBlobIds, at } = await versions.replaceContent(
             tx,
             id,
             node.nodeId,
@@ -487,7 +491,7 @@ export function createOfficeModule(
           await discardLater(tx, orphanBlobIds);
           await editing.recordWrite(tx, hashOf(s), { blobId, archived: archive });
           if (held !== null) await editing.markLockArchived(tx, node.nodeId);
-          return { ok: true as const, blobId };
+          return { ok: true as const, blobId, at: at.toISOString() };
         });
         if (!result.ok) await abandon(id, uploadId, blobId);
         return result;

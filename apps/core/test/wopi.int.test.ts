@@ -21,7 +21,7 @@ import type { FastifyInstance, InjectOptions } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildCoreApp, type CoreLimits } from '../src/app.ts';
+import { buildCoreApp, type CoreLimits, DEFAULT_CORE_LIMITS } from '../src/app.ts';
 import { composeModules, type CoreModules } from '../src/modules.ts';
 
 const ISSUER = 'https://issuer.test/realms/newgate';
@@ -43,6 +43,14 @@ let transactions = 0;
 const writtenKeys = new Set<string>();
 /** Écritures S3 retenues tant que cette promesse n'est pas tenue. */
 let gate: { opened: Promise<void>; open: () => void; reached: () => void } | null = null;
+/** Pannes provoquées, remises à zéro avant chaque test. */
+const faults = {
+  /** S3 refuse les lectures et les écritures, ou coupe une lecture commencée. */
+  storage: null as 'refuse' | 'cut' | null,
+  /** Transactions du drive encore servies après une écriture S3 ; au-delà, la base est en panne. */
+  driveAfterPut: null as number | null,
+  driveLeft: null as number | null,
+};
 
 // --- Éditeur fictif : ses clés de preuve, et une découverte dont les lectures sont comptées. ---
 
@@ -112,6 +120,10 @@ beforeAll(async () => {
       ...db,
       withTenant: (tenantId, fn) => {
         transactions += 1;
+        if (module === 'drive' && faults.driveLeft !== null) {
+          if (faults.driveLeft === 0) return Promise.reject(new Error('base injoignable'));
+          faults.driveLeft -= 1;
+        }
         return db.withTenant(tenantId, fn);
       },
     };
@@ -122,8 +134,26 @@ beforeAll(async () => {
       put: async (key, body, size) => {
         gate?.reached();
         await gate?.opened;
+        if (faults.storage !== null) throw new Error(`S3 injoignable : ${key}`);
         writtenKeys.add(key);
-        return storage.put(key, body, size);
+        const stored = await storage.put(key, body, size);
+        faults.driveLeft = faults.driveAfterPut;
+        return stored;
+      },
+      get: async (key, range) => {
+        if (faults.storage === 'refuse') throw new Error(`S3 injoignable : ${key}`);
+        const object = await storage.get(key, range);
+        if (faults.storage === null) return object;
+        await object.body.cancel();
+        const body = new ReadableStream<Uint8Array>({
+          start: (controller) => {
+            controller.enqueue(new Uint8Array(10));
+          },
+          pull: (controller) => {
+            controller.error(new Error(`S3 coupé : ${key}`));
+          },
+        });
+        return { ...object, body };
       },
     },
     maxUploadBytes: 2 ** 30,
@@ -159,6 +189,7 @@ beforeEach(() => {
   discovery.cached = discovery.published;
   discovery.reads = 0;
   gate = null;
+  Object.assign(faults, { storage: null, driveAfterPut: null, driveLeft: null });
 });
 
 // --- API de l'appli, comme dans drive.int.test.ts. ---
@@ -493,6 +524,31 @@ describe('WOPI operations', () => {
     }
   });
 
+  it('tells the date of the saved content, as CheckFileInfo does', async () => {
+    const file = await open();
+    const before = (await wopi(file, INFO)).json<{ LastModifiedTime: string }>();
+    await wopi(file, operation('LOCK', 'L'));
+    const saved = await wopi(file, put('L', docx()));
+    const { LastModifiedTime } = (await wopi(file, INFO)).json<{ LastModifiedTime: string }>();
+    expect(LastModifiedTime).not.toBe(before.LastModifiedTime);
+    expect(saved.headers['content-type']).toMatch(/^application\/json/);
+    expect(saved.json()).toEqual({ LastModifiedTime });
+  });
+
+  it('answers 200 to a save already written, even if the database then fails', async () => {
+    const file = await open();
+    await wopi(file, operation('LOCK', 'L'));
+    const bytes = docx();
+    // La dernière transaction de l'enregistrement passe ; toute lecture suivante échoue.
+    faults.driveAfterPut = 1;
+    const saved = await wopi(file, put('L', bytes));
+    expect(faults.driveLeft).toBe(0);
+    Object.assign(faults, { driveAfterPut: null, driveLeft: null });
+    expect((await wopi(file, GET)).rawPayload.equals(bytes)).toBe(true);
+    const { Version } = (await wopi(file, INFO)).json<{ Version: string }>();
+    expect([saved.statusCode, saved.headers['x-wopi-itemversion']]).toEqual([200, Version]);
+  });
+
   it('answers 409 and the lock in place to another one', async () => {
     const file = await open();
     const conflicts = async (held: string, calls: WopiCall[]) => {
@@ -780,6 +836,96 @@ describe('what /wopi refuses', () => {
     }
   });
 
+  it('lets unknown tokens, even signed, take nothing from the other sessions', async () => {
+    // Toutes ces demandes viennent de la même adresse : celle de Collabora.
+    const target = await build(DEFAULT_CORE_LIMITS);
+    try {
+      const file = await open();
+      await wopi(file, operation('LOCK', 'L'), { target });
+      const statuses = new Map<number, number>();
+      for (let i = 0; i <= DEFAULT_CORE_LIMITS.perIpPerMinute; i += 1) {
+        const token = `${alice.tenant}.${randomBytes(32).toString('base64url')}`;
+        const { statusCode } = await wopi({ nodeId: file.nodeId, token }, INFO, { target });
+        statuses.set(statusCode, (statuses.get(statusCode) ?? 0) + 1);
+      }
+      expect([...statuses.keys()]).toEqual([404]);
+      expect((await wopi(file, put('L', docx()), { target })).statusCode).toBe(200);
+    } finally {
+      await target.close();
+    }
+  }, 60_000);
+
+  it('limits each session apart, on all its operations', async () => {
+    const target = await build({ ...RELAXED, wopi: { perTokenPerMinute: 3 } });
+    try {
+      const file = await open();
+      const other = { nodeId: file.nodeId, token: await tokenFor(alice, file.nodeId) };
+      // Un autre fichier et un jeton refusé ne comptent pas pour la session.
+      expect((await wopi({ ...file, nodeId: newId() }, INFO, { target })).statusCode).toBe(404);
+      for (const call of [INFO, operation('LOCK', 'L'), GET]) {
+        expect((await wopi(file, call, { target })).statusCode).toBe(200);
+      }
+      for (const [name, call] of everyOperation()) {
+        const res = await wopi(file, call, { target });
+        expect([name, res.statusCode]).toEqual([name, 429]);
+        expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+      }
+      expect((await wopi(other, INFO, { target })).statusCode).toBe(200);
+      expect((await wopi(await open(carol), INFO, { target })).statusCode).toBe(200);
+    } finally {
+      await target.close();
+    }
+  });
+
+  it('writes the reason of a refusal in the logs, since the editor no longer does', async () => {
+    const file = await open();
+    await wopi(file, operation('LOCK', 'L'));
+    logLines.length = 0;
+    await wopi(file, put('autre', docx()));
+    await wopi(file, put('L', Buffer.from('pas un document')));
+    await wopi(file, operation('PUT_RELATIVE'));
+    await wopi({ ...file, nodeId: newId() }, INFO);
+    await wopi(file, INFO);
+    const refusals = logLines
+      .map((line) => JSON.parse(line) as { msg: string; slug?: string; status?: number })
+      .filter(({ msg }) => msg === 'demande WOPI refusée');
+    expect(refusals.map(({ status, slug }) => [status, slug])).toEqual([
+      [409, 'lock-mismatch'],
+      [422, 'not-editable'],
+      [501, 'not-implemented'],
+      [404, 'not-found'],
+    ]);
+  });
+
+  it.each([
+    ['refuse', GET],
+    ['refuse', put('L', docx())],
+    ['cut', GET],
+  ] as const)('keeps tokens and names out of the logs when S3 fails (%s)', async (fault, call) => {
+    const file = await open();
+    await wopi(file, operation('LOCK', 'L'));
+    logLines.length = 0;
+    faults.storage = fault;
+    // Coupée en cours d'envoi, la réponse n'arrive pas entière : le client voit une erreur.
+    const res = await wopi(file, call).catch(() => null);
+    if (fault === 'refuse') expect(res?.statusCode).toBe(500);
+    await vi.waitFor(() => {
+      expect(logLines.join('\n')).toContain(`/wopi/files/${file.nodeId}/contents`);
+    });
+    expectNoSecret(file);
+    faults.storage = null;
+    expect((await wopi(file, GET)).rawPayload.equals(file.bytes)).toBe(true);
+    await expectClean(alice.tenant);
+  });
+
+  function expectNoSecret(file: Opened): void {
+    const logs = logLines.join('\n');
+    const hash = createHash('sha256').update(file.token).digest('hex');
+    for (const secret of [file.token, file.token.split('.')[1] ?? '', hash, file.name, 'secret-']) {
+      expect(logs.includes(secret), 'secret dans le journal').toBe(false);
+    }
+  }
+
   it('keeps tokens and names out of the logs, at the trace level', async () => {
     const file = await open();
     for (const [, call] of everyOperation()) await wopi(file, call);
@@ -789,12 +935,8 @@ describe('what /wopi refuses', () => {
     discovery.published = null;
     discovery.cached = null;
     await wopi(file, INFO, { key: stranger.privateKey });
-    const logs = logLines.join('\n');
-    expect(logs).toContain(`/wopi/files/${file.nodeId}/contents`);
-    const hash = createHash('sha256').update(file.token).digest('hex');
-    for (const secret of [file.token, file.token.split('.')[1] ?? '', hash, file.name, 'secret-']) {
-      expect(logs).not.toContain(secret);
-    }
+    expect(logLines.join('\n')).toContain(`/wopi/files/${file.nodeId}/contents`);
+    expectNoSecret(file);
   });
 });
 
