@@ -406,3 +406,45 @@ describe('other rendered files', () => {
     expect(files['realm-newgate.json']).not.toContain('__NEWGATE_');
   });
 });
+
+describe('mail client configuration (D-74, D-82)', () => {
+  const render = (mail: Record<string, unknown>) => {
+    const out = renderStack(
+      parseInstance(exampleMailInstance(mail)),
+      { commit: COMMIT, digests: DIGESTS },
+      '2026-12-08',
+      loadTemplates(),
+    );
+    const { services } = parse(out['compose.yaml']) as typeof compose;
+    return { readme: out['README.md'], labels: services.stalwart?.labels ?? {} };
+  };
+  const domains = { primary: 'example.org', secondary: ['ancien.example'] };
+
+  it('routes only the two configuration paths, on the autoconfig host of every mail domain', () => {
+    expect(render({ domains }).labels).toMatchObject({
+      'traefik.http.routers.newgate-autoconfig.rule':
+        '(Host(`autoconfig.example.org`) || Host(`autoconfig.ancien.example`)) && (Path(`/mail/config-v1.1.xml`) || Path(`/.well-known/autoconfig/mail/config-v1.1.xml`))',
+      'traefik.http.routers.newgate-autoconfig.entrypoints': 'private',
+      'traefik.http.routers.newgate-autoconfig.tls': 'true',
+      'traefik.http.routers.newgate-autoconfig.tls.options': 'tls13@file',
+      'traefik.http.routers.newgate-autoconfig.middlewares': 'newgate-autoconfig-hsts@docker',
+      'traefik.http.services.newgate-autoconfig.loadbalancer.server.port': '8080',
+    });
+  });
+
+  it('keeps the address, sent in the URL by the client, out of the access logs', () => {
+    expect(render({ domains }).labels).toMatchObject({
+      'traefik.http.routers.newgate-autoconfig.observability.accessLogs': 'false',
+    });
+  });
+
+  it('names the hosts the certificate must cover in the README', () => {
+    expect(render({ domains }).readme).toContain(
+      '`autoconfig.example.org`, `autoconfig.ancien.example`',
+    );
+  });
+
+  it('leaves an instance without mail unchanged', () => {
+    expect(Object.values(files).join('\n')).not.toContain('autoconfig');
+  });
+});

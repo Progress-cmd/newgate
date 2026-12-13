@@ -7,12 +7,11 @@ export interface DomainZone {
 }
 
 /**
- * Noms que Stalwart propose et que NewGate n'ouvre pas : JMAP (jamais public, D-60), POP3, et les
- * adresses en HTTPS lues depuis Internet (MTA-STS, autoconfiguration) : seul le port 25 y est ouvert
- * (D-82).
+ * Lignes de Stalwart qui ne sont pas reprises. Services que NewGate n'ouvre pas : JMAP (jamais public,
+ * D-60), POP3, Outlook, et MTA-STS, lu en HTTPS depuis Internet où seul le port 25 est ouvert (D-82).
+ * `autoconfig` est réécrit plus bas, vers l'hôte privé que les clients joignent.
  */
-const NOT_OPENED =
-  /^(_jmap\._tcp|_pop3s\._tcp|_?mta-sts|autoconfig|autodiscover|_?ua-auto-config)\./;
+const NOT_KEPT = /^(_jmap\._tcp|_pop3s\._tcp|_?mta-sts|autoconfig|autodiscover|_?ua-auto-config)\./;
 
 /** Enregistrements d'un fichier de zone ; une valeur entre parenthèses tient sur plusieurs lignes. */
 function splitRecords(zone: string): string[] {
@@ -60,10 +59,12 @@ export function mailDns(
       '',
       `; ${domain}`,
       ...records
-        .filter((r) => !NOT_OPENED.test(r))
+        .filter((r) => !NOT_KEPT.test(r))
         .map((r) =>
           r.startsWith('_dmarc.') ? r.replace(/\bp=(reject|quarantine)\b/, 'p=none') : r,
         ),
+      '; Réglages trouvés seuls par Thunderbird, en réseau privé ; nom à couvrir par le certificat HTTPS.',
+      `autoconfig.${domain}. IN CNAME ${technical}.`,
     );
   }
   lines.push(

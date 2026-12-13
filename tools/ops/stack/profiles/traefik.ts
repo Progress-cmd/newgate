@@ -1,9 +1,11 @@
 // Profil d'exposition `traefik` : derrière un Traefik existant, sur le réseau externe de l'instance.
 // Tous les routeurs sont sur l'entrée de l'instance, en TLS 1.3 avec HSTS. Sur l'hôte auth, seul le
 // realm newgate et ses ressources sont routés : /admin et /realms/master donnent 404 (Traefik). Sur
-// l'hôte dav, seule la liste blanche DAV atteint Stalwart (D-63, D-70).
-import { DAV_PATHS } from '../../../devstack/stalwart.ts';
+// l'hôte dav, seule la liste blanche DAV atteint Stalwart (D-63, D-70) ; sur les hôtes autoconfig,
+// seule la configuration des clients de mail (D-74).
+import { AUTOCONFIG_PATHS, DAV_PATHS } from '../../../devstack/stalwart.ts';
 import type { Instance, MailEntrypoint } from '../../instance.ts';
+import { autoconfigHosts } from '../mail-addresses.ts';
 
 export type RoutedService = 'core' | 'web' | 'keycloak' | 'stalwart';
 
@@ -77,6 +79,26 @@ function mailRouters(instance: Instance): Record<string, string> {
   );
 }
 
+/**
+ * Réglages que Thunderbird lit seul (D-74), sur `autoconfig.<domaine>` pour chaque domaine de mail. En
+ * réseau privé comme IMAP et l'envoi (D-82). L'adresse de l'utilisateur est dans l'URL : pas de
+ * journal d'accès.
+ */
+function autoconfigRouter(instance: Instance): Record<string, string> {
+  if (instance.mail === undefined) return {};
+  const hosts = autoconfigHosts(instance).map((h) => `Host(\`${h}\`)`);
+  const paths = AUTOCONFIG_PATHS.map((p) => `Path(\`${p}\`)`);
+  return {
+    ...router(
+      instance,
+      'newgate-autoconfig',
+      `(${hosts.join(' || ')}) && (${paths.join(' || ')})`,
+      8080,
+    ),
+    'traefik.http.routers.newgate-autoconfig.observability.accessLogs': 'false',
+  };
+}
+
 export function traefikLabels(instance: Instance): Record<RoutedService, Record<string, string>> {
   const app = `Host(\`${instance.hosts.app}\`)`;
   const auth = `Host(\`${instance.hosts.auth}\`)`;
@@ -124,6 +146,7 @@ export function traefikLabels(instance: Instance): Record<RoutedService, Record<
     ),
     stalwart: {
       ...mailRouters(instance),
+      ...autoconfigRouter(instance),
       ...router(instance, 'newgate-dav', `${dav} && (${davPaths})`, 8080, ['newgate-dav-limit']),
       ...bodyLimit('newgate-dav-limit'),
       // Découverte RFC 6764 depuis l'hôte de l'appli : renvoyée (301) vers l'hôte dav.

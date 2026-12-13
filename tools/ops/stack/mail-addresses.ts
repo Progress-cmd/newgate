@@ -20,3 +20,8 @@ export function renderMailAddresses(instance: Instance): string {
 export function mailDomains(instance: Instance): string[] {
   return instance.mail ? [instance.mail.domains.primary, ...instance.mail.domains.secondary] : [];
 }
+
+/** Hôtes où les clients de mail cherchent leurs réglages, un par domaine (D-74). */
+export function autoconfigHosts(instance: Instance): string[] {
+  return mailDomains(instance).map((domain) => `autoconfig.${domain}`);
+}

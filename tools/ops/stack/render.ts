@@ -13,7 +13,7 @@ import {
   UNBOUND_IMAGE,
   unboundIp,
 } from './mail-out.ts';
-import { mailDomains, renderMailAddresses } from './mail-addresses.ts';
+import { autoconfigHosts, mailDomains, renderMailAddresses } from './mail-addresses.ts';
 import { traefikLabels } from './profiles/traefik.ts';
 import {
   internalHost,
@@ -522,6 +522,9 @@ function renderReadme(
     gid: String(instance.gid),
     sourceUrl: instance.sourceUrl,
     mailHost: instance.hosts.mail ?? '',
+    autoconfigHosts: autoconfigHosts(instance)
+      .map((h) => `\`${h}\``)
+      .join(', '),
     acmeFile: instance.traefik.acmeFile ?? '',
     smtpEntrypoint: instance.traefik.mailEntrypoints.smtp,
     imapsEntrypoint: instance.traefik.mailEntrypoints.imaps,

@@ -657,6 +657,28 @@ async function createGroupware(ctx: Context): Promise<{ dav: AppPassword; token:
   return { dav: password, token };
 }
 
+/** Thunderbird trouve ses réglages par Traefik (D-74) ; le reste de Stalwart n'est pas sur cet hôte. */
+async function checkAutoconfig(): Promise<void> {
+  const host = `autoconfig.${MAIL_DOMAIN}`;
+  const config = await https(
+    host,
+    'GET',
+    `/mail/config-v1.1.xml?emailaddress=${encodeURIComponent(`carol@${MAIL_DOMAIN}`)}`,
+  );
+  const xml = config.body.toString('utf8');
+  const servers = [...xml.matchAll(/<hostname>([^<]+)<\/hostname>\s*<port>(\d+)<\/port>/g)].map(
+    (m) => `${m[1] ?? ''}:${m[2] ?? ''}`,
+  );
+  const expected = [`${REHEARSAL_HOSTS.dav}:993`, `${REHEARSAL_HOSTS.dav}:465`];
+  if (config.status !== 200 || servers.join() !== expected.join()) {
+    throw new RehearsalError(`configuration de Thunderbird (${String(config.status)}) :\n${xml}`);
+  }
+  const closed = await https(host, 'GET', '/jmap/session');
+  if (closed.status !== 404) {
+    throw new RehearsalError(`${host}/jmap/session : ${String(closed.status)} au lieu de 404`);
+  }
+}
+
 /**
  * Le compte de carol existe : un second déploiement lui donne son adresse lisible (README), et les
  * enregistrements DNS ont alors leurs clés DKIM. Puis un mot de passe d'application « Mail ».
@@ -669,11 +691,13 @@ async function openMail(ctx: Context, token: string): Promise<Credentials> {
     `${MAIL_DOMAIN}. IN MX 10 ${REHEARSAL_HOSTS.mail}.`,
     `_imaps._tcp.${MAIL_DOMAIN}. IN SRV 0 1 993 ${REHEARSAL_HOSTS.dav}.`,
     `._domainkey.${MAIL_DOMAIN}. IN TXT`,
+    `autoconfig.${MAIL_DOMAIN}. IN CNAME ${REHEARSAL_HOSTS.dav}.`,
   ]) {
     if (!records.includes(expected)) {
       throw new RehearsalError(`dns-records.txt sans « ${expected} » :\n${records}`);
     }
   }
+  await checkAutoconfig();
   const created = (await api(token, 'POST', '/app-passwords', {
     label: 'répétition, mail',
     profile: 'mail',
