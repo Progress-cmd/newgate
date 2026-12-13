@@ -28,6 +28,7 @@ export {
   type OfficeSession,
 } from './application/office.ts';
 export { type EditableFormats, MAX_EDITABLE_BYTES } from './domain/office.ts';
+export { type DocumentKind } from './office/templates.ts';
 export {
   createOfficeDiscovery,
   type OfficeDiscovery,

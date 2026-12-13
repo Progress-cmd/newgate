@@ -14,9 +14,11 @@ import {
   EDIT_TOKEN_TTL_SECONDS,
   FileInUseError,
   FileTooLargeError,
+  InvalidNameError,
   LOCK_TTL_SECONDS,
   MAX_EDITABLE_BYTES,
   MAX_OPEN_UPLOADS,
+  NameTakenError,
   NotEditableError,
   NotFoundError,
   type OfficeApi,
@@ -26,6 +28,7 @@ import {
   StaleSessionError,
   UploadSizeMismatchError,
 } from '../src/index.ts';
+import { readZip } from './zip.ts';
 import {
   BUCKET,
   type DriveFixture,
@@ -1218,5 +1221,180 @@ describe('revoking everything', () => {
     await opening;
     expect(await again).toEqual({ tokens: 1, locks: 0 });
     expect(await left()).toEqual([]);
+  });
+});
+
+describe('creating a blank document', () => {
+  /** Aucun objet S3 dans l'espace du tenant. */
+  async function expectNoObject(t: TenantId): Promise<void> {
+    const { Contents = [] } = await f.client.send(
+      new ListObjectsV2Command({ Bucket: BUCKET, Prefix: `t/${t}/` }),
+    );
+    expect(Contents).toEqual([]);
+  }
+
+  const KINDS = [
+    ['document', 'docx', 'wordprocessingml.document.main+xml', 'word/document.xml'],
+    ['spreadsheet', 'xlsx', 'spreadsheetml.sheet.main+xml', 'xl/workbook.xml'],
+    ['presentation', 'pptx', 'presentationml.presentation.main+xml', 'ppt/presentation.xml'],
+  ] as const;
+
+  it.each(KINDS)(
+    'makes a readable %s that opens in the editor, counted in the quota',
+    async (kind, ext, mainType, mainPart) => {
+      const { t, actor, root } = await f.tenant();
+      const node = await office.create(t, actor, root, { kind, name: 'Rapport' });
+      expect(node).toMatchObject({ kind: 'file', parentId: root, name: `Rapport.${ext}` });
+      const bytes = await bytesOf(t, actor, node.nodeId);
+      expect(node.sizeBytes).toBe(bytes.length);
+      expect([...bytes.subarray(0, 4)]).toEqual([0x50, 0x4b, 3, 4]);
+      const parts = readZip(bytes);
+      const types = parts.find((p) => p.name === '[Content_Types].xml')?.data.toString() ?? '';
+      expect(types).toContain(
+        `PartName="/${mainPart}" ContentType="application/vnd.openxmlformats-officedocument.${mainType}"`,
+      );
+      const [usage] = await rows<{ used: string }>(
+        `select used_bytes::text as used from drive.usage where tenant_id = $1`,
+        [t],
+      );
+      expect(usage?.used).toBe(String(bytes.length));
+      // Le fichier créé est un fichier comme un autre : il s'ouvre dans l'éditeur, sans version.
+      const { action } = await office.open(t, actor, node.nodeId);
+      expect(decodeURIComponent(action)).toContain(`/wopi/files/${node.nodeId}`);
+      expect(await versionsOf(t, actor, node.nodeId)).toEqual([]);
+      await expectClean(t);
+    },
+  );
+
+  it('adds the extension only when it is missing, whatever its case', async () => {
+    const { t, actor, root } = await f.tenant();
+    const names = async (kind: 'document' | 'spreadsheet', name: string) =>
+      (await office.create(t, actor, root, { kind, name })).name;
+    expect(await names('document', 'Rapport.docx')).toBe('Rapport.docx');
+    expect(await names('document', 'Bilan.DOCX')).toBe('Bilan.DOCX');
+    expect(await names('document', 'Notes.Docx')).toBe('Notes.Docx');
+    expect(await names('document', 'Budget.xlsx')).toBe('Budget.xlsx.docx');
+    expect(await names('document', 'Plan.doc')).toBe('Plan.doc.docx');
+    expect(await names('document', 'v1.2')).toBe('v1.2.docx');
+    expect(await names('spreadsheet', 'Budget.xlsx')).toBe('Budget.xlsx');
+    // Une extension sans nom devant elle n'en est pas une : le fichier serait refusé par l'éditeur.
+    expect(await names('document', '.docx')).toBe('.docx.docx');
+  });
+
+  it('counts the length of the completed name, and applies the rules of names', async () => {
+    const { t, actor, root } = await f.tenant();
+    const create = (name: string) => office.create(t, actor, root, { kind: 'document', name });
+    expect((await create('a'.repeat(250))).name).toHaveLength(255);
+    await expect(create('a'.repeat(251))).rejects.toThrow(InvalidNameError);
+    expect((await create(`${'b'.repeat(245)}.docx`)).name).toHaveLength(250);
+    for (const bad of ['', 'a/b', 'fin.', 'CON', 'a\u0000b']) {
+      await expect(create(bad)).rejects.toThrow(InvalidNameError);
+    }
+    await expectClean(t);
+  });
+
+  it('refuses a name that is taken, whatever its case, and leaves nothing', async () => {
+    const { t, actor, root } = await f.tenant();
+    await office.create(t, actor, root, { kind: 'document', name: 'Rapport' });
+    const before = await rows<{ n: number }>(`select count(*)::int as n from drive.blobs`);
+    for (const name of ['rapport', 'RAPPORT.DOCX', 'Rapport.docx']) {
+      await expect(
+        office.create(t, actor, root, { kind: 'document', name }),
+      ).rejects.toBeInstanceOf(NameTakenError);
+    }
+    // Un dossier de ce nom l'occupe aussi.
+    await f.drive.createFolder(t, actor, root, 'Dossier.docx');
+    await expect(
+      office.create(t, actor, root, { kind: 'document', name: 'dossier' }),
+    ).rejects.toBeInstanceOf(NameTakenError);
+    expect(await rows(`select count(*)::int as n from drive.blobs`)).toEqual(before);
+    await expectClean(t);
+  });
+
+  it('makes one document when two are asked for at the same time', async () => {
+    const { t, actor, root } = await f.tenant();
+    const results = await Promise.allSettled(
+      [1, 2, 3].map(() => office.create(t, actor, root, { kind: 'spreadsheet', name: 'Budget' })),
+    );
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    for (const r of results) {
+      if (r.status === 'rejected') expect(r.reason).toBeInstanceOf(NameTakenError);
+    }
+    expect(await f.drive.listChildren(t, actor, root, { limit: 10 })).toMatchObject({
+      items: [{ name: 'Budget.xlsx' }],
+    });
+    await expectClean(t);
+  });
+
+  it('answers 404 for a folder of another tenant, of another member, a file or a trashed folder', async () => {
+    const alice = await f.tenant();
+    const bob = await f.tenant();
+    const folder = await f.drive.createFolder(alice.t, alice.actor, alice.root, 'Privé');
+    const file = await uploadFile(f.drive, alice.t, alice.actor, alice.root, 'a.docx', docx());
+    const trashed = await f.drive.createFolder(alice.t, alice.actor, alice.root, 'Corbeille');
+    await f.drive.trash(alice.t, alice.actor, trashed.nodeId);
+    const carol = { userId: newId() };
+    const attempts = [
+      [bob.t, bob.actor, folder.nodeId],
+      [alice.t, carol, folder.nodeId],
+      [alice.t, carol, alice.root],
+      [alice.t, alice.actor, file.nodeId],
+      [alice.t, alice.actor, trashed.nodeId],
+      [alice.t, alice.actor, newId()],
+      [alice.t, alice.actor, 'pas-un-identifiant'],
+    ] as const;
+    for (const [t, actor, parent] of attempts) {
+      await expect(
+        office.create(t, actor, parent, { kind: 'document', name: 'Intrus' }),
+      ).rejects.toBeInstanceOf(NotFoundError);
+    }
+    expect(await rows(`select 1 from drive.nodes where name_key like 'intrus%'`)).toEqual([]);
+    await expectClean(alice.t);
+    await expectNoObject(bob.t);
+  });
+
+  it('refuses beyond the quota and writes nothing to S3', async () => {
+    const { t, actor, root } = await f.tenant({ storageGb: 1 });
+    await uploadFile(f.drive, t, actor, root, 'a.docx', docx());
+    await rows(
+      `update drive.usage set reserved_bytes = $2::bigint - used_bytes - 100 where tenant_id = $1`,
+      [t, 2 ** 30],
+    );
+    await expect(
+      office.create(t, actor, root, { kind: 'presentation', name: 'Cours' }),
+    ).rejects.toBeInstanceOf(QuotaExceededError);
+    await rows(`update drive.usage set reserved_bytes = 0 where tenant_id = $1`, [t]);
+    expect(await f.drive.listChildren(t, actor, root, { limit: 10 })).toMatchObject({
+      items: [{ name: 'a.docx' }],
+    });
+    await expectClean(t);
+    // Seul le fichier envoyé d'abord est dans S3 : le document refusé n'y a rien laissé.
+    const { Contents = [] } = await f.client.send(
+      new ListObjectsV2Command({ Bucket: BUCKET, Prefix: `t/${t}/` }),
+    );
+    expect(Contents).toHaveLength(1);
+  });
+
+  it('gives the space back and keeps no object when S3 fails', async () => {
+    const { t, actor, root } = await f.tenant();
+    const broken = f.makeOffice({
+      storage: { ...f.storage, put: () => Promise.reject(new Error('S3 injoignable')) },
+    });
+    await expect(
+      broken.create(t, actor, root, { kind: 'document', name: 'Perdu' }),
+    ).rejects.toThrow('S3 injoignable');
+    expect(await f.drive.listChildren(t, actor, root, { limit: 10 })).toMatchObject({ items: [] });
+    await expectClean(t);
+    await expect(
+      office.create(t, actor, root, { kind: 'document', name: 'Perdu' }),
+    ).resolves.toBeDefined();
+  });
+
+  it('refuses a kind that does not exist', async () => {
+    const { t, actor, root } = await f.tenant();
+    await expect(
+      office.create(t, actor, root, { kind: 'drawing' as 'document', name: 'x' }),
+    ).rejects.toThrow();
+    await expectNoObject(t);
   });
 });

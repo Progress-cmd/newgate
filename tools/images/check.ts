@@ -13,6 +13,7 @@ import {
   checkNoEnterpriseCode,
   checkSpamRules,
   checkNonRoot,
+  checkOfficeTemplates,
   checkRefusedStart,
   checkRuntimeConfig,
   checkStalwartVersion,
@@ -55,8 +56,11 @@ function commonChecks(image: ImageSpec, files: readonly string[]): CheckResult[]
   return [checkNonRoot(user.stdout.trim()), checkForbiddenPaths(files)];
 }
 
-function nodeAppChecks(image: ImageSpec): CheckResult[] {
-  return [checkConfigErrorExit(docker(['run', '--rm', '--network', 'none', localTag(image.name)]))];
+function nodeAppChecks(image: ImageSpec, files: readonly string[]): CheckResult[] {
+  return [
+    checkConfigErrorExit(docker(['run', '--rm', '--network', 'none', localTag(image.name)])),
+    ...(image.name === 'core' ? [checkOfficeTemplates(files)] : []),
+  ];
 }
 
 /** Jeton de l'origine de l'émetteur dans le modèle de CSP (apps/web/csp.ts). */
@@ -222,7 +226,7 @@ for (const image of selectImages(process.argv.slice(2))) {
       ? await webChecks(image, files)
       : image.name === 'stalwart'
         ? stalwartChecks(image)
-        : nodeAppChecks(image);
+        : nodeAppChecks(image, files);
   for (const result of [...commonChecks(image, files), ...specific]) {
     console.log(
       `${result.ok ? '✓' : '✗'} ${image.name} : ${result.name}${result.ok ? '' : ` — ${result.detail}`}`,

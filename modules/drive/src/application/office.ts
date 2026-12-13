@@ -21,6 +21,7 @@ import {
   RevocationIncompleteError,
   StaleSessionError,
 } from '../domain/errors.ts';
+import { normalizeName } from '../domain/names.ts';
 import {
   EDITABLE_FORMATS,
   type EditableFormats,
@@ -36,6 +37,7 @@ import type { NodeRow } from '../infra/repository.ts';
 import { blobKey, BlobNotFoundError } from '../infra/s3/blob-storage.ts';
 import * as uploads from '../infra/uploads.ts';
 import * as versions from '../infra/versions.ts';
+import { blankTemplate, DOCUMENT_KINDS, type DocumentKind } from '../office/templates.ts';
 import {
   createDriveAccess,
   discardLater,
@@ -45,6 +47,7 @@ import {
   parseActor,
   tenantOfSecret,
 } from './access.ts';
+import { createDriveModule, type DriveNode } from './drive.ts';
 
 /** Durée d'un jeton d'édition : une journée de travail (D-86). */
 export const EDIT_TOKEN_TTL_SECONDS = 28_800;
@@ -79,6 +82,17 @@ export interface OfficeFile {
 }
 
 export interface OfficeApi {
+  /**
+   * Crée un document vierge dans un dossier modifiable. L'extension du format est ajoutée au nom si
+   * elle manque (la longueur maximale s'applique au nom complété). Passe par le chemin d'un envoi :
+   * mêmes droits, mêmes noms, même quota ; en cas de refus, rien ne reste dans S3.
+   */
+  create(
+    tenantId: TenantId,
+    actor: DriveActor,
+    parentId: string,
+    input: { kind: DocumentKind; name: string },
+  ): Promise<DriveNode>;
   /**
    * Ouvre un fichier modifiable dans l'éditeur. Le jeton n'est rendu qu'ici et ne figure jamais dans
    * `action` : la page le remet par formulaire (D-86).
@@ -132,6 +146,14 @@ export interface OfficeRevocation {
 }
 
 const lockIdSchema = z.string().min(1).max(1024);
+const createSchema = z.object({ kind: z.enum(DOCUMENT_KINDS), name: z.string() }).strict();
+
+/** Le nom, avec l'extension du format s'il ne la porte pas déjà (casse ignorée, nom non vide devant). */
+function withExtension(name: string, extension: string): string {
+  const suffix = `.${extension}`;
+  const done = name.length > suffix.length && name.slice(-suffix.length).toLowerCase() === suffix;
+  return done ? name : `${name}${suffix}`;
+}
 
 const sha256 = (token: string): Buffer => createHash('sha256').update(token).digest();
 const hashOf = (s: OfficeSession): Buffer => Buffer.from(s.tokenHash, 'hex');
@@ -146,6 +168,14 @@ function lockConflict(
   if (held === null) return currentSize === 0 ? null : { ok: false, currentLock: '' };
   return held.lockId === lockId ? null : { ok: false, currentLock: held.lockId };
 }
+
+const singleChunk = (bytes: Uint8Array): ReadableStream<Uint8Array> =>
+  new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+    },
+  });
 
 /** Le même flux, une fois sa signature ZIP vérifiée. Lève NotEditableError sinon. */
 async function requireZip(body: ReadableStream<Uint8Array>): Promise<ReadableStream<Uint8Array>> {
@@ -187,6 +217,7 @@ export function createOfficeModule(
   const editorUrl = deps.editorUrl.replace(/\/+$/, '');
   const wopiUrl = deps.wopiUrl.replace(/\/+$/, '');
   const { limits, abandon, may, authorize, mutate } = createDriveAccess(deps);
+  const files = createDriveModule(deps);
 
   type Tx = Parameters<typeof authorize>[0];
 
@@ -278,6 +309,20 @@ export function createOfficeModule(
   }
 
   return {
+    async create(tenantId, actor, parentId, input) {
+      const { kind, name } = createSchema.parse(input);
+      const template = await blankTemplate(kind);
+      // Les règles du nom saisi d'abord : « fin. » ne devient pas « fin..docx ».
+      const full = withExtension(normalizeName(name).name, template.extension);
+      const { uploadId } = await files.startUpload(tenantId, actor, {
+        parentId,
+        name: full,
+        sizeBytes: template.bytes.length,
+      });
+      // receiveUpload se charge de tout défaire en cas d'échec (réserve, objet S3).
+      return files.receiveUpload(tenantId, actor, uploadId, singleChunk(template.bytes));
+    },
+
     async open(tenantId, actor, nodeId) {
       const id = parseTenantId(tenantId);
       const a = parseActor(actor);

@@ -443,6 +443,125 @@ describe('opening the editor', () => {
   });
 });
 
+describe('creating a blank document', () => {
+  const create = (who: Who, parentId: string, json: object, target?: FastifyInstance) =>
+    api(who, 'POST', `/drive/nodes/${parentId}/documents`, {
+      json,
+      ...(target === undefined ? {} : { target }),
+    });
+  const bytesOf = async (who: Who, nodeId: string): Promise<Buffer> => {
+    const { url } = (await api(who, 'POST', `/drive/nodes/${nodeId}/download`)).json as {
+      url: string;
+    };
+    return (await app.inject({ method: 'GET', url })).rawPayload;
+  };
+
+  it('answers 201 with the file, which can be downloaded and opened in the editor', async () => {
+    const root = await rootOf(alice);
+    const name = `Nouveau-${newId()}`;
+    const { status, json } = await create(alice, root, { kind: 'spreadsheet', name });
+    expect(status).toBe(201);
+    expect(json).toMatchObject({ kind: 'file', parentId: root, name: `${name}.xlsx` });
+    const bytes = await bytesOf(alice, json.nodeId as string);
+    expect(json.sizeBytes).toBe(bytes.length);
+    expect([...bytes.subarray(0, 4)]).toEqual([0x50, 0x4b, 3, 4]);
+    const edit = await api(alice, 'POST', `/drive/nodes/${json.nodeId as string}/edit`);
+    expect(edit.status).toBe(200);
+    expect((await api(alice, 'GET', '/drive/usage')).json.usedBytes).toBeGreaterThan(0);
+  });
+
+  it('answers the same 404 to Bob, to Carol and for an unknown or non-folder parent', async () => {
+    const root = await rootOf(alice);
+    const folder = (
+      await api(alice, 'POST', '/drive/folders', { json: { parentId: root, name: `d-${newId()}` } })
+    ).json.nodeId as string;
+    const file = await upload(alice, folder, `${newId()}.docx`, docx());
+    const attempts = [
+      create(bob, folder, { kind: 'document', name: 'Intrus' }),
+      create(carol, folder, { kind: 'document', name: 'Intrus' }),
+      create(alice, newId(), { kind: 'document', name: 'Intrus' }),
+      create(alice, file, { kind: 'document', name: 'Intrus' }),
+    ];
+    for (const { status, json } of await Promise.all(attempts)) {
+      expect({ status, ...json, requestId: '' }).toEqual({
+        status: 404,
+        type: '/problems/not-found',
+        title: 'Ressource introuvable',
+        requestId: '',
+      });
+    }
+    const children = (await api(alice, 'GET', `/drive/nodes/${folder}/children`)).json.items as {
+      name: string;
+    }[];
+    expect(children.map((c) => c.name)).toEqual([expect.stringMatching(/\.docx$/) as string]);
+  });
+
+  it('maps its refusals to the problems of an upload', async () => {
+    const root = await rootOf(alice);
+    const name = `Pris-${newId()}`;
+    expect((await create(alice, root, { kind: 'document', name })).status).toBe(201);
+    const refusals: [object, number, string][] = [
+      [{ kind: 'document', name: name.toUpperCase() }, 409, 'name-taken'],
+      [{ kind: 'document', name: 'a/b' }, 400, 'invalid-name'],
+      [{ kind: 'document', name: 'fin.' }, 400, 'invalid-name'],
+      [{ kind: 'document', name: 'x'.repeat(251) }, 400, 'invalid-name'],
+      [{ kind: 'drawing', name: 'x' }, 400, 'validation-failed'],
+      [{ kind: 'document' }, 400, 'validation-failed'],
+      [{ kind: 'document', name: 'x', extra: 1 }, 400, 'validation-failed'],
+    ];
+    for (const [body, status, type] of refusals) {
+      const answer = await create(alice, root, body);
+      expect([answer.status, answer.json.type]).toEqual([status, `/problems/${type}`]);
+    }
+  });
+
+  it('is limited per user like the other creations', async () => {
+    const target = await build({ ...RELAXED, drive: { uploadsPerMinute: 2 } });
+    try {
+      const root = await rootOf(alice);
+      const make = (who: Who) =>
+        create(who, root, { kind: 'presentation', name: `Cours-${newId()}` }, target);
+      expect([(await make(alice)).status, (await make(alice)).status]).toEqual([201, 201]);
+      const refused = await make(alice);
+      expect([refused.status, refused.json.type]).toEqual([429, '/problems/rate-limited']);
+      expect((await make(carol)).status).toBe(404);
+    } finally {
+      await target.close();
+    }
+  });
+
+  it('does not exist without an editor, and creates nothing', async () => {
+    const rest = { ...modules };
+    delete rest.office;
+    const target = await buildCoreApp({ modules: rest, verifier, logger, limits: RELAXED });
+    try {
+      const root = await rootOf(alice);
+      const name = `Absent-${newId()}`;
+      const { status, json } = await create(alice, root, { kind: 'document', name }, target);
+      expect([status, json.type]).toEqual([404, '/problems/not-found']);
+      const children = (await api(alice, 'GET', `/drive/nodes/${root}/children`)).json.items as {
+        name: string;
+      }[];
+      expect(children.some((c) => c.name.startsWith(name))).toBe(false);
+    } finally {
+      await target.close();
+    }
+  });
+
+  it('is described in OpenAPI, and keeps names out of the logs', async () => {
+    const res = await app.inject({ url: '/api/v1/openapi.json' });
+    const { paths } = res.json<{ paths: Record<string, unknown> }>();
+    expect(Object.keys(paths)).toContain('/api/v1/drive/nodes/{nodeId}/documents');
+    const name = `Confidentiel-${newId()}`;
+    logLines.length = 0;
+    await create(alice, await rootOf(alice), { kind: 'document', name });
+    await create(alice, await rootOf(alice), { kind: 'document', name });
+    expect(logLines.length).toBeGreaterThan(0);
+    expect(logLines.join('\n')).not.toContain(name);
+    await expectClean(alice.tenant);
+  });
+});
+
 describe('an open file', () => {
   it('goes neither to the trash nor back to a version, and says why', async () => {
     const file = await open();

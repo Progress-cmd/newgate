@@ -218,6 +218,7 @@ function routes(f: Awaited<ReturnType<typeof aliceFixtures>>): Route[] {
     ['PUT', `/drive/uploads/${f.session}/content`],
     ['DELETE', `/drive/uploads/${f.session}`],
     ['POST', `/drive/nodes/${f.file}/download`],
+    ['POST', `/drive/nodes/${f.folder}/documents`, { kind: 'document', name: 'x' }],
     ['GET', `/drive/nodes/${f.file}/versions`],
     ['POST', `/drive/nodes/${f.file}/versions/${f.version}/download`],
     ['POST', `/drive/nodes/${f.file}/versions/${f.version}/restore`],

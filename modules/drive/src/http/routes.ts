@@ -17,6 +17,7 @@ import type { DriveActor } from '../application/access.ts';
 import { DOWNLOAD_SECURITY_HEADERS, type DriveApi } from '../application/drive.ts';
 import type { OfficeApi } from '../application/office.ts';
 import { NotFoundError } from '../domain/errors.ts';
+import { DOCUMENT_KINDS } from '../office/templates.ts';
 import { toProblem } from './problems.ts';
 import {
   acquireTransfer as acquireFrom,
@@ -99,7 +100,7 @@ export function registerDriveRoutes(
     tenancy: Pick<TenancyApi, 'getTenant'>;
     limits?: Partial<DriveLimits>;
     /** Absent : pas d'éditeur configuré. */
-    office?: Pick<OfficeApi, 'open'>;
+    office?: Pick<OfficeApi, 'open' | 'create'>;
     /** Places de transfert, à partager avec les routes WOPI ; propres à ces routes par défaut. */
     transfers?: TransferGate;
   },
@@ -504,6 +505,35 @@ export function registerDriveRoutes(
         const { action, accessToken, expiresAt } = opened;
         return { action, accessToken, accessTokenTtl: Date.parse(expiresAt) };
       });
+    },
+  );
+
+  api.post(
+    '/drive/nodes/:nodeId/documents',
+    {
+      // Un document vierge est un envoi de contenu : même plafond que l'ouverture d'un téléversement.
+      preHandler: perUser('drive-documents', limits.uploadsPerMinute),
+      schema: {
+        tags,
+        operationId: 'createDriveDocument',
+        summary: 'Créer un document, un tableur ou une présentation vierge dans un dossier',
+        params: nodeParams,
+        body: z
+          .object({
+            kind: z.enum(DOCUMENT_KINDS),
+            name: z.string().max(1024),
+          })
+          .strict(),
+        response: { 201: node },
+      },
+    },
+    async (request, reply) => {
+      const { t, a } = await who(request);
+      const created = await run(() => {
+        if (deps.office === undefined) throw new NotFoundError();
+        return deps.office.create(t, a, request.params.nodeId, request.body);
+      });
+      return reply.status(201).send(created);
     },
   );
 
