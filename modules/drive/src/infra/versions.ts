@@ -79,8 +79,9 @@ export async function releaseBlobs(
 
 /**
  * Pose un contenu déjà enregistré dans blobs comme contenu courant du fichier. L'ancien devient une
- * version (`archive`) ou est libéré ; les versions au-delà de MAX_VERSIONS partent, la plus ancienne
- * d'abord. Le quota est à jour au retour ; l'appelant publie l'effacement de `orphanBlobIds`.
+ * version (`archive`) ou est libéré. Au-delà de MAX_VERSIONS partent d'abord les versions dont le
+ * contenu existe encore ailleurs (le fichier ou une version plus récente, après une restauration),
+ * puis la plus ancienne : restaurer ne fait ainsi perdre aucun contenu. Le quota est à jour au retour ; l'appelant publie l'effacement de `orphanBlobIds`.
  */
 export async function replaceContent(
   tx: TenantDb,
@@ -105,12 +106,16 @@ export async function replaceContent(
   await tx.execute(sql`
     update drive.nodes
        set blob_id = ${next.blobId}, size_bytes = ${next.sizeBytes},
-           content_author_id = ${next.authorId}, content_at = now(), updated_at = now()
+           content_author_id = ${next.authorId}, content_at = clock_timestamp(), updated_at = now()
      where node_id = ${nodeId}::uuid`);
   const dropped = await tx.execute<{ blobId: string }>(sql`
     delete from drive.versions where version_id in (
-      select version_id from drive.versions where node_id = ${nodeId}::uuid
-       order by created_at desc, version_id desc offset ${MAX_VERSIONS})
+      select version_id from (
+        select version_id, created_at,
+               blob_id = ${next.blobId}::uuid or row_number() over (
+                 partition by blob_id order by created_at desc, version_id desc) > 1 as duplicate
+          from drive.versions where node_id = ${nodeId}::uuid) v
+       order by duplicate, created_at desc, version_id desc offset ${MAX_VERSIONS})
     returning blob_id as "blobId"`);
   const released = await releaseBlobs(tx, [old, ...dropped.rows.map((r) => r.blobId)]);
   await forget(tx, released.bytes);

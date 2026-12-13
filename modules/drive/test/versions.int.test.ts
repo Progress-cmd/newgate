@@ -122,6 +122,65 @@ describe('drive versions (model)', () => {
     expect(await used(t)).toBe(31);
   });
 
+  it('loses no content when restoring back and forth at the limit', async () => {
+    const { t, actor, nodeId } = await fileOf(1);
+    for (let i = 0; i < MAX_VERSIONS; i++) await replace(t, nodeId, 1);
+    const contents = async () =>
+      [
+        ...new Set([
+          await currentBlob(nodeId),
+          ...(await versionsOf(nodeId)).map((v) => v.blob_id),
+        ]),
+      ].sort();
+    const before = await contents();
+    expect(before).toHaveLength(31);
+    const latest = await currentBlob(nodeId);
+    const middle = (await versionsOf(nodeId))[15];
+    await f.drive.restoreVersion(t, actor, nodeId, middle?.version_id ?? '');
+    expect(await currentBlob(nodeId)).toBe(middle?.blob_id);
+    expect(await contents()).toEqual(before);
+    const undo = (await versionsOf(nodeId)).find((v) => v.blob_id === latest);
+    await f.drive.restoreVersion(t, actor, nodeId, undo?.version_id ?? '');
+    expect(await currentBlob(nodeId)).toBe(latest);
+    expect(await contents()).toEqual(before);
+    expect(await versionsOf(nodeId)).toHaveLength(30);
+    expect(await used(t)).toBe(31);
+  });
+
+  it('orders versions by replacement, not by the start of the transactions', async () => {
+    const { t, nodeId } = await fileOf(1);
+    const late = newId();
+    let first = '';
+    await db.withTenant(t, async (tx) => {
+      // Cette transaction commence avant l'autre, mais remplace après elle.
+      await uploads.reserve(tx, 0, Number.MAX_SAFE_INTEGER);
+      await tx.execute(`select now()`);
+      await uploads.insertBlob(tx, t, { blobId: late, sizeBytes: 0, sha256: randomBytes(32) });
+      // Connexion du superutilisateur : le quota est verrouillé par la transaction en cours.
+      first = newId();
+      await f.mdb.env.superuser.query(
+        `insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256)
+         values ($1, $2, 0, sha256(''::bytea))`,
+        [t, first],
+      );
+      await f.mdb.env.superuser.query(
+        `insert into drive.versions
+           (tenant_id, version_id, node_id, blob_id, size_bytes, author_id, content_at)
+         select tenant_id, $2, node_id, $3, 0, owner_id, clock_timestamp()
+           from drive.nodes where node_id = $1`,
+        [nodeId, newId(), first],
+      );
+      await replaceContent(
+        tx,
+        t,
+        nodeId,
+        { blobId: late, sizeBytes: 0, authorId: newId() },
+        { archive: true },
+      );
+    });
+    expect((await versionsOf(nodeId))[1]?.blob_id).toBe(first);
+  });
+
   it('never frees a content that is still referenced', async () => {
     const { t, nodeId } = await fileOf(10);
     const old = await currentBlob(nodeId);

@@ -113,6 +113,39 @@ describe('versions dialog', () => {
     });
   });
 
+  it('cannot be cancelled once the restore has started', async () => {
+    let finish: (node: DriveNode) => void = () => undefined;
+    const { dialog, user } = await openVersions({
+      restoreDriveVersion: () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    });
+    await user.click(await within(dialog).findByRole('button', { name: /^Restaurer/ }));
+    await user.click(within(dialog).getByRole('button', { name: fr.drive.versions.restore }));
+    const cancel = within(dialog).getByRole('button', { name: fr.drive.dialog.cancel });
+    expect(cancel.getAttribute('aria-disabled')).toBe('true');
+    await user.click(cancel);
+    expect(within(dialog).getByText(fr.drive.versions.confirmText)).toBeTruthy();
+    finish(node(FILE, 'file', 'rapport.docx'));
+    expect(await within(dialog).findAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('tells apart two versions of the same minute', async () => {
+    const close = version('v9', 2, 2000);
+    const { dialog } = await openVersions({
+      listDriveVersions: () =>
+        Promise.resolve([
+          version(null, 8, 1),
+          { ...close, at: '2026-12-02T09:00:41.000Z' },
+          version(OLD, 2, 1),
+        ]),
+    });
+    const buttons = await within(dialog).findAllByRole('button', { name: /^Restaurer/ });
+    const names = buttons.map((b) => b.getAttribute('aria-label'));
+    expect(new Set(names).size).toBe(2);
+  });
+
   it('explains that an open file must be closed first', async () => {
     const { dialog, user } = await openVersions({
       restoreDriveVersion: () => Promise.reject(new ApiError(409, '/problems/file-in-use')),

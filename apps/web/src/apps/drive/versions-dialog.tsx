@@ -2,7 +2,7 @@ import { Alert, Button, Dialog, Spinner, useAnnounce } from '@newgate/ui';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DriveNode, DriveVersion } from '../../lib/api.ts';
-import { formatBytes, formatDate } from '../../lib/format.ts';
+import { formatBytes, formatPreciseDate } from '../../lib/format.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { useDriveVersions, useRefreshDrive } from './queries.ts';
@@ -76,7 +76,7 @@ function Versions({ node, onClose }: { node: DriveNode; onClose: () => void }) {
   };
 
   const problem = error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>;
-  const date = (version: DriveVersion) => formatDate(version.at, i18n.language);
+  const date = (version: DriveVersion) => formatPreciseDate(version.at, i18n.language);
 
   if (confirming !== null) {
     const { versionId } = confirming;
@@ -88,14 +88,19 @@ function Versions({ node, onClose }: { node: DriveNode; onClose: () => void }) {
           <Button
             ref={cancelButton}
             variant="secondary"
+            // La restauration est partie : trop tard pour annuler. aria-disabled garde le focus en place.
+            aria-disabled={busy}
+            className={busy ? 'cursor-not-allowed opacity-60' : ''}
             onClick={() => {
-              setConfirming(null);
+              if (!busy) setConfirming(null);
             }}
           >
             {t('drive.dialog.cancel')}
           </Button>
           <Button
-            disabled={busy || versionId === null}
+            disabled={versionId === null}
+            aria-disabled={busy}
+            className={busy ? 'cursor-not-allowed opacity-60' : ''}
             onClick={() => {
               if (versionId !== null) void restore(versionId);
             }}

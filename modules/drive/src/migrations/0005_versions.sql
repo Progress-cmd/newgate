@@ -10,8 +10,9 @@ create table versions (
   -- Auteur de ce contenu, et date à laquelle il est devenu courant.
   author_id uuid not null,
   content_at timestamptz not null,
-  -- Date d'archivage : ordre des versions.
-  created_at timestamptz not null default now(),
+  -- Date d'archivage : ordre des versions. Heure réelle et non now(), figée au début de la
+  -- transaction : deux remplacements se suivent dans l'ordre où ils ont pris le verrou.
+  created_at timestamptz not null default clock_timestamp(),
   primary key (tenant_id, version_id),
   foreign key (tenant_id, node_id) references nodes (tenant_id, node_id) on delete cascade,
   foreign key (tenant_id, blob_id) references blobs (tenant_id, blob_id)
