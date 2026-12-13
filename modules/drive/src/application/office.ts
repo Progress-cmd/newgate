@@ -413,7 +413,9 @@ export function createOfficeModule(
         await liveToken(tx, s);
         // Le format a été vérifié à l'ouverture : le fichier a pu être renommé depuis.
         const zip = formats.get(extensionOf(node.name))?.zip ?? true;
-        if (!Number.isSafeInteger(size) || size < 1 || size > MAX_EDITABLE_BYTES) {
+        // Un contenu vide n'est jamais une archive ZIP : il n'est admis que pour un format qui n'en
+        // exige pas. Aucun de EDITABLE_FORMATS ; le validateur WOPI de Microsoft, lui, en a besoin.
+        if (!Number.isSafeInteger(size) || size < (zip ? 1 : 0) || size > MAX_EDITABLE_BYTES) {
           throw new NotEditableError();
         }
         if (size > maxFile) throw new FileTooLargeError(maxFile);

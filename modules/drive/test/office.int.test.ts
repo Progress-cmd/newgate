@@ -615,8 +615,12 @@ describe('saving', () => {
     const s = await lax.resolve(accessToken, nodeId);
     if (s === null) throw new Error('session attendue');
     await lax.lock(s, 'L');
-    await expect(save(s, 'L', Buffer.alloc(0), lax)).rejects.toBeInstanceOf(NotEditableError);
+    await expect(save(s, 'L', Buffer.alloc(0), lax, -1)).rejects.toBeInstanceOf(NotEditableError);
+    // Sans exigence ZIP, un contenu vide est admis : le validateur WOPI de Microsoft en enregistre un.
+    expect(await save(s, 'L', Buffer.alloc(0), lax)).toMatchObject({ ok: true });
+    expect((await f.drive.getNode(t, actor, nodeId)).sizeBytes).toBe(0);
     expect(await save(s, 'L', Buffer.from('autre'), lax)).toMatchObject({ ok: true });
+    await expectClean(t);
   });
 
   it('refuses beyond the quota or the file size limit, and keeps the content', async () => {
