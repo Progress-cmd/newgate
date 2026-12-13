@@ -29,7 +29,7 @@ import {
   REALM_ISSUER,
 } from './dev-env.ts';
 import { closeDevAgent, devAgent as httpsAgent, devFetch } from './http.ts';
-import { DEV_OFFICE, officeProbes, officeStarted } from './office.ts';
+import { DEV_OFFICE, officeProbes, officeStarted, sendOfficeProbe } from './office.ts';
 import { autoconfigProbes, DEV_STALWART, davProbes, signDerivedToken } from './stalwart.ts';
 
 /** Client réservé au realm de développement (password grant) : n'existe nulle part ailleurs. */
@@ -71,34 +71,6 @@ function rawStatus(url: string): Promise<number> {
     );
     req.on('error', reject);
     req.setTimeout(5000, () => req.destroy(new Error(`${url} : délai dépassé`)));
-    req.end();
-  });
-}
-
-/** Statut de l'ouverture d'une WebSocket (101 si elle est acceptée), refermée aussitôt. */
-function websocketStatus(hostname: string, path: string): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const req = httpsRequest({
-      ...{ host: hostname, port: Number(dev.httpsPort), path },
-      ...{ ca: caddyRootCa(), lookup: localhostLookup },
-      headers: {
-        connection: 'Upgrade',
-        upgrade: 'websocket',
-        origin: publicUrl('office', ''),
-        'sec-websocket-version': '13',
-        'sec-websocket-key': randomBytes(16).toString('base64'),
-      },
-    });
-    req.on('upgrade', (res, socket) => {
-      socket.destroy();
-      resolve(res.statusCode ?? 0);
-    });
-    req.on('response', (res) => {
-      res.resume();
-      resolve(res.statusCode ?? 0);
-    });
-    req.on('error', reject);
-    req.setTimeout(5000, () => req.destroy(new Error(`${path} : délai dépassé`)));
     req.end();
   });
 }
@@ -667,7 +639,10 @@ const checks: Check[] = [
   },
 ];
 
-/** Éditeur Office (D-84, D-85), facultatif : contrôlé si `pnpm dev:office` l'a démarré. */
+/**
+ * Éditeur Office (D-84, D-85), facultatif : contrôlé si `pnpm dev:office` l'a démarré, ou toujours
+ * avec `--office`, pour qu'un éditeur absent soit alors un échec.
+ */
 const officeChecks: Check[] = [
   {
     name: 'collabora: discovery announces the editor and its proof key',
@@ -676,45 +651,49 @@ const officeChecks: Check[] = [
     },
   },
   {
-    name: 'caddy: office host serves only the editor (D-85)',
+    // Chemins, méthodes et corps refusés, page et fichiers servis, WebSocket ouverte (101).
+    name: 'caddy: office host serves only the editor and its WebSocket (D-85)',
     run: async () => {
+      const target = {
+        ...{ host: 'office.newgate.localhost', port: Number(dev.httpsPort) },
+        ...{ ca: caddyRootCa(), lookup: localhostLookup },
+      };
       const wrong: string[] = [];
-      for (const probe of officeProbes(publicUrl('office', ''), await officeVersion())) {
-        const status = await rawStatus(probe.url);
+      for (const probe of officeProbes(await officeVersion(), publicUrl('office', ''))) {
+        const status = await sendOfficeProbe(httpsRequest, target, probe);
         if (status !== probe.expect) {
-          wrong.push(`${probe.url} → ${String(status)} (attendu ${String(probe.expect)})`);
+          const { method, path, expect } = probe;
+          wrong.push(`${method} ${path} → ${String(status)} (attendu ${String(expect)})`);
         }
       }
       if (wrong.length > 0) throw new Error(wrong.join(' ; '));
     },
   },
   {
-    name: 'caddy: the document WebSocket reaches the editor',
-    run: async () => {
-      const src = encodeURIComponent(`${DEV_OFFICE.site.wopiUrl}/wopi/files/inconnu`);
-      const status = await websocketStatus('office.newgate.localhost', `/cool/ws?WOPISrc=${src}`);
-      if (status !== 101) throw new Error(`HTTP ${String(status)} (attendu 101)`);
-    },
-  },
-  {
     name: 'caddy: only the app may frame the editor, which reaches no other site',
     run: async () => {
-      const url = publicUrl('office', `/browser/${await officeVersion()}/cool.html`);
-      const response = await fetch(url, { dispatcher: httpsAgent() });
-      await response.body?.cancel();
-      const csp = response.headers.get('content-security-policy') ?? '';
-      const ancestors = /frame-ancestors +([^;]*)/.exec(csp)?.[1]?.trim();
-      if (ancestors !== DEV_OFFICE.site.appOrigin) {
-        throw new Error(`frame-ancestors ${ancestors ?? 'absent'}`);
+      const page = publicUrl('office', `/browser/${await officeVersion()}/cool.html`);
+      const { appOrigin, wopiUrl } = DEV_OFFICE.site;
+      // Avec un document, Collabora ajoute l'hôte WOPI à sa politique.
+      const src = encodeURIComponent(`${wopiUrl}/wopi/files/inconnu`);
+      for (const url of [page, `${page}?WOPISrc=${src}`]) {
+        const response = await fetch(url, { dispatcher: httpsAgent() });
+        await response.body?.cancel();
+        const csp = response.headers.get('content-security-policy') ?? '';
+        if (!csp.split(', ').includes(`frame-ancestors ${appOrigin}`)) {
+          throw new Error(`politique propre à l'appli absente : ${csp}`);
+        }
+        const hosts = [...csp.matchAll(/[a-z0-9-]+(?:\.[a-z0-9-]+)+/g)].map(([host]) => host);
+        const foreign = hosts.filter(
+          (host) => !host.endsWith('newgate.localhost') && host !== new URL(wopiUrl).hostname,
+        );
+        if (foreign.length > 0) throw new Error(`sites extérieurs admis : ${foreign.join(', ')}`);
       }
-      const hosts = [...csp.matchAll(/[a-z0-9-]+(?:\.[a-z0-9-]+)+/g)].map(([host]) => host);
-      const foreign = hosts.filter((host) => !host.endsWith('newgate.localhost'));
-      if (foreign.length > 0) throw new Error(`sites extérieurs admis : ${foreign.join(', ')}`);
     },
   },
 ];
 
-const withOffice = officeStarted();
+const withOffice = process.argv.includes('--office') || officeStarted();
 if (withOffice) checks.push(...officeChecks);
 const results = await runChecks(checks);
 for (const r of results) {

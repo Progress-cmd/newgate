@@ -1,11 +1,11 @@
 // Collabora dans la pile de dev (D-84, D-85) : image, réglages, clé de preuve, sondes, démarrage.
 // L'image et les réglages servent aussi à la stack d'instance (tools/ops/stack).
 import { execFileSync } from 'node:child_process';
-import { generateKeyPairSync } from 'node:crypto';
-import { chmodSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { createPrivateKey, generateKeyPairSync } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import type { ClientRequest, RequestOptions } from 'node:http';
 import { dirname, join } from 'node:path';
 import { COMPOSE_FILE, dev, LOCAL_DIR, ROOT } from './dev-env.ts';
-import type { Probe } from './stalwart.ts';
 
 /** Collabora CODE 26.04.6.2, épinglée par empreinte (même valeur dans infra/compose/dev.yml). */
 export const COLLABORA_IMAGE =
@@ -81,12 +81,47 @@ export const DEV_OFFICE = {
   proofKeyFile: join(LOCAL_DIR, 'office', 'proof_key'),
 } as const;
 
+export interface OfficeProbe {
+  method: string;
+  path: string;
+  headers?: Record<string, string>;
+  /** Taille du corps envoyé, en octets. */
+  bodyBytes?: number;
+  /** 101 : ouverture de WebSocket acceptée par l'éditeur. */
+  expect: 101 | 200 | 404 | 413;
+}
+
 /**
- * Sondes de la liste blanche (D-85) : l'éditeur répond 200, le reste s'arrête au proxy (404), chemins
- * encodés ou détournés compris. `version` est l'empreinte lue dans la découverte.
+ * En-têtes d'ouverture d'une WebSocket. Collabora refuse (403) une autre origine que la sienne, sauf
+ * si l'adresse porte un jeton. La clé est celle de l'exemple de la RFC 6455.
  */
-export function officeProbes(base: string, version: string): Probe[] {
+export const websocketHeaders = (origin: string) => ({
+  origin,
+  connection: 'keep-alive, Upgrade',
+  upgrade: 'websocket',
+  'sec-websocket-version': '13',
+  'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+});
+
+/** Ce que le serveur de fichiers de Collabora traite avant de chercher un fichier, en GET et en POST. */
+const FILE_SERVER_COMMANDS = [
+  'fetch-settings-file',
+  'fetch-settings-config',
+  'upload-settings',
+  'delete-settings-config',
+  'fetch-models',
+  'browser-logging',
+] as const;
+
+/**
+ * Sondes de la liste blanche (D-85) : l'éditeur répond, le reste s'arrête au proxy (404), chemins
+ * encodés ou détournés compris. `version` est l'empreinte lue dans la découverte,
+ * `origin` celle de l'éditeur.
+ */
+export function officeProbes(version: string, origin: string): OfficeProbe[] {
   const files = `/browser/${version}`;
+  const page = `${files}/cool.html`;
+  const hex = (text: string) => Buffer.from(text).toString('hex');
   const blocked = [
     '/',
     '/robots.txt',
@@ -118,6 +153,23 @@ export function officeProbes(base: string, version: string): Probe[] {
     `${files}/admin/admin.html`,
     `${files}/admin-bundle.js`,
     `${files}/adminIntegratorSettings.html`,
+    // Autres pages : rien ne s'affiche hors de cool.html.
+    `${files}/cool-preview.html`,
+    `${files}/extensions/gas-wrapper.html`,
+    `${files}/welcome/welcome.html`,
+    // Fichiers sans usage dans l'éditeur, et relais vers un serveur distant.
+    `${files}/strict.tsbuildinfo`,
+    `${files}/remote/static/x.svg`,
+    `${files}/x.js?x=/remote/static/x.svg`,
+    // Commandes du serveur de fichiers, avec ou sans extension ajoutée.
+    ...FILE_SERVER_COMMANDS.map((name) => `${files}/${name}`),
+    `${files}/x.js/fetch-settings-file`,
+    // Collabora décode cool/0x<hexa>/ où qu'il soit dans l'adresse, avant de choisir sa route.
+    `/cool/0x${hex('x')}/ws`,
+    `${files}/cool/0x${hex('../../hosting/discovery')}/x.js`,
+    `${files}/cool/0x${hex('/fetch-settings-file?')}/x.js`,
+    `${files}/cool/0X${hex('x')}/x.js`,
+    `${files}/x.js?x=cool/0x${hex('x')}/`,
     // Chemins détournés : lettre encodée, encodage double, barres doubles, remontées, casse.
     `${files}/%61dminIntegratorSettings.html`,
     `${files}/%2561dminIntegratorSettings.html`,
@@ -141,27 +193,89 @@ export function officeProbes(base: string, version: string): Probe[] {
     '//cool/convert-to',
     '/COOL/convert-to',
   ];
+  const open = websocketHeaders(origin);
+  const ws = '/cool/ws?WOPISrc=http%3A%2F%2Finconnu%2Fwopi%2Ffiles%2Fx';
   return [
-    ...blocked.map((path) => ({ url: `${base}${path}`, expect: 404 })),
-    { url: `${base}${files}/cool.html`, expect: 200 },
-    { url: `${base}${files}/cool.html?lang=fr&WOPISrc=http%3A%2F%2Fcore%2Fwopi`, expect: 200 },
-    { url: `${base}${files}/images/dark/lc_ok.svg`, expect: 200 },
+    ...blocked.map((path): OfficeProbe => ({ method: 'GET', path, expect: 404 })),
+    ...FILE_SERVER_COMMANDS.map((name): OfficeProbe => ({
+      method: 'POST',
+      path: `${files}/${name}`,
+      expect: 404,
+    })),
+    { method: 'GET', path: page, expect: 200 },
+    { method: 'GET', path: `${page}?lang=fr&WOPISrc=http%3A%2F%2Fcore%2Fwopi`, expect: 200 },
+    { method: 'GET', path: `${files}/images/dark/lc_ok.svg`, expect: 200 },
+    { method: 'GET', path: `${files}/global.js`, expect: 200 },
+    // Un corps n'est admis que sur la page, sous 64 Kio : c'est le formulaire du jeton.
+    { method: 'POST', path: page, bodyBytes: 100, expect: 200 },
+    { method: 'POST', path: page, bodyBytes: 65_537, expect: 413 },
+    { method: 'PUT', path: page, expect: 404 },
+    { method: 'POST', path: `${files}/global.js`, expect: 404 },
+    { method: 'GET', path: `${files}/global.js`, bodyBytes: 100, expect: 404 },
+    // La WebSocket n'admet que son ouverture. Collabora garderait tout autre corps en mémoire.
+    { method: 'GET', path: ws, headers: open, expect: 101 },
+    { method: 'GET', path: ws, expect: 404 },
+    { method: 'POST', path: ws, bodyBytes: 100, expect: 404 },
+    { method: 'PUT', path: ws, bodyBytes: 100, expect: 404 },
+    { method: 'POST', path: ws, headers: open, expect: 404 },
+    { method: 'GET', path: ws, headers: { ...open, upgrade: 'h2c' }, expect: 404 },
+    { method: 'GET', path: ws, headers: open, bodyBytes: 100, expect: 404 },
+    {
+      method: 'GET',
+      path: ws,
+      headers: { ...open, 'transfer-encoding': 'chunked' },
+      bodyBytes: 100,
+      expect: 404,
+    },
   ];
+}
+
+/**
+ * Statut d'une sonde, envoyée avec son chemin tel quel : `fetch` et `URL` normalisent `..` et
+ * `%2e%2e`, ce qui masquerait un contournement. `send` vient de node:http ou de node:https.
+ */
+export function sendOfficeProbe(
+  send: (options: RequestOptions) => ClientRequest,
+  target: RequestOptions,
+  probe: OfficeProbe,
+): Promise<number> {
+  const { method, path, headers = {}, bodyBytes = 0 } = probe;
+  const length =
+    bodyBytes === 0 || 'transfer-encoding' in headers ? {} : { 'content-length': bodyBytes };
+  return new Promise((resolve, reject) => {
+    const req = send({ ...target, method, path, headers: { ...headers, ...length } });
+    req.on('upgrade', (res, socket) => {
+      socket.destroy();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on('response', (res) => {
+      resolve(res.statusCode ?? 0);
+      res.resume();
+    });
+    // Après une réponse, le serveur peut couper l'envoi du corps : l'erreur ne compte plus.
+    req.on('error', reject);
+    req.setTimeout(5000, () => req.destroy(new Error(`${method} ${path} : délai dépassé`)));
+    req.end(Buffer.alloc(bodyBytes, 'a'));
+  });
 }
 
 // --- Effets : appelés par office-up.ts (pnpm dev:office) et par smoke.ts. ---
 
 /**
- * Crée la clé de preuve WOPI si elle manque ; ne l'écrase jamais. Sans elle, Collabora démarre mais ne
- * signe pas ses demandes. Le fichier est lisible par tous, car l'utilisateur du conteneur (1001) n'est
- * pas celui du poste ; le dossier, en 0700, le ferme aux autres comptes.
+ * Crée la clé de preuve WOPI si elle manque ; n'écrase jamais un fichier présent. Sans clé valable,
+ * Collabora démarre mais ne signe pas ses demandes : un fichier vide ou tronqué est donc refusé. La
+ * clé est lisible par tous, car l'utilisateur du conteneur (1001) n'est pas celui du poste ; le
+ * dossier, en 0700, la ferme aux autres comptes.
  */
 export function ensureProofKey(file: string): boolean {
   mkdirSync(dirname(file), { recursive: true });
   chmodSync(dirname(file), 0o700);
-  const existing = statSync(file, { throwIfNoEntry: false });
-  if (existing !== undefined) {
-    if (!existing.isFile()) throw new Error(`proof key: ${file} is not a file`);
+  if (existsSync(file)) {
+    try {
+      createPrivateKey(readFileSync(file));
+    } catch (error) {
+      throw new Error(`proof key: ${file} is not a valid private key, remove it`, { cause: error });
+    }
     return false;
   }
   const { privateKey } = generateKeyPairSync('rsa', {
@@ -169,8 +283,11 @@ export function ensureProofKey(file: string): boolean {
     publicKeyEncoding: { type: 'spki', format: 'pem' },
     privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
   });
-  writeFileSync(file, privateKey, { flag: 'wx' });
-  chmodSync(file, 0o644);
+  // Écrit à côté puis renommé : une interruption ne laisse jamais une clé tronquée.
+  const partial = `${file}.${String(process.pid)}`;
+  writeFileSync(partial, privateKey);
+  chmodSync(partial, 0o644);
+  renameSync(partial, file);
   return true;
 }
 

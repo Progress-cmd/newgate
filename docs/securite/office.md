@@ -1,6 +1,6 @@
 # Sécurité de l'éditeur Office (Collabora, WOPI)
 
-> Phase 2.3 (Collabora, hôte WOPI dans `modules/drive`, page d'édition d'`apps/web`). Décisions D-27, D-46, D-47, D-51, D-84 à D-87. Conception : `docs/notes/cadrage-2.3-office.md`. Modèle rédigé avant le code de l'hôte WOPI. Les tâches sont celles de `docs/plans/2026-12-13-phase-2.3-office.md`. Mise à jour : 2026-12-13 (tâche 4 : pile de développement).
+> Phase 2.3 (Collabora, hôte WOPI dans `modules/drive`, page d'édition d'`apps/web`). Décisions D-27, D-46, D-47, D-51, D-84 à D-87. Conception : `docs/notes/cadrage-2.3-office.md`. Modèle rédigé avant le code de l'hôte WOPI. Les tâches sont celles de `docs/plans/2026-12-13-phase-2.3-office.md`. Mise à jour : 2026-12-13 (tâche 4 : pile de développement, corrections de la revue 1 `securite`).
 
 Les parades des tâches 5 à 12 sont **prévues**, pas encore écrites. Celles de la tâche 4 sont en place et vérifiées.
 
@@ -18,12 +18,13 @@ Les parades des tâches 5 à 12 sont **prévues**, pas encore écrites. Celles d
 - **Bob** (autre tenant) et **Carol** (même tenant), authentifiés, curieux ou malveillants.
 - **L'auteur d'un document piégé**, reçu par mail ou téléchargé, puis ouvert par Alice.
 - **Un voleur de jeton d'édition** : journal, historique, capture réseau.
+- **Un anonyme qui joint l'hôte de l'éditeur**, sans compte ni jeton.
 - **Collabora compromis** par un document.
 
 ## Frontières
 
-1. Navigateur → Caddy → Collabora : deux familles de chemins, `/browser/<empreinte>/…` et `/cool/ws`.
-2. Collabora → `core` : routes `/wopi`, jamais publiées. Deux preuves à chaque demande : le jeton d'édition et la signature de Collabora.
+1. Navigateur → Caddy → Collabora : la page `cool.html` et ses fichiers sous `/browser/<empreinte>/`, et l'ouverture de la WebSocket `/cool/ws`.
+2. Collabora → `core` : routes `/wopi`, jamais publiées. Deux preuves à chaque demande : le jeton d'édition et la signature de Collabora. La signature prouve que **Collabora a émis la demande, pas qu'une session d'édition l'a voulue**.
 3. Document → Collabora : frontière la plus exposée, tenue par le cloisonnement du processus.
 
 ## Document piégé
@@ -31,19 +32,22 @@ Les parades des tâches 5 à 12 sont **prévues**, pas encore écrites. Celles d
 | Menace | Parade | Preuve |
 |---|---|---|
 | Faille de l'analyseur : le document exécute du code dans Collabora | Un processus par document, isolé par Landlock et seccomp. Conteneur sans capacité, `no-new-privileges`, racine en lecture seule, utilisateur 1001, 512 processus au plus, pas de shell. `security.capabilities` et `security.seccomp` restent à `true` : sans cloisonnement, Collabora refuse de démarrer. | Tâche 4 : `office.test.ts` (réglages de `dev.yml`). Tâche 10 : même contrôle sur la stack, et `deploy.sh` exige Landlock. Tâche 12 : Landlock actif sur le serveur |
-| Macro exécutée à l'ouverture | `security.enable_macros_execution=false`. Les formats à macros (`docm`, `xlsm`, `pptm`) ne sont pas modifiables. | Tâche 4 : `office.test.ts`. Tâche 6 : `.docm` → `NotEditableError` |
+| Macro exécutée à l'ouverture | `security.enable_macros_execution=false` : c'est la vraie parade. Refuser `docm`, `xlsm` et `pptm` ne fait que réduire les cas. | Tâche 4 : `office.test.ts`. Tâche 6 : `.docm` → `NotEditableError` |
+| Autre format renommé (`.doc`, `.rtf` ou `.docm` nommé `.docx`) : il atteint un analyseur qu'on croyait écarté. **L'extension n'est pas une parade** | Signature ZIP vérifiée à l'ouverture et à l'enregistrement. Risque résiduel : un ZIP valable peut contenir autre chose que le format annoncé, macros comprises ; elles restent inertes et l'analyseur est isolé. | Tâche 6 : contenu sans signature ZIP → refus, à l'ouverture et à l'enregistrement |
 | Script injecté dans la page de l'éditeur | Hôte distinct de l'appli. Iframe en `sandbox`, sans navigation de la page parente. CSP de Collabora conservée (`default-src 'none'`). L'appli ne lit un message que s'il vient de l'origine de l'éditeur **et** de cette iframe. | Tâche 4 : `pnpm dev:infra:check` (CSP). Tâche 9 : message d'une autre origine ignoré |
-| Éditeur encadré par un autre site (détournement de clic) | `frame-ancestors` réduit à l'origine de l'appli. Collabora y ajoute son propre nom, sur tous les ports : Caddy réécrit la directive. | Tâche 4 : `office.test.ts`, `pnpm dev:infra:check`, et essai dans Chromium depuis une autre origine (bloqué) |
+| Éditeur encadré par un autre site (détournement de clic) | Caddy ajoute une seconde CSP, `frame-ancestors <origine de l'appli>`. Le navigateur exige les deux : Collabora admet aussi son propre nom et l'hôte WOPI, et l'ajout tient même si sa CSP disparaît. | Tâche 4 : `office.test.ts` (éditeur avec et sans CSP), `pnpm dev:infra:check` (avec et sans document), et essai dans Chromium depuis une autre origine (bloqué) |
+| Éditeur compromis qui lit le presse-papiers | L'iframe reçoit `clipboard-write` seulement. `clipboard-read` n'est accordé que si l'édition ne fonctionne pas sans lui, et la raison est alors notée ici. | Tâche 9 : copier et coller sans `clipboard-read` |
 
 ## Jeton d'édition volé ou journalisé
 
 | Menace | Parade | Preuve |
 |---|---|---|
 | Jeton lu dans la base | Seule l'empreinte SHA-256 est stockée (D-86). | Tâche 6 : jeton absent de toutes les colonnes |
-| Jeton lu dans un journal. **Il figure en clair dans l'adresse** de la WebSocket (`/cool/ws?…&access_token=…`) et de chaque demande WOPI : mesuré, et imposé par Collabora | Caddy : aucun journal d'accès, et une erreur 502 n'écrit pas l'adresse. Collabora : `logging.level` **et** `logging.level_startup` à `warning` ; ce dernier vaut `trace` par défaut. `core` masque la requête des adresses `/wopi`. Traefik : journal d'accès coupé sur le routeur de l'éditeur, comme pour `/api`. | Tâche 4 : session d'édition, redémarrage et panne de Collabora, jeton et nom de fichier absents des deux journaux. Tâche 7 : journaux de `core` au niveau `trace`. **Tâche 10 : étiquette de Traefik, à ajouter au plan** |
+| Jeton lu dans un journal. **Il figure en clair dans l'adresse** de la WebSocket (`/cool/ws?…&access_token=…`) et de chaque demande WOPI : mesuré, et imposé par Collabora | Caddy : aucun journal d'accès, et un `handle_errors` livré avec la liste blanche, sans lequel une erreur 502 écrirait l'adresse. Collabora : `logging.level` **et** `logging.level_startup` à `warning` ; ce dernier vaut `trace` par défaut. `core` masque la requête des adresses `/wopi`. Traefik : journal d'accès coupé sur le routeur de l'éditeur, comme pour `/api`. | Tâche 4 : session d'édition, redémarrage et panne de Collabora, jeton et nom de fichier absents des deux journaux ; `office.test.ts` : amont arrêté, jeton absent du journal de Caddy. Tâche 7 : journaux de `core` au niveau `trace`, et **journal de Collabora après un refus de `core` (404, 409, 500)**, non couvert à ce jour. **Tâche 10 : étiquette de Traefik, à ajouter au plan** |
 | Jeton lu dans l'historique ou un `Referer` | Remis par un formulaire `POST` vers l'iframe, donc absent des adresses de navigation. Collabora répond `Referrer-Policy: no-referrer`. | Tâche 9 |
-| Jeton volé, rejoué directement | `/wopi` n'est pas publié, et `core` refuse une demande sans signature valable de Collabora, ou vieille de plus de 20 minutes. | Tâche 4 : `/wopi/files/x` → 404 sur l'hôte de l'éditeur. Tâche 5 : signature. Tâche 7 : preuve absente ou fausse → refus avant toute lecture en base |
+| Jeton volé, rejoué par simple HTTP | `/wopi` n'est pas publié, et `core` refuse une demande sans signature valable de Collabora, ou vieille de plus de 20 minutes. Collabora ne doit pas signer pour le voleur : voir « Collabora comme relais signé ». | Tâche 4 : `/wopi/files/x` → 404 sur l'hôte de l'éditeur. Tâche 5 : signature. Tâche 7 : preuve absente ou fausse → refus avant toute lecture en base |
 | Jeton volé, rejoué à travers l'éditeur public | Portée limitée à un fichier, un utilisateur et un droit ; 8 h au plus. Compte actif, fichier vivant et droit revérifiés à **chaque** demande. Sur l'instance, l'éditeur n'est joignable que par le réseau privé. Risque résiduel accepté par D-86. | Tâche 6 : compte désactivé, droit retiré, jeton expiré → refus. Tâche 12 |
+| **Historique effacé** : avec un jeton, 31 cycles verrou, enregistrement, déverrouillage chassent toutes les versions saines (30 gardées) | Au plus une version archivée par verrou **et** par jeton d'édition. Restaurer une version supprime les jetons d'édition du fichier. | Tâche 6 : 31 cycles avec un même jeton, le contenu d'origine reste restaurable ; jeton refusé après une restauration |
 | Clé de preuve volée : signatures forgées | Elle ne donne rien sans jeton ni accès au réseau interne. Dev : créée une fois, dossier en 0700 hors de Git ; le fichier est en 0644, car l'utilisateur du conteneur n'est pas celui du poste. Instance : secret lisible par l'utilisateur 1001 seulement. | Tâche 4 : `office.test.ts`. Tâche 10 : `secrets.sh` |
 | Clé de preuve absente : Collabora démarre sans signer et n'en dit rien | Le conteneur ne démarre pas si le fichier manque (`create_host_path: false`) ; une découverte sans `proof-key` est une erreur. | Tâche 4 : `pnpm dev:infra:check`. Tâche 5 |
 
@@ -52,7 +56,7 @@ Les parades des tâches 5 à 12 sont **prévues**, pas encore écrites. Celles d
 | Menace | Parade | Preuve |
 |---|---|---|
 | Bob ou Carol demande l'édition du fichier d'Alice | Même 404 que pour un identifiant inexistant. | Tâche 7 : chaque route, pour Bob et Carol |
-| Jeton d'un fichier présenté sur l'adresse d'un autre | Le jeton est lié au fichier ; `resolve` compare les deux. | Tâche 6 |
+| Jeton d'un fichier présenté sur l'adresse d'un autre, du même tenant ou non | Le jeton est lié au fichier et au tenant ; `resolve` compare. | Tâche 6. Tâche 7 : jeton d'Alice sur un fichier de Bob, pour chaque route → 404 |
 | Document servi depuis un hôte WOPI étranger : Collabora lirait et écrirait ailleurs | `alias_groups` en mode `groups`, avec `core` pour seul hôte. Par défaut (`first`), le premier hôte venu après chaque démarrage devient l'hôte de confiance. | Tâche 4 : `office.test.ts`, et hôte retenu lu dans le journal de démarrage |
 | Deux documents ouverts ensemble : l'un lit l'autre | Un processus et une zone Landlock par document. | Assuré par Collabora, non testé par NewGate (O3) |
 
@@ -62,8 +66,10 @@ Collabora ouvre par défaut la conversion de documents, les mesures, l'administr
 
 | Menace | Parade | Preuve |
 |---|---|---|
-| Conversion anonyme (`/cool/convert-to`), mesures, administration | Liste blanche dans Caddy (`infra/services/office/allowlist.caddy`), la même en dev et sur l'instance ; le reste répond 404. Console d'administration coupée aussi dans Collabora. | Tâche 4 : `officeProbes`, contre un faux éditeur qui accepte tout (`office.test.ts`) et contre le vrai (`pnpm dev:infra:check`). Tâche 10 : image `web` |
-| Contournement par `%61dmin`, `%252e`, `//`, `..;` ou la casse | La liste juge l'adresse **brute**, celle que Collabora reçoit, et refuse `%`, `//` et tout segment commençant par un point. La version simple (chemin décodé) laissait passer des chemins détournés. | Tâche 4 : mêmes sondes |
+| Conversion anonyme (`/cool/convert-to`), mesures, administration | Liste blanche dans Caddy (`infra/services/office/allowlist.caddy`), la même en dev et sur l'instance ; le reste répond 404. Console d'administration coupée aussi dans Collabora. | Tâche 4 : `officeProbes`, contre un faux éditeur qui accepte tout (`office.test.ts`) et contre le vrai (`pnpm dev:infra:check --office`). Tâche 10 : image `web` |
+| **Collabora comme relais signé.** Sous `/browser/<empreinte>/`, `fetch-settings-file`, `upload-settings` et d'autres noms lui font émettre vers `core` une demande **signée**, au chemin et au jeton choisis par l'appelant, puis rendent la réponse. Mesuré : `/wopi` était atteignable du navigateur | Caddy : extension connue exigée (`css`, `gif`, `js`, `json`, `png`, `svg`), `cool.html` pour seule page. `core` : `/wopi` n'accepte que les routes, méthodes et opérations prévues, et **rien d'autre ne se fie à la signature**. | Tâche 4 : les six noms, en GET et en POST → 404. Tâche 7 : toute autre route, méthode ou opération sous `/wopi` → refus, signature valable comprise |
+| Contournement par `%61dmin`, `%252e`, `//`, `..;` ou la casse | La liste juge l'adresse **brute** et refuse `%`, `//` et tout segment commençant par un point. | Tâche 4 : mêmes sondes |
+| Adresse que Collabora réinterprète après Caddy : `cool/0x<hexa>/` décodé où qu'il soit, `/remote/static/` relayé. Mesuré : le premier rouvrait le relais signé | Tout `/0x` et tout `/remote/` refusés, requête comprise, casse ignorée. À relire dans la source de Collabora à chaque changement d'image. | Tâche 4 : mêmes sondes |
 | Nouveau chemin ajouté pour une fonction secondaire | Un chemin précis avec son test, jamais `/cool/*`. | Tâche 9 |
 
 ## Ressources externes
@@ -71,7 +77,7 @@ Collabora ouvre par défaut la conversion de documents, les mesures, l'administr
 | Menace | Parade | Preuve |
 |---|---|---|
 | Image ou donnée liée : l'ouverture prévient l'expéditeur, ou sonde le réseau interne (SSRF) | `net.lok_allow` sans entrée : seul l'hôte WOPI est admis. Sur l'instance, Collabora est sur un réseau `internal`, sans Internet. `EnableInsertRemoteImage: false`. | Tâche 4 : DOCX avec trois images liées, aucune demande émise, même après « Autoriser ». Tâche 7. Tâche 11 : Internet, Postgres, S3, Keycloak et Stalwart injoignables |
-| L'hôte WOPI lui-même reste admis comme source de données, **sur tous ses ports** | `core` n'expose rien sans jeton, hormis sa santé et sa description OpenAPI. | Accepté (O2) |
+| L'hôte WOPI lui-même reste admis comme source de données, **sur tous ses ports** | `core` n'expose rien sans jeton, hormis sa santé et sa description OpenAPI. Ces demandes ne portent pas de jeton d'édition. | Tâche 7 : sans jeton valable, `/wopi` refuse (O2) |
 | Appels de Collabora vers ses éditeurs : mises à jour, Zotero, avis, images | `fetch_update_check=0`, Zotero, signature et fenêtres d'accueil coupés. L'IA et la traduction sont coupées par défaut. Caddy retire de la CSP les sites extérieurs que Collabora y laisse. | Tâche 4 : `pnpm dev:infra:check` (aucun site extérieur dans la CSP), et session dans Chromium sans demande hors de la pile |
 
 ## Épuisement de la mémoire et du disque
@@ -80,7 +86,10 @@ Collabora ouvre par défaut la conversion de documents, les mesures, l'administr
 |---|---|---|
 | Document énorme ou bombe de décompression | 100 Mio au plus à l'ouverture. Conteneur à 1 536 Mio, sans échange sur disque, tmpfs compris : le reste de l'instance n'est pas touché. | Tâche 4 : `office.test.ts`. Tâches 6 et 7 : taille. Tâche 10 |
 | Un document fait tomber l'éditeur de tous | Risque résiduel (O1). Le dernier enregistrement est conservé, le verrou expire en 30 minutes. | Tâche 9 : Collabora arrêté puis relancé |
-| Beaucoup de documents ouverts | 10 documents et 20 connexions à la fois (`home_mode.enable`). | Réglage vérifié (tâche 4) ; limite annoncée par Collabora, non mesurée |
+| Beaucoup de documents ouverts | 10 documents et 20 connexions à la fois (`home_mode.enable`). Contrepartie : ces places peuvent être occupées par un tiers (ligne suivante). | Réglage vérifié (tâche 4) ; limite annoncée par Collabora, non mesurée |
+| **Anonyme qui envoie un gros corps** : Collabora le garde en entier avant de choisir sa route ; le conteneur est tué et les éditions en cours perdues | Un corps n'est admis que sur `cool.html`, sous 64 Kio. `/cool/ws` n'admet que l'ouverture d'une WebSocket, sans corps. | Tâche 4 : `POST`, `PUT`, `GET` simple ou avec corps sur `/cool/ws` → 404 ; plus de 64 Kio sur `cool.html` → 413 |
+| **Anonyme qui occupe les 20 connexions ou les 10 documents** | Éditeur joignable par le réseau privé seulement. Limite de débit et de connexions par adresse, posée par Traefik. | Tâche 10 : étiquettes de Traefik. Tâche 12 : injoignable d'Internet |
+| Calcul sans fin dans un document | Conteneur plafonné en processeurs (4 en dev). | Tâche 4 : `office.test.ts`. Tâche 10 |
 | Enregistrements en boucle, quota dépassé | Transferts comptés dans le sémaphore de D-51, quota vérifié et réservé avant l'écriture, 30 versions par fichier. | Tâches 6 et 7 |
 | Enregistrement vide, tronqué ou tardif | Nouveau contenu entier dans S3 avant le remplacement ; taille vérifiée ; verrou revérifié dans la transaction finale. | Tâche 6 |
 
@@ -90,8 +99,8 @@ On suppose qu'un document a pris le contrôle du conteneur.
 
 | Ce que l'attaquant obtient | Limite | Preuve |
 |---|---|---|
-| Les documents ouverts à ce moment et leurs jetons | Lecture et écriture de ces seuls fichiers, 8 h au plus. L'ancien contenu reste une version. | Tâche 6 |
-| La clé de preuve | Voir plus haut : inutile sans jeton. À remplacer après l'incident. | — |
+| Les documents ouverts à ce moment, **puis tous ceux qu'on ouvre jusqu'au redémarrage**, et leurs jetons, valables 8 h au-delà | Lecture et écriture de ces seuls fichiers. L'ancien contenu reste une version. Commande d'administration qui révoque tous les jetons et verrous d'édition. Procédure d'incident : arrêter Collabora, révoquer, remplacer la clé de preuve, redémarrer. | Tâche 6 (versions). Tâche 7 : commande, jeton refusé ensuite. Tâche 11 : procédure écrite et jouée |
+| La clé de preuve | Inutile sans jeton, donc utile à l'attaquant tant que des jetons vivent : rotation **et** révocation vont ensemble. | Tâche 11 |
 | Le réseau `office` | Seuls `core` et `web` y répondent. Ni Internet, ni Postgres, ni S3, ni Keycloak, ni Stalwart. `/api` exige toujours un jeton Keycloak, que Collabora n'a jamais. | Tâches 10 et 11 |
 | La page servie au navigateur d'Alice | Autre origine que l'appli, dans une iframe en `sandbox`. Elle peut afficher un faux formulaire : risque résiduel. | Tâche 9 |
 | Persistance | Racine en lecture seule, tmpfs : un redémarrage efface tout. | Tâche 4 |
@@ -103,7 +112,7 @@ On suppose qu'un document a pris le contrôle du conteneur.
 | # | Point | Gravité | Traitement prévu |
 |---|---|---|---|
 | O1 | Un seul conteneur pour tous : un document lourd peut interrompre l'édition des autres | Moyen | Acceptable pour l'instance personnelle. Avant le SaaS : limite par document (`per_document.limit_*`), plusieurs conteneurs |
-| O2 | L'hôte WOPI est une source de données admise pour les documents | Faible | Ne rien exposer sans jeton sur `core` qui ait un effet ou une valeur |
+| O2 | L'hôte WOPI est une source de données admise pour les documents : un document peut faire émettre des demandes vers `core` | Faible | Ne rien exposer sans jeton sur `core` qui ait un effet ou une valeur, et n'accorder aucun droit sur la seule signature de Collabora (tâche 7) |
 | O3 | Le cloisonnement entre documents dépend de Collabora et du noyau | Moyen | Suivre ses correctifs et mettre l'image à jour |
 | O4 | Le sel qui anonymise les noms dans les journaux de Collabora est public (valeur par défaut) : un nom deviné peut être confirmé | Faible | Sel secret par instance, si ces journaux sortent un jour du serveur |
-| O5 | `home_mode.enable` est prévu par Collabora pour un usage personnel et borne l'usage à 10 documents | Moyen | À revoir avec l'image ou le contrat du SaaS (D-84) |
+| O5 | `home_mode.enable` est prévu par Collabora pour un usage personnel et borne l'instance à 10 documents et 20 connexions | Moyen | Limite à lever avant le SaaS, avec l'image ou le contrat (D-84) |

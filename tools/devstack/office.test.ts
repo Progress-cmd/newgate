@@ -1,7 +1,15 @@
 // Collabora dans la pile de dev (tâche 4 du plan 2.3, D-84, D-85).
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createPrivateKey } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +24,8 @@ import {
   DEV_OFFICE,
   ensureProofKey,
   officeProbes,
+  sendOfficeProbe,
+  websocketHeaders,
 } from './office.ts';
 
 interface Service {
@@ -33,6 +43,8 @@ interface Service {
   pids_limit?: number;
   mem_limit?: string;
   memswap_limit?: string;
+  cpus?: number;
+  volumes?: unknown[];
 }
 
 const compose = parse(
@@ -60,10 +72,24 @@ describe('dev.yml', () => {
     expect(service?.pids_limit).toBe(512);
     // Même valeur pour les deux : pas d'échange sur disque en plus de la mémoire.
     expect([service?.mem_limit, service?.memswap_limit]).toEqual(['1536m', '1536m']);
-    expect(service?.tmpfs?.map((entry) => entry.split(':')[0])).toEqual([
-      '/tmp',
-      '/opt/cool/child-roots',
-      '/opt/cool/cache',
+    expect(service?.cpus).toBe(4);
+    // À l'utilisateur de l'image (1001) ; seuls les espaces des documents ont besoin d'`exec`.
+    expect(service?.tmpfs).toEqual([
+      '/tmp:uid=1001,gid=1001',
+      '/opt/cool/child-roots:exec,uid=1001,gid=1001',
+      '/opt/cool/cache:uid=1001,gid=1001',
+    ]);
+  });
+
+  it('mounts the proof key read-only, and does not start without it', () => {
+    expect(service?.volumes).toEqual([
+      {
+        type: 'bind',
+        source: './.local/office/proof_key',
+        target: '/etc/coolwsd/proof_key',
+        read_only: true,
+        bind: { create_host_path: false },
+      },
     ]);
   });
 
@@ -128,6 +154,22 @@ describe('ensureProofKey', () => {
     expect(readFileSync(file, 'utf8')).toBe(pem);
   });
 
+  it.each(['', '-----BEGIN RSA PRIVATE KEY-----\nMIIEow'])(
+    'refuses an empty or truncated key, without overwriting it (%j)',
+    (content) => {
+      const file = join(dir, 'broken_key');
+      writeFileSync(file, content);
+      expect(() => ensureProofKey(file)).toThrow(/proof key/);
+      expect(readFileSync(file, 'utf8')).toBe(content);
+    },
+  );
+
+  it('leaves no partial file next to the key', () => {
+    const file = join(dir, 'alone', 'proof_key');
+    ensureProofKey(file);
+    expect(readdirSync(join(dir, 'alone'))).toEqual(['proof_key']);
+  });
+
   it('refuses a path that is not a file instead of starting without a key', () => {
     const file = join(dir, 'directory');
     mkdirSync(file);
@@ -135,28 +177,19 @@ describe('ensureProofKey', () => {
   });
 });
 
-/** Réponse à un GET dont le chemin part tel quel, sans la normalisation de `fetch`. */
-function rawGet(port: number, path: string): Promise<{ status: number; csp: string }> {
-  return new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port, path }, (res) => {
-      res.resume();
-      resolve({
-        status: res.statusCode ?? 0,
-        csp: String(res.headers['content-security-policy'] ?? ''),
-      });
-    });
-    req.on('error', reject);
-    req.end();
-  });
-}
-
 describe('allowlist.caddy', () => {
+  const version = '38e5d6ebeb';
+  const origin = 'https://office.example.org';
+  const secret = 'dev-secret-token';
   let dir: string;
   let container = '';
-  let port = 0;
+  const ports: Record<string, number> = {};
   const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
+  const get = (site: string, path: string) =>
+    fetch(`http://127.0.0.1:${String(ports[site])}${path}`);
 
-  // Le vrai Caddy, devant un faux éditeur qui répond 200 à tout : un 404 ne peut venir que de la liste.
+  // Le vrai Caddy, devant un faux éditeur qui répond 200 à tout : un refus ne peut venir que de la
+  // liste. Deux autres sites : un éditeur sans CSP, et un éditeur arrêté.
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), 'newgate-allowlist-'));
     const csp = [
@@ -166,29 +199,41 @@ describe('allowlist.caddy', () => {
       "connect-src 'self' https://www.zotero.org https://api.zotero.org wss://office.example.org",
       "frame-src 'self' https://rating.collaboraonline.com blob:",
     ].join('; ');
+    const site = (port: number, upstream: number) => `:${String(port)} {
+	import /etc/caddy/allowlist.caddy 127.0.0.1:${String(upstream)} https://app.example.org
+}
+`;
     writeFileSync(
       join(dir, 'Caddyfile'),
       `{
 	admin off
 	auto_https off
 }
-:8080 {
-	import /etc/caddy/allowlist.caddy 127.0.0.1:9980 https://app.example.org
-}
+${site(8080, 9980)}${site(8081, 9981)}${site(8082, 9)}
 http://127.0.0.1:9980 {
 	header Content-Security-Policy "${csp}"
+	respond 200
+}
+http://127.0.0.1:9981 {
 	respond 200
 }
 `,
     );
     container = docker(
-      ...['run', '-d', '--rm', '-p', '127.0.0.1::8080', '-m', '128m'],
+      ...['run', '-d', '--rm', '-m', '128m'],
+      ...['-p', '127.0.0.1::8080', '-p', '127.0.0.1::8081', '-p', '127.0.0.1::8082'],
       ...['-v', `${join(dir, 'Caddyfile')}:/etc/caddy/Caddyfile:ro`],
       ...['-v', `${ALLOWLIST_FILE}:/etc/caddy/allowlist.caddy:ro`],
       caddyImage,
     );
-    port = Number(docker('port', container, '8080/tcp').split(':').at(-1));
-    await vi.waitFor(() => rawGet(port, '/'), { timeout: 20_000, interval: 100 });
+    for (const [name, port] of Object.entries({ editor: 8080, withoutCsp: 8081, down: 8082 })) {
+      ports[name] = Number(
+        docker('port', container, `${String(port)}/tcp`)
+          .split(':')
+          .at(-1),
+      );
+    }
+    await vi.waitFor(() => get('editor', '/'), { timeout: 20_000, interval: 100 });
   }, 60_000);
 
   afterAll(() => {
@@ -198,23 +243,42 @@ http://127.0.0.1:9980 {
 
   it('opens the editor only', async () => {
     const wrong: string[] = [];
-    for (const probe of officeProbes('', '38e5d6ebeb')) {
-      const { status } = await rawGet(port, probe.url);
-      // Le faux éditeur répond 200 à la WebSocket ; 101 est vérifié contre le vrai (smoke.ts).
-      if (status !== probe.expect) wrong.push(`${probe.url} → ${String(status)}`);
+    for (const probe of officeProbes(version, origin)) {
+      const target = { host: '127.0.0.1', port: ports.editor };
+      const status = await sendOfficeProbe(request, target, probe);
+      // Le faux éditeur répond 200 à une WebSocket ; 101 est vérifié contre le vrai (smoke.ts).
+      const expected = probe.expect === 101 ? 200 : probe.expect;
+      if (status !== expected) wrong.push(`${probe.method} ${probe.path} → ${String(status)}`);
     }
     expect(wrong).toEqual([]);
-    expect((await rawGet(port, '/cool/ws?WOPISrc=http%3A%2F%2Fcore%2Fwopi')).status).toBe(200);
   });
 
-  it('lets only the app frame the editor, and the editor reach no other site', async () => {
-    const { csp } = await rawGet(port, '/browser/38e5d6ebeb/cool.html');
-    expect(csp.split('; ')).toEqual([
-      "default-src 'none'",
-      'frame-ancestors https://app.example.org',
-      "img-src 'self' data:",
-      "connect-src 'self' wss://office.example.org",
-      "frame-src 'self' blob:",
-    ]);
+  it('lets the editor reach no other site', async () => {
+    const response = await get('editor', `/browser/${version}/cool.html`);
+    const csp = response.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("connect-src 'self' wss://office.example.org;");
+    expect(csp).toContain("img-src 'self' data:;");
+    expect(csp).not.toMatch(/zotero|collabora/);
+  });
+
+  // Plusieurs en-têtes s'additionnent : le navigateur exige que chacun admette la page parente.
+  it.each(['editor', 'withoutCsp'])('lets only the app frame the editor (%s)', async (site) => {
+    const response = await get(site, `/browser/${version}/cool.html`);
+    const policies = (response.headers.get('content-security-policy') ?? '').split(', ');
+    expect(policies).toContain('frame-ancestors https://app.example.org');
+  });
+
+  it('keeps the edit token out of the log when the editor is down', async () => {
+    for (const [path, headers] of [
+      [`/cool/ws?access_token=${secret}`, websocketHeaders(origin)],
+      [`/browser/${version}/cool.html?access_token=${secret}`, {}],
+    ] as const) {
+      const target = { host: '127.0.0.1', port: ports.down };
+      const probe = { method: 'GET', path, headers, expect: 404 } as const;
+      expect(await sendOfficeProbe(request, target, probe)).toBe(502);
+    }
+    const logs = spawnSync('docker', ['logs', container], { encoding: 'utf8' });
+    expect(logs.stderr).toContain('server running');
+    expect(logs.stdout + logs.stderr).not.toContain(secret);
   });
 });

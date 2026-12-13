@@ -196,6 +196,7 @@ services:
     # Les tmpfs comptent dans cette limite.
     mem_limit: 1536m
     memswap_limit: 1536m
+    cpus: 4
     tmpfs:
       - /tmp:uid=1001,gid=1001
       - /opt/cool/child-roots:exec,uid=1001,gid=1001
