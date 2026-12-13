@@ -3,7 +3,12 @@
 // de variable, un secret ou un nom de fichier. Codes : 0 réussite, 1 erreur, 2 écarts trouvés.
 import { text } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
-import { createS3BlobStorage, loadDriveStorageConfig } from '@newgate/module-drive';
+import {
+  createOfficeRevocation,
+  createS3BlobStorage,
+  loadDriveStorageConfig,
+  RevocationIncompleteError,
+} from '@newgate/module-drive';
 import { createIdentityModule } from '@newgate/module-identity';
 import {
   createJmapClient,
@@ -46,6 +51,7 @@ export const USAGE = `usage : admin <commande>
   create-bucket    crée le bucket S3 des contenus
   create-tenant    --org <alias> --name <nom> --plan <${PLAN_IDS.join('|')}>
   verify-storage   [--tenant <uuid>] ; code 2 si un contenu manque ou diffère
+  office revoke    [--tenant <uuid>] ; supprime les jetons et verrous d'édition (incident, D-86). Arrêter l'éditeur avant
   check-stalwart   Stalwart accepte un jeton dérivé (D-69) ; lancé dans le conteneur core
   mail-addresses   lit mail-addresses.json sur l'entrée standard, écrit le plan des alias et des plafonds (D-74, D-78)
   mail-dns         lit mail-addresses.json puis les zones de Stalwart, écrit les enregistrements DNS
@@ -388,6 +394,47 @@ const commands: Record<
     } finally {
       storage.close();
       await backup.end();
+    }
+  },
+
+  async office([action, ...args], env, io) {
+    if (action !== 'revoke') throw new UsageError('office revoke attendu');
+    const { tenant } = options(args, ['tenant']);
+    if (tenant !== undefined && !UUID.test(tenant)) throw new UsageError('--tenant <uuid> attendu');
+    const c = loadConfig(
+      z.object({ NEWGATE_DATABASE_URL_DRIVE: pgUrl, NEWGATE_PG_BACKUP_URL: pgUrl }),
+      env,
+    );
+    const db = createModuleDatabase({
+      module: 'drive',
+      connectionString: c.NEWGATE_DATABASE_URL_DRIVE,
+    });
+    const backup = new pg.Pool({ connectionString: c.NEWGATE_PG_BACKUP_URL, max: 1 });
+    const summary = (r: { tokens: number; locks: number }) =>
+      `${String(r.tokens)} jeton(s) et ${String(r.locks)} verrou(s) d'édition supprimés`;
+    try {
+      const revocation = createOfficeRevocation({
+        db,
+        // La RLS cache les autres tenants au module : leur liste vient du rôle de sauvegarde.
+        listTenants: async () => {
+          const { rows } = await backup.query<{ id: string }>(
+            'select tenant_id::text as id from tenancy.tenants order by tenant_id',
+          );
+          return rows.map(({ id }) => parseTenantId(id));
+        },
+      });
+      io.out(
+        `✓ ${summary(await revocation.revokeAll(tenant === undefined ? undefined : parseTenantId(tenant)))}`,
+      );
+      return 0;
+    } catch (error) {
+      if (!(error instanceof RevocationIncompleteError)) throw error;
+      io.err(`révocation incomplète : ${summary(error.revoked)}`);
+      for (const id of error.remaining) io.err(`tenant ${id} : sessions peut-être encore ouvertes`);
+      io.err('relancer la commande');
+      return 1;
+    } finally {
+      await Promise.all([db.close(), backup.end()]);
     }
   },
 };
