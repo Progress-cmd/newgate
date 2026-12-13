@@ -1,6 +1,6 @@
 # Sécurité du module `drive`
 
-> Phase 1.1 (`modules/drive`, routes `/api/v1/drive` dans `core`, effacement par `apps/worker`, appli `apps/web/src/apps/drive`). Décisions D-23, D-33, D-35, D-38, D-42 à D-48. Modèle STRIDE rédigé avec l'agent `securite` avant la tâche 2. Mise à jour : 2026-12-08.
+> Phase 1.1 (`modules/drive`, routes `/api/v1/drive` dans `core`, effacement par `apps/worker`, appli `apps/web/src/apps/drive`). Décisions D-23, D-33, D-35, D-38, D-42 à D-48, D-87. Modèle STRIDE rédigé avec l'agent `securite` avant la tâche 2. Mise à jour : 2026-12-13 (versions, phase 2.3).
 
 ## Ce qu'on protège
 
@@ -27,6 +27,8 @@
 | Flux mensonger : plus long ou plus court que la taille annoncée, ou `chunked` sans `Content-Length` | `Content-Length` exigé (411) et égal à la taille réservée. Octets comptés en flux, `abort` dès le dépassement. Taille finale différente → 400 `upload-size-mismatch`, avec un nettoyage identique. Le SHA-256 est calculé par le serveur, jamais reçu du client. | Tâche 3 : flux trop long ou trop court → rien dans S3, réservation libérée. Tâche 6 : 411. |
 | Session de téléversement d'un autre tenant ou d'un autre utilisateur, ou session finalisée deux fois | Session lue sous RLS et liée à l'utilisateur. Elle est réclamée une seule fois en transaction (`pending` → `receiving`). | Tâche 3. Tâche 6 : deux `PUT` simultanés → un seul 2xx, l'autre 409 `upload-not-pending` |
 | Clé S3 dérivée du nom (`../`) | Une seule fonction, `blobKey(tenant, blob)`, et des UUID uniquement | Tâche 3 |
+| Version d'un autre fichier ou d'un autre compte restaurée ou téléchargée par son identifiant (D-87) | La version est cherchée **avec** son fichier, après le contrôle du droit sur celui-ci (`viewer` pour lire, `editor` pour restaurer). Même 404 que pour un identifiant inexistant. | `versions.int.test.ts` ; `drive.int.test.ts` : chaque route → 404 pour Bob et Carol |
+| Contenu effacé alors qu'une version ou un fichier le cite encore (après une restauration, ils le partagent) | Une seule fonction efface un contenu, `releaseBlobs`, et seulement s'il n'est plus cité. Clés étrangères de `nodes` et `versions` vers `blobs` en dernier rempart. | `versions.int.test.ts` |
 | Chemins relatifs du téléversement de dossier (`a/../../b`) | Chaque segment passe par `normalizeName` (`.` et `..` refusés). Aucune extraction côté serveur. | Tâche 1 ; tâche 2 : `ensureFolders` avec `..` → 400 |
 
 ## Répudiation (R)

@@ -81,6 +81,20 @@ describe('api client', () => {
     expect(onUnauthenticated).not.toHaveBeenCalled();
   });
 
+  it('addresses the current content or one version of a file', async () => {
+    const link = { url: '/api/v1/drive/downloads/t.abc', expiresAt: '2026-12-13T09:00:00Z' };
+    const fetch = vi.fn((_url: RequestInfo | URL, _init?: RequestInit) =>
+      Promise.resolve(json(200, link)),
+    );
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    await api.issueDriveDownload('n1');
+    await api.issueDriveDownload('n1', 'v1');
+    expect(fetch.mock.calls.map(([url, init]) => [init?.method, url])).toEqual([
+      ['POST', '/api/v1/drive/nodes/n1/download'],
+      ['POST', '/api/v1/drive/nodes/n1/versions/v1/download'],
+    ]);
+  });
+
   it('gives up after a second 401 and calls onUnauthenticated once', async () => {
     const fetch = vi.fn(() => Promise.resolve(problem(401, 'unauthenticated')));
     const auth = fakeAuth();

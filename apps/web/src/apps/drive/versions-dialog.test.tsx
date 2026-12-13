@@ -1,0 +1,124 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { ApiError, type ApiClient, type DriveNode, type DriveVersion } from '../../lib/api.ts';
+import fr from '../../locales/fr.json';
+import { axeViolations, renderApp } from '../../test-support.tsx';
+
+const ROOT = '0193a000-0000-7000-8000-000000000001';
+const FILE = '0193a000-0000-7000-8000-000000000002';
+const OLD = '0193a000-0000-7000-8000-000000000003';
+const ALICE = '0193a000-0000-7000-8000-00000000000a';
+const at = (day: number) => `2026-12-${String(day).padStart(2, '0')}T09:00:00.000Z`;
+
+const node = (id: string, kind: DriveNode['kind'], name: string): DriveNode => ({
+  nodeId: id,
+  kind,
+  parentId: kind === 'root' ? null : ROOT,
+  name,
+  sizeBytes: kind === 'file' ? 3000 : 0,
+  createdAt: at(1),
+  updatedAt: at(8),
+  trashedAt: null,
+});
+
+const version = (versionId: string | null, day: number, sizeBytes: number): DriveVersion => ({
+  versionId,
+  sizeBytes,
+  authorId: ALICE,
+  authorName: 'Alice Martin',
+  at: at(day),
+});
+
+async function openVersions(overrides: Partial<ApiClient> = {}) {
+  let list = [version(null, 8, 3000), version(OLD, 2, 2000)];
+  const api = {
+    getDriveRoot: vi.fn(() => Promise.resolve(node(ROOT, 'root', ''))),
+    getDriveNode: vi.fn(() => Promise.resolve({ ...node(ROOT, 'root', ''), path: [] })),
+    listDriveChildren: vi.fn(() =>
+      Promise.resolve({ items: [node(FILE, 'file', 'rapport.docx')], next: null }),
+    ),
+    getDriveUsage: vi.fn(() =>
+      Promise.resolve({ usedBytes: 5000, reservedBytes: 0, limitBytes: 1e9, maxFileBytes: 1e9 }),
+    ),
+    listDriveVersions: vi.fn(() => Promise.resolve(list)),
+    issueDriveDownload: vi.fn(() =>
+      Promise.resolve({ url: '/api/v1/drive/downloads/t.abc', expiresAt: at(9) }),
+    ),
+    restoreDriveVersion: vi.fn(() => {
+      list = [version(null, 9, 2000), version('v2', 8, 3000), version(OLD, 2, 2000)];
+      return Promise.resolve(node(FILE, 'file', 'rapport.docx'));
+    }),
+    ...overrides,
+  } satisfies Partial<ApiClient>;
+  const user = userEvent.setup();
+  renderApp({ path: '/drive', api });
+  await user.click(await screen.findByRole('button', { name: 'Actions pour rapport.docx' }));
+  await user.click(screen.getByRole('menuitem', { name: fr.drive.versions.open }));
+  const dialog = await screen.findByRole('dialog', { name: 'Versions de « rapport.docx »' });
+  return { api, user, dialog };
+}
+
+beforeAll(async () => {
+  await import('./pages.tsx');
+}, 60_000);
+
+describe('versions dialog', () => {
+  it('lists the current version first, with date, author and size', async () => {
+    const { dialog } = await openVersions();
+    const items = await within(dialog).findAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[0]?.textContent).toContain(fr.drive.versions.current);
+    expect(items[1]?.textContent).not.toContain(fr.drive.versions.current);
+    expect(items[1]?.textContent).toMatch(/2 déc\. 2026.*Alice Martin.*2\s?ko/);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it('offers no restore on the current version', async () => {
+    const { dialog } = await openVersions();
+    const [current, old] = await within(dialog).findAllByRole('listitem');
+    if (current === undefined || old === undefined) throw new Error('versions attendues');
+    expect(within(current).queryByRole('button', { name: /^Restaurer/ })).toBeNull();
+    expect(within(current).getByRole('button', { name: /^Télécharger/ })).toBeTruthy();
+    expect(within(old).getByRole('button', { name: /^Restaurer/ })).toBeTruthy();
+  });
+
+  it('downloads the chosen version', async () => {
+    const { dialog, user, api } = await openVersions();
+    const buttons = await within(dialog).findAllByRole('button', { name: /^Télécharger/ });
+    await user.click(buttons[1] ?? document.body);
+    expect(api.issueDriveDownload).toHaveBeenLastCalledWith(FILE, OLD);
+    await user.click(buttons[0] ?? document.body);
+    expect(api.issueDriveDownload).toHaveBeenLastCalledWith(FILE, undefined);
+  });
+
+  it('asks before restoring, then shows the new list', async () => {
+    const { dialog, user, api } = await openVersions();
+    await user.click(await within(dialog).findByRole('button', { name: /^Restaurer/ }));
+    expect(within(dialog).getByText(fr.drive.versions.confirmText)).toBeTruthy();
+    const cancel = within(dialog).getByRole('button', { name: fr.drive.dialog.cancel });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(cancel);
+    });
+    expect(api.restoreDriveVersion).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: fr.drive.versions.restore }));
+    expect(api.restoreDriveVersion).toHaveBeenCalledWith(FILE, OLD);
+    await waitFor(() => {
+      expect(within(dialog).getAllByRole('listitem')).toHaveLength(3);
+    });
+    await waitFor(() => {
+      expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe(
+        'Version restaurée. Le contenu précédent reste dans les versions.',
+      );
+    });
+  });
+
+  it('explains that an open file must be closed first', async () => {
+    const { dialog, user } = await openVersions({
+      restoreDriveVersion: () => Promise.reject(new ApiError(409, '/problems/file-in-use')),
+    });
+    await user.click(await within(dialog).findByRole('button', { name: /^Restaurer/ }));
+    await user.click(within(dialog).getByRole('button', { name: fr.drive.versions.restore }));
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(fr.problems['file-in-use']);
+  });
+});
