@@ -13,6 +13,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Étape 2, envoi direct : messages acceptés par Gmail et par Microsoft 365, SPF, DKIM et DMARC validés par Gmail, nom inverse reconnu, échange chiffré. **Classés en indésirables par les deux.** Aucun réglage en défaut trouvé ; cause probable : réputation d'une adresse de particulier et d'un domaine neuf.
 - Francis met l'envoi de côté. La réception d'essai reste ouverte ; le domaine principal ne bouge pas.
 - Recette DAVx⁵ sur le téléphone de Francis : agenda et contacts dans les deux sens, révocation comprise (`docs/compat/agenda-contacts.md`). La page « Synchronisation » dit maintenant d'afficher les comptes non Google dans Google Agenda.
+- Recette Thunderbird 162 sur l'instance : mail (réception, envoi interne, pièce jointe accentuée, dossiers), agenda et contacts, révocation des deux mots de passe. Réglages du mail saisis à la main.
 - Sauvegardes : ménage quotidien en place sur la machine qui les reçoit, avec sa propre clé restic révocable. Exercice réel de restauration par les journaux réussi en 143 s.
 
 **Appris**
@@ -26,7 +27,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 **Reste**
 - **En pause, à la demande de Francis : l'envoi.** Pour reprendre, un relais (`mail.outbound`, D-73). Comparés le 2026-12-13 : Resend (compte existant ; données aux États-Unis, courrier personnel non prévu clairement, `Message-ID` peut-être réécrit), SMTP2GO (usage personnel admis, serveurs dans l'UE, société néo-zélandaise), Brevo (orienté entreprises), Scaleway (types de pièces jointes limités).
-- Étape 4 (migration) bloquée tant que l'envoi n'est pas fiable. Étape 3 (machine éteinte une heure, téléphone, Thunderbird) possible en réception.
+- Étape 4 (migration) bloquée tant que l'envoi n'est pas fiable. Étape 3 : téléphone et Thunderbird faits ; machine éteinte 55 min, arrivée du message envoyé pendant l'arrêt à constater.
+- Autoconfiguration de Thunderbird : servie en dev par Caddy, mais oubliée dans la stack d'instance (aucune route Traefik, aucun enregistrement `autoconfig.<domaine>`), alors que le plan la prévoyait en PR D. À ajouter.
 - `docs/ops/mail.md` à écrire. Copie des sauvegardes hors du site avant la migration.
 - Mineur : une image insérée dans le corps apparaît aussi dans la liste des pièces jointes ; les avis de non-remise sont en anglais, avec deux « pièces jointes sans nom ».
 - La répétition ne joue pas la mise à jour d'une instance existante.

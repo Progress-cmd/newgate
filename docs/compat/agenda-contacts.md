@@ -33,7 +33,7 @@ Points relevés par ce client :
 | Client | Version | Découverte | Agenda : lecture | Agenda : écriture | Contacts : lecture | Contacts : écriture | Révocation | Date | Remarques |
 |---|---|---|---|---|---|---|---|---|---|
 | DAVx⁵ (Android) | 4.5.22-ose | oui | oui | oui | oui | oui | oui | 2026-12-13 | Samsung SM-A356E/DS (version d'Android non relevée), Google Agenda. Heures exactes ; rappel et photo conservés après une modification dans le web ; suppressions propagées ; reprise avec un nouveau mot de passe. Google Agenda n'affiche les agendas DAVx⁵ qu'une fois ceux des comptes non Google cochés |
-| Thunderbird | 161.0 | | | | | | | | |
+| Thunderbird (Linux) | 162.0 | oui | oui | oui | oui | oui | oui | 2026-12-13 | Sur une instance en service |
 | iOS (Calendrier, Contacts) | | | | | | | | | Pas d'appareil disponible |
 
 Pour chaque client :
