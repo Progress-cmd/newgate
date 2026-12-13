@@ -330,7 +330,8 @@
           "step1": "Install DAVx⁵ from F-Droid or Google Play.",
           "step2": "Add an account with “Login with URL and user name”.",
           "step3": "Enter the server address, the user name and the app password.",
-          "step4": "Select the calendar and the address book to sync."
+          "step4": "Select the calendar and the address book to sync.",
+          "step5": "If the calendar does not appear in Google Calendar: in its menu, show the calendars of non-Google accounts."
         }
       },
       "thunderbird": {

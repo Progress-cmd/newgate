@@ -26,7 +26,7 @@ const syncKeys = {
 };
 
 const CLIENTS = [
-  { key: 'davx', steps: 4 },
+  { key: 'davx', steps: 5 },
   { key: 'thunderbird', steps: 4 },
   { key: 'ios', steps: 3 },
 ] as const;

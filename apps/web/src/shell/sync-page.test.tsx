@@ -67,6 +67,8 @@ describe('sync page', () => {
     // Retour visible : le bouton dit « Copié ».
     expect(await screen.findByRole('button', { name: 'Copié' })).toBeTruthy();
     expect(screen.getByRole('heading', { level: 3, name: 'Android (DAVx⁵)' })).toBeTruthy();
+    // Google Agenda masque par défaut les agendas des autres comptes : relevé sur un vrai téléphone.
+    expect(screen.getByText(/Google Agenda.*comptes non Google/)).toBeTruthy();
     expect(screen.getByRole('heading', { level: 3, name: 'Thunderbird' })).toBeTruthy();
     expect(screen.getByRole('heading', { level: 3, name: 'iPhone et iPad' })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
