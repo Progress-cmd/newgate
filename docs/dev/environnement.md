@@ -29,7 +29,7 @@ La pile locale fait tourner les services tiers de NewGate (base de données, cac
 
 ### Plafond de CPU et de mémoire
 
-`pnpm check`, `test`, `test:mail`, `test:stalwart`, `e2e`, `dav:sync` et `ops:rehearse` passent par `tools/limits/run.ts` : 90 % des processeurs et 90 % de la mémoire disponible au lancement, sans échange sur disque (portée `systemd-run`). Le nombre de processus de test suit la mémoire disponible. Une commande qui dépasse la mémoire est tuée, pas le reste du poste.
+`pnpm check`, `test`, `test:mail`, `test:office`, `test:stalwart`, `e2e`, `dav:sync` et `ops:rehearse` passent par `tools/limits/run.ts` : 90 % des processeurs et 90 % de la mémoire disponible au lancement, sans échange sur disque (portée `systemd-run`). Le nombre de processus de test suit la mémoire disponible. Une commande qui dépasse la mémoire est tuée, pas le reste du poste.
 
 - Chaque conteneur démarré par `@newgate/testing` a son propre plafond (2 processeurs, 1 Gio) : Docker échappe à la portée systemd. Les conteneurs de la pile de dev (sauf Collabora, 1,5 Gio) et de `ops:rehearse` ne sont pas plafonnés.
 - Pour une autre commande lourde : `pnpm exec tsx tools/limits/run.ts '<commande>'`.
@@ -86,7 +86,7 @@ Collabora tourne sous le profil Compose `office`, absent de `pnpm dev:infra`. Im
 - **Clé de preuve** : `infra/compose/.local/office/proof_key`, créée une fois et jamais écrasée. Collabora signe avec elle ses demandes à `core`. Un fichier vide ou tronqué est refusé : le supprimer. Ensuite, relancer `pnpm dev:office` puis redémarrer le conteneur.
 - **Réseau** : réseau hôte, écoute sur `127.0.0.1:9980`, hôte WOPI `http://127.0.0.1:3000`. Collabora joint donc tous les services du poste : n'y ouvrir que des documents de confiance.
 - **Noyau** : Landlock doit être actif (`landlock` dans `/sys/kernel/security/lsm`), sinon Collabora refuse de démarrer.
-- **Journal** : des `ERR` au démarrage (`enterMountingNS`, `coolmount`, `coolforkit-caps`) et un `WRN` sur `alias_groups` sont attendus. Collabora essaie d'abord les cloisonnements qui demandent des privilèges, puis retient Landlock.
+- **Journal** : des `ERR` au démarrage (`enterMountingNS`, `coolmount`, `coolforkit-caps`) et un `WRN` sur `alias_groups` sont attendus. Collabora essaie d'abord les cloisonnements qui demandent des privilèges, puis retient Landlock. Une fois démarré, il ne journalise plus que les arrêts fatals : au-dessus, un refus de `core` écrirait le jeton d'édition. Pour chercher une panne, relever le niveau dans une copie des réglages, jamais sur une instance.
 - **Changer d'image** : mettre à jour les deux empreintes, revérifier chaque réglage dans le `coolwsd.xml` de la nouvelle image (`docker create`, puis `docker cp`), relire dans sa source ce qu'elle sert sous `/browser/` et `/cool/ws` (`FileServer.cpp`, `RequestDetails.cpp`, `ClientRequestDispatcher.cpp`), puis `pnpm dev:office && pnpm dev:infra:check --office`. Une clé inconnue est ignorée sans erreur.
 - **Ressources** : 1,5 Gio de mémoire et 4 processeurs au plus. Sur un poste qui en a moins de 4, baisser `cpus` dans `infra/compose/dev.yml`.
 

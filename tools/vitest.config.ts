@@ -6,7 +6,7 @@ export default defineConfig({
     // tourner tous les paquets à la fois, Testcontainers compris (même délai que les autres paquets).
     testTimeout: 60_000,
     // La synchronisation DAV parle à la pile de dev : elle tourne à part (pnpm dav:sync),
-    // comme le monde mail (pnpm test:mail).
-    exclude: [...configDefaults.exclude, 'compat/dav/**', 'compat/mail/**'],
+    // comme le monde mail (pnpm test:mail) et l'éditeur Office (pnpm test:office).
+    exclude: [...configDefaults.exclude, 'compat/dav/**', 'compat/mail/**', 'compat/office/**'],
   },
 });

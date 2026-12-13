@@ -180,7 +180,8 @@ services:
       - --o:fetch_update_check=0
       - --o:zotero.enable=false
       - --o:document_signing.enable=false
-      - --o:logging.level=warning
+      - --o:logging.level=fatal
+      - --o:logging.most_verbose_level_settable_from_client=fatal
       - --o:logging.level_startup=warning
       - --o:logging.anonymize.anonymize_user_data=true
       - --o:storage.wopi.alias_groups[@mode]=groups

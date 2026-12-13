@@ -36,8 +36,11 @@ export const COLLABORA_PARAMS: readonly string[] = [
   '--o:fetch_update_check=0',
   '--o:zotero.enable=false',
   '--o:document_signing.enable=false',
-  // Le niveau de démarrage vaut `trace` par défaut, adresses des demandes comprises.
-  '--o:logging.level=warning',
+  // Dès `error`, un refus de l'hôte WOPI écrit l'adresse de la demande, jeton compris, puis le nom du
+  // fichier. Un navigateur peut demander un autre niveau, jusqu'à cette borne (`notice` par défaut).
+  '--o:logging.level=fatal',
+  '--o:logging.most_verbose_level_settable_from_client=fatal',
+  // Au démarrage, aucun document n'est ouvert : les erreurs restent lisibles. `trace` par défaut.
   '--o:logging.level_startup=warning',
   '--o:logging.anonymize.anonymize_user_data=true',
   // Seul l'hôte WOPI nommé par collaboraParams ; par défaut, le premier venu serait adopté.
