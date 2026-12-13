@@ -1,6 +1,6 @@
 # Conception de la 2.3 : édition Office de base
 
-> 2026-12-13. Écrite après un essai comparatif de Collabora et d'Euro-Office. **En attente de validation par Francis** ; les décisions D-84 à D-87 sont proposées. Aucun code avant l'accord, puis un plan dans `docs/plans/`.
+> 2026-12-13. Écrite après un essai comparatif de Collabora et d'Euro-Office. **Validée par Francis le 2026-12-13**, avec D-84 à D-87. Plan : [2026-12-13-phase-2.3-office.md](../plans/2026-12-13-phase-2.3-office.md), qui précise deux points : chemin public par `web`, et adresse `/drive/edit/<id>`.
 
 ## Intention
 
@@ -29,7 +29,9 @@ Collabora CODE 26.04.6.2 et Euro-Office (image `latest` du 2026-12-13), sur un r
 | Écriture dans le fichier | à chaque enregistrement | après la fermeture, par défaut |
 | Image publiée | « usage personnel ou petites équipes », déconseillée en production | communautaire, pour les tests |
 
-Limites : pas de Microsoft Office pour juger le rendu, DOCX non écrits par Word, un seul utilisateur, aucun gros classeur. Deux résultats ont été écartés, car ils venaient du banc : un graphique remplacé par une frappe automatique, et un classeur non modifié à cause d'une fenêtre d'accueil. Côté Collabora, la comparaison porte sur une conversion sans modification ; côté Euro-Office, sur un enregistrement depuis l'éditeur.
+Francis a ensuite ouvert les fichiers enregistrés dans Microsoft Office : rien à signaler.
+
+Limites : DOCX non écrits par Word, un seul utilisateur, aucun gros classeur. Deux résultats ont été écartés, car ils venaient du banc : un graphique remplacé par une frappe automatique, et un classeur non modifié à cause d'une fenêtre d'accueil. Côté Collabora, la comparaison porte sur une conversion sans modification ; côté Euro-Office, sur un enregistrement depuis l'éditeur.
 
 ## Approches envisagées
 
@@ -46,7 +48,7 @@ WOPI garde la porte ouverte : le code de NewGate ne dépend du moteur que par so
 - **Versions** : panneau avec date, auteur et taille ; « Télécharger » et « Restaurer ». Restaurer crée une nouvelle version : rien n'est jamais écrasé. Impossible pendant que le fichier est ouvert dans l'éditeur, avec un message qui le dit.
 - **Échecs** : quota atteint, fichier mis à la corbeille ou éditeur injoignable donnent un message clair. Un enregistrement refusé reste visible dans l'éditeur, qui propose de télécharger une copie.
 
-## Décisions proposées
+## Décisions
 
 ### D-84 : Collabora comme moteur (confirme D-08)
 
@@ -58,7 +60,7 @@ Image `collabora/code` épinglée par empreinte. Suffisante pour l'instance pers
 - Collabora et `core` se parlent sur un réseau interne dédié. Collabora n'a ni Internet, ni accès à Postgres, à S3 ou aux autres services.
 - Les routes WOPI sont hors de `/api`, donc jamais publiées par Traefik. `core` n'accepte que les demandes signées par Collabora (clés de preuve), en plus du jeton.
 - La CSP de `web` autorise cet hôte seulement dans `frame-src` et `form-action`.
-- Collabora isole chaque document dans un bac à sable, qui peut demander des privilèges au conteneur. Le plan commence par mesurer le minimum nécessaire ; `SYS_ADMIN` n'est accepté que si `securite` le valide par écrit.
+- Collabora isole chaque document dans un bac à sable, qui peut demander des privilèges au conteneur. Le plan commence par mesurer le minimum nécessaire ; `SYS_ADMIN` n'est accepté que si `securite` le valide par écrit. Mesuré depuis : aucun privilège n'est nécessaire.
 
 ### D-86 : jeton d'édition
 
