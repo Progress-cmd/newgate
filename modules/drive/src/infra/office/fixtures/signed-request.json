@@ -1,0 +1,9 @@
+{
+  "note": "Demande réelle de Collabora CODE 26.04.6.2 (dev) vers un faux hôte WOPI, avec un jeton factice. La clé publique est celle de discovery.xml. Aucune clé privée.",
+  "capturedAt": "2026-12-13T15:42:50Z",
+  "accessToken": "dev-jeton-factice",
+  "url": "http://127.0.0.1:3000/wopi/files/0191f3a0-dev-fake?access_token=dev-jeton-factice&access_token_ttl=0",
+  "timestamp": "639327733707446786",
+  "proof": "IITMl63QiwhPru6o6+erPo6qQyteltU0kU45rxYzVl1UZwyIYBvQ9ki4D20pQssunHLbeRghNByaS0a4HRRmQbqmZsgV6ZPQpsgqOsd+K9T5RuYyRBjgZ9CEtlqJziu+o+2mht4fuuf2m7i/aJCjXFnycbo8VBgylw9sDH3aK1gC+VrawMUKbEnVmX1D1OOYYDFWafw0MDBxnn1+f0z67hvd0hjcsOJLzA4elo2Gp9sXnmSLjncIOztd+ehYKgarDhZo0Y83VEDjASuahgipvTJ3pH3tbm5oT6nqjuXATrDIza73cL0frX6ttupQpGViWb1WznsQOCBywRJr59XTzw==",
+  "proofOld": "IITMl63QiwhPru6o6+erPo6qQyteltU0kU45rxYzVl1UZwyIYBvQ9ki4D20pQssunHLbeRghNByaS0a4HRRmQbqmZsgV6ZPQpsgqOsd+K9T5RuYyRBjgZ9CEtlqJziu+o+2mht4fuuf2m7i/aJCjXFnycbo8VBgylw9sDH3aK1gC+VrawMUKbEnVmX1D1OOYYDFWafw0MDBxnn1+f0z67hvd0hjcsOJLzA4elo2Gp9sXnmSLjncIOztd+ehYKgarDhZo0Y83VEDjASuahgipvTJ3pH3tbm5oT6nqjuXATrDIza73cL0frX6ttupQpGViWb1WznsQOCBywRJr59XTzw=="
+}
