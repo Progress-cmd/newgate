@@ -17,7 +17,7 @@ Notations (valeurs de `instance.yaml`) :
 Limites assumées (D-49, D-52) :
 
 - **Sauvegardes sur le même site** que le serveur : un sinistre du lieu (incendie, vol) emporte les deux. Choix accepté pour une instance personnelle, à revoir avant toute donnée de tiers.
-- **Perte possible (RPO)** : 24 h par la sauvegarde quotidienne. Avec le mail, une dizaine de minutes pour tout ce qui est dans Postgres (messages, agenda, contacts, comptes, arborescence des fichiers), par les journaux ; le **contenu** des fichiers téléversés reste à 24 h. **RTO : non mesuré** ; il sera consigné ici au premier exercice réel.
+- **Perte possible (RPO)** : 24 h par la sauvegarde quotidienne. Avec le mail, une dizaine de minutes pour tout ce qui est dans Postgres (messages, agenda, contacts, comptes, arborescence des fichiers), par les journaux ; le **contenu** des fichiers téléversés reste à 24 h. **RTO** : moins de 3 minutes mesurées pour une petite instance dont la machine est intacte (exercices réels, en bas) ; non mesuré sur une machine à réinstaller.
 - Le mot de passe du dépôt restic doit exister **hors du serveur** : sans lui, la sauvegarde est illisible.
 - Un contenu effacé de S3 entre le vidage et la copie restic manque après restauration ; `verify-storage` le signale. La 1.3 (effacement différé de 48 h) ferme cet écart.
 - Les contenus créés dans le même intervalle restent dans S3 sans ligne en base : inoffensifs, et `verify-storage` ne les voit pas.
@@ -219,6 +219,7 @@ Ce que la répétition ne couvre pas :
 | Date | Cas | Résultat |
 |---|---|---|
 | 2026-12-12 | Première instance (D-81), même machine, données d'essai : sauvegarde relue depuis une autre machine, Postgres neuf, secrets et contenus restaurés | Réussi : même nombre de contenus, 0 écart, connexion et données retrouvées. Durée non relevée |
+| 2026-12-13 | Même instance, avec mail, même machine : méthode **journaux** (copie complète et journaux relus depuis l'autre machine), Postgres neuf, secrets et contenus restaurés | Réussi : même nombre de lignes dans chaque table de `newgate` et `stalwart`, 3 contenus sur 3, 0 écart, mail, agenda et fichiers retrouvés. 143 s, de la lecture de la sauvegarde aux contrôles |
 
 ## Références
 
