@@ -1,0 +1,32 @@
+# Ce que le navigateur atteint de Collabora (D-85) : les fichiers de l'éditeur et la WebSocket du
+# document. Tout le reste répond 404 ici : découverte, conversion, mesures, administration.
+# Même fichier en dev et dans l'image web :
+#   import allowlist.caddy <hôte:port de Collabora> <origine de l'appli>
+
+# La comparaison porte sur l'adresse brute : ni %, ni //, ni segment commençant par un point. Le
+# chemin jugé ici est donc, à l'octet près, celui que Collabora reçoit.
+@editor {
+	vars_regexp {http.request.uri} `^/browser/[0-9a-f]+(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+(\?.*)?$`
+	not vars_regexp {http.request.uri} `(?i)^[^?]*admin`
+}
+handle @editor {
+	# Seul corps attendu : le formulaire qui porte le jeton d'édition.
+	request_body {
+		max_size 65536
+	}
+	reverse_proxy {args[0]} {
+		# Collabora ajoute son propre nom aux origines qui peuvent l'encadrer, et des sites extérieurs
+		# (Zotero, avis, images) que ses réglages ne retirent pas.
+		header_down Content-Security-Policy "frame-ancestors [^;]*" "frame-ancestors {args[1]}"
+		header_down Content-Security-Policy " https://[a-z.]*(zotero\.org|collaboraoffice\.com|collaboraonline\.com)" ""
+	}
+}
+
+@document vars_regexp {http.request.uri} `^/cool/ws(\?.*)?$`
+handle @document {
+	reverse_proxy {args[0]}
+}
+
+handle {
+	respond 404
+}

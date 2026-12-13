@@ -29,6 +29,7 @@ import {
   REALM_ISSUER,
 } from './dev-env.ts';
 import { closeDevAgent, devAgent as httpsAgent, devFetch } from './http.ts';
+import { DEV_OFFICE, officeProbes, officeStarted } from './office.ts';
 import { autoconfigProbes, DEV_STALWART, davProbes, signDerivedToken } from './stalwart.ts';
 
 /** Client réservé au realm de développement (password grant) : n'existe nulle part ailleurs. */
@@ -72,6 +73,50 @@ function rawStatus(url: string): Promise<number> {
     req.setTimeout(5000, () => req.destroy(new Error(`${url} : délai dépassé`)));
     req.end();
   });
+}
+
+/** Statut de l'ouverture d'une WebSocket (101 si elle est acceptée), refermée aussitôt. */
+function websocketStatus(hostname: string, path: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = httpsRequest({
+      ...{ host: hostname, port: Number(dev.httpsPort), path },
+      ...{ ca: caddyRootCa(), lookup: localhostLookup },
+      headers: {
+        connection: 'Upgrade',
+        upgrade: 'websocket',
+        origin: publicUrl('office', ''),
+        'sec-websocket-version': '13',
+        'sec-websocket-key': randomBytes(16).toString('base64'),
+      },
+    });
+    req.on('upgrade', (res, socket) => {
+      socket.destroy();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on('response', (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on('error', reject);
+    req.setTimeout(5000, () => req.destroy(new Error(`${path} : délai dépassé`)));
+    req.end();
+  });
+}
+
+/** Empreinte de version de l'éditeur, présente dans toutes ses adresses, lue dans sa découverte. */
+async function officeVersion(): Promise<string> {
+  const discovery = await getText(`${DEV_OFFICE.internalUrl}/hosting/discovery`);
+  if (!discovery.includes('<proof-key')) throw new Error('découverte sans clé de preuve');
+  const edit = [...discovery.matchAll(/<action\b[^>]*>/g)].find(
+    ([tag]) => tag.includes('ext="docx"') && tag.includes('name="edit"'),
+  )?.[0];
+  const prefix = `${DEV_OFFICE.site.publicHost}/browser/`;
+  const version = new RegExp(`urlsrc="https://${prefix}([0-9a-f]+)/cool\\.html`).exec(
+    edit ?? '',
+  )?.[1];
+  if (version === undefined)
+    throw new Error(`édition des .docx non annoncée : ${edit ?? 'absente'}`);
+  return version;
 }
 
 const STALWART_URL = `http://${DEV_STALWART.httpBind}`;
@@ -622,9 +667,59 @@ const checks: Check[] = [
   },
 ];
 
+/** Éditeur Office (D-84, D-85), facultatif : contrôlé si `pnpm dev:office` l'a démarré. */
+const officeChecks: Check[] = [
+  {
+    name: 'collabora: discovery announces the editor and its proof key',
+    run: async () => {
+      await officeVersion();
+    },
+  },
+  {
+    name: 'caddy: office host serves only the editor (D-85)',
+    run: async () => {
+      const wrong: string[] = [];
+      for (const probe of officeProbes(publicUrl('office', ''), await officeVersion())) {
+        const status = await rawStatus(probe.url);
+        if (status !== probe.expect) {
+          wrong.push(`${probe.url} → ${String(status)} (attendu ${String(probe.expect)})`);
+        }
+      }
+      if (wrong.length > 0) throw new Error(wrong.join(' ; '));
+    },
+  },
+  {
+    name: 'caddy: the document WebSocket reaches the editor',
+    run: async () => {
+      const src = encodeURIComponent(`${DEV_OFFICE.site.wopiUrl}/wopi/files/inconnu`);
+      const status = await websocketStatus('office.newgate.localhost', `/cool/ws?WOPISrc=${src}`);
+      if (status !== 101) throw new Error(`HTTP ${String(status)} (attendu 101)`);
+    },
+  },
+  {
+    name: 'caddy: only the app may frame the editor, which reaches no other site',
+    run: async () => {
+      const url = publicUrl('office', `/browser/${await officeVersion()}/cool.html`);
+      const response = await fetch(url, { dispatcher: httpsAgent() });
+      await response.body?.cancel();
+      const csp = response.headers.get('content-security-policy') ?? '';
+      const ancestors = /frame-ancestors +([^;]*)/.exec(csp)?.[1]?.trim();
+      if (ancestors !== DEV_OFFICE.site.appOrigin) {
+        throw new Error(`frame-ancestors ${ancestors ?? 'absent'}`);
+      }
+      const hosts = [...csp.matchAll(/[a-z0-9-]+(?:\.[a-z0-9-]+)+/g)].map(([host]) => host);
+      const foreign = hosts.filter((host) => !host.endsWith('newgate.localhost'));
+      if (foreign.length > 0) throw new Error(`sites extérieurs admis : ${foreign.join(', ')}`);
+    },
+  },
+];
+
+const withOffice = officeStarted();
+if (withOffice) checks.push(...officeChecks);
 const results = await runChecks(checks);
 for (const r of results) {
   console.log(r.ok ? `✓ ${r.name}` : `✗ ${r.name} — ${r.error ?? ''}`);
 }
+if (!withOffice) console.log('- éditeur Office non démarré, non contrôlé (pnpm dev:office)');
 await closeDevAgent();
 process.exitCode = results.every((r) => r.ok) ? 0 : 1;

@@ -116,6 +116,7 @@ services:
       NEWGATE_HTTPS_PORT: ${NEWGATE_HTTPS_PORT:-443}
     volumes:
       - ../services/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../services/office/allowlist.caddy:/etc/caddy/allowlist.caddy:ro
       - ../services/caddy/site:/srv:ro
       # Découverte et JWKS de l'émetteur des jetons dérivés (D-69), écrits par pnpm dev:infra.
       - ./.local/stalwart-issuer/public:/issuer:ro
@@ -154,6 +155,65 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # Éditeur Office (D-84, D-85). Profil : pnpm dev:office le démarre après avoir créé la clé de preuve
+  # (tools/devstack/office.ts) ; pnpm dev:infra ne le télécharge pas. Réseau hôte, boucle locale
+  # seulement : HTTP en clair sur 127.0.0.1:9980, dont Caddy publie la liste blanche sur
+  # office.newgate.localhost. Aucune capacité : Collabora isole chaque document par Landlock et
+  # seccomp. Les ERR du démarrage (espaces de noms, coolmount, coolforkit-caps) sont attendues : il
+  # essaie d'abord les cloisonnements qui demandent des privilèges.
+  collabora:
+    # Même valeur que COLLABORA_IMAGE.
+    image: collabora/code@sha256:a2f5d4e88addd46033d8440f7a13b82f7e6fe444bf8c6b5a3eadc789f0b5342b
+    profiles: [office]
+    network_mode: host
+    # Même liste que collaboraParams(DEV_OFFICE.site).
+    command:
+      - --o:ssl.enable=false
+      - --o:ssl.termination=true
+      - --o:net.proto=IPv4
+      - --o:mount_jail_tree=false
+      - --o:admin_console.enable=false
+      - --o:security.enable_macros_execution=false
+      - --o:home_mode.enable=true
+      - --o:allow_update_popup=false
+      - --o:fetch_update_check=0
+      - --o:zotero.enable=false
+      - --o:document_signing.enable=false
+      - --o:logging.level=warning
+      - --o:logging.level_startup=warning
+      - --o:logging.anonymize.anonymize_user_data=true
+      - --o:storage.wopi.alias_groups[@mode]=groups
+      - --o:net.listen=loopback
+      - --o:server_name=office.newgate.localhost:${NEWGATE_HTTPS_PORT:-443}
+      - --o:net.content_security_policy=frame-ancestors https://newgate.localhost:${NEWGATE_HTTPS_PORT:-443}
+      - --o:storage.wopi.alias_groups.group[0].host=http://127.0.0.1:3000
+      - --o:storage.wopi.alias_groups.group[0].host[@allow]=true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    read_only: true
+    pids_limit: 512
+    # Les tmpfs comptent dans cette limite.
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    tmpfs:
+      - /tmp:uid=1001,gid=1001
+      - /opt/cool/child-roots:exec,uid=1001,gid=1001
+      - /opt/cool/cache:uid=1001,gid=1001
+    volumes:
+      # Sans clé, Collabora ne signerait pas ses demandes et n'en dirait rien : mieux vaut échouer.
+      - type: bind
+        source: ./.local/office/proof_key
+        target: /etc/coolwsd/proof_key
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      # Le contrôle de l'image sonde en TLS ; ici Collabora écoute en clair.
+      test: [CMD, /usr/bin/coolwsd, --probe, '--o:ssl.enable=false']
+      interval: 5s
+      timeout: 10s
+      retries: 24
 
 volumes:
   postgres-data:
