@@ -59,7 +59,7 @@ export {
 export { InvalidNameError, normalizeName, type NameRule, withCopySuffix } from './domain/names.ts';
 
 export { BLOBS_DISCARDED, type BlobsDiscarded } from './events.ts';
-export { loadDriveStorageConfig } from './config.ts';
+export { loadDriveStorageConfig, loadOfficeConfig, type OfficeConfig } from './config.ts';
 export { createDriveHandlers } from './jobs/discard-blobs.ts';
 
 /** Dossier des migrations SQL du module (provisioning et migration : outils et tests). */
@@ -70,3 +70,5 @@ export {
   redactDownloadTicket,
   registerDriveRoutes,
 } from './http/routes.ts';
+export { createTransferGate, type TransferGate } from './http/transfers.ts';
+export { DEFAULT_WOPI_LIMITS, registerWopiRoutes, type WopiLimits } from './http/wopi-routes.ts';

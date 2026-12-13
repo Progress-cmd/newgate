@@ -42,7 +42,11 @@ export async function startCore(
     },
     storage === null || config.drive === null
       ? undefined
-      : { storage, maxUploadBytes: config.drive.maxUploadBytes },
+      : {
+          storage,
+          maxUploadBytes: config.drive.maxUploadBytes,
+          ...(config.office === null ? {} : { office: { config: config.office } }),
+        },
     config.mail ?? undefined,
     config.email ?? undefined,
   );

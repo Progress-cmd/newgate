@@ -12,11 +12,21 @@ import {
 } from '@newgate/module-contacts';
 import {
   createDriveModule,
+  createOfficeDiscovery,
+  createOfficeModule,
   DRIVE_MIGRATIONS_DIR,
   type DriveApi,
+  type DriveDeps,
   type DriveLimits,
+  type EditableFormats,
+  type OfficeApi,
+  type OfficeConfig,
+  type OfficeDiscovery,
   registerDriveRoutes,
+  registerWopiRoutes,
   type S3BlobStorage,
+  type TransferGate,
+  type WopiLimits,
 } from '@newgate/module-drive';
 import {
   createEmailModule,
@@ -95,6 +105,8 @@ export interface CoreModules {
   identity?: IdentityApi;
   authz?: AuthzApi;
   drive?: DriveApi;
+  /** Éditeur Office ; absent s'il n'est pas configuré (D-85). */
+  office?: { api: OfficeApi; discovery: OfficeDiscovery; config: OfficeConfig };
   mail?: MailApi;
   calendar?: CalendarApi;
   contacts?: ContactsApi;
@@ -110,6 +122,12 @@ export interface DriveResources {
   storage: S3BlobStorage;
   /** Plafond de déploiement d'un fichier (NEWGATE_DRIVE_MAX_UPLOAD_BYTES). */
   maxUploadBytes: number;
+  office?: {
+    config: OfficeConfig;
+    /** Dans les tests seulement : éditeur fictif et extension du validateur WOPI. */
+    discovery?: OfficeDiscovery;
+    formats?: EditableFormats;
+  };
 }
 
 export function composeModules(
@@ -139,7 +157,7 @@ export function composeModules(
       throw new Error('drive requiert tenancy, identity et authz');
     }
     if (drive === undefined) throw new Error('drive requiert un stockage S3');
-    modules.drive = createDriveModule({
+    const deps: DriveDeps = {
       db: open('drive'),
       authz,
       tenancy,
@@ -148,7 +166,21 @@ export function composeModules(
       },
       storage: drive.storage,
       maxUploadBytes: drive.maxUploadBytes,
-    });
+    };
+    modules.drive = createDriveModule(deps);
+    if (drive.office !== undefined) {
+      const { config, formats } = drive.office;
+      const discovery =
+        drive.office.discovery ?? createOfficeDiscovery({ baseUrl: config.internalUrl });
+      const api = createOfficeModule({
+        ...deps,
+        discovery,
+        editorUrl: config.publicUrl,
+        wopiUrl: config.wopiUrl,
+        ...(formats === undefined ? {} : { formats }),
+      });
+      modules.office = { api, discovery, config };
+    }
     probes.push(() => drive.storage.ping());
   }
   if (enabled.includes('mail')) {
@@ -198,6 +230,7 @@ export function composeModules(
 export function registerModuleRoutes(
   api: AnyFastifyInstance,
   modules: CoreModules,
+  transfers: TransferGate,
   driveLimits?: Partial<DriveLimits>,
 ): void {
   if (modules.identity !== undefined && modules.tenancy !== undefined) {
@@ -212,6 +245,8 @@ export function registerModuleRoutes(
       drive: modules.drive,
       identity: modules.identity,
       tenancy: modules.tenancy,
+      transfers,
+      ...(modules.office === undefined ? {} : { office: modules.office.api }),
       ...(driveLimits === undefined ? {} : { limits: driveLimits }),
     });
   }
@@ -265,4 +300,24 @@ export function registerModuleRoutes(
 export function registerContentRoutes(app: AnyFastifyInstance, modules: CoreModules): void {
   if (modules.email === undefined) return;
   registerEmailContentRoutes(app, { email: modules.email, ...modules.email.config });
+}
+
+/** Hôte WOPI, à la racine et hors de l'API : jamais publié (D-85). */
+export function registerOfficeRoutes(
+  app: AnyFastifyInstance,
+  modules: CoreModules,
+  transfers: TransferGate,
+  limits?: Partial<WopiLimits>,
+): void {
+  if (modules.office === undefined || modules.identity === undefined) return;
+  const { api, discovery, config } = modules.office;
+  registerWopiRoutes(app, {
+    office: api,
+    discovery,
+    identity: modules.identity,
+    wopiUrl: config.wopiUrl,
+    appOrigin: config.appUrl,
+    transfers,
+    ...(limits === undefined ? {} : { limits }),
+  });
 }

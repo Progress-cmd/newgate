@@ -1,0 +1,60 @@
+// Refus du module drive, en problèmes RFC 9457 (D-35).
+import { ProblemError } from '@newgate/platform/http';
+import { ZodError } from 'zod';
+import {
+  DepthLimitError,
+  FileInUseError,
+  FileTooLargeError,
+  MoveCycleError,
+  NameTakenError,
+  NotEditableError,
+  NotFoundError,
+  QuotaExceededError,
+  StaleSessionError,
+  TooManyUploadsError,
+  UploadNotPendingError,
+  UploadSizeMismatchError,
+} from '../domain/errors.ts';
+import { InvalidNameError } from '../domain/names.ts';
+import { OfficeDiscoveryError } from '../infra/office/discovery.ts';
+
+/** Refus métier → problème RFC 9457 (types `/problems/*` du plan de la phase 1.1). */
+export function toProblem(error: unknown): unknown {
+  const problem = (status: number, slug: string, title: string, detail?: string) =>
+    new ProblemError({ status, slug, title, ...(detail === undefined ? {} : { detail }) });
+  if (error instanceof NotFoundError) return problem(404, 'not-found', 'Ressource introuvable');
+  // Seule la règle est exposée, jamais le nom reçu.
+  if (error instanceof InvalidNameError)
+    return problem(400, 'invalid-name', 'Nom refusé', error.rule);
+  if (error instanceof NameTakenError) return problem(409, 'name-taken', 'Nom déjà pris');
+  if (error instanceof MoveCycleError) return problem(409, 'move-cycle', 'Déplacement impossible');
+  if (error instanceof DepthLimitError) return problem(409, 'depth-limit', 'Profondeur maximale');
+  if (error instanceof FileTooLargeError)
+    return problem(413, 'file-too-large', 'Fichier trop gros');
+  if (error instanceof QuotaExceededError) {
+    return problem(507, 'quota-exceeded', 'Espace de stockage insuffisant');
+  }
+  if (error instanceof UploadSizeMismatchError) {
+    return problem(400, 'upload-size-mismatch', 'Taille reçue différente de la taille annoncée');
+  }
+  if (error instanceof UploadNotPendingError) {
+    return problem(409, 'upload-not-pending', 'Téléversement déjà en cours');
+  }
+  if (error instanceof TooManyUploadsError) {
+    return problem(429, 'too-many-uploads', 'Trop de téléversements en cours');
+  }
+  if (error instanceof FileInUseError) {
+    return problem(409, 'file-in-use', 'Fichier ouvert dans l’éditeur');
+  }
+  if (error instanceof NotEditableError) {
+    return problem(422, 'not-editable', 'Fichier non modifiable dans l’éditeur');
+  }
+  if (error instanceof StaleSessionError) {
+    return problem(409, 'stale-session', 'Fichier modifié par une autre session');
+  }
+  if (error instanceof OfficeDiscoveryError) {
+    return problem(503, 'unavailable', 'Éditeur injoignable');
+  }
+  if (error instanceof ZodError) return problem(400, 'bad-request', 'Requête invalide');
+  return error;
+}

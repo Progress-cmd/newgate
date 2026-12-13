@@ -16,6 +16,8 @@ export interface OfficeDiscovery {
   editPath(ext: string): Promise<string | null>;
   /** Clés publiques de Collabora. `refresh` relit la découverte au lieu d'utiliser le cache. */
   proofKeys(opts?: { refresh?: boolean }): Promise<ProofKeys>;
+  /** Clés déjà en mémoire et encore valables ; null sinon. Ne demande rien à Collabora. */
+  cachedProofKeys(): ProofKeys | null;
 }
 
 export interface OfficeDiscoveryDeps {
@@ -276,5 +278,6 @@ export function createOfficeDiscovery(deps: OfficeDiscoveryDeps): OfficeDiscover
     async proofKeys(opts) {
       return (await load(opts?.refresh === true)).keys;
     },
+    cachedProofKeys: () => (cached !== null && now() < cached.expiresAt ? cached.value.keys : null),
   };
 }
