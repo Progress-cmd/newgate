@@ -1,6 +1,6 @@
 # NewGate
 
-Suite collaborative open source et souveraine : mail, agenda, contacts, drive, documents, tableur, présentations, visio, chat. Version cloud d'abord, auto-hébergement libre.
+Suite collaborative open source et souveraine : mail, agenda, contacts, drive, documents, tableur, présentations. Version cloud d'abord, auto-hébergement libre.
 
 > Nom de code provisoire (voir décision D-25). Statut : phase 0 (fondations) en cours.
 

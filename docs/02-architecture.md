@@ -255,6 +255,8 @@ exemples :
 
 ## 9. Chat : Matrix (décision D-11)
 
+> Chat et visio sont retirés de la feuille de route (D-83). Cette section, et les mentions de Matrix, LiveKit, `chat` et `meet` ailleurs dans ce document, sont gardées pour une éventuelle reprise : rien n'est à construire ni à prévoir.
+
 - **Serveur Matrix** auto-hébergé. Choix final en phase 3 entre **Synapse + MAS** (implémentation de référence, nécessaire pour Element X avec OIDC) et **Tuwunel** (Rust, léger, serveur OIDC intégré). Dans les deux cas, connexion via Keycloak.
 - **Interface** : le chat est une appli du shell NewGate, construite sur le SDK client Matrix (crypto Rust en WASM). Les utilisateurs peuvent aussi utiliser Element X sur mobile **dès le premier jour**.
 - **Module `chat`** : création des salons d'équipe, de réunion et de document ; synchronisation des membres avec les groupes `identity` via un **Application Service** ; bots (notifications, IA).

@@ -4,6 +4,25 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-13 — Session 19 : feuille de route et conception de la 2.3
+
+**Fait**
+- Chat et visio retirés de la feuille de route (D-83). Après la 2.3, l'effort va à l'approfondissement des applis existantes.
+- Essai comparé de Collabora et d'Euro-Office sur 14 fichiers, par un hôte WOPI jetable et sans Internet. Conception de la 2.3 : `docs/notes/cadrage-2.3-office.md`, D-84 à D-87 acceptées. Fichiers d'essai ouverts par Francis dans Microsoft Office : rien à signaler.
+- Plan de la 2.3 : `docs/plans/2026-12-13-phase-2.3-office.md`, 12 tâches en 3 PR, après mesure des privilèges de Collabora.
+
+**Appris**
+- Euro-Office remplace à l'enregistrement les soulignements autres que simple et les bordures en tirets, pointillées ou doubles ; Collabora les garde.
+- Un banc qui clique puis tape au clavier peut remplacer un graphique : toujours refaire la comparaison sans modification avant d'accuser le moteur.
+- Collabora tourne sans aucune capacité et en lecture seule : il isole alors les documents avec Landlock. Son image ne crée pas sa clé de preuve : sans elle, il ne signe rien.
+
+**Reste**
+- Relecture du plan de la 2.3 par Francis, puis PR A (versions).
+- Installer l'autoconfiguration de Thunderbird sur l'instance (PR #21 fusionnée).
+- Envoi de mail toujours en pause.
+
+---
+
 ## 2026-12-13 — Session 18 : mise en service du mail, étapes 1 et 2 (tâche 17)
 
 **Fait** (avec Francis, sur son instance)
