@@ -330,7 +330,8 @@
           "step1": "Installez DAVx⁵ depuis F-Droid ou Google Play.",
           "step2": "Ajoutez un compte « Connexion avec une URL et un nom d'utilisateur ».",
           "step3": "Saisissez l'adresse du serveur, l'identifiant et le mot de passe d'application.",
-          "step4": "Cochez l'agenda et le carnet d'adresses à synchroniser."
+          "step4": "Cochez l'agenda et le carnet d'adresses à synchroniser.",
+          "step5": "Si l'agenda n'apparaît pas dans Google Agenda : dans son menu, affichez les agendas des comptes non Google."
         }
       },
       "thunderbird": {

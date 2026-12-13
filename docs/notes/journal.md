@@ -12,6 +12,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Étape 2, réception : DNS du sous-domaine d'essai publié, port 25 redirigé, messages de Gmail reçus et affichés (mise en forme, image, pièce jointe), expéditeur vérifié. Relais refusé aux inconnus.
 - Étape 2, envoi direct : messages acceptés par Gmail et par Microsoft 365, SPF, DKIM et DMARC validés par Gmail, nom inverse reconnu, échange chiffré. **Classés en indésirables par les deux.** Aucun réglage en défaut trouvé ; cause probable : réputation d'une adresse de particulier et d'un domaine neuf.
 - Francis met l'envoi de côté. La réception d'essai reste ouverte ; le domaine principal ne bouge pas.
+- Recette DAVx⁵ sur le téléphone de Francis : agenda et contacts dans les deux sens, révocation comprise (`docs/compat/agenda-contacts.md`). La page « Synchronisation » dit maintenant d'afficher les comptes non Google dans Google Agenda.
 - Sauvegardes : ménage quotidien en place sur la machine qui les reçoit, avec sa propre clé restic révocable. Exercice réel de restauration par les journaux réussi en 143 s.
 
 **Appris**
