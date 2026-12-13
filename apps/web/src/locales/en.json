@@ -103,7 +103,8 @@
     "no-recipient": "Add at least one recipient.",
     "recipients-refused": "No recipient was accepted. Check the addresses: the message is still in your drafts.",
     "draft-busy": "This draft is already being saved or sent. Wait a moment.",
-    "draft-already-sent": "This message has probably been sent already. Check the Sent folder before writing it again."
+    "draft-already-sent": "This message has probably been sent already. Check the Sent folder before writing it again.",
+    "file-in-use": "This file is open in the editor. Close it, then try again."
   },
   "drive": {
     "title": "Files",
@@ -198,7 +199,20 @@
       "back": "Back to My files",
       "trashedAt": "Moved to trash {{date}}"
     },
-    "modifiedAt": "Modified {{date}}"
+    "modifiedAt": "Modified {{date}}",
+    "versions": {
+      "open": "Versions",
+      "title": "Versions of “{{name}}”",
+      "current": "Current version",
+      "unknownAuthor": "Deleted account",
+      "downloadAt": "Download the version from {{date}}",
+      "restore": "Restore",
+      "restoreAt": "Restore the version from {{date}}",
+      "confirmAt": "Restore the version from {{date}}?",
+      "confirmText": "The current content will stay in the versions.",
+      "restored": "Version restored. The previous content stays in the versions.",
+      "close": "Close"
+    }
   },
   "boot": {
     "configError": "Configuration missing: NewGate cannot start. Please tell the administrator of this instance."

@@ -30,16 +30,29 @@ export async function useTicket(
   return result.rows[0] ?? null;
 }
 
-/** Contenu courant d'un fichier, avec son empreinte (ETag). */
+/** Contenu courant d'un fichier. */
+export async function currentBlob(tx: TenantDb, nodeId: string): Promise<string | null> {
+  const result = await tx.execute<{ blobId: string }>(sql`
+    select blob_id as "blobId" from drive.nodes
+     where node_id = ${nodeId}::uuid and kind = 'file'`);
+  return result.rows[0]?.blobId ?? null;
+}
+
+/** Ce contenu, avec son empreinte (ETag), s'il est le courant du fichier ou une de ses versions. */
 export async function fileContent(
   tx: TenantDb,
   nodeId: string,
+  blobId: string,
 ): Promise<{ blobId: string; sizeBytes: number; sha256: string } | null> {
   const result = await tx.execute<{ blobId: string; sizeBytes: string; sha256: string }>(sql`
     select b.blob_id as "blobId", b.size_bytes::text as "sizeBytes",
            encode(b.sha256, 'hex') as sha256
-      from drive.nodes n join drive.blobs b using (tenant_id, blob_id)
-     where n.node_id = ${nodeId}::uuid`);
+      from drive.blobs b
+     where b.blob_id = ${blobId}::uuid
+       and (exists (select 1 from drive.nodes n where n.tenant_id = b.tenant_id
+                      and n.node_id = ${nodeId}::uuid and n.blob_id = b.blob_id)
+         or exists (select 1 from drive.versions v where v.tenant_id = b.tenant_id
+                      and v.node_id = ${nodeId}::uuid and v.blob_id = b.blob_id))`);
   const row = result.rows[0];
   return row === undefined ? null : { ...row, sizeBytes: Number(row.sizeBytes) };
 }

@@ -11,6 +11,7 @@ export const driveKeys = {
   picker: (id: string) => ['drive', 'picker', id] as const,
   trash: ['drive', 'trash'] as const,
   usage: ['drive', 'usage'] as const,
+  versions: (id: string) => ['drive', 'versions', id] as const,
 };
 
 export function useDriveRoot() {
@@ -46,6 +47,11 @@ export function useDriveTrash() {
 export function useDriveUsage() {
   const { api } = useServices();
   return useQuery({ queryKey: driveKeys.usage, queryFn: () => api.getDriveUsage() });
+}
+
+export function useDriveVersions(id: string) {
+  const { api } = useServices();
+  return useQuery({ queryKey: driveKeys.versions(id), queryFn: () => api.listDriveVersions(id) });
 }
 
 /** Relit tout le drive après une modification (liste, chemin, corbeille, quota). */

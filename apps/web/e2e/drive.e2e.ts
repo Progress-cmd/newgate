@@ -121,6 +121,19 @@ test('alice manages her files; bob cannot open them', async ({ page, browser }, 
   expect(download.suggestedFilename()).toBe('rapport.docx');
   expect(sha256(readFileSync(await download.path()))).toBe(sha256(docx));
 
+  // Versions : un fichier jamais modifié n'a que son contenu actuel, sans rien à restaurer.
+  await rowAction(page, 'rapport.docx', 'Versions');
+  const versions = page.getByRole('dialog', { name: 'Versions de « rapport.docx »' });
+  await expect(versions.getByRole('listitem')).toHaveCount(1);
+  await expect(versions.getByText('Version actuelle')).toBeVisible();
+  await expect(versions.getByRole('button', { name: /^Restaurer/ })).toHaveCount(0);
+  await expectUsableScreen(page);
+  const again = page.waitForEvent('download');
+  await versions.getByRole('button', { name: /^Télécharger/ }).click();
+  expect(sha256(readFileSync(await (await again).path()))).toBe(sha256(docx));
+  await versions.getByRole('button', { name: 'Fermer' }).click();
+  await expect(versions).toBeHidden();
+
   // Renommer, déplacer, mettre à la corbeille, restaurer.
   await rowAction(page, 'rapport.docx', 'Renommer');
   const rename = page.getByRole('dialog', { name: 'Renommer « rapport.docx »' });

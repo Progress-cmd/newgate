@@ -23,6 +23,13 @@ export function formatDate(iso: string, locale: string): string {
   );
 }
 
+/** Avec les secondes, quand deux dates proches doivent se distinguer. */
+export function formatPreciseDate(iso: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'medium' }).format(
+    new Date(iso),
+  );
+}
+
 export function formatPercent(ratio: number, locale: string): string {
   return new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(
     ratio,

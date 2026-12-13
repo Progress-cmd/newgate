@@ -13,6 +13,7 @@ const KNOWN = [
   'not-found',
   'invalid-name',
   'name-taken',
+  'file-in-use',
   'move-cycle',
   'depth-limit',
   'file-too-large',

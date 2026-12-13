@@ -103,7 +103,8 @@
     "no-recipient": "Ajoutez au moins un destinataire.",
     "recipients-refused": "Aucun destinataire n'a été accepté. Vérifiez les adresses : le message est resté dans les brouillons.",
     "draft-busy": "Ce brouillon est déjà en cours d'enregistrement ou d'envoi. Patientez un instant.",
-    "draft-already-sent": "Ce message est sans doute déjà parti. Vérifiez le dossier Envoyés avant de le récrire."
+    "draft-already-sent": "Ce message est sans doute déjà parti. Vérifiez le dossier Envoyés avant de le récrire.",
+    "file-in-use": "Ce fichier est ouvert dans l'éditeur. Fermez-le, puis réessayez."
   },
   "drive": {
     "title": "Fichiers",
@@ -198,7 +199,20 @@
       "back": "Retour à Mes fichiers",
       "trashedAt": "Mis à la corbeille le {{date}}"
     },
-    "modifiedAt": "Modifié le {{date}}"
+    "modifiedAt": "Modifié le {{date}}",
+    "versions": {
+      "open": "Versions",
+      "title": "Versions de « {{name}} »",
+      "current": "Version actuelle",
+      "unknownAuthor": "Compte supprimé",
+      "downloadAt": "Télécharger la version du {{date}}",
+      "restore": "Restaurer",
+      "restoreAt": "Restaurer la version du {{date}}",
+      "confirmAt": "Restaurer la version du {{date}} ?",
+      "confirmText": "Le contenu actuel restera dans les versions.",
+      "restored": "Version restaurée. Le contenu précédent reste dans les versions.",
+      "close": "Fermer"
+    }
   },
   "boot": {
     "configError": "Configuration introuvable : NewGate ne peut pas démarrer. Prévenez l'administrateur de l'instance."

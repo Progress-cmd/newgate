@@ -3,6 +3,7 @@
 import type { TenantDb, TenantId } from '@newgate/platform';
 import { type SQL, sql } from 'drizzle-orm';
 import { MAX_DEPTH } from '../domain/tree.ts';
+import { releaseBlobs } from './versions.ts';
 
 export type NodeKind = 'root' | 'folder' | 'file';
 
@@ -244,14 +245,17 @@ export async function insertFile(
     nameKey: string;
     blobId: string;
     sizeBytes: number;
+    authorId: string;
   },
 ): Promise<NodeRow> {
   const inserted = await one(
     tx,
     sql`insert into drive.nodes
-          (tenant_id, node_id, kind, owner_id, root_id, parent_id, name, name_key, blob_id, size_bytes)
+          (tenant_id, node_id, kind, owner_id, root_id, parent_id, name, name_key, blob_id, size_bytes,
+           content_author_id)
         values (${tenantId}, ${row.nodeId}, 'file', ${row.parent.ownerId}, ${row.parent.rootId},
-                ${row.parent.nodeId}, ${row.name}, ${row.nameKey}, ${row.blobId}, ${row.sizeBytes})
+                ${row.parent.nodeId}, ${row.name}, ${row.nameKey}, ${row.blobId}, ${row.sizeBytes},
+                ${row.authorId})
         returning ${COLUMNS}`,
   );
   if (inserted === null) throw new Error('insertion du fichier sans résultat');
@@ -259,8 +263,8 @@ export async function insertFile(
 }
 
 /**
- * Supprime les éléments à la corbeille de l'arbre et tous leurs descendants, leurs contenus et les
- * sessions qui les visaient. Rend ce qu'il faut pour le quota et l'effacement S3.
+ * Supprime les éléments à la corbeille de l'arbre et tous leurs descendants, leurs versions et
+ * contenus, et les sessions qui les visaient. Rend ce qu'il faut pour le quota et l'effacement S3.
  */
 export async function purgeTrash(
   tx: TenantDb,
@@ -281,19 +285,15 @@ export async function purgeTrash(
   const sessions = await tx.execute<{ sizeBytes: string; blobId: string; status: string }>(sql`
     delete from drive.uploads where parent_id in (${doomed})
     returning size_bytes::text as "sizeBytes", blob_id as "blobId", status`);
+  // Avant les nœuds : leur suppression emporte les versions en cascade, et leurs contenus avec.
+  const versions = await tx.execute<{ blobId: string }>(sql`
+    delete from drive.versions where node_id in (${doomed}) returning blob_id as "blobId"`);
   const nodes = await tx.execute<{ blobId: string | null }>(sql`
     delete from drive.nodes where node_id in (${doomed}) returning blob_id as "blobId"`);
-  const blobIds = nodes.rows.flatMap((r) => (r.blobId === null ? [] : [r.blobId]));
-  let usedBytes = 0;
-  if (blobIds.length > 0) {
-    // Un seul paramètre (tableau) : une liste dépasserait vite les 65 535 paramètres de Postgres.
-    const blobs = await tx.execute<{ usedBytes: string }>(sql`
-      with gone as (
-        delete from drive.blobs where blob_id = any(${`{${blobIds.join(',')}}`}::uuid[])
-        returning size_bytes)
-      select coalesce(sum(size_bytes), 0)::text as "usedBytes" from gone`);
-    usedBytes = Number(blobs.rows[0]?.usedBytes ?? 0);
-  }
+  const { blobIds, bytes: usedBytes } = await releaseBlobs(tx, [
+    ...nodes.rows.flatMap((r) => (r.blobId === null ? [] : [r.blobId])),
+    ...versions.rows.map((r) => r.blobId),
+  ]);
   return {
     deleted: nodes.rows.length,
     usedBytes,

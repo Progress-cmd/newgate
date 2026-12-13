@@ -32,6 +32,15 @@ export const driveNodeWithPathSchema = driveNodeSchema.extend({
 export type DriveNodeWithPath = z.infer<typeof driveNodeWithPathSchema>;
 const drivePageSchema = z.object({ items: z.array(driveNodeSchema), next: z.string().nullable() });
 export type DrivePage = z.infer<typeof drivePageSchema>;
+const driveVersionSchema = z.object({
+  /** null : le contenu courant. */
+  versionId: z.string().nullable(),
+  sizeBytes: z.number(),
+  authorId: z.string(),
+  authorName: z.string(),
+  at: z.string(),
+});
+export type DriveVersion = z.infer<typeof driveVersionSchema>;
 export const driveUsageSchema = z.object({
   usedBytes: z.number(),
   reservedBytes: z.number(),
@@ -347,7 +356,13 @@ export interface ApiClient {
     name: string;
     sizeBytes: number;
   }) => Promise<{ uploadId: string; expiresAt: string }>;
-  issueDriveDownload: (nodeId: string) => Promise<{ url: string; expiresAt: string }>;
+  /** Le contenu courant du fichier, ou celui d'une de ses versions. */
+  issueDriveDownload: (
+    nodeId: string,
+    versionId?: string,
+  ) => Promise<{ url: string; expiresAt: string }>;
+  listDriveVersions: (nodeId: string) => Promise<DriveVersion[]>;
+  restoreDriveVersion: (nodeId: string, versionId: string) => Promise<DriveNode>;
   listCalendars: () => Promise<CalendarInfo[]>;
   listOccurrences: (window: {
     from: string;
@@ -532,8 +547,28 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     getDriveUsage: () => get('/drive/usage', driveUsageSchema),
     startDriveUpload: (input) =>
       call({ method: 'POST', path: '/drive/uploads', body: input }, uploadSchema),
-    issueDriveDownload: (nodeId) =>
-      call({ method: 'POST', path: `/drive/nodes/${id(nodeId)}/download` }, downloadSchema),
+    issueDriveDownload: (nodeId, versionId) => {
+      const version = versionId === undefined ? '' : `/versions/${id(versionId)}`;
+      return call(
+        { method: 'POST', path: `/drive/nodes/${id(nodeId)}${version}/download` },
+        downloadSchema,
+      );
+    },
+    listDriveVersions: async (nodeId) =>
+      (
+        await get(
+          `/drive/nodes/${id(nodeId)}/versions`,
+          z.object({ items: z.array(driveVersionSchema) }),
+        )
+      ).items,
+    restoreDriveVersion: (nodeId, versionId) =>
+      call(
+        {
+          method: 'POST',
+          path: `/drive/nodes/${id(nodeId)}/versions/${id(versionId)}/restore`,
+        },
+        driveNodeSchema,
+      ),
     listCalendars: async () =>
       (await get('/calendar/calendars', z.object({ items: z.array(calendarInfoSchema) }))).items,
     listOccurrences: (window) =>

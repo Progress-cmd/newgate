@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { PassThrough, Readable } from 'node:stream';
 import { AUTHZ_MIGRATIONS_DIR } from '@newgate/module-authz';
-import { createS3BlobStorage, DRIVE_MIGRATIONS_DIR } from '@newgate/module-drive';
+import { blobKey, createS3BlobStorage, DRIVE_MIGRATIONS_DIR } from '@newgate/module-drive';
 import { IDENTITY_MIGRATIONS_DIR } from '@newgate/module-identity';
 import { TENANCY_MIGRATIONS_DIR } from '@newgate/module-tenancy';
 import { newId, parseTenantId } from '@newgate/platform';
@@ -166,10 +166,35 @@ async function aliceFixtures() {
     name: 'b.txt',
     sizeBytes: 3,
   })) as { uploadId: string };
+  const fileId = file.json.nodeId as string;
+  // Sans éditeur, rien ne crée encore de version par l'API : on en pose une, au contenu distinct.
+  const version = newId();
+  const blob = newId();
+  const old = Buffer.from('ancien');
+  const { sha256 } = await storage.put(
+    blobKey(alice.tenant, blob),
+    Readable.toWeb(Readable.from([old])) as ReadableStream<Uint8Array>,
+    old.length,
+  );
+  await mdb.env.superuser.query(
+    `with b as (insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256)
+                values ($1, $2, $3, $4)),
+          u as (update drive.usage set used_bytes = used_bytes + $3 where tenant_id = $1)
+     select 1`,
+    [alice.tenant, blob, old.length, sha256],
+  );
+  await mdb.env.superuser.query(
+    `insert into drive.versions
+       (tenant_id, version_id, node_id, blob_id, size_bytes, author_id, content_at)
+     select tenant_id, $2, node_id, $3, $4, owner_id, created_at
+       from drive.nodes where node_id = $1`,
+    [fileId, version, blob, old.length],
+  );
   return {
     root,
     folder: folder.nodeId,
-    file: file.json.nodeId as string,
+    file: fileId,
+    version,
     session: session.uploadId,
   };
 }
@@ -193,6 +218,9 @@ function routes(f: Awaited<ReturnType<typeof aliceFixtures>>): Route[] {
     ['PUT', `/drive/uploads/${f.session}/content`],
     ['DELETE', `/drive/uploads/${f.session}`],
     ['POST', `/drive/nodes/${f.file}/download`],
+    ['GET', `/drive/nodes/${f.file}/versions`],
+    ['POST', `/drive/nodes/${f.file}/versions/${f.version}/download`],
+    ['POST', `/drive/nodes/${f.file}/versions/${f.version}/restore`],
   ];
 }
 
@@ -251,6 +279,38 @@ describe('drive routes: access', () => {
         403,
         '/problems/account-disabled',
       ]);
+    }
+  });
+});
+
+describe('drive routes: versions', () => {
+  it('lists, downloads and restores a version, with the name of its author', async () => {
+    const f = await aliceFixtures();
+    const base = `/drive/nodes/${f.file}/versions`;
+    const { items } = (await ok(alice, 'GET', base)) as {
+      items: { versionId: string | null; authorName: string; sizeBytes: number }[];
+    };
+    const { user } = (await ok(alice, 'GET', '/me')) as { user: { displayName: string } };
+    expect(items).toMatchObject([
+      { versionId: null, authorName: user.displayName, sizeBytes: 3 },
+      { versionId: f.version, authorName: user.displayName, sizeBytes: 6 },
+    ]);
+    const { url } = (await ok(alice, 'POST', `${base}/${f.version}/download`)) as { url: string };
+    expect((await app.inject({ method: 'GET', url })).body).toBe('ancien');
+    expect(await ok(alice, 'POST', `${base}/${f.version}/restore`)).toMatchObject({
+      nodeId: f.file,
+      sizeBytes: 6,
+    });
+    const now = (await ok(alice, 'POST', `/drive/nodes/${f.file}/download`)) as { url: string };
+    expect((await app.inject({ method: 'GET', url: now.url })).body).toBe('ancien');
+  });
+
+  it('answers the same 404 for an unknown version', async () => {
+    const f = await aliceFixtures();
+    const url = `/drive/nodes/${f.file}/versions/${newId()}`;
+    for (const action of ['download', 'restore']) {
+      const { res, json } = await call(alice, 'POST', `${url}/${action}`);
+      expect([res.statusCode, json.type]).toEqual([404, '/problems/not-found']);
     }
   });
 });

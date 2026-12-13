@@ -35,12 +35,15 @@ import {
   useDriveUsage,
   useRefreshDrive,
 } from './queries.ts';
+import { startDownload } from './start-download.ts';
 import { UploadsPanel } from './uploads-panel.tsx';
+import { VersionsDialog } from './versions-dialog.tsx';
 
 type DialogState =
   | { kind: 'create' }
   | { kind: 'rename'; node: DriveNode }
   | { kind: 'move'; node: DriveNode }
+  | { kind: 'versions'; node: DriveNode }
   | null;
 
 const supportsFolders = () => 'webkitdirectory' in document.createElement('input');
@@ -144,12 +147,7 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
   const download = (node: DriveNode) =>
     run(async () => {
       const { url } = await api.issueDriveDownload(node.nodeId);
-      const link = document.createElement('a');
-      link.href = url;
-      link.rel = 'noopener';
-      document.body.append(link);
-      link.click();
-      link.remove();
+      startDownload(url);
       actionsButton(node.nodeId)?.focus();
     });
 
@@ -382,9 +380,18 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
                       }}
                     >
                       {node.kind === 'file' && (
-                        <MenuItem onSelect={() => void download(node)}>
-                          {t('drive.download')}
-                        </MenuItem>
+                        <>
+                          <MenuItem onSelect={() => void download(node)}>
+                            {t('drive.download')}
+                          </MenuItem>
+                          <MenuItem
+                            onSelect={() => {
+                              setDialog({ kind: 'versions', node });
+                            }}
+                          >
+                            {t('drive.versions.open')}
+                          </MenuItem>
+                        </>
                       )}
                       <MenuItem
                         onSelect={() => {
@@ -454,6 +461,15 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
             announce(t('drive.announce.renamed', { from: dialog.node.name, to: renamed.name }));
             pendingFocus.current = renamed.nodeId;
             await refresh();
+          }}
+        />
+      )}
+      {dialog?.kind === 'versions' && (
+        <VersionsDialog
+          node={dialog.node}
+          returnFocusTo={() => actionsButton(dialog.node.nodeId)}
+          onClose={() => {
+            setDialog(null);
           }}
         />
       )}

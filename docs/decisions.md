@@ -94,7 +94,7 @@ Session 2 (2026-12-07) : Francis a répondu aux questions ouvertes. Les décisio
 | D-84 | Moteur d'édition Office (confirme D-08) | Collabora, image `collabora/code` épinglée, après essai comparé avec Euro-Office sur 14 fichiers : moins de mise en forme perdue à l'enregistrement, moins de mémoire. Licence à instruire avant le SaaS. Détail : `docs/notes/cadrage-2.3-office.md`. | Acceptée (2026-12-13) |
 | D-85 | Exposition de l'éditeur | Hôte `hosts.office` sur l'entrée privée, chemins en liste blanche ; réseau interne dédié avec `core`, sans Internet, Postgres ni S3 ; routes WOPI jamais publiées, demandes signées par clés de preuve. Le navigateur passe par `web`, qui porte la liste blanche ; Collabora tourne sans aucune capacité (mesuré). Détail : `docs/notes/cadrage-2.3-office.md`. | Acceptée (2026-12-13) |
 | D-86 | Jeton d'édition | Opaque, 8 h, lié à l'utilisateur, au fichier et au droit ; droits revérifiés à chaque demande ; empreinte seule stockée. Détail : `docs/notes/cadrage-2.3-office.md`. | Acceptée (2026-12-13) |
-| D-87 | Versions des fichiers | Une version par session d'édition, 30 gardées par fichier, comptées dans le quota ; restaurer crée une version. Détail : `docs/notes/cadrage-2.3-office.md`. | Acceptée (2026-12-13) |
+| D-87 | Versions des fichiers | Une version par session d'édition, 30 gardées par fichier, comptées dans le quota ; restaurer crée une version. Au-delà de 30, les doublons laissés par une restauration partent avant la plus ancienne. Détail : `docs/notes/cadrage-2.3-office.md`. | Acceptée (2026-12-13) |
 
 ---
 
