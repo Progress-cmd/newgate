@@ -166,10 +166,21 @@ async function aliceFixtures() {
     name: 'b.txt',
     sizeBytes: 3,
   })) as { uploadId: string };
+  const fileId = file.json.nodeId as string;
+  // Sans éditeur, rien ne crée encore de version par l'API : on en pose une en base.
+  const version = newId();
+  await mdb.env.superuser.query(
+    `insert into drive.versions
+       (tenant_id, version_id, node_id, blob_id, size_bytes, author_id, content_at)
+     select tenant_id, $2, node_id, blob_id, size_bytes, owner_id, created_at
+       from drive.nodes where node_id = $1`,
+    [fileId, version],
+  );
   return {
     root,
     folder: folder.nodeId,
-    file: file.json.nodeId as string,
+    file: fileId,
+    version,
     session: session.uploadId,
   };
 }
@@ -193,6 +204,9 @@ function routes(f: Awaited<ReturnType<typeof aliceFixtures>>): Route[] {
     ['PUT', `/drive/uploads/${f.session}/content`],
     ['DELETE', `/drive/uploads/${f.session}`],
     ['POST', `/drive/nodes/${f.file}/download`],
+    ['GET', `/drive/nodes/${f.file}/versions`],
+    ['POST', `/drive/nodes/${f.file}/versions/${f.version}/download`],
+    ['POST', `/drive/nodes/${f.file}/versions/${f.version}/restore`],
   ];
 }
 
@@ -251,6 +265,35 @@ describe('drive routes: access', () => {
         403,
         '/problems/account-disabled',
       ]);
+    }
+  });
+});
+
+describe('drive routes: versions', () => {
+  it('lists, downloads and restores a version, with the name of its author', async () => {
+    const f = await aliceFixtures();
+    const base = `/drive/nodes/${f.file}/versions`;
+    const { items } = (await ok(alice, 'GET', base)) as {
+      items: { versionId: string | null; authorName: string; sizeBytes: number }[];
+    };
+    const { user } = (await ok(alice, 'GET', '/me')) as { user: { displayName: string } };
+    expect(items).toMatchObject([
+      { versionId: null, authorName: user.displayName, sizeBytes: 3 },
+      { versionId: f.version, authorName: user.displayName, sizeBytes: 3 },
+    ]);
+    const { url } = (await ok(alice, 'POST', `${base}/${f.version}/download`)) as { url: string };
+    expect((await app.inject({ method: 'GET', url })).body).toBe('abc');
+    expect(await ok(alice, 'POST', `${base}/${f.version}/restore`)).toMatchObject({
+      nodeId: f.file,
+    });
+  });
+
+  it('answers the same 404 for an unknown version', async () => {
+    const f = await aliceFixtures();
+    const url = `/drive/nodes/${f.file}/versions/${newId()}`;
+    for (const action of ['download', 'restore']) {
+      const { res, json } = await call(alice, 'POST', `${url}/${action}`);
+      expect([res.statusCode, json.type]).toEqual([404, '/problems/not-found']);
     }
   });
 });

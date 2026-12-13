@@ -32,6 +32,7 @@ import type { NodeKind, NodeRow } from '../infra/repository.ts';
 import { blobKey, type BlobStorage } from '../infra/s3/blob-storage.ts';
 import * as tickets from '../infra/tickets.ts';
 import * as uploads from '../infra/uploads.ts';
+import * as versions from '../infra/versions.ts';
 
 export const DRIVE_MODULE = 'drive';
 
@@ -54,6 +55,15 @@ export interface DriveNode {
 export interface DriveNodeWithPath extends DriveNode {
   /** Ancêtres, de la racine au parent. */
   path: { nodeId: string; name: string }[];
+}
+
+export interface DriveVersion {
+  /** null : le contenu courant. */
+  versionId: string | null;
+  sizeBytes: number;
+  authorId: string;
+  /** Date à laquelle ce contenu est devenu courant. */
+  at: string;
 }
 
 export interface DrivePage {
@@ -127,11 +137,27 @@ export interface DriveApi {
   ): Promise<DriveNode>;
   cancelUpload(tenantId: TenantId, actor: DriveActor, uploadId: string): Promise<void>;
   getUsage(tenantId: TenantId): Promise<DriveUsage>;
-  /** Ticket de téléchargement d'un fichier lisible par l'acteur, valable 5 minutes (D-46). */
+  /** Contenu courant d'un fichier (versionId null), puis ses versions, la plus récente d'abord. */
+  listVersions(tenantId: TenantId, actor: DriveActor, nodeId: string): Promise<DriveVersion[]>;
+  /**
+   * Remet une version comme contenu courant ; le contenu remplacé devient à son tour une version
+   * (D-87). Sans effet si cette version est déjà le contenu courant.
+   */
+  restoreVersion(
+    tenantId: TenantId,
+    actor: DriveActor,
+    nodeId: string,
+    versionId: string,
+  ): Promise<DriveNode>;
+  /**
+   * Ticket de téléchargement d'un fichier lisible par l'acteur, ou d'une de ses versions, valable
+   * 5 minutes (D-46).
+   */
   issueDownload(
     tenantId: TenantId,
     actor: DriveActor,
     nodeId: string,
+    versionId?: string,
   ): Promise<{ url: string; expiresAt: string }>;
   /**
    * Retrait d'un ticket, sans jeton (route publique) : compte, fichier et droit revérifiés. null si
@@ -355,6 +381,15 @@ export function createDriveModule(deps: {
     if (n === undefined) throw new NotFoundError();
     return n;
   };
+
+  /** Contenu d'une version de ce fichier, sinon 404. */
+  async function versionOf(tx: TenantDb, node: NodeRow, versionId: string) {
+    const content = uuid.safeParse(versionId).success
+      ? await versions.versionContent(tx, node.nodeId, versionId)
+      : null;
+    if (content === null) throw new NotFoundError();
+    return content;
+  }
 
   async function freeChild(
     tx: TenantDb,
@@ -679,19 +714,53 @@ export function createDriveModule(deps: {
       return { usedBytes: used, reservedBytes: reserved, limitBytes: limit, maxFileBytes: maxFile };
     },
 
-    async issueDownload(tenantId, actor, nodeId) {
+    async listVersions(tenantId, actor, nodeId) {
       const id = parseTenantId(tenantId);
       const a = parseActor(actor);
       return db.withTenant(id, async (tx) => {
         const node = head(await authorize(tx, id, a, nodeId, 'viewer'));
-        const content = node.kind === 'file' ? await tickets.fileContent(tx, node.nodeId) : null;
-        if (content === null) throw new NotFoundError();
+        if (node.kind !== 'file') throw new NotFoundError();
+        const rows = await versions.listVersions(tx, node.nodeId);
+        return rows.map((r) => ({ ...r, at: r.at.toISOString() }));
+      });
+    },
+
+    async restoreVersion(tenantId, actor, nodeId, versionId) {
+      const id = parseTenantId(tenantId);
+      const a = parseActor(actor);
+      return mutate(id, [nodeId], async (tx) => {
+        const node = head(await authorize(tx, id, a, nodeId, 'editor'));
+        const content = await versionOf(tx, node, versionId);
+        if (content.blobId !== (await tickets.currentBlob(tx, node.nodeId))) {
+          const { orphanBlobIds } = await versions.replaceContent(
+            tx,
+            id,
+            node.nodeId,
+            { ...content, authorId: a.userId },
+            { archive: true },
+          );
+          await discardLater(tx, orphanBlobIds);
+        }
+        return toNode(head(await repo.chain(tx, node.nodeId)));
+      });
+    },
+
+    async issueDownload(tenantId, actor, nodeId, versionId) {
+      const id = parseTenantId(tenantId);
+      const a = parseActor(actor);
+      return db.withTenant(id, async (tx) => {
+        const node = head(await authorize(tx, id, a, nodeId, 'viewer'));
+        const blobId =
+          versionId === undefined
+            ? await tickets.currentBlob(tx, node.nodeId)
+            : (await versionOf(tx, node, versionId)).blobId;
+        if (blobId === null) throw new NotFoundError();
         const ticket = `${id}.${randomBytes(32).toString('base64url')}`;
         const expiresAt = await tickets.insertTicket(tx, id, {
           hash: ticketHash(ticket),
           userId: a.userId,
           nodeId: node.nodeId,
-          blobId: content.blobId,
+          blobId,
           ttlSeconds: TICKET_TTL_SECONDS,
         });
         return { url: `/api/v1/drive/downloads/${ticket}`, expiresAt: expiresAt.toISOString() };
@@ -708,9 +777,9 @@ export function createDriveModule(deps: {
           const use = await tickets.useTicket(tx, ticketHash(ticket), MAX_TICKET_USES);
           if (use === null || !(await identity.isActive(id, use.userId))) return null;
           const node = head(await authorize(tx, id, { userId: use.userId }, use.nodeId, 'viewer'));
-          const content = await tickets.fileContent(tx, node.nodeId);
-          // Contenu remplacé depuis l'émission (versions, 1.5) : le ticket ne vaut plus.
-          if (content === null || content.blobId !== use.blobId) return null;
+          // Contenu remplacé depuis l'émission et absent des versions : le ticket ne vaut plus.
+          const content = await tickets.fileContent(tx, node.nodeId, use.blobId);
+          if (content === null) return null;
           return { name: node.name, ...content };
         });
       } catch (error) {

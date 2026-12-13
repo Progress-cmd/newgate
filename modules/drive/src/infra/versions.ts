@@ -7,6 +7,52 @@ import { forget } from './uploads.ts';
 /** Versions gardées par fichier, en plus du contenu courant. */
 export const MAX_VERSIONS = 30;
 
+export interface VersionRow {
+  /** null : le contenu courant. */
+  versionId: string | null;
+  sizeBytes: number;
+  authorId: string;
+  at: Date;
+}
+
+/** Contenu courant du fichier, puis ses versions, de la plus récente à la plus ancienne. */
+export async function listVersions(tx: TenantDb, nodeId: string): Promise<VersionRow[]> {
+  const result = await tx.execute<{
+    versionId: string | null;
+    sizeBytes: string;
+    authorId: string;
+    at: string | Date;
+  }>(sql`
+    select version_id as "versionId", size_bytes::text as "sizeBytes", author_id as "authorId", at
+      from (
+        select null::uuid as version_id, size_bytes,
+               coalesce(content_author_id, owner_id) as author_id,
+               coalesce(content_at, created_at) as at, null::timestamptz as archived
+          from drive.nodes where node_id = ${nodeId}::uuid and kind = 'file'
+        union all
+        select version_id, size_bytes, author_id, content_at, created_at
+          from drive.versions where node_id = ${nodeId}::uuid) v
+     order by archived desc nulls first, version_id desc`);
+  return result.rows.map((r) => ({
+    ...r,
+    sizeBytes: Number(r.sizeBytes),
+    at: r.at instanceof Date ? r.at : new Date(r.at),
+  }));
+}
+
+/** Contenu d'une version de ce fichier ; null si elle n'existe pas, ou plus. */
+export async function versionContent(
+  tx: TenantDb,
+  nodeId: string,
+  versionId: string,
+): Promise<{ blobId: string; sizeBytes: number } | null> {
+  const result = await tx.execute<{ blobId: string; sizeBytes: string }>(sql`
+    select blob_id as "blobId", size_bytes::text as "sizeBytes" from drive.versions
+     where node_id = ${nodeId}::uuid and version_id = ${versionId}::uuid`);
+  const row = result.rows[0];
+  return row === undefined ? null : { ...row, sizeBytes: Number(row.sizeBytes) };
+}
+
 /**
  * Supprime, parmi ces contenus, ceux que ni un fichier ni une version ne citent. Rend ceux qu'il
  * faut effacer de S3 et leur taille ; l'appelant met le quota à jour.

@@ -1,10 +1,19 @@
 import { randomBytes } from 'node:crypto';
+import { ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { type ModuleDatabase, newId, type TenantId } from '@newgate/platform';
 import { assertRlsCoverage } from '@newgate/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as uploads from '../src/infra/uploads.ts';
 import { MAX_VERSIONS, releaseBlobs, replaceContent } from '../src/infra/versions.ts';
-import { type DriveFixture, startDriveFixture, uploadFile } from './support.ts';
+import { blobKey, type DriveActor, NotFoundError } from '../src/index.ts';
+import {
+  BUCKET,
+  type DriveFixture,
+  readAll,
+  startDriveFixture,
+  streamOf,
+  uploadFile,
+} from './support.ts';
 
 let f: DriveFixture;
 let db: ModuleDatabase;
@@ -146,5 +155,92 @@ describe('drive versions (model)', () => {
     const seen = await db.withTenant(bob.t, (tx) => tx.execute(`select 1 from drive.versions`));
     expect(seen.rows).toEqual([]);
     await assertRlsCoverage(f.mdb.env.superuser, 'drive');
+  });
+});
+
+/** Un fichier d'Alice au contenu A puis B, tous deux réellement dans S3. */
+async function edited() {
+  const { t, actor, root } = await f.tenant();
+  const a = randomBytes(10);
+  const b = randomBytes(7);
+  const { nodeId } = await uploadFile(f.drive, t, actor, root, 'note.docx', a);
+  const { blobId } = await replace(t, nodeId, b.length, { authorId: actor.userId });
+  await f.storage.put(blobKey(t, blobId), streamOf(b), b.length);
+  const list = await f.drive.listVersions(t, actor, nodeId);
+  return { t, actor, root, nodeId, a, b, versionId: list[1]?.versionId ?? '' };
+}
+
+async function fetchBytes(t: TenantId, actor: DriveActor, nodeId: string, versionId?: string) {
+  const { url } = await f.drive.issueDownload(t, actor, nodeId, versionId);
+  const res = await f.drive.openDownload(url.split('/').at(-1) ?? '', {});
+  return { res, bytes: res === null ? null : await readAll(res.body) };
+}
+
+const objectsOf = async (t: TenantId) =>
+  (await f.client.send(new ListObjectsV2Command({ Bucket: BUCKET, Prefix: `t/${t}/` }))).KeyCount;
+
+describe('drive versions (API)', () => {
+  it('lists the current content first, then the versions', async () => {
+    const { t, actor, nodeId } = await edited();
+    const list = await f.drive.listVersions(t, actor, nodeId);
+    expect(list.map((v) => [v.versionId === null, v.sizeBytes, v.authorId])).toEqual([
+      [true, 7, actor.userId],
+      [false, 10, actor.userId],
+    ]);
+    expect(Date.parse(list[0]?.at ?? '')).toBeGreaterThanOrEqual(Date.parse(list[1]?.at ?? ''));
+  });
+
+  it('restores a version and keeps the replaced content, without any copy', async () => {
+    const { t, actor, nodeId, a, versionId } = await edited();
+    const before = { used: await used(t), objects: await objectsOf(t) };
+    expect(await f.drive.restoreVersion(t, actor, nodeId, versionId)).toMatchObject({
+      nodeId,
+      sizeBytes: 10,
+    });
+    expect((await fetchBytes(t, actor, nodeId)).bytes?.equals(a)).toBe(true);
+    const list = await f.drive.listVersions(t, actor, nodeId);
+    expect(list.map((v) => v.sizeBytes)).toEqual([10, 7, 10]);
+    expect({ used: await used(t), objects: await objectsOf(t) }).toEqual(before);
+  });
+
+  it('does nothing when the version is already the current content', async () => {
+    const { t, actor, nodeId, versionId } = await edited();
+    await f.drive.restoreVersion(t, actor, nodeId, versionId);
+    await f.drive.restoreVersion(t, actor, nodeId, versionId);
+    expect(await f.drive.listVersions(t, actor, nodeId)).toHaveLength(3);
+  });
+
+  it('downloads a version under the current name of the file', async () => {
+    const { t, actor, nodeId, a, versionId } = await edited();
+    await f.drive.updateNode(t, actor, nodeId, { name: 'rapport.docx' });
+    const { res, bytes } = await fetchBytes(t, actor, nodeId, versionId);
+    expect(bytes?.equals(a)).toBe(true);
+    expect(res?.headers['content-disposition']).toContain('filename="rapport.docx"');
+  });
+
+  it('kills the ticket of a version with the version', async () => {
+    const { t, actor, nodeId, versionId } = await edited();
+    const { url } = await f.drive.issueDownload(t, actor, nodeId, versionId);
+    for (let i = 0; i < MAX_VERSIONS; i++) await replace(t, nodeId, 1);
+    expect(await f.drive.openDownload(url.split('/').at(-1) ?? '', {})).toBeNull();
+  });
+
+  it('answers not-found for folders, unknown versions and versions of another file', async () => {
+    const { t, actor, root, nodeId, versionId } = await edited();
+    const other = await uploadFile(f.drive, t, actor, root, 'autre.docx', randomBytes(3));
+    const folder = await f.drive.createFolder(t, actor, root, 'Dossier');
+    const { drive } = f;
+    for (const attempt of [
+      () => drive.listVersions(t, actor, folder.nodeId),
+      () => drive.restoreVersion(t, actor, nodeId, newId()),
+      () => drive.restoreVersion(t, actor, nodeId, 'pas-un-uuid'),
+      () => drive.restoreVersion(t, actor, other.nodeId, versionId),
+      () => drive.issueDownload(t, actor, other.nodeId, versionId),
+      () => drive.listVersions(t, { userId: newId() }, nodeId),
+      () => drive.restoreVersion(t, { userId: newId() }, nodeId, versionId),
+      () => drive.issueDownload(t, { userId: newId() }, nodeId, versionId),
+    ]) {
+      await expect(attempt()).rejects.toBeInstanceOf(NotFoundError);
+    }
   });
 });

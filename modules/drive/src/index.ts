@@ -12,6 +12,7 @@ export {
   type DriveNodeWithPath,
   type DrivePage,
   type DriveUsage,
+  type DriveVersion,
   MAX_OPEN_UPLOADS,
   MAX_TICKET_USES,
   TICKET_TTL_SECONDS,

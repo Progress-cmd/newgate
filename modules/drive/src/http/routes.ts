@@ -49,6 +49,15 @@ const pageQuery = z
   })
   .strict();
 const nodeParams = z.object({ nodeId: z.uuid() });
+const versionParams = nodeParams.extend({ versionId: z.uuid() });
+const version = z.object({
+  versionId: z.uuid().nullable(),
+  sizeBytes: z.number().int(),
+  authorId: z.uuid(),
+  authorName: z.string(),
+  at: z.string(),
+});
+const downloadLink = z.object({ url: z.string(), expiresAt: z.string() });
 const uploadParams = z.object({ uploadId: z.uuid() });
 
 /** Refus métier → problème RFC 9457 (types `/problems/*` du plan de la phase 1.1). */
@@ -117,7 +126,7 @@ export function registerDriveRoutes(
   app: AnyFastifyInstance,
   deps: {
     drive: DriveApi;
-    identity: Pick<IdentityApi, 'ensureUser'>;
+    identity: Pick<IdentityApi, 'ensureUser' | 'getUser'>;
     tenancy: Pick<TenancyApi, 'getTenant'>;
     limits?: Partial<DriveLimits>;
   },
@@ -506,12 +515,75 @@ export function registerDriveRoutes(
         operationId: 'issueDriveDownload',
         summary: 'Obtenir une URL de téléchargement valable 5 minutes',
         params: nodeParams,
-        response: { 200: z.object({ url: z.string(), expiresAt: z.string() }) },
+        response: { 200: downloadLink },
       },
     },
     async (request) => {
       const { t, a } = await who(request);
       return run(() => drive.issueDownload(t, a, request.params.nodeId));
+    },
+  );
+
+  api.get(
+    '/drive/nodes/:nodeId/versions',
+    {
+      schema: {
+        tags,
+        operationId: 'listDriveVersions',
+        summary: 'Contenu courant (versionId nul), puis versions, la plus récente d’abord',
+        params: nodeParams,
+        response: { 200: z.object({ items: z.array(version) }) },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      const items = await run(() => drive.listVersions(t, a, request.params.nodeId));
+      const authors = [...new Set(items.map((v) => v.authorId))];
+      const names = new Map(
+        await Promise.all(
+          authors.map(
+            async (id) => [id, (await deps.identity.getUser(t, id))?.displayName ?? ''] as const,
+          ),
+        ),
+      );
+      return { items: items.map((v) => ({ ...v, authorName: names.get(v.authorId) ?? '' })) };
+    },
+  );
+
+  api.post(
+    '/drive/nodes/:nodeId/versions/:versionId/download',
+    {
+      preHandler: perUser('drive-tickets', limits.ticketsPerMinute),
+      schema: {
+        tags,
+        operationId: 'issueDriveVersionDownload',
+        summary: 'Obtenir l’URL de téléchargement d’une version, valable 5 minutes',
+        params: versionParams,
+        response: { 200: downloadLink },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      const { nodeId, versionId } = request.params;
+      return run(() => drive.issueDownload(t, a, nodeId, versionId));
+    },
+  );
+
+  api.post(
+    '/drive/nodes/:nodeId/versions/:versionId/restore',
+    {
+      schema: {
+        tags,
+        operationId: 'restoreDriveVersion',
+        summary: 'Restaurer une version ; le contenu remplacé reste dans les versions',
+        params: versionParams,
+        response: { 200: node },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      const { nodeId, versionId } = request.params;
+      return run(() => drive.restoreVersion(t, a, nodeId, versionId));
     },
   );
 
