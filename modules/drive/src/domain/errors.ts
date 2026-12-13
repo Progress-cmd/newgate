@@ -102,3 +102,24 @@ export class StaleSessionError extends Error {
     this.name = 'StaleSessionError';
   }
 }
+
+/**
+ * Révocation d'incident incomplète : des tenants gardent peut-être des jetons et des verrous d'édition.
+ * `cause` : premier échec.
+ */
+export class RevocationIncompleteError extends Error {
+  readonly remaining: readonly string[];
+  /** Ce qui a été révoqué dans les autres tenants. */
+  readonly revoked: { tokens: number; locks: number };
+
+  constructor(
+    remaining: readonly string[],
+    revoked: { tokens: number; locks: number },
+    cause: unknown,
+  ) {
+    super(`Révocation incomplète : ${String(remaining.length)} tenant(s) en échec`, { cause });
+    this.name = 'RevocationIncompleteError';
+    this.remaining = remaining;
+    this.revoked = revoked;
+  }
+}

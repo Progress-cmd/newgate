@@ -30,6 +30,7 @@ import {
   type DriveDeps,
   head,
   parseActor,
+  tenantOfSecret,
   uuid,
 } from './access.ts';
 
@@ -173,8 +174,6 @@ export interface DownloadResponse {
 export const TICKET_TTL_SECONDS = 300;
 /** Requêtes au plus par ticket : un ticket n'est pas un lien public (docs/securite/drive.md, D2). */
 export const MAX_TICKET_USES = 32;
-const TICKET =
-  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.[A-Za-z0-9_-]{43}$/;
 
 /**
  * En-têtes de toute réponse de la route de téléchargement, 404 compris : le contenu n'est jamais
@@ -646,9 +645,8 @@ export function createDriveModule(deps: DriveDeps): DriveApi {
     },
 
     async openDownload(ticket, opts) {
-      const tenant = TICKET.exec(ticket)?.[1];
-      if (tenant === undefined) return null;
-      const id = parseTenantId(tenant);
+      const id = tenantOfSecret(ticket);
+      if (id === null) return null;
       let found;
       try {
         found = await db.withTenant(id, async (tx) => {

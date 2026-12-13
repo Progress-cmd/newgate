@@ -111,6 +111,9 @@ describe('drive downloads', () => {
     expect(await f.drive.openDownload(forged, {})).toBeNull();
     expect(await f.drive.openDownload(`${other.t}.${secret}`, {})).toBeNull();
     expect(await f.drive.openDownload('pas-un-ticket', {})).toBeNull();
+    // Bien formé, mais l'UUID nul n'est pas un tenant.
+    const nil = '00000000-0000-0000-0000-000000000000';
+    expect(await f.drive.openDownload(`${nil}.${secret}`, {})).toBeNull();
     expect(await f.drive.openDownload(`${t}.${secret}x`, {})).toBeNull();
     await f.mdb.env.superuser.query(
       `update drive.download_tickets set expires_at = now() - interval '1 second'

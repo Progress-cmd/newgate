@@ -18,6 +18,7 @@ import {
   NotEditableError,
   NotFoundError,
   QuotaExceededError,
+  RevocationIncompleteError,
   StaleSessionError,
 } from '../domain/errors.ts';
 import {
@@ -32,7 +33,7 @@ import {
 import * as editing from '../infra/edit-sessions.ts';
 import type { OfficeDiscovery } from '../infra/office/discovery.ts';
 import type { NodeRow } from '../infra/repository.ts';
-import { blobKey } from '../infra/s3/blob-storage.ts';
+import { blobKey, BlobNotFoundError } from '../infra/s3/blob-storage.ts';
 import * as uploads from '../infra/uploads.ts';
 import * as versions from '../infra/versions.ts';
 import {
@@ -42,6 +43,7 @@ import {
   type DriveDeps,
   head,
   parseActor,
+  tenantOfSecret,
 } from './access.ts';
 
 /** Durée d'un jeton d'édition : une journée de travail (D-86). */
@@ -104,21 +106,27 @@ export interface OfficeApi {
    * Remplace le contenu du fichier, une fois le nouveau entier dans S3. `lockId` vide : sans verrou,
    * admis seulement si le contenu courant est vide. En cas de refus ou d'échec, le contenu courant est
    * intact et rien ne reste du nouveau ; le corps peut alors ne pas avoir été lu.
+   *
+   * `signal` : demande abandonnée par l'éditeur, qui en a peut-être déjà renvoyé une plus récente. Une
+   * fois le numéro d'ordre pris, il ne compte plus : c'est ce numéro qui protège la plus récente.
    */
   save(
     s: OfficeSession,
     lockId: string,
     body: ReadableStream<Uint8Array>,
     size: number,
+    signal?: AbortSignal,
   ): Promise<LockResult & { blobId?: string }>;
 }
 
 export interface OfficeRevocation {
-  /** Supprime tous les jetons et verrous d'édition, d'un tenant ou de tous (incident). */
+  /**
+   * Supprime tous les jetons et verrous d'édition, d'un tenant ou de tous (incident). Un tenant en
+   * échec n'arrête pas les suivants : RevocationIncompleteError donne à la fin ceux qui restent.
+   */
   revokeAll(tenantId?: TenantId): Promise<{ tokens: number; locks: number }>;
 }
 
-const TOKEN = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.[A-Za-z0-9_-]{43}$/;
 const lockIdSchema = z.string().min(1).max(1024);
 
 const sha256 = (token: string): Buffer => createHash('sha256').update(token).digest();
@@ -249,41 +257,65 @@ export function createOfficeModule(
     return content;
   }
 
+  /**
+   * Lit en base le contenu courant, puis S3. Un enregistrement peut remplacer ce contenu entre les
+   * deux et le faire effacer : on relit alors la base, une seule fois.
+   */
+  async function withStored<C, R>(
+    current: () => Promise<C>,
+    fetch: (content: C) => Promise<R>,
+  ): Promise<R> {
+    try {
+      return await fetch(await current());
+    } catch (error) {
+      if (!(error instanceof BlobNotFoundError)) throw error;
+      return fetch(await current());
+    }
+  }
+
   return {
     async open(tenantId, actor, nodeId) {
       const id = parseTenantId(tenantId);
       const a = parseActor(actor);
-      const { format, content } = await db.withTenant(id, async (tx) => {
-        const node = head(await authorize(tx, id, a, nodeId, 'viewer'));
-        return { format: editableFormat(node), content: await contentOf(tx, node.nodeId) };
-      });
-      const path = await discovery.editPath(format.ext);
+      const ext = await withStored(
+        () =>
+          db.withTenant(id, async (tx) => {
+            const node = head(await authorize(tx, id, a, nodeId, 'viewer'));
+            return { ...editableFormat(node), content: await contentOf(tx, node.nodeId) };
+          }),
+        async (file) => {
+          if (file.zip && !(await storedZip(id, file.content))) throw new NotEditableError();
+          return file.ext;
+        },
+      );
+      const path = await discovery.editPath(ext);
       if (path === null) throw new NotEditableError();
-      if (format.zip && !(await storedZip(id, content))) throw new NotEditableError();
       const accessToken = `${id}.${randomBytes(32).toString('base64url')}`;
-      const expiresAt = await mutate(id, [nodeId], async (tx) => {
+      const opened = await mutate(id, [nodeId], async (tx) => {
         const c = await authorize(tx, id, a, nodeId, 'viewer');
+        // Identifiant de la base : celui reçu peut différer par la casse, et resolve compare.
+        const node = head(c);
         await editing.deleteExpired(tx);
-        return editing.insertToken(tx, id, {
+        const expiresAt = await editing.insertToken(tx, id, {
           hash: sha256(accessToken),
           userId: a.userId,
-          nodeId: head(c).nodeId,
+          nodeId: node.nodeId,
           canWrite: await may(id, a, 'editor', c),
           ttlSeconds: EDIT_TOKEN_TTL_SECONDS,
         });
+        return { nodeId: node.nodeId, expiresAt };
       });
-      const source = encodeURIComponent(`${wopiUrl}/wopi/files/${nodeId}`);
+      const source = encodeURIComponent(`${wopiUrl}/wopi/files/${opened.nodeId}`);
       return {
         action: `${editorUrl}${path}${path.includes('?') ? '&' : '?'}WOPISrc=${source}`,
         accessToken,
-        expiresAt: expiresAt.toISOString(),
+        expiresAt: opened.expiresAt.toISOString(),
       };
     },
 
     async resolve(token, nodeId) {
-      const tenant = TOKEN.exec(token)?.[1];
-      if (tenant === undefined) return null;
-      const tenantId = parseTenantId(tenant);
+      const tenantId = tenantOfSecret(token);
+      if (tenantId === null) return null;
       const hash = sha256(token);
       try {
         return await db.withTenant(tenantId, async (tx) => {
@@ -315,12 +347,17 @@ export function createOfficeModule(
     },
 
     async read(s) {
-      const { blobId, sizeBytes } = await db.withTenant(s.tenantId, async (tx) => {
-        const node = await fileOf(tx, s, 'viewer');
-        return contentOf(tx, node.nodeId);
-      });
-      const { body } = await storage.get(blobKey(s.tenantId, blobId));
-      return { body, sizeBytes, blobId };
+      return withStored(
+        () =>
+          db.withTenant(s.tenantId, async (tx) => {
+            const node = await fileOf(tx, s, 'viewer');
+            return contentOf(tx, node.nodeId);
+          }),
+        async ({ blobId, sizeBytes }) => {
+          const { body } = await storage.get(blobKey(s.tenantId, blobId));
+          return { body, sizeBytes, blobId };
+        },
+      );
     },
 
     async lock(s, rawLockId, oldLockId) {
@@ -358,7 +395,8 @@ export function createOfficeModule(
       });
     },
 
-    async save(rawSession, lockId, body, size) {
+    async save(rawSession, lockId, body, size, signal) {
+      signal?.throwIfAborted();
       const id = parseTenantId(rawSession.tenantId);
       const s = { ...rawSession, tenantId: id };
       const { limit, maxFile } = await limits(id);
@@ -391,6 +429,9 @@ export function createOfficeModule(
           sizeBytes: size,
           blobId,
         });
+        // Abandonnée pendant l'attente du verrou : un numéro pris maintenant passerait devant une
+        // demande plus récente, déjà enregistrée. La réserve part avec la transaction.
+        signal?.throwIfAborted();
         return {
           ok: true as const,
           uploadId,
@@ -467,12 +508,20 @@ export function createOfficeRevocation(deps: {
   return {
     async revokeAll(tenantId) {
       const total = { tokens: 0, locks: 0 };
+      const remaining: TenantId[] = [];
+      let cause: unknown;
       const ids = tenantId === undefined ? await deps.listTenants() : [tenantId];
       for (const id of ids) {
-        const gone = await deps.db.withTenant(parseTenantId(id), (tx) => editing.deleteAll(tx));
-        total.tokens += gone.tokens;
-        total.locks += gone.locks;
+        try {
+          const gone = await deps.db.withTenant(parseTenantId(id), (tx) => editing.deleteAll(tx));
+          total.tokens += gone.tokens;
+          total.locks += gone.locks;
+        } catch (error) {
+          cause ??= error;
+          remaining.push(id);
+        }
       }
+      if (remaining.length > 0) throw new RevocationIncompleteError(remaining, total, cause);
       return total;
     },
   };

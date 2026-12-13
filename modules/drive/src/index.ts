@@ -42,6 +42,7 @@ export {
   NotEditableError,
   NotFoundError,
   QuotaExceededError,
+  RevocationIncompleteError,
   StaleSessionError,
   TooManyUploadsError,
   UploadNotPendingError,
@@ -49,6 +50,7 @@ export {
 } from './domain/errors.ts';
 export {
   blobKey,
+  BlobNotFoundError,
   type BlobStorage,
   createS3BlobStorage,
   type S3BlobStorage,

@@ -33,6 +33,8 @@ const toUpload = (r: RawUpload): UploadRow => ({
 /** Session sans premier octet : 1 h ; transfert en cours : 24 h (docs/securite/drive.md, D3). */
 const PENDING_TTL = sql.raw(`interval '1 hour'`);
 const RECEIVING_TTL = sql.raw(`interval '24 hours'`);
+/** Enregistrement de l'éditeur, 100 Mio au plus sur le réseau interne : 2 h (D-87). */
+const EDIT_TTL = sql.raw(`interval '2 hours'`);
 
 export async function ensureUsage(tx: TenantDb, tenantId: TenantId): Promise<void> {
   await tx.execute(
@@ -127,7 +129,7 @@ export async function insertEditUpload(
        expires_at)
     values (${tenantId}, ${row.uploadId}, ${row.userId}, ${row.file.nodeId}, ${row.file.name},
             ${row.file.nameKey}, ${row.sizeBytes}, ${row.blobId}, 'receiving', true,
-            now() + ${RECEIVING_TTL})`);
+            now() + ${EDIT_TTL})`);
 }
 
 export async function findUpload(

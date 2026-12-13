@@ -4,7 +4,9 @@ import type { AuthzApi, Permission } from '@newgate/module-authz';
 import type { TenancyApi } from '@newgate/module-tenancy';
 import {
   DatabaseQueryError,
+  InvalidTenantIdError,
   type ModuleDatabase,
+  parseTenantId,
   publishEvent,
   type TenantDb,
   type TenantId,
@@ -45,6 +47,24 @@ const isUniqueViolation = (error: unknown): boolean =>
 
 const objects = (c: readonly NodeRow[]) =>
   c.map((n) => ({ type: 'drive_node', id: n.nodeId }) as const);
+
+const SECRET =
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.[A-Za-z0-9_-]{43}$/;
+
+/**
+ * Tenant d'un ticket ou d'un jeton d'édition (`<tenant>.<32 octets>`) reçu sans autre preuve ; null
+ * s'il est mal formé, UUID nul compris : même réponse que pour un secret inconnu.
+ */
+export function tenantOfSecret(secret: string): TenantId | null {
+  const tenant = SECRET.exec(secret)?.[1];
+  if (tenant === undefined) return null;
+  try {
+    return parseTenantId(tenant);
+  } catch (error) {
+    if (error instanceof InvalidTenantIdError) return null;
+    throw error;
+  }
+}
 
 /** Publie l'effacement de ces contenus, par lots (D-48). */
 export async function discardLater(tx: TenantDb, blobIds: readonly string[]): Promise<void> {

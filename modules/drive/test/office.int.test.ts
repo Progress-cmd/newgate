@@ -2,8 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { newId, type TenantId } from '@newgate/platform';
 import { assertRlsCoverage } from '@newgate/testing';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
+  BlobNotFoundError,
   BLOBS_DISCARDED,
   type BlobStorage,
   createDriveHandlers,
@@ -21,6 +22,7 @@ import {
   type OfficeApi,
   type OfficeSession,
   QuotaExceededError,
+  RevocationIncompleteError,
   StaleSessionError,
   UploadSizeMismatchError,
 } from '../src/index.ts';
@@ -152,6 +154,51 @@ function heldStorage() {
   return { storage, next };
 }
 
+const openBlockers = new Set<() => Promise<void>>();
+
+/**
+ * Retient des lignes ou un verrou consultatif (`query`) dans une transaction à part, jusqu'à `end`.
+ * `waiting(n)` attend que n requêtes soient bloquées dans la base.
+ */
+async function blocker(query: string, params: unknown[]) {
+  const client = await f.mdb.env.superuser.connect();
+  await client.query('begin');
+  const end = async () => {
+    if (!openBlockers.delete(end)) return;
+    await client.query('commit');
+    client.release();
+  };
+  openBlockers.add(end);
+  await client.query(query, params);
+  return {
+    waiting: (n: number) =>
+      expect
+        .poll(
+          async () =>
+            (
+              await rows<{ n: number }>(
+                `select count(*)::int as n from pg_stat_activity
+                  where datname = current_database() and wait_event_type = 'Lock'`,
+              )
+            )[0]?.n,
+          { timeout: 4_000, interval: 20 },
+        )
+        .toBe(n),
+    end,
+  };
+}
+
+// Un test en échec ne doit pas laisser les suivants attendre ses verrous.
+afterEach(async () => {
+  for (const end of [...openBlockers]) await end();
+});
+
+const blockTree = (root: string) =>
+  blocker(`select pg_advisory_xact_lock(hashtext('drive.tree'), hashtext($1))`, [root]);
+
+const lastSaveSeq = async () =>
+  (await rows<{ n: string }>(`select last_value::text as n from drive.save_order`))[0]?.n;
+
 describe('opening an editing session', () => {
   it('returns the editor address without the token, and stores only its hash', async () => {
     const { t, actor, nodeId } = await document();
@@ -177,6 +224,14 @@ describe('opening an editing session', () => {
       );
       expect(found?.n, name).toBe(0);
     }
+  });
+
+  it('names the file by its stored identifier, whatever the case received', async () => {
+    const { t, actor, nodeId } = await document();
+    const { action, accessToken } = await office.open(t, actor, nodeId.toUpperCase());
+    const source = new URL(action).searchParams.get('WOPISrc') ?? '';
+    expect(source).toBe(`http://core.test:3000/wopi/files/${nodeId}`);
+    expect(await office.resolve(accessToken, source.split('/').at(-1) ?? '')).not.toBeNull();
   });
 
   it('continues the query announced by the editor', async () => {
@@ -270,6 +325,9 @@ describe('resolving a token', () => {
 
     expect(await office.resolve(accessToken, other.nodeId)).toBeNull();
     expect(await office.resolve('inconnu', nodeId)).toBeNull();
+    // Bien formé, mais l'UUID nul n'est pas un tenant.
+    const nil = '00000000-0000-0000-0000-000000000000';
+    expect(await office.resolve(`${nil}.${accessToken.split('.')[1] ?? ''}`, nodeId)).toBeNull();
     expect(
       await office.resolve(`${newId()}.${accessToken.split('.')[1] ?? ''}`, nodeId),
     ).toBeNull();
@@ -321,6 +379,49 @@ describe('resolving a token', () => {
   });
 });
 
+describe('reading a content that is being replaced', () => {
+  /** Stockage où un enregistrement efface le contenu juste avant chacune des `times` premières lectures. */
+  async function racing(times: number) {
+    const d = await document();
+    await office.lock(d.s, 'L1');
+    await save(d.s, 'L1', docx());
+    let left = times;
+    let last: Buffer | undefined;
+    const storage: BlobStorage = {
+      put: (...a) => f.storage.put(...a),
+      delete: (...a) => f.storage.delete(...a),
+      abortUploads: (...a) => f.storage.abortUploads(...a),
+      async get(key, range) {
+        if (left > 0) {
+          left -= 1;
+          last = docx(60 + left);
+          await save(d.s, 'L1', last);
+          await f.storage.delete(key);
+        }
+        return f.storage.get(key, range);
+      },
+    };
+    return { ...d, office: f.makeOffice({ storage }), last: () => last ?? Buffer.alloc(0) };
+  }
+
+  it('reads the new content instead, when opening and when reading', async () => {
+    const opened = await racing(1);
+    await expect(opened.office.open(opened.t, opened.actor, opened.nodeId)).resolves.toBeDefined();
+    const r = await racing(1);
+    const content = await r.office.read(r.s);
+    expect((await readAll(content.body)).equals(r.last())).toBe(true);
+    expect([content.blobId, content.sizeBytes]).toEqual([
+      (await office.info(r.s)).blobId,
+      r.last().length,
+    ]);
+  });
+
+  it('tries only once more', async () => {
+    const r = await racing(2);
+    await expect(r.office.read(r.s)).rejects.toBeInstanceOf(BlobNotFoundError);
+  });
+});
+
 describe('locks', () => {
   it('follows the WOPI rules', async () => {
     const { nodeId, s } = await document();
@@ -359,6 +460,26 @@ describe('locks', () => {
     expect(await office.getLock(s)).toBe('');
     await office.lock(s, 'é'.repeat(1024));
     await expect(office.lock(s, 'x'.repeat(1025))).rejects.toThrow();
+  });
+
+  it('is seen expired when it expires while the operation waits for the tree', async () => {
+    const { t, actor, root, nodeId, s } = await document();
+    const during = async <R>(operation: () => Promise<R>): Promise<R> => {
+      await office.lock(s, 'L1');
+      const tree = await blockTree(root);
+      const pending = operation();
+      await tree.waiting(1);
+      // Après le début de la transaction en attente : now() y vaut encore une heure d'avant.
+      await rows(`update drive.edit_locks set expires_at = clock_timestamp() where node_id = $1`, [
+        nodeId,
+      ]);
+      await tree.end();
+      return pending;
+    };
+    const none = { ok: false, currentLock: '' };
+    expect(await during(() => office.refreshLock(s, 'L1'))).toEqual(none);
+    expect(await during(() => save(s, 'L1', docx()))).toEqual(none);
+    await during(() => f.drive.trash(t, actor, nodeId));
   });
 
   it('is taken once when asked for twice at the same time', async () => {
@@ -600,7 +721,124 @@ describe('saving while something else happens', () => {
     await expectClean(t);
   });
 
-  it('keeps the usage exact through simultaneous saves, without any deadlock', async () => {
+  it('writes nothing for a request given up before its order number is taken', async () => {
+    const { t, actor, root, nodeId, s, original } = await document();
+    await office.lock(s, 'L1');
+    const before = await lastSaveSeq();
+    const bytes = docx();
+    const body = () => streamOf(bytes);
+    await expect(
+      office.save(s, 'L1', body(), bytes.length, AbortSignal.abort()),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+
+    const tree = await blockTree(root);
+    const controller = new AbortController();
+    const pending = office.save(s, 'L1', body(), bytes.length, controller.signal);
+    await tree.waiting(1);
+    controller.abort();
+    await tree.end();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+
+    expect(await lastSaveSeq()).toBe(before);
+    expect((await bytesOf(t, actor, nodeId)).equals(original)).toBe(true);
+    await expectClean(t);
+  });
+
+  it('goes to its end once its number is taken, even if the request is given up', async () => {
+    const { t, actor, nodeId, s } = await document();
+    const held = heldStorage();
+    const slow = f.makeOffice({ storage: held.storage });
+    await office.lock(s, 'L1');
+    const controller = new AbortController();
+    const bytes = docx();
+    const ready = held.next();
+    const pending = slow.save(s, 'L1', streamOf(bytes), bytes.length, controller.signal);
+    const release = await ready;
+    controller.abort();
+    release();
+    expect(await pending).toMatchObject({ ok: true });
+    expect((await bytesOf(t, actor, nodeId)).equals(bytes)).toBe(true);
+  });
+
+  it('never waits for the expired rows of another tree', async () => {
+    const { t, actor, nodeId } = await document();
+    const other: DriveActor = { userId: newId() };
+    const otherRoot = (await f.drive.getRoot(t, other)).nodeId;
+    const file = await uploadFile(f.drive, t, other, otherRoot, 'b.docx', docx());
+    const s = await openSession(t, other, file.nodeId);
+    await office.lock(s, 'L');
+    await expireLock(file.nodeId);
+    await rows(`update drive.edit_tokens set expires_at = now() where node_id = $1`, [file.nodeId]);
+    const blocked = await blocker(
+      `select 1 from drive.edit_tokens t join drive.edit_locks l using (tenant_id, node_id)
+        where node_id = $1 for update`,
+      [file.nodeId],
+    );
+    const opened = office.open(t, actor, nodeId).then(() => 'opened');
+    const result = await Promise.race([
+      opened,
+      blocked.waiting(1).then(
+        () => 'blocked',
+        () => 'never blocked',
+      ),
+    ]);
+    await blocked.end();
+    await opened;
+    expect(result).toBe('opened');
+  });
+
+  it('survives saves, openings and emptied trashes together in several trees of a tenant', async () => {
+    const { t, actor } = await f.tenant();
+    const trees = [];
+    for (const a of [actor, { userId: newId() }, { userId: newId() }]) {
+      const root = (await f.drive.getRoot(t, a)).nodeId;
+      const { nodeId } = await uploadFile(f.drive, t, a, root, 'note.docx', docx());
+      const s = await openSession(t, a, nodeId);
+      await office.lock(s, 'L1');
+      trees.push({ a, root, nodeId, s });
+    }
+    for (let round = 0; round < 2; round++) {
+      for (const { a, root } of trees) {
+        const bin = await f.drive.createFolder(t, a, root, `jeté ${String(round)}`);
+        // Beaucoup de fichiers à effacer, chacun avec des jetons expirés que les ouvertures nettoient.
+        await rows(
+          `with b as (
+             insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256)
+             select $1, gen_random_uuid(), 0, sha256('') from generate_series(1, 1500) returning blob_id),
+           n as (
+             insert into drive.nodes (tenant_id, node_id, kind, owner_id, root_id, parent_id, name,
+                                      name_key, blob_id)
+             select $1, gen_random_uuid(), 'file', $2, $3, $4, blob_id::text, blob_id::text, blob_id
+               from b returning node_id)
+           select count(*) from n`,
+          [t, a.userId, root, bin.nodeId],
+        );
+        await rows(
+          `insert into drive.edit_tokens (tenant_id, token_hash, user_id, node_id, can_write, expires_at)
+           select $1, sha256(gen_random_uuid()::text::bytea), $2, node_id, true, now() - random() * interval '1 hour'
+             from drive.nodes, generate_series(1, 4) where parent_id = $3 order by random()`,
+          [t, a.userId, bin.nodeId],
+        );
+        await f.drive.trash(t, a, bin.nodeId);
+      }
+      const results = await Promise.allSettled(
+        trees.flatMap(({ a, nodeId, s }) => [
+          f.drive.emptyTrash(t, a),
+          save(s, 'L1', docx(40 + round)),
+          // Des ouvertures à la suite : l'une d'elles nettoie pendant qu'une corbeille s'efface.
+          (async () => {
+            for (let i = 0; i < 6; i++) await office.open(t, a, nodeId);
+          })(),
+        ]),
+      );
+      expect(
+        results.flatMap((r) => (r.status === 'rejected' ? [r.reason as unknown] : [])),
+      ).toEqual([]);
+      await expectClean(t);
+    }
+  });
+
+  it('keeps the usage exact through simultaneous saves of a file', async () => {
     const { t, actor, nodeId, s, original } = await document();
     const s2 = await openSession(t, actor, nodeId);
     await office.lock(s, 'L1');
@@ -673,13 +911,14 @@ describe('saving while something else happens', () => {
     const ready = held.next();
     const pending = save(s, 'L1', docx(), slow);
     const release = await ready;
-    const [row] = await rows<{ upload_id: string; blob_id: string; hours: number }>(
-      `select upload_id, blob_id, extract(epoch from expires_at - now())::int / 3600 as hours
+    const [row] = await rows<{ upload_id: string; blob_id: string; minutes: number }>(
+      `select upload_id, blob_id, extract(epoch from expires_at - now())::int / 60 as minutes
          from drive.uploads where tenant_id = $1`,
       [t],
     );
-    // Un enregistrement en cours a largement le temps de finir avant le nettoyage.
-    expect(row?.hours).toBeGreaterThanOrEqual(23);
+    // Deux heures : un enregistrement en cours a largement le temps de finir avant le nettoyage.
+    expect(row?.minutes).toBeGreaterThan(115);
+    expect(row?.minutes).toBeLessThanOrEqual(120);
     const { uploadId } = await f.drive.startUpload(t, actor, {
       parentId: root,
       name: 'envoi.bin',
@@ -891,7 +1130,30 @@ describe('revoking everything', () => {
     expect(await left()).toEqual([]);
   });
 
-  it('holds during a save: either it ends before, or it writes nothing', async () => {
+  it('goes on after a tenant that fails, and tells which ones are left', async () => {
+    const [a, b, c] = [await document(), await document(), await document()];
+    for (const d of [a, b, c]) await office.lock(d.s, 'L');
+    const db = f.mdb.open('drive');
+    const revocation = createOfficeRevocation({
+      db: {
+        ...db,
+        withTenant: (t, fn) =>
+          t === b.t ? Promise.reject(new Error('base coupée')) : db.withTenant(t, fn),
+      },
+      listTenants: () => Promise.resolve([a.t, b.t, c.t]),
+    });
+    const error: unknown = await revocation.revokeAll().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(RevocationIncompleteError);
+    expect(error).toMatchObject({
+      remaining: [b.t],
+      revoked: { tokens: 2, locks: 2 },
+      cause: { message: 'base coupée' },
+    });
+    expect(await office.getLock(b.s)).toBe('L');
+    expect(await office.getLock(c.s)).toBe('');
+  });
+
+  it('refuses a save whose token was revoked during the transfer', async () => {
     const { t, actor, nodeId, s, original } = await document();
     const held = heldStorage();
     const slow = f.makeOffice({ storage: held.storage });
@@ -908,5 +1170,48 @@ describe('revoking everything', () => {
     expect(await pending).toEqual({ ok: false, currentLock: '' });
     expect((await bytesOf(t, actor, nodeId)).equals(original)).toBe(true);
     await expectClean(t);
+  });
+
+  it('waits for a save and an opening already writing, and leaves nothing of them', async () => {
+    const { t, actor, nodeId, s } = await document();
+    const revocation = createOfficeRevocation({
+      db: f.mdb.open('drive'),
+      listTenants: () => Promise.resolve([t]),
+    });
+    const left = () =>
+      rows(
+        `select node_id from drive.edit_tokens where tenant_id = $1
+         union all select node_id from drive.edit_locks where tenant_id = $1`,
+        [t],
+      );
+    const held = heldStorage();
+    const slow = f.makeOffice({ storage: held.storage });
+    await office.lock(s, 'L1');
+    const ready = held.next();
+    const bytes = docx();
+    const saving = save(s, 'L1', bytes, slow);
+    const release = await ready;
+    // La transaction finale prend le jeton, puis attend le quota.
+    const usage = await blocker(`select 1 from drive.usage where tenant_id = $1 for update`, [t]);
+    release();
+    await usage.waiting(1);
+    const revoking = revocation.revokeAll(t);
+    await usage.waiting(2);
+    await usage.end();
+    expect(await saving).toMatchObject({ ok: true });
+    expect(await revoking).toEqual({ tokens: 1, locks: 1 });
+    expect(await left()).toEqual([]);
+    expect((await bytesOf(t, actor, nodeId)).equals(bytes)).toBe(true);
+
+    // L'ouverture a inséré son jeton, puis attend la ligne du fichier (clé étrangère).
+    const node = await blocker(`select 1 from drive.nodes where node_id = $1 for update`, [nodeId]);
+    const opening = office.open(t, actor, nodeId);
+    await node.waiting(1);
+    const again = revocation.revokeAll(t);
+    await node.waiting(2);
+    await node.end();
+    await opening;
+    expect(await again).toEqual({ tokens: 1, locks: 0 });
+    expect(await left()).toEqual([]);
   });
 });
