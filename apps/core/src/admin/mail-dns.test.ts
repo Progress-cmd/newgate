@@ -73,10 +73,26 @@ describe('mailDns', () => {
   });
 
   it('never advertises a service NewGate does not open', () => {
-    // MTA-STS et autoconfiguration se lisent en HTTPS depuis Internet : seul le port 25 y est ouvert.
+    // MTA-STS se lit en HTTPS depuis Internet : seul le port 25 y est ouvert.
     expect(records(mailDns(input, zones).text)).not.toMatch(
-      /_jmap|_pop3s|autodiscover|auto-?config|mta-sts/,
+      /_jmap|_pop3s|autodiscover|ua-auto-config|mta-sts/,
     );
+  });
+
+  it('points the client configuration of each domain at the private host, never at the MX (D-82)', () => {
+    // Stalwart peut viser son nom public, où seul le port 25 répond : sa ligne n'est pas reprise.
+    const publicZones = zones.map((z) => ({
+      ...z,
+      dnsZoneFile: z.dnsZoneFile.replace(
+        /^(autoconfig\..*) IN CNAME .*$/m,
+        '$1 IN CNAME mx.example.org.',
+      ),
+    }));
+    const lines = records(mailDns(input, publicZones).text).split('\n');
+    expect(lines.filter((l) => l.startsWith('autoconfig.'))).toEqual([
+      'autoconfig.example.org. IN CNAME dav.example.org.',
+      'autoconfig.ancien.example. IN CNAME dav.example.org.',
+    ]);
   });
 
   it('starts DMARC at p=none, to be tightened once the reports are clean', () => {

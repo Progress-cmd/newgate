@@ -8,6 +8,8 @@
 
 `{{mailHost}}` est le nom public du serveur : MX, nom inverse (PTR) et nom annoncé aux autres serveurs. Pas d'enregistrement AAAA.
 
+Thunderbird trouve ses réglages seul, par le réseau privé, sur {{autoconfigHosts}} : le certificat de Traefik doit couvrir ces noms. Un certificat générique `*.<domaine>` ne couvre pas `autoconfig.<sous-domaine>.<domaine>`. Sans eux, le mail marche, réglages saisis à la main (`{{dav}}`, 993 et 465 en TLS, l'adresse comme identifiant).
+
 ### Sur l'hôte
 
 `mail-host.sh` tient ce qui ne peut pas vivre dans un conteneur. Prérequis : le paquet `nftables`. Une fois, avant le premier déploiement avec mail, puis après un déplacement de ce dossier :

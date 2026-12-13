@@ -53,7 +53,7 @@ export const DAV_PATHS = [
 
 /**
  * Autoconfiguration de Thunderbird (D-74) : seuls chemins transmis à Stalwart sur l'hôte
- * `autoconfig.<domaine>` ; le reste répond 404 au proxy. Même liste pour Traefik (PR D).
+ * `autoconfig.<domaine>` ; le reste répond 404 au proxy. Même liste pour Traefik (tools/ops/stack).
  */
 export const AUTOCONFIG_PATHS = [
   '/mail/config-v1.1.xml',
