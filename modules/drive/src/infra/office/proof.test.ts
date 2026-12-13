@@ -127,6 +127,20 @@ describe('verifyProof', () => {
       expect(result).toBe(true);
     });
 
+    it("refuse un proofOld valable avec l'ancienne clé de l'hôte quand proof est faux", () => {
+      // Seule la clé courante de l'hôte vérifie `proofOld` : l'ancienne n'y est pas admise.
+      const stranger = newKey();
+      expect(
+        verifyProof(
+          keys,
+          input({
+            proof: signWith(stranger.privateKey, TOKEN, URL_, ts),
+            proofOld: signWith(old.privateKey, TOKEN, URL_, ts),
+          }),
+        ),
+      ).toBe(false);
+    });
+
     it('refuse une clé inconnue', () => {
       const stranger = newKey();
       expect(

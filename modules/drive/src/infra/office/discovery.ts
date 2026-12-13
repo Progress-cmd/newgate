@@ -120,11 +120,34 @@ function publicKey(attrs: Map<string, string>, prefix: '' | 'old') {
   }
 }
 
+/**
+ * Retire les commentaires XML. Une boucle sur `indexOf` : l'expression `<!--[\s\S]*?-->` est
+ * quadratique sur des `<!--` jamais fermés (1 Mio = 55 s, boucle d'événements bloquée). Un
+ * commentaire non fermé est une erreur.
+ */
+function stripComments(xml: string): string {
+  const parts: string[] = [];
+  let from = 0;
+  for (;;) {
+    const open = xml.indexOf('<!--', from);
+    if (open === -1) {
+      parts.push(xml.slice(from));
+      return parts.join('');
+    }
+    const close = xml.indexOf('-->', open + 4);
+    if (close === -1) {
+      throw new OfficeDiscoveryError("Découverte de l'éditeur : commentaire XML non fermé");
+    }
+    parts.push(xml.slice(from, open));
+    from = close + 3;
+  }
+}
+
 function parse(xml: string): Parsed {
   if (/<!doctype|<!entity|<!\[cdata\[/i.test(xml)) {
     throw new OfficeDiscoveryError("Découverte de l'éditeur : DOCTYPE et CDATA refusés");
   }
-  const text = xml.replace(/<!--[\s\S]*?-->/g, '');
+  const text = stripComments(xml);
   if (text.includes('<!--') || !ROOT.test(text)) {
     throw new OfficeDiscoveryError("Réponse de l'éditeur : ce n'est pas une découverte WOPI");
   }

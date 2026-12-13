@@ -57,9 +57,10 @@ describe('editPath', () => {
     }
   });
 
-  it('ignore la casse de l’extension et le point', async () => {
+  it('ignore la casse de l’extension, mais pas un point de tête', async () => {
     const d = build(fetchOf(REAL));
     await expect(d.editPath('DOCX')).resolves.toBe('/browser/38e5d6ebeb/cool.html');
+    await expect(d.editPath('.docx')).resolves.toBeNull();
   });
 
   it("n'accorde jamais l'hôte, même étranger", async () => {
@@ -285,6 +286,37 @@ describe('réponse non fiable', () => {
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(OfficeDiscoveryError);
     expect((error as Error).message).not.toContain('office.internal.test');
+  });
+});
+
+describe('entrées pathologiques : refus rapide, sans bloquer la boucle d’événements', () => {
+  // Presque 2 Mio, la limite de lecture. Un traitement quadratique y dure des minutes.
+  const SIZE = 2_000_000;
+  const LIMIT_MS = 1_000;
+
+  const wrap = (inner: string) => `<wopi-discovery>${inner}</wopi-discovery>`;
+
+  it.each([
+    ['commentaires jamais fermés', () => wrap('<!--'.repeat(SIZE / 4))],
+    ['un seul commentaire jamais fermé', () => wrap(`<!--${' '.repeat(SIZE)}`)],
+    ['<action suivi d’espaces sans fin', () => wrap(`<action${' '.repeat(SIZE)}`)],
+    ['<action et attributs sans fin', () => wrap(`<action${' a="b"'.repeat(SIZE / 6)}`)],
+    ['<action répétés', () => wrap('<action '.repeat(SIZE / 8))],
+    ['<proof-key suivi d’espaces sans fin', () => wrap(`<proof-key${' '.repeat(SIZE)}`)],
+    ['<proof-key et attributs sans fin', () => wrap(`<proof-key${' a="b"'.repeat(SIZE / 6)}`)],
+    ['<proof-key répétés', () => wrap('<proof-key '.repeat(SIZE / 11))],
+    ['espaces seuls', () => ' '.repeat(SIZE)],
+  ])('%s', async (_label, body) => {
+    const xml = body();
+    expect(xml.length).toBeLessThan(2 * 1024 * 1024);
+    const started = performance.now();
+    await expect(build(fetchOf(xml)).proofKeys()).rejects.toThrow(OfficeDiscoveryError);
+    expect(performance.now() - started).toBeLessThan(LIMIT_MS);
+  });
+
+  it('refuse un commentaire jamais fermé placé après des commentaires fermés', async () => {
+    const xml = discovery().replace('<net-zone', '<!-- a --><!-- b --><!-- c <net-zone');
+    await expect(build(fetchOf(xml)).proofKeys()).rejects.toThrow(/commentaire/);
   });
 });
 
