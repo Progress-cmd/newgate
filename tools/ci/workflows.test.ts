@@ -219,6 +219,34 @@ describe('repository workflows', () => {
     expect(doc.jobs.publish?.needs).toContain('mail');
   });
 
+  it('runs the WOPI validator and the real editor on every PR, and publishes only after them', () => {
+    const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
+      jobs: Record<
+        string,
+        {
+          if?: string;
+          needs?: string[];
+          permissions?: Record<string, string>;
+          'timeout-minutes'?: number;
+          steps: { run?: string }[];
+        }
+      >;
+    };
+    const office = doc.jobs.office;
+    expect(office?.if).toBeUndefined();
+    expect(office?.permissions).toEqual({ contents: 'read' });
+    expect(office?.['timeout-minutes']).toBeLessThanOrEqual(30);
+    const runs = (office?.steps ?? []).map((step) => step.run).filter(Boolean);
+    expect(runs).toEqual([
+      'pnpm install --frozen-lockfile',
+      'pnpm test:office',
+      'pnpm dev:infra',
+      'pnpm dev:office',
+      'pnpm dev:infra:check --office',
+    ]);
+    expect(doc.jobs.publish?.needs).toContain('office');
+  });
+
   it('syncs CalDAV and CardDAV against the dev stack in the e2e job', () => {
     const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
       jobs: Record<string, { steps: { run?: string }[] }>;
