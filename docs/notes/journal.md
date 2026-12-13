@@ -4,25 +4,28 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
-## 2026-12-12 — Session 18 : mise en service du mail, étapes 1 et 2 (tâche 17)
+## 2026-12-13 — Session 18 : mise en service du mail, étapes 1 et 2 (tâche 17)
 
 **Fait** (avec Francis, sur son instance)
 - Étape 1 : instance mise à jour avec le mail, redémarrage complet de la machine, tout revient seul.
 - `deploy.sh` redémarre un Keycloak plus ancien que Postgres (PR #16, fusionnée).
 - Étape 2, réception : DNS du sous-domaine d'essai publié, port 25 redirigé, messages de Gmail reçus et affichés (mise en forme, image, pièce jointe), expéditeur vérifié. Relais refusé aux inconnus.
+- Étape 2, envoi direct : messages acceptés par Gmail et par Microsoft 365, SPF, DKIM et DMARC validés par Gmail, nom inverse reconnu, échange chiffré. **Classés en indésirables par les deux.** Aucun réglage en défaut trouvé ; cause probable : réputation d'une adresse de particulier et d'un domaine neuf.
+- Francis met l'envoi de côté. La réception d'essai reste ouverte ; le domaine principal ne bouge pas.
 
 **Appris**
 - Les entrées mail de Traefik doivent garder leurs vrais ports dans le conteneur : Stalwart reçoit ce numéro et exige une identification hors du 25. Premier message de Gmail refusé (503) pour cette raison.
 - Un contrôle du port 25 qui ne lit que la bannière passe au vert quand aucun message n'entre. Il faut aller jusqu'à `RCPT TO`, pour une adresse à soi et pour une adresse étrangère.
 - Un CNAME sur `hosts.dav` empêche de publier son MX et son TXT.
 - Nom inverse : les serveurs du fournisseur d'accès ne changent pas ensemble, et les caches publics gardent l'ancien nom des heures. Interroger chaque serveur faisant autorité, et plusieurs fois le même résolveur, avant le premier envoi.
+- Microsoft 365 : `550 5.4.1 Recipient address rejected: Access denied` veut dire que l'adresse du destinataire n'existe pas, pas que l'expéditeur est refusé.
 - `pool.end()` (`pg`) rend la main avant la coupure de ses connexions : l'arrêt du Postgres de test faisait échouer la CI au hasard, tous les tests verts (branche `fix/arret-postgres-de-test`).
 
 **Reste**
-- Nom inverse accepté par le fournisseur d'accès, en cours de propagation. Aucun envoi vers l'extérieur avant qu'il soit visible.
-- Puis : envois vers Gmail et Outlook (relais si classés en spam), étape 3 (machine éteinte une heure, téléphone, Thunderbird), étape 4 (migration).
+- **En pause, à la demande de Francis : l'envoi.** Pour reprendre, un relais (`mail.outbound`, D-73). Comparés le 2026-12-13 : Resend (compte existant ; données aux États-Unis, courrier personnel non prévu clairement, `Message-ID` peut-être réécrit), SMTP2GO (usage personnel admis, serveurs dans l'UE, société néo-zélandaise), Brevo (orienté entreprises), Scaleway (types de pièces jointes limités).
+- Étape 4 (migration) bloquée tant que l'envoi n'est pas fiable. Étape 3 (machine éteinte une heure, téléphone, Thunderbird) possible en réception.
 - `docs/ops/mail.md` à écrire. Rétention des sauvegardes (`restic forget`) et copie hors du site avant la migration.
-- Mineur : une image insérée dans le corps apparaît aussi dans la liste des pièces jointes.
+- Mineur : une image insérée dans le corps apparaît aussi dans la liste des pièces jointes ; les avis de non-remise sont en anglais, avec deux « pièces jointes sans nom ».
 - La répétition ne joue pas la mise à jour d'une instance existante.
 
 ---
