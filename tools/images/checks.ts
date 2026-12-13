@@ -55,6 +55,7 @@ export function checkForbiddenPaths(paths: readonly string[]): CheckResult {
 const OFFICE_TEMPLATES = ['docx', 'xlsx', 'pptx'].map((ext) => `blank.${ext}`);
 const OFFICE_TEMPLATES_DIR = '/modules/drive/src/office/templates/';
 
+/** `paths` : les fichiers non vides de l'image (un modèle de 0 octet est un modèle absent). */
 export function checkOfficeTemplates(paths: readonly string[]): CheckResult {
   const missing = OFFICE_TEMPLATES.filter(
     (name) => !paths.some((path) => path.endsWith(`${OFFICE_TEMPLATES_DIR}${name}`)),

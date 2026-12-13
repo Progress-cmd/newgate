@@ -6,6 +6,9 @@
 *.docx binary
 *.xlsx binary
 *.pptx binary
+*.odt binary
+*.ods binary
+*.odp binary
 # Exports iCalendar et vCard, messages du corpus : CRLF exigé par RFC 5545, 6350 et 5322, gardé tel quel.
 *.ics -text
 *.vcf -text

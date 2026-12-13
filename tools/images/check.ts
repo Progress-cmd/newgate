@@ -56,10 +56,31 @@ function commonChecks(image: ImageSpec, files: readonly string[]): CheckResult[]
   return [checkNonRoot(user.stdout.trim()), checkForbiddenPaths(files)];
 }
 
-function nodeAppChecks(image: ImageSpec, files: readonly string[]): CheckResult[] {
+/** Fichiers non vides d'un dossier de l'image (`find -size +0` : un fichier vide ne compte pas). */
+function listNonEmptyFiles(image: ImageSpec, dir: string): string[] {
+  const listing = docker([
+    'run',
+    '--rm',
+    '--network',
+    'none',
+    '--entrypoint',
+    'find',
+    localTag(image.name),
+    dir,
+    '-type',
+    'f',
+    '-size',
+    '+0',
+  ]);
+  return listing.stdout.split('\n').filter(Boolean);
+}
+
+function nodeAppChecks(image: ImageSpec): CheckResult[] {
   return [
     checkConfigErrorExit(docker(['run', '--rm', '--network', 'none', localTag(image.name)])),
-    ...(image.name === 'core' ? [checkOfficeTemplates(files)] : []),
+    ...(image.name === 'core'
+      ? [checkOfficeTemplates(listNonEmptyFiles(image, `${image.root}/modules/drive/src/office`))]
+      : []),
   ];
 }
 
@@ -226,7 +247,7 @@ for (const image of selectImages(process.argv.slice(2))) {
       ? await webChecks(image, files)
       : image.name === 'stalwart'
         ? stalwartChecks(image)
-        : nodeAppChecks(image, files);
+        : nodeAppChecks(image);
   for (const result of [...commonChecks(image, files), ...specific]) {
     console.log(
       `${result.ok ? '✓' : '✗'} ${image.name} : ${result.name}${result.ok ? '' : ` — ${result.detail}`}`,
