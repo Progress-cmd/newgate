@@ -83,9 +83,7 @@ describe('api client', () => {
 
   it('addresses the current content or one version of a file', async () => {
     const link = { url: '/api/v1/drive/downloads/t.abc', expiresAt: '2026-12-13T09:00:00Z' };
-    const fetch = vi.fn((_url: RequestInfo | URL, _init?: RequestInit) =>
-      Promise.resolve(json(200, link)),
-    );
+    const fetch = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(json(200, link)));
     const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
     await api.issueDriveDownload('n1');
     await api.issueDriveDownload('n1', 'v1');
