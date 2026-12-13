@@ -40,6 +40,50 @@ export async function listVersions(tx: TenantDb, nodeId: string): Promise<Versio
   }));
 }
 
+/** Numéro d'ordre d'un enregistrement qui commence, plus grand que tous les précédents. */
+export async function nextSaveSeq(tx: TenantDb): Promise<string> {
+  const result = await tx.execute<{ seq: string }>(
+    sql`select nextval('drive.save_order')::text as seq`,
+  );
+  const seq = result.rows[0]?.seq;
+  if (seq === undefined) throw new Error('séquence des enregistrements sans résultat');
+  return seq;
+}
+
+/** Contenu courant d'un fichier ; null si ce n'est pas un fichier. */
+export async function currentContent(
+  tx: TenantDb,
+  nodeId: string,
+): Promise<{
+  blobId: string;
+  sizeBytes: number;
+  sha256: string;
+  at: Date;
+  saveSeq: string | null;
+} | null> {
+  const result = await tx.execute<{
+    blobId: string;
+    sizeBytes: string;
+    sha256: string;
+    at: string | Date;
+    saveSeq: string | null;
+  }>(sql`
+    select b.blob_id as "blobId", b.size_bytes::text as "sizeBytes",
+           encode(b.sha256, 'hex') as sha256, coalesce(n.content_at, n.created_at) as at,
+           n.save_seq::text as "saveSeq"
+      from drive.nodes n
+      join drive.blobs b on b.tenant_id = n.tenant_id and b.blob_id = n.blob_id
+     where n.node_id = ${nodeId}::uuid`);
+  const row = result.rows[0];
+  return row === undefined
+    ? null
+    : {
+        ...row,
+        sizeBytes: Number(row.sizeBytes),
+        at: row.at instanceof Date ? row.at : new Date(row.at),
+      };
+}
+
 /** Contenu d'une version de ce fichier ; null si elle n'existe pas, ou plus. */
 export async function versionContent(
   tx: TenantDb,
@@ -81,13 +125,17 @@ export async function releaseBlobs(
  * Pose un contenu déjà enregistré dans blobs comme contenu courant du fichier. L'ancien devient une
  * version (`archive`) ou est libéré. Au-delà de MAX_VERSIONS partent d'abord les versions dont le
  * contenu existe encore ailleurs (le fichier ou une version plus récente, après une restauration),
- * puis la plus ancienne : restaurer ne fait ainsi perdre aucun contenu. Le quota est à jour au retour ; l'appelant publie l'effacement de `orphanBlobIds`.
+ * puis la plus ancienne : restaurer ne fait ainsi perdre aucun contenu. Le quota est à jour au
+ * retour ; l'appelant publie l'effacement de `orphanBlobIds`.
+ *
+ * `saveSeq` est le numéro d'ordre de l'enregistrement (nextSaveSeq). Sans lui (restauration), un
+ * nouveau numéro est pris : tout enregistrement commencé avant est dépassé.
  */
 export async function replaceContent(
   tx: TenantDb,
   tenantId: TenantId,
   nodeId: string,
-  next: { blobId: string; sizeBytes: number; authorId: string },
+  next: { blobId: string; sizeBytes: number; authorId: string; saveSeq?: string },
   opts: { archive: boolean },
 ): Promise<{ orphanBlobIds: string[] }> {
   const current = await tx.execute<{ blobId: string }>(sql`
@@ -106,7 +154,8 @@ export async function replaceContent(
   await tx.execute(sql`
     update drive.nodes
        set blob_id = ${next.blobId}, size_bytes = ${next.sizeBytes},
-           content_author_id = ${next.authorId}, content_at = clock_timestamp(), updated_at = now()
+           content_author_id = ${next.authorId}, content_at = clock_timestamp(), updated_at = now(),
+           save_seq = coalesce(${next.saveSeq ?? null}::bigint, nextval('drive.save_order'))
      where node_id = ${nodeId}::uuid`);
   const dropped = await tx.execute<{ blobId: string }>(sql`
     delete from drive.versions where version_id in (

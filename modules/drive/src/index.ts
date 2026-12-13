@@ -5,8 +5,6 @@ export {
   createDriveModule,
   DOWNLOAD_SECURITY_HEADERS,
   type DownloadResponse,
-  DRIVE_MODULE,
-  type DriveActor,
   type DriveApi,
   type DriveNode,
   type DriveNodeWithPath,
@@ -17,13 +15,34 @@ export {
   MAX_TICKET_USES,
   TICKET_TTL_SECONDS,
 } from './application/drive.ts';
+export { DRIVE_MODULE, type DriveActor, type DriveDeps } from './application/access.ts';
+export {
+  createOfficeModule,
+  createOfficeRevocation,
+  EDIT_TOKEN_TTL_SECONDS,
+  LOCK_TTL_SECONDS,
+  type LockResult,
+  type OfficeApi,
+  type OfficeFile,
+  type OfficeRevocation,
+  type OfficeSession,
+} from './application/office.ts';
+export { type EditableFormats, MAX_EDITABLE_BYTES } from './domain/office.ts';
+export {
+  createOfficeDiscovery,
+  type OfficeDiscovery,
+  OfficeDiscoveryError,
+} from './infra/office/discovery.ts';
 export {
   DepthLimitError,
+  FileInUseError,
   FileTooLargeError,
   MoveCycleError,
   NameTakenError,
+  NotEditableError,
   NotFoundError,
   QuotaExceededError,
+  StaleSessionError,
   TooManyUploadsError,
   UploadNotPendingError,
   UploadSizeMismatchError,

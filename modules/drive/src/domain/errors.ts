@@ -75,3 +75,30 @@ export class TooManyUploadsError extends Error {
     this.name = 'TooManyUploadsError';
   }
 }
+
+/** Un fichier ouvert dans l'éditeur ne va pas à la corbeille et ne se restaure pas (D-87). */
+export class FileInUseError extends Error {
+  constructor() {
+    super("Un fichier est ouvert dans l'éditeur");
+    this.name = 'FileInUseError';
+  }
+}
+
+/** Format hors de la liste, contenu qui n'est pas celui du format, ou fichier trop gros pour l'éditeur. */
+export class NotEditableError extends Error {
+  constructor() {
+    super("Ce fichier ne s'ouvre pas dans l'éditeur");
+    this.name = 'NotEditableError';
+  }
+}
+
+/**
+ * L'enregistrement remplacerait sans trace le travail d'une autre session, ou un enregistrement plus
+ * récent : refusé, l'utilisateur garde sa copie et rouvre le fichier (D-87).
+ */
+export class StaleSessionError extends Error {
+  constructor() {
+    super("Le fichier a changé depuis l'ouverture de cette session d'édition");
+    this.name = 'StaleSessionError';
+  }
+}

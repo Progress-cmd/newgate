@@ -81,9 +81,11 @@ export async function releaseExpired(tx: TenantDb): Promise<string[]> {
   return result.rows.filter((r) => r.status === 'receiving').map((r) => r.blobId);
 }
 
+/** Téléversements ouverts par l'utilisateur, sans les enregistrements de l'éditeur. */
 export async function openSessions(tx: TenantDb, userId: string): Promise<number> {
   const result = await tx.execute<{ n: number }>(
-    sql`select count(*)::int as n from drive.uploads where user_id = ${userId}::uuid`,
+    sql`select count(*)::int as n from drive.uploads
+         where user_id = ${userId}::uuid and not edit`,
   );
   return result.rows[0]?.n ?? 0;
 }
@@ -104,6 +106,30 @@ export async function insertUpload(
   return toUpload(inserted);
 }
 
+/**
+ * Réserve d'un enregistrement de l'éditeur (D-87), l'espace étant déjà réservé. Elle suit le sort des
+ * téléversements (expiration, corbeille vidée), mais aucune route d'envoi ne l'atteint.
+ */
+export async function insertEditUpload(
+  tx: TenantDb,
+  tenantId: TenantId,
+  row: {
+    uploadId: string;
+    userId: string;
+    file: { nodeId: string; name: string; nameKey: string };
+    sizeBytes: number;
+    blobId: string;
+  },
+): Promise<void> {
+  await tx.execute(sql`
+    insert into drive.uploads
+      (tenant_id, upload_id, user_id, parent_id, name, name_key, size_bytes, blob_id, status, edit,
+       expires_at)
+    values (${tenantId}, ${row.uploadId}, ${row.userId}, ${row.file.nodeId}, ${row.file.name},
+            ${row.file.nameKey}, ${row.sizeBytes}, ${row.blobId}, 'receiving', true,
+            now() + ${RECEIVING_TTL})`);
+}
+
 export async function findUpload(
   tx: TenantDb,
   uploadId: string,
@@ -111,7 +137,8 @@ export async function findUpload(
 ): Promise<UploadRow | null> {
   const result = await tx.execute<RawUpload>(sql`
     select ${COLUMNS} from drive.uploads
-     where upload_id = ${uploadId}::uuid and user_id = ${userId}::uuid and expires_at >= now()`);
+     where upload_id = ${uploadId}::uuid and user_id = ${userId}::uuid and not edit
+       and expires_at >= now()`);
   const row = result.rows[0];
   return row === undefined ? null : toUpload(row);
 }
@@ -129,7 +156,7 @@ export async function claimUpload(
   const result = await tx.execute<RawUpload>(sql`
     update drive.uploads set status = 'receiving', expires_at = now() + ${RECEIVING_TTL}
      where upload_id = ${uploadId}::uuid and user_id = ${userId}::uuid
-       and status = 'pending' and expires_at >= now()
+       and status = 'pending' and not edit and expires_at >= now()
     returning ${COLUMNS}`);
   const row = result.rows[0];
   return row === undefined ? null : toUpload(row);

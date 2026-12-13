@@ -13,7 +13,8 @@ import {
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z, ZodError } from 'zod';
-import { DOWNLOAD_SECURITY_HEADERS, type DriveActor, type DriveApi } from '../application/drive.ts';
+import type { DriveActor } from '../application/access.ts';
+import { DOWNLOAD_SECURITY_HEADERS, type DriveApi } from '../application/drive.ts';
 import {
   DepthLimitError,
   FileTooLargeError,
