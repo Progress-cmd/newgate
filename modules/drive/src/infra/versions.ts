@@ -1,0 +1,72 @@
+// Versions des fichiers et remplacement du contenu courant (D-87). Toujours dans une transaction
+// withTenant qui tient le verrou de l'arbre.
+import { newId, type TenantDb, type TenantId } from '@newgate/platform';
+import { sql } from 'drizzle-orm';
+import { forget } from './uploads.ts';
+
+/** Versions gardées par fichier, en plus du contenu courant. */
+export const MAX_VERSIONS = 30;
+
+/**
+ * Supprime, parmi ces contenus, ceux que ni un fichier ni une version ne citent. Rend ceux qu'il
+ * faut effacer de S3 et leur taille ; l'appelant met le quota à jour.
+ */
+export async function releaseBlobs(
+  tx: TenantDb,
+  blobIds: readonly string[],
+): Promise<{ blobIds: string[]; bytes: number }> {
+  if (blobIds.length === 0) return { blobIds: [], bytes: 0 };
+  // Un seul paramètre (tableau) : une liste dépasserait vite les 65 535 paramètres de Postgres.
+  const gone = await tx.execute<{ blobId: string; sizeBytes: string }>(sql`
+    delete from drive.blobs b
+     where b.blob_id = any(${`{${blobIds.join(',')}}`}::uuid[])
+       and not exists (select 1 from drive.nodes n
+                        where n.tenant_id = b.tenant_id and n.blob_id = b.blob_id)
+       and not exists (select 1 from drive.versions v
+                        where v.tenant_id = b.tenant_id and v.blob_id = b.blob_id)
+    returning blob_id as "blobId", size_bytes::text as "sizeBytes"`);
+  return {
+    blobIds: gone.rows.map((r) => r.blobId),
+    bytes: gone.rows.reduce((sum, r) => sum + Number(r.sizeBytes), 0),
+  };
+}
+
+/**
+ * Pose un contenu déjà enregistré dans blobs comme contenu courant du fichier. L'ancien devient une
+ * version (`archive`) ou est libéré ; les versions au-delà de MAX_VERSIONS partent, la plus ancienne
+ * d'abord. Le quota est à jour au retour ; l'appelant publie l'effacement de `orphanBlobIds`.
+ */
+export async function replaceContent(
+  tx: TenantDb,
+  tenantId: TenantId,
+  nodeId: string,
+  next: { blobId: string; sizeBytes: number; authorId: string },
+  opts: { archive: boolean },
+): Promise<{ orphanBlobIds: string[] }> {
+  const current = await tx.execute<{ blobId: string }>(sql`
+    select blob_id as "blobId" from drive.nodes
+     where node_id = ${nodeId}::uuid and kind = 'file' for update`);
+  const old = current.rows[0]?.blobId;
+  if (old === undefined) throw new Error('fichier introuvable au remplacement de son contenu');
+  if (opts.archive) {
+    await tx.execute(sql`
+      insert into drive.versions
+        (tenant_id, version_id, node_id, blob_id, size_bytes, author_id, content_at)
+      select tenant_id, ${newId()}::uuid, node_id, blob_id, size_bytes,
+             coalesce(content_author_id, owner_id), coalesce(content_at, created_at)
+        from drive.nodes where tenant_id = ${tenantId} and node_id = ${nodeId}::uuid`);
+  }
+  await tx.execute(sql`
+    update drive.nodes
+       set blob_id = ${next.blobId}, size_bytes = ${next.sizeBytes},
+           content_author_id = ${next.authorId}, content_at = now(), updated_at = now()
+     where node_id = ${nodeId}::uuid`);
+  const dropped = await tx.execute<{ blobId: string }>(sql`
+    delete from drive.versions where version_id in (
+      select version_id from drive.versions where node_id = ${nodeId}::uuid
+       order by created_at desc, version_id desc offset ${MAX_VERSIONS})
+    returning blob_id as "blobId"`);
+  const released = await releaseBlobs(tx, [old, ...dropped.rows.map((r) => r.blobId)]);
+  await forget(tx, released.bytes);
+  return { orphanBlobIds: released.blobIds };
+}

@@ -649,6 +649,7 @@ export function createDriveModule(deps: {
             nameKey: session.nameKey,
             blobId: session.blobId,
             sizeBytes: stored.bytes,
+            authorId: a.userId,
           });
           return toNode(node);
         });
