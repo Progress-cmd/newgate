@@ -10,8 +10,11 @@ ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
 WORKDIR /src
 # BuildKit vérifie que le contenu correspond à ce commit.
 ADD https://github.com/microsoft/wopi-validator-core.git#b37a6c27af243be5e7c78a3bee3ee605fcc90cb6 /src/upstream
-COPY Launcher.csproj Program.cs /src/launcher/
-RUN dotnet publish launcher/Launcher.csproj -c Release -f net10.0 -o /out \
+COPY Launcher.csproj packages.lock.json Program.cs /src/launcher/
+# Paquets NuGet verrouillés par version et empreinte. Pour changer de commit : retirer --locked-mode,
+# construire cette étape, puis recopier /src/launcher/packages.lock.json.
+RUN dotnet restore launcher/Launcher.csproj --locked-mode -m:1 -p:TargetFrameworks=net10.0 \
+ && dotnet publish launcher/Launcher.csproj --no-restore -c Release -f net10.0 -o /out \
       -m:1 -nodeReuse:false -p:UseSharedCompilation=false \
       -p:TargetFrameworks=net10.0 -p:GeneratePackageOnBuild=false
 

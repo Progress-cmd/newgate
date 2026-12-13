@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "Newtonsoft.Json": {
+        "type": "Transitive",
+        "resolved": "9.0.1",
+        "contentHash": "U82mHQSKaIk+lpSVCbWYKNavmNH1i5xrExDEquU1i6I5pV6UMOqRnJRSlKO3cMPfcpp0RgDY+8jUXHdQ4IfXvw=="
+      },
+      "NJsonSchema": {
+        "type": "Transitive",
+        "resolved": "6.8.6197.43075",
+        "contentHash": "yNeJE7IvBAavaBHgFGlyqzq88ozzbj9pyrIppqsL1AkJyGfRrvoMMkpxhM90eYU2zPxo+hruF7ct1WuMZ0P7cg==",
+        "dependencies": {
+          "Newtonsoft.Json": "9.0.1"
+        }
+      },
+      "wopivalidator.core": {
+        "type": "Project",
+        "dependencies": {
+          "NJsonSchema": "[6.8.6197.43075, )"
+        }
+      }
+    }
+  }
+}

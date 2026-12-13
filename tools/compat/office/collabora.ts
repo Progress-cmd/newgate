@@ -56,9 +56,10 @@ export async function startTestCollabora(wopiUrl: string): Promise<TestCollabora
       ...[...collaboraParams(site), `--port=${String(port)}`],
     ]);
     const logs = () => {
-      const { stdout, stderr } = spawnSync('docker', ['logs', name], {
+      const { status, stdout, stderr } = spawnSync('docker', ['logs', name], {
         ...{ encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
       });
+      if (status !== 0) throw new Error(`journal de Collabora illisible : ${stderr}`);
       return stdout + stderr;
     };
     for (let tries = 0; ; tries++) {

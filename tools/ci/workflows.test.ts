@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { ROOT } from '../devstack/dev-env.ts';
@@ -255,6 +256,19 @@ describe('repository workflows', () => {
     expect(runs).toContain('pnpm dav:sync');
     // Après la vérification de la pile, qui la sait prête.
     expect(runs.indexOf('pnpm dav:sync')).toBeGreaterThan(runs.indexOf('pnpm dev:infra:check'));
+  });
+
+  it('lets Dependabot watch every directory that holds a Dockerfile', () => {
+    const { updates } = parse(readFileSync(join(ROOT, '.github', 'dependabot.yml'), 'utf8')) as {
+      updates: { 'package-ecosystem': string; directories?: string[] }[];
+    };
+    const watched = updates.find((u) => u['package-ecosystem'] === 'docker')?.directories ?? [];
+    const files = execFileSync('git', ['ls-files', '*Dockerfile'], { cwd: ROOT, encoding: 'utf8' });
+    const holding = files
+      .trim()
+      .split('\n')
+      .map((file) => `/${dirname(file)}`);
+    expect([...watched].sort()).toEqual([...new Set(holding)].sort());
   });
 
   it('publish checks the images it is about to sign', () => {

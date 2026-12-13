@@ -98,6 +98,8 @@ describe('Collabora logs after a refusal by the WOPI host', () => {
     await editOnce(collabora, token);
     expect(refused).toContain(next.operation);
     const logs = collabora.logs();
+    // Témoin : sans lui, un journal vide ou celui d'un autre conteneur ferait passer le test.
+    expect(logs).toContain(`Ready to accept connections on port ${new URL(collabora.url).port}`);
     // Comparés en booléens, pour que l'échec n'imprime pas le journal.
     expect({ token: logs.includes(token), name: logs.includes('confidentiel') }).toEqual({
       token: false,
