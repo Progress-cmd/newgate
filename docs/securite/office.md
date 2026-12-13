@@ -2,7 +2,7 @@
 
 > Phase 2.3 (Collabora, hôte WOPI dans `modules/drive`, page d'édition d'`apps/web`). Décisions D-27, D-46, D-47, D-51, D-84 à D-87. Conception : `docs/notes/cadrage-2.3-office.md`. Modèle rédigé avant le code de l'hôte WOPI. Les tâches sont celles de `docs/plans/2026-12-13-phase-2.3-office.md`. Mise à jour : 2026-12-13 (tâche 4 : pile de développement, corrections de la revue 1 `securite`).
 
-Les parades des tâches 5 à 12 sont **prévues**, pas encore écrites. Celles de la tâche 4 sont en place et vérifiées.
+Les parades des tâches 4 et 5 sont en place et vérifiées. Celles des tâches 6 à 12 sont **prévues**, pas encore écrites.
 
 ## Ce qu'on protège
 
@@ -49,7 +49,7 @@ Les parades des tâches 5 à 12 sont **prévues**, pas encore écrites. Celles d
 | Jeton volé, rejoué à travers l'éditeur public | Portée limitée à un fichier, un utilisateur et un droit ; 8 h au plus. Compte actif, fichier vivant et droit revérifiés à **chaque** demande. Sur l'instance, l'éditeur n'est joignable que par le réseau privé. Risque résiduel accepté par D-86. | Tâche 6 : compte désactivé, droit retiré, jeton expiré → refus. Tâche 12 |
 | **Historique effacé** : avec un jeton, 31 cycles verrou, enregistrement, déverrouillage chassent toutes les versions saines (30 gardées) | Au plus une version archivée par verrou **et** par jeton d'édition. Un jeton qui a déjà archivé ne peut pas remplacer, sous un nouveau verrou, le contenu écrit par un autre : refus (409), pour ne jamais effacer sans trace le travail d'une autre session. Restaurer une version supprime les jetons d'édition du fichier. | Tâche 6 : 31 cycles avec un même jeton, puis avec deux jetons qui alternent, le contenu d'origine reste restaurable ; travail d'un autre onglet intact ; jeton refusé après une restauration |
 | Clé de preuve volée : signatures forgées | Elle ne donne rien sans jeton ni accès au réseau interne. Dev : créée une fois, dossier en 0700 hors de Git ; le fichier est en 0644, car l'utilisateur du conteneur n'est pas celui du poste. Instance : secret lisible par l'utilisateur 1001 seulement. | Tâche 4 : `office.test.ts`. Tâche 10 : `secrets.sh` |
-| Clé de preuve absente : Collabora démarre sans signer et n'en dit rien | Le conteneur ne démarre pas si le fichier manque (`create_host_path: false`) ; une découverte sans `proof-key` est une erreur. | Tâche 4 : `pnpm dev:infra:check`. Tâche 5 |
+| Clé de preuve absente : Collabora démarre sans signer et n'en dit rien | Le conteneur ne démarre pas si le fichier manque (`create_host_path: false`) ; une découverte sans `proof-key` est une erreur. | Tâche 4 : `pnpm dev:infra:check`. Tâche 5 : `discovery.test.ts` |
 
 ## Autre tenant, autre membre
 
