@@ -60,6 +60,7 @@ function useOpening(fileId: string) {
 export function EditorPage({ fileId }: { fileId: string }) {
   const { t, i18n } = useTranslation();
   const { opening, attempt, retry } = useOpening(fileId);
+  const [afterAlert, setAfterAlert] = useState(false);
   const session = useSession();
   const node = useDriveNode(fileId);
   // Dernier état connu : le nom reste affiché si la lecture suivante échoue.
@@ -75,7 +76,11 @@ export function EditorPage({ fileId }: { fileId: string }) {
         file={file}
         session={opening.session}
         frameName={`newgate-editor-${String(attempt)}`}
-        onReopen={retry}
+        reopened={afterAlert}
+        onReopen={(alerted) => {
+          setAfterAlert(alerted);
+          retry();
+        }}
       />
     );
   }
@@ -331,13 +336,16 @@ function Editor({
   file,
   session: access,
   frameName,
+  reopened,
   onReopen,
 }: {
   fileId: string;
   file: DriveNode | undefined;
   session: EditSession;
   frameName: string;
-  onReopen: () => void;
+  /** Rouvert après un refus : l'éditeur a pu garder l'ancien texte, et proposer de l'écraser. */
+  reopened: boolean;
+  onReopen: (alerted: boolean) => void;
 }) {
   const { t, i18n } = useTranslation();
   const { api } = useServices();
@@ -392,9 +400,9 @@ function Editor({
   // Fermeture ou rechargement de l'onglet : la question est celle du navigateur.
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!editor.getState().unsaved) return;
-      event.preventDefault();
-      // Pendant que le navigateur pose sa question, l'enregistrement part.
+      if (editor.mayLose()) event.preventDefault();
+      // Pendant que le navigateur pose sa question, l'enregistrement part. Sans question aussi : une
+      // frappe de la dernière seconde n'est pas encore connue ici.
       void editor.flush();
     };
     globalThis.addEventListener('beforeunload', onBeforeUnload);
@@ -406,7 +414,7 @@ function Editor({
   const leaving = blocker.status === 'blocked' || reopening;
   const leave = () => {
     if (blocker.status === 'blocked') blocker.proceed();
-    else onReopen();
+    else onReopen(state.alert !== null);
   };
   const stay = () => {
     if (blocker.status === 'blocked') blocker.reset();
@@ -414,9 +422,8 @@ function Editor({
   };
   // L'état a changé pendant la question : enregistré, on part ; interrompu, l'alerte doit être lue.
   const settled = useEffectEvent(() => {
-    const { unsaved, interrupted } = editor.getState();
-    if (unsaved) return;
-    if (interrupted) stay();
+    if (editor.mayLose()) return;
+    if (editor.getState().interrupted) stay();
     else leave();
   });
   useEffect(() => {
@@ -427,8 +434,8 @@ function Editor({
   }, [leaving, editor]);
 
   const reopen = () => {
-    if (state.unsaved) setReopening(true);
-    else onReopen();
+    if (editor.mayLose()) setReopening(true);
+    else onReopen(state.alert !== null);
   };
 
   const focusEditor = () => {
@@ -509,6 +516,7 @@ function Editor({
           help={[
             t(state.retryFailed ? 'drive.office.retryFailed' : 'drive.office.unsavedHelp'),
             t('drive.office.unsavedCause'),
+            ...(reopened ? [t('drive.office.overwriteHelp')] : []),
           ]}
           more={
             <div className="flex flex-wrap gap-2">

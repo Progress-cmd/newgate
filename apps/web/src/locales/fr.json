@@ -258,6 +258,7 @@
       "unsavedCause": "Cela arrive quand votre espace est plein ou que le fichier a été modifié ailleurs.",
       "discardWarning": "Si l'éditeur propose « Abandonner », ne le choisissez pas : votre texte serait effacé.",
       "discardWarningShort": "Si l'éditeur propose « Abandonner », ne le choisissez pas.",
+      "overwriteHelp": "Si l'éditeur propose « Écraser », choisissez-le : l'autre contenu reste dans les versions.",
       "more": "Plus d'aide",
       "less": "Moins d'aide",
       "retrySave": "Réessayer l'enregistrement",

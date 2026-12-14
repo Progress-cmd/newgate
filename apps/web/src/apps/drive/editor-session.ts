@@ -29,6 +29,8 @@ export const EXPIRY_MARGIN_MS = 5 * 60_000;
  * elle ferait passer tout jeton retiré pour un jeton expiré.
  */
 export const RENEWAL_GAP_MS = 60 * 60_000;
+/** Rythme auquel l'appli demande à l'éditeur si l'utilisateur vient d'agir. */
+export const ACTIVITY_MS = 1_000;
 /** Délai pour préparer une copie. */
 export const COPY_MS = 20_000;
 
@@ -54,6 +56,11 @@ export interface EditorSession {
   subscribe: (listener: () => void) => () => void;
   start: () => void;
   stop: () => void;
+  /**
+   * Fermer maintenant perdrait-il du texte ? Non enregistré, ou pas encore dans le document : cellule
+   * en cours de saisie, nouveau commentaire ouvert.
+   */
+  mayLose: () => boolean;
   /** Enregistre ce qui ne l'est pas. Vrai : la page peut se fermer sans rien perdre. */
   flush: () => Promise<boolean>;
   /** Fait télécharger le document tel qu'il est dans l'éditeur, enregistré ou non. */
@@ -124,6 +131,17 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   /** Un second enregistrement est parti avant la réponse du premier. */
   let crossed = false;
   let lastStored: number | null = null;
+  /**
+   * Texte tapé que l'éditeur n'a pas encore mis dans le document. Il n'en dit rien : la cellule ouverte
+   * d'un tableur est « non modifiée », et un enregistrement l'oublie.
+   */
+  let typing = false;
+  let spreadsheet = false;
+  /** Dernière fois que cette saisie a été cherchée. */
+  let soughtAt = -Infinity;
+  let sought = false;
+  /** Tout est enregistré, mais une saisie ouverte peut encore retenir la fermeture. */
+  let finishing = false;
   let renewing = false;
   let tokenEnd = options.accessTokenTtl;
   /** Dernier renouvellement, à l'horloge de la page : elle ne suit pas l'heure du poste. */
@@ -160,6 +178,11 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   }
 
   function save(how: { terminateEdit?: boolean; always?: boolean } = {}): void {
+    // Sur un document « non modifié », l'éditeur refuse l'enregistrement avant de valider la cellule
+    // ouverte. Sans saisie en cours, cette commande ne fait rien (mesuré).
+    if (how.terminateEdit === true && spreadsheet) {
+      send('Send_UNO_Command', { Command: '.uno:AcceptFormula' });
+    }
     send('Action_Save', {
       Notify: true,
       // Laisse la cellule en cours de saisie ouverte, sauf à la fermeture où son texte serait perdu.
@@ -168,11 +191,59 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     });
   }
 
+  const mayLose = () => state.unsaved || typing;
+
   /** Collabora croit enregistré un texte refusé : sans l'y forcer, il répondrait « non modifié ». */
   const mustForce = () => state.alert !== null || (state.unsaved && !modified);
 
+  /**
+   * Cherche une saisie ouverte. Tableur : la sélection copiée est un tableau, sauf dans une cellule en
+   * cours de saisie. Même format que les demandes de l'éditeur : leurs réponses peuvent se croiser.
+   */
+  function seekTyping(): void {
+    soughtAt = Date.now();
+    sought = true;
+    if (spreadsheet) send('Action_Copy', { Mimetype: 'text/html,text/plain;charset=utf-8' });
+    else send('Get_Comments');
+  }
+
+  function onTyping(found: boolean): void {
+    sought = false;
+    typing = found;
+    if (finishing) settle(!typing);
+  }
+
+  function watch(): void {
+    after('activity', ACTIVITY_MS, () => {
+      // Sans réponse : sélection de cellules trop grande pour être copiée, donc aucune saisie ; ou, dans
+      // un texte, commentaire ouvert que l'éditeur ne sait pas encore décrire (mesuré).
+      if (sought && !spreadsheet) onTyping(true);
+      send('Get_User_State');
+      watch();
+    });
+  }
+
+  function onActivity(elapsed: unknown): void {
+    if (typeof elapsed === 'number' && Date.now() - elapsed * 1000 > soughtAt) seekTyping();
+  }
+
+  /** Plus rien à enregistrer : la page peut se fermer, sauf si une saisie est encore ouverte. */
+  function finish(): void {
+    if (leaving === null) return;
+    if (!typing) {
+      settle(true);
+      return;
+    }
+    finishing = true;
+    seekTyping();
+    after('leave', SETTLED_MS, () => {
+      settle(false);
+    });
+  }
+
   function settle(saved: boolean): void {
     cancel('leave');
+    finishing = false;
     const { resolve } = leaving ?? {};
     leaving = null;
     resolve?.(saved);
@@ -239,7 +310,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     // Un accès retiré le reste, même si un autre onglet a pu enregistrer.
     const alert = state.alert === 'expired' ? state.alert : null;
     set({ unsaved: modified, alert, saving: false, retryFailed: false });
-    if (!modified) settle(true);
+    if (!modified) finish();
     else if (leaving !== null) {
       save({ terminateEdit: true });
       expectStored();
@@ -260,7 +331,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
       }
     }
     if (values.result === 'unmodified') {
-      if (!state.unsaved) settle(true);
+      if (!state.unsaved) finish();
       return;
     }
     // Enregistré chez Collabora seulement ; s'il n'avait pas encore signalé la modification, elle compte.
@@ -282,7 +353,9 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     awaiting = false;
     crossed = false;
     lastStored = null;
-    if (!state.unsaved) return;
+    const lost = mayLose();
+    typing = false;
+    if (!lost) return;
     set({ interrupted: true, saving: false });
     settle(false);
   }
@@ -309,6 +382,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     modified = false;
     if (state.unsaved) recheck();
     peers?.opened();
+    watch();
   }
 
   function recheck(): void {
@@ -336,7 +410,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
       settle(false);
       return;
     }
-    if (!state.unsaved) return;
+    if (!mayLose()) return;
     set({ interrupted: true });
     settle(false);
   }
@@ -389,6 +463,21 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
       case 'Doc_LastModifiedTime':
         onStored(Date.parse(String(values.LastModifiedTime)));
         break;
+      case 'Doc_PartChanged':
+        spreadsheet = values.DocType === 'spreadsheet';
+        break;
+      case 'Get_User_State_Resp':
+        onActivity(values.Elapsed);
+        break;
+      case 'Action_Copy_Resp':
+        onTyping(!/<(table|img)\b/i.test(String(values.content)));
+        break;
+      case 'Get_Comments_Resp':
+        onTyping(
+          Array.isArray(values.Comments) &&
+            values.Comments.some((comment: { Id?: unknown } | null) => comment?.Id === 'new'),
+        );
+        break;
       case 'Action_Save_Resp':
         onSaveAnswer(values);
         break;
@@ -431,6 +520,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
       peers = null;
       for (const name of [...timers.keys()]) cancel(name);
     },
+    mayLose,
     flush() {
       if (leaving !== null) return leaving.promise;
       if (state.phase !== 'ready') return Promise.resolve(!state.unsaved);
@@ -443,7 +533,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
       if (state.unsaved && state.alert === null) expectStored();
       else {
         after('leave', SETTLED_MS, () => {
-          if (!state.unsaved) settle(true);
+          if (!state.unsaved) settle(!typing);
           else if (state.alert !== null) settle(false);
           else expectStored();
         });

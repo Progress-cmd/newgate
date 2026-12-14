@@ -22,6 +22,15 @@ function openChannel(name: string): BroadcastChannel | null {
   }
 }
 
+/** Un moyen refusé par le navigateur ne doit jamais arrêter celui qui s'en sert. */
+function attempt<T>(use: () => T): T | undefined {
+  try {
+    return use();
+  } catch {
+    return undefined;
+  }
+}
+
 export function joinPeers(
   fileId: string,
   on: { unsaved: () => void; isUnsaved: () => boolean },
@@ -29,27 +38,31 @@ export function joinPeers(
   const key = `newgate-office-${fileId}`;
   const channel = openChannel(key);
   const storage = browserStorage('sessionStorage');
+  const post = (message: string) => attempt(() => channel?.postMessage(message));
   if (channel !== null) {
     channel.onmessage = (event: MessageEvent) => {
       if (event.data === 'unsaved') on.unsaved();
-      else if (event.data === 'opened' && on.isUnsaved()) channel.postMessage('unsaved');
+      else if (event.data === 'opened' && on.isUnsaved()) post('unsaved');
     };
   }
   return {
     opened() {
-      channel?.postMessage('opened');
+      post('opened');
       // Le stockage de repli rend « undefined », pas « null », pour une clé absente.
-      if (storage.getItem(key) === '1') on.unsaved();
+      if (attempt(() => storage.getItem(key)) === '1') on.unsaved();
     },
-    refused: () => channel?.postMessage('unsaved'),
+    refused: () => {
+      post('unsaved');
+    },
     remember(unsaved) {
-      try {
+      // Stockage plein ou retiré en cours de route : seul l'onglet rechargé l'ignorera.
+      attempt(() => {
         if (unsaved) storage.setItem(key, '1');
         else storage.removeItem(key);
-      } catch {
-        // Stockage plein ou retiré en cours de route : seul l'onglet rechargé l'ignorera.
-      }
+      });
     },
-    close: () => channel?.close(),
+    close: () => {
+      channel?.close();
+    },
   };
 }

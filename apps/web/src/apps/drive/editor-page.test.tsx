@@ -5,7 +5,7 @@ import { ApiError, type ApiClient, type DriveNode } from '../../lib/api.ts';
 import fr from '../../locales/fr.json';
 import { axeViolations, renderApp } from '../../test-support.tsx';
 import { MAX_EDITABLE_BYTES } from './editable.ts';
-import { CONFIRM_MS, SILENCE_MS } from './editor-session.ts';
+import { ACTIVITY_MS, CONFIRM_MS, SILENCE_MS } from './editor-session.ts';
 
 const t = fr.drive.office;
 const ROOT = '0193a000-0000-7000-8000-000000000001';
@@ -313,6 +313,20 @@ describe('unsaved work', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('warns before the tab closes on a cell still being typed', async () => {
+    fakeTimers();
+    openPage();
+    const { load, say, sent } = await editor();
+    load();
+    say('Doc_PartChanged', { DocType: 'spreadsheet' });
+    expect(unload()).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(ACTIVITY_MS));
+    say('Get_User_State_Resp', { Elapsed: 0 });
+    expect(sent.at(-1)?.MessageId).toBe('Action_Copy');
+    say('Action_Copy_Resp', { content: '{"text/html":"<p>12 rue</p>"}' });
+    expect(unload()).toBe(true);
+  });
+
   it('leaves an unmodified document without a question', async () => {
     openPage();
     const user = userEvent.setup();
@@ -450,10 +464,19 @@ describe('unsaved work', () => {
     expect(within(alert).getByRole('button', { name: t.retrySave })).toBeTruthy();
     await user.click(within(alert).getByRole('button', { name: t.reopen }));
     expect(posted).toHaveLength(1);
+    // Avant la réouverture, « Écraser » serait refusé lui aussi : rien ne le conseille.
+    expect(alert.textContent).not.toContain(t.overwriteHelp);
     await user.click(await screen.findByRole('button', { name: t.leave }));
     await waitFor(() => {
       expect(posted).toHaveLength(2);
     });
+    const again = await editor();
+    again.load();
+    again.say('Doc_ModifiedStatus', { Modified: true });
+    again.say('Doc_ModifiedStatus', { Modified: false });
+    await confirmTimeout();
+    expect((await screen.findByRole('alert')).textContent).toContain(t.overwriteHelp);
+    expect(t.overwriteHelp).toContain('« Écraser »');
   });
 
   it('shows that a button is busy', async () => {

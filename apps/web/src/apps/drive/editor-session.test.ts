@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api.ts';
 import {
+  ACTIVITY_MS,
   CONFIRM_MS,
   COPY_MS,
   createEditorSession,
@@ -255,14 +256,11 @@ describe('saving', () => {
   });
 
   it('checks an editor that dies without a word while the text is modified', () => {
-    const { session, sent, load, modify } = open();
+    const { session, saves, load, modify } = open();
     load();
     modify();
-    sent.length = 0;
     vi.advanceTimersByTime(PROBE_MS);
-    expect(sent.map((m) => [m.id, m.values])).toEqual([
-      ['Action_Save', { Notify: true, DontTerminateEdit: true, DontSaveIfUnmodified: true }],
-    ]);
+    expect(saves()).toEqual([SOFT]);
     expect(session.getState().alert).toBeNull();
     vi.advanceTimersByTime(CONFIRM_MS);
     expect(session.getState().alert).toBe('unsaved');
@@ -493,7 +491,35 @@ describe('browser that refuses its means', () => {
     vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(refuse);
     const tab = open();
     tab.load();
+    // Un stockage muet ne veut pas dire « non enregistré ».
+    expect(tab.session.getState().unsaved).toBe(false);
     expectTold(tab);
+  });
+
+  it('opens the document when the storage refuses only the reading', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(refuse);
+    const tab = open();
+    const onError = vi.fn((event: ErrorEvent) => {
+      event.preventDefault();
+    });
+    window.addEventListener('error', onError);
+    tab.load();
+    window.removeEventListener('error', onError);
+    expect(onError).not.toHaveBeenCalled();
+    expect(tab.session.getState()).toMatchObject({ phase: 'ready', unsaved: false });
+    expectTold(tab);
+  });
+
+  it('still tells it, and answers the one who leaves, when the channel fails later', async () => {
+    const tab = open();
+    tab.load();
+    vi.spyOn(FakeChannel.prototype, 'postMessage').mockImplementation(refuse);
+    tab.modify();
+    const left = tab.session.flush();
+    await vi.advanceTimersByTimeAsync(CONFIRM_MS);
+    await expect(left).resolves.toBe(false);
+    expect(tab.session.getState()).toMatchObject({ unsaved: true, alert: 'unsaved' });
+    expect(() => FakeChannel.all[0]?.onmessage?.({ data: 'opened' })).not.toThrow();
   });
 
   it('still tells it when the storage stops working later', () => {
@@ -639,12 +665,145 @@ describe('leaving', () => {
     expect(session.getState().alert).toBe('unsaved');
   });
 
+  it('closes the open cell of a spreadsheet first, or the editor would call it unmodified', () => {
+    const { session, say, sent, load } = open();
+    load();
+    say('Doc_PartChanged', { Part: 1, PartCount: 1, DocType: 'spreadsheet' });
+    sent.length = 0;
+    void session.flush();
+    expect(sent.map((m) => m.id)).toEqual(['Send_UNO_Command', 'Action_Save']);
+    expect(sent[0]?.values).toEqual({ Command: '.uno:AcceptFormula' });
+  });
+
   it('asks only once when leaving twice', () => {
     const { session, ids, load, modify } = open();
     load();
     modify();
     expect(session.flush()).toBe(session.flush());
     expect(ids().filter((id) => id === 'Action_Save')).toHaveLength(1);
+  });
+});
+
+describe('text typed but not yet in the document', () => {
+  const html = (body: string) =>
+    JSON.stringify({ 'text/html': `<body>${body}</body>`, 'text/plain;charset=utf-8': 'x' });
+  const CELL = html('<table><td>x</td></table>');
+  const TEXT = html('<p>x</p>');
+  function openAs(type: 'spreadsheet' | 'text') {
+    const editor = open();
+    editor.load();
+    editor.say('Doc_PartChanged', { Part: 1, PartCount: 1, DocType: type });
+    editor.sent.length = 0;
+    /** L'utilisateur vient d'agir dans l'éditeur ; rend les questions que l'appli pose alors. */
+    const act = (elapsed = 0.1) => {
+      editor.sent.length = 0;
+      vi.advanceTimersByTime(ACTIVITY_MS);
+      editor.say('Get_User_State_Resp', { State: 'active', Elapsed: elapsed });
+      return editor.sent.filter((m) => m.id !== 'Get_User_State');
+    };
+    return { ...editor, act };
+  }
+
+  it('finds the open cell of a spreadsheet, that the editor does not report', () => {
+    const { act, say, session } = openAs('spreadsheet');
+    expect(act()).toEqual([
+      {
+        id: 'Action_Copy',
+        values: { Mimetype: 'text/html,text/plain;charset=utf-8' },
+        target: EDITOR,
+      },
+    ]);
+    say('Action_Copy_Resp', { content: CELL });
+    expect(session.mayLose()).toBe(false);
+    act();
+    say('Action_Copy_Resp', { content: TEXT });
+    expect(session.mayLose()).toBe(true);
+    expect(session.getState().unsaved).toBe(false);
+    act();
+    say('Action_Copy_Resp', { content: CELL });
+    expect(session.mayLose()).toBe(false);
+  });
+
+  it('finds a new comment left open in a text', () => {
+    const { act, say, session } = openAs('text');
+    expect(act().map((m) => m.id)).toEqual(['Get_Comments']);
+    say('Get_Comments_Resp', { Comments: [{ Id: '1' }, { Id: 'new' }] });
+    expect(session.mayLose()).toBe(true);
+    act();
+    say('Get_Comments_Resp', { Comments: [{ Id: '1' }] });
+    expect(session.mayLose()).toBe(false);
+  });
+
+  it('takes an editor that cannot list its comments for one with a comment open', () => {
+    const { act, session } = openAs('text');
+    act();
+    vi.advanceTimersByTime(ACTIVITY_MS);
+    expect(session.mayLose()).toBe(true);
+  });
+
+  it('keeps its last answer for a selection too large to be copied', () => {
+    const { act, session } = openAs('spreadsheet');
+    act();
+    vi.advanceTimersByTime(ACTIVITY_MS);
+    expect(session.mayLose()).toBe(false);
+  });
+
+  it('asks nothing of the document while the user does nothing', () => {
+    const { act } = openAs('spreadsheet');
+    expect(act(0.1)).toHaveLength(1);
+    expect(act(1.1 + ACTIVITY_MS / 1000)).toEqual([]);
+  });
+
+  it('counts a text not stored, open or not', () => {
+    const { session, modify } = openAs('text');
+    expect(session.mayLose()).toBe(false);
+    modify();
+    expect(session.mayLose()).toBe(true);
+  });
+
+  it('does not forget it when the document itself is saved by the probe', () => {
+    const { act, say, session, modify, savedLocally, stored } = openAs('spreadsheet');
+    modify();
+    act();
+    say('Action_Copy_Resp', { content: TEXT });
+    savedLocally();
+    stored(9);
+    expect(session.getState().unsaved).toBe(false);
+    expect(session.mayLose()).toBe(true);
+  });
+
+  it('does not let go a text still open once everything else is stored', async () => {
+    const { act, say, session, sent } = openAs('text');
+    act();
+    say('Get_Comments_Resp', { Comments: [{ Id: 'new' }] });
+    const left = session.flush();
+    sent.length = 0;
+    say('Action_Save_Resp', { success: false, result: 'unmodified' });
+    expect(sent.map((m) => m.id)).toEqual(['Get_Comments']);
+    say('Get_Comments_Resp', { Comments: [{ Id: 'new' }] });
+    await expect(left).resolves.toBe(false);
+    expect(session.mayLose()).toBe(true);
+  });
+
+  it('lets go as soon as the editor has taken it', async () => {
+    const { act, say, session, modify, stored, savedLocally } = openAs('spreadsheet');
+    act();
+    say('Action_Copy_Resp', { content: TEXT });
+    const left = session.flush();
+    modify();
+    savedLocally();
+    stored(9);
+    say('Action_Copy_Resp', { content: CELL });
+    await expect(left).resolves.toBe(true);
+  });
+
+  it('says that it may be lost when the editor starts again', () => {
+    const { act, say, session } = openAs('spreadsheet');
+    act();
+    say('Action_Copy_Resp', { content: TEXT });
+    say('App_LoadingStatus', { Status: 'Frame_Ready' });
+    expect(session.getState().interrupted).toBe(true);
+    expect(session.mayLose()).toBe(false);
   });
 });
 
