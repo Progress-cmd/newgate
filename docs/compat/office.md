@@ -68,8 +68,11 @@ Relevé avec Collabora CODE 26.04.6.2. Les essais sont dans `apps/web/e2e/office
 - **Présentations, « Nouveau » (onglet Accueil)** : depuis la diapositive de titre, la diapositive ajoutée affiche un titre et un texte à puces, mais le fichier la rattache à la disposition « Diapositive de titre ». Effet probable dans PowerPoint, non essayé : « Rétablir » la diapositive lui donne cette disposition. Contournement : la flèche à côté de « Nouveau », ou « Mises en page » dans le volet, pour choisir une autre disposition (effet dans le fichier non vérifié).
 - **Noms de fonctions** : ceux de la langue de l'interface, `=SOMME(…)` en français ; `=SUM(…)` y donne `#NOM ?`. Le fichier garde le nom international, qu'Excel traduit.
 - **Tout début d'ouverture** : les touches tapées dans la première demi-seconde sont perdues, et la visite guidée peut prendre le clavier pendant une frappe. Cela se voit à l'écran ; l'appli pose la question si une cellule est restée ouverte.
-- **Formule fausse** (`=1+*`) : l'éditeur ouvre une fenêtre de correction. Si l'onglet est fermé ou le document enregistré avant d'y répondre, cette cellule est perdue, et l'appli ne peut pas le savoir.
-- **Commentaires** : fermer l'onglet avec un commentaire neuf ouvert dans un texte pose la question. Pas avec une réponse, un commentaire en cours de modification, ni un commentaire de tableur ou de présentation.
+- **Formule fausse** (`=1+*`) : l'éditeur ouvre une fenêtre de correction, sans le dire à l'appli. « Retour » pose alors la question. Fermer l'onglet avant d'y répondre peut perdre cette cellule.
+- **Cellule en cours de saisie** : cliquer hors de l'éditeur la valide, comme le ferait Entrée. C'est donc le cas avec « Retour », même suivi de « Quitter sans enregistrer », ou en changeant d'application dans NewGate.
+- **Cellule protégée** : cliquer dessus puis aussitôt sur « Retour » peut poser une question inutile (raisonné, non essayé).
+- **Très grande sélection de cellules** : Ctrl+C juste après peut copier l'ancien contenu. L'éditeur n'en fournit pas la copie à temps, et ne le dit pas.
+- **Commentaires** : « Retour » garde tout commentaire ouvert : neuf, réponse ou modification en DOCX et PPTX, neuf ou modification en XLSX (l'éditeur ne propose pas de répondre dans un tableur). Fermer l'onglet avec un commentaire neuf ouvert dans un texte ou une présentation pose la question ; pas avec une réponse, une modification, ni un commentaire de tableur.
 - **Après un arrêt brutal de l'éditeur** : le fichier garde son dernier enregistrement, mais s'ouvre en lecture seule jusqu'à l'échéance du verrou, 30 minutes au plus. Collabora n'affiche pas son message dans ce cas (mesuré) et n'en prévient pas l'appli.
 - **Téléphone et tablette** : l'éditeur ouvre toujours en lecture. L'appli dit de toucher le crayon.
 - **Visite guidée** : proposée une fois par type de document et par navigateur. Aucun réglage du serveur ne l'enlève.
@@ -88,7 +91,7 @@ Le texte garde toutes les touches, Tab comprise. Maj+F6 va à la barre de l'édi
 | Espace plein | Message de l'éditeur et bandeau ; document en lecture seule ; « Télécharger ma copie » contient le texte | Dernier enregistrement intact |
 | Éditeur arrêté | « Le serveur a été déconnecté. », question à la fermeture, puis bandeau en moins d'une minute | Dernier enregistrement intact |
 | Enregistrement plus long que 10 s, « Retour » aussitôt | Question et bandeau ; l'enregistrement repart ensuite, parfois après une demi-minute | Rien de perdu si la personne reste |
-| Réseau coupé plus de 10 s pendant la frappe | Question à la fermeture, pas de bandeau | Tout est enregistré au retour du réseau |
+| Réseau coupé plus de 3 s pendant la frappe, même dans un document déjà enregistré | Question à la fermeture et avec « Retour », pas de bandeau | Tout est enregistré au retour du réseau |
 
 ### Dans Microsoft Office
 
