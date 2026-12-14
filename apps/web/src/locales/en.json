@@ -104,7 +104,9 @@
     "recipients-refused": "No recipient was accepted. Check the addresses: the message is still in your drafts.",
     "draft-busy": "This draft is already being saved or sent. Wait a moment.",
     "draft-already-sent": "This message has probably been sent already. Check the Sent folder before writing it again.",
-    "file-in-use": "This file is open in the editor. Close it, then try again."
+    "file-in-use": "This file is open in the editor. Close it, then try again.",
+    "not-editable": "The editor cannot open this file.",
+    "stale-session": "The file has been changed elsewhere since you opened it. Reopen it."
   },
   "drive": {
     "title": "Files",
@@ -171,7 +173,8 @@
       "uploadFailed_one": "{{count}} file failed.",
       "uploadFailed_other": "{{count}} files failed.",
       "skipped_one": "{{count}} file already present was not sent.",
-      "skipped_other": "{{count}} files already present were not sent."
+      "skipped_other": "{{count}} files already present were not sent.",
+      "documentCreated": "“{{name}}” created."
     },
     "quota": {
       "label": "Space used",
@@ -212,6 +215,43 @@
       "confirmText": "The current content will stay in the versions.",
       "restored": "Version restored. The previous content stays in the versions.",
       "close": "Close"
+    },
+    "office": {
+      "new": "New",
+      "document": "Document",
+      "spreadsheet": "Spreadsheet",
+      "presentation": "Presentation",
+      "newTitle": {
+        "document": "New document",
+        "spreadsheet": "New spreadsheet",
+        "presentation": "New presentation"
+      },
+      "untitled": "Untitled",
+      "back": "Back",
+      "frame": "Editor: {{name}}",
+      "opening": "Opening the editor",
+      "saving": "Saving…",
+      "notFound": "File not found",
+      "notFoundText": "This file does not exist or you do not have access to it.",
+      "tooLarge": "This file is larger than {{limit}}: the editor cannot open it.",
+      "wrongFormat": "The editor opens DOCX, XLSX, PPTX, ODT, ODS and ODP files. This file is in none of these formats.",
+      "wrongContent": "The content of this file does not match its extension: the editor cannot open it.",
+      "silent": "The editor is not responding.",
+      "failed": "The editor could not open this file.",
+      "retry": "Try again",
+      "unsaved": "Your latest changes are not saved.",
+      "unsavedHelp": "Download a copy before closing, so as not to lose them.",
+      "expired": "Your access to this file in the editor has expired or has been withdrawn.",
+      "reopen": "Reopen the file",
+      "interrupted": "The editor was interrupted before saving your latest changes. Check your most recent work: they may be gone.",
+      "understood": "Got it",
+      "copy": "Download my copy",
+      "copyPreparing": "Preparing the copy…",
+      "copyFailed": "The editor did not provide the copy. Select your text and copy it before closing.",
+      "leaveTitle": "Leave without saving?",
+      "leaveText": "Your latest changes are not saved. If you leave, they will be lost.",
+      "stay": "Stay in the editor",
+      "leave": "Leave without saving"
     }
   },
   "boot": {

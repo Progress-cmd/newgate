@@ -46,8 +46,20 @@ export const driveUsageSchema = z.object({
   reservedBytes: z.number(),
   limitBytes: z.number(),
   maxFileBytes: z.number(),
+  /** Cette instance a un éditeur Office (D-85). */
+  officeEnabled: z.boolean(),
 });
 export type DriveUsage = z.infer<typeof driveUsageSchema>;
+export const DOCUMENT_KINDS = ['document', 'spreadsheet', 'presentation'] as const;
+/** Document vierge à créer : DOCX, XLSX ou PPTX. */
+export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
+const editSessionSchema = z.object({
+  /** Page de l'éditeur, à remplir par formulaire : elle ne contient pas le jeton (D-86). */
+  action: z.url({ protocol: /^https$/ }),
+  accessToken: z.string(),
+  accessTokenTtl: z.number().int(),
+});
+export type EditSession = z.infer<typeof editSessionSchema>;
 const uploadSchema = z.object({ uploadId: z.uuid(), expiresAt: z.string() });
 // URL relative de la route publique de téléchargement, rien d'autre (pas de redirection ouverte).
 const downloadSchema = z.object({
@@ -363,6 +375,10 @@ export interface ApiClient {
   ) => Promise<{ url: string; expiresAt: string }>;
   listDriveVersions: (nodeId: string) => Promise<DriveVersion[]>;
   restoreDriveVersion: (nodeId: string, versionId: string) => Promise<DriveNode>;
+  /** Le nom reçoit l'extension du format s'il ne l'a pas. */
+  createDriveDocument: (parentId: string, kind: DocumentKind, name: string) => Promise<DriveNode>;
+  /** Ouvre une session d'édition ; le jeton ne doit aller que dans le formulaire ou un message. */
+  openDriveEditor: (nodeId: string) => Promise<EditSession>;
   listCalendars: () => Promise<CalendarInfo[]>;
   listOccurrences: (window: {
     from: string;
@@ -569,6 +585,13 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         },
         driveNodeSchema,
       ),
+    createDriveDocument: (parentId, kind, name) =>
+      call(
+        { method: 'POST', path: `/drive/nodes/${id(parentId)}/documents`, body: { kind, name } },
+        driveNodeSchema,
+      ),
+    openDriveEditor: (nodeId) =>
+      call({ method: 'POST', path: `/drive/nodes/${id(nodeId)}/edit` }, editSessionSchema),
     listCalendars: async () =>
       (await get('/calendar/calendars', z.object({ items: z.array(calendarInfoSchema) }))).items,
     listOccurrences: (window) =>

@@ -132,6 +132,8 @@ export function renderApp(setup: Setup = {}): Rendered {
 export async function axeViolations(): Promise<string[]> {
   const results = await axe.run(document.body, {
     runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] },
+    // jsdom ne charge pas le contenu des iframes.
+    iframes: false,
     rules: { 'color-contrast': { enabled: false } },
   });
   return results.violations.map((v) => `${v.id}: ${v.help}`);

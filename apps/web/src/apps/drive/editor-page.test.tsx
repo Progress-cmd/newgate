@@ -1,0 +1,397 @@
+import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, type ApiClient, type DriveNode } from '../../lib/api.ts';
+import fr from '../../locales/fr.json';
+import { axeViolations, renderApp } from '../../test-support.tsx';
+import { MAX_EDITABLE_BYTES } from './editable.ts';
+import { CONFIRM_MS, SILENCE_MS } from './editor-session.ts';
+
+const t = fr.drive.office;
+const ROOT = '0193a000-0000-7000-8000-000000000001';
+const FOLDER = '0193a000-0000-7000-8000-000000000002';
+const FILE = '0193a000-0000-7000-8000-000000000003';
+const EDITOR = 'https://office.newgate.localhost';
+const TOKEN = 'jeton-tres-secret';
+const PATH = `/drive/edit/${FILE}`;
+
+const file = (overrides: Partial<DriveNode> = {}) => ({
+  nodeId: FILE,
+  kind: 'file' as const,
+  parentId: FOLDER,
+  name: 'rapport.docx',
+  sizeBytes: 3000,
+  createdAt: '2026-12-01T09:00:00.000Z',
+  updatedAt: '2026-12-08T09:00:00.000Z',
+  trashedAt: null,
+  path: [
+    { nodeId: ROOT, name: '' },
+    { nodeId: FOLDER, name: 'Projets' },
+  ],
+  ...overrides,
+});
+
+const folder = { ...file(), nodeId: FOLDER, kind: 'folder' as const, name: 'Projets', path: [] };
+
+/** Formulaires envoyés : jsdom ne navigue pas. */
+let posted: { action: string; method: string; target: string; fields: Record<string, string> }[];
+
+beforeAll(async () => {
+  await import('./editor-page.tsx');
+}, 60_000);
+
+beforeEach(() => {
+  posted = [];
+  vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (
+    this: HTMLFormElement,
+  ) {
+    posted.push({
+      action: this.action,
+      method: this.method,
+      target: this.target,
+      fields: Object.fromEntries(
+        [...new FormData(this)].map(([k, v]) => [k, typeof v === 'string' ? v : v.name]),
+      ),
+    });
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+function openPage(overrides: Partial<ApiClient> = {}, path = PATH) {
+  const api = {
+    getDriveNode: vi.fn((id: string) => Promise.resolve(id === FILE ? file() : folder)),
+    listDriveChildren: vi.fn(() => Promise.resolve({ items: [file()], next: null })),
+    getDriveUsage: vi.fn(() =>
+      Promise.resolve({
+        usedBytes: 5000,
+        reservedBytes: 0,
+        limitBytes: 1e9,
+        maxFileBytes: 1e9,
+        officeEnabled: true,
+      }),
+    ),
+    listDriveVersions: vi.fn(() => Promise.resolve([])),
+    issueDriveDownload: vi.fn(() =>
+      Promise.resolve({ url: '/api/v1/drive/downloads/t.abc', expiresAt: '' }),
+    ),
+    openDriveEditor: vi.fn(() =>
+      Promise.resolve({
+        action: `${EDITOR}/browser/abc/cool.html?WOPISrc=http%3A%2F%2Fcore%2Fwopi%2Ffiles%2F${FILE}`,
+        accessToken: TOKEN,
+        accessTokenTtl: 1_797_000_000_000,
+      }),
+    ),
+    ...overrides,
+  } satisfies Partial<ApiClient>;
+  return { ...renderApp({ path, api }), api };
+}
+
+const editorFrame = () => screen.findByTitle<HTMLIFrameElement>(`Éditeur : rapport.docx`);
+
+/** Messages de l'éditeur, comme le vrai les envoie. */
+async function editor() {
+  const frame = await editorFrame();
+  const source = frame.contentWindow;
+  if (source === null) throw new Error('iframe sans fenêtre');
+  const sent: { MessageId: string; Values: Record<string, unknown> }[] = [];
+  vi.spyOn(source, 'postMessage').mockImplementation(((data: string, target: string) => {
+    expect(target).toBe(EDITOR);
+    sent.push(JSON.parse(data) as (typeof sent)[number]);
+  }) as typeof source.postMessage);
+  const say = (MessageId: string, Values: object = {}) => {
+    act(() => {
+      const data = JSON.stringify({ MessageId, SendTime: 1, Values });
+      window.dispatchEvent(new MessageEvent('message', { data, origin: EDITOR, source }));
+    });
+  };
+  const load = () => {
+    say('App_LoadingStatus', { Status: 'Frame_Ready' });
+    say('Doc_LastModifiedTime', { LastModifiedTime: '2026-12-13T10:00:00.000Z' });
+    say('App_LoadingStatus', { Status: 'Document_Loaded' });
+  };
+  return { frame, sent, say, load };
+}
+
+const confirmTimeout = () => act(() => vi.advanceTimersByTimeAsync(CONFIRM_MS));
+const fakeTimers = () => vi.useFakeTimers({ shouldAdvanceTime: true });
+
+describe('editor page', () => {
+  it('fills the frame by a POST form: the token is in no address, no storage, not on the page', async () => {
+    const { container } = openPage();
+    const frame = await editorFrame();
+    expect(posted).toEqual([
+      {
+        action: expect.stringMatching(
+          new RegExp(`^${EDITOR}/browser/abc/cool\\.html\\?WOPISrc=.+&lang=fr$`),
+        ) as string,
+        method: 'post',
+        target: frame.name,
+        fields: { access_token: TOKEN, access_token_ttl: '1797000000000' },
+      },
+    ]);
+    expect(frame.name).not.toBe('');
+    expect(posted[0]?.action).not.toContain(TOKEN);
+    expect(container.ownerDocument.documentElement.outerHTML).not.toContain(TOKEN);
+    expect(
+      JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]),
+    ).not.toContain(TOKEN);
+  });
+
+  it('gives the frame the strict minimum', async () => {
+    openPage();
+    const frame = await editorFrame();
+    expect(frame.getAttribute('sandbox')).toBe(
+      'allow-scripts allow-same-origin allow-forms allow-popups allow-downloads',
+    );
+    expect(frame.getAttribute('allow')).toBe('clipboard-write; fullscreen');
+  });
+
+  it('has a small bar: back to the folder, name, versions, source code', async () => {
+    const { api } = openPage();
+    const user = userEvent.setup();
+    await editorFrame();
+    expect(screen.getByRole('heading', { level: 1, name: 'rapport.docx' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: t.back }).getAttribute('href')).toBe(
+      `/drive/${FOLDER}`,
+    );
+    expect(screen.getByRole('link', { name: fr.footer.source })).toBeTruthy();
+    expect(document.title).toBe('rapport.docx – Fichiers · NewGate');
+    expect(await axeViolations()).toEqual([]);
+    await user.click(screen.getByRole('button', { name: fr.drive.versions.open }));
+    expect(
+      await screen.findByRole('dialog', { name: 'Versions de « rapport.docx »' }),
+    ).toBeTruthy();
+    expect(api.listDriveVersions).toHaveBeenCalledWith(FILE);
+  });
+
+  it('opens one session only, even if the drive is read again', async () => {
+    const { api, services } = openPage();
+    await editorFrame();
+    await act(() => services.queryClient.invalidateQueries({ queryKey: ['drive'] }));
+    expect(api.openDriveEditor).toHaveBeenCalledTimes(1);
+    expect(posted).toHaveLength(1);
+  });
+
+  it('ignores a message from another origin', async () => {
+    openPage();
+    const { frame, sent } = await editor();
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            MessageId: 'App_LoadingStatus',
+            Values: { Status: 'Frame_Ready' },
+          }),
+          origin: 'https://evil.example',
+          source: frame.contentWindow,
+        }),
+      );
+    });
+    expect(sent).toEqual([]);
+  });
+
+  it('says that the editor does not respond after 30 s, with a retry and a download', async () => {
+    fakeTimers();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { api } = openPage();
+    await editorFrame();
+    await act(() => vi.advanceTimersByTimeAsync(SILENCE_MS));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(t.silent);
+    expect(within(alert).getByRole('button', { name: fr.drive.download })).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+    await user.click(within(alert).getByRole('button', { name: t.retry }));
+    await waitFor(() => {
+      expect(api.openDriveEditor).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(posted).toHaveLength(2);
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('says that a file is not found, whatever the reason', async () => {
+    openPage({
+      getDriveNode: vi.fn(() => Promise.reject(new ApiError(404, '/problems/not-found'))),
+      openDriveEditor: vi.fn(() => Promise.reject(new ApiError(404, '/problems/not-found'))),
+    });
+    expect(await screen.findByRole('heading', { level: 1, name: t.notFound })).toBeTruthy();
+    expect(document.querySelector('iframe')).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it.each([
+    ['the size', { sizeBytes: MAX_EDITABLE_BYTES + 1 }, /dépasse 104,9\s?Mo/],
+    ['the format', { name: 'rapport.doc' }, t.wrongFormat],
+    ['the content', {}, t.wrongContent],
+  ])('says when %s prevents the opening, and offers the download', async (_why, node, text) => {
+    const { api } = openPage({
+      getDriveNode: vi.fn(() => Promise.resolve(file(node))),
+      openDriveEditor: vi.fn(() => Promise.reject(new ApiError(422, '/problems/not-editable'))),
+    });
+    const user = userEvent.setup();
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(text);
+    await user.click(within(alert).getByRole('button', { name: fr.drive.download }));
+    expect(api.issueDriveDownload).toHaveBeenCalledWith(FILE);
+  });
+
+  it('explains another refusal and lets retry', async () => {
+    openPage({
+      openDriveEditor: vi.fn(() => Promise.reject(new ApiError(503, '/problems/unavailable'))),
+    });
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(fr.problems.unavailable);
+    expect(within(alert).getByRole('button', { name: t.retry })).toBeTruthy();
+  });
+});
+
+describe('unsaved work', () => {
+  async function refused() {
+    fakeTimers();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = openPage();
+    const ed = await editor();
+    ed.load();
+    ed.say('Doc_ModifiedStatus', { Modified: true });
+    ed.say('Doc_ModifiedStatus', { Modified: false });
+    await confirmTimeout();
+    return { ...view, ...ed, user };
+  }
+  const unload = () => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  it('shows a lasting alert outside the frame, with a copy of the open document', async () => {
+    const { user, sent } = await refused();
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(t.unsaved);
+    expect(await axeViolations()).toEqual([]);
+    await user.click(within(alert).getByRole('button', { name: t.copy }));
+    expect(sent.at(-1)).toMatchObject({
+      MessageId: 'Action_Export',
+      Values: { Format: 'docx', Notify: true },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.getByRole('alert').textContent).toContain(t.unsaved);
+    expect(within(screen.getByRole('alert')).getByText(t.copyFailed)).toBeTruthy();
+  });
+
+  it('asks before leaving, keeps the frame meanwhile, and leaves only on request', async () => {
+    const { user, frame } = await refused();
+    await user.click(screen.getByRole('link', { name: t.back }));
+    await confirmTimeout();
+    const dialog = await screen.findByRole('dialog', { name: t.leaveTitle });
+    expect(frame.isConnected).toBe(true);
+    expect(within(dialog).getByRole('button', { name: t.copy })).toBeTruthy();
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: t.stay }));
+    await user.click(within(dialog).getByRole('button', { name: t.stay }));
+    expect(screen.queryByRole('dialog', { name: t.leaveTitle })).toBeNull();
+    expect(frame.isConnected).toBe(true);
+    await user.click(screen.getByRole('link', { name: t.back }));
+    await confirmTimeout();
+    await user.click(await screen.findByRole('button', { name: t.leave }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Projets' })).toBeTruthy();
+    expect(frame.isConnected).toBe(false);
+  });
+
+  it('warns before the tab closes, only while something is unsaved', async () => {
+    const { say } = await refused();
+    expect(unload()).toBe(true);
+    say('Doc_LastModifiedTime', { LastModifiedTime: '2026-12-13T10:00:09.000Z' });
+    expect(unload()).toBe(false);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('leaves an unmodified document without a question', async () => {
+    openPage();
+    const user = userEvent.setup();
+    const { load, say } = await editor();
+    load();
+    expect(unload()).toBe(false);
+    await user.click(screen.getByRole('link', { name: t.back }));
+    say('Action_Save_Resp', { success: false, result: 'unmodified' });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Projets' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('saves first, then leaves without a question once the text is stored', async () => {
+    openPage();
+    const user = userEvent.setup();
+    const { frame, load, say } = await editor();
+    load();
+    say('Doc_ModifiedStatus', { Modified: true });
+    await user.click(screen.getByRole('link', { name: t.back }));
+    expect(screen.getByText(t.saving)).toBeTruthy();
+    say('Action_Save_Resp', { success: true });
+    say('Doc_ModifiedStatus', { Modified: false });
+    expect(frame.isConnected).toBe(true);
+    say('Doc_LastModifiedTime', { LastModifiedTime: '2026-12-13T10:00:05.000Z' });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Projets' })).toBeTruthy();
+  });
+
+  it('leaves by itself when the text is stored while the question is asked', async () => {
+    const { user, say } = await refused();
+    await user.click(screen.getByRole('link', { name: t.back }));
+    await confirmTimeout();
+    await screen.findByRole('dialog', { name: t.leaveTitle });
+    say('Doc_LastModifiedTime', { LastModifiedTime: '2026-12-13T10:00:09.000Z' });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Projets' })).toBeTruthy();
+  });
+
+  it('stays, with the interruption told, when the document is reloaded during the save', async () => {
+    const { user, say, load, frame } = await refused();
+    await user.click(screen.getByRole('link', { name: t.back }));
+    load();
+    expect(await screen.findByText(t.interrupted)).toBeTruthy();
+    expect(frame.isConnected).toBe(true);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: t.leaveTitle })).toBeNull();
+    });
+    await user.click(screen.getByRole('link', { name: t.back }));
+    say('Action_Save_Resp', { success: false, result: 'unmodified' });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Projets' })).toBeTruthy();
+  });
+
+  it('keeps the editor on screen when the session of the app ends', async () => {
+    const { frame, expireSession } = await refused();
+    act(() => {
+      expireSession();
+    });
+    expect(frame.isConnected).toBe(true);
+    expect(screen.getByRole('alert').textContent).toContain(t.unsaved);
+  });
+
+  it('offers to reopen the file when the access has expired, after a question', async () => {
+    const { api, say, user } = await refused();
+    vi.mocked(api.openDriveEditor).mockRejectedValueOnce(new ApiError(404, '/problems/not-found'));
+    say('App_TokenExpired');
+    const alert = await screen.findByText(t.expired);
+    expect(alert).toBeTruthy();
+    expect(screen.getByRole('button', { name: t.copy })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: t.reopen }));
+    await user.click(await screen.findByRole('button', { name: t.leave }));
+    await waitFor(() => {
+      expect(posted).toHaveLength(2);
+    });
+    expect(screen.queryByText(t.expired)).toBeNull();
+  });
+
+  it('tells an interruption until it is read', async () => {
+    const { load, say, user } = await refused();
+    say('Doc_ModifiedStatus', { Modified: true });
+    load();
+    // Le premier refus reste dit tant que l'interruption ne le remplace pas.
+    const alert = await screen.findByText(t.interrupted);
+    expect(alert).toBeTruthy();
+    expect(screen.queryByRole('button', { name: t.copy })).toBeNull();
+    await user.click(screen.getByRole('button', { name: t.understood }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});

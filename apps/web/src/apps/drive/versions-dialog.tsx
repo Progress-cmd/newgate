@@ -56,6 +56,8 @@ function Versions({ node, onClose }: { node: DriveNode; onClose: () => void }) {
       startDownload(url);
     } catch (caught) {
       setError(caught);
+      // La version a pu disparaître entre-temps : ne plus la proposer.
+      await refresh();
     }
   };
 

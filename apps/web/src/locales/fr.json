@@ -104,7 +104,9 @@
     "recipients-refused": "Aucun destinataire n'a été accepté. Vérifiez les adresses : le message est resté dans les brouillons.",
     "draft-busy": "Ce brouillon est déjà en cours d'enregistrement ou d'envoi. Patientez un instant.",
     "draft-already-sent": "Ce message est sans doute déjà parti. Vérifiez le dossier Envoyés avant de le récrire.",
-    "file-in-use": "Ce fichier est ouvert dans l'éditeur. Fermez-le, puis réessayez."
+    "file-in-use": "Ce fichier est ouvert dans l'éditeur. Fermez-le, puis réessayez.",
+    "not-editable": "L'éditeur ne peut pas ouvrir ce fichier.",
+    "stale-session": "Le fichier a été modifié ailleurs depuis son ouverture. Rouvrez-le."
   },
   "drive": {
     "title": "Fichiers",
@@ -171,7 +173,8 @@
       "uploadFailed_one": "{{count}} fichier en échec.",
       "uploadFailed_other": "{{count}} fichiers en échec.",
       "skipped_one": "{{count}} fichier déjà présent n'a pas été envoyé.",
-      "skipped_other": "{{count}} fichiers déjà présents n'ont pas été envoyés."
+      "skipped_other": "{{count}} fichiers déjà présents n'ont pas été envoyés.",
+      "documentCreated": "« {{name}} » créé."
     },
     "quota": {
       "label": "Espace utilisé",
@@ -212,6 +215,43 @@
       "confirmText": "Le contenu actuel restera dans les versions.",
       "restored": "Version restaurée. Le contenu précédent reste dans les versions.",
       "close": "Fermer"
+    },
+    "office": {
+      "new": "Nouveau",
+      "document": "Document",
+      "spreadsheet": "Tableur",
+      "presentation": "Présentation",
+      "newTitle": {
+        "document": "Nouveau document",
+        "spreadsheet": "Nouveau tableur",
+        "presentation": "Nouvelle présentation"
+      },
+      "untitled": "Sans titre",
+      "back": "Retour",
+      "frame": "Éditeur : {{name}}",
+      "opening": "Ouverture de l'éditeur",
+      "saving": "Enregistrement…",
+      "notFound": "Fichier introuvable",
+      "notFoundText": "Ce fichier n'existe pas ou vous n'y avez pas accès.",
+      "tooLarge": "Ce fichier dépasse {{limit}} : l'éditeur ne peut pas l'ouvrir.",
+      "wrongFormat": "L'éditeur ouvre les fichiers DOCX, XLSX, PPTX, ODT, ODS et ODP. Celui-ci n'est pas dans l'un de ces formats.",
+      "wrongContent": "Le contenu de ce fichier ne correspond pas à son extension : l'éditeur ne peut pas l'ouvrir.",
+      "silent": "L'éditeur ne répond pas.",
+      "failed": "L'éditeur n'a pas pu ouvrir ce fichier.",
+      "retry": "Réessayer",
+      "unsaved": "Vos dernières modifications ne sont pas enregistrées.",
+      "unsavedHelp": "Téléchargez une copie avant de fermer, pour ne pas les perdre.",
+      "expired": "Votre accès à ce fichier dans l'éditeur a expiré ou a été retiré.",
+      "reopen": "Rouvrir le fichier",
+      "interrupted": "L'éditeur a été interrompu avant d'enregistrer vos dernières modifications. Relisez la fin de votre travail : elles ont pu disparaître.",
+      "understood": "J'ai compris",
+      "copy": "Télécharger ma copie",
+      "copyPreparing": "Préparation de la copie…",
+      "copyFailed": "L'éditeur n'a pas fourni la copie. Sélectionnez votre texte et copiez-le avant de fermer.",
+      "leaveTitle": "Quitter sans enregistrer ?",
+      "leaveText": "Vos dernières modifications ne sont pas enregistrées. Si vous quittez, elles seront perdues.",
+      "stay": "Rester dans l'éditeur",
+      "leave": "Quitter sans enregistrer"
     }
   },
   "boot": {

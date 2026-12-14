@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { ApiError, createApiClient } from './api.ts';
+import { type ApiClient, ApiError, createApiClient } from './api.ts';
 import type { Auth, AuthUser } from './auth.ts';
 
 const ME = {
@@ -49,6 +49,49 @@ function problem(status: number, slug: string): Response {
     'application/problem+json; charset=utf-8',
   );
 }
+
+describe('drive editor calls', () => {
+  const NODE = '01a25215-ba26-7e56-9b98-a8af7abc7009';
+  const call = async (response: Response, run: (api: ApiClient) => Promise<unknown>) => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(response));
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    const result = await run(api).catch((error: unknown) => error);
+    const [url, init] = fetch.mock.calls[0] ?? [];
+    return { result, url, method: init?.method, body: init?.body };
+  };
+
+  it('opens an edit session with a POST that carries nothing in its address', async () => {
+    const session = {
+      action: 'https://office.newgate.localhost/browser/abc/cool.html?WOPISrc=x',
+      accessToken: 'jeton',
+      accessTokenTtl: 1_797_000_000_000,
+    };
+    const { result, ...sent } = await call(json(200, session), (api) => api.openDriveEditor(NODE));
+    expect(result).toEqual(session);
+    expect(sent).toEqual({
+      url: `/api/v1/drive/nodes/${NODE}/edit`,
+      method: 'POST',
+      body: undefined,
+    });
+  });
+
+  it('refuses an editor address that is not https', async () => {
+    const session = { action: 'javascript:alert(1)', accessToken: 'jeton', accessTokenTtl: 1 };
+    const { result } = await call(json(200, session), (api) => api.openDriveEditor(NODE));
+    expect(result).toMatchObject({ type: '/problems/invalid-response' });
+  });
+
+  it('creates a blank document', async () => {
+    const { url, method, body } = await call(json(201, {}), (api) =>
+      api.createDriveDocument(NODE, 'spreadsheet', 'budget'),
+    );
+    expect([url, method, body]).toEqual([
+      `/api/v1/drive/nodes/${NODE}/documents`,
+      'POST',
+      JSON.stringify({ kind: 'spreadsheet', name: 'budget' }),
+    ]);
+  });
+});
 
 describe('api client', () => {
   it('runs zod without eval (strict CSP: no unsafe-eval)', () => {

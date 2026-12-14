@@ -14,6 +14,8 @@ const KNOWN = [
   'invalid-name',
   'name-taken',
   'file-in-use',
+  'not-editable',
+  'stale-session',
   'move-cycle',
   'depth-limit',
   'file-too-large',
