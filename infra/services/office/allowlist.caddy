@@ -28,6 +28,43 @@ handle @copy {
 	}
 }
 
+# Copier : Collabora rend le contenu copié d'une vue, désigné par une clé de 16 caractères tirée au
+# hasard. Avec un format, pour le presse-papiers du navigateur ; sans, pour coller dans un autre document.
+@copied {
+	method GET
+	vars_regexp {http.request.uri} `^/cool/clipboard\?WOPISrc=https?%3A%2F%2F[a-z0-9.-]+(%3A[0-9]{1,5})?%2Fwopi%2Ffiles%2F[0-9a-f-]{36}&ServerId=[0-9A-F]{1,8}&ViewId=[0-9]{1,6}&Tag=[0-9A-F]{16}(&MimeType=text/(html,text/plain|markdown);charset=utf-8)?$`
+	not header_regexp Content-Length [1-9]
+	not header Transfer-Encoding *
+}
+handle @copied {
+	request_body {
+		max_size 1
+	}
+	reverse_proxy {args[0]} {
+		header_down Cache-Control "no-store"
+		header_down X-Content-Type-Options "nosniff"
+		header_down Content-Security-Policy "default-src 'none'; sandbox"
+	}
+}
+
+# Coller un contenu venu d'ailleurs, et insérer une image du poste. Collabora garde le corps en mémoire
+# avant de vérifier la clé ou le jeton d'édition : la taille est bornée ici (MAX_INSERT_BYTES). Il refuse
+# une adresse à la place du fichier (mesuré), donc n'émet aucune demande.
+@inserted {
+	method POST
+	vars_regexp {http.request.uri} `(^/cool/clipboard\?WOPISrc=https?%3A%2F%2F[a-z0-9.-]+(%3A[0-9]{1,5})?%2Fwopi%2Ffiles%2F[0-9a-f-]{36}&ServerId=[0-9A-F]{1,8}&ViewId=[0-9]{1,6}&Tag=[0-9A-F]{16}|^/cool/https?%3A%2F%2F[a-z0-9.-]+(%3A[0-9]{1,5})?%2Fwopi%2Ffiles%2F[0-9a-f-]{36}/insertfile\?WOPISrc=https?%3A%2F%2F[a-z0-9.-]+(%3A[0-9]{1,5})?%2Fwopi%2Ffiles%2F[0-9a-f-]{36}&compat=/ws)$`
+}
+handle @inserted {
+	request_body {
+		max_size 20971520
+	}
+	reverse_proxy {args[0]} {
+		header_down Cache-Control "no-store"
+		header_down X-Content-Type-Options "nosniff"
+		header_down Content-Security-Policy "default-src 'none'; sandbox"
+	}
+}
+
 # cool/0x<hexa>/ est décodé où qu'il soit, avant le choix de la route ; /remote/static/ relaie vers un
 # autre serveur.
 @reinterpreted vars_regexp {http.request.uri} `(?i)(^[^?]*admin|/0x|/remote/)`
@@ -57,6 +94,19 @@ handle @stray_body {
 }
 handle @stray_chunked {
 	respond 404
+}
+
+# Aide et raccourcis clavier : une page sans script, que l'éditeur lit et affiche lui-même.
+@help {
+	method GET
+	vars_regexp {http.request.uri} `^/browser/[0-9a-f]+/cool-help\.html$`
+}
+handle @help {
+	reverse_proxy {args[0]} {
+		header_down Cache-Control "no-store"
+		header_down X-Content-Type-Options "nosniff"
+		header_down Content-Security-Policy "default-src 'none'; sandbox"
+	}
 }
 
 # Extension exigée : sous /browser/, un dernier segment comme fetch-settings-file ou upload-settings

@@ -272,6 +272,20 @@ http://127.0.0.1:9981 {
     expect(response.headers.get('x-content-type-options')).toBe('nosniff');
   });
 
+  it.each([
+    ['/cool/clipboard', 'GET'],
+    ['cool-help.html', 'GET'],
+  ])('never lets a browser run what it reads from %s', async (part, method) => {
+    const probe = officeProbes(version, origin).find(
+      (p) => p.method === method && p.path.includes(part) && [200, 400].includes(p.expect),
+    );
+    const { headers, status } = await get('editor', probe?.path ?? '');
+    expect(status).toBe(200);
+    expect(headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
+    expect(headers.get('x-content-type-options')).toBe('nosniff');
+    expect(headers.get('cache-control')).toBe('no-store');
+  });
+
   it('lets the editor reach no other site', async () => {
     const response = await get('editor', `/browser/${version}/cool.html`);
     const csp = response.headers.get('content-security-policy') ?? '';

@@ -85,13 +85,16 @@ export const DEV_OFFICE = {
   proofKeyFile: join(LOCAL_DIR, 'office', 'proof_key'),
 } as const;
 
+/** Plus grande image insérée, ou plus grand contenu collé (allowlist.caddy). */
+export const MAX_INSERT_BYTES = 20 * 1024 * 1024;
+
 export interface OfficeProbe {
   method: string;
   path: string;
   headers?: Record<string, string>;
   /** Taille du corps envoyé, en octets. */
   bodyBytes?: number;
-  /** 101 : ouverture de WebSocket acceptée par l'éditeur ; 400 : copie d'un document qu'il n'a pas ouvert. */
+  /** 101 : ouverture de WebSocket acceptée par l'éditeur ; 400 : copie, collage ou image pour un document qu'il n'a pas ouvert. */
   expect: 101 | 200 | 400 | 404 | 413;
 }
 
@@ -220,6 +223,24 @@ export function officeProbes(version: string, origin: string): OfficeProbe[] {
     `/cool/download/${copyId}`,
     `/cool/convert-to/download/${copyId}${copyQuery}`,
   ];
+  // Presse-papiers et image insérée : le document ouvert et sa clé, et rien d'autre.
+  const clipboard = `/cool/clipboard?WOPISrc=${encoded}&ServerId=A0B1C2D3&ViewId=4`;
+  const key = '&Tag=0123456789ABCDEF';
+  const copied = '&MimeType=text/html,text/plain;charset=utf-8';
+  const insert = `/cool/${encoded}/insertfile${copyQuery}`;
+  const uploads = [
+    `${clipboard}${key}&x=1`,
+    `${clipboard}${key}${copied}`,
+    `${clipboard}&Tag=0123`,
+    `${clipboard.replace('ServerId', 'RouteToken')}${key}`,
+    `${clipboard.replace('clipboard', 'clipboard/x')}${key}`,
+    `${insert}&x=1`,
+    `${insert}/../convert-to/pdf`,
+    `/cool/insertfile${copyQuery}`,
+    `/cool/${encoded}/renderfile${copyQuery}`,
+    `/cool/convert-to/insertfile${copyQuery}`,
+    `/cool/${encoded.replace('http', 'file')}/insertfile${copyQuery}`,
+  ];
   const open = websocketHeaders(origin);
   const ws = '/cool/ws?WOPISrc=http%3A%2F%2Finconnu%2Fwopi%2Ffiles%2Fx';
   return [
@@ -233,6 +254,23 @@ export function officeProbes(version: string, origin: string): OfficeProbe[] {
     { method: 'POST', path: `${copy}${copyQuery}`, expect: 404 },
     { method: 'GET', path: `${copy}${copyQuery}`, bodyBytes: 100, expect: 404 },
     { method: 'GET', path: `${copy}${copyQuery}`, expect: 400 },
+    ...uploads.map((path): OfficeProbe => ({ method: 'POST', path, bodyBytes: 100, expect: 404 })),
+    { method: 'GET', path: `${clipboard}${key}&MimeType=text/html`, expect: 404 },
+    { method: 'GET', path: `${clipboard}${key}${copied}`, bodyBytes: 100, expect: 404 },
+    { method: 'PUT', path: `${clipboard}${key}`, bodyBytes: 100, expect: 404 },
+    { method: 'GET', path: insert, expect: 404 },
+    { method: 'PUT', path: insert, bodyBytes: 100, expect: 404 },
+    { method: 'GET', path: `${clipboard}${key}${copied}`, expect: 400 },
+    { method: 'GET', path: `${clipboard}${key}`, expect: 400 },
+    ...[`${clipboard}${key}`, insert].flatMap((path): OfficeProbe[] => [
+      { method: 'POST', path, bodyBytes: 100, expect: 400 },
+      { method: 'POST', path, bodyBytes: MAX_INSERT_BYTES + 1, expect: 413 },
+    ]),
+    // Aide et raccourcis clavier : page sans script, lue par l'éditeur.
+    { method: 'GET', path: `${files}/cool-help.html`, expect: 200 },
+    { method: 'POST', path: `${files}/cool-help.html`, expect: 404 },
+    { method: 'GET', path: `${files}/x/cool-help.html`, expect: 404 },
+    { method: 'GET', path: `${files}/cool-help.html?x=1`, expect: 404 },
     { method: 'GET', path: page, expect: 200 },
     { method: 'GET', path: `${page}?lang=fr&WOPISrc=http%3A%2F%2Fcore%2Fwopi`, expect: 200 },
     { method: 'GET', path: `${files}/images/dark/lc_ok.svg`, expect: 200 },
