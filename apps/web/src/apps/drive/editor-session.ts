@@ -111,6 +111,9 @@ const isRefusal = (error: unknown) =>
 export const isTouchScreen = () =>
   typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(pointer: coarse)').matches;
 
+/** Aide de l'éditeur : entrées vers des sites extérieurs, ou vers des pages que la liste blanche ferme. */
+const HIDDEN_BUTTONS = ['forum', 'report-an-issue', 'latestupdates', 'feedback', 'server-audit'];
+
 const EXIT_BUTTON = 'newgate-bar';
 const EXIT_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 5h14M12 20V9M7 14l5-5 5 5" fill="none" stroke="#fff" stroke-width="2"/></svg>';
@@ -382,6 +385,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
       hint: options.labels.exit,
       insertBefore: 'save',
     });
+    for (const id of HIDDEN_BUTTONS) send('Hide_Button', { id });
     // Après une reconnexion, l'éditeur ne redit pas si le document est modifié (mesuré).
     modified = false;
     if (state.unsaved) recheck();

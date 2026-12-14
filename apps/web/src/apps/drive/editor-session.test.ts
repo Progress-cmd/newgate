@@ -572,6 +572,18 @@ describe('way out of the editor by keyboard', () => {
     });
   });
 
+  it('hides the help entries that open outside sites, or that the allow-list keeps closed', () => {
+    const { load, sent } = open();
+    load();
+    expect(sent.filter((m) => m.id === 'Hide_Button').map((m) => m.values.id)).toEqual([
+      'forum',
+      'report-an-issue',
+      'latestupdates',
+      'feedback',
+      'server-audit',
+    ]);
+  });
+
   it('adds a button to the toolbar of the editor, which calls the app back', () => {
     const { session, say, sent, load } = open();
     const onExit = vi.fn();
