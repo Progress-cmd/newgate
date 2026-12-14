@@ -65,7 +65,9 @@ Relevé avec Collabora CODE 26.04.6.2. Les essais sont dans `apps/web/e2e/office
 
 ### Ce qui surprend ou ne marche pas
 
-- **Présentations, « Nouveau » (onglet Accueil)** : depuis la diapositive de titre, la diapositive ajoutée affiche un titre et un texte à puces, mais le fichier la rattache à la disposition « Diapositive de titre ». Effet probable dans PowerPoint, non essayé : « Rétablir » la diapositive lui donne cette disposition. Contournement : la flèche à côté de « Nouveau », ou « Mises en page » dans le volet, pour choisir « Titre et contenu ».
+- **Présentations, « Nouveau » (onglet Accueil)** : depuis la diapositive de titre, la diapositive ajoutée affiche un titre et un texte à puces, mais le fichier la rattache à la disposition « Diapositive de titre ». Effet probable dans PowerPoint, non essayé : « Rétablir » la diapositive lui donne cette disposition. Contournement : la flèche à côté de « Nouveau », ou « Mises en page » dans le volet, pour choisir une autre disposition (effet dans le fichier non vérifié).
+- **Noms de fonctions** : ceux de la langue de l'interface, `=SOMME(…)` en français ; `=SUM(…)` y donne `#NOM ?`. Le fichier garde le nom international, qu'Excel traduit.
+- **Tout début d'ouverture** : les touches tapées dans la première demi-seconde sont perdues, et la visite guidée peut prendre le clavier pendant une frappe. Cela se voit à l'écran ; l'appli pose la question si une cellule est restée ouverte.
 - **Formule fausse** (`=1+*`) : l'éditeur ouvre une fenêtre de correction. Si l'onglet est fermé ou le document enregistré avant d'y répondre, cette cellule est perdue, et l'appli ne peut pas le savoir.
 - **Commentaires** : fermer l'onglet avec un commentaire neuf ouvert dans un texte pose la question. Pas avec une réponse, un commentaire en cours de modification, ni un commentaire de tableur ou de présentation.
 - **Après un arrêt brutal de l'éditeur** : le fichier garde son dernier enregistrement, mais s'ouvre en lecture seule jusqu'à l'échéance du verrou, 30 minutes au plus. Collabora n'affiche pas son message dans ce cas (mesuré) et n'en prévient pas l'appli.
