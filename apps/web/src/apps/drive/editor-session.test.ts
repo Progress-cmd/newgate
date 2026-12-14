@@ -711,6 +711,22 @@ describe('leaving', () => {
     expect(sent[0]?.values).toEqual({ Command: '.uno:AcceptFormula' });
   });
 
+  it('saves again when the editor judged the save before taking the cell, and once only', async () => {
+    const { session, say, load, modify, savedLocally, saves, stored } = open();
+    load();
+    say('Doc_PartChanged', { Part: 1, PartCount: 1, DocType: 'spreadsheet' });
+    const left = session.flush();
+    // Séquence mesurée : la cellule validée modifie le document, mais l'enregistrement était jugé.
+    modify();
+    say('Action_Save_Resp', { success: false, result: 'unmodified' });
+    expect(saves()).toHaveLength(2);
+    say('Action_Save_Resp', { success: false, result: 'unmodified' });
+    expect(saves()).toHaveLength(2);
+    savedLocally();
+    stored(4);
+    await expect(left).resolves.toBe(true);
+  });
+
   it('asks only once when leaving twice', () => {
     const { session, ids, load, modify } = open();
     load();

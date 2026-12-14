@@ -149,6 +149,8 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   let sought = false;
   /** Tout est enregistré, mais une saisie ouverte peut encore retenir la fermeture. */
   let finishing = false;
+  /** Second enregistrement déjà demandé pour cette fermeture. */
+  let savedTwice = false;
   let renewing = false;
   let tokenEnd = options.accessTokenTtl;
   /** Dernier renouvellement, à l'horloge de la page : elle ne suit pas l'heure du poste. */
@@ -339,6 +341,12 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     }
     if (values.result === 'unmodified') {
       if (!state.unsaved) finish();
+      else if (leaving !== null && modified && !savedTwice) {
+        // Jugé avant que la cellule validée ne modifie le document (mesuré).
+        savedTwice = true;
+        save({ terminateEdit: true });
+        expectStored();
+      }
       return;
     }
     // Enregistré chez Collabora seulement ; s'il n'avait pas encore signalé la modification, elle compte.
@@ -541,6 +549,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
         resolve = done;
       });
       leaving = { promise, resolve };
+      savedTwice = false;
       save({ terminateEdit: true, always: mustForce() });
       if (state.unsaved && state.alert === null) expectStored();
       else {
