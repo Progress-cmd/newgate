@@ -51,6 +51,7 @@ Relevé dans Chromium avec Collabora CODE 26.04.6.2, interface en français.
 
 | Refus | Réponse | Ce que voit la personne |
 |---|---|---|
-| Fichier modifié par une autre session, ou verrou d'un autre | 409 | « Le document n'a pas pu être enregistré, veuillez vérifier vos droits. » Collabora réessaie ; le texte est perdu à la fermeture |
+| Fichier modifié par une autre session | 428 | Le message de NewGate, en français ou en anglais ; le document reste ouvert |
+| Verrou d'un autre | 409 | « Le document n'a pas pu être enregistré, veuillez vérifier vos droits. » Si la date du fichier a changé, une fenêtre propose « Abandonner », qui efface le texte |
 | Quota ou taille dépassés | 413 | « L'enregistrement a échoué car le document est trop lourd ou dépasse l'espace de stockage restant. » Le document passe en lecture seule et reste téléchargeable |
 | Session expirée ou révoquée | 404 | Aucun message relevé ; l'éditeur envoie `App_TokenExpired` à l'appli, qui doit prévenir |

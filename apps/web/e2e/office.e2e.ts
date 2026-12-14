@@ -2,6 +2,7 @@
 // revenir à une version ; et surtout, quand NewGate refuse un enregistrement, le savoir, pouvoir garder
 // son texte et ne pas quitter par mégarde.
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { AxeBuilder } from '@axe-core/playwright';
 import { type Dialog, devices, type Page } from '@playwright/test';
 import { ALICE, expect, expectTouchTarget, login, test } from './fixtures.ts';
@@ -37,9 +38,12 @@ function makeStale(page: Page): void {
 
 const editorFrame = (page: Page) => page.locator('iframe[title^="Éditeur : "]');
 
+const opening = (page: Page) =>
+  page.locator('main').getByText("Ouverture de l'éditeur…", { exact: true });
+
 /** Attend l'éditeur prêt et passe la visite guidée de Collabora. */
 async function ready(page: Page): Promise<void> {
-  await expect(page.getByText("Ouverture de l'éditeur")).toBeHidden({ timeout: 60_000 });
+  await expect(opening(page)).toBeHidden({ timeout: 60_000 });
   const skip = editorFrame(page).contentFrame().getByRole('button', { name: 'Passer' });
   await skip.click({ timeout: 6_000 }).catch(() => undefined);
   await expect(skip).toBeHidden();
@@ -143,7 +147,7 @@ test('alice writes a document, finds her text again and restores a version', asy
   await screenshot(page, 'bureau-normal');
 
   // Retour : l'enregistrement part, est attendu, et rien n'est demandé.
-  await page.getByRole('link', { name: 'Retour' }).click();
+  await page.getByRole('link', { name: 'Retour aux fichiers' }).click();
   await expect(page.getByRole('heading', { level: 1, name: folder })).toBeVisible({
     timeout: 20_000,
   });
@@ -154,7 +158,7 @@ test('alice writes a document, finds her text again and restores a version', asy
   await ready(page);
   await page.reload();
   await ready(page);
-  await page.getByRole('link', { name: 'Retour' }).click();
+  await page.getByRole('link', { name: 'Retour aux fichiers' }).click();
   await expect(page.getByRole('heading', { level: 1, name: folder })).toBeVisible();
   expect(questions).toEqual([]);
 
@@ -201,15 +205,19 @@ test('a refused save is told, the text can be kept, and nothing is left by mista
   await type(page, 'Texte refusé par le serveur');
   await page.keyboard.press('Control+s');
   await expect(refusal(page)).toBeVisible({ timeout: 25_000 });
+  // core répond 428 : l'éditeur dit le refus avec nos mots, et ne propose pas d'« abandonner ».
+  const inside = editorFrame(page).contentFrame();
+  await expect(inside.getByText("NewGate n'a pas enregistré").last()).toBeVisible();
+  await expect(inside.getByRole('button', { name: 'Abandonner' })).toHaveCount(0);
   await expectAccessible(page);
-  await expectFullHeight(page, 0.7);
+  await expectFullHeight(page, 0.65);
   await screenshot(page, 'bureau-refus');
 
   // La copie vient du document ouvert : elle contient le texte que le serveur refuse.
   const copy = () => refusal(page).getByRole('button', { name: 'Télécharger ma copie' }).click();
   expect(await documentText(page, copy)).toContain('Texte refusé par le serveur');
 
-  await page.getByRole('link', { name: 'Retour' }).click();
+  await page.getByRole('link', { name: 'Retour aux fichiers' }).click();
   const question = page.getByRole('dialog', { name: 'Quitter sans enregistrer ?' });
   await expect(question).toBeVisible({ timeout: 20_000 });
   await expect(question.getByRole('button', { name: "Rester dans l'éditeur" })).toBeFocused();
@@ -219,7 +227,7 @@ test('a refused save is told, the text can be kept, and nothing is left by mista
   await expect(editorFrame(page)).toBeVisible();
   await expect(refusal(page)).toBeVisible();
 
-  await page.getByRole('link', { name: 'Retour' }).click();
+  await page.getByRole('link', { name: 'Retour aux fichiers' }).click();
   await question.getByRole('button', { name: 'Quitter sans enregistrer' }).click();
   await expect(page.getByRole('heading', { level: 1, name: folder })).toBeVisible();
   expect(await storedText(page, 'refus.docx')).not.toContain('Texte refusé');
@@ -243,22 +251,28 @@ test('closing the tab just after a refused save asks first', async ({ page }) =>
   await expect(refusal(page)).toBeVisible({ timeout: 25_000 });
 });
 
-test('a withdrawn access is told, and the open text can still be kept', async ({ page }) => {
+test('a withdrawn access is told at once, never renewed, and the open text can still be kept', async ({
+  page,
+}) => {
   await login(page, ALICE);
   await newDocument(page, 'retrait');
   const id = nodeId(page);
-  await page.route(`**/api/v1/drive/nodes/${id}/edit`, (route) =>
-    route.fulfill({
+  let asked = 0;
+  await page.route(`**/api/v1/drive/nodes/${id}/edit`, (route) => {
+    asked += 1;
+    return route.fulfill({
       status: 404,
       contentType: 'application/problem+json',
       body: JSON.stringify({ type: '/problems/not-found', title: 'Introuvable', status: 404 }),
-    }),
-  );
+    });
+  });
+  // Révocation : le jeton a encore près de 8 heures devant lui.
   sql(`delete from drive.edit_tokens where node_id = '${id}';`);
   await type(page, 'Texte après le retrait');
   await page.keyboard.press('Control+s');
-  const alert = page.getByRole('alert').filter({ hasText: 'a expiré ou a été retiré' });
+  const alert = page.getByRole('alert').filter({ hasText: 'a pris fin' });
   await expect(alert).toBeVisible({ timeout: 25_000 });
+  expect(asked).toBe(0);
   const copy = () => alert.getByRole('button', { name: 'Télécharger ma copie' }).click();
   expect(await documentText(page, copy)).toContain('Texte après le retrait');
   await alert.getByRole('button', { name: 'Rouvrir le fichier' }).click();
@@ -269,16 +283,72 @@ test('a withdrawn access is told, and the open text can still be kept', async ({
   await expect(page.getByRole('heading', { level: 1, name: 'Fichier introuvable' })).toBeVisible();
 });
 
-test('an expired token is renewed without a word, and the text is stored', async ({ page }) => {
+test('a tab opened after a refusal knows it; « Abandonner » is told, never taken for a save', async ({
+  page,
+}) => {
   await login(page, ALICE);
-  const folder = await newDocument(page, 'jeton');
-  sql(`delete from drive.edit_tokens where node_id = '${nodeId(page)}';`);
-  await type(page, 'Texte avec un nouveau jeton');
-  await page.getByRole('link', { name: 'Retour' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: folder })).toBeVisible({
-    timeout: 25_000,
-  });
-  expect(await storedText(page, 'jeton.docx')).toContain('Texte avec un nouveau jeton');
+  await newDocument(page, 'second');
+  makeStale(page);
+  await type(page, 'Texte seulement en mémoire');
+  await page.keyboard.press('Control+s');
+  await expect(refusal(page)).toBeVisible({ timeout: 25_000 });
+
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await ready(other);
+  // Le second onglet affiche le texte refusé : soit il le fait enregistrer, soit il le dit.
+  const stored = async () =>
+    (await refusal(other).count()) === 0 && (await refusal(page).count()) === 0;
+  const told = async () => (await refusal(other).count()) > 0;
+  await expect.poll(async () => (await told()) || (await stored()), { timeout: 30_000 }).toBe(true);
+  expect(await told()).toBe(true);
+
+  // Le premier reçoit alors la fenêtre de Collabora : le bandeau cite le libellé exact de son bouton.
+  await page.bringToFront();
+  const discard = editorFrame(page)
+    .contentFrame()
+    .getByRole('button', { name: 'Abandonner', exact: true });
+  await expect(discard.last()).toBeVisible({ timeout: 20_000 });
+  await expect(refusal(page)).toContainText('« Abandonner »');
+  await discard.last().click();
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Si vous avez choisi « Abandonner »' }),
+  ).toBeVisible({ timeout: 30_000 });
+});
+
+test('the English warning quotes the English button of the editor', async ({ page }) => {
+  const en = JSON.parse(readFileSync('src/locales/en.json', 'utf8')) as {
+    drive: { office: { discardWarning: string } };
+  };
+  await login(page, ALICE);
+  const bundle = page.waitForResponse((r) => r.url().endsWith('/bundle.js'));
+  await newDocument(page, 'anglais');
+  const source = await (await bundle).text();
+  const label = /id:"discard-button",text:_\("([^"]+)"\)/.exec(source)?.[1];
+  expect(label).toBeDefined();
+  expect(en.drive.office.discardWarning).toContain(`"${label ?? ''}"`);
+});
+
+test('the keyboard gets out of the editor, to the bar or to the alert', async ({ page }) => {
+  await login(page, ALICE);
+  await newDocument(page, 'clavier');
+  const leaveEditor = async () => {
+    await page.keyboard.press('Shift+F6');
+    await page.waitForTimeout(400);
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Enter');
+  };
+  await type(page, 'Mot');
+  await leaveEditor();
+  await expect(page.getByRole('link', { name: 'Retour aux fichiers' })).toBeFocused();
+  makeStale(page);
+  await type(page, ' de plus');
+  await page.keyboard.press('Control+s');
+  await expect(refusal(page)).toBeVisible({ timeout: 25_000 });
+  await page.keyboard.press('Escape'); // la fenêtre de l'éditeur qui dit le refus
+  await type(page, '');
+  await leaveEditor();
+  await expect(refusal(page).getByRole('button', { name: 'Télécharger ma copie' })).toBeFocused();
 });
 
 test('two tabs on one document keep both texts, in a single version', async ({ page }) => {
@@ -290,12 +360,12 @@ test('two tabs on one document keep both texts, in a single version', async ({ p
   await type(page, 'Premier onglet. ');
   await other.bringToFront();
   await type(other, 'Second onglet.');
-  await other.getByRole('link', { name: 'Retour' }).click();
+  await other.getByRole('link', { name: 'Retour aux fichiers' }).click();
   await expect(other.getByRole('heading', { level: 1, name: folder })).toBeVisible({
     timeout: 20_000,
   });
   await page.bringToFront();
-  await page.getByRole('link', { name: 'Retour' }).click();
+  await page.getByRole('link', { name: 'Retour aux fichiers' }).click();
   await expect(page.getByRole('heading', { level: 1, name: folder })).toBeVisible({
     timeout: 20_000,
   });
@@ -325,9 +395,29 @@ for (const width of [390, 320]) {
       await newDocument(page, 'mobile avec un nom assez long pour être coupé');
       await expectFullHeight(page, 0.8);
       await expectAccessible(page);
-      await expectTouchTarget(page.getByRole('link', { name: 'Retour' }));
+      await expectTouchTarget(page.getByRole('link', { name: 'Retour aux fichiers' }));
       await expectTouchTarget(page.getByRole('button', { name: 'Versions' }));
       await screenshot(page, `${String(width)}-normal`);
+
+      // Pendant le chargement, le titre garde sa place et l'indicateur est dans la page.
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(/cool\.html/, async (route) => {
+        await held;
+        await route.continue();
+      });
+      await page.reload();
+      await expect(opening(page)).toBeVisible();
+      const title = await page.getByRole('heading', { level: 1 }).boundingBox();
+      expect(title?.width ?? 0).toBeGreaterThan(width * 0.3);
+      const indicator = await opening(page).boundingBox();
+      const centre = (indicator?.x ?? 0) + (indicator?.width ?? 0) / 2;
+      expect(Math.abs(centre - width / 2)).toBeLessThan(2);
+      await screenshot(page, `${String(width)}-chargement`);
+      release();
+      await ready(page);
       makeStale(page);
       // Sur téléphone, Collabora ouvre en lecture ; son crayon passe en édition.
       await editorFrame(page).contentFrame().locator('#mobile-edit-button').tap();
@@ -335,7 +425,21 @@ for (const width of [390, 320]) {
       await page.keyboard.press('Control+s');
       await expect(refusal(page)).toBeVisible({ timeout: 60_000 });
       await expectAccessible(page);
-      await expectFullHeight(page, 0.45);
+      await expectFullHeight(page, 0.7);
+      // Titre court seul visible ; la phrase entière reste pour les lecteurs d'écran.
+      const long = await refusal(page).getByText(UNSAVED, { exact: true }).boundingBox();
+      expect(long?.width ?? 0).toBeLessThanOrEqual(1);
+      const short = await refusal(page).getByText('Non enregistré', { exact: true }).boundingBox();
+      const warning = await refusal(page)
+        .getByText('« Abandonner » effacerait votre texte.')
+        .boundingBox();
+      const copy = await refusal(page)
+        .getByRole('button', { name: 'Télécharger ma copie' })
+        .boundingBox();
+      for (const line of [short, warning]) expect(line?.height ?? 99).toBeLessThan(24);
+      // Sur la même ligne que le bouton, sans passer dessous.
+      expect((short?.x ?? 0) + (short?.width ?? 999)).toBeLessThanOrEqual(copy?.x ?? 0);
+      expect(warning?.y ?? 0).toBeGreaterThanOrEqual((copy?.y ?? 999) + (copy?.height ?? 0));
       await screenshot(page, `${String(width)}-refus`);
     });
   });

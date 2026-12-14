@@ -179,6 +179,7 @@ function Notice({
   text,
   short,
   warning,
+  warningShort,
   help,
   more,
   onFocusLost,
@@ -188,6 +189,7 @@ function Notice({
   /** Titre d'une ligne pour un petit écran. */
   short?: string;
   warning?: string | undefined;
+  warningShort?: string | undefined;
   help?: readonly string[];
   more?: ReactNode;
   /** Le message disparaît alors qu'il avait le focus. */
@@ -219,35 +221,44 @@ function Notice({
               {short}
             </p>
           )}
-          <p className={short === undefined ? '' : 'not-roomy:sr-only'}>{text}</p>
+          <p className={short === undefined ? '' : 'tight:sr-only'}>{text}</p>
         </div>
         <div className="flex flex-wrap gap-2">{children}</div>
-        {warning !== undefined && <p className="basis-full text-sm text-text">{warning}</p>}
+        {(warning !== undefined || folds) && (
+          <div className="flex basis-full flex-wrap items-center justify-between gap-x-3 text-sm text-text">
+            {warningShort !== undefined && (
+              <p aria-hidden="true" className="roomy:hidden">
+                {warningShort}
+              </p>
+            )}
+            <p className={warningShort === undefined ? '' : 'tight:sr-only'}>{warning}</p>
+            {folds && (
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-controls={foldId}
+                className="min-h-6 underline roomy:hidden"
+                onClick={() => {
+                  setOpen(!open);
+                }}
+              >
+                {t(open ? 'drive.office.less' : 'drive.office.more')}
+              </button>
+            )}
+          </div>
+        )}
         {folds && (
-          <>
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-controls={foldId}
-              className="min-h-6 text-sm text-text underline roomy:hidden"
-              onClick={() => {
-                setOpen(!open);
-              }}
-            >
-              {t(open ? 'drive.office.less' : 'drive.office.more')}
-            </button>
-            <div
-              id={foldId}
-              className={`${open ? 'flex' : 'hidden roomy:flex'} basis-full flex-wrap items-center justify-between gap-2 text-sm text-text`}
-            >
-              <div className="min-w-0 flex-[1_1_16rem]">
-                {help?.map((line) => (
-                  <p key={line}>{line}</p>
-                ))}
-              </div>
-              {more}
+          <div
+            id={foldId}
+            className={`${open ? 'flex' : 'hidden roomy:flex'} basis-full flex-wrap items-center justify-between gap-2 text-sm text-text`}
+          >
+            <div className="min-w-0 flex-[1_1_16rem]">
+              {help?.map((line) => (
+                <p key={line}>{line}</p>
+              ))}
             </div>
-          </>
+            {more}
+          </div>
         )}
       </div>
     </div>
@@ -278,7 +289,7 @@ function DownloadButton({ fileId, label }: { fileId: string; label: string }) {
 }
 
 /** Bouton d'un message : réduit sur un petit écran. */
-const COMPACT = 'not-roomy:px-2 not-roomy:py-1 not-roomy:text-sm';
+const COMPACT = 'tight:px-2 tight:py-1 tight:text-sm';
 
 /** Envoie le jeton dans le corps d'un formulaire, jamais dans une adresse ; rien n'en reste dans la page. */
 function postSession(session: EditSession, language: string, target: string): void {
@@ -473,6 +484,9 @@ function Editor({
           text={t('drive.office.unsaved')}
           short={t('drive.office.unsavedShort')}
           warning={copyProblem ?? t('drive.office.discardWarning')}
+          {...(copyProblem === undefined
+            ? { warningShort: t('drive.office.discardWarningShort') }
+            : {})}
           help={[t('drive.office.unsavedHelp'), t('drive.office.unsavedCause')]}
           more={
             <Button
