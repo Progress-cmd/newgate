@@ -45,6 +45,53 @@ Deux réglages propres au test :
 - le fichier s'appelle `test.wopitest`, extension que le validateur exige. Elle est injectée dans `core` de test ; la liste des formats ouverts ne change pas.
 - `PutUnlockedFile` enregistre d'abord un fichier de zéro octet. `core` ne l'admet que pour un format sans exigence ZIP, donc jamais pour les six formats ouverts (`docx`, `xlsx`, `pptx`, `odt`, `ods`, `odp`) : un enregistrement vide y est refusé (422), pour ne pas effacer un document.
 
+## Éditeur dans le navigateur
+
+Relevé avec Collabora CODE 26.04.6.2. Les essais sont dans `apps/web/e2e/office*.e2e.ts` (`pnpm e2e:office`). **À chaque changement d'image, tout ce tableau et les messages échangés avec l'appli sont à remesurer.**
+
+| Fonction | Chromium | Firefox | WebKit (Safari) | Téléphone (Android, iPhone), 390 px |
+|---|---|---|---|---|
+| DOCX : créer, taper, enregistrer, relire | oui | oui | oui | oui (Android) |
+| XLSX : texte, nombre, formule | oui | oui | oui | oui |
+| PPTX : taper un titre | oui | oui | oui | oui (Android) |
+| Copier et coller au clavier | oui | oui | oui | non essayé |
+| Copier d'un document à un autre, mise en forme gardée | oui | non essayé | non essayé | non essayé |
+| Insérer une image du poste | oui | oui | oui | non essayé |
+| Exporter en PDF (Fichier > Télécharger) | oui | oui | oui | non essayé |
+| Raccourcis clavier (onglet Aide) | oui | oui | oui | sans objet |
+| Thème sombre du système suivi | oui | non essayé | non essayé | non essayé |
+
+« WebKit » est le moteur de Safari fourni par Playwright, pas Safari lui-même. Rien n'a été essayé sur un vrai appareil Apple.
+
+### Ce qui surprend ou ne marche pas
+
+- **Présentations, « Nouveau » (onglet Accueil)** : depuis la diapositive de titre, la diapositive ajoutée affiche un titre et un texte à puces, mais le fichier la rattache à la disposition « Diapositive de titre ». Effet probable dans PowerPoint, non essayé : « Rétablir » la diapositive lui donne cette disposition. Contournement : la flèche à côté de « Nouveau », ou « Mises en page » dans le volet, pour choisir « Titre et contenu ».
+- **Formule fausse** (`=1+*`) : l'éditeur ouvre une fenêtre de correction. Si l'onglet est fermé ou le document enregistré avant d'y répondre, cette cellule est perdue, et l'appli ne peut pas le savoir.
+- **Commentaires** : fermer l'onglet avec un commentaire neuf ouvert dans un texte pose la question. Pas avec une réponse, un commentaire en cours de modification, ni un commentaire de tableur ou de présentation.
+- **Après un arrêt brutal de l'éditeur** : le fichier garde son dernier enregistrement, mais s'ouvre en lecture seule jusqu'à l'échéance du verrou, 30 minutes au plus. Collabora n'affiche pas son message dans ce cas (mesuré) et n'en prévient pas l'appli.
+- **Téléphone et tablette** : l'éditeur ouvre toujours en lecture. L'appli dit de toucher le crayon.
+- **Visite guidée** : proposée une fois par type de document et par navigateur. Aucun réglage du serveur ne l'enlève.
+- **Aide** : « Forum », « Signaler un problème », « Dernières mises à jour », « Envoyer des commentaires » et « Audit du serveur » sont masqués. Ces entrées ouvrent un site extérieur ou une page que la liste blanche ferme.
+- **Taille** : une image insérée ou un contenu collé ne dépasse pas 20 Mio.
+- **Safari** : un lien de téléchargement refusé par `core` donne un petit fichier d'erreur au lieu d'un message. Le document ouvert n'est pas touché. Le lien est demandé juste avant : le cas est rare.
+
+### Sortir de l'éditeur au clavier
+
+Le texte garde toutes les touches, Tab comprise. Maj+F6 va à la barre de l'éditeur, Maj+Tab mène au bouton « Revenir à la barre NewGate », Entrée l'active. Le focus va alors au bandeau s'il y en a un, sinon au lien « Retour ». Cette aide est lue par les lecteurs d'écran à l'entrée dans l'éditeur.
+
+### Pannes
+
+| Panne | Ce que voit la personne | Contenu |
+|---|---|---|
+| Espace plein | Message de l'éditeur et bandeau ; document en lecture seule ; « Télécharger ma copie » contient le texte | Dernier enregistrement intact |
+| Éditeur arrêté | « Le serveur a été déconnecté. », question à la fermeture, puis bandeau en moins d'une minute | Dernier enregistrement intact |
+| Enregistrement plus long que 10 s, « Retour » aussitôt | Question et bandeau ; l'enregistrement repart ensuite, parfois après une demi-minute | Rien de perdu si la personne reste |
+| Réseau coupé plus de 10 s pendant la frappe | Question à la fermeture, pas de bandeau | Tout est enregistré au retour du réseau |
+
+### Dans Microsoft Office
+
+Essai de Francis du 2026-12-14 : les trois modèles vierges s'ouvrent dans Word, Excel en ligne et PowerPoint 16 sans réparation signalée. PowerPoint montre trois dispositions ; les lignes d'Excel font 15 points. Restent à ouvrir des fichiers **enregistrés par l'éditeur**.
+
 ## Ce que montre Collabora quand `core` refuse un enregistrement
 
 Relevé dans Chromium avec Collabora CODE 26.04.6.2, interface en français.

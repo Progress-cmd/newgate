@@ -8,7 +8,7 @@ export default defineConfig({
   testDir: './e2e',
   testMatch: '**/*.e2e.ts',
   // L'éditeur Office a sa propre configuration (playwright.office.config.ts).
-  testIgnore: '**/office.e2e.ts',
+  testIgnore: '**/office*.e2e.ts',
   globalSetup: './e2e/global-setup.ts',
   // Un seul navigateur à la fois : les comptes de démonstration sont partagés.
   workers: 1,
@@ -28,7 +28,7 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
-      testIgnore: ['calendar.e2e.ts', 'office.e2e.ts'],
+      testIgnore: ['calendar.e2e.ts', 'office*.e2e.ts'],
     },
     {
       name: 'paris',

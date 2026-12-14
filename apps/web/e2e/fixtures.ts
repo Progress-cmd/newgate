@@ -24,6 +24,7 @@ export const BOB: DemoUser = {
 };
 
 export const APP = 'https://newgate.localhost';
+const OFFICE = 'https://office.newgate.localhost/';
 export const AUTH_HOST = 'auth.newgate.localhost';
 
 /**
@@ -34,14 +35,17 @@ export const test = base.extend<{ guard: undefined }>({
   guard: [
     async ({ page }, use) => {
       const problems: string[] = [];
-      await page.addInitScript(() => {
+      // La page de l'éditeur a sa propre CSP ; Firefox y signale des styles que Collabora pose lui-même.
+      await page.addInitScript((office) => {
+        if (globalThis.location.href.startsWith(office)) return;
         document.addEventListener('securitypolicyviolation', (event) => {
           console.error(
             `Content Security Policy violation: ${event.violatedDirective} ${event.blockedURI}`,
           );
         });
-      });
+      }, OFFICE);
       page.on('console', (message) => {
+        if (message.location().url.startsWith(OFFICE)) return;
         if (/content.security.policy/i.test(message.text())) problems.push(message.text());
       });
       page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));

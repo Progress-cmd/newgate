@@ -1,124 +1,25 @@
 // Parcours de l'éditeur Office (D-85 à D-87) avec le vrai Collabora : créer, taper, retrouver son texte,
 // revenir à une version ; et surtout, quand NewGate refuse un enregistrement, le savoir, pouvoir garder
 // son texte et ne pas quitter par mégarde.
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { AxeBuilder } from '@axe-core/playwright';
 import { type Dialog, devices, type Page } from '@playwright/test';
 import { ALICE, expect, expectTouchTarget, login, test } from './fixtures.ts';
-
-const UNSAVED = 'Vos dernières modifications ne sont pas enregistrées.';
-
-/** Base de dev : seul moyen de mettre une session d'édition dans un état que l'interface évite. */
-function sql(statement: string): void {
-  execFileSync(
-    'docker',
-    [
-      ...['exec', '-e', 'PGPASSWORD=dev-postgres-password', 'newgate-dev-postgres-1'],
-      ...['psql', '-h', '127.0.0.1', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', 'newgate'],
-      ...['-c', statement],
-    ],
-    { stdio: 'pipe' },
-  );
-}
-
-const nodeId = (page: Page) => {
-  const id = /\/drive\/edit\/([0-9a-f-]{36})$/.exec(page.url())?.[1];
-  if (id === undefined) throw new Error(`pas une page d'éditeur : ${page.url()}`);
-  return id;
-};
-
-/** Le contenu du fichier a changé sous la session d'édition : `core` refuse ses enregistrements (409). */
-function makeStale(page: Page): void {
-  const id = nodeId(page);
-  sql(`update drive.edit_tokens set written_blob_id = null, archived = true where node_id = '${id}';
-       update drive.edit_locks set archived = false where node_id = '${id}';
-       update drive.nodes set content_at = now() where node_id = '${id}';`);
-}
-
-const editorFrame = (page: Page) => page.locator('iframe[title^="Éditeur : "]');
-
-const opening = (page: Page) =>
-  page.locator('main').getByText("Ouverture de l'éditeur…", { exact: true });
-
-/** Attend l'éditeur prêt et passe la visite guidée de Collabora. */
-async function ready(page: Page): Promise<void> {
-  await expect(opening(page)).toBeHidden({ timeout: 60_000 });
-  const skip = editorFrame(page).contentFrame().getByRole('button', { name: 'Passer' });
-  await skip.click({ timeout: 6_000 }).catch(() => undefined);
-  await expect(skip).toBeHidden();
-}
-
-/** Nouveau document dans un dossier à soi. */
-async function newDocument(page: Page, name: string): Promise<string> {
-  await page.goto('/drive');
-  const folder = `office ${String(Date.now())}`;
-  await page.getByRole('button', { name: 'Nouveau dossier' }).click();
-  await page.getByRole('dialog').getByRole('textbox', { name: 'Nom' }).fill(folder);
-  await page.keyboard.press('Enter');
-  await page.getByRole('link', { name: folder, exact: true }).click();
-  await expect(page.getByRole('heading', { level: 1, name: folder })).toBeVisible();
-  await page.getByRole('button', { name: 'Nouveau', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Document' }).click();
-  const input = page
-    .getByRole('dialog', { name: 'Nouveau document' })
-    .getByRole('textbox', { name: 'Nom' });
-  await expect(input).toHaveValue('Sans titre');
-  await input.fill(name);
-  await input.press('Enter');
-  await expect(page.getByRole('heading', { level: 1, name: `${name}.docx` })).toBeVisible();
-  await ready(page);
-  return folder;
-}
-
-async function type(page: Page, text: string): Promise<void> {
-  const box = await editorFrame(page).boundingBox();
-  if (box === null) throw new Error('éditeur invisible');
-  await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.5);
-  await page.keyboard.press('Control+End');
-  await page.keyboard.type(text, { delay: 40 });
-}
-
-async function documentText(page: Page, click: () => Promise<void>): Promise<string> {
-  const downloading = page.waitForEvent('download');
-  await click();
-  const path = await (await downloading).path();
-  const xml = execFileSync('unzip', ['-p', path, 'word/document.xml'], { encoding: 'utf8' });
-  return xml.replace(/<[^>]+>/g, '');
-}
-
-async function storedText(page: Page, file: string): Promise<string> {
-  return documentText(page, async () => {
-    await page.getByRole('button', { name: `Actions pour ${file}`, exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Télécharger' }).click();
-  });
-}
-
-/** Aucune violation axe dans la page de NewGate ; l'intérieur de l'iframe est celui de Collabora. */
-async function expectAccessible(page: Page): Promise<void> {
-  const { violations } = await new AxeBuilder({ page })
-    .exclude('iframe')
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
-    .analyze();
-  expect(
-    violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join()}`),
-  ).toEqual([]);
-}
-
-/** L'éditeur occupe toute la largeur, et toute la hauteur entre la barre et le pied. */
-async function expectFullHeight(page: Page, share: number): Promise<void> {
-  const size = page.viewportSize() ?? { width: 0, height: 0 };
-  const box = await editorFrame(page).boundingBox();
-  expect(box?.width).toBe(size.width);
-  expect(box?.height ?? 0).toBeGreaterThan(size.height * share);
-  const overflow = await page.evaluate(() => {
-    const root = document.documentElement;
-    return [root.scrollWidth - root.clientWidth, root.scrollHeight - root.clientHeight];
-  });
-  expect(overflow).toEqual([0, 0]);
-}
-
-const refusal = (page: Page) => page.getByRole('alert').filter({ hasText: UNSAVED });
+import {
+  UNSAVED,
+  documentText,
+  editorFrame,
+  expectAccessible,
+  expectFullHeight,
+  makeStale,
+  newDocument,
+  nodeId,
+  opening,
+  ready,
+  refusal,
+  sql,
+  storedText,
+  type,
+} from './office-fixtures.ts';
 
 const screenshot = async (page: Page, name: string) => {
   const dir = process.env.E2E_SCREENSHOTS;
@@ -364,17 +265,22 @@ test('a tab opened after a refusal knows it; « Abandonner » is told, never tak
   ).toBeVisible({ timeout: 30_000 });
 });
 
-test('the English warning quotes the English button of the editor', async ({ page }) => {
+test('the English warnings quote the English buttons of the editor', async ({ page }) => {
   const en = JSON.parse(readFileSync('src/locales/en.json', 'utf8')) as {
-    drive: { office: { discardWarning: string } };
+    drive: { office: { discardWarning: string; overwriteHelp: string } };
   };
   await login(page, ALICE);
   const bundle = page.waitForResponse((r) => r.url().endsWith('/bundle.js'));
   await newDocument(page, 'anglais');
   const source = await (await bundle).text();
-  const label = /id:"discard-button",text:_\("([^"]+)"\)/.exec(source)?.[1];
-  expect(label).toBeDefined();
-  expect(en.drive.office.discardWarning).toContain(`"${label ?? ''}"`);
+  for (const [id, text] of [
+    ['discard', en.drive.office.discardWarning],
+    ['overwrite', en.drive.office.overwriteHelp],
+  ] as const) {
+    const label = new RegExp(`id:"${id}-button",text:_\\("([^"]+)"\\)`).exec(source)?.[1];
+    expect(label).toBeDefined();
+    expect(text).toContain(`"${label ?? ''}"`);
+  }
 });
 
 test('the keyboard gets out of the editor, to the bar or to the alert', async ({ page }) => {
