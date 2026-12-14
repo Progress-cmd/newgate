@@ -10,7 +10,6 @@ import {
   NotEditableError,
   NotFoundError,
   QuotaExceededError,
-  StaleSessionError,
   TooManyUploadsError,
   UploadNotPendingError,
   UploadSizeMismatchError,
@@ -48,9 +47,6 @@ export function toProblem(error: unknown): unknown {
   }
   if (error instanceof NotEditableError) {
     return problem(422, 'not-editable', 'Fichier non modifiable dans l’éditeur');
-  }
-  if (error instanceof StaleSessionError) {
-    return problem(409, 'stale-session', 'Fichier modifié par une autre session');
   }
   if (error instanceof OfficeDiscoveryError) {
     return problem(503, 'unavailable', 'Éditeur injoignable');

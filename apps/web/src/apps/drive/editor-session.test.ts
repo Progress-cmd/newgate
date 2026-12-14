@@ -396,6 +396,21 @@ describe('another tab on the same document', () => {
     vi.advanceTimersByTime(CONFIRM_MS);
   };
 
+  it('remembers that the new attempt failed, until a save succeeds', () => {
+    const tab = open();
+    tab.load();
+    refuse(tab);
+    expect(tab.session.getState().retryFailed).toBe(false);
+    tab.session.retrySave();
+    vi.advanceTimersByTime(CONFIRM_MS);
+    expect(tab.session.getState()).toMatchObject({ saving: false, retryFailed: true });
+    tab.session.retrySave();
+    tab.say('Action_Save_Resp', { success: false, result: 'failed' });
+    expect(tab.session.getState()).toMatchObject({ saving: false, retryFailed: true });
+    tab.stored(9);
+    expect(tab.session.getState()).toMatchObject({ alert: null, retryFailed: false });
+  });
+
   it('tells a tab opened after a refusal that the text it shows is not stored', () => {
     const fileId = 'partagé';
     const first = open({ fileId });
@@ -453,6 +468,48 @@ describe('another tab on the same document', () => {
     const { session, load } = open();
     load();
     expect(session.getState().phase).toBe('ready');
+  });
+});
+
+describe('browser that refuses its means', () => {
+  const refuse = () => {
+    throw new DOMException('refusé', 'SecurityError');
+  };
+  const expectTold = (tab: ReturnType<typeof open>) => {
+    tab.modify();
+    expect(tab.session.getState().unsaved).toBe(true);
+    vi.advanceTimersByTime(PROBE_MS);
+    expect(tab.saves()).toEqual([SOFT]);
+    vi.advanceTimersByTime(CONFIRM_MS);
+    expect(tab.session.getState()).toMatchObject({ unsaved: true, alert: 'unsaved' });
+  };
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('still tells an unsaved text when the storage is refused', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(refuse);
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(refuse);
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(refuse);
+    const tab = open();
+    tab.load();
+    expectTold(tab);
+  });
+
+  it('still tells it when the storage stops working later', () => {
+    const tab = open();
+    tab.load();
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(refuse);
+    expectTold(tab);
+  });
+
+  it('still tells it when the channel between tabs is refused', () => {
+    vi.stubGlobal('BroadcastChannel', function () {
+      refuse();
+    });
+    const tab = open();
+    tab.load();
+    expectTold(tab);
   });
 });
 
@@ -631,6 +688,25 @@ describe('token refused by the server', () => {
     say('App_TokenExpired');
     expect(session.getState().alert).toBe('expired');
     expect(renewToken).not.toHaveBeenCalled();
+  });
+
+  it('never asks twice within an hour, even with a clock far ahead', async () => {
+    // Horloge du poste en avance : tout jeton y paraît déjà expiré.
+    const { session, say, load, renewToken } = open({
+      expiresIn: -HOUR,
+      renew: () => Promise.resolve({ accessToken: 'jeton-2', accessTokenTtl: Date.now() - HOUR }),
+    });
+    load();
+    say('App_TokenExpired');
+    await vi.advanceTimersByTimeAsync(HOUR);
+    say('App_TokenExpired');
+    await vi.advanceTimersByTimeAsync(HOUR - 1);
+    expect(renewToken).toHaveBeenCalledTimes(2);
+    expect(session.getState().alert).toBeNull();
+    say('App_TokenExpired');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renewToken).toHaveBeenCalledTimes(2);
+    expect(session.getState().alert).toBe('expired');
   });
 
   it('says that the access is gone when the server refuses a new one', async () => {

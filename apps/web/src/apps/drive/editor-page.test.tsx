@@ -428,7 +428,7 @@ describe('unsaved work', () => {
     expect(screen.getByRole('status').textContent).toBe(t.saving);
     await confirmTimeout();
     await waitFor(() => {
-      expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe(t.unsaved);
+      expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe(t.retryFailed);
     });
     await user.click(screen.getByRole('button', { name: t.retrySave }));
     say('Doc_LastModifiedTime', { LastModifiedTime: '2026-12-13T10:00:09.000Z' });
@@ -436,6 +436,65 @@ describe('unsaved work', () => {
     await waitFor(() => {
       expect(document.activeElement?.tagName).toBe('IFRAME');
     });
+  });
+
+  it('gives a way forward when the new attempt fails: the copy, then the file opened again', async () => {
+    const { user } = await refused();
+    expect(screen.queryByRole('button', { name: t.reopen })).toBeNull();
+    await user.click(screen.getByRole('button', { name: t.retrySave }));
+    await confirmTimeout();
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain(t.retryFailed);
+    expect(alert.textContent).not.toContain(t.unsavedHelp);
+    // Le quota a pu être libéré entre-temps.
+    expect(within(alert).getByRole('button', { name: t.retrySave })).toBeTruthy();
+    await user.click(within(alert).getByRole('button', { name: t.reopen }));
+    expect(posted).toHaveLength(1);
+    await user.click(await screen.findByRole('button', { name: t.leave }));
+    await waitFor(() => {
+      expect(posted).toHaveLength(2);
+    });
+  });
+
+  it('shows that a button is busy', async () => {
+    const { user } = await refused();
+    for (const name of [t.copy, t.retrySave]) {
+      const button = screen.getByRole('button', { name });
+      expect(button.className).toContain('aria-disabled:opacity-60');
+      await user.click(button);
+      expect(button.getAttribute('aria-disabled')).toBe('true');
+    }
+  });
+
+  it('gives the editor and its frame the words of the app, with the name of the product', async () => {
+    openPage();
+    const { frame, load, sent } = await editor();
+    load();
+    const words = sent.find((m) => m.MessageId === 'Error_Messages')?.Values.list;
+    expect(words).toEqual([
+      { type: 'saveprecondition', msg: t.refused.replace('{{product}}', 'NewGate') },
+    ]);
+    expect(t.refused).toContain('{{product}}');
+    const button = sent.find((m) => m.MessageId === 'Insert_Button')?.Values.label;
+    const help = document.getElementById(frame.getAttribute('aria-describedby') ?? '');
+    expect(help?.textContent).toBe(
+      `Pour sortir de l'éditeur au clavier : Maj+F6, puis Maj+Tab jusqu'au bouton « ${String(button)} », puis Entrée.`,
+    );
+  });
+
+  it('keeps the notice of an interruption short on a small screen, and announces it in full', async () => {
+    const { load, user } = await refused();
+    load();
+    const full = await screen.findByText(t.interrupted);
+    const alert = full.closest<HTMLElement>('[role="alert"]');
+    if (alert === null) throw new Error('avis sans annonce');
+    expect(full.className).toContain('tight:sr-only');
+    expect(within(alert).getByText(t.interruptedShort).getAttribute('aria-hidden')).toBe('true');
+    const more = within(alert).getByRole('button', { name: t.more });
+    expect(document.getElementById(more.getAttribute('aria-controls') ?? '')).toBe(full);
+    await user.click(more);
+    expect(full.className).not.toContain('sr-only');
+    expect(within(alert).queryByText(t.interruptedShort)).toBeNull();
   });
 
   it('does not take the focus from elsewhere when the alert goes away by itself', async () => {

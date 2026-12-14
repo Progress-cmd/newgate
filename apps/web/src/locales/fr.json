@@ -105,8 +105,7 @@
     "draft-busy": "Ce brouillon est déjà en cours d'enregistrement ou d'envoi. Patientez un instant.",
     "draft-already-sent": "Ce message est sans doute déjà parti. Vérifiez le dossier Envoyés avant de le récrire.",
     "file-in-use": "Ce fichier est encore ouvert dans l'éditeur, par vous ou par une autre personne. Patientez quelques secondes, ou demandez de le fermer, puis réessayez.",
-    "not-editable": "L'éditeur ne peut pas ouvrir ce fichier.",
-    "stale-session": "Le fichier a été modifié ailleurs depuis son ouverture. Rouvrez-le."
+    "not-editable": "L'éditeur ne peut pas ouvrir ce fichier."
   },
   "drive": {
     "title": "Fichiers",
@@ -244,6 +243,7 @@
       "expired": "Votre accès à ce fichier a pris fin : il a expiré ou vous a été retiré.",
       "reopen": "Rouvrir le fichier",
       "interrupted": "L'éditeur a relu le document avant l'enregistrement de vos dernières modifications. Si vous avez choisi « Abandonner », elles sont effacées ; sinon, vérifiez la fin de votre travail : elles ont pu disparaître.",
+      "interruptedShort": "Texte peut-être perdu",
       "understood": "J'ai compris",
       "copy": "Télécharger ma copie",
       "copyPreparing": "Préparation de la copie…",
@@ -257,11 +257,13 @@
       "unsavedShort": "Non enregistré",
       "unsavedCause": "Cela arrive quand votre espace est plein ou que le fichier a été modifié ailleurs.",
       "discardWarning": "Si l'éditeur propose « Abandonner », ne le choisissez pas : votre texte serait effacé.",
-      "discardWarningShort": "« Abandonner » effacerait votre texte.",
+      "discardWarningShort": "Si l'éditeur propose « Abandonner », ne le choisissez pas.",
       "more": "Plus d'aide",
       "less": "Moins d'aide",
       "retrySave": "Réessayer l'enregistrement",
-      "refused": "NewGate n'a pas enregistré vos dernières modifications. Votre texte reste ouvert : utilisez le bandeau au-dessus de l'éditeur.",
+      "retryFailed": "L'enregistrement a de nouveau échoué. Téléchargez votre copie, puis rouvrez le fichier pour reprendre votre travail.",
+      "keyboardHelp": "Pour sortir de l'éditeur au clavier : Maj+F6, puis Maj+Tab jusqu'au bouton « {{label}} », puis Entrée.",
+      "refused": "{{product}} n'a pas enregistré vos dernières modifications. Votre texte reste ouvert : utilisez le bandeau au-dessus de l'éditeur.",
       "exit": "Revenir à la barre {{product}}"
     }
   },

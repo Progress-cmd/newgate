@@ -105,8 +105,7 @@
     "draft-busy": "This draft is already being saved or sent. Wait a moment.",
     "draft-already-sent": "This message has probably been sent already. Check the Sent folder before writing it again.",
     "file-in-use": "This file is still open in the editor, by you or someone else. Wait a few seconds, or ask for it to be closed, then try again.",
-    "not-editable": "The editor cannot open this file.",
-    "stale-session": "The file has been changed elsewhere since you opened it. Reopen it."
+    "not-editable": "The editor cannot open this file."
   },
   "drive": {
     "title": "Files",
@@ -244,6 +243,7 @@
       "expired": "Your access to this file has ended: it expired or was withdrawn.",
       "reopen": "Reopen the file",
       "interrupted": "The editor read the document again before your latest changes were saved. If you chose \"Discard\", they are erased. Otherwise, check the end of your work: those changes may be lost.",
+      "interruptedShort": "Text may be lost",
       "understood": "Got it",
       "copy": "Download my copy",
       "copyPreparing": "Preparing the copy…",
@@ -257,11 +257,13 @@
       "unsavedShort": "Not saved",
       "unsavedCause": "This happens when your space is full or the file was changed elsewhere.",
       "discardWarning": "If the editor offers \"Discard\", do not choose it: your text would be erased.",
-      "discardWarningShort": "\"Discard\" would erase your text.",
+      "discardWarningShort": "If the editor offers \"Discard\", do not choose it.",
       "more": "More help",
       "less": "Less help",
       "retrySave": "Try saving again",
-      "refused": "NewGate did not save your latest changes. Your text is still open: use the banner above the editor.",
+      "retryFailed": "Saving failed again. Download your copy, then reopen the file to continue.",
+      "keyboardHelp": "To leave the editor with the keyboard: Shift+F6, then Shift+Tab to the \"{{label}}\" button, then Enter.",
+      "refused": "{{product}} did not save your latest changes. Your text is still open: use the banner above the editor.",
       "exit": "Back to the {{product}} bar"
     }
   },

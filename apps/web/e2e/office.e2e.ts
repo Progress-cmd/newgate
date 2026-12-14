@@ -217,6 +217,17 @@ test('a refused save is told, the text can be kept, and nothing is left by mista
   const copy = () => refusal(page).getByRole('button', { name: 'Télécharger ma copie' }).click();
   expect(await documentText(page, copy)).toContain('Texte refusé par le serveur');
 
+  // Un nouvel essai échoue aussi : le bandeau donne alors la suite, sans quitter la page sans question.
+  await refusal(page).getByRole('button', { name: "Réessayer l'enregistrement" }).click();
+  await expect(refusal(page)).toContainText('a de nouveau échoué', { timeout: 20_000 });
+  await expectAccessible(page);
+  await screenshot(page, 'bureau-refus-nouvel-echec');
+  await refusal(page).getByRole('button', { name: 'Rouvrir le fichier' }).click();
+  const reopening = page.getByRole('dialog', { name: 'Quitter sans enregistrer ?' });
+  await expect(reopening).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(reopening).toBeHidden();
+
   await page.getByRole('link', { name: 'Retour aux fichiers' }).click();
   const question = page.getByRole('dialog', { name: 'Quitter sans enregistrer ?' });
   await expect(question).toBeVisible({ timeout: 20_000 });
@@ -231,6 +242,43 @@ test('a refused save is told, the text can be kept, and nothing is left by mista
   await question.getByRole('button', { name: 'Quitter sans enregistrer' }).click();
   await expect(page.getByRole('heading', { level: 1, name: folder })).toBeVisible();
   expect(await storedText(page, 'refus.docx')).not.toContain('Texte refusé');
+});
+
+test('a file opened again after two refusals gets the text back, and keeps the other content', async ({
+  page,
+}) => {
+  await login(page, ALICE);
+  await newDocument(page, 'rouvert');
+  makeStale(page);
+  await type(page, 'Texte repris');
+  await page.keyboard.press('Control+s');
+  await expect(refusal(page)).toBeVisible({ timeout: 25_000 });
+  await refusal(page).getByRole('button', { name: "Réessayer l'enregistrement" }).click();
+  await refusal(page)
+    .getByRole('button', { name: 'Rouvrir le fichier' })
+    .click({ timeout: 20_000 });
+  await page.getByRole('button', { name: 'Quitter sans enregistrer' }).click();
+  await ready(page);
+  // Collabora a gardé le texte en mémoire et demande quoi en faire. Avec la nouvelle session,
+  // « Écraser » l'enregistre, et l'ancien contenu devient une version.
+  const overwrite = editorFrame(page)
+    .contentFrame()
+    .getByRole('button', { name: 'Écraser', exact: true });
+  await overwrite.last().click({ timeout: 30_000 });
+  await expect(refusal(page)).toBeHidden();
+  await page.getByRole('link', { name: 'Retour aux fichiers' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: /^office / })).toBeVisible({
+    timeout: 20_000,
+  });
+  expect(await storedText(page, 'rouvert.docx')).toContain('Texte repris');
+  await page.getByRole('button', { name: 'Actions pour rouvert.docx', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Versions' }).click();
+  await expect(
+    page
+      .getByRole('dialog')
+      .getByRole('button', { name: /^Restaurer/ })
+      .first(),
+  ).toBeVisible();
 });
 
 test('closing the tab just after a refused save asks first', async ({ page }) => {
@@ -431,16 +479,49 @@ for (const width of [390, 320]) {
       expect(long?.width ?? 0).toBeLessThanOrEqual(1);
       const short = await refusal(page).getByText('Non enregistré', { exact: true }).boundingBox();
       const warning = await refusal(page)
-        .getByText('« Abandonner » effacerait votre texte.')
+        .getByText("Si l'éditeur propose « Abandonner », ne le choisissez pas.", { exact: true })
         .boundingBox();
       const copy = await refusal(page)
         .getByRole('button', { name: 'Télécharger ma copie' })
         .boundingBox();
-      for (const line of [short, warning]) expect(line?.height ?? 99).toBeLessThan(24);
+      expect(short?.height ?? 99).toBeLessThan(24);
+      // Deux lignes au plus.
+      expect(warning?.height ?? 99).toBeLessThan(48);
       // Sur la même ligne que le bouton, sans passer dessous.
       expect((short?.x ?? 0) + (short?.width ?? 999)).toBeLessThanOrEqual(copy?.x ?? 0);
       expect(warning?.y ?? 0).toBeGreaterThanOrEqual((copy?.y ?? 999) + (copy?.height ?? 0));
       await screenshot(page, `${String(width)}-refus`);
+
+      await refusal(page).getByRole('button', { name: "Plus d'aide" }).tap();
+      await refusal(page).getByRole('button', { name: "Réessayer l'enregistrement" }).tap();
+      await expect(refusal(page)).toContainText('a de nouveau échoué', { timeout: 20_000 });
+      await expectAccessible(page);
+      await screenshot(page, `${String(width)}-refus-nouvel-echec`);
+      await refusal(page).getByRole('button', { name: "Moins d'aide" }).tap();
+
+      // L'éditeur perd sa session : l'avis tient sur une ligne, et la phrase entière se déplie.
+      const url =
+        page
+          .frames()
+          .find((f) => f.url().includes('cool.html'))
+          ?.url() ?? '';
+      await editorFrame(page).evaluate((frame: HTMLIFrameElement, origin) => {
+        const data = JSON.stringify({
+          MessageId: 'Session_Closed',
+          Values: { Reason: 'OwnerTermination' },
+        });
+        const source = frame.contentWindow;
+        globalThis.dispatchEvent(new MessageEvent('message', { data, origin, source }));
+      }, new URL(url).origin);
+      const lost = page.getByRole('alert').filter({ hasText: 'elles ont pu disparaître' });
+      const heading = await lost.getByText('Texte peut-être perdu', { exact: true }).boundingBox();
+      expect(heading?.height ?? 99).toBeLessThan(24);
+      await expectAccessible(page);
+      await screenshot(page, `${String(width)}-interrompu`);
+      await lost.getByRole('button', { name: "Plus d'aide" }).tap();
+      const told = await lost.getByText('elles ont pu disparaître').boundingBox();
+      expect(told?.width ?? 0).toBeGreaterThan(width * 0.8);
+      await screenshot(page, `${String(width)}-interrompu-aide`);
     });
   });
 }

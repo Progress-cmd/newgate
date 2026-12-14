@@ -24,6 +24,11 @@ export const SETTLED_MS = 3_000;
  * la révocation.
  */
 export const EXPIRY_MARGIN_MS = 5 * 60_000;
+/**
+ * Écart minimal entre deux renouvellements. L'échéance se compare à l'heure du poste : très en avance,
+ * elle ferait passer tout jeton retiré pour un jeton expiré.
+ */
+export const RENEWAL_GAP_MS = 60 * 60_000;
 /** Délai pour préparer une copie. */
 export const COPY_MS = 20_000;
 
@@ -39,6 +44,8 @@ export interface EditorState {
   interrupted: boolean;
   /** Nouvel essai d'enregistrement demandé par l'utilisateur. */
   saving: boolean;
+  /** Ce nouvel essai a échoué, et rien n'a été enregistré depuis. */
+  retryFailed: boolean;
   copy: 'idle' | 'preparing' | 'failed';
 }
 
@@ -104,6 +111,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     alert: null,
     interrupted: false,
     saving: false,
+    retryFailed: false,
     copy: 'idle',
   };
   const listeners = new Set<() => void>();
@@ -118,14 +126,16 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   let lastStored: number | null = null;
   let renewing = false;
   let tokenEnd = options.accessTokenTtl;
+  /** Dernier renouvellement, à l'horloge de la page : elle ne suit pas l'heure du poste. */
+  let renewedAt = -Infinity;
   let exit: () => void = () => undefined;
   let peers: EditorPeers | null = null;
   let leaving: { promise: Promise<boolean>; resolve: (saved: boolean) => void } | null = null;
 
   function set(patch: Partial<EditorState>): void {
-    if (patch.unsaved !== undefined) peers?.remember(patch.unsaved);
     state = { ...state, ...patch };
     for (const listener of listeners) listener();
+    if (patch.unsaved !== undefined) peers?.remember(patch.unsaved);
   }
 
   function cancel(name: string): void {
@@ -175,13 +185,15 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     if (first && state.unsaved) peers?.refused();
   }
 
+  function onRefused(): void {
+    cancel('confirm');
+    set({ saving: false, retryFailed: state.retryFailed || state.saving });
+    raise('unsaved');
+    settle(false);
+  }
+
   function expectStored(): void {
-    if (timers.has('confirm')) return;
-    after('confirm', CONFIRM_MS, () => {
-      raise('unsaved');
-      set({ saving: false });
-      settle(false);
-    });
+    if (!timers.has('confirm')) after('confirm', CONFIRM_MS, onRefused);
   }
 
   function probe(): void {
@@ -226,7 +238,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     awaiting = false;
     // Un accès retiré le reste, même si un autre onglet a pu enregistrer.
     const alert = state.alert === 'expired' ? state.alert : null;
-    set({ unsaved: modified, alert, saving: false });
+    set({ unsaved: modified, alert, saving: false, retryFailed: false });
     if (!modified) settle(true);
     else if (leaving !== null) {
       save({ terminateEdit: true });
@@ -254,17 +266,13 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     // Enregistré chez Collabora seulement ; s'il n'avait pas encore signalé la modification, elle compte.
     if (!state.unsaved) set({ unsaved: true });
     if (values.success === true) expectStored();
-    else {
-      cancel('confirm');
-      set({ saving: false });
-      raise('unsaved');
-      settle(false);
-    }
+    else onRefused();
   }
 
   /**
-   * L'éditeur relit le document : arrêt, relance, ou « Abandonner ». Le texte non enregistré n'y est
-   * sans doute plus. Sa date peut être plus récente sans rien prouver : le fichier a changé ailleurs.
+   * Nouvelle session dans l'éditeur : ouverture, relance, arrêt, ou « Abandonner ». Le document n'a pas
+   * forcément été relu ; un texte non enregistré peut y être encore, ou avoir disparu. La date qui suit
+   * peut être plus récente sans rien prouver : le fichier a changé ailleurs.
    */
   function onFrameReady(): void {
     send('Host_PostmessageReady');
@@ -335,7 +343,8 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
 
   async function renew(): Promise<void> {
     if (renewing) return;
-    if (Date.now() < tokenEnd - EXPIRY_MARGIN_MS) {
+    const early = Date.now() < tokenEnd - EXPIRY_MARGIN_MS;
+    if (early || performance.now() - renewedAt < RENEWAL_GAP_MS) {
       raise('expired');
       settle(false);
       return;
@@ -344,6 +353,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     try {
       const { accessToken, accessTokenTtl } = await options.renewToken();
       tokenEnd = accessTokenTtl;
+      renewedAt = performance.now();
       send('Reset_Access_Token', { token: accessToken, ttl: String(accessTokenTtl) });
       // L'enregistrement en attente repart avec le nouveau jeton.
       cancel('confirm');

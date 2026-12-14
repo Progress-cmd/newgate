@@ -173,7 +173,8 @@ function EditorLayout({
 
 /**
  * Message d'erreur et ce qu'on peut y faire. `help` et `more` se replient sur un petit écran, où
- * l'éditeur doit garder sa place ; `warning` reste toujours visible.
+ * l'éditeur doit garder sa place ; `warning` reste toujours visible. Sans eux, c'est `text` qui se
+ * déplie à la place de `short`.
  */
 function Notice({
   text,
@@ -209,30 +210,41 @@ function Notice({
     };
   }, []);
   const folds = help !== undefined || more !== undefined;
+  const textFolds = short !== undefined && !folds;
+  const unfolded = textFolds && open;
   return (
     <div ref={box} data-editor-notice="" className="p-1 roomy:p-2">
       <div
         role="alert"
         className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-danger bg-surface px-2 py-1 text-sm text-danger-text roomy:px-4 roomy:py-2 roomy:text-md"
       >
-        <div className="min-w-0 flex-1 font-medium">
-          {short !== undefined && (
+        <div className={`min-w-0 flex-1 font-medium ${unfolded ? 'tight:basis-full' : ''}`}>
+          {short !== undefined && !unfolded && (
             <p aria-hidden="true" className="roomy:hidden">
               {short}
             </p>
           )}
-          <p className={short === undefined ? '' : 'tight:sr-only'}>{text}</p>
+          <p
+            id={textFolds ? foldId : undefined}
+            className={short === undefined || unfolded ? '' : 'tight:sr-only'}
+          >
+            {text}
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">{children}</div>
-        {(warning !== undefined || folds) && (
-          <div className="flex basis-full flex-wrap items-center justify-between gap-x-3 text-sm text-text">
+        {(warning !== undefined || folds || textFolds) && (
+          <div
+            className={`flex basis-full flex-wrap items-center justify-between gap-x-3 text-sm text-text ${textFolds ? 'roomy:hidden' : ''}`}
+          >
             {warningShort !== undefined && (
               <p aria-hidden="true" className="roomy:hidden">
                 {warningShort}
               </p>
             )}
-            <p className={warningShort === undefined ? '' : 'tight:sr-only'}>{warning}</p>
-            {folds && (
+            {warning !== undefined && (
+              <p className={warningShort === undefined ? '' : 'tight:sr-only'}>{warning}</p>
+            )}
+            {(folds || textFolds) && (
               <button
                 type="button"
                 aria-expanded={open}
@@ -288,8 +300,8 @@ function DownloadButton({ fileId, label }: { fileId: string; label: string }) {
   );
 }
 
-/** Bouton d'un message : réduit sur un petit écran. */
-const COMPACT = 'tight:px-2 tight:py-1 tight:text-sm';
+/** Bouton d'un message : réduit sur un petit écran, estompé pendant qu'il travaille. */
+const COMPACT = 'tight:px-2 tight:py-1 tight:text-sm aria-disabled:opacity-60';
 
 /** Envoie le jeton dans le corps d'un formulaire, jamais dans une adresse ; rien n'en reste dans la page. */
 function postSession(session: EditSession, language: string, target: string): void {
@@ -331,14 +343,16 @@ function Editor({
   const { api } = useServices();
   const announce = useAnnounce();
   const versionsButton = useRef<HTMLButtonElement>(null);
+  const keyboardHelp = useId();
+  const exitLabel = t('drive.office.exit', { product: t('product.name') });
   const [editor] = useState(() =>
     createEditorSession({
       fileId,
       editorOrigin: new URL(access.action).origin,
       accessTokenTtl: access.accessTokenTtl,
       labels: {
-        exit: t('drive.office.exit', { product: t('product.name') }),
-        refused: t('drive.office.refused'),
+        exit: exitLabel,
+        refused: t('drive.office.refused', { product: t('product.name') }),
       },
       frame: () =>
         document.querySelector<HTMLIFrameElement>(`iframe[name="${frameName}"]`)?.contentWindow ??
@@ -436,10 +450,12 @@ function Editor({
     });
   }, [editor]);
 
-  // Un nouvel essai refusé ne change rien au bandeau : le dire.
+  // Le bandeau est déjà affiché : le résultat d'un nouvel essai doit être dit.
   const wasSaving = useRef(false);
   const saveEnded = useEffectEvent(() => {
-    if (state.alert !== null) announce(t('drive.office.unsaved'));
+    if (state.alert !== null) {
+      announce(t(state.retryFailed ? 'drive.office.retryFailed' : 'drive.office.unsaved'));
+    }
   });
   useEffect(() => {
     if (wasSaving.current && !state.saving) saveEnded();
@@ -459,6 +475,11 @@ function Editor({
       {t(state.copy === 'preparing' ? 'drive.office.copyPreparing' : 'drive.office.copy')}
     </Button>
   );
+  const reopenButton = (
+    <Button variant="secondary" className={COMPACT} onClick={reopen}>
+      {t('drive.office.reopen')}
+    </Button>
+  );
   const copyProblem = state.copy === 'failed' ? t('drive.office.copyFailed') : undefined;
 
   const refusal = () => {
@@ -471,9 +492,7 @@ function Editor({
           onFocusLost={focusEditor}
         >
           {state.unsaved && copyButton}
-          <Button variant="secondary" className={COMPACT} onClick={reopen}>
-            {t('drive.office.reopen')}
-          </Button>
+          {reopenButton}
         </Notice>
       );
     }
@@ -487,18 +506,24 @@ function Editor({
           {...(copyProblem === undefined
             ? { warningShort: t('drive.office.discardWarningShort') }
             : {})}
-          help={[t('drive.office.unsavedHelp'), t('drive.office.unsavedCause')]}
+          help={[
+            t(state.retryFailed ? 'drive.office.retryFailed' : 'drive.office.unsavedHelp'),
+            t('drive.office.unsavedCause'),
+          ]}
           more={
-            <Button
-              variant="secondary"
-              className={COMPACT}
-              aria-disabled={state.saving}
-              onClick={() => {
-                if (!state.saving) editor.retrySave();
-              }}
-            >
-              {t('drive.office.retrySave')}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="secondary"
+                className={COMPACT}
+                aria-disabled={state.saving}
+                onClick={() => {
+                  if (!state.saving) editor.retrySave();
+                }}
+              >
+                {t('drive.office.retrySave')}
+              </Button>
+              {state.retryFailed && reopenButton}
+            </div>
           }
           onFocusLost={focusEditor}
         >
@@ -546,12 +571,19 @@ function Editor({
     >
       {refusal()}
       {state.interrupted && (
-        <Notice text={t('drive.office.interrupted')} onFocusLost={focusEditor}>
+        <Notice
+          text={t('drive.office.interrupted')}
+          short={t('drive.office.interruptedShort')}
+          onFocusLost={focusEditor}
+        >
           <Button variant="secondary" className={COMPACT} onClick={editor.dismiss}>
             {t('drive.office.understood')}
           </Button>
         </Notice>
       )}
+      <p id={keyboardHelp} className="sr-only">
+        {t('drive.office.keyboardHelp', { label: exitLabel })}
+      </p>
       <div className="relative flex min-h-0 flex-1">
         {activity !== undefined && (
           <p
@@ -564,6 +596,7 @@ function Editor({
         <iframe
           name={frameName}
           title={t('drive.office.frame', { name })}
+          aria-describedby={keyboardHelp}
           sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
           allow="clipboard-write; fullscreen"
           className="min-h-0 w-full flex-1 border-0"
