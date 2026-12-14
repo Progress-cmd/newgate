@@ -369,6 +369,30 @@ describe('saving', () => {
     vi.restoreAllMocks();
   });
 
+  it('puts the open cell in the document when the page is hidden, on a touch screen only', () => {
+    const inCell = { content: JSON.stringify({ 'text/html': '<p>12 rue</p>' }) };
+    const hide = () => {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    for (const touch of [false, true]) {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: touch && query === '(pointer: coarse)',
+      }));
+      const { session, load, say, sent, saves } = open();
+      load();
+      say('Doc_PartChanged', { DocType: 'spreadsheet' });
+      say('Action_Copy_Resp', inCell);
+      expect(session.mayLose()).toBe(true);
+      hide();
+      expect(sent.filter((m) => m.id === 'Send_UNO_Command')).toHaveLength(touch ? 1 : 0);
+      expect(saves()).toEqual(touch ? [{ ...SOFT, DontTerminateEdit: false }] : []);
+      session.stop();
+    }
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
   it('saves again on request, even a text the editor believes stored', () => {
     const { session, load, modify, savedLocally, saves, stored } = open();
     load();

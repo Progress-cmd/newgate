@@ -107,6 +107,10 @@ function parse(data: unknown): { id: string; values: Values } | null {
 const isRefusal = (error: unknown) =>
   error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 429;
 
+/** Téléphone ou tablette : l'éditeur y ouvre en lecture, et le système ferme sans question. */
+export const isTouchScreen = () =>
+  typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(pointer: coarse)').matches;
+
 const EXIT_BUTTON = 'newgate-bar';
 const EXIT_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 5h14M12 20V9M7 14l5-5 5 5" fill="none" stroke="#fff" stroke-width="2"/></svg>';
@@ -399,9 +403,13 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   }
 
   function onHidden(): void {
-    if (document.visibilityState !== 'hidden' || !state.unsaved || state.phase !== 'ready') return;
-    save({ always: mustForce() });
-    if (state.alert === null) expectStored();
+    if (document.visibilityState !== 'hidden' || state.phase !== 'ready') return;
+    // Sur un ordinateur, changer d'onglet ne ferme pas la cellule en cours de saisie : la question de
+    // fermeture suffit. Un téléphone peut fermer l'onglet sans la poser.
+    const terminateEdit = typing && isTouchScreen();
+    if (!state.unsaved && !terminateEdit) return;
+    save({ terminateEdit, always: mustForce() });
+    if (state.unsaved && state.alert === null) expectStored();
   }
 
   function onSessionClosed(reason: unknown): void {

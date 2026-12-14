@@ -178,6 +178,29 @@ describe('editor page', () => {
     expect(posted).toHaveLength(1);
   });
 
+  it('says what to touch on a phone, where the editor opens for reading, until the first edit', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)' }));
+    openPage();
+    const { load, say } = await editor();
+    expect(screen.queryByText(t.touchHelp)).toBeNull();
+    load();
+    expect(screen.getByText(t.touchHelp)).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+    say('Doc_ModifiedStatus', { Modified: true });
+    expect(screen.queryByText(t.touchHelp)).toBeNull();
+    say('Doc_ModifiedStatus', { Modified: false });
+    say('Doc_LastModifiedTime', { LastModifiedTime: '2026-12-13T10:00:05.000Z' });
+    expect(screen.queryByText(t.touchHelp)).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it('does not speak of touching on a computer', async () => {
+    openPage();
+    const { load } = await editor();
+    load();
+    expect(screen.queryByText(t.touchHelp)).toBeNull();
+  });
+
   it('ignores a message from another origin', async () => {
     openPage();
     const { frame, sent } = await editor();

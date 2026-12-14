@@ -263,6 +263,7 @@
       "less": "Less help",
       "retrySave": "Try saving again",
       "retryFailed": "Saving failed again. Download your copy, then reopen the file to continue.",
+      "touchHelp": "To edit, tap the pencil.",
       "keyboardHelp": "To leave the editor with the keyboard: Shift+F6, then Shift+Tab to the \"{{label}}\" button, then Enter.",
       "refused": "{{product}} did not save your latest changes. Your text is still open: use the banner above the editor.",
       "exit": "Back to the {{product}} bar"

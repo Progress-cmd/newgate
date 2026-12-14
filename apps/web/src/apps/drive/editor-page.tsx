@@ -22,7 +22,7 @@ import { useServices, useSession } from '../../lib/services.ts';
 import { Landing } from '../../shell/landing.tsx';
 import { useDocumentTitle } from '../../shell/use-document-title.ts';
 import { extensionOf, hasEditableFormat, MAX_EDITABLE_BYTES } from './editable.ts';
-import { createEditorSession } from './editor-session.ts';
+import { createEditorSession, isTouchScreen } from './editor-session.ts';
 import { useDriveNode } from './queries.ts';
 import { startDownload } from './start-download.ts';
 import { VersionsDialog } from './versions-dialog.tsx';
@@ -126,6 +126,7 @@ function EditorLayout({
   file,
   title,
   status,
+  hint,
   actions,
   children,
 }: {
@@ -133,6 +134,8 @@ function EditorLayout({
   title?: string;
   /** Ce que fait l'éditeur, annoncé poliment ; affiché au-dessus de lui, pas dans la barre. */
   status?: string | undefined;
+  /** Courte phrase au pied de la page, sans prendre de place à l'éditeur. */
+  hint?: string | undefined;
   actions?: ReactNode;
   children?: ReactNode;
 }) {
@@ -167,10 +170,11 @@ function EditorLayout({
         {actions}
       </header>
       <main className="flex min-h-0 flex-1 flex-col">{children}</main>
-      <footer className="border-t border-border px-2 text-sm text-muted">
+      <footer className="flex flex-wrap items-center justify-between gap-x-3 border-t border-border px-2 text-sm text-muted">
         <Link to="/source" className="inline-flex min-h-6 items-center underline">
           {t('footer.source')}
         </Link>
+        {hint !== undefined && <p className="text-text">{hint}</p>}
       </footer>
     </div>
   );
@@ -370,6 +374,9 @@ function Editor({
     }),
   );
   const state = useSyncExternalStore(editor.subscribe, editor.getState);
+  // L'éditeur ne dit pas s'il est en lecture : la phrase reste jusqu'à la première modification.
+  const [touchHelp, setTouchHelp] = useState(isTouchScreen);
+  if (touchHelp && state.unsaved) setTouchHelp(false);
   const [versions, setVersions] = useState(false);
   const [saving, setSaving] = useState(false);
   const [reopening, setReopening] = useState(false);
@@ -564,6 +571,7 @@ function Editor({
     <EditorLayout
       file={file}
       status={status}
+      hint={touchHelp && state.phase === 'ready' ? t('drive.office.touchHelp') : undefined}
       actions={
         <Button
           ref={versionsButton}
