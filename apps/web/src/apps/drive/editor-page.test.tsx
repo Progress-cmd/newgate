@@ -149,7 +149,7 @@ describe('editor page', () => {
     expect(frame.getAttribute('sandbox')).toBe(
       'allow-scripts allow-same-origin allow-forms allow-popups allow-downloads',
     );
-    expect(frame.getAttribute('allow')).toBe('clipboard-write; fullscreen');
+    expect(frame.getAttribute('allow')).toBe(`clipboard-write ${EDITOR}; fullscreen ${EDITOR}`);
   });
 
   it('has a small bar: back to the folder, name, versions, source code', async () => {

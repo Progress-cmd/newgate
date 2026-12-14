@@ -23,9 +23,9 @@ function openChannel(name: string): BroadcastChannel | null {
 }
 
 /** Un moyen refusé par le navigateur ne doit jamais arrêter celui qui s'en sert. */
-function attempt<T>(use: () => T): T | undefined {
+function attempt<T>(step: () => T): T | undefined {
   try {
-    return use();
+    return step();
   } catch {
     return undefined;
   }

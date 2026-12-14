@@ -353,10 +353,11 @@ function Editor({
   const versionsButton = useRef<HTMLButtonElement>(null);
   const keyboardHelp = useId();
   const exitLabel = t('drive.office.exit', { product: t('product.name') });
+  const editorOrigin = new URL(access.action).origin;
   const [editor] = useState(() =>
     createEditorSession({
       fileId,
-      editorOrigin: new URL(access.action).origin,
+      editorOrigin,
       accessTokenTtl: access.accessTokenTtl,
       labels: {
         exit: exitLabel,
@@ -606,7 +607,8 @@ function Editor({
           title={t('drive.office.frame', { name })}
           aria-describedby={keyboardHelp}
           sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
-          allow="clipboard-write; fullscreen"
+          // L'origine est dite : sans `src`, le navigateur n'accorderait ces droits qu'à l'appli.
+          allow={`clipboard-write ${editorOrigin}; fullscreen ${editorOrigin}`}
           className="min-h-0 w-full flex-1 border-0"
         />
       </div>
