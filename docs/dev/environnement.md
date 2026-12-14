@@ -29,7 +29,7 @@ La pile locale fait tourner les services tiers de NewGate (base de données, cac
 
 ### Plafond de CPU et de mémoire
 
-`pnpm check`, `test`, `test:mail`, `test:office`, `test:stalwart`, `e2e`, `dav:sync` et `ops:rehearse` passent par `tools/limits/run.ts` : 90 % des processeurs et 90 % de la mémoire disponible au lancement, sans échange sur disque (portée `systemd-run`). Le nombre de processus de test suit la mémoire disponible. Une commande qui dépasse la mémoire est tuée, pas le reste du poste.
+`pnpm check`, `test`, `test:mail`, `test:office`, `test:stalwart`, `e2e`, `e2e:office`, `dav:sync` et `ops:rehearse` passent par `tools/limits/run.ts` : 90 % des processeurs et 90 % de la mémoire disponible au lancement, sans échange sur disque (portée `systemd-run`). Le nombre de processus de test suit la mémoire disponible. Une commande qui dépasse la mémoire est tuée, pas le reste du poste.
 
 - Chaque conteneur démarré par `@newgate/testing` a son propre plafond (2 processeurs, 1 Gio) : Docker échappe à la portée systemd. Les conteneurs de la pile de dev (sauf Collabora, 1,5 Gio) et de `ops:rehearse` ne sont pas plafonnés.
 - Pour une autre commande lourde : `pnpm exec tsx tools/limits/run.ts '<commande>'`.
@@ -60,7 +60,7 @@ Keycloak n'importe `infra/services/keycloak/realm-newgate.json` que si le realm 
 | SMTP (Mailpit) | `127.0.0.1:1025` | Envoi de courriels de test |
 | CalDAV et CardDAV (Stalwart) | https://dav.newgate.localhost | Clients tiers (Thunderbird, DAVx⁵) avec un mot de passe d'application. Seuls `/dav/cal/`, `/dav/card/`, `/dav/pal/`, `/.well-known/caldav` et `/.well-known/carddav` atteignent Stalwart ; le reste répond 404 (D-63). `https://newgate.localhost/.well-known/caldav` et `carddav` redirigent ici |
 | Messages et pièces jointes du webmail | https://content.newgate.localhost | Origine de contenu (D-77) : `/m/<ticket>` et `/a/<ticket>` seulement, servis par `core` ; le reste répond 404. Ouvrir une fois `https://newgate.localhost` avec la CA de Caddy importée suffit, les deux hôtes ont la même CA |
-| Éditeur Office (Collabora), si démarré | https://office.newgate.localhost | Seuls `cool.html`, ses fichiers sous `/browser/<empreinte>/` et l'ouverture de la WebSocket `/cool/ws` atteignent Collabora ; le reste répond 404 (D-85). Accès direct : `http://127.0.0.1:9980` |
+| Éditeur Office (Collabora), si démarré | https://office.newgate.localhost | Seuls `cool.html`, ses fichiers sous `/browser/<empreinte>/`, l'ouverture de la WebSocket `/cool/ws` et la copie du document ouvert atteignent Collabora ; le reste répond 404 (D-85). Accès direct : `http://127.0.0.1:9980` |
 | Stalwart, accès direct | `http://127.0.0.1:18090` | Amont de Caddy ; `core` y appelle JMAP avec des jetons dérivés (D-60, D-61) |
 | Émetteur des jetons dérivés | `http://127.0.0.1:18091` | Découverte et JWKS statiques servis par Caddy, lus par Stalwart à son démarrage (D-69) |
 
@@ -87,7 +87,8 @@ Collabora tourne sous le profil Compose `office`, absent de `pnpm dev:infra`. Im
 - **Réseau** : réseau hôte, écoute sur `127.0.0.1:9980`, hôte WOPI `http://127.0.0.1:3000`. Collabora joint donc tous les services du poste : n'y ouvrir que des documents de confiance.
 - **Noyau** : Landlock doit être actif (`landlock` dans `/sys/kernel/security/lsm`), sinon Collabora refuse de démarrer.
 - **Journal** : des `ERR` au démarrage (`enterMountingNS`, `coolmount`, `coolforkit-caps`) et un `WRN` sur `alias_groups` sont attendus. Collabora essaie d'abord les cloisonnements qui demandent des privilèges, puis retient Landlock. Une fois démarré, il ne journalise plus que les arrêts fatals : au-dessus, un refus de `core` écrirait le jeton d'édition. Pour chercher une panne, relever le niveau dans une copie des réglages, jamais sur une instance.
-- **Changer d'image** : mettre à jour les deux empreintes, revérifier chaque réglage dans le `coolwsd.xml` de la nouvelle image (`docker create`, puis `docker cp`), relire dans sa source ce qu'elle sert sous `/browser/` et `/cool/ws` (`FileServer.cpp`, `RequestDetails.cpp`, `ClientRequestDispatcher.cpp`), puis `pnpm dev:office && pnpm dev:infra:check --office`. Une clé inconnue est ignorée sans erreur.
+- **Parcours de l'interface** : `pnpm e2e:office`, à part de `pnpm e2e` qui n'a pas besoin de Collabora. Comme lui, il exige que `pnpm dev:web` soit arrêté.
+- **Changer d'image** : mettre à jour les deux empreintes, revérifier chaque réglage dans le `coolwsd.xml` de la nouvelle image (`docker create`, puis `docker cp`), relire dans sa source ce qu'elle sert sous `/browser/` et `/cool/ws` (`FileServer.cpp`, `RequestDetails.cpp`, `ClientRequestDispatcher.cpp`), puis `pnpm dev:office && pnpm dev:infra:check --office && pnpm e2e:office` (les messages de Collabora à l'appli peuvent changer). Une clé inconnue est ignorée sans erreur.
 - **Ressources** : 1,5 Gio de mémoire et 4 processeurs au plus. Sur un poste qui en a moins de 4, baisser `cpus` dans `infra/compose/dev.yml`.
 
 ## Identifiants de développement

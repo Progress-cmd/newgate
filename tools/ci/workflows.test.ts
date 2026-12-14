@@ -244,7 +244,13 @@ describe('repository workflows', () => {
       'pnpm dev:infra',
       'pnpm dev:office',
       'pnpm dev:infra:check --office',
+      'pnpm e2e:office:install',
+      'pnpm e2e:office',
     ]);
+    // Les autres parcours ne téléchargent pas Collabora, et ne lancent pas ceux de l'éditeur.
+    const others = (doc.jobs.e2e?.steps ?? []).map((step) => step.run).filter(Boolean);
+    expect(others).not.toContain('pnpm dev:office');
+    expect(others).not.toContain('pnpm e2e:office');
     expect(doc.jobs.publish?.needs).toContain('office');
   });
 
