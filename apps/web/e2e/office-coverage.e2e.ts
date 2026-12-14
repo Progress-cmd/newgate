@@ -68,38 +68,98 @@ test('a document, a spreadsheet and a presentation are typed, saved and read aga
   expect(talk('ppt/slides/slide1.xml')).toContain('Mon exposé');
 });
 
-test('a cell still being typed is asked about, then kept', async ({ page }) => {
-  await login(page, ALICE);
-  const folder = await newDocument(page, 'saisie', 'xlsx');
+/** La fermeture de l'onglet poserait-elle la question ? Demandé à la page, sans la fermer. */
+const wouldAsk = (page: Page) =>
+  page.evaluate(() => !globalThis.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+
+async function typeInFirstCell(page: Page, text: string): Promise<void> {
   await clickAt(page, 0.3, 0.5);
   await page.keyboard.press('Control+Home');
-  await page.keyboard.type('12 rue', { delay: 40 });
-  // L'éditeur n'a rien signalé : l'appli a dû chercher cette saisie, une fois par seconde.
-  await page.waitForTimeout(2_500);
-  await expectQuestionOnClose(page);
-  await leave(page, folder);
-  const read = inspect(await storedFile(page, 'saisie.xlsx'), XLSX);
-  expect(cells(read)).toEqual({ A1: '12 rue' });
-});
+  await page.keyboard.type(text, { delay: 40 });
+}
 
-test('a comment still open is asked about, then kept', async ({ page }) => {
-  await login(page, ALICE);
-  const folder = await newDocument(page, 'remarque');
-  await type(page, 'Texte');
-  await page.keyboard.press('Control+s');
+async function typeComment(page: Page, text: string): Promise<void> {
   await inside(page).getByRole('tab', { name: 'Insérer' }).click();
   await inside(page)
     .getByRole('button', { name: /Commentaire/ })
     .first()
     .click();
   await page.waitForTimeout(1_000);
-  await page.keyboard.type('ma remarque', { delay: 40 });
+  await page.keyboard.type(text, { delay: 40 });
+}
+
+// La fermeture lance déjà un enregistrement : « Retour » a ses propres essais.
+test('closing the tab on an open cell asks first', async ({ page }) => {
+  await login(page, ALICE);
+  await newDocument(page, 'saisie', 'xlsx');
+  await typeInFirstCell(page, '12 rue');
+  // L'éditeur n'a rien signalé : l'appli a dû chercher cette saisie, une fois par seconde.
   await page.waitForTimeout(2_500);
   await expectQuestionOnClose(page);
+});
+
+test('closing the tab on an open comment asks first', async ({ page }) => {
+  await login(page, ALICE);
+  await newDocument(page, 'remarque');
+  await typeComment(page, 'ma remarque');
+  await page.waitForTimeout(2_500);
+  await expectQuestionOnClose(page);
+});
+
+test('going back at once keeps the open cell, and the open comment @browsers', async ({ page }) => {
+  await login(page, ALICE);
+  let folder = await newDocument(page, 'cellule', 'xlsx');
+  await typeInFirstCell(page, '12 rue');
+  await leave(page, folder);
+  const sheet = inspect(await storedFile(page, 'cellule.xlsx'), XLSX);
+  expect(cells(sheet)).toEqual({ A1: '12 rue' });
+
+  folder = await newDocument(page, 'remarque');
+  await typeComment(page, 'ma remarque');
   await leave(page, folder);
   const read = inspect(await storedFile(page, 'remarque.docx'), [...DOCX, 'word/comments.xml']);
   expect(read('word/comments.xml')).toContain('ma remarque');
 });
+
+test('going back on a wrong formula asks first: the editor would drop it in silence', async ({
+  page,
+}) => {
+  await login(page, ALICE);
+  await newDocument(page, 'fausse', 'xlsx');
+  await typeInFirstCell(page, '=1+*');
+  await page.getByRole('link', { name: 'Retour aux fichiers' }).click();
+  const question = page.getByRole('dialog', { name: 'Quitter sans enregistrer ?' });
+  await expect(question).toBeVisible({ timeout: 10_000 });
+  await question.getByRole('button', { name: "Rester dans l'éditeur" }).click();
+  // La fenêtre de correction est là, avec la formule.
+  await expect(inside(page).getByRole('button', { name: 'Non', exact: true })).toBeVisible();
+});
+
+for (const kind of ['docx', 'xlsx'] as const) {
+  test(`what is typed in a stored ${kind} once the network is cut is asked about`, async ({
+    page,
+  }) => {
+    await login(page, ALICE);
+    await newDocument(page, 'enregistré', kind);
+    if (kind === 'docx') await type(page, 'Avant. ');
+    else {
+      await typeInFirstCell(page, 'Avant');
+      await page.keyboard.press('Enter');
+    }
+    await page.keyboard.press('Control+s');
+    await page.waitForTimeout(5_000);
+    expect(await wouldAsk(page)).toBe(false);
+    await page.waitForTimeout(2_000);
+    docker('pause', 'newgate-dev-caddy-1');
+    try {
+      await page.keyboard.type('Pendant.', { delay: 60 });
+      await page.waitForTimeout(9_000);
+      await expectQuestionOnClose(page);
+    } finally {
+      docker('unpause', 'newgate-dev-caddy-1');
+    }
+  });
+}
 
 test('the button « Nouveau » adds a slide to the presentation', async ({ page }) => {
   await login(page, ALICE);
