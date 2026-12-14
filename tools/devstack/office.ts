@@ -91,8 +91,8 @@ export interface OfficeProbe {
   headers?: Record<string, string>;
   /** Taille du corps envoyé, en octets. */
   bodyBytes?: number;
-  /** 101 : ouverture de WebSocket acceptée par l'éditeur. */
-  expect: 101 | 200 | 404 | 413;
+  /** 101 : ouverture de WebSocket acceptée par l'éditeur ; 400 : copie d'un document qu'il n'a pas ouvert. */
+  expect: 101 | 200 | 400 | 404 | 413;
 }
 
 /**
@@ -197,6 +197,29 @@ export function officeProbes(version: string, origin: string): OfficeProbe[] {
     '//cool/convert-to',
     '/COOL/convert-to',
   ];
+  // Copie du document ouvert : l'identifiant rendu par Collabora, et rien d'autre.
+  const encoded =
+    'http%3A%2F%2F127.0.0.1%3A3000%2Fwopi%2Ffiles%2F00000000-0000-7000-8000-000000000000';
+  const copyId = `0x${'aB3'.repeat(20)}Zz`;
+  const copyQuery = `?WOPISrc=${encoded}&compat=/ws`;
+  const copy = `/cool/${encoded}/download/${copyId}`;
+  const blockedCopies = [
+    copy,
+    `${copy}${copyQuery}&attachment=0`,
+    `${copy}${copyQuery}&x=/0x41/`,
+    `${copy}/x${copyQuery}`,
+    `${copy.slice(0, -1)}${copyQuery}`,
+    `${copy}a${copyQuery}`,
+    `/cool/${encoded}/insertfile/${copyId}${copyQuery}`,
+    `/cool/${encoded}/DOWNLOAD/${copyId}${copyQuery}`,
+    `/cool/${encoded}/download/${copyId.slice(0, -2)}..${copyQuery}`,
+    `/cool/0x${hex('x')}/download/${copyId}${copyQuery}`,
+    `/cool/${encoded.replace('%2Ffiles%2F', '%2Fsettings%2F')}/download/${copyId}${copyQuery}`,
+    `/cool/${encoded.replace('http', 'file')}/download/${copyId}${copyQuery}`,
+    `/cool/${encoded}%3Fx/download/${copyId}${copyQuery}`,
+    `/cool/download/${copyId}`,
+    `/cool/convert-to/download/${copyId}${copyQuery}`,
+  ];
   const open = websocketHeaders(origin);
   const ws = '/cool/ws?WOPISrc=http%3A%2F%2Finconnu%2Fwopi%2Ffiles%2Fx';
   return [
@@ -206,6 +229,10 @@ export function officeProbes(version: string, origin: string): OfficeProbe[] {
       path: `${files}/${name}`,
       expect: 404,
     })),
+    ...blockedCopies.map((path): OfficeProbe => ({ method: 'GET', path, expect: 404 })),
+    { method: 'POST', path: `${copy}${copyQuery}`, expect: 404 },
+    { method: 'GET', path: `${copy}${copyQuery}`, bodyBytes: 100, expect: 404 },
+    { method: 'GET', path: `${copy}${copyQuery}`, expect: 400 },
     { method: 'GET', path: page, expect: 200 },
     { method: 'GET', path: `${page}?lang=fr&WOPISrc=http%3A%2F%2Fcore%2Fwopi`, expect: 200 },
     { method: 'GET', path: `${files}/images/dark/lc_ok.svg`, expect: 200 },

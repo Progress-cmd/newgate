@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
-import { COMPOSE_FILE, dev, ROOT } from './dev-env.ts';
+import { COMPOSE_FILE, dev, devAppEnv, ROOT } from './dev-env.ts';
 import {
   ALLOWLIST_FILE,
   COLLABORA_IMAGE,
@@ -51,6 +51,16 @@ const compose = parse(
   readFileSync(COMPOSE_FILE, 'utf8').replaceAll('${NEWGATE_HTTPS_PORT:-443}', dev.httpsPort),
 ) as { services: Record<string, Service> };
 const caddyImage = compose.services.caddy?.image ?? '';
+
+describe('devAppEnv', () => {
+  it('plugs core into the editor of the stack', () => {
+    const env = devAppEnv();
+    const port = dev.httpsPort === '443' ? '' : `:${dev.httpsPort}`;
+    expect(env.NEWGATE_OFFICE_PUBLIC_URL).toBe(`https://office.newgate.localhost${port}`);
+    expect(env.NEWGATE_OFFICE_INTERNAL_URL).toBe(DEV_OFFICE.internalUrl);
+    expect(env.NEWGATE_OFFICE_WOPI_URL).toBe(DEV_OFFICE.site.wopiUrl);
+  });
+});
 
 describe('dev.yml', () => {
   const service = compose.services.collabora;
@@ -246,8 +256,8 @@ http://127.0.0.1:9981 {
     for (const probe of officeProbes(version, origin)) {
       const target = { host: '127.0.0.1', port: ports.editor };
       const status = await sendOfficeProbe(request, target, probe);
-      // Le faux éditeur répond 200 à une WebSocket ; 101 est vérifié contre le vrai (smoke.ts).
-      const expected = probe.expect === 101 ? 200 : probe.expect;
+      // Le faux éditeur répond 200 à tout ; 101 et 400 sont vérifiés contre le vrai (smoke.ts).
+      const expected = [101, 400].includes(probe.expect) ? 200 : probe.expect;
       if (status !== expected) wrong.push(`${probe.method} ${probe.path} → ${String(status)}`);
     }
     expect(wrong).toEqual([]);

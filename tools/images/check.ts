@@ -87,12 +87,14 @@ function nodeAppChecks(image: ImageSpec): CheckResult[] {
 /** Jeton de l'origine de l'émetteur dans le modèle de CSP (apps/web/csp.ts). */
 const RUNTIME_ISSUER_TOKEN = '__NEWGATE_OIDC_ORIGIN__';
 const RUNTIME_CONTENT_TOKEN = '__NEWGATE_CONTENT_ORIGIN__';
+const RUNTIME_OFFICE_TOKEN = '__NEWGATE_OFFICE_ORIGIN__';
 
 /** Configuration de test passée au conteneur web (D-50). */
 const WEB_ENV = {
   NEWGATE_OIDC_ISSUER: 'https://auth.example.org/realms/newgate',
   NEWGATE_OIDC_ORIGIN: 'https://auth.example.org',
   NEWGATE_CONTENT_ORIGIN: 'https://content.example.org',
+  NEWGATE_OFFICE_ORIGIN: 'https://office.example.org',
   NEWGATE_SOURCE_URL: 'https://code.example.org/newgate',
 } as const;
 
@@ -106,7 +108,8 @@ function expectedWebCsp(): string {
   return result.stdout
     .trim()
     .replaceAll(RUNTIME_ISSUER_TOKEN, WEB_ENV.NEWGATE_OIDC_ORIGIN)
-    .replaceAll(RUNTIME_CONTENT_TOKEN, WEB_ENV.NEWGATE_CONTENT_ORIGIN);
+    .replaceAll(RUNTIME_CONTENT_TOKEN, WEB_ENV.NEWGATE_CONTENT_ORIGIN)
+    .replaceAll(RUNTIME_OFFICE_TOKEN, WEB_ENV.NEWGATE_OFFICE_ORIGIN);
 }
 
 async function get(base: string, path: string): Promise<Response> {
