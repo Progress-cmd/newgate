@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api.ts';
 import {
   ACTIVITY_MS,
+  CELL_MS,
   CONFIRM_MS,
   COPY_MS,
   createEditorSession,
@@ -11,6 +12,7 @@ import {
   PROBE_MS,
   SILENCE_MS,
   SETTLED_MS,
+  UNHEARD_MS,
 } from './editor-session.ts';
 
 const EDITOR = 'https://office.newgate.localhost';
@@ -45,6 +47,8 @@ interface Setup {
   /** Temps restant avant l'échéance du jeton. */
   expiresIn?: number;
   fileId?: string;
+  /** Le serveur de l'appli répond-il ? */
+  reachable?: () => Promise<boolean>;
 }
 
 function open(setup: Setup = {}) {
@@ -66,6 +70,7 @@ function open(setup: Setup = {}) {
     labels: { exit: 'Barre NewGate', refused: 'Refusé, voir le bandeau' },
     frame: () => frame,
     renewToken,
+    reachable: setup.reachable ?? (() => Promise.resolve(true)),
   });
   session.start();
   opened.push(session);
@@ -701,21 +706,12 @@ describe('leaving', () => {
     expect(session.getState().alert).toBe('unsaved');
   });
 
-  it('closes the open cell of a spreadsheet first, or the editor would call it unmodified', () => {
-    const { session, say, sent, load } = open();
-    load();
-    say('Doc_PartChanged', { Part: 1, PartCount: 1, DocType: 'spreadsheet' });
-    sent.length = 0;
-    void session.flush();
-    expect(sent.map((m) => m.id)).toEqual(['Send_UNO_Command', 'Action_Save']);
-    expect(sent[0]?.values).toEqual({ Command: '.uno:AcceptFormula' });
-  });
-
   it('saves again when the editor judged the save before taking the cell, and once only', async () => {
     const { session, say, load, modify, savedLocally, saves, stored } = open();
     load();
     say('Doc_PartChanged', { Part: 1, PartCount: 1, DocType: 'spreadsheet' });
     const left = session.flush();
+    vi.advanceTimersByTime(CELL_MS);
     // Séquence mesurée : la cellule validée modifie le document, mais l'enregistrement était jugé.
     modify();
     say('Action_Save_Resp', { success: false, result: 'unmodified' });
@@ -837,16 +833,187 @@ describe('text typed but not yet in the document', () => {
     expect(session.mayLose()).toBe(true);
   });
 
-  it('lets go as soon as the editor has taken it', async () => {
-    const { act, say, session, modify, stored, savedLocally } = openAs('spreadsheet');
-    act();
-    say('Action_Copy_Resp', { content: TEXT });
-    const left = session.flush();
-    modify();
-    savedLocally();
-    stored(9);
-    say('Action_Copy_Resp', { content: CELL });
-    await expect(left).resolves.toBe(true);
+  describe('leaving a spreadsheet', () => {
+    const ACCEPT = { Command: '.uno:AcceptFormula' };
+    const EDIT = { Command: '.uno:SetInputMode' };
+    const order = (sent: { id: string; values: Record<string, unknown> }[]) =>
+      sent.map((m) => m.values.Command ?? m.id).filter((id) => id !== 'Get_User_State');
+    /** « Retour » aussitôt après la frappe : l'appli ne sait pas encore qu'une cellule est ouverte. */
+    function leaveOpenCell() {
+      const tab = openAs('spreadsheet');
+      const left = tab.session.flush();
+      expect(order(tab.sent)).toEqual(['Action_Copy']);
+      tab.say('Action_Copy_Resp', { content: TEXT });
+      expect(order(tab.sent)).toEqual(['Action_Copy', ACCEPT.Command, EDIT.Command, 'Action_Copy']);
+      return { ...tab, left };
+    }
+
+    it('asks first if a cell is open, then wants a newer date, never « unmodified »', async () => {
+      for (const late of [false, true]) {
+        const { say, session, left, saves, modify, savedLocally, stored } = leaveOpenCell();
+        const done = vi.fn();
+        void left.then(done);
+        // La cellule se rouvre : aucune fenêtre ne la retenait, elle est validée.
+        say('Action_Copy_Resp', { content: TEXT });
+        expect(saves()).toEqual([{ ...FORCED, DontTerminateEdit: false }]);
+        if (!late) modify();
+        say('Action_Save_Resp', { success: false, result: 'unmodified' });
+        if (late) modify();
+        say('Action_Copy_Resp', { content: CELL });
+        await vi.advanceTimersByTimeAsync(100);
+        expect(done).not.toHaveBeenCalled();
+        expect(session.mayLose()).toBe(true);
+        savedLocally();
+        stored(9);
+        await expect(left).resolves.toBe(true);
+        expect(session.mayLose()).toBe(false);
+      }
+    });
+
+    it('asks the user about a wrong formula, held by the correction window', async () => {
+      const { say, session, left, saves } = leaveOpenCell();
+      say('Action_Copy_Resp', { content: CELL });
+      await expect(left).resolves.toBe(false);
+      expect(saves()).toEqual([]);
+      expect(session.mayLose()).toBe(true);
+    });
+
+    it('looks for that window too when the cell was closed before leaving', async () => {
+      const { act, say, session, sent } = openAs('spreadsheet');
+      act();
+      say('Action_Copy_Resp', { content: TEXT });
+      act();
+      say('Action_Copy_Resp', { content: CELL });
+      const left = session.flush();
+      say('Action_Copy_Resp', { content: CELL });
+      expect(order(sent)).toContain(EDIT.Command);
+      say('Action_Copy_Resp', { content: CELL });
+      await expect(left).resolves.toBe(false);
+    });
+
+    // Le clic sur « Retour » sort du cadre et valide la cellule avant tout examen (mesuré). Sur un
+    // classeur déjà enregistré, l'éditeur ne signale alors aucune modification.
+    const justActed = { State: 'active', Elapsed: 0.1 };
+    const views = (ReadOnly: string) => [
+      { ViewId: '3', ReadOnly: ReadOnly === '1' ? '0' : '1', IsCurrentView: false },
+      { ViewId: '4', ReadOnly, IsCurrentView: true },
+    ];
+
+    it('looks for that window when the click on the way out closed the cell', async () => {
+      for (const seen of [true, false]) {
+        const { act, say, session, sent, saves } = openAs('spreadsheet');
+        say('Views_List', views('0'));
+        if (seen) {
+          act();
+          say('Action_Copy_Resp', { content: TEXT });
+        } else vi.advanceTimersByTime(ACTIVITY_MS / 2);
+        const left = session.flush();
+        if (!seen) say('Get_User_State_Resp', justActed);
+        say('Action_Copy_Resp', { content: CELL });
+        expect(order(sent)).toContain(EDIT.Command);
+        say('Action_Copy_Resp', { content: CELL });
+        await expect(left).resolves.toBe(false);
+        expect(saves()).toEqual([]);
+      }
+    });
+
+    it('lets a reader, or a good formula, go without a question', async () => {
+      for (const reader of [true, false]) {
+        const { say, session, sent } = openAs('spreadsheet');
+        say('Views_List', views(reader ? '1' : '0'));
+        vi.advanceTimersByTime(ACTIVITY_MS / 2);
+        const left = session.flush();
+        say('Get_User_State_Resp', justActed);
+        say('Action_Copy_Resp', { content: CELL });
+        expect(order(sent).includes(EDIT.Command)).toBe(!reader);
+        if (!reader) say('Action_Copy_Resp', { content: TEXT });
+        say('Action_Save_Resp', { success: false, result: 'unmodified' });
+        await expect(left).resolves.toBe(true);
+      }
+    });
+
+    it('leaves a stored sheet, or a huge selection, without a question', async () => {
+      for (const huge of [false, true]) {
+        const { say, session, saves, sent } = openAs('spreadsheet');
+        const left = session.flush();
+        if (huge) await vi.advanceTimersByTimeAsync(CELL_MS);
+        else say('Action_Copy_Resp', { content: CELL });
+        expect(order(sent)).not.toContain(EDIT.Command);
+        expect(saves()).toEqual([{ ...SOFT, DontTerminateEdit: false }]);
+        say('Action_Save_Resp', { success: false, result: 'unmodified' });
+        await expect(left).resolves.toBe(true);
+      }
+    });
+
+    it('does not take a selected picture for a correction window', async () => {
+      const { act, say, session } = openAs('spreadsheet');
+      act();
+      say('Action_Copy_Resp', { content: TEXT });
+      act();
+      say('Action_Copy_Resp', { content: html('<img src="x">') });
+      const left = session.flush();
+      say('Action_Copy_Resp', { content: html('<img src="x">') });
+      say('Action_Save_Resp', { success: false, result: 'unmodified' });
+      await expect(left).resolves.toBe(true);
+    });
+  });
+
+  describe('server that no longer answers', () => {
+    it('asks when the user acted and the server has said nothing for a while', async () => {
+      const { act, say, session, sent } = openAs('text');
+      act();
+      say('Get_Comments_Resp', { Comments: [] });
+      sent.length = 0;
+      await vi.advanceTimersByTimeAsync(ACTIVITY_MS);
+      // Une question que seul le serveur peut satisfaire, sans effet sur le document.
+      expect(sent.map((m) => m.id)).toContain('Action_Copy');
+      expect(session.mayLose()).toBe(false);
+      await vi.advanceTimersByTimeAsync(UNHEARD_MS);
+      expect(session.mayLose()).toBe(true);
+      expect(session.getState()).toMatchObject({ unsaved: false, alert: null });
+      const left = session.flush();
+      await vi.advanceTimersByTimeAsync(SETTLED_MS);
+      await expect(left).resolves.toBe(false);
+      // Le réseau revient : la question en attente doit se lever d'elle-même.
+      const told = vi.fn();
+      session.subscribe(told);
+      say('Action_Copy_Resp', { content: TEXT });
+      expect(session.mayLose()).toBe(false);
+      expect(told).toHaveBeenCalled();
+    });
+
+    it('raises nothing on a slow network, nor while the user only reads', async () => {
+      const { act, say, session } = openAs('text');
+      act();
+      say('Get_Comments_Resp', { Comments: [] });
+      await vi.advanceTimersByTimeAsync(UNHEARD_MS - 2 * ACTIVITY_MS);
+      say('Action_Copy_Resp', { content: TEXT });
+      for (let i = 0; i < 10; i += 1) {
+        act(2 + i);
+        say('Get_Comments_Resp', { Comments: [] });
+      }
+      await vi.advanceTimersByTimeAsync(10 * UNHEARD_MS);
+      expect(session.mayLose()).toBe(false);
+    });
+
+    it('tells a huge selection of cells, never copied, from a cut network', async () => {
+      for (const up of [true, false]) {
+        const tab = open({ reachable: () => Promise.resolve(up) });
+        tab.load();
+        tab.say('Doc_PartChanged', { DocType: 'spreadsheet' });
+        vi.advanceTimersByTime(ACTIVITY_MS);
+        tab.say('Get_User_State_Resp', { State: 'active', Elapsed: 0.1 });
+        await vi.advanceTimersByTimeAsync(UNHEARD_MS + ACTIVITY_MS);
+        expect(tab.session.mayLose()).toBe(!up);
+      }
+    });
+
+    it('still sees what is typed after the clock went back', () => {
+      const { act } = openAs('spreadsheet');
+      expect(act()).toHaveLength(1);
+      vi.setSystemTime(Date.now() - HOUR);
+      expect(act()).toHaveLength(1);
+    });
   });
 
   it('says that it may be lost when the editor starts again', () => {

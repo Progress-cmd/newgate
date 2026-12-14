@@ -31,6 +31,10 @@ export const EXPIRY_MARGIN_MS = 5 * 60_000;
 export const RENEWAL_GAP_MS = 60 * 60_000;
 /** Rythme auquel l'appli demande à l'éditeur si l'utilisateur vient d'agir. */
 export const ACTIVITY_MS = 1_000;
+/** Après une action de l'utilisateur, silence du serveur au bout duquel la frappe est dite en danger. */
+export const UNHEARD_MS = 3_000;
+/** Attente de l'état d'une cellule à la fermeture. Aucune réponse pour une très grande sélection. */
+export const CELL_MS = 1_500;
 /** Délai pour préparer une copie. */
 export const COPY_MS = 20_000;
 
@@ -85,6 +89,8 @@ export interface EditorSessionOptions {
   labels: { exit: string; refused: string };
   frame: () => Window | null;
   renewToken: () => Promise<{ accessToken: string; accessTokenTtl: number }>;
+  /** Le serveur de l'appli répond-il ? Il est joint par le même réseau que l'éditeur. */
+  reachable: () => Promise<boolean>;
 }
 
 type Values = Record<string, unknown>;
@@ -149,6 +155,24 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   let sought = false;
   /** Tout est enregistré, mais une saisie ouverte peut encore retenir la fermeture. */
   let finishing = false;
+  /**
+   * Examen de la cellule ouverte avant de partir. looking : y en a-t-il une ? checking : a-t-elle été
+   * validée, ou retenue par une fenêtre de correction ?
+   */
+  let cell: 'looking' | 'checking' | null = null;
+  /** Une cellule s'est refermée sans que l'on sache si elle a été validée. */
+  let doubtful = false;
+  /** Examen qui précède celui du départ : une action plus récente n'a été vue par aucun. */
+  let checkedAt = -Infinity;
+  /** Rien ne peut être tapé : la cellule ne se rouvrirait pas, et passerait pour une formule fausse. */
+  let readOnly = false;
+  /** Dernier message venu du serveur de l'éditeur, et non de sa seule page. */
+  let heardAt = -Infinity;
+  /** Depuis quand une action de l'utilisateur attend un signe du serveur. */
+  let waitingSince: number | null = null;
+  /** Le serveur ne répond plus : ce qui vient d'être tapé ne lui est peut-être pas parvenu. */
+  let unheard = false;
+  let reaching = false;
   /** Second enregistrement déjà demandé pour cette fermeture. */
   let savedTwice = false;
   let renewing = false;
@@ -200,7 +224,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     });
   }
 
-  const mayLose = () => state.unsaved || typing;
+  const mayLose = () => state.unsaved || typing || unheard;
 
   /** Collabora croit enregistré un texte refusé : sans l'y forcer, il répondrait « non modifié ». */
   const mustForce = () => state.alert !== null || (state.unsaved && !modified);
@@ -212,12 +236,112 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   function seekTyping(): void {
     soughtAt = Date.now();
     sought = true;
-    if (spreadsheet) send('Action_Copy', { Mimetype: 'text/html,text/plain;charset=utf-8' });
+    if (spreadsheet) copySelection();
     else send('Get_Comments');
+  }
+
+  /** Le serveur y répond en quelques millisecondes, sans effet sur le document, même en lecture. */
+  function copySelection(): void {
+    send('Action_Copy', { Mimetype: 'text/html,text/plain;charset=utf-8' });
+  }
+
+  function onCopied(content: string): void {
+    const table = /<table/i.test(content);
+    const open = !table && !/<img\b/i.test(content);
+    if (cell !== null) {
+      sought = false;
+      onCell(table, open);
+    } else if (spreadsheet) onTyping(open);
+  }
+
+  /** Valide la cellule ouverte, avec la preuve qu'elle l'a été, puis enregistre. */
+  function closeCell(): void {
+    cell = 'looking';
+    checkedAt = soughtAt;
+    // Le clic sur « Retour » sort du cadre et valide la cellule : savoir si l'utilisateur vient de taper.
+    // La page de l'éditeur répond avant son serveur (mesuré).
+    send('Get_User_State');
+    if (!sought) seekTyping();
+    waitCell();
+  }
+
+  function waitCell(): void {
+    after('cell', CELL_MS, () => {
+      cell = null;
+      store();
+    });
+  }
+
+  function onCell(table: boolean, open: boolean): void {
+    if (cell === 'looking') {
+      if (typing) doubtful = true;
+      typing = open;
+      if (open || (table && doubtful)) {
+        // Une formule fausse n'entre pas dans le document : l'éditeur ouvre une fenêtre, sans le dire,
+        // et l'enregistrement réussit sans elle. Cette fenêtre empêche aussi de rouvrir une cellule.
+        send('Send_UNO_Command', { Command: '.uno:AcceptFormula' });
+        send('Send_UNO_Command', { Command: '.uno:SetInputMode' });
+        cell = 'checking';
+        seekTyping();
+        waitCell();
+        return;
+      }
+    } else if (!open) {
+      cell = null;
+      cancel('cell');
+      typing = true;
+      settle(false);
+      return;
+    }
+    const entered = cell === 'checking' && typing;
+    cell = null;
+    cancel('cell');
+    typing = false;
+    doubtful = false;
+    // L'éditeur peut dire « non modifié » juste avant de signaler la cellule : exiger une date.
+    if (entered && !state.unsaved) set({ unsaved: true });
+    store(entered);
+  }
+
+  function heard(): void {
+    heardAt = Date.now();
+    waitingSince = null;
+    if (!unheard) return;
+    unheard = false;
+    // Une question posée pour cette seule raison n'a plus lieu d'être.
+    set({});
+  }
+
+  /** L'utilisateur a agi : le serveur doit finir par le montrer. Sans cela, demander, puis le dire. */
+  function listen(): void {
+    if (waitingSince === null || state.unsaved) return;
+    if (Date.now() - waitingSince < UNHEARD_MS) {
+      if (!spreadsheet) copySelection();
+      return;
+    }
+    if (!spreadsheet) {
+      unheard = true;
+      copySelection();
+      return;
+    }
+    // Une très grande sélection de cellules n'est jamais copiée : voir si le réseau est là.
+    if (reaching) return;
+    reaching = true;
+    const since = waitingSince;
+    void options.reachable().then((up) => {
+      reaching = false;
+      if (waitingSince !== since) return;
+      if (up) heard();
+      else {
+        unheard = true;
+        copySelection();
+      }
+    });
   }
 
   function onTyping(found: boolean): void {
     sought = false;
+    if (typing && !found) doubtful = true;
     typing = found;
     if (finishing) settle(!typing);
   }
@@ -227,13 +351,24 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
       // Sans réponse : sélection de cellules trop grande pour être copiée, donc aucune saisie ; ou, dans
       // un texte, commentaire ouvert que l'éditeur ne sait pas encore décrire (mesuré).
       if (sought && !spreadsheet) onTyping(true);
+      listen();
       send('Get_User_State');
       watch();
     });
   }
 
   function onActivity(elapsed: unknown): void {
-    if (typeof elapsed === 'number' && Date.now() - elapsed * 1000 > soughtAt) seekTyping();
+    if (typeof elapsed !== 'number') return;
+    const now = Date.now();
+    // Horloge du poste reculée : ces dates ne valent plus rien.
+    if (soughtAt > now) soughtAt = -Infinity;
+    if (heardAt > now) heardAt = -Infinity;
+    const actedAt = now - elapsed * 1000;
+    if (actedAt > heardAt) waitingSince ??= now;
+    if (cell === 'looking' && actedAt > checkedAt && !readOnly && !isTouchScreen()) doubtful = true;
+    // Pendant l'examen du départ, les réponses se confondraient : ne reposer qu'une question perdue.
+    const free = cell === null || (cell === 'looking' && now - soughtAt >= ACTIVITY_MS);
+    if (actedAt > soughtAt && free) seekTyping();
   }
 
   /** Plus rien à enregistrer : la page peut se fermer, sauf si une saisie est encore ouverte. */
@@ -252,10 +387,12 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
 
   function settle(saved: boolean): void {
     cancel('leave');
+    cancel('cell');
+    cell = null;
     finishing = false;
     const { resolve } = leaving ?? {};
     leaving = null;
-    resolve?.(saved);
+    resolve?.(saved && !mayLose());
   }
 
   function raise(alert: EditorAlert): void {
@@ -370,6 +507,9 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     lastStored = null;
     const lost = mayLose();
     typing = false;
+    doubtful = false;
+    cell = null;
+    cancel('cell');
     if (!lost) return;
     set({ interrupted: true, saving: false });
     settle(false);
@@ -412,6 +552,20 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     if (state.unsaved) return;
     set({ unsaved: true });
     if (state.phase === 'ready') recheck();
+  }
+
+  /** Dernier enregistrement avant de partir. */
+  function store(force = false): void {
+    save({ terminateEdit: true, always: force || mustForce() });
+    if (state.unsaved && state.alert === null) {
+      expectStored();
+      return;
+    }
+    after('leave', SETTLED_MS, () => {
+      if (!state.unsaved) settle(true);
+      else if (state.alert !== null) settle(false);
+      else expectStored();
+    });
   }
 
   function onHidden(): void {
@@ -473,24 +627,34 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
         if (values.Status === 'Frame_Ready') onFrameReady();
         else if (values.Status === 'Document_Loaded') onLoaded();
         else if (values.Status === 'Failed') set({ phase: 'failed' });
+        heard();
         break;
       case 'Action_Load_Resp':
         if (values.success === false) set({ phase: 'failed' });
         break;
       case 'Doc_ModifiedStatus':
+        heard();
         onModified(values.Modified === true);
         break;
       case 'Doc_LastModifiedTime':
+        heard();
         onStored(Date.parse(String(values.LastModifiedTime)));
         break;
       case 'Doc_PartChanged':
         spreadsheet = values.DocType === 'spreadsheet';
         break;
+      case 'Views_List':
+        readOnly = Object.values(values).some(
+          (view) =>
+            (view as Values | null)?.IsCurrentView === true && (view as Values).ReadOnly === '1',
+        );
+        break;
       case 'Get_User_State_Resp':
         onActivity(values.Elapsed);
         break;
       case 'Action_Copy_Resp':
-        onTyping(!/<(table|img)\b/i.test(String(values.content)));
+        heard();
+        onCopied(String(values.content));
         break;
       case 'Get_Comments_Resp':
         onTyping(
@@ -499,6 +663,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
         );
         break;
       case 'Action_Save_Resp':
+        heard();
         onSaveAnswer(values);
         break;
       case 'App_TokenExpired':
@@ -543,22 +708,15 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     mayLose,
     flush() {
       if (leaving !== null) return leaving.promise;
-      if (state.phase !== 'ready') return Promise.resolve(!state.unsaved);
+      if (state.phase !== 'ready') return Promise.resolve(!mayLose());
       let resolve: (saved: boolean) => void = () => undefined;
       const promise = new Promise<boolean>((done) => {
         resolve = done;
       });
       leaving = { promise, resolve };
       savedTwice = false;
-      save({ terminateEdit: true, always: mustForce() });
-      if (state.unsaved && state.alert === null) expectStored();
-      else {
-        after('leave', SETTLED_MS, () => {
-          if (!state.unsaved) settle(!typing);
-          else if (state.alert !== null) settle(false);
-          else expectStored();
-        });
-      }
+      if (spreadsheet) closeCell();
+      else store();
       return promise;
     },
     downloadCopy(format) {

@@ -335,6 +335,13 @@ function postSession(session: EditSession, language: string, target: string): vo
   form.remove();
 }
 
+/** N'importe quelle réponse suffit, même une erreur : elle prouve que le réseau est là. */
+const reachable = () =>
+  fetch('/config.json', { cache: 'no-store', signal: AbortSignal.timeout(3_000) }).then(
+    () => true,
+    () => false,
+  );
+
 function Editor({
   fileId,
   file,
@@ -371,6 +378,7 @@ function Editor({
         document.querySelector<HTMLIFrameElement>(`iframe[name="${frameName}"]`)?.contentWindow ??
         null,
       renewToken: () => api.openDriveEditor(fileId),
+      reachable,
     }),
   );
   const state = useSyncExternalStore(editor.subscribe, editor.getState);
