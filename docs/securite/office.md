@@ -23,7 +23,7 @@ Les parades des tâches 4 à 7 sont en place et vérifiées. Celles des tâches 
 
 ## Frontières
 
-1. Navigateur → Caddy → Collabora : la page `cool.html` et ses fichiers sous `/browser/<empreinte>/`, et l'ouverture de la WebSocket `/cool/ws`.
+1. Navigateur → Caddy → Collabora : la page `cool.html` et ses fichiers sous `/browser/<empreinte>/`, l'ouverture de la WebSocket `/cool/ws` et la copie du document ouvert.
 2. Collabora → `core` : routes `/wopi`, jamais publiées. Deux preuves à chaque demande : le jeton d'édition et la signature de Collabora. La signature prouve que **Collabora a émis la demande, pas qu'une session d'édition l'a voulue**.
 3. Document → Collabora : frontière la plus exposée, tenue par le cloisonnement du processus.
 

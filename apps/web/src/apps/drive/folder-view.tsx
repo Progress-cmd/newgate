@@ -258,7 +258,8 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
           <div className="flex flex-wrap gap-2">
             {editor && (
               <Menu>
-                <Button asChild>
+                {/* Les couleurs du bouton principal l'emportent sur celles de MenuTrigger. */}
+                <Button asChild className="text-accent-text! hover:bg-accent!">
                   <MenuTrigger ref={newDocumentButton} disabled={folder.data === undefined}>
                     {t('drive.office.new')}
                     <span aria-hidden="true">▾</span>
