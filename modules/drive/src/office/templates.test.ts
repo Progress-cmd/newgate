@@ -1,4 +1,5 @@
-import { posix } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readZip, type ZipEntry } from '../../test/zip.ts';
 import { blankTemplate, type DocumentKind } from './templates.ts';
@@ -74,6 +75,19 @@ describe.each(KINDS)('blank template: $kind', ({ kind, extension, main, mainType
     expect(root).toMatch(
       new RegExp(`Type="[^"]*/officeDocument" Target="${main.replaceAll('.', '\\.')}"`),
     );
+  });
+
+  // Après une retouche des sources, oublier build.sh laisserait un modèle que personne n'a relu.
+  it('is exactly what its XML sources describe', async () => {
+    const { entries } = await load();
+    const root = join(import.meta.dirname, 'templates', 'sources', extension);
+    const sources = readdirSync(root, { recursive: true, withFileTypes: true })
+      .filter((e) => e.isFile())
+      .map((e) => posix.relative(root, join(e.parentPath, e.name)));
+    expect(entries.map((e) => e.name).sort()).toEqual(sources.sort());
+    for (const { name, data } of entries) {
+      expect(data.equals(readFileSync(join(root, name))), `${name} : relancer build.sh`).toBe(true);
+    }
   });
 
   it('is coherent: every part has a type, every relationship and override has a target', async () => {
