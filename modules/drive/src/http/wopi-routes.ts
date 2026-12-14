@@ -111,12 +111,11 @@ export function registerWopiRoutes(
       if (error instanceof QuotaExceededError || error instanceof FileTooLargeError) {
         throw refuse(413, 'file-too-large', 'Fichier trop gros ou espace insuffisant');
       }
-      // Le verrou est le bon, mais le contenu vient d'une autre session : conflit au sens de WOPI.
+      // Le verrou est le bon, mais le contenu vient d'une autre session. Pas 409, réservé par WOPI à un
+      // autre verrou : Collabora relirait alors la date, changée, et proposerait d'« abandonner » le
+      // texte. Sur 428 il garde le document et dit seulement le refus (mesuré).
       if (error instanceof StaleSessionError) {
-        throw refuse(409, 'stale-session', 'Fichier modifié par une autre session', {
-          'x-wopi-lock': await office.getLock(s).catch(() => ''),
-          'x-wopi-lockfailurereason': 'stale-session',
-        });
+        throw refuse(428, 'stale-session', 'Fichier modifié par une autre session');
       }
       throw toProblem(error);
     }

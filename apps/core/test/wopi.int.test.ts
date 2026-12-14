@@ -699,7 +699,8 @@ describe('WOPI operations', () => {
     await expectClean(alice.tenant);
   });
 
-  it('answers 409 to a session overtaken by another one', async () => {
+  // 428 et non 409 : sur un 409 dont la date a changé, Collabora propose d'« abandonner » le texte.
+  it('answers 428 to a session overtaken by another one', async () => {
     const file = await open();
     const other = { nodeId: file.nodeId, token: await tokenFor(alice, file.nodeId) };
     const cycle = async (session: { nodeId: string; token: string }, lock: string) => {
@@ -711,8 +712,8 @@ describe('WOPI operations', () => {
     expect((await cycle(file, 'A')).statusCode).toBe(200);
     expect((await cycle(other, 'B')).statusCode).toBe(200);
     const stale = await cycle(file, 'C');
-    expect([stale.statusCode, stale.headers['x-wopi-lock']]).toEqual([409, 'C']);
-    expect(stale.headers['x-wopi-lockfailurereason']).toBeDefined();
+    expect([stale.statusCode, stale.headers['x-wopi-lock']]).toEqual([428, undefined]);
+    expect(stale.json()).toMatchObject({ type: '/problems/stale-session' });
   });
 
   it('answers 413 past the quota or past 100 MiB, without reading the content', async () => {
