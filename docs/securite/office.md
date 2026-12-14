@@ -133,3 +133,4 @@ On suppose qu'un document a pris le contrôle du conteneur.
 | O3 | Le cloisonnement entre documents dépend de Collabora et du noyau | Moyen | Suivre ses correctifs et mettre l'image à jour |
 | O4 | Le sel qui anonymise les noms dans les journaux de Collabora est public (valeur par défaut) : un nom deviné peut être confirmé | Faible | Sel secret par instance, si ces journaux sortent un jour du serveur |
 | O5 | `home_mode.enable` est prévu par Collabora pour un usage personnel et borne l'instance à 10 documents et 20 connexions | Moyen | Limite à lever avant le SaaS, avec l'image ou le contrat (D-84) |
+| O6 | Après un refus, le même document ouvert dans un autre navigateur ou sur un autre poste montre le texte refusé sans alerte | Faible | Acceptable tant qu'un fichier n'a qu'un utilisateur. **Avant le partage de fichiers** : `core` note le refus sur le verrou et l'annonce à l'ouverture |
