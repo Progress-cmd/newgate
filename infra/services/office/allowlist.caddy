@@ -18,7 +18,14 @@
 	not header Transfer-Encoding *
 }
 handle @copy {
-	reverse_proxy {args[0]}
+	# En HTTP/2, un corps peut arriver sans être annoncé : 1 octet est le plus petit plafond.
+	request_body {
+		max_size 1
+	}
+	reverse_proxy {args[0]} {
+		header_down Cache-Control "no-store"
+		header_down X-Content-Type-Options "nosniff"
+	}
 }
 
 # cool/0x<hexa>/ est décodé où qu'il soit, avant le choix de la route ; /remote/static/ relaie vers un

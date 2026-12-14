@@ -88,7 +88,7 @@ async function editOnce(editor: TestCollabora, token: string): Promise<void> {
 describe('Collabora logs after a refusal by the WOPI host', () => {
   it.each(
     (['open', 'save'] as const).flatMap((operation) =>
-      [404, 409, 500].map((status) => ({ operation, status })),
+      [404, 409, 428, 500].map((status) => ({ operation, status })),
     ),
   )('$operation refused with $status: neither the token nor the file name', async (next) => {
     refusal = next;

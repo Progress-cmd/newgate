@@ -222,6 +222,7 @@ describe('allowlist.caddy', () => {
 ${site(8080, 9980)}${site(8081, 9981)}${site(8082, 9)}
 http://127.0.0.1:9980 {
 	header Content-Security-Policy "${csp}"
+	header Cache-Control "max-age=11059200"
 	respond 200
 }
 http://127.0.0.1:9981 {
@@ -261,6 +262,14 @@ http://127.0.0.1:9981 {
       if (status !== expected) wrong.push(`${probe.method} ${probe.path} → ${String(status)}`);
     }
     expect(wrong).toEqual([]);
+  });
+
+  it('serves the copy of a document without letting any cache or browser reinterpret it', async () => {
+    const copy = officeProbes(version, origin).find((p) => p.method === 'GET' && p.expect === 400);
+    const response = await get('editor', copy?.path ?? '');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
   });
 
   it('lets the editor reach no other site', async () => {
