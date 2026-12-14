@@ -68,6 +68,24 @@ describe('Button', () => {
 });
 
 describe('Menu', () => {
+  it('has a trigger that looks like the primary button, without competing colours', () => {
+    render(
+      <>
+        <Button>Bouton</Button>
+        <Menu>
+          <MenuTrigger variant="primary">Nouveau</MenuTrigger>
+        </Menu>
+        <Menu>
+          <MenuTrigger>Compte</MenuTrigger>
+        </Menu>
+      </>,
+    );
+    const classes = (name: string) => screen.getByRole('button', { name }).className.split(' ');
+    expect(classes('Nouveau')).toEqual(classes('Bouton'));
+    expect(classes('Nouveau')).not.toContain('text-text');
+    expect(classes('Compte')).toContain('text-text');
+  });
+
   it('opens with Enter, moves with arrows, closes with Escape and returns focus', async () => {
     const user = userEvent.setup();
     render(<AccountMenu onSelect={() => {}} />);

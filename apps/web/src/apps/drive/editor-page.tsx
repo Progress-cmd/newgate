@@ -1,13 +1,15 @@
 // Page de l'éditeur Office (D-85, D-86) : une barre réduite, puis l'iframe de l'éditeur. L'iframe n'est
 // jamais retirée tant qu'un texte peut s'y perdre : ni par une alerte, ni par une relecture du drive,
 // ni par la fin de la session de l'appli.
-import { Alert, Button, Dialog } from '@newgate/ui';
+import { Alert, Button, Dialog, useAnnounce } from '@newgate/ui';
 import { Link, useBlocker } from '@tanstack/react-router';
 import {
   type ReactNode,
   useCallback,
   useEffect,
   useEffectEvent,
+  useId,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -108,7 +110,7 @@ export function EditorPage({ fileId }: { fileId: string }) {
     <EditorLayout file={file}>
       <Notice text={reason()}>
         {!notEditable && <Button onClick={retry}>{t('drive.office.retry')}</Button>}
-        <DownloadButton fileId={fileId} />
+        <DownloadButton fileId={fileId} label={t('drive.download')} />
       </Notice>
     </EditorLayout>
   );
@@ -124,7 +126,7 @@ function EditorLayout({
 }: {
   file: DriveNode | undefined;
   title?: string;
-  /** Ce que fait l'éditeur, annoncé poliment. */
+  /** Ce que fait l'éditeur, annoncé poliment ; affiché au-dessus de lui, pas dans la barre. */
   status?: string | undefined;
   actions?: ReactNode;
   children?: ReactNode;
@@ -137,17 +139,24 @@ function EditorLayout({
       <header className="flex items-center gap-2 border-b border-border px-2 py-1">
         <Button asChild variant="ghost" className="shrink-0 px-2">
           {typeof file?.parentId === 'string' ? (
-            <Link to="/drive/$folderId" params={{ folderId: file.parentId }}>
+            <Link
+              to="/drive/$folderId"
+              params={{ folderId: file.parentId }}
+              aria-label={t('drive.office.backLabel')}
+              data-editor-back=""
+            >
               {t('drive.office.back')}
             </Link>
           ) : (
-            <Link to="/drive">{t('drive.office.back')}</Link>
+            <Link to="/drive" aria-label={t('drive.office.backLabel')} data-editor-back="">
+              {t('drive.office.back')}
+            </Link>
           )}
         </Button>
         <h1 className="min-w-0 flex-1 truncate text-md font-semibold" title={heading}>
           {heading}
         </h1>
-        <p role="status" className="shrink-0 text-sm text-muted empty:hidden">
+        <p role="status" className="sr-only">
           {status}
         </p>
         {actions}
@@ -162,33 +171,91 @@ function EditorLayout({
   );
 }
 
-/** Message d'erreur et ce qu'on peut y faire. */
+/**
+ * Message d'erreur et ce qu'on peut y faire. `help` et `more` se replient sur un petit écran, où
+ * l'éditeur doit garder sa place ; `warning` reste toujours visible.
+ */
 function Notice({
   text,
+  short,
+  warning,
   help,
+  more,
+  onFocusLost,
   children,
 }: {
   text: string;
-  help?: string | undefined;
+  /** Titre d'une ligne pour un petit écran. */
+  short?: string;
+  warning?: string | undefined;
+  help?: readonly string[];
+  more?: ReactNode;
+  /** Le message disparaît alors qu'il avait le focus. */
+  onFocusLost?: () => void;
   children: ReactNode;
 }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const foldId = useId();
+  const box = useRef<HTMLDivElement>(null);
+  const lost = useEffectEvent(() => onFocusLost?.());
+  useLayoutEffect(() => {
+    const node = box.current;
+    // Le nettoyage précède le retrait : le focus se lit encore.
+    return () => {
+      if (node?.contains(document.activeElement) === true) lost();
+    };
+  }, []);
+  const folds = help !== undefined || more !== undefined;
   return (
-    <div className="p-2">
-      <Alert tone="error">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <div className="min-w-0 flex-[1_1_16rem]">
-            <p className="font-medium">{text}</p>
-            {help !== undefined && <p className="text-sm text-text">{help}</p>}
-          </div>
-          <div className="flex flex-wrap gap-2">{children}</div>
+    <div ref={box} data-editor-notice="" className="p-1 roomy:p-2">
+      <div
+        role="alert"
+        className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-danger bg-surface px-2 py-1 text-sm text-danger-text roomy:px-4 roomy:py-2 roomy:text-md"
+      >
+        <div className="min-w-0 flex-1 font-medium">
+          {short !== undefined && (
+            <p aria-hidden="true" className="roomy:hidden">
+              {short}
+            </p>
+          )}
+          <p className={short === undefined ? '' : 'not-roomy:sr-only'}>{text}</p>
         </div>
-      </Alert>
+        <div className="flex flex-wrap gap-2">{children}</div>
+        {warning !== undefined && <p className="basis-full text-sm text-text">{warning}</p>}
+        {folds && (
+          <>
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={foldId}
+              className="min-h-6 text-sm text-text underline roomy:hidden"
+              onClick={() => {
+                setOpen(!open);
+              }}
+            >
+              {t(open ? 'drive.office.less' : 'drive.office.more')}
+            </button>
+            <div
+              id={foldId}
+              className={`${open ? 'flex' : 'hidden roomy:flex'} basis-full flex-wrap items-center justify-between gap-2 text-sm text-text`}
+            >
+              <div className="min-w-0 flex-[1_1_16rem]">
+                {help?.map((line) => (
+                  <p key={line}>{line}</p>
+                ))}
+              </div>
+              {more}
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }
 
 /** Le dernier contenu enregistré dans NewGate, sans passer par l'éditeur. */
-function DownloadButton({ fileId }: { fileId: string }) {
+function DownloadButton({ fileId, label }: { fileId: string; label: string }) {
   const { t } = useTranslation();
   const { api } = useServices();
   const [error, setError] = useState<unknown>(null);
@@ -203,12 +270,15 @@ function DownloadButton({ fileId }: { fileId: string }) {
   return (
     <>
       <Button variant="secondary" onClick={() => void download()}>
-        {t('drive.download')}
+        {label}
       </Button>
       {error !== null && <p className="self-center text-sm">{problemMessage(t, error)}</p>}
     </>
   );
 }
+
+/** Bouton d'un message : réduit sur un petit écran. */
+const COMPACT = 'not-roomy:px-2 not-roomy:py-1 not-roomy:text-sm';
 
 /** Envoie le jeton dans le corps d'un formulaire, jamais dans une adresse ; rien n'en reste dans la page. */
 function postSession(session: EditSession, language: string, target: string): void {
@@ -248,10 +318,17 @@ function Editor({
 }) {
   const { t, i18n } = useTranslation();
   const { api } = useServices();
+  const announce = useAnnounce();
   const versionsButton = useRef<HTMLButtonElement>(null);
   const [editor] = useState(() =>
     createEditorSession({
+      fileId,
       editorOrigin: new URL(access.action).origin,
+      accessTokenTtl: access.accessTokenTtl,
+      labels: {
+        exit: t('drive.office.exit', { product: t('product.name') }),
+        refused: t('drive.office.refused'),
+      },
       frame: () =>
         document.querySelector<HTMLIFrameElement>(`iframe[name="${frameName}"]`)?.contentWindow ??
         null,
@@ -312,9 +389,9 @@ function Editor({
   };
   // L'état a changé pendant la question : enregistré, on part ; interrompu, l'alerte doit être lue.
   const settled = useEffectEvent(() => {
-    const { unsaved, alert } = editor.getState();
+    const { unsaved, interrupted } = editor.getState();
     if (unsaved) return;
-    if (alert === 'interrupted') stay();
+    if (interrupted) stay();
     else leave();
   });
   useEffect(() => {
@@ -329,9 +406,39 @@ function Editor({
     else onReopen();
   };
 
+  const focusEditor = () => {
+    // Après le retrait du message, et seulement si l'éditeur est encore là.
+    queueMicrotask(() => {
+      const frame = document.querySelector<HTMLIFrameElement>(`iframe[name="${frameName}"]`);
+      if (frame === null) return;
+      frame.focus();
+      editor.focusDocument();
+    });
+  };
+  // Aucune touche ne fait sortir du texte de l'éditeur (mesuré) : un bouton de sa barre ramène ici.
+  useEffect(() => {
+    editor.onExit(() => {
+      const target =
+        document.querySelector<HTMLElement>('[data-editor-notice] button') ??
+        document.querySelector<HTMLElement>('[data-editor-back]');
+      target?.focus();
+    });
+  }, [editor]);
+
+  // Un nouvel essai refusé ne change rien au bandeau : le dire.
+  const wasSaving = useRef(false);
+  const saveEnded = useEffectEvent(() => {
+    if (state.alert !== null) announce(t('drive.office.unsaved'));
+  });
+  useEffect(() => {
+    if (wasSaving.current && !state.saving) saveEnded();
+    wasSaving.current = state.saving;
+  }, [state.saving]);
+
   const copyButton = (
     <Button
       variant="secondary"
+      className={COMPACT}
       aria-disabled={state.copy === 'preparing'}
       onClick={() => {
         if (state.copy !== 'preparing')
@@ -343,37 +450,53 @@ function Editor({
   );
   const copyProblem = state.copy === 'failed' ? t('drive.office.copyFailed') : undefined;
 
-  const notice = () => {
-    if (state.alert === 'interrupted') {
+  const refusal = () => {
+    if (state.alert === 'expired') {
       return (
-        <Notice text={t('drive.office.interrupted')}>
-          <Button variant="secondary" onClick={editor.dismiss}>
-            {t('drive.office.understood')}
+        <Notice
+          key="expired"
+          text={t('drive.office.expired')}
+          {...(state.unsaved ? { help: [copyProblem ?? t('drive.office.unsavedHelp')] } : {})}
+          onFocusLost={focusEditor}
+        >
+          {state.unsaved && copyButton}
+          <Button variant="secondary" className={COMPACT} onClick={reopen}>
+            {t('drive.office.reopen')}
           </Button>
         </Notice>
       );
     }
-    if (state.alert !== null) {
-      const expired = state.alert === 'expired';
+    if (state.alert === 'unsaved') {
       return (
         <Notice
-          text={t(expired ? 'drive.office.expired' : 'drive.office.unsaved')}
-          help={copyProblem ?? (state.unsaved ? t('drive.office.unsavedHelp') : undefined)}
+          key="unsaved"
+          text={t('drive.office.unsaved')}
+          short={t('drive.office.unsavedShort')}
+          warning={copyProblem ?? t('drive.office.discardWarning')}
+          help={[t('drive.office.unsavedHelp'), t('drive.office.unsavedCause')]}
+          more={
+            <Button
+              variant="secondary"
+              className={COMPACT}
+              aria-disabled={state.saving}
+              onClick={() => {
+                if (!state.saving) editor.retrySave();
+              }}
+            >
+              {t('drive.office.retrySave')}
+            </Button>
+          }
+          onFocusLost={focusEditor}
         >
           {copyButton}
-          {expired && (
-            <Button variant="secondary" onClick={reopen}>
-              {t('drive.office.reopen')}
-            </Button>
-          )}
         </Notice>
       );
     }
     if (state.phase === 'silent' || state.phase === 'failed') {
       return (
-        <Notice text={t(`drive.office.${state.phase}`)}>
+        <Notice key="silent" text={t(`drive.office.${state.phase}`)} onFocusLost={focusEditor}>
           <Button onClick={reopen}>{t('drive.office.retry')}</Button>
-          <DownloadButton fileId={fileId} />
+          <DownloadButton fileId={fileId} label={t('drive.office.downloadSaved')} />
         </Notice>
       );
     }
@@ -381,11 +504,14 @@ function Editor({
   };
 
   const name = file?.name ?? t('drive.title');
-  const status = saving
-    ? t('drive.office.saving')
-    : state.phase === 'loading'
-      ? t('drive.office.opening')
-      : undefined;
+  const activity =
+    saving || state.saving
+      ? t('drive.office.saving')
+      : state.phase === 'loading'
+        ? t('drive.office.opening')
+        : undefined;
+  const status =
+    activity ?? (state.copy === 'preparing' ? t('drive.office.copyPreparing') : undefined);
   return (
     <EditorLayout
       file={file}
@@ -404,14 +530,31 @@ function Editor({
         </Button>
       }
     >
-      {notice()}
-      <iframe
-        name={frameName}
-        title={t('drive.office.frame', { name })}
-        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
-        allow="clipboard-write; fullscreen"
-        className="min-h-0 w-full flex-1 border-0"
-      />
+      {refusal()}
+      {state.interrupted && (
+        <Notice text={t('drive.office.interrupted')} onFocusLost={focusEditor}>
+          <Button variant="secondary" className={COMPACT} onClick={editor.dismiss}>
+            {t('drive.office.understood')}
+          </Button>
+        </Notice>
+      )}
+      <div className="relative flex min-h-0 flex-1">
+        {activity !== undefined && (
+          <p
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 m-auto h-fit w-fit rounded-md border border-border bg-bg px-4 py-2 text-text shadow-lg"
+          >
+            {activity}
+          </p>
+        )}
+        <iframe
+          name={frameName}
+          title={t('drive.office.frame', { name })}
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
+          allow="clipboard-write; fullscreen"
+          className="min-h-0 w-full flex-1 border-0"
+        />
+      </div>
       {versions && file !== undefined && (
         <VersionsDialog
           node={file}

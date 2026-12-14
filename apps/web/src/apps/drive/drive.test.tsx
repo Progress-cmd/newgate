@@ -506,6 +506,10 @@ describe('drive: office documents', () => {
       expect(api.openDriveEditor).toHaveBeenCalled();
     });
     expect(api.createDriveDocument).toHaveBeenCalledWith(root.nodeId, 'spreadsheet', 'budget');
+    // Annoncé malgré le changement de page.
+    await waitFor(() => {
+      expect(live()).toContain('budget.docx');
+    });
   });
 
   it('keeps the dialog open with the reason when the document is refused', async () => {

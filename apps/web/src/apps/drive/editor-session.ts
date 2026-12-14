@@ -7,29 +7,38 @@
 // `core`, strictement plus récente que la précédente. Tout le reste est une attente, puis une alerte.
 // Messages mesurés sur l'image épinglée : à remesurer à chaque changement d'image.
 import { ApiError } from '../../lib/api.ts';
+import { type EditorPeers, joinPeers } from './editor-peers.ts';
 
 /** Sans aucun message pendant ce délai, l'éditeur est dit muet. */
 export const SILENCE_MS = 30_000;
+/** Document toujours pas ouvert, messages ou non. Un gros fichier prend du temps. */
+export const LOAD_MS = 180_000;
 /** Délai pour confirmer un enregistrement ; au-delà, le texte est annoncé comme non enregistré. */
 export const CONFIRM_MS = 10_000;
 /** Texte modifié depuis ce temps : un enregistrement est demandé, qui sert aussi à sonder l'éditeur. */
 export const PROBE_MS = 30_000;
 /** Attente de l'éditeur à la fermeture quand rien n'est à enregistrer, ou qu'un refus est déjà affiché. */
 export const SETTLED_MS = 3_000;
+/**
+ * Un jeton refusé avant son échéance, à cette marge près, a été retiré : en demander un autre annulerait
+ * la révocation.
+ */
+export const EXPIRY_MARGIN_MS = 5 * 60_000;
 /** Délai pour préparer une copie. */
 export const COPY_MS = 20_000;
 
-/**
- * unsaved : enregistrement refusé ou sans réponse. expired : accès retiré ou expiré.
- * interrupted : l'éditeur s'est arrêté ou a rechargé le document avant l'enregistrement.
- */
-export type EditorAlert = 'unsaved' | 'expired' | 'interrupted';
+/** unsaved : enregistrement refusé ou sans réponse. expired : accès retiré ou expiré. */
+export type EditorAlert = 'unsaved' | 'expired';
 
 export interface EditorState {
   phase: 'loading' | 'ready' | 'silent' | 'failed';
   /** Du texte présent dans l'éditeur n'est pas, ou peut-être pas, dans NewGate. */
   unsaved: boolean;
   alert: EditorAlert | null;
+  /** L'éditeur a relu ou fermé le document avant l'enregistrement : du texte a pu disparaître. */
+  interrupted: boolean;
+  /** Nouvel essai d'enregistrement demandé par l'utilisateur. */
+  saving: boolean;
   copy: 'idle' | 'preparing' | 'failed';
 }
 
@@ -42,13 +51,24 @@ export interface EditorSession {
   flush: () => Promise<boolean>;
   /** Fait télécharger le document tel qu'il est dans l'éditeur, enregistré ou non. */
   downloadCopy: (format: string) => void;
-  /** L'utilisateur a lu l'alerte d'interruption. */
+  /** Nouvel essai, même si l'éditeur croit le texte enregistré. */
+  retrySave: () => void;
+  /** L'utilisateur a lu l'avis d'interruption. */
   dismiss: () => void;
+  /** Rend le clavier au document. */
+  focusDocument: () => void;
+  /** Appelé quand l'utilisateur demande, depuis la barre de l'éditeur, à revenir à l'appli. */
+  onExit: (listener: () => void) => void;
 }
 
 export interface EditorSessionOptions {
+  fileId: string;
   /** Origine exacte de l'éditeur : seule écoutée, seule destinataire. */
   editorOrigin: string;
+  /** Échéance du jeton remis à l'éditeur, en millisecondes. */
+  accessTokenTtl: number;
+  /** Textes affichés par l'éditeur : bouton qui ramène à l'appli, et refus d'un enregistrement. */
+  labels: { exit: string; refused: string };
   frame: () => Window | null;
   renewToken: () => Promise<{ accessToken: string; accessTokenTtl: number }>;
 }
@@ -73,8 +93,19 @@ function parse(data: unknown): { id: string; values: Values } | null {
 const isRefusal = (error: unknown) =>
   error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 429;
 
+const EXIT_BUTTON = 'newgate-bar';
+const EXIT_ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 5h14M12 20V9M7 14l5-5 5 5" fill="none" stroke="#fff" stroke-width="2"/></svg>';
+
 export function createEditorSession(options: EditorSessionOptions): EditorSession {
-  let state: EditorState = { phase: 'loading', unsaved: false, alert: null, copy: 'idle' };
+  let state: EditorState = {
+    phase: 'loading',
+    unsaved: false,
+    alert: null,
+    interrupted: false,
+    saving: false,
+    copy: 'idle',
+  };
   const listeners = new Set<() => void>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -86,9 +117,13 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   let crossed = false;
   let lastStored: number | null = null;
   let renewing = false;
+  let tokenEnd = options.accessTokenTtl;
+  let exit: () => void = () => undefined;
+  let peers: EditorPeers | null = null;
   let leaving: { promise: Promise<boolean>; resolve: (saved: boolean) => void } | null = null;
 
   function set(patch: Partial<EditorState>): void {
+    if (patch.unsaved !== undefined) peers?.remember(patch.unsaved);
     state = { ...state, ...patch };
     for (const listener of listeners) listener();
   }
@@ -123,6 +158,9 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     });
   }
 
+  /** Collabora croit enregistré un texte refusé : sans l'y forcer, il répondrait « non modifié ». */
+  const mustForce = () => state.alert !== null || (state.unsaved && !modified);
+
   function settle(saved: boolean): void {
     cancel('leave');
     const { resolve } = leaving ?? {};
@@ -130,15 +168,18 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     resolve?.(saved);
   }
 
-  /** Une interruption reste affichée : un enregistrement suivant ne rend pas ce qui a disparu. */
   function raise(alert: EditorAlert): void {
-    if (state.alert === null || (state.alert === 'unsaved' && alert !== 'unsaved')) set({ alert });
+    if (state.alert !== null && alert === 'unsaved') return;
+    const first = state.alert === null;
+    set({ alert });
+    if (first && state.unsaved) peers?.refused();
   }
 
   function expectStored(): void {
     if (timers.has('confirm')) return;
     after('confirm', CONFIRM_MS, () => {
       raise('unsaved');
+      set({ saving: false });
       settle(false);
     });
   }
@@ -183,8 +224,9 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
       return;
     }
     awaiting = false;
-    const alert = state.alert === 'interrupted' ? state.alert : null;
-    set({ unsaved: modified, alert });
+    // Un accès retiré le reste, même si un autre onglet a pu enregistrer.
+    const alert = state.alert === 'expired' ? state.alert : null;
+    set({ unsaved: modified, alert, saving: false });
     if (!modified) settle(true);
     else if (leaving !== null) {
       save({ terminateEdit: true });
@@ -193,8 +235,12 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   }
 
   function onSaveAnswer(values: Values): void {
+    const refused = values.cmd === 'storage';
     // Réponse à la demande de copie : elle ne dit rien d'un enregistrement.
-    if (values.result === 'exportas' || (state.copy === 'preparing' && values.success !== true)) {
+    if (
+      values.result === 'exportas' ||
+      (state.copy === 'preparing' && values.success !== true && !refused)
+    ) {
       if (values.result !== 'unmodified') {
         cancel('copy');
         set({ copy: values.success === true ? 'idle' : 'failed' });
@@ -210,12 +256,16 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     if (values.success === true) expectStored();
     else {
       cancel('confirm');
+      set({ saving: false });
       raise('unsaved');
       settle(false);
     }
   }
 
-  /** Le document vient d'être (re)chargé : ce qui n'était pas enregistré n'est plus dans l'éditeur. */
+  /**
+   * L'éditeur relit le document : arrêt, relance, ou « Abandonner ». Le texte non enregistré n'y est
+   * sans doute plus. Sa date peut être plus récente sans rien prouver : le fichier a changé ailleurs.
+   */
   function onFrameReady(): void {
     send('Host_PostmessageReady');
     cancel('confirm');
@@ -223,24 +273,77 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     modified = false;
     awaiting = false;
     crossed = false;
-    if (state.unsaved) {
-      raise('interrupted');
-      set({ unsaved: false });
-      settle(false);
-    }
+    lastStored = null;
+    if (!state.unsaved) return;
+    set({ interrupted: true, saving: false });
+    settle(false);
   }
 
-  function onSessionClosed(): void {
+  /**
+   * Document affiché : ouverture, relecture ou simple reconnexion (sans « Frame_Ready », texte gardé).
+   * Un texte peut-être non enregistré l'est de nouveau, et seule une date de plus le prouve.
+   */
+  function onLoaded(): void {
+    cancel('load');
+    set({ phase: 'ready' });
+    // Dans la langue de l'appli : l'éditeur n'a pas traduit ce message.
+    send('Error_Messages', {
+      list: [{ type: 'saveprecondition', msg: options.labels.refused }],
+    });
+    send('Insert_Button', {
+      id: EXIT_BUTTON,
+      imgurl: `data:image/svg+xml,${encodeURIComponent(EXIT_ICON)}`,
+      label: options.labels.exit,
+      hint: options.labels.exit,
+      insertBefore: 'save',
+    });
+    // Après une reconnexion, l'éditeur ne redit pas si le document est modifié (mesuré).
+    modified = false;
+    if (state.unsaved) recheck();
+    peers?.opened();
+  }
+
+  function recheck(): void {
+    save({ always: true });
+    cancel('confirm');
+    expectStored();
+  }
+
+  /** Un autre onglet du même document dit que son texte n'est pas enregistré. */
+  function onPeerUnsaved(): void {
+    if (state.unsaved) return;
+    set({ unsaved: true });
+    if (state.phase === 'ready') recheck();
+  }
+
+  function onHidden(): void {
+    if (document.visibilityState !== 'hidden' || !state.unsaved || state.phase !== 'ready') return;
+    save({ always: mustForce() });
+    if (state.alert === null) expectStored();
+  }
+
+  function onSessionClosed(reason: unknown): void {
+    if (reason === 'AccessRevoked' || reason === 'AccessDowngraded') {
+      raise('expired');
+      settle(false);
+      return;
+    }
     if (!state.unsaved) return;
-    raise('interrupted');
+    set({ interrupted: true });
     settle(false);
   }
 
   async function renew(): Promise<void> {
     if (renewing) return;
+    if (Date.now() < tokenEnd - EXPIRY_MARGIN_MS) {
+      raise('expired');
+      settle(false);
+      return;
+    }
     renewing = true;
     try {
       const { accessToken, accessTokenTtl } = await options.renewToken();
+      tokenEnd = accessTokenTtl;
       send('Reset_Access_Token', { token: accessToken, ttl: String(accessTokenTtl) });
       // L'enregistrement en attente repart avec le nouveau jeton.
       cancel('confirm');
@@ -259,12 +362,12 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     const message = parse(event.data);
     if (message === null) return;
     cancel('silence');
-    if (state.phase === 'silent') set({ phase: 'loading' });
+    if (state.phase === 'silent' && timers.has('load')) set({ phase: 'loading' });
     const { id, values } = message;
     switch (id) {
       case 'App_LoadingStatus':
         if (values.Status === 'Frame_Ready') onFrameReady();
-        else if (values.Status === 'Document_Loaded') set({ phase: 'ready' });
+        else if (values.Status === 'Document_Loaded') onLoaded();
         else if (values.Status === 'Failed') set({ phase: 'failed' });
         break;
       case 'Action_Load_Resp':
@@ -283,7 +386,10 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
         void renew();
         break;
       case 'Session_Closed':
-        onSessionClosed();
+        onSessionClosed(values.Reason);
+        break;
+      case 'Clicked_Button':
+        if (values.Id === EXIT_BUTTON) exit();
         break;
     }
   }
@@ -296,12 +402,23 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     },
     start() {
       globalThis.addEventListener('message', onMessage);
+      document.addEventListener('visibilitychange', onHidden);
+      peers = joinPeers(options.fileId, {
+        unsaved: onPeerUnsaved,
+        isUnsaved: () => state.unsaved,
+      });
+      after('load', LOAD_MS, () => {
+        if (state.phase === 'loading') set({ phase: 'silent' });
+      });
       after('silence', SILENCE_MS, () => {
         set({ phase: 'silent' });
       });
     },
     stop() {
       globalThis.removeEventListener('message', onMessage);
+      document.removeEventListener('visibilitychange', onHidden);
+      peers?.close();
+      peers = null;
       for (const name of [...timers.keys()]) cancel(name);
     },
     flush() {
@@ -312,7 +429,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
         resolve = done;
       });
       leaving = { promise, resolve };
-      save({ terminateEdit: true });
+      save({ terminateEdit: true, always: mustForce() });
       if (state.unsaved && state.alert === null) expectStored();
       else {
         after('leave', SETTLED_MS, () => {
@@ -330,8 +447,18 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
         set({ copy: 'failed' });
       });
     },
+    retrySave() {
+      set({ saving: true });
+      recheck();
+    },
     dismiss() {
-      set({ alert: null });
+      set({ interrupted: false });
+    },
+    focusDocument() {
+      send('Grab_Focus');
+    },
+    onExit(listener) {
+      exit = listener;
     },
   };
 }

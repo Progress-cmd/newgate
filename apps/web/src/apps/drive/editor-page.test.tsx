@@ -13,6 +13,7 @@ const FOLDER = '0193a000-0000-7000-8000-000000000002';
 const FILE = '0193a000-0000-7000-8000-000000000003';
 const EDITOR = 'https://office.newgate.localhost';
 const TOKEN = 'jeton-tres-secret';
+const TTL = Date.now() + 8 * 3_600_000;
 const PATH = `/drive/edit/${FILE}`;
 
 const file = (overrides: Partial<DriveNode> = {}) => ({
@@ -57,6 +58,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  sessionStorage.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -82,7 +84,7 @@ function openPage(overrides: Partial<ApiClient> = {}, path = PATH) {
       Promise.resolve({
         action: `${EDITOR}/browser/abc/cool.html?WOPISrc=http%3A%2F%2Fcore%2Fwopi%2Ffiles%2F${FILE}`,
         accessToken: TOKEN,
-        accessTokenTtl: 1_797_000_000_000,
+        accessTokenTtl: TTL,
       }),
     ),
     ...overrides,
@@ -130,7 +132,7 @@ describe('editor page', () => {
         ) as string,
         method: 'post',
         target: frame.name,
-        fields: { access_token: TOKEN, access_token_ttl: '1797000000000' },
+        fields: { access_token: TOKEN, access_token_ttl: String(TTL) },
       },
     ]);
     expect(frame.name).not.toBe('');
@@ -155,7 +157,7 @@ describe('editor page', () => {
     const user = userEvent.setup();
     await editorFrame();
     expect(screen.getByRole('heading', { level: 1, name: 'rapport.docx' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: t.back }).getAttribute('href')).toBe(
+    expect(screen.getByRole('link', { name: t.backLabel }).getAttribute('href')).toBe(
       `/drive/${FOLDER}`,
     );
     expect(screen.getByRole('link', { name: fr.footer.source })).toBeTruthy();
@@ -202,7 +204,7 @@ describe('editor page', () => {
     await act(() => vi.advanceTimersByTimeAsync(SILENCE_MS));
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain(t.silent);
-    expect(within(alert).getByRole('button', { name: fr.drive.download })).toBeTruthy();
+    expect(within(alert).getByRole('button', { name: t.downloadSaved })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
     await user.click(within(alert).getByRole('button', { name: t.retry }));
     await waitFor(() => {
@@ -271,7 +273,9 @@ describe('unsaved work', () => {
   it('shows a lasting alert outside the frame, with a copy of the open document', async () => {
     const { user, sent } = await refused();
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toContain(t.unsaved);
+    for (const text of [t.unsaved, t.unsavedCause, t.discardWarning]) {
+      expect(alert.textContent).toContain(text);
+    }
     expect(await axeViolations()).toEqual([]);
     await user.click(within(alert).getByRole('button', { name: t.copy }));
     expect(sent.at(-1)).toMatchObject({
@@ -285,7 +289,7 @@ describe('unsaved work', () => {
 
   it('asks before leaving, keeps the frame meanwhile, and leaves only on request', async () => {
     const { user, frame } = await refused();
-    await user.click(screen.getByRole('link', { name: t.back }));
+    await user.click(screen.getByRole('link', { name: t.backLabel }));
     await confirmTimeout();
     const dialog = await screen.findByRole('dialog', { name: t.leaveTitle });
     expect(frame.isConnected).toBe(true);
@@ -294,7 +298,7 @@ describe('unsaved work', () => {
     await user.click(within(dialog).getByRole('button', { name: t.stay }));
     expect(screen.queryByRole('dialog', { name: t.leaveTitle })).toBeNull();
     expect(frame.isConnected).toBe(true);
-    await user.click(screen.getByRole('link', { name: t.back }));
+    await user.click(screen.getByRole('link', { name: t.backLabel }));
     await confirmTimeout();
     await user.click(await screen.findByRole('button', { name: t.leave }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Projets' })).toBeTruthy();
@@ -315,7 +319,7 @@ describe('unsaved work', () => {
     const { load, say } = await editor();
     load();
     expect(unload()).toBe(false);
-    await user.click(screen.getByRole('link', { name: t.back }));
+    await user.click(screen.getByRole('link', { name: t.backLabel }));
     say('Action_Save_Resp', { success: false, result: 'unmodified' });
     expect(await screen.findByRole('heading', { level: 1, name: 'Projets' })).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -327,8 +331,8 @@ describe('unsaved work', () => {
     const { frame, load, say } = await editor();
     load();
     say('Doc_ModifiedStatus', { Modified: true });
-    await user.click(screen.getByRole('link', { name: t.back }));
-    expect(screen.getByText(t.saving)).toBeTruthy();
+    await user.click(screen.getByRole('link', { name: t.backLabel }));
+    expect(screen.getByRole('status').textContent).toBe(t.saving);
     say('Action_Save_Resp', { success: true });
     say('Doc_ModifiedStatus', { Modified: false });
     expect(frame.isConnected).toBe(true);
@@ -338,7 +342,7 @@ describe('unsaved work', () => {
 
   it('leaves by itself when the text is stored while the question is asked', async () => {
     const { user, say } = await refused();
-    await user.click(screen.getByRole('link', { name: t.back }));
+    await user.click(screen.getByRole('link', { name: t.backLabel }));
     await confirmTimeout();
     await screen.findByRole('dialog', { name: t.leaveTitle });
     say('Doc_LastModifiedTime', { LastModifiedTime: '2026-12-13T10:00:09.000Z' });
@@ -347,14 +351,16 @@ describe('unsaved work', () => {
 
   it('stays, with the interruption told, when the document is reloaded during the save', async () => {
     const { user, say, load, frame } = await refused();
-    await user.click(screen.getByRole('link', { name: t.back }));
+    await user.click(screen.getByRole('link', { name: t.backLabel }));
     load();
     expect(await screen.findByText(t.interrupted)).toBeTruthy();
+    say('Doc_LastModifiedTime', { LastModifiedTime: '2026-12-13T10:00:09.000Z' });
     expect(frame.isConnected).toBe(true);
+    expect(screen.getByText(t.interrupted)).toBeTruthy();
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: t.leaveTitle })).toBeNull();
     });
-    await user.click(screen.getByRole('link', { name: t.back }));
+    await user.click(screen.getByRole('link', { name: t.backLabel }));
     say('Action_Save_Resp', { success: false, result: 'unmodified' });
     expect(await screen.findByRole('heading', { level: 1, name: 'Projets' })).toBeTruthy();
   });
@@ -368,12 +374,12 @@ describe('unsaved work', () => {
     expect(screen.getByRole('alert').textContent).toContain(t.unsaved);
   });
 
-  it('offers to reopen the file when the access has expired, after a question', async () => {
+  it('offers to reopen the file when the access has ended, after a question', async () => {
     const { api, say, user } = await refused();
-    vi.mocked(api.openDriveEditor).mockRejectedValueOnce(new ApiError(404, '/problems/not-found'));
     say('App_TokenExpired');
-    const alert = await screen.findByText(t.expired);
-    expect(alert).toBeTruthy();
+    expect(await screen.findByText(t.expired)).toBeTruthy();
+    // Retiré avant son échéance : aucun autre jeton n'est demandé.
+    expect(api.openDriveEditor).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: t.copy })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: t.reopen }));
     await user.click(await screen.findByRole('button', { name: t.leave }));
@@ -383,15 +389,84 @@ describe('unsaved work', () => {
     expect(screen.queryByText(t.expired)).toBeNull();
   });
 
-  it('tells an interruption until it is read', async () => {
-    const { load, say, user } = await refused();
-    say('Doc_ModifiedStatus', { Modified: true });
+  it('offers no copy when the access ends with everything stored', async () => {
+    const { load, say } = await (openPage(), editor());
     load();
-    // Le premier refus reste dit tant que l'interruption ne le remplace pas.
-    const alert = await screen.findByText(t.interrupted);
-    expect(alert).toBeTruthy();
-    expect(screen.queryByRole('button', { name: t.copy })).toBeNull();
-    await user.click(screen.getByRole('button', { name: t.understood }));
+    say('App_TokenExpired');
+    const alert = await screen.findByRole('alert');
+    expect(
+      within(alert)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual([t.reopen]);
+  });
+
+  it('tells an interruption until it is read, without hiding the refusal', async () => {
+    const { load, user } = await refused();
+    load();
+    await confirmTimeout();
+    expect(await screen.findByText(t.interrupted)).toBeTruthy();
+    expect(screen.getByText(t.unsaved)).toBeTruthy();
+    const understood = screen.getByRole('button', { name: t.understood });
+    await user.click(understood);
+    expect(screen.queryByText(t.interrupted)).toBeNull();
+    expect(screen.getByText(t.unsaved)).toBeTruthy();
+    expect(screen.getByRole('button', { name: t.copy })).toBeTruthy();
+    // Le focus était dans l'avis : il revient à l'éditeur.
+    await waitFor(() => {
+      expect(document.activeElement?.tagName).toBe('IFRAME');
+    });
+  });
+
+  it('tries to save again on request, and says how it went', async () => {
+    const { user, sent, say } = await refused();
+    await user.click(screen.getByRole('button', { name: t.retrySave }));
+    expect(sent.at(-1)).toMatchObject({
+      MessageId: 'Action_Save',
+      Values: { DontSaveIfUnmodified: false },
+    });
+    expect(screen.getByRole('status').textContent).toBe(t.saving);
+    await confirmTimeout();
+    await waitFor(() => {
+      expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe(t.unsaved);
+    });
+    await user.click(screen.getByRole('button', { name: t.retrySave }));
+    say('Doc_LastModifiedTime', { LastModifiedTime: '2026-12-13T10:00:09.000Z' });
     expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement?.tagName).toBe('IFRAME');
+    });
+  });
+
+  it('does not take the focus from elsewhere when the alert goes away by itself', async () => {
+    const { say } = await refused();
+    const back = screen.getByRole('link', { name: t.backLabel });
+    back.focus();
+    say('Doc_LastModifiedTime', { LastModifiedTime: '2026-12-13T10:00:09.000Z' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(back);
+  });
+
+  it('gives a way out of the editor by keyboard: the alert first, else the bar', async () => {
+    const { say } = await refused();
+    say('Clicked_Button', { Id: 'newgate-bar' });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: t.copy }));
+    say('Doc_LastModifiedTime', { LastModifiedTime: '2026-12-13T10:00:09.000Z' });
+    say('Clicked_Button', { Id: 'newgate-bar' });
+    expect(document.activeElement).toBe(screen.getByRole('link', { name: t.backLabel }));
+  });
+
+  it('keeps the rest of the help one click away on a small screen', async () => {
+    const { user } = await refused();
+    const more = screen.getByRole('button', { name: t.more });
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    await user.click(more);
+    expect(screen.getByRole('button', { name: t.less }).getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('announces the preparation of the copy', async () => {
+    const { user } = await refused();
+    await user.click(screen.getByRole('button', { name: t.copy }));
+    expect(screen.getByRole('status').textContent).toBe(t.copyPreparing);
   });
 });

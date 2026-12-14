@@ -6,15 +6,50 @@ import {
   CONFIRM_MS,
   COPY_MS,
   createEditorSession,
+  LOAD_MS,
   PROBE_MS,
   SILENCE_MS,
   SETTLED_MS,
 } from './editor-session.ts';
 
 const EDITOR = 'https://office.newgate.localhost';
+const FORCED = { Notify: true, DontTerminateEdit: true, DontSaveIfUnmodified: false };
+const SOFT = { ...FORCED, DontSaveIfUnmodified: true };
 const at = (second: number) => `2026-12-13T10:00:${String(second).padStart(2, '0')}.000Z`;
 
-function open(renew = () => Promise.resolve({ accessToken: 'jeton-2', accessTokenTtl: 42 })) {
+const HOUR = 3_600_000;
+
+/** Canal entre onglets, simulé : les autres onglets reçoivent, pas l'émetteur. */
+class FakeChannel {
+  static all: FakeChannel[] = [];
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  closed = false;
+  constructor(readonly name: string) {
+    FakeChannel.all.push(this);
+  }
+  postMessage(data: unknown) {
+    for (const c of FakeChannel.all) {
+      if (c !== this && !c.closed && c.name === this.name) c.onmessage?.({ data });
+    }
+  }
+  close() {
+    this.closed = true;
+  }
+}
+
+const opened: { stop: () => void }[] = [];
+let files = 0;
+interface Setup {
+  renew?: () => Promise<{ accessToken: string; accessTokenTtl: number }>;
+  /** Temps restant avant l'échéance du jeton. */
+  expiresIn?: number;
+  fileId?: string;
+}
+
+function open(setup: Setup = {}) {
+  const renew =
+    setup.renew ??
+    (() => Promise.resolve({ accessToken: 'jeton-2', accessTokenTtl: Date.now() + 8 * HOUR }));
   const sent: { id: string; values: Record<string, unknown>; target: string }[] = [];
   const frame = {
     postMessage: (data: string, target: string) => {
@@ -23,8 +58,16 @@ function open(renew = () => Promise.resolve({ accessToken: 'jeton-2', accessToke
     },
   } as unknown as Window;
   const renewToken = vi.fn(renew);
-  const session = createEditorSession({ editorOrigin: EDITOR, frame: () => frame, renewToken });
+  const session = createEditorSession({
+    fileId: setup.fileId ?? `fichier-${String((files += 1))}`,
+    editorOrigin: EDITOR,
+    accessTokenTtl: Date.now() + (setup.expiresIn ?? 8 * HOUR),
+    labels: { exit: 'Barre NewGate', refused: 'Refusé, voir le bandeau' },
+    frame: () => frame,
+    renewToken,
+  });
   session.start();
+  opened.push(session);
   const raw = (data: unknown, from: { origin?: string; source?: unknown } = {}) => {
     const event = new MessageEvent('message', { data, origin: from.origin ?? EDITOR });
     Object.defineProperty(event, 'source', { value: 'source' in from ? from.source : frame });
@@ -33,9 +76,15 @@ function open(renew = () => Promise.resolve({ accessToken: 'jeton-2', accessToke
   const say = (id: string, values: object = {}, from = {}) => {
     raw(JSON.stringify({ MessageId: id, SendTime: 1, Values: values }), from);
   };
+  const saves = () => sent.filter((m) => m.id === 'Action_Save').map((m) => m.values);
   return {
     session,
     sent,
+    saves,
+    /** Reconnexion : le document n'a pas quitté l'éditeur (mesuré : aucun Frame_Ready). */
+    reconnect: () => {
+      say('App_LoadingStatus', { Status: 'Document_Loaded' });
+    },
     say,
     raw,
     renewToken,
@@ -63,8 +112,13 @@ function open(renew = () => Promise.resolve({ accessToken: 'jeton-2', accessToke
 
 beforeEach(() => {
   vi.useFakeTimers();
+  FakeChannel.all = [];
+  vi.stubGlobal('BroadcastChannel', FakeChannel);
 });
 afterEach(() => {
+  for (const session of opened.splice(0)) session.stop();
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
   vi.useRealTimers();
 });
 
@@ -112,8 +166,12 @@ describe('silent editor', () => {
   it('does not count the opening of a long document as silence', () => {
     const { session, say } = open();
     say('App_LoadingStatus', { Status: 'Initialized' });
-    vi.advanceTimersByTime(SILENCE_MS * 4);
+    vi.advanceTimersByTime(LOAD_MS - 1);
     expect(session.getState().phase).toBe('loading');
+    vi.advanceTimersByTime(1);
+    expect(session.getState().phase).toBe('silent');
+    say('App_LoadingStatus', { Status: 'Document_Loaded' });
+    expect(session.getState().phase).toBe('ready');
   });
 
   it('reports a document that the editor could not open', () => {
@@ -210,38 +268,219 @@ describe('saving', () => {
     expect(session.getState().alert).toBe('unsaved');
   });
 
-  it('is not fooled by the document reloaded after a failure', () => {
-    const { session, ids, load, modify } = open();
-    load();
-    modify();
-    load();
-    expect(ids().filter((id) => id === 'Host_PostmessageReady')).toHaveLength(2);
-    // Le texte n'est plus dans l'éditeur : il reste à le dire, plus rien à enregistrer.
-    expect(session.getState()).toMatchObject({ unsaved: false, alert: 'interrupted' });
-    session.dismiss();
-    expect(session.getState()).toMatchObject({ unsaved: false, alert: null });
+  describe('document read again by the editor (Frame_Ready)', () => {
+    it('says so, saves again, and does not believe the date it is loaded with', () => {
+      const { session, ids, saves, say, modify, stored, load } = open();
+      load();
+      modify();
+      // « Abandonner » : le fichier a changé ailleurs, donc sa date est plus récente (mesuré).
+      say('App_LoadingStatus', { Status: 'Frame_Ready' });
+      stored(7);
+      expect(session.getState()).toMatchObject({ unsaved: true, interrupted: true });
+      expect(saves()).toEqual([]);
+      say('App_LoadingStatus', { Status: 'Document_Loaded' });
+      expect(ids().filter((id) => id === 'Host_PostmessageReady')).toHaveLength(2);
+      expect(saves()).toEqual([FORCED]);
+      stored(8);
+      expect(session.getState()).toMatchObject({ unsaved: false, alert: null, interrupted: true });
+      session.dismiss();
+      expect(session.getState().interrupted).toBe(false);
+    });
+
+    it('stays unsaved, with the copy, when nothing is stored after it', () => {
+      const { session, load, modify, savedLocally } = open();
+      load();
+      modify();
+      savedLocally();
+      vi.advanceTimersByTime(CONFIRM_MS);
+      load();
+      vi.advanceTimersByTime(CONFIRM_MS);
+      expect(session.getState()).toMatchObject({ unsaved: true, alert: 'unsaved' });
+      session.dismiss();
+      expect(session.getState()).toMatchObject({ unsaved: true, alert: 'unsaved' });
+    });
+
+    it('never hides a later refusal', () => {
+      const { session, load, modify, savedLocally, stored } = open();
+      load();
+      modify();
+      load();
+      stored(4);
+      expect(session.getState()).toMatchObject({ unsaved: false, interrupted: true });
+      modify();
+      savedLocally();
+      vi.advanceTimersByTime(CONFIRM_MS);
+      const refused = { unsaved: true, alert: 'unsaved' };
+      expect(session.getState()).toMatchObject({ ...refused, interrupted: true });
+      session.dismiss();
+      expect(session.getState()).toMatchObject({ ...refused, interrupted: false });
+    });
+
+    it('still probes a dead editor', () => {
+      const { session, load, modify, stored } = open();
+      load();
+      modify();
+      load();
+      stored(4);
+      modify();
+      vi.advanceTimersByTime(PROBE_MS + CONFIRM_MS);
+      expect(session.getState().alert).toBe('unsaved');
+    });
   });
 
-  it('keeps the interruption visible even after a later save', () => {
-    const { session, load, modify, savedLocally, stored } = open();
+  it('drops the alert of a text stored while the computer slept, once reconnected', () => {
+    const { session, load, modify, reconnect, saves, stored } = open();
     load();
     modify();
-    load();
-    modify();
-    savedLocally();
-    stored(8);
-    expect(session.getState()).toMatchObject({ unsaved: false, alert: 'interrupted' });
+    vi.advanceTimersByTime(PROBE_MS + CONFIRM_MS);
+    expect(session.getState().alert).toBe('unsaved');
+    reconnect();
+    expect(saves().at(-1)).toEqual(FORCED);
+    stored(6);
+    expect(session.getState()).toMatchObject({ unsaved: false, alert: null, interrupted: false });
   });
 
   it('reports a session closed before the save, and only then', () => {
     const { session, say, load, modify } = open();
     load();
     say('Session_Closed', { Reason: 'DocumentIdle' });
-    expect(session.getState().alert).toBeNull();
+    expect(session.getState().interrupted).toBe(false);
     modify();
     say('Session_Closed', { Reason: 'ShuttingDown' });
     say('Doc_ModifiedStatus', { Modified: false });
-    expect(session.getState()).toMatchObject({ unsaved: true, alert: 'interrupted' });
+    expect(session.getState()).toMatchObject({ unsaved: true, interrupted: true });
+  });
+
+  it('saves when the page is hidden: Safari on iOS asks nothing before closing a tab', () => {
+    const { load, modify, savedLocally, saves } = open();
+    const hide = (state: string) => {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state as 'hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    load();
+    hide('hidden');
+    expect(saves()).toEqual([]);
+    modify();
+    hide('visible');
+    expect(saves()).toEqual([]);
+    hide('hidden');
+    expect(saves()).toEqual([SOFT]);
+    savedLocally();
+    hide('hidden');
+    expect(saves().at(-1)).toEqual(FORCED);
+    vi.restoreAllMocks();
+  });
+
+  it('saves again on request, even a text the editor believes stored', () => {
+    const { session, load, modify, savedLocally, saves, stored } = open();
+    load();
+    modify();
+    savedLocally();
+    vi.advanceTimersByTime(CONFIRM_MS);
+    session.retrySave();
+    expect(saves()).toEqual([FORCED]);
+    expect(session.getState().saving).toBe(true);
+    vi.advanceTimersByTime(CONFIRM_MS);
+    expect(session.getState()).toMatchObject({ saving: false, alert: 'unsaved' });
+    session.retrySave();
+    stored(9);
+    expect(session.getState()).toMatchObject({ saving: false, unsaved: false, alert: null });
+  });
+});
+
+describe('another tab on the same document', () => {
+  const refuse = (tab: ReturnType<typeof open>) => {
+    tab.load();
+    tab.modify();
+    tab.savedLocally();
+    vi.advanceTimersByTime(CONFIRM_MS);
+  };
+
+  it('tells a tab opened after a refusal that the text it shows is not stored', () => {
+    const fileId = 'partagé';
+    const first = open({ fileId });
+    refuse(first);
+    const second = open({ fileId });
+    second.load();
+    expect(second.session.getState()).toMatchObject({ unsaved: true, alert: null });
+    expect(second.saves()).toEqual([FORCED]);
+    vi.advanceTimersByTime(CONFIRM_MS);
+    expect(second.session.getState()).toMatchObject({ unsaved: true, alert: 'unsaved' });
+  });
+
+  it('tells the tabs already open when a save is refused', () => {
+    const fileId = 'partagé';
+    const second = open({ fileId });
+    second.load();
+    refuse(open({ fileId }));
+    expect(second.session.getState().unsaved).toBe(true);
+    second.stored(5);
+    expect(second.session.getState()).toMatchObject({ unsaved: false, alert: null });
+  });
+
+  it('leaves the tabs of another file alone, and never clears an alert', () => {
+    const first = open({ fileId: 'a' });
+    refuse(first);
+    const other = open({ fileId: 'b' });
+    other.load();
+    expect(other.session.getState().unsaved).toBe(false);
+    const peer = open({ fileId: 'a' });
+    peer.load();
+    peer.stored(9);
+    for (const data of [null, 3, 'saved', 'stored', { unsaved: false }, '']) {
+      new FakeChannel('newgate-office-a').postMessage(data);
+    }
+    expect(first.session.getState()).toMatchObject({ unsaved: true, alert: 'unsaved' });
+  });
+
+  it('remembers a text left unsaved when the same file is opened again', () => {
+    const first = open({ fileId: 'quitté' });
+    refuse(first);
+    first.session.stop();
+    const again = open({ fileId: 'quitté' });
+    again.load();
+    expect(again.session.getState().unsaved).toBe(true);
+    expect(again.saves()).toEqual([FORCED]);
+    again.stored(5);
+    again.session.stop();
+    const last = open({ fileId: 'quitté' });
+    last.load();
+    expect(last.session.getState().unsaved).toBe(false);
+  });
+
+  it('works without BroadcastChannel', () => {
+    vi.stubGlobal('BroadcastChannel', undefined);
+    const { session, load } = open();
+    load();
+    expect(session.getState().phase).toBe('ready');
+  });
+});
+
+describe('way out of the editor by keyboard', () => {
+  it('gives the editor the words for a refused save, in the language of the app', () => {
+    const { sent, load } = open();
+    load();
+    expect(sent.find((m) => m.id === 'Error_Messages')?.values).toEqual({
+      list: [{ type: 'saveprecondition', msg: 'Refusé, voir le bandeau' }],
+    });
+  });
+
+  it('adds a button to the toolbar of the editor, which calls the app back', () => {
+    const { session, say, sent, load } = open();
+    const onExit = vi.fn();
+    session.onExit(onExit);
+    load();
+    const button = sent.find((m) => m.id === 'Insert_Button');
+    expect(button?.values).toMatchObject({
+      id: 'newgate-bar',
+      label: 'Barre NewGate',
+      insertBefore: 'save',
+    });
+    expect(button?.values.imgurl).toMatch(/^data:image\/svg\+xml,/);
+    say('Clicked_Button', { Id: 'autre' });
+    expect(onExit).not.toHaveBeenCalled();
+    say('Clicked_Button', { Id: 'newgate-bar' });
+    expect(onExit).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -310,6 +549,18 @@ describe('leaving', () => {
     await expect(left).resolves.toBe(false);
   });
 
+  it('forces the save when leaving after a refusal', async () => {
+    const { session, load, modify, savedLocally, saves, stored } = open();
+    load();
+    modify();
+    savedLocally();
+    vi.advanceTimersByTime(CONFIRM_MS);
+    const left = session.flush();
+    expect(saves()).toEqual([{ ...FORCED, DontTerminateEdit: false }]);
+    stored(4);
+    await expect(left).resolves.toBe(true);
+  });
+
   it('is not misled by « unmodified » after a refused save', async () => {
     const { session, say, load, modify, savedLocally } = open();
     load();
@@ -340,42 +591,73 @@ describe('leaving', () => {
   });
 });
 
-describe('expired token', () => {
-  it('sends a new one, and the pending save goes through', async () => {
-    const { session, say, sent, load, modify, savedLocally, stored } = open();
+describe('token refused by the server', () => {
+  it('renews a token that has reached its end, once, and the pending save goes through', async () => {
+    const tab = open({ expiresIn: 4 * 60_000 });
+    const { session, say, sent, load, modify, savedLocally, stored, renewToken } = tab;
     load();
     modify();
     savedLocally();
     sent.length = 0;
-    say('App_TokenExpired');
-    say('App_TokenExpired');
+    for (let i = 0; i < 5; i += 1) say('App_TokenExpired');
     await vi.advanceTimersByTimeAsync(0);
+    expect(renewToken).toHaveBeenCalledTimes(1);
     expect(sent).toEqual([
-      { id: 'Reset_Access_Token', values: { token: 'jeton-2', ttl: '42' }, target: EDITOR },
+      {
+        id: 'Reset_Access_Token',
+        values: { token: 'jeton-2', ttl: expect.stringMatching(/^\d{13}$/) as string },
+        target: EDITOR,
+      },
     ]);
     await vi.advanceTimersByTimeAsync(CONFIRM_MS - 1);
     stored(8);
     expect(session.getState()).toMatchObject({ unsaved: false, alert: null });
+    // Le nouveau jeton a sa propre échéance : retiré aussitôt, il n'est pas remplacé.
+    say('App_TokenExpired');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renewToken).toHaveBeenCalledTimes(1);
+    expect(session.getState().alert).toBe('expired');
+  });
+
+  it('never asks for another one before the end: the access was withdrawn', async () => {
+    const tab = open({ expiresIn: 6 * 60_000 });
+    const { session, say, load, modify, savedLocally, renewToken } = tab;
+    load();
+    modify();
+    savedLocally();
+    say('App_TokenExpired');
+    expect(session.getState()).toMatchObject({ unsaved: true, alert: 'expired' });
+    await vi.advanceTimersByTimeAsync(CONFIRM_MS * 2);
+    say('App_TokenExpired');
+    expect(session.getState().alert).toBe('expired');
+    expect(renewToken).not.toHaveBeenCalled();
   });
 
   it('says that the access is gone when the server refuses a new one', async () => {
-    const { session, say, load, modify, savedLocally } = open(() =>
-      Promise.reject(new ApiError(404, '/problems/not-found')),
-    );
+    const { session, say, load, modify, savedLocally } = open({
+      expiresIn: 0,
+      renew: () => Promise.reject(new ApiError(404, '/problems/not-found')),
+    });
     load();
     modify();
     savedLocally();
     say('App_TokenExpired');
     await vi.advanceTimersByTimeAsync(0);
     expect(session.getState()).toMatchObject({ unsaved: true, alert: 'expired' });
-    await vi.advanceTimersByTimeAsync(CONFIRM_MS * 2);
-    expect(session.getState().alert).toBe('expired');
+  });
+
+  it('says it too when the editor closes the session for that reason', () => {
+    const { session, say, load } = open();
+    load();
+    say('Session_Closed', { Reason: 'AccessRevoked' });
+    expect(session.getState()).toMatchObject({ alert: 'expired', interrupted: false });
   });
 
   it('does not call a network failure an expired access', async () => {
-    const { session, say, load, modify } = open(() =>
-      Promise.reject(new ApiError(0, '/problems/network')),
-    );
+    const { session, say, load, modify } = open({
+      expiresIn: 0,
+      renew: () => Promise.reject(new ApiError(0, '/problems/network')),
+    });
     load();
     modify();
     say('App_TokenExpired');
@@ -399,6 +681,14 @@ describe('copy of the open document', () => {
     expect(session.getState().copy).toBe('preparing');
     say('Action_Save_Resp', { success: true, result: 'exportas', errorMsg: '' });
     expect(session.getState()).toMatchObject({ copy: 'idle', unsaved: true, alert: 'unsaved' });
+  });
+
+  it('does not take a refused save for a failed copy', () => {
+    const { session, say, load } = open();
+    load();
+    session.downloadCopy('docx');
+    say('Action_Save_Resp', { success: false, cmd: 'storage', result: 'saveprecondition' });
+    expect(session.getState()).toMatchObject({ copy: 'preparing', alert: 'unsaved' });
   });
 
   it('says when the copy does not come', () => {
