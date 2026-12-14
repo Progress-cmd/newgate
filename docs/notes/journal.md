@@ -4,6 +4,29 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-14 — Session 20 : éditeur Office en dev (2.3, PR B, tâches 4 à 9)
+
+**Fait**
+- PR A (versions) fusionnée. PR B écrite sur `feat/phase-2.3-editeur`, **pas encore poussée** : Collabora en dev, preuves WOPI, jetons et verrous, routes WOPI, `core admin office revoke`, documents vierges, page de l'éditeur.
+- Tâches 4 à 8 et premier lot de la 9 relus et validés par `securite` (et `designer` pour l'interface). Validateur WOPI de Microsoft : 45 cas réussis, 85 ignorés avec leur raison, aucun échec.
+- Modèles vierges Word, Excel et PowerPoint ouverts par Francis dans Microsoft Office : corrects.
+
+**Appris**
+- Après un refus, Collabora annonce quand même un enregistrement réussi à l'appli : seule la date donnée par `core` fait foi.
+- Un 409 ouvre dans Collabora une fenêtre « Abandonner » qui efface le texte ; un 428 garde le document ouvert.
+- Dès le niveau `error`, Collabora écrit le jeton d'édition dans ses journaux à chaque refus : niveau `fatal`.
+- Un renouvellement automatique du jeton annulait la révocation : il n'a lieu qu'à l'échéance.
+- Collabora signe ses demandes mais ne signale pas une cellule de tableur en cours de saisie : l'appli l'interroge.
+
+**Reste**
+- PR B : relire le second lot de la tâche 9 (`7947e82..13ccf87`), puis toute la branche, lancer tous les contrôles, pousser et ouvrir la PR. Rendre la tâche CI `office` obligatoire sur GitHub.
+- À trancher à la relecture : une formule fausse se perd même par « Retour » ; certains commentaires non validés se perdent à la fermeture ; après un arrêt brutal de Collabora, le fichier reste en lecture seule 30 minutes au plus, sans explication.
+- Francis : ouvrir dans Microsoft Office trois fichiers enregistrés par l'éditeur.
+- Ensuite PR C : éditeur sur l'instance (tâches 10 à 12).
+- Toujours en attente : autoconfiguration de Thunderbird sur l'instance, envoi de mail en pause.
+
+---
+
 ## 2026-12-13 — Session 19 : feuille de route et conception de la 2.3
 
 **Fait**
