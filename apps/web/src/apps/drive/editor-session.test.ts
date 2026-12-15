@@ -738,8 +738,8 @@ describe('text typed but not yet in the document', () => {
     JSON.stringify({ 'text/html': `<body>${body}</body>`, 'text/plain;charset=utf-8': 'x' });
   const CELL = html('<table><td>x</td></table>');
   const TEXT = html('<p>x</p>');
-  function openAs(type: 'spreadsheet' | 'text') {
-    const editor = open();
+  function openAs(type: 'spreadsheet' | 'text', setup: Setup = {}) {
+    const editor = open(setup);
     editor.load();
     editor.say('Doc_PartChanged', { Part: 1, PartCount: 1, DocType: type });
     editor.sent.length = 0;
@@ -1000,7 +1000,9 @@ describe('text typed but not yet in the document', () => {
 
   describe('server that no longer answers', () => {
     it('asks when the user acted and the server has said nothing for a while', async () => {
-      const { act, say, session, sent } = openAs('text');
+      const { act, say, session, sent } = openAs('text', {
+        reachable: () => Promise.resolve(false),
+      });
       act();
       say('Get_Comments_Resp', { Comments: [] });
       sent.length = 0;
@@ -1036,15 +1038,22 @@ describe('text typed but not yet in the document', () => {
       expect(session.mayLose()).toBe(false);
     });
 
-    it('tells a huge selection of cells, never copied, from a cut network', async () => {
-      for (const up of [true, false]) {
-        const tab = open({ reachable: () => Promise.resolve(up) });
-        tab.load();
-        tab.say('Doc_PartChanged', { DocType: 'spreadsheet' });
-        vi.advanceTimersByTime(ACTIVITY_MS);
-        tab.say('Get_User_State_Resp', { State: 'active', Elapsed: 0.1 });
-        await vi.advanceTimersByTimeAsync(UNHEARD_MS + ACTIVITY_MS);
-        expect(tab.session.mayLose()).toBe(!up);
+    // Mesuré : une très grande sélection, de cellules ou de texte (300 Ko), n'est jamais copiée.
+    it('tells a huge selection, never copied, from a cut network', async () => {
+      for (const type of ['spreadsheet', 'text'] as const) {
+        for (const up of [true, false]) {
+          const tab = open({ reachable: () => Promise.resolve(up) });
+          tab.load();
+          tab.say('Doc_PartChanged', { DocType: type });
+          vi.advanceTimersByTime(ACTIVITY_MS);
+          tab.say('Get_User_State_Resp', { State: 'active', Elapsed: 0.1 });
+          if (type === 'text') tab.say('Get_Comments_Resp', { Comments: [] });
+          await vi.advanceTimersByTimeAsync(UNHEARD_MS + ACTIVITY_MS);
+          expect(tab.session.mayLose()).toBe(!up);
+          // Une seule copie de sonde : chacune coûte au serveur toute la sélection.
+          const copies = tab.sent.filter((m) => m.id === 'Action_Copy').length;
+          expect(copies).toBe(up ? 1 : 2);
+        }
       }
     });
 

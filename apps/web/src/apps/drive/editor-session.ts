@@ -187,6 +187,8 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   /** Le serveur ne répond plus : ce qui vient d'être tapé ne lui est peut-être pas parvenu. */
   let unheard = false;
   let reaching = false;
+  /** Copie de sonde déjà demandée pour cette attente : elle coûte au serveur toute la sélection. */
+  let probed = false;
   /** Second enregistrement déjà demandé pour cette fermeture. */
   let savedTwice = false;
   let renewing = false;
@@ -341,16 +343,16 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   function listen(): void {
     if (waitingSince === null || state.unsaved) return;
     if (Date.now() - waitingSince < UNHEARD_MS) {
-      if (!spreadsheet) copySelection();
+      // Dans un tableur, la recherche de la cellule ouverte copie déjà la sélection.
+      if (!spreadsheet && !probed) {
+        probed = true;
+        copySelection();
+      }
       return;
     }
-    if (!spreadsheet) {
-      unheard = true;
-      copySelection();
-      return;
-    }
-    // Une très grande sélection de cellules n'est jamais copiée : voir si le réseau est là.
-    if (reaching) return;
+    // Une très grande sélection, de cellules ou de texte, n'est jamais copiée (mesuré) : voir si le
+    // réseau est là. Déjà dit : la copie envoyée attend le retour du serveur.
+    if (reaching || unheard) return;
     reaching = true;
     const since = waitingSince;
     void options.reachable().then((up) => {
@@ -389,7 +391,10 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     if (soughtAt > now) soughtAt = -Infinity;
     if (heardAt > now) heardAt = -Infinity;
     const actedAt = now - elapsed * 1000;
-    if (actedAt > heardAt) waitingSince ??= now;
+    if (actedAt > heardAt && waitingSince === null) {
+      waitingSince = now;
+      probed = false;
+    }
     if (cell === 'looking' && actedAt > checkedAt && !readOnly && !isTouchScreen()) doubtful = true;
     // Pendant l'examen du départ, les réponses se confondraient : ne reposer qu'une question perdue.
     const free = cell === null || (cell === 'looking' && now - soughtAt >= ACTIVITY_MS);
