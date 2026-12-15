@@ -170,6 +170,34 @@ describe('editor page', () => {
     expect(api.listDriveVersions).toHaveBeenCalledWith(FILE);
   });
 
+  // L'éditeur tient le verrou : restaurer échouerait toujours, avec un message trompeur.
+  it('sends back to the folder to restore a version', async () => {
+    const versions = [
+      {
+        versionId: null,
+        sizeBytes: 3000,
+        authorId: 'a',
+        authorName: 'Alice',
+        at: '2026-12-08T09:00:00.000Z',
+      },
+      {
+        versionId: 'v1',
+        sizeBytes: 2000,
+        authorId: 'a',
+        authorName: 'Alice',
+        at: '2026-12-02T09:00:00.000Z',
+      },
+    ];
+    openPage({ listDriveVersions: vi.fn(() => Promise.resolve(versions)) });
+    const user = userEvent.setup();
+    await editorFrame();
+    await user.click(screen.getByRole('button', { name: fr.drive.versions.open }));
+    const dialog = await screen.findByRole('dialog', { name: 'Versions de « rapport.docx »' });
+    expect(await within(dialog).findByText(fr.drive.versions.fromEditor)).toBeTruthy();
+    expect(within(dialog).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(dialog).queryByRole('button', { name: /Restaurer/ })).toBeNull();
+  });
+
   it('opens one session only, even if the drive is read again', async () => {
     const { api, services } = openPage();
     await editorFrame();

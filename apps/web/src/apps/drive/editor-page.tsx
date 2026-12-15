@@ -423,7 +423,8 @@ function Editor({
         return;
       }
       // Sans question, la page part avant toute réponse de l'éditeur : l'enregistrement est envoyé, sans
-      // garantie. Mesuré : une cellule tapée dans la dernière seconde, pas encore connue ici, est perdue.
+      // garantie. Mesuré : une cellule tapée moins de 250 ms avant (un sondage), pas encore connue ici,
+      // est perdue.
       editor.saveNow();
     };
     globalThis.addEventListener('beforeunload', onBeforeUnload);
@@ -636,6 +637,7 @@ function Editor({
       {versions && file !== undefined && (
         <VersionsDialog
           node={file}
+          canRestore={false}
           returnFocusTo={() => versionsButton.current}
           onClose={() => {
             setVersions(false);

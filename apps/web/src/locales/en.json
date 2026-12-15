@@ -213,6 +213,7 @@
       "confirmAt": "Restore the version from {{date}}?",
       "confirmText": "The current content will stay in the versions.",
       "restored": "Version restored. The previous content stays in the versions.",
+      "fromEditor": "To restore a version, go back to the folder: the editor keeps the file open.",
       "close": "Close"
     },
     "office": {
