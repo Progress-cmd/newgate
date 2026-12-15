@@ -1044,6 +1044,30 @@ describe('text typed but not yet in the document', () => {
       expect(tab.session.mayLose()).toBe(false);
     });
 
+    // La copie de sonde est partie juste avant la coupure : sa réponse n'arrivera jamais.
+    it('looks again for the open cell when the editor comes back', async () => {
+      const tab = openAs('spreadsheet', { reachable: () => Promise.resolve(false) });
+      await poll(tab);
+      await vi.advanceTimersByTimeAsync(UNHEARD_MS + ACTIVITY_MS);
+      expect(tab.session.mayLose()).toBe(true);
+      tab.sent.length = 0;
+      tab.say('App_LoadingStatus', { Status: 'Document_Loaded' });
+      expect(tab.sent.map((m) => m.id)).toContain('Action_Copy');
+      expect(tab.session.mayLose()).toBe(true);
+      tab.say('Action_Copy_Resp', { content: TEXT });
+      expect(tab.session.mayLose()).toBe(true);
+    });
+
+    it('tells the page when the copy lets the tab go', async () => {
+      const tab = openAs('spreadsheet');
+      await poll(tab);
+      const told = vi.fn();
+      tab.session.subscribe(told);
+      tab.say('Action_Copy_Resp', { content: CELL });
+      expect(tab.session.mayLose()).toBe(false);
+      expect(told).toHaveBeenCalled();
+    });
+
     it('leaves a sheet nobody touched without a question', async () => {
       const tab = openAs('spreadsheet');
       await poll(tab, 30);

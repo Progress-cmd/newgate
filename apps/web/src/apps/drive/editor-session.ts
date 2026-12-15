@@ -175,6 +175,8 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   /** Dernière action vue, et dernière question au serveur, sur la saisie, qui a eu sa réponse. */
   let actedLast = -Infinity;
   let answeredAt = -Infinity;
+  /** Document déjà affiché dans cette session de l'éditeur : un nouvel affichage est une reconnexion. */
+  let shown = false;
   /** Tout est enregistré, mais une saisie ouverte peut encore retenir la fermeture. */
   let finishing = false;
   /**
@@ -276,6 +278,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   }
 
   function onCopied(content: string): void {
+    const held = mayLose();
     answeredAt = soughtAt;
     const table = /<table/i.test(content);
     const open = !table && !/<img\b/i.test(content);
@@ -283,6 +286,8 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
       sought = false;
       onCell(table, open);
     } else if (spreadsheet) onTyping(open);
+    // Une question peut attendre ce moment pour se fermer d'elle-même.
+    if (held && !mayLose()) set({});
   }
 
   /** Valide la cellule ouverte, avec la preuve qu'elle l'a été, puis enregistre. */
@@ -552,6 +557,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
    */
   function onFrameReady(): void {
     send('Host_PostmessageReady');
+    shown = false;
     cancel('confirm');
     cancel('probe');
     modified = false;
@@ -588,9 +594,17 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
       insertBefore: 'save',
     });
     for (const id of HIDDEN_BUTTONS) send('Hide_Button', { id });
-    // Une action plus ancienne n'a pas pu ouvrir de cellule dans ce document.
-    soughtAt = Date.now();
-    answeredAt = soughtAt;
+    if (!shown) {
+      // Une action plus ancienne n'a pas pu ouvrir de cellule dans ce document.
+      soughtAt = Date.now();
+      answeredAt = soughtAt;
+    } else if (spreadsheet) {
+      // Reconnexion : la copie partie avant la coupure n'aura jamais de réponse, et une cellule a pu
+      // rester ouverte. La chercher de nouveau, et retenir l'onglet jusqu'à la réponse.
+      answeredAt = -Infinity;
+      seekTyping();
+    }
+    shown = true;
     // Après une reconnexion, l'éditeur ne redit pas si le document est modifié (mesuré).
     modified = false;
     if (state.unsaved) recheck();
