@@ -236,7 +236,8 @@ describe('repository workflows', () => {
     const office = doc.jobs.office;
     expect(office?.if).toBeUndefined();
     expect(office?.permissions).toEqual({ contents: 'read' });
-    expect(office?.['timeout-minutes']).toBeLessThanOrEqual(30);
+    // Validateur, image de Collabora, pile et trois navigateurs : 45 minutes, étape E2E comprise.
+    expect(office?.['timeout-minutes']).toBe(45);
     const runs = (office?.steps ?? []).map((step) => step.run).filter(Boolean);
     expect(runs).toEqual([
       'pnpm install --frozen-lockfile',
@@ -249,7 +250,7 @@ describe('repository workflows', () => {
     ]);
     // Coupée avant la tâche, l'étape laisse le temps d'envoyer les traces.
     const e2e = office?.steps.find((step) => step.run === 'pnpm e2e:office');
-    expect(e2e?.['timeout-minutes']).toBeLessThanOrEqual(20);
+    expect(e2e?.['timeout-minutes']).toBe(25);
     // Les autres parcours ne téléchargent pas Collabora, et ne lancent pas ceux de l'éditeur.
     const others = (doc.jobs.e2e?.steps ?? []).map((step) => step.run).filter(Boolean);
     expect(others).not.toContain('pnpm dev:office');

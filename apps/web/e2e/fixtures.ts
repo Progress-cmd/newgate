@@ -33,20 +33,28 @@ export const AUTH_HOST = 'auth.newgate.localhost';
  */
 export const test = base.extend<{ guard: undefined }>({
   guard: [
-    async ({ page }, use) => {
+    async ({ page, browserName }, use) => {
       const problems: string[] = [];
-      // La page de l'éditeur a sa propre CSP ; Firefox y signale des styles que Collabora pose lui-même.
-      await page.addInitScript((office) => {
-        if (globalThis.location.href.startsWith(office)) return;
+      // La page de l'éditeur a sa propre CSP. Seul Firefox y signale des styles que Collabora
+      // pose lui-même : on n'excuse que ceux-là. Toute autre violation, dont un appel vers un
+      // site extérieur après un changement d'image, fait échouer le test.
+      const excused = (url: string, text: string): boolean =>
+        browserName === 'firefox' &&
+        (url.startsWith(OFFICE) || text.includes(` in ${OFFICE}`)) &&
+        /style-src/i.test(text);
+      await page.addInitScript(() => {
         document.addEventListener('securitypolicyviolation', (event) => {
           console.error(
-            `Content Security Policy violation: ${event.violatedDirective} ${event.blockedURI}`,
+            // L'adresse de la page dit d'où vient la violation : la console ne le dit pas toujours.
+            `Content Security Policy violation: ${event.violatedDirective} ${event.blockedURI} in ${event.documentURI}`,
           );
         });
-      }, OFFICE);
+      });
       page.on('console', (message) => {
-        if (message.location().url.startsWith(OFFICE)) return;
-        if (/content.security.policy/i.test(message.text())) problems.push(message.text());
+        const text = message.text();
+        if (!/content.security.policy/i.test(text)) return;
+        if (excused(message.location().url, text)) return;
+        problems.push(text);
       });
       page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
       await use(undefined);
