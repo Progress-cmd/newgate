@@ -35,6 +35,13 @@ export const ACTIVITY_MS = 1_000;
 export const UNHEARD_MS = 3_000;
 /** Attente de l'état d'une cellule à la fermeture. Aucune réponse pour une très grande sélection. */
 export const CELL_MS = 1_500;
+/**
+ * L'éditeur ignore parfois la demande de rouvrir la cellule (mesuré, environ une fois sur dix) : nouvel
+ * essai après ce délai, deux fois, avant de conclure à une formule fausse. Une fenêtre de correction,
+ * elle, empêche toujours de rouvrir.
+ */
+export const REOPEN_MS = 300;
+const REOPEN_TRIES = 2;
 /** Délai pour préparer une copie. */
 export const COPY_MS = 20_000;
 
@@ -67,6 +74,11 @@ export interface EditorSession {
   mayLose: () => boolean;
   /** Enregistre ce qui ne l'est pas. Vrai : la page peut se fermer sans rien perdre. */
   flush: () => Promise<boolean>;
+  /**
+   * La page part sans question : enregistrer tout de suite, cellule ouverte comprise. Aucune réponse de
+   * l'éditeur n'arrivera à temps pour un examen.
+   */
+  saveNow: () => void;
   /** Fait télécharger le document tel qu'il est dans l'éditeur, enregistré ou non. */
   downloadCopy: (format: string) => void;
   /** Nouvel essai, même si l'éditeur croit le texte enregistré. */
@@ -162,6 +174,8 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   let cell: 'looking' | 'checking' | null = null;
   /** Une cellule s'est refermée sans que l'on sache si elle a été validée. */
   let doubtful = false;
+  /** Nouveaux essais faits pour voir la cellule rouverte. */
+  let reopenTries = 0;
   /** Examen qui précède celui du départ : une action plus récente n'a été vue par aucun. */
   let checkedAt = -Infinity;
   /** Rien ne peut être tapé : la cellule ne se rouvrirait pas, et passerait pour une formule fausse. */
@@ -257,6 +271,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   /** Valide la cellule ouverte, avec la preuve qu'elle l'a été, puis enregistre. */
   function closeCell(): void {
     cell = 'looking';
+    reopenTries = 0;
     checkedAt = soughtAt;
     // Le clic sur « Retour » sort du cadre et valide la cellule : savoir si l'utilisateur vient de taper.
     // La page de l'éditeur répond avant son serveur (mesuré).
@@ -286,6 +301,16 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
         waitCell();
         return;
       }
+    } else if (!open && reopenTries < REOPEN_TRIES) {
+      reopenTries += 1;
+      cancel('cell');
+      after('reopen', REOPEN_MS, () => {
+        // La cellule est fermée : cette commande ne peut que la rouvrir.
+        send('Send_UNO_Command', { Command: '.uno:SetInputMode' });
+        seekTyping();
+        waitCell();
+      });
+      return;
     } else if (!open) {
       cell = null;
       cancel('cell');
@@ -388,6 +413,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   function settle(saved: boolean): void {
     cancel('leave');
     cancel('cell');
+    cancel('reopen');
     cell = null;
     finishing = false;
     const { resolve } = leaving ?? {};
@@ -510,6 +536,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     doubtful = false;
     cell = null;
     cancel('cell');
+    cancel('reopen');
     if (!lost) return;
     set({ interrupted: true, saving: false });
     settle(false);
@@ -718,6 +745,11 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
       if (spreadsheet) closeCell();
       else store();
       return promise;
+    },
+    saveNow() {
+      if (leaving !== null || state.phase !== 'ready') return;
+      save({ terminateEdit: true, always: mustForce() });
+      if (state.unsaved && state.alert === null) expectStored();
     },
     downloadCopy(format) {
       set({ copy: 'preparing' });

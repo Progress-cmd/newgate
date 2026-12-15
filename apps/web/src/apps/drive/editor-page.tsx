@@ -416,10 +416,15 @@ function Editor({
   // Fermeture ou rechargement de l'onglet : la question est celle du navigateur.
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (editor.mayLose()) event.preventDefault();
-      // Pendant que le navigateur pose sa question, l'enregistrement part. Sans question aussi : une
-      // frappe de la dernière seconde n'est pas encore connue ici.
-      void editor.flush();
+      if (editor.mayLose()) {
+        // Pendant que le navigateur pose sa question, la cellule ouverte est examinée et enregistrée.
+        event.preventDefault();
+        void editor.flush();
+        return;
+      }
+      // Sans question, la page part avant toute réponse de l'éditeur : l'enregistrement est envoyé, sans
+      // garantie. Mesuré : une cellule tapée dans la dernière seconde, pas encore connue ici, est perdue.
+      editor.saveNow();
     };
     globalThis.addEventListener('beforeunload', onBeforeUnload);
     return () => {

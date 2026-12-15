@@ -336,6 +336,20 @@ describe('unsaved work', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  // Sans question, la page part avant toute réponse de l'éditeur : l'enregistrement doit partir aussitôt.
+  it('sends a save at once when the tab closes on a spreadsheet without a question', async () => {
+    openPage();
+    const { load, say, sent } = await editor();
+    load();
+    say('Doc_PartChanged', { DocType: 'spreadsheet' });
+    sent.length = 0;
+    expect(unload()).toBe(false);
+    expect(sent.map((m) => m.Values.Command ?? m.MessageId)).toEqual([
+      '.uno:AcceptFormula',
+      'Action_Save',
+    ]);
+  });
+
   it('warns before the tab closes on a cell still being typed', async () => {
     fakeTimers();
     openPage();

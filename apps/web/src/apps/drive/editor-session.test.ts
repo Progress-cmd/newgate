@@ -10,6 +10,7 @@ import {
   createEditorSession,
   LOAD_MS,
   PROBE_MS,
+  REOPEN_MS,
   SILENCE_MS,
   SETTLED_MS,
   UNHEARD_MS,
@@ -870,9 +871,18 @@ describe('text typed but not yet in the document', () => {
       }
     });
 
+    /** La cellule ne se rouvre pas : chaque nouvel essai voit encore un tableau. */
+    async function held(say: (id: string, values: object) => void) {
+      say('Action_Copy_Resp', { content: CELL });
+      for (let i = 0; i < 2; i += 1) {
+        await vi.advanceTimersByTimeAsync(REOPEN_MS);
+        say('Action_Copy_Resp', { content: CELL });
+      }
+    }
+
     it('asks the user about a wrong formula, held by the correction window', async () => {
       const { say, session, left, saves } = leaveOpenCell();
-      say('Action_Copy_Resp', { content: CELL });
+      await held(say);
       await expect(left).resolves.toBe(false);
       expect(saves()).toEqual([]);
       expect(session.mayLose()).toBe(true);
@@ -887,8 +897,26 @@ describe('text typed but not yet in the document', () => {
       const left = session.flush();
       say('Action_Copy_Resp', { content: CELL });
       expect(order(sent)).toContain(EDIT.Command);
-      say('Action_Copy_Resp', { content: CELL });
+      await held(say);
       await expect(left).resolves.toBe(false);
+    });
+
+    // Mesuré : l'éditeur ignore parfois la demande de rouvrir la cellule, qui reste validée.
+    it('asks again to reopen the cell before taking it for a wrong formula', async () => {
+      const { say, session, left, saves, sent, savedLocally, stored } = leaveOpenCell();
+      const done = vi.fn();
+      void left.then(done);
+      say('Action_Copy_Resp', { content: CELL });
+      sent.length = 0;
+      await vi.advanceTimersByTimeAsync(REOPEN_MS);
+      expect(done).not.toHaveBeenCalled();
+      expect(order(sent)).toEqual([EDIT.Command, 'Action_Copy']);
+      say('Action_Copy_Resp', { content: TEXT });
+      expect(saves()).toEqual([{ ...FORCED, DontTerminateEdit: false }]);
+      savedLocally();
+      stored(9);
+      await expect(left).resolves.toBe(true);
+      expect(session.mayLose()).toBe(false);
     });
 
     // Le clic sur « Retour » sort du cadre et valide la cellule avant tout examen (mesuré). Sur un
@@ -911,7 +939,7 @@ describe('text typed but not yet in the document', () => {
         if (!seen) say('Get_User_State_Resp', justActed);
         say('Action_Copy_Resp', { content: CELL });
         expect(order(sent)).toContain(EDIT.Command);
-        say('Action_Copy_Resp', { content: CELL });
+        await held(say);
         await expect(left).resolves.toBe(false);
         expect(saves()).toEqual([]);
       }
@@ -929,6 +957,18 @@ describe('text typed but not yet in the document', () => {
         if (!reader) say('Action_Copy_Resp', { content: TEXT });
         say('Action_Save_Resp', { success: false, result: 'unmodified' });
         await expect(left).resolves.toBe(true);
+      }
+    });
+
+    it('saves at once when the page goes without a question', () => {
+      for (const type of ['spreadsheet', 'text'] as const) {
+        const { session, sent, saves } = openAs(type);
+        session.saveNow();
+        expect(order(sent)).toEqual([
+          ...(type === 'spreadsheet' ? [ACCEPT.Command] : []),
+          'Action_Save',
+        ]);
+        expect(saves()).toEqual([{ ...SOFT, DontTerminateEdit: false }]);
       }
     });
 
