@@ -12,6 +12,7 @@ import {
   PROBE_MS,
   REOPEN_MS,
   SILENCE_MS,
+  STATE_MS,
   SETTLED_MS,
   UNHEARD_MS,
 } from './editor-session.ts';
@@ -995,6 +996,60 @@ describe('text typed but not yet in the document', () => {
       say('Action_Copy_Resp', { content: html('<img src="x">') });
       say('Action_Save_Resp', { success: false, result: 'unmodified' });
       await expect(left).resolves.toBe(true);
+    });
+  });
+
+  // Une cellule tapée puis l'onglet fermé dans la seconde : rien ne la signalait encore (mesuré, perdue).
+  describe('what was just done in a spreadsheet', () => {
+    /** Ce que rend l'éditeur au sondage suivant, juste après une action. */
+    async function poll(tab: ReturnType<typeof openAs>, elapsed = 0.05) {
+      await vi.advanceTimersByTimeAsync(STATE_MS);
+      tab.say('Get_User_State_Resp', { State: 'active', Elapsed: elapsed });
+    }
+
+    it('holds the tab from the action until a later copy answers', async () => {
+      const tab = openAs('spreadsheet');
+      await poll(tab);
+      expect(tab.sent.filter((m) => m.id === 'Action_Copy')).toHaveLength(1);
+      expect(tab.session.mayLose()).toBe(true);
+      tab.say('Action_Copy_Resp', { content: CELL });
+      expect(tab.session.mayLose()).toBe(false);
+    });
+
+    it('asks the editor four times a second, and its server once a second at most', async () => {
+      const tab = openAs('spreadsheet');
+      for (let i = 0; i < 8; i += 1) {
+        await poll(tab);
+        if (tab.sent.at(-1)?.id === 'Action_Copy') tab.say('Action_Copy_Resp', { content: TEXT });
+      }
+      expect(tab.sent.filter((m) => m.id === 'Get_User_State').length).toBeGreaterThanOrEqual(8);
+      expect(tab.sent.filter((m) => m.id === 'Action_Copy')).toHaveLength(2);
+    });
+
+    it('does not hold the tab for a huge selection, that is never copied', async () => {
+      const tab = openAs('spreadsheet');
+      await poll(tab);
+      expect(tab.session.mayLose()).toBe(true);
+      await vi.advanceTimersByTimeAsync(ACTIVITY_MS + STATE_MS);
+      expect(tab.session.mayLose()).toBe(false);
+    });
+
+    it('does not take a slow answer in a text for an open comment', async () => {
+      const tab = openAs('text');
+      await poll(tab);
+      expect(tab.sent.map((m) => m.id)).toContain('Get_Comments');
+      await vi.advanceTimersByTimeAsync(2 * STATE_MS);
+      expect(tab.session.mayLose()).toBe(false);
+      tab.say('Get_Comments_Resp', { Comments: [] });
+      expect(tab.session.mayLose()).toBe(false);
+    });
+
+    it('leaves a sheet nobody touched without a question', async () => {
+      const tab = openAs('spreadsheet');
+      await poll(tab, 30);
+      await vi.advanceTimersByTimeAsync(2 * ACTIVITY_MS);
+      expect(tab.sent.filter((m) => m.id === 'Action_Copy')).toHaveLength(0);
+      expect(tab.session.mayLose()).toBe(false);
     });
   });
 

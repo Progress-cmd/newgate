@@ -29,8 +29,13 @@ export const EXPIRY_MARGIN_MS = 5 * 60_000;
  * elle ferait passer tout jeton retiré pour un jeton expiré.
  */
 export const RENEWAL_GAP_MS = 60 * 60_000;
-/** Rythme auquel l'appli demande à l'éditeur si l'utilisateur vient d'agir. */
+/** Écart minimal entre deux questions au serveur de l'éditeur sur la saisie en cours. */
 export const ACTIVITY_MS = 1_000;
+/**
+ * Rythme auquel l'appli demande à l'éditeur si l'utilisateur vient d'agir. Sa page répond seule, sans
+ * son serveur : une cellule tapée juste avant la fermeture de l'onglet doit être connue à temps.
+ */
+export const STATE_MS = 250;
 /** Après une action de l'utilisateur, silence du serveur au bout duquel la frappe est dite en danger. */
 export const UNHEARD_MS = 3_000;
 /** Attente de l'état d'une cellule à la fermeture. Aucune réponse pour une très grande sélection. */
@@ -164,7 +169,12 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   let spreadsheet = false;
   /** Dernière fois que cette saisie a été cherchée. */
   let soughtAt = -Infinity;
+  /** Dernière question envoyée au serveur : une par seconde au plus. */
+  let askedAt = -Infinity;
   let sought = false;
+  /** Dernière action vue, et dernière question au serveur, sur la saisie, qui a eu sa réponse. */
+  let actedLast = -Infinity;
+  let answeredAt = -Infinity;
   /** Tout est enregistré, mais une saisie ouverte peut encore retenir la fermeture. */
   let finishing = false;
   /**
@@ -240,7 +250,10 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     });
   }
 
-  const mayLose = () => state.unsaved || typing || unheard;
+  /** Tableur : une action est plus récente que la dernière réponse, une cellule a pu s'ouvrir. */
+  const unseen = () => spreadsheet && !readOnly && actedLast > answeredAt;
+
+  const mayLose = () => state.unsaved || typing || unheard || unseen();
 
   /** Collabora croit enregistré un texte refusé : sans l'y forcer, il répondrait « non modifié ». */
   const mustForce = () => state.alert !== null || (state.unsaved && !modified);
@@ -251,6 +264,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
    */
   function seekTyping(): void {
     soughtAt = Date.now();
+    askedAt = soughtAt;
     sought = true;
     if (spreadsheet) copySelection();
     else send('Get_Comments');
@@ -262,6 +276,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   }
 
   function onCopied(content: string): void {
+    answeredAt = soughtAt;
     const table = /<table/i.test(content);
     const open = !table && !/<img\b/i.test(content);
     if (cell !== null) {
@@ -374,10 +389,13 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   }
 
   function watch(): void {
-    after('activity', ACTIVITY_MS, () => {
-      // Sans réponse : sélection de cellules trop grande pour être copiée, donc aucune saisie ; ou, dans
-      // un texte, commentaire ouvert que l'éditeur ne sait pas encore décrire (mesuré).
-      if (sought && !spreadsheet) onTyping(true);
+    after('activity', STATE_MS, () => {
+      // Sans réponse en une seconde : sélection de cellules trop grande pour être copiée, donc aucune
+      // saisie ; ou, dans un texte, commentaire ouvert que l'éditeur ne sait pas encore décrire (mesuré).
+      if (sought && Date.now() - askedAt >= ACTIVITY_MS) {
+        if (spreadsheet) answeredAt = soughtAt;
+        else onTyping(true);
+      }
       listen();
       send('Get_User_State');
       watch();
@@ -389,15 +407,19 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     const now = Date.now();
     // Horloge du poste reculée : ces dates ne valent plus rien.
     if (soughtAt > now) soughtAt = -Infinity;
+    if (askedAt > now) askedAt = -Infinity;
     if (heardAt > now) heardAt = -Infinity;
+    if (answeredAt > now) answeredAt = -Infinity;
+    if (actedLast > now) actedLast = -Infinity;
     const actedAt = now - elapsed * 1000;
+    actedLast = Math.max(actedLast, actedAt);
     if (actedAt > heardAt && waitingSince === null) {
       waitingSince = now;
       probed = false;
     }
     if (cell === 'looking' && actedAt > checkedAt && !readOnly && !isTouchScreen()) doubtful = true;
     // Pendant l'examen du départ, les réponses se confondraient : ne reposer qu'une question perdue.
-    const free = cell === null || (cell === 'looking' && now - soughtAt >= ACTIVITY_MS);
+    const free = (cell === null || cell === 'looking') && now - askedAt >= ACTIVITY_MS;
     if (actedAt > soughtAt && free) seekTyping();
   }
 
@@ -566,6 +588,9 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
       insertBefore: 'save',
     });
     for (const id of HIDDEN_BUTTONS) send('Hide_Button', { id });
+    // Une action plus ancienne n'a pas pu ouvrir de cellule dans ce document.
+    soughtAt = Date.now();
+    answeredAt = soughtAt;
     // Après une reconnexion, l'éditeur ne redit pas si le document est modifié (mesuré).
     modified = false;
     if (state.unsaved) recheck();
@@ -754,7 +779,6 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     saveNow() {
       if (leaving !== null || state.phase !== 'ready') return;
       save({ terminateEdit: true, always: mustForce() });
-      if (state.unsaved && state.alert === null) expectStored();
     },
     downloadCopy(format) {
       set({ copy: 'preparing' });
