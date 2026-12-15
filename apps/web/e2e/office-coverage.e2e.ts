@@ -161,6 +161,26 @@ for (const kind of ['docx', 'xlsx'] as const) {
   });
 }
 
+// La copie qui cherche la cellule part pendant la coupure : sa réponse n'arrivera jamais.
+test('a cell typed while the network is cut is asked about once it is back', async ({ page }) => {
+  await login(page, ALICE);
+  await newDocument(page, 'reprise', 'xlsx');
+  await typeInFirstCell(page, 'Avant');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Control+s');
+  await page.waitForTimeout(5_000);
+  docker('pause', 'newgate-dev-caddy-1');
+  try {
+    await page.keyboard.type('12 rue', { delay: 60 });
+    await page.waitForTimeout(6_000);
+  } finally {
+    docker('unpause', 'newgate-dev-caddy-1');
+  }
+  // L'éditeur se reconnecte, et le serveur répond de nouveau.
+  await page.waitForTimeout(15_000);
+  await expectQuestionOnClose(page);
+});
+
 test('the button « Nouveau » adds a slide to the presentation', async ({ page }) => {
   await login(page, ALICE);
   const folder = await newDocument(page, 'diapos', 'pptx', true);
