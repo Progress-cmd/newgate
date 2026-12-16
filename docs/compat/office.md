@@ -98,7 +98,7 @@ Le texte garde toutes les touches, Tab comprise. Maj+F6 va à la barre de l'édi
 
 ### Dans Microsoft Office
 
-Essai de Francis du 2026-12-14 : les trois modèles vierges s'ouvrent dans Word, Excel en ligne et PowerPoint 16 sans réparation signalée. PowerPoint montre trois dispositions ; les lignes d'Excel font 15 points. Restent à ouvrir des fichiers **enregistrés par l'éditeur**.
+Essai de Francis du 2026-12-14 : les trois modèles vierges s'ouvrent dans Word, Excel en ligne et PowerPoint 16 sans réparation signalée. PowerPoint montre trois dispositions ; les lignes d'Excel font 15 points. Essai de Francis du 2026-12-16 : un DOCX, un XLSX et un PPTX **enregistrés par l'éditeur** (texte mis en forme, tableau, formules, image, deux diapositives) s'ouvrent dans Word, Excel et PowerPoint sans réparation, contenu intact.
 
 ## Ce que montre Collabora quand `core` refuse un enregistrement
 
