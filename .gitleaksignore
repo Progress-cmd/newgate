@@ -1,3 +1,5 @@
 # Faux positifs de gitleaks (empreinte exacte : commit:fichier:règle:ligne), un par ligne, avec la raison.
 # generic-api-key : export de deux noms de fonctions de net.ts (aucun secret).
 95e5b75a7c8e6bd7bf7db4633362741adcd3b50b:packages/platform/src/index.ts:generic-api-key:46
+# generic-api-key : valeur d'exemple de Sec-WebSocket-Key de la RFC 6455 (« the sample nonce »), en-tête de test (aucun secret).
+cd77b57afdfc1fd34cd0ca68d617af42f3227365:tools/devstack/office.ts:generic-api-key:103
