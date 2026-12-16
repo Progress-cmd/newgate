@@ -4,6 +4,28 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-16 — Session 21 : fin de la PR B (éditeur Office en dev)
+
+**Fait**
+- Lot 9b terminé en trois tours de corrections relus par `securite` : « Retour » ne part qu'avec une preuve d'enregistrement (cellule ouverte, formule fausse, commentaire), coupure du réseau signalée même sur un document enregistré, très grande sélection sans fausse question, cellule tapée puis onglet fermé : question posée.
+- Revue finale de la branche (aucun défaut critique) et une vague de corrections : cellule cherchée de nouveau après une reconnexion, « Restaurer » retiré du panneau des versions ouvert depuis l'éditeur.
+- Garde CSP des parcours resserrée (seuls les styles de Collabora sous Firefox sont excusés) ; tâche CI `office` à 45 min.
+- Francis a ouvert dans Word, Excel et PowerPoint trois fichiers enregistrés par l'éditeur : corrects. Il accepte O6 (avant le partage), O7 (avant le SaaS), O8 et la frappe des 250 dernières millisecondes. D-84, D-86 et D-87 datées « amendée le 2026-12-16 ».
+- Contrôles : format, lint, types, frontières, licences, sécurité verts ; tests verts (`drive` 355 relancé seul, ses essais de charge dépassent leur temps quand tous les paquets tournent ensemble) ; `test:office` 9/9 ; parcours de l'éditeur Chromium 25/25.
+
+**Appris**
+- L'éditeur ignore parfois la demande de rouvrir une cellule (une fois sur dix) : réessayer avant de conclure.
+- Un message envoyé à l'éditeur pendant la fermeture de l'onglet n'arrive jamais : seule la question du navigateur protège la frappe.
+- La clé du presse-papiers de Collabora vit tant que le document est ouvert, moins de 40 s après.
+
+**Reste**
+- Francis : ouvrir la PR B, rendre la tâche CI `office` requise, fusionner.
+- PR C (tâches 10 à 12) : stack d'instance, explication du verrou après un arrêt brutal, mise en service.
+- Mineurs reportés : boîte « Partir ? » non rafraîchie au délai d'une seconde, relecture de la découverte en échec (500 pendant 60 s), places de transfert partagées avec l'API, liste des formats en double, bandeau à déplacer dans `@newgate/ui`.
+- Envoi du mail toujours en pause.
+
+---
+
 ## 2026-12-14 — Session 20 : éditeur Office en dev (2.3, PR B, tâches 4 à 9)
 
 **Fait**
