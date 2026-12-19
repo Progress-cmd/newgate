@@ -28,7 +28,9 @@ fail() {
 	exit 1
 }
 
+# grep juge ligne par ligne : une ligne valable ferait passer les autres.
 matches() {
+	[ "$(printf '%s' "$1" | wc -l)" -eq 0 ] || return 1
 	printf '%s' "$1" | grep -Eq "^$2\$"
 }
 

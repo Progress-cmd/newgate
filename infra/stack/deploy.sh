@@ -77,6 +77,9 @@ if [ -n "$OFFICE_PROOF_KEY" ]; then
   if [ ! -f "$OFFICE_PROOF_KEY" ] || [ ! -s "$OFFICE_PROOF_KEY" ]; then
     fail "$OFFICE_PROOF_KEY absent ou vide : lancer ./secrets.sh, qui complète les secrets sans les changer ; rien n'est démarré"
   fi
+  # Collabora (utilisateur 1001) doit la lire, et lui seul : illisible, il ne signerait plus ses demandes.
+  [ "$(stat -c '%u %a' "$OFFICE_PROOF_KEY")" = '1001 400' ] ||
+    fail "$OFFICE_PROOF_KEY doit être à l'utilisateur 1001, en mode 400 : chown 1001:1001 $OFFICE_PROOF_KEY && chmod 400 $OFFICE_PROOF_KEY ; rien n'est démarré"
 fi
 
 if [ "$MAIL" = yes ] && [ "${NEWGATE_FIREWALL_SKIP:-}" != 1 ]; then

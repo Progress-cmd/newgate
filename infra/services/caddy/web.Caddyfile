@@ -5,6 +5,15 @@
 	admin off
 	auto_https off
 	persist_config off
+
+	# Caddy joint la demande à ses avertissements (réponse coupée en route, erreur) : adresse, Referer et
+	# autres en-têtes, donc jeton d'édition, clé du presse-papiers ou ticket. Elle est retirée en entier.
+	log default {
+		format filter {
+			wrap json
+			request delete
+		}
+	}
 }
 
 # En-têtes de sécurité, posés immédiatement : ils restent sur les réponses d'erreur.

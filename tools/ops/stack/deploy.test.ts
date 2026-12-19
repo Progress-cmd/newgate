@@ -56,6 +56,11 @@ case "$*" in "\${FAKE_HOST_FAIL:-@}") exit 1 ;; esac
 exit 0
 `;
 
+// stat factice : propriétaire et mode de la clé de preuve, que le test ne peut pas donner à 1001.
+const FAKE_STAT = `#!/bin/sh
+echo "\${FAKE_KEY_STAT:-1001 400}"
+`;
+
 // ss factice : le second relevé peut montrer un port de plus.
 const FAKE_SS = `#!/bin/sh
 n=$(cat "$FAKE_SS_COUNT" 2>/dev/null || echo 0)
@@ -131,6 +136,7 @@ function deploy(
   writeFileSync(join(stack, 'mail-addresses.json'), files['mail-addresses.json']);
   writeFileSync(join(bin, 'docker'), FAKE_DOCKER);
   writeFileSync(join(bin, 'ss'), FAKE_SS);
+  writeFileSync(join(bin, 'stat'), FAKE_STAT, { mode: 0o755 });
   chmodSync(join(bin, 'docker'), 0o755);
   chmodSync(join(bin, 'ss'), 0o755);
   const log = join(root, 'calls.log');
@@ -451,6 +457,13 @@ describe('deploy.sh', () => {
       expect(r.status, JSON.stringify(office)).toBe(1);
       expect(r.stderr).toMatch(message);
       // Ni téléchargement, ni arrêt, ni démarrage.
+      expect(r.calls.filter((c) => c !== '')).toEqual([]);
+    }
+    // Illisible par Collabora, ou lisible par d'autres.
+    for (const FAKE_KEY_STAT of ['0 400', '1001 644', '1001 0']) {
+      const r = deploy({ FAKE_KEY_STAT }, { office: ready });
+      expect(r.status, FAKE_KEY_STAT).toBe(1);
+      expect(r.stderr).toMatch(/newgate-office-proof\.pem.*chown 1001:1001.*chmod 400/);
       expect(r.calls.filter((c) => c !== '')).toEqual([]);
     }
   });

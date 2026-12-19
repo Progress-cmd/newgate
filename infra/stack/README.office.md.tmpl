@@ -2,6 +2,7 @@
 
 Word, Excel et PowerPoint s’ouvrent dans NewGate avec Collabora (`newgate-collabora`, 10 documents et 20 connexions à la fois). Le navigateur ne l’atteint qu’à travers `web`, sur `https://{{office}}` : la page de l’éditeur, ses fichiers et sa connexion au document ; tout le reste répond 404. Collabora n’est que sur le réseau interne `office`, avec `core` et `web`, sans Internet ni accès aux données.
 
+- **Processeur** : au moins 2 cœurs. Collabora en prend 2 au plus (`cpus: 2`), et Docker refuse de le créer sur un hôte qui en a moins.
 - **Noyau** : `deploy.sh` exige `landlock` dans `/sys/kernel/security/lsm`, sans lequel Collabora n’isole plus les documents entre eux.
 - **Pare-feu** : un conteneur voit l’hôte, même depuis un réseau interne. Celui de l’hôte doit refuser les connexions entrantes par défaut (`sudo ufw status` : `deny (incoming)`).
 - **Secrets** : `newgate-office-proof.pem`, la clé avec laquelle Collabora signe ses demandes à `core` (propriétaire 1001, mode 400). Sur une instance déjà en service, relancer `sudo ./secrets.sh` avant `sudo ./deploy.sh` : il ajoute cette clé et une ligne à `newgate-admin.env`, sans toucher au reste ; relancé, il ne change rien.

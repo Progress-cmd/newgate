@@ -131,6 +131,16 @@ describe('web entrypoint', () => {
     ['NEWGATE_OFFICE_UPSTREAM', 'http://newgate-collabora:9980'],
     ['NEWGATE_OFFICE_UPSTREAM', 'newgate-collabora'],
     ['NEWGATE_OFFICE_UPSTREAM', 'newgate-collabora:9980 other:80'],
+    // Une ligne valable ne rachète pas les autres : Caddy lirait la seconde comme une directive.
+    ['NEWGATE_OFFICE_UPSTREAM', 'newgate-collabora:9980\nbogus'],
+    ['NEWGATE_OFFICE_UPSTREAM', 'newgate-collabora:9980\n'],
+    ['NEWGATE_OFFICE_ORIGIN', 'https://office.example.org\nx'],
+    ['NEWGATE_APP_ORIGIN', 'x\nhttps://app.example.org'],
+    ['NEWGATE_OIDC_ISSUER', 'https://auth.example.org/realms/newgate\nx'],
+    ['NEWGATE_OIDC_ORIGIN', 'https://auth.example.org\nx'],
+    ['NEWGATE_OIDC_CLIENT_ID', 'web\nx'],
+    ['NEWGATE_SOURCE_URL', 'https://code.example.org\nx'],
+    ['NEWGATE_CONTENT_ORIGIN', 'https://content.example.org\nx'],
   ])('refuses %s = %j before starting Caddy', (name, value) => {
     const all = /OFFICE|APP/.test(name) ? { ...VALID, ...OFFICE_ENV } : VALID;
     const others = Object.entries(all).filter(([key]) => key !== name);
