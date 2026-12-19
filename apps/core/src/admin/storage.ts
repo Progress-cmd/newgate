@@ -1,7 +1,7 @@
 // admin verify-storage (D-52) : chaque ligne drive.blobs a son objet S3, de même taille et de même
 // SHA-256. Lu en newgate_backup (lecture seule, tous tenants). Les écarts ne citent que des identifiants.
 import { createHash } from 'node:crypto';
-import { blobKey, type BlobStorage } from '@newgate/module-drive';
+import { blobKey, BlobNotFoundError, type BlobStorage } from '@newgate/module-drive';
 import type pg from 'pg';
 
 export interface StorageIssue {
@@ -12,11 +12,6 @@ export interface StorageIssue {
 
 const PAGE = 500;
 
-function isMissing(error: unknown): boolean {
-  const e = error as { name?: unknown; $metadata?: { httpStatusCode?: unknown } };
-  return e.name === 'NoSuchKey' || e.name === 'NotFound' || e.$metadata?.httpStatusCode === 404;
-}
-
 async function check(
   storage: Pick<BlobStorage, 'get'>,
   row: { tenant_id: string; blob_id: string; size_bytes: string; sha256: Buffer },
@@ -25,7 +20,7 @@ async function check(
   try {
     object = await storage.get(blobKey(row.tenant_id, row.blob_id));
   } catch (error) {
-    if (isMissing(error)) return 'missing';
+    if (error instanceof BlobNotFoundError) return 'missing';
     throw error;
   }
   const hash = createHash('sha256');

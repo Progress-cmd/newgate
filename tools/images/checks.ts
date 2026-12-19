@@ -51,6 +51,18 @@ export function checkForbiddenPaths(paths: readonly string[]): CheckResult {
   return result('chemins interdits', paths.filter(forbidden).slice(0, 10));
 }
 
+/** Documents vierges lus par core à l'exécution (modules/drive/src/office/templates) : jamais omis. */
+const OFFICE_TEMPLATES = ['docx', 'xlsx', 'pptx'].map((ext) => `blank.${ext}`);
+const OFFICE_TEMPLATES_DIR = '/modules/drive/src/office/templates/';
+
+/** `paths` : les fichiers non vides de l'image (un modèle de 0 octet est un modèle absent). */
+export function checkOfficeTemplates(paths: readonly string[]): CheckResult {
+  const missing = OFFICE_TEMPLATES.filter(
+    (name) => !paths.some((path) => path.endsWith(`${OFFICE_TEMPLATES_DIR}${name}`)),
+  );
+  return result('modèles de documents vierges', missing);
+}
+
 /**
  * Lancée sans configuration, l'app charge tout son code puis s'arrête avec le code 1
  * et le journal « configuration invalide » : preuve que le démarrage par Node fonctionne.

@@ -1,5 +1,11 @@
 import fastifySwagger from '@fastify/swagger';
-import { type DriveLimits, redactDownloadTicket } from '@newgate/module-drive';
+import {
+  createTransferGate,
+  DEFAULT_DRIVE_LIMITS,
+  type DriveLimits,
+  redactDownloadTicket,
+  type WopiLimits,
+} from '@newgate/module-drive';
 import { redactContentTicket } from '@newgate/module-email';
 import { newId } from '@newgate/platform';
 import {
@@ -17,13 +23,19 @@ import {
   validatorCompiler,
 } from 'fastify-type-provider-zod';
 import type { Logger } from 'pino';
-import { type CoreModules, registerContentRoutes, registerModuleRoutes } from './modules.ts';
+import {
+  type CoreModules,
+  registerContentRoutes,
+  registerModuleRoutes,
+  registerOfficeRoutes,
+} from './modules.ts';
 
 /** Limites de débit (A1, D-51) ; les tests les abaissent. */
 export interface CoreLimits {
   /** Requêtes par IP et par minute, avant l'authentification. */
   perIpPerMinute: number;
   drive?: Partial<DriveLimits>;
+  wopi?: Partial<WopiLimits>;
 }
 
 export const DEFAULT_CORE_LIMITS: CoreLimits = { perIpPerMinute: 1200 };
@@ -73,7 +85,8 @@ export async function buildCoreApp(opts: {
     request.log.info(
       {
         method: request.method,
-        // Chemin seul : la chaîne de requête peut porter une recherche de contacts (D-31).
+        // Chemin seul : la chaîne de requête peut porter une recherche de contacts (D-31) ou un
+        // jeton d'édition (D-86).
         url: redactContentTicket(redactDownloadTicket(request.url.split('?', 1)[0] ?? '')),
         statusCode: reply.statusCode,
         responseTime: Math.round(reply.elapsedTime),
@@ -94,10 +107,14 @@ export async function buildCoreApp(opts: {
     transform: jsonSchemaTransform,
   });
 
+  // Places de transfert communes à l'API et à l'éditeur (D-51).
+  const { transfersGlobal, transfersPerUser } = { ...DEFAULT_DRIVE_LIMITS, ...limits.drive };
+  const transfers = createTransferGate({ global: transfersGlobal, perUser: transfersPerUser });
+
   await app.register(
     (api, _opts, done) => {
       registerAuthentication(api, { verifier: opts.verifier });
-      registerModuleRoutes(api, opts.modules, limits.drive);
+      registerModuleRoutes(api, opts.modules, transfers, limits.drive);
       api.get('/openapi.json', { config: { public: true }, schema: { hide: true } }, () =>
         app.swagger(),
       );
@@ -107,6 +124,7 @@ export async function buildCoreApp(opts: {
   );
 
   registerContentRoutes(app, opts.modules);
+  registerOfficeRoutes(app, opts.modules, transfers, limits.wopi);
 
   const probe = { config: { rateLimit: false }, schema: { hide: true } } as const;
   app.get('/health/live', probe, () => ({ status: 'ok' }));

@@ -75,3 +75,51 @@ export class TooManyUploadsError extends Error {
     this.name = 'TooManyUploadsError';
   }
 }
+
+/** Un fichier ouvert dans l'éditeur ne va pas à la corbeille et ne se restaure pas (D-87). */
+export class FileInUseError extends Error {
+  constructor() {
+    super("Un fichier est ouvert dans l'éditeur");
+    this.name = 'FileInUseError';
+  }
+}
+
+/** Format hors de la liste, contenu qui n'est pas celui du format, ou fichier trop gros pour l'éditeur. */
+export class NotEditableError extends Error {
+  constructor() {
+    super("Ce fichier ne s'ouvre pas dans l'éditeur");
+    this.name = 'NotEditableError';
+  }
+}
+
+/**
+ * L'enregistrement remplacerait sans trace le travail d'une autre session, ou un enregistrement plus
+ * récent : refusé, l'utilisateur garde sa copie et rouvre le fichier (D-87).
+ */
+export class StaleSessionError extends Error {
+  constructor() {
+    super("Le fichier a changé depuis l'ouverture de cette session d'édition");
+    this.name = 'StaleSessionError';
+  }
+}
+
+/**
+ * Révocation d'incident incomplète : des tenants gardent peut-être des jetons et des verrous d'édition.
+ * `cause` : premier échec.
+ */
+export class RevocationIncompleteError extends Error {
+  readonly remaining: readonly string[];
+  /** Ce qui a été révoqué dans les autres tenants. */
+  readonly revoked: { tokens: number; locks: number };
+
+  constructor(
+    remaining: readonly string[],
+    revoked: { tokens: number; locks: number },
+    cause: unknown,
+  ) {
+    super(`Révocation incomplète : ${String(remaining.length)} tenant(s) en échec`, { cause });
+    this.name = 'RevocationIncompleteError';
+    this.remaining = remaining;
+    this.revoked = revoked;
+  }
+}

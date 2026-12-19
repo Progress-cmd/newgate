@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadWebConfig } from './config-env.ts';
+import { loadOfficeOrigin, loadWebConfig } from './config-env.ts';
 
 describe('web config from the build environment', () => {
   it('defaults to the development stack', () => {
@@ -36,6 +36,16 @@ describe('web config from the build environment', () => {
     );
     expect(() => loadWebConfig({ VITE_NEWGATE_SOURCE_URL: 'http://code.example.org' })).toThrow(
       'VITE_NEWGATE_SOURCE_URL',
+    );
+  });
+
+  it('reads the editor origin, for the CSP only', () => {
+    expect(loadOfficeOrigin({})).toBe('https://office.newgate.localhost');
+    expect(loadOfficeOrigin({ VITE_NEWGATE_OFFICE_ORIGIN: 'https://office.example.org/x' })).toBe(
+      'https://office.example.org',
+    );
+    expect(() => loadOfficeOrigin({ VITE_NEWGATE_OFFICE_ORIGIN: 'http://office' })).toThrow(
+      'VITE_NEWGATE_OFFICE_ORIGIN',
     );
   });
 

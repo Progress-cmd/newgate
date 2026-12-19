@@ -4,6 +4,51 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-16 — Session 21 : fin de la PR B (éditeur Office en dev)
+
+**Fait**
+- Lot 9b terminé en trois tours de corrections relus par `securite` : « Retour » ne part qu'avec une preuve d'enregistrement (cellule ouverte, formule fausse, commentaire), coupure du réseau signalée même sur un document enregistré, très grande sélection sans fausse question, cellule tapée puis onglet fermé : question posée.
+- Revue finale de la branche (aucun défaut critique) et une vague de corrections : cellule cherchée de nouveau après une reconnexion, « Restaurer » retiré du panneau des versions ouvert depuis l'éditeur.
+- Garde CSP des parcours resserrée (seuls les styles de Collabora sous Firefox sont excusés) ; tâche CI `office` à 45 min.
+- Francis a ouvert dans Word, Excel et PowerPoint trois fichiers enregistrés par l'éditeur : corrects. Il accepte O6 (avant le partage), O7 (avant le SaaS), O8 et la frappe des 250 dernières millisecondes. D-84, D-86 et D-87 datées « amendée le 2026-12-16 ».
+- Contrôles : format, lint, types, frontières, licences, sécurité verts ; tests verts (`drive` 355 relancé seul, ses essais de charge dépassent leur temps quand tous les paquets tournent ensemble) ; `test:office` 9/9 ; parcours de l'éditeur Chromium 25/25.
+
+**Appris**
+- L'éditeur ignore parfois la demande de rouvrir une cellule (une fois sur dix) : réessayer avant de conclure.
+- Un message envoyé à l'éditeur pendant la fermeture de l'onglet n'arrive jamais : seule la question du navigateur protège la frappe.
+- La clé du presse-papiers de Collabora vit tant que le document est ouvert, moins de 40 s après.
+
+**Reste**
+- Francis : ouvrir la PR B, rendre la tâche CI `office` requise, fusionner.
+- PR C (tâches 10 à 12) : stack d'instance, explication du verrou après un arrêt brutal, mise en service.
+- Mineurs reportés : boîte « Partir ? » non rafraîchie au délai d'une seconde, relecture de la découverte en échec (500 pendant 60 s), places de transfert partagées avec l'API, liste des formats en double, bandeau à déplacer dans `@newgate/ui`.
+- Envoi du mail toujours en pause.
+
+---
+
+## 2026-12-14 — Session 20 : éditeur Office en dev (2.3, PR B, tâches 4 à 9)
+
+**Fait**
+- PR A (versions) fusionnée. PR B écrite sur `feat/phase-2.3-editeur`, **pas encore poussée** : Collabora en dev, preuves WOPI, jetons et verrous, routes WOPI, `core admin office revoke`, documents vierges, page de l'éditeur.
+- Tâches 4 à 8 et premier lot de la 9 relus et validés par `securite` (et `designer` pour l'interface). Validateur WOPI de Microsoft : 45 cas réussis, 85 ignorés avec leur raison, aucun échec.
+- Modèles vierges Word, Excel et PowerPoint ouverts par Francis dans Microsoft Office : corrects.
+
+**Appris**
+- Après un refus, Collabora annonce quand même un enregistrement réussi à l'appli : seule la date donnée par `core` fait foi.
+- Un 409 ouvre dans Collabora une fenêtre « Abandonner » qui efface le texte ; un 428 garde le document ouvert.
+- Dès le niveau `error`, Collabora écrit le jeton d'édition dans ses journaux à chaque refus : niveau `fatal`.
+- Un renouvellement automatique du jeton annulait la révocation : il n'a lieu qu'à l'échéance.
+- Collabora signe ses demandes mais ne signale pas une cellule de tableur en cours de saisie : l'appli l'interroge.
+
+**Reste**
+- PR B : relire le second lot de la tâche 9 (`7947e82..13ccf87`), puis toute la branche, lancer tous les contrôles, pousser et ouvrir la PR. Rendre la tâche CI `office` obligatoire sur GitHub.
+- À trancher à la relecture : une formule fausse se perd même par « Retour » ; certains commentaires non validés se perdent à la fermeture ; après un arrêt brutal de Collabora, le fichier reste en lecture seule 30 minutes au plus, sans explication.
+- Francis : ouvrir dans Microsoft Office trois fichiers enregistrés par l'éditeur.
+- Ensuite PR C : éditeur sur l'instance (tâches 10 à 12).
+- Toujours en attente : autoconfiguration de Thunderbird sur l'instance, envoi de mail en pause.
+
+---
+
 ## 2026-12-13 — Session 19 : feuille de route et conception de la 2.3
 
 **Fait**

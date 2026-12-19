@@ -34,3 +34,9 @@ export function loadWebConfig(env: Env): WebConfig {
       httpsUrl(env, 'VITE_NEWGATE_CONTENT_ORIGIN', 'https://content.newgate.localhost') ?? null,
   };
 }
+
+/** Origine de l'éditeur Office (D-85), pour la CSP seulement : l'interface la reçoit de l'API. */
+export function loadOfficeOrigin(env: Env): string {
+  const url = httpsUrl(env, 'VITE_NEWGATE_OFFICE_ORIGIN', 'https://office.newgate.localhost');
+  return new URL(url ?? '').origin;
+}

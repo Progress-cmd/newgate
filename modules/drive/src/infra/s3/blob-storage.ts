@@ -9,10 +9,19 @@ import {
   GetObjectCommand,
   HeadBucketCommand,
   ListMultipartUploadsCommand,
+  NoSuchKey,
   S3Client,
 } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 import { UploadSizeMismatchError } from '../../domain/errors.ts';
+
+/** Aucun objet sous cette clé : jamais écrit, ou déjà effacé. */
+export class BlobNotFoundError extends Error {
+  constructor(cause: unknown) {
+    super('Contenu absent du stockage', { cause });
+    this.name = 'BlobNotFoundError';
+  }
+}
 
 export interface BlobStorage {
   /** Écrit le flux sous `key`. Il doit faire exactement `size` octets, sinon rien n'est gardé. */
@@ -21,7 +30,7 @@ export interface BlobStorage {
     body: ReadableStream<Uint8Array>,
     size: number,
   ): Promise<{ sha256: Buffer; bytes: number }>;
-  /** Lit l'objet, ou la plage d'octets `start`–`end` (bornes comprises). */
+  /** Lit l'objet, ou la plage `start`–`end` (bornes comprises). BlobNotFoundError s'il n'existe pas. */
   get(
     key: string,
     range?: { start: number; end: number },
@@ -142,15 +151,19 @@ export function createS3BlobStorage(config: S3BlobStorageConfig): S3BlobStorage 
     },
 
     async get(key, range) {
-      const result = await client.send(
-        new GetObjectCommand({
-          Bucket,
-          Key: key,
-          ...(range === undefined
-            ? {}
-            : { Range: `bytes=${String(range.start)}-${String(range.end)}` }),
-        }),
-      );
+      const result = await client
+        .send(
+          new GetObjectCommand({
+            Bucket,
+            Key: key,
+            ...(range === undefined
+              ? {}
+              : { Range: `bytes=${String(range.start)}-${String(range.end)}` }),
+          }),
+        )
+        .catch((error: unknown) => {
+          throw error instanceof NoSuchKey ? new BlobNotFoundError(error) : error;
+        });
       if (result.Body === undefined) throw new Error('objet S3 sans contenu');
       return {
         body: result.Body.transformToWebStream() as ReadableStream<Uint8Array>,

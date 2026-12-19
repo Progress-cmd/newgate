@@ -75,6 +75,7 @@ describe('loadCoreConfig', () => {
       logLevel: 'info',
       mail: null,
       email: null,
+      office: null,
       drive: {
         storage: {
           endpoint: 'http://seaweedfs:8333',
@@ -115,6 +116,48 @@ describe('loadCoreConfig', () => {
     expect(
       loadCoreConfig({ ...URLS, NEWGATE_OIDC_ISSUER: ISSUER, NEWGATE_MODULES: 'tenancy' }).drive,
     ).toBeNull();
+  });
+
+  describe('office editor (D-85), all or nothing', () => {
+    const base = { ...URLS, ...S3, NEWGATE_OIDC_ISSUER: ISSUER };
+    const office = {
+      NEWGATE_OFFICE_PUBLIC_URL: 'https://office.example.org',
+      NEWGATE_OFFICE_INTERNAL_URL: 'http://collabora:9980',
+      NEWGATE_OFFICE_WOPI_URL: 'http://newgate-core:3000',
+      NEWGATE_APP_URL: 'https://app.example.org',
+    };
+
+    it('reads the addresses', () => {
+      expect(loadCoreConfig({ ...base, ...office }).office).toEqual({
+        publicUrl: 'https://office.example.org',
+        internalUrl: 'http://collabora:9980',
+        wopiUrl: 'http://newgate-core:3000',
+        appUrl: 'https://app.example.org',
+      });
+    });
+
+    it('stays off when no office variable has a value', () => {
+      const { NEWGATE_APP_URL } = office;
+      expect(
+        loadCoreConfig({ ...base, NEWGATE_APP_URL, NEWGATE_OFFICE_PUBLIC_URL: '' }).office,
+      ).toBeNull();
+    });
+
+    it.each(Object.keys(office))('refuses to start without %s, naming it', (missing) => {
+      expect(keysOf(() => loadCoreConfig({ ...base, ...office, [missing]: undefined }))).toEqual([
+        missing,
+      ]);
+    });
+
+    it.each([
+      ['NEWGATE_OFFICE_PUBLIC_URL', 'http://office.example.org'],
+      ['NEWGATE_OFFICE_PUBLIC_URL', 'https://office.example.org/editeur'],
+      ['NEWGATE_OFFICE_PUBLIC_URL', office.NEWGATE_APP_URL],
+      ['NEWGATE_OFFICE_INTERNAL_URL', 'ftp://collabora'],
+      ['NEWGATE_OFFICE_WOPI_URL', 'http://newgate-core:3000/wopi?x=1'],
+    ])('refuses %s = %s', (key, value) => {
+      expect(keysOf(() => loadCoreConfig({ ...base, ...office, [key]: value }))).toEqual([key]);
+    });
   });
 
   it('accepts port 0 and an explicit host', () => {

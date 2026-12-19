@@ -1,5 +1,5 @@
 // Point d'entrée de @newgate/core : démarrage du serveur (main.ts, outils de la pile de dev).
-import { createS3BlobStorage } from '@newgate/module-drive';
+import { createS3BlobStorage, type EditableFormats } from '@newgate/module-drive';
 import { createLogger, createModuleDatabase } from '@newgate/platform';
 import { createTokenVerifier, discoverTokenKeys } from '@newgate/platform/http';
 import type { Logger } from 'pino';
@@ -17,7 +17,12 @@ export interface RunningCore {
 
 export async function startCore(
   config: CoreConfig,
-  opts: { fetch?: typeof fetch; logger?: Logger } = {},
+  opts: {
+    fetch?: typeof fetch;
+    logger?: Logger;
+    /** Formats ouverts par l'éditeur ; le validateur WOPI de Microsoft exige les siens. */
+    officeFormats?: EditableFormats;
+  } = {},
 ): Promise<RunningCore> {
   const logger = opts.logger ?? createLogger({ name: 'core', level: config.logLevel });
   const keys = await discoverTokenKeys({
@@ -42,7 +47,18 @@ export async function startCore(
     },
     storage === null || config.drive === null
       ? undefined
-      : { storage, maxUploadBytes: config.drive.maxUploadBytes },
+      : {
+          storage,
+          maxUploadBytes: config.drive.maxUploadBytes,
+          ...(config.office === null
+            ? {}
+            : {
+                office: {
+                  config: config.office,
+                  ...(opts.officeFormats === undefined ? {} : { formats: opts.officeFormats }),
+                },
+              }),
+        },
     config.mail ?? undefined,
     config.email ?? undefined,
   );

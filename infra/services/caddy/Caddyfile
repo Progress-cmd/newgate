@@ -169,6 +169,12 @@ autoconfig.newgate.localhost {
 	}
 }
 
+# Éditeur Office (D-85), démarré à part (pnpm dev:office) : sa liste blanche, 404 pour le reste.
+office.newgate.localhost {
+	import security_headers
+	import allowlist.caddy 127.0.0.1:9980 https://newgate.localhost:{$NEWGATE_HTTPS_PORT:443}
+}
+
 # Émetteur des jetons dérivés (D-69) : découverte et JWKS statiques, écrits par
 # tools/devstack/stalwart.ts. En HTTP sur la boucle locale pour Stalwart seul, jamais sur un hôte
 # HTTPS de la pile ; la racine /issuer n'est pas sous /srv, servi par la page d'attente.

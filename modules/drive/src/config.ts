@@ -1,6 +1,6 @@
-// Configuration du stockage S3 du drive, lue par core et par le worker. Une erreur ne cite que le
-// nom des variables, jamais leur valeur (secret).
-import { loadConfig } from '@newgate/platform';
+// Configuration du drive : stockage S3, lu par core et par le worker, et éditeur Office, lu par core.
+// Une erreur ne cite que le nom des variables, jamais leur valeur (secret).
+import { ConfigError, loadConfig } from '@newgate/platform';
 import { z } from 'zod';
 import type { S3BlobStorageConfig } from './infra/s3/blob-storage.ts';
 
@@ -22,5 +22,57 @@ export function loadDriveStorageConfig(
     bucket: c.NEWGATE_S3_BUCKET,
     accessKeyId: c.NEWGATE_S3_ACCESS_KEY_ID,
     secretAccessKey: c.NEWGATE_S3_SECRET_ACCESS_KEY,
+  };
+}
+
+export interface OfficeConfig {
+  /** Origine de l'éditeur, vue par le navigateur. */
+  publicUrl: string;
+  /** Adresse de l'éditeur, vue par core (découverte). */
+  internalUrl: string;
+  /** Adresse de core, vue par l'éditeur : elle entre dans la signature de ses demandes. */
+  wopiUrl: string;
+  /** Origine de l'appli, seule à dialoguer avec la page de l'éditeur. */
+  appUrl: string;
+}
+
+const originOf = (protocols: readonly string[]) =>
+  z
+    .string()
+    .transform((value) => value.replace(/\/$/, ''))
+    .refine((value) => {
+      if (!URL.canParse(value)) return false;
+      const url = new URL(value);
+      return protocols.includes(url.protocol) && url.origin === value;
+    });
+
+const officeSchema = z.object({
+  NEWGATE_OFFICE_PUBLIC_URL: originOf(['https:']),
+  NEWGATE_OFFICE_INTERNAL_URL: originOf(['http:', 'https:']),
+  NEWGATE_OFFICE_WOPI_URL: originOf(['http:', 'https:']),
+  NEWGATE_APP_URL: originOf(['https:']),
+});
+
+/** Éditeur Office (D-85), tout ou rien : null si aucune variable `NEWGATE_OFFICE_*` n'a de valeur. */
+export function loadOfficeConfig(
+  env: Record<string, string | undefined> = process.env,
+): OfficeConfig | null {
+  const { NEWGATE_OFFICE_PUBLIC_URL, NEWGATE_OFFICE_INTERNAL_URL, NEWGATE_OFFICE_WOPI_URL } = env;
+  const given = [NEWGATE_OFFICE_PUBLIC_URL, NEWGATE_OFFICE_INTERNAL_URL, NEWGATE_OFFICE_WOPI_URL];
+  if (given.every((value) => (value ?? '') === '')) return null;
+  const c = loadConfig(officeSchema, env);
+  if (c.NEWGATE_OFFICE_PUBLIC_URL === c.NEWGATE_APP_URL) {
+    throw new ConfigError([
+      {
+        key: 'NEWGATE_OFFICE_PUBLIC_URL',
+        message: 'origine distincte de NEWGATE_APP_URL attendue',
+      },
+    ]);
+  }
+  return {
+    publicUrl: c.NEWGATE_OFFICE_PUBLIC_URL,
+    internalUrl: c.NEWGATE_OFFICE_INTERNAL_URL,
+    wopiUrl: c.NEWGATE_OFFICE_WOPI_URL,
+    appUrl: c.NEWGATE_APP_URL,
   };
 }

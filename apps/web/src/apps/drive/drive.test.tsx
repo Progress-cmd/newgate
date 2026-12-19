@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ApiError, type ApiClient, type DriveNode } from '../../lib/api.ts';
+import { ApiError, type ApiClient, type DocumentKind, type DriveNode } from '../../lib/api.ts';
 import type { ContentSender } from '../../lib/upload.ts';
 import en from '../../locales/en.json';
 import fr from '../../locales/fr.json';
@@ -10,7 +10,7 @@ import { axeViolations, renderApp } from '../../test-support.tsx';
 const NOW = '2026-12-08T09:00:00.000Z';
 
 /** Drive en mémoire, au comportement du serveur (noms sans casse, corbeille, 404). */
-function fakeDrive() {
+function fakeDrive(editor = false) {
   const nodes = new Map<string, DriveNode>();
   const pending = new Map<string, { parentId: string; name: string; sizeBytes: number }>();
   let seq = 0;
@@ -78,6 +78,13 @@ function fakeDrive() {
         next: null,
       }),
     ),
+    createDriveDocument: vi.fn((parentId: string, _kind: DocumentKind, name: string) =>
+      Promise.resolve().then(() => {
+        if (taken(parentId, `${name}.docx`)) throw new ApiError(409, '/problems/name-taken');
+        return { ...add('file', parentId, `${name}.docx`, 3659) };
+      }),
+    ),
+    openDriveEditor: vi.fn(() => new Promise<never>(() => undefined)),
     createDriveFolder: vi.fn((parentId: string, name: string) =>
       Promise.resolve().then(() => {
         if (taken(parentId, name)) throw new ApiError(409, '/problems/name-taken');
@@ -123,6 +130,7 @@ function fakeDrive() {
         reservedBytes: 0,
         limitBytes: 5_000_000_000,
         maxFileBytes: 20_000_000_000,
+        officeEnabled: editor,
       }),
     ),
     ensureDriveFolders: vi.fn((parentId: string, paths: readonly string[]) =>
@@ -148,8 +156,8 @@ function fakeDrive() {
 
 const live = () => document.querySelector('[aria-live="polite"]')?.textContent ?? '';
 
-function openDrive(path = '/drive') {
-  const drive = fakeDrive();
+function openDrive(path = '/drive', editor = false) {
+  const drive = fakeDrive(editor);
   const view = renderApp({ path, api: drive.api, send: drive.send });
   return { ...drive, ...view };
 }
@@ -450,5 +458,71 @@ describe('drive: shell', () => {
           : [`${prefix}${k}`],
       );
     expect(keys(en).sort()).toEqual(keys(fr).sort());
+  });
+});
+
+describe('drive: office documents', () => {
+  it('shows nothing of the editor when the instance has none', async () => {
+    const { api, root } = openDrive();
+    await api.createDriveDocument(root.nodeId, 'document', 'bilan');
+    expect(await screen.findByRole('rowheader', { name: /bilan\.docx/ })).toBeTruthy();
+    await screen.findByRole('meter', { name: fr.drive.quota.label });
+    expect(screen.queryByRole('link', { name: 'bilan.docx' })).toBeNull();
+    expect(screen.queryByRole('button', { name: fr.drive.office.new })).toBeNull();
+  });
+
+  it('opens an editable file on a click, and keeps « Télécharger » in its menu', async () => {
+    const user = userEvent.setup();
+    const { api, root } = openDrive('/drive', true);
+    const file = await api.createDriveDocument(root.nodeId, 'document', 'bilan');
+    const link = await screen.findByRole('link', { name: 'bilan.docx' });
+    expect(link.getAttribute('href')).toBe(`/drive/edit/${file.nodeId}`);
+    expect(screen.queryByRole('link', { name: 'rapport.pdf' })).toBeNull();
+    await user.click(await rowActions('bilan.docx'));
+    expect(screen.getByRole('menuitem', { name: fr.drive.download })).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it('creates a document under the chosen name and opens it', async () => {
+    const user = userEvent.setup();
+    const { api, root } = openDrive('/drive', true);
+    await user.click(await screen.findByRole('button', { name: fr.drive.office.new }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      fr.drive.office.document,
+      fr.drive.office.spreadsheet,
+      fr.drive.office.presentation,
+    ]);
+    await user.click(screen.getByRole('menuitem', { name: fr.drive.office.spreadsheet }));
+    const dialog = await screen.findByRole('dialog', {
+      name: fr.drive.office.newTitle.spreadsheet,
+    });
+    const name = within(dialog).getByRole<HTMLInputElement>('textbox', {
+      name: fr.drive.dialog.name,
+    });
+    expect(name.value).toBe(fr.drive.office.untitled);
+    await user.clear(name);
+    await user.type(name, 'budget{Enter}');
+    await waitFor(() => {
+      expect(api.openDriveEditor).toHaveBeenCalled();
+    });
+    expect(api.createDriveDocument).toHaveBeenCalledWith(root.nodeId, 'spreadsheet', 'budget');
+    // Annoncé malgré le changement de page.
+    await waitFor(() => {
+      expect(live()).toContain('budget.docx');
+    });
+  });
+
+  it('keeps the dialog open with the reason when the document is refused', async () => {
+    const user = userEvent.setup();
+    const { api, root } = openDrive('/drive', true);
+    await api.createDriveDocument(root.nodeId, 'document', 'bilan');
+    await user.click(await screen.findByRole('button', { name: fr.drive.office.new }));
+    await user.click(screen.getByRole('menuitem', { name: fr.drive.office.document }));
+    const dialog = await screen.findByRole('dialog', { name: fr.drive.office.newTitle.document });
+    const name = within(dialog).getByRole('textbox', { name: fr.drive.dialog.name });
+    await user.clear(name);
+    await user.type(name, 'bilan{Enter}');
+    expect(await within(dialog).findByText(fr.problems['name-taken'])).toBeTruthy();
+    expect(api.openDriveEditor).not.toHaveBeenCalled();
   });
 });

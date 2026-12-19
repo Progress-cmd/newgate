@@ -12,21 +12,20 @@ import {
 } from '@newgate/platform/http';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
-import { z, ZodError } from 'zod';
-import { DOWNLOAD_SECURITY_HEADERS, type DriveActor, type DriveApi } from '../application/drive.ts';
+import { z } from 'zod';
+import type { DriveActor } from '../application/access.ts';
+import { DOWNLOAD_SECURITY_HEADERS, type DriveApi } from '../application/drive.ts';
+import type { OfficeApi } from '../application/office.ts';
+import { NotFoundError } from '../domain/errors.ts';
+import { DOCUMENT_KINDS } from '../office/templates.ts';
+import { toProblem } from './problems.ts';
 import {
-  DepthLimitError,
-  FileTooLargeError,
-  MoveCycleError,
-  NameTakenError,
-  NotFoundError,
-  QuotaExceededError,
-  TooManyUploadsError,
-  UploadNotPendingError,
-  UploadSizeMismatchError,
-} from '../domain/errors.ts';
-import { InvalidNameError } from '../domain/names.ts';
-import { createTransferGate, meteredDownload, minimumRate } from './transfers.ts';
+  acquireTransfer as acquireFrom,
+  createTransferGate,
+  meteredDownload,
+  minimumRate,
+  type TransferGate,
+} from './transfers.ts';
 
 const node = z.object({
   nodeId: z.uuid(),
@@ -60,35 +59,6 @@ const version = z.object({
 const downloadLink = z.object({ url: z.string(), expiresAt: z.string() });
 const uploadParams = z.object({ uploadId: z.uuid() });
 
-/** Refus métier → problème RFC 9457 (types `/problems/*` du plan de la phase 1.1). */
-function toProblem(error: unknown): unknown {
-  const problem = (status: number, slug: string, title: string, detail?: string) =>
-    new ProblemError({ status, slug, title, ...(detail === undefined ? {} : { detail }) });
-  if (error instanceof NotFoundError) return problem(404, 'not-found', 'Ressource introuvable');
-  // Seule la règle est exposée, jamais le nom reçu.
-  if (error instanceof InvalidNameError)
-    return problem(400, 'invalid-name', 'Nom refusé', error.rule);
-  if (error instanceof NameTakenError) return problem(409, 'name-taken', 'Nom déjà pris');
-  if (error instanceof MoveCycleError) return problem(409, 'move-cycle', 'Déplacement impossible');
-  if (error instanceof DepthLimitError) return problem(409, 'depth-limit', 'Profondeur maximale');
-  if (error instanceof FileTooLargeError)
-    return problem(413, 'file-too-large', 'Fichier trop gros');
-  if (error instanceof QuotaExceededError) {
-    return problem(507, 'quota-exceeded', 'Espace de stockage insuffisant');
-  }
-  if (error instanceof UploadSizeMismatchError) {
-    return problem(400, 'upload-size-mismatch', 'Taille reçue différente de la taille annoncée');
-  }
-  if (error instanceof UploadNotPendingError) {
-    return problem(409, 'upload-not-pending', 'Téléversement déjà en cours');
-  }
-  if (error instanceof TooManyUploadsError) {
-    return problem(429, 'too-many-uploads', 'Trop de téléversements en cours');
-  }
-  if (error instanceof ZodError) return problem(400, 'bad-request', 'Requête invalide');
-  return error;
-}
-
 /** Limites des routes du drive (D-51). */
 export interface DriveLimits {
   /** Ouvertures de téléversement par utilisateur et par minute. */
@@ -97,6 +67,8 @@ export interface DriveLimits {
   ticketsPerMinute: number;
   /** Lots `folders/ensure` par utilisateur et par minute. */
   ensureFoldersPerMinute: number;
+  /** Ouvertures dans l'éditeur par utilisateur et par minute : chacune laisse un jeton de 8 h (D-86). */
+  editsPerMinute: number;
   /** Transferts de contenu simultanés sur l'instance (503 au-delà). */
   transfersGlobal: number;
   /** Transferts de contenu simultanés par utilisateur, ou par IP pour les tickets (429 au-delà). */
@@ -109,13 +81,11 @@ export const DEFAULT_DRIVE_LIMITS: DriveLimits = {
   uploadsPerMinute: 600,
   ticketsPerMinute: 300,
   ensureFoldersPerMinute: 60,
+  editsPerMinute: 60,
   transfersGlobal: 64,
   transfersPerUser: 8,
   minimumRate: { bytes: 64 * 1024, windowMs: 60_000 },
 };
-
-/** Délai suggéré quand les transferts sont saturés. */
-const TRANSFER_RETRY_SECONDS = '5';
 
 /** Chemin de la route publique de téléchargement : le ticket n'apparaît jamais dans un journal. */
 export const DOWNLOAD_PATH = /\/drive\/downloads\/[^/?#]*/;
@@ -129,38 +99,20 @@ export function registerDriveRoutes(
     identity: Pick<IdentityApi, 'ensureUser' | 'getUser'>;
     tenancy: Pick<TenancyApi, 'getTenant'>;
     limits?: Partial<DriveLimits>;
+    /** Absent : pas d'éditeur configuré. */
+    office?: Pick<OfficeApi, 'open' | 'create'>;
+    /** Places de transfert, à partager avec les routes WOPI ; propres à ces routes par défaut. */
+    transfers?: TransferGate;
   },
 ): void {
   const { drive } = deps;
   const limits = { ...DEFAULT_DRIVE_LIMITS, ...deps.limits };
   const api = app.withTypeProvider<ZodTypeProvider>();
   const perUser = (name: string, perMinute: number) => userRateLimit(app, { name, perMinute });
-  const transfers = createTransferGate({
-    global: limits.transfersGlobal,
-    perUser: limits.transfersPerUser,
-  });
-
-  /** Une place de transfert, ou 503 (instance saturée) / 429 (trop de transferts pour ce client). */
-  function acquireTransfer(key: string): () => void {
-    const slot = transfers.acquire(key);
-    if (slot === 'busy') {
-      throw new ProblemError({
-        status: 503,
-        slug: 'unavailable',
-        title: 'Service momentanément saturé',
-        headers: { 'retry-after': TRANSFER_RETRY_SECONDS },
-      });
-    }
-    if (slot === 'user-busy') {
-      throw new ProblemError({
-        status: 429,
-        slug: 'too-many-transfers',
-        title: 'Trop de transferts simultanés',
-        headers: { 'retry-after': TRANSFER_RETRY_SECONDS },
-      });
-    }
-    return slot;
-  }
+  const transfers =
+    deps.transfers ??
+    createTransferGate({ global: limits.transfersGlobal, perUser: limits.transfersPerUser });
+  const acquireTransfer = (key: string) => acquireFrom(transfers, key);
 
   /** Tenant et acteur de la requête ; 403 pour un compte désactivé, sur toutes les routes. */
   async function who(request: FastifyRequest): Promise<{ t: TenantId; a: DriveActor }> {
@@ -209,13 +161,15 @@ export function registerDriveRoutes(
             reservedBytes: z.number().int(),
             limitBytes: z.number().int(),
             maxFileBytes: z.number().int(),
+            officeEnabled: z.boolean(),
           }),
         },
       },
     },
     async (request) => {
       const { t } = await who(request);
-      return run(() => drive.getUsage(t));
+      const usage = await run(() => drive.getUsage(t));
+      return { ...usage, officeEnabled: deps.office !== undefined };
     },
   );
 
@@ -521,6 +475,65 @@ export function registerDriveRoutes(
     async (request) => {
       const { t, a } = await who(request);
       return run(() => drive.issueDownload(t, a, request.params.nodeId));
+    },
+  );
+
+  api.post(
+    '/drive/nodes/:nodeId/edit',
+    {
+      preHandler: perUser('drive-edits', limits.editsPerMinute),
+      schema: {
+        tags,
+        operationId: 'openDriveEditor',
+        summary: 'Ouvrir dans l’éditeur : page à afficher, jeton à lui remettre par formulaire',
+        params: nodeParams,
+        response: {
+          200: z.object({
+            action: z.string(),
+            accessToken: z.string(),
+            // Date d'expiration en millisecondes : c'est la convention de WOPI.
+            accessTokenTtl: z.number().int(),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      return run(async () => {
+        if (deps.office === undefined) throw new NotFoundError();
+        const opened = await deps.office.open(t, a, request.params.nodeId);
+        const { action, accessToken, expiresAt } = opened;
+        return { action, accessToken, accessTokenTtl: Date.parse(expiresAt) };
+      });
+    },
+  );
+
+  api.post(
+    '/drive/nodes/:nodeId/documents',
+    {
+      // Un document vierge est un envoi de contenu : même plafond que l'ouverture d'un téléversement.
+      preHandler: perUser('drive-documents', limits.uploadsPerMinute),
+      schema: {
+        tags,
+        operationId: 'createDriveDocument',
+        summary: 'Créer un document, un tableur ou une présentation vierge dans un dossier',
+        params: nodeParams,
+        body: z
+          .object({
+            kind: z.enum(DOCUMENT_KINDS),
+            name: z.string().max(1024),
+          })
+          .strict(),
+        response: { 201: node },
+      },
+    },
+    async (request, reply) => {
+      const { t, a } = await who(request);
+      const created = await run(() => {
+        if (deps.office === undefined) throw new NotFoundError();
+        return deps.office.create(t, a, request.params.nodeId, request.body);
+      });
+      return reply.status(201).send(created);
     },
   );
 

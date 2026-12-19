@@ -1,4 +1,9 @@
-import { loadDriveStorageConfig, type S3BlobStorageConfig } from '@newgate/module-drive';
+import {
+  loadDriveStorageConfig,
+  loadOfficeConfig,
+  type OfficeConfig,
+  type S3BlobStorageConfig,
+} from '@newgate/module-drive';
 import { type EmailConfig, loadEmailConfig } from '@newgate/module-email';
 import { loadMailConfig, type MailConfig } from '@newgate/module-mail';
 import {
@@ -27,6 +32,8 @@ export interface CoreConfig {
   logLevel: string;
   /** Stockage et plafond de taille du drive, quand il est activé (D-42, D-47). */
   drive: { storage: S3BlobStorageConfig; maxUploadBytes: number } | null;
+  /** Éditeur Office, facultatif, quand drive est activé (D-85). */
+  office: OfficeConfig | null;
   /** Stalwart, jetons dérivés et hôte DAV, quand mail est activé (D-60, D-61, D-69). */
   mail: MailConfig | null;
   /** Origines de l'appli et du contenu des messages, quand email est activé (D-77). */
@@ -98,6 +105,7 @@ export function loadCoreConfig(env: Record<string, string | undefined> = process
     storage === null || cap === null
       ? null
       : { storage, maxUploadBytes: cap.NEWGATE_DRIVE_MAX_UPLOAD_BYTES };
+  const office = withDrive ? attempt(() => loadOfficeConfig(env)) : null;
   const mail = modules.includes('mail') ? attempt(() => loadMailConfig(env)) : null;
   const email = modules.includes('email') ? attempt(() => loadEmailConfig(env)) : null;
   if (base === null || databaseUrls === null || issues.length > 0) throw new ConfigError(issues);
@@ -116,6 +124,7 @@ export function loadCoreConfig(env: Record<string, string | undefined> = process
     logLevel: base.NEWGATE_LOG_LEVEL,
     mail,
     email,
+    office,
     drive,
   };
 }

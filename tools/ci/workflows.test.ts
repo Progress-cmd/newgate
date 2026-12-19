@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { ROOT } from '../devstack/dev-env.ts';
@@ -219,6 +220,44 @@ describe('repository workflows', () => {
     expect(doc.jobs.publish?.needs).toContain('mail');
   });
 
+  it('runs the WOPI validator and the real editor on every PR, and publishes only after them', () => {
+    const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
+      jobs: Record<
+        string,
+        {
+          if?: string;
+          needs?: string[];
+          permissions?: Record<string, string>;
+          'timeout-minutes'?: number;
+          steps: { run?: string; 'timeout-minutes'?: number }[];
+        }
+      >;
+    };
+    const office = doc.jobs.office;
+    expect(office?.if).toBeUndefined();
+    expect(office?.permissions).toEqual({ contents: 'read' });
+    // Validateur, image de Collabora, pile et trois navigateurs : 45 minutes, étape E2E comprise.
+    expect(office?.['timeout-minutes']).toBe(45);
+    const runs = (office?.steps ?? []).map((step) => step.run).filter(Boolean);
+    expect(runs).toEqual([
+      'pnpm install --frozen-lockfile',
+      'pnpm test:office',
+      'pnpm dev:infra',
+      'pnpm dev:office',
+      'pnpm dev:infra:check --office',
+      'pnpm e2e:office:install',
+      'pnpm e2e:office',
+    ]);
+    // Coupée avant la tâche, l'étape laisse le temps d'envoyer les traces.
+    const e2e = office?.steps.find((step) => step.run === 'pnpm e2e:office');
+    expect(e2e?.['timeout-minutes']).toBe(25);
+    // Les autres parcours ne téléchargent pas Collabora, et ne lancent pas ceux de l'éditeur.
+    const others = (doc.jobs.e2e?.steps ?? []).map((step) => step.run).filter(Boolean);
+    expect(others).not.toContain('pnpm dev:office');
+    expect(others).not.toContain('pnpm e2e:office');
+    expect(doc.jobs.publish?.needs).toContain('office');
+  });
+
   it('syncs CalDAV and CardDAV against the dev stack in the e2e job', () => {
     const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
       jobs: Record<string, { steps: { run?: string }[] }>;
@@ -227,6 +266,19 @@ describe('repository workflows', () => {
     expect(runs).toContain('pnpm dav:sync');
     // Après la vérification de la pile, qui la sait prête.
     expect(runs.indexOf('pnpm dav:sync')).toBeGreaterThan(runs.indexOf('pnpm dev:infra:check'));
+  });
+
+  it('lets Dependabot watch every directory that holds a Dockerfile', () => {
+    const { updates } = parse(readFileSync(join(ROOT, '.github', 'dependabot.yml'), 'utf8')) as {
+      updates: { 'package-ecosystem': string; directories?: string[] }[];
+    };
+    const watched = updates.find((u) => u['package-ecosystem'] === 'docker')?.directories ?? [];
+    const files = execFileSync('git', ['ls-files', '*Dockerfile'], { cwd: ROOT, encoding: 'utf8' });
+    const holding = files
+      .trim()
+      .split('\n')
+      .map((file) => `/${dirname(file)}`);
+    expect([...watched].sort()).toEqual([...new Set(holding)].sort());
   });
 
   it('publish checks the images it is about to sign', () => {

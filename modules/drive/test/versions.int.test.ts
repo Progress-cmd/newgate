@@ -207,6 +207,60 @@ describe('drive versions (model)', () => {
     expect(events.flatMap((e) => e.payload.blobIds).sort()).toEqual([old, blobId].sort());
   });
 
+  it('reads and archives a file from before the versions', async () => {
+    const { t, actor, nodeId } = await fileOf(10);
+    const old = await currentBlob(nodeId);
+    await rows(
+      `update drive.nodes set content_author_id = null, content_at = null,
+              created_at = '2026-01-02T03:04:05Z' where node_id = $1`,
+      [nodeId],
+    );
+    const legacy = { sizeBytes: 10, authorId: actor.userId, at: '2026-01-02T03:04:05.000Z' };
+    expect(await f.drive.listVersions(t, actor, nodeId)).toEqual([{ versionId: null, ...legacy }]);
+    await replace(t, nodeId, 7);
+    expect((await f.drive.listVersions(t, actor, nodeId))[1]).toMatchObject(legacy);
+    expect((await versionsOf(nodeId))[0]?.blob_id).toBe(old);
+  });
+
+  it('empties the trash after a restoration, publishing each content once', async () => {
+    const { t, actor, nodeId } = await fileOf(10);
+    const old = await currentBlob(nodeId);
+    const { blobId } = await replace(t, nodeId, 7);
+    const [version] = await versionsOf(nodeId);
+    await f.drive.restoreVersion(t, actor, nodeId, version?.version_id ?? '');
+    // Le contenu d'origine est maintenant cité deux fois : par le fichier et par une version.
+    expect((await versionsOf(nodeId)).map((v) => v.blob_id)).toEqual([blobId, old]);
+    await f.drive.trash(t, actor, nodeId);
+    await f.drive.emptyTrash(t, actor);
+    expect(await used(t)).toBe(0);
+    const events = await rows<{ payload: { blobIds: string[] } }>(
+      `select payload from drive.outbox where tenant_id = $1`,
+      [t],
+    );
+    expect(events.flatMap((e) => e.payload.blobIds).sort()).toEqual([old, blobId].sort());
+  });
+
+  it('keeps the usage and every content through concurrent restorations and an emptying', async () => {
+    for (let i = 0; i < 5; i++) {
+      const { t, actor, root, nodeId } = await fileOf(10);
+      const blobs = [await currentBlob(nodeId)];
+      for (const size of [7, 5]) blobs.push((await replace(t, nodeId, size)).blobId);
+      const gone = await uploadFile(f.drive, t, actor, root, 'jeté.docx', randomBytes(3));
+      await f.drive.trash(t, actor, gone.nodeId);
+      const [b, a] = await versionsOf(nodeId);
+      await Promise.all([
+        f.drive.restoreVersion(t, actor, nodeId, a?.version_id ?? ''),
+        f.drive.emptyTrash(t, actor),
+        f.drive.restoreVersion(t, actor, nodeId, b?.version_id ?? ''),
+      ]);
+      expect(await used(t)).toBe(22);
+      const kept = (await versionsOf(nodeId)).map((v) => v.blob_id);
+      expect([...new Set([...kept, await currentBlob(nodeId)])].sort()).toEqual([...blobs].sort());
+      // L'une après l'autre : la seconde archive ce que la première a remis, pas le même contenu.
+      expect(kept.filter((blob) => blob === blobs[2])).toHaveLength(1);
+    }
+  });
+
   it('isolates versions between tenants', async () => {
     const { t, nodeId } = await fileOf(10);
     await replace(t, nodeId, 7);

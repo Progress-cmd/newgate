@@ -8,6 +8,6 @@ export {
 } from './http/token.ts';
 export { registerAuthentication, requireAuth } from './http/authentication.ts';
 export { type AnyFastifyInstance, ProblemError, registerProblemHandling } from './http/problem.ts';
-export { registerRateLimit, userRateLimit } from './http/rate-limit.ts';
+export { keyedRateLimit, registerRateLimit, userRateLimit } from './http/rate-limit.ts';
 export { closeUnreadRequests } from './http/connection.ts';
 export { contentDisposition } from './http/content-disposition.ts';

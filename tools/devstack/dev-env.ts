@@ -85,6 +85,10 @@ export function devAppEnv(): Record<string, string> {
     // Messages affichés depuis leur propre origine (D-77).
     NEWGATE_APP_URL: publicUrl('', ''),
     NEWGATE_CONTENT_URL: publicUrl('content', ''),
+    // Éditeur Office (D-85), mêmes adresses que DEV_OFFICE (office.ts) ; démarré par pnpm dev:office.
+    NEWGATE_OFFICE_PUBLIC_URL: publicUrl('office', ''),
+    NEWGATE_OFFICE_INTERNAL_URL: 'http://127.0.0.1:9980',
+    NEWGATE_OFFICE_WOPI_URL: 'http://127.0.0.1:3000',
   };
   for (const module of DEV_MODULES.filter((m) => !WITHOUT_DATABASE.includes(m))) {
     const { password, relayPassword } = modulePasswords(module);

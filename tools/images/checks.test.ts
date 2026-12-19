@@ -4,6 +4,7 @@ import {
   checkConfigErrorExit,
   checkForbiddenPaths,
   checkNonRoot,
+  checkOfficeTemplates,
   checkRefusedStart,
   checkRuntimeConfig,
   checkNoEnterpriseCode,
@@ -73,6 +74,31 @@ describe('checkForbiddenPaths', () => {
         '/app/env.ts',
       ]).ok,
     ).toBe(true);
+  });
+});
+
+describe('checkOfficeTemplates', () => {
+  const dir = '/app/modules/drive/src/office/templates';
+  const present = ['docx', 'xlsx', 'pptx'].map((ext) => `${dir}/blank.${ext}`);
+
+  it('accepts an image that carries the three blank documents', () => {
+    expect(checkOfficeTemplates(['/app/package.json', ...present])).toEqual({
+      name: 'modèles de documents vierges',
+      ok: true,
+      detail: '',
+    });
+  });
+
+  it.each(['docx', 'xlsx', 'pptx'])('names the missing %s template', (ext) => {
+    const result = checkOfficeTemplates(present.filter((path) => !path.endsWith(`.${ext}`)));
+    expect(result.ok).toBe(false);
+    expect(result.detail).toBe(`blank.${ext}`);
+  });
+
+  it('does not take a template found elsewhere for the real one', () => {
+    expect(checkOfficeTemplates(present.map((path) => path.replace('/drive/', '/other/'))).ok).toBe(
+      false,
+    );
   });
 });
 

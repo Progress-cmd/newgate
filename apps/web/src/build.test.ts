@@ -99,6 +99,7 @@ describe('production build', () => {
           mode: 'strict',
           issuerOrigin: 'https://auth.newgate.localhost',
           contentOrigin: 'https://content.newgate.localhost',
+          officeOrigin: 'https://office.newgate.localhost',
         }),
       );
     });

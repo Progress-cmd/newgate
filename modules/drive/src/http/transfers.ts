@@ -2,6 +2,7 @@
 // pendant toute leur durée. Leur nombre est borné sur l'instance (503) et par utilisateur (429), et un
 // téléversement plus lent que le débit minimal est coupé (protection contre le slowloris).
 import { pipeline, type Readable, Transform, type TransformCallback } from 'node:stream';
+import { ProblemError } from '@newgate/platform/http';
 
 export type Release = () => void;
 
@@ -31,6 +32,31 @@ export function createTransferGate(limits: { global: number; perUser: number }):
       };
     },
   };
+}
+
+/** Délai suggéré quand les transferts sont saturés. */
+const TRANSFER_RETRY_SECONDS = '5';
+
+/** Une place de transfert, ou 503 (instance saturée) / 429 (trop de transferts pour ce client). */
+export function acquireTransfer(gate: TransferGate, key: string): Release {
+  const slot = gate.acquire(key);
+  if (slot === 'busy') {
+    throw new ProblemError({
+      status: 503,
+      slug: 'unavailable',
+      title: 'Service momentanément saturé',
+      headers: { 'retry-after': TRANSFER_RETRY_SECONDS },
+    });
+  }
+  if (slot === 'user-busy') {
+    throw new ProblemError({
+      status: 429,
+      slug: 'too-many-transfers',
+      title: 'Trop de transferts simultanés',
+      headers: { 'retry-after': TRANSFER_RETRY_SECONDS },
+    });
+  }
+  return slot;
 }
 
 export class TransferTooSlowError extends Error {

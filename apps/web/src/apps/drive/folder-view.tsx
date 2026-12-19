@@ -13,10 +13,10 @@ import {
   useAnnounce,
   VisuallyHidden,
 } from '@newgate/ui';
-import { Link } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ApiError, type DriveNode } from '../../lib/api.ts';
+import { ApiError, DOCUMENT_KINDS, type DocumentKind, type DriveNode } from '../../lib/api.ts';
 import type { AuthUser } from '../../lib/auth.ts';
 import { useOnline } from '../../lib/online.ts';
 import { problemMessage } from '../../lib/problems.ts';
@@ -25,6 +25,7 @@ import { useServices } from '../../lib/services.ts';
 import type { UploadItem } from '../../lib/upload.ts';
 import { ShellLayout } from '../../shell/shell-layout.tsx';
 import { formatBytes, formatDate } from '../../lib/format.ts';
+import { isEditable } from './editable.ts';
 import { KindIcon } from './icons.tsx';
 import { MoveDialog } from './move-dialog.tsx';
 import { NameDialog } from './name-dialog.tsx';
@@ -41,6 +42,7 @@ import { VersionsDialog } from './versions-dialog.tsx';
 
 type DialogState =
   | { kind: 'create' }
+  | { kind: 'document'; document: DocumentKind }
   | { kind: 'rename'; node: DriveNode }
   | { kind: 'move'; node: DriveNode }
   | { kind: 'versions'; node: DriveNode }
@@ -60,12 +62,16 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
   const folder = useDriveNode(folderId);
   const children = useDriveChildren(folderId);
   const usage = useDriveUsage();
+  const navigate = useNavigate();
+  // Sans éditeur dans l'instance, rien de lui n'apparaît (D-85).
+  const editor = usage.data?.officeEnabled === true;
   const online = useOnline();
   const [dialog, setDialog] = useState<DialogState>(null);
   const [actionError, setActionError] = useState<unknown>(null);
   // Ligne qui reprend le focus une fois la liste relue (après un retrait ou un renommage).
   const pendingFocus = useRef<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const newDocumentButton = useRef<HTMLButtonElement>(null);
   const newFolderButton = useRef<HTMLButtonElement>(null);
   const filesInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
@@ -250,8 +256,39 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
           </div>
 
           <div className="flex flex-wrap gap-2">
+            {editor && (
+              <Menu>
+                <MenuTrigger
+                  ref={newDocumentButton}
+                  variant="primary"
+                  disabled={folder.data === undefined}
+                >
+                  {t('drive.office.new')}
+                  <span aria-hidden="true">▾</span>
+                </MenuTrigger>
+                <MenuContent
+                  align="start"
+                  onCloseAutoFocus={(e) => {
+                    // Le dialogue vient de prendre le focus : ne pas le lui reprendre.
+                    if (document.querySelector('dialog[open]') !== null) e.preventDefault();
+                  }}
+                >
+                  {DOCUMENT_KINDS.map((document) => (
+                    <MenuItem
+                      key={document}
+                      onSelect={() => {
+                        setDialog({ kind: 'document', document });
+                      }}
+                    >
+                      {t(`drive.office.${document}`)}
+                    </MenuItem>
+                  ))}
+                </MenuContent>
+              </Menu>
+            )}
             <Button
               ref={newFolderButton}
+              variant={editor ? 'secondary' : 'primary'}
               disabled={folder.data === undefined}
               onClick={() => {
                 setDialog({ kind: 'create' });
@@ -336,6 +373,14 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
                         <Link
                           to="/drive/$folderId"
                           params={{ folderId: node.nodeId }}
+                          className="text-accent underline-offset-4 hover:underline"
+                        >
+                          {node.name}
+                        </Link>
+                      ) : editor && isEditable(node) ? (
+                        <Link
+                          to="/drive/edit/$fileId"
+                          params={{ fileId: node.nodeId }}
                           className="text-accent underline-offset-4 hover:underline"
                         >
                           {node.name}
@@ -444,6 +489,24 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
           await refresh();
         }}
       />
+      {dialog?.kind === 'document' && (
+        <NameDialog
+          open
+          title={t(`drive.office.newTitle.${dialog.document}`)}
+          submitLabel={t('drive.dialog.create')}
+          initial={t('drive.office.untitled')}
+          select="all"
+          returnFocusTo={() => newDocumentButton.current}
+          onClose={() => {
+            setDialog(null);
+          }}
+          onSubmit={async (value) => {
+            const created = await api.createDriveDocument(folderId, dialog.document, value);
+            announce(t('drive.announce.documentCreated', { name: created.name }));
+            await navigate({ to: '/drive/edit/$fileId', params: { fileId: created.nodeId } });
+          }}
+        />
+      )}
       {dialog?.kind === 'rename' && (
         <NameDialog
           open

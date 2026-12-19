@@ -3,7 +3,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv, type Connect, type Plugin } from 'vite';
 import { contentSecurityPolicy } from './csp.ts';
-import { loadWebConfig } from './src/lib/config-env.ts';
+import { loadOfficeOrigin, loadWebConfig } from './src/lib/config-env.ts';
 import type { WebConfig } from './src/lib/config.ts';
 
 // Servie par Caddy sur https://newgate.localhost (D-39) : Vite n'écoute qu'en 127.0.0.1:5173.
@@ -39,12 +39,16 @@ function runtimeConfig(config: WebConfig): Plugin {
 }
 
 export default defineConfig(({ mode }) => {
-  const config = loadWebConfig(loadEnv(mode, import.meta.dirname, 'VITE_'));
+  const env = loadEnv(mode, import.meta.dirname, 'VITE_');
+  const config = loadWebConfig(env);
   const issuerOrigin = new URL(config.oidcIssuer).origin;
   const httpsPort = Number(process.env.NEWGATE_HTTPS_PORT ?? '443');
   const publicPort = httpsPort === 443 ? '' : `:${String(httpsPort)}`;
 
-  const content = config.contentOrigin === null ? {} : { contentOrigin: config.contentOrigin };
+  const embedded = {
+    ...(config.contentOrigin === null ? {} : { contentOrigin: config.contentOrigin }),
+    officeOrigin: loadOfficeOrigin(env),
+  };
 
   const common = { host: HOST, port: PORT, strictPort: true, allowedHosts: [PUBLIC_HOST] };
   return {
@@ -57,7 +61,7 @@ export default defineConfig(({ mode }) => {
         'Content-Security-Policy': contentSecurityPolicy({
           mode: 'dev',
           issuerOrigin,
-          ...content,
+          ...embedded,
           hmrOrigin: `wss://${PUBLIC_HOST}${publicPort}`,
         }),
       },
@@ -68,7 +72,7 @@ export default defineConfig(({ mode }) => {
         'Content-Security-Policy': contentSecurityPolicy({
           mode: 'strict',
           issuerOrigin,
-          ...content,
+          ...embedded,
         }),
       },
     },

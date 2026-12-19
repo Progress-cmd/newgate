@@ -1,5 +1,6 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import type { ComponentProps, ComponentPropsWithRef } from 'react';
+import { buttonClasses } from './button.tsx';
 import { cx } from './class-names.ts';
 
 /**
@@ -11,16 +12,22 @@ export function Menu({ modal = false, ...props }: ComponentProps<typeof Dropdown
 }
 export const MenuRadioGroup = DropdownMenu.RadioGroup;
 
-export function MenuTrigger({
-  className,
-  ...props
-}: ComponentPropsWithRef<typeof DropdownMenu.Trigger>) {
+export interface MenuTriggerProps extends ComponentPropsWithRef<typeof DropdownMenu.Trigger> {
+  /** `primary` : apparence du bouton principal, pour l'action la plus importante d'une page. */
+  variant?: 'plain' | 'primary';
+}
+
+export function MenuTrigger({ className, variant = 'plain', ...props }: MenuTriggerProps) {
   return (
     <DropdownMenu.Trigger
-      className={cx(
-        'inline-flex items-center gap-2 rounded-md px-3 py-2 text-md text-text hover:bg-surface',
-        className,
-      )}
+      className={
+        variant === 'primary'
+          ? buttonClasses('primary', className)
+          : cx(
+              'inline-flex items-center gap-2 rounded-md px-3 py-2 text-md text-text hover:bg-surface',
+              className,
+            )
+      }
       {...props}
     />
   );

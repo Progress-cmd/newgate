@@ -1,6 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { contentSecurityPolicy, RUNTIME_CONTENT_ORIGIN, RUNTIME_ISSUER_ORIGIN } from './csp.ts';
+import {
+  contentSecurityPolicy,
+  RUNTIME_CONTENT_ORIGIN,
+  RUNTIME_ISSUER_ORIGIN,
+  RUNTIME_OFFICE_ORIGIN,
+} from './csp.ts';
 
 const issuerOrigin = 'https://auth.newgate.localhost';
 
@@ -56,6 +61,32 @@ describe('content security policy', () => {
     ).toThrow('contentOrigin');
   });
 
+  it('lets the editor in a frame that a form fills, and nowhere else (D-85)', () => {
+    const officeOrigin = 'https://office.newgate.localhost';
+    const withOffice = directives(
+      contentSecurityPolicy({ mode: 'strict', issuerOrigin, officeOrigin }),
+    );
+    for (const [name, sources] of withOffice) {
+      const base = strict.get(name) ?? [];
+      const opened = name === 'frame-src' || name === 'form-action';
+      expect(sources, name).toEqual(opened ? [...base, officeOrigin] : base);
+    }
+    expect(() =>
+      contentSecurityPolicy({ mode: 'strict', issuerOrigin, officeOrigin: 'https://x; a' }),
+    ).toThrow('officeOrigin');
+  });
+
+  it('does not change at all without an editor', () => {
+    const contentOrigin = 'https://content.newgate.localhost';
+    expect(contentSecurityPolicy({ mode: 'strict', issuerOrigin, contentOrigin })).toBe(
+      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+        "font-src 'self'; connect-src 'self' https://auth.newgate.localhost; " +
+        "frame-src 'self' https://auth.newgate.localhost https://content.newgate.localhost; " +
+        "frame-ancestors 'self'; base-uri 'none'; " +
+        "form-action 'self' https://auth.newgate.localhost; object-src 'none'",
+    );
+  });
+
   it('dev CSP adds only what hot reload needs', () => {
     const added: string[] = [];
     for (const [name, sources] of dev) {
@@ -85,10 +116,12 @@ describe('content security policy', () => {
     const runtime = contentSecurityPolicy({ mode: 'runtime' });
     expect(runtime).toContain(RUNTIME_ISSUER_ORIGIN);
     const contentOrigin = 'https://content.newgate.localhost';
+    const officeOrigin = 'https://office.newgate.localhost';
     expect(
       runtime
         .replaceAll(RUNTIME_ISSUER_ORIGIN, issuerOrigin)
-        .replace(RUNTIME_CONTENT_ORIGIN, contentOrigin),
-    ).toBe(contentSecurityPolicy({ mode: 'strict', issuerOrigin, contentOrigin }));
+        .replaceAll(RUNTIME_CONTENT_ORIGIN, contentOrigin)
+        .replaceAll(RUNTIME_OFFICE_ORIGIN, officeOrigin),
+    ).toBe(contentSecurityPolicy({ mode: 'strict', issuerOrigin, contentOrigin, officeOrigin }));
   });
 });

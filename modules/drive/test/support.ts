@@ -1,6 +1,6 @@
 // Montage commun des tests qui touchent S3 : Postgres (authz, drive) et SeaweedFS réels.
 import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
-import { AUTHZ_MIGRATIONS_DIR, createAuthzModule } from '@newgate/module-authz';
+import { AUTHZ_MIGRATIONS_DIR, type AuthzApi, createAuthzModule } from '@newgate/module-authz';
 import { type Entitlements, PLANS } from '@newgate/module-tenancy';
 import { newId, parseTenantId, type TenantId } from '@newgate/platform';
 import { startModuleTestDatabase, type ModuleTestDatabase } from '@newgate/platform/testing';
@@ -8,10 +8,14 @@ import { startS3 } from '@newgate/testing';
 import {
   type BlobStorage,
   createDriveModule,
+  createOfficeModule,
   createS3BlobStorage,
   DRIVE_MIGRATIONS_DIR,
   type DriveActor,
   type DriveApi,
+  type DriveDeps,
+  type EditableFormats,
+  type OfficeApi,
 } from '../src/index.ts';
 
 export const MIB = 2 ** 20;
@@ -23,6 +27,9 @@ export interface DriveFixture {
   storage: BlobStorage;
   drive: DriveApi;
   makeDrive(maxUploadBytes: number): DriveApi;
+  /** Édition Office devant un éditeur fictif, qui annonce une page pour tous les formats. */
+  makeOffice(opts?: { storage?: BlobStorage; formats?: EditableFormats }): OfficeApi;
+  authz: AuthzApi;
   /** Statut des comptes vu par identity (actif par défaut). */
   disabled: Set<string>;
   tenant(overrides?: Partial<Entitlements>): Promise<{
@@ -64,16 +71,25 @@ export async function startDriveFixture(): Promise<DriveFixture> {
   const tenants: TenantId[] = [];
   const authz = createAuthzModule({ db: mdb.open('authz') });
 
-  const makeDrive = (maxUploadBytes: number): DriveApi =>
-    createDriveModule({
-      db: mdb.open('drive'),
-      authz,
-      tenancy: { getEntitlements: (t) => Promise.resolve(entitlements.get(t) ?? PLANS.free) },
-      identity: {
-        isActive: (_t, userId) => Promise.resolve(!disabled.has(userId)),
-      },
-      storage,
-      maxUploadBytes,
+  const db = mdb.open('drive');
+  const depsOf = (maxUploadBytes: number): DriveDeps => ({
+    db,
+    authz,
+    tenancy: { getEntitlements: (t) => Promise.resolve(entitlements.get(t) ?? PLANS.free) },
+    identity: {
+      isActive: (_t, userId) => Promise.resolve(!disabled.has(userId)),
+    },
+    storage,
+    maxUploadBytes,
+  });
+  const makeDrive = (maxUploadBytes: number): DriveApi => createDriveModule(depsOf(maxUploadBytes));
+  const makeOffice: DriveFixture['makeOffice'] = (opts = {}) =>
+    createOfficeModule({
+      ...depsOf(1024 * MIB),
+      discovery: { editPath: () => Promise.resolve('/browser/38e5d6ebeb/cool.html') },
+      editorUrl: 'https://office.newgate.test',
+      wopiUrl: 'http://core.test:3000',
+      ...opts,
     });
   const drive = makeDrive(1024 * MIB);
 
@@ -83,6 +99,8 @@ export async function startDriveFixture(): Promise<DriveFixture> {
     storage,
     drive,
     makeDrive,
+    makeOffice,
+    authz,
     disabled,
     tenants,
     async tenant(overrides = {}) {

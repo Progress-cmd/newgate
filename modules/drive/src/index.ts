@@ -5,8 +5,6 @@ export {
   createDriveModule,
   DOWNLOAD_SECURITY_HEADERS,
   type DownloadResponse,
-  DRIVE_MODULE,
-  type DriveActor,
   type DriveApi,
   type DriveNode,
   type DriveNodeWithPath,
@@ -17,19 +15,43 @@ export {
   MAX_TICKET_USES,
   TICKET_TTL_SECONDS,
 } from './application/drive.ts';
+export { DRIVE_MODULE, type DriveActor, type DriveDeps } from './application/access.ts';
+export {
+  createOfficeModule,
+  createOfficeRevocation,
+  EDIT_TOKEN_TTL_SECONDS,
+  LOCK_TTL_SECONDS,
+  type LockResult,
+  type OfficeApi,
+  type OfficeFile,
+  type OfficeRevocation,
+  type OfficeSession,
+} from './application/office.ts';
+export { type EditableFormats, MAX_EDITABLE_BYTES } from './domain/office.ts';
+export { type DocumentKind } from './office/templates.ts';
+export {
+  createOfficeDiscovery,
+  type OfficeDiscovery,
+  OfficeDiscoveryError,
+} from './infra/office/discovery.ts';
 export {
   DepthLimitError,
+  FileInUseError,
   FileTooLargeError,
   MoveCycleError,
   NameTakenError,
+  NotEditableError,
   NotFoundError,
   QuotaExceededError,
+  RevocationIncompleteError,
+  StaleSessionError,
   TooManyUploadsError,
   UploadNotPendingError,
   UploadSizeMismatchError,
 } from './domain/errors.ts';
 export {
   blobKey,
+  BlobNotFoundError,
   type BlobStorage,
   createS3BlobStorage,
   type S3BlobStorage,
@@ -38,7 +60,7 @@ export {
 export { InvalidNameError, normalizeName, type NameRule, withCopySuffix } from './domain/names.ts';
 
 export { BLOBS_DISCARDED, type BlobsDiscarded } from './events.ts';
-export { loadDriveStorageConfig } from './config.ts';
+export { loadDriveStorageConfig, loadOfficeConfig, type OfficeConfig } from './config.ts';
 export { createDriveHandlers } from './jobs/discard-blobs.ts';
 
 /** Dossier des migrations SQL du module (provisioning et migration : outils et tests). */
@@ -49,3 +71,5 @@ export {
   redactDownloadTicket,
   registerDriveRoutes,
 } from './http/routes.ts';
+export { createTransferGate, type TransferGate } from './http/transfers.ts';
+export { DEFAULT_WOPI_LIMITS, registerWopiRoutes, type WopiLimits } from './http/wopi-routes.ts';

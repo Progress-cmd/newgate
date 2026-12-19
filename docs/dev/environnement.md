@@ -7,7 +7,7 @@ La pile locale fait tourner les services tiers de NewGate (base de données, cac
 - Docker avec Compose v2 ou plus récent (`docker compose version`).
 - Node.js 24 et pnpm (`corepack enable`), puis `pnpm install` à la racine.
 - Le port 443 libre sur `127.0.0.1`. Sinon, choisir un autre port : `export NEWGATE_HTTPS_PORT=8443` avant toutes les commandes ci-dessous. Les URL deviennent alors `https://newgate.localhost:8443`, etc.
-- Les ports `127.0.0.1` 465, 587 et 993 (mail), 2019 (administration de Caddy), 3000 (`core`), 5173 (Vite), 18080 (Keycloak), 18025 (Mailpit) et 18333 (S3) libres.
+- Les ports `127.0.0.1` 465, 587 et 993 (mail), 9980 (Collabora, si démarré), 2019 (administration de Caddy), 3000 (`core`), 5173 (Vite), 18080 (Keycloak), 18025 (Mailpit) et 18333 (S3) libres.
 - **Réseau hôte de Docker** : Caddy tourne en `network_mode: host` pour joindre `core` et Vite, lancés sur l'hôte (D-39). C'est natif sous Linux. Sous Docker Desktop (macOS, Windows), l'activer dans Settings → Resources → Network → « Enable host networking ».
 
 ## Commandes
@@ -15,8 +15,9 @@ La pile locale fait tourner les services tiers de NewGate (base de données, cac
 | Commande | Effet |
 |---|---|
 | `pnpm dev:infra` | Démarre la pile, attend que chaque service soit prêt, prépare la base (`pnpm db:bootstrap`), installe les modules (`pnpm db:migrate`), exporte la CA de Caddy, crée les tenants de démonstration (`pnpm db:seed`), puis prépare Stalwart : base `stalwart`, plan appliqué en mode récupération, service démarré (`tools/devstack/stalwart.ts`). Relançable sans risque. |
-| `pnpm dev:infra:check` | Vérifie chaque service et affiche `✓` ou `✗` par vérification. Code de sortie 1 si une seule échoue. |
-| `pnpm dev:infra:down` | Arrête la pile, Stalwart compris. Les données sont conservées (volumes Docker). |
+| `pnpm dev:office` | Démarre l'éditeur Office (Collabora), facultatif : crée sa clé de preuve au premier lancement, puis attend qu'il soit sain. À lancer après `pnpm dev:infra`. Image de 1,9 Go et jusqu'à 1,5 Go de mémoire : voir « Collabora ». |
+| `pnpm dev:infra:check` | Vérifie chaque service et affiche `✓` ou `✗` par vérification. Code de sortie 1 si une seule échoue. L'éditeur n'est contrôlé que si `pnpm dev:office` l'a démarré ; sinon une ligne le signale. S'il est tombé depuis, la vérification échoue. `pnpm dev:infra:check --office` le rend obligatoire. |
+| `pnpm dev:infra:down` | Arrête la pile, Stalwart et Collabora compris. Les données sont conservées (volumes Docker). |
 | `pnpm db:migrate` | Provisionne et migre les modules du socle (`tenancy`, `identity`, `authz`) en `newgate_owner`. Idempotent ; lancé par `pnpm dev:infra`. |
 | `pnpm db:bootstrap` | Prépare la base `newgate` (rôles `newgate_owner` et `newgate_backup`, durcissement). Idempotent. |
 | `pnpm db:seed` | Crée le tenant de chaque organisation de démonstration et écrit son identifiant dans l'attribut `newgate_tenant_id` de ses membres. Idempotent. |
@@ -28,18 +29,18 @@ La pile locale fait tourner les services tiers de NewGate (base de données, cac
 
 ### Plafond de CPU et de mémoire
 
-`pnpm check`, `test`, `test:mail`, `test:stalwart`, `e2e`, `dav:sync` et `ops:rehearse` passent par `tools/limits/run.ts` : 90 % des processeurs et 90 % de la mémoire disponible au lancement, sans échange sur disque (portée `systemd-run`). Le nombre de processus de test suit la mémoire disponible. Une commande qui dépasse la mémoire est tuée, pas le reste du poste.
+`pnpm check`, `test`, `test:mail`, `test:office`, `test:stalwart`, `e2e`, `e2e:office`, `dav:sync` et `ops:rehearse` passent par `tools/limits/run.ts` : 90 % des processeurs et 90 % de la mémoire disponible au lancement, sans échange sur disque (portée `systemd-run`). Le nombre de processus de test suit la mémoire disponible. Une commande qui dépasse la mémoire est tuée, pas le reste du poste.
 
-- Chaque conteneur démarré par `@newgate/testing` a son propre plafond (2 processeurs, 1 Gio) : Docker échappe à la portée systemd. Les conteneurs de la pile de dev et de `ops:rehearse` ne sont pas plafonnés.
+- Chaque conteneur démarré par `@newgate/testing` a son propre plafond (2 processeurs, 1 Gio) : Docker échappe à la portée systemd. Les conteneurs de la pile de dev (sauf Collabora, 1,5 Gio) et de `ops:rehearse` ne sont pas plafonnés.
 - Pour une autre commande lourde : `pnpm exec tsx tools/limits/run.ts '<commande>'`.
 - Sans systemd, seul le parallélisme est borné. En CI, aucun plafond.
 
 ### Remise à zéro
 
-Pour repartir de données vierges (base, Keycloak, agendas et contacts, fichiers S3, CA de Caddy, clé de l'émetteur des jetons dérivés) :
+Pour repartir de données vierges (base, Keycloak, agendas et contacts, fichiers S3, CA de Caddy, clé de l'émetteur des jetons dérivés, clé de preuve de l'éditeur) :
 
 ```sh
-docker compose -f infra/compose/dev.yml --profile stalwart down --volumes
+docker compose -f infra/compose/dev.yml --profile stalwart --profile office down --volumes
 rm -rf infra/compose/.local
 pnpm dev:infra
 ```
@@ -59,6 +60,7 @@ Keycloak n'importe `infra/services/keycloak/realm-newgate.json` que si le realm 
 | SMTP (Mailpit) | `127.0.0.1:1025` | Envoi de courriels de test |
 | CalDAV et CardDAV (Stalwart) | https://dav.newgate.localhost | Clients tiers (Thunderbird, DAVx⁵) avec un mot de passe d'application. Seuls `/dav/cal/`, `/dav/card/`, `/dav/pal/`, `/.well-known/caldav` et `/.well-known/carddav` atteignent Stalwart ; le reste répond 404 (D-63). `https://newgate.localhost/.well-known/caldav` et `carddav` redirigent ici |
 | Messages et pièces jointes du webmail | https://content.newgate.localhost | Origine de contenu (D-77) : `/m/<ticket>` et `/a/<ticket>` seulement, servis par `core` ; le reste répond 404. Ouvrir une fois `https://newgate.localhost` avec la CA de Caddy importée suffit, les deux hôtes ont la même CA |
+| Éditeur Office (Collabora), si démarré | https://office.newgate.localhost | Seuls `cool.html`, ses fichiers sous `/browser/<empreinte>/`, l'ouverture de la WebSocket `/cool/ws` et la copie du document ouvert atteignent Collabora ; le reste répond 404 (D-85). Accès direct : `http://127.0.0.1:9980` |
 | Stalwart, accès direct | `http://127.0.0.1:18090` | Amont de Caddy ; `core` y appelle JMAP avec des jetons dérivés (D-60, D-61) |
 | Émetteur des jetons dérivés | `http://127.0.0.1:18091` | Découverte et JWKS statiques servis par Caddy, lus par Stalwart à son démarrage (D-69) |
 
@@ -76,6 +78,18 @@ Stalwart tourne sous le profil Compose `stalwart` : `pnpm dev:infra` le démarre
 - **Bannissements** : Stalwart lit l'adresse du client dans `X-Forwarded-For`. Caddy y met `192.0.2.10` pour tous les clients DAV du poste, qui peuvent donc être bannis ensemble après une rafale d'échecs ; `core`, en direct sur `127.0.0.1`, ne l'est jamais.
 
 Mail (IMAP, SMTP, Mailpit, tests) : `docs/dev/mail.md`.
+
+### Collabora (éditeur Office)
+
+Collabora tourne sous le profil Compose `office`, absent de `pnpm dev:infra`. Image épinglée par empreinte et réglages : `tools/devstack/office.ts`, mêmes valeurs dans `infra/compose/dev.yml` (un test compare les deux). Modèle de menace : `docs/securite/office.md`.
+
+- **Clé de preuve** : `infra/compose/.local/office/proof_key`, créée une fois et jamais écrasée. Collabora signe avec elle ses demandes à `core`. Un fichier vide ou tronqué est refusé : le supprimer. Ensuite, relancer `pnpm dev:office` puis redémarrer le conteneur.
+- **Réseau** : réseau hôte, écoute sur `127.0.0.1:9980`, hôte WOPI `http://127.0.0.1:3000`. Collabora joint donc tous les services du poste : n'y ouvrir que des documents de confiance.
+- **Noyau** : Landlock doit être actif (`landlock` dans `/sys/kernel/security/lsm`), sinon Collabora refuse de démarrer.
+- **Journal** : des `ERR` au démarrage (`enterMountingNS`, `coolmount`, `coolforkit-caps`) et un `WRN` sur `alias_groups` sont attendus. Collabora essaie d'abord les cloisonnements qui demandent des privilèges, puis retient Landlock. Une fois démarré, il ne journalise plus que les arrêts fatals : au-dessus, un refus de `core` écrirait le jeton d'édition. Pour chercher une panne, relever le niveau dans une copie des réglages, jamais sur une instance.
+- **Parcours de l'interface** : `pnpm e2e:office`, à part de `pnpm e2e` qui n'a pas besoin de Collabora. Comme lui, il exige que `pnpm dev:web` soit arrêté. Navigateurs : `pnpm e2e:office:install`. WebKit ne se lance pas sur tous les postes : `--project` choisit les autres, ou `PW_TEST_CONNECT_WS_ENDPOINT` vise un serveur Playwright dans son image officielle. Ces parcours arrêtent Collabora, coupent Caddy quelques secondes et créent un dossier par essai chez Alice : au-delà de cent dossiers, les mettre à la corbeille, sinon le nouveau n'est plus sur la première page.
+- **Changer d'image** : mettre à jour les deux empreintes, revérifier chaque réglage dans le `coolwsd.xml` de la nouvelle image (`docker create`, puis `docker cp`), relire dans sa source ce qu'elle sert sous `/browser/` et `/cool/ws` (`FileServer.cpp`, `RequestDetails.cpp`, `ClientRequestDispatcher.cpp`), puis `pnpm dev:office && pnpm dev:infra:check --office && pnpm e2e:office` (les messages de Collabora à l'appli peuvent changer). Une clé inconnue est ignorée sans erreur.
+- **Ressources** : 1,5 Gio de mémoire et 4 processeurs au plus. Sur un poste qui en a moins de 4, baisser `cpus` dans `infra/compose/dev.yml`.
 
 ## Identifiants de développement
 

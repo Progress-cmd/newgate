@@ -76,6 +76,15 @@ describe('admin CLI', () => {
     expect(err.join('\n')).toContain('--tenant');
   });
 
+  it.each([[], ['purge'], ['revoke', '--tenant', 'acme'], ['revoke', 'acme']])(
+    'refuses office %j with its usage',
+    async (...args) => {
+      const { io, err } = capture();
+      expect(await runAdmin(['office', ...args], {}, io)).toBe(1);
+      expect(err.join('\n')).toContain('office revoke');
+    },
+  );
+
   it.each(['mail-suspend', 'mail-resume'])(
     'refuses %s without a tenant and a user',
     async (name) => {

@@ -1,0 +1,150 @@
+# Ce que le navigateur atteint de Collabora (D-85) : la page de l'éditeur, ses fichiers et la WebSocket
+# du document. Tout le reste répond 404 ici : découverte, conversion, mesures, administration.
+# Même fichier en dev et dans l'image web :
+#   import allowlist.caddy <hôte:port de Collabora> <origine de l'appli>
+#
+# Les comparaisons portent sur l'adresse brute : ni %, ni //, ni segment commençant par un point. Cela
+# ne suffit pas, car Collabora réinterprète ensuite l'adresse. Les refus passent donc en premier.
+
+# « Télécharger ma copie » : le document ouvert, tel qu'il est dans l'éditeur, quand core refuse de
+# l'enregistrer. Collabora ne sert là qu'un fichier qu'il vient de préparer, désigné par 64 caractères
+# tirés au hasard et valables une fois ; aucune demande ne part vers core. L'adresse est admise en
+# entier, requête comprise : sans « attachment=0 », la réponse est toujours un téléchargement. Avant
+# les refus, car l'identifiant peut commencer par 0x ; « cool/0x », lui, ne peut pas passer ici.
+@copy {
+	method GET
+	vars_regexp {http.request.uri} `^/cool/https?%3A%2F%2F[a-z0-9.-]+(%3A[0-9]{1,5})?%2Fwopi%2Ffiles%2F[0-9a-f-]{36}/download/[A-Za-z0-9]{64}\?WOPISrc=https?%3A%2F%2F[a-z0-9.-]+(%3A[0-9]{1,5})?%2Fwopi%2Ffiles%2F[0-9a-f-]{36}&compat=/ws$`
+	not header_regexp Content-Length [1-9]
+	not header Transfer-Encoding *
+}
+handle @copy {
+	# En HTTP/2, un corps peut arriver sans être annoncé : 1 octet est le plus petit plafond.
+	request_body {
+		max_size 1
+	}
+	reverse_proxy {args[0]} {
+		header_down Cache-Control "no-store"
+		header_down X-Content-Type-Options "nosniff"
+	}
+}
+
+# Copier : Collabora rend le contenu copié d'une vue, désigné par une clé de 16 caractères tirée au
+# hasard. Avec un format, pour le presse-papiers du navigateur ; sans, pour coller dans un autre document.
+@copied {
+	method GET
+	vars_regexp {http.request.uri} `^/cool/clipboard\?WOPISrc=https?%3A%2F%2F[a-z0-9.-]+(%3A[0-9]{1,5})?%2Fwopi%2Ffiles%2F[0-9a-f-]{36}&ServerId=[0-9A-F]{1,8}&ViewId=[0-9]{1,6}&Tag=[0-9A-F]{16}(&MimeType=text/(html,text/plain|markdown);charset=utf-8)?$`
+	not header_regexp Content-Length [1-9]
+	not header Transfer-Encoding *
+}
+handle @copied {
+	request_body {
+		max_size 1
+	}
+	reverse_proxy {args[0]} {
+		header_down Cache-Control "no-store"
+		header_down X-Content-Type-Options "nosniff"
+		header_down Content-Security-Policy "default-src 'none'; sandbox"
+	}
+}
+
+# Coller un contenu venu d'ailleurs, et insérer une image du poste. Collabora garde le corps en mémoire
+# avant de vérifier la clé ou le jeton d'édition : la taille est bornée ici (MAX_INSERT_BYTES). Il refuse
+# une adresse à la place du fichier (mesuré), donc n'émet aucune demande.
+@inserted {
+	method POST
+	vars_regexp {http.request.uri} `(^/cool/clipboard\?WOPISrc=https?%3A%2F%2F[a-z0-9.-]+(%3A[0-9]{1,5})?%2Fwopi%2Ffiles%2F[0-9a-f-]{36}&ServerId=[0-9A-F]{1,8}&ViewId=[0-9]{1,6}&Tag=[0-9A-F]{16}|^/cool/https?%3A%2F%2F[a-z0-9.-]+(%3A[0-9]{1,5})?%2Fwopi%2Ffiles%2F[0-9a-f-]{36}/insertfile\?WOPISrc=https?%3A%2F%2F[a-z0-9.-]+(%3A[0-9]{1,5})?%2Fwopi%2Ffiles%2F[0-9a-f-]{36}&compat=/ws)$`
+}
+handle @inserted {
+	request_body {
+		max_size 20971520
+	}
+	reverse_proxy {args[0]} {
+		header_down Cache-Control "no-store"
+		header_down X-Content-Type-Options "nosniff"
+		header_down Content-Security-Policy "default-src 'none'; sandbox"
+	}
+}
+
+# cool/0x<hexa>/ est décodé où qu'il soit, avant le choix de la route ; /remote/static/ relaie vers un
+# autre serveur.
+@reinterpreted vars_regexp {http.request.uri} `(?i)(^[^?]*admin|/0x|/remote/)`
+handle @reinterpreted {
+	respond 404
+}
+
+# Un corps n'est admis que sur la page : c'est le formulaire qui porte le jeton d'édition. Ailleurs,
+# Collabora le garderait en entier en mémoire avant de choisir sa route.
+@stray_method {
+	not vars_regexp {http.request.uri} `^/browser/[0-9a-f]+/cool\.html(\?|$)`
+	not method GET HEAD
+}
+handle @stray_method {
+	respond 404
+}
+@stray_body {
+	not vars_regexp {http.request.uri} `^/browser/[0-9a-f]+/cool\.html(\?|$)`
+	header_regexp Content-Length [1-9]
+}
+handle @stray_body {
+	respond 404
+}
+@stray_chunked {
+	not vars_regexp {http.request.uri} `^/browser/[0-9a-f]+/cool\.html(\?|$)`
+	header Transfer-Encoding *
+}
+handle @stray_chunked {
+	respond 404
+}
+
+# Aide et raccourcis clavier : une page sans script, que l'éditeur lit et affiche lui-même.
+@help {
+	method GET
+	vars_regexp {http.request.uri} `^/browser/[0-9a-f]+/cool-help\.html$`
+}
+handle @help {
+	reverse_proxy {args[0]} {
+		header_down Cache-Control "no-store"
+		header_down X-Content-Type-Options "nosniff"
+		header_down Content-Security-Policy "default-src 'none'; sandbox"
+	}
+}
+
+# Extension exigée : sous /browser/, un dernier segment comme fetch-settings-file ou upload-settings
+# ferait émettre à Collabora une demande signée vers core. Seule page : cool.html.
+@editor {
+	method GET HEAD POST
+	vars_regexp {http.request.uri} `^/browser/[0-9a-f]+/(cool\.html|([A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.(css|gif|js|json|png|svg))(\?.*)?$`
+}
+handle @editor {
+	request_body {
+		max_size 65536
+	}
+	reverse_proxy {args[0]} {
+		# Seconde politique, qui s'ajoute à celle de Collabora : le navigateur exige les deux.
+		# Collabora admet aussi, pour l'encadrer, son propre nom et l'hôte WOPI.
+		header_down +Content-Security-Policy "frame-ancestors {args[1]}"
+		# Sites extérieurs (Zotero, avis, images) que ses réglages ne retirent pas.
+		header_down Content-Security-Policy " https://[a-z.]*(zotero\.org|collaboraoffice\.com|collaboraonline\.com)" ""
+	}
+}
+
+# Ouverture de la WebSocket seulement.
+@document {
+	method GET
+	vars_regexp {http.request.uri} `^/cool/ws(\?.*)?$`
+	header_regexp Connection (?i)\bupgrade\b
+	header_regexp Upgrade (?i)^websocket$
+}
+handle @document {
+	reverse_proxy {args[0]}
+}
+
+handle {
+	respond 404
+}
+
+# Éditeur arrêté. Sans ce bloc, Caddy écrirait l'adresse dans son journal, jeton compris.
+handle_errors {
+	header Cache-Control no-store
+	respond {err.status_code}
+}

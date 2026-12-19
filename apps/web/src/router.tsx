@@ -36,6 +36,11 @@ const routeTree = rootRoute.addChildren([
   }),
   createRoute({
     getParentRoute: () => rootRoute,
+    path: '/drive/edit/$fileId',
+    component: lazyRouteComponent(() => import('./apps/drive/pages.tsx'), 'DriveEditorPage'),
+  }),
+  createRoute({
+    getParentRoute: () => rootRoute,
     path: '/drive/$folderId',
     component: lazyRouteComponent(() => import('./apps/drive/pages.tsx'), 'DriveFolderPage'),
   }),

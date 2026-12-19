@@ -13,7 +13,10 @@ updates:
       actions:
         patterns: ['*']
   - package-ecosystem: docker
-    directory: /infra/docker
+    directories:
+      - /infra/docker
+      # Validateur WOPI (pnpm test:office). Ses paquets NuGet suivent le commit épinglé du validateur.
+      - /tools/compat/office/validator
     schedule:
       interval: weekly
     # Une version n'est proposée qu'après 7 jours (attaques de la chaîne d'approvisionnement).

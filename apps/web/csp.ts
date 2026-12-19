@@ -7,6 +7,9 @@ export const RUNTIME_ISSUER_ORIGIN = '__NEWGATE_OIDC_ORIGIN__';
 /** Jeton de l'origine des messages (D-77), remplacé ou retiré au démarrage de l'image web. */
 export const RUNTIME_CONTENT_ORIGIN = '__NEWGATE_CONTENT_ORIGIN__';
 
+/** Jeton de l'origine de l'éditeur Office (D-85), remplacé ou retiré au démarrage de l'image web. */
+export const RUNTIME_OFFICE_ORIGIN = '__NEWGATE_OFFICE_ORIGIN__';
+
 export type CspOptions =
   | {
       /** strict : la version construite. dev : le serveur Vite, avec rechargement à chaud. */
@@ -15,6 +18,8 @@ export type CspOptions =
       issuerOrigin: string;
       /** Origine où sont servis les messages (D-77) ; absente sans webmail. */
       contentOrigin?: string;
+      /** Origine de l'éditeur Office (D-85) ; absente sans éditeur. */
+      officeOrigin?: string;
       /** Origine WebSocket du rechargement à chaud (mode dev). */
       hmrOrigin?: string;
     }
@@ -42,6 +47,11 @@ export function contentSecurityPolicy(options: CspOptions): string {
   else if (options.contentOrigin !== undefined) {
     content = [origin(options.contentOrigin, 'https', 'contentOrigin')];
   }
+  let office: string[] = [];
+  if (options.mode === 'runtime') office = [RUNTIME_OFFICE_ORIGIN];
+  else if (options.officeOrigin !== undefined) {
+    office = [origin(options.officeOrigin, 'https', 'officeOrigin')];
+  }
   const dev = options.mode === 'dev';
   // En dev seulement : le préambule de React Refresh est un script en ligne, et Vite injecte le CSS
   // dans des balises <style>. La version construite n'a ni l'un ni l'autre (build.test.ts).
@@ -60,10 +70,11 @@ export function contentSecurityPolicy(options: CspOptions): string {
     ['connect-src', ["'self'", issuer, ...hmr]],
     // Renouvellement silencieux : Keycloak dans une iframe, qui revient sur /silent-renew.html.
     // Messages du webmail : dans une iframe sandbox, depuis leur propre origine (D-77).
-    ['frame-src', ["'self'", issuer, ...content]],
+    // Éditeur Office : dans une iframe remplie par un formulaire, qui porte le jeton d'édition (D-86).
+    ['frame-src', ["'self'", issuer, ...content, ...office]],
     ['frame-ancestors', ["'self'"]],
     ['base-uri', ["'none'"]],
-    ['form-action', ["'self'", issuer]],
+    ['form-action', ["'self'", issuer, ...office]],
     ['object-src', ["'none'"]],
   ];
   return directives.map(([name, sources]) => `${name} ${sources.join(' ')}`).join('; ');

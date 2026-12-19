@@ -12,10 +12,17 @@ export interface VersionsDialogProps {
   node: DriveNode;
   onClose: () => void;
   returnFocusTo?: () => HTMLElement | null | undefined;
+  /** Faux depuis l'éditeur : il tient le fichier, et `core` refuserait la restauration. */
+  canRestore?: boolean;
 }
 
 /** Versions d'un fichier (D-87) : télécharger ou restaurer, sans jamais perdre le contenu actuel. */
-export function VersionsDialog({ node, onClose, returnFocusTo }: VersionsDialogProps) {
+export function VersionsDialog({
+  node,
+  onClose,
+  returnFocusTo,
+  canRestore = true,
+}: VersionsDialogProps) {
   const { t } = useTranslation();
   return (
     <Dialog
@@ -24,12 +31,20 @@ export function VersionsDialog({ node, onClose, returnFocusTo }: VersionsDialogP
       onClose={onClose}
       {...(returnFocusTo === undefined ? {} : { returnFocusTo })}
     >
-      <Versions node={node} onClose={onClose} />
+      <Versions node={node} onClose={onClose} canRestore={canRestore} />
     </Dialog>
   );
 }
 
-function Versions({ node, onClose }: { node: DriveNode; onClose: () => void }) {
+function Versions({
+  node,
+  onClose,
+  canRestore,
+}: {
+  node: DriveNode;
+  onClose: () => void;
+  canRestore: boolean;
+}) {
   const { t, i18n } = useTranslation();
   const { api } = useServices();
   const announce = useAnnounce();
@@ -56,6 +71,8 @@ function Versions({ node, onClose }: { node: DriveNode; onClose: () => void }) {
       startDownload(url);
     } catch (caught) {
       setError(caught);
+      // La version a pu disparaître entre-temps : ne plus la proposer.
+      await refresh();
     }
   };
 
@@ -115,6 +132,7 @@ function Versions({ node, onClose }: { node: DriveNode; onClose: () => void }) {
   return (
     <>
       {problem}
+      {!canRestore && <p className="text-muted">{t('drive.versions.fromEditor')}</p>}
       {versions.isPending ? (
         <Spinner label={t('app.loading')} />
       ) : versions.isError ? (
@@ -147,7 +165,7 @@ function Versions({ node, onClose }: { node: DriveNode; onClose: () => void }) {
                 >
                   {t('drive.download')}
                 </Button>
-                {version.versionId !== null && (
+                {canRestore && version.versionId !== null && (
                   <Button
                     variant="secondary"
                     aria-label={t('drive.versions.restoreAt', { date: date(version) })}

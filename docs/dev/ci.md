@@ -12,10 +12,11 @@ Le YAML ne contient aucune logique : il installe l'outillage et appelle des scri
 | `e2e` | PR et `main` | Pile de dev, contrôle, synchronisation CalDAV et CardDAV scriptée (`pnpm dav:sync`), navigateur (`pnpm e2e:install`), parcours Playwright sur la version construite | `pnpm dev:infra && pnpm dav:sync && pnpm e2e` |
 | `images` | PR et `main` | Construction et contrôle des trois images | `pnpm images:build && pnpm images:check` |
 | `restore` | PR et `main` | Répétition de restauration : stack rendue et déployée comme sur le serveur, 40 fichiers, message reçu par Traefik, pare-feu de sortie du mail (`sudo`), sauvegarde (`pg_dumpall` + restic), machine vierge, restauration par le vidage puis par les journaux, `verify-storage`, mémoire au repos dans le résumé (`docs/ops/restauration.md`) | `pnpm ops:rehearse` |
+| `office` | PR et `main` | Hôte WOPI contre le validateur de Microsoft (compilé dans un conteneur, `docs/compat/office.md`), jeton absent des journaux de Collabora après un refus, contrôle de la pile de dev avec l'éditeur, puis parcours de l'éditeur dans l'interface (Chromium en entier ; l'essentiel sur Firefox, WebKit et téléphone) | `pnpm test:office`, puis `pnpm dev:infra && pnpm dev:office && pnpm dev:infra:check --office && pnpm e2e:office` |
 | `publish` | `main` seulement | Poussée sur GHCR, SBOM, signature et attestation | voir plus bas |
 | `mirror` | `main` seulement | Poussée de `main` et des étiquettes vers Codeberg | `bash tools/release/mirror.sh` |
 
-Les tâches `check`, `e2e`, `images` et `restore` sont **requises** pour fusionner ; `publish` attend les quatre.
+Les tâches `check`, `e2e`, `images` et `restore` sont **requises** pour fusionner ; `publish` attend aussi `mail` et `office`.
 
 ## Sécurité du workflow
 

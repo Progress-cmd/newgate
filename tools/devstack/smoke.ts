@@ -29,6 +29,7 @@ import {
   REALM_ISSUER,
 } from './dev-env.ts';
 import { closeDevAgent, devAgent as httpsAgent, devFetch } from './http.ts';
+import { DEV_OFFICE, officeProbes, officeStarted, sendOfficeProbe } from './office.ts';
 import { autoconfigProbes, DEV_STALWART, davProbes, signDerivedToken } from './stalwart.ts';
 
 /** Client réservé au realm de développement (password grant) : n'existe nulle part ailleurs. */
@@ -72,6 +73,22 @@ function rawStatus(url: string): Promise<number> {
     req.setTimeout(5000, () => req.destroy(new Error(`${url} : délai dépassé`)));
     req.end();
   });
+}
+
+/** Empreinte de version de l'éditeur, présente dans toutes ses adresses, lue dans sa découverte. */
+async function officeVersion(): Promise<string> {
+  const discovery = await getText(`${DEV_OFFICE.internalUrl}/hosting/discovery`);
+  if (!discovery.includes('<proof-key')) throw new Error('découverte sans clé de preuve');
+  const edit = [...discovery.matchAll(/<action\b[^>]*>/g)].find(
+    ([tag]) => tag.includes('ext="docx"') && tag.includes('name="edit"'),
+  )?.[0];
+  const prefix = `${DEV_OFFICE.site.publicHost}/browser/`;
+  const version = new RegExp(`urlsrc="https://${prefix}([0-9a-f]+)/cool\\.html`).exec(
+    edit ?? '',
+  )?.[1];
+  if (version === undefined)
+    throw new Error(`édition des .docx non annoncée : ${edit ?? 'absente'}`);
+  return version;
 }
 
 const STALWART_URL = `http://${DEV_STALWART.httpBind}`;
@@ -622,9 +639,66 @@ const checks: Check[] = [
   },
 ];
 
+/**
+ * Éditeur Office (D-84, D-85), facultatif : contrôlé si `pnpm dev:office` l'a démarré, ou toujours
+ * avec `--office`, pour qu'un éditeur absent soit alors un échec.
+ */
+const officeChecks: Check[] = [
+  {
+    name: 'collabora: discovery announces the editor and its proof key',
+    run: async () => {
+      await officeVersion();
+    },
+  },
+  {
+    // Chemins, méthodes et corps refusés, page et fichiers servis, WebSocket ouverte (101).
+    name: 'caddy: office host serves only the editor and its WebSocket (D-85)',
+    run: async () => {
+      const target = {
+        ...{ host: 'office.newgate.localhost', port: Number(dev.httpsPort) },
+        ...{ ca: caddyRootCa(), lookup: localhostLookup },
+      };
+      const wrong: string[] = [];
+      for (const probe of officeProbes(await officeVersion(), publicUrl('office', ''))) {
+        const status = await sendOfficeProbe(httpsRequest, target, probe);
+        if (status !== probe.expect) {
+          const { method, path, expect } = probe;
+          wrong.push(`${method} ${path} → ${String(status)} (attendu ${String(expect)})`);
+        }
+      }
+      if (wrong.length > 0) throw new Error(wrong.join(' ; '));
+    },
+  },
+  {
+    name: 'caddy: only the app may frame the editor, which reaches no other site',
+    run: async () => {
+      const page = publicUrl('office', `/browser/${await officeVersion()}/cool.html`);
+      const { appOrigin, wopiUrl } = DEV_OFFICE.site;
+      // Avec un document, Collabora ajoute l'hôte WOPI à sa politique.
+      const src = encodeURIComponent(`${wopiUrl}/wopi/files/inconnu`);
+      for (const url of [page, `${page}?WOPISrc=${src}`]) {
+        const response = await fetch(url, { dispatcher: httpsAgent() });
+        await response.body?.cancel();
+        const csp = response.headers.get('content-security-policy') ?? '';
+        if (!csp.split(', ').includes(`frame-ancestors ${appOrigin}`)) {
+          throw new Error(`politique propre à l'appli absente : ${csp}`);
+        }
+        const hosts = [...csp.matchAll(/[a-z0-9-]+(?:\.[a-z0-9-]+)+/g)].map(([host]) => host);
+        const foreign = hosts.filter(
+          (host) => !host.endsWith('newgate.localhost') && host !== new URL(wopiUrl).hostname,
+        );
+        if (foreign.length > 0) throw new Error(`sites extérieurs admis : ${foreign.join(', ')}`);
+      }
+    },
+  },
+];
+
+const withOffice = process.argv.includes('--office') || officeStarted();
+if (withOffice) checks.push(...officeChecks);
 const results = await runChecks(checks);
 for (const r of results) {
   console.log(r.ok ? `✓ ${r.name}` : `✗ ${r.name} — ${r.error ?? ''}`);
 }
+if (!withOffice) console.log('- éditeur Office non démarré, non contrôlé (pnpm dev:office)');
 await closeDevAgent();
 process.exitCode = results.every((r) => r.ok) ? 0 : 1;

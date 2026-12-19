@@ -104,7 +104,8 @@
     "recipients-refused": "No recipient was accepted. Check the addresses: the message is still in your drafts.",
     "draft-busy": "This draft is already being saved or sent. Wait a moment.",
     "draft-already-sent": "This message has probably been sent already. Check the Sent folder before writing it again.",
-    "file-in-use": "This file is open in the editor. Close it, then try again."
+    "file-in-use": "This file is still open in the editor, by you or someone else. Wait a few seconds, or ask for it to be closed, then try again.",
+    "not-editable": "The editor cannot open this file."
   },
   "drive": {
     "title": "Files",
@@ -171,7 +172,8 @@
       "uploadFailed_one": "{{count}} file failed.",
       "uploadFailed_other": "{{count}} files failed.",
       "skipped_one": "{{count}} file already present was not sent.",
-      "skipped_other": "{{count}} files already present were not sent."
+      "skipped_other": "{{count}} files already present were not sent.",
+      "documentCreated": "“{{name}}” created."
     },
     "quota": {
       "label": "Space used",
@@ -211,7 +213,61 @@
       "confirmAt": "Restore the version from {{date}}?",
       "confirmText": "The current content will stay in the versions.",
       "restored": "Version restored. The previous content stays in the versions.",
+      "fromEditor": "To restore a version, go back to the folder: the editor keeps the file open.",
       "close": "Close"
+    },
+    "office": {
+      "new": "New",
+      "document": "Document",
+      "spreadsheet": "Spreadsheet",
+      "presentation": "Presentation",
+      "newTitle": {
+        "document": "New document",
+        "spreadsheet": "New spreadsheet",
+        "presentation": "New presentation"
+      },
+      "untitled": "Untitled",
+      "back": "Back",
+      "frame": "Editor: {{name}}",
+      "opening": "Opening the editor…",
+      "saving": "Saving…",
+      "notFound": "File not found",
+      "notFoundText": "This file does not exist or you do not have access to it.",
+      "tooLarge": "This file is larger than {{limit}}: the editor cannot open it.",
+      "wrongFormat": "The editor opens Word, Excel, PowerPoint and OpenDocument files (.docx, .xlsx, .pptx, .odt, .ods, .odp). This file is of another type.",
+      "wrongContent": "This file may be damaged, or its name does not match its content: the editor cannot open it.",
+      "silent": "The editor is not responding.",
+      "failed": "The editor could not open this file.",
+      "retry": "Try again",
+      "unsaved": "Your latest changes are not saved.",
+      "unsavedHelp": "Download a copy before closing, so you don't lose them.",
+      "expired": "Your access to this file has ended: it expired or was withdrawn.",
+      "reopen": "Reopen the file",
+      "interrupted": "The editor read the document again before your latest changes were saved. If you chose \"Discard\", they are erased. Otherwise, check the end of your work: those changes may be lost.",
+      "interruptedShort": "Text may be lost",
+      "understood": "Got it",
+      "copy": "Download my copy",
+      "copyPreparing": "Preparing the copy…",
+      "copyFailed": "The editor did not provide the copy. Select your text and copy it before closing.",
+      "leaveTitle": "Leave without saving?",
+      "leaveText": "Your latest changes are not saved. If you leave, they will be lost.",
+      "stay": "Stay in the editor",
+      "leave": "Leave without saving",
+      "backLabel": "Back to files",
+      "downloadSaved": "Download the last saved version",
+      "unsavedShort": "Not saved",
+      "unsavedCause": "This happens when your space is full or the file was changed elsewhere.",
+      "discardWarning": "If the editor offers \"Discard\", do not choose it: your text would be erased.",
+      "discardWarningShort": "If the editor offers \"Discard\", do not choose it.",
+      "overwriteHelp": "If the editor offers \"Overwrite\", choose it: the other content stays in the versions.",
+      "more": "More help",
+      "less": "Less help",
+      "retrySave": "Try saving again",
+      "retryFailed": "Saving failed again. Download your copy, then reopen the file to continue.",
+      "touchHelp": "To edit, tap the pencil.",
+      "keyboardHelp": "To leave the editor with the keyboard: Shift+F6, then Shift+Tab to the \"{{label}}\" button, then Enter.",
+      "refused": "{{product}} did not save your latest changes. Your text is still open: use the banner above the editor.",
+      "exit": "Back to the {{product}} bar"
     }
   },
   "boot": {

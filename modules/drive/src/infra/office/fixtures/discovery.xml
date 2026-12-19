@@ -1,0 +1,48 @@
+<wopi-discovery>
+    <net-zone name="external-https">
+
+        <!-- Math documents -->
+        <!-- In fact Math documents are not supported at all.
+             See: https://bugs.documentfoundation.org/show_bug.cgi?id=97006
+        <app name="math">
+            <action name="view" default="true" ext="sxm"/>
+            <action name="edit" default="true" ext="odf"/>
+        </app>
+        -->
+
+        <app name="writer">
+            <action default="true" ext="sxw" name="view" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action default="true" ext="odt" name="edit" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action ext="odt" name="view" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action ext="odt" name="editnew" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action default="true" ext="doc" name="edit" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action ext="doc" name="view" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action default="true" ext="docx" name="edit" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action ext="docx" name="view" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action ext="docx" name="editnew" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action default="true" ext="docm" name="edit" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action ext="docm" name="view" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+        </app>
+        <app name="calc">
+            <action default="true" ext="ods" name="edit" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action ext="ods" name="view" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action ext="ods" name="editnew" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action default="true" ext="xls" name="edit" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action ext="xls" name="view" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action default="true" ext="xlsx" name="edit" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action ext="xlsx" name="view" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action ext="xlsx" name="editnew" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+        </app>
+        <app name="impress">
+            <action default="true" ext="odp" name="edit" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action ext="odp" name="view" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action ext="odp" name="editnew" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action default="true" ext="pptx" name="edit" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action ext="pptx" name="view" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+            <action ext="pptx" name="editnew" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+        </app>
+        <app name="application/vnd.oasis.opendocument.graphics">
+            <action default="true" ext="" name="edit" urlsrc="https://office.newgate.localhost:443/browser/38e5d6ebeb/cool.html?"/>
+        </app>
+    </net-zone>
+<proof-key exponent="AQAB" modulus="tkJu2Qm7T069D5BnEeMPeT0OmHWA7LNc3Z0QEtOceDfIv7KTi8l59XWfT1Z3nJX3KYvhxYp+wkTJHhHpYhVBwV3SGxPYcNDXBTN2X6pNntO+lwbQgcWQFepghx21iP36IZT0vMUpV5jdHmHxWwTVVjotYRLlSDp+QvHdCKUyaSZGJQ80gCO8cUdAEyvxMeF1ND+xgX4gl8GbJ59viBmIJ/dE0pAwsSRKUvHp0hJJgDDMruXsgTLiwz8IiTiWcKWYvH1lK7EKwg6dGDI70OEPk94UIqghGlXPVmX+f6DfX+hPlEfBILgxegE515BNTOmZ077teabxjR9BP+5G2OUhKw==" oldexponent="AQAB" oldmodulus="tkJu2Qm7T069D5BnEeMPeT0OmHWA7LNc3Z0QEtOceDfIv7KTi8l59XWfT1Z3nJX3KYvhxYp+wkTJHhHpYhVBwV3SGxPYcNDXBTN2X6pNntO+lwbQgcWQFepghx21iP36IZT0vMUpV5jdHmHxWwTVVjotYRLlSDp+QvHdCKUyaSZGJQ80gCO8cUdAEyvxMeF1ND+xgX4gl8GbJ59viBmIJ/dE0pAwsSRKUvHp0hJJgDDMruXsgTLiwz8IiTiWcKWYvH1lK7EKwg6dGDI70OEPk94UIqghGlXPVmX+f6DfX+hPlEfBILgxegE515BNTOmZ077teabxjR9BP+5G2OUhKw==" oldvalue="BgIAAACkAABSU0ExAAgAAAEAAQArIeXYRu4/QR+N8aZ57b7TmelMTZDXOQF6MbggwUeUT+hf36B//mVWz1UaIagiFN6TD+HQOzIYnQ7CCrErZX28mKVwljiJCD/D4jKB7OWuzDCASRLS6fFSSiSxMJDSRPcniBmIb58nm8GXIH6BsT80deEx8SsTQEdxvCOANA8lRiZpMqUI3fFCfjpI5RJhLTpW1QRb8WEe3ZhXKcW89JQh+v2ItR2HYOoVkMWB0AaXvtOeTapfdjMF19Bw2BMb0l3BQRVi6REeyUTCforF4Ysp95Wcd1ZPn3X1ecmLk7K/yDd4nNMSEJ3dXLPsgHWYDj15D+MRZ5APvU5PuwnZbkK2" value="BgIAAACkAABSU0ExAAgAAAEAAQArIeXYRu4/QR+N8aZ57b7TmelMTZDXOQF6MbggwUeUT+hf36B//mVWz1UaIagiFN6TD+HQOzIYnQ7CCrErZX28mKVwljiJCD/D4jKB7OWuzDCASRLS6fFSSiSxMJDSRPcniBmIb58nm8GXIH6BsT80deEx8SsTQEdxvCOANA8lRiZpMqUI3fFCfjpI5RJhLTpW1QRb8WEe3ZhXKcW89JQh+v2ItR2HYOoVkMWB0AaXvtOeTapfdjMF19Bw2BMb0l3BQRVi6REeyUTCforF4Ysp95Wcd1ZPn3X1ecmLk7K/yDd4nNMSEJ3dXLPsgHWYDj15D+MRZ5APvU5PuwnZbkK2"/></wopi-discovery>

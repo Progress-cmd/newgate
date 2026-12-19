@@ -39,7 +39,13 @@ async function openVersions(overrides: Partial<ApiClient> = {}) {
       Promise.resolve({ items: [node(FILE, 'file', 'rapport.docx')], next: null }),
     ),
     getDriveUsage: vi.fn(() =>
-      Promise.resolve({ usedBytes: 5000, reservedBytes: 0, limitBytes: 1e9, maxFileBytes: 1e9 }),
+      Promise.resolve({
+        usedBytes: 5000,
+        reservedBytes: 0,
+        limitBytes: 1e9,
+        maxFileBytes: 1e9,
+        officeEnabled: false,
+      }),
     ),
     listDriveVersions: vi.fn(() => Promise.resolve(list)),
     issueDriveDownload: vi.fn(() =>
@@ -153,5 +159,18 @@ describe('versions dialog', () => {
     await user.click(await within(dialog).findByRole('button', { name: /^Restaurer/ }));
     await user.click(within(dialog).getByRole('button', { name: fr.drive.versions.restore }));
     expect((await within(dialog).findByRole('alert')).textContent).toBe(fr.problems['file-in-use']);
+  });
+
+  it('reads the list again after a refused download: the version may be gone', async () => {
+    const { dialog, user, api } = await openVersions({
+      issueDriveDownload: vi.fn(() => Promise.reject(new ApiError(404, '/problems/not-found'))),
+    });
+    const buttons = await within(dialog).findAllByRole('button', { name: /^Télécharger/ });
+    const before = vi.mocked(api.listDriveVersions).mock.calls.length;
+    await user.click(buttons[1] ?? document.body);
+    expect(await within(dialog).findByText(fr.problems['not-found'])).toBeTruthy();
+    await waitFor(() => {
+      expect(vi.mocked(api.listDriveVersions).mock.calls.length).toBe(before + 1);
+    });
   });
 });

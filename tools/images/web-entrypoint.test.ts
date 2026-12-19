@@ -10,7 +10,8 @@ import { ROOT } from '../devstack/dev-env.ts';
 const SCRIPT = join(ROOT, 'infra', 'docker', 'web-entrypoint.sh');
 const TOKEN = '__NEWGATE_OIDC_ORIGIN__';
 const CONTENT = '__NEWGATE_CONTENT_ORIGIN__';
-const TEMPLATE = `default-src 'self'; frame-src 'self' ${TOKEN} ${CONTENT}; connect-src 'self' ${TOKEN}`;
+const OFFICE = '__NEWGATE_OFFICE_ORIGIN__';
+const TEMPLATE = `default-src 'self'; frame-src 'self' ${TOKEN} ${CONTENT} ${OFFICE}; form-action 'self' ${TOKEN} ${OFFICE}`;
 
 const VALID = {
   NEWGATE_OIDC_ISSUER: 'https://auth.example.org/realms/newgate',
@@ -64,9 +65,9 @@ describe('web entrypoint', () => {
       sourceUrl: VALID.NEWGATE_SOURCE_URL,
       contentOrigin: '',
     });
-    // Sans webmail, aucune origine de contenu dans la CSP.
+    // Sans webmail ni éditeur, aucune de leurs origines dans la CSP.
     expect(run.csp).toBe(
-      "default-src 'self'; frame-src 'self' https://auth.example.org; connect-src 'self' https://auth.example.org",
+      "default-src 'self'; frame-src 'self' https://auth.example.org; form-action 'self' https://auth.example.org",
     );
     expect(run.args).toContain('run --config /etc/caddy/Caddyfile');
   });
@@ -79,6 +80,15 @@ describe('web entrypoint', () => {
     });
     expect(run.csp).toContain(
       "frame-src 'self' https://auth.example.org https://content.example.org;",
+    );
+  });
+
+  it('adds the editor origin to the CSP when there is one (D-85)', () => {
+    const run = start({ ...VALID, NEWGATE_OFFICE_ORIGIN: 'https://office.example.org' });
+    expect(run.status).toBe(0);
+    expect(run.csp).toBe(
+      "default-src 'self'; frame-src 'self' https://auth.example.org https://office.example.org; " +
+        "form-action 'self' https://auth.example.org https://office.example.org",
     );
   });
 
@@ -100,6 +110,8 @@ describe('web entrypoint', () => {
     ['NEWGATE_SOURCE_URL', 'javascript:alert(1)'],
     ['NEWGATE_CONTENT_ORIGIN', 'https://content.example.org; script-src *'],
     ['NEWGATE_CONTENT_ORIGIN', 'https://content.example.org/m'],
+    ['NEWGATE_OFFICE_ORIGIN', 'https://office.example.org; script-src *'],
+    ['NEWGATE_OFFICE_ORIGIN', 'https://office.example.org/browser'],
   ])('refuses %s = %j before starting Caddy', (name, value) => {
     const others = Object.entries(VALID).filter(([key]) => key !== name);
     const env = Object.fromEntries(value === undefined ? others : [...others, [name, value]]);
