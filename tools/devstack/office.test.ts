@@ -23,6 +23,7 @@ import {
   collaboraParams,
   DEV_OFFICE,
   ensureProofKey,
+  failedOfficeProbes,
   officeProbes,
   sendOfficeProbe,
   websocketHeaders,
@@ -253,15 +254,8 @@ http://127.0.0.1:9981 {
   });
 
   it('opens the editor only', async () => {
-    const wrong: string[] = [];
-    for (const probe of officeProbes(version, origin)) {
-      const target = { host: '127.0.0.1', port: ports.editor };
-      const status = await sendOfficeProbe(request, target, probe);
-      // Le faux éditeur répond 200 à tout ; 101 et 400 sont vérifiés contre le vrai (smoke.ts).
-      const expected = [101, 400].includes(probe.expect) ? 200 : probe.expect;
-      if (status !== expected) wrong.push(`${probe.method} ${probe.path} → ${String(status)}`);
-    }
-    expect(wrong).toEqual([]);
+    const target = { host: '127.0.0.1', port: ports.editor };
+    expect(await failedOfficeProbes(request, target, officeProbes(version, origin))).toEqual([]);
   });
 
   it('serves the copy of a document without letting any cache or browser reinterpret it', async () => {
@@ -310,6 +304,7 @@ http://127.0.0.1:9981 {
       const probe = { method: 'GET', path, headers, expect: 404 } as const;
       expect(await sendOfficeProbe(request, target, probe)).toBe(502);
     }
+    expect((await get('down', `/browser/${version}/cool.html`)).headers.get('server')).toBeNull();
     const logs = spawnSync('docker', ['logs', container], { encoding: 'utf8' });
     expect(logs.stderr).toContain('server running');
     expect(logs.stdout + logs.stderr).not.toContain(secret);

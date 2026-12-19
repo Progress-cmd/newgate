@@ -21,7 +21,11 @@ COPY --from=build /app/apps/web/dist /srv
 COPY --from=build /app/csp.template /etc/caddy/csp.template
 COPY --chmod=755 infra/docker/web-entrypoint.sh /usr/local/bin/web-entrypoint
 COPY infra/services/caddy/web.Caddyfile /etc/caddy/Caddyfile
+# Éditeur Office (D-85) : même liste blanche qu'en dev.
+COPY infra/services/caddy/web-office.Caddyfile /etc/caddy/office.Caddyfile
+COPY infra/services/office/allowlist.caddy /etc/caddy/allowlist.caddy
 USER 10001:10001
-EXPOSE 8080
+# 8081 : l'éditeur Office, seulement s'il est configuré.
+EXPOSE 8080 8081
 # Valide la configuration, écrit /tmp/newgate/config.json et la CSP, puis lance Caddy.
 ENTRYPOINT ["/usr/local/bin/web-entrypoint"]

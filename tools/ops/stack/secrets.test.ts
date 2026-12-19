@@ -1,11 +1,13 @@
 // secrets.sh, rendu dans la stack : génère sur le serveur un fichier de secrets par service (mode
 // 600), sans jamais les afficher ni les écraser. Les secrets ne quittent pas le serveur.
 import { spawnSync } from 'node:child_process';
+import { createPrivateKey } from 'node:crypto';
 import {
   chmodSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -14,12 +16,12 @@ import { join } from 'node:path';
 import { createLocalJWKSet, importJWK, jwtVerify, SignJWT } from 'jose';
 import { describe, expect, it } from 'vitest';
 import { parseInstance } from '../instance.ts';
-import { exampleInstance } from './fixtures.ts';
-import { renderSecretsScript, SECRET_FILES } from './secrets.ts';
+import { exampleInstance, withOffice } from './fixtures.ts';
+import { OFFICE_PROOF_KEY_FILE, renderSecretsScript, SECRET_FILES } from './secrets.ts';
 
-function run(secretsDir: string) {
+function run(secretsDir: string, office = false, path = process.env.PATH ?? '') {
   const instance = parseInstance({
-    ...exampleInstance(),
+    ...(office ? withOffice() : exampleInstance()),
     paths: { data: '/srv/data/newgate', secretsDir },
   });
   const script = join(mkdtempSync(join(tmpdir(), 'ng-secrets-script-')), 'secrets.sh');
@@ -27,7 +29,7 @@ function run(secretsDir: string) {
   writeFileSync(script, renderSecretsScript(instance), { mode: 0o755 });
   return spawnSync('sh', [script], {
     encoding: 'utf8',
-    env: { ...process.env, NEWGATE_SECRETS_SKIP_CHOWN: '1' },
+    env: { ...process.env, PATH: path, NEWGATE_SECRETS_SKIP_CHOWN: '1' },
   });
 }
 
@@ -167,5 +169,126 @@ describe('secrets.sh', () => {
     chmodSync(shared, 0o750);
     expect(run(shared).status).toBe(0);
     expect(statSync(shared).mode & 0o777).toBe(0o750);
+  });
+});
+
+describe('secrets.sh with the office editor (D-85)', () => {
+  const fresh = () => mkdtempSync(join(tmpdir(), 'ng-secrets-'));
+  const snapshot = (dir: string) =>
+    Object.fromEntries(
+      readdirSync(dir).map((name) => {
+        const { mode, mtimeMs, ino } = statSync(join(dir, name));
+        return [name, { mode, mtimeMs, ino, text: readFileSync(join(dir, name), 'latin1') }];
+      }),
+    );
+  const expectComplete = (dir: string) => {
+    expect(readdirSync(dir).sort()).toEqual(
+      [...Object.keys(SECRET_FILES), OFFICE_PROOF_KEY_FILE].sort(),
+    );
+    const key = join(dir, OFFICE_PROOF_KEY_FILE);
+    expect(statSync(key).mode & 0o777).toBe(0o400);
+    // Même forme que la clé de dev, que Collabora accepte : RSA 2048, PEM PKCS#1.
+    const pem = readFileSync(key, 'utf8');
+    expect(pem).toMatch(/^-----BEGIN RSA PRIVATE KEY-----\n/);
+    expect(createPrivateKey(pem).asymmetricKeyDetails?.modulusLength).toBe(2048);
+    const admin = envOf(join(dir, 'newgate-admin.env'));
+    const core = envOf(join(dir, 'newgate-core.env'));
+    expect(admin.NEWGATE_DATABASE_URL_DRIVE).toBe(core.NEWGATE_DATABASE_URL_DRIVE);
+    expect(statSync(join(dir, 'newgate-admin.env')).mode & 0o777).toBe(0o600);
+  };
+
+  it('draws the proof key and gives admin the drive database on a new instance', () => {
+    const dir = fresh();
+    const result = run(dir, true);
+    expect(result.status, result.stderr).toBe(0);
+    expectComplete(dir);
+  });
+
+  it('completes an existing instance without touching its other secrets, then changes nothing', () => {
+    const dir = fresh();
+    expect(run(dir).status).toBe(0);
+    const before = snapshot(dir);
+    const result = run(dir, true);
+    expect(result.status, result.stderr).toBe(0);
+    expectComplete(dir);
+    const after = snapshot(dir);
+    for (const name of Object.keys(before).filter((n) => n !== 'newgate-admin.env')) {
+      expect(after[name], name).toEqual(before[name]);
+    }
+    const [line = '', ...rest] = (after['newgate-admin.env']?.text ?? '')
+      .replace(before['newgate-admin.env']?.text ?? '', '')
+      .split('\n');
+    expect(line).toMatch(/^NEWGATE_DATABASE_URL_DRIVE=/);
+    expect(rest).toEqual(['']);
+    const admin = envOf(join(dir, 'newgate-admin.env'));
+    expect(result.stdout + result.stderr).not.toContain(admin.NEWGATE_PG_PASSWORD_DRIVE);
+
+    expect(run(dir, true).status).toBe(0);
+    expect(snapshot(dir)).toEqual(after);
+  });
+
+  it('adds its line after a file edited by hand without a final newline', () => {
+    const dir = fresh();
+    expect(run(dir).status).toBe(0);
+    const admin = join(dir, 'newgate-admin.env');
+    const text = readFileSync(admin, 'utf8').trimEnd();
+    writeFileSync(admin, text);
+    expect(run(dir, true).status).toBe(0);
+    expect(readFileSync(admin, 'utf8').startsWith(`${text}\nNEWGATE_DATABASE_URL_DRIVE=`)).toBe(
+      true,
+    );
+  });
+
+  it('refuses a part of the base files, or a key without them, and writes nothing', () => {
+    const dir = fresh();
+    expect(run(dir).status).toBe(0);
+    rmSync(join(dir, 'newgate-core.env'));
+    const before = snapshot(dir);
+    const partial = run(dir, true);
+    expect(partial.status).toBe(1);
+    expect(partial.stderr).toContain('newgate-core.env');
+    expect(snapshot(dir)).toEqual(before);
+
+    const alone = fresh();
+    writeFileSync(join(alone, OFFICE_PROOF_KEY_FILE), 'x');
+    const orphan = run(alone, true);
+    expect(orphan.status).toBe(1);
+    expect(orphan.stderr).toContain(OFFICE_PROOF_KEY_FILE);
+    expect(readdirSync(alone)).toEqual([OFFICE_PROOF_KEY_FILE]);
+  });
+
+  it('refuses an empty key or a password it cannot put in an address, naming the file', () => {
+    const dir = fresh();
+    expect(run(dir).status).toBe(0);
+    const admin = join(dir, 'newgate-admin.env');
+    const text = readFileSync(admin, 'utf8');
+    writeFileSync(admin, text.replace(/^(NEWGATE_PG_PASSWORD_DRIVE=).*$/m, '$1dev@mot/passe'));
+    const password = run(dir, true);
+    expect(password.status).toBe(1);
+    expect(password.stderr).toContain('NEWGATE_PG_PASSWORD_DRIVE');
+    expect(password.stderr).not.toContain('dev@mot');
+    expect(readdirSync(dir).sort()).toEqual(Object.keys(SECRET_FILES).sort());
+
+    writeFileSync(admin, text);
+    writeFileSync(join(dir, OFFICE_PROOF_KEY_FILE), '');
+    const empty = run(dir, true);
+    expect(empty.status).toBe(1);
+    expect(empty.stderr).toContain(OFFICE_PROOF_KEY_FILE);
+  });
+
+  it('leaves nothing half written when it stops in the middle, and finishes when run again', () => {
+    const dir = fresh();
+    expect(run(dir).status).toBe(0);
+    // openssl factice : écrit un début de clé, puis échoue.
+    const bin = mkdtempSync(join(tmpdir(), 'ng-bin-'));
+    writeFileSync(
+      join(bin, 'openssl'),
+      '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -out ] && echo début >"$2"; shift; done\nexit 1\n',
+      { mode: 0o755 },
+    );
+    expect(run(dir, true, `${bin}:${process.env.PATH ?? ''}`).status).toBe(1);
+    expect(readdirSync(dir).sort()).toEqual(Object.keys(SECRET_FILES).sort());
+    expect(run(dir, true).status).toBe(0);
+    expectComplete(dir);
   });
 });

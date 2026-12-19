@@ -4,6 +4,7 @@ import {
   checkConfigErrorExit,
   checkForbiddenPaths,
   checkNonRoot,
+  checkOfficeSite,
   checkOfficeTemplates,
   checkRefusedStart,
   checkRuntimeConfig,
@@ -312,5 +313,25 @@ describe('checkSpamRules', () => {
   it('rejects a missing file or another digest', () => {
     expect(checkSpamRules(null, digest).ok).toBe(false);
     expect(checkSpamRules(Buffer.from(`${rules} `), digest).ok).toBe(false);
+  });
+});
+
+describe('checkOfficeSite', () => {
+  const app = 'https://app.example.org';
+  const refused = { 'strict-transport-security': 'max-age=1', 'x-content-type-options': 'nosniff' };
+  const page = { ...refused, 'content-security-policy': `frame-ancestors ${app}` };
+
+  it('accepts HSTS everywhere, no server name and the app as only frame', () => {
+    expect(checkOfficeSite(page, refused, app).ok).toBe(true);
+  });
+
+  it.each([
+    [{ ...page, server: 'Caddy' }, refused],
+    [page, { ...refused, server: 'Caddy' }],
+    [page, { 'x-content-type-options': 'nosniff' }],
+    [{ ...page, 'x-content-type-options': 'nosniff, nosniff' }, refused],
+    [{ ...page, 'content-security-policy': "default-src 'none'" }, refused],
+  ])('refuses %j, %j', (badPage, badRefusal) => {
+    expect(checkOfficeSite(badPage, badRefusal, app).ok).toBe(false);
   });
 });

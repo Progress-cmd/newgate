@@ -8,7 +8,7 @@ Suite collaborative NewGate (fichiers, agenda, contacts, puis mail…), instance
 |---|---|
 | `https://{{app}}` | interface (`web`) ; API (`/api/` et `/health/ready` → `core`) |
 | `https://{{auth}}` | Keycloak, realm `newgate` seulement (`/admin` et `/realms/master` ne sont pas routés) |
-| `https://{{dav}}` | CalDAV et CardDAV (Stalwart) : `/dav/cal`, `/dav/card`, `/dav/pal` et `/.well-known/caldav`, `/.well-known/carddav` seulement ; mots de passe d'application créés dans NewGate (Agenda → Synchronisation) |{{contentRow}}
+| `https://{{dav}}` | CalDAV et CardDAV (Stalwart) : `/dav/cal`, `/dav/card`, `/dav/pal` et `/.well-known/caldav`, `/.well-known/carddav` seulement ; mots de passe d'application créés dans NewGate (Agenda → Synchronisation) |{{contentRow}}{{officeRow}}
 
 Ces noms pointent vers ce serveur (enregistrements DNS). `https://{{app}}/.well-known/caldav` et `/.well-known/carddav` redirigent vers `https://{{dav}}`, pour les clients qui cherchent sur l'adresse de l'appli.
 
@@ -40,7 +40,7 @@ Avec une section `mail` dans `instance.yaml`, `deploy.sh` pose aussi les adresse
 
 Les sauvegarder avec la routine du serveur : sans eux, une restauration est impossible. Attention : `docker compose config` **sans** `-q` affiche toutes les valeurs des `env_file`.
 
-{{mailSection}}## Premier déploiement
+{{mailSection}}{{officeSection}}## Premier déploiement
 
 1. `sudo install -d -m 700 -o {{uid}} -g {{gid}} {{data}}/postgres {{data}}/seaweedfs`
 2. `sudo ./secrets.sh`

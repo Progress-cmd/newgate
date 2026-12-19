@@ -8,6 +8,8 @@
 !modules
 !packages
 !infra/services/caddy/web.Caddyfile
+!infra/services/caddy/web-office.Caddyfile
+!infra/services/office/allowlist.caddy
 !infra/docker/web-entrypoint.sh
 
 **/node_modules

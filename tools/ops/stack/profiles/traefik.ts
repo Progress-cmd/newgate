@@ -99,6 +99,50 @@ function autoconfigRouter(instance: Instance): Record<string, string> {
   };
 }
 
+/**
+ * Limites de l'éditeur, par adresse. Mesuré sur la pile de dev : une ouverture à froid fait 83 à 96
+ * demandes en moins de 2 s. La rafale laisse donc ouvrir trois documents d'affilée.
+ */
+const OFFICE_RATE = { average: 20, burst: 300 };
+/** Une demande par document ouvert ; Collabora n'admet que 20 connexions en tout (`home_mode`). */
+const OFFICE_SOCKET_RATE = { average: 1, burst: 20 };
+const OFFICE_SOCKETS = 20;
+
+/** Middleware qui limite (429) le débit de chaque adresse, en demandes par seconde. */
+function rateLimit(name: string, limit: { average: number; burst: number }) {
+  return {
+    [`traefik.http.middlewares.${name}.ratelimit.average`]: String(limit.average),
+    [`traefik.http.middlewares.${name}.ratelimit.burst`]: String(limit.burst),
+  };
+}
+
+/**
+ * Éditeur Office (D-85) : vers web, qui porte la liste blanche, jamais vers Collabora. Le jeton
+ * d'édition est dans l'adresse de la WebSocket : aucun journal d'accès sur les deux routeurs.
+ */
+function officeRouters(instance: Instance): Record<string, string> {
+  if (instance.hosts.office === undefined) return {};
+  const host = `Host(\`${instance.hosts.office}\`)`;
+  const socket = `${host} && Path(\`/cool/ws\`)`;
+  const inflight = 'traefik.http.middlewares.newgate-office-ws-inflight.inflightreq';
+  return {
+    ...router(instance, 'newgate-office', host, 8081, ['newgate-office-rate']),
+    ...rateLimit('newgate-office-rate', OFFICE_RATE),
+    'traefik.http.routers.newgate-office.observability.accessLogs': 'false',
+    ...router(instance, 'newgate-office-ws', socket, 8081, [
+      'newgate-office-ws-rate',
+      'newgate-office-ws-inflight',
+    ]),
+    'traefik.http.routers.newgate-office-ws.priority': String(socket.length + 100),
+    'traefik.http.routers.newgate-office-ws.observability.accessLogs': 'false',
+    ...rateLimit('newgate-office-ws-rate', OFFICE_SOCKET_RATE),
+    [`${inflight}.amount`]: String(OFFICE_SOCKETS),
+    // Profondeur 0 : l'adresse du client. Par défaut, Traefik compterait par hôte demandé, donc pour
+    // tout le monde ensemble.
+    [`${inflight}.sourcecriterion.ipstrategy.depth`]: '0',
+  };
+}
+
 export function traefikLabels(instance: Instance): Record<RoutedService, Record<string, string>> {
   const app = `Host(\`${instance.hosts.app}\`)`;
   const auth = `Host(\`${instance.hosts.auth}\`)`;
@@ -137,7 +181,7 @@ export function traefikLabels(instance: Instance): Record<RoutedService, Record<
       'traefik.http.routers.newgate-api.observability.accessLogs': 'false',
       ...content,
     },
-    web: router(instance, 'newgate-web', app, 8080),
+    web: { ...router(instance, 'newgate-web', app, 8080), ...officeRouters(instance) },
     keycloak: router(
       instance,
       'newgate-auth',

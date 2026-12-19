@@ -328,6 +328,24 @@ export function sendOfficeProbe(
   });
 }
 
+/**
+ * Sondes en échec contre un faux éditeur qui répond 200 à tout : un refus ne peut venir que de la liste
+ * blanche. 101 et 400 ne viennent que du vrai éditeur : smoke.ts les contrôle.
+ */
+export async function failedOfficeProbes(
+  send: (options: RequestOptions) => ClientRequest,
+  target: RequestOptions,
+  probes: readonly OfficeProbe[],
+): Promise<string[]> {
+  const failed: string[] = [];
+  for (const probe of probes) {
+    const status = await sendOfficeProbe(send, target, probe);
+    const expected = [101, 400].includes(probe.expect) ? 200 : probe.expect;
+    if (status !== expected) failed.push(`${probe.method} ${probe.path} → ${String(status)}`);
+  }
+  return failed;
+}
+
 // --- Effets : appelés par office-up.ts (pnpm dev:office) et par smoke.ts. ---
 
 /**

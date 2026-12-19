@@ -28,6 +28,13 @@ export function exampleMailInstance(mail: Record<string, unknown>): Record<strin
   };
 }
 
+/** Une instance (l'exemple par défaut) avec l'éditeur Office : `hosts.office` (D-85). */
+export function withOffice(
+  raw: Record<string, unknown> = exampleInstance(),
+): Record<string, unknown> {
+  return { ...raw, hosts: { ...(raw.hosts as object), office: 'newgate-office.example.org' } };
+}
+
 export function exampleInstance(): Record<string, unknown> {
   return parse(readFileSync(EXAMPLE_FILE, 'utf8')) as Record<string, unknown>;
 }

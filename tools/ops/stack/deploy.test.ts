@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseInstance } from '../instance.ts';
-import { exampleInstance, exampleMailInstance } from './fixtures.ts';
+import { exampleInstance, exampleMailInstance, withOffice } from './fixtures.ts';
 import { loadTemplates, renderStack } from './render.ts';
 
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
@@ -82,6 +82,8 @@ function deploy(
     secretsUnderStacks?: boolean;
     mail?: boolean;
     relayPassword?: string;
+    /** Éditeur Office : modules de sécurité du noyau, et contenu de la clé de preuve. */
+    office?: { lsm?: string; proofKey?: string };
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'ng-deploy-'));
@@ -96,11 +98,18 @@ function deploy(
     join(secrets, 'newgate-keycloak.env'),
     opts.keycloakEnv ?? 'KC_DB_PASSWORD=x\nNEWGATE_ADMIN_CLIENT_SECRET=dev-secret-value\n',
   );
+  const base =
+    opts.mail === true || opts.relayPassword !== undefined
+      ? exampleMailInstance({ ...MAIL, ...(opts.relayPassword === undefined ? {} : RELAY) })
+      : exampleInstance();
+  const lsm = join(root, 'lsm');
+  if (opts.office?.lsm !== undefined) writeFileSync(lsm, opts.office.lsm);
+  if (opts.office?.proofKey !== undefined) {
+    writeFileSync(join(secrets, 'newgate-office-proof.pem'), opts.office.proofKey);
+  }
   const files = renderStack(
     parseInstance({
-      ...(opts.mail === true || opts.relayPassword !== undefined
-        ? exampleMailInstance({ ...MAIL, ...(opts.relayPassword === undefined ? {} : RELAY) })
-        : exampleInstance()),
+      ...(opts.office ? withOffice(base) : base),
       paths: { data: join(root, 'data'), secretsDir: secrets },
       uid: process.getuid?.() ?? 1000,
       gid: process.getgid?.() ?? 1000,
@@ -133,6 +142,7 @@ function deploy(
       FAKE_LOG: log,
       FAKE_SS_COUNT: join(root, 'ss.count'),
       FAKE_FAIL: '',
+      NEWGATE_LSM_FILE: lsm,
       ...env,
     },
   });
@@ -423,6 +433,26 @@ describe('deploy.sh', () => {
     const r = deploy();
     expect(r.status, r.stderr).toBe(0);
     expect(r.calls.filter((c) => c.includes('mail-'))).toEqual([]);
+  });
+
+  it('wants Landlock and the proof key before anything moves, only with the office editor', () => {
+    const ready = { lsm: 'lockdown,capability,landlock,yama', proofKey: 'dev-proof-key' };
+    const ok = deploy({}, { office: ready });
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(deploy().stdout).not.toMatch(/office|landlock/i);
+    for (const [office, message] of [
+      [{ ...ready, lsm: 'lockdown,capability,yama' }, /Landlock/],
+      [{ ...ready, lsm: 'capability,landlock2' }, /Landlock/],
+      [{ proofKey: ready.proofKey }, /Landlock/],
+      [{ lsm: ready.lsm }, /newgate-office-proof\.pem.*secrets\.sh/],
+      [{ ...ready, proofKey: '' }, /newgate-office-proof\.pem.*secrets\.sh/],
+    ] as const) {
+      const r = deploy({}, { office });
+      expect(r.status, JSON.stringify(office)).toBe(1);
+      expect(r.stderr).toMatch(message);
+      // Ni téléchargement, ni arrêt, ni démarrage.
+      expect(r.calls.filter((c) => c !== '')).toEqual([]);
+    }
   });
 
   it('fails when Stalwart refuses the derived tokens of core, naming the way out (D-69)', () => {

@@ -1,0 +1,22 @@
+## Éditeur Office
+
+Word, Excel et PowerPoint s’ouvrent dans NewGate avec Collabora (`newgate-collabora`, 10 documents et 20 connexions à la fois). Le navigateur ne l’atteint qu’à travers `web`, sur `https://{{office}}` : la page de l’éditeur, ses fichiers et sa connexion au document ; tout le reste répond 404. Collabora n’est que sur le réseau interne `office`, avec `core` et `web`, sans Internet ni accès aux données.
+
+- **Noyau** : `deploy.sh` exige `landlock` dans `/sys/kernel/security/lsm`, sans lequel Collabora n’isole plus les documents entre eux.
+- **Pare-feu** : un conteneur voit l’hôte, même depuis un réseau interne. Celui de l’hôte doit refuser les connexions entrantes par défaut (`sudo ufw status` : `deny (incoming)`).
+- **Secrets** : `newgate-office-proof.pem`, la clé avec laquelle Collabora signe ses demandes à `core` (propriétaire 1001, mode 400). Sur une instance déjà en service, relancer `sudo ./secrets.sh` avant `sudo ./deploy.sh` : il ajoute cette clé et une ligne à `newgate-admin.env`, sans toucher au reste ; relancé, il ne change rien.
+- **Limites** : par adresse, 300 demandes d’affilée puis 20 par seconde (une ouverture en fait une centaine), et 20 connexions à la fois à un document.
+
+Incident, par exemple un document piégé : `sudo docker compose stop collabora`, puis `sudo docker compose run --rm admin office revoke` (jetons et verrous d’édition supprimés).
+
+### Surveillance
+
+Moniteur Uptime Kuma : `https://{{office}}/health` (Collabora répond, à travers Traefik et `web`). Collabora n’écrit que ses erreurs fatales, car les autres contiendraient des jetons d’accès : ses redémarrages et ses manques de mémoire se lisent dans Docker et dans le journal du noyau.
+
+```sh
+sudo docker inspect --format 'redémarrages : {{.RestartCount}}, mémoire : {{.State.OOMKilled}}, depuis : {{.State.StartedAt}}' newgate-collabora
+sudo journalctl -k --since -7d | grep "oom-kill.*$(sudo docker inspect --format '{{.Id}}' newgate-collabora)"
+```
+
+- `RestartCount` compte les relances par Docker après un arrêt anormal, quelle qu’en soit la cause. Il revient à 0 après un redémarrage à la main ou un nouveau conteneur.
+- `OOMKilled` à `true` sur un conteneur en marche : le noyau a tué un de ses processus, donc sans doute un document, depuis le dernier démarrage ; l’éditeur, lui, a continué. Si c’est l’éditeur entier qui a été tué, il redémarre et `OOMKilled` repasse à `false` : seuls `RestartCount` et le journal du noyau en gardent la trace.

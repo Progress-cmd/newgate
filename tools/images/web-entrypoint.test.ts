@@ -19,6 +19,12 @@ const VALID = {
   NEWGATE_SOURCE_URL: 'https://code.example.org/newgate',
 };
 
+const OFFICE_ENV = {
+  NEWGATE_APP_ORIGIN: 'https://app.example.org',
+  NEWGATE_OFFICE_ORIGIN: 'https://office.example.org',
+  NEWGATE_OFFICE_UPSTREAM: 'newgate-collabora:9980',
+};
+
 /** Lance le script avec un faux `caddy` qui enregistre NEWGATE_CSP et ses arguments. */
 function start(env: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), 'newgate-web-entry-'));
@@ -83,13 +89,21 @@ describe('web entrypoint', () => {
     );
   });
 
-  it('adds the editor origin to the CSP when there is one (D-85)', () => {
-    const run = start({ ...VALID, NEWGATE_OFFICE_ORIGIN: 'https://office.example.org' });
+  it('adds the editor origin to the CSP and serves its site when there is one (D-85)', () => {
+    const run = start({ ...VALID, ...OFFICE_ENV });
+    expect(run.args).toContain('run --config /etc/caddy/office.Caddyfile');
     expect(run.status).toBe(0);
     expect(run.csp).toBe(
       "default-src 'self'; frame-src 'self' https://auth.example.org https://office.example.org; " +
         "form-action 'self' https://auth.example.org https://office.example.org",
     );
+  });
+
+  it.each(Object.keys(OFFICE_ENV))('wants the whole editor configuration: %s missing', (name) => {
+    const run = start({ ...VALID, ...OFFICE_ENV, [name]: '' });
+    expect(run.status).toBe(1);
+    expect(run.output).toContain(name);
+    expect(run.args).toBeUndefined();
   });
 
   it('accepts an empty source URL and a custom client id', () => {
@@ -112,8 +126,14 @@ describe('web entrypoint', () => {
     ['NEWGATE_CONTENT_ORIGIN', 'https://content.example.org/m'],
     ['NEWGATE_OFFICE_ORIGIN', 'https://office.example.org; script-src *'],
     ['NEWGATE_OFFICE_ORIGIN', 'https://office.example.org/browser'],
+    ['NEWGATE_APP_ORIGIN', 'https://app.example.org { respond 200 }'],
+    ['NEWGATE_APP_ORIGIN', 'http://app.example.org'],
+    ['NEWGATE_OFFICE_UPSTREAM', 'http://newgate-collabora:9980'],
+    ['NEWGATE_OFFICE_UPSTREAM', 'newgate-collabora'],
+    ['NEWGATE_OFFICE_UPSTREAM', 'newgate-collabora:9980 other:80'],
   ])('refuses %s = %j before starting Caddy', (name, value) => {
-    const others = Object.entries(VALID).filter(([key]) => key !== name);
+    const all = /OFFICE|APP/.test(name) ? { ...VALID, ...OFFICE_ENV } : VALID;
+    const others = Object.entries(all).filter(([key]) => key !== name);
     const env = Object.fromEntries(value === undefined ? others : [...others, [name, value]]);
     const run = start(env);
     expect(run.status).toBe(1);

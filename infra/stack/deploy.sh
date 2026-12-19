@@ -17,6 +17,8 @@ TRAEFIK_IPS='__NEWGATE_TRUSTED_PROXIES__'
 MAIL='__NEWGATE_MAIL__'
 # Fichier attendu quand un relais porte l'envoi (D-73) ; vide sinon.
 RELAY_FILE='__NEWGATE_MAIL_RELAY_FILE__'
+# Clé de preuve de l'éditeur Office (D-85) ; vide sans éditeur.
+OFFICE_PROOF_KEY='__NEWGATE_OFFICE_PROOF_KEY__'
 # Journaux archivés de Postgres (avec mail), et leur propriétaire.
 WAL_DIR='__NEWGATE_WAL_DIR__'
 OWNER='__NEWGATE_OWNER__'
@@ -64,6 +66,18 @@ grep -q "^$KEY=." "$ENV_DIR/newgate-keycloak.env" ||
 
 [ -z "$RELAY_FILE" ] || [ -s "$RELAY_FILE" ] ||
   fail "$RELAY_FILE absent ou vide : y écrire le mot de passe du relais (propriétaire 2000, mode 400)"
+
+if [ -n "$OFFICE_PROOF_KEY" ]; then
+  step "contrôle de l'éditeur Office (D-85)"
+  LSM=$(cat "${NEWGATE_LSM_FILE:-/sys/kernel/security/lsm}") || LSM=
+  case ",$LSM," in
+    *,landlock,*) ;;
+    *) fail "Landlock absent du noyau (/sys/kernel/security/lsm : ${LSM:-illisible}) : sans lui, l'éditeur n'isole pas les documents. L'activer (paramètre lsm= du noyau) ou retirer hosts.office ; rien n'est démarré" ;;
+  esac
+  if [ ! -f "$OFFICE_PROOF_KEY" ] || [ ! -s "$OFFICE_PROOF_KEY" ]; then
+    fail "$OFFICE_PROOF_KEY absent ou vide : lancer ./secrets.sh, qui complète les secrets sans les changer ; rien n'est démarré"
+  fi
+fi
 
 if [ "$MAIL" = yes ] && [ "${NEWGATE_FIREWALL_SKIP:-}" != 1 ]; then
   step "contrôle du pare-feu du mail (D-73)"

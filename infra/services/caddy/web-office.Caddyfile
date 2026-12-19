@@ -1,0 +1,35 @@
+# Image web d'une instance avec éditeur Office (D-85) : l'interface (Caddyfile, port 8080), et
+# l'éditeur sur le port 8081. web-entrypoint.sh ne choisit ce fichier que si l'éditeur est configuré.
+# Sans lui, rien n'écoute sur 8081.
+import Caddyfile
+
+# Aucun journal d'accès : le jeton d'édition est dans l'adresse de la WebSocket.
+:8081 {
+	# Posé immédiatement : reste sur les réponses d'erreur, éditeur arrêté compris.
+	header Strict-Transport-Security "max-age=63072000; includeSubDomains"
+	# Différés, à cause de la suppression : un seul exemplaire quand Collabora pose déjà l'en-tête.
+	header {
+		X-Content-Type-Options nosniff
+		?Referrer-Policy no-referrer
+		-Server
+	}
+
+	# Supervision : Collabora répond « OK » à sa racine. Ce chemin exact, sans corps, et rien d'autre.
+	@health {
+		method GET
+		vars_regexp {http.request.uri} ^/health$
+		not header_regexp Content-Length [1-9]
+		not header Transfer-Encoding *
+	}
+	handle @health {
+		rewrite * /
+		request_body {
+			max_size 1
+		}
+		reverse_proxy {$NEWGATE_OFFICE_UPSTREAM} {
+			header_down Cache-Control "no-store"
+		}
+	}
+
+	import allowlist.caddy {$NEWGATE_OFFICE_UPSTREAM} {$NEWGATE_APP_ORIGIN}
+}

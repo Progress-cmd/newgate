@@ -145,6 +145,7 @@ handle {
 
 # Éditeur arrêté. Sans ce bloc, Caddy écrirait l'adresse dans son journal, jeton compris.
 handle_errors {
+	header -Server
 	header Cache-Control no-store
 	respond {err.status_code}
 }
