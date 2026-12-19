@@ -233,7 +233,14 @@ test('copy and paste, a picture, the PDF and the shortcuts work through the allo
   await page.waitForTimeout(1_000);
   await page.keyboard.press('Escape');
 
-  await inside(page).getByRole('tab', { name: 'Fichier' }).click();
+  // Sur une machine lente, l'éditeur encore occupé par l'image ignore le clic : on le refait tant que
+  // l'onglet n'est pas ouvert. Jamais sur l'onglet ouvert : le clic replierait le ruban, et les
+  // boutons masqués plus bas reviendraient.
+  const file = inside(page).getByRole('tab', { name: 'Fichier' });
+  await expect(async () => {
+    if ((await file.getAttribute('aria-selected')) !== 'true') await file.click();
+    await expect(file).toHaveAttribute('aria-selected', 'true', { timeout: 5_000 });
+  }).toPass({ timeout: 30_000 });
   await inside(page)
     .getByRole('button', { name: /Télécharger/ })
     .first()
