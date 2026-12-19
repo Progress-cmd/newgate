@@ -2,7 +2,7 @@
 # Validateur WOPI de Microsoft (MIT), compilé à un commit épinglé, avec un petit lanceur : son propre
 # programme ne signe pas les demandes. Image jetable, construite par `pnpm test:office`, jamais publiée.
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine@sha256:044eb0d119adb0b9f8a2a9ad039742d61aa70ff17a8e9d67648464250da0193e AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0-alpine@sha256:92a0af16d2c12d44bcbac29e985153764654e7242a42f3627cb5e03aa0a71a73 AS build
 # Un seul processus, tas plafonné à 1 Gio : la compilation reste possible sur un petit poste.
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_NOLOGO=1 \
@@ -18,7 +18,7 @@ RUN dotnet restore launcher/Launcher.csproj --locked-mode -m:1 -p:TargetFramewor
       -m:1 -nodeReuse:false -p:UseSharedCompilation=false \
       -p:TargetFrameworks=net10.0 -p:GeneratePackageOnBuild=false
 
-FROM mcr.microsoft.com/dotnet/runtime:10.0-alpine@sha256:38a23567ebfee147f276c2bca135aaef63899ac076bfd304222803bbcba5f896
+FROM mcr.microsoft.com/dotnet/runtime:11.0-alpine@sha256:7600c526761f7d35396fb90a053f27e17777cff3d3cbe78687cd69f359a40ed1
 ENV DOTNET_GCHeapHardLimit=0x10000000 \
     DOTNET_EnableDiagnostics=0
 WORKDIR /app
