@@ -148,6 +148,8 @@ export function registerWopiRoutes(
         SupportsGetLock: true,
         SupportsUpdate: true,
         UserCanNotWriteRelative: true,
+        // Sans cette ligne, l'éditeur réaffiche « Audit du serveur » après coup, et l'ouvre à tous.
+        IsAdminUser: false,
         EnableInsertRemoteImage: false,
       };
     });

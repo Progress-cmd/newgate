@@ -79,7 +79,7 @@ Relevé avec Collabora CODE 26.04.6.2. Les essais sont dans `apps/web/e2e/office
 - **Après un arrêt brutal de l'éditeur** : le fichier garde son dernier enregistrement, mais s'ouvre en lecture seule jusqu'à l'échéance du verrou, 30 minutes au plus. Collabora n'affiche pas son message dans ce cas (mesuré) et n'en prévient pas l'appli.
 - **Téléphone et tablette** : l'éditeur ouvre toujours en lecture. L'appli dit de toucher le crayon.
 - **Visite guidée** : proposée une fois par type de document et par navigateur. Aucun réglage du serveur ne l'enlève.
-- **Aide** : « Forum », « Signaler un problème », « Dernières mises à jour », « Envoyer des commentaires » et « Audit du serveur » sont masqués. Ces entrées ouvrent un site extérieur ou une page que la liste blanche ferme.
+- **Aide** : « Forum », « Signaler un problème », « Dernières mises à jour », « Envoyer des commentaires » et « Audit du serveur » sont masqués. Ces entrées ouvrent un site extérieur ou une page que la liste blanche ferme. « Audit du serveur » revenait après coup environ une fois sur deux : `core` déclare donc aussi `IsAdminUser: false`.
 - **Taille** : une image insérée ou un contenu collé ne dépasse pas 20 Mio.
 - **Safari** : un lien de téléchargement refusé par `core` donne un petit fichier d'erreur au lieu d'un message. Le document ouvert n'est pas touché. Le lien est demandé juste avant : le cas est rare.
 

@@ -603,6 +603,7 @@ describe('WOPI operations', () => {
       SupportsGetLock: true,
       SupportsUpdate: true,
       UserCanNotWriteRelative: true,
+      IsAdminUser: false,
       EnableInsertRemoteImage: false,
     });
   });
