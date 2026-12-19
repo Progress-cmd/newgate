@@ -95,13 +95,15 @@ export interface OfficeApi {
   ): Promise<DriveNode>;
   /**
    * Ouvre un fichier modifiable dans l'éditeur. Le jeton n'est rendu qu'ici et ne figure jamais dans
-   * `action` : la page le remet par formulaire (D-86).
+   * `action` : la page le remet par formulaire (D-86). `lockedUntil` (ISO 8601) : fin du verrou vivant
+   * du fichier, absent s'il n'y en a pas ; après un arrêt brutal de l'éditeur, il explique une
+   * ouverture en lecture seule. Rendu à qui peut ouvrir le fichier, comme le reste.
    */
   open(
     tenantId: TenantId,
     actor: DriveActor,
     nodeId: string,
-  ): Promise<{ action: string; accessToken: string; expiresAt: string }>;
+  ): Promise<{ action: string; accessToken: string; expiresAt: string; lockedUntil?: string }>;
   /**
    * Revérifie jeton, compte actif, fichier vivant et droit. null : 404, sans distinction. Un jeton
    * d'écriture dont le droit a été réduit à la lecture est refusé.
@@ -352,13 +354,18 @@ export function createOfficeModule(
           canWrite: await may(id, a, 'editor', c),
           ttlSeconds: EDIT_TOKEN_TTL_SECONDS,
         });
-        return { nodeId: node.nodeId, expiresAt };
+        return {
+          nodeId: node.nodeId,
+          expiresAt,
+          lockedUntil: await editing.liveLockEnd(tx, node.nodeId),
+        };
       });
       const source = encodeURIComponent(`${wopiUrl}/wopi/files/${opened.nodeId}`);
       return {
         action: `${editorUrl}${path}${path.includes('?') ? '&' : '?'}WOPISrc=${source}`,
         accessToken,
         expiresAt: opened.expiresAt.toISOString(),
+        ...(opened.lockedUntil === null ? {} : { lockedUntil: opened.lockedUntil.toISOString() }),
       };
     },
 

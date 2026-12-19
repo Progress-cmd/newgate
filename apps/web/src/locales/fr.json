@@ -246,6 +246,7 @@
       "interrupted": "L'éditeur a relu le document avant l'enregistrement de vos dernières modifications. Si vous avez choisi « Abandonner », elles sont effacées ; sinon, vérifiez la fin de votre travail : elles ont pu disparaître.",
       "interruptedShort": "Texte peut-être perdu",
       "understood": "J'ai compris",
+      "heldUntil": "Si le fichier s'ouvre en lecture seule, une session interrompue le réserve encore, jusqu'à {{time}} au plus. Rouvrez-le ensuite.",
       "copy": "Télécharger ma copie",
       "copyPreparing": "Préparation de la copie…",
       "copyFailed": "L'éditeur n'a pas fourni la copie. Sélectionnez votre texte et copiez-le avant de fermer.",

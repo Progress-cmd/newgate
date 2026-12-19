@@ -198,6 +198,124 @@ describe('editor page', () => {
     expect(within(dialog).queryByRole('button', { name: /Restaurer/ })).toBeNull();
   });
 
+  describe('file held by an interrupted session', () => {
+    const UNTIL = '2026-12-13T14:42:00.000Z';
+    const at = new Date(UNTIL);
+    const frenchClock = `${String(at.getHours())} h ${String(at.getMinutes()).padStart(2, '0')}`;
+    const englishClock = new Intl.DateTimeFormat('en', { timeStyle: 'short' }).format(at);
+    const oneSpace = { normalizer: (text: string) => text.replaceAll(/\s+/g, ' ').trim() };
+    const sessionOf = (extra: object = {}) => ({
+      action: `${EDITOR}/browser/abc/cool.html?WOPISrc=http%3A%2F%2Fcore%2Fwopi%2Ffiles%2F${FILE}`,
+      accessToken: TOKEN,
+      accessTokenTtl: TTL,
+      ...extra,
+    });
+    const held = () => vi.fn(() => Promise.resolve(sessionOf({ lockedUntil: UNTIL })));
+    // La zone vocale répète la phrase un instant : seule la phrase affichée compte.
+    const note = () => screen.queryByText(/^Si le fichier s/, { ignore: '[aria-live]' });
+
+    it('says until when, in the time of the user, without offering to force it', async () => {
+      openPage({ openDriveEditor: held() });
+      await editorFrame();
+      const text = await screen.findByText(
+        `Si le fichier s'ouvre en lecture seule, une session interrompue le réserve encore, jusqu'à ${frenchClock} au plus. Rouvrez-le ensuite.`,
+        oneSpace,
+      );
+      // Une information, pas une alerte : l'éditeur reste le sujet de la page.
+      expect(text.closest('[role="alert"]')).toBeNull();
+      expect(within(text.closest('main') ?? document.body).queryAllByRole('button')).toHaveLength(
+        1,
+      );
+      expect(await axeViolations()).toEqual([]);
+    });
+
+    it('says it in English, with the clock of that language', async () => {
+      const { i18n } = openPage({ openDriveEditor: held() });
+      await editorFrame();
+      await act(() => i18n.changeLanguage('en'));
+      expect(
+        await screen.findByText(
+          `If the file opens read-only, an interrupted session still holds it until ${englishClock} at the latest. Reopen it afterwards.`,
+          oneSpace,
+        ),
+      ).toBeTruthy();
+    });
+
+    it('says nothing when no session holds the file', async () => {
+      openPage();
+      const { load } = await editor();
+      load();
+      expect(note()).toBeNull();
+    });
+
+    it('goes away at the first modification, which proves that the file is not read-only', async () => {
+      openPage({ openDriveEditor: held() });
+      const { load, say } = await editor();
+      load();
+      expect(await screen.findByText(/^Si le fichier s/)).toBeTruthy();
+      say('Doc_ModifiedStatus', { Modified: true });
+      expect(note()).toBeNull();
+    });
+
+    it('can be dismissed', async () => {
+      const user = userEvent.setup();
+      openPage({ openDriveEditor: held() });
+      await editorFrame();
+      await screen.findByText(/^Si le fichier s/);
+      await user.click(screen.getByRole('button', { name: t.understood }));
+      expect(note()).toBeNull();
+    });
+
+    it('gives way to a refusal of the editor', async () => {
+      fakeTimers();
+      openPage({ openDriveEditor: held() });
+      const ed = await editor();
+      ed.load();
+      expect(await screen.findByText(/^Si le fichier s/)).toBeTruthy();
+      ed.say('Doc_ModifiedStatus', { Modified: true });
+      ed.say('Doc_ModifiedStatus', { Modified: false });
+      await confirmTimeout();
+      expect((await screen.findByRole('alert')).textContent).toContain(t.unsaved);
+      expect(note()).toBeNull();
+    });
+
+    it('does not appear when the token is renewed: the lock is then our own', async () => {
+      fakeTimers();
+      const opened = vi
+        .fn()
+        .mockResolvedValueOnce(sessionOf({ accessTokenTtl: Date.now() + 4 * 60_000 }))
+        .mockResolvedValue(sessionOf({ accessToken: 'jeton-2', lockedUntil: UNTIL }));
+      openPage({ openDriveEditor: opened });
+      const { say, load } = await editor();
+      load();
+      say('App_TokenExpired');
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(opened).toHaveBeenCalledTimes(2);
+      expect(note()).toBeNull();
+    });
+
+    it('does not come back when the file is reopened after a refusal: the lock is then our own', async () => {
+      fakeTimers();
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const opened = held();
+      openPage({ openDriveEditor: opened });
+      const ed = await editor();
+      ed.load();
+      expect(await screen.findByText(/^Si le fichier s/)).toBeTruthy();
+      ed.say('Doc_ModifiedStatus', { Modified: true });
+      ed.say('Doc_ModifiedStatus', { Modified: false });
+      await confirmTimeout();
+      ed.say('App_TokenExpired');
+      await user.click(await screen.findByRole('button', { name: t.reopen }));
+      await user.click(await screen.findByRole('button', { name: t.leave }));
+      await waitFor(() => {
+        expect(posted).toHaveLength(2);
+      });
+      expect(opened).toHaveBeenCalledTimes(2);
+      expect(note()).toBeNull();
+    });
+  });
+
   it('opens one session only, even if the drive is read again', async () => {
     const { api, services } = openPage();
     await editorFrame();

@@ -91,6 +91,16 @@ export async function liveLock(tx: TenantDb, nodeId: string): Promise<EditLock |
   return result.rows[0] ?? null;
 }
 
+/** Fin du verrou vivant du fichier, ou null s'il n'y en a pas ou s'il a expiré. */
+export async function liveLockEnd(tx: TenantDb, nodeId: string): Promise<Date | null> {
+  const result = await tx.execute<{ expiresAt: string | Date }>(sql`
+    select expires_at as "expiresAt" from drive.edit_locks
+     where node_id = ${nodeId}::uuid and expires_at > clock_timestamp()`);
+  const at = result.rows[0]?.expiresAt;
+  if (at === undefined) return null;
+  return at instanceof Date ? at : new Date(at);
+}
+
 /** Pose, prolonge ou remplace le verrou du fichier ; l'appelant a vérifié qu'il en a le droit. */
 export async function putLock(
   tx: TenantDb,

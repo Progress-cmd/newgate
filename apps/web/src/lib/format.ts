@@ -23,6 +23,22 @@ export function formatDate(iso: string, locale: string): string {
   );
 }
 
+/** L'heure seule, dans le fuseau du lecteur : « 15 h 42 » en français, « 3:42 PM » en anglais. */
+export function formatClock(iso: string, locale: string): string {
+  const at = new Date(iso);
+  if (locale.split('-')[0] !== 'fr') {
+    return new Intl.DateTimeFormat(locale, { timeStyle: 'short' }).format(at);
+  }
+  const parts = new Intl.DateTimeFormat(locale, {
+    hour: 'numeric',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(at);
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  // Espaces insécables : l'heure ne se coupe pas en fin de ligne.
+  return `${part('hour')}\u00a0h\u00a0${part('minute')}`;
+}
+
 /** Avec les secondes, quand deux dates proches doivent se distinguer. */
 export function formatPreciseDate(iso: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'medium' }).format(
