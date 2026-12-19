@@ -506,14 +506,14 @@ describe('office editor (D-84, D-85)', () => {
       'traefik.http.routers.newgate-office-ws.middlewares':
         'newgate-office-ws-hsts@docker,newgate-office-ws-rate@docker,newgate-office-ws-inflight@docker',
       'traefik.http.middlewares.newgate-office-ws-rate.ratelimit.average': '1',
-      'traefik.http.middlewares.newgate-office-ws-rate.ratelimit.burst': '20',
-      'traefik.http.middlewares.newgate-office-ws-inflight.inflightreq.amount': '20',
+      'traefik.http.middlewares.newgate-office-ws-rate.ratelimit.burst': '10',
+      'traefik.http.middlewares.newgate-office-ws-inflight.inflightreq.amount': '10',
       // Sans ce critère, Traefik compterait par hôte demandé : une limite commune à tous.
       'traefik.http.middlewares.newgate-office-ws-inflight.inflightreq.sourcecriterion.ipstrategy.depth':
         '0',
     });
     const labels = of('web')?.labels ?? {};
-    for (const router of ['newgate-office', 'newgate-office-ws']) {
+    for (const router of ['newgate-office', 'newgate-office-ws', 'newgate-office-uploads']) {
       expect(labels).toMatchObject({
         [`traefik.http.routers.${router}.entrypoints`]: 'private',
         [`traefik.http.routers.${router}.tls`]: 'true',
@@ -531,6 +531,22 @@ describe('office editor (D-84, D-85)', () => {
     // WOPI n'est jamais publié, et Collabora n'a aucune étiquette.
     expect(collabora.labels).toBeUndefined();
     expect(JSON.stringify(of('core')?.labels)).not.toMatch(/office|wopi/);
+  });
+
+  it('lets one address send only a few bodies at once: the editor keeps them in memory', () => {
+    const labels = of('web')?.labels ?? {};
+    const name = 'newgate-office-uploads';
+    expect(labels).toMatchObject({
+      // Image insérée et collage : seuls envois sous /cool/ que la liste blanche admet.
+      [`traefik.http.routers.${name}.rule`]:
+        'Host(`newgate-office.example.org`) && Method(`POST`) && PathPrefix(`/cool/`)',
+      [`traefik.http.routers.${name}.middlewares`]: `${name}-hsts@docker,newgate-office-rate@docker,${name}-inflight@docker`,
+      [`traefik.http.middlewares.${name}-inflight.inflightreq.amount`]: '4',
+      [`traefik.http.middlewares.${name}-inflight.inflightreq.sourcecriterion.ipstrategy.depth`]:
+        '0',
+    });
+    const rule = labels['traefik.http.routers.newgate-office.rule'] ?? '';
+    expect(Number(labels[`traefik.http.routers.${name}.priority`])).toBeGreaterThan(rule.length);
   });
 
   it('documents the editor in the README: host, secrets, monitor, memory', () => {

@@ -104,9 +104,14 @@ function autoconfigRouter(instance: Instance): Record<string, string> {
  * demandes en moins de 2 s. La rafale laisse donc ouvrir trois documents d'affilée.
  */
 const OFFICE_RATE = { average: 20, burst: 300 };
-/** Une demande par document ouvert ; Collabora n'admet que 20 connexions en tout (`home_mode`). */
-const OFFICE_SOCKET_RATE = { average: 1, burst: 20 };
-const OFFICE_SOCKETS = 20;
+/**
+ * Une WebSocket par document ouvert. Collabora n'en admet que 20 en tout (`home_mode`) : une adresse
+ * n'en prend que la moitié, et peut les rouvrir toutes d'un coup après une coupure.
+ */
+const OFFICE_SOCKET_RATE = { average: 1, burst: 10 };
+const OFFICE_SOCKETS = 10;
+/** Envois simultanés, de 20 Mio au plus : Collabora les garde en mémoire avant de vérifier le jeton. */
+const OFFICE_UPLOADS = 4;
 
 /** Middleware qui limite (429) le débit de chaque adresse, en demandes par seconde. */
 function rateLimit(name: string, limit: { average: number; burst: number }) {
@@ -117,14 +122,26 @@ function rateLimit(name: string, limit: { average: number; burst: number }) {
 }
 
 /**
+ * Middleware qui limite (429) les demandes simultanées de chaque adresse. Profondeur 0 : l'adresse du
+ * client. Par défaut, Traefik compterait par hôte demandé, donc pour tout le monde ensemble.
+ */
+function inFlight(name: string, amount: number) {
+  const limit = `traefik.http.middlewares.${name}.inflightreq`;
+  return {
+    [`${limit}.amount`]: String(amount),
+    [`${limit}.sourcecriterion.ipstrategy.depth`]: '0',
+  };
+}
+
+/**
  * Éditeur Office (D-85) : vers web, qui porte la liste blanche, jamais vers Collabora. Le jeton
- * d'édition est dans l'adresse de la WebSocket : aucun journal d'accès sur les deux routeurs.
+ * d'édition est dans l'adresse de la WebSocket : aucun journal d'accès sur ses routeurs.
  */
 function officeRouters(instance: Instance): Record<string, string> {
   if (instance.hosts.office === undefined) return {};
   const host = `Host(\`${instance.hosts.office}\`)`;
   const socket = `${host} && Path(\`/cool/ws\`)`;
-  const inflight = 'traefik.http.middlewares.newgate-office-ws-inflight.inflightreq';
+  const uploads = `${host} && Method(\`POST\`) && PathPrefix(\`/cool/\`)`;
   return {
     ...router(instance, 'newgate-office', host, 8081, ['newgate-office-rate']),
     ...rateLimit('newgate-office-rate', OFFICE_RATE),
@@ -136,10 +153,14 @@ function officeRouters(instance: Instance): Record<string, string> {
     'traefik.http.routers.newgate-office-ws.priority': String(socket.length + 100),
     'traefik.http.routers.newgate-office-ws.observability.accessLogs': 'false',
     ...rateLimit('newgate-office-ws-rate', OFFICE_SOCKET_RATE),
-    [`${inflight}.amount`]: String(OFFICE_SOCKETS),
-    // Profondeur 0 : l'adresse du client. Par défaut, Traefik compterait par hôte demandé, donc pour
-    // tout le monde ensemble.
-    [`${inflight}.sourcecriterion.ipstrategy.depth`]: '0',
+    ...inFlight('newgate-office-ws-inflight', OFFICE_SOCKETS),
+    ...router(instance, 'newgate-office-uploads', uploads, 8081, [
+      'newgate-office-rate',
+      'newgate-office-uploads-inflight',
+    ]),
+    'traefik.http.routers.newgate-office-uploads.priority': String(uploads.length + 100),
+    'traefik.http.routers.newgate-office-uploads.observability.accessLogs': 'false',
+    ...inFlight('newgate-office-uploads-inflight', OFFICE_UPLOADS),
   };
 }
 
