@@ -281,6 +281,22 @@ describe('repository workflows', () => {
     expect([...watched].sort()).toEqual([...new Set(holding)].sort());
   });
 
+  it('keeps Dependabot from proposing major versions that need manual work', () => {
+    const { updates } = parse(readFileSync(join(ROOT, '.github', 'dependabot.yml'), 'utf8')) as {
+      updates: {
+        'package-ecosystem': string;
+        ignore?: { 'dependency-name': string; 'update-types': string[] }[];
+      }[];
+    };
+    const ignored = updates.find((u) => u['package-ecosystem'] === 'docker')?.ignore ?? [];
+    expect(ignored).toEqual(
+      ['node', 'dotnet/sdk', 'dotnet/runtime'].map((name) => ({
+        'dependency-name': name,
+        'update-types': ['version-update:semver-major'],
+      })),
+    );
+  });
+
   it('publish checks the images it is about to sign', () => {
     const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
       jobs: Record<string, { steps: { run?: string }[] }>;
