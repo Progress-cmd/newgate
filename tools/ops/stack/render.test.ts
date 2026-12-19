@@ -30,6 +30,7 @@ interface Service {
   pids_limit?: number;
   security_opt?: string[];
   cap_drop?: string[];
+  logging?: { driver: string; options: Record<string, string> };
   read_only?: boolean;
   user?: string;
   healthcheck?: { test: string[]; start_period?: string };
@@ -103,6 +104,23 @@ describe('compose.yaml', () => {
     }
     for (const name of ['postgres', 'seaweedfs']) {
       expect(compose.services[name]?.user).toBe(`${String(instance.uid)}:${String(instance.gid)}`);
+    }
+  });
+
+  it('bounds the log of every service of every instance: looping refusals must not fill the disk', () => {
+    const withMail = renderStack(
+      parseInstance(exampleMailInstance({ domains: { primary: 'example.org' } })),
+      { commit: COMMIT, digests: DIGESTS },
+      '2026-12-08',
+      loadTemplates(),
+    );
+    const mailServices = (parse(withMail['compose.yaml']) as typeof compose).services;
+    for (const [name, s] of [...services, ...Object.entries(mailServices)]) {
+      // 10 Mio par fichier (« m » de Docker), trois fichiers.
+      expect(s.logging, name).toEqual({
+        driver: 'json-file',
+        options: { 'max-size': '10m', 'max-file': '3' },
+      });
     }
   });
 

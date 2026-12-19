@@ -125,6 +125,8 @@ function hardened(name: string, memory: string, pids: number, readOnly = true) {
     cap_drop: ['ALL'],
     read_only: readOnly,
     tmpfs: ['/tmp'],
+    // Sans borne, des refus en boucle rempliraient le disque : 30 Mio au plus par conteneur.
+    logging: { driver: 'json-file', options: { 'max-size': '10m', 'max-file': '3' } },
   };
 }
 
