@@ -25,3 +25,13 @@ updates:
     groups:
       images:
         patterns: ['*']
+    # Versions majeures à la main : Node reste sur une version à support long, la même partout
+    # (Node 25 n'a plus corepack), et le validateur WOPI est compilé pour .NET 10.
+    # Les correctifs de la version en place sont toujours proposés.
+    ignore:
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
+      - dependency-name: dotnet/sdk
+        update-types: ['version-update:semver-major']
+      - dependency-name: dotnet/runtime
+        update-types: ['version-update:semver-major']
