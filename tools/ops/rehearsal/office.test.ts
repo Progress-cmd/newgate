@@ -3,7 +3,7 @@ import { createVerify, generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { editorTargets, incidentCommands, textMismatch, wopiHeaders } from './office.ts';
+import { editorTargets, incidentCommands, logLeaks, textMismatch, wopiHeaders } from './office.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..', '..');
 const read = (...path: string[]) => readFileSync(join(ROOT, ...path), 'utf8');
@@ -95,5 +95,25 @@ describe('textMismatch', () => {
     const message = textMismatch('un deux secret', 'un deux trois');
     expect(message).toMatch(/14 caractères au lieu de 13/);
     expect(message).not.toMatch(/secret|trois|deux/);
+  });
+});
+
+describe('logLeaks', () => {
+  it('finds nothing in clean logs', () => {
+    expect(logLeaks('GET /health 200\n', ['jeton-a', 'jeton-b'])).toEqual([]);
+  });
+
+  it('names what leaked, never the secret itself', () => {
+    const leaks = logLeaks('GET /cool/ws?WOPISrc=x&access_token=jeton-b 101\nmessage jeton-a', [
+      'jeton-a',
+      'jeton-b',
+      'absent',
+    ]);
+    expect(leaks).toEqual(['access_token=', 'secret 1 sur 3', 'secret 2 sur 3']);
+    expect(leaks.join()).not.toMatch(/jeton/);
+  });
+
+  it('refuses an empty secret, which every log would contain', () => {
+    expect(() => logLeaks('x', [''])).toThrow(/vide/);
   });
 });

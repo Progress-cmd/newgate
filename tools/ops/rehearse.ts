@@ -58,7 +58,13 @@ import {
   verifyTls,
   wildcardCertificate,
 } from './rehearsal/mail.ts';
-import { editorTargets, incidentCommands, textMismatch, wopiHeaders } from './rehearsal/office.ts';
+import {
+  editorTargets,
+  incidentCommands,
+  logLeaks,
+  textMismatch,
+  wopiHeaders,
+} from './rehearsal/office.ts';
 import {
   compareListings,
   CONTACTS,
@@ -866,8 +872,43 @@ interface RehearsedDocument {
 
 const tokenOfAlice = (ctx: Context): Promise<string> => getToken('alice', ctx.userPassword);
 
-const editSession = async (ctx: Context, nodeId: string): Promise<EditSession> =>
-  (await api(await tokenOfAlice(ctx), 'POST', `/drive/nodes/${nodeId}/edit`)) as EditSession;
+/** Jetons d'édition remis pendant la répétition : aucun journal ne doit les contenir. */
+const editTokens: string[] = [];
+
+async function editSession(ctx: Context, nodeId: string): Promise<EditSession> {
+  const session = (await api(
+    await tokenOfAlice(ctx),
+    'POST',
+    `/drive/nodes/${nodeId}/edit`,
+  )) as EditSession;
+  editTokens.push(session.accessToken);
+  return session;
+}
+
+/** Journaux des conteneurs par lesquels passent les jetons d'édition (D-85). */
+const EDITOR_PATH = [
+  'newgate-rehearsal-traefik',
+  'newgate-web',
+  'newgate-collabora',
+  'newgate-core',
+] as const;
+
+/** Aucun jeton d'édition ni `access_token=` dans ces journaux ; rend le nombre de lignes lues. */
+function checkEditorLogs(when: string): number {
+  let lines = 0;
+  for (const container of EDITOR_PATH) {
+    const { stdout, stderr } = run('docker', ['logs', container], { capture: true });
+    const logs = `${stdout}\n${stderr}`;
+    lines += logs.split('\n').length;
+    const leaks = logLeaks(logs, editTokens);
+    if (leaks.length > 0) {
+      throw new RehearsalError(
+        `journal de ${container} (${when}) : ${leaks.join(', ')} sur ${String(editTokens.length)} jetons`,
+      );
+    }
+  }
+  return lines;
+}
 
 async function until<T>(
   what: string,
@@ -1078,6 +1119,8 @@ async function rehearseIncident(ctx: Context, document: RehearsedDocument): Prom
   };
   expectStatus('jeton et clé avant la procédure', oldKey, stolen.accessToken, 200);
 
+  // Avant la procédure aussi : core et l'éditeur, recréés, perdent leurs journaux.
+  const before = checkEditorLogs('avant la procédure');
   const otherSecrets = secretsFingerprint(ctx);
   for (const command of incidentCommands(readFileSync(join(ctx.stack, 'README.md'), 'utf8'))) {
     console.log(`$ ${command}`);
@@ -1103,8 +1146,10 @@ async function rehearseIncident(ctx: Context, document: RehearsedDocument): Prom
   const next = await openEditor(await editSession(ctx, created.nodeId), created.nodeId);
   await typeAndSave(ctx, created.nodeId, next, 'reprise');
   next.close();
+  const after = checkEditorLogs('après la procédure');
   ctx.summary.push(
     '- incident sur l’éditeur (commandes du README, document ouvert) : ancien jeton et ancienne clé refusés, autres secrets inchangés, documents rouverts et enregistrés ensuite',
+    `- aucun des ${String(editTokens.length)} jetons d’édition, ni \`access_token=\`, dans les journaux de ${EDITOR_PATH.join(', ')} (${String(before)} lignes avant la procédure, ${String(after)} après)`,
   );
 }
 

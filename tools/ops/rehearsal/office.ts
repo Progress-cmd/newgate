@@ -86,3 +86,18 @@ export function textMismatch(actual: string, expected: string): string | undefin
   }
   return `texte du document différent de l’attendu : ${String(actual.length)} caractères au lieu de ${String(expected.length)}, ${String(common)} premiers identiques`;
 }
+
+/**
+ * Ce qu'un journal laisse voir des accès à l'éditeur : un paramètre `access_token=`, ou l'un de ces
+ * secrets (jetons d'édition). Rend des descriptions, jamais le secret.
+ */
+export function logLeaks(logs: string, secrets: readonly string[]): string[] {
+  if (secrets.some((secret) => secret === ''))
+    throw new Error('secret vide : tout journal le contient');
+  return [
+    ...(logs.includes('access_token=') ? ['access_token='] : []),
+    ...secrets.flatMap((secret, i) =>
+      logs.includes(secret) ? [`secret ${String(i + 1)} sur ${String(secrets.length)}`] : [],
+    ),
+  ];
+}
