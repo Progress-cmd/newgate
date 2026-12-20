@@ -4,10 +4,27 @@ Word, Excel et PowerPoint s’ouvrent dans NewGate avec Collabora (`newgate-coll
 
 - **Processeur** : au moins 2 cœurs. Collabora en prend 2 au plus (`cpus: 2`), et Docker refuse de le créer sur un hôte qui en a moins.
 - **Noyau** : `deploy.sh` exige `landlock` dans `/sys/kernel/security/lsm`, sans lequel Collabora n’isole plus les documents entre eux.
-- **Pare-feu** : un conteneur voit l’hôte, même depuis un réseau interne. Celui de l’hôte doit refuser les connexions entrantes par défaut (`sudo ufw status` : `deny (incoming)`).
+- **Hôte** : un conteneur voit l’hôte par la passerelle de son réseau, même interne, et `ufw` ne couvre pas les ports publiés par Docker (DNAT avant lui). Sonde ci-dessous, à passer avant d’enregistrer le DNS de `{{office}}`.
 - **Secrets** : `newgate-office-proof.pem`, la clé avec laquelle Collabora signe ses demandes à `core` (propriétaire 1001, mode 400). Sur une instance déjà en service, relancer `sudo ./secrets.sh` avant `sudo ./deploy.sh` : il ajoute cette clé et une ligne à `newgate-admin.env`, sans toucher au reste ; relancé, il ne change rien.
 - **Limites** : par adresse, 300 demandes d’affilée puis 20 par seconde (une ouverture en fait une centaine), 10 documents ouverts et 4 envois (image insérée, collage) à la fois. Au-delà, code 429.
 - **Traefik** : ne pas mettre `http.encodedCharacters.allowEncodedSlash` à `false` sur l’entrée `{{entrypoint}}`. Insérer une image et télécharger sa copie passent par des adresses qui contiennent `%2F` : Traefik les refuserait (400).
+
+**Sonde de l’hôte**, une fois Collabora démarré : SSH (22) et le port publié de Traefik (443 ici) doivent être fermés depuis l’espace réseau de Collabora.
+
+```sh
+NET=$(sudo docker inspect newgate-collabora --format '{{.HostConfig.NetworkMode}}')
+GW=$(sudo docker network inspect "$NET" --format '{{(index .IPAM.Config 0).Gateway}}')
+for port in 22 443; do
+  sudo docker run --rm --network container:newgate-collabora --entrypoint node \
+    "$(sudo docker inspect newgate-core --format '{{.Config.Image}}')" -e '
+const [host, port] = process.argv.slice(1);
+const s = require("node:net").connect({ host, port: Number(port), timeout: 5000 });
+s.once("connect", () => { console.log(`${host}:${port} OUVERT`); process.exit(1); });
+for (const e of ["timeout", "error"]) s.once(e, () => { console.log(`${host}:${port} fermé`); process.exit(0); });' "$GW" "$port"
+done
+```
+
+Attendu : deux lignes `fermé`. Une ligne `OUVERT` : ne pas enregistrer le DNS, refuser ce port depuis les réseaux de Docker (chaîne `DOCKER-USER` pour un port publié, `ufw` pour SSH), puis relancer la sonde.
 
 **Avant `sudo ./deploy.sh`**, faire fermer les documents ouverts : arrêter Collabora, ce que fait `deploy.sh` quand il le recrée, perd ce qui a été tapé depuis le dernier enregistrement (jusqu’à 30 secondes environ), et le fichier reste en lecture seule jusqu’à 30 minutes.
 

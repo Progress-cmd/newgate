@@ -128,25 +128,41 @@ Le navigateur n'atteint Collabora qu'à travers `web` (Traefik → `web:8081` �
 - **Processeur** : au moins 2 cœurs (`cpus: 2` ; Docker refuse de créer le conteneur sur un hôte qui en a moins).
 - **Mémoire** : 1 536 Mio de plus au plus pour Collabora (plafond, tmpfs compris). Mesuré par la répétition (résumé de la tâche `restore`) : 380 à 475 Mio au repos, environ 465 Mio avec un document ouvert ; l'essai comparatif de la phase 2.3 est monté à 1 005 Mio. Stack entière au repos avec l'éditeur : 1,8 à 1,95 Go, à la place des 1,35 Go de la section 1 (marge de 800 Mo en plus, et de quoi monter Collabora à son plafond).
 - **Noyau** : `cat /sys/kernel/security/lsm` contient `landlock`. Sans lui, Collabora n'isole plus les documents entre eux, et `deploy.sh` refuse de démarrer quoi que ce soit (Ubuntu 24.04 l'a par défaut ; sinon, paramètre `lsm=` du noyau).
-- **Pare-feu de l'hôte** : connexions entrantes refusées par défaut (`ufw status verbose` : `deny (incoming)`). Collabora voit l'hôte par la passerelle de son réseau, même interne.
+- **Hôte vu de l'éditeur** : Collabora voit l'hôte par la passerelle de son réseau, même interne. `ufw` n'y suffit pas : les ports publiés par Docker passent avant lui (DNAT). Ce qui compte est vérifié par la sonde de l'étape 6 ci-dessous.
 - **Traefik** : ne pas mettre `http.encodedCharacters.allowEncodedSlash` à `false` sur l'entrée de l'instance. Insérer une image et « Télécharger ma copie » passent par des adresses qui contiennent `%2F` : Traefik les refuserait (400), alors que Traefik le conseille dans son journal.
 
 ### Mettre l'éditeur en service
 
 Sur une instance nouvelle, ces étapes se font avec le premier déploiement (sections 1 à 3) ; sur une instance en service, dans cet ordre :
 
-1. **DNS privé** : CNAME `newgate-office` vers le nom Netbird du serveur, comme les autres. Jamais d'enregistrement public : l'éditeur n'est joignable que par le réseau privé (risques O5 et O7 de `docs/securite/office.md`).
-2. **Certificat** : le générique du domaine couvre `<office>` ; sinon, l'ajouter au certificat de Traefik.
-3. **`instance.yaml`** : `hosts.office: newgate-office.<domaine>`, distinct des autres hôtes ; `memory.collabora` si 1536m ne convient pas.
-4. Rendu (`pnpm ops:stack`, section 2), copie vers `/srv/stacks/newgate`.
-5. `sudo ./secrets.sh` : sur une instance en service, il ajoute la clé de preuve `newgate-office-proof.pem` (utilisateur 1001, mode 400) et une ligne à `newgate-admin.env`, sans changer le reste ; relancé, il ne change rien.
-6. Sauvegarde du serveur, puis `sudo ./deploy.sh`. Il contrôle Landlock et la clé (propriétaire, mode) avant de toucher à quoi que ce soit, puis recrée `core` et `web` (nouvelles variables) et démarre Collabora. **Fermer les documents avant** (ci-dessous).
-7. Contrôles :
+1. **Certificat** : le générique du domaine couvre `<office>` ; sinon, l'ajouter au certificat de Traefik.
+2. **`instance.yaml`** : `hosts.office: newgate-office.<domaine>`, distinct des autres hôtes ; `memory.collabora` si 1536m ne convient pas.
+3. Rendu (`pnpm ops:stack`, section 2), copie vers `/srv/stacks/newgate`.
+4. `sudo ./secrets.sh` : sur une instance en service, il ajoute la clé de preuve `newgate-office-proof.pem` (utilisateur 1001, mode 400) et une ligne à `newgate-admin.env`, sans changer le reste ; relancé, il ne change rien.
+5. Sauvegarde du serveur, puis `sudo ./deploy.sh`. Il contrôle Landlock et la clé (propriétaire, mode) avant de toucher à quoi que ce soit, puis recrée `core` et `web` (nouvelles variables) et démarre Collabora. **Fermer les documents avant** (ci-dessous).
+6. **Sonde de l'hôte, avant le DNS** : depuis l'espace réseau de Collabora, la passerelle de son réseau (l'hôte) ne doit répondre ni sur SSH (22) ni sur le port publié de Traefik (443 ici) :
+
+   ```sh
+   NET=$(sudo docker inspect newgate-collabora --format '{{.HostConfig.NetworkMode}}')
+   GW=$(sudo docker network inspect "$NET" --format '{{(index .IPAM.Config 0).Gateway}}')
+   for port in 22 443; do
+     sudo docker run --rm --network container:newgate-collabora --entrypoint node \
+       "$(sudo docker inspect newgate-core --format '{{.Config.Image}}')" -e '
+   const [host, port] = process.argv.slice(1);
+   const s = require("node:net").connect({ host, port: Number(port), timeout: 5000 });
+   s.once("connect", () => { console.log(`${host}:${port} OUVERT`); process.exit(1); });
+   for (const e of ["timeout", "error"]) s.once(e, () => { console.log(`${host}:${port} fermé`); process.exit(0); });' "$GW" "$port"
+   done
+   ```
+
+   Attendu : deux lignes `fermé`. Une ligne `OUVERT` : un document piégé atteindrait ce service. Ne pas enregistrer le DNS ; refuser ce port depuis les réseaux de Docker (chaîne `DOCKER-USER` pour un port publié, `ufw` pour SSH), puis relancer la sonde.
+7. **DNS privé** : CNAME `newgate-office` vers le nom Netbird du serveur, comme les autres. Jamais d'enregistrement public : l'éditeur n'est joignable que par le réseau privé (risques O5 et O7 de `docs/securite/office.md`). Seulement une fois la sonde passée.
+8. Contrôles :
    - `curl -s -o /dev/null -w '%{http_code}' https://<office>/health` répond `200`, et `https://<office>/hosting/discovery` répond `404` (liste blanche) ;
    - créer un document dans Fichiers, l'ouvrir, taper, revenir : le contenu courant a changé et l'ancien est dans les versions ;
    - `sudo docker inspect --format '{{.RestartCount}} {{.State.OOMKilled}}' newgate-collabora` : `0 false`.
-8. **Supervision** : moniteur Uptime Kuma sur `https://<office>/health` ; redémarrages et manques de mémoire dans Docker et le journal du noyau (README de la stack, section Éditeur Office).
-9. Commit de `/srv/stacks`.
+9. **Supervision** : moniteur Uptime Kuma sur `https://<office>/health` ; redémarrages et manques de mémoire dans Docker et le journal du noyau (README de la stack, section Éditeur Office).
+10. Commit de `/srv/stacks`.
 
 **Retour arrière** : retirer `hosts.office` d'`instance.yaml`, refaire le rendu, `sudo ./deploy.sh` (`--remove-orphans` retire Collabora). Les documents restent dans Fichiers, téléchargeables, avec leurs versions ; la clé et la ligne de `newgate-admin.env` restent inutilisées. Aucune migration n'est à défaire : les tables de l'édition existent même sans éditeur.
 

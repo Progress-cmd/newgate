@@ -557,8 +557,12 @@ describe('office editor (D-84, D-85)', () => {
     expect(readme).toContain('OOMKilled');
     expect(readme).toContain('RestartCount');
     expect(readme).toContain('admin office revoke');
-    // Aucun champ du modèle non remplacé ; {{.Champ}} est pour docker inspect.
-    expect(readme).not.toMatch(/\{\{\w/);
+    // Sonde de l'hôte depuis l'espace réseau de Collabora (ufw ne couvre pas les ports publiés).
+    expect(readme).toContain('--network container:newgate-collabora');
+    expect(readme).toContain('for port in 22 443; do');
+    expect(readme).not.toContain('deny (incoming)');
+    // Aucun champ du modèle non remplacé ; {{.Champ}} et {{range …}} sont pour docker inspect.
+    expect(readme).not.toMatch(/\{\{\w+\}\}/);
   });
 
   it('goes along with the mail', () => {
