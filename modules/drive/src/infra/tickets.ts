@@ -31,9 +31,11 @@ export async function useTicket(
 }
 
 /**
- * Contenu courant d'un fichier, gardé jusqu'à la fin de la transaction : un enregistrement en cours
- * qui le remplace et le supprime est attendu, et c'est le nouveau contenu qui est rendu. Sans ce
- * verrou, un ticket émis pendant l'enregistrement citerait un contenu supprimé (clé étrangère, 500).
+ * Contenu courant d'un fichier, dont la ligne est gardée jusqu'à la fin de la transaction : un
+ * enregistrement en cours, qui la verrouille avant de remplacer le contenu et d'élaguer les versions
+ * (replaceContent), est attendu. Le ticket cite alors le nouveau contenu, ou une version qui existe
+ * encore. À prendre avant toute lecture de version : dans l'autre ordre, la demande et
+ * l'enregistrement s'attendraient l'un l'autre (interblocage, l'un des deux tué).
  */
 export async function currentBlob(tx: TenantDb, nodeId: string): Promise<string | null> {
   const result = await tx.execute<{ blobId: string }>(sql`

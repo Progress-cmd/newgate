@@ -361,28 +361,39 @@ describe('drive versions (API)', () => {
 
 describe('download ticket while the content changes', () => {
   /**
-   * Transaction tenue ouverte qui fait ce que fait un enregistrement ou un élagage : elle détache un
-   * contenu et le supprime. La demande de ticket part pendant ce temps ; la transaction est validée
-   * une fois la demande bloquée sur ses verrous.
+   * Transaction tenue ouverte qui fait ce que fait un enregistrement ou un élagage (replaceContent) :
+   * elle verrouille le fichier, puis détache un contenu et le supprime. La demande de ticket part
+   * après le verrou du fichier ; `then` s'exécute une fois la demande bloquée, puis tout est validé.
    */
-  async function whileRemoving(statements: (client: PoolClient) => Promise<void>) {
+  async function whileReplacing(nodeId: string, then: (client: PoolClient) => Promise<void>) {
     const client = await f.mdb.env.superuser.connect();
     await client.query('begin');
-    await statements(client);
+    await client.query(`select 1 from drive.nodes where node_id = $1 for update`, [nodeId]);
     return {
-      async commitWhen<T>(request: Promise<T>): Promise<PromiseSettledResult<T>> {
+      async commitWhen<T>(
+        request: Promise<T>,
+      ): Promise<{ request: PromiseSettledResult<T>; save: PromiseSettledResult<void> }> {
         const settled = Promise.allSettled([request]).then(([r]) => r);
         for (let i = 0; ; i++) {
+          // La demande de ticket seulement : pas un autre processus en attente sur le serveur.
           const { rows: waiting } = await f.mdb.env.superuser.query(
-            `select 1 from pg_stat_activity where wait_event_type = 'Lock' and pid <> $1`,
-            [(client as unknown as { processID: number }).processID],
+            `select 1 from pg_stat_activity
+              where wait_event_type = 'Lock' and datname = current_database()
+                and application_name = 'newgate:drive'`,
           );
-          if (waiting.length > 0 || i > 100) break;
+          if (waiting.length > 0) break;
+          if (i > 100) throw new Error('la demande de ticket ne s’est jamais bloquée');
           await new Promise((r) => setTimeout(r, 50));
         }
-        await client.query('commit');
+        const [save] = await Promise.allSettled([
+          (async () => {
+            await then(client);
+            await client.query('commit');
+          })(),
+        ]);
+        if (save?.status === 'rejected') await client.query('rollback');
         client.release();
-        return await settled;
+        return { request: await settled, save: save as PromiseSettledResult<void> };
       },
     };
   }
@@ -391,7 +402,7 @@ describe('download ticket while the content changes', () => {
     const { t, actor, nodeId } = await edited();
     const old = await currentBlob(nodeId);
     const blobId = newId();
-    const save = await whileRemoving(async (c) => {
+    const save = await whileReplacing(nodeId, async (c) => {
       await c.query(
         `insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256) values ($1, $2, 1, $3)`,
         [t, blobId, randomBytes(32)],
@@ -403,7 +414,8 @@ describe('download ticket while the content changes', () => {
       await c.query(`delete from drive.blobs where blob_id = $1`, [old]);
     });
     const result = await save.commitWhen(f.drive.issueDownload(t, actor, nodeId));
-    expect(result.status).toBe('fulfilled');
+    expect(result.save.status).toBe('fulfilled');
+    expect(result.request.status).toBe('fulfilled');
     const tickets = await rows<{ blob_id: string }>(
       `select blob_id from drive.download_tickets where node_id = $1`,
       [nodeId],
@@ -411,15 +423,19 @@ describe('download ticket while the content changes', () => {
     expect(tickets.map((r) => r.blob_id)).toEqual([blobId]);
   });
 
-  it('answers not-found when the version goes away meanwhile', async () => {
+  it('answers not-found, without deadlock, when the save prunes the version meanwhile', async () => {
     const { t, actor, nodeId, versionId } = await edited();
     const [version] = await versionsOf(nodeId);
-    const prune = await whileRemoving(async (c) => {
+    const prune = await whileReplacing(nodeId, async (c) => {
       await c.query(`delete from drive.versions where version_id = $1`, [versionId]);
       await c.query(`delete from drive.blobs where blob_id = $1`, [version?.blob_id]);
     });
     const result = await prune.commitWhen(f.drive.issueDownload(t, actor, nodeId, versionId));
-    expect(result.status).toBe('rejected');
-    expect((result as PromiseRejectedResult).reason).toBeInstanceOf(NotFoundError);
+    // Un interblocage (40P01) tuerait l'une des deux : l'enregistrement doit passer.
+    expect(result.save).toEqual({ status: 'fulfilled', value: undefined });
+    expect(result.request.status).toBe('rejected');
+    const { reason } = result.request as PromiseRejectedResult;
+    expect(String(reason)).not.toMatch(/40P01/);
+    expect(reason).toBeInstanceOf(NotFoundError);
   });
 });
