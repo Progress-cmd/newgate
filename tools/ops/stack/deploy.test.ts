@@ -140,6 +140,7 @@ function deploy(
   writeFileSync(join(bin, 'docker'), FAKE_DOCKER);
   writeFileSync(join(bin, 'ss'), FAKE_SS);
   writeFileSync(join(bin, 'stat'), FAKE_STAT, { mode: 0o755 });
+  writeFileSync(join(bin, 'nproc'), 'echo "${FAKE_NPROC:-4}"\n', { mode: 0o755 });
   chmodSync(join(bin, 'docker'), 0o755);
   chmodSync(join(bin, 'ss'), 0o755);
   const log = join(root, 'calls.log');
@@ -476,6 +477,12 @@ describe('deploy.sh', () => {
       // Ni téléchargement, ni arrêt, ni démarrage.
       expect(r.calls.filter((c) => c !== '')).toEqual([]);
     }
+    // Collabora prend 2 cœurs (cpus: 2) : Docker refuserait le conteneur après l'arrêt des autres.
+    const single = deploy({ FAKE_NPROC: '1' }, { office: ready });
+    expect(single.status).toBe(1);
+    expect(single.stderr).toMatch(/2 cœurs.*rien n'est démarré/);
+    expect(single.calls.filter((c) => c !== '')).toEqual([]);
+    expect(deploy({ FAKE_NPROC: '1' }).status).toBe(0);
     // Illisible par Collabora, ou lisible par d'autres.
     for (const FAKE_KEY_STAT of ['0 400', '1001 644', '1001 0']) {
       const r = deploy({ FAKE_KEY_STAT }, { office: ready });
