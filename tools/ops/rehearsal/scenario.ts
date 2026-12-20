@@ -14,6 +14,7 @@ export const REHEARSAL_HOSTS = {
   dav: 'dav.rehearsal.test',
   content: 'content.rehearsal.test',
   mail: 'mail.rehearsal.test',
+  office: 'office.rehearsal.test',
 };
 export const REGISTRY_PORT = 25000;
 

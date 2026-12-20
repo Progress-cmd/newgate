@@ -9,7 +9,22 @@ Word, Excel et PowerPoint s’ouvrent dans NewGate avec Collabora (`newgate-coll
 - **Limites** : par adresse, 300 demandes d’affilée puis 20 par seconde (une ouverture en fait une centaine), 10 documents ouverts et 4 envois (image insérée, collage) à la fois. Au-delà, code 429.
 - **Traefik** : ne pas mettre `http.encodedCharacters.allowEncodedSlash` à `false` sur l’entrée `{{entrypoint}}`. Insérer une image et télécharger sa copie passent par des adresses qui contiennent `%2F` : Traefik les refuserait (400).
 
-Incident, par exemple un document piégé : `sudo docker compose stop collabora`, puis `sudo docker compose run --rm admin office revoke` (jetons et verrous d’édition supprimés).
+**Avant `sudo ./deploy.sh`**, faire fermer les documents ouverts : arrêter Collabora, ce que fait `deploy.sh` quand il le recrée, perd ce qui a été tapé depuis le dernier enregistrement (jusqu’à 30 secondes environ), et le fichier reste en lecture seule jusqu’à 30 minutes.
+
+### Incident sur l’éditeur
+
+Au moindre doute, par exemple après l’ouverture d’un document piégé, dans cet ordre, depuis ce dossier :
+
+```sh
+sudo docker compose stop collabora
+sudo docker compose run --rm admin office revoke
+sudo rm {{secretsDir}}/newgate-office-proof.pem
+sudo ./secrets.sh
+sudo docker compose up -d --force-recreate --wait core
+sudo docker compose up -d --force-recreate --wait collabora
+```
+
+Les sessions d’édition sont coupées et la clé remplacée. Détail et suites : `docs/ops/instance.md` dans le dépôt NewGate.
 
 ### Surveillance
 

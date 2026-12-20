@@ -48,6 +48,10 @@ describe('rehearsalInstance', () => {
     expect(instance.trustedProxies).toEqual(['10.213.78.2/32']);
   });
 
+  it('includes the Office editor, on its own host', () => {
+    expect(instance.hosts.office).toBe('office.rehearsal.test');
+  });
+
   it('plays the server of D-71: Traefik on the shared edge and on the internal proxy network', () => {
     interface TraefikCompose {
       services: {

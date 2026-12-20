@@ -1,0 +1,78 @@
+// Éditeur Office dans la répétition (tâche 11 de la phase 2.3) : les parties sans Docker.
+import { createVerify, generateKeyPairSync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { editorTargets, incidentCommands, wopiHeaders } from './office.ts';
+
+const ROOT = join(import.meta.dirname, '..', '..', '..');
+const read = (...path: string[]) => readFileSync(join(ROOT, ...path), 'utf8');
+
+describe('incidentCommands', () => {
+  it('reads the commands of the incident section, one per line, without comments', () => {
+    const text = [
+      '```sh\nnon\n```',
+      '### Incident sur l’éditeur\n\nTexte.\n\n```sh\n# commentaire\nsudo a b   # pourquoi\n\nsudo ./c\n```',
+      '### Suite\n\n```sh\nnon plus\n```',
+    ].join('\n\n');
+    expect(incidentCommands(text)).toEqual(['sudo a b', 'sudo ./c']);
+  });
+
+  it('refuses a text without this section, or a section without commands', () => {
+    expect(() => incidentCommands('# Autre\n\n```sh\na\n```')).toThrow(/Incident/);
+    expect(() => incidentCommands('### Incident sur l’éditeur\n\nRien.\n\n## Suite')).toThrow(
+      /Incident/,
+    );
+  });
+
+  it('finds the same commands in the documentation and in the README of the stack', () => {
+    const documented = incidentCommands(read('docs', 'ops', 'instance.md'));
+    const readme = read('infra', 'stack', 'README.office.md.tmpl');
+    expect(incidentCommands(readme.replaceAll('{{secretsDir}}', '/srv/secrets'))).toEqual(
+      documented,
+    );
+    // L'ordre compte : éditeur arrêté, accès retirés, clé remplacée, core qui oublie l'ancienne, éditeur.
+    expect(documented).toEqual([
+      'sudo docker compose stop collabora',
+      'sudo docker compose run --rm admin office revoke',
+      'sudo rm /srv/secrets/newgate-office-proof.pem',
+      'sudo ./secrets.sh',
+      'sudo docker compose up -d --force-recreate --wait core',
+      'sudo docker compose up -d --force-recreate --wait collabora',
+    ]);
+  });
+});
+
+describe('wopiHeaders', () => {
+  it('signs a request as the editor does: token, upper-case URL and .NET timestamp', () => {
+    const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const pem = privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
+    const headers = wopiHeaders(pem, 'jeton', 'http://core/a?b=c', new Date(0));
+    expect(headers['x-wopi-timestamp']).toBe('621355968000000000');
+    const message = Buffer.concat([
+      Buffer.from([0, 0, 0, 5]),
+      Buffer.from('jeton'),
+      Buffer.from([0, 0, 0, 17]),
+      Buffer.from('HTTP://CORE/A?B=C'),
+      Buffer.from([0, 0, 0, 8]),
+      Buffer.from('089f7ff5f7b58000', 'hex'),
+    ]);
+    const valid = (proof: string | undefined) =>
+      createVerify('RSA-SHA256')
+        .update(message)
+        .verify(publicKey, Buffer.from(proof ?? '', 'base64'));
+    expect(valid(headers['x-wopi-proof'])).toBe(true);
+    expect(valid(headers['x-wopi-proofold'])).toBe(true);
+  });
+});
+
+describe('editorTargets', () => {
+  it('probes each service by its name and by each of its addresses', () => {
+    expect(
+      editorTargets([{ container: 'newgate-postgres', port: 5432, addresses: ['10.0.0.2', ''] }]),
+    ).toEqual([
+      ['newgate-postgres', 5432],
+      ['10.0.0.2', 5432],
+    ]);
+  });
+});

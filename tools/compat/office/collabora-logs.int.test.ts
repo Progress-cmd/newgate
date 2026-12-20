@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startTestCollabora, type TestCollabora } from './collabora.ts';
+import { connectEditor } from './editor-client.ts';
 
 const FILE_NAME = 'confidentiel-licenciements.txt';
 
@@ -62,25 +63,16 @@ afterAll(async () => {
 /** Ouvre un document comme le fait la page de l'éditeur, puis l'enregistre si l'ouverture aboutit. */
 async function editOnce(editor: TestCollabora, token: string): Promise<void> {
   const src = `${wopiUrl}/wopi/files/${randomBytes(8).toString('hex')}`;
-  const query = `access_token=${token}&access_token_ttl=0`;
-  const socket = new WebSocket(
-    `${editor.url.replace('http', 'ws')}/cool/ws?WOPISrc=${encodeURIComponent(src)}&${query}`,
-  );
-  socket.addEventListener('message', ({ data }) => {
-    if (typeof data !== 'string' || !data.startsWith('status:')) return;
+  const client = await connectEditor({ url: editor.url, wopiSrc: src, token });
+  if (refusal.operation === 'save') {
+    await client.loaded();
     // Une personne peut demander elle-même un journal plus bavard : sans effet, ici aussi.
-    socket.send('loggingleveloverride warning');
-    socket.send('save dontTerminateEdit=1 dontSaveIfUnmodified=0');
-  });
-  await new Promise((resolve, reject) => {
-    socket.addEventListener('open', resolve);
-    socket.addEventListener('error', reject);
-  });
-  socket.send('coolclient 0.1 1 0');
-  socket.send(`load url=${encodeURIComponent(`${src}?${query}`)} lang=fr`);
+    client.send('loggingleveloverride warning');
+    client.save();
+  }
   await expect.poll(() => refused.length, { timeout: 60_000 }).toBeGreaterThan(0);
   await delay(500);
-  socket.close();
+  client.close();
   // Document abandonné sans être enregistré : c'est là que Collabora décrit son état interne.
   await delay(5000);
 }
