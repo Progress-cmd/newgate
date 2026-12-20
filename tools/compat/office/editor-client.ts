@@ -13,6 +13,8 @@ export interface EditorSession {
   /** Échéance du jeton, en millisecondes ; 0 : inconnue. */
   tokenTtl?: number;
   dispatcher?: Dispatcher;
+  /** Délai d'ouverture de la WebSocket ; 30 s par défaut. */
+  openTimeoutMs?: number;
 }
 
 export interface EditorClient {
@@ -32,7 +34,7 @@ export interface EditorClient {
 }
 
 export async function connectEditor(session: EditorSession): Promise<EditorClient> {
-  const { wopiSrc, token, tokenTtl = 0, dispatcher } = session;
+  const { wopiSrc, token, tokenTtl = 0, dispatcher, openTimeoutMs = 30_000 } = session;
   const query = `access_token=${token}&access_token_ttl=${String(tokenTtl)}`;
   const socket = new WebSocket(
     `${session.url.replace(/^http/, 'ws')}/cool/ws?WOPISrc=${encodeURIComponent(wopiSrc)}&${query}`,
@@ -48,10 +50,18 @@ export async function connectEditor(session: EditorSession): Promise<EditorClien
     closed = true;
   });
   await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(
+        new Error(`WebSocket de l'éditeur jamais ouverte (délai de ${String(openTimeoutMs)} ms)`),
+      );
+      socket.close();
+    }, openTimeoutMs);
     socket.addEventListener('open', () => {
+      clearTimeout(timer);
       resolve();
     });
     socket.addEventListener('error', ({ message }) => {
+      clearTimeout(timer);
       reject(new Error(`WebSocket de l'éditeur refusée : ${message}`));
     });
   });
