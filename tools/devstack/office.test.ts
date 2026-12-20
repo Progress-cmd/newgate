@@ -332,6 +332,8 @@ describe.each([
     main: 'Caddyfile',
     port: 443,
     send: httpsRequest,
+    // Boucle locale vers un Caddy jetable, dont l'AC interne n'existe que le temps du test.
+    // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
     target: { servername: 'office.newgate.localhost', rejectUnauthorized: false },
     upstream: '127.0.0.1:9980',
   },
