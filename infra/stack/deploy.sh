@@ -80,6 +80,9 @@ if [ -n "$OFFICE_PROOF_KEY" ]; then
   # Collabora (utilisateur 1001) doit la lire, et lui seul : illisible, il ne signerait plus ses demandes.
   [ "$(stat -c '%u %a' "$OFFICE_PROOF_KEY")" = '1001 400' ] ||
     fail "$OFFICE_PROOF_KEY doit être à l'utilisateur 1001, en mode 400 : chown 1001:1001 $OFFICE_PROOF_KEY && chmod 400 $OFFICE_PROOF_KEY ; rien n'est démarré"
+  # `office revoke` (incident) y lit l'accès à la base de drive : sans lui, la procédure échouerait.
+  grep -q '^NEWGATE_DATABASE_URL_DRIVE=.' "$ENV_DIR/newgate-admin.env" 2>/dev/null ||
+    fail "NEWGATE_DATABASE_URL_DRIVE absente ou vide dans $ENV_DIR/newgate-admin.env : lancer ./secrets.sh, qui l'ajoute sans rien changer d'autre ; rien n'est démarré"
 fi
 
 if [ "$MAIL" = yes ] && [ "${NEWGATE_FIREWALL_SKIP:-}" != 1 ]; then

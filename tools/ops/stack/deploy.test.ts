@@ -87,8 +87,8 @@ function deploy(
     secretsUnderStacks?: boolean;
     mail?: boolean;
     relayPassword?: string;
-    /** Éditeur Office : modules de sécurité du noyau, et contenu de la clé de preuve. */
-    office?: { lsm?: string; proofKey?: string };
+    /** Éditeur Office : modules de sécurité du noyau, contenu de la clé de preuve et de newgate-admin.env. */
+    office?: { lsm?: string; proofKey?: string; adminEnv?: string };
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'ng-deploy-'));
@@ -111,6 +111,9 @@ function deploy(
   if (opts.office?.lsm !== undefined) writeFileSync(lsm, opts.office.lsm);
   if (opts.office?.proofKey !== undefined) {
     writeFileSync(join(secrets, 'newgate-office-proof.pem'), opts.office.proofKey);
+  }
+  if (opts.office?.adminEnv !== undefined) {
+    writeFileSync(join(secrets, 'newgate-admin.env'), opts.office.adminEnv);
   }
   const files = renderStack(
     parseInstance({
@@ -442,7 +445,12 @@ describe('deploy.sh', () => {
   });
 
   it('wants Landlock and the proof key before anything moves, only with the office editor', () => {
-    const ready = { lsm: 'lockdown,capability,landlock,yama', proofKey: 'dev-proof-key' };
+    const ready = {
+      lsm: 'lockdown,capability,landlock,yama',
+      proofKey: 'dev-proof-key',
+      adminEnv:
+        'NEWGATE_PG_PASSWORD_DRIVE=x\nNEWGATE_DATABASE_URL_DRIVE=postgres://ng_drive:x@postgres/newgate\n',
+    };
     const ok = deploy({}, { office: ready });
     expect(ok.status, ok.stderr).toBe(0);
     expect(deploy().stdout).not.toMatch(/office|landlock/i);
@@ -452,6 +460,15 @@ describe('deploy.sh', () => {
       [{ proofKey: ready.proofKey }, /Landlock/],
       [{ lsm: ready.lsm }, /newgate-office-proof\.pem.*secrets\.sh/],
       [{ ...ready, proofKey: '' }, /newgate-office-proof\.pem.*secrets\.sh/],
+      // `office revoke` lit l'accès à la base de drive dans newgate-admin.env.
+      [
+        { ...ready, adminEnv: 'NEWGATE_PG_PASSWORD_DRIVE=x\n' },
+        /NEWGATE_DATABASE_URL_DRIVE.*secrets\.sh/,
+      ],
+      [
+        { ...ready, adminEnv: 'NEWGATE_DATABASE_URL_DRIVE=\n' },
+        /NEWGATE_DATABASE_URL_DRIVE.*secrets\.sh/,
+      ],
     ] as const) {
       const r = deploy({}, { office });
       expect(r.status, JSON.stringify(office)).toBe(1);
