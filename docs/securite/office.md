@@ -1,8 +1,8 @@
 # Sécurité de l'éditeur Office (Collabora, WOPI)
 
-> Phase 2.3 (Collabora, hôte WOPI dans `modules/drive`, page d'édition d'`apps/web`). Décisions D-27, D-46, D-47, D-51, D-84 à D-87. Conception : `docs/notes/cadrage-2.3-office.md`. Modèle rédigé avant le code de l'hôte WOPI. Les tâches sont celles de `docs/plans/2026-12-13-phase-2.3-office.md`. Mise à jour : 2026-12-19 (tâche 10 : stack d'instance).
+> Phase 2.3 (Collabora, hôte WOPI dans `modules/drive`, page d'édition d'`apps/web`). Décisions D-27, D-46, D-47, D-51, D-84 à D-87. Conception : `docs/notes/cadrage-2.3-office.md`. Modèle rédigé avant le code de l'hôte WOPI. Les tâches sont celles de `docs/plans/2026-12-13-phase-2.3-office.md`. Mise à jour : 2026-12-20 (tâche 11 : répétition de restauration et procédure d'incident).
 
-Les parades des tâches 4 à 10 sont en place et vérifiées. Celles des tâches 11 et 12 sont **prévues**, pas encore écrites.
+Les parades des tâches 4 à 11 sont en place et vérifiées. Celles de la tâche 12 (serveur réel) sont **prévues**.
 
 ## Ce qu'on protège
 
@@ -79,7 +79,7 @@ Collabora ouvre par défaut la conversion de documents, les mesures, l'administr
 
 | Menace | Parade | Preuve |
 |---|---|---|
-| Image ou donnée liée : l'ouverture prévient l'expéditeur, ou sonde le réseau interne (SSRF) | `net.lok_allow` sans entrée : seul l'hôte WOPI est admis. Sur l'instance, Collabora est sur un réseau `internal`, sans Internet. `EnableInsertRemoteImage: false`. | Tâche 4 : DOCX avec trois images liées, aucune demande émise, même après « Autoriser ». Tâche 7. Tâche 11 : Internet, Postgres, S3, Keycloak et Stalwart injoignables |
+| Image ou donnée liée : l'ouverture prévient l'expéditeur, ou sonde le réseau interne (SSRF) | `net.lok_allow` sans entrée : seul l'hôte WOPI est admis. Sur l'instance, Collabora est sur un réseau `internal`, sans Internet. `EnableInsertRemoteImage: false`. | Tâche 4 : DOCX avec trois images liées, aucune demande émise, même après « Autoriser ». Tâche 7. Tâche 11 : `pnpm ops:rehearse`, depuis l'espace réseau de Collabora sur la stack rendue : Internet (adresse et nom), Traefik, Postgres, S3, Keycloak, Stalwart et son émetteur injoignables, par nom et par chaque adresse ; chacun joint depuis ailleurs, `core` et `web` joints depuis Collabora |
 | L'hôte WOPI lui-même reste admis comme source de données, **sur tous ses ports** | `core` n'expose rien sans jeton, hormis sa santé et sa description OpenAPI. Ces demandes ne portent pas de jeton d'édition. | Tâche 7 : sans jeton valable, `/wopi` refuse (O2) |
 | Appels de Collabora vers ses éditeurs : mises à jour, Zotero, avis, images | `fetch_update_check=0`, Zotero, signature et fenêtres d'accueil coupés. L'IA et la traduction sont coupées par défaut. Caddy retire de la CSP les sites extérieurs que Collabora y laisse. | Tâche 4 : `pnpm dev:infra:check` (aucun site extérieur dans la CSP), et session dans Chromium sans demande hors de la pile |
 
@@ -121,9 +121,9 @@ On suppose qu'un document a pris le contrôle du conteneur.
 
 | Ce que l'attaquant obtient | Limite | Preuve |
 |---|---|---|
-| Les documents ouverts à ce moment, **puis tous ceux qu'on ouvre jusqu'au redémarrage**, et leurs jetons, valables 8 h au-delà | Lecture et écriture de ces seuls fichiers. L'ancien contenu reste une version. Commande d'administration qui révoque tous les jetons et verrous d'édition. Procédure d'incident : arrêter Collabora, révoquer, remplacer la clé de preuve, redémarrer. | Tâche 6 (versions). Tâche 7 : commande, jeton refusé ensuite. Tâche 11 : procédure écrite et jouée |
-| La clé de preuve | Inutile sans jeton, donc utile à l'attaquant tant que des jetons vivent : rotation **et** révocation vont ensemble. | Tâche 11 |
-| Le réseau `office` | Seuls `core` et `web` y répondent. L'hôte y a aussi une adresse : c'est son pare-feu qui doit refuser les connexions entrantes. Ni Internet, ni Postgres, ni S3, ni Keycloak, ni Stalwart. `/api` exige toujours un jeton Keycloak, que Collabora n'a jamais. | Tâches 10 et 11 |
+| Les documents ouverts à ce moment, **puis tous ceux qu'on ouvre jusqu'au redémarrage**, et leurs jetons, valables 8 h au-delà | Lecture et écriture de ces seuls fichiers. L'ancien contenu reste une version. Commande d'administration qui révoque tous les jetons et verrous d'édition. Procédure d'incident (`docs/ops/instance.md`, section 7, et README de la stack) : arrêter Collabora, révoquer, remplacer la clé de preuve, recréer `core` puis Collabora. Le texte non enregistré à l'arrêt est perdu. | Tâche 6 (versions). Tâche 7 : commande, jeton refusé ensuite. Tâche 11 : `pnpm ops:rehearse` joue les commandes du README, document ouvert ; l'ancien jeton est refusé (404), un document s'ouvre ensuite ; un test vérifie que le README et la documentation donnent les mêmes commandes |
+| La clé de preuve | Inutile sans jeton, donc utile à l'attaquant tant que des jetons vivent : rotation **et** révocation vont ensemble. `core` est recréé pour oublier l'ancienne clé, qu'il garderait sinon jusqu'à une heure. | Tâche 11 : après la procédure, une demande signée avec l'ancienne clé est refusée et la même avec la nouvelle acceptée ; `secrets.sh` ne change aucun autre secret (empreintes comparées) |
+| Le réseau `office` | Seuls `core` et `web` y répondent. L'hôte y a aussi une adresse : c'est son pare-feu qui doit refuser les connexions entrantes. Ni Internet, ni Postgres, ni S3, ni Keycloak, ni Stalwart. `/api` exige toujours un jeton Keycloak, que Collabora n'a jamais. | Tâche 10. Tâche 11 : sonde de `pnpm ops:rehearse` (ligne « Image ou donnée liée ») |
 | La page servie au navigateur d'Alice | Autre origine que l'appli, dans une iframe en `sandbox`. Elle peut afficher un faux formulaire, ou mentir sur ses enregistrements : risque résiduel. Elle peut aussi réclamer un nouveau jeton, mais l'appli n'en demande un qu'à l'échéance de l'ancien. Par le bouton ajouté à sa barre, elle peut déplacer le focus du clavier vers l'appli quand elle veut, sur le premier bouton du bandeau ou sur « Retour » ; une touche tapée à ce moment peut donc l'actionner, et faire écarter l'avis « interrompu » avant qu'il soit lu. « Retour » enregistre et demande confirmation si le texte ne l'est pas ; les boutons du bandeau n'effacent rien sans question. | Tâche 9 : `sandbox` exact (`editor-page.test.tsx`) |
 | Persistance | Racine en lecture seule, tmpfs : un redémarrage efface tout. | Tâche 4 |
 

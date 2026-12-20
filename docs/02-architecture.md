@@ -319,6 +319,8 @@ Publiées sur GHCR par la CI à chaque commit de `main` (`sha-<commit>`, `main`)
 
 **Stalwart** (2.1, D-59, D-63, D-66) : image `newgate-stalwart` compilée par NewGate sans la partie Enterprise, signée comme les autres. Données dans une base `stalwart` du même Postgres (couverte par `pg_dumpall`), configuration par un plan NDJSON appliqué en mode récupération. Réseaux `db` et `groupware` (avec `core` seulement) ; les clients CalDAV et CardDAV passent par l'hôte `dav.<domaine>`, limité aux chemins DAV et `.well-known`. Mail (2.2, D-72 à D-80) : SMTP (25, 465, 587) et IMAP (993) par Traefik en TCP avec PROXY v2 ; sortie par un réseau `mail-out` réservé à Stalwart et à un résolveur Unbound ; adresses lisibles en alias appliqués en mode récupération ; messages HTML affichés depuis l'origine de contenu `hosts.content`.
 
+**Éditeur Office** (2.3, D-84 à D-87) : Collabora, facultatif (`hosts.office`), sans capacité ni sortie, sur le seul réseau interne `office` avec `core` (hôte WOPI) et `web`. Le navigateur l'atteint par Traefik → `web:8081` (liste blanche de chemins) ; Collabora signe ses demandes avec une clé de preuve tirée par `secrets.sh`. La répétition de restauration écrit un document par le vrai Collabora, le retrouve avec ses versions, vérifie que l'éditeur ne joint que `core` et `web`, et joue la procédure d'incident (`docs/ops/instance.md`, section 7).
+
 ---
 
 ## 12. Compatibilité : axe prioritaire (D-27)

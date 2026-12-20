@@ -23,6 +23,7 @@ Services sur `https://*.newgate.localhost`, utilisateurs de démonstration et d�
 - [Architecture](docs/02-architecture.md) : composants, modules, droits, données, déploiement
 - [Décisions](docs/decisions.md) : registre des choix
 - [Journal](docs/notes/journal.md) : avancement session par session
+- [Instance personnelle](docs/ops/instance.md) : mise en service (éditeur Office compris), et [restauration](docs/ops/restauration.md)
 
 ## Organisation du dépôt
 
