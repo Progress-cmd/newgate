@@ -84,7 +84,10 @@ export async function currentContent(
       };
 }
 
-/** Contenu d'une version de ce fichier ; null si elle n'existe pas, ou plus. */
+/**
+ * Contenu d'une version de ce fichier ; null si elle n'existe pas, ou plus. Gardée jusqu'à la fin de
+ * la transaction : un élagage en cours est attendu, et la version qu'il retire n'est pas rendue.
+ */
 export async function versionContent(
   tx: TenantDb,
   nodeId: string,
@@ -92,7 +95,8 @@ export async function versionContent(
 ): Promise<{ blobId: string; sizeBytes: number } | null> {
   const result = await tx.execute<{ blobId: string; sizeBytes: string }>(sql`
     select blob_id as "blobId", size_bytes::text as "sizeBytes" from drive.versions
-     where node_id = ${nodeId}::uuid and version_id = ${versionId}::uuid`);
+     where node_id = ${nodeId}::uuid and version_id = ${versionId}::uuid
+       for share`);
   const row = result.rows[0];
   return row === undefined ? null : { ...row, sizeBytes: Number(row.sizeBytes) };
 }

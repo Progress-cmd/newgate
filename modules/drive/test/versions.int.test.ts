@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { type ModuleDatabase, newId, type TenantId } from '@newgate/platform';
 import { assertRlsCoverage } from '@newgate/testing';
+import type { PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as uploads from '../src/infra/uploads.ts';
 import { MAX_VERSIONS, releaseBlobs, replaceContent } from '../src/infra/versions.ts';
@@ -355,5 +356,70 @@ describe('drive versions (API)', () => {
     ]) {
       await expect(attempt()).rejects.toBeInstanceOf(NotFoundError);
     }
+  });
+});
+
+describe('download ticket while the content changes', () => {
+  /**
+   * Transaction tenue ouverte qui fait ce que fait un enregistrement ou un élagage : elle détache un
+   * contenu et le supprime. La demande de ticket part pendant ce temps ; la transaction est validée
+   * une fois la demande bloquée sur ses verrous.
+   */
+  async function whileRemoving(statements: (client: PoolClient) => Promise<void>) {
+    const client = await f.mdb.env.superuser.connect();
+    await client.query('begin');
+    await statements(client);
+    return {
+      async commitWhen<T>(request: Promise<T>): Promise<PromiseSettledResult<T>> {
+        const settled = Promise.allSettled([request]).then(([r]) => r);
+        for (let i = 0; ; i++) {
+          const { rows: waiting } = await f.mdb.env.superuser.query(
+            `select 1 from pg_stat_activity where wait_event_type = 'Lock' and pid <> $1`,
+            [(client as unknown as { processID: number }).processID],
+          );
+          if (waiting.length > 0 || i > 100) break;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        await client.query('commit');
+        client.release();
+        return await settled;
+      },
+    };
+  }
+
+  it('gives a ticket for the new content when a save replaces the current one', async () => {
+    const { t, actor, nodeId } = await edited();
+    const old = await currentBlob(nodeId);
+    const blobId = newId();
+    const save = await whileRemoving(async (c) => {
+      await c.query(
+        `insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256) values ($1, $2, 1, $3)`,
+        [t, blobId, randomBytes(32)],
+      );
+      await c.query(`update drive.nodes set blob_id = $1, size_bytes = 1 where node_id = $2`, [
+        blobId,
+        nodeId,
+      ]);
+      await c.query(`delete from drive.blobs where blob_id = $1`, [old]);
+    });
+    const result = await save.commitWhen(f.drive.issueDownload(t, actor, nodeId));
+    expect(result.status).toBe('fulfilled');
+    const tickets = await rows<{ blob_id: string }>(
+      `select blob_id from drive.download_tickets where node_id = $1`,
+      [nodeId],
+    );
+    expect(tickets.map((r) => r.blob_id)).toEqual([blobId]);
+  });
+
+  it('answers not-found when the version goes away meanwhile', async () => {
+    const { t, actor, nodeId, versionId } = await edited();
+    const [version] = await versionsOf(nodeId);
+    const prune = await whileRemoving(async (c) => {
+      await c.query(`delete from drive.versions where version_id = $1`, [versionId]);
+      await c.query(`delete from drive.blobs where blob_id = $1`, [version?.blob_id]);
+    });
+    const result = await prune.commitWhen(f.drive.issueDownload(t, actor, nodeId, versionId));
+    expect(result.status).toBe('rejected');
+    expect((result as PromiseRejectedResult).reason).toBeInstanceOf(NotFoundError);
   });
 });

@@ -30,11 +30,16 @@ export async function useTicket(
   return result.rows[0] ?? null;
 }
 
-/** Contenu courant d'un fichier. */
+/**
+ * Contenu courant d'un fichier, gardé jusqu'à la fin de la transaction : un enregistrement en cours
+ * qui le remplace et le supprime est attendu, et c'est le nouveau contenu qui est rendu. Sans ce
+ * verrou, un ticket émis pendant l'enregistrement citerait un contenu supprimé (clé étrangère, 500).
+ */
 export async function currentBlob(tx: TenantDb, nodeId: string): Promise<string | null> {
   const result = await tx.execute<{ blobId: string }>(sql`
     select blob_id as "blobId" from drive.nodes
-     where node_id = ${nodeId}::uuid and kind = 'file'`);
+     where node_id = ${nodeId}::uuid and kind = 'file'
+       for share`);
   return result.rows[0]?.blobId ?? null;
 }
 

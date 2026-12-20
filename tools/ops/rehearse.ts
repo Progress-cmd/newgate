@@ -942,10 +942,7 @@ async function currentAt(ctx: Context, nodeId: string): Promise<string> {
   return items[0]?.at ?? '';
 }
 
-/**
- * Tape `text`, enregistre, et attend que le contenu courant ait changé. Par sa date : un ticket de
- * téléchargement demandé pendant un enregistrement peut échouer (500, réserve de la tâche 11).
- */
+/** Tape `text`, enregistre, et attend que le contenu courant ait changé (sa date, sans téléchargement). */
 async function typeAndSave(
   ctx: Context,
   nodeId: string,
