@@ -80,7 +80,7 @@ Tout se fait dans un shell root (`sudo -i`), `umask 077`, depuis `<stack>`. `<tm
      --include <data>/seaweedfs --include '<secrets>/newgate-*' --include <vidage>
    ```
 
-   Restic recrée les chemins absolus sous `<tmp>` et, lancé en root, rend leurs propriétaires et leurs modes. Les `--include` évitent de toucher aux secrets des autres stacks ; la répétition, dont le dossier de secrets ne contient que ceux de NewGate, restaure tout l'instantané.
+   Restic recrée les chemins absolus sous `<tmp>` et, lancé en root, rend leurs propriétaires et leurs modes. Les `--include` évitent de toucher aux secrets des autres stacks : ne jamais restaurer directement vers `/`, qui remplacerait tout `<secrets>`. La répétition fait de même, avec les mêmes `--include`.
 
 3. **Mettre les données et les secrets en place.** Sur le même serveur, écarter l'existant plutôt que l'effacer, jusqu'à la fin des contrôles.
 
@@ -204,7 +204,7 @@ Voir le `README.md` de la stack (« Retour arrière ») : refaire le rendu du co
 11. éditeur Office (D-84 à D-87) : avant la sauvegarde, un document créé par l'API, ouvert à travers Traefik et `web` par un client de la WebSocket de Collabora (sans navigateur), tapé et enregistré deux fois dans une session (une seule version, D-87), puis une fois dans une seconde ; mémoire de Collabora avec le document ouvert. Après chaque restauration : contenu courant et versions identiques (SHA-256, par l'API), et l'éditeur rouvre le document avec son texte. Collabora ne joint que `core` et `web` : Internet (adresse et nom), Traefik, Postgres, S3, Keycloak et Stalwart, par nom et par adresse, sont fermés, chacun étant joint depuis ailleurs (contrôle positif) ;
 12. procédure d'incident de l'éditeur, par les commandes du README de la stack, document ouvert : ensuite, l'ancien jeton (404) et l'ancienne clé (500) sont refusés, les autres secrets n'ont pas changé, et un nouveau document s'ouvre et s'enregistre.
 
-La sauvegarde et la restauration se font en root dans un conteneur, comme sur le serveur : la clé de l'éditeur revient avec son propriétaire (1001) et son mode (400).
+La sauvegarde et la restauration se font en root dans un conteneur, comme sur le serveur. La restauration suit les étapes 2 et 3 : extraction des seuls fichiers de NewGate dans un dossier à part, puis les mêmes `mv` et `rm` par root, relevé `stat` comparé à ce que dit l'étape 3 (la clé de l'éditeur en `400 1001:1001`), et le dossier à part effacé à la fin (étape 6).
 
 En local :
 
@@ -217,7 +217,7 @@ Ce que la répétition ne couvre pas :
 - les minuteries de `wal-backup.sh`, et un dépôt restic distant en ajout seulement ;
 - la reprise d'un contenu depuis une sauvegarde plus ancienne ;
 - les propriétaires root des secrets (tout y appartient à l'utilisateur du runner, sauf la clé de l'éditeur) ;
-- l'extraction sélective par `--include`, à part puis déplacée : la répétition restaure en place, sur une machine vierge ;
+- l'écart de l'existant (`*.avant-restauration`, étape 3) : la répétition part d'une machine vierge ;
 - une édition coupée par l'arrêt de Collabora (mesurée à part : le texte non enregistré est perdu, `docs/ops/instance.md`, section 7).
 
 ## Exercices réels

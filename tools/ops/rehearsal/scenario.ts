@@ -249,3 +249,28 @@ export function parseVerifyStorage(run: {
     .map((line) => JSON.parse(line) as StorageIssue);
   return { status: run.status, checked: Number(summary[1]), issues };
 }
+
+/**
+ * Relevé `stat -c '%a %u:%g %n'` de l'étape 3 de docs/ops/restauration.md : ce qui n'a pas le mode et
+ * le propriétaire attendus. Dossiers de données en 700, secrets en 600, sauf la clé de l'éditeur,
+ * lue par Collabora seul (400, 1001).
+ */
+export function unexpectedModes(stat: string, owners: { data: string; secrets: string }): string[] {
+  const lines = stat.split('\n').filter((line) => line.trim() !== '');
+  if (lines.length === 0) return ['aucun fichier relevé'];
+  const expected = (path: string) =>
+    path.endsWith('/newgate-office-proof.pem')
+      ? '400 1001:1001'
+      : /\/data\/[^/]+\/(postgres|seaweedfs)$/.test(path)
+        ? `700 ${owners.data}`
+        : `600 ${owners.secrets}`;
+  const wrong = lines.flatMap((line) => {
+    const [mode = '', owner = '', path = ''] = line.split(' ');
+    const want = expected(path);
+    return `${mode} ${owner}` === want ? [] : [`${line} (attendu : ${want})`];
+  });
+  if (!lines.some((line) => line.endsWith('/newgate-office-proof.pem'))) {
+    wrong.push('newgate-office-proof.pem absente');
+  }
+  return wrong;
+}

@@ -80,6 +80,7 @@ import {
   rehearsalInstance,
   type StorageIssue,
   TRAEFIK_PORT,
+  unexpectedModes,
 } from './rehearsal/scenario.ts';
 import { loadTemplates, renderStack, type VerifiedImage } from './stack/render.ts';
 import { OFFICE_PROOF_KEY_FILE } from './stack/secrets.ts';
@@ -1198,16 +1199,18 @@ function backup(ctx: Context): void {
  * En root, comme sur le serveur : la clé de l'éditeur n'est lisible que par son utilisateur, et la
  * restauration rend les propriétaires. Le dépôt revient ensuite à celui qui lance la répétition.
  */
-function restic(ctx: Context, args: readonly string[], target: 'ro' | 'rw' = 'ro'): void {
+function restic(ctx: Context, args: readonly string[], mounts?: readonly string[]): void {
   const owner = `${String(process.getuid?.() ?? 1000)}:${String(process.getgid?.() ?? 1000)}`;
   const dump = join(ctx.backup, 'dump');
+  // Par défaut, ce que la sauvegarde lit, en lecture seule.
+  const volumes = mounts ?? [ctx.data, ctx.secrets, dump].map((dir) => `${dir}:${dir}:ro`);
   run(
     'docker',
     [
       ...['run', '--rm', '-e', 'RESTIC_PASSWORD', '-e', 'RESTIC_REPOSITORY=/repo'],
       ...['-e', 'RESTIC_CACHE_DIR=/tmp/restic-cache', '-e', `OWNER=${owner}`],
       ...['-v', `${join(ctx.backup, 'restic')}:/repo`],
-      ...[ctx.data, ctx.secrets, dump].flatMap((dir) => ['-v', `${dir}:${dir}:${target}`]),
+      ...volumes.flatMap((volume) => ['-v', volume]),
       ...['--entrypoint', 'sh', RESTIC_IMAGE, '-c'],
       'restic "$@"; code=$?; chown -R "$OWNER" /repo; exit $code',
       ...['restic', ...args],
@@ -1225,26 +1228,68 @@ function wipe(ctx: Context): void {
   }
 }
 
-/** Données du filer, secrets et vidage de la sauvegarde quotidienne, remis à leur place. */
-function restoreFiles(ctx: Context): void {
-  for (const dir of [ctx.data, ctx.secrets, join(ctx.backup, 'dump')])
-    mkdirSync(dir, { recursive: true });
-  // Machine vierge : directement à leur place, sous les chemins de la sauvegarde. Par étiquette : le même
-  // dépôt reçoit les copies des journaux, plus récentes.
-  restic(ctx, ['restore', 'latest', '--tag', 'newgate', '--target', '/'], 'rw');
+/**
+ * Étapes 2 et 3 de docs/ops/restauration.md : extraction à part, des seuls fichiers de NewGate, puis mise
+ * en place par root, avec les mêmes commandes ; propriétaires et modes relevés comme le dit le document.
+ * Rend le dossier de travail (<tmp>), qui contient encore le vidage : à effacer ensuite (removeWorkDir).
+ */
+function restoreFiles(ctx: Context): string {
+  const tmp = workDir(ctx);
+  for (const dir of [ctx.data, ctx.secrets, tmp]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // Par étiquette : le même dépôt reçoit les copies des journaux, plus récentes.
+  restic(
+    ctx,
+    [
+      ...['restore', 'latest', '--tag', 'newgate', '--target', tmp],
+      ...['--include', join(ctx.data, 'seaweedfs'), '--include', `${ctx.secrets}/newgate-*`],
+      ...['--include', dumpFile(ctx)],
+    ],
+    [`${tmp}:${tmp}`],
+  );
+  asRoot(
+    ctx,
+    `set -eu
+TMP=$0 DATA=$1 SECRETS=$2
+mv "$TMP$DATA/seaweedfs" "$DATA/seaweedfs"
+rm -r "$TMP$SECRETS/newgate-stalwart-tls"
+mv "$TMP$SECRETS"/newgate-* "$SECRETS/"`,
+    [tmp, ctx.data, ctx.secrets],
+  );
   makeDataDirs(ctx);
+  const owner = `${String(process.getuid?.() ?? 1000)}:${String(process.getgid?.() ?? 1000)}`;
+  const stat = run(
+    'sh',
+    [
+      '-c',
+      `stat -c '%a %u:%g %n' "$0"/postgres "$0"/seaweedfs "$1"/newgate-*`,
+      ctx.data,
+      ctx.secrets,
+    ],
+    { capture: true },
+  ).stdout;
+  const wrong = unexpectedModes(stat, { data: owner, secrets: owner });
+  if (wrong.length > 0) throw new RehearsalError(`après la mise en place :\n${wrong.join('\n')}`);
+  return tmp;
+}
+
+const workDir = (ctx: Context): string => join(ctx.backup, 'restauration');
+const dumpFile = (ctx: Context): string => join(ctx.backup, 'dump', 'newgate.sql');
+
+/** Étape 6 : le dossier de travail (vidage et restes de restic, au nom de root) est effacé par root. */
+function removeWorkDir(ctx: Context): void {
+  if (existsSync(workDir(ctx))) asRoot(ctx, 'rm -rf "$0"', [workDir(ctx)]);
 }
 
 /** 9. restic restore, Postgres seul sur un dossier vide, rechargement du vidage, deploy.sh. */
 function restore(ctx: Context): void {
   step('restauration (restic, psql, deploy.sh)');
-  restoreFiles(ctx);
+  const tmp = restoreFiles(ctx);
   compose(ctx, ['up', '-d', '--wait', 'postgres']);
   const reload = run(
     'bash',
     [
       '-c',
-      `docker exec -i newgate-postgres psql -U postgres -d postgres -q < '${join(ctx.backup, 'dump', 'newgate.sql')}'`,
+      `docker exec -i newgate-postgres psql -U postgres -d postgres -q < '${tmp}${dumpFile(ctx)}'`,
     ],
     { capture: true },
   );
@@ -1255,6 +1300,7 @@ function restore(ctx: Context): void {
     .filter((line) => !/role "postgres" already exists|current user cannot be dropped/.test(line));
   if (errors.length > 0) throw new RehearsalError(`rechargement du vidage :\n${errors.join('\n')}`);
   deploy(ctx);
+  removeWorkDir(ctx);
 }
 
 async function rehearse(ctx: Context): Promise<void> {
@@ -1458,6 +1504,7 @@ async function rehearseJournals(
   step('restauration par les journaux');
   restoreFiles(ctx);
   walBackup(ctx, 'restore');
+  removeWorkDir(ctx);
   deploy(ctx);
   await checkMailbox(ctx, carol, mailbox, records);
   ctx.summary.push('- le message reçu après la copie complète est revenu par les journaux');
@@ -1734,6 +1781,11 @@ function teardown(ctx: Context): void {
   }
   run('docker', ['compose', '-f', TRAEFIK_COMPOSE, 'down'], { allowFail: true, capture: true });
   run('docker', ['rm', '-f', REGISTRY_CONTAINER], { allowFail: true, capture: true });
+  try {
+    removeWorkDir(ctx);
+  } catch (error) {
+    console.error(error);
+  }
   rmSync(ctx.root, { recursive: true, force: true });
 }
 

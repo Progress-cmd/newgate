@@ -23,6 +23,7 @@ import {
   REHEARSAL_HOSTS,
   rehearsalInstance,
   TRAEFIK_PROXY_IP,
+  unexpectedModes,
 } from './scenario.ts';
 
 describe('rehearsalInstance', () => {
@@ -241,5 +242,40 @@ describe('neighbourProbe (T21, D-71)', () => {
 
   it('says when the probe itself reaches nothing, not even Traefik (no proof of isolation)', () => {
     expect(probe(neighbourProbe(targets, control), '')).toEqual({ controlOk: false, reached: [] });
+  });
+});
+
+describe('unexpectedModes (restauration, étape 3)', () => {
+  const owners = { data: '1002:1002', secrets: '1002:1002' };
+  const good = [
+    '700 1002:1002 /x/data/newgate/postgres',
+    '700 1002:1002 /x/data/newgate/seaweedfs',
+    '600 1002:1002 /x/secrets/newgate-core.env',
+    '600 1002:1002 /x/secrets/newgate-seaweedfs-s3.json',
+    '400 1001:1001 /x/secrets/newgate-office-proof.pem',
+  ].join('\n');
+
+  it('accepts what docs/ops/restauration.md expects, the editor key included', () => {
+    expect(unexpectedModes(good, owners)).toEqual([]);
+  });
+
+  it('names every file whose mode or owner differs', () => {
+    const bad = good
+      .replace('400 1001:1001', '400 1002:1002')
+      .replace(
+        '600 1002:1002 /x/secrets/newgate-core.env',
+        '644 1002:1002 /x/secrets/newgate-core.env',
+      );
+    expect(unexpectedModes(bad, owners)).toEqual([
+      '644 1002:1002 /x/secrets/newgate-core.env (attendu : 600 1002:1002)',
+      '400 1002:1002 /x/secrets/newgate-office-proof.pem (attendu : 400 1001:1001)',
+    ]);
+  });
+
+  it('refuses an empty listing, or one without the editor key', () => {
+    expect(unexpectedModes('', owners)).toEqual(['aucun fichier relevé']);
+    expect(unexpectedModes(good.split('\n').slice(0, 4).join('\n'), owners)).toEqual([
+      'newgate-office-proof.pem absente',
+    ]);
   });
 });
