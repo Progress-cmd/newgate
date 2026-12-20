@@ -9,13 +9,24 @@ const ROOT = join(import.meta.dirname, '..', '..', '..');
 const read = (...path: string[]) => readFileSync(join(ROOT, ...path), 'utf8');
 
 describe('incidentCommands', () => {
-  it('reads the commands of the incident section, one per line, without comments', () => {
-    const text = [
+  const section = (block: string) =>
+    [
       '```sh\nnon\n```',
-      '### Incident sur l’éditeur\n\nTexte.\n\n```sh\n# commentaire\nsudo a b   # pourquoi\n\nsudo ./c\n```',
+      `### Incident sur l’éditeur\n\nTexte.\n\n\`\`\`sh\n${block}\n\`\`\``,
       '### Suite\n\n```sh\nnon plus\n```',
     ].join('\n\n');
-    expect(incidentCommands(text)).toEqual(['sudo a b', 'sudo ./c']);
+
+  it('reads the commands of the incident section, chained so that the first failure stops them', () => {
+    expect(incidentCommands(section('sudo a b &&\n  sudo ./c &&\n  sudo d'))).toEqual([
+      'sudo a b',
+      'sudo ./c',
+      'sudo d',
+    ]);
+  });
+
+  it('refuses a block that would go on after a failure', () => {
+    expect(() => incidentCommands(section('sudo a b\nsudo ./c'))).toThrow(/&&/);
+    expect(() => incidentCommands(section('sudo a b &&\nsudo ./c &&'))).toThrow(/&&/);
   });
 
   it('refuses a text without this section, or a section without commands', () => {
@@ -28,14 +39,12 @@ describe('incidentCommands', () => {
   it('finds the same commands in the documentation and in the README of the stack', () => {
     const documented = incidentCommands(read('docs', 'ops', 'instance.md'));
     const readme = read('infra', 'stack', 'README.office.md.tmpl');
-    expect(incidentCommands(readme.replaceAll('{{secretsDir}}', '/srv/secrets'))).toEqual(
-      documented,
-    );
+    expect(incidentCommands(readme.replaceAll('{{secretsDir}}', '<secrets>'))).toEqual(documented);
     // L'ordre compte : éditeur arrêté, accès retirés, clé remplacée, core qui oublie l'ancienne, éditeur.
     expect(documented).toEqual([
       'sudo docker compose stop collabora',
       'sudo docker compose run --rm admin office revoke',
-      'sudo rm /srv/secrets/newgate-office-proof.pem',
+      'sudo rm -f <secrets>/newgate-office-proof.pem',
       'sudo ./secrets.sh',
       'sudo docker compose up -d --force-recreate --wait core',
       'sudo docker compose up -d --force-recreate --wait collabora',

@@ -2,7 +2,7 @@
 
 > Phase 1.2 (D-49 à D-55). Instance derrière un Traefik existant (profil `traefik`), au modèle `/srv/stacks`. Phase 2.1 : Stalwart (agenda, contacts, CalDAV et CardDAV, D-63, D-66). Les valeurs propres au serveur (domaine, adresses, chemins) ne vont **jamais** dans le dépôt : elles sont dans `instance.yaml`, gardé hors du dépôt public. Phase 2.2 : mail à domicile (D-82). Phase 2.3 : éditeur Office (D-84 à D-87, section 7). Mise à jour : 2026-12-20.
 
-Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<auth>` = `newgate-auth.<domaine>`, `<dav>` = `newgate-dav.<domaine>`, `<commit>` (commit de `main` dont les images sont publiées).
+Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<auth>` = `newgate-auth.<domaine>`, `<dav>` = `newgate-dav.<domaine>`, `<commit>` (commit de `main` dont les images sont publiées), `<secrets>` (dossier des secrets, `paths.secretsDir` de `instance.yaml`, par exemple `/srv/secrets`).
 
 ## 1. Préparer le serveur
 
@@ -158,22 +158,24 @@ Avant `deploy.sh` ou un arrêt prévu, demander de **fermer les documents** (« 
 
 ### Incident sur l’éditeur
 
-Collabora analyse des fichiers non fiables : au moindre doute (document piégé, comportement anormal, image vulnérable annoncée), on le suppose compromis. Depuis `/srv/stacks/newgate` :
+Collabora analyse des fichiers non fiables : au moindre doute (document piégé, comportement anormal, image vulnérable annoncée), on le suppose compromis. Depuis `/srv/stacks/newgate`, en un seul bloc qui s'arrête à la première commande en échec (le `README.md` de la stack donne le même, avec le vrai dossier des secrets) :
 
 ```sh
-sudo docker compose stop collabora
-sudo docker compose run --rm admin office revoke
-sudo rm /srv/secrets/newgate-office-proof.pem
-sudo ./secrets.sh
-sudo docker compose up -d --force-recreate --wait core
-sudo docker compose up -d --force-recreate --wait collabora
+sudo docker compose stop collabora &&
+  sudo docker compose run --rm admin office revoke &&
+  sudo rm -f <secrets>/newgate-office-proof.pem &&
+  sudo ./secrets.sh &&
+  sudo docker compose up -d --force-recreate --wait core &&
+  sudo docker compose up -d --force-recreate --wait collabora
 ```
 
 1. L'éditeur s'arrête : plus aucun document ne s'ouvre ni ne s'enregistre. Ce qui a été tapé depuis le dernier enregistrement est perdu (section précédente) : c'est le prix de l'arrêt immédiat.
-2. Tous les jetons et verrous d'édition sont supprimés : un jeton volé ne vaut plus rien, et aucun fichier ne reste réservé. En cas d'échec, la commande nomme les tenants qui restent : la relancer.
+2. Tous les jetons et verrous d'édition sont supprimés : un jeton volé ne vaut plus rien, et aucun fichier ne reste réservé. En cas d'échec, la commande nomme les tenants qui restent.
 3. et 4. La clé de preuve est remplacée ; `secrets.sh` ne recrée que ce qui manque, les autres secrets sont inchangés (vérifié par la répétition).
 5. `core` est recréé : il oubliait sinon l'ancienne clé au bout d'une heure seulement, et l'acceptait d'ici là.
 6. L'éditeur repart, neuf (racine en lecture seule, tmpfs vides), avec la nouvelle clé.
+
+Si une commande échoue, le bloc s'arrête là : corriger la cause, puis relancer **tout** le bloc. Chaque commande peut être rejouée sans dommage (`rm -f`, `secrets.sh` ne recrée que ce qui manque).
 
 Après : l'ancien jeton est refusé (404), une demande signée avec l'ancienne clé aussi (500), et un document s'ouvre de nouveau ; c'est ce que la répétition vérifie, en jouant ces commandes telles qu'elles sont écrites dans le README de la stack. Les personnes rouvrent leurs documents ; ce qui a été enregistré avant reste dans les versions. Ensuite : trouver le document en cause, mettre l'image à jour si un correctif existe, et consigner l'incident.
 

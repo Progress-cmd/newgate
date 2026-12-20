@@ -16,12 +16,12 @@ Word, Excel et PowerPoint s’ouvrent dans NewGate avec Collabora (`newgate-coll
 Au moindre doute, par exemple après l’ouverture d’un document piégé, dans cet ordre, depuis ce dossier :
 
 ```sh
-sudo docker compose stop collabora
-sudo docker compose run --rm admin office revoke
-sudo rm {{secretsDir}}/newgate-office-proof.pem
-sudo ./secrets.sh
-sudo docker compose up -d --force-recreate --wait core
-sudo docker compose up -d --force-recreate --wait collabora
+sudo docker compose stop collabora &&
+  sudo docker compose run --rm admin office revoke &&
+  sudo rm -f {{secretsDir}}/newgate-office-proof.pem &&
+  sudo ./secrets.sh &&
+  sudo docker compose up -d --force-recreate --wait core &&
+  sudo docker compose up -d --force-recreate --wait collabora
 ```
 
 Les sessions d’édition sont coupées et la clé remplacée. Détail et suites : `docs/ops/instance.md` dans le dépôt NewGate.

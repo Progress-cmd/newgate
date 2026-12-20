@@ -40,11 +40,21 @@ export function incidentCommands(markdown: string): string[] {
     /^### Incident sur l’éditeur\n(?:(?!#{1,3} |```)[^\n]*\n)*```sh\n([\s\S]*?)```/m.exec(
       markdown,
     )?.[1];
-  const commands = (block ?? '')
+  const lines = (block ?? '')
     .split('\n')
     .map((line) => line.replace(/(^|\s+)#.*$/, '').trim())
     .filter((line) => line !== '');
-  if (commands.length === 0) throw new Error('section « Incident sur l’éditeur » sans commandes');
+  if (lines.length === 0) throw new Error('section « Incident sur l’éditeur » sans commandes');
+  // Chaînées par `&&` : la première commande en échec arrête la procédure.
+  const commands = lines.map((line, index) => {
+    const chained = line.endsWith('&&');
+    if (chained === (index === lines.length - 1)) {
+      throw new Error(
+        `incident sur l’éditeur : « ${line} » doit${chained ? ' ne pas' : ''} finir par &&`,
+      );
+    }
+    return line.replace(/\s*&&$/, '');
+  });
   return commands;
 }
 
