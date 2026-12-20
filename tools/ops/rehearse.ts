@@ -58,7 +58,7 @@ import {
   verifyTls,
   wildcardCertificate,
 } from './rehearsal/mail.ts';
-import { editorTargets, incidentCommands, wopiHeaders } from './rehearsal/office.ts';
+import { editorTargets, incidentCommands, textMismatch, wopiHeaders } from './rehearsal/office.ts';
 import {
   compareListings,
   CONTACTS,
@@ -959,10 +959,8 @@ async function typeAndSave(
 }
 
 async function expectText(client: EditorClient, expected: string): Promise<void> {
-  const text = await client.text();
-  if (text !== expected) {
-    throw new RehearsalError(`texte du document : « ${text} » au lieu de « ${expected} »`);
-  }
+  const mismatch = textMismatch(await client.text(), expected);
+  if (mismatch !== undefined) throw new RehearsalError(mismatch);
 }
 
 /**

@@ -17,6 +17,18 @@ export interface EditorSession {
   openTimeoutMs?: number;
 }
 
+/**
+ * Ce qu'on peut citer d'un message de l'éditeur dans une erreur : son préfixe (`status:`, …). La suite
+ * peut être le texte du document, et les erreurs finissent dans le résumé public de la CI.
+ */
+export const messagePrefix = (message: string): string => {
+  const colon = message.indexOf(':');
+  return (colon === -1 ? (message.split(/\s/, 1)[0] ?? '') : message.slice(0, colon + 1)).slice(
+    0,
+    60,
+  );
+};
+
 export interface EditorClient {
   send(message: string): void;
   /** Premier message reçu qui commence par `prefix` ; erreur si l'éditeur coupe, ou après le délai. */
@@ -75,8 +87,7 @@ export async function connectEditor(session: EditorSession): Promise<EditorClien
         await delay(50);
         continue;
       }
-      // Première ligne seulement : la suite peut être le contenu du document.
-      const last = received.slice(-5).map((message) => message.split('\n')[0]?.slice(0, 200));
+      const last = received.slice(-5).map(messagePrefix);
       throw new Error(
         `« ${prefix} » jamais reçu de l'éditeur (${closed ? 'connexion coupée' : 'délai dépassé'}) ; derniers messages : ${last.join(' | ')}`,
       );

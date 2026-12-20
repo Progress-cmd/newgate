@@ -55,4 +55,17 @@ describe('connectEditor', () => {
     );
     expect(Date.now() - started).toBeLessThan(5_000);
   });
+
+  it('names the last messages by their prefix only: the rest may be the text of the document', async () => {
+    const url = await fakeEditor([
+      'textselectioncontent: Texte secret du document',
+      'status: secret aussi',
+    ]);
+    const client = await connectEditor(session(url));
+    const error = await client.waitFor('jamais:', 500).catch((cause: unknown) => cause);
+    client.close();
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain('textselectioncontent: | status:');
+    expect((error as Error).message).not.toMatch(/secret/);
+  });
 });

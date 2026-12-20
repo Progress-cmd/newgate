@@ -3,7 +3,7 @@ import { createVerify, generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { editorTargets, incidentCommands, wopiHeaders } from './office.ts';
+import { editorTargets, incidentCommands, textMismatch, wopiHeaders } from './office.ts';
 
 const ROOT = join(import.meta.dirname, '..', '..', '..');
 const read = (...path: string[]) => readFileSync(join(ROOT, ...path), 'utf8');
@@ -83,5 +83,17 @@ describe('editorTargets', () => {
       ['newgate-postgres', 5432],
       ['10.0.0.2', 5432],
     ]);
+  });
+});
+
+describe('textMismatch', () => {
+  it('says nothing when the text is the expected one', () => {
+    expect(textMismatch('un deux trois', 'un deux trois')).toBeUndefined();
+  });
+
+  it('describes the difference without quoting the document', () => {
+    const message = textMismatch('un deux secret', 'un deux trois');
+    expect(message).toMatch(/14 caractères au lieu de 13/);
+    expect(message).not.toMatch(/secret|trois|deux/);
   });
 });

@@ -73,3 +73,16 @@ export const editorTargets = (services: readonly ProbedService[]): [string, numb
       port,
     ]),
   );
+
+/**
+ * Différence entre le texte lu dans l'éditeur et celui attendu, sans citer le document : les erreurs
+ * finissent dans le résumé public de la CI.
+ */
+export function textMismatch(actual: string, expected: string): string | undefined {
+  if (actual === expected) return undefined;
+  let common = 0;
+  while (common < Math.min(actual.length, expected.length) && actual[common] === expected[common]) {
+    common += 1;
+  }
+  return `texte du document différent de l’attendu : ${String(actual.length)} caractères au lieu de ${String(expected.length)}, ${String(common)} premiers identiques`;
+}
