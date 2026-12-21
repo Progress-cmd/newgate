@@ -26,6 +26,7 @@ import { CORE_MIGRATIONS } from '../modules.ts';
 import { bootstrapInstance } from './bootstrap.ts';
 import { AdminError, UsageError } from './errors.ts';
 import { DRIVE_USAGE, runDriveScan } from './drive-scan.ts';
+import { adminHealth } from './drive-health.ts';
 import { runEventsFailed } from './events.ts';
 import { createKeycloakAdmin } from './keycloak.ts';
 import { aliasPlan, parseMailAddressesInput, resolveMailUsers } from './mail-addresses.ts';
@@ -57,6 +58,7 @@ export const USAGE = `usage : admin <commande>
   ${DRIVE_USAGE}
   check-stalwart   Stalwart accepte un jeton dérivé (D-69) ; lancé dans le conteneur core
   events failed    list [--module <m>] [--limit <n>] | retry <id…>|--all --module <m> | discard <id…> --confirm ; file des échecs de l'outbox (D-91)
+  health           problèmes à signaler (file des échecs, analyses en attente) ; une ligne chacun, code 1 s'il y en a (D-91)
   mail-addresses   lit mail-addresses.json sur l'entrée standard, écrit le plan des alias et des plafonds (D-74, D-78)
   mail-dns         lit mail-addresses.json puis les zones de Stalwart, écrit les enregistrements DNS
   mail-suspend     --tenant <uuid> --user <uuid> ; coupe l'envoi et les clients (D-78) ; dans le conteneur core
@@ -409,6 +411,11 @@ const commands: Record<
       storage.close();
       await backup.end();
     }
+  },
+
+  async health(args, env, io) {
+    options(args, []);
+    return adminHealth(env, io);
   },
 
   async drive(args, env, io) {

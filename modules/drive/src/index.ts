@@ -30,6 +30,7 @@ export {
 } from './application/office.ts';
 export {
   ADMIN_RELEASER,
+  BACKFILL_BATCH,
   type AdminReleaseResult,
   createDriveScanAdmin,
   type DriveScanAdmin,

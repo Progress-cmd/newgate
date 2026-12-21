@@ -21,7 +21,18 @@ export type RescanTarget = { blobId: string } | { status: ScanStatus };
 /** Contenus remis en file à chaque transaction d'un rescan par statut. */
 const RESCAN_BATCH = 500;
 
+/** Contenus remis en file à chaque transaction du rattrapage (D-93). */
+export const BACKFILL_BATCH = 500;
+
 export interface DriveScanAdmin {
+  /**
+   * Rattrapage (D-93) : publie `drive.blob.rescan` pour chaque contenu `pending` jamais mis en file
+   * (`scan_queued_at` nul), contenus courants d'abord, puis versions, par lots de `BACKFILL_BATCH` transactions
+   * courtes. Chaque lot pose `scan_queued_at` dans la transaction qui publie : une reprise ne republie rien. Ne
+   * touche ni au statut ni à `scan_seq`. `afterBatch` (tests) est appelé après chaque lot validé. Rend le nombre
+   * de contenus mis en file.
+   */
+  backfill(tenantId: TenantId, hooks?: { afterBatch?: (queued: number) => void }): Promise<number>;
   /** Libère un `infected` ou un `unscannable` (sauf `too_large`) : seul chemin pour un infected (D-90). */
   release(tenantId: TenantId, blobId: string): Promise<AdminReleaseResult>;
   /**
@@ -48,6 +59,35 @@ export function createDriveScanAdmin(deps: { db: ModuleDatabase }): DriveScanAdm
           ? 'released'
           : 'changed';
       });
+    },
+
+    async backfill(tenantId, hooks) {
+      const id = parseTenantId(tenantId);
+      let total = 0;
+      for (;;) {
+        const queued = await db.withTenant(id, async (tx) => {
+          // Courant = cité par un fichier ; `for update skip locked` : deux rattrapages simultanés ne se marchent pas dessus.
+          const rows = await tx.execute<{ blobId: string; seq: string }>(sql`
+            update drive.blobs set scan_queued_at = now()
+             where blob_id in (
+               select b.blob_id from drive.blobs b
+                where b.scan_status = 'pending' and b.scan_queued_at is null
+                order by exists (select 1 from drive.nodes n
+                                  where n.tenant_id = b.tenant_id and n.blob_id = b.blob_id) desc,
+                         b.blob_id
+                limit ${BACKFILL_BATCH}
+                for update of b skip locked)
+            returning blob_id::text as "blobId", scan_seq::text as seq`);
+          for (const { blobId, seq } of rows.rows) {
+            const payload: BlobScan = { blobId, seq: Number(seq) };
+            await publishEvent(tx, DRIVE_MODULE, { type: BLOB_RESCAN, payload });
+          }
+          return rows.rows.length;
+        });
+        if (queued === 0) return total;
+        total += queued;
+        hooks?.afterBatch?.(queued);
+      }
     },
 
     async rescan(tenantId, target) {

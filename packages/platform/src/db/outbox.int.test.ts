@@ -174,6 +174,21 @@ describe('outbox', () => {
     await relay.ack(again.map((e) => e.id));
   });
 
+  it('sweeps every expired lease, even past one page of 1000', async () => {
+    await clear();
+    await mdb.env.superuser.query(
+      `insert into ob_a.outbox (tenant_id, type, payload, attempts, claimed_until)
+       select $1, 'ob_a.item.created', '{}', 1, now() - interval '1 minute' from generate_series(1, 2500)`,
+      [A],
+    );
+    await relay.claim(1, 30);
+    const { rows } = await mdb.env.superuser.query<{ n: number }>(
+      `select count(*)::int as n from ob_a.outbox where failed_at is null and claimed_until < now()`,
+    );
+    expect(rows[0]?.n).toBe(0);
+    await clear();
+  });
+
   it('relay cannot read anything else', async () => {
     for (const statement of [
       'select * from ob_a.items',
@@ -445,6 +460,32 @@ describe('outbox : événements différés, reprise espacée, file des échecs (
       await publish(A, 'ob_a.item.scanned');
       const claimed = await relay.claim(10, 30, { priorityTypes: ['ob_a.item.scanned'] });
       expect(claimed.map((e) => e.type)).toEqual(['ob_a.item.scanned', 'ob_a.item.rescanned']);
+      await clear();
+    });
+
+    it('takes priority events through a (type, id) index, not a sort of every eligible event', async () => {
+      const { rows: indexes } = await mdb.env.superuser.query<{ def: string }>(
+        `select pg_get_indexdef(indexrelid) as def from pg_index where indrelid = 'ob_a.outbox'::regclass`,
+      );
+      expect(indexes.some((i) => /\(type, id\)/.test(i.def))).toBe(true);
+    });
+
+    it('with thousands of rescans queued, a late priority event is still claimed first, then the rest in order', async () => {
+      await clear();
+      await mdb.env.superuser.query(
+        `insert into ob_a.outbox (tenant_id, type, payload)
+         select $1, 'ob_a.item.rescanned', '{}' from generate_series(1, 3000)`,
+        [A],
+      );
+      await publish(A, 'ob_a.item.scanned');
+      await publish(A, 'ob_a.item.scanned');
+      const claimed = await relay.claim(4, 30, { priorityTypes: ['ob_a.item.scanned'] });
+      expect(claimed.map((e) => e.type)).toEqual([
+        'ob_a.item.scanned',
+        'ob_a.item.scanned',
+        'ob_a.item.rescanned',
+        'ob_a.item.rescanned',
+      ]);
       await clear();
     });
   });

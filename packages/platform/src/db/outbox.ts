@@ -10,6 +10,8 @@ const MAX_DELAY_SECONDS = 365 * 86_400;
 const MAX_ERROR_NAME = 128;
 /** Tentatives avant la file des échecs : à la 10e, l'événement n'est plus réclamé (D-91). */
 export const MAX_ATTEMPTS = 10;
+/** Baux expirés traités par page du balayage. */
+const SWEEP_PAGE = 1000;
 
 /** Délai avant la reprise après la `attempts`-ième tentative : 1, 2, 4… minutes, au plus une heure (D-91). */
 export function retryDelaySeconds(attempts: number): number {
@@ -191,29 +193,58 @@ export function createOutboxRelay(opts: {
    * part dans la file des échecs, sinon la reprise est espacée comme après un échec capté.
    */
   async function sweepExpiredLeases(): Promise<void> {
-    const { rows } = await pool.query<{ id: string; attempts: number }>(
-      `select id, attempts from ${table}
-        where failed_at is null and claimed_until < now() limit 1000`,
+    // Une page à la fois, tant qu'elle est pleine : un arriéré de plus de 1000 baux expirés est repris en entier.
+    for (;;) {
+      const { rows } = await pool.query<{ id: string; attempts: number }>(
+        `select id, attempts from ${table}
+          where failed_at is null and claimed_until < now() limit ${String(SWEEP_PAGE)}`,
+      );
+      if (rows.length === 0) return;
+      const dead = rows.filter((r) => r.attempts >= MAX_ATTEMPTS).map((r) => r.id);
+      const alive = rows.filter((r) => r.attempts < MAX_ATTEMPTS);
+      if (dead.length > 0) {
+        await pool.query(
+          `update ${table} set failed_at = now(), last_error = $2, claimed_until = null
+            where id = any($1::uuid[]) and failed_at is null and claimed_until < now()`,
+          [dead, LEASE_EXPIRED],
+        );
+      }
+      if (alive.length > 0) {
+        await pool.query(
+          `update ${table} o
+              set available_at = now() + make_interval(secs => v.delay), claimed_until = null
+             from unnest($1::uuid[], $2::int[]) as v(id, delay)
+            where o.id = v.id and o.failed_at is null and o.claimed_until < now()`,
+          [alive.map((r) => r.id), alive.map((r) => retryDelaySeconds(r.attempts))],
+        );
+      }
+      if (rows.length < SWEEP_PAGE) return;
+    }
+  }
+
+  /** Réclame jusqu'à `limit` événements ; `priorityOnly` : seulement les types prioritaires, sinon seulement les autres. */
+  async function claimWhere(
+    limit: number,
+    leaseSeconds: number,
+    filter: ClaimFilter | undefined,
+    priorityOnly: boolean,
+  ): Promise<OutboxRow[]> {
+    const priority = filter?.priorityTypes ?? [];
+    const { rows } = await pool.query<OutboxRow>(
+      `update ${table} o
+          set claimed_until = now() + make_interval(secs => $2), attempts = o.attempts + 1
+        where o.id in (select id from ${table}
+                        where failed_at is null and available_at <= now()
+                          and (claimed_until is null or claimed_until < now())
+                          and ($3::text[] is null or type = any($3))
+                          and ($4::text[] is null or not (type = any($4)))
+                          and ${priorityOnly ? 'type = any($5::text[])' : 'not (type = any($5::text[]))'}
+                        order by id limit $1
+                        for update skip locked)
+        returning o.id, o.tenant_id, o.type, o.payload, o.created_at, o.attempts`,
+      [limit, leaseSeconds, filter?.types ?? null, filter?.excludeTypes ?? null, priority],
     );
-    if (rows.length === 0) return;
-    const dead = rows.filter((r) => r.attempts >= MAX_ATTEMPTS).map((r) => r.id);
-    const alive = rows.filter((r) => r.attempts < MAX_ATTEMPTS);
-    if (dead.length > 0) {
-      await pool.query(
-        `update ${table} set failed_at = now(), last_error = $2, claimed_until = null
-          where id = any($1::uuid[]) and failed_at is null and claimed_until < now()`,
-        [dead, LEASE_EXPIRED],
-      );
-    }
-    if (alive.length > 0) {
-      await pool.query(
-        `update ${table} o
-            set available_at = now() + make_interval(secs => v.delay), claimed_until = null
-           from unnest($1::uuid[], $2::int[]) as v(id, delay)
-          where o.id = v.id and o.failed_at is null and o.claimed_until < now()`,
-        [alive.map((r) => r.id), alive.map((r) => retryDelaySeconds(r.attempts))],
-      );
-    }
+    return rows.sort((a, b) => a.id.localeCompare(b.id));
   }
 
   return {
@@ -222,30 +253,23 @@ export function createOutboxRelay(opts: {
       if (!Number.isInteger(leaseSeconds) || leaseSeconds < 1) throw new RangeError('leaseSeconds');
       const priority = filter?.priorityTypes ?? [];
       await sweepExpiredLeases();
-      const { rows } = await pool.query<OutboxRow>(
-        `update ${table} o
-            set claimed_until = now() + make_interval(secs => $2), attempts = o.attempts + 1
-          where o.id in (select id from ${table}
-                          where failed_at is null and available_at <= now()
-                            and (claimed_until is null or claimed_until < now())
-                            and ($3::text[] is null or type = any($3))
-                            and ($4::text[] is null or not (type = any($4)))
-                          order by (type = any($5::text[])) desc, id limit $1
-                          for update skip locked)
-          returning o.id, o.tenant_id, o.type, o.payload, o.created_at, o.attempts`,
-        [limit, leaseSeconds, filter?.types ?? null, filter?.excludeTypes ?? null, priority],
-      );
-      const rank = (type: string): number => (priority.includes(type) ? 0 : 1);
-      return rows
-        .sort((a, b) => rank(a.type) - rank(b.type) || a.id.localeCompare(b.id))
-        .map((r) => ({
-          id: r.id,
-          tenantId: r.tenant_id,
-          type: r.type,
-          payload: r.payload,
-          createdAt: r.created_at.toISOString(),
-          attempts: r.attempts,
-        }));
+      // Deux requêtes plutôt qu'un tri sur « type prioritaire d'abord » : ce tri lit tous les événements livrables
+      // (un rattrapage en compte des dizaines de milliers). Les prioritaires passent par l'index (type, id), le reste
+      // par l'ordre de la clé primaire, qui s'arrête au premier lot.
+      const claimed: OutboxRow[] = [];
+      if (priority.length > 0)
+        claimed.push(...(await claimWhere(limit, leaseSeconds, filter, true)));
+      if (claimed.length < limit) {
+        claimed.push(...(await claimWhere(limit - claimed.length, leaseSeconds, filter, false)));
+      }
+      return claimed.map((r) => ({
+        id: r.id,
+        tenantId: r.tenant_id,
+        type: r.type,
+        payload: r.payload,
+        createdAt: r.created_at.toISOString(),
+        attempts: r.attempts,
+      }));
     },
     async ack(ids) {
       if (ids.length === 0) return;

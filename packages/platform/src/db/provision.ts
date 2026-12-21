@@ -155,6 +155,10 @@ async function createOutbox(
   await client.query(
     `create index if not exists outbox_available_idx on ${outbox} (available_at, id) where failed_at is null`,
   );
+  // Réclamation des types prioritaires d'une voie (D-89) sans trier tout l'arriéré : voir `claim`.
+  await client.query(
+    `create index if not exists outbox_type_idx on ${outbox} (type, id) where failed_at is null`,
+  );
   const policies = await client.query<{ polname: string }>(
     `select polname from pg_policy where polrelid = $1::regclass`,
     [`${schemaName}.outbox`],

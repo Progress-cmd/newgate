@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import pg from 'pg';
+import { ensureAdminSchema } from './data-migrations.ts';
 import { moduleSchema } from './identifiers.ts';
 import { databaseInvariantViolations } from './invariants.ts';
 import { lintMigration, MigrationLintError } from './migration-lint.ts';
@@ -82,8 +83,7 @@ export async function migrateModule(
         );
       }
       // L'historique vit dans un schéma réservé à l'administration : aucun rôle de module n'y a accès.
-      await client.query('create schema if not exists newgate_admin');
-      await client.query('revoke all on schema newgate_admin from public');
+      await ensureAdminSchema(client);
       await client.query(
         `create table if not exists newgate_admin.migrations (
            module text not null,
