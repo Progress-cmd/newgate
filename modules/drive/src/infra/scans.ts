@@ -55,13 +55,14 @@ export type ScanSummary = {
 export async function scansOfNodes(
   tx: TenantDb,
   nodeIds: readonly string[],
-): Promise<Map<string, ScanSummary>> {
-  const found = new Map<string, ScanSummary>();
+): Promise<Map<string, ScanSummary & { depositorId: string | null }>> {
+  const found = new Map<string, ScanSummary & { depositorId: string | null }>();
   if (nodeIds.length === 0) return found;
   // Un seul paramètre (tableau) : une page de 200 éléments, mais aucune raison de multiplier les paramètres.
-  const result = await tx.execute<ScanSummary & { nodeId: string }>(sql`
+  const result = await tx.execute<ScanSummary & { nodeId: string; depositorId: string | null }>(sql`
     select n.node_id::text as "nodeId", b.scan_status as status, b.scan_reason as reason,
-           b.scan_signature as signature, b.released_at is not null as released
+           b.scan_signature as signature, b.released_at is not null as released,
+           b.created_by::text as "depositorId"
       from drive.nodes n
       join drive.blobs b on b.tenant_id = n.tenant_id and b.blob_id = n.blob_id
      where n.node_id = any(${`{${nodeIds.join(',')}}`}::uuid[])`);

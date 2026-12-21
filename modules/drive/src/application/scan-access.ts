@@ -6,6 +6,16 @@ import { type ContentUse, scanAccess } from '../domain/scan.ts';
 import { scanStateOf } from '../infra/scans.ts';
 
 /**
+ * L'acteur est-il le déposant du contenu ? Le déposant est `blobs.created_by` ; pour un contenu d'avant la 1.3
+ * (nul), le propriétaire du fichier. Règle unique, aussi pour `scan.mine` côté client.
+ */
+export const isDepositor = (
+  depositorId: string | null,
+  fileOwnerId: string,
+  actorId: string,
+): boolean => actorId === (depositorId ?? fileOwnerId);
+
+/**
  * Le refus de ce contenu pour cet usage, ou null s'il est permis. `NotFoundError` si le contenu n'existe pas.
  *
  * Le déposant est `blobs.created_by` ; pour un contenu d'avant la 1.3 (nul), le propriétaire du fichier. Le contenu
@@ -19,8 +29,11 @@ export async function scanRefusal(
 ): Promise<ScanBlockedError | null> {
   const state = await scanStateOf(tx, content.blobId);
   if (state === null) throw new NotFoundError();
-  const depositor = state.depositorId ?? content.fileOwnerId;
-  const verdict = scanAccess(state.scan, use, actorId === depositor);
+  const verdict = scanAccess(
+    state.scan,
+    use,
+    isDepositor(state.depositorId, content.fileOwnerId, actorId),
+  );
   return verdict.ok ? null : new ScanBlockedError(verdict.refusal, state.scan.reason);
 }
 

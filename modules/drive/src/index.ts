@@ -16,6 +16,7 @@ export {
   TICKET_TTL_SECONDS,
 } from './application/drive.ts';
 export type { ScanSummary } from './infra/scans.ts';
+export type { ScanView } from './application/drive.ts';
 export { DRIVE_MODULE, type DriveActor, type DriveDeps } from './application/access.ts';
 export {
   createOfficeModule,

@@ -32,6 +32,8 @@ const scan = z.object({
   reason: z.enum(['encrypted', 'bomb', 'limits', 'too_large']).nullable(),
   signature: z.string().nullable(),
   released: z.boolean(),
+  /** L'acteur est le déposant de ce contenu (D-90) : il décide de ce que l'interface propose. */
+  mine: z.boolean(),
 });
 const node = z.object({
   nodeId: z.uuid(),

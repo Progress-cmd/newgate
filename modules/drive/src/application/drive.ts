@@ -23,6 +23,9 @@ import * as repo from '../infra/repository.ts';
 import * as scans from '../infra/scans.ts';
 import type { NodeKind, NodeRow } from '../infra/repository.ts';
 import type { ScanSummary } from '../infra/scans.ts';
+
+/** Analyse d'un contenu telle que l'acteur la voit : `mine` dit s'il en est le déposant (D-90). */
+export type ScanView = ScanSummary & { mine: boolean };
 import { blobKey } from '../infra/s3/blob-storage.ts';
 import * as tickets from '../infra/tickets.ts';
 import * as uploads from '../infra/uploads.ts';
@@ -37,7 +40,7 @@ import {
   tenantOfSecret,
   uuid,
 } from './access.ts';
-import { requireScanAccess, scanRefusal } from './scan-access.ts';
+import { isDepositor, requireScanAccess, scanRefusal } from './scan-access.ts';
 
 export interface DriveNode {
   nodeId: string;
@@ -49,7 +52,7 @@ export interface DriveNode {
   updatedAt: string;
   trashedAt: string | null;
   /** Analyse du contenu courant d'un fichier (D-89, D-90) ; nul pour un dossier. */
-  scan: ScanSummary | null;
+  scan: ScanView | null;
 }
 
 export interface DriveNodeWithPath extends DriveNode {
@@ -65,7 +68,7 @@ export interface DriveVersion {
   /** Date à laquelle ce contenu est devenu courant. */
   at: string;
   /** Analyse de ce contenu : le statut est porté par le contenu, donc par la version. */
-  scan: ScanSummary;
+  scan: ScanView;
 }
 
 export interface DrivePage {
@@ -251,7 +254,7 @@ function decodeCursor<T>(schema: z.ZodType<T>, cursor: string | undefined): T | 
   return schema.parse(value);
 }
 
-const toNode = (r: NodeRow, scan: ScanSummary | null = null): DriveNode => ({
+const toNode = (r: NodeRow, scan: ScanView | null = null): DriveNode => ({
   nodeId: r.nodeId,
   kind: r.kind,
   parentId: r.parentId,
@@ -264,16 +267,25 @@ const toNode = (r: NodeRow, scan: ScanSummary | null = null): DriveNode => ({
 });
 
 /** Les nœuds, avec l'analyse du contenu courant des fichiers (une requête pour tous). */
-async function toNodes(tx: TenantDb, rows: readonly NodeRow[]): Promise<DriveNode[]> {
+async function toNodes(
+  tx: TenantDb,
+  rows: readonly NodeRow[],
+  actorId: string,
+): Promise<DriveNode[]> {
   const found = await scans.scansOfNodes(
     tx,
     rows.filter((r) => r.kind === 'file').map((r) => r.nodeId),
   );
-  return rows.map((r) => toNode(r, found.get(r.nodeId) ?? null));
+  return rows.map((r) => {
+    const content = found.get(r.nodeId);
+    if (content === undefined) return toNode(r);
+    const { depositorId, ...summary } = content;
+    return toNode(r, { ...summary, mine: isDepositor(depositorId, r.ownerId, actorId) });
+  });
 }
 
-async function toOneNode(tx: TenantDb, row: NodeRow): Promise<DriveNode> {
-  const [node] = await toNodes(tx, [row]);
+async function toOneNode(tx: TenantDb, row: NodeRow, actorId: string): Promise<DriveNode> {
+  const [node] = await toNodes(tx, [row], actorId);
   if (node === undefined) throw new Error('nœud sans résultat');
   return node;
 }
@@ -351,7 +363,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           .slice(1)
           .reverse()
           .map((n) => ({ nodeId: n.nodeId, name: n.name }));
-        return { ...(await toOneNode(tx, head(c))), path };
+        return { ...(await toOneNode(tx, head(c), a.userId)), path };
       });
     },
 
@@ -370,7 +382,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           rows.length > limit && last !== undefined
             ? encodeCursor([last.kind === 'file', last.nameKey, last.nodeId])
             : null;
-        return { items: await toNodes(tx, items), next };
+        return { items: await toNodes(tx, items, a.userId), next };
       });
     },
 
@@ -455,7 +467,11 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         const name = next?.name ?? node.name;
         const nameKey = next?.key ?? node.nameKey;
         await freeChild(tx, parent.nodeId, nameKey, node.nodeId);
-        return toOneNode(tx, await repo.placeNode(tx, node.nodeId, { parent, name, nameKey }));
+        return toOneNode(
+          tx,
+          await repo.placeNode(tx, node.nodeId, { parent, name, nameKey }),
+          a.userId,
+        );
       });
     },
 
@@ -485,7 +501,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           rows.length > limit && last?.trashedAt != null
             ? encodeCursor([last.trashedAt.toISOString(), last.nodeId])
             : null;
-        return { items: await toNodes(tx, items), next };
+        return { items: await toNodes(tx, items, a.userId), next };
       });
     },
 
@@ -511,6 +527,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
             return toOneNode(
               tx,
               await repo.placeNode(tx, node.nodeId, { parent, name, nameKey: key }),
+              a.userId,
             );
           }
         }
@@ -610,7 +627,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
             sizeBytes: stored.bytes,
             authorId: a.userId,
           });
-          return toOneNode(tx, node);
+          return toOneNode(tx, node, a.userId);
         });
       } catch (error) {
         await abandon(id, uploadId, session.blobId);
@@ -645,7 +662,11 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         const node = head(await authorize(tx, id, a, nodeId, 'viewer'));
         if (node.kind !== 'file') throw new NotFoundError();
         const rows = await versions.listVersions(tx, node.nodeId);
-        return rows.map((r) => ({ ...r, at: r.at.toISOString() }));
+        return rows.map(({ depositorId, ...r }) => ({
+          ...r,
+          at: r.at.toISOString(),
+          scan: { ...r.scan, mine: isDepositor(depositorId, node.ownerId, a.userId) },
+        }));
       });
     },
 
@@ -675,7 +696,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           );
           await discardLater(tx, orphanBlobIds);
         }
-        return toOneNode(tx, head(await repo.chain(tx, node.nodeId)));
+        return toOneNode(tx, head(await repo.chain(tx, node.nodeId)), a.userId);
       });
     },
 
@@ -727,7 +748,10 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           // Un verdict est tombé entre la lecture et l'écriture : l'appelant relit l'état.
           throw new NotReleasableError();
         }
-        return { node: await toOneNode(tx, head(await repo.chain(tx, node.nodeId))), blobId };
+        return {
+          node: await toOneNode(tx, head(await repo.chain(tx, node.nodeId)), a.userId),
+          blobId,
+        };
       });
     },
 

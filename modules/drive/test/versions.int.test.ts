@@ -229,7 +229,13 @@ describe('drive versions (model)', () => {
       [nodeId],
     );
     const legacy = { sizeBytes: 10, authorId: actor.userId, at: '2026-01-02T03:04:05.000Z' };
-    const pending = { status: 'pending', reason: null, signature: null, released: false };
+    const pending = {
+      status: 'pending',
+      reason: null,
+      signature: null,
+      released: false,
+      mine: true,
+    };
     expect(await f.drive.listVersions(t, actor, nodeId)).toEqual([
       { versionId: null, ...legacy, scan: pending },
     ]);

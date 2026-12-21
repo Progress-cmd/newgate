@@ -245,14 +245,62 @@ describe('versions', () => {
     const v = await withVersion(ENCRYPTED);
     const list = await f.drive.listVersions(v.t, v.actor, v.nodeId);
     expect(list.map((x) => x.scan)).toEqual([
-      { status: 'clean', reason: null, signature: null, released: false },
-      { status: 'unscannable', reason: 'encrypted', signature: null, released: false },
+      { status: 'clean', reason: null, signature: null, released: false, mine: true },
+      { status: 'unscannable', reason: 'encrypted', signature: null, released: false, mine: true },
     ]);
     const root = (await f.drive.getRoot(v.t, v.actor)).nodeId;
     const page = await f.drive.listChildren(v.t, v.actor, root, { limit: 10 });
     expect(page.items.every((n) => n.scan !== null)).toBe(true);
     const folder = await f.drive.createFolder(v.t, v.actor, root, 'dossier');
     expect(folder.scan).toBeNull();
+  });
+});
+
+describe('scan.mine : le client sait s’il est le déposant', () => {
+  it('vrai pour le déposant, faux pour un autre membre, sur les nœuds et sur les versions', async () => {
+    const { t, actor: alice, root } = await f.tenant();
+    const carol: DriveActor = { userId: newId() };
+    await f.authz.writeRelations(t, [
+      {
+        object: { type: 'drive_node', id: root },
+        relation: 'editor',
+        subject: { type: 'user', id: carol.userId },
+      },
+    ]);
+    const node = await uploadFile(f.drive, t, carol, root, 'carol.bin', randomBytes(30));
+    expect((await f.drive.getNode(t, carol, node.nodeId)).scan?.mine).toBe(true);
+    expect((await f.drive.getNode(t, alice, node.nodeId)).scan?.mine).toBe(false);
+    const forCarol = await f.drive.listChildren(t, carol, root, { limit: 10 });
+    const forAlice = await f.drive.listChildren(t, alice, root, { limit: 10 });
+    expect(forCarol.items.find((n) => n.nodeId === node.nodeId)?.scan?.mine).toBe(true);
+    expect(forAlice.items.find((n) => n.nodeId === node.nodeId)?.scan?.mine).toBe(false);
+    expect((await f.drive.listVersions(t, carol, node.nodeId)).map((v) => v.scan.mine)).toEqual([
+      true,
+    ]);
+    expect((await f.drive.listVersions(t, alice, node.nodeId)).map((v) => v.scan.mine)).toEqual([
+      false,
+    ]);
+  });
+
+  it('repli : sans déposant connu (contenu d’avant la 1.3), c’est le propriétaire du fichier', async () => {
+    const { t, actor: alice, root } = await f.tenant();
+    const node = await uploadFile(f.drive, t, alice, root, 'ancien.bin', randomBytes(30));
+    await q('update drive.blobs set created_by = null where tenant_id = $1 and blob_id = $2', [
+      t,
+      await blobIdOf(f, t, node.nodeId),
+    ]);
+    const bob: DriveActor = { userId: newId() };
+    await f.authz.writeRelations(t, [
+      {
+        object: { type: 'drive_node', id: root },
+        relation: 'viewer',
+        subject: { type: 'user', id: bob.userId },
+      },
+    ]);
+    expect((await f.drive.getNode(t, alice, node.nodeId)).scan?.mine).toBe(true);
+    expect((await f.drive.getNode(t, bob, node.nodeId)).scan?.mine).toBe(false);
+    expect((await f.drive.listVersions(t, alice, node.nodeId))[0]?.scan.mine).toBe(true);
+    expect((await f.drive.listVersions(t, bob, node.nodeId))[0]?.scan.mine).toBe(false);
   });
 });
 

@@ -15,6 +15,8 @@ export interface VersionRow {
   authorId: string;
   at: Date;
   /** Analyse du contenu de cette version. */
+  /** Déposant du contenu (`created_by`), nul pour un contenu d'avant la 1.3. */
+  depositorId: string | null;
   scan: ScanSummary;
 }
 
@@ -29,10 +31,11 @@ export async function listVersions(tx: TenantDb, nodeId: string): Promise<Versio
     reason: ScanSummary['reason'];
     signature: string | null;
     released: boolean;
+    depositorId: string | null;
   }>(sql`
     select v.version_id as "versionId", v.size_bytes::text as "sizeBytes", v.author_id as "authorId", v.at,
            b.scan_status as status, b.scan_reason as reason, b.scan_signature as signature,
-           b.released_at is not null as released
+           b.released_at is not null as released, b.created_by::text as "depositorId"
       from (
         select null::uuid as version_id, tenant_id, blob_id, size_bytes,
                coalesce(content_author_id, owner_id) as author_id,
