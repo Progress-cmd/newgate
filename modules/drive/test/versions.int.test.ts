@@ -391,9 +391,9 @@ describe('download ticket while the content changes', () => {
             await client.query('commit');
           })(),
         ]);
-        if (save?.status === 'rejected') await client.query('rollback');
+        if (save.status === 'rejected') await client.query('rollback');
         client.release();
-        return { request: await settled, save: save as PromiseSettledResult<void> };
+        return { request: await settled, save };
       },
     };
   }
@@ -434,7 +434,7 @@ describe('download ticket while the content changes', () => {
     // Un interblocage (40P01) tuerait l'une des deux : l'enregistrement doit passer.
     expect(result.save).toEqual({ status: 'fulfilled', value: undefined });
     expect(result.request.status).toBe('rejected');
-    const { reason } = result.request as PromiseRejectedResult;
+    const reason: unknown = (result.request as PromiseRejectedResult).reason;
     expect(String(reason)).not.toMatch(/40P01/);
     expect(reason).toBeInstanceOf(NotFoundError);
   });
