@@ -206,3 +206,5 @@ Après : l'ancien jeton est refusé (404), une demande signée avec l'ancienne c
 ## Mise à jour et retour arrière
 
 README de la stack : nouveau rendu pour le nouveau commit, sauvegarde juste avant, `sudo ./deploy.sh`. Les migrations ne reviennent pas en arrière : après une migration, le retour arrière passe par la restauration.
+
+**Première mise à jour après la phase 2.3** : les journaux Docker de chaque service sont désormais bornés (`json-file`, 3 fichiers de 10 Mo). Ce changement touche tous les services : le premier `deploy.sh` après cette version **recrée tous les conteneurs**, Postgres, Keycloak et Stalwart compris, et non les seuls dont l'image change. Coupure de quelques minutes à prévoir, documents fermés avant (section 7) ; les anciens journaux des conteneurs disparaissent avec eux.
