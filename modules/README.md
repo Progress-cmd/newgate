@@ -44,7 +44,7 @@ modules/<nom>/
 ## Créer un module
 
 1. Copier la structure de `modules/tenancy` (`package.json` nommé `@newgate/module-<nom>`, `tsconfig.json`, `vitest.config.ts`) et déclarer sa couche dans `tools/boundaries/layers.ts`.
-2. Migrations SQL dans `src/migrations/NNNN_nom.sql`, exécutées dans le schéma du module. Chaque table portant `tenant_id` reçoit la politique canonique : texte de `tenantIsolationSql('<schéma>.<table>')`. Pas de `grant`, de `security definer` ni de transaction : le contrôle des migrations les refuse.
+2. Migrations SQL dans `src/migrations/NNNN_nom.sql`, exécutées dans le schéma du module. Chaque table portant `tenant_id` reçoit la politique canonique : texte de `tenantIsolationSql('<schéma>.<table>')`. Pas de `grant`, de `security definer` ni de transaction : le contrôle des migrations les refuse. Les seuls droits par colonne d'un rôle d'analyse `ngw_<module>` (D-89) sont ceux de la liste blanche `packages/platform/src/db/scan-grants.ts`, posés par `migrateModule` après les migrations ; tout autre droit de `ngw_*` est refusé.
 3. `index.ts` exporte une fabrique `create<Nom>Module(deps)` (dépendances injectées : `ModuleDatabase`, API des modules inférieurs), les types, les erreurs métier et `<NOM>_MIGRATIONS_DIR`.
 4. Chaque cas d'usage ouvre sa propre transaction `withTenant` ; les événements partent par `publishEvent(tx, '<nom>', …)`, avec des identifiants seulement.
 5. Tests d'intégration avec `startModuleTestDatabase` (`@newgate/platform/testing`) : au moins un test d'accès depuis un autre tenant (« introuvable ») et `assertRlsCoverage`.

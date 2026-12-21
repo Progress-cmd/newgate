@@ -5,7 +5,7 @@ import pg from 'pg';
 import { bootstrapDatabase } from './db/bootstrap.ts';
 import { migrateModule } from './db/migrate.ts';
 import { createModuleDatabase, type ModuleDatabase } from './db/module-database.ts';
-import { moduleRole, relayRole } from './db/identifiers.ts';
+import { moduleRole, relayRole, scanRole } from './db/identifiers.ts';
 import { createOutboxRelay, type OutboxRelay } from './db/outbox.ts';
 import { provisionModule } from './db/provision.ts';
 
@@ -50,6 +50,8 @@ export interface ModuleTestDatabase {
   open(module: string): ModuleDatabase;
   /** Relais de l'outbox du module, avec son rôle ngr_<module> (fermé par close()). */
   openRelay(module: string): OutboxRelay;
+  /** Connexion du rôle d'analyse `ngw_<module>` (D-89), fermée par close(). */
+  openScan(module: string): pg.Pool;
   close(): Promise<void>;
 }
 
@@ -65,6 +67,7 @@ export async function startModuleTestDatabase(opts: {
   const env = await startBootstrappedPostgres();
   const opened = new Map<string, ModuleDatabase>();
   const relays: OutboxRelay[] = [];
+  const scanners: pg.Pool[] = [];
   try {
     for (const { module, migrationsDir } of opts.modules) {
       await provisionModule(env.owner, {
@@ -106,7 +109,17 @@ export async function startModuleTestDatabase(opts: {
       relays.push(relay);
       return relay;
     },
+    openScan(module) {
+      if (!known.has(module)) throw new Error(`module ${module} non préparé (unknown)`);
+      const pool = new pg.Pool({
+        connectionString: env.db.urlFor(scanRole(module), scanPassword(module)),
+        max: 2,
+      });
+      scanners.push(pool);
+      return pool;
+    },
     close: async () => {
+      for (const pool of scanners) await pool.end();
       for (const relay of relays) await relay.close();
       for (const db of opened.values()) await db.close();
       await env.close();

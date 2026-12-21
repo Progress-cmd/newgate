@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { allowedScanPrivileges } from './scan-grants.ts';
 
 /**
  * Forme normalisée (pg_get_expr, PostgreSQL 18) de TENANT_PREDICATE (rls.ts). Si une version de PostgreSQL la
@@ -61,7 +62,7 @@ export async function databaseInvariantViolations(client: pg.ClientBase): Promis
     union all
     -- Privilèges des rôles de module (ng_*, ngr_*, ngw_*) : exactement ceux que donne provisionModule, dans leur
     -- propre schéma (D-26, D-31, D-89). Un GRANT passé en SQL dynamique n'élargit donc ni un module, ni son relais,
-    -- ni son rôle d'analyse (aucun droit sur les tables : leurs droits par colonne viendront avec leur migration).
+    -- ni son rôle d'analyse (aucun droit sur les tables ; par colonne, seulement la liste blanche de scan-grants.ts).
     select 'privilege: ' || g.rolname || ' ' || a.privilege_type || ' ' || n.nspname || '.' || c.relname
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
       cross join lateral aclexplode(c.relacl) a
@@ -87,6 +88,9 @@ export async function databaseInvariantViolations(client: pg.ClientBase): Promis
        and not (g.rolname = 'ngr_' || n.nspname and c.relname = 'outbox'
                 and att.attname in ('claimed_until', 'attempts', 'available_at', 'failed_at', 'last_error')
                 and a.privilege_type = 'UPDATE')
+       -- Rôle d'analyse (D-89) : les seules colonnes de la liste blanche, dans son propre schéma.
+       and not (g.rolname = 'ngw_' || n.nspname
+                and n.nspname || '.' || c.relname || '.' || att.attname || ':' || a.privilege_type = any ($2::text[]))
     union all
     select 'privilege: ' || g.rolname || ' ' || a.privilege_type || ' schema ' || n.nspname
       from pg_namespace n
@@ -110,7 +114,7 @@ export async function databaseInvariantViolations(client: pg.ClientBase): Promis
      where d.datname = current_database() and g.rolname ~ '^ng[rw]?_'
     order by 1
     `,
-    [CANONICAL_TENANT_QUAL],
+    [CANONICAL_TENANT_QUAL, allowedScanPrivileges()],
   );
   return rows.map((r) => r.violation);
 }

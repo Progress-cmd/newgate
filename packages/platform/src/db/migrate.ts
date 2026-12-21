@@ -5,6 +5,7 @@ import pg from 'pg';
 import { moduleSchema } from './identifiers.ts';
 import { databaseInvariantViolations } from './invariants.ts';
 import { lintMigration, MigrationLintError } from './migration-lint.ts';
+import { applyScanGrants } from './scan-grants.ts';
 
 const { escapeIdentifier } = pg;
 const MIGRATION_FILE = /^\d{4}_[a-z0-9_]+\.sql$/;
@@ -119,6 +120,15 @@ export async function migrateModule(
       });
       if (ran) applied.push(file);
     }
+    // Droits du rôle d'analyse (D-89), après toutes les migrations : une migration ne peut pas les accorder.
+    // À chaque appel, pour qu'un rôle créé après coup les reçoive aussi.
+    await inTransaction(client, async () => {
+      await client.query(LOCK, lockArgs);
+      await applyScanGrants(client, opts.module);
+      const violations = await databaseInvariantViolations(client);
+      if (violations.length > 0)
+        throw new MigrationInvariantError("(droits d'analyse)", violations);
+    });
     return { applied };
   } finally {
     client.release();

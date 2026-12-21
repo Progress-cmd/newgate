@@ -15,13 +15,13 @@ import { z } from 'zod';
 import { NameTakenError, NotFoundError } from '../domain/errors.ts';
 import { effectiveMaxFileBytes, quotaLimitBytes } from '../domain/quota.ts';
 import { MAX_DEPTH } from '../domain/tree.ts';
-import { BLOBS_DISCARDED, DISCARD_BATCH, DISCARD_DELAY_SECONDS } from '../events.ts';
+import { BLOBS_DISCARDED, DISCARD_BATCH, DISCARD_DELAY_SECONDS, DRIVE_MODULE } from '../events.ts';
 import * as repo from '../infra/repository.ts';
 import type { NodeRow } from '../infra/repository.ts';
 import { blobKey, type BlobStorage } from '../infra/s3/blob-storage.ts';
 import * as uploads from '../infra/uploads.ts';
 
-export const DRIVE_MODULE = 'drive';
+export { DRIVE_MODULE };
 
 /** L'utilisateur qui agit, résolu par l'appelant (identity.ensureUser). */
 export interface DriveActor {

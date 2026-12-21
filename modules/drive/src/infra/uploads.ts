@@ -2,6 +2,8 @@
 // transaction withTenant.
 import type { TenantDb, TenantId } from '@newgate/platform';
 import { sql } from 'drizzle-orm';
+import type { BlobOrigin } from '../domain/scan.ts';
+import { announceStored } from './scans.ts';
 
 export interface UploadRow {
   uploadId: string;
@@ -181,9 +183,20 @@ export async function deleteUpload(tx: TenantDb, uploadId: string): Promise<Uplo
 export async function insertBlob(
   tx: TenantDb,
   tenantId: TenantId,
-  blob: { blobId: string; sizeBytes: number; sha256: Buffer },
+  blob: {
+    blobId: string;
+    sizeBytes: number;
+    sha256: Buffer;
+    origin: BlobOrigin;
+    /** Déposant : l'acteur qui crée le contenu (D-90). */
+    createdBy: string | null;
+  },
 ): Promise<void> {
+  // Le contenu naît `pending` (valeur par défaut) et entre dans la file d'analyse dans la même transaction :
+  // aucun instant où il existe sans statut ni événement (D-89).
   await tx.execute(sql`
-    insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256)
-    values (${tenantId}, ${blob.blobId}, ${blob.sizeBytes}, ${blob.sha256})`);
+    insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256, origin, created_by, scan_queued_at)
+    values (${tenantId}, ${blob.blobId}, ${blob.sizeBytes}, ${blob.sha256}, ${blob.origin},
+            ${blob.createdBy}::uuid, now())`);
+  await announceStored(tx, blob.blobId);
 }

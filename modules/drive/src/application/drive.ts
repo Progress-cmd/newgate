@@ -15,6 +15,7 @@ import {
 } from '../domain/errors.ts';
 import { normalizeName, withCopySuffix } from '../domain/names.ts';
 import { parseRange } from '../domain/range.ts';
+import type { BlobOrigin } from '../domain/scan.ts';
 import { canMove, MAX_DEPTH } from '../domain/tree.ts';
 import * as editing from '../infra/edit-sessions.ts';
 import * as repo from '../infra/repository.ts';
@@ -251,6 +252,15 @@ const startSchema = z
   .strict();
 
 export function createDriveModule(deps: DriveDeps): DriveApi {
+  return createDriveFiles(deps, 'upload');
+}
+
+/**
+ * Les fichiers du drive, dont les contenus reçus portent cette origine (D-90) : `upload` pour un téléversement ;
+ * `template` pour le document vierge tiré d'un modèle du dépôt (application Office). Non publié par l'index : une
+ * origine ne se choisit pas depuis une route.
+ */
+export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi {
   const { db, authz, identity, storage } = deps;
   const { limits, abandon, may, authorize, mutate } = createDriveAccess(deps);
 
@@ -549,6 +559,8 @@ export function createDriveModule(deps: DriveDeps): DriveApi {
             blobId: session.blobId,
             sizeBytes: stored.bytes,
             sha256: stored.sha256,
+            origin,
+            createdBy: a.userId,
           });
           await uploads.release(tx, session.sizeBytes, true);
           const node = await repo.insertFile(tx, id, {

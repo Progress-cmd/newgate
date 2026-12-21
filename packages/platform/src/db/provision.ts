@@ -24,7 +24,8 @@ export class UnsafeModuleRoleError extends Error {
  * - `ngr_<module>` (relais) : lit et acquitte l'outbox du module, tous tenants confondus, et rien d'autre (D-31),
  *   plus les colonnes de la reprise espacée et de la file des échecs (D-91).
  * - `ngw_<module>` (analyse, D-89), si `scanPassword` est donné : connexion et usage du schéma, **aucun** droit sur
- *   les tables, les séquences, les routines ni l'outbox. Les droits par colonne viennent de la migration du module.
+ *   les tables, les séquences, les routines ni l'outbox. Ses droits par colonne (scan-grants.ts) sont posés par
+ *   `migrateModule`, après les migrations : une migration ne peut pas accorder de droit.
  *   Sans mot de passe, le rôle n'est ni créé ni modifié (instances antérieures à D-89).
  * Idempotent. À exécuter avec newgate_owner (voir bootstrapDatabase), qui reste propriétaire du schéma.
  * Les mots de passe ne sont envoyés au serveur que sous forme de vérificateur SCRAM-SHA-256.
@@ -58,7 +59,7 @@ export async function provisionModule(
     await client.query(`revoke all on schema ${schema} from ${role}, ${relay}`);
     await client.query(`grant usage on schema ${schema} to ${role}, ${relay}`);
     if (scanName !== undefined) {
-      // Rôle d'analyse : usage du schéma seulement. Les droits par colonne, en migration (tâche 6).
+      // Rôle d'analyse : usage du schéma seulement. Les droits par colonne : migrateModule (scan-grants.ts).
       const scan = escapeIdentifier(scanName);
       await client.query(`revoke all on schema ${schema} from ${scan}`);
       await client.query(`grant usage on schema ${schema} to ${scan}`);

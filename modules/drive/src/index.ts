@@ -59,7 +59,25 @@ export {
 } from './infra/s3/blob-storage.ts';
 export { InvalidNameError, normalizeName, type NameRule, withCopySuffix } from './domain/names.ts';
 
-export { BLOBS_DISCARDED, type BlobsDiscarded, DISCARD_DELAY_SECONDS } from './events.ts';
+export {
+  BLOB_RESCAN,
+  BLOB_STORED,
+  BLOBS_DISCARDED,
+  type BlobScan,
+  blobScanSchema,
+  type BlobsDiscarded,
+  DISCARD_DELAY_SECONDS,
+  SCAN_EVENT_TYPES,
+} from './events.ts';
+export {
+  type BlobOrigin,
+  type ContentUse,
+  scanAccess,
+  type ScanReason,
+  type ScanRefusal,
+  type ScanState,
+  type ScanStatus,
+} from './domain/scan.ts';
 export { loadDriveStorageConfig, loadOfficeConfig, type OfficeConfig } from './config.ts';
 export { createDriveHandlers } from './jobs/discard-blobs.ts';
 

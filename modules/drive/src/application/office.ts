@@ -47,7 +47,7 @@ import {
   parseActor,
   tenantOfSecret,
 } from './access.ts';
-import { createDriveModule, type DriveNode } from './drive.ts';
+import { createDriveFiles, type DriveNode } from './drive.ts';
 
 /** Durée d'un jeton d'édition : une journée de travail (D-86). */
 export const EDIT_TOKEN_TTL_SECONDS = 28_800;
@@ -219,7 +219,7 @@ export function createOfficeModule(
   const editorUrl = deps.editorUrl.replace(/\/+$/, '');
   const wopiUrl = deps.wopiUrl.replace(/\/+$/, '');
   const { limits, abandon, may, authorize, mutate } = createDriveAccess(deps);
-  const files = createDriveModule(deps);
+  const files = createDriveFiles(deps, 'template');
 
   type Tx = Parameters<typeof authorize>[0];
 
@@ -530,6 +530,8 @@ export function createOfficeModule(
             blobId,
             sizeBytes: stored.bytes,
             sha256: stored.sha256,
+            origin: 'editor',
+            createdBy: s.userId,
           });
           await uploads.release(tx, size, true);
           const archive = effect === 'archive';

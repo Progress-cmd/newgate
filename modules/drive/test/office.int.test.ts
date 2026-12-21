@@ -963,8 +963,8 @@ describe('saving while something else happens', () => {
     await f.drive.cancelUpload(t, actor, next.uploadId);
     expect((await f.drive.getUsage(t)).reservedBytes).toBe(0);
     const events = await rows<{ payload: { blobIds: string[] } }>(
-      `select payload from drive.outbox where tenant_id = $1`,
-      [t],
+      `select payload from drive.outbox where tenant_id = $1 and type = $2`,
+      [t, BLOBS_DISCARDED],
     );
     expect(events.map((e) => e.payload)).toEqual([{ blobIds: [row?.blob_id] }]);
     const [handle] = createDriveHandlers({ storage: f.storage })[BLOBS_DISCARDED] ?? [];
