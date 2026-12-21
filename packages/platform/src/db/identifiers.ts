@@ -25,6 +25,15 @@ export function relayRole(name: string): string {
   return `ngr_${name}`;
 }
 
+/**
+ * Rôle d'analyse du module (D-89) : se connecte pour écrire un verdict, limité par colonnes (migration du
+ * module). Fraîchement provisionné, il n'a que l'usage du schéma.
+ */
+export function scanRole(name: string): string {
+  assertModuleName(name);
+  return `ngw_${name}`;
+}
+
 export function moduleSchema(name: string): string {
   assertModuleName(name);
   return name;

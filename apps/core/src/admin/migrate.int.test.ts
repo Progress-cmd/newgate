@@ -16,6 +16,7 @@ const STALWART = 'dev-test-stalwart-password-0123';
 const passwords = (module: string) => ({
   password: `dev-test-ng-${module}-password`,
   relayPassword: `dev-test-ngr-${module}-password`,
+  scanPassword: `dev-test-ngw-${module}-password`,
 });
 
 beforeAll(async () => {
@@ -42,6 +43,13 @@ describe('admin bootstrap and migrate', () => {
     expect(first.map((m) => m.module)).toEqual(CORE_MIGRATIONS.map((m) => m.module));
     expect(first.every((m) => m.applied.length > 0)).toBe(true);
     for (const { module } of CORE_MIGRATIONS) await assertRlsCoverage(superuser, module);
+    // Le rôle d'analyse existe pour chaque module, sans aucun droit sur les tables (D-89).
+    const scan = await superuser.query<{ rolname: string }>(
+      `select rolname from pg_roles where rolname like 'ngw\\_%' order by 1`,
+    );
+    expect(scan.rows.map((r) => r.rolname)).toEqual(
+      CORE_MIGRATIONS.map((m) => `ngw_${m.module}`).sort(),
+    );
 
     await bootstrapInstance(opts);
     const again = await migrateInstance({ ownerUrl: opts.ownerUrl, passwords });

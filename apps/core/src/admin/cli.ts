@@ -197,19 +197,28 @@ const commands: Record<
       `NEWGATE_PG_PASSWORD_${module.toUpperCase()}`,
       `NEWGATE_PG_RELAY_PASSWORD_${module.toUpperCase()}`,
     ]);
+    // Rôle d'analyse (D-89) : facultatif tant que la mise en service ne génère pas ces secrets (tâche 12).
+    const scanKeys = CORE_MIGRATIONS.map(
+      ({ module }) => `NEWGATE_PG_WORKER_PASSWORD_${module.toUpperCase()}`,
+    );
     const c = loadConfig(
       z.object({
         NEWGATE_PG_OWNER_URL: pgUrl,
         ...Object.fromEntries(keys.map((k) => [k, secret])),
+        ...Object.fromEntries(scanKeys.map((k) => [k, secret.optional()])),
       }),
       env,
-    ) as Record<string, string>;
+    ) as Record<string, string | undefined>;
     const done = await migrateInstance({
       ownerUrl: c.NEWGATE_PG_OWNER_URL ?? '',
-      passwords: (module) => ({
-        password: c[`NEWGATE_PG_PASSWORD_${module.toUpperCase()}`] ?? '',
-        relayPassword: c[`NEWGATE_PG_RELAY_PASSWORD_${module.toUpperCase()}`] ?? '',
-      }),
+      passwords: (module) => {
+        const scanPassword = c[`NEWGATE_PG_WORKER_PASSWORD_${module.toUpperCase()}`];
+        return {
+          password: c[`NEWGATE_PG_PASSWORD_${module.toUpperCase()}`] ?? '',
+          relayPassword: c[`NEWGATE_PG_RELAY_PASSWORD_${module.toUpperCase()}`] ?? '',
+          ...(scanPassword === undefined ? {} : { scanPassword }),
+        };
+      },
     });
     for (const { module, applied } of done) {
       io.out(

@@ -1,13 +1,30 @@
 // Point d'entrée de @newgate/worker : exécution des outbox des modules (D-31, D-36).
-import type { EventHandlers, OutboxRelay } from '@newgate/platform';
+import type { ClaimFilter, EventHandlers, OutboxRelay } from '@newgate/platform';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Logger } from 'pino';
 
 export { loadWorkerConfig, type WorkerConfig } from './config.ts';
 export { createHandlers, HANDLERS } from './handlers.ts';
 
-/** Au-delà, un échec est journalisé au niveau error : l'événement échoue de façon répétée. */
-export const ALERT_AFTER_ATTEMPTS = 10;
+/** Tentatives avant la file des échecs : à la 10e échouée, l'événement n'est plus réclamé (D-91). */
+export const MAX_ATTEMPTS = 10;
+
+/** Délai avant la reprise après la `attempts`-ième tentative échouée : 1, 2, 4… minutes, au plus une heure (D-91). */
+export function retryDelaySeconds(attempts: number): number {
+  const exponent = Math.min(Math.max(attempts, 1) - 1, 6);
+  return Math.min(60 * 2 ** exponent, 3600);
+}
+
+/**
+ * Voie : sa propre sélection d'événements, sa taille de lot et son bail. Chaque voie tourne dans sa boucle :
+ * un gestionnaire lent (analyse d'un gros contenu) ne retarde pas les autres voies (D-89).
+ */
+export interface Lane {
+  name: string;
+  filter: ClaimFilter;
+  batchSize: number;
+  leaseSeconds: number;
+}
 
 export interface WorkerSource {
   module: string;
@@ -15,9 +32,9 @@ export interface WorkerSource {
 }
 
 export interface Worker {
-  /** Un passage sur chaque outbox : réserve un lot, l'exécute, acquitte ce qui a réussi. */
+  /** Un passage de chaque voie sur chaque outbox : réserve un lot, l'exécute, acquitte ou diffère. */
   runOnce(): Promise<{ delivered: number; failed: number }>;
-  /** Boucle jusqu'à l'abandon du signal ; attend `pollMs` quand rien n'a été livré. */
+  /** Une boucle par voie jusqu'à l'abandon du signal ; une voie attend `pollMs` quand elle n'a rien livré. */
   run(opts: { signal: AbortSignal; pollMs: number }): Promise<void>;
 }
 
@@ -27,20 +44,31 @@ export function createWorker(opts: {
   sources: readonly WorkerSource[];
   handlers: EventHandlers;
   logger: Logger;
+  /** Taille de lot et bail de la voie par défaut. */
   batchSize?: number;
   leaseSeconds?: number;
+  /** Voies à part (analyse) ; la voie par défaut prend tous les autres types. */
+  lanes?: readonly Lane[];
 }): Worker {
-  const batchSize = opts.batchSize ?? 50;
-  const leaseSeconds = opts.leaseSeconds ?? 60;
   const log = opts.logger;
+  const reserved = (opts.lanes ?? []).flatMap((lane) => lane.filter.types ?? []);
+  const lanes: readonly Lane[] = [
+    {
+      name: 'default',
+      filter: reserved.length === 0 ? {} : { excludeTypes: reserved },
+      batchSize: opts.batchSize ?? 50,
+      leaseSeconds: opts.leaseSeconds ?? 60,
+    },
+    ...(opts.lanes ?? []),
+  ];
 
-  async function runSource({ module, relay }: WorkerSource) {
+  async function runSource({ module, relay }: WorkerSource, lane: Lane) {
     let events;
     try {
-      events = await relay.claim(batchSize, leaseSeconds);
+      events = await relay.claim(lane.batchSize, lane.leaseSeconds, lane.filter);
     } catch (error) {
       // Base du module inaccessible : on passe aux autres modules.
-      log.warn({ module, error: errorName(error) }, 'outbox inaccessible');
+      log.warn({ module, lane: lane.name, error: errorName(error) }, 'outbox inaccessible');
       return { delivered: 0, failed: 0 };
     }
     const done: string[] = [];
@@ -51,18 +79,30 @@ export function createWorker(opts: {
         done.push(event.id);
       } catch (error) {
         failed += 1;
+        const name = errorName(error);
+        const buried = event.attempts >= MAX_ATTEMPTS;
         // Jamais le payload ni le message d'erreur : ils peuvent contenir des données.
-        const level = event.attempts > ALERT_AFTER_ATTEMPTS ? 'error' : 'warn';
-        log[level](
+        log[buried ? 'error' : 'warn'](
           {
             module,
+            lane: lane.name,
             eventId: event.id,
             type: event.type,
             attempts: event.attempts,
-            error: errorName(error),
+            error: name,
+            ...(buried ? { failedQueue: true } : {}),
           },
-          'gestionnaire d’événement en échec',
+          buried
+            ? 'gestionnaire d’événement en échec : événement mis dans la file des échecs'
+            : 'gestionnaire d’événement en échec',
         );
+        try {
+          if (buried) await relay.bury(event.id, name);
+          else await relay.retryLater(event.id, retryDelaySeconds(event.attempts));
+        } catch (reportError) {
+          // Non reporté : il reviendra après le bail, comme avant (au moins une fois).
+          log.warn({ module, lane: lane.name, error: errorName(reportError) }, 'report impossible');
+        }
       }
     }
     if (done.length === 0) return { delivered: 0, failed };
@@ -70,33 +110,44 @@ export function createWorker(opts: {
       await relay.ack(done);
     } catch (error) {
       // Non acquittés : ils reviendront après le bail (au moins une fois).
-      log.warn({ module, error: errorName(error) }, 'acquittement impossible');
+      log.warn({ module, lane: lane.name, error: errorName(error) }, 'acquittement impossible');
       return { delivered: 0, failed };
     }
     return { delivered: done.length, failed };
   }
 
-  async function runOnce() {
+  async function runLane(lane: Lane) {
     let delivered = 0;
     let failed = 0;
     for (const source of opts.sources) {
-      const result = await runSource(source);
+      const result = await runSource(source, lane);
       delivered += result.delivered;
       failed += result.failed;
     }
     return { delivered, failed };
   }
 
+  async function runOnce() {
+    const results = await Promise.all(lanes.map(runLane));
+    return {
+      delivered: results.reduce((sum, r) => sum + r.delivered, 0),
+      failed: results.reduce((sum, r) => sum + r.failed, 0),
+    };
+  }
+
   return {
     runOnce,
     async run({ signal, pollMs }) {
-      while (!signal.aborted) {
-        const { delivered } = await runOnce();
-        // Signal déjà levé : delay rejette aussitôt, la boucle se termine.
-        if (delivered === 0) {
-          await delay(pollMs, undefined, { signal }).catch(() => undefined);
+      const loop = async (lane: Lane) => {
+        while (!signal.aborted) {
+          const { delivered } = await runLane(lane);
+          // Signal déjà levé : delay rejette aussitôt, la boucle se termine.
+          if (delivered === 0) {
+            await delay(pollMs, undefined, { signal }).catch(() => undefined);
+          }
         }
-      }
+      };
+      await Promise.all(lanes.map(loop));
     },
   };
 }

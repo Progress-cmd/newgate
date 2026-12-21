@@ -7,11 +7,14 @@ export {
   moduleRole,
   moduleSchema,
   relayRole,
+  scanRole,
 } from './db/identifiers.ts';
 export {
+  type ClaimFilter,
   createOutboxRelay,
   type EventHandler,
   type EventHandlers,
+  type FailedEvent,
   InvalidEventTypeError,
   publishEvent,
   type OutboxEvent,

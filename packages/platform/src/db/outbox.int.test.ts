@@ -8,11 +8,13 @@ import { newId } from '../ids.ts';
 import {
   modulePassword,
   relayPassword,
+  scanPassword,
   startModuleTestDatabase,
   type ModuleTestDatabase,
 } from '../testing.ts';
 import { MigrationInvariantError, migrateModule } from './migrate.ts';
 import { InvalidEventTypeError, publishEvent, type OutboxRelay } from './outbox.ts';
+import { provisionModule } from './provision.ts';
 import { tenantIsolationSql } from './rls.ts';
 import { parseTenantId } from './tenant.ts';
 
@@ -61,11 +63,39 @@ async function asRole<R>(
   }
 }
 
-function publish(tenant: typeof A, type = 'ob_a.item.created'): Promise<void> {
-  return mdb
-    .open('ob_a')
-    .withTenant(tenant, (tx) => publishEvent(tx, 'ob_a', { type, payload: { n: 1 } }));
+function publish(
+  tenant: typeof A,
+  type = 'ob_a.item.created',
+  delaySeconds?: number,
+): Promise<void> {
+  return mdb.open('ob_a').withTenant(tenant, (tx) =>
+    publishEvent(tx, 'ob_a', {
+      type,
+      payload: { n: 1 },
+      ...(delaySeconds === undefined ? {} : { delaySeconds }),
+    }),
+  );
 }
+
+interface Row {
+  id: string;
+  attempts: number;
+  failed_at: Date | null;
+  last_error: string | null;
+  claimed_until: Date | null;
+  secs_until_available: number;
+}
+
+async function rows(): Promise<Row[]> {
+  const { rows: found } = await mdb.env.superuser.query<Row>(
+    `select id, attempts, failed_at, last_error, claimed_until,
+            extract(epoch from (available_at - now()))::float8 as secs_until_available
+       from ob_a.outbox order by id`,
+  );
+  return found;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe('outbox', () => {
   it('publishes an event in the caller transaction', async () => {
@@ -101,6 +131,8 @@ describe('outbox', () => {
     for (const statement of [
       'select * from ob_a.outbox',
       'update ob_a.outbox set attempts = 0',
+      'update ob_a.outbox set failed_at = now()',
+      'select failed_at from ob_a.outbox',
       'delete from ob_a.outbox',
     ]) {
       await expect(
@@ -160,11 +192,11 @@ describe('outbox', () => {
          ${tenantIsolationSql('ob_c.t2')}
          create policy outbox_relay on t2 for all to ngr_ob_c using (true) with check (true);`,
       );
-      const { provisionModule } = await import('./provision.ts');
       await provisionModule(mdb.env.owner, {
         module: 'ob_c',
         password: modulePassword('ob_c'),
         relayPassword: relayPassword('ob_c'),
+        scanPassword: scanPassword('ob_c'),
       });
       const error: unknown = await migrateModule(mdb.env.owner, {
         module: 'ob_c',
@@ -177,5 +209,249 @@ describe('outbox', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('outbox : événements différés, reprise espacée, file des échecs (D-91)', () => {
+  it('a delayed event is not claimed before its time, then is', async () => {
+    await clear();
+    await publish(A, 'ob_a.item.created', 1);
+    expect((await rows())[0]?.secs_until_available).toBeGreaterThan(0);
+    expect(await relay.claim(10, 30)).toEqual([]);
+    await sleep(1100);
+    const claimed = await relay.claim(10, 30);
+    expect(claimed).toHaveLength(1);
+    await relay.ack(claimed.map((e) => e.id));
+  });
+
+  it('rejects an invalid delay', async () => {
+    for (const bad of [-1, 1.5, Number.NaN, 366 * 86_400]) {
+      await expect(publish(A, 'ob_a.item.created', bad)).rejects.toThrow(RangeError);
+    }
+    expect(await count('ob_a.outbox')).toBe(0);
+  });
+
+  it('retryLater puts the event back after the delay, without losing its attempts', async () => {
+    await clear();
+    await publish(A);
+    const [first] = await relay.claim(10, 30);
+    expect(first?.attempts).toBe(1);
+    await relay.retryLater(first?.id ?? '', 3600);
+    const [row] = await rows();
+    expect(row?.claimed_until).toBeNull();
+    expect(row?.secs_until_available).toBeGreaterThan(3500);
+    expect(await relay.claim(10, 30)).toEqual([]);
+    await mdb.env.superuser.query('update ob_a.outbox set available_at = now()');
+    const again = await relay.claim(10, 30);
+    expect(again.map((e) => e.attempts)).toEqual([2]);
+    await relay.ack(again.map((e) => e.id));
+  });
+
+  it('bury sends the event to the failed queue: never claimed again', async () => {
+    await clear();
+    await publish(A);
+    const [event] = await relay.claim(10, 1);
+    await relay.bury(event?.id ?? '', 'TypeError');
+    await sleep(1100);
+    expect(await relay.claim(10, 30)).toEqual([]);
+    const [row] = await rows();
+    expect(row).toMatchObject({ last_error: 'TypeError', claimed_until: null });
+    expect(row?.failed_at).toBeInstanceOf(Date);
+    await relay.discardFailed([event?.id ?? '']);
+  });
+
+  it('bury keeps only 128 characters of the error name', async () => {
+    await clear();
+    await publish(A);
+    const [event] = await relay.claim(10, 30);
+    await relay.bury(event?.id ?? '', 'E'.repeat(300));
+    expect((await rows())[0]?.last_error).toBe('E'.repeat(128));
+    await relay.discardFailed([event?.id ?? '']);
+  });
+
+  it('the database refuses an error name longer than 128 characters', async () => {
+    await clear();
+    await publish(A);
+    await expect(
+      mdb.env.superuser.query(`update ob_a.outbox set last_error = repeat('x', 129)`),
+    ).rejects.toThrow(/check/);
+  });
+
+  it('listFailed, retryFailed, discardFailed and countFailed cover every tenant', async () => {
+    await clear();
+    await publish(A);
+    await publish(B);
+    await publish(B, 'ob_a.item.updated');
+    const claimed = await relay.claim(10, 30);
+    expect(claimed).toHaveLength(3);
+    expect(await relay.countFailed()).toBe(0);
+    const [e1, e2, e3] = claimed;
+    await relay.bury(e1?.id ?? '', 'RangeError');
+    await relay.bury(e2?.id ?? '', 'TypeError');
+    await relay.ack([e3?.id ?? '']);
+    expect(await relay.countFailed()).toBe(2);
+    const failed = await relay.listFailed(10);
+    expect(failed.map((f) => f.id).sort()).toEqual([e1?.id, e2?.id].sort());
+    expect(failed.map((f) => f.tenantId).sort()).toEqual([A, B].sort());
+    expect(failed[0]).toMatchObject({ attempts: 1, type: 'ob_a.item.created' });
+    expect(typeof failed[0]?.failedAt).toBe('string');
+    expect(failed.find((f) => f.id === e2?.id)?.lastError).toBe('TypeError');
+    expect(await relay.listFailed(1)).toHaveLength(1);
+
+    // retryFailed : attempts à 0, failed_at nul, de nouveau réclamable ; un identifiant sain est ignoré.
+    expect(await relay.retryFailed([e1?.id ?? '', e3?.id ?? ''])).toBe(1);
+    const [row] = (await rows()).filter((r) => r.id === e1?.id);
+    expect(row).toMatchObject({ attempts: 0, failed_at: null, last_error: null });
+    const back = await relay.claim(10, 30);
+    expect(back.map((e) => e.id)).toEqual([e1?.id]);
+    expect(back[0]?.attempts).toBe(1);
+    await relay.ack([e1?.id ?? '']);
+
+    // discardFailed ne supprime que des événements en échec.
+    expect(await relay.discardFailed([e3?.id ?? '', newId()])).toBe(0);
+    expect(await relay.countFailed()).toBe(1);
+    expect(await relay.discardFailed([e2?.id ?? ''])).toBe(1);
+    expect(await relay.countFailed()).toBe(0);
+    expect(await count('ob_a.outbox')).toBe(0);
+  });
+
+  it('retryFailed and discardFailed refuse a malformed identifier', async () => {
+    await expect(relay.retryFailed(['x'])).rejects.toThrow(TypeError);
+    await expect(relay.discardFailed(['x'])).rejects.toThrow(TypeError);
+    await expect(relay.bury('x', 'TypeError')).rejects.toThrow(TypeError);
+    await expect(relay.retryLater('x', 1)).rejects.toThrow(TypeError);
+    await expect(relay.listFailed(0)).rejects.toThrow(RangeError);
+  });
+
+  describe('lanes', () => {
+    it('a filtered lane claims only its types', async () => {
+      await clear();
+      await publish(A, 'ob_a.item.created');
+      await publish(A, 'ob_a.item.scanned');
+      const claimed = await relay.claim(10, 30, { types: ['ob_a.item.scanned'] });
+      expect(claimed.map((e) => e.type)).toEqual(['ob_a.item.scanned']);
+      await relay.ack(claimed.map((e) => e.id));
+      const rest = await relay.claim(10, 30, { types: [] });
+      expect(rest).toEqual([]);
+      const other = await relay.claim(10, 30);
+      expect(other.map((e) => e.type)).toEqual(['ob_a.item.created']);
+      await relay.ack(other.map((e) => e.id));
+    });
+
+    it('the default lane excludes those types', async () => {
+      await clear();
+      await publish(A, 'ob_a.item.created');
+      await publish(A, 'ob_a.item.scanned');
+      const claimed = await relay.claim(10, 30, { excludeTypes: ['ob_a.item.scanned'] });
+      expect(claimed.map((e) => e.type)).toEqual(['ob_a.item.created']);
+      await relay.ack(claimed.map((e) => e.id));
+      await relay.ack((await relay.claim(10, 30)).map((e) => e.id));
+    });
+
+    it('two lanes claim at the same time on the same relay, without overlap', async () => {
+      await clear();
+      for (let i = 0; i < 5; i++) {
+        await publish(A, 'ob_a.item.created');
+        await publish(A, 'ob_a.item.scanned');
+      }
+      const [scan, rest] = await Promise.all([
+        relay.claim(10, 30, { types: ['ob_a.item.scanned'] }),
+        relay.claim(10, 30, { excludeTypes: ['ob_a.item.scanned'] }),
+      ]);
+      expect(scan.map((e) => e.type)).toEqual(Array(5).fill('ob_a.item.scanned'));
+      expect(rest.map((e) => e.type)).toEqual(Array(5).fill('ob_a.item.created'));
+      await relay.ack([...scan, ...rest].map((e) => e.id));
+    });
+
+    it('a priority event published after 100 others is claimed first', async () => {
+      await clear();
+      await mdb.open('ob_a').withTenant(A, async (tx) => {
+        for (let i = 0; i < 100; i++) {
+          await publishEvent(tx, 'ob_a', { type: 'ob_a.item.rescanned', payload: { i } });
+        }
+        await publishEvent(tx, 'ob_a', { type: 'ob_a.item.scanned', payload: {} });
+      });
+      const filter = { priorityTypes: ['ob_a.item.scanned'] };
+      const [first] = await relay.claim(1, 30, filter);
+      expect(first?.type).toBe('ob_a.item.scanned');
+      const more = await relay.claim(3, 30, filter);
+      expect(more.every((e) => e.type === 'ob_a.item.rescanned')).toBe(true);
+      await clear();
+    });
+
+    it('returns the priority types first within a batch', async () => {
+      await clear();
+      await publish(A, 'ob_a.item.rescanned');
+      await publish(A, 'ob_a.item.scanned');
+      const claimed = await relay.claim(10, 30, { priorityTypes: ['ob_a.item.scanned'] });
+      expect(claimed.map((e) => e.type)).toEqual(['ob_a.item.scanned', 'ob_a.item.rescanned']);
+      await clear();
+    });
+  });
+
+  describe('roles', () => {
+    it('the module role cannot write the new columns, even on insert', async () => {
+      for (const statement of [
+        `insert into ob_a.outbox (type, payload, failed_at) values ('ob_a.x.y', '{}', now())`,
+        `insert into ob_a.outbox (type, payload, attempts) values ('ob_a.x.y', '{}', 10)`,
+        `insert into ob_a.outbox (type, payload, last_error) values ('ob_a.x.y', '{}', 'x')`,
+      ]) {
+        await expect(
+          asRole('ng_ob_a', modulePassword('ob_a'), (c) => c.query(statement)),
+        ).rejects.toThrow(/permission denied/);
+      }
+    });
+
+    it('the relay can only change the columns of the queue, nothing else', async () => {
+      await clear();
+      await publish(A);
+      for (const statement of [
+        `update ob_a.outbox set type = 'ob_a.x.y'`,
+        `update ob_a.outbox set payload = '{}'`,
+        `update ob_a.outbox set tenant_id = gen_random_uuid()`,
+        `update ob_a.outbox set created_at = now()`,
+        `update ob_a.outbox set id = gen_random_uuid()`,
+        `insert into ob_a.outbox (tenant_id, type, payload) values (gen_random_uuid(), 'ob_a.x.y', '{}')`,
+        'truncate ob_a.outbox',
+      ]) {
+        await expect(
+          asRole('ngr_ob_a', relayPassword('ob_a'), (c) => c.query(statement)),
+        ).rejects.toThrow(/permission denied/);
+      }
+      await asRole('ngr_ob_a', relayPassword('ob_a'), (c) =>
+        c.query(
+          `update ob_a.outbox set claimed_until = now(), attempts = 1, available_at = now(),
+                  failed_at = now(), last_error = 'TypeError'`,
+        ),
+      );
+      await clear();
+    });
+
+    it('provisioning twice adds the columns to an older outbox without losing an event', async () => {
+      await clear();
+      await publish(A);
+      await mdb.env.owner.query(
+        'alter table ob_a.outbox drop column available_at, drop column failed_at, drop column last_error',
+      );
+      const before = await count('ob_a.outbox');
+      await provisionModule(mdb.env.owner, {
+        module: 'ob_a',
+        password: modulePassword('ob_a'),
+        relayPassword: relayPassword('ob_a'),
+        scanPassword: scanPassword('ob_a'),
+      });
+      await provisionModule(mdb.env.owner, {
+        module: 'ob_a',
+        password: modulePassword('ob_a'),
+        relayPassword: relayPassword('ob_a'),
+        scanPassword: scanPassword('ob_a'),
+      });
+      expect(await count('ob_a.outbox')).toBe(before);
+      const claimed = await relay.claim(10, 30);
+      expect(claimed).toHaveLength(1);
+      await relay.bury(claimed[0]?.id ?? '', 'TypeError');
+      expect(await relay.countFailed()).toBe(1);
+      await clear();
+    });
   });
 });

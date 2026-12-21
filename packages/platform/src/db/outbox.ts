@@ -4,6 +4,10 @@ import { moduleSchema } from './identifiers.ts';
 import type { TenantDb } from './module-database.ts';
 
 const { escapeIdentifier } = pg;
+/** Plus long délai d'un événement différé : un an. */
+const MAX_DELAY_SECONDS = 365 * 86_400;
+/** Longueur maximale du nom d'erreur gardé dans la file des échecs (contrainte de la colonne). */
+const MAX_ERROR_NAME = 128;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Type d'événement invalide : attendu `<module>.<entité>.<action>`, en minuscules. */
@@ -35,11 +39,12 @@ export type EventHandlers = Readonly<Record<string, readonly EventHandler[]>>;
  * Publie un événement dans l'outbox du module, dans la transaction de l'appelant (même commit que
  * les écritures métier). Le tenant est celui de la session : il ne peut pas être choisi.
  * Le payload ne doit contenir que des identifiants, pas de données personnelles (D-31).
+ * `delaySeconds` diffère l'événement : le relais ne le réclame qu'à partir de cette échéance (D-91).
  */
 export async function publishEvent(
   tx: TenantDb,
   module: string,
-  event: { type: string; payload: Record<string, unknown> },
+  event: { type: string; payload: Record<string, unknown>; delaySeconds?: number },
 ): Promise<void> {
   const schema = moduleSchema(module);
   const [prefix, entity, action, ...rest] = event.type.split('.');
@@ -54,16 +59,59 @@ export async function publishEvent(
   ) {
     throw new InvalidEventTypeError(module, event.type);
   }
+  const delay = event.delaySeconds;
+  if (delay === undefined) {
+    await tx.execute(
+      sql`insert into ${sql.identifier(schema)}.outbox (type, payload) values (${event.type}, ${JSON.stringify(event.payload)}::jsonb)`,
+    );
+    return;
+  }
+  assertDelay(delay);
   await tx.execute(
-    sql`insert into ${sql.identifier(schema)}.outbox (type, payload) values (${event.type}, ${JSON.stringify(event.payload)}::jsonb)`,
+    sql`insert into ${sql.identifier(schema)}.outbox (type, payload, available_at) values (${event.type}, ${JSON.stringify(event.payload)}::jsonb, now() + make_interval(secs => ${delay}))`,
   );
 }
 
+/** Choix des événements qu'une voie réclame (D-89, D-91). Sans champ : tous les événements livrables. */
+export interface ClaimFilter {
+  /** Seulement ces types. */
+  types?: readonly string[];
+  /** Tous sauf ces types : la voie par défaut laisse les types des autres voies. */
+  excludeTypes?: readonly string[];
+  /** Réclamés avant les autres types de la voie (D-89 : dépôts avant rattrapage). */
+  priorityTypes?: readonly string[];
+}
+
+/** Événement dans la file des échecs : plus jamais réclamé tant qu'on ne l'a pas remis en circulation. */
+export interface FailedEvent {
+  id: string;
+  tenantId: string;
+  type: string;
+  attempts: number;
+  failedAt: string;
+  /** Nom de l'erreur du gestionnaire, jamais son message. */
+  lastError: string;
+}
+
 export interface OutboxRelay {
-  /** Réserve jusqu'à `limit` événements libres (ou dont le bail a expiré) pour `leaseSeconds`. */
-  claim(limit: number, leaseSeconds: number): Promise<OutboxEvent[]>;
+  /**
+   * Réserve jusqu'à `limit` événements livrables (libres ou dont le bail a expiré, échéance passée, hors file
+   * des échecs) pour `leaseSeconds`.
+   */
+  claim(limit: number, leaseSeconds: number, filter?: ClaimFilter): Promise<OutboxEvent[]>;
   /** Supprime les événements traités. */
   ack(ids: readonly string[]): Promise<void>;
+  /** Échec : l'événement revient après `delaySeconds` (reprise espacée). */
+  retryLater(id: string, delaySeconds: number): Promise<void>;
+  /** File des échecs : plus jamais réclamé. `errorName` : 128 caractères au plus (le nom, pas le message). */
+  bury(id: string, errorName: string): Promise<void>;
+  /** Événements de la file des échecs, tous tenants, les plus anciens d'abord. */
+  listFailed(limit: number): Promise<FailedEvent[]>;
+  /** Remet en circulation des événements de la file : `attempts` à 0, `failed_at` nul. Renvoie le nombre remis. */
+  retryFailed(ids: readonly string[]): Promise<number>;
+  /** Supprime des événements de la file des échecs. Renvoie le nombre supprimé. */
+  discardFailed(ids: readonly string[]): Promise<number>;
+  countFailed(): Promise<number>;
   close(): Promise<void>;
 }
 
@@ -75,6 +123,25 @@ interface OutboxRow {
   created_at: Date;
   attempts: number;
 }
+
+interface FailedRow {
+  id: string;
+  tenant_id: string;
+  type: string;
+  attempts: number;
+  failed_at: Date;
+  last_error: string | null;
+}
+
+const assertUuids = (ids: readonly string[]): void => {
+  if (!ids.every((id) => UUID.test(id))) throw new TypeError('identifiant invalide');
+};
+
+const assertDelay = (delaySeconds: number): void => {
+  if (!Number.isInteger(delaySeconds) || delaySeconds < 0 || delaySeconds > MAX_DELAY_SECONDS) {
+    throw new RangeError('delaySeconds');
+  }
+};
 
 /** Relais de l'outbox d'un module, connecté avec le rôle ngr_<module> (utilisé par le worker). */
 export function createOutboxRelay(opts: {
@@ -97,21 +164,26 @@ export function createOutboxRelay(opts: {
     // Connexion inactive coupée : le pool en ouvrira une autre.
   });
   return {
-    async claim(limit, leaseSeconds) {
+    async claim(limit, leaseSeconds, filter) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new RangeError('limit');
       if (!Number.isInteger(leaseSeconds) || leaseSeconds < 1) throw new RangeError('leaseSeconds');
+      const priority = filter?.priorityTypes ?? [];
       const { rows } = await pool.query<OutboxRow>(
         `update ${table} o
             set claimed_until = now() + make_interval(secs => $2), attempts = o.attempts + 1
           where o.id in (select id from ${table}
-                          where claimed_until is null or claimed_until < now()
-                          order by id limit $1
+                          where failed_at is null and available_at <= now()
+                            and (claimed_until is null or claimed_until < now())
+                            and ($3::text[] is null or type = any($3))
+                            and ($4::text[] is null or not (type = any($4)))
+                          order by (type = any($5::text[])) desc, id limit $1
                           for update skip locked)
           returning o.id, o.tenant_id, o.type, o.payload, o.created_at, o.attempts`,
-        [limit, leaseSeconds],
+        [limit, leaseSeconds, filter?.types ?? null, filter?.excludeTypes ?? null, priority],
       );
+      const rank = (type: string): number => (priority.includes(type) ? 0 : 1);
       return rows
-        .sort((a, b) => a.id.localeCompare(b.id))
+        .sort((a, b) => rank(a.type) - rank(b.type) || a.id.localeCompare(b.id))
         .map((r) => ({
           id: r.id,
           tenantId: r.tenant_id,
@@ -123,8 +195,67 @@ export function createOutboxRelay(opts: {
     },
     async ack(ids) {
       if (ids.length === 0) return;
-      if (!ids.every((id) => UUID.test(id))) throw new TypeError('identifiant invalide');
+      assertUuids(ids);
       await pool.query(`delete from ${table} where id = any($1::uuid[])`, [ids]);
+    },
+    async retryLater(id, delaySeconds) {
+      assertUuids([id]);
+      assertDelay(delaySeconds);
+      await pool.query(
+        `update ${table}
+            set available_at = now() + make_interval(secs => $2), claimed_until = null
+          where id = $1 and failed_at is null`,
+        [id, delaySeconds],
+      );
+    },
+    async bury(id, errorName) {
+      assertUuids([id]);
+      await pool.query(
+        `update ${table} set failed_at = now(), last_error = $2, claimed_until = null where id = $1`,
+        [id, errorName.slice(0, MAX_ERROR_NAME)],
+      );
+    },
+    async listFailed(limit) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new RangeError('limit');
+      const { rows } = await pool.query<FailedRow>(
+        `select id, tenant_id, type, attempts, failed_at, last_error
+           from ${table} where failed_at is not null order by failed_at, id limit $1`,
+        [limit],
+      );
+      return rows.map((r) => ({
+        id: r.id,
+        tenantId: r.tenant_id,
+        type: r.type,
+        attempts: r.attempts,
+        failedAt: r.failed_at.toISOString(),
+        lastError: r.last_error ?? '',
+      }));
+    },
+    async retryFailed(ids) {
+      if (ids.length === 0) return 0;
+      assertUuids(ids);
+      const result = await pool.query(
+        `update ${table}
+            set attempts = 0, failed_at = null, last_error = null, claimed_until = null, available_at = now()
+          where id = any($1::uuid[]) and failed_at is not null`,
+        [ids],
+      );
+      return result.rowCount ?? 0;
+    },
+    async discardFailed(ids) {
+      if (ids.length === 0) return 0;
+      assertUuids(ids);
+      const result = await pool.query(
+        `delete from ${table} where id = any($1::uuid[]) and failed_at is not null`,
+        [ids],
+      );
+      return result.rowCount ?? 0;
+    },
+    async countFailed() {
+      const { rows } = await pool.query<{ n: number }>(
+        `select count(*)::int as n from ${table} where failed_at is not null`,
+      );
+      return rows[0]?.n ?? 0;
     },
     close: () => pool.end(),
   };
