@@ -32,6 +32,16 @@ alter table drive.blobs
   add constraint blobs_scan_reason_check
     check (scan_reason in ('encrypted', 'bomb', 'limits', 'too_large')),
   add constraint blobs_origin_check check (origin in ('upload', 'editor', 'template')),
+  -- Liste fermée de D-94 : jamais SVG, HEIC ni rien d'autre.
+  add constraint blobs_media_type_check
+    check (media_type in ('image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif',
+                          'application/pdf')),
+  -- Des dimensions n'existent que pour une image.
+  add constraint blobs_media_pixels_check
+    check (media_pixels is null or (media_pixels > 0 and coalesce(media_type like 'image/%', false))),
+  -- Un contenu infecté nomme sa signature.
+  add constraint blobs_infected_signature_check
+    check (scan_status <> 'infected' or scan_signature is not null),
   add constraint blobs_scan_signature_check check (char_length(scan_signature) <= 128),
   -- Une raison si et seulement si le contenu est inanalysable.
   add constraint blobs_scan_reason_presence
@@ -46,3 +56,45 @@ alter table drive.blobs
            and (released_at is null or scan_status in ('infected', 'unscannable')));
 
 create index blobs_scan_queue on drive.blobs (tenant_id, scan_status, scan_queued_at);
+
+-- Défense en profondeur de « seul le gestionnaire d'analyse écrit un verdict » (D-89, D-90) : même si le code de
+-- `ng_drive` (rôle de l'API) se trompait, la base refuse. Les autres rôles (propriétaire, migrations) ne sont pas
+-- restreints. SECURITY INVOKER (défaut), search_path fixé ; les noms de rôles viennent du schéma du déclencheur.
+create function drive.blobs_scan_guard() returns trigger
+  language plpgsql
+  set search_path = pg_catalog
+as $guard$
+begin
+  if current_user = 'ng_' || tg_table_schema then
+    if tg_op = 'INSERT' then
+      -- Un contenu naît en attente, sans verdict ni libération.
+      if new.scan_status <> 'pending' or new.scan_reason is not null or new.scan_signature is not null
+         or new.scanned_at is not null or new.scanned_seq is not null or new.scan_engine is not null
+         or new.media_type is not null or new.media_pixels is not null
+         or new.released_at is not null or new.released_by is not null then
+        raise exception 'seul le gestionnaire d''analyse écrit un verdict' using errcode = '42501';
+      end if;
+    elsif new.scan_status is distinct from old.scan_status
+       or new.scan_reason is distinct from old.scan_reason
+       or new.scan_signature is distinct from old.scan_signature
+       or new.scanned_at is distinct from old.scanned_at
+       or new.scanned_seq is distinct from old.scanned_seq
+       or new.scan_engine is distinct from old.scan_engine
+       or new.media_type is distinct from old.media_type
+       or new.media_pixels is distinct from old.media_pixels then
+      raise exception 'seul le gestionnaire d''analyse écrit un verdict' using errcode = '42501';
+    end if;
+  elsif current_user = 'ngw_' || tg_table_schema then
+    -- Le gestionnaire efface une libération quand le verdict change ; il n'en pose jamais.
+    if tg_op = 'INSERT'
+       or (new.released_at is not null and new.released_at is distinct from old.released_at)
+       or (new.released_by is not null and new.released_by is distinct from old.released_by) then
+      raise exception 'le gestionnaire d''analyse ne pose pas de libération' using errcode = '42501';
+    end if;
+  end if;
+  return new;
+end;
+$guard$;
+
+create trigger blobs_scan_guard before insert or update on drive.blobs
+  for each row execute function drive.blobs_scan_guard();

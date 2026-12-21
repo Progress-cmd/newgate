@@ -59,5 +59,8 @@ export function scanAccess(
       return granted(scan.released && actorIsDepositor);
     case 'infected':
       return granted(use === 'download' && scan.released && actorIsDepositor);
+    default:
+      // Statut inconnu (donnée corrompue, type contourné) : refus, jamais d'accès par défaut.
+      return { ok: false, refusal: 'scan-pending' };
   }
 }

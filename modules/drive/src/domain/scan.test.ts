@@ -1,4 +1,5 @@
-// Oracle de D-90 : le tableau des règles d'accès, écrit à plat et indépendamment de l'implémentation.
+// Oracle de D-90 : le tableau des règles d'accès, recopié du texte de la décision, une ligne par
+// (statut, raison, libéré, usage), sans reprendre la logique de l'implémentation.
 import { describe, expect, it } from 'vitest';
 import {
   type ContentUse,
@@ -10,109 +11,137 @@ import {
 } from './scan.ts';
 
 type Origin = ScanState['origin'];
-const USES: ContentUse[] = ['download', 'edit', 'preview', 'share'];
 const ORIGINS: Origin[] = ['upload', 'editor', 'template'];
-const REASONS: ScanReason[] = ['encrypted', 'bomb', 'limits', 'too_large'];
 
-/** États valides (contraintes de la base) : un statut, et une raison seulement pour `unscannable`. */
-const STATES: { status: ScanStatus; reason: ScanReason | null; signature: string | null }[] = [
-  { status: 'pending', reason: null, signature: null },
-  { status: 'clean', reason: null, signature: null },
-  { status: 'infected', reason: null, signature: 'Eicar-Test-Signature' },
-  ...REASONS.map((reason) => ({
-    status: 'unscannable' as const,
-    reason,
-    signature: reason === 'too_large' ? null : `Heuristics.${reason}`,
-  })),
-];
-
-const REFUSAL: Record<ScanStatus, ScanRefusal> = {
+const REFUSAL: Record<Exclude<ScanStatus, 'clean'>, ScanRefusal> = {
   pending: 'scan-pending',
-  clean: 'scan-pending', // jamais utilisé : `clean` n'est jamais refusé
   infected: 'file-infected',
   unscannable: 'file-unscannable',
 };
 
-/** Usages permis, par classe d'état. `owner` : le déposant seul. */
-function allowed(s: ScanState, use: ContentUse, depositor: boolean): boolean {
-  switch (s.status) {
-    case 'clean':
-      return true;
-    case 'pending':
-      // Téléchargement par le déposant ; édition seulement si l'éditeur ou un modèle l'a écrit ; rien d'autre.
-      if (use === 'download') return depositor;
-      if (use === 'edit') return s.origin === 'editor' || s.origin === 'template';
-      return false;
-    case 'unscannable':
-      // Trop gros : téléchargement par le déposant, sans libération. Autres raisons : libération d'abord.
-      if (use !== 'download') return false;
-      if (s.reason === 'too_large') return depositor;
-      return s.released && depositor;
-    case 'infected':
-      // Libéré par l'administrateur : téléchargement par le déposant seul.
-      return use === 'download' && s.released && depositor;
-  }
-}
+/**
+ * statut, raison, libéré, usage, permis au déposant, permis à un autre utilisateur.
+ * D-90 : `clean` tout est permis ; `pending` téléchargement par le déposant, ni aperçu ni partage, éditeur
+ * seulement selon l'origine (voir plus bas) ; `unscannable/too_large` téléchargement par le déposant ;
+ * autre `unscannable` et `infected` rien tant que le contenu n'est pas libéré, puis téléchargement par le
+ * déposant seul ; un contenu libéré n'a jamais d'aperçu, d'édition ni de partage.
+ */
+const TABLE: [ScanStatus, ScanReason | null, boolean, ContentUse, boolean, boolean][] = [
+  ['clean', null, false, 'download', true, true],
+  ['clean', null, false, 'edit', true, true],
+  ['clean', null, false, 'preview', true, true],
+  ['clean', null, false, 'share', true, true],
+  ['pending', null, false, 'download', true, false],
+  ['pending', null, false, 'edit', false, false],
+  ['pending', null, false, 'preview', false, false],
+  ['pending', null, false, 'share', false, false],
+  ['infected', null, false, 'download', false, false],
+  ['infected', null, false, 'edit', false, false],
+  ['infected', null, false, 'preview', false, false],
+  ['infected', null, false, 'share', false, false],
+  ['unscannable', 'encrypted', false, 'download', false, false],
+  ['unscannable', 'encrypted', false, 'edit', false, false],
+  ['unscannable', 'encrypted', false, 'preview', false, false],
+  ['unscannable', 'encrypted', false, 'share', false, false],
+  ['unscannable', 'bomb', false, 'download', false, false],
+  ['unscannable', 'bomb', false, 'edit', false, false],
+  ['unscannable', 'bomb', false, 'preview', false, false],
+  ['unscannable', 'bomb', false, 'share', false, false],
+  ['unscannable', 'limits', false, 'download', false, false],
+  ['unscannable', 'limits', false, 'edit', false, false],
+  ['unscannable', 'limits', false, 'preview', false, false],
+  ['unscannable', 'limits', false, 'share', false, false],
+  ['unscannable', 'too_large', false, 'download', true, false],
+  ['unscannable', 'too_large', false, 'edit', false, false],
+  ['unscannable', 'too_large', false, 'preview', false, false],
+  ['unscannable', 'too_large', false, 'share', false, false],
+  ['clean', null, true, 'download', true, true],
+  ['clean', null, true, 'edit', true, true],
+  ['clean', null, true, 'preview', true, true],
+  ['clean', null, true, 'share', true, true],
+  ['pending', null, true, 'download', true, false],
+  ['pending', null, true, 'edit', false, false],
+  ['pending', null, true, 'preview', false, false],
+  ['pending', null, true, 'share', false, false],
+  ['infected', null, true, 'download', true, false],
+  ['infected', null, true, 'edit', false, false],
+  ['infected', null, true, 'preview', false, false],
+  ['infected', null, true, 'share', false, false],
+  ['unscannable', 'encrypted', true, 'download', true, false],
+  ['unscannable', 'encrypted', true, 'edit', false, false],
+  ['unscannable', 'encrypted', true, 'preview', false, false],
+  ['unscannable', 'encrypted', true, 'share', false, false],
+  ['unscannable', 'bomb', true, 'download', true, false],
+  ['unscannable', 'bomb', true, 'edit', false, false],
+  ['unscannable', 'bomb', true, 'preview', false, false],
+  ['unscannable', 'bomb', true, 'share', false, false],
+  ['unscannable', 'limits', true, 'download', true, false],
+  ['unscannable', 'limits', true, 'edit', false, false],
+  ['unscannable', 'limits', true, 'preview', false, false],
+  ['unscannable', 'limits', true, 'share', false, false],
+  ['unscannable', 'too_large', true, 'download', true, false],
+  ['unscannable', 'too_large', true, 'edit', false, false],
+  ['unscannable', 'too_large', true, 'preview', false, false],
+  ['unscannable', 'too_large', true, 'share', false, false],
+];
 
-describe('scanAccess : tableau de D-90, case par case', () => {
-  for (const state of STATES) {
-    for (const released of [false, true]) {
-      for (const origin of ORIGINS) {
-        for (const use of USES) {
-          for (const depositor of [true, false]) {
-            const scan: ScanState = { ...state, released, origin };
-            const name = `${state.status}/${state.reason ?? '-'} libéré=${String(released)} origine=${origin} ${use} déposant=${String(depositor)}`;
-            it(name, () => {
-              const result = scanAccess(scan, use, depositor);
-              if (allowed(scan, use, depositor)) {
-                expect(result).toEqual({ ok: true });
-              } else {
-                expect(result).toEqual({ ok: false, refusal: REFUSAL[state.status] });
-              }
-            });
-          }
-        }
+const stateOf = (
+  status: ScanStatus,
+  reason: ScanReason | null,
+  released: boolean,
+  origin: Origin,
+): ScanState => ({
+  status,
+  reason,
+  signature: status === 'infected' ? 'Eicar-Test-Signature' : null,
+  released,
+  origin,
+});
+
+const verdict = (status: ScanStatus, allowed: boolean) =>
+  allowed ? { ok: true } : { ok: false, refusal: REFUSAL[status as Exclude<ScanStatus, 'clean'>] };
+
+describe('scanAccess : tableau de D-90, ligne par ligne', () => {
+  for (const [status, reason, released, use, depositor, other] of TABLE) {
+    for (const origin of ORIGINS) {
+      if (status === 'pending' && use === 'edit' && origin !== 'upload') continue;
+      for (const [who, isDepositor, allowed] of [
+        ['déposant', true, depositor],
+        ['autre utilisateur', false, other],
+      ] as const) {
+        it(`${status}/${reason ?? '-'} libéré=${String(released)} origine=${origin} ${use} ${who}`, () => {
+          expect(scanAccess(stateOf(status, reason, released, origin), use, isDepositor)).toEqual(
+            // L'origine ne change que l'édition d'un contenu en attente, vérifiée plus bas.
+            verdict(status, allowed),
+          );
+        });
       }
     }
   }
 });
 
-describe('scanAccess : propriétés', () => {
-  it('un contenu libéré, infecté ou non, n’a jamais d’aperçu, d’édition ni de partage', () => {
-    for (const state of STATES.filter(
-      (s) => s.status === 'infected' || s.status === 'unscannable',
-    )) {
-      for (const origin of ORIGINS) {
-        for (const use of ['preview', 'edit', 'share'] as const) {
-          for (const depositor of [true, false]) {
-            const r = scanAccess({ ...state, released: true, origin }, use, depositor);
-            expect(r.ok).toBe(false);
-          }
-        }
-      }
-    }
-  });
-
-  it('un contenu infecté ne sort que libéré, et par son déposant', () => {
-    const infected = {
-      status: 'infected',
-      reason: null,
-      signature: 'X',
-      origin: 'upload',
-    } as const;
-    expect(scanAccess({ ...infected, released: false }, 'download', true).ok).toBe(false);
-    expect(scanAccess({ ...infected, released: true }, 'download', false).ok).toBe(false);
-    expect(scanAccess({ ...infected, released: true }, 'download', true).ok).toBe(true);
-  });
-
-  it('la libération ne change rien à un contenu sain ou en attente', () => {
-    for (const status of ['clean', 'pending'] as const) {
-      const base = { status, reason: null, signature: null, origin: 'upload' as const };
-      for (const use of USES) {
-        expect(scanAccess({ ...base, released: true }, use, true)).toEqual(
-          scanAccess({ ...base, released: false }, use, true),
+describe('scanAccess : édition d’un contenu en attente selon l’origine (D-90)', () => {
+  it.each([
+    ['upload', false],
+    ['editor', true],
+    ['template', true],
+  ] as const)(
+    'pending, origine %s : édition permise = %s, à tout utilisateur',
+    (origin, allowed) => {
+      for (const depositor of [true, false]) {
+        expect(scanAccess(stateOf('pending', null, false, origin), 'edit', depositor)).toEqual(
+          verdict('pending', allowed),
         );
       }
+    },
+  );
+});
+
+describe('scanAccess : refus par défaut', () => {
+  it('un statut hors liste est refusé, quel que soit l’usage', () => {
+    for (const use of ['download', 'edit', 'preview', 'share'] as const) {
+      const forced = { ...stateOf('clean', null, true, 'editor'), status: 'trusted' as ScanStatus };
+      expect(scanAccess(forced, use, true)).toEqual({ ok: false, refusal: 'scan-pending' });
     }
   });
 });

@@ -181,20 +181,39 @@ describe('contraintes du schéma', () => {
       ['clean', new Date(), newId()],
     ],
     ['la libération d’un contenu en attente', 'released_at, released_by', [new Date(), newId()]],
+    ['un contenu infecté sans signature', 'scan_status', ['infected']],
+    ['un SVG', 'media_type', ['image/svg+xml']],
+    ['du HTML', 'media_type', ['text/html']],
+    ['un HEIC', 'media_type', ['image/heic']],
+    ['0 pixel', 'media_type, media_pixels', ['image/png', 0]],
+    ['des pixels sur un PDF', 'media_type, media_pixels', ['application/pdf', 10]],
+    ['des pixels sans type', 'media_pixels', [10]],
   ])('refuse %s', async (_name, cols, values) => {
     await expect(insert(cols, values)).rejects.toMatchObject({
       code: '23514',
     });
   });
 
-  it.each([
+  it.each<[string, string, unknown[]]>([
     ['infecté avec signature', 'scan_status, scan_signature', ['infected', 'Eicar-Test-Signature']],
     [
       'archive piégée avec signature heuristique',
       'scan_status, scan_reason, scan_signature',
       ['unscannable', 'bomb', 'Heuristics.Limits.Exceeded'],
     ],
-    ['infecté libéré', 'scan_status, released_at, released_by', ['infected', new Date(), newId()]],
+    [
+      'infecté libéré',
+      'scan_status, scan_signature, released_at, released_by',
+      ['infected', 'Eicar-Test-Signature', new Date(), newId()],
+    ],
+    ...['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif'].map(
+      (type): [string, string, unknown[]] => [
+        `une image ${type}`,
+        'media_type, media_pixels',
+        [type, 1_000_000],
+      ],
+    ),
+    ['un PDF', 'media_type', ['application/pdf']],
     [
       'trop gros libéré',
       'scan_status, scan_reason, released_at, released_by',
@@ -202,6 +221,127 @@ describe('contraintes du schéma', () => {
     ],
   ])('accepte %s', async (_name, cols, values) => {
     await expect(insert(cols, values)).resolves.toBeDefined();
+  });
+});
+
+describe('déclencheur : seul le gestionnaire d’analyse écrit un verdict', () => {
+  const db = () => f.mdb.open('drive');
+  let a: Awaited<ReturnType<DriveFixture['tenant']>>;
+  let blobId: string;
+  let scanner: pg.Pool;
+
+  beforeAll(async () => {
+    scanner = f.mdb.openScan('drive');
+    a = await f.tenant();
+    const node = await uploadFile(f.drive, a.t, a.actor, a.root, 'g', randomBytes(8));
+    blobId = (await blobOf(a.t, node.nodeId)).blob_id;
+  });
+
+  const asModule = (query: string) => db().withTenant(a.t, (tx) => tx.execute(query));
+
+  async function asScan(query: string, params: unknown[] = []) {
+    const client = await scanner.connect();
+    try {
+      await client.query('begin');
+      await client.query(`set local app.tenant_id = '${a.t}'`);
+      return await client.query(query, params);
+    } finally {
+      await client.query('rollback');
+      client.release();
+    }
+  }
+
+  it.each([
+    `scan_status = 'clean'`,
+    `scan_status = 'infected', scan_signature = 'X'`,
+    `scan_reason = 'bomb'`,
+    `scan_signature = 'X'`,
+    `scanned_at = now()`,
+    `scanned_seq = 1`,
+    `scan_engine = 'x'`,
+    `media_type = 'image/png'`,
+    `media_pixels = 5, media_type = 'image/png'`,
+  ])('refuse à ng_drive de modifier : %s', async (set) => {
+    await expect(
+      asModule(`update drive.blobs set ${set} where blob_id = '${blobId}'`),
+    ).rejects.toMatchObject({ sqlState: '42501' });
+    const [row] = await sql<{ scan_status: string }>(
+      `select scan_status from drive.blobs where blob_id = $1`,
+      [blobId],
+    );
+    expect(row?.scan_status).toBe('pending');
+  });
+
+  it.each([
+    [`scan_status`, `'clean'`],
+    [`scan_status, scan_signature`, `'infected', 'X'`],
+    [`scanned_at`, `now()`],
+    [`scanned_seq`, `1`],
+    [`scan_engine`, `'x'`],
+    [`media_type`, `'application/pdf'`],
+    [`released_at, released_by`, `now(), gen_random_uuid()`],
+  ])('refuse à ng_drive d’insérer un contenu avec : %s', async (cols, values) => {
+    await expect(
+      asModule(
+        `insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256, ${cols})
+         values ('${a.t}', gen_random_uuid(), 0, '\\x${'00'.repeat(32)}', ${values})`,
+      ),
+    ).rejects.toMatchObject({ sqlState: '42501' });
+  });
+
+  it('laisse ng_drive insérer un contenu pending, et changer scan_seq, scan_queued_at et la libération', async () => {
+    await expect(
+      asModule(
+        `insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256)
+         values ('${a.t}', gen_random_uuid(), 0, '\\x${'00'.repeat(32)}')`,
+      ),
+    ).resolves.toBeDefined();
+    // Libération : seulement sur un contenu bloqué (contrainte), ici un contenu infecté posé par le propriétaire.
+    const other = newId();
+    await sql(
+      `insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256, scan_status, scan_signature)
+       values ($1, $2, 0, $3, 'infected', 'X')`,
+      [a.t, other, randomBytes(32)],
+    );
+    await asModule(
+      `update drive.blobs set scan_seq = scan_seq + 1, scan_queued_at = now(),
+              released_at = now(), released_by = gen_random_uuid() where blob_id = '${other}'`,
+    );
+    const [row] = await sql<{ scan_seq: string; released: boolean }>(
+      `select scan_seq::text, released_at is not null as released from drive.blobs where blob_id = $1`,
+      [other],
+    );
+    expect(row).toEqual({ scan_seq: '2', released: true });
+  });
+
+  it('refuse à ngw_drive de poser une libération, la lui laisse retirer, et lui laisse écrire un verdict', async () => {
+    const other = newId();
+    await sql(
+      `insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256, scan_status, scan_signature)
+       values ($1, $2, 0, $3, 'infected', 'X')`,
+      [a.t, other, randomBytes(32)],
+    );
+    await expect(
+      asScan(
+        `update drive.blobs set released_at = now(), released_by = gen_random_uuid() where blob_id = $1`,
+        [other],
+      ),
+    ).rejects.toMatchObject({ code: '42501' });
+    await sql(
+      `update drive.blobs set released_at = now(), released_by = gen_random_uuid() where blob_id = $1`,
+      [other],
+    );
+    const cleared = await asScan(
+      `update drive.blobs set released_at = null, released_by = null where blob_id = $1`,
+      [other],
+    );
+    expect(cleared.rowCount).toBe(1);
+    const verdict = await asScan(
+      `update drive.blobs set scan_status = 'clean', scanned_at = now(), scan_engine = 'ClamAV test',
+              scanned_seq = 1, media_type = 'image/png', media_pixels = 4 where blob_id = $1`,
+      [blobId],
+    );
+    expect(verdict.rowCount).toBe(1);
   });
 });
 
