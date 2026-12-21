@@ -10,12 +10,12 @@ Versions : ClamAV 1.4.7 (LTS, support jusqu'au 2027-08-15 d'après endoflife.dat
 
 | Fait | Effet |
 |---|---|
-| F3 | **Un rechargement raté avec `ConcurrentDatabaseReload no` laisse `clamd` vivant mais sans moteur** : `PING` répond `PONG`, `INSTREAM` répond `ERROR`, et rien ne le répare sauf un redémarrage. La santé doit se faire par `VERSION` ou par une analyse d'EICAR, jamais par `PING`. D-88 précisée. |
+| F3 | **Un rechargement raté avec `ConcurrentDatabaseReload no` laisse `clamd` vivant mais sans moteur** : `PING` répond `PONG`, `INSTREAM` répond `ERROR`, et rien ne le répare sauf un redémarrage. La santé se fait par une analyse d'EICAR, jamais par `PING`, et un redémarrage doit être fait par l'unité de santé (Docker ne redémarre pas un conteneur `unhealthy`). D-88 précisée. |
 | F4 | Deux limites de `AlertExceedsMax` : un membre de ZIP plus gros que `MaxFileSize` est ignoré sans alerte ; un ZIP « zip64 en flux » n'est pas analysé du tout. Risque résiduel pour le modèle de menace (AV16). |
 | F11 | **64 Kio ne suffisent pas pour lire les dimensions d'un JPEG** : 3 photos de téléphone sur 32 ont leur SOF au-delà (jusqu'à 522 761 octets). D-89 corrigée : lecture par segments, bornée à 1 Mio. |
-| F12 | L'origine opaque tient sur les trois moteurs. Conditions : CORS sur `/v/` et `/d`, requête préalable sans ticket, CSP à origines explicites (WebKit refuse `'self'` en origine opaque), `e.origin === 'null'` plus contrôle de `e.source`. D-94 précisée ; la condition bloquante V1 peut être levée par cette voie. |
+| F12 | L'origine opaque tient sur les trois moteurs, **mesurée mais pas construite**. Conditions : CORS sur `/v/` et `/d`, requête préalable sans ticket, CSP à origines explicites (WebKit refuse `'self'` en origine opaque), directive CSP `sandbox` sur toute réponse de `/v/` (sinon une navigation directe garde l'origine réelle), `e.origin === 'null'` plus contrôle de `e.source`. D-94 précisée ; C1 reste ouverte jusqu'aux tâches 15 et 17. |
 | F8 | `useWasm: false` suffit (0 violation de CSP) mais coûte jusqu'à ×7 sur une page de JPEG 2000. D-95 confirmée avec cette réserve. |
-| F8 | Un PDF mal construit fait ouvrir jusqu'à 11 transferts simultanés : au-delà des 8 par utilisateur de D-51. `/d` doit être hors de ce plafond (ou plafonné à 16). |
+| F8 | Un PDF mal construit fait ouvrir jusqu'à 11 transferts simultanés : au-delà des 8 par utilisateur de D-51. Décidé : plafond d'aperçu dédié de 16 par utilisateur, décompté dans les 64 de l'instance (tâche 14). |
 | F9 | `freshclam` a besoin de TCP 443 plus DNS ; le chemin DNS dépend de l'hôte. D-88 précisée. |
 | F1, F10 | L'image officielle `1.4.7_base` suffit : pas de repli `newgate-clamav`. |
 
@@ -35,7 +35,7 @@ Points de friction constatés :
 
 - Le script d'entrée par défaut `/init` échoue sans root (`install -d /run/clamav`, `chown -R /var/lib/clamav`). Les variables `CLAMAV_NO_*` ne marchent qu'avec `/init-unprivileged` ; on les évite en lançant `clamd --foreground` directement.
 - `LogFile /dev/stdout` échoue (« Symbolic link loop ») : ne pas écrire de `LogFile`, avec `Foreground yes` `clamd` journalise sur la sortie standard.
-- La sonde de santé de l'image (`nc localhost 3310`) échoue : `localhost` résout en IPv6 d'abord et `clamd` n'écoute qu'en IPv4. Écrire une sonde sur `127.0.0.1` (voir F3 : par `VERSION`, pas `PING`).
+- La sonde de santé de l'image (`nc localhost 3310`) échoue : `localhost` résout en IPv6 d'abord et `clamd` n'écoute qu'en IPv4. Écrire une sonde qui analyse un EICAR (voir F3 : ni `PING`, ni lecture de `VERSION`).
 - `/init-unprivileged` attend indéfiniment `/tmp/clamd.sock` si `clamd` est mort alors que le conteneur paraît « Up ».
 
 Conclusion : pas de `newgate-clamav`. Preuves : `tools/spikes/clamav/clamd.conf`, commandes `docker run` ci-dessus.
@@ -67,7 +67,7 @@ Mesures lues dans le cgroup v2 (`memory.current`, `memory.stat` anon/file, `memo
 - Des fichiers temporaires restent dans le dossier temporaire quand le moteur est nul.
 - Avec `ConcurrentDatabaseReload yes` : l'ancien moteur est conservé et le rechargement suivant réussit.
 
-Conséquences pour D-88 : (1) la sonde de santé du conteneur doit analyser un EICAR assemblé à l'exécution (ou lire `VERSION` et refuser la date `invalid`) ; (2) la mise à jour atomique des signatures par `freshclam` doit rester la seule écriture (pas de fichier tronqué), et un `clamd` en échec est redémarré par l'orchestrateur ; (3) le dossier temporaire est vidé à chaque démarrage (déjà dans D-88). Le worker traite `ERROR` comme un échec à rejouer (D-91), jamais comme `clean` : c'est déjà le cas dans D-89.
+Conséquences pour D-88 : (1) la sonde de santé analyse un EICAR assemblé à l'exécution (pas de lecture du texte de `VERSION`) ; (2) la mise à jour atomique des signatures par `freshclam` doit rester la seule écriture (pas de fichier tronqué), et un `clamd` en échec est redémarré par l'unité systemd de santé (Docker et Compose ne redémarrent pas un conteneur `unhealthy`) ; (3) le dossier temporaire est vidé à chaque démarrage (déjà dans D-88). Le worker traite `ERROR` comme un échec à rejouer (D-91), jamais comme `clean` : c'est déjà le cas dans D-89.
 
 ## F4. Noms de détection et limites de `AlertExceedsMax`
 
@@ -93,10 +93,10 @@ Autres noms de limites : `Heuristics.Limits.Exceeded.Email*` (EmailHeaderBytes, 
 
 **Limites constatées (elles contredisent la prémisse « tout dépassement alerte »)** :
 
-1. Un membre de ZIP plus gros que `MaxFileSize` est **ignoré sans alerte** : un marqueur placé après 120 Mio de zéros dans un ZIP, avec `MaxFileSize 50M`, donne `OK` ; un ZIP à un membre de 1,1 Gio avec la limite de 1 Gio donne `OK` (mesuré une seconde fois après coup : 114 s, `stream: OK`).
+1. Un membre de ZIP plus gros que `MaxFileSize` est **ignoré sans alerte** (le périmètre est tout contenu à signature ZIP, donc aussi les fichiers OOXML et ODF que Collabora ouvre) : un marqueur placé après 120 Mio de zéros dans un ZIP, avec `MaxFileSize 50M`, donne `OK` ; un ZIP à un membre de 1,1 Gio avec la limite de 1 Gio donne `OK` (mesuré une seconde fois après coup : 114 s, `stream: OK`).
 2. Un ZIP « zip64 en flux » (extra zip64 dans l'en-tête local plus descripteur de données de 64 bits, ce que produit `ZipFile.open(..., force_zip64=True)` de Python) **n'est pas analysé** : un marqueur dedans donne `OK`. `zip -fz` et `7z` produisent du zip64 détecté. Reproduction : `tools/spikes/clamav/zip64-stream.py`.
 
-Ce sont des contournements possibles pour qui sait construire le fichier. Ils ne rendent pas D-88 caduque (un ZIP n'est jamais prévisualisé et reste téléchargé comme un fichier quelconque), mais `docs/securite/antivirus-visionneuse.md` (AV16) doit les citer comme risque résiduel : l'analyse ne prouve pas l'innocuité d'une archive.
+Ce sont des contournements possibles pour qui sait construire le fichier. Ils ne touchent pas que les archives : docx, xlsx, pptx, docm, odt sont des ZIP, ouverts par Collabora, et `AlertOLE2Macros no` laisse passer leurs macros. Ils sont portés par le risque résiduel R12 de `docs/securite/antivirus-visionneuse.md` (propriétaire `securite`, échéance : avant le partage 1.8, signalement en amont à ClamAV) ; la règle « un contenu à signature ZIP n'est jamais partageable sur la seule foi de `clean` » est une question ouverte du cadrage de la 1.8 (`docs/plans/phase-1.md`).
 
 ## F5. `INSTREAM`
 
@@ -146,7 +146,7 @@ Page minimale écrite pour la mesure (`PDFViewer`, `EventBus`, `PDFLinkService`)
   - Disposition réaliste (index groupé) : 3 à 5 GET (un complet et des plages), 3 simultanés au plus, première page en 1,2 s (Chromium) et 1,5 s (Firefox, WebKit) avant la fin du chargement.
 - `Sec-Fetch-Dest` vaut toujours `empty` pour les requêtes de la page, et il n'y a pas de `Referer` : aucune requête n'est refusée par la règle de D-94. Le ticket est retiré du fragment par `history.replaceState` ; la page refuse de fonctionner hors d'un cadre.
 
-Conséquence : le plafond de transferts (D-51) ne doit pas compter les requêtes `/d` d'une visionneuse comme des transferts ordinaires (ou alors le plafond d'aperçu doit être d'au moins 16 par utilisateur), sinon un PDF mal construit se bloque lui-même. Le réglage du plafond reste à la tâche concernée.
+Conséquence, décidée : `GET /d` a son propre plafond d'aperçu, 16 requêtes simultanées par utilisateur (11 mesurées au pire), décompté dans les 64 transferts de l'instance de D-51 et hors des 8 par utilisateur ; sans cela un PDF mal construit se bloque lui-même. Posé par la tâche 14.
 
 ## F9. Chemin réseau de `freshclam`
 
@@ -191,7 +191,9 @@ base-uri 'none'; form-action 'none'; object-src 'none'
 - L'appli lit les messages avec `e.origin === 'null'` (origine opaque) et le contrôle `e.source === iframe.contentWindow`.
 - Sur `/d` le ticket reste en en-tête `Authorization` ; pas de cookie.
 
-On retient donc l'origine opaque : elle lève V1 et C1 sans domaine enregistrable distinct. Un domaine séparé reste souhaitable en SaaS (D-77), mais n'est plus une condition bloquante.
+Navigation directe : sans la directive `sandbox` dans l'en-tête CSP, un onglet ouvert sur `https://<contenu>/v/` s'exécute avec l'origine réelle de l'hôte de contenu (mesuré le 2026-12-21 avec `tools/spikes/pdfjs/toplevel.mjs` : `http://localhost:…` sur Chromium, Firefox et WebKit) ; avec `sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox`, `self.origin` vaut `null` sur les trois. La directive ajoutée à la CSP de départ ne produit aucune violation et ne change ni le rendu ni les temps (pdf.js 5.7.284, trois moteurs, PDF et images, variante opaque).
+
+On retient donc l'origine opaque, **mesurée mais pas construite** : V1 et C1 restent ouverts jusqu'aux tâches 15 et 17 (C1 satisfaite quand elles l'ont prouvé). Résidu non mesuré : dans Chrome, l'appli et la visionneuse restent sous le même site, donc dans le même processus (AV47, AV62) : l'origine opaque protège les jetons, pas l'isolation de processus. Un domaine séparé reste prescrit en SaaS (D-77).
 
 ## F13. En-tête `Authorization` et images
 

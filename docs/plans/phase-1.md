@@ -46,6 +46,8 @@ Chaque sous-plan est écrit juste avant son exécution, en s'appuyant sur ce que
 | 1.10 | Copier-coller depuis Word et Google Docs : titres, listes, tableaux et liens conservés | Jeton dérivé de courte durée ; droit vérifié à la connexion et à chaque retrait ; taille maximale d'un document et d'une mise à jour ; persistance sous RLS |
 | 1.11 | Export DOCX et ODT ouvrable dans Microsoft Office et LibreOffice ; Markdown CommonMark | Conversions en sandbox sans réseau ; import limité en taille |
 
+**Question ouverte pour le cadrage de la 1.8** (partage interne) : « un contenu à signature ZIP (docx, xlsx, pptx, docm, odt, archives) n'est jamais partageable sur la seule foi de `clean` ». ClamAV ignore sans alerte un membre de ZIP plus gros que `MaxFileSize` et n'analyse pas un ZIP zip64 « en flux » (`docs/notes/clamav-pdfjs-1.3.md` fait 4, risque résiduel R12 de `docs/securite/antivirus-visionneuse.md`). À trancher avec `securite` avant d'ouvrir le partage : refuser le partage de ces contenus, ajouter une seconde vérification (par exemple relire le ZIP et vérifier qu'aucun membre ne dépasse la limite), ou attendre un correctif de ClamAV.
+
 ## Hors phase 1 (à verser dans `docs/produit/backlog.md`)
 
 - **WebDAV : après la phase 2.** Il faut des mots de passe d'application (ceux de Stalwart, pilotés par `mail`, D-62), construits en 2.1 pour CalDAV et CardDAV puis en 2.2 pour IMAP et SMTP, et une grosse matrice de clients (Explorateur Windows, Finder, gvfs, rclone, mobiles). Le téléversement de dossier (1.1) couvre la migration initiale. À rouvrir si l'usage quotidien bute sur l'absence de synchronisation.

@@ -12,6 +12,7 @@ document.addEventListener('securitypolicyviolation', (e) => {
   violations.push({ directive: e.effectiveDirective, blocked: e.blockedURI, source: e.sourceFile?.split('/').pop(), line: e.lineNumber, sample: e.sample?.slice(0, 40) });
 });
 const env = { origin: self.origin, urlOrigin: location.origin, opaque: self.origin === 'null', hashAfterRead: location.hash, inFrame: parent !== window };
+console.info("spike-env", JSON.stringify({ origin: self.origin, inFrame: parent !== window }));
 const auth = { Authorization: `Ticket ${ticket}` };
 const dUrl = new URL('/d', location.href).href;
 const finish = (extra) => report('done', { ...extra, env, violations, ms: Math.round(performance.now() - t0) });
