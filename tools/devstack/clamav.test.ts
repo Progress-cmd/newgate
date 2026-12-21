@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { CLAMAV_IMAGE, CLAMD_HEALTHCHECK, CLAMD_SETTINGS, eicar } from '@newgate/testing';
-import { COMPOSE_FILE, LOCAL_DIR, ROOT } from './dev-env.ts';
+import { COMPOSE_FILE, devAppEnv, LOCAL_DIR, ROOT } from './dev-env.ts';
 import { DEV_CLAMAV, freshclamDockerArgs, parseClamdConf } from './clamav.ts';
 
 interface Service {
@@ -150,5 +150,13 @@ describe('freshclamDockerArgs (poste seulement, D-96)', () => {
   it('writes the signatures to the local directory, outside Git', () => {
     expect(args.join(' ')).toContain(`${join(LOCAL_DIR, 'clamav-db')}:/var/lib/clamav`);
     expect(DEV_CLAMAV.officialDir).toBe(join(LOCAL_DIR, 'clamav-db'));
+  });
+});
+
+describe('the worker on the dev stack (D-89)', () => {
+  it('reaches clamd on the published port and the scan role of drive', () => {
+    const env = devAppEnv();
+    expect(env.NEWGATE_CLAMD_URL).toBe(DEV_CLAMAV.url);
+    expect(env.NEWGATE_WORKER_DATABASE_URL_DRIVE).toContain('ngw_drive');
   });
 });

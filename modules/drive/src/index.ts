@@ -80,6 +80,21 @@ export {
 } from './domain/scan.ts';
 export { loadDriveStorageConfig, loadOfficeConfig, type OfficeConfig } from './config.ts';
 export { createDriveHandlers } from './jobs/discard-blobs.ts';
+export {
+  createDriveScanHandlers,
+  ScanFailedError,
+  type ScanLane,
+  type ScanLogger,
+  scanTimeoutMs,
+} from './jobs/scan-blob.ts';
+export {
+  type ClamdResult,
+  createClamdScanner,
+  parseClamdUrl,
+  type Scanner,
+} from './infra/clamav/clamd.ts';
+export { classify, type ScanOutcome, type Verdict } from './domain/verdict.ts';
+export { JPEG_SCAN_LIMIT, type MediaInfo, type MediaType, sniffMedia } from './domain/media.ts';
 
 /** Dossier des migrations SQL du module (provisioning et migration : outils et tests). */
 export const DRIVE_MIGRATIONS_DIR = join(import.meta.dirname, 'migrations');

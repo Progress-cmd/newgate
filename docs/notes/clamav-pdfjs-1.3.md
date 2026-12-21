@@ -71,7 +71,7 @@ Conséquences pour D-88 : (1) la sonde de santé analyse un EICAR assemblé à l
 
 ## F4. Noms de détection et limites de `AlertExceedsMax`
 
-Liste complète des 83 chaînes `Heuristics.*` extraites de `libclamav.so.12` (scratchpad `heur-names.txt`). Observés :
+Liste complète des 83 chaînes `Heuristics.*` extraites de `libclamav.so.12` (scratchpad `heur-names.txt`). Pour la régénérer à chaque montée de version de l'image (la correspondance nom → raison est dans `modules/drive/src/domain/verdict.ts`) : `docker run --rm --entrypoint sh "$CLAMAV_IMAGE" -c 'grep -ao "Heuristics\.[A-Za-z0-9._:-]*" /usr/lib/libclamav.so | sort -u'` (`CLAMAV_IMAGE` : `packages/testing/src/clamav.ts`). Observés :
 
 | Cas | Nom renvoyé | Réglage |
 |---|---|---|

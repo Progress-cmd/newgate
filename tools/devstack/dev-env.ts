@@ -83,6 +83,8 @@ export function devAppEnv(): Record<string, string> {
     NEWGATE_S3_BUCKET: dev.s3.bucket,
     NEWGATE_S3_ACCESS_KEY_ID: dev.s3.accessKey,
     NEWGATE_S3_SECRET_ACCESS_KEY: dev.s3.secretKey,
+    // clamd de la pile (infra/compose/dev.yml), port publié sur l'hôte : même valeur que DEV_CLAMAV.url (clamav.ts).
+    NEWGATE_CLAMD_URL: 'tcp://127.0.0.1:13310',
     // Stalwart de la pile (tools/devstack/stalwart.ts) : JMAP en direct, émetteur statique (D-69).
     NEWGATE_STALWART_JMAP_URL: 'http://127.0.0.1:18090',
     NEWGATE_STALWART_ISSUER: 'http://127.0.0.1:18091',
@@ -103,7 +105,7 @@ export function devAppEnv(): Record<string, string> {
     const key = module.toUpperCase();
     env[`NEWGATE_DATABASE_URL_${key}`] = postgresUrl(`ng_${module}`, password);
     env[`NEWGATE_RELAY_DATABASE_URL_${key}`] = postgresUrl(`ngr_${module}`, relayPassword);
-    // Rôle d'analyse du worker (D-89), lu par le gestionnaire d'analyse (tâche 5).
+    // Rôle d'analyse du worker (D-89), lu par le gestionnaire d'analyse (tâche 7).
     env[`NEWGATE_WORKER_DATABASE_URL_${key}`] = postgresUrl(`ngw_${module}`, scanPassword);
   }
   return env;

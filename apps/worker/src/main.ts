@@ -1,6 +1,16 @@
 // Processus worker : un relais par module activé, boucle jusqu'à SIGTERM/SIGINT.
-import { createS3BlobStorage } from '@newgate/module-drive';
-import { ConfigError, createLogger, createOutboxRelay } from '@newgate/platform';
+import {
+  createClamdScanner,
+  createDriveScanHandlers,
+  createS3BlobStorage,
+  SCAN_EVENT_TYPES,
+} from '@newgate/module-drive';
+import {
+  ConfigError,
+  createLogger,
+  createModuleDatabase,
+  createOutboxRelay,
+} from '@newgate/platform';
 import { createHandlers, createWorker, loadWorkerConfig, type WorkerConfig } from './worker.ts';
 
 const boot = createLogger({ name: 'worker' });
@@ -23,7 +33,43 @@ const sources = config.modules.map((module) => {
   return { module, relay: createOutboxRelay({ module, connectionString }) };
 });
 const storage = config.storage === null ? null : createS3BlobStorage(config.storage);
-const worker = createWorker({ sources, handlers: createHandlers({ storage }), logger });
+
+// Analyse antivirus (D-89) : voie à part, rôle `ngw_drive`. Sans elle, les événements d'analyse attendent (jamais
+// acquittés) et les contenus restent `pending`.
+const scanDb =
+  storage === null || config.scan === null
+    ? null
+    : createModuleDatabase({
+        module: 'drive',
+        connectionString: config.scan.databaseUrl,
+        poolSize: 2,
+        logger,
+      });
+const scan =
+  storage === null || config.scan === null || scanDb === null
+    ? null
+    : createDriveScanHandlers({
+        db: scanDb,
+        storage,
+        scanner: createClamdScanner({ url: config.scan.clamdUrl }),
+        maxBytes: config.scan.maxBytes,
+        logger,
+      });
+if (storage !== null && scan === null) {
+  logger.warn(
+    'analyse antivirus non configurée (NEWGATE_CLAMD_URL) : aucun contenu ne sera analysé, ils restent en attente',
+  );
+}
+const worker = createWorker({
+  sources,
+  handlers: createHandlers({ storage, scan: scan?.handlers ?? null }),
+  logger,
+  ...(scan === null
+    ? storage === null
+      ? {}
+      : { reservedTypes: SCAN_EVENT_TYPES }
+    : { lanes: [scan.lane] }),
+});
 
 const controller = new AbortController();
 process.on('SIGTERM', () => {
@@ -36,5 +82,6 @@ process.on('SIGINT', () => {
 logger.info({ modules: config.modules, pollMs: config.pollMs }, 'worker démarré');
 await worker.run({ signal: controller.signal, pollMs: config.pollMs });
 await Promise.all(sources.map((s) => s.relay.close()));
+await scanDb?.close();
 storage?.close();
 logger.info('worker arrêté');

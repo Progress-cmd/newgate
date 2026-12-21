@@ -188,6 +188,17 @@ describe('contraintes du schéma', () => {
     ['0 pixel', 'media_type, media_pixels', ['image/png', 0]],
     ['des pixels sur un PDF', 'media_type, media_pixels', ['application/pdf', 10]],
     ['des pixels sans type', 'media_pixels', [10]],
+    ['un type de média sur un contenu en attente', 'media_type', ['image/png']],
+    [
+      'un type de média sur un contenu infecté',
+      'scan_status, scan_signature, media_type',
+      ['infected', 'X', 'image/png'],
+    ],
+    [
+      'un type de média sur un contenu inanalysable',
+      'scan_status, scan_reason, media_type',
+      ['unscannable', 'encrypted', 'application/pdf'],
+    ],
   ])('refuse %s', async (_name, cols, values) => {
     await expect(insert(cols, values)).rejects.toMatchObject({
       code: '23514',
@@ -209,11 +220,11 @@ describe('contraintes du schéma', () => {
     ...['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif'].map(
       (type): [string, string, unknown[]] => [
         `une image ${type}`,
-        'media_type, media_pixels',
-        [type, 1_000_000],
+        'scan_status, media_type, media_pixels',
+        ['clean', type, 1_000_000],
       ],
     ),
-    ['un PDF', 'media_type', ['application/pdf']],
+    ['un PDF sain', 'scan_status, media_type', ['clean', 'application/pdf']],
     [
       'trop gros libéré',
       'scan_status, scan_reason, released_at, released_by',

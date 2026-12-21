@@ -36,6 +36,8 @@ alter table drive.blobs
   add constraint blobs_media_type_check
     check (media_type in ('image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif',
                           'application/pdf')),
+  -- Seul un contenu sain a un type de média : jamais d'aperçu pour un autre statut (défense en profondeur de D-94).
+  add constraint blobs_media_clean_check check (media_type is null or scan_status = 'clean'),
   -- Des dimensions n'existent que pour une image.
   add constraint blobs_media_pixels_check
     check (media_pixels is null or (media_pixels > 0 and coalesce(media_type like 'image/%', false))),
