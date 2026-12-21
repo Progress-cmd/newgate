@@ -89,10 +89,14 @@ const spy = (inner: Scanner): Spy => {
 };
 
 const logs: string[] = [];
+const errors: string[] = [];
 const logger = {
   info: (...a: unknown[]) => logs.push(JSON.stringify(a)),
   warn: (...a: unknown[]) => logs.push(JSON.stringify(a)),
-  error: (...a: unknown[]) => logs.push(JSON.stringify(a)),
+  error: (...a: unknown[]) => {
+    errors.push(JSON.stringify(a));
+    logs.push(JSON.stringify(a));
+  },
   debug: (...a: unknown[]) => logs.push(JSON.stringify(a)),
 };
 
@@ -388,6 +392,8 @@ describe('intégrité des octets lus', () => {
     // `source` : le flux a été coupé par la vérification d'empreinte, avant la fin du flux.
     expect(scanner.results).toEqual([{ kind: 'error', code: 'source' }]);
     expect((await stateOf(d.t, d.blobId)).scan_status).toBe('pending');
+    // Écart d'empreinte : signal de compromission du stockage, au niveau error, distinct d'une panne S3.
+    expect(errors.some((l) => l.includes('"code":"integrity"') && l.includes(d.blobId))).toBe(true);
   });
 
   it('objet remplacé par EICAR de même taille que le contenu : jamais de verdict sur d’autres octets', async () => {
@@ -438,6 +444,29 @@ describe('intégrité des octets lus', () => {
     await expect(handlerOf({ scanner }).run(d.t, d.blobId, 1)).rejects.toThrow();
     expect(scanner.calls).toBe(0);
     expect((await stateOf(d.t, d.blobId)).scan_status).toBe('pending');
+    expect(errors.some((l) => l.includes('"code":"integrity"') && l.includes(d.blobId))).toBe(true);
+  });
+
+  it('une panne du stockage (flux coupé par S3) n’est pas journalisée comme une atteinte à l’intégrité', async () => {
+    const d = await deposit(randomBytes(300));
+    const broken: BlobStorage = {
+      ...f.storage,
+      get: async (key, range) => {
+        const got = await f.storage.get(key, range);
+        void got.body.cancel();
+        return {
+          body: new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.error(new Error('S3 coupé'));
+            },
+          }),
+          size: got.size,
+        };
+      },
+    };
+    errors.length = 0;
+    await expect(handlerOf({ storage: broken }).run(d.t, d.blobId, 1)).rejects.toThrow();
+    expect(errors.filter((l) => l.includes(d.blobId))).toEqual([]);
   });
 });
 

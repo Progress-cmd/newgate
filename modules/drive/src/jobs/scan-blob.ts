@@ -28,6 +28,7 @@ export interface ScanLane {
 export interface ScanLogger {
   info(obj: object, msg: string): void;
   warn(obj: object, msg: string): void;
+  error(obj: object, msg: string): void;
 }
 
 /** L'analyse n'a pas rendu de verdict : l'événement sera repris (D-91). Le code n'est jamais un message d'erreur. */
@@ -40,9 +41,22 @@ export class ScanFailedError extends Error {
   }
 }
 
-/** Délai d'une analyse : 60 s plus 1 s par 10 Mio, au plus `MaxScanTime` (5 min) plus 60 s (D-89). */
+/** Bail de la voie d'analyse (D-89). */
+export const SCAN_LEASE_SECONDS = 900;
+/** `MaxScanTime` de clamd (5 min) : un test le compare à `clamd.conf`. */
+export const CLAMD_MAX_SCAN_TIME_MS = 300_000;
+/** Plafond du délai : sous le bail, avec de la marge pour `version()` et l'écriture du verdict. */
+export const SCAN_TIMEOUT_CAP_MS = 840_000;
+
+/**
+ * Délai d'une analyse : `MaxScanTime` de clamd, plus 60 s, plus 1 s par 10 Mio (l'envoi du flux), au plus 840 s.
+ * Un contenu de 1 Gio (114 s d'analyse seule, tâche 2) tient avec une grande marge.
+ */
 export function scanTimeoutMs(sizeBytes: number): number {
-  return Math.min(60_000 + Math.ceil(sizeBytes / (10 * 2 ** 20)) * 1000, 360_000);
+  return Math.min(
+    CLAMD_MAX_SCAN_TIME_MS + 60_000 + Math.ceil(sizeBytes / (10 * 2 ** 20)) * 1000,
+    SCAN_TIMEOUT_CAP_MS,
+  );
 }
 
 type BlobRow = {
@@ -60,14 +74,23 @@ type BlobRow = {
 function verified(
   source: ReadableStream<Uint8Array>,
   expected: { size: number; sha256: Buffer },
-): { stream: ReadableStream<Uint8Array>; head: () => Uint8Array } {
+): {
+  stream: ReadableStream<Uint8Array>;
+  head: () => Uint8Array;
+  /** Vrai si la taille ou l'empreinte lues diffèrent de `blobs`. */
+  mismatch: () => boolean;
+} {
+  let mismatched = false;
   const hash = createHash('sha256');
   const head = Buffer.alloc(Math.min(expected.size, JPEG_SCAN_LIMIT));
   let seen = 0;
   const check = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       seen += chunk.length;
-      if (seen > expected.size) throw new ScanFailedError('size-mismatch');
+      if (seen > expected.size) {
+        mismatched = true;
+        throw new ScanFailedError('integrity');
+      }
       hash.update(chunk);
       const at = seen - chunk.length;
       if (at < head.length) head.set(chunk.subarray(0, head.length - at), at);
@@ -75,11 +98,13 @@ function verified(
     },
     flush() {
       if (seen !== expected.size || !hash.digest().equals(expected.sha256)) {
+        mismatched = true;
         throw new ScanFailedError('integrity');
       }
     },
   });
   return {
+    mismatch: () => mismatched,
     stream: source.pipeThrough(check),
     head: () => head.subarray(0, Math.min(seen, head.length)),
   };
@@ -139,6 +164,14 @@ export function createDriveScanHandlers(deps: {
     });
   }
 
+  /** Écart de taille ou d'empreinte : le stockage ne rend pas ce qui a été écrit (compromission possible), pas une panne. */
+  function integrityAlert(blobId: string): void {
+    logger.error(
+      { blobId, code: 'integrity' },
+      'contenu différent de celui enregistré : analyse refusée',
+    );
+  }
+
   async function scanBlob(event: { tenantId: string; payload: unknown }): Promise<void> {
     const { blobId, seq } = blobScanSchema.parse(event.payload);
     const tenant = parseTenantId(event.tenantId);
@@ -169,7 +202,8 @@ export function createDriveScanHandlers(deps: {
       }
       if (got.size !== size) {
         await got.body.cancel().catch(() => undefined);
-        throw new ScanFailedError('size-mismatch');
+        integrityAlert(blobId);
+        throw new ScanFailedError('integrity');
       }
       const checked = verified(got.body, { size, sha256: row.sha256 });
       const result = await scanner.scan(
@@ -178,6 +212,10 @@ export function createDriveScanHandlers(deps: {
         AbortSignal.timeout(scanTimeoutMs(size)),
       );
       if (result.kind === 'error') {
+        if (checked.mismatch()) {
+          integrityAlert(blobId);
+          throw new ScanFailedError('integrity');
+        }
         logger.warn({ blobId, code: result.code }, 'analyse sans verdict');
         throw new ScanFailedError(result.code);
       }
@@ -210,7 +248,7 @@ export function createDriveScanHandlers(deps: {
       name: 'scan',
       filter: { types: [BLOB_STORED, BLOB_RESCAN], priorityTypes: [BLOB_STORED] },
       batchSize: 1,
-      leaseSeconds: 900,
+      leaseSeconds: SCAN_LEASE_SECONDS,
     },
   };
 }

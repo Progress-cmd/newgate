@@ -43,14 +43,50 @@ describe('classify', () => {
 
   it.each([
     'Heuristics.Unknown.Thing',
-    'Heuristics.Encrypted.Unknown',
-    'Heuristics.Limits.Exceeded.Other',
+    'Heuristics.Limits.Exceeded',
+    'Heuristics.Encrypted',
+    'Heuristics.Limit.Exceeded.MaxFiles',
+    'heuristics.limits.exceeded.maxfiles',
+    ' Heuristics.Limits.Exceeded.Other',
+    '__proto__',
+    'constructor',
     'Heuristics.OLE2.ContainsMacros.VBA',
     'Heuristics.',
-    'Heuristics.Encrypted.Zip.Extra',
     'heuristics.encrypted.zip',
   ])('un nom heuristique inconnu (%s) vaut infected', (signature) => {
     expect(classify({ kind: 'found', signature })).toEqual({ status: 'infected', signature });
+  });
+
+  // Noms `Heuristics.Limits.Exceeded.*` et `Heuristics.Encrypted.*` de libclamav 1.4.7 (commande de régénération
+  // dans verdict.ts), y compris ceux que la tâche 2 n'a pas observés.
+  it.each([
+    'EmailHeaderBytes',
+    'EmailHeaders',
+    'EmailLineFoldCnt',
+    'EmailMIMEArguments',
+    'EmailMIMEPartsPerMessage',
+    'MaxFileSize',
+    'MaxScanTime',
+  ])('Heuristics.Limits.Exceeded.%s : unscannable/limits', (name) => {
+    const signature = `Heuristics.Limits.Exceeded.${name}`;
+    expect(classify({ kind: 'found', signature })).toEqual({
+      status: 'unscannable',
+      reason: 'limits',
+      signature,
+    });
+  });
+  it('un nom Limits.Exceeded inconnu de la liste vaut limits, un nom Encrypted inconnu vaut encrypted', () => {
+    expect(
+      classify({ kind: 'found', signature: 'Heuristics.Limits.Exceeded.Futur' }),
+    ).toMatchObject({
+      reason: 'limits',
+    });
+    for (const name of ['EGG', 'Unknown', 'Zip.Extra']) {
+      expect(classify({ kind: 'found', signature: `Heuristics.Encrypted.${name}` })).toMatchObject({
+        status: 'unscannable',
+        reason: 'encrypted',
+      });
+    }
   });
 
   it('ne classe jamais en heuristique une signature qui la contient seulement en son milieu', () => {

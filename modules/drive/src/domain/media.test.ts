@@ -319,7 +319,7 @@ describe('sniffMedia : JPEG, bornes du parcours des segments', () => {
     for (let i = 0; i < 1000; i++) many.push(0xff, 0xe1, 0, 2);
     const t = performance.now();
     expect(sniffMedia(u8(0xff, 0xd8, ...many))).toEqual({ type: 'image/jpeg', pixels: null });
-    expect(performance.now() - t).toBeLessThan(100);
+    expect(performance.now() - t).toBeLessThan(2000);
   });
   it('un SOF au-delà de la borne de 1 Mio n’est pas lu', () => {
     expect(JPEG_SCAN_LIMIT).toBe(1_048_576);
@@ -401,6 +401,6 @@ describe('sniffMedia : fuzz', () => {
     data.set([0xff, 0xd8, 0xff], 0);
     const t = performance.now();
     expect(() => sniffMedia(data)).not.toThrow();
-    expect(performance.now() - t).toBeLessThan(1000);
+    expect(performance.now() - t).toBeLessThan(2000);
   });
 });

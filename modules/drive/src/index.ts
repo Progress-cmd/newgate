@@ -86,6 +86,9 @@ export {
   type ScanLane,
   type ScanLogger,
   scanTimeoutMs,
+  SCAN_LEASE_SECONDS,
+  SCAN_TIMEOUT_CAP_MS,
+  CLAMD_MAX_SCAN_TIME_MS,
 } from './jobs/scan-blob.ts';
 export {
   type ClamdResult,

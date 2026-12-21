@@ -15,9 +15,9 @@ import pg from 'pg';
 import { fetch } from 'undici';
 import { loadCoreConfig, startCore } from '@newgate/core';
 import { createLogger, createOutboxRelay, databaseInvariantViolations } from '@newgate/platform';
-import { createWorker, HANDLERS } from '@newgate/worker';
 import { type Check, runChecks } from './checks.ts';
 import { clamdProbe } from './clamav.ts';
+import { smokeWorker } from './smoke-worker.ts';
 import { CORE_MODULES } from './modules.ts';
 import {
   caddyRootCa,
@@ -626,11 +626,7 @@ const checks: Check[] = [
           connectionString: postgresUrl(`ngr_${module}`, modulePasswords(module).relayPassword),
         }),
       }));
-      const worker = createWorker({
-        sources,
-        handlers: HANDLERS,
-        logger: createLogger({ name: 'smoke-worker', level: 'silent' }),
-      });
+      const worker = smokeWorker(sources, createLogger({ name: 'smoke-worker', level: 'silent' }));
       try {
         for (let round = 0; round < 100; round++) {
           const { delivered, failed } = await worker.runOnce();

@@ -11,6 +11,7 @@ import {
   createModuleDatabase,
   createOutboxRelay,
 } from '@newgate/platform';
+import { assertScanRole } from './scan-role.ts';
 import { createHandlers, createWorker, loadWorkerConfig, type WorkerConfig } from './worker.ts';
 
 const boot = createLogger({ name: 'worker' });
@@ -45,6 +46,18 @@ const scanDb =
         poolSize: 2,
         logger,
       });
+if (scanDb !== null) {
+  try {
+    await assertScanRole(scanDb, 'drive', 'NEWGATE_WORKER_DATABASE_URL_DRIVE');
+  } catch (error) {
+    // Le message nomme la variable, jamais sa valeur.
+    boot.fatal(
+      { error: error instanceof Error ? error.message : 'erreur' },
+      'configuration invalide',
+    );
+    process.exit(1);
+  }
+}
 const scan =
   storage === null || config.scan === null || scanDb === null
     ? null

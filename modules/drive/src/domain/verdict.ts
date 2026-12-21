@@ -16,8 +16,9 @@ export type Verdict =
  *   `AlertEncryptedDoc yes`, que D-88 laisse à `no`) ;
  * - `bomb` : archive piégée, c'est-à-dire entrées recouvrantes, imbrication, nombre de fichiers, taille décompressée ;
  * - `limits` : délai ou taille de fichier de clamd, limites des courriels.
- * Tout autre nom, `Heuristics.*` compris, vaut `infected` (AV17) : une liste fermée évite qu'un nom que personne n'a
- * relevé fasse passer un contenu pour « libérable » par son déposant.
+ * `bomb` reste sur les noms relevés ; tout autre `Heuristics.Limits.Exceeded.*` vaut `limits` et tout autre
+ * `Heuristics.Encrypted.*` (`EGG` compris) vaut `encrypted`, par préfixe exact. Tout le reste, `Heuristics.*` compris,
+ * vaut `infected` (AV17) : un nom inconnu ne rend jamais un contenu « libérable » par son déposant.
  *
  * Régénérer la liste complète des noms `Heuristics.*` de la version de clamd en service :
  *   docker run --rm --entrypoint sh "$CLAMAV_IMAGE" \
@@ -50,6 +51,14 @@ export function classify(result: ScanOutcome): Verdict {
     : undefined;
   if (reason !== undefined) {
     return { status: 'unscannable', reason, signature: result.signature };
+  }
+  // Préfixes exacts (casse comprise) : libclamav émet d'autres noms de limites que ceux relevés, et un gros fichier
+  // sain ne doit pas devenir « maliciel » sans libération possible.
+  if (result.signature.startsWith('Heuristics.Limits.Exceeded.')) {
+    return { status: 'unscannable', reason: 'limits', signature: result.signature };
+  }
+  if (result.signature.startsWith('Heuristics.Encrypted.')) {
+    return { status: 'unscannable', reason: 'encrypted', signature: result.signature };
   }
   return { status: 'infected', signature: result.signature };
 }
