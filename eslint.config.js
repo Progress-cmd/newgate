@@ -12,7 +12,7 @@ export default tseslint.config(
       '**/node_modules/**',
       '.superpowers/**',
       '.turbo/**',
-      // Scripts jetables des mesures de la tâche 2 de la 1.3 (docs/notes/clamav-pdfjs-1.3.md), hors de `pnpm check`.
+      // Scripts jetables de pdf.js (tâche 2 de la 1.7, docs/notes/clamav-pdfjs-1.3.md), hors de `pnpm check` ; à retirer avec la PR E.
       'tools/spikes/**',
     ],
   },

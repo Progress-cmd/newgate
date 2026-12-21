@@ -1,6 +1,6 @@
 # Faits ClamAV et pdf.js (tâche 2 de la 1.3 et de la 1.7)
 
-Mesures faites le 2026-12-21, avant tout code, pour confirmer ou corriger D-88, D-89, D-94 et D-95. Les scripts jetables sont dans `tools/spikes/clamav/` et `tools/spikes/pdfjs/` (hors `pnpm check`) ; les fichiers de mesure, les signatures réelles et les corpus sont dans `infra/compose/.local/` (ignoré par git). Aucun fichier de test binaire ni EICAR en clair n'est dans le dépôt : EICAR est assemblé à l'exécution (`eicar.mjs`).
+Mesures faites le 2026-12-21, avant tout code, pour confirmer ou corriger D-88, D-89, D-94 et D-95. Les scripts jetables de pdf.js sont dans `tools/spikes/pdfjs/` (hors `pnpm check`) ; ceux de ClamAV ont été retirés à la tâche 5 (ils restent dans l'historique Git, commit `b4eaf01`), sauf les deux générateurs d'archives repris dans `tools/compat/antivirus/` ; les fichiers de mesure, les signatures réelles et les corpus sont dans `infra/compose/.local/` (ignoré par git). Aucun fichier de test binaire ni EICAR en clair n'est dans le dépôt : EICAR est assemblé à l'exécution (`packages/testing/src/eicar.ts`).
 
 Machine de mesure : Intel Core Ultra 7 155H, 14 Gio. `clamd` était limité à `--cpus 1 --memory 1536m`. **Le portable de D-81 (8 Gio) n'a pas été mesuré** : tout chiffre de débit ci-dessous est à reprendre sur l'instance (tâche 13).
 
@@ -38,11 +38,11 @@ Points de friction constatés :
 - La sonde de santé de l'image (`nc localhost 3310`) échoue : `localhost` résout en IPv6 d'abord et `clamd` n'écoute qu'en IPv4. Écrire une sonde qui analyse un EICAR (voir F3 : ni `PING`, ni lecture de `VERSION`).
 - `/init-unprivileged` attend indéfiniment `/tmp/clamd.sock` si `clamd` est mort alors que le conteneur paraît « Up ».
 
-Conclusion : pas de `newgate-clamav`. Preuves : `tools/spikes/clamav/clamd.conf`, commandes `docker run` ci-dessus.
+Conclusion : pas de `newgate-clamav`. Preuves : `infra/services/clamav/clamd.conf` (repris du banc d'essai), commandes `docker run` ci-dessus.
 
 ## F2. Mémoire de `clamd` et de `freshclam`
 
-Mesures lues dans le cgroup v2 (`memory.current`, `memory.stat` anon/file, `memory.peak` ; échantillonneur `tools/spikes/clamav/sample.sh`).
+Mesures lues dans le cgroup v2 (`memory.current`, `memory.stat` anon/file, `memory.peak` ; échantillonneur retiré, commit `b4eaf01`).
 
 | Situation | `clamd` |
 |---|---|
@@ -94,7 +94,7 @@ Autres noms de limites : `Heuristics.Limits.Exceeded.Email*` (EmailHeaderBytes, 
 **Limites constatées (elles contredisent la prémisse « tout dépassement alerte »)** :
 
 1. Un membre de ZIP plus gros que `MaxFileSize` est **ignoré sans alerte** (le périmètre est tout contenu à signature ZIP, donc aussi les fichiers OOXML et ODF que Collabora ouvre) : un marqueur placé après 120 Mio de zéros dans un ZIP, avec `MaxFileSize 50M`, donne `OK` ; un ZIP à un membre de 1,1 Gio avec la limite de 1 Gio donne `OK` (mesuré une seconde fois après coup : 114 s, `stream: OK`).
-2. Un ZIP « zip64 en flux » (extra zip64 dans l'en-tête local plus descripteur de données de 64 bits, ce que produit `ZipFile.open(..., force_zip64=True)` de Python) **n'est pas analysé** : un marqueur dedans donne `OK`. `zip -fz` et `7z` produisent du zip64 détecté. Reproduction : `tools/spikes/clamav/zip64-stream.py`.
+2. Un ZIP « zip64 en flux » (extra zip64 dans l'en-tête local plus descripteur de données de 64 bits, ce que produit `ZipFile.open(..., force_zip64=True)` de Python) **n'est pas analysé** : un marqueur dedans donne `OK`. `zip -fz` et `7z` produisent du zip64 détecté. Reproduction : `tools/compat/antivirus/zip64-stream.py`.
 
 Ce sont des contournements possibles pour qui sait construire le fichier. Ils ne touchent pas que les archives : docx, xlsx, pptx, docm, odt sont des ZIP, ouverts par Collabora, et `AlertOLE2Macros no` laisse passer leurs macros. Ils sont portés par le risque résiduel R12 de `docs/securite/antivirus-visionneuse.md` (propriétaire `securite`, échéance : avant le partage 1.8, signalement en amont à ClamAV) ; la règle « un contenu à signature ZIP n'est jamais partageable sur la seule foi de `clean` » est une question ouverte du cadrage de la 1.8 (`docs/plans/phase-1.md`).
 
@@ -167,7 +167,7 @@ D'autres étiquettes existent (1.5.5 stable, 1.0.9) ; la 1.4 reste la LTS retenu
 
 ## F11. Position de la fin du SOF dans les JPEG de téléphone
 
-32 photos publiques de téléphones (jeux drewnoakes/metadata-extractor-images : iPhone 4 à 6+, Pixel 2, Galaxy S à S8 et Note, HTC, LG G3, Moto G, OnePlus 8, Lumia, Xperia, Nexus 4, Oppo, BlackBerry, carte de profondeur Android). Script : `tools/spikes/clamav/jpeg-sof.mjs`.
+32 photos publiques de téléphones (jeux drewnoakes/metadata-extractor-images : iPhone 4 à 6+, Pixel 2, Galaxy S à S8 et Note, HTC, LG G3, Moto G, OnePlus 8, Lumia, Xperia, Nexus 4, Oppo, BlackBerry, carte de profondeur Android). Script retiré (commit `b4eaf01`) : l'analyse des segments est écrite pour de bon à la tâche 14.
 
 **3 fichiers sur 32 (9,4 %) ont la fin du SOF au-delà de 64 Kio** : LG G3 (64 680), Moto G (151 397), OnePlus 8 (169 804) ; la carte de profondeur Android est à 522 761. Beaucoup d'autres tombent entre 40 et 64 Kio (Nexus 4 54 056, Galaxy S II 52 613, Note 8 51 186). Cause : segments APP1 (Exif et miniature) et APP2 (profil ICC, MPF) volumineux.
 
