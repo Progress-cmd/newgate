@@ -1,6 +1,6 @@
 # Sécurité de l'API `core` et du worker
 
-> Phase 0.4 (`packages/platform/src/http`, `apps/core`, `apps/worker`, `modules/identity/src/http`). Décisions D-30, D-35, D-36. Mise à jour : 2026-12-09 (appels de `core` vers Stalwart, phase 2.1).
+> Phase 0.4 (`packages/platform/src/http`, `apps/core`, `apps/worker`, `modules/identity/src/http`). Décisions D-30, D-35, D-36. Mise à jour : 2026-12-09 (appels de `core` vers Stalwart, phase 2.1) ; 2026-12-21 (aperçus du drive, rôle d'analyse et file des échecs du worker, prévus en 1.3 et 1.7 : `docs/securite/antivirus-visionneuse.md`).
 
 ## Ce qu'on protège
 
@@ -45,7 +45,12 @@ Le refus est toujours la même réponse : 401, `WWW-Authenticate: Bearer realm="
   - Le droit vient du ticket : `POST /drive/nodes/{id}/download` (avec jeton) émet un ticket de 5 minutes, 256 bits aléatoires préfixés par le tenant, lié à l'utilisateur, au fichier et à son contenu. Seule son empreinte SHA-256 est stockée.
   - Au retrait : compte actif, fichier hors corbeille et droit de lecture revérifiés ; 32 requêtes au plus par ticket. Tout refus donne la même 404.
   - Réponse toujours inerte : `application/octet-stream`, pièce jointe, `nosniff`, `CSP: sandbox; default-src 'none'; frame-ancestors 'none'`, `CORP: same-origin`, `Referrer-Policy: no-referrer`, `private, no-store`, y compris sur 404 et 416.
-  - Modèle de menace complet : `docs/securite/drive.md`.
+  - Modèle de menace complet : `docs/securite/drive.md`. Prévu en 1.3 : le retrait revérifie aussi le statut d'analyse du contenu du ticket (D-90).
+- **Exception à D-35 prévue en 1.7 : les octets d'aperçu (D-94).** `GET /d`, hors de `/api/v1`, servi seulement sur l'hôte de contenu (autre hôte : 404).
+  - Pourquoi : la page de visionneuse vit sur l'origine de contenu et ne reçoit jamais le jeton Keycloak.
+  - Le droit vient d'un ticket d'aperçu (10 min, 512 requêtes, lié à l'utilisateur, au fichier et au contenu, empreinte seule stockée, `purpose = 'preview'`), émis par `POST /api/v1/drive/nodes/{id}/preview` (avec jeton). Il voyage dans l'en-tête `Authorization: Ticket <ticket>`, jamais dans l'adresse ; un ticket dans le chemin, ou un ticket de téléchargement, donne 404.
+  - Compte, droit, nœud vivant et statut `clean` revérifiés à chaque requête ; `Sec-Fetch-Dest` autre que `empty` refusé ; type reconnu par le worker, `nosniff`, `CSP: sandbox; default-src 'none'`, `CORP: same-origin`, `no-referrer`, `no-store`.
+  - Modèle de menace : `docs/securite/antivirus-visionneuse.md` (AV43 à AV70).
 - **Mots de passe d'application (D-62, D-68)** : `GET`, `POST /app-passwords`, `DELETE /app-passwords/{id}`, `GET /app-passwords/dav-settings`.
   - Générés, vérifiés et révoqués par Stalwart ; NewGate n'en garde ni secret ni empreinte. Permissions `Replace` : DAV agenda et carnets seulement (pas de JMAP, testé).
   - Le secret n'est rendu qu'à la création (201, `no-store`), jamais par la liste.
@@ -86,7 +91,7 @@ Le refus est toujours la même réponse : 401, `WWW-Authenticate: Bearer realm="
 
 ## Journaux
 
-- Ni jeton, ni en-tête `Authorization` (pino les masque, et Fastify ne journalise pas les en-têtes) : testé (`never logs the token`).
+- Ni jeton, ni en-tête `Authorization` (pino les masque, et Fastify ne journalise pas les en-têtes) : testé (`never logs the token`). Le ticket d'aperçu (1.7) passe par cet en-tête : même garantie, test étendu à `GET /d`.
 - Le journal des requêtes est écrit par `core` lui-même, l'URL passée par `redactDownloadTicket` : le ticket d'un téléchargement n'apparaît jamais, même en 404 ou 416 (testé dans `apps/core/test/drive.int.test.ts`). Caddy n'a pas de journal d'accès.
 - Toute ligne de journal passe par `scrubSecrets` (`@newgate/platform`) : un secret de mot de passe d'application (`app_…`) ou un JWT y est masqué, quel que soit le champ (testé dans `logger.test.ts` et `apps/core/test/app-passwords.int.test.ts`).
 - Une erreur de configuration liste les variables en cause, jamais leur valeur.
@@ -94,7 +99,8 @@ Le refus est toujours la même réponse : 401, `WWW-Authenticate: Bearer realm="
 
 ## Worker
 
-- Connexion par module avec le rôle relais `ngr_<module>`, limité à la table `outbox` (D-31).
+- Connexion par module avec le rôle relais `ngr_<module>`, limité à la table `outbox` (D-31). Prévu en 1.3 (D-91) : le relais modifie aussi `available_at`, `failed_at` et `last_error` (reprise espacée, file des échecs), rien d'autre.
+- Prévu en 1.3 (D-89) : pour l'analyse antivirus, le worker se connecte aussi au schéma `drive` avec le rôle `ngw_drive`, limité par colonnes à `drive.blobs` (lecture des colonnes d'analyse, écriture du verdict), sous RLS forcée, dans le tenant de l'événement ; jamais `ng_drive`.
 - Un gestionnaire en échec laisse l'événement, qui revient après le bail ; les autres événements du lot sont acquittés. Une base de module inaccessible n'arrête pas les autres : délai de connexion de 5 s et délai de requête de 30 s sur chaque relais, testés avec un serveur qui accepte la connexion sans jamais répondre. Les pools des modules dans `core` ont le même délai de connexion (`/health/ready` répond 503 au lieu de rester bloqué).
 - Livraison au moins une fois : un gestionnaire doit être idempotent.
 
@@ -103,7 +109,7 @@ Le refus est toujours la même réponse : 401, `WWW-Authenticate: Bearer realm="
 | # | Point | Gravité | Traitement prévu |
 |---|---|---|---|
 | A1 | ~~Pas de limitation de débit sur l'API (ni par IP ni par compte).~~ | Moyen | **Traité (phase 1.2, D-51)** : limite par IP dans `core`, limites par utilisateur sur le drive (voir « Routes »). Compteurs en mémoire : à partager (Valkey) le jour où `core` aura plusieurs instances. |
-| A2 | Un gestionnaire en échec permanent est retenté sans fin (journal `error` après 10 tentatives) ; pas de file des événements en échec. | Faible | Avec le premier gestionnaire réel (D-36). |
+| A2 | Un gestionnaire en échec permanent est retenté sans fin (journal `error` après 10 tentatives) ; pas de file des événements en échec. | Faible | 1.3 (D-91) : reprise espacée de 1 à 60 min, file des échecs à la 10e tentative, `core admin events failed`, alerte par `admin health` et sonde « push ». |
 | A3 | Un changement d'e-mail ou de nom dans Keycloak n'est pas répercuté dans `identity`. | Faible | Synchronisation (SCIM ou à la connexion) en phase 1. |
 | A4 | Une panne de Keycloak (JWKS inaccessible) donne des 401 plutôt qu'un 503. | Faible | À distinguer quand l'observabilité arrive (après la phase 0). |
 | A6 | Corps JSON envoyés très lentement : `requestTimeout` est désactivé pour les téléversements, un corps de 1 Mio peut tenir une connexion jusqu'au délai de Traefik. Pas de journal des refus 429 et 503. `NEWGATE_TRUSTED_PROXIES` vide derrière un proxy : tous les clients partagent la même IP. | Moyen | Avant l'ouverture publique : délai court sur les corps hors route de contenu, journal des refus (sans IP en clair), avertissement au démarrage. |

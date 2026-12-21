@@ -4,6 +4,21 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-21 — Session 24 : conception de l'antivirus et de la visionneuse
+
+**Fait**
+- Cadrage (`produit`) : 1.3 réduite (ClamAV, statut par version, quarantaine, file des échecs, effacement à 48 h, rattrapage) puis 1.7 réduite (images et PDF). Francis a validé les cinq recommandations.
+- Décisions D-88 à D-96 (`architecte`), plan en 5 PR et 20 tâches, modèle de menace `docs/securite/antivirus-visionneuse.md` (`securite`) ; réserves V1 à V4 validées par Francis : domaine de contenu séparé ou visionneuse en origine opaque avant tout tiers, rôle `ngw_drive` limité aux colonnes d'analyse, ticket d'aperçu en en-tête, libération réservée au déposant.
+- Mail sortant : essai d'un relais par le serveur d'envoi de l'offre mail de l'hébergeur du domaine. SPF et DKIM valides, 10/10 chez mail-tester, expéditeur autre que le compte accepté ; Outlook en boîte de réception, Gmail encore en indésirables. DMARC publié (`p=none`), chauffe du domaine en cours.
+
+**Appris**
+- Chrome n'affiche pas un PDF dans un cadre isolé, et Chrome Android pas du tout : pdf.js est nécessaire.
+- Le relais de l'hébergeur ajoute l'adresse IP du poste d'envoi dans les en-têtes.
+
+**Reste**
+- Francis : ouvrir la PR de conception (`docs/plan-1.3-1.7`) ; chauffe du domaine (redirection de l'adresse d'envoi vers une vraie boîte).
+- PR B à E du plan ; petite PR du relais d'envoi (décision sur `mail.outbound`, D-73) une fois la chauffe engagée.
+
 ## 2026-12-21 — Session 23 : mise en service de l'éditeur, clôture de la 2.3
 
 **Fait**

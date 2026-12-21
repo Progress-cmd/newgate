@@ -1,6 +1,6 @@
 # Sécurité du module `drive`
 
-> Phase 1.1 (`modules/drive`, routes `/api/v1/drive` dans `core`, effacement par `apps/worker`, appli `apps/web/src/apps/drive`). Décisions D-23, D-33, D-35, D-38, D-42 à D-48, D-87. Modèle STRIDE rédigé avec l'agent `securite` avant la tâche 2. Mise à jour : 2026-12-13 (versions, phase 2.3).
+> Phase 1.1 (`modules/drive`, routes `/api/v1/drive` dans `core`, effacement par `apps/worker`, appli `apps/web/src/apps/drive`). Décisions D-23, D-33, D-35, D-38, D-42 à D-48, D-87. Modèle STRIDE rédigé avec l'agent `securite` avant la tâche 2. Mise à jour : 2026-12-13 (versions, phase 2.3) ; 2026-12-21 (antivirus, effacement différé et aperçus prévus en 1.3 et 1.7 : modèle `docs/securite/antivirus-visionneuse.md`, D-88 à D-96).
 
 ## Ce qu'on protège
 
@@ -40,7 +40,7 @@
 | Menace | Parade | Preuve |
 |---|---|---|
 | Énumération d'identifiants | UUIDv7 (74 bits aléatoires). Un nœud inexistant, d'un autre tenant ou d'un autre utilisateur donne la même 404 `not-found`, avec le même corps (hors `x-request-id`). `name-taken` n'est renvoyé que dans un dossier où l'on a `editor`. | Tâche 6 : les trois réponses comparées octet pour octet. E2E : Bob colle l'URL d'un dossier d'Alice → « introuvable » |
-| **Contenu actif servi dans l'origine** (HTML, SVG, XHTML, XML avec XSLT, PDF avec JavaScript) : un script de même origine pourrait voler les jetons | Le type n'est jamais déduit du nom ou du contenu, ni repris du client. Toujours : `application/octet-stream`, `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `CSP: sandbox; default-src 'none'; frame-ancestors 'none'`, `CORP: same-origin`. Les mêmes en-têtes sur 404 et 416 ; pas de `HEAD` sur cette route. | Tâche 4 : en-têtes exacts pour `page.html`, `image.svg`, `a.xhtml`, `doc.pdf`, jamais `text/html`. E2E : naviguer vers le ticket d'un HTML n'exécute rien |
+| **Contenu actif servi dans l'origine** (HTML, SVG, XHTML, XML avec XSLT, PDF avec JavaScript) : un script de même origine pourrait voler les jetons | Au téléchargement, le type n'est jamais déduit du nom ou du contenu, ni repris du client. Les aperçus (1.7) ne passent jamais par cette route : origine de contenu, type reconnu par le worker, contenus `clean` seulement (`antivirus-visionneuse.md`, AV43 à AV64). Toujours : `application/octet-stream`, `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `CSP: sandbox; default-src 'none'; frame-ancestors 'none'`, `CORP: same-origin`. Les mêmes en-têtes sur 404 et 416 ; pas de `HEAD` sur cette route. | Tâche 4 : en-têtes exacts pour `page.html`, `image.svg`, `a.xhtml`, `doc.pdf`, jamais `text/html`. E2E : naviguer vers le ticket d'un HTML n'exécute rien |
 | Fuite du ticket : journaux de `core` et de Caddy, `Referer`, historique, liste des téléchargements | Chemin masqué dans le journal de requêtes de `core` (sérialiseur de `req.url`) et dans celui de Caddy (filtre), aussi sur 404, 416 et 500. `Referrer-Policy: no-referrer`. Une réponse en pièce jointe ne devient pas une page, donc n'émet aucun `Referer`. La liste des téléchargements du navigateur reste un risque résiduel, borné à 5 minutes. | Tâche 6 : journaux capturés sans ticket pour 200, 206, 404 et 416. `dev:infra:check` lit le journal de Caddy. |
 | Identifiant de tenant dans l'URL du ticket | Non secret, accepté pour un usage authentifié. Il n'apparaîtra jamais dans un lien public (1.9). | — |
 | Erreurs et secrets | RFC 9457 sans valeur reçue ; seule la `rule` de `InvalidNameError` est exposée. Secrets S3 masqués ; une erreur de configuration ne cite aucune valeur. | Tâches 5 et 6 |
@@ -69,6 +69,8 @@
 | Descendant d'un dossier à la corbeille atteint par son identifiant | 404 hors des routes de corbeille | Tâche 2 |
 | Racine sans propriétaire après une panne entre `drive` et `authz` | `getRoot` réécrit la relation `owner` de façon idempotente, d'après le propriétaire enregistré de la racine, jamais d'après l'acteur | Tâche 2 : relation supprimée, puis `getRoot` → réparée pour le seul propriétaire |
 | Rôle `ng_drive` | Limité au schéma `drive`, RLS forcée | `assertRlsCoverage('drive')` |
+| Worker qui écrit les verdicts d'analyse (1.3) | Rôle `ngw_drive` : colonnes d'analyse de `blobs` seulement, rien d'autre du schéma (D-89) | Prévu : tâches 3 et 6 du plan 1.3 (`antivirus-visionneuse.md`, AV73) |
+| Contenu servi malgré son statut d'analyse (1.3) | Une seule fonction, `scanAccess`, à l'émission et au service de chaque ticket, de `GetFile` et de la restauration, sur le contenu servi (D-90) | Prévu : tâche 8 du plan 1.3 (AV1 à AV12) |
 
 ## Noms piégés
 
@@ -84,6 +86,8 @@
 
 ## Risque accepté : pas d'antivirus avant la 1.3
 
+Remplacé, à la mise en service de la 1.3, par `docs/securite/antivirus-visionneuse.md` : chaque contenu est analysé et porte un statut qui décide de son usage (D-88 à D-93). Les conditions ci-dessous restent vraies jusque-là.
+
 Le risque est borné de la façon suivante :
 - En 1.1, seul le propriétaire télécharge ses fichiers : pas de partage (1.8), pas de lien public (1.9). Un maliciel ne revient qu'à celui qui l'a déposé.
 - Le serveur n'interprète aucun contenu : pas d'aperçu avant la 1.7, pas d'extraction. Tout est servi en `octet-stream`, en pièce jointe.
@@ -98,12 +102,12 @@ Conditions :
 
 | # | Point | Gravité | Traitement prévu |
 |---|---|---|---|
-| D1 | Objets S3 orphelins : panne entre `CompleteMultipartUpload` et la transaction de finalisation, ou multipart abandonné par un `core` arrêté. En 1.1, la clé est enregistrée avant le transfert, et l'expiration publie `drive.blobs.discarded` (`DeleteObject` et `AbortMultipartUpload`). | Moyen | Réconciliation périodique (préfixe `t/{tenant}/drive/` comparé à `blobs`) et règle de cycle de vie S3 si SeaweedFS la permet : 1.3 (tâches planifiées) |
-| D2 | Le ticket est un lien public de 5 minutes : plafond de requêtes par ticket (1.1), plafond d'émission par utilisateur, purge des expirés. Domaine de téléchargement séparé de l'origine de l'interface. | Moyen | Plafond de requêtes en 1.1 (tâche 4) ; émission et purge en 1.3 ; domaine séparé avant l'ouverture publique |
+| D1 | Objets S3 orphelins : panne entre `CompleteMultipartUpload` et la transaction de finalisation, ou multipart abandonné par un `core` arrêté. En 1.1, la clé est enregistrée avant le transfert, et l'expiration publie `drive.blobs.discarded` (`DeleteObject` et `AbortMultipartUpload`). Depuis D-92, l'effacement est différé de 48 h : un objet sans ligne est normal pendant ce délai. | Moyen | Réconciliation périodique (préfixe `t/{tenant}/drive/` comparé à `blobs`, en ignorant les 48 dernières heures) ; reportée au backlog par la 1.3 réduite |
+| D2 | Le ticket est un lien public de 5 minutes : plafond de requêtes par ticket (1.1), plafond d'émission par utilisateur, purge des expirés. Domaine de téléchargement séparé de l'origine de l'interface. Le ticket d'aperçu (1.7) ne passe jamais dans une adresse (en-tête, D-94). | Moyen | Plafond de requêtes en 1.1 (tâche 4) ; émission et purge reportées au backlog par la 1.3 réduite ; domaine séparé avant l'ouverture publique, et domaine de contenu séparé ou visionneuse opaque avant tout tiers (C1 d'`antivirus-visionneuse.md`) |
 | D3 | Réservations fantômes qui bloquent le quota du tenant : plafond de sessions en attente par utilisateur, expiration à 1 h sans premier octet | Moyen | 1.1, tâche 3 (à ajouter au plan) |
 | D4 | ~~Pas de limitation de débit sur les routes `drive`, dont `POST /uploads` et l'émission de tickets (suite de A1)~~ | Moyen | **Traité (phase 1.2, D-51)** : voir « Déni de service ». Reste D9. |
 | D5 | Nombre de nœuds sans plafond : les dossiers vides et les fichiers de 0 octet échappent au quota | Moyen | Droit d'usage `maxNodes`, ou coût forfaitaire par nœud dans le quota : 1.3 |
 | D6 | Homoglyphes et caractères invisibles, une fois les noms visibles d'autrui | Faible | 1.8 : alerte à l'affichage (UTS #39), sans refus |
-| D7 | Antivirus absent ; analyse après coup des fichiers déposés avant son arrivée | Élevé (borné ci-dessus) | 1.3 |
+| D7 | Antivirus absent ; analyse après coup des fichiers déposés avant son arrivée | Élevé (borné ci-dessus) | 1.3 réduite (D-88 à D-93, rattrapage D-93) : menaces et preuves dans `docs/securite/antivirus-visionneuse.md`. Levé à la mise en service de l'antivirus (tâche 13 du plan) |
 | D9 | Le sémaphore n'a pas de plafond par tenant, et envois et retraits partagent les mêmes places. Un transfert tenu au débit minimal exact garde sa place longtemps (10 Gio à 64 Kio par minute : des mois). Le retrait est compté par IP (/64), pas par propriétaire du ticket. Un S3 lent peut faire couper un client à tort (le compteur mesure ce que S3 consomme). | Moyen | Avant l'ouverture publique : plafond par tenant, places séparées, échéance par transfert tirée de la taille, clé du retrait par propriétaire du ticket. |
 | D8 | Pas de journal d'audit des actions sur les fichiers ni de l'émission de tickets | Moyen | Module `audit`, avant le premier utilisateur externe |
