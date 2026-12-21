@@ -217,8 +217,42 @@ services:
       timeout: 10s
       retries: 24
 
+  # Antivirus (D-88, D-96) : `clamd` avec les signatures de test du dépôt (pnpm dev:infra les écrit), publié sur
+  # 127.0.0.1:13310 (INSTREAM). Pas de freshclam : les signatures officielles ne servent qu'au poste (pnpm
+  # dev:clamav:signatures). Même image et mêmes réglages que les tests (CLAMAV_IMAGE, CLAMD_SETTINGS). Le point
+  # d'entrée remplace le `/init` de l'image, qui demande root ; le dossier temporaire est un volume disque, vidé au
+  # démarrage (`INSTREAM` y recopie le flux). La santé est l'analyse d'un EICAR assemblé à l'exécution, jamais PING.
+  clamd:
+    image: clamav/clamav:1.4.7_base@sha256:6a9f4d117ac4a9714276effa0ef72e9569c70960c3c97a290d891832f02685c7
+    entrypoint:
+      - sh
+      - -c
+      - find /var/log/clamav -mindepth 1 -delete; exec clamd --foreground --config-file=/etc/clamav/clamd.conf
+    user: '100:101'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    ports:
+      - 127.0.0.1:13310:3310
+    volumes:
+      - ../services/clamav/clamd.conf:/etc/clamav/clamd.conf:ro
+      - ./.local/clamav-test-signatures:/var/lib/clamav:ro
+      - clamd-tmp:/var/log/clamav
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: 1
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |-
+          { printf 'nINSTREAM\n\000\000\000D'; printf '%s%s%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$$' 'EICAR-STANDARD-' 'ANTIVIRUS-TEST-FILE' '!$$H+H*'; printf '\000\000\000\000'; } | nc -w 5 127.0.0.1 3310 | grep -q FOUND
+      interval: 5s
+      timeout: 10s
+      retries: 24
+
 volumes:
   postgres-data:
   valkey-data:
   seaweedfs-data:
   caddy-data:
+  clamd-tmp:

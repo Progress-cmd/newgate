@@ -61,6 +61,7 @@ Keycloak n'importe `infra/services/keycloak/realm-newgate.json` que si le realm 
 | CalDAV et CardDAV (Stalwart) | https://dav.newgate.localhost | Clients tiers (Thunderbird, DAVx⁵) avec un mot de passe d'application. Seuls `/dav/cal/`, `/dav/card/`, `/dav/pal/`, `/.well-known/caldav` et `/.well-known/carddav` atteignent Stalwart ; le reste répond 404 (D-63). `https://newgate.localhost/.well-known/caldav` et `carddav` redirigent ici |
 | Messages et pièces jointes du webmail | https://content.newgate.localhost | Origine de contenu (D-77) : `/m/<ticket>` et `/a/<ticket>` seulement, servis par `core` ; le reste répond 404. Ouvrir une fois `https://newgate.localhost` avec la CA de Caddy importée suffit, les deux hôtes ont la même CA |
 | Éditeur Office (Collabora), si démarré | https://office.newgate.localhost | Seuls `cool.html`, ses fichiers sous `/browser/<empreinte>/`, l'ouverture de la WebSocket `/cool/ws` et la copie du document ouvert atteignent Collabora ; le reste répond 404 (D-85). Accès direct : `http://127.0.0.1:9980` |
+| Antivirus (`clamd`) | `127.0.0.1:13310` | ClamAV (D-88) avec les **signatures de test** du dépôt, jamais celles de la CI ni d'une instance. Protocole `INSTREAM`, sans Caddy. Rien ne l'appelle encore (le worker, tâche 7) |
 | Stalwart, accès direct | `http://127.0.0.1:18090` | Amont de Caddy ; `core` y appelle JMAP avec des jetons dérivés (D-60, D-61) |
 | Émetteur des jetons dérivés | `http://127.0.0.1:18091` | Découverte et JWKS statiques servis par Caddy, lus par Stalwart à son démarrage (D-69) |
 
@@ -90,6 +91,15 @@ Collabora tourne sous le profil Compose `office`, absent de `pnpm dev:infra`. Im
 - **Parcours de l'interface** : `pnpm e2e:office`, à part de `pnpm e2e` qui n'a pas besoin de Collabora. Comme lui, il exige que `pnpm dev:web` soit arrêté. Navigateurs : `pnpm e2e:office:install`. WebKit ne se lance pas sur tous les postes : `--project` choisit les autres, ou `PW_TEST_CONNECT_WS_ENDPOINT` vise un serveur Playwright dans son image officielle. Ces parcours arrêtent Collabora, coupent Caddy quelques secondes et créent un dossier par essai chez Alice : au-delà de cent dossiers, les mettre à la corbeille, sinon le nouveau n'est plus sur la première page.
 - **Changer d'image** : mettre à jour les deux empreintes, revérifier chaque réglage dans le `coolwsd.xml` de la nouvelle image (`docker create`, puis `docker cp`), relire dans sa source ce qu'elle sert sous `/browser/` et `/cool/ws` (`FileServer.cpp`, `RequestDetails.cpp`, `ClientRequestDispatcher.cpp`), puis `pnpm dev:office && pnpm dev:infra:check --office && pnpm e2e:office` (les messages de Collabora à l'appli peuvent changer). Une clé inconnue est ignorée sans erreur.
 - **Ressources** : 1,5 Gio de mémoire et 4 processeurs au plus. Sur un poste qui en a moins de 4, baisser `cpus` dans `infra/compose/dev.yml`.
+
+### ClamAV (antivirus)
+
+`clamd` tourne dans la pile (`pnpm dev:infra` l'inclut) avec l'image officielle `clamav/clamav` `1.4.7_base`, épinglée par empreinte (`CLAMAV_IMAGE` dans `packages/testing/src/clamav.ts`, même valeur dans `infra/compose/dev.yml` ; un test compare les deux, avec `infra/services/clamav/clamd.conf` et `CLAMD_SETTINGS`). Il est durci comme sur une instance : non-root (`100:101`), racine en lecture seule, `cap_drop: [ALL]`, 1 cœur, 1 536 Mio, dossier temporaire sur un volume disque vidé au démarrage. Modèle : `docs/notes/clamav-pdfjs-1.3.md`, D-88.
+
+- **Signatures de test** : `pnpm dev:infra` écrit `infra/compose/.local/clamav-test-signatures/` (hors Git) : `NewGate.Test.EICAR` (empreinte et taille d'EICAR, **assemblé à l'exécution**, jamais écrit en clair dans le dépôt) et `NewGate.Test.Marker` (`infra/services/clamav/test-signatures/`). Pas de `freshclam` dans la pile ni en CI (D-96). ClamAV ajoute `.UNOFFICIAL` au nom d'une signature locale.
+- **Santé** : `pnpm dev:infra:check` fait analyser un EICAR et attend `FOUND`. Jamais `PING` : après un rechargement raté, `clamd` répond `PONG` sans moteur (D-88). Le conteneur est « healthy » sur la même épreuve.
+- **Tests** : `startClamdTestServer()` de `@newgate/testing` lance la même image, sur un réseau Docker interne (aucune sortie), non-root, en lecture seule ; il est joint par l'adresse du conteneur (aucun port publié). Les tests d'intégration de `@newgate/testing` l'utilisent en CI avec les signatures de test seulement.
+- **Signatures officielles (poste seulement)** : `pnpm dev:clamav:signatures` lance `freshclam` une fois vers `infra/compose/.local/clamav-db` (accès Internet, plusieurs centaines de Mo). `pnpm test:antivirus:corpus` analyse alors `tools/compat` avec elles et échoue sur toute détection : faux positifs, D-96. Jamais en CI.
 
 ## Identifiants de développement
 

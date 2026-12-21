@@ -17,6 +17,7 @@ import { loadCoreConfig, startCore } from '@newgate/core';
 import { createLogger, createOutboxRelay, databaseInvariantViolations } from '@newgate/platform';
 import { createWorker, HANDLERS } from '@newgate/worker';
 import { type Check, runChecks } from './checks.ts';
+import { clamdProbe } from './clamav.ts';
 import { CORE_MODULES } from './modules.ts';
 import {
   caddyRootCa,
@@ -261,6 +262,11 @@ const checks: Check[] = [
       if (reply !== '+OK\r\n+PONG\r\n')
         throw new Error(`réponse inattendue : ${JSON.stringify(reply)}`);
     },
+  },
+  {
+    // Jamais PING : après un rechargement raté, clamd répond PONG sans moteur (tâche 2, F3).
+    name: 'clamd: detects EICAR with the test signatures (D-88, D-96)',
+    run: () => clamdProbe(),
   },
   {
     name: 'caddy: https://newgate.localhost serves the placeholder',

@@ -5,6 +5,24 @@ export {
   type MailWorldServer,
   startUnbound,
 } from './mail-world.ts';
+export {
+  CLAMAV_IMAGE,
+  CLAMD_CONF_FILE,
+  CLAMD_ENTRYPOINT,
+  CLAMD_HEALTHCHECK,
+  CLAMD_SETTINGS,
+  CLAMD_TEMP_DIR,
+  CLAMD_USER,
+  clamdIsHealthy,
+  MARKER_BYTES,
+  scanBuffer,
+  startClamdTestServer,
+  TEST_SIGNATURES_DIR,
+  writeTestSignatures,
+  type ClamdTestOptions,
+  type ClamdTestServer,
+} from './clamav.ts';
+export { eicar } from './eicar.ts';
 export { POSTGRES_IMAGE, startPostgres, type TestPostgres } from './postgres.ts';
 export { assertRlsCoverage } from './rls-coverage.ts';
 export { SEAWEEDFS_IMAGE, startS3, type TestS3 } from './s3.ts';
