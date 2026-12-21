@@ -1,5 +1,5 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import type { ComponentProps, ComponentPropsWithRef } from 'react';
+import { type ComponentProps, type ComponentPropsWithRef, type ReactNode, useId } from 'react';
 import { buttonClasses } from './button.tsx';
 import { cx } from './class-names.ts';
 
@@ -57,8 +57,49 @@ export function MenuContent({
 const ITEM =
   'flex cursor-default select-none items-center gap-2 rounded-sm px-3 py-2 text-md outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-text';
 
-export function MenuItem({ className, ...props }: ComponentPropsWithRef<typeof DropdownMenu.Item>) {
-  return <DropdownMenu.Item className={cx(ITEM, className)} {...props} />;
+export interface MenuItemProps extends ComponentPropsWithRef<typeof DropdownMenu.Item> {
+  /**
+   * Action indisponible : l'entrée reste visible et atteignable au clavier (`aria-disabled`, pas `disabled`
+   * de Radix, qui la retire du parcours), n'a aucun effet, laisse le menu ouvert, et dit pourquoi en texte
+   * visible, relié à l'entrée par `aria-describedby`.
+   */
+  unavailableReason?: ReactNode;
+}
+
+export function MenuItem({
+  className,
+  unavailableReason,
+  onSelect,
+  children,
+  ...props
+}: MenuItemProps) {
+  const reasonId = useId();
+  if (unavailableReason === undefined) {
+    return (
+      <DropdownMenu.Item className={cx(ITEM, className)} onSelect={onSelect} {...props}>
+        {children}
+      </DropdownMenu.Item>
+    );
+  }
+  return (
+    <DropdownMenu.Item
+      className={cx(ITEM, 'items-start', className)}
+      {...props}
+      aria-disabled="true"
+      aria-describedby={reasonId}
+      onSelect={(event) => {
+        event.preventDefault();
+      }}
+    >
+      <span className="flex min-w-0 flex-col [overflow-wrap:anywhere]">
+        <span>{children}</span>
+        {/* Lue comme description de l'entrée, pas dans son nom. */}
+        <span id={reasonId} aria-hidden="true" className="text-sm text-muted">
+          {unavailableReason}
+        </span>
+      </span>
+    </DropdownMenu.Item>
+  );
 }
 
 export function MenuRadioItem({
