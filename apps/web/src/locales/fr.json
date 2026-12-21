@@ -274,6 +274,66 @@
       "keyboardHelp": "Pour sortir de l'éditeur au clavier : Maj+F6, puis Maj+Tab jusqu'au bouton « {{label}} », puis Entrée.",
       "refused": "{{product}} n'a pas enregistré vos dernières modifications. Votre texte reste ouvert : utilisez le bandeau au-dessus de l'éditeur.",
       "exit": "Revenir à la barre {{product}}"
+    },
+    "scan": {
+      "pending": "Analyse en cours",
+      "infectedLead": "Menace détectée :",
+      "infectedNoSignature": "Menace détectée",
+      "encrypted": "Archive protégée par mot de passe",
+      "bomb": "Archive suspecte",
+      "limits": "Trop complexe à analyser",
+      "tooLarge": "Trop volumineux pour l'analyse",
+      "released": "Libéré pour vous",
+      "releasedByAdmin": "Téléchargement autorisé par l'administration",
+      "release": "Libérer pour moi",
+      "reason": {
+        "uploaderOnly": "Seule la personne qui a déposé ce fichier peut le télécharger avant la fin de l'analyse.",
+        "uploaderOnlyAlways": "Seule la personne qui a déposé ce fichier peut le télécharger.",
+        "infected": "Ce fichier contient une menace et ne peut pas être téléchargé.",
+        "releaseFirst": "Ce fichier n'a pas pu être analysé. Libérez-le d'abord pour pouvoir le télécharger.",
+        "unscannable": "Ce fichier n'a pas pu être analysé et ne peut pas être téléchargé.",
+        "versionPending": "Cette version est en cours d'analyse.",
+        "versionInfected": "Cette version contient une menace et ne peut pas être restaurée.",
+        "versionReleaseFirst": "Cette version n'a pas pu être analysée. Libérez-la d'abord.",
+        "versionUnscannable": "Cette version n'a pas pu être analysée.",
+        "versionUploaderOnly": "Seule la personne qui a déposé cette version peut la restaurer."
+      },
+      "releaseDialog": {
+        "title": "Libérer ce fichier pour vous ?",
+        "titleAt": "Libérer la version du {{date}} pour vous ?",
+        "body": "Ce fichier n'a pas pu être analysé. Vous seul pourrez le télécharger ; il ne sera ni affiché ni partageable.",
+        "confirm": "Libérer pour moi",
+        "stale": "Ce fichier ne peut plus être libéré (son état a changé). Rechargez la liste.",
+        "done": "« {{name}} » libéré pour vous."
+      },
+      "warnDialog": {
+        "title": "Télécharger un fichier infecté ?",
+        "body": "Ce fichier contient une menace ({{signature}}). L'administration a autorisé son téléchargement, mais l'ouvrir peut endommager votre appareil.",
+        "bodyNoSignature": "Ce fichier contient une menace. L'administration a autorisé son téléchargement, mais l'ouvrir peut endommager votre appareil.",
+        "confirm": "Télécharger malgré le risque"
+      },
+      "announce": {
+        "clean": "« {{name}} » : analyse terminée, aucune menace.",
+        "infected": "« {{name}} » : menace détectée. Le fichier est bloqué.",
+        "unscannable": "« {{name}} » : analyse impossible, {{reason}}.",
+        "group_one": "{{count}} fichier analysé : {{parts}}.",
+        "group_other": "{{count}} fichiers analysés : {{parts}}.",
+        "groupClean": "{{count}} sans menace",
+        "groupInfected_one": "{{count}} menace détectée",
+        "groupInfected_other": "{{count}} menaces détectées",
+        "groupUnscannable_one": "{{count}} non analysable",
+        "groupUnscannable_other": "{{count}} non analysables"
+      },
+      "waitEditor": "Analyse du fichier en cours, l'ouverture suivra automatiquement.",
+      "waitLong": "L'analyse prend plus de temps que prévu. Vous pouvez attendre ou revenir à la liste.",
+      "keepWaiting": "Continuer à attendre",
+      "backToFiles": "Revenir aux fichiers",
+      "opening": "« {{name}} » : analyse terminée, ouverture.",
+      "blockedInfected": "Ce fichier contient une menace et ne peut pas être ouvert.",
+      "blockedUnscannable": "Ce fichier n'a pas pu être analysé et ne peut pas être ouvert.",
+      "offlineWait": "Reconnectez-vous pour continuer.",
+      "releaseAt": "Libérer pour moi la version du {{date}}",
+      "versionOf": "version du {{date}}"
     }
   },
   "boot": {

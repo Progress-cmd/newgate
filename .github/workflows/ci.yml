@@ -62,6 +62,18 @@ jobs:
       - run: pnpm dav:sync
       # Les comptes mail existent depuis dav:sync : leur donner les adresses de la pile de dev.
       - run: pnpm dev:mail:addresses
+      # Le worker écrit le verdict de l'antivirus (D-89) : `antivirus.e2e.ts` attend qu'un fichier déposé passe
+      # `infected`, `clean` ou `unscannable`. Il lit `clamd` et le rôle `ngw_drive` de la pile de dev
+      # (variables de tools/devstack/dev-env.ts). Prêt quand il journalise son démarrage.
+      - name: worker
+        run: |
+          setsid nohup pnpm exec tsx tools/devstack/run-app.ts worker --once > worker.log 2>&1 &
+          for _ in $(seq 1 90); do
+            grep -q 'worker démarré' worker.log && exit 0
+            sleep 1
+          done
+          cat worker.log
+          exit 1
       - run: pnpm e2e:install
       - run: pnpm e2e
       - name: rapport Playwright
@@ -72,6 +84,7 @@ jobs:
           path: |
             apps/web/playwright-report
             apps/web/test-results
+            worker.log
           retention-days: 7
 
   images:

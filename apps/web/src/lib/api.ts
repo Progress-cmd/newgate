@@ -15,6 +15,14 @@ export const meSchema = z.object({
 export type Me = z.infer<typeof meSchema>;
 
 /** Contrats du drive (modules/drive/src/http/routes.ts). */
+const driveScanSchema = z.object({
+  status: z.enum(['pending', 'clean', 'infected', 'unscannable']),
+  reason: z.enum(['encrypted', 'bomb', 'limits', 'too_large']).nullable(),
+  signature: z.string().nullable(),
+  released: z.boolean(),
+  /** Le contenu a été déposé par cet utilisateur (D-90). */
+  mine: z.boolean(),
+});
 export const driveNodeSchema = z.object({
   nodeId: z.uuid(),
   kind: z.enum(['root', 'folder', 'file']),
@@ -24,6 +32,8 @@ export const driveNodeSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   trashedAt: z.string().nullable(),
+  /** Analyse du contenu courant d'un fichier ; nul pour un dossier. */
+  scan: driveScanSchema.nullable(),
 });
 export type DriveNode = z.infer<typeof driveNodeSchema>;
 export const driveNodeWithPathSchema = driveNodeSchema.extend({
@@ -39,6 +49,7 @@ const driveVersionSchema = z.object({
   authorId: z.string(),
   authorName: z.string(),
   at: z.string(),
+  scan: driveScanSchema,
 });
 export type DriveVersion = z.infer<typeof driveVersionSchema>;
 export const driveUsageSchema = z.object({
@@ -377,6 +388,8 @@ export interface ApiClient {
   ) => Promise<{ url: string; expiresAt: string }>;
   listDriveVersions: (nodeId: string) => Promise<DriveVersion[]>;
   restoreDriveVersion: (nodeId: string, versionId: string) => Promise<DriveNode>;
+  /** Libère un contenu inanalysable pour son déposant (D-90) : le contenu courant, ou une version. */
+  releaseDriveContent: (nodeId: string, versionId?: string) => Promise<DriveNode>;
   /** Le nom reçoit l'extension du format s'il ne l'a pas. */
   createDriveDocument: (parentId: string, kind: DocumentKind, name: string) => Promise<DriveNode>;
   /** Ouvre une session d'édition ; le jeton ne doit aller que dans le formulaire ou un message. */
@@ -584,6 +597,15 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         {
           method: 'POST',
           path: `/drive/nodes/${id(nodeId)}/versions/${id(versionId)}/restore`,
+        },
+        driveNodeSchema,
+      ),
+    releaseDriveContent: (nodeId, versionId) =>
+      call(
+        {
+          method: 'POST',
+          path: `/drive/nodes/${id(nodeId)}/release`,
+          ...(versionId === undefined ? {} : { body: { versionId } }),
         },
         driveNodeSchema,
       ),

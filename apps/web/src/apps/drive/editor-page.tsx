@@ -1,10 +1,11 @@
 // Page de l'éditeur Office (D-85, D-86) : une barre réduite, puis l'iframe de l'éditeur. L'iframe n'est
 // jamais retirée tant qu'un texte peut s'y perdre : ni par une alerte, ni par une relecture du drive,
 // ni par la fin de la session de l'appli.
-import { Alert, Button, Dialog, useAnnounce } from '@newgate/ui';
+import { Alert, Button, Dialog, Spinner, useAnnounce } from '@newgate/ui';
 import { Link, useBlocker } from '@tanstack/react-router';
 import {
   type ReactNode,
+  type Ref,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -16,6 +17,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type DriveNode, type EditSession } from '../../lib/api.ts';
+import { useOnline } from '../../lib/online.ts';
 import { formatBytes, formatClock } from '../../lib/format.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices, useSession } from '../../lib/services.ts';
@@ -24,6 +26,7 @@ import { useDocumentTitle } from '../../shell/use-document-title.ts';
 import { extensionOf, hasEditableFormat, MAX_EDITABLE_BYTES } from './editable.ts';
 import { createEditorSession, isTouchScreen } from './editor-session.ts';
 import { useDriveNode } from './queries.ts';
+import { useScanPolling } from './scan-status.tsx';
 import { startDownload } from './start-download.ts';
 import { VersionsDialog } from './versions-dialog.tsx';
 
@@ -101,6 +104,20 @@ export function EditorPage({ fileId }: { fileId: string }) {
       </EditorLayout>
     );
   }
+  if (error instanceof ApiError && error.type === '/problems/scan-pending') {
+    // Une nouvelle tentative remonte ce composant : l'attente (et ses 60 s) repart de zéro.
+    return <ScanWait fileId={fileId} file={file} node={node} retry={retry} />;
+  }
+  const blocked = scanRefusalText(t, error);
+  if (blocked !== null) {
+    return (
+      <EditorLayout file={file}>
+        <Notice text={blocked}>
+          <BackToFiles file={file} />
+        </Notice>
+      </EditorLayout>
+    );
+  }
   const notEditable = error instanceof ApiError && error.type === '/problems/not-editable';
   // La raison se lit dans la taille et le nom du fichier : les attendre.
   if (notEditable && file === undefined && node.isPending) {
@@ -125,6 +142,122 @@ export function EditorPage({ fileId }: { fileId: string }) {
   );
 }
 
+/** Le refus d'un contenu infecté ou non analysable, dit en clair ; null pour toute autre erreur. */
+function scanRefusalText(t: (key: string) => string, error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null;
+  if (error.type === '/problems/file-infected') return t('drive.scan.blockedInfected');
+  if (error.type === '/problems/file-unscannable') return t('drive.scan.blockedUnscannable');
+  return null;
+}
+
+function BackToFiles({ file }: { file: DriveNode | undefined }) {
+  const { t } = useTranslation();
+  return (
+    <Button asChild variant="secondary">
+      {typeof file?.parentId === 'string' ? (
+        <Link to="/drive/$folderId" params={{ folderId: file.parentId }}>
+          {t('drive.scan.backToFiles')}
+        </Link>
+      ) : (
+        <Link to="/drive">{t('drive.scan.backToFiles')}</Link>
+      )}
+    </Button>
+  );
+}
+
+/** Attente du verdict de l'antivirus avant d'ouvrir (D-90) : le serveur refuse tant que le contenu est `pending`. */
+function ScanWait({
+  fileId,
+  file,
+  node,
+  retry,
+}: {
+  fileId: string;
+  file: DriveNode | undefined;
+  node: ReturnType<typeof useDriveNode>;
+  retry: () => void;
+}) {
+  const { t } = useTranslation();
+  const announce = useAnnounce();
+  const online = useOnline();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [since] = useState(Date.now);
+  const [slow, setSlow] = useState(false);
+  const [round, setRound] = useState(0);
+  // Seule une lecture postérieure au refus fait foi : le cache a pu garder un état plus ancien.
+  const data = node.data;
+  const status =
+    data !== undefined && node.dataUpdatedAt >= since ? (data.scan?.status ?? 'clean') : 'pending';
+
+  useScanPolling(status === 'pending', () => void node.refetch());
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSlow(true);
+    }, SCAN_WAIT_SLOW_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [round]);
+  const open = useEffectEvent(() => {
+    announce(t('drive.scan.opening', { name: file?.name ?? '' }));
+    retry();
+  });
+  useEffect(() => {
+    if (status === 'clean') open();
+  }, [status]);
+
+  if (status === 'infected' || status === 'unscannable') {
+    return (
+      <EditorLayout file={file} headingRef={heading}>
+        <Notice
+          text={t(
+            status === 'infected' ? 'drive.scan.blockedInfected' : 'drive.scan.blockedUnscannable',
+          )}
+        >
+          <BackToFiles file={file} />
+        </Notice>
+      </EditorLayout>
+    );
+  }
+  return (
+    <EditorLayout file={file} headingRef={heading}>
+      <div
+        data-scan-wait={fileId}
+        className="flex flex-1 flex-col items-center justify-center gap-4 p-4 text-center"
+      >
+        <Spinner
+          label={t(
+            !online
+              ? 'drive.scan.offlineWait'
+              : slow
+                ? 'drive.scan.waitLong'
+                : 'drive.scan.waitEditor',
+          )}
+        />
+        {slow && (
+          <div className="flex flex-wrap justify-center gap-2">
+            <BackToFiles file={file} />
+            <Button
+              onClick={() => {
+                setSlow(false);
+                setRound((n) => n + 1);
+              }}
+            >
+              {t('drive.scan.keepWaiting')}
+            </Button>
+          </div>
+        )}
+      </div>
+    </EditorLayout>
+  );
+}
+
+/** Au bout de ce délai, l'attente propose de revenir à la liste (le verdict est toujours attendu). */
+const SCAN_WAIT_SLOW_MS = 60_000;
+
 /** Barre réduite (retour, nom, actions), contenu sur toute la hauteur restante, lien vers la source. */
 function EditorLayout({
   file,
@@ -132,10 +265,13 @@ function EditorLayout({
   status,
   hint,
   actions,
+  headingRef,
   children,
 }: {
   file: DriveNode | undefined;
   title?: string;
+  /** Prend le titre en cible du focus (programmatique seulement). */
+  headingRef?: Ref<HTMLHeadingElement>;
   /** Ce que fait l'éditeur, annoncé poliment ; affiché au-dessus de lui, pas dans la barre. */
   status?: string | undefined;
   /** Courte phrase au pied de la page, sans prendre de place à l'éditeur. */
@@ -165,7 +301,12 @@ function EditorLayout({
             </Link>
           )}
         </Button>
-        <h1 className="min-w-0 flex-1 truncate text-md font-semibold" title={heading}>
+        <h1
+          ref={headingRef}
+          tabIndex={headingRef === undefined ? undefined : -1}
+          className="min-w-0 flex-1 truncate text-md font-semibold outline-none focus-visible:underline"
+          title={heading}
+        >
           {heading}
         </h1>
         <p role="status" className="sr-only">

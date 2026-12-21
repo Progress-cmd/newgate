@@ -1,5 +1,5 @@
 import { Alert, Button, Dialog, Spinner, useAnnounce } from '@newgate/ui';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DriveNode, DriveVersion } from '../../lib/api.ts';
 import { ApiError } from '../../lib/api.ts';
@@ -7,6 +7,14 @@ import { formatBytes, formatPreciseDate } from '../../lib/format.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { useDriveVersions, useRefreshDrive } from './queries.ts';
+import { ReleaseDialog } from './release-dialog.tsx';
+import {
+  ScanMention,
+  scanPresentation,
+  type UnavailableReason,
+  useScanAnnouncements,
+  useScanPolling,
+} from './scan-status.tsx';
 import { startDownload } from './start-download.ts';
 
 /**
@@ -64,10 +72,28 @@ function Versions({
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [waitingEditor, setWaitingEditor] = useState(false);
+  const [releasing, setReleasing] = useState<DriveVersion | null>(null);
   const mounted = useRef(true);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const wasConfirming = useRef(false);
+
+  // Une version qui attend son verdict : relire jusqu'à son arrivée, puis l'annoncer (D-90).
+  useScanPolling(
+    versions.data?.some((v) => v.scan.status === 'pending') ?? false,
+    () => void versions.refetch(),
+  );
+  const announced = useMemo(
+    () =>
+      (versions.data ?? []).map((v) => ({
+        // Le contenu courant change d'identité avec sa date : une restauration n'est pas un verdict.
+        key: v.versionId ?? `current:${v.at}`,
+        name: t('drive.scan.versionOf', { date: formatPreciseDate(v.at, i18n.language) }),
+        scan: v.scan,
+      })),
+    [versions.data, t, i18n.language],
+  );
+  useScanAnnouncements(announced);
 
   useEffect(() => {
     mounted.current = true;
@@ -177,47 +203,33 @@ function Versions({
       ) : (
         <ul className="flex max-h-[50vh] flex-col divide-y divide-border overflow-y-auto">
           {versions.data.map((version) => (
-            <li
+            <VersionRow
               key={version.versionId ?? 'current'}
-              className="flex flex-wrap items-center justify-between gap-2 py-3"
-            >
-              <div className="min-w-0 [overflow-wrap:anywhere]">
-                <p className="font-medium">
-                  <time dateTime={version.at}>{date(version)}</time>
-                  {version.versionId === null && ` · ${t('drive.versions.current')}`}
-                </p>
-                <p className="text-sm text-muted">
-                  {version.authorName === ''
-                    ? t('drive.versions.unknownAuthor')
-                    : version.authorName}
-                  {' · '}
-                  {formatBytes(version.sizeBytes, i18n.language)}
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="secondary"
-                  aria-label={t('drive.versions.downloadAt', { date: date(version) })}
-                  onClick={() => void download(version)}
-                >
-                  {t('drive.download')}
-                </Button>
-                {canRestore && version.versionId !== null && (
-                  <Button
-                    variant="secondary"
-                    aria-label={t('drive.versions.restoreAt', { date: date(version) })}
-                    onClick={() => {
-                      setError(null);
-                      setConfirming(version);
-                    }}
-                  >
-                    {t('drive.versions.restore')}
-                  </Button>
-                )}
-              </div>
-            </li>
+              version={version}
+              date={date(version)}
+              canRestore={canRestore}
+              onDownload={() => void download(version)}
+              onRestore={() => {
+                setError(null);
+                setConfirming(version);
+              }}
+              onRelease={() => {
+                setReleasing(version);
+              }}
+            />
           ))}
         </ul>
+      )}
+      {releasing !== null && (
+        <ReleaseDialog
+          nodeId={node.nodeId}
+          name={node.name}
+          {...(releasing.versionId === null ? {} : { versionId: releasing.versionId })}
+          versionDate={date(releasing)}
+          onClose={() => {
+            setReleasing(null);
+          }}
+        />
       )}
       <div className="flex justify-end">
         <Button ref={closeButton} data-autofocus="" variant="secondary" onClick={onClose}>
@@ -225,5 +237,105 @@ function Versions({
         </Button>
       </div>
     </>
+  );
+}
+
+/** Pourquoi on ne restaure pas cette version (même règle que le téléchargement : D-90). */
+const RESTORE_REASON: Record<UnavailableReason, string> = {
+  uploaderOnly: 'versionPending',
+  uploaderOnlyAlways: 'versionUploaderOnly',
+  infected: 'versionInfected',
+  releaseFirst: 'versionReleaseFirst',
+  unscannable: 'versionUnscannable',
+};
+
+const UNAVAILABLE = 'cursor-not-allowed opacity-60';
+
+function VersionRow({
+  version,
+  date,
+  canRestore,
+  onDownload,
+  onRestore,
+  onRelease,
+}: {
+  version: DriveVersion;
+  date: string;
+  canRestore: boolean;
+  onDownload: () => void;
+  onRestore: () => void;
+  onRelease: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const downloadReason = useId();
+  const restoreReason = useId();
+  const access = scanPresentation(version.scan);
+  const downloadable = access.download.ok;
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-2 py-3">
+      <div className="min-w-0 [overflow-wrap:anywhere]">
+        <p className="font-medium">
+          <time dateTime={version.at}>{date}</time>
+          {version.versionId === null && ` · ${t('drive.versions.current')}`}
+        </p>
+        <p className="text-sm text-muted">
+          {version.authorName === '' ? t('drive.versions.unknownAuthor') : version.authorName}
+          {' · '}
+          {formatBytes(version.sizeBytes, i18n.language)}
+        </p>
+        {access.mention !== null && (
+          <div className="mt-1">
+            <ScanMention scan={version.scan} />
+          </div>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {access.canRelease && (
+          <Button
+            variant="secondary"
+            aria-label={t('drive.scan.releaseAt', { date })}
+            onClick={onRelease}
+          >
+            {t('drive.scan.release')}
+          </Button>
+        )}
+        <Button
+          variant="secondary"
+          aria-label={t('drive.versions.downloadAt', { date })}
+          aria-disabled={downloadable ? undefined : true}
+          aria-describedby={downloadable ? undefined : downloadReason}
+          className={downloadable ? '' : UNAVAILABLE}
+          onClick={() => {
+            if (downloadable) onDownload();
+          }}
+        >
+          {t('drive.download')}
+        </Button>
+        {canRestore && version.versionId !== null && (
+          <Button
+            variant="secondary"
+            aria-label={t('drive.versions.restoreAt', { date })}
+            aria-disabled={downloadable ? undefined : true}
+            aria-describedby={downloadable ? undefined : restoreReason}
+            className={downloadable ? '' : UNAVAILABLE}
+            onClick={() => {
+              if (downloadable) onRestore();
+            }}
+          >
+            {t('drive.versions.restore')}
+          </Button>
+        )}
+      </div>
+      {!access.download.ok && (
+        <div className="basis-full text-sm text-muted [overflow-wrap:anywhere]">
+          <p id={downloadReason}>{t(`drive.scan.reason.${access.download.reason}`)}</p>
+          {canRestore && version.versionId !== null && (
+            <p id={restoreReason}>
+              {t(`drive.scan.reason.${RESTORE_REASON[access.download.reason]}`)}
+            </p>
+          )}
+        </div>
+      )}
+    </li>
   );
 }

@@ -151,6 +151,38 @@ describe('api client', () => {
     ]);
   });
 
+  it('releases the current content or one version, and reads the scan with its depositor flag', async () => {
+    const node = {
+      nodeId: '0193a000-0000-7000-8000-000000000002',
+      kind: 'file',
+      parentId: null,
+      name: 'a.zip',
+      sizeBytes: 1,
+      createdAt: '',
+      updatedAt: '',
+      trashedAt: null,
+      scan: {
+        status: 'unscannable',
+        reason: 'encrypted',
+        signature: null,
+        released: true,
+        mine: true,
+      },
+    };
+    const fetch = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(json(200, node)));
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    expect((await api.releaseDriveContent('n1')).scan).toMatchObject({
+      released: true,
+      mine: true,
+    });
+    await api.releaseDriveContent('n1', 'v1');
+    const calls = fetch.mock.calls.map(([url, init]) => [init?.method, url, init?.body]);
+    expect(calls).toEqual([
+      ['POST', '/api/v1/drive/nodes/n1/release', undefined],
+      ['POST', '/api/v1/drive/nodes/n1/release', JSON.stringify({ versionId: 'v1' })],
+    ]);
+  });
+
   it('gives up after a second 401 and calls onUnauthenticated once', async () => {
     const fetch = vi.fn(() => Promise.resolve(problem(401, 'unauthenticated')));
     const auth = fakeAuth();

@@ -24,7 +24,7 @@ La pile locale fait tourner les services tiers de NewGate (base de données, cac
 | `pnpm dev:core` | Lance l'API (`apps/core`) sur `http://127.0.0.1:3000`, rechargée à chaque modification. |
 | `pnpm dev:worker` | Lance le worker (`apps/worker`), qui lit l'outbox de chaque module. |
 | `pnpm dev:web` | Lance l'interface web (`apps/web`, Vite) sur `127.0.0.1:5173`, servie par Caddy sur `https://newgate.localhost`, avec rechargement à chaud. |
-| `pnpm e2e` | Construit l'interface et lance les parcours Playwright (`apps/web/e2e/`) contre la pile : connexion, shell, langue, clavier, déconnexion, accessibilité (axe), CSP. Démarre `core` et `vite preview` s'ils ne tournent pas déjà. Prérequis : `pnpm dev:infra`, et une fois `pnpm --filter @newgate/web exec playwright install chromium`. Arrêter `pnpm dev:web` avant : sinon le serveur de dev (CSP assouplie) est réutilisé et le test de CSP échoue. |
+| `pnpm e2e` | Construit l'interface et lance les parcours Playwright (`apps/web/e2e/`) contre la pile : connexion, shell, langue, clavier, déconnexion, accessibilité (axe), CSP. Démarre `core` et `vite preview` s'ils ne tournent pas déjà. Prérequis : `pnpm dev:infra`, **`pnpm dev:worker` dans un autre terminal** (sans lui, `antivirus.e2e.ts` n'obtient jamais de verdict : les fichiers restent « Analyse en cours »), et une fois `pnpm --filter @newgate/web exec playwright install chromium`. Arrêter `pnpm dev:web` avant : sinon le serveur de dev (CSP assouplie) est réutilisé et le test de CSP échoue. |
 | `pnpm dev:realm:reset` | Supprime le realm `newgate`, redémarre Keycloak (qui réimporte `realm-newgate.json`), puis relance `pnpm db:seed`. Les autres données sont conservées. |
 
 ### Plafond de CPU et de mémoire

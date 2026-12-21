@@ -274,6 +274,66 @@
       "keyboardHelp": "To leave the editor with the keyboard: Shift+F6, then Shift+Tab to the \"{{label}}\" button, then Enter.",
       "refused": "{{product}} did not save your latest changes. Your text is still open: use the banner above the editor.",
       "exit": "Back to the {{product}} bar"
+    },
+    "scan": {
+      "pending": "Scanning",
+      "infectedLead": "Threat detected:",
+      "infectedNoSignature": "Threat detected",
+      "encrypted": "Password-protected archive",
+      "bomb": "Suspicious archive",
+      "limits": "Too complex to scan",
+      "tooLarge": "Too large to scan",
+      "released": "Released for you only",
+      "releasedByAdmin": "Download allowed by the administration",
+      "release": "Release for me",
+      "reason": {
+        "uploaderOnly": "Only the person who uploaded this file can download it before the scan ends.",
+        "uploaderOnlyAlways": "Only the person who uploaded this file can download it.",
+        "infected": "This file contains a threat and cannot be downloaded.",
+        "releaseFirst": "This file could not be scanned. Release it first to download it.",
+        "unscannable": "This file could not be scanned and cannot be downloaded.",
+        "versionPending": "This version is being scanned.",
+        "versionInfected": "This version contains a threat and cannot be restored.",
+        "versionReleaseFirst": "This version could not be scanned. Release it first.",
+        "versionUnscannable": "This version could not be scanned.",
+        "versionUploaderOnly": "Only the person who uploaded this version can restore it."
+      },
+      "releaseDialog": {
+        "title": "Release this file for you?",
+        "titleAt": "Release the version from {{date}} for you?",
+        "body": "This file could not be scanned. Only you will be able to download it; it will not be previewed or shareable.",
+        "confirm": "Release for me",
+        "stale": "This file can no longer be released (its state changed). Reload the list.",
+        "done": "“{{name}}” released for you."
+      },
+      "warnDialog": {
+        "title": "Download an infected file?",
+        "body": "This file contains a threat ({{signature}}). The administration allowed its download, but opening it may damage your device.",
+        "bodyNoSignature": "This file contains a threat. The administration allowed its download, but opening it may damage your device.",
+        "confirm": "Download despite the risk"
+      },
+      "announce": {
+        "clean": "“{{name}}”: scan finished, no threat found.",
+        "infected": "“{{name}}”: threat detected. The file is blocked.",
+        "unscannable": "“{{name}}”: scan impossible, {{reason}}.",
+        "group_one": "{{count}} file scanned: {{parts}}.",
+        "group_other": "{{count}} files scanned: {{parts}}.",
+        "groupClean": "{{count}} with no threat",
+        "groupInfected_one": "{{count}} threat detected",
+        "groupInfected_other": "{{count}} threats detected",
+        "groupUnscannable_one": "{{count}} not scannable",
+        "groupUnscannable_other": "{{count}} not scannable"
+      },
+      "waitEditor": "Scanning the file, it will open automatically.",
+      "waitLong": "The scan is taking longer than expected. You can wait or go back to the list.",
+      "keepWaiting": "Keep waiting",
+      "backToFiles": "Back to files",
+      "opening": "“{{name}}”: scan finished, opening.",
+      "blockedInfected": "This file contains a threat and cannot be opened.",
+      "blockedUnscannable": "This file could not be scanned and cannot be opened.",
+      "offlineWait": "Reconnect to continue.",
+      "releaseAt": "Release for me the version from {{date}}",
+      "versionOf": "version from {{date}}"
     }
   },
   "boot": {

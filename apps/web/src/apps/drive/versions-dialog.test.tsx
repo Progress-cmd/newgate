@@ -10,6 +10,13 @@ const FILE = '0193a000-0000-7000-8000-000000000002';
 const OLD = '0193a000-0000-7000-8000-000000000003';
 const ALICE = '0193a000-0000-7000-8000-00000000000a';
 const at = (day: number) => `2026-12-${String(day).padStart(2, '0')}T09:00:00.000Z`;
+const CLEAN = {
+  status: 'clean',
+  reason: null,
+  signature: null,
+  released: false,
+  mine: true,
+} as const;
 
 const node = (id: string, kind: DriveNode['kind'], name: string): DriveNode => ({
   nodeId: id,
@@ -20,6 +27,7 @@ const node = (id: string, kind: DriveNode['kind'], name: string): DriveNode => (
   createdAt: at(1),
   updatedAt: at(8),
   trashedAt: null,
+  scan: null,
 });
 
 const version = (versionId: string | null, day: number, sizeBytes: number): DriveVersion => ({
@@ -27,6 +35,7 @@ const version = (versionId: string | null, day: number, sizeBytes: number): Driv
   sizeBytes,
   authorId: ALICE,
   authorName: 'Alice Martin',
+  scan: CLEAN,
   at: at(day),
 });
 
@@ -245,5 +254,151 @@ describe('versions dialog', () => {
     await waitFor(() => {
       expect(vi.mocked(api.listDriveVersions).mock.calls.length).toBe(before + 1);
     });
+  });
+});
+
+describe('versions dialog: scan statuses', () => {
+  const withScan = (v: DriveVersion, scan: Partial<DriveVersion['scan']>): DriveVersion => ({
+    ...v,
+    scan: { ...v.scan, ...scan },
+  });
+  const itemOf = async (dialog: HTMLElement, index: number) => {
+    const items = await within(dialog).findAllByRole('listitem');
+    const item = items[index];
+    if (item === undefined) throw new Error('version attendue');
+    return item;
+  };
+
+  it('shows each version with its own status, as text', async () => {
+    const { dialog } = await openVersions({
+      listDriveVersions: () =>
+        Promise.resolve([
+          version(null, 8, 3000),
+          withScan(version(OLD, 2, 2000), { status: 'infected', signature: 'Win.Test.X' }),
+        ]),
+    });
+    expect((await itemOf(dialog, 0)).textContent).not.toContain('Menace');
+    expect((await itemOf(dialog, 1)).textContent).toContain('Menace détectée : Win.Test.X');
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it('refuses to restore or download an infected version, saying why, and does not call the API', async () => {
+    const { dialog, user, api } = await openVersions({
+      listDriveVersions: () =>
+        Promise.resolve([
+          version(null, 8, 3000),
+          withScan(version(OLD, 2, 2000), { status: 'infected', signature: 'S' }),
+        ]),
+    });
+    const item = await itemOf(dialog, 1);
+    const restore = within(item).getByRole('button', { name: /^Restaurer/ });
+    const download = within(item).getByRole('button', { name: /^Télécharger/ });
+    for (const [button, reason] of [
+      [restore, fr.drive.scan.reason.versionInfected],
+      [download, fr.drive.scan.reason.infected],
+    ] as const) {
+      expect(button.getAttribute('aria-disabled')).toBe('true');
+      expect(
+        document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent,
+      ).toBe(reason);
+      await user.click(button);
+    }
+    expect(within(dialog).queryByText(fr.drive.versions.confirmText)).toBeNull();
+    expect(api.issueDriveDownload).not.toHaveBeenCalled();
+    expect(
+      within(item).queryByRole('button', { name: new RegExp(fr.drive.scan.release) }),
+    ).toBeNull();
+  });
+
+  it('a pending version of someone else cannot be restored', async () => {
+    const { dialog } = await openVersions({
+      listDriveVersions: () =>
+        Promise.resolve([
+          version(null, 8, 3000),
+          withScan(version(OLD, 2, 2000), { status: 'pending', mine: false }),
+        ]),
+    });
+    const restore = within(await itemOf(dialog, 1)).getByRole('button', { name: /^Restaurer/ });
+    expect(restore.getAttribute('aria-disabled')).toBe('true');
+    expect(
+      document.getElementById(restore.getAttribute('aria-describedby') ?? '')?.textContent,
+    ).toBe(fr.drive.scan.reason.versionPending);
+  });
+
+  it('releases an unscannable version for its depositor, with the version date in the dialog', async () => {
+    const releaseDriveContent = vi.fn(() => Promise.resolve(node(FILE, 'file', 'rapport.docx')));
+    const { dialog, user } = await openVersions({
+      releaseDriveContent,
+      listDriveVersions: () =>
+        Promise.resolve([
+          version(null, 8, 3000),
+          withScan(version(OLD, 2, 2000), { status: 'unscannable', reason: 'encrypted' }),
+        ]),
+    });
+    const item = await itemOf(dialog, 1);
+    const restore = within(item).getByRole('button', { name: /^Restaurer/ });
+    expect(
+      document.getElementById(restore.getAttribute('aria-describedby') ?? '')?.textContent,
+    ).toBe(fr.drive.scan.reason.versionReleaseFirst);
+    await user.click(within(item).getByRole('button', { name: new RegExp(fr.drive.scan.release) }));
+    const release = await screen.findByRole('dialog', {
+      name: /^Libérer la version du 2 déc\. 2026/,
+    });
+    await user.click(
+      within(release).getByRole('button', { name: fr.drive.scan.releaseDialog.confirm }),
+    );
+    await waitFor(() => {
+      expect(releaseDriveContent).toHaveBeenCalledWith(FILE, OLD);
+    });
+  });
+
+  it('offers no release to someone who did not deposit the version', async () => {
+    const { dialog } = await openVersions({
+      listDriveVersions: () =>
+        Promise.resolve([
+          version(null, 8, 3000),
+          withScan(version(OLD, 2, 2000), {
+            status: 'unscannable',
+            reason: 'encrypted',
+            mine: false,
+          }),
+        ]),
+    });
+    expect(
+      within(await itemOf(dialog, 1)).queryByRole('button', {
+        name: new RegExp(fr.drive.scan.release),
+      }),
+    ).toBeNull();
+  });
+
+  it('reads the list again while a version is pending, announces the verdict, and stops with the dialog', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let verdict: DriveVersion['scan']['status'] = 'pending';
+      const listDriveVersions = vi.fn(() =>
+        Promise.resolve([
+          version(null, 8, 3000),
+          withScan(version(OLD, 2, 2000), { status: verdict }),
+        ]),
+      );
+      const { dialog } = await openVersions({ listDriveVersions });
+      await itemOf(dialog, 1);
+      const before = listDriveVersions.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(3_100);
+      expect(listDriveVersions.mock.calls.length).toBeGreaterThan(before);
+      expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe('');
+      verdict = 'clean';
+      await vi.advanceTimersByTimeAsync(3_100);
+      await waitFor(() => {
+        expect(document.querySelector('[aria-live="polite"]')?.textContent).toMatch(
+          /analyse terminée, aucune menace\./,
+        );
+      });
+      const calls = listDriveVersions.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(listDriveVersions.mock.calls.length).toBe(calls);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
