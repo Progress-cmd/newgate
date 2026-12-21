@@ -581,7 +581,9 @@ describe('office editor (D-84, D-85)', () => {
     expect(readme).toContain('admin office revoke');
     // Sonde de l'hôte depuis l'espace réseau de Collabora (ufw ne couvre pas les ports publiés).
     expect(readme).toContain('--network container:newgate-collabora');
-    expect(readme).toContain('for port in 22 443; do');
+    // Toutes les adresses où Traefik publie, et les ports du mail ; une passerelle vide arrête tout.
+    expect(readme).toContain('for host in $HOSTS; do for port in 22 443 465 587 993; do');
+    expect(readme).toContain('[ -n "$GW" ] ||');
     expect(readme).not.toContain('deny (incoming)');
     // Aucun champ du modèle non remplacé ; {{.Champ}} et {{range …}} sont pour docker inspect.
     expect(readme).not.toMatch(/\{\{\w+\}\}/);

@@ -2,11 +2,21 @@ import { Alert, Button, Dialog, Spinner, useAnnounce } from '@newgate/ui';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DriveNode, DriveVersion } from '../../lib/api.ts';
+import { ApiError } from '../../lib/api.ts';
 import { formatBytes, formatPreciseDate } from '../../lib/format.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { useDriveVersions, useRefreshDrive } from './queries.ts';
 import { startDownload } from './start-download.ts';
+
+/**
+ * En sortant de l'éditeur, Collabora enregistre une dernière fois puis rend le fichier : quelques
+ * secondes pendant lesquelles `core` refuse la restauration. On réessaie le temps qu'il le rende.
+ */
+const EDITOR_RELEASE = { everyMs: 1_000, forMs: 15_000 };
+
+const isFileInUse = (error: unknown) =>
+  error instanceof ApiError && error.type === '/problems/file-in-use';
 
 export interface VersionsDialogProps {
   node: DriveNode;
@@ -53,9 +63,18 @@ function Versions({
   const [confirming, setConfirming] = useState<DriveVersion | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [waitingEditor, setWaitingEditor] = useState(false);
+  const mounted = useRef(true);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const wasConfirming = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   // La confirmation remplace la liste : le focus suit, à l'aller comme au retour.
   useEffect(() => {
@@ -80,12 +99,27 @@ function Versions({
     if (busy) return;
     setBusy(true);
     setError(null);
-    try {
-      await api.restoreDriveVersion(node.nodeId, versionId);
-      announce(t('drive.versions.restored'));
-    } catch (caught) {
-      setError(caught);
+    const giveUpAt = Date.now() + EDITOR_RELEASE.forMs;
+    // Lu par une fonction : le dialogue peut être fermé pendant chaque attente.
+    const closed = () => !mounted.current;
+    for (;;) {
+      try {
+        await api.restoreDriveVersion(node.nodeId, versionId);
+        if (!closed()) announce(t('drive.versions.restored'));
+        break;
+      } catch (caught) {
+        if (closed()) return;
+        if (!isFileInUse(caught) || Date.now() >= giveUpAt) {
+          setError(caught);
+          break;
+        }
+        setWaitingEditor(true);
+        await new Promise((resolve) => setTimeout(resolve, EDITOR_RELEASE.everyMs));
+        if (closed()) return;
+      }
     }
+    if (closed()) return;
+    setWaitingEditor(false);
     // Relu même après un refus : la version a pu disparaître entre-temps.
     await refresh();
     setBusy(false);
@@ -101,6 +135,9 @@ function Versions({
       <>
         <p className="font-medium">{t('drive.versions.confirmAt', { date: date(confirming) })}</p>
         <p className="text-muted">{t('drive.versions.confirmText')}</p>
+        <p role="status" className="text-muted">
+          {waitingEditor && t('drive.versions.waitingEditor')}
+        </p>
         <div className="flex flex-wrap justify-end gap-2">
           <Button
             ref={cancelButton}

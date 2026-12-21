@@ -140,22 +140,24 @@ Sur une instance nouvelle, ces étapes se font avec le premier déploiement (sec
 3. Rendu (`pnpm ops:stack`, section 2), copie vers `/srv/stacks/newgate`.
 4. `sudo ./secrets.sh` : sur une instance en service, il ajoute la clé de preuve `newgate-office-proof.pem` (utilisateur 1001, mode 400) et une ligne à `newgate-admin.env`, sans changer le reste ; relancé, il ne change rien.
 5. Sauvegarde du serveur, puis `sudo ./deploy.sh`. Il contrôle Landlock et la clé (propriétaire, mode) avant de toucher à quoi que ce soit, puis recrée `core` et `web` (nouvelles variables) et démarre Collabora. **Fermer les documents avant** (ci-dessous).
-6. **Sonde de l'hôte, avant le DNS** : depuis l'espace réseau de Collabora, la passerelle de son réseau (l'hôte) ne doit répondre ni sur SSH (22) ni sur le port publié de Traefik (443 ici) :
+6. **Sonde de l'hôte, avant le DNS** : depuis l'espace réseau de Collabora, l'hôte ne doit répondre sur aucun de ses services : SSH (22), les ports publiés de Traefik (443, et 465, 587, 993 si le mail est servi). La passerelle du réseau de Collabora ne suffit pas : sonder aussi chaque adresse où Traefik publie ses ports (réseau privé, réseau local). Ces adresses, propres au serveur, se mettent dans `HOSTS` :
 
    ```sh
    NET=$(sudo docker inspect newgate-collabora --format '{{.HostConfig.NetworkMode}}')
    GW=$(sudo docker network inspect "$NET" --format '{{(index .IPAM.Config 0).Gateway}}')
-   for port in 22 443; do
-     sudo docker run --rm --network container:newgate-collabora --entrypoint node \
-       "$(sudo docker inspect newgate-core --format '{{.Config.Image}}')" -e '
+   [ -n "$GW" ] || { echo "pas de passerelle : sonde impossible, ne pas publier le nom"; exit 1; }
+   HOSTS="$GW <adresse réseau privé> <adresse réseau local>"
+   IMAGE=$(sudo docker inspect newgate-core --format '{{.Config.Image}}')
+   for host in $HOSTS; do for port in 22 443 465 587 993; do
+     sudo docker run --rm --network container:newgate-collabora --entrypoint node "$IMAGE" -e '
    const [host, port] = process.argv.slice(1);
    const s = require("node:net").connect({ host, port: Number(port), timeout: 5000 });
    s.once("connect", () => { console.log(`${host}:${port} OUVERT`); process.exit(1); });
-   for (const e of ["timeout", "error"]) s.once(e, () => { console.log(`${host}:${port} fermé`); process.exit(0); });' "$GW" "$port"
-   done
+   for (const e of ["timeout", "error"]) s.once(e, () => { console.log(`${host}:${port} fermé`); process.exit(0); });' "$host" "$port"
+   done; done
    ```
 
-   Attendu : deux lignes `fermé`. Une ligne `OUVERT` : un document piégé atteindrait ce service. Ne pas enregistrer le DNS ; refuser ce port depuis les réseaux de Docker (chaîne `DOCKER-USER` pour un port publié, `ufw` pour SSH), puis relancer la sonde.
+   Attendu : uniquement des lignes `fermé`. Une passerelle vide arrête tout : la sonde ne prouverait rien. Une ligne `OUVERT` : un document piégé atteindrait ce service. Ne pas enregistrer le DNS ; refuser ce port depuis les réseaux de Docker (chaîne `DOCKER-USER` pour un port publié, `ufw` pour SSH), puis relancer la sonde. Le port 25, s'il est déjà ouvert à Internet pour le mail, n'apporte rien de plus à l'éditeur qu'à n'importe qui.
 7. **DNS privé** : CNAME `newgate-office` vers le nom Netbird du serveur, comme les autres. Jamais d'enregistrement public : l'éditeur n'est joignable que par le réseau privé (risques O5 et O7 de `docs/securite/office.md`). Seulement une fois la sonde passée.
 8. Contrôles :
    - `curl -s -o /dev/null -w '%{http_code}' https://<office>/health` répond `200`, et `https://<office>/hosting/discovery` répond `404` (liste blanche) ;
