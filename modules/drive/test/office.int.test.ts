@@ -229,6 +229,24 @@ describe('opening an editing session', () => {
     }
   });
 
+  it('tells until when an interrupted session still holds the file, and only then', async () => {
+    const { t, actor, nodeId, s } = await document();
+    expect(await office.open(t, actor, nodeId)).not.toHaveProperty('lockedUntil');
+    await office.lock(s, 'L');
+    const [stored] = await rows<{ at: Date }>(
+      `select expires_at as at from drive.edit_locks where node_id = $1`,
+      [nodeId],
+    );
+    const { lockedUntil } = await office.open(t, actor, nodeId);
+    expect(lockedUntil).toBe(stored?.at.toISOString());
+    const ttl = (Date.parse(lockedUntil ?? '') - Date.now()) / 1000;
+    expect(Math.abs(ttl - LOCK_TTL_SECONDS)).toBeLessThan(30);
+    // Ouvrir ne touche pas au verrou : il se prolonge ou s'efface comme avant.
+    expect(await office.getLock(s)).toBe('L');
+    await expireLock(nodeId);
+    expect(await office.open(t, actor, nodeId)).not.toHaveProperty('lockedUntil');
+  });
+
   it('names the file by its stored identifier, whatever the case received', async () => {
     const { t, actor, nodeId } = await document();
     const { action, accessToken } = await office.open(t, actor, nodeId.toUpperCase());
@@ -277,8 +295,9 @@ describe('opening an editing session', () => {
     await expect(office.open(t, actor, nodeId)).resolves.toBeDefined();
   });
 
-  it('hides the file from another member and another tenant', async () => {
-    const { t, nodeId } = await document();
+  it('hides the file, and the lock it holds, from another member and another tenant', async () => {
+    const { t, nodeId, s } = await document();
+    await office.lock(s, 'L');
     const bob = await f.tenant();
     for (const [tenant, actor] of [
       [t, { userId: newId() }],

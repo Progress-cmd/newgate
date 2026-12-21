@@ -627,10 +627,10 @@ export function createDriveModule(deps: DriveDeps): DriveApi {
       const a = parseActor(actor);
       return db.withTenant(id, async (tx) => {
         const node = head(await authorize(tx, id, a, nodeId, 'viewer'));
+        // Le fichier d'abord, sur les deux chemins : même ordre de verrous qu'un enregistrement.
+        const current = await tickets.currentBlob(tx, node.nodeId);
         const blobId =
-          versionId === undefined
-            ? await tickets.currentBlob(tx, node.nodeId)
-            : (await versionOf(tx, node, versionId)).blobId;
+          versionId === undefined ? current : (await versionOf(tx, node, versionId)).blobId;
         if (blobId === null) throw new NotFoundError();
         const ticket = `${id}.${randomBytes(32).toString('base64url')}`;
         const expiresAt = await tickets.insertTicket(tx, id, {

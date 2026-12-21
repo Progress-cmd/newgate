@@ -16,7 +16,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, type DriveNode, type EditSession } from '../../lib/api.ts';
-import { formatBytes } from '../../lib/format.ts';
+import { formatBytes, formatClock } from '../../lib/format.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices, useSession } from '../../lib/services.ts';
 import { Landing } from '../../shell/landing.tsx';
@@ -61,6 +61,8 @@ export function EditorPage({ fileId }: { fileId: string }) {
   const { t, i18n } = useTranslation();
   const { opening, attempt, retry } = useOpening(fileId);
   const [afterAlert, setAfterAlert] = useState(false);
+  // Rouvert depuis la page : le verrou en place est alors le nôtre, pas celui d'une session interrompue.
+  const [reopenedHere, setReopenedHere] = useState(false);
   const session = useSession();
   const node = useDriveNode(fileId);
   // Dernier état connu : le nom reste affiché si la lecture suivante échoue.
@@ -77,8 +79,10 @@ export function EditorPage({ fileId }: { fileId: string }) {
         session={opening.session}
         frameName={`newgate-editor-${String(attempt)}`}
         reopened={afterAlert}
+        heldUntil={reopenedHere ? undefined : opening.session.lockedUntil}
         onReopen={(alerted) => {
           setAfterAlert(alerted);
+          setReopenedHere(true);
           retry();
         }}
       />
@@ -348,6 +352,7 @@ function Editor({
   session: access,
   frameName,
   reopened,
+  heldUntil,
   onReopen,
 }: {
   fileId: string;
@@ -356,6 +361,8 @@ function Editor({
   frameName: string;
   /** Rouvert après un refus : l'éditeur a pu garder l'ancien texte, et proposer de l'écraser. */
   reopened: boolean;
+  /** Fin du verrou d'une session interrompue, rendue à l'ouverture de la page seulement. */
+  heldUntil: string | undefined;
   onReopen: (alerted: boolean) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -385,6 +392,9 @@ function Editor({
   // L'éditeur ne dit pas s'il est en lecture : la phrase reste jusqu'à la première modification.
   const [touchHelp, setTouchHelp] = useState(isTouchScreen);
   if (touchHelp && state.unsaved) setTouchHelp(false);
+  // Une première modification prouve que le fichier n'est pas en lecture seule : la phrase s'efface.
+  const [held, setHeld] = useState(heldUntil);
+  if (held !== undefined && state.unsaved) setHeld(undefined);
   const [versions, setVersions] = useState(false);
   const [saving, setSaving] = useState(false);
   const [reopening, setReopening] = useState(false);
@@ -572,6 +582,19 @@ function Editor({
     return null;
   };
 
+  const refused = refusal();
+  const heldText =
+    held !== undefined && refused === null && !state.interrupted
+      ? t('drive.office.heldUntil', { time: formatClock(held, i18n.language) })
+      : undefined;
+  const heldShown = heldText !== undefined;
+  const announceHeld = useEffectEvent(() => {
+    if (heldText !== undefined) announce(heldText);
+  });
+  useEffect(() => {
+    if (heldShown) announceHeld();
+  }, [heldShown]);
+
   const name = file?.name ?? t('drive.title');
   const activity =
     saving || state.saving
@@ -600,7 +623,23 @@ function Editor({
         </Button>
       }
     >
-      {refusal()}
+      {refused}
+      {heldText !== undefined && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-surface px-2 py-1 text-sm text-text roomy:px-4">
+          <p className="min-w-0 flex-1">{heldText}</p>
+          <Button
+            variant="ghost"
+            className={COMPACT}
+            onClick={() => {
+              setHeld(undefined);
+              // Le bouton disparaît avec le focus : l'éditeur le reprend, comme pour les autres messages.
+              focusEditor();
+            }}
+          >
+            {t('drive.office.understood')}
+          </Button>
+        </div>
+      )}
       {state.interrupted && (
         <Notice
           text={t('drive.office.interrupted')}

@@ -30,11 +30,18 @@ export async function useTicket(
   return result.rows[0] ?? null;
 }
 
-/** Contenu courant d'un fichier. */
+/**
+ * Contenu courant d'un fichier, dont la ligne est gardée jusqu'à la fin de la transaction : un
+ * enregistrement en cours, qui la verrouille avant de remplacer le contenu et d'élaguer les versions
+ * (replaceContent), est attendu. Le ticket cite alors le nouveau contenu, ou une version qui existe
+ * encore. À prendre avant toute lecture de version : dans l'autre ordre, la demande et
+ * l'enregistrement s'attendraient l'un l'autre (interblocage, l'un des deux tué).
+ */
 export async function currentBlob(tx: TenantDb, nodeId: string): Promise<string | null> {
   const result = await tx.execute<{ blobId: string }>(sql`
     select blob_id as "blobId" from drive.nodes
-     where node_id = ${nodeId}::uuid and kind = 'file'`);
+     where node_id = ${nodeId}::uuid and kind = 'file'
+       for share`);
   return result.rows[0]?.blobId ?? null;
 }
 

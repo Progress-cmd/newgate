@@ -493,6 +493,8 @@ export function registerDriveRoutes(
             accessToken: z.string(),
             // Date d'expiration en millisecondes : c'est la convention de WOPI.
             accessTokenTtl: z.number().int(),
+            // Fin du verrou d'une session interrompue ; absent si le fichier n'en porte pas.
+            lockedUntil: z.iso.datetime().optional(),
           }),
         },
       },
@@ -502,8 +504,13 @@ export function registerDriveRoutes(
       return run(async () => {
         if (deps.office === undefined) throw new NotFoundError();
         const opened = await deps.office.open(t, a, request.params.nodeId);
-        const { action, accessToken, expiresAt } = opened;
-        return { action, accessToken, accessTokenTtl: Date.parse(expiresAt) };
+        const { action, accessToken, expiresAt, lockedUntil } = opened;
+        return {
+          action,
+          accessToken,
+          accessTokenTtl: Date.parse(expiresAt),
+          ...(lockedUntil === undefined ? {} : { lockedUntil }),
+        };
       });
     },
   );

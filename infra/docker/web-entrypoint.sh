@@ -4,7 +4,10 @@
 #   NEWGATE_OIDC_ISSUER     émetteur OIDC (https://hôte[:port]/chemin)
 #   NEWGATE_OIDC_ORIGIN     son origine (https://hôte[:port]), ajoutée à la CSP
 #   NEWGATE_CONTENT_ORIGIN  origine des messages du webmail (D-77) ; vide ou absente sans webmail
-#   NEWGATE_OFFICE_ORIGIN   origine de l'éditeur Office (D-85), pour la CSP ; vide ou absente sans lui
+#   Éditeur Office (D-85), les trois ou aucune :
+#   NEWGATE_OFFICE_ORIGIN   son origine, pour la CSP
+#   NEWGATE_OFFICE_UPSTREAM Collabora sur le réseau interne (hôte:port), servi sur le port 8081
+#   NEWGATE_APP_ORIGIN      origine de l'interface, seule admise à encadrer l'éditeur
 #   NEWGATE_OIDC_CLIENT_ID  client public de l'interface (défaut : newgate-web)
 #   NEWGATE_SOURCE_URL      dépôt du code source (AGPL §13), https:// ou vide
 # Chaque valeur est validée par un motif strict avant d'être écrite : aucune ne peut injecter une
@@ -25,7 +28,9 @@ fail() {
 	exit 1
 }
 
+# grep juge ligne par ligne : une ligne valable ferait passer les autres.
 matches() {
+	[ "$(printf '%s' "$1" | wc -l)" -eq 0 ] || return 1
 	printf '%s' "$1" | grep -Eq "^$2\$"
 }
 
@@ -35,6 +40,8 @@ client_id="${NEWGATE_OIDC_CLIENT_ID:-newgate-web}"
 source_url="${NEWGATE_SOURCE_URL:-}"
 content="${NEWGATE_CONTENT_ORIGIN:-}"
 office="${NEWGATE_OFFICE_ORIGIN:-}"
+office_upstream="${NEWGATE_OFFICE_UPSTREAM:-}"
+app="${NEWGATE_APP_ORIGIN:-}"
 
 matches "$issuer" "https://${HOST}${PATH_PART}" ||
 	fail NEWGATE_OIDC_ISSUER 'URL https:// attendue'
@@ -54,9 +61,15 @@ if [ -n "$content" ]; then
 	matches "$content" "https://${HOST}" ||
 		fail NEWGATE_CONTENT_ORIGIN 'origine https:// stricte ou vide attendue'
 fi
-if [ -n "$office" ]; then
+caddyfile=/etc/caddy/Caddyfile
+if [ -n "$office$office_upstream$app" ]; then
 	matches "$office" "https://${HOST}" ||
-		fail NEWGATE_OFFICE_ORIGIN 'origine https:// stricte ou vide attendue'
+		fail NEWGATE_OFFICE_ORIGIN 'origine https:// stricte attendue avec un éditeur'
+	matches "$office_upstream" '[a-z0-9]([a-z0-9.-]*[a-z0-9])?:[0-9]{1,5}' ||
+		fail NEWGATE_OFFICE_UPSTREAM 'hôte:port attendu avec un éditeur'
+	matches "$app" "https://${HOST}" ||
+		fail NEWGATE_APP_ORIGIN 'origine https:// stricte attendue avec un éditeur'
+	caddyfile=/etc/caddy/office.Caddyfile
 fi
 
 template="$(cat "$CSP_TEMPLATE")"
@@ -74,4 +87,4 @@ mv "$RUNTIME_DIR/config.json.tmp" "$RUNTIME_DIR/config.json"
 NEWGATE_CSP="$(printf '%s' "$template" | sed "s|$TOKEN|$origin|g; s| $CONTENT_TOKEN|${content:+ $content}|g; s| $OFFICE_TOKEN|${office:+ $office}|g")"
 export NEWGATE_CSP
 
-exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+exec caddy run --config "$caddyfile" --adapter caddyfile

@@ -18,6 +18,7 @@ export const SERVICES = [
   'postgres',
   'seaweedfs',
   'stalwart',
+  'collabora',
 ] as const;
 export type Service = (typeof SERVICES)[number];
 
@@ -59,6 +60,8 @@ export const DEFAULT_MEMORY: Record<Service, string> = {
   seaweedfs: '512m',
   // Agenda et contacts (D-66) : valeur à confirmer par la mémoire au repos de la répétition.
   stalwart: '384m',
+  // Éditeur Office (D-84), tmpfs compris ; sans effet sans hosts.office.
+  collabora: '1536m',
 };
 
 const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -142,6 +145,8 @@ const schema = z
         dav: host,
         content: host.optional(),
         mail: host.optional(),
+        // office : éditeur Office (D-85) ; sans lui, la stack n'a pas d'éditeur.
+        office: host.optional(),
       })
       .refine((h) => h.dav !== h.app && h.dav !== h.auth, {
         path: ['dav'],
@@ -154,7 +159,12 @@ const schema = z
       .refine((h) => h.mail === undefined || ![h.app, h.auth, h.dav, h.content].includes(h.mail), {
         path: ['mail'],
         error: 'nom public distinct des autres hôtes attendu',
-      }),
+      })
+      .refine(
+        (h) =>
+          h.office === undefined || ![h.app, h.auth, h.dav, h.content, h.mail].includes(h.office),
+        { path: ['office'], error: 'hôte distinct de tous les autres attendu' },
+      ),
     traefik: z
       .strictObject({
         network: z.string().regex(NAME, 'nom de réseau Docker attendu'),
@@ -216,6 +226,7 @@ const schema = z
         postgres: memory.optional(),
         seaweedfs: memory.optional(),
         stalwart: memory.optional(),
+        collabora: memory.optional(),
       })
       .optional(),
     images: z.strictObject({
@@ -304,6 +315,7 @@ export interface Instance {
     dav: string;
     content?: string | undefined;
     mail?: string | undefined;
+    office?: string | undefined;
   };
   traefik: {
     network: string;

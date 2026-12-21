@@ -1,8 +1,8 @@
 # Mise en service d'une instance personnelle
 
-> Phase 1.2 (D-49 à D-55). Instance derrière un Traefik existant (profil `traefik`), au modèle `/srv/stacks`. Phase 2.1 : Stalwart (agenda, contacts, CalDAV et CardDAV, D-63, D-66). Les valeurs propres au serveur (domaine, adresses, chemins) ne vont **jamais** dans le dépôt : elles sont dans `instance.yaml`, gardé hors du dépôt public. Phase 2.2 : mail à domicile (D-82). Mise à jour : 2026-12-12.
+> Phase 1.2 (D-49 à D-55). Instance derrière un Traefik existant (profil `traefik`), au modèle `/srv/stacks`. Phase 2.1 : Stalwart (agenda, contacts, CalDAV et CardDAV, D-63, D-66). Les valeurs propres au serveur (domaine, adresses, chemins) ne vont **jamais** dans le dépôt : elles sont dans `instance.yaml`, gardé hors du dépôt public. Phase 2.2 : mail à domicile (D-82). Phase 2.3 : éditeur Office (D-84 à D-87, section 7). Mise à jour : 2026-12-20.
 
-Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<auth>` = `newgate-auth.<domaine>`, `<dav>` = `newgate-dav.<domaine>`, `<commit>` (commit de `main` dont les images sont publiées).
+Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<auth>` = `newgate-auth.<domaine>`, `<dav>` = `newgate-dav.<domaine>`, `<commit>` (commit de `main` dont les images sont publiées), `<secrets>` (dossier des secrets, `paths.secretsDir` de `instance.yaml`, par exemple `/srv/secrets`).
 
 ## 1. Préparer le serveur
 
@@ -117,6 +117,85 @@ Puis commit de la stack : `git -C /srv/stacks add -A && git -C /srv/stacks commi
 
 Le lendemain, à partir de la sauvegarde du serveur, sur une autre machine : suivre `docs/ops/restauration.md`, puis `admin verify-storage` → code 0 et liste des fichiers identique. Consigner le résultat (date, durée, écarts) dans `docs/ops/restauration.md`, et ajouter l'exercice à la routine mensuelle du serveur.
 
+## 7. Éditeur Office (D-84 à D-87)
+
+Word, Excel et PowerPoint s'ouvrent dans NewGate avec Collabora (`newgate-collabora`). Facultatif : sans `hosts.office`, la stack ne change pas. Notation : `<office>` = `newgate-office.<domaine>`.
+
+Le navigateur n'atteint Collabora qu'à travers `web` (Traefik → `web:8081` → Collabora), qui n'ouvre que la page de l'éditeur, ses fichiers, la connexion au document et `/health`. Collabora n'est que sur le réseau interne `office`, avec `core` et `web`.
+
+### Prérequis
+
+- **Processeur** : au moins 2 cœurs (`cpus: 2` ; Docker refuse de créer le conteneur sur un hôte qui en a moins).
+- **Mémoire** : 1 536 Mio de plus au plus pour Collabora (plafond, tmpfs compris). Mesuré par la répétition (résumé de la tâche `restore`) : 380 à 475 Mio au repos, environ 465 Mio avec un document ouvert ; l'essai comparatif de la phase 2.3 est monté à 1 005 Mio. Stack entière au repos avec l'éditeur : 1,8 à 1,95 Go, à la place des 1,35 Go de la section 1 (marge de 800 Mo en plus, et de quoi monter Collabora à son plafond).
+- **Noyau** : `cat /sys/kernel/security/lsm` contient `landlock`. Sans lui, Collabora n'isole plus les documents entre eux, et `deploy.sh` refuse de démarrer quoi que ce soit (Ubuntu 24.04 l'a par défaut ; sinon, paramètre `lsm=` du noyau).
+- **Hôte vu de l'éditeur** : Collabora voit l'hôte par la passerelle de son réseau, même interne. `ufw` n'y suffit pas : les ports publiés par Docker passent avant lui (DNAT). Ce qui compte est vérifié par la sonde de l'étape 6 ci-dessous.
+- **Traefik** : ne pas mettre `http.encodedCharacters.allowEncodedSlash` à `false` sur l'entrée de l'instance. Insérer une image et « Télécharger ma copie » passent par des adresses qui contiennent `%2F` : Traefik les refuserait (400), alors que Traefik le conseille dans son journal. Son journal reste au niveau `INFO` ou au-dessus (`log.level`) : en `DEBUG`, il écrit les adresses demandées, jeton d'édition compris. Les routeurs de l'éditeur, de l'API, du contenu et de l'autoconfiguration n'ont ni journal d'accès ni trace (`observability.tracing=false`).
+
+### Mettre l'éditeur en service
+
+Sur une instance nouvelle, ces étapes se font avec le premier déploiement (sections 1 à 3) ; sur une instance en service, dans cet ordre :
+
+1. **Certificat** : le générique du domaine couvre `<office>` ; sinon, l'ajouter au certificat de Traefik.
+2. **`instance.yaml`** : `hosts.office: newgate-office.<domaine>`, distinct des autres hôtes ; `memory.collabora` si 1536m ne convient pas.
+3. Rendu (`pnpm ops:stack`, section 2), copie vers `/srv/stacks/newgate`.
+4. `sudo ./secrets.sh` : sur une instance en service, il ajoute la clé de preuve `newgate-office-proof.pem` (utilisateur 1001, mode 400) et une ligne à `newgate-admin.env`, sans changer le reste ; relancé, il ne change rien.
+5. Sauvegarde du serveur, puis `sudo ./deploy.sh`. Il contrôle Landlock et la clé (propriétaire, mode) avant de toucher à quoi que ce soit, puis recrée `core` et `web` (nouvelles variables) et démarre Collabora. **Fermer les documents avant** (ci-dessous).
+6. **Sonde de l'hôte, avant le DNS** : depuis l'espace réseau de Collabora, la passerelle de son réseau (l'hôte) ne doit répondre ni sur SSH (22) ni sur le port publié de Traefik (443 ici) :
+
+   ```sh
+   NET=$(sudo docker inspect newgate-collabora --format '{{.HostConfig.NetworkMode}}')
+   GW=$(sudo docker network inspect "$NET" --format '{{(index .IPAM.Config 0).Gateway}}')
+   for port in 22 443; do
+     sudo docker run --rm --network container:newgate-collabora --entrypoint node \
+       "$(sudo docker inspect newgate-core --format '{{.Config.Image}}')" -e '
+   const [host, port] = process.argv.slice(1);
+   const s = require("node:net").connect({ host, port: Number(port), timeout: 5000 });
+   s.once("connect", () => { console.log(`${host}:${port} OUVERT`); process.exit(1); });
+   for (const e of ["timeout", "error"]) s.once(e, () => { console.log(`${host}:${port} fermé`); process.exit(0); });' "$GW" "$port"
+   done
+   ```
+
+   Attendu : deux lignes `fermé`. Une ligne `OUVERT` : un document piégé atteindrait ce service. Ne pas enregistrer le DNS ; refuser ce port depuis les réseaux de Docker (chaîne `DOCKER-USER` pour un port publié, `ufw` pour SSH), puis relancer la sonde.
+7. **DNS privé** : CNAME `newgate-office` vers le nom Netbird du serveur, comme les autres. Jamais d'enregistrement public : l'éditeur n'est joignable que par le réseau privé (risques O5 et O7 de `docs/securite/office.md`). Seulement une fois la sonde passée.
+8. Contrôles :
+   - `curl -s -o /dev/null -w '%{http_code}' https://<office>/health` répond `200`, et `https://<office>/hosting/discovery` répond `404` (liste blanche) ;
+   - créer un document dans Fichiers, l'ouvrir, taper, revenir : le contenu courant a changé et l'ancien est dans les versions ;
+   - `sudo docker inspect --format '{{.RestartCount}} {{.State.OOMKilled}}' newgate-collabora` : `0 false` ;
+   - la clé appartient à l'uid 1001 de l'hôte, qui est souvent un deuxième compte humain : `getent passwd 1001` dit lequel, et `sudo stat -c %a <secrets>` doit répondre `700` (ou `750` si ce compte n'est pas dans le groupe du dossier, `id -nG <compte>`). Ainsi seul Docker, qui monte le fichier dans Collabora, l'atteint.
+9. **Supervision** : moniteur Uptime Kuma sur `https://<office>/health` ; redémarrages et manques de mémoire dans Docker et le journal du noyau (README de la stack, section Éditeur Office).
+10. Commit de `/srv/stacks`.
+
+**Retour arrière** : retirer `hosts.office` d'`instance.yaml`, refaire le rendu, `sudo ./deploy.sh` (`--remove-orphans` retire Collabora). Les documents restent dans Fichiers, téléchargeables, avec leurs versions ; la clé et la ligne de `newgate-admin.env` restent inutilisées. Aucune migration n'est à défaire : les tables de l'édition existent même sans éditeur.
+
+### Mise à jour et arrêt de l'éditeur
+
+`docker compose stop collabora`, et `deploy.sh` quand il recrée Collabora, coupent l'éditeur **sans enregistrer** ce qui a été tapé depuis le dernier enregistrement (mesuré, avec 10, 40 et 60 secondes de délai d'arrêt, `SIGTERM` comme `SIGINT` : rien n'est envoyé à `core`). Un délai plus long ne sauve rien ; il n'est donc pas allongé. Ce qui est perdu : au plus les 30 dernières secondes de frappe environ, car l'éditeur enregistre seul après 30 secondes sans frappe, et l'appli le lui demande quand le texte est modifié depuis 30 secondes. Le verrou du fichier, lui, reste jusqu'à 30 minutes : à la réouverture, le document est en lecture seule et l'appli dit jusqu'à quelle heure.
+
+Avant `deploy.sh` ou un arrêt prévu, demander de **fermer les documents** (« Retour » dans l'éditeur), puis attendre une minute. `deploy.sh` recrée aussi `core` quand son image change : un enregistrement envoyé à ce moment échoue, et l'appli affiche alors son bandeau avec la copie du document.
+
+### Incident sur l’éditeur
+
+Collabora analyse des fichiers non fiables : au moindre doute (document piégé, comportement anormal, image vulnérable annoncée), on le suppose compromis. Depuis `/srv/stacks/newgate`, en un seul bloc qui s'arrête à la première commande en échec (le `README.md` de la stack donne le même, avec le vrai dossier des secrets) :
+
+```sh
+sudo docker compose stop collabora &&
+  sudo docker compose run --rm admin office revoke &&
+  sudo rm -f <secrets>/newgate-office-proof.pem &&
+  sudo ./secrets.sh &&
+  sudo docker compose up -d --force-recreate --wait core &&
+  sudo docker compose up -d --force-recreate --wait collabora
+```
+
+1. L'éditeur s'arrête : plus aucun document ne s'ouvre ni ne s'enregistre. Ce qui a été tapé depuis le dernier enregistrement est perdu (section précédente) : c'est le prix de l'arrêt immédiat.
+2. Tous les jetons et verrous d'édition sont supprimés : un jeton volé ne vaut plus rien, et aucun fichier ne reste réservé. En cas d'échec, la commande nomme les tenants qui restent.
+3. et 4. La clé de preuve est remplacée ; `secrets.sh` ne recrée que ce qui manque, les autres secrets sont inchangés (vérifié par la répétition).
+5. `core` est recréé : il oubliait sinon l'ancienne clé au bout d'une heure seulement, et l'acceptait d'ici là.
+6. L'éditeur repart, neuf (racine en lecture seule, tmpfs vides), avec la nouvelle clé.
+
+Si une commande échoue, le bloc s'arrête là : corriger la cause, puis relancer **tout** le bloc. Chaque commande peut être rejouée sans dommage (`rm -f`, `secrets.sh` ne recrée que ce qui manque).
+
+Après : l'ancien jeton est refusé (404), une demande signée avec l'ancienne clé aussi (500), et un document s'ouvre de nouveau ; c'est ce que la répétition vérifie, en jouant ces commandes telles qu'elles sont écrites dans le README de la stack. Les personnes rouvrent leurs documents ; ce qui a été enregistré avant reste dans les versions. Ensuite : trouver le document en cause, mettre l'image à jour si un correctif existe, et consigner l'incident.
+
 ## Envoi de mail : plafonds et suspension (D-78)
 
 - Plafonds par utilisateur, tirés des droits d'usage du tenant : `mailSendPerDay` (destinataires par jour) et `mailMaxMessageMb`. `deploy.sh` les pose avec les adresses. Un changement d'offre ou de dérogation vaut donc **au déploiement suivant** ; d'ici là, un compte ouvert depuis le dernier déploiement a les plafonds les plus bas.
@@ -127,3 +206,5 @@ Le lendemain, à partir de la sauvegarde du serveur, sur une autre machine : sui
 ## Mise à jour et retour arrière
 
 README de la stack : nouveau rendu pour le nouveau commit, sauvegarde juste avant, `sudo ./deploy.sh`. Les migrations ne reviennent pas en arrière : après une migration, le retour arrière passe par la restauration.
+
+**Première mise à jour après la phase 2.3** : les journaux Docker de chaque service sont désormais bornés (`json-file`, 3 fichiers de 10 Mo). Ce changement touche tous les services : le premier `deploy.sh` après cette version **recrée tous les conteneurs**, Postgres, Keycloak et Stalwart compris, et non les seuls dont l'image change. Coupure de quelques minutes à prévoir, documents fermés avant (section 7) ; les anciens journaux des conteneurs disparaissent avec eux.

@@ -7,8 +7,11 @@
 // (mêmes empreintes), l'événement d'après la sauvegarde est signalé manquant, et le mot de passe
 // d'application ouvre encore le DAV ; enfin, un voisin sur le réseau partagé ne joint aucun service de
 // NewGate, et aucun de ces services n'a de sortie Internet (D-71), sauf Stalwart pour le mail (D-73).
-// Entre-temps, un voisin écrit à carol par l'entrée 25 de Traefik, qui lit le message en IMAP (D-82). Résumé (mémoire au repos comprise)
-// sur la sortie standard et dans $GITHUB_STEP_SUMMARY.
+// Entre-temps, un voisin écrit à carol par l'entrée 25 de Traefik, qui lit le message en IMAP (D-82).
+// Le vrai Collabora écrit aussi un document (D-84 à D-87) : contenu courant et versions doivent revenir à
+// l'identique, et l'éditeur le rouvrir. Il ne joint que core et web. Enfin, la procédure d'incident est
+// jouée, par les commandes du README de la stack. Résumé (mémoire comprise) sur la sortie standard et dans
+// $GITHUB_STEP_SUMMARY.
 //
 // NEWGATE_REHEARSAL_SKIP_BUILD=1 : images newgate-*:local déjà construites.
 // NEWGATE_REHEARSAL_KEEP=1 : ne rien arrêter ni effacer à la fin (diagnostic).
@@ -21,7 +24,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -30,6 +32,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PUBLISHED_STALWART_IMAGE } from '@newgate/testing';
 import { Agent, buildConnector, fetch as undiciFetch } from 'undici';
+import { connectEditor, type EditorClient } from '../compat/office/editor-client.ts';
 import { browserLogin } from '../devstack/browser-login.ts';
 import { localTag } from '../images/images.ts';
 import {
@@ -56,6 +59,13 @@ import {
   wildcardCertificate,
 } from './rehearsal/mail.ts';
 import {
+  editorTargets,
+  incidentCommands,
+  logLeaks,
+  textMismatch,
+  wopiHeaders,
+} from './rehearsal/office.ts';
+import {
   compareListings,
   CONTACTS,
   EVENT_WINDOW,
@@ -76,8 +86,10 @@ import {
   rehearsalInstance,
   type StorageIssue,
   TRAEFIK_PORT,
+  unexpectedModes,
 } from './rehearsal/scenario.ts';
 import { loadTemplates, renderStack, type VerifiedImage } from './stack/render.ts';
+import { OFFICE_PROOF_KEY_FILE } from './stack/secrets.ts';
 import { STALWART_PIN } from './stack/stalwart.ts';
 
 const REPO = join(import.meta.dirname, '..', '..');
@@ -310,6 +322,21 @@ const traefikAgent = new Agent({
     );
   },
 });
+/**
+ * WebSocket de l'éditeur : en HTTP/1.1. Le connecteur annonce sinon HTTP/2, que Traefik accepte, et la
+ * WebSocket demande alors un CONNECT étendu qu'il ne connaît pas.
+ */
+// nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
+const connectHttp1 = buildConnector({ rejectUnauthorized: false, allowH2: false });
+const editorAgent = new Agent({
+  allowH2: false,
+  connect: (opts, callback) => {
+    connectHttp1(
+      { ...opts, hostname: '127.0.0.1', port: String(TRAEFIK_PORT), servername: opts.hostname },
+      callback,
+    );
+  },
+});
 const traefikFetch = ((input: string | URL, init?: RequestInit) =>
   undiciFetch(input, {
     ...(init as Parameters<typeof undiciFetch>[1]),
@@ -507,10 +534,30 @@ function deployFresh(ctx: Context, digests: Record<VerifiedImage, string>): void
   run('docker', ['compose', '-f', TRAEFIK_COMPOSE, 'up', '-d', '--wait']);
 
   step('secrets.sh');
-  run('sh', [join(ctx.stack, 'secrets.sh')], { env: { NEWGATE_SECRETS_SKIP_CHOWN: '1' } });
+  makeSecrets(ctx);
 
   step('deploy.sh');
   deploy(ctx);
+}
+
+/** secrets.sh sans root : la clé de l'éditeur est donnée ensuite à son utilisateur, comme il le ferait. */
+function makeSecrets(ctx: Context): void {
+  run('sh', [join(ctx.stack, 'secrets.sh')], { env: { NEWGATE_SECRETS_SKIP_CHOWN: '1' } });
+  asRoot(ctx, 'chown 1001:1001 "$0" && chmod 400 "$0"', [proofKeyFile(ctx)]);
+}
+
+const proofKeyFile = (ctx: Context): string => join(ctx.secrets, OFFICE_PROOF_KEY_FILE);
+
+/** Commande de root sur les fichiers de la répétition, dans un conteneur jetable ; rend sa sortie. */
+function asRoot(ctx: Context, script: string, args: readonly string[]): string {
+  return run(
+    'docker',
+    [
+      ...['run', '--rm', '--network', 'none', '-v', `${ctx.root}:${ctx.root}`],
+      ...['--entrypoint', 'sh', RESTIC_IMAGE, '-c', script, ...args],
+    ],
+    { capture: true },
+  ).stdout;
 }
 
 function deploy(ctx: Context): void {
@@ -804,6 +851,316 @@ async function waitForMessage(account: Credentials, subject: string): Promise<st
   }
 }
 
+// ---------------------------------------------------------------- éditeur Office (D-84 à D-87)
+
+const WOPI_URL = 'http://newgate-core:3000';
+
+/** Réponse de POST /drive/nodes/:id/edit. */
+interface EditSession {
+  action: string;
+  accessToken: string;
+  accessTokenTtl: number;
+  lockedUntil?: string;
+}
+
+interface RehearsedDocument {
+  nodeId: string;
+  text: string;
+  /** Contenu courant, puis versions : identifiant, taille, SHA-256. */
+  contents: string[];
+}
+
+const tokenOfAlice = (ctx: Context): Promise<string> => getToken('alice', ctx.userPassword);
+
+/** Jetons d'édition remis pendant la répétition : aucun journal ne doit les contenir. */
+const editTokens: string[] = [];
+
+async function editSession(ctx: Context, nodeId: string): Promise<EditSession> {
+  const session = (await api(
+    await tokenOfAlice(ctx),
+    'POST',
+    `/drive/nodes/${nodeId}/edit`,
+  )) as EditSession;
+  editTokens.push(session.accessToken);
+  return session;
+}
+
+/** Journaux des conteneurs par lesquels passent les jetons d'édition (D-85). */
+const EDITOR_PATH = [
+  'newgate-rehearsal-traefik',
+  'newgate-web',
+  'newgate-collabora',
+  'newgate-core',
+] as const;
+
+/** Aucun jeton d'édition ni `access_token=` dans ces journaux ; rend le nombre de lignes lues. */
+function checkEditorLogs(when: string): number {
+  let lines = 0;
+  for (const container of EDITOR_PATH) {
+    const { stdout, stderr } = run('docker', ['logs', container], { capture: true });
+    const logs = `${stdout}\n${stderr}`;
+    lines += logs.split('\n').length;
+    const leaks = logLeaks(logs, editTokens);
+    if (leaks.length > 0) {
+      throw new RehearsalError(
+        `journal de ${container} (${when}) : ${leaks.join(', ')} sur ${String(editTokens.length)} jetons`,
+      );
+    }
+  }
+  return lines;
+}
+
+async function until<T>(
+  what: string,
+  read: () => Promise<T | undefined>,
+  timeoutMs = 60_000,
+): Promise<T> {
+  for (const deadline = Date.now() + timeoutMs; ; await new Promise((r) => setTimeout(r, 1000))) {
+    const value = await read();
+    if (value !== undefined) return value;
+    if (Date.now() > deadline) throw new RehearsalError(`${what} : toujours pas après le délai`);
+  }
+}
+
+/** Session d'un fichier que plus aucune autre ne verrouille : sinon la même version continuerait (D-87). */
+const freeSession = (ctx: Context, nodeId: string): Promise<EditSession> =>
+  until('verrou d’édition rendu', async () => {
+    const session = await editSession(ctx, nodeId);
+    return session.lockedUntil === undefined ? session : undefined;
+  });
+
+/** Ouvre le document comme le navigateur : la page, puis sa WebSocket, à travers Traefik et web. */
+async function openEditor(session: EditSession, nodeId: string): Promise<EditorClient> {
+  const { action, accessToken, accessTokenTtl } = session;
+  const url = new URL(action);
+  const page = await https(url.host, 'POST', `${url.pathname}${url.search}`, {
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      access_token: accessToken,
+      access_token_ttl: String(accessTokenTtl),
+    }).toString(),
+  });
+  if (url.host !== REHEARSAL_HOSTS.office || page.status !== 200) {
+    throw new RehearsalError(`page de l'éditeur (${url.host}) : ${String(page.status)}`);
+  }
+  const client = await connectEditor({
+    url: url.origin,
+    wopiSrc: `${WOPI_URL}/wopi/files/${nodeId}`,
+    token: accessToken,
+    tokenTtl: accessTokenTtl,
+    dispatcher: editorAgent,
+  });
+  await client.loaded();
+  return client;
+}
+
+/** Contenu courant d'abord, puis versions de la plus récente à la plus ancienne. */
+async function documentContents(ctx: Context, nodeId: string): Promise<string[]> {
+  const token = await tokenOfAlice(ctx);
+  const { items } = (await api(token, 'GET', `/drive/nodes/${nodeId}/versions`)) as {
+    items: { versionId: string | null; sizeBytes: number }[];
+  };
+  const lines: string[] = [];
+  for (const { versionId, sizeBytes } of items) {
+    const path = versionId === null ? '' : `/versions/${versionId}`;
+    const link = (await api(token, 'POST', `/drive/nodes/${nodeId}${path}/download`)) as {
+      url: string;
+    };
+    const content = await https(REHEARSAL_HOSTS.app, 'GET', link.url);
+    if (content.status !== 200) {
+      throw new RehearsalError(`contenu du document : ${String(content.status)}`);
+    }
+    lines.push([versionId ?? 'courant', String(sizeBytes), sha256(content.body)].join('\t'));
+  }
+  return lines;
+}
+
+/** Date du contenu courant, lue dans la liste des versions. */
+async function currentAt(ctx: Context, nodeId: string): Promise<string> {
+  const token = await tokenOfAlice(ctx);
+  const { items } = (await api(token, 'GET', `/drive/nodes/${nodeId}/versions`)) as {
+    items: { at: string }[];
+  };
+  return items[0]?.at ?? '';
+}
+
+/** Tape `text`, enregistre, et attend que le contenu courant ait changé (sa date, sans téléchargement). */
+async function typeAndSave(
+  ctx: Context,
+  nodeId: string,
+  client: EditorClient,
+  text: string,
+): Promise<void> {
+  const before = await currentAt(ctx, nodeId);
+  await client.type(text);
+  client.save();
+  await until('enregistrement par l’éditeur', async () =>
+    (await currentAt(ctx, nodeId)) === before ? undefined : true,
+  );
+}
+
+async function expectText(client: EditorClient, expected: string): Promise<void> {
+  const mismatch = textMismatch(await client.text(), expected);
+  if (mismatch !== undefined) throw new RehearsalError(mismatch);
+}
+
+/**
+ * Un document écrit par le vrai Collabora. Deux enregistrements dans une première session, qui ne font
+ * qu'une version (D-87), puis un dans une seconde : trois contenus à retrouver.
+ */
+async function writeDocument(ctx: Context): Promise<RehearsedDocument> {
+  step('éditeur Office : un document écrit en deux sessions');
+  const health = await https(REHEARSAL_HOSTS.office, 'GET', '/health');
+  const closed = await https(REHEARSAL_HOSTS.office, 'GET', '/hosting/discovery');
+  if (health.status !== 200 || closed.status !== 404) {
+    throw new RehearsalError(
+      `éditeur : /health ${String(health.status)}, /hosting/discovery ${String(closed.status)}`,
+    );
+  }
+  const { nodeId } = await createDocument(ctx, 'Compte rendu de la répétition');
+  const first = await openEditor(await editSession(ctx, nodeId), nodeId);
+  await typeAndSave(ctx, nodeId, first, 'un ');
+  await typeAndSave(ctx, nodeId, first, 'deux ');
+  first.close();
+
+  const second = await openEditor(await freeSession(ctx, nodeId), nodeId);
+  await expectText(second, 'un deux');
+  await typeAndSave(ctx, nodeId, second, 'trois');
+  const editing = `éditeur avec un document ouvert : ${memoryOf('newgate-collabora')}`;
+  console.log(editing);
+  ctx.summary.push(`- ${editing}`);
+  second.close();
+  await freeSession(ctx, nodeId);
+
+  const contents = await documentContents(ctx, nodeId);
+  const hashes = new Set(contents.map((line) => line.split('\t')[2]));
+  if (contents.length !== 3 || hashes.size !== 3) {
+    throw new RehearsalError(`trois contenus distincts attendus :\n${contents.join('\n')}`);
+  }
+  return { nodeId, text: 'un deux trois', contents };
+}
+
+async function createDocument(ctx: Context, name: string): Promise<Node> {
+  const token = await tokenOfAlice(ctx);
+  return (await api(token, 'POST', `/drive/nodes/${await rootId(token)}/documents`, {
+    kind: 'document',
+    name,
+  })) as Node;
+}
+
+/** Après une restauration : contenu courant et versions à l'identique, et l'éditeur rouvre le document. */
+async function checkDocument(ctx: Context, document: RehearsedDocument): Promise<void> {
+  step('document et versions après restauration');
+  const now = await documentContents(ctx, document.nodeId);
+  if (now.join('\n') !== document.contents.join('\n')) {
+    throw new RehearsalError(
+      `document différent : ${JSON.stringify(compareListings(document.contents, now))}`,
+    );
+  }
+  const client = await openEditor(await freeSession(ctx, document.nodeId), document.nodeId);
+  await expectText(client, document.text);
+  client.close();
+  ctx.summary.push(
+    '- document et ses 2 versions identiques (SHA-256), rouvert par l’éditeur avec son texte',
+  );
+}
+
+const memoryOf = (container: string): string =>
+  run('docker', ['stats', '--no-stream', '--format', '{{.MemUsage}}', container], {
+    capture: true,
+  }).stdout.trim();
+
+const imageOf = (container: string): string =>
+  run('docker', ['inspect', '--format', '{{.Config.Image}}', container], {
+    capture: true,
+  }).stdout.trim();
+
+const WOPI_CALL = `
+let input = '';
+process.stdin.on('data', (chunk) => { input += chunk; }).on('end', async () => {
+  const { url, headers } = JSON.parse(input);
+  console.log((await fetch(url, { headers })).status);
+});
+`;
+
+/** Lecture des informations du fichier, signée avec `key`, depuis la place de l'éditeur sur le réseau. */
+function wopiStatus(key: string, nodeId: string, token: string): number {
+  const url = `${WOPI_URL}/wopi/files/${nodeId}?access_token=${token}`;
+  return Number(
+    run(
+      'docker',
+      [
+        ...['run', '-i', '--rm', '--network', 'container:newgate-collabora'],
+        ...['--entrypoint', 'node', imageOf('newgate-core'), '-e', WOPI_CALL],
+      ],
+      { capture: true, input: JSON.stringify({ url, headers: wopiHeaders(key, token, url) }) },
+    ).stdout,
+  );
+}
+
+const readProofKey = (ctx: Context): string => asRoot(ctx, 'cat "$0"', [proofKeyFile(ctx)]);
+
+/**
+ * Éditeur soupçonné d'être compromis : la procédure du README, commande par commande, document ouvert.
+ * L'ancien jeton et l'ancienne clé ne valent plus rien, les autres secrets n'ont pas changé, et l'on
+ * travaille de nouveau.
+ */
+async function rehearseIncident(ctx: Context, document: RehearsedDocument): Promise<void> {
+  step('incident sur l’éditeur : procédure du README');
+  const { nodeId } = document;
+  const stolen = await freeSession(ctx, nodeId);
+  const client = await openEditor(stolen, nodeId);
+  const oldKey = readProofKey(ctx);
+  const expectStatus = (what: string, key: string, token: string, expected: number) => {
+    const status = wopiStatus(key, nodeId, token);
+    if (status !== expected) {
+      throw new RehearsalError(`${what} : ${String(status)} au lieu de ${String(expected)}`);
+    }
+  };
+  expectStatus('jeton et clé avant la procédure', oldKey, stolen.accessToken, 200);
+
+  // Avant la procédure aussi : core et l'éditeur, recréés, perdent leurs journaux.
+  const before = checkEditorLogs('avant la procédure');
+  const otherSecrets = secretsFingerprint(ctx);
+  for (const command of incidentCommands(readFileSync(join(ctx.stack, 'README.md'), 'utf8'))) {
+    console.log(`$ ${command}`);
+    // Sans root ici ; secrets.sh a besoin qu'on donne ensuite la clé à l'utilisateur de l'éditeur.
+    if (command === 'sudo ./secrets.sh') makeSecrets(ctx);
+    else run('sh', ['-c', command.replace(/^sudo /, '')], { cwd: ctx.stack });
+  }
+  client.close();
+  if (secretsFingerprint(ctx) !== otherSecrets) {
+    throw new RehearsalError('la procédure a changé d’autres secrets que la clé de l’éditeur');
+  }
+
+  const newKey = readProofKey(ctx);
+  const fresh = await freeSession(ctx, nodeId);
+  expectStatus('nouveau jeton, nouvelle clé', newKey, fresh.accessToken, 200);
+  expectStatus('nouveau jeton, ancienne clé', oldKey, fresh.accessToken, 500);
+  expectStatus('ancien jeton, nouvelle clé', newKey, stolen.accessToken, 404);
+  const reopened = await openEditor(fresh, nodeId);
+  await expectText(reopened, document.text);
+  reopened.close();
+
+  const created = await createDocument(ctx, 'Après l’incident');
+  const next = await openEditor(await editSession(ctx, created.nodeId), created.nodeId);
+  await typeAndSave(ctx, created.nodeId, next, 'reprise');
+  next.close();
+  const after = checkEditorLogs('après la procédure');
+  ctx.summary.push(
+    '- incident sur l’éditeur (commandes du README, document ouvert) : ancien jeton et ancienne clé refusés, autres secrets inchangés, documents rouverts et enregistrés ensuite',
+    `- aucun des ${String(editTokens.length)} jetons d’édition, ni \`access_token=\`, dans les journaux de ${EDITOR_PATH.join(', ')} (${String(before)} lignes avant la procédure, ${String(after)} après)`,
+  );
+}
+
+/** Empreinte de tous les fichiers de secrets, sauf la clé de l'éditeur. */
+const secretsFingerprint = (ctx: Context): string =>
+  asRoot(
+    ctx,
+    `find "$0" -type f ! -name ${OFFICE_PROOF_KEY_FILE} -exec sha256sum {} + | sort | sha256sum`,
+    [ctx.secrets],
+  );
+
 function verifyStorage(ctx: Context): ReturnType<typeof parseVerifyStorage> {
   return parseVerifyStorage(admin(ctx, ['verify-storage'], true));
 }
@@ -843,7 +1200,7 @@ function deleteOneBlob(): StorageIssue {
       '-d',
       'newgate',
       '-tAc',
-      "SELECT tenant_id || ' ' || blob_id FROM drive.nodes WHERE blob_id IS NOT NULL AND size_bytes > 0 ORDER BY name LIMIT 1",
+      "SELECT tenant_id || ' ' || blob_id FROM drive.nodes WHERE blob_id IS NOT NULL AND size_bytes > 0 AND name NOT LIKE '%.docx' ORDER BY name LIMIT 1",
     ],
     { capture: true },
   ).stdout.trim();
@@ -881,34 +1238,25 @@ function backup(ctx: Context): void {
   ]);
 }
 
-function restic(ctx: Context, args: readonly string[], extraMounts: readonly string[] = []): void {
-  const uid = process.getuid?.() ?? 1000;
-  const gid = process.getgid?.() ?? 1000;
+/**
+ * En root, comme sur le serveur : la clé de l'éditeur n'est lisible que par son utilisateur, et la
+ * restauration rend les propriétaires. Le dépôt revient ensuite à celui qui lance la répétition.
+ */
+function restic(ctx: Context, args: readonly string[], mounts?: readonly string[]): void {
+  const owner = `${String(process.getuid?.() ?? 1000)}:${String(process.getgid?.() ?? 1000)}`;
   const dump = join(ctx.backup, 'dump');
+  // Par défaut, ce que la sauvegarde lit, en lecture seule.
+  const volumes = mounts ?? [ctx.data, ctx.secrets, dump].map((dir) => `${dir}:${dir}:ro`);
   run(
     'docker',
     [
-      'run',
-      '--rm',
-      '--user',
-      `${String(uid)}:${String(gid)}`,
-      '-e',
-      'RESTIC_PASSWORD',
-      '-e',
-      'RESTIC_REPOSITORY=/repo',
-      '-e',
-      'RESTIC_CACHE_DIR=/tmp/restic-cache',
-      '-v',
-      `${join(ctx.backup, 'restic')}:/repo`,
-      '-v',
-      `${ctx.data}:${ctx.data}:ro`,
-      '-v',
-      `${ctx.secrets}:${ctx.secrets}:ro`,
-      '-v',
-      `${dump}:${dump}:ro`,
-      ...extraMounts,
-      RESTIC_IMAGE,
-      ...args,
+      ...['run', '--rm', '-e', 'RESTIC_PASSWORD', '-e', 'RESTIC_REPOSITORY=/repo'],
+      ...['-e', 'RESTIC_CACHE_DIR=/tmp/restic-cache', '-e', `OWNER=${owner}`],
+      ...['-v', `${join(ctx.backup, 'restic')}:/repo`],
+      ...volumes.flatMap((volume) => ['-v', volume]),
+      ...['--entrypoint', 'sh', RESTIC_IMAGE, '-c'],
+      'restic "$@"; code=$?; chown -R "$OWNER" /repo; exit $code',
+      ...['restic', ...args],
     ],
     { env: { RESTIC_PASSWORD: ctx.resticPassword } },
   );
@@ -923,36 +1271,68 @@ function wipe(ctx: Context): void {
   }
 }
 
-/** Données du filer, secrets et vidage de la sauvegarde quotidienne, remis à leur place. */
-function restoreFiles(ctx: Context): void {
-  const target = join(ctx.backup, 'restored');
-  mkdirSync(target, { recursive: true });
-  // Montages vides pour que restic voie les mêmes chemins qu'à la sauvegarde ; restauration à côté.
-  for (const dir of [ctx.data, ctx.secrets, join(ctx.backup, 'dump')])
-    mkdirSync(dir, { recursive: true });
+/**
+ * Étapes 2 et 3 de docs/ops/restauration.md : extraction à part, des seuls fichiers de NewGate, puis mise
+ * en place par root, avec les mêmes commandes ; propriétaires et modes relevés comme le dit le document.
+ * Rend le dossier de travail (<tmp>), qui contient encore le vidage : à effacer ensuite (removeWorkDir).
+ */
+function restoreFiles(ctx: Context): string {
+  const tmp = workDir(ctx);
+  for (const dir of [ctx.data, ctx.secrets, tmp]) mkdirSync(dir, { recursive: true, mode: 0o700 });
   // Par étiquette : le même dépôt reçoit les copies des journaux, plus récentes.
   restic(
     ctx,
-    ['restore', 'latest', '--tag', 'newgate', '--target', '/restored'],
-    ['-v', `${target}:/restored`],
+    [
+      ...['restore', 'latest', '--tag', 'newgate', '--target', tmp],
+      ...['--include', join(ctx.data, 'seaweedfs'), '--include', `${ctx.secrets}/newgate-*`],
+      ...['--include', dumpFile(ctx)],
+    ],
+    [`${tmp}:${tmp}`],
   );
-  for (const dir of [ctx.data, ctx.secrets, join(ctx.backup, 'dump')]) {
-    rmSync(dir, { recursive: true, force: true });
-    renameSync(join(target, dir), dir);
-  }
+  asRoot(
+    ctx,
+    `set -eu
+TMP=$0 DATA=$1 SECRETS=$2
+mv "$TMP$DATA/seaweedfs" "$DATA/seaweedfs"
+rm -r "$TMP$SECRETS/newgate-stalwart-tls"
+mv "$TMP$SECRETS"/newgate-* "$SECRETS/"`,
+    [tmp, ctx.data, ctx.secrets],
+  );
   makeDataDirs(ctx);
+  const owner = `${String(process.getuid?.() ?? 1000)}:${String(process.getgid?.() ?? 1000)}`;
+  const stat = run(
+    'sh',
+    [
+      '-c',
+      `stat -c '%a %u:%g %n' "$0"/postgres "$0"/seaweedfs "$1"/newgate-*`,
+      ctx.data,
+      ctx.secrets,
+    ],
+    { capture: true },
+  ).stdout;
+  const wrong = unexpectedModes(stat, { data: owner, secrets: owner });
+  if (wrong.length > 0) throw new RehearsalError(`après la mise en place :\n${wrong.join('\n')}`);
+  return tmp;
+}
+
+const workDir = (ctx: Context): string => join(ctx.backup, 'restauration');
+const dumpFile = (ctx: Context): string => join(ctx.backup, 'dump', 'newgate.sql');
+
+/** Étape 6 : le dossier de travail (vidage et restes de restic, au nom de root) est effacé par root. */
+function removeWorkDir(ctx: Context): void {
+  if (existsSync(workDir(ctx))) asRoot(ctx, 'rm -rf "$0"', [workDir(ctx)]);
 }
 
 /** 9. restic restore, Postgres seul sur un dossier vide, rechargement du vidage, deploy.sh. */
 function restore(ctx: Context): void {
   step('restauration (restic, psql, deploy.sh)');
-  restoreFiles(ctx);
+  const tmp = restoreFiles(ctx);
   compose(ctx, ['up', '-d', '--wait', 'postgres']);
   const reload = run(
     'bash',
     [
       '-c',
-      `docker exec -i newgate-postgres psql -U postgres -d postgres -q < '${join(ctx.backup, 'dump', 'newgate.sql')}'`,
+      `docker exec -i newgate-postgres psql -U postgres -d postgres -q < '${tmp}${dumpFile(ctx)}'`,
     ],
     { capture: true },
   );
@@ -963,6 +1343,7 @@ function restore(ctx: Context): void {
     .filter((line) => !/role "postgres" already exists|current user cannot be dropped/.test(line));
   if (errors.length > 0) throw new RehearsalError(`rechargement du vidage :\n${errors.join('\n')}`);
   deploy(ctx);
+  removeWorkDir(ctx);
 }
 
 async function rehearse(ctx: Context): Promise<void> {
@@ -985,6 +1366,7 @@ async function rehearse(ctx: Context): Promise<void> {
   ctx.summary.push(`- verify-storage: ${String(before.checked)}/${String(FILES.length)}`);
 
   measureMemory(ctx);
+  const document = await writeDocument(ctx);
   const snapshots: Record<Owner, Snapshot> = {
     alice: await snapshot(await getToken('alice', ctx.userPassword)),
     bob: await snapshot(await getToken('bob', ctx.userPassword)),
@@ -1058,10 +1440,15 @@ async function rehearse(ctx: Context): Promise<void> {
   ctx.summary.push('- le mot de passe d’application ouvre encore le DAV (PROPFIND 207)');
 
   await checkMailbox(ctx, carol, mailbox, records);
+  await checkDocument(ctx, document);
 
   checkIsolation(ctx);
+  checkEditorIsolation(ctx);
   checkFirewall(ctx);
   await rehearseJournals(ctx, carol, records, deleted);
+  // En dernier : elle écrit des contenus que la sauvegarde n'a pas.
+  await checkDocument(ctx, document);
+  await rehearseIncident(ctx, document);
 }
 
 const dnsRecords = (ctx: Context): string =>
@@ -1160,6 +1547,7 @@ async function rehearseJournals(
   step('restauration par les journaux');
   restoreFiles(ctx);
   walBackup(ctx, 'restore');
+  removeWorkDir(ctx);
   deploy(ctx);
   await checkMailbox(ctx, carol, mailbox, records);
   ctx.summary.push('- le message reçu après la copie complète est revenu par les journaux');
@@ -1286,8 +1674,8 @@ function checkIsolation(ctx: Context): void {
   );
 }
 
-/** Essai TCP depuis l'espace réseau de Stalwart : 0 si la connexion s'ouvre. */
-const FIREWALL_PROBE = `
+/** Essais de connexion TCP : un booléen par cible. */
+const TCP_PROBE = `
 const net = require('node:net');
 const targets = JSON.parse(process.env.TARGETS);
 Promise.all(targets.map(([host, port]) => new Promise((done) => {
@@ -1296,6 +1684,85 @@ Promise.all(targets.map(([host, port]) => new Promise((done) => {
   for (const event of ['timeout', 'error']) socket.once(event, () => { socket.destroy(); done(false); });
 }))).then((out) => console.log(JSON.stringify(out)));
 `;
+
+type TcpTarget = readonly [string, number];
+
+/** Pour chaque cible, vrai si la connexion s'ouvre depuis ce réseau. */
+const tcpReach = (network: string, targets: readonly TcpTarget[]): boolean[] =>
+  JSON.parse(
+    run(
+      'docker',
+      [
+        ...['run', '--rm', '--network', network, '-e', 'TARGETS'],
+        ...['--entrypoint', 'node', imageOf('newgate-core'), '-e', TCP_PROBE],
+      ],
+      { capture: true, env: { TARGETS: JSON.stringify(targets) } },
+    ).stdout,
+  ) as boolean[];
+
+/**
+ * D-85 : l'éditeur, qu'on suppose compromis un jour, ne joint que core et web. Sonde dans son espace
+ * réseau ; chaque cible est d'abord jointe d'ailleurs, sans quoi un échec ne prouverait rien.
+ */
+function checkEditorIsolation(ctx: Context): void {
+  step('isolement de l’éditeur (D-85)');
+  const service = (container: string, port: number) => ({
+    container,
+    port,
+    addresses: run(
+      'docker',
+      [
+        ...['inspect', '--format'],
+        '{{range .NetworkSettings.Networks}}{{println .IPAddress}}{{end}}',
+        container,
+      ],
+      { capture: true },
+    )
+      .stdout.split('\n')
+      .map((ip) => ip.trim()),
+  });
+  const reachable = (from: string, targets: readonly TcpTarget[]) => {
+    const open = tcpReach(from, targets);
+    return targets.filter((_, i) => open[i] === true).map((target) => target.join(':'));
+  };
+  const internet: TcpTarget[] = [
+    ['1.1.1.1', 443],
+    ['example.com', 443],
+  ];
+  const services = editorTargets([
+    service('newgate-postgres', 5432),
+    service('newgate-seaweedfs', 8333),
+    service('newgate-keycloak', 8080),
+    service('newgate-stalwart', 8080),
+    service('newgate-stalwart-issuer', 8080),
+  ]);
+  const traefik = editorTargets([service('newgate-rehearsal-traefik', 8443)]);
+
+  // Contrôles positifs : core joint les services, un voisin joint Internet et Traefik.
+  const fromCore = reachable('container:newgate-core', services);
+  for (const name of ['postgres', 'seaweedfs', 'keycloak', 'stalwart', 'stalwart-issuer']) {
+    if (!fromCore.some((target) => target.startsWith(`newgate-${name}:`))) {
+      throw new RehearsalError(`sonde inopérante : core ne joint pas newgate-${name}`);
+    }
+  }
+  const fromEdge = reachable(EDGE_NETWORK, [...internet, ...traefik]);
+  if (!internet.every((target) => fromEdge.includes(target.join(':'))) || fromEdge.length < 3) {
+    throw new RehearsalError(`sonde inopérante : ${EDGE_NETWORK} ne joint que ${fromEdge.join()}`);
+  }
+
+  const own: TcpTarget[] = [
+    ['newgate-core', 3000],
+    ['newgate-web', 8081],
+  ];
+  const closed = [...services, ...traefik, ...internet];
+  const reached = reachable('container:newgate-collabora', [...own, ...closed]);
+  if (reached.join() !== own.map((target) => target.join(':')).join()) {
+    throw new RehearsalError(`l'éditeur joint ${reached.join(', ')} ; attendu : core et web seuls`);
+  }
+  ctx.summary.push(
+    `- l’éditeur ne joint que core et web : Internet, Traefik, Postgres, S3, Keycloak et Stalwart fermés (${String(closed.length)} accès essayés, par nom et par adresse)`,
+  );
+}
 
 /** Sortie du mail (D-73) : pare-feu installé comme sur le serveur, puis essais depuis Stalwart. */
 function checkFirewall(ctx: Context): void {
@@ -1307,20 +1774,7 @@ function checkFirewall(ctx: Context): void {
     ctx.summary.push(notice);
     return;
   }
-  const image = run('docker', ['inspect', '--format', '{{.Config.Image}}', 'newgate-core'], {
-    capture: true,
-  }).stdout.trim();
-  const reach = (targets: readonly (readonly [string, number])[]): boolean[] =>
-    JSON.parse(
-      run(
-        'docker',
-        [
-          ...['run', '--rm', '--network', 'container:newgate-stalwart', '-e', 'TARGETS'],
-          ...['--entrypoint', 'node', image, '-e', FIREWALL_PROBE],
-        ],
-        { capture: true, env: { TARGETS: JSON.stringify(targets) } },
-      ).stdout,
-    ) as boolean[];
+  const reach = (targets: readonly TcpTarget[]) => tcpReach('container:newgate-stalwart', targets);
   // 80 : hors des ports permis ; 443 : témoin ; passerelle : l'hôte lui-même (SSH) ; Traefik par edge.
   const targets = [
     ['1.1.1.1', 80],
@@ -1370,6 +1824,11 @@ function teardown(ctx: Context): void {
   }
   run('docker', ['compose', '-f', TRAEFIK_COMPOSE, 'down'], { allowFail: true, capture: true });
   run('docker', ['rm', '-f', REGISTRY_CONTAINER], { allowFail: true, capture: true });
+  try {
+    removeWorkDir(ctx);
+  } catch (error) {
+    console.error(error);
+  }
   rmSync(ctx.root, { recursive: true, force: true });
 }
 
@@ -1398,6 +1857,7 @@ async function main(): Promise<number> {
   } finally {
     teardown(ctx);
     await traefikAgent.close();
+    await editorAgent.close();
   }
   const text = ctx.summary.join('\n');
   console.log(`\n${text}`);

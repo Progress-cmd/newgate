@@ -1,0 +1,56 @@
+## Éditeur Office
+
+Word, Excel et PowerPoint s’ouvrent dans NewGate avec Collabora (`newgate-collabora`, 10 documents et 20 connexions à la fois). Le navigateur ne l’atteint qu’à travers `web`, sur `https://{{office}}` : la page de l’éditeur, ses fichiers et sa connexion au document ; tout le reste répond 404. Collabora n’est que sur le réseau interne `office`, avec `core` et `web`, sans Internet ni accès aux données.
+
+- **Processeur** : au moins 2 cœurs. Collabora en prend 2 au plus (`cpus: 2`), et Docker refuse de le créer sur un hôte qui en a moins.
+- **Noyau** : `deploy.sh` exige `landlock` dans `/sys/kernel/security/lsm`, sans lequel Collabora n’isole plus les documents entre eux.
+- **Hôte** : un conteneur voit l’hôte par la passerelle de son réseau, même interne, et `ufw` ne couvre pas les ports publiés par Docker (DNAT avant lui). Sonde ci-dessous, à passer avant d’enregistrer le DNS de `{{office}}`.
+- **Secrets** : `newgate-office-proof.pem`, la clé avec laquelle Collabora signe ses demandes à `core` (propriétaire 1001, mode 400). Sur une instance déjà en service, relancer `sudo ./secrets.sh` avant `sudo ./deploy.sh` : il ajoute cette clé et une ligne à `newgate-admin.env`, sans toucher au reste ; relancé, il ne change rien.
+- **Limites** : par adresse, 300 demandes d’affilée puis 20 par seconde (une ouverture en fait une centaine), 10 documents ouverts et 4 envois (image insérée, collage) à la fois. Au-delà, code 429.
+- **Traefik** : ne pas mettre `http.encodedCharacters.allowEncodedSlash` à `false` sur l’entrée `{{entrypoint}}`. Insérer une image et télécharger sa copie passent par des adresses qui contiennent `%2F` : Traefik les refuserait (400). Son journal doit rester au niveau `INFO` ou au-dessus (`log.level`) : en `DEBUG`, il écrit les adresses demandées, jeton d’édition compris. Les routeurs de l’éditeur n’ont ni journal d’accès ni trace.
+
+**Sonde de l’hôte**, une fois Collabora démarré : SSH (22) et le port publié de Traefik (443 ici) doivent être fermés depuis l’espace réseau de Collabora.
+
+```sh
+NET=$(sudo docker inspect newgate-collabora --format '{{.HostConfig.NetworkMode}}')
+GW=$(sudo docker network inspect "$NET" --format '{{(index .IPAM.Config 0).Gateway}}')
+for port in 22 443; do
+  sudo docker run --rm --network container:newgate-collabora --entrypoint node \
+    "$(sudo docker inspect newgate-core --format '{{.Config.Image}}')" -e '
+const [host, port] = process.argv.slice(1);
+const s = require("node:net").connect({ host, port: Number(port), timeout: 5000 });
+s.once("connect", () => { console.log(`${host}:${port} OUVERT`); process.exit(1); });
+for (const e of ["timeout", "error"]) s.once(e, () => { console.log(`${host}:${port} fermé`); process.exit(0); });' "$GW" "$port"
+done
+```
+
+Attendu : deux lignes `fermé`. Une ligne `OUVERT` : ne pas enregistrer le DNS, refuser ce port depuis les réseaux de Docker (chaîne `DOCKER-USER` pour un port publié, `ufw` pour SSH), puis relancer la sonde.
+
+**Avant `sudo ./deploy.sh`**, faire fermer les documents ouverts : arrêter Collabora, ce que fait `deploy.sh` quand il le recrée, perd ce qui a été tapé depuis le dernier enregistrement (jusqu’à 30 secondes environ), et le fichier reste en lecture seule jusqu’à 30 minutes.
+
+### Incident sur l’éditeur
+
+Au moindre doute, par exemple après l’ouverture d’un document piégé, dans cet ordre, depuis ce dossier :
+
+```sh
+sudo docker compose stop collabora &&
+  sudo docker compose run --rm admin office revoke &&
+  sudo rm -f {{secretsDir}}/newgate-office-proof.pem &&
+  sudo ./secrets.sh &&
+  sudo docker compose up -d --force-recreate --wait core &&
+  sudo docker compose up -d --force-recreate --wait collabora
+```
+
+Les sessions d’édition sont coupées et la clé remplacée. Détail et suites : `docs/ops/instance.md` dans le dépôt NewGate.
+
+### Surveillance
+
+Moniteur Uptime Kuma : `https://{{office}}/health` (Collabora répond, à travers Traefik et `web`). Collabora n’écrit que ses erreurs fatales, car les autres contiendraient des jetons d’accès : ses redémarrages et ses manques de mémoire se lisent dans Docker et dans le journal du noyau.
+
+```sh
+sudo docker inspect --format 'redémarrages : {{.RestartCount}}, mémoire : {{.State.OOMKilled}}, depuis : {{.State.StartedAt}}' newgate-collabora
+sudo journalctl -k --since -7d | grep "oom-kill.*$(sudo docker inspect --format '{{.Id}}' newgate-collabora)"
+```
+
+- `RestartCount` compte les relances par Docker après un arrêt anormal, quelle qu’en soit la cause. Il revient à 0 après un redémarrage à la main ou un nouveau conteneur.
+- `OOMKilled` à `true` sur un conteneur en marche : le noyau a tué un de ses processus, donc sans doute un document, depuis le dernier démarrage ; l’éditeur, lui, a continué. Si c’est l’éditeur entier qui a été tué, il redémarre et `OOMKilled` repasse à `false` : seuls `RestartCount` et le journal du noyau en gardent la trace.

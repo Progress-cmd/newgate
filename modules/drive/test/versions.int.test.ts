@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { type ModuleDatabase, newId, type TenantId } from '@newgate/platform';
 import { assertRlsCoverage } from '@newgate/testing';
+import type { PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as uploads from '../src/infra/uploads.ts';
 import { MAX_VERSIONS, releaseBlobs, replaceContent } from '../src/infra/versions.ts';
@@ -355,5 +356,86 @@ describe('drive versions (API)', () => {
     ]) {
       await expect(attempt()).rejects.toBeInstanceOf(NotFoundError);
     }
+  });
+});
+
+describe('download ticket while the content changes', () => {
+  /**
+   * Transaction tenue ouverte qui fait ce que fait un enregistrement ou un élagage (replaceContent) :
+   * elle verrouille le fichier, puis détache un contenu et le supprime. La demande de ticket part
+   * après le verrou du fichier ; `then` s'exécute une fois la demande bloquée, puis tout est validé.
+   */
+  async function whileReplacing(nodeId: string, then: (client: PoolClient) => Promise<void>) {
+    const client = await f.mdb.env.superuser.connect();
+    await client.query('begin');
+    await client.query(`select 1 from drive.nodes where node_id = $1 for update`, [nodeId]);
+    return {
+      async commitWhen<T>(
+        request: Promise<T>,
+      ): Promise<{ request: PromiseSettledResult<T>; save: PromiseSettledResult<void> }> {
+        const settled = Promise.allSettled([request]).then(([r]) => r);
+        for (let i = 0; ; i++) {
+          // La demande de ticket seulement : pas un autre processus en attente sur le serveur.
+          const { rows: waiting } = await f.mdb.env.superuser.query(
+            `select 1 from pg_stat_activity
+              where wait_event_type = 'Lock' and datname = current_database()
+                and application_name = 'newgate:drive'`,
+          );
+          if (waiting.length > 0) break;
+          if (i > 100) throw new Error('la demande de ticket ne s’est jamais bloquée');
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        const [save] = await Promise.allSettled([
+          (async () => {
+            await then(client);
+            await client.query('commit');
+          })(),
+        ]);
+        if (save.status === 'rejected') await client.query('rollback');
+        client.release();
+        return { request: await settled, save };
+      },
+    };
+  }
+
+  it('gives a ticket for the new content when a save replaces the current one', async () => {
+    const { t, actor, nodeId } = await edited();
+    const old = await currentBlob(nodeId);
+    const blobId = newId();
+    const save = await whileReplacing(nodeId, async (c) => {
+      await c.query(
+        `insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256) values ($1, $2, 1, $3)`,
+        [t, blobId, randomBytes(32)],
+      );
+      await c.query(`update drive.nodes set blob_id = $1, size_bytes = 1 where node_id = $2`, [
+        blobId,
+        nodeId,
+      ]);
+      await c.query(`delete from drive.blobs where blob_id = $1`, [old]);
+    });
+    const result = await save.commitWhen(f.drive.issueDownload(t, actor, nodeId));
+    expect(result.save.status).toBe('fulfilled');
+    expect(result.request.status).toBe('fulfilled');
+    const tickets = await rows<{ blob_id: string }>(
+      `select blob_id from drive.download_tickets where node_id = $1`,
+      [nodeId],
+    );
+    expect(tickets.map((r) => r.blob_id)).toEqual([blobId]);
+  });
+
+  it('answers not-found, without deadlock, when the save prunes the version meanwhile', async () => {
+    const { t, actor, nodeId, versionId } = await edited();
+    const [version] = await versionsOf(nodeId);
+    const prune = await whileReplacing(nodeId, async (c) => {
+      await c.query(`delete from drive.versions where version_id = $1`, [versionId]);
+      await c.query(`delete from drive.blobs where blob_id = $1`, [version?.blob_id]);
+    });
+    const result = await prune.commitWhen(f.drive.issueDownload(t, actor, nodeId, versionId));
+    // Un interblocage (40P01) tuerait l'une des deux : l'enregistrement doit passer.
+    expect(result.save).toEqual({ status: 'fulfilled', value: undefined });
+    expect(result.request.status).toBe('rejected');
+    const reason: unknown = (result.request as PromiseRejectedResult).reason;
+    expect(String(reason)).not.toMatch(/40P01/);
+    expect(reason).toBeInstanceOf(NotFoundError);
   });
 });

@@ -51,6 +51,14 @@ export const SECRET_FILES = {
 export const MAIL_TLS_DIR = 'newgate-stalwart-tls';
 export const MAIL_RELAY_FILE = 'newgate-mail-relay';
 
+/**
+ * Clé de preuve de l'éditeur Office (D-85) : Collabora signe avec elle ses demandes à core. Ajoutée par
+ * secrets.sh aux instances qui ont un éditeur, déjà en service comprises. Lisible par l'utilisateur de
+ * son conteneur (1001) seulement.
+ */
+export const OFFICE_PROOF_KEY_FILE = 'newgate-office-proof.pem';
+const COLLABORA_USER = '1001:1001';
+
 export type SecretFile = keyof typeof SECRET_FILES;
 
 /** Chemin d'un fichier de secrets sur le serveur. */
@@ -66,9 +74,86 @@ export const internalHost = (service: string): string => `newgate-${service}`;
 const url = (role: string, password: string, db = 'newgate') =>
   `postgres://${role}:${password}@${internalHost('postgres')}:5432/${db}`;
 
+const REFUSE_EXISTING = `for f in $FILES; do
+  if [ -e "$DIR/$f" ]; then
+    echo "secrets.sh : $DIR/$f existe déjà ; rien n'est écrit" >&2
+    exit 1
+  fi
+done
+`;
+
+/**
+ * Avec l'éditeur : une instance complète est complétée, une instance incomplète refusée. La clé vient
+ * en dernier : présente, elle dit que tout y est.
+ */
+const COMPLETE_EXISTING = `# Éditeur Office (D-85) : ajoute ce qui manque, chaque fichier écrit à côté puis déplacé d'un coup.
+# Dans un sous-shell, pour son propre nettoyage.
+add_office() (
+  KEY="$DIR/${OFFICE_PROOF_KEY_FILE}"
+  ADMIN="$DIR/newgate-admin.env"
+  if [ -e "$KEY" ] && { [ ! -f "$KEY" ] || [ ! -s "$KEY" ]; }; then
+    echo "secrets.sh : $KEY n'est pas une clé (dossier ou fichier vide) ; le retirer, puis relancer" >&2
+    exit 1
+  fi
+  TMP=$(mktemp -d "$DIR/.newgate-office.XXXXXX")
+  trap 'rm -f "$TMP/admin.env" "$TMP/key.pem"; rmdir "$TMP"' EXIT
+  trap 'exit 1' HUP INT TERM
+
+  # core admin office revoke : même mot de passe que core, déjà dans ce fichier.
+  if ! grep -q '^NEWGATE_DATABASE_URL_DRIVE=.' "$ADMIN"; then
+    PW=$(sed -n 's/^NEWGATE_PG_PASSWORD_DRIVE=//p' "$ADMIN")
+    case "$PW" in
+      '' | *[!A-Za-z0-9]*)
+        echo "secrets.sh : NEWGATE_PG_PASSWORD_DRIVE absente ou de forme inattendue dans $ADMIN" >&2
+        exit 1
+        ;;
+    esac
+    # cp -p garde le mode et le propriétaire.
+    cp -p "$ADMIN" "$TMP/admin.env"
+    [ -z "$(tail -c 1 "$TMP/admin.env")" ] || echo >>"$TMP/admin.env"
+    echo "NEWGATE_DATABASE_URL_DRIVE=${url('ng_drive', '$PW')}" >>"$TMP/admin.env"
+    mv "$TMP/admin.env" "$ADMIN"
+    echo "secrets.sh : NEWGATE_DATABASE_URL_DRIVE ajoutée à $ADMIN"
+  fi
+
+  if [ ! -e "$KEY" ]; then
+    # PEM PKCS#1 : -traditional depuis OpenSSL 3, seule forme avant.
+    openssl genrsa -traditional -out "$TMP/key.pem" 2048 2>/dev/null ||
+      openssl genrsa -out "$TMP/key.pem" 2048 2>/dev/null ||
+      { echo "secrets.sh : clé de preuve de l'éditeur non créée (openssl)" >&2; exit 1; }
+    if [ "\${NEWGATE_SECRETS_SKIP_CHOWN:-}" != 1 ]; then
+      chown ${COLLABORA_USER} "$TMP/key.pem"
+    fi
+    chmod 400 "$TMP/key.pem"
+    mv "$TMP/key.pem" "$KEY"
+    echo "secrets.sh : $KEY créée"
+  fi
+)
+
+PRESENT=
+MISSING=
+for f in $FILES; do
+  if [ -e "$DIR/$f" ]; then PRESENT=$f; else MISSING=$f; fi
+done
+if [ -n "$PRESENT" ] && [ -n "$MISSING" ]; then
+  echo "secrets.sh : $DIR/$PRESENT existe déjà, mais pas $DIR/$MISSING ; rien n'est écrit" >&2
+  exit 1
+fi
+if [ -n "$PRESENT" ]; then
+  add_office
+  echo "secrets.sh : secrets de $DIR complets, ceux déjà présents inchangés"
+  exit 0
+fi
+if [ -e "$DIR/${OFFICE_PROOF_KEY_FILE}" ]; then
+  echo "secrets.sh : $DIR/${OFFICE_PROOF_KEY_FILE} existe déjà, sans les autres ; rien n'est écrit" >&2
+  exit 1
+fi
+`;
+
 /** Script POSIX qui génère les fichiers de secrets ; à lancer une fois, en root, sur le serveur. */
 export function renderSecretsScript(instance: Instance): string {
   const files = Object.keys(SECRET_FILES).join(' ');
+  const office = instance.hosts.office !== undefined;
   const lines = (f: (m: string, M: string) => string) =>
     MODULES.map((m) => f(m, upper(m))).join('\n');
   // Deux identités S3 : celle de core et du worker, limitée aux objets du bucket ; celle des commandes
@@ -77,7 +162,7 @@ export function renderSecretsScript(instance: Instance): string {
   const s3Admin = 'NEWGATE_S3_ACCESS_KEY_ID=newgate-admin\nNEWGATE_S3_SECRET_ACCESS_KEY=$S3_ADMIN';
   return `#!/bin/sh
 # Secrets de l'instance NewGate : un fichier par service dans ${instance.paths.secretsDir}, mode 600.
-# À lancer une seule fois, en root, avant le premier déploiement. N'affiche aucune valeur et
+# À lancer une seule fois, en root, avant le premier déploiement${office ? ", et à relancer quand l'éditeur Office\n# arrive sur une instance en service" : ''}. N'affiche aucune valeur et
 # n'écrase jamais un fichier existant. Rendu par pnpm ops:stack ; ne contient aucun secret.
 set -eu
 umask 077
@@ -93,13 +178,7 @@ if ! command -v openssl >/dev/null 2>&1; then
   echo "secrets.sh : openssl est requis (clé de signature des jetons dérivés)" >&2
   exit 1
 fi
-for f in $FILES; do
-  if [ -e "$DIR/$f" ]; then
-    echo "secrets.sh : $DIR/$f existe déjà ; rien n'est écrit" >&2
-    exit 1
-  fi
-done
-
+${office ? COMPLETE_EXISTING : REFUSE_EXISTING}
 # 43 caractères alphanumériques tirés de /dev/urandom : plus de 256 bits.
 rand() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 43; }
 
@@ -198,5 +277,5 @@ for f in $FILES; do
   mv "$TMP/$f" "$DIR/$f"
 done
 echo "secrets.sh : fichiers de secrets écrits dans $DIR (mode 600)"
-`;
+${office ? 'add_office\n' : ''}`;
 }

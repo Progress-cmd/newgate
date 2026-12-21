@@ -156,6 +156,20 @@ describe('instance configuration', () => {
     }
   });
 
+  it('takes an optional host of its own for the office editor, and its memory limit (D-85)', () => {
+    const hosts = valid().hosts as Record<string, string>;
+    expect(parseInstance(valid()).hosts.office).toBeUndefined();
+    const office = 'newgate-office.example.org';
+    expect(parseInstance({ ...valid(), hosts: { ...hosts, office } }).hosts.office).toBe(office);
+    for (const taken of Object.values(hosts)) {
+      expect(issuesOf({ ...valid(), hosts: { ...hosts, office: taken } })).toEqual([
+        'hosts.office',
+      ]);
+    }
+    expect(DEFAULT_MEMORY.collabora).toBe('1536m');
+    expect(parseInstance({ ...valid(), memory: { collabora: '2g' } }).memory.collabora).toBe('2g');
+  });
+
   it('names one Traefik entrypoint per mail port, the public one apart (D-82)', () => {
     expect(parseInstance(valid()).traefik.mailEntrypoints).toEqual({
       smtp: 'smtp',

@@ -134,6 +134,27 @@ export function checkMissingAsset(
   return result('ressource /assets absente', problems);
 }
 
+/**
+ * En-têtes du site de l'éditeur (D-85) : HSTS et pas de `server` sur la page comme sur un refus, et
+ * l'interface pour seule page qui encadre l'éditeur.
+ */
+export function checkOfficeSite(
+  page: Readonly<Record<string, string | undefined>>,
+  refused: Readonly<Record<string, string | undefined>>,
+  appOrigin: string,
+): CheckResult {
+  const problems: string[] = [];
+  for (const [name, headers] of Object.entries({ page, refus: refused })) {
+    if ((headers['strict-transport-security'] ?? '') === '') problems.push(`${name} : pas de HSTS`);
+    if (headers['x-content-type-options'] !== 'nosniff') problems.push(`${name} : pas de nosniff`);
+    if (headers.server !== undefined) problems.push(`${name} : server présent`);
+  }
+  if (page['content-security-policy']?.includes(`frame-ancestors ${appOrigin}`) !== true) {
+    problems.push(`page : CSP ${String(page['content-security-policy'])}`);
+  }
+  return result('éditeur : en-têtes de sécurité', problems);
+}
+
 /** Le conteneur web refuse de démarrer (code 1) et nomme la variable en cause (D-50). */
 export function checkRefusedStart(
   name: string,

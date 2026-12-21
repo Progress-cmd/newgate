@@ -75,6 +75,21 @@ describe('drive editor calls', () => {
     });
   });
 
+  it('reads until when an interrupted session still holds the file', async () => {
+    const session = {
+      action: 'https://office.newgate.localhost/browser/abc/cool.html?WOPISrc=x',
+      accessToken: 'jeton',
+      accessTokenTtl: 1_797_000_000_000,
+      lockedUntil: '2026-12-13T14:42:00.000Z',
+    };
+    const { result } = await call(json(200, session), (api) => api.openDriveEditor(NODE));
+    expect(result).toEqual(session);
+    const bad = await call(json(200, { ...session, lockedUntil: 'bientôt' }), (api) =>
+      api.openDriveEditor(NODE),
+    );
+    expect(bad.result).toMatchObject({ type: '/problems/invalid-response' });
+  });
+
   it('refuses an editor address that is not https', async () => {
     const session = { action: 'javascript:alert(1)', accessToken: 'jeton', accessTokenTtl: 1 };
     const { result } = await call(json(200, session), (api) => api.openDriveEditor(NODE));

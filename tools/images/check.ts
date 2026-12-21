@@ -1,8 +1,10 @@
 // pnpm images:check [nom…] : contrôle les images locales construites par images:build.
 import { spawnSync } from 'node:child_process';
+import { request } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { ROOT } from '../devstack/dev-env.ts';
+import { failedOfficeProbes, officeProbes } from '../devstack/office.ts';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import {
@@ -13,6 +15,7 @@ import {
   checkNoEnterpriseCode,
   checkSpamRules,
   checkNonRoot,
+  checkOfficeSite,
   checkOfficeTemplates,
   checkRefusedStart,
   checkRuntimeConfig,
@@ -94,7 +97,9 @@ const WEB_ENV = {
   NEWGATE_OIDC_ISSUER: 'https://auth.example.org/realms/newgate',
   NEWGATE_OIDC_ORIGIN: 'https://auth.example.org',
   NEWGATE_CONTENT_ORIGIN: 'https://content.example.org',
+  NEWGATE_APP_ORIGIN: 'https://app.example.org',
   NEWGATE_OFFICE_ORIGIN: 'https://office.example.org',
+  NEWGATE_OFFICE_UPSTREAM: '127.0.0.1:9980',
   NEWGATE_SOURCE_URL: 'https://code.example.org/newgate',
 } as const;
 
@@ -116,6 +121,69 @@ async function get(base: string, path: string): Promise<Response> {
   return fetch(new URL(path, base), { redirect: 'manual' });
 }
 
+/** Adresse sur le poste d'un port publié par un conteneur. */
+const published = (id: string, port: number) => ({
+  host: '127.0.0.1',
+  port: Number(
+    docker(['port', id, `${String(port)}/tcp`])
+      .stdout.trim()
+      .split('\n')[0]
+      ?.split(':')
+      .pop(),
+  ),
+});
+
+/**
+ * Site de l'éditeur (D-85), port 8081 du conteneur `id` : la liste blanche devant un faux éditeur, qui
+ * répond 200 à tout. Collabora pèse 2 Go : le vrai est contrôlé en dev (pnpm dev:infra:check --office).
+ */
+async function officeSiteChecks(image: ImageSpec, id: string): Promise<CheckResult[]> {
+  const target = published(id, 8081);
+  const origin = WEB_ENV.NEWGATE_OFFICE_ORIGIN;
+  const failed = await failedOfficeProbes(request, target, [
+    ...officeProbes('38e5d6ebeb', origin),
+    { method: 'GET', path: '/health', expect: 200 },
+    { method: 'POST', path: '/health', expect: 404 },
+    { method: 'GET', path: '/health', bodyBytes: 100, expect: 404 },
+    ...['/health/', '/health?x=1', '/healthz', '/%68ealth'].map(
+      (path) => ({ method: 'GET', path, expect: 404 }) as const,
+    ),
+  ]);
+  const base = `http://127.0.0.1:${String(target.port)}`;
+  const page = await get(base, '/browser/38e5d6ebeb/cool.html');
+  const refused = await get(base, '/hosting/discovery');
+
+  // Sans éditeur : l'interface répond, rien n'écoute sur 8081.
+  const env = Object.entries(WEB_ENV)
+    .filter(([key]) => !/OFFICE|APP/.test(key))
+    .flatMap(([key, value]) => ['-e', `${key}=${value}`]);
+  const plain = docker([
+    ...['run', '-d', '--rm', '--read-only', '--tmpfs', '/tmp', '--network', 'none'],
+    ...env,
+    localTag(image.name),
+  ]).stdout.trim();
+  const listens = (port: number) =>
+    docker(['exec', plain, 'nc', '-z', '127.0.0.1', String(port)]).status === 0;
+  try {
+    for (let attempt = 0; attempt < 50 && !listens(8080); attempt += 1) await sleep(100);
+    return [
+      { name: 'éditeur : liste blanche', ok: failed.length === 0, detail: failed.join(' ; ') },
+      checkOfficeSite(
+        Object.fromEntries(page.headers),
+        Object.fromEntries(refused.headers),
+        WEB_ENV.NEWGATE_APP_ORIGIN,
+      ),
+      {
+        name: 'sans éditeur, rien sur le port 8081',
+        ok: listens(8080) && !listens(8081),
+        detail: `8080 : ${String(listens(8080))}, 8081 : ${String(listens(8081))}`,
+      },
+    ];
+  } finally {
+    docker(['rm', '-f', plain]);
+  }
+}
+
 async function webChecks(image: ImageSpec, files: readonly string[]): Promise<CheckResult[]> {
   // Sans configuration, ou avec une origine qui élargirait la CSP : arrêt avant Caddy.
   const unconfigured = docker(['run', '--rm', '--network', 'none', localTag(image.name)]);
@@ -131,6 +199,14 @@ async function webChecks(image: ImageSpec, files: readonly string[]): Promise<Ch
     localTag(image.name),
   ]);
   const env = Object.entries(WEB_ENV).flatMap(([key, value]) => ['-e', `${key}=${value}`]);
+  // Faux éditeur : le Caddy de la même image, sur la boucle locale que le conteneur web partage.
+  const fake = docker([
+    ...['run', '-d', '--rm', '-p', '127.0.0.1::8080', '-p', '127.0.0.1::8081'],
+    ...['--entrypoint', 'caddy', localTag(image.name)],
+    ...['respond', '--listen', '127.0.0.1:9980', '--header', 'Server: faux', 'OK'],
+  ]);
+  if (fake.status !== 0) return [{ name: 'faux éditeur', ok: false, detail: fake.output }];
+  const fakeId = fake.stdout.trim();
   const started = docker([
     'run',
     '-d',
@@ -139,15 +215,14 @@ async function webChecks(image: ImageSpec, files: readonly string[]): Promise<Ch
     '--tmpfs',
     '/tmp',
     ...env,
-    '-p',
-    '127.0.0.1::8080',
+    ...['--network', `container:${fakeId}`],
     localTag(image.name),
   ]);
+  if (started.status !== 0) docker(['rm', '-f', fakeId]);
   if (started.status !== 0) return [{ name: 'démarrage', ok: false, detail: started.output }];
   const id = started.stdout.trim();
   try {
-    const port = docker(['port', id, '8080/tcp']).stdout.trim().split('\n')[0]?.split(':').pop();
-    const base = `http://127.0.0.1:${port ?? ''}`;
+    const base = `http://127.0.0.1:${String(published(fakeId, 8080).port)}`;
     for (let attempt = 0; attempt < 50; attempt += 1) {
       if (
         await get(base, '/').then(
@@ -198,9 +273,10 @@ async function webChecks(image: ImageSpec, files: readonly string[]): Promise<Ch
         ok: home.headers.get('cache-control') === 'no-cache',
         detail: `cache-control ${String(home.headers.get('cache-control'))}`,
       },
+      ...(await officeSiteChecks(image, fakeId)),
     ];
   } finally {
-    docker(['rm', '-f', id]);
+    docker(['rm', '-f', id, fakeId]);
   }
 }
 

@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stringify } from 'yaml';
+import { COLLABORA_IMAGE, collaboraParams } from '../../devstack/office.ts';
 import type { Instance } from '../instance.ts';
 import {
   MAIL_OUT_BRIDGE,
@@ -19,6 +20,7 @@ import {
   internalHost,
   MAIL_RELAY_FILE,
   MAIL_TLS_DIR,
+  OFFICE_PROOF_KEY_FILE,
   renderSecretsScript,
   type SecretFile,
   secretPath,
@@ -61,6 +63,10 @@ export const contentOrigin = (instance: Instance): string | null =>
     ? null
     : `https://${instance.hosts.content}`;
 
+/** Origine publique de l'éditeur Office (D-85), ou null sur une instance sans éditeur. */
+export const officeOrigin = (instance: Instance): string | null =>
+  instance.hosts.office === undefined ? null : `https://${instance.hosts.office}`;
+
 /** Images tierces, épinglées par empreinte d'index (multi-architecture). */
 export const THIRD_PARTY_IMAGES = {
   postgres:
@@ -79,6 +85,8 @@ export interface Templates {
   readme: string;
   /** Partie du README propre au mail (D-82). */
   readmeMail: string;
+  /** Partie du README propre à l'éditeur Office (D-85). */
+  readmeOffice: string;
   realm: string;
   unbound: string;
   mailFirewall: string;
@@ -94,6 +102,7 @@ export function loadTemplates(): Templates {
     deploy: read('infra', 'stack', 'deploy.sh'),
     readme: read('infra', 'stack', 'README.md.tmpl'),
     readmeMail: read('infra', 'stack', 'README.mail.md.tmpl'),
+    readmeOffice: read('infra', 'stack', 'README.office.md.tmpl'),
     realm: read('infra', 'services', 'keycloak', 'realm-prod.json'),
     unbound: read('infra', 'stack', 'unbound.conf'),
     mailFirewall: read('infra', 'stack', 'mail-firewall.nft'),
@@ -113,6 +122,10 @@ const BUCKET = 'newgate';
 const S3_ENDPOINT = `http://${internalHost('seaweedfs')}:8333`;
 const KEYCLOAK_URL = `http://${internalHost('keycloak')}:8080`;
 
+/** Collabora et core, vus l'un de l'autre sur le réseau office. */
+const COLLABORA_ADDRESS = `${internalHost('collabora')}:9980`;
+const WOPI_URL = `http://${internalHost('core')}:3000`;
+
 const issuer = (i: Instance) => `https://${i.hosts.auth}/realms/newgate`;
 
 /** Durcissement commun : modèle /srv/stacks. */
@@ -125,6 +138,8 @@ function hardened(name: string, memory: string, pids: number, readOnly = true) {
     cap_drop: ['ALL'],
     read_only: readOnly,
     tmpfs: ['/tmp'],
+    // Sans borne, des refus en boucle rempliraient le disque : 30 Mio au plus par conteneur.
+    logging: { driver: 'json-file', options: { 'max-size': '10m', 'max-file': '3' } },
   };
 }
 
@@ -156,6 +171,50 @@ const unboundOf = (instance: Instance) => ({
 });
 
 /**
+ * Éditeur Office (D-84, D-85) : sans aucune capacité, sur le seul réseau office. Chaque document est
+ * isolé par Landlock et seccomp. Les ERR du démarrage sont attendues : il essaie d'abord les
+ * cloisonnements qui demandent des privilèges.
+ */
+const collaboraOf = (instance: Instance, host: string) => ({
+  image: COLLABORA_IMAGE,
+  ...hardened('collabora', instance.memory.collabora, 512),
+  // Égal à mem_limit : pas d'échange sur disque en plus.
+  memswap_limit: instance.memory.collabora,
+  // Docker refuse plus de cœurs que l'hôte n'en a.
+  cpus: 2,
+  restart: 'unless-stopped',
+  command: collaboraParams({
+    appOrigin: `https://${instance.hosts.app}`,
+    publicHost: host,
+    wopiUrl: WOPI_URL,
+    listen: 'any',
+  }),
+  // À l'utilisateur de l'image (1001) ; seuls les espaces des documents ont besoin d'exec. Ils
+  // comptent dans la mémoire du conteneur.
+  tmpfs: [
+    '/tmp:uid=1001,gid=1001',
+    '/opt/cool/child-roots:exec,uid=1001,gid=1001',
+    '/opt/cool/cache:uid=1001,gid=1001',
+  ],
+  volumes: [
+    {
+      type: 'bind',
+      source: `${instance.paths.secretsDir}/${OFFICE_PROOF_KEY_FILE}`,
+      target: '/etc/coolwsd/proof_key',
+      read_only: true,
+      // Sans clé, Collabora ne signerait pas ses demandes et n'en dirait rien : mieux vaut échouer.
+      bind: { create_host_path: false },
+    },
+  ],
+  networks: ['office'],
+  // Le contrôle de l'image sonde en TLS ; ici Collabora écoute en clair.
+  healthcheck: {
+    ...health(['CMD', '/usr/bin/coolwsd', '--probe', '--o:ssl.enable=false'], '60s'),
+    timeout: '10s',
+  },
+});
+
+/**
  * Archivage continu des journaux (D-82) : un message accepté sur le port 25 ne se perd pas avec la
  * journée. restore_command ne sert qu'à la restauration (recovery.signal, wal-backup.sh restore).
  */
@@ -170,7 +229,9 @@ function composeOf(instance: Instance, release: Release) {
   const image = (name: NewgateImage) => newgateImage(instance, release, name);
   const stalwartImage = `${instance.images.registry}/${instance.images.owner}/newgate-stalwart:sha-${STALWART_PIN.commit}@${release.digests.stalwart}`;
   const modules = stackModules(instance).join(',');
+  const officeNetwork = instance.hosts.office === undefined ? [] : ['office'];
   const content = contentOrigin(instance);
+  const office = officeOrigin(instance);
   const stalwartConfigMount = './stalwart-config.json:/etc/stalwart/config.json:ro';
   const user = `${String(instance.uid)}:${String(instance.gid)}`;
   const data = instance.paths.data;
@@ -308,15 +369,20 @@ function composeOf(instance: Instance, release: Release) {
           NEWGATE_STALWART_ACCOUNT_DOMAIN: instance.hosts.dav,
           NEWGATE_DAV_URL: `https://${instance.hosts.dav}`,
           ...(instance.mail ? { NEWGATE_MAIL_DOMAINS: mailDomains(instance).join(',') } : {}),
-          ...(content === null
+          ...(content === null && office === null
+            ? {}
+            : { NEWGATE_APP_URL: `https://${instance.hosts.app}` }),
+          ...(content === null ? {} : { NEWGATE_CONTENT_URL: content }),
+          ...(office === null
             ? {}
             : {
-                NEWGATE_APP_URL: `https://${instance.hosts.app}`,
-                NEWGATE_CONTENT_URL: content,
+                NEWGATE_OFFICE_PUBLIC_URL: office,
+                NEWGATE_OFFICE_INTERNAL_URL: `http://${COLLABORA_ADDRESS}`,
+                NEWGATE_OFFICE_WOPI_URL: WOPI_URL,
               }),
           ...s3,
         },
-        networks: ['db', 'storage', 'proxy', 'groupware'],
+        networks: ['db', 'storage', 'proxy', 'groupware', ...officeNetwork],
         depends_on: { postgres: healthy, seaweedfs: healthy, keycloak: healthy },
         labels: labels.core,
         healthcheck: health([
@@ -347,11 +413,18 @@ function composeOf(instance: Instance, release: Release) {
           NEWGATE_OIDC_CLIENT_ID: 'newgate-web',
           NEWGATE_SOURCE_URL: instance.sourceUrl,
           ...(content === null ? {} : { NEWGATE_CONTENT_ORIGIN: content }),
+          ...(office === null
+            ? {}
+            : {
+                NEWGATE_APP_ORIGIN: `https://${instance.hosts.app}`,
+                NEWGATE_OFFICE_ORIGIN: office,
+                NEWGATE_OFFICE_UPSTREAM: COLLABORA_ADDRESS,
+              }),
           // Caddy écrit ses données et sa configuration : dans /tmp, le reste étant en lecture seule.
           XDG_DATA_HOME: '/tmp/caddy',
           XDG_CONFIG_HOME: '/tmp/caddy',
         },
-        networks: ['proxy'],
+        networks: ['proxy', ...officeNetwork],
         labels: labels.web,
         healthcheck: health([
           'CMD',
@@ -362,6 +435,9 @@ function composeOf(instance: Instance, release: Release) {
           'http://127.0.0.1:8080/config.json',
         ]),
       },
+      ...(instance.hosts.office === undefined
+        ? {}
+        : { collabora: collaboraOf(instance, instance.hosts.office) }),
       // Émetteur statique des jetons dérivés (D-69) : découverte et clé publique, sur groupware seul.
       'stalwart-issuer': {
         image: image('core'),
@@ -462,6 +538,8 @@ function composeOf(instance: Instance, release: Release) {
       // Réseau dédié Traefik ↔ NewGate, créé interne sur le serveur et vérifié par deploy.sh (D-71) :
       // aucune autre stack n'y joint web, core, Keycloak ni Stalwart, et aucun n'a de sortie Internet.
       proxy: { external: true, name: instance.traefik.network },
+      // Collabora, core et web (D-85) : ni Internet, ni Postgres, ni S3, ni les voisins du proxy.
+      ...(office === null ? {} : { office: { internal: true } }),
       // Seule sortie de la stack (D-73) : Stalwart et Unbound, IPv4, filtrée sur l'hôte (mail-host.sh).
       ...(mail
         ? {
@@ -504,11 +582,17 @@ function renderReadme(
   templates: Templates,
 ): string {
   const content = contentOrigin(instance);
+  const office = officeOrigin(instance);
   const values: Record<string, string> = {
     contentRow:
       content === null
         ? ''
         : `\n| \`${content}\` | messages et pièces jointes du webmail (\`/m/\` et \`/a/\` → \`core\`), isolés de l’interface |`,
+    officeRow:
+      office === null
+        ? ''
+        : `\n| \`${office}\` | éditeur Office : chemins en liste blanche (\`web\` → Collabora) et \`/health\` |`,
+    office: instance.hosts.office ?? '',
     date,
     commit: release.commit,
     app: instance.hosts.app,
@@ -532,7 +616,10 @@ function renderReadme(
     submissionEntrypoint: instance.traefik.mailEntrypoints.submission,
   };
   const mailSection = instance.mail ? `${templates.readmeMail.trim()}\n\n` : '';
-  const template = templates.readme.replace('{{mailSection}}', () => mailSection);
+  const officeSection = instance.hosts.office ? `${templates.readmeOffice.trim()}\n\n` : '';
+  const template = templates.readme
+    .replace('{{mailSection}}', () => mailSection)
+    .replace('{{officeSection}}', () => officeSection);
   return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) => values[key] ?? match);
 }
 
@@ -592,6 +679,10 @@ export function renderStack(
       .replaceAll('__NEWGATE_COMMIT__', release.commit)
       .replaceAll('__NEWGATE_SECRETS_DIR__', instance.paths.secretsDir)
       .replaceAll('__NEWGATE_MAIL__', instance.mail ? 'yes' : 'no')
+      .replaceAll(
+        '__NEWGATE_OFFICE_PROOF_KEY__',
+        instance.hosts.office ? `${instance.paths.secretsDir}/${OFFICE_PROOF_KEY_FILE}` : '',
+      )
       .replaceAll('__NEWGATE_WAL_DIR__', `${instance.paths.data}/wal`)
       .replaceAll('__NEWGATE_OWNER__', `${String(instance.uid)}:${String(instance.gid)}`)
       .replaceAll(

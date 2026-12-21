@@ -2,6 +2,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createPrivateKey } from 'node:crypto';
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -11,6 +12,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { request } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -23,6 +26,7 @@ import {
   collaboraParams,
   DEV_OFFICE,
   ensureProofKey,
+  failedOfficeProbes,
   officeProbes,
   sendOfficeProbe,
   websocketHeaders,
@@ -253,15 +257,8 @@ http://127.0.0.1:9981 {
   });
 
   it('opens the editor only', async () => {
-    const wrong: string[] = [];
-    for (const probe of officeProbes(version, origin)) {
-      const target = { host: '127.0.0.1', port: ports.editor };
-      const status = await sendOfficeProbe(request, target, probe);
-      // Le faux éditeur répond 200 à tout ; 101 et 400 sont vérifiés contre le vrai (smoke.ts).
-      const expected = [101, 400].includes(probe.expect) ? 200 : probe.expect;
-      if (status !== expected) wrong.push(`${probe.method} ${probe.path} → ${String(status)}`);
-    }
-    expect(wrong).toEqual([]);
+    const target = { host: '127.0.0.1', port: ports.editor };
+    expect(await failedOfficeProbes(request, target, officeProbes(version, origin))).toEqual([]);
   });
 
   it('serves the copy of a document without letting any cache or browser reinterpret it', async () => {
@@ -310,8 +307,152 @@ http://127.0.0.1:9981 {
       const probe = { method: 'GET', path, headers, expect: 404 } as const;
       expect(await sendOfficeProbe(request, target, probe)).toBe(502);
     }
+    expect((await get('down', `/browser/${version}/cool.html`)).headers.get('server')).toBeNull();
     const logs = spawnSync('docker', ['logs', container], { encoding: 'utf8' });
     expect(logs.stderr).toContain('server running');
     expect(logs.stdout + logs.stderr).not.toContain(secret);
   });
 });
+
+// Caddy avertit d'une réponse coupée en route en y joignant la demande, adresse et en-têtes compris. Les
+// deux vraies configurations, devant un faux éditeur qui se tait ou coupe au milieu de sa réponse.
+describe.each([
+  {
+    name: 'web image',
+    files: { 'web.Caddyfile': 'Caddyfile', 'web-office.Caddyfile': 'office.Caddyfile' },
+    main: 'office.Caddyfile',
+    port: 8081,
+    send: request,
+    target: {},
+    upstream: '{$NEWGATE_OFFICE_UPSTREAM}',
+  },
+  {
+    name: 'dev stack',
+    files: { Caddyfile: 'Caddyfile' },
+    main: 'Caddyfile',
+    port: 443,
+    send: httpsRequest,
+    // Boucle locale vers un Caddy jetable, dont l'AC interne n'existe que le temps du test.
+    // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
+    target: { servername: 'office.newgate.localhost', rejectUnauthorized: false },
+    upstream: '127.0.0.1:9980',
+  },
+])(
+  'log of Caddy when an answer is cut ($name)',
+  ({ files, main, port, send, target, upstream }) => {
+    const TOKEN = 'dev-secret-token';
+    const TAG = '0123456789ABCDEF';
+    const WOPI_SRC =
+      'http%3A%2F%2Fnewgate-core%3A3000%2Fwopi%2Ffiles%2F00000000-0000-7000-8000-000000000000';
+    const socket = `/cool/ws?WOPISrc=${WOPI_SRC}&access_token=${TOKEN}`;
+    const clipboard = `/cool/clipboard?WOPISrc=${WOPI_SRC}&ServerId=A0B1C2D3&ViewId=4&Tag=${TAG}`;
+    const host = 'office.newgate.localhost';
+    let dir: string;
+    let editor: Server;
+    let container = '';
+    let published = 0;
+    let cut = false;
+
+    const logs = () => {
+      const { stdout, stderr } = spawnSync('docker', ['logs', container], { encoding: 'utf8' });
+      return stdout + stderr;
+    };
+    const warnings = () => logs().split('aborting with incomplete response').length - 1;
+    /** Demande dont la réponse s'arrête au milieu : coupée par l'éditeur, ou par le navigateur. */
+    const interrupted = (path: string, headers: Record<string, string>) =>
+      new Promise<void>((resolve, reject) => {
+        const secrets = { referer: `https://${host}${path}`, cookie: `k=${TOKEN}`, 'x-tag': TAG };
+        const req = send({
+          ...{ host: '127.0.0.1', port: published, path, ...target },
+          headers: { host, ...headers, ...secrets },
+        });
+        req.on('response', (res) => {
+          res.on('error', () => undefined);
+          res.on('close', resolve);
+          res.once('data', () => {
+            if (!cut) req.destroy();
+          });
+        });
+        req.on('error', (error) => {
+          if (!req.destroyed) reject(error);
+        });
+        req.end();
+      });
+
+    beforeAll(async () => {
+      dir = mkdtempSync(join(tmpdir(), 'newgate-caddy-log-'));
+      // Prise Unix : joignable du conteneur quel que soit le pare-feu du poste.
+      editor = createServer((client) => {
+        client.on('error', () => undefined);
+        client.once('data', () => {
+          client.write('HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\ndébut');
+          if (cut) setTimeout(() => client.destroy(), 50);
+          else setInterval(() => client.write('x'.repeat(100)), 20).unref();
+        });
+      });
+      await new Promise<void>((resolve) => editor.listen(join(dir, 'editor.sock'), resolve));
+      chmodSync(join(dir, 'editor.sock'), 0o777);
+      for (const [from, to] of Object.entries(files)) {
+        const text = readFileSync(join(ROOT, 'infra', 'services', 'caddy', from), 'utf8')
+          .replaceAll(upstream, 'unix//etc/caddy/editor.sock')
+          .replace('default_bind 127.0.0.1', 'default_bind 0.0.0.0');
+        writeFileSync(join(dir, to), text);
+      }
+      writeFileSync(join(dir, 'allowlist.caddy'), readFileSync(ALLOWLIST_FILE, 'utf8'));
+      container = execFileSync(
+        'docker',
+        [
+          ...['run', '-d', '--rm', '-m', '128m', '-p', `127.0.0.1::${String(port)}`],
+          ...['-e', 'NEWGATE_CSP=x', '-e', 'NEWGATE_APP_ORIGIN=https://app.example.org'],
+          ...['-v', `${dir}:/etc/caddy`, caddyImage],
+          ...['caddy', 'run', '--config', `/etc/caddy/${main}`, '--adapter', 'caddyfile'],
+        ],
+        { encoding: 'utf8' },
+      ).trim();
+      published = Number(
+        execFileSync('docker', ['port', container, `${String(port)}/tcp`], { encoding: 'utf8' })
+          .trim()
+          .split(':')
+          .at(-1),
+      );
+      await vi.waitFor(
+        () => {
+          expect(logs()).toContain('serving initial configuration');
+        },
+        {
+          timeout: 20_000,
+          interval: 100,
+        },
+      );
+    }, 60_000);
+
+    afterAll(() => {
+      if (container !== '') spawnSync('docker', ['rm', '-f', container]);
+      editor.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    it.each([
+      ['the editor', 'WebSocket', socket, websocketHeaders(`https://${host}`)],
+      ['the editor', 'clipboard', clipboard, {}],
+      ['the browser', 'WebSocket', socket, websocketHeaders(`https://${host}`)],
+      ['the browser', 'clipboard', clipboard, {}],
+    ])(
+      'keeps the token and the clipboard key out, cut by %s (%s)',
+      async (by, _, path, headers) => {
+        cut = by === 'the editor';
+        const before = warnings();
+        await interrupted(path, headers);
+        // L'avertissement est bien écrit : sans lui, son silence ne prouverait rien.
+        await vi.waitFor(
+          () => {
+            expect(warnings()).toBeGreaterThan(before);
+          },
+          { timeout: 5_000 },
+        );
+        const text = logs();
+        for (const secret of [TOKEN, TAG, 'WOPISrc', '/cool/']) expect(text).not.toContain(secret);
+      },
+    );
+  },
+);

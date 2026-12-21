@@ -246,6 +246,7 @@
       "interrupted": "The editor read the document again before your latest changes were saved. If you chose \"Discard\", they are erased. Otherwise, check the end of your work: those changes may be lost.",
       "interruptedShort": "Text may be lost",
       "understood": "Got it",
+      "heldUntil": "If the file opens read-only, an interrupted session still holds it until {{time}} at the latest. Reopen it afterwards.",
       "copy": "Download my copy",
       "copyPreparing": "Preparing the copy…",
       "copyFailed": "The editor did not provide the copy. Select your text and copy it before closing.",

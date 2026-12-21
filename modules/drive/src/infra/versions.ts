@@ -84,7 +84,10 @@ export async function currentContent(
       };
 }
 
-/** Contenu d'une version de ce fichier ; null si elle n'existe pas, ou plus. */
+/**
+ * Contenu d'une version de ce fichier ; null si elle n'existe pas. Pour un ticket, verrouiller
+ * d'abord le fichier (tickets.currentBlob) : un élagage en cours est alors attendu.
+ */
 export async function versionContent(
   tx: TenantDb,
   nodeId: string,

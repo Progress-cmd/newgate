@@ -388,8 +388,32 @@ describe('opening the editor', () => {
     expect((await api(alice, 'GET', '/drive/usage')).json.officeEnabled).toBe(true);
   });
 
-  it('answers the same 404 to Bob, to Carol and for an unknown file', async () => {
-    const { nodeId } = await open();
+  it('tells until when a lock still holds the file, and only while it lives', async () => {
+    const file = await open();
+    const edit = () => api(alice, 'POST', `/drive/nodes/${file.nodeId}/edit`);
+    expect((await edit()).json).not.toHaveProperty('lockedUntil');
+    expect((await wopi(file, operation('LOCK', 'L'))).statusCode).toBe(200);
+    const { status, json } = await edit();
+    expect(status).toBe(200);
+    const until = Date.parse(json.lockedUntil as string);
+    expect(new Date(until).toISOString()).toBe(json.lockedUntil);
+    expect(Math.abs(until - Date.now() - 30 * 60_000)).toBeLessThan(60_000);
+    await mdb.env.superuser.query(
+      `update drive.edit_locks set expires_at = now() - interval '1 second' where node_id = $1`,
+      [file.nodeId],
+    );
+    expect((await edit()).json).not.toHaveProperty('lockedUntil');
+    const spec = (await app.inject({ url: '/api/v1/openapi.json' })).json<{
+      paths: Record<string, { post: { responses: Record<string, unknown> } }>;
+    }>();
+    const ok = spec.paths['/api/v1/drive/nodes/{nodeId}/edit']?.post.responses['200'];
+    expect(JSON.stringify(ok)).toContain('lockedUntil');
+  });
+
+  it('answers the same 404 to Bob, to Carol and for an unknown file, lock or not', async () => {
+    const file = await open();
+    const { nodeId } = file;
+    await wopi(file, operation('LOCK', 'L'));
     const answers = await Promise.all([
       api(bob, 'POST', `/drive/nodes/${nodeId}/edit`),
       api(carol, 'POST', `/drive/nodes/${nodeId}/edit`),

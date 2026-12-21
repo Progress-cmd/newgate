@@ -58,6 +58,8 @@ const editSessionSchema = z.object({
   action: z.url({ protocol: /^https$/ }),
   accessToken: z.string(),
   accessTokenTtl: z.number().int(),
+  /** Fin du verrou d'une session interrompue (arrêt brutal de l'éditeur) ; absent sans verrou. */
+  lockedUntil: z.iso.datetime().optional(),
 });
 export type EditSession = z.infer<typeof editSessionSchema>;
 const uploadSchema = z.object({ uploadId: z.uuid(), expiresAt: z.string() });

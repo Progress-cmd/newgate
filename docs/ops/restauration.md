@@ -1,6 +1,6 @@
 # Restauration d'une instance personnelle
 
-> Phase 1.2 : instance NewGate déployée au modèle `/srv/stacks` (stack rendue par `pnpm ops:stack`, D-53). Décisions D-49 à D-55 (proposées) ; Stalwart depuis la phase 2.1 (D-66), mail et sauvegarde continue depuis la 2.2 (D-80, D-82). Procédure suivie pas à pas par la répétition `pnpm ops:rehearse` (`tools/ops/rehearse.ts`), qui fait foi en cas de doute. Mise à jour : 2026-12-12.
+> Phase 1.2 : instance NewGate déployée au modèle `/srv/stacks` (stack rendue par `pnpm ops:stack`, D-53). Décisions D-49 à D-55 (proposées) ; Stalwart depuis la phase 2.1 (D-66), mail et sauvegarde continue depuis la 2.2 (D-80, D-82), éditeur Office depuis la 2.3 (D-84 à D-87). Procédure suivie pas à pas par la répétition `pnpm ops:rehearse` (`tools/ops/rehearse.ts`), qui fait foi en cas de doute. Mise à jour : 2026-12-20.
 
 ## Objet et limites
 
@@ -35,7 +35,7 @@ restic backup --tag newgate --exclude <data>/postgres --exclude <data>/wal <data
 
 - **Le vidage** : toutes les bases (`newgate`, `keycloak`, `stalwart`) et les rôles, par la socket locale du conteneur (sans mot de passe). Le dossier brut `postgres/` n'est **pas** copié : une copie à chaud serait incohérente. **Non compressé** (D-80) : restic compresse lui-même, et ne recopie que les parties changées depuis la veille. Compressé, le vidage entier serait neuf chaque jour.
 - **`<data>/seaweedfs`** : volumes et base du filer, plus `filer.meta`, export des métadonnées du filer. Il garde une copie cohérente même si la base du filer change pendant la copie de restic. **La ligne `fs.meta.save` est à ajouter à la routine**, avant restic.
-- **Les secrets** : sans eux, le vidage ne sert à rien (mots de passe des rôles, clés S3, secret du compte de service Keycloak, clé de signature des jetons que `core` remet à Stalwart et sa clé publique `newgate-stalwart-jwks.json`). Ils doivent venir du **même instantané** que le vidage.
+- **Les secrets** : sans eux, le vidage ne sert à rien (mots de passe des rôles, clés S3, secret du compte de service Keycloak, clé de signature des jetons que `core` remet à Stalwart et sa clé publique `newgate-stalwart-jwks.json`, clé de preuve de l'éditeur `newgate-office-proof.pem`). La routine tourne en root : la clé de l'éditeur n'est lisible que par l'utilisateur 1001. Ils doivent venir du **même instantané** que le vidage.
 - **Les journaux**, avec le mail (`wal-backup.sh` de la stack, dans le même dépôt) : instantanés `newgate-base` (copie complète, chaque jour) et `newgate-wal` (journaux depuis cette copie, toutes les 5 minutes). Chaque instantané de journaux nomme sa copie complète dans `BASE`.
 - **Pas la stack** : `<stack>` se retrouve par le dépôt git du serveur, ou se refait avec `pnpm ops:stack <commit> --instance <instance.yaml> --out <dossier>`. Garder `instance.yaml` ailleurs si la routine ne couvre pas `/srv/stacks`.
 
@@ -80,7 +80,7 @@ Tout se fait dans un shell root (`sudo -i`), `umask 077`, depuis `<stack>`. `<tm
      --include <data>/seaweedfs --include '<secrets>/newgate-*' --include <vidage>
    ```
 
-   Restic recrée les chemins absolus sous `<tmp>` et, lancé en root, rend leurs propriétaires et leurs modes. Les `--include` évitent de toucher aux secrets des autres stacks ; la répétition, dont le dossier de secrets ne contient que ceux de NewGate, restaure tout l'instantané.
+   Restic recrée les chemins absolus sous `<tmp>` et, lancé en root, rend leurs propriétaires et leurs modes. Les `--include` évitent de toucher aux secrets des autres stacks : ne jamais restaurer directement vers `/`, qui remplacerait tout `<secrets>`. La répétition fait de même, avec les mêmes `--include`.
 
 3. **Mettre les données et les secrets en place.** Sur le même serveur, écarter l'existant plutôt que l'effacer, jusqu'à la fin des contrôles.
 
@@ -95,7 +95,7 @@ Tout se fait dans un shell root (`sudo -i`), `umask 077`, depuis `<stack>`. `<tm
    stat -c '%a %u:%g %n' <data>/postgres <data>/seaweedfs <secrets>/newgate-*
    ```
 
-   Attendu : `700 <uid>:<gid>` pour les dossiers de données, `600 0:0` pour les `.env`, `600 <uid>:<gid>` pour `newgate-seaweedfs-s3.json` et `newgate-stalwart-jwks.json` (SeaweedFS et l'émetteur de Stalwart les lisent sous l'utilisateur de la stack). Avec le mail, deux exceptions à laisser telles quelles, lues par Stalwart : `500 2000:2000` pour `newgate-stalwart-tls` s'il est là, `400 2000:2000` pour `newgate-mail-relay`. Corriger sinon (`chown`, `chmod`) avant d'aller plus loin. Ne **jamais** lancer `secrets.sh` ici : de nouveaux secrets ne correspondraient plus au vidage.
+   Attendu : `700 <uid>:<gid>` pour les dossiers de données, `600 0:0` pour les `.env`, `600 <uid>:<gid>` pour `newgate-seaweedfs-s3.json` et `newgate-stalwart-jwks.json` (SeaweedFS et l'émetteur de Stalwart les lisent sous l'utilisateur de la stack). Avec le mail, deux exceptions à laisser telles quelles, lues par Stalwart : `500 2000:2000` pour `newgate-stalwart-tls` s'il est là, `400 2000:2000` pour `newgate-mail-relay`. Avec l'éditeur, `400 1001:1001` pour `newgate-office-proof.pem`, lue par Collabora (`deploy.sh` refuse de démarrer sinon). Corriger sinon (`chown`, `chmod`) avant d'aller plus loin. Ne **jamais** lancer `secrets.sh` ici : de nouveaux secrets ne correspondraient plus au vidage. Seule exception, avec l'éditeur : si `deploy.sh` réclame `newgate-office-proof.pem` ou la ligne `NEWGATE_DATABASE_URL_DRIVE` de `newgate-admin.env` (sauvegarde d'avant l'éditeur), `secrets.sh` peut être relancé, car il n'ajoute que cette clé et cette ligne, recopiée de `newgate-core.env`.
 
 4. **Recharger le vidage dans un Postgres neuf.** Postgres démarre seul, sur le dossier vide (cluster neuf), puis reçoit le vidage.
 
@@ -151,7 +151,8 @@ Puis :
 - ses événements et ses contacts sont là, et un client synchronisé (DAVx⁵, Thunderbird, iOS) se reconnecte avec son mot de passe d'application ; ce qui a été créé après la sauvegarde manque, et le client le renvoie s'il le garde encore ;
 - après une restauration par **vidage**, un mot de passe d'application révoqué depuis la sauvegarde rouvre : chaque utilisateur relit sa liste (page « Synchronisation ») et révoque ce qu'il ne reconnaît pas ; refaire `mail-suspend` pour un compte suspendu entre-temps ;
 - les moniteurs de supervision (D-55) repassent au vert ;
-- avec le mail, `./wal-backup.sh base` réussit : l'archivage continue sur la base restaurée.
+- avec le mail, `./wal-backup.sh base` réussit : l'archivage continue sur la base restaurée ;
+- avec l'éditeur, un document s'ouvre, et son contenu et ses versions sont ceux attendus (onglet Versions de Fichiers). Les jetons d'édition de la sauvegarde revivent (8 h au plus) : après une restauration à cause d'un incident, ou si la sauvegarde a moins de 8 h, `docker compose run --rm admin office revoke`. Un document ouvert au moment de la sauvegarde peut rester en lecture seule jusqu'à 30 minutes, la même commande le libère.
 
 ## Écarts
 
@@ -199,7 +200,11 @@ Voir le `README.md` de la stack (« Retour arrière ») : refaire le rendu du co
 7. contrôles : `verify-storage` rend le code 2 avec **ce seul** contenu en `missing`, `/health/ready` répond 200, fichiers, événements et contacts des deux utilisateurs ont les mêmes empreintes, l'événement d'après la sauvegarde est signalé manquant, et le mot de passe d'application ouvre encore le DAV (`PROPFIND` 207) ;
 8. mail (D-82) : la boîte d'un utilisateur (message et pièce jointe reçus par Traefik, sous-dossier accentué, drapeaux) a les mêmes empreintes, son mot de passe « Mail » l'ouvre, et les clés DKIM sont les mêmes ;
 9. isolement (D-71) : un conteneur posé sur le réseau partagé joint Traefik mais aucun service de NewGate (`web`, `core`, Keycloak, Stalwart), ni par nom ni par adresse, et `core`, `web` et Keycloak n'ont pas de sortie Internet ; en CI, le pare-feu limite celle de Stalwart ;
-10. journaux (D-82) : copie complète, message reçu ensuite, copie des journaux, tout est effacé de nouveau, puis `wal-backup.sh restore` et `deploy.sh`. Le message est là, et l'archivage reprend.
+10. journaux (D-82) : copie complète, message reçu ensuite, copie des journaux, tout est effacé de nouveau, puis `wal-backup.sh restore` et `deploy.sh`. Le message est là, et l'archivage reprend ;
+11. éditeur Office (D-84 à D-87) : avant la sauvegarde, un document créé par l'API, ouvert à travers Traefik et `web` par un client de la WebSocket de Collabora (sans navigateur), tapé et enregistré deux fois dans une session (une seule version, D-87), puis une fois dans une seconde ; mémoire de Collabora avec le document ouvert. Après chaque restauration : contenu courant et versions identiques (SHA-256, par l'API), et l'éditeur rouvre le document avec son texte. Collabora ne joint que `core` et `web` : Internet (adresse et nom), Traefik, Postgres, S3, Keycloak et Stalwart, par nom et par adresse, sont fermés. Contrôle positif de la sonde : `core` joint chaque service par son nom, et un conteneur du réseau partagé joint Internet et Traefik ; les adresses ne sont pas contrôlées une à une ;
+12. procédure d'incident de l'éditeur, par les commandes du README de la stack, document ouvert : ensuite, l'ancien jeton (404) et l'ancienne clé (500) sont refusés, les autres secrets n'ont pas changé, et un nouveau document s'ouvre et s'enregistre.
+
+La sauvegarde et la restauration se font en root dans un conteneur, comme sur le serveur. La restauration suit les étapes 2 et 3 : extraction des seuls fichiers de NewGate dans un dossier à part, puis les mêmes `mv` et `rm` par root, relevé `stat` comparé à ce que dit l'étape 3 (la clé de l'éditeur en `400 1001:1001`), et le dossier à part effacé à la fin (étape 6).
 
 En local :
 
@@ -211,8 +216,9 @@ Ce que la répétition ne couvre pas :
 - `fs.meta.load` ;
 - les minuteries de `wal-backup.sh`, et un dépôt restic distant en ajout seulement ;
 - la reprise d'un contenu depuis une sauvegarde plus ancienne ;
-- les propriétaires root des secrets (tout y appartient à l'utilisateur du runner) ;
-- l'extraction sélective par `--include`.
+- les propriétaires root des secrets (tout y appartient à l'utilisateur du runner, sauf la clé de l'éditeur) ;
+- l'écart de l'existant (`*.avant-restauration`, étape 3) : la répétition part d'une machine vierge ;
+- une édition coupée par l'arrêt de Collabora (mesurée à part : le texte non enregistré est perdu, `docs/ops/instance.md`, section 7).
 
 ## Exercices réels
 

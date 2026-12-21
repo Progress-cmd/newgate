@@ -9,6 +9,15 @@
 	https_port {$NEWGATE_HTTPS_PORT:443}
 	# HTTPS seulement : pas d'écoute sur le port 80.
 	auto_https disable_redirects
+
+	# Caddy joint la demande à ses avertissements (réponse coupée en route, erreur) : adresse, Referer et
+	# autres en-têtes, donc jeton d'édition, clé du presse-papiers ou ticket. Elle est retirée en entier.
+	log default {
+		format filter {
+			wrap json
+			request delete
+		}
+	}
 }
 
 (security_headers) {

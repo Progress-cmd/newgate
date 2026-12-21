@@ -1,8 +1,9 @@
 // Rendu de la stack (D-53) : compose.yaml au modèle /srv/stacks, sans secret ni port publié.
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { COLLABORA_IMAGE, collaboraParams } from '../../devstack/office.ts';
 import { parseInstance } from '../instance.ts';
-import { exampleInstance, exampleMailInstance } from './fixtures.ts';
+import { exampleInstance, exampleMailInstance, withOffice } from './fixtures.ts';
 import { loadTemplates, renderStack } from './render.ts';
 import { SECRET_FILES } from './secrets.ts';
 
@@ -30,6 +31,7 @@ interface Service {
   pids_limit?: number;
   security_opt?: string[];
   cap_drop?: string[];
+  logging?: { driver: string; options: Record<string, string> };
   read_only?: boolean;
   user?: string;
   healthcheck?: { test: string[]; start_period?: string };
@@ -103,6 +105,23 @@ describe('compose.yaml', () => {
     }
     for (const name of ['postgres', 'seaweedfs']) {
       expect(compose.services[name]?.user).toBe(`${String(instance.uid)}:${String(instance.gid)}`);
+    }
+  });
+
+  it('bounds the log of every service of every instance: looping refusals must not fill the disk', () => {
+    const withMail = renderStack(
+      parseInstance(exampleMailInstance({ domains: { primary: 'example.org' } })),
+      { commit: COMMIT, digests: DIGESTS },
+      '2026-12-08',
+      loadTemplates(),
+    );
+    const mailServices = (parse(withMail['compose.yaml']) as typeof compose).services;
+    for (const [name, s] of [...services, ...Object.entries(mailServices)]) {
+      // 10 Mio par fichier (« m » de Docker), trois fichiers.
+      expect(s.logging, name).toEqual({
+        driver: 'json-file',
+        options: { 'max-size': '10m', 'max-file': '3' },
+      });
     }
   });
 
@@ -367,6 +386,216 @@ describe('content origin (D-77)', () => {
     expect(Object.values(files).join('\n')).not.toMatch(
       /newgate-content|NEWGATE_CONTENT|NEWGATE_APP_URL/,
     );
+  });
+});
+
+describe('office editor (D-84, D-85)', () => {
+  const render = (raw: Record<string, unknown>) => {
+    const out = renderStack(
+      parseInstance(raw),
+      { commit: COMMIT, digests: DIGESTS },
+      '2026-12-08',
+      loadTemplates(),
+    );
+    return { out, compose: parse(out['compose.yaml']) as typeof compose };
+  };
+  const office = render(withOffice());
+  const of = (name: string) => office.compose.services[name];
+  const collabora = of('collabora') as unknown as Record<string, unknown>;
+
+  it('keeps every router without access logs out of the traces too (tokens in the address)', () => {
+    const labels = Object.values(office.compose.services).flatMap((service) =>
+      Object.entries(service.labels ?? {}),
+    );
+    const quiet = labels
+      .filter(([key, value]) => key.endsWith('.observability.accessLogs') && value === 'false')
+      .map(([key]) => key.replace(/\.accessLogs$/, '.tracing'));
+    for (const router of [
+      'newgate-office',
+      'newgate-office-ws',
+      'newgate-office-uploads',
+      'newgate-api',
+    ]) {
+      expect(quiet).toContain(`traefik.http.routers.${router}.observability.tracing`);
+    }
+    for (const key of quiet) expect(Object.fromEntries(labels)[key], key).toBe('false');
+  });
+
+  it('asks for a Traefik that logs at INFO or above', () => {
+    expect(office.out['README.md']).toMatch(/Traefik.*niveau `INFO`/);
+  });
+
+  it('leaves an instance without hosts.office unchanged', () => {
+    for (const [name, content] of Object.entries(files)) {
+      if (name === 'deploy.sh') continue;
+      expect(content, name).not.toMatch(/office|collabora\b|landlock/i);
+    }
+    // Et avec lui, les autres services ne changent que là où c'est prévu.
+    for (const [name, service] of services) {
+      if (name === 'core' || name === 'web') continue;
+      expect(of(name), name).toEqual(service);
+    }
+  });
+
+  it('keeps the editor on its own internal network, shared with core and web only', () => {
+    expect(office.compose.networks.office).toEqual({ internal: true });
+    const members = Object.entries(office.compose.services)
+      .filter(([, s]) => Object.values(s.networks ?? []).includes('office'))
+      .map(([name]) => name);
+    expect(members.sort()).toEqual(['collabora', 'core', 'web']);
+    expect(collabora.networks).toEqual(['office']);
+    expect(of('core')?.networks).toEqual(['db', 'storage', 'proxy', 'groupware', 'office']);
+    expect(of('web')?.networks).toEqual(['proxy', 'office']);
+  });
+
+  it('runs the editor without any privilege, under memory, processor and process limits', () => {
+    expect(collabora).toEqual({
+      image: COLLABORA_IMAGE,
+      container_name: 'newgate-collabora',
+      restart: 'unless-stopped',
+      mem_limit: '1536m',
+      // Égal à mem_limit : pas d'échange sur disque en plus.
+      memswap_limit: '1536m',
+      cpus: 2,
+      pids_limit: 512,
+      security_opt: ['no-new-privileges:true'],
+      cap_drop: ['ALL'],
+      read_only: true,
+      tmpfs: [
+        '/tmp:uid=1001,gid=1001',
+        '/opt/cool/child-roots:exec,uid=1001,gid=1001',
+        '/opt/cool/cache:uid=1001,gid=1001',
+      ],
+      logging: { driver: 'json-file', options: { 'max-size': '10m', 'max-file': '3' } },
+      command: collaboraParams({
+        appOrigin: 'https://newgate.example.org',
+        publicHost: 'newgate-office.example.org',
+        wopiUrl: 'http://newgate-core:3000',
+        listen: 'any',
+      }),
+      volumes: [
+        {
+          type: 'bind',
+          source: `${instance.paths.secretsDir}/newgate-office-proof.pem`,
+          target: '/etc/coolwsd/proof_key',
+          read_only: true,
+          bind: { create_host_path: false },
+        },
+      ],
+      networks: ['office'],
+      healthcheck: {
+        test: ['CMD', '/usr/bin/coolwsd', '--probe', '--o:ssl.enable=false'],
+        interval: '10s',
+        timeout: '10s',
+        retries: 6,
+        start_period: '60s',
+      },
+    });
+    expect(office.out['compose.yaml']).toMatch(/image: collabora\/code@sha256:\w+ {2}# figé le/);
+    const memory = { collabora: '2g' };
+    expect(render(withOffice({ ...exampleInstance(), memory })).compose.services.collabora).toEqual(
+      { ...collabora, mem_limit: '2g', memswap_limit: '2g' },
+    );
+  });
+
+  it('plugs core and web into the editor, without waiting for it', () => {
+    expect(of('core')?.environment).toMatchObject({
+      NEWGATE_APP_URL: 'https://newgate.example.org',
+      NEWGATE_OFFICE_PUBLIC_URL: 'https://newgate-office.example.org',
+      NEWGATE_OFFICE_INTERNAL_URL: 'http://newgate-collabora:9980',
+      NEWGATE_OFFICE_WOPI_URL: 'http://newgate-core:3000',
+    });
+    expect(of('web')?.environment).toMatchObject({
+      NEWGATE_APP_ORIGIN: 'https://newgate.example.org',
+      NEWGATE_OFFICE_ORIGIN: 'https://newgate-office.example.org',
+      NEWGATE_OFFICE_UPSTREAM: 'newgate-collabora:9980',
+    });
+    for (const [name, s] of Object.entries(office.compose.services)) {
+      expect(Object.keys(s.depends_on ?? {}), name).not.toContain('collabora');
+    }
+  });
+
+  it('routes the editor host to web only, limited by address and without access logs', () => {
+    expect(of('web')?.labels).toMatchObject({
+      'traefik.http.routers.newgate-web.rule': 'Host(`newgate.example.org`)',
+      'traefik.http.routers.newgate-office.rule': 'Host(`newgate-office.example.org`)',
+      'traefik.http.routers.newgate-office.middlewares':
+        'newgate-office-hsts@docker,newgate-office-rate@docker',
+      'traefik.http.middlewares.newgate-office-rate.ratelimit.average': '20',
+      'traefik.http.middlewares.newgate-office-rate.ratelimit.burst': '300',
+      'traefik.http.routers.newgate-office-ws.rule':
+        'Host(`newgate-office.example.org`) && Path(`/cool/ws`)',
+      'traefik.http.routers.newgate-office-ws.middlewares':
+        'newgate-office-ws-hsts@docker,newgate-office-ws-rate@docker,newgate-office-ws-inflight@docker',
+      'traefik.http.middlewares.newgate-office-ws-rate.ratelimit.average': '1',
+      'traefik.http.middlewares.newgate-office-ws-rate.ratelimit.burst': '10',
+      'traefik.http.middlewares.newgate-office-ws-inflight.inflightreq.amount': '10',
+      // Sans ce critère, Traefik compterait par hôte demandé : une limite commune à tous.
+      'traefik.http.middlewares.newgate-office-ws-inflight.inflightreq.sourcecriterion.ipstrategy.depth':
+        '0',
+    });
+    const labels = of('web')?.labels ?? {};
+    for (const router of ['newgate-office', 'newgate-office-ws', 'newgate-office-uploads']) {
+      expect(labels).toMatchObject({
+        [`traefik.http.routers.${router}.entrypoints`]: 'private',
+        [`traefik.http.routers.${router}.tls`]: 'true',
+        [`traefik.http.routers.${router}.tls.options`]: 'tls13@file',
+        // Le jeton d'édition est dans l'adresse de la WebSocket.
+        [`traefik.http.routers.${router}.observability.accessLogs`]: 'false',
+        [`traefik.http.middlewares.${router}-hsts.headers.stsSeconds`]: '15552000',
+        [`traefik.http.services.${router}.loadbalancer.server.port`]: '8081',
+      });
+    }
+    const rule = labels['traefik.http.routers.newgate-office.rule'] ?? '';
+    expect(Number(labels['traefik.http.routers.newgate-office-ws.priority'])).toBeGreaterThan(
+      rule.length,
+    );
+    // WOPI n'est jamais publié, et Collabora n'a aucune étiquette.
+    expect(collabora.labels).toBeUndefined();
+    expect(JSON.stringify(of('core')?.labels)).not.toMatch(/office|wopi/);
+  });
+
+  it('lets one address send only a few bodies at once: the editor keeps them in memory', () => {
+    const labels = of('web')?.labels ?? {};
+    const name = 'newgate-office-uploads';
+    expect(labels).toMatchObject({
+      // Image insérée et collage : seuls envois sous /cool/ que la liste blanche admet.
+      [`traefik.http.routers.${name}.rule`]:
+        'Host(`newgate-office.example.org`) && Method(`POST`) && PathPrefix(`/cool/`)',
+      [`traefik.http.routers.${name}.middlewares`]: `${name}-hsts@docker,newgate-office-rate@docker,${name}-inflight@docker`,
+      [`traefik.http.middlewares.${name}-inflight.inflightreq.amount`]: '4',
+      [`traefik.http.middlewares.${name}-inflight.inflightreq.sourcecriterion.ipstrategy.depth`]:
+        '0',
+    });
+    const rule = labels['traefik.http.routers.newgate-office.rule'] ?? '';
+    expect(Number(labels[`traefik.http.routers.${name}.priority`])).toBeGreaterThan(rule.length);
+  });
+
+  it('documents the editor in the README: host, secrets, monitor, memory', () => {
+    const readme = office.out['README.md'];
+    expect(readme).toContain('| `https://newgate-office.example.org` |');
+    expect(readme).toContain('`https://newgate-office.example.org/health`');
+    expect(readme).toContain('`newgate-office-proof.pem`');
+    expect(readme).toContain('OOMKilled');
+    expect(readme).toContain('RestartCount');
+    expect(readme).toContain('admin office revoke');
+    // Sonde de l'hôte depuis l'espace réseau de Collabora (ufw ne couvre pas les ports publiés).
+    expect(readme).toContain('--network container:newgate-collabora');
+    expect(readme).toContain('for port in 22 443; do');
+    expect(readme).not.toContain('deny (incoming)');
+    // Aucun champ du modèle non remplacé ; {{.Champ}} et {{range …}} sont pour docker inspect.
+    expect(readme).not.toMatch(/\{\{\w+\}\}/);
+  });
+
+  it('goes along with the mail', () => {
+    const mail = exampleMailInstance({ domains: { primary: 'example.org' } });
+    const both = render(withOffice(mail)).compose.services;
+    expect(both.core?.environment).toMatchObject({
+      NEWGATE_APP_URL: 'https://newgate.example.org',
+      NEWGATE_CONTENT_URL: 'https://newgate-content.example.org',
+      NEWGATE_OFFICE_PUBLIC_URL: 'https://newgate-office.example.org',
+    });
+    expect(both.stalwart).toEqual(render(mail).compose.services.stalwart);
   });
 });
 
