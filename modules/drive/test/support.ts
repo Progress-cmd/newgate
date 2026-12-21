@@ -151,3 +151,53 @@ export async function uploadFile(
 
 export const readAll = async (body: ReadableStream<Uint8Array> | null): Promise<Buffer> =>
   Buffer.from(await new Response(body).arrayBuffer());
+
+export type Verdict =
+  | { status: 'pending' | 'clean' }
+  | { status: 'infected'; signature: string }
+  | { status: 'unscannable'; reason: 'encrypted' | 'bomb' | 'limits' | 'too_large' };
+
+/** Contenu courant d'un fichier. */
+export async function blobIdOf(f: DriveFixture, t: TenantId, nodeId: string): Promise<string> {
+  const { rows } = await f.mdb.env.superuser.query<{ id: string }>(
+    'select blob_id::text as id from drive.nodes where tenant_id = $1 and node_id = $2',
+    [t, nodeId],
+  );
+  const id = rows[0]?.id;
+  if (id === undefined) throw new Error('fichier introuvable');
+  return id;
+}
+
+/**
+ * Pose le verdict d'un contenu, comme le ferait le gestionnaire d'analyse (le rôle propriétaire n'est pas
+ * restreint par le déclencheur) ; efface la libération, comme lui.
+ */
+export async function setVerdict(
+  f: DriveFixture,
+  t: TenantId,
+  blobId: string,
+  v: Verdict,
+): Promise<void> {
+  await f.mdb.env.superuser.query(
+    `update drive.blobs
+        set scan_status = $3, scan_reason = $4, scan_signature = $5,
+            scanned_seq = case when $3 = 'pending' then null else scan_seq end,
+            released_at = null, released_by = null
+      where tenant_id = $1 and blob_id = $2`,
+    [t, blobId, v.status, 'reason' in v ? v.reason : null, 'signature' in v ? v.signature : null],
+  );
+}
+
+/** Téléverse un fichier puis le déclare sain : pour les tests qui n'éprouvent pas l'analyse. */
+export async function uploadClean(
+  f: DriveFixture,
+  t: TenantId,
+  actor: DriveActor,
+  parentId: string,
+  name: string,
+  bytes: Uint8Array,
+) {
+  const node = await uploadFile(f.drive, t, actor, parentId, name, bytes);
+  await setVerdict(f, t, await blobIdOf(f, t, node.nodeId), { status: 'clean' });
+  return node;
+}

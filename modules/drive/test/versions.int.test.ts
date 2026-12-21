@@ -229,7 +229,10 @@ describe('drive versions (model)', () => {
       [nodeId],
     );
     const legacy = { sizeBytes: 10, authorId: actor.userId, at: '2026-01-02T03:04:05.000Z' };
-    expect(await f.drive.listVersions(t, actor, nodeId)).toEqual([{ versionId: null, ...legacy }]);
+    const pending = { status: 'pending', reason: null, signature: null, released: false };
+    expect(await f.drive.listVersions(t, actor, nodeId)).toEqual([
+      { versionId: null, ...legacy, scan: pending },
+    ]);
     await replace(t, nodeId, 7);
     expect((await f.drive.listVersions(t, actor, nodeId))[1]).toMatchObject(legacy);
     expect((await versionsOf(nodeId))[0]?.blob_id).toBe(old);

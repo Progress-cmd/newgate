@@ -228,7 +228,32 @@ const rootOf = async (who: Who) => (await api(who, 'GET', '/drive/root')).json.n
 const docx = (size = 40): Buffer =>
   Buffer.concat([Buffer.from([0x50, 0x4b, 3, 4]), randomBytes(size - 4)]);
 
-async function upload(who: Who, parentId: string, name: string, bytes: Buffer): Promise<string> {
+/** Pose le verdict du contenu courant, comme le ferait le gestionnaire d'analyse (D-90). */
+async function setScan(
+  nodeId: string,
+  status: 'pending' | 'clean' | 'infected',
+  origin?: 'editor',
+): Promise<string> {
+  const { rows } = await mdb.env.superuser.query<{ blob_id: string }>(
+    `update drive.blobs set scan_status = $2,
+            scan_signature = case when $2 = 'infected' then 'Test.Signature' end,
+            scanned_seq = case when $2 = 'pending' then null else scan_seq end,
+            origin = coalesce($3, origin)
+      where blob_id = (select blob_id from drive.nodes where node_id = $1)
+     returning blob_id::text`,
+    [nodeId, status, origin ?? null],
+  );
+  return rows[0]?.blob_id ?? '';
+}
+
+/** Téléverse un fichier, déclaré sain (`clean: false` : encore en attente d'analyse). */
+async function upload(
+  who: Who,
+  parentId: string,
+  name: string,
+  bytes: Buffer,
+  opts: { clean?: boolean } = {},
+): Promise<string> {
   const opened = await api(who, 'POST', '/drive/uploads', {
     json: { parentId, name, sizeBytes: bytes.length },
   });
@@ -239,7 +264,9 @@ async function upload(who: Who, parentId: string, name: string, bytes: Buffer): 
     { payload: bytes },
   );
   expect(status).toBe(201);
-  return json.nodeId as string;
+  const nodeId = json.nodeId as string;
+  if (opts.clean !== false) await setScan(nodeId, 'clean');
+  return nodeId;
 }
 
 interface Opened {
@@ -464,6 +491,65 @@ describe('opening the editor', () => {
     } finally {
       await target.close();
     }
+  });
+});
+
+describe('analysis status of the edited content (D-90)', () => {
+  const expectProblem = (
+    r: { status: number; json: Record<string, unknown> },
+    status: number,
+    type: string,
+  ) => {
+    expect([r.status, r.json.type]).toEqual([status, `/problems/${type}`]);
+  };
+
+  it('refuses to open an upload still being analysed (409 scan-pending), and one found infected', async () => {
+    const root = await rootOf(alice);
+    const waiting = await upload(alice, root, `${newId()}.docx`, docx(), { clean: false });
+    expectProblem(await api(alice, 'POST', `/drive/nodes/${waiting}/edit`), 409, 'scan-pending');
+    await setScan(waiting, 'infected');
+    expectProblem(await api(alice, 'POST', `/drive/nodes/${waiting}/edit`), 409, 'file-infected');
+  });
+
+  it('opens a content written by the editor while it is still pending, and a blank document', async () => {
+    const root = await rootOf(alice);
+    const saved = await upload(alice, root, `${newId()}.docx`, docx(), { clean: false });
+    await setScan(saved, 'pending', 'editor');
+    expect((await api(alice, 'POST', `/drive/nodes/${saved}/edit`)).status).toBe(200);
+    const blank = await api(alice, 'POST', `/drive/nodes/${root}/documents`, {
+      json: { kind: 'document', name: `Neuf-${newId()}` },
+    });
+    expect(blank.status).toBe(201);
+    expect(
+      (await api(alice, 'POST', `/drive/nodes/${blank.json.nodeId as string}/edit`)).status,
+    ).toBe(200);
+  });
+
+  it('answers 404 to CheckFileInfo, GetFile and PutFile once the content is found infected, token still valid', async () => {
+    const file = await open();
+    expect((await wopi(file, INFO)).statusCode).toBe(200);
+    expect((await wopi(file, operation('LOCK', 'L'))).statusCode).toBe(200);
+    await setScan(file.nodeId, 'infected');
+    for (const [name, call] of [
+      ['CheckFileInfo', INFO],
+      ['GetFile', GET],
+      ['PutFile', put('L', docx())],
+    ] as const) {
+      const res = await wopi(file, call);
+      expect([name, res.statusCode, res.json<{ type: string }>().type]).toEqual([
+        name,
+        404,
+        '/problems/not-found',
+      ]);
+    }
+  });
+
+  it('checks the content served, not the file: an infected content replaced by a clean version is served again', async () => {
+    const file = await open();
+    await setScan(file.nodeId, 'infected');
+    expect((await wopi(file, GET)).statusCode).toBe(404);
+    await setScan(file.nodeId, 'clean');
+    expect((await wopi(file, GET)).statusCode).toBe(200);
   });
 });
 

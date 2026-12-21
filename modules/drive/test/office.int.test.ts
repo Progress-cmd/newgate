@@ -35,7 +35,7 @@ import {
   readAll,
   startDriveFixture,
   streamOf,
-  uploadFile,
+  uploadClean,
 } from './support.ts';
 
 let f: DriveFixture;
@@ -69,7 +69,7 @@ async function openSession(t: TenantId, actor: DriveActor, nodeId: string): Prom
 async function document(storageGb?: number) {
   const { t, actor, root } = await f.tenant(storageGb === undefined ? {} : { storageGb });
   const original = docx();
-  const { nodeId } = await uploadFile(f.drive, t, actor, root, 'note.docx', original);
+  const { nodeId } = await uploadClean(f, t, actor, root, 'note.docx', original);
   return { t, actor, root, nodeId, original, s: await openSession(t, actor, nodeId) };
 }
 
@@ -278,15 +278,15 @@ describe('opening an editing session', () => {
     const refuse = (id: string) =>
       expect(office.open(t, actor, id)).rejects.toBeInstanceOf(NotEditableError);
     for (const name of ['a.doc', 'a.docm', 'a.txt', 'docx']) {
-      await refuse((await uploadFile(f.drive, t, actor, root, name, docx())).nodeId);
+      await refuse((await uploadClean(f, t, actor, root, name, docx())).nodeId);
     }
     await refuse((await f.drive.createFolder(t, actor, root, 'Dossier.docx')).nodeId);
     await refuse(root);
     // Un ancien format ou un RTF simplement renommé n'atteint pas l'éditeur.
-    const fake = await uploadFile(f.drive, t, actor, root, 'x.rtf', Buffer.from('{\\rtf1 texte}'));
+    const fake = await uploadClean(f, t, actor, root, 'x.rtf', Buffer.from('{\\rtf1 texte}'));
     await f.drive.updateNode(t, actor, fake.nodeId, { name: 'x.docx' });
     await refuse(fake.nodeId);
-    await refuse((await uploadFile(f.drive, t, actor, root, 'y.docx', Buffer.alloc(0))).nodeId);
+    await refuse((await uploadClean(f, t, actor, root, 'y.docx', Buffer.alloc(0))).nodeId);
     const resize = (size: number) =>
       rows(`update drive.nodes set size_bytes = $2 where node_id = $1`, [nodeId, size]);
     await resize(MAX_EDITABLE_BYTES + 1);
@@ -340,7 +340,7 @@ describe('resolving a token', () => {
 
   it('refuses a disabled account, a lost right, an expired token and the token of another file', async () => {
     const { t, actor, root, nodeId } = await document();
-    const other = await uploadFile(f.drive, t, actor, root, 'autre.docx', docx());
+    const other = await uploadClean(f, t, actor, root, 'autre.docx', docx());
     const { accessToken } = await office.open(t, actor, nodeId);
     const alive = async () => (await office.resolve(accessToken, nodeId)) !== null;
     expect(await alive()).toBe(true);
@@ -631,7 +631,7 @@ describe('saving', () => {
 
   it('takes injected formats, with or without the ZIP signature', async () => {
     const { t, actor, root } = await f.tenant();
-    const { nodeId } = await uploadFile(f.drive, t, actor, root, 'a.wopitest', Buffer.from('brut'));
+    const { nodeId } = await uploadClean(f, t, actor, root, 'a.wopitest', Buffer.from('brut'));
     const lax = f.makeOffice({ formats: new Map([['wopitest', { zip: false }]]) });
     await expect(office.open(t, actor, nodeId)).rejects.toBeInstanceOf(NotEditableError);
     const { accessToken } = await lax.open(t, actor, nodeId);
@@ -659,7 +659,7 @@ describe('saving', () => {
     expect(await hasVersion(t, actor, nodeId, original)).toBe(true);
 
     const small = await f.tenant({ maxFileSizeMb: 1 });
-    const file = await uploadFile(f.drive, small.t, small.actor, small.root, 'a.docx', docx());
+    const file = await uploadClean(f, small.t, small.actor, small.root, 'a.docx', docx());
     const s2 = await openSession(small.t, small.actor, file.nodeId);
     await office.lock(s2, 'L');
     await expect(save(s2, 'L', docx(), office, 2 ** 20 + 1)).rejects.toBeInstanceOf(
@@ -680,7 +680,7 @@ describe('saving', () => {
     // Fichier vide : deux enregistrements sans verrou en même temps, un seul passe.
     const empty = newId();
     await rows(
-      `insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256) values ($1, $2, 0, sha256(''))`,
+      `insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256, origin) values ($1, $2, 0, sha256(''), 'editor')`,
       [t, empty],
     );
     await rows(`update drive.nodes set blob_id = $2, size_bytes = 0 where node_id = $1`, [
@@ -791,7 +791,7 @@ describe('saving while something else happens', () => {
     const { t, actor, nodeId } = await document();
     const other: DriveActor = { userId: newId() };
     const otherRoot = (await f.drive.getRoot(t, other)).nodeId;
-    const file = await uploadFile(f.drive, t, other, otherRoot, 'b.docx', docx());
+    const file = await uploadClean(f, t, other, otherRoot, 'b.docx', docx());
     const s = await openSession(t, other, file.nodeId);
     await office.lock(s, 'L');
     await expireLock(file.nodeId);
@@ -819,7 +819,7 @@ describe('saving while something else happens', () => {
     const trees = [];
     for (const a of [actor, { userId: newId() }, { userId: newId() }]) {
       const root = (await f.drive.getRoot(t, a)).nodeId;
-      const { nodeId } = await uploadFile(f.drive, t, a, root, 'note.docx', docx());
+      const { nodeId } = await uploadClean(f, t, a, root, 'note.docx', docx());
       const s = await openSession(t, a, nodeId);
       await office.lock(s, 'L1');
       trees.push({ a, root, nodeId, s });
@@ -1029,7 +1029,7 @@ describe('open files', () => {
     const top = await f.drive.createFolder(t, actor, root, 'Haut');
     const inner = await f.drive.createFolder(t, actor, top.nodeId, 'Bas');
     const beside = await f.drive.createFolder(t, actor, root, 'À côté');
-    const { nodeId } = await uploadFile(f.drive, t, actor, inner.nodeId, 'a.docx', docx());
+    const { nodeId } = await uploadClean(f, t, actor, inner.nodeId, 'a.docx', docx());
     const s = await openSession(t, actor, nodeId);
     await office.lock(s, 'L1');
     for (const id of [nodeId, inner.nodeId, top.nodeId]) {
@@ -1044,7 +1044,7 @@ describe('open files', () => {
   it('are either locked or trashed, never both', async () => {
     const { t, actor, root } = await f.tenant();
     for (let i = 0; i < 10; i++) {
-      const { nodeId } = await uploadFile(f.drive, t, actor, root, `${String(i)}.docx`, docx());
+      const { nodeId } = await uploadClean(f, t, actor, root, `${String(i)}.docx`, docx());
       const s = await openSession(t, actor, nodeId);
       const [lock, trash] = await Promise.allSettled([
         office.lock(s, 'L'),
@@ -1061,7 +1061,7 @@ describe('open files', () => {
 
   it('refuse a restoration, which then cuts the tokens of the file only', async () => {
     const { t, actor, root, nodeId, s, original } = await document();
-    const other = await uploadFile(f.drive, t, actor, root, 'autre.docx', docx());
+    const other = await uploadClean(f, t, actor, root, 'autre.docx', docx());
     const { accessToken: otherToken } = await office.open(t, actor, other.nodeId);
     const { accessToken } = await office.open(t, actor, nodeId);
     await office.lock(s, 'L1');
@@ -1349,7 +1349,7 @@ describe('creating a blank document', () => {
     const alice = await f.tenant();
     const bob = await f.tenant();
     const folder = await f.drive.createFolder(alice.t, alice.actor, alice.root, 'Privé');
-    const file = await uploadFile(f.drive, alice.t, alice.actor, alice.root, 'a.docx', docx());
+    const file = await uploadClean(f, alice.t, alice.actor, alice.root, 'a.docx', docx());
     const trashed = await f.drive.createFolder(alice.t, alice.actor, alice.root, 'Corbeille');
     await f.drive.trash(alice.t, alice.actor, trashed.nodeId);
     const carol = { userId: newId() };
@@ -1374,7 +1374,7 @@ describe('creating a blank document', () => {
 
   it('refuses beyond the quota and writes nothing to S3', async () => {
     const { t, actor, root } = await f.tenant({ storageGb: 1 });
-    await uploadFile(f.drive, t, actor, root, 'a.docx', docx());
+    await uploadClean(f, t, actor, root, 'a.docx', docx());
     await rows(
       `update drive.usage set reserved_bytes = $2::bigint - used_bytes - 100 where tenant_id = $1`,
       [t, 2 ** 30],

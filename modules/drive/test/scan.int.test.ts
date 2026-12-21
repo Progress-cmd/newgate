@@ -5,7 +5,13 @@ import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { scanStateOf } from '../src/infra/scans.ts';
 import { BLOB_RESCAN, BLOB_STORED, SCAN_EVENT_TYPES } from '../src/index.ts';
-import { type DriveFixture, startDriveFixture, streamOf, uploadFile } from './support.ts';
+import {
+  type DriveFixture,
+  startDriveFixture,
+  streamOf,
+  uploadClean,
+  uploadFile,
+} from './support.ts';
 
 let f: DriveFixture;
 
@@ -80,7 +86,7 @@ describe('contenus créés : statut, origine, déposant, événement', () => {
     const { t, actor, root } = await f.tenant();
     const office = f.makeOffice();
     const doc = Buffer.concat([Buffer.from([0x50, 0x4b, 3, 4]), randomBytes(40)]);
-    const node = await uploadFile(f.drive, t, actor, root, 'a.docx', doc);
+    const node = await uploadClean(f, t, actor, root, 'a.docx', doc);
     const session = await office.open(t, actor, node.nodeId);
     const resolved = await office.resolve(session.accessToken, node.nodeId);
     if (resolved === null) throw new Error('session attendue');

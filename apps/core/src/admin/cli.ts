@@ -25,6 +25,7 @@ import { z } from 'zod';
 import { CORE_MIGRATIONS } from '../modules.ts';
 import { bootstrapInstance } from './bootstrap.ts';
 import { AdminError, UsageError } from './errors.ts';
+import { DRIVE_USAGE, runDriveScan } from './drive-scan.ts';
 import { runEventsFailed } from './events.ts';
 import { createKeycloakAdmin } from './keycloak.ts';
 import { aliasPlan, parseMailAddressesInput, resolveMailUsers } from './mail-addresses.ts';
@@ -53,6 +54,7 @@ export const USAGE = `usage : admin <commande>
   create-tenant    --org <alias> --name <nom> --plan <${PLAN_IDS.join('|')}>
   verify-storage   [--tenant <uuid>] ; code 2 si un contenu manque ou diffère
   office revoke    [--tenant <uuid>] ; supprime les jetons et verrous d'édition (incident, D-86). Arrêter l'éditeur avant
+  ${DRIVE_USAGE}
   check-stalwart   Stalwart accepte un jeton dérivé (D-69) ; lancé dans le conteneur core
   events failed    list [--module <m>] [--limit <n>] | retry <id…>|--all --module <m> | discard <id…> --confirm ; file des échecs de l'outbox (D-91)
   mail-addresses   lit mail-addresses.json sur l'entrée standard, écrit le plan des alias et des plafonds (D-74, D-78)
@@ -407,6 +409,10 @@ const commands: Record<
       storage.close();
       await backup.end();
     }
+  },
+
+  async drive(args, env, io) {
+    return runDriveScan(args, env, io);
   },
 
   async office([action, ...args], env, io) {

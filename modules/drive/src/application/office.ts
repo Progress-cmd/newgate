@@ -47,6 +47,7 @@ import {
   parseActor,
   tenantOfSecret,
 } from './access.ts';
+import { requireScanAccess, requireServable } from './scan-access.ts';
 import { createDriveFiles, type DriveNode } from './drive.ts';
 
 /** Durée d'un jeton d'édition : une journée de travail (D-86). */
@@ -332,7 +333,16 @@ export function createOfficeModule(
         () =>
           db.withTenant(id, async (tx) => {
             const node = head(await authorize(tx, id, a, nodeId, 'viewer'));
-            return { ...editableFormat(node), content: await contentOf(tx, node.nodeId) };
+            const format = editableFormat(node);
+            const content = await contentOf(tx, node.nodeId);
+            // Statut du contenu qui serait ouvert (D-90) : le refus est dit, le droit est déjà établi.
+            await requireScanAccess(
+              tx,
+              { blobId: content.blobId, fileOwnerId: node.ownerId },
+              a.userId,
+              'edit',
+            );
+            return { ...format, content };
           }),
         async (file) => {
           if (file.zip && !(await storedZip(id, file.content))) throw new NotEditableError();
@@ -346,6 +356,13 @@ export function createOfficeModule(
         const c = await authorize(tx, id, a, nodeId, 'viewer');
         // Identifiant de la base : celui reçu peut différer par la casse, et resolve compare.
         const node = head(c);
+        // Le contenu a pu changer pendant la lecture de S3 : le statut est relu sur le contenu d'ici.
+        await requireScanAccess(
+          tx,
+          { blobId: (await contentOf(tx, node.nodeId)).blobId, fileOwnerId: node.ownerId },
+          a.userId,
+          'edit',
+        );
         await editing.deleteExpired(tx);
         const expiresAt = await editing.insertToken(tx, id, {
           hash: sha256(accessToken),
@@ -391,6 +408,7 @@ export function createOfficeModule(
       return db.withTenant(s.tenantId, async (tx) => {
         const node = await fileOf(tx, s, 'viewer');
         const { blobId, sizeBytes, sha256: digest, at } = await contentOf(tx, node.nodeId);
+        await requireServable(tx, { blobId, fileOwnerId: node.ownerId }, s.userId, 'edit');
         return {
           name: node.name,
           sizeBytes,
@@ -407,7 +425,14 @@ export function createOfficeModule(
         () =>
           db.withTenant(s.tenantId, async (tx) => {
             const node = await fileOf(tx, s, 'viewer');
-            return contentOf(tx, node.nodeId);
+            const content = await contentOf(tx, node.nodeId);
+            await requireServable(
+              tx,
+              { blobId: content.blobId, fileOwnerId: node.ownerId },
+              s.userId,
+              'edit',
+            );
+            return content;
           }),
         async ({ blobId, sizeBytes }) => {
           const { body } = await storage.get(blobKey(s.tenantId, blobId));
@@ -467,6 +492,13 @@ export function createOfficeModule(
         );
         if (refused !== null) return refused;
         await liveToken(tx, s);
+        // Un contenu devenu infecté ne reçoit plus d'enregistrement : 404, comme `GetFile` (D-90).
+        await requireServable(
+          tx,
+          { blobId: (await contentOf(tx, node.nodeId)).blobId, fileOwnerId: node.ownerId },
+          s.userId,
+          'edit',
+        );
         // Le format a été vérifié à l'ouverture : le fichier a pu être renommé depuis.
         const zip = formats.get(extensionOf(node.name))?.zip ?? true;
         // Un contenu vide n'est jamais une archive ZIP : il n'est admis que pour un format qui n'en
@@ -514,6 +546,12 @@ export function createOfficeModule(
           if (refused !== null) return refused;
           const token = await liveToken(tx, s);
           const current = await contentOf(tx, node.nodeId);
+          await requireServable(
+            tx,
+            { blobId: current.blobId, fileOwnerId: node.ownerId },
+            s.userId,
+            'edit',
+          );
           // Commencé avant l'enregistrement, ou la restauration, qui a écrit le contenu courant.
           if (current.saveSeq !== null && BigInt(current.saveSeq) > BigInt(saveSeq)) {
             throw new StaleSessionError();

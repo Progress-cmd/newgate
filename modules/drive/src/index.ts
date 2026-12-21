@@ -15,6 +15,7 @@ export {
   MAX_TICKET_USES,
   TICKET_TTL_SECONDS,
 } from './application/drive.ts';
+export type { ScanSummary } from './infra/scans.ts';
 export { DRIVE_MODULE, type DriveActor, type DriveDeps } from './application/access.ts';
 export {
   createOfficeModule,
@@ -27,6 +28,15 @@ export {
   type OfficeRevocation,
   type OfficeSession,
 } from './application/office.ts';
+export {
+  ADMIN_RELEASER,
+  type AdminReleaseResult,
+  createDriveScanAdmin,
+  type DriveScanAdmin,
+  RELEASE_REASONS,
+  type ReleaseReason,
+  type RescanTarget,
+} from './application/scan-admin.ts';
 export { type EditableFormats, MAX_EDITABLE_BYTES } from './domain/office.ts';
 export { type DocumentKind } from './office/templates.ts';
 export {
@@ -42,8 +52,10 @@ export {
   NameTakenError,
   NotEditableError,
   NotFoundError,
+  NotReleasableError,
   QuotaExceededError,
   RevocationIncompleteError,
+  ScanBlockedError,
   StaleSessionError,
   TooManyUploadsError,
   UploadNotPendingError,

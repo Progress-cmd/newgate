@@ -42,3 +42,65 @@ export async function scanStateOf(
     depositorId: row.depositor,
   };
 }
+
+/** Ce que l'API montre de l'analyse d'un contenu (le fichier montre celui de son contenu courant). */
+export type ScanSummary = {
+  status: ScanStatus;
+  reason: ScanReason | null;
+  signature: string | null;
+  released: boolean;
+};
+
+/** Statut d'analyse du contenu courant de ces fichiers, par identifiant de fichier. */
+export async function scansOfNodes(
+  tx: TenantDb,
+  nodeIds: readonly string[],
+): Promise<Map<string, ScanSummary>> {
+  const found = new Map<string, ScanSummary>();
+  if (nodeIds.length === 0) return found;
+  // Un seul paramètre (tableau) : une page de 200 éléments, mais aucune raison de multiplier les paramètres.
+  const result = await tx.execute<ScanSummary & { nodeId: string }>(sql`
+    select n.node_id::text as "nodeId", b.scan_status as status, b.scan_reason as reason,
+           b.scan_signature as signature, b.released_at is not null as released
+      from drive.nodes n
+      join drive.blobs b on b.tenant_id = n.tenant_id and b.blob_id = n.blob_id
+     where n.node_id = any(${`{${nodeIds.join(',')}}`}::uuid[])`);
+  for (const { nodeId, ...summary } of result.rows) found.set(nodeId, summary);
+  return found;
+}
+
+/** État lu avant une libération : le verdict et sa génération, pour que l'écriture ne s'applique qu'à eux. */
+export type ReleaseState = {
+  status: ScanStatus;
+  reason: ScanReason | null;
+  released: boolean;
+  /** Génération du verdict (`scanned_seq`), nulle tant qu'aucun verdict n'est écrit. */
+  scannedSeq: string | null;
+};
+
+export async function releaseStateOf(tx: TenantDb, blobId: string): Promise<ReleaseState | null> {
+  const result = await tx.execute<ReleaseState>(sql`
+    select scan_status as status, scan_reason as reason, released_at is not null as released,
+           scanned_seq::text as "scannedSeq"
+      from drive.blobs where blob_id = ${blobId}::uuid`);
+  return result.rows[0] ?? null;
+}
+
+/**
+ * Libère le contenu, seulement s'il porte encore le verdict lu (statut et génération) : un verdict qui a changé
+ * entre la lecture et l'écriture efface la libération côté gestionnaire d'analyse, et ne doit pas être libéré
+ * ici sur la foi de l'ancien. Faux : l'état a changé (409 pour l'appelant).
+ */
+export async function markReleased(
+  tx: TenantDb,
+  blobId: string,
+  by: string,
+  read: Pick<ReleaseState, 'status' | 'scannedSeq'>,
+): Promise<boolean> {
+  const result = await tx.execute(sql`
+    update drive.blobs set released_at = now(), released_by = ${by}::uuid
+     where blob_id = ${blobId}::uuid and released_at is null
+       and scan_status = ${read.status}
+       and scanned_seq is not distinct from ${read.scannedSeq}::bigint`);
+  return (result.rowCount ?? 0) > 0;
+}

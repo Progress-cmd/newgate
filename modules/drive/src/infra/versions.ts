@@ -2,6 +2,7 @@
 // withTenant qui tient le verrou de l'arbre.
 import { newId, type TenantDb, type TenantId } from '@newgate/platform';
 import { sql } from 'drizzle-orm';
+import type { ScanSummary } from './scans.ts';
 import { forget } from './uploads.ts';
 
 /** Versions gardées par fichier, en plus du contenu courant. */
@@ -13,6 +14,8 @@ export interface VersionRow {
   sizeBytes: number;
   authorId: string;
   at: Date;
+  /** Analyse du contenu de cette version. */
+  scan: ScanSummary;
 }
 
 /** Contenu courant du fichier, puis ses versions, de la plus récente à la plus ancienne. */
@@ -22,21 +25,29 @@ export async function listVersions(tx: TenantDb, nodeId: string): Promise<Versio
     sizeBytes: string;
     authorId: string;
     at: string | Date;
+    status: ScanSummary['status'];
+    reason: ScanSummary['reason'];
+    signature: string | null;
+    released: boolean;
   }>(sql`
-    select version_id as "versionId", size_bytes::text as "sizeBytes", author_id as "authorId", at
+    select v.version_id as "versionId", v.size_bytes::text as "sizeBytes", v.author_id as "authorId", v.at,
+           b.scan_status as status, b.scan_reason as reason, b.scan_signature as signature,
+           b.released_at is not null as released
       from (
-        select null::uuid as version_id, size_bytes,
+        select null::uuid as version_id, tenant_id, blob_id, size_bytes,
                coalesce(content_author_id, owner_id) as author_id,
                coalesce(content_at, created_at) as at, null::timestamptz as archived
           from drive.nodes where node_id = ${nodeId}::uuid and kind = 'file'
         union all
-        select version_id, size_bytes, author_id, content_at, created_at
+        select version_id, tenant_id, blob_id, size_bytes, author_id, content_at, created_at
           from drive.versions where node_id = ${nodeId}::uuid) v
-     order by archived desc nulls first, version_id desc`);
-  return result.rows.map((r) => ({
+      join drive.blobs b on b.tenant_id = v.tenant_id and b.blob_id = v.blob_id
+     order by v.archived desc nulls first, v.version_id desc`);
+  return result.rows.map(({ status, reason, signature, released, ...r }) => ({
     ...r,
     sizeBytes: Number(r.sizeBytes),
     at: r.at instanceof Date ? r.at : new Date(r.at),
+    scan: { status, reason, signature, released },
   }));
 }
 

@@ -105,7 +105,11 @@
     "draft-busy": "Ce brouillon est déjà en cours d'enregistrement ou d'envoi. Patientez un instant.",
     "draft-already-sent": "Ce message est sans doute déjà parti. Vérifiez le dossier Envoyés avant de le récrire.",
     "file-in-use": "Ce fichier est encore ouvert dans l'éditeur, par vous ou par une autre personne. Patientez quelques secondes, ou demandez de le fermer, puis réessayez.",
-    "not-editable": "L'éditeur ne peut pas ouvrir ce fichier."
+    "not-editable": "L'éditeur ne peut pas ouvrir ce fichier.",
+    "file-infected": "L'antivirus a trouvé une menace dans ce fichier : il ne peut être ni ouvert ni téléchargé. En cas d'erreur, contactez votre administrateur.",
+    "file-unscannable": "L'antivirus n'a pas pu analyser ce fichier (archive protégée par un mot de passe, trop complexe ou trop volumineuse). Il ne s'ouvre pas dans l'éditeur ; la personne qui l'a déposé peut le libérer pour le télécharger.",
+    "scan-pending": "Ce fichier est en cours d'analyse par l'antivirus. Réessayez dans quelques instants.",
+    "not-releasable": "Ce fichier n'a rien à libérer : son état d'analyse a changé. Actualisez la liste, puis réessayez."
   },
   "drive": {
     "title": "Fichiers",

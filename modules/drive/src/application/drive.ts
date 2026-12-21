@@ -9,6 +9,7 @@ import {
   MoveCycleError,
   NameTakenError,
   NotFoundError,
+  NotReleasableError,
   QuotaExceededError,
   TooManyUploadsError,
   UploadNotPendingError,
@@ -19,7 +20,9 @@ import type { BlobOrigin } from '../domain/scan.ts';
 import { canMove, MAX_DEPTH } from '../domain/tree.ts';
 import * as editing from '../infra/edit-sessions.ts';
 import * as repo from '../infra/repository.ts';
+import * as scans from '../infra/scans.ts';
 import type { NodeKind, NodeRow } from '../infra/repository.ts';
+import type { ScanSummary } from '../infra/scans.ts';
 import { blobKey } from '../infra/s3/blob-storage.ts';
 import * as tickets from '../infra/tickets.ts';
 import * as uploads from '../infra/uploads.ts';
@@ -34,6 +37,7 @@ import {
   tenantOfSecret,
   uuid,
 } from './access.ts';
+import { requireScanAccess, scanRefusal } from './scan-access.ts';
 
 export interface DriveNode {
   nodeId: string;
@@ -44,6 +48,8 @@ export interface DriveNode {
   createdAt: string;
   updatedAt: string;
   trashedAt: string | null;
+  /** Analyse du contenu courant d'un fichier (D-89, D-90) ; nul pour un dossier. */
+  scan: ScanSummary | null;
 }
 
 export interface DriveNodeWithPath extends DriveNode {
@@ -58,6 +64,8 @@ export interface DriveVersion {
   authorId: string;
   /** Date à laquelle ce contenu est devenu courant. */
   at: string;
+  /** Analyse de ce contenu : le statut est porté par le contenu, donc par la version. */
+  scan: ScanSummary;
 }
 
 export interface DrivePage {
@@ -156,6 +164,17 @@ export interface DriveApi {
     versionId?: string,
   ): Promise<{ url: string; expiresAt: string }>;
   /**
+   * Libère un contenu inanalysable (`encrypted`, `bomb`, `limits`) : il se télécharge ensuite, par son déposant seul
+   * (D-90). Le contenu courant, ou la version désignée. `NotReleasableError` pour tout autre statut ; 404 pour qui
+   * n'est pas le déposant. Sans effet sur un contenu déjà libéré. `blobId` : pour le journal de l'appelant.
+   */
+  release(
+    tenantId: TenantId,
+    actor: DriveActor,
+    nodeId: string,
+    versionId?: string,
+  ): Promise<{ node: DriveNode; blobId: string }>;
+  /**
    * Retrait d'un ticket, sans jeton (route publique) : compte, fichier et droit revérifiés. null si
    * le ticket est inconnu, expiré, épuisé ou ne donne plus accès (404 identique).
    */
@@ -232,7 +251,7 @@ function decodeCursor<T>(schema: z.ZodType<T>, cursor: string | undefined): T | 
   return schema.parse(value);
 }
 
-const toNode = (r: NodeRow): DriveNode => ({
+const toNode = (r: NodeRow, scan: ScanSummary | null = null): DriveNode => ({
   nodeId: r.nodeId,
   kind: r.kind,
   parentId: r.parentId,
@@ -241,7 +260,23 @@ const toNode = (r: NodeRow): DriveNode => ({
   createdAt: r.createdAt.toISOString(),
   updatedAt: r.updatedAt.toISOString(),
   trashedAt: r.trashedAt === null ? null : r.trashedAt.toISOString(),
+  scan,
 });
+
+/** Les nœuds, avec l'analyse du contenu courant des fichiers (une requête pour tous). */
+async function toNodes(tx: TenantDb, rows: readonly NodeRow[]): Promise<DriveNode[]> {
+  const found = await scans.scansOfNodes(
+    tx,
+    rows.filter((r) => r.kind === 'file').map((r) => r.nodeId),
+  );
+  return rows.map((r) => toNode(r, found.get(r.nodeId) ?? null));
+}
+
+async function toOneNode(tx: TenantDb, row: NodeRow): Promise<DriveNode> {
+  const [node] = await toNodes(tx, [row]);
+  if (node === undefined) throw new Error('nœud sans résultat');
+  return node;
+}
 
 const startSchema = z
   .object({
@@ -316,7 +351,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           .slice(1)
           .reverse()
           .map((n) => ({ nodeId: n.nodeId, name: n.name }));
-        return { ...toNode(head(c)), path };
+        return { ...(await toOneNode(tx, head(c))), path };
       });
     },
 
@@ -335,7 +370,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           rows.length > limit && last !== undefined
             ? encodeCursor([last.kind === 'file', last.nameKey, last.nodeId])
             : null;
-        return { items: items.map(toNode), next };
+        return { items: await toNodes(tx, items), next };
       });
     },
 
@@ -420,7 +455,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         const name = next?.name ?? node.name;
         const nameKey = next?.key ?? node.nameKey;
         await freeChild(tx, parent.nodeId, nameKey, node.nodeId);
-        return toNode(await repo.placeNode(tx, node.nodeId, { parent, name, nameKey }));
+        return toOneNode(tx, await repo.placeNode(tx, node.nodeId, { parent, name, nameKey }));
       });
     },
 
@@ -450,7 +485,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           rows.length > limit && last?.trashedAt != null
             ? encodeCursor([last.trashedAt.toISOString(), last.nodeId])
             : null;
-        return { items: items.map(toNode), next };
+        return { items: await toNodes(tx, items), next };
       });
     },
 
@@ -473,7 +508,10 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           const candidate = n === 1 ? node.name : withCopySuffix(node.name, n, kindOf(node));
           const { name, key } = normalizeName(candidate);
           if ((await repo.liveChild(tx, parent.nodeId, key)) === null) {
-            return toNode(await repo.placeNode(tx, node.nodeId, { parent, name, nameKey: key }));
+            return toOneNode(
+              tx,
+              await repo.placeNode(tx, node.nodeId, { parent, name, nameKey: key }),
+            );
           }
         }
         throw new NameTakenError();
@@ -572,7 +610,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
             sizeBytes: stored.bytes,
             authorId: a.userId,
           });
-          return toNode(node);
+          return toOneNode(tx, node);
         });
       } catch (error) {
         await abandon(id, uploadId, session.blobId);
@@ -617,6 +655,13 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       return mutate(id, [nodeId], async (tx) => {
         const node = head(await authorize(tx, id, a, nodeId, 'editor'));
         const content = await versionOf(tx, node, versionId);
+        // Restaurer rend ce contenu courant avec son statut : un infected ne revient jamais (D-90).
+        await requireScanAccess(
+          tx,
+          { blobId: content.blobId, fileOwnerId: node.ownerId },
+          a.userId,
+          'download',
+        );
         if ((await editing.liveLock(tx, node.nodeId)) !== null) throw new FileInUseError();
         // Une session d'avant la restauration ne doit plus rien écrire (D-87).
         await editing.deleteTokensOf(tx, node.nodeId);
@@ -630,7 +675,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           );
           await discardLater(tx, orphanBlobIds);
         }
-        return toNode(head(await repo.chain(tx, node.nodeId)));
+        return toOneNode(tx, head(await repo.chain(tx, node.nodeId)));
       });
     },
 
@@ -644,6 +689,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         const blobId =
           versionId === undefined ? current : (await versionOf(tx, node, versionId)).blobId;
         if (blobId === null) throw new NotFoundError();
+        await requireScanAccess(tx, { blobId, fileOwnerId: node.ownerId }, a.userId, 'download');
         const ticket = `${id}.${randomBytes(32).toString('base64url')}`;
         const expiresAt = await tickets.insertTicket(tx, id, {
           hash: ticketHash(ticket),
@@ -653,6 +699,35 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           ttlSeconds: TICKET_TTL_SECONDS,
         });
         return { url: `/api/v1/drive/downloads/${ticket}`, expiresAt: expiresAt.toISOString() };
+      });
+    },
+
+    async release(tenantId, actor, nodeId, versionId) {
+      const id = parseTenantId(tenantId);
+      const a = parseActor(actor);
+      return mutate(id, [nodeId], async (tx) => {
+        const node = head(await authorize(tx, id, a, nodeId, 'viewer'));
+        if (node.kind !== 'file') throw new NotFoundError();
+        const blobId =
+          versionId === undefined
+            ? await tickets.currentBlob(tx, node.nodeId)
+            : (await versionOf(tx, node, versionId)).blobId;
+        if (blobId === null) throw new NotFoundError();
+        const state = await scans.releaseStateOf(tx, blobId);
+        if (state === null) throw new NotFoundError();
+        // Le déposant seul libère : un autre membre voit le fichier, pas la libération (D-90, C2).
+        const depositor = (await scans.scanStateOf(tx, blobId))?.depositorId ?? node.ownerId;
+        if (depositor !== a.userId) throw new NotFoundError();
+        // Un infected se libère par l'administration seulement (`core admin drive release`) ; `too_large` n'a rien
+        // à libérer (déjà téléchargeable par son déposant).
+        if (state.status !== 'unscannable' || state.reason === 'too_large') {
+          throw new NotReleasableError();
+        }
+        if (!state.released && !(await scans.markReleased(tx, blobId, a.userId, state))) {
+          // Un verdict est tombé entre la lecture et l'écriture : l'appelant relit l'état.
+          throw new NotReleasableError();
+        }
+        return { node: await toOneNode(tx, head(await repo.chain(tx, node.nodeId))), blobId };
       });
     },
 
@@ -668,6 +743,14 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           // Contenu remplacé depuis l'émission et absent des versions : le ticket ne vaut plus.
           const content = await tickets.fileContent(tx, node.nodeId, use.blobId);
           if (content === null) return null;
+          // Statut relu au retrait : un rescan peut avoir trouvé une menace depuis l'émission (404, D-90).
+          const refused = await scanRefusal(
+            tx,
+            { blobId: content.blobId, fileOwnerId: node.ownerId },
+            use.userId,
+            'download',
+          );
+          if (refused !== null) return null;
           return { name: node.name, ...content };
         });
       } catch (error) {
