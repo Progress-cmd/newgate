@@ -1,19 +1,18 @@
 // Point d'entrée de @newgate/worker : exécution des outbox des modules (D-31, D-36).
-import type { ClaimFilter, EventHandlers, OutboxRelay } from '@newgate/platform';
+import {
+  type ClaimFilter,
+  type EventHandlers,
+  MAX_ATTEMPTS,
+  type OutboxRelay,
+  retryDelaySeconds,
+} from '@newgate/platform';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Logger } from 'pino';
 
 export { loadWorkerConfig, type WorkerConfig } from './config.ts';
 export { createHandlers, HANDLERS } from './handlers.ts';
 
-/** Tentatives avant la file des échecs : à la 10e échouée, l'événement n'est plus réclamé (D-91). */
-export const MAX_ATTEMPTS = 10;
-
-/** Délai avant la reprise après la `attempts`-ième tentative échouée : 1, 2, 4… minutes, au plus une heure (D-91). */
-export function retryDelaySeconds(attempts: number): number {
-  const exponent = Math.min(Math.max(attempts, 1) - 1, 6);
-  return Math.min(60 * 2 ** exponent, 3600);
-}
+export { MAX_ATTEMPTS, retryDelaySeconds };
 
 /**
  * Voie : sa propre sélection d'événements, sa taille de lot et son bail. Chaque voie tourne dans sa boucle :

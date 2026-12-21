@@ -16,7 +16,10 @@ export {
   type EventHandlers,
   type FailedEvent,
   InvalidEventTypeError,
+  LEASE_EXPIRED,
+  MAX_ATTEMPTS,
   publishEvent,
+  retryDelaySeconds,
   type OutboxEvent,
   type OutboxRelay,
 } from './db/outbox.ts';

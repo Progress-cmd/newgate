@@ -271,7 +271,7 @@ async function outboxRow(table: string): Promise<{
 }
 
 describe('createWorker : reprise espacée et file des échecs (D-91)', () => {
-  it('an failure pushes the event back by retryDelaySeconds(attempts)', async () => {
+  it('a failure pushes the event back by retryDelaySeconds(attempts)', async () => {
     await newTenant('espace');
     const worker = createWorker({
       sources: [{ module: 'tenancy', relay: mdb.openRelay('tenancy') }],

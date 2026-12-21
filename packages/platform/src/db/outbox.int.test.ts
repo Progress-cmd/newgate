@@ -13,7 +13,13 @@ import {
   type ModuleTestDatabase,
 } from '../testing.ts';
 import { MigrationInvariantError, migrateModule } from './migrate.ts';
-import { InvalidEventTypeError, publishEvent, type OutboxRelay } from './outbox.ts';
+import {
+  InvalidEventTypeError,
+  LEASE_EXPIRED,
+  MAX_ATTEMPTS,
+  publishEvent,
+  type OutboxRelay,
+} from './outbox.ts';
 import { provisionModule } from './provision.ts';
 import { tenantIsolationSql } from './rls.ts';
 import { parseTenantId } from './tenant.ts';
@@ -160,6 +166,9 @@ describe('outbox', () => {
     await publish(A);
     expect(await relay.claim(10, 1)).toHaveLength(1);
     await new Promise((r) => setTimeout(r, 1100));
+    // Bail expiré : la reprise est espacée (D-91) ; on avance l'échéance.
+    expect(await relay.claim(10, 30)).toEqual([]);
+    await mdb.env.superuser.query('update ob_a.outbox set available_at = now()');
     const again = await relay.claim(10, 30);
     expect(again.map((e) => e.attempts)).toEqual([2]);
     await relay.ack(again.map((e) => e.id));
@@ -321,6 +330,50 @@ describe('outbox : événements différés, reprise espacée, file des échecs (
     await expect(relay.bury('x', 'TypeError')).rejects.toThrow(TypeError);
     await expect(relay.retryLater('x', 1)).rejects.toThrow(TypeError);
     await expect(relay.listFailed(0)).rejects.toThrow(RangeError);
+  });
+
+  describe('bail expiré sans échec capté', () => {
+    it('is not redelivered at once: the retry is spaced like after a caught failure', async () => {
+      await clear();
+      await publish(A);
+      const [event] = await relay.claim(10, 600);
+      expect(event?.attempts).toBe(1);
+      await mdb.env.superuser.query(
+        `update ob_a.outbox set claimed_until = now() - interval '1 second'`,
+      );
+      expect(await relay.claim(10, 30)).toEqual([]);
+      const [row] = await rows();
+      expect(row?.claimed_until).toBeNull();
+      expect(row?.secs_until_available).toBeGreaterThan(30);
+      expect(row?.secs_until_available).toBeLessThanOrEqual(60);
+      await mdb.env.superuser.query('update ob_a.outbox set available_at = now()');
+      expect((await relay.claim(10, 30)).map((e) => e.attempts)).toEqual([2]);
+      await clear();
+    });
+
+    it('goes to the failed queue once the 10th attempt expired, and is never claimed again', async () => {
+      await clear();
+      await publish(A);
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        const claimed = await relay.claim(10, 600);
+        expect(claimed.map((e) => e.attempts)).toEqual([attempt]);
+        await mdb.env.superuser.query(
+          `update ob_a.outbox set claimed_until = now() - interval '1 second'`,
+        );
+        // Les 9 premières expirations espacent la reprise ; la 10e met l'événement dans la file.
+        if (attempt < MAX_ATTEMPTS) {
+          expect(await relay.claim(10, 30)).toEqual([]);
+          await mdb.env.superuser.query('update ob_a.outbox set available_at = now()');
+        }
+      }
+      expect(await relay.claim(10, 30)).toEqual([]);
+      expect(await relay.countFailed()).toBe(1);
+      const [failed] = await relay.listFailed(10);
+      expect(failed).toMatchObject({ attempts: MAX_ATTEMPTS, lastError: LEASE_EXPIRED });
+      await mdb.env.superuser.query('update ob_a.outbox set available_at = now()');
+      expect(await relay.claim(10, 30)).toEqual([]);
+      await clear();
+    });
   });
 
   describe('lanes', () => {

@@ -8,6 +8,18 @@ const { escapeIdentifier } = pg;
 const MAX_DELAY_SECONDS = 365 * 86_400;
 /** Longueur maximale du nom d'erreur gardé dans la file des échecs (contrainte de la colonne). */
 const MAX_ERROR_NAME = 128;
+/** Tentatives avant la file des échecs : à la 10e, l'événement n'est plus réclamé (D-91). */
+export const MAX_ATTEMPTS = 10;
+
+/** Délai avant la reprise après la `attempts`-ième tentative : 1, 2, 4… minutes, au plus une heure (D-91). */
+export function retryDelaySeconds(attempts: number): number {
+  const exponent = Math.min(Math.max(attempts, 1) - 1, 6);
+  return Math.min(60 * 2 ** exponent, 3600);
+}
+
+/** Nom d'erreur fixe d'un événement dont le bail a expiré sans échec capté (processus tué, gestionnaire muet). */
+export const LEASE_EXPIRED = 'lease-expired';
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Type d'événement invalide : attendu `<module>.<entité>.<action>`, en minuscules. */
@@ -163,11 +175,42 @@ export function createOutboxRelay(opts: {
   pool.on('error', () => {
     // Connexion inactive coupée : le pool en ouvrira une autre.
   });
+  /**
+   * Bail expiré sans ack ni échec capté (processus tué, gestionnaire muet) : à la 10e tentative l'événement
+   * part dans la file des échecs, sinon la reprise est espacée comme après un échec capté.
+   */
+  async function sweepExpiredLeases(): Promise<void> {
+    const { rows } = await pool.query<{ id: string; attempts: number }>(
+      `select id, attempts from ${table}
+        where failed_at is null and claimed_until < now() limit 1000`,
+    );
+    if (rows.length === 0) return;
+    const dead = rows.filter((r) => r.attempts >= MAX_ATTEMPTS).map((r) => r.id);
+    const alive = rows.filter((r) => r.attempts < MAX_ATTEMPTS);
+    if (dead.length > 0) {
+      await pool.query(
+        `update ${table} set failed_at = now(), last_error = $2, claimed_until = null
+          where id = any($1::uuid[]) and failed_at is null and claimed_until < now()`,
+        [dead, LEASE_EXPIRED],
+      );
+    }
+    if (alive.length > 0) {
+      await pool.query(
+        `update ${table} o
+            set available_at = now() + make_interval(secs => v.delay), claimed_until = null
+           from unnest($1::uuid[], $2::int[]) as v(id, delay)
+          where o.id = v.id and o.failed_at is null and o.claimed_until < now()`,
+        [alive.map((r) => r.id), alive.map((r) => retryDelaySeconds(r.attempts))],
+      );
+    }
+  }
+
   return {
     async claim(limit, leaseSeconds, filter) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new RangeError('limit');
       if (!Number.isInteger(leaseSeconds) || leaseSeconds < 1) throw new RangeError('leaseSeconds');
       const priority = filter?.priorityTypes ?? [];
+      await sweepExpiredLeases();
       const { rows } = await pool.query<OutboxRow>(
         `update ${table} o
             set claimed_until = now() + make_interval(secs => $2), attempts = o.attempts + 1
