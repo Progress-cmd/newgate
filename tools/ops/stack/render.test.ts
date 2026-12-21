@@ -403,6 +403,28 @@ describe('office editor (D-84, D-85)', () => {
   const of = (name: string) => office.compose.services[name];
   const collabora = of('collabora') as unknown as Record<string, unknown>;
 
+  it('keeps every router without access logs out of the traces too (tokens in the address)', () => {
+    const labels = Object.values(office.compose.services).flatMap((service) =>
+      Object.entries(service.labels ?? {}),
+    );
+    const quiet = labels
+      .filter(([key, value]) => key.endsWith('.observability.accessLogs') && value === 'false')
+      .map(([key]) => key.replace(/\.accessLogs$/, '.tracing'));
+    for (const router of [
+      'newgate-office',
+      'newgate-office-ws',
+      'newgate-office-uploads',
+      'newgate-api',
+    ]) {
+      expect(quiet).toContain(`traefik.http.routers.${router}.observability.tracing`);
+    }
+    for (const key of quiet) expect(Object.fromEntries(labels)[key], key).toBe('false');
+  });
+
+  it('asks for a Traefik that logs at INFO or above', () => {
+    expect(office.out['README.md']).toMatch(/Traefik.*niveau `INFO`/);
+  });
+
   it('leaves an instance without hosts.office unchanged', () => {
     for (const [name, content] of Object.entries(files)) {
       if (name === 'deploy.sh') continue;

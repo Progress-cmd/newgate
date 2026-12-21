@@ -7,7 +7,7 @@ Word, Excel et PowerPoint s’ouvrent dans NewGate avec Collabora (`newgate-coll
 - **Hôte** : un conteneur voit l’hôte par la passerelle de son réseau, même interne, et `ufw` ne couvre pas les ports publiés par Docker (DNAT avant lui). Sonde ci-dessous, à passer avant d’enregistrer le DNS de `{{office}}`.
 - **Secrets** : `newgate-office-proof.pem`, la clé avec laquelle Collabora signe ses demandes à `core` (propriétaire 1001, mode 400). Sur une instance déjà en service, relancer `sudo ./secrets.sh` avant `sudo ./deploy.sh` : il ajoute cette clé et une ligne à `newgate-admin.env`, sans toucher au reste ; relancé, il ne change rien.
 - **Limites** : par adresse, 300 demandes d’affilée puis 20 par seconde (une ouverture en fait une centaine), 10 documents ouverts et 4 envois (image insérée, collage) à la fois. Au-delà, code 429.
-- **Traefik** : ne pas mettre `http.encodedCharacters.allowEncodedSlash` à `false` sur l’entrée `{{entrypoint}}`. Insérer une image et télécharger sa copie passent par des adresses qui contiennent `%2F` : Traefik les refuserait (400).
+- **Traefik** : ne pas mettre `http.encodedCharacters.allowEncodedSlash` à `false` sur l’entrée `{{entrypoint}}`. Insérer une image et télécharger sa copie passent par des adresses qui contiennent `%2F` : Traefik les refuserait (400). Son journal doit rester au niveau `INFO` ou au-dessus (`log.level`) : en `DEBUG`, il écrit les adresses demandées, jeton d’édition compris. Les routeurs de l’éditeur n’ont ni journal d’accès ni trace.
 
 **Sonde de l’hôte**, une fois Collabora démarré : SSH (22) et le port publié de Traefik (443 ici) doivent être fermés depuis l’espace réseau de Collabora.
 

@@ -95,7 +95,7 @@ function autoconfigRouter(instance: Instance): Record<string, string> {
       `(${hosts.join(' || ')}) && (${paths.join(' || ')})`,
       8080,
     ),
-    'traefik.http.routers.newgate-autoconfig.observability.accessLogs': 'false',
+    ...unobserved('newgate-autoconfig'),
   };
 }
 
@@ -112,6 +112,17 @@ const OFFICE_SOCKET_RATE = { average: 1, burst: 10 };
 const OFFICE_SOCKETS = 10;
 /** Envois simultanés, de 20 Mio au plus : Collabora les garde en mémoire avant de vérifier le jeton. */
 const OFFICE_UPLOADS = 4;
+
+/**
+ * Routeur dont l'adresse porte un secret (jeton d'édition, ticket, adresse mail) : ni journal d'accès,
+ * ni trace, qui en garderait l'adresse elle aussi.
+ */
+function unobserved(name: string) {
+  return {
+    [`traefik.http.routers.${name}.observability.accessLogs`]: 'false',
+    [`traefik.http.routers.${name}.observability.tracing`]: 'false',
+  };
+}
 
 /** Middleware qui limite (429) le débit de chaque adresse, en demandes par seconde. */
 function rateLimit(name: string, limit: { average: number; burst: number }) {
@@ -145,13 +156,13 @@ function officeRouters(instance: Instance): Record<string, string> {
   return {
     ...router(instance, 'newgate-office', host, 8081, ['newgate-office-rate']),
     ...rateLimit('newgate-office-rate', OFFICE_RATE),
-    'traefik.http.routers.newgate-office.observability.accessLogs': 'false',
+    ...unobserved('newgate-office'),
     ...router(instance, 'newgate-office-ws', socket, 8081, [
       'newgate-office-ws-rate',
       'newgate-office-ws-inflight',
     ]),
     'traefik.http.routers.newgate-office-ws.priority': String(socket.length + 100),
-    'traefik.http.routers.newgate-office-ws.observability.accessLogs': 'false',
+    ...unobserved('newgate-office-ws'),
     ...rateLimit('newgate-office-ws-rate', OFFICE_SOCKET_RATE),
     ...inFlight('newgate-office-ws-inflight', OFFICE_SOCKETS),
     ...router(instance, 'newgate-office-uploads', uploads, 8081, [
@@ -159,7 +170,7 @@ function officeRouters(instance: Instance): Record<string, string> {
       'newgate-office-uploads-inflight',
     ]),
     'traefik.http.routers.newgate-office-uploads.priority': String(uploads.length + 100),
-    'traefik.http.routers.newgate-office-uploads.observability.accessLogs': 'false',
+    ...unobserved('newgate-office-uploads'),
     ...inFlight('newgate-office-uploads-inflight', OFFICE_UPLOADS),
   };
 }
@@ -183,7 +194,7 @@ export function traefikLabels(instance: Instance): Record<RoutedService, Record<
             `Host(\`${instance.hosts.content}\`) && (PathPrefix(\`/m/\`) || PathPrefix(\`/a/\`))`,
             3000,
           ),
-          'traefik.http.routers.newgate-content.observability.accessLogs': 'false',
+          ...unobserved('newgate-content'),
         };
   return {
     core: {
@@ -199,7 +210,7 @@ export function traefikLabels(instance: Instance): Record<RoutedService, Record<
         3000,
       ),
       // L'URL d'un téléchargement porte un ticket (D-46) : pas de journal d'accès de Traefik.
-      'traefik.http.routers.newgate-api.observability.accessLogs': 'false',
+      ...unobserved('newgate-api'),
       ...content,
     },
     web: { ...router(instance, 'newgate-web', app, 8080), ...officeRouters(instance) },
