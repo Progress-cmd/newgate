@@ -16,8 +16,11 @@ import { MigrationInvariantError, migrateModule } from './migrate.ts';
 import {
   InvalidEventTypeError,
   LEASE_EXPIRED,
+  claimStatement,
+  kindsStatement,
   MAX_ATTEMPTS,
   publishEvent,
+  sweepStatement,
   type OutboxRelay,
 } from './outbox.ts';
 import { provisionModule } from './provision.ts';
@@ -233,6 +236,101 @@ describe('outbox', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+/** Lignes lues par les parcours de table et d'index d'un plan : la mesure ne dépend pas de l'horloge. */
+function rowsRead(plan: unknown): number {
+  const node = plan as {
+    'Node Type'?: string;
+    'Actual Rows'?: number;
+    'Rows Removed by Filter'?: number;
+    Plans?: unknown[];
+  };
+  const own = /Scan/.test(node['Node Type'] ?? '')
+    ? (node['Actual Rows'] ?? 0) + (node['Rows Removed by Filter'] ?? 0)
+    : 0;
+  return own + (node.Plans ?? []).reduce<number>((sum, child) => sum + rowsRead(child), 0);
+}
+
+/** Exécute le plan (EXPLAIN ANALYZE) puis annule : un UPDATE ne laisse rien. */
+async function explainRowsRead(statement: string, params: unknown[]): Promise<number> {
+  const client = await mdb.env.superuser.connect();
+  try {
+    await client.query('begin');
+    const { rows } = await client.query<{ 'QUERY PLAN': { Plan: unknown }[] }>(
+      `explain (analyze, format json) ${statement}`,
+      params,
+    );
+    return rowsRead(rows[0]?.['QUERY PLAN'][0]?.Plan);
+  } finally {
+    await client.query('rollback');
+    client.release();
+  }
+}
+
+describe("outbox : gros arriéré de rattrapage (point d'attention 4)", () => {
+  const RESCAN = 'ob_a.item.rescanned';
+  const STORED = 'ob_a.item.scanned';
+
+  it("la voie par défaut ne parcourt pas les rescans en tête d'id, la voie d'analyse non plus", async () => {
+    await clear();
+    await mdb.env.superuser.query(
+      `insert into ob_a.outbox (tenant_id, type, payload)
+       select $1, '${RESCAN}', '{}' from generate_series(1, 50000)`,
+      [A],
+    );
+    await publish(A, 'ob_a.item.created');
+    await publish(A, 'ob_a.item.created');
+    await mdb.env.superuser.query('analyze ob_a.outbox');
+    const params = (excl: string[] | null, types: string[] | null, prio: string[]) => [
+      10,
+      30,
+      types,
+      excl,
+      prio,
+    ];
+    const kinds = await explainRowsRead(kindsStatement('ob_a.outbox'), [[RESCAN, STORED]]);
+    const lane = await explainRowsRead(
+      claimStatement('ob_a.outbox', { priorityOnly: false, kinds: true }),
+      [...params([RESCAN, STORED], null, []), ['ob_a.item.created']],
+    );
+    const scan = await explainRowsRead(
+      claimStatement('ob_a.outbox', { priorityOnly: false, kinds: false }),
+      params(null, [STORED, RESCAN], [STORED]),
+    );
+    const priority = await explainRowsRead(
+      claimStatement('ob_a.outbox', { priorityOnly: true, kinds: false }),
+      params(null, [STORED, RESCAN], [STORED]),
+    );
+    expect(
+      Math.max(kinds, lane, scan, priority),
+      JSON.stringify({ kinds, lane, scan, priority }),
+    ).toBeLessThan(1000);
+    // La requête réelle de la voie par défaut rend les événements ordinaires.
+    const claimed = await relay.claim(10, 30, { excludeTypes: [RESCAN, STORED] });
+    expect(claimed.map((e) => e.type)).toEqual(['ob_a.item.created', 'ob_a.item.created']);
+    await clear();
+  });
+
+  it("le balayage des baux expirés passe par un index, pas par tout l'arriéré", async () => {
+    await clear();
+    await mdb.env.superuser.query(
+      `insert into ob_a.outbox (tenant_id, type, payload) select $1, '${RESCAN}', '{}' from generate_series(1, 50000)`,
+      [A],
+    );
+    await mdb.env.superuser.query(
+      `insert into ob_a.outbox (tenant_id, type, payload, attempts, claimed_until)
+       select $1, '${STORED}', '{}', 1, now() - interval '1 minute' from generate_series(1, 3)`,
+      [A],
+    );
+    await mdb.env.superuser.query('analyze ob_a.outbox');
+    expect(await explainRowsRead(sweepStatement('ob_a.outbox'), [])).toBeLessThan(1000);
+    const { rows } = await mdb.env.superuser.query<{ def: string }>(
+      `select pg_get_indexdef(indexrelid) as def from pg_index where indrelid = 'ob_a.outbox'::regclass`,
+    );
+    expect(rows.some((r) => /\(claimed_until\)/.test(r.def) && /WHERE/.test(r.def))).toBe(true);
+    await clear();
   });
 });
 

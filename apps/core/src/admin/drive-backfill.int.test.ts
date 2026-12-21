@@ -7,7 +7,7 @@ import {
   DRIVE_MIGRATIONS_DIR,
 } from '@newgate/module-drive';
 import { TENANCY_MIGRATIONS_DIR } from '@newgate/module-tenancy';
-import { newId, parseTenantId } from '@newgate/platform';
+import { createModuleDatabase, newId, parseTenantId } from '@newgate/platform';
 import {
   BACKUP_PASSWORD,
   modulePassword,
@@ -15,6 +15,7 @@ import {
   relayPassword,
   startModuleTestDatabase,
 } from '@newgate/platform/testing';
+import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runAdmin } from './cli.ts';
 import { backfillDriveScan } from './drive-scan.ts';
@@ -190,6 +191,32 @@ describe('admin drive scan-backfill', () => {
     expect((await rescanEvents(broken)).length).toBe(BACKFILL_BATCH + 5);
   });
 
+  it('deux rattrapages simultanés ne publient aucun doublon', async () => {
+    const a = parseTenantId(await tenant());
+    const b = parseTenantId(await tenant());
+    await legacyBlobs(a, 700);
+    await legacyBlobs(b, 300);
+    const db = mdb.open('drive');
+    const other = new pg.Pool({ connectionString: mdb.env.ownerUrl, max: 1 });
+    try {
+      const run = (owner: pg.Pool) =>
+        backfillDriveScan({ db, owner, tenants: [a, b], name: 'concurrent-test' });
+      const [x, y] = await Promise.all([run(mdb.env.owner), run(other)]);
+      expect(x.done + y.done).toBe(2);
+      expect(x.skipped + y.skipped).toBe(2);
+    } finally {
+      await other.end();
+    }
+    for (const [t, n] of [
+      [a, 700],
+      [b, 300],
+    ] as const) {
+      const ids = (await rescanEvents(t)).map((e) => e.blobId);
+      expect(ids.length).toBe(n);
+      expect(new Set(ids).size).toBe(n);
+    }
+  });
+
   it('les contenus courants passent avant les versions', async () => {
     const t = await tenant();
     const blobs = await legacyBlobs(t, BACKFILL_BATCH + 50);
@@ -205,6 +232,48 @@ describe('admin drive scan-backfill', () => {
     const queued = new Set((await rescanEvents(t)).map((e) => e.blobId));
     expect(current.every((id) => queued.has(id))).toBe(true);
   });
+
+  it("le coût du rattrapage est linéaire : pas de tri de tout l'arriéré à chaque lot", async () => {
+    const t = await tenant();
+    const blobs = await legacyBlobs(t, 20_000);
+    // Un fichier sur deux cite un contenu : l'autre moitié, des versions, est écartée par le premier passage.
+    const root = newId();
+    await q(
+      `insert into drive.nodes (tenant_id, node_id, kind, owner_id, root_id, name, name_key)
+       values ($1, $2, 'root', $3, $2, '', '')`,
+      [t, root, newId()],
+    );
+    await q(
+      `insert into drive.nodes (tenant_id, node_id, kind, owner_id, root_id, parent_id, name, name_key, blob_id)
+       select $1, gen_random_uuid(), 'file', $2, $3, $3, 'f' || n, 'f' || n, b
+         from unnest($4::uuid[]) with ordinality as u(b, n) where n % 2 = 0`,
+      [t, newId(), root, blobs],
+    );
+    await q('analyze drive.blobs');
+    await q('analyze drive.nodes');
+    const tuplesRead = async (): Promise<number> => {
+      const [row] = await q<{ n: string }>(
+        `select (coalesce(sum(seq_tup_read), 0) + coalesce(sum(idx_tup_fetch), 0))::text as n
+           from pg_stat_user_tables where schemaname = 'drive' and relname = 'blobs'`,
+      );
+      return Number(row?.n ?? 0);
+    };
+    const before = await tuplesRead();
+    const db = createModuleDatabase({
+      module: 'drive',
+      connectionString: mdb.env.db.urlFor('ng_drive', modulePassword('drive')),
+    });
+    expect(await createDriveScanAdmin({ db }).backfill(parseTenantId(t))).toBe(20_000);
+    await db.close(); // les connexions fermées publient leurs statistiques
+    let read = 0;
+    for (let i = 0; i < 40 && read < 20_000; i += 1) {
+      await new Promise((r) => setTimeout(r, 100));
+      read = (await tuplesRead()) - before;
+    }
+    // 40 lots : environ 20 000 lignes lues en tout (400 000 avec un tri de l'arriéré à chaque lot).
+    expect(read).toBeGreaterThan(0);
+    expect(read, 'lignes lues').toBeLessThan(120_000);
+  }, 60_000);
 
   it('ne republie jamais un contenu qui a un verdict, ni un contenu déjà en file ; rescan le republie une fois, statut inchangé', async () => {
     const t = await tenant();

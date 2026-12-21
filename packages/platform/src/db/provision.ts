@@ -159,6 +159,11 @@ async function createOutbox(
   await client.query(
     `create index if not exists outbox_type_idx on ${outbox} (type, id) where failed_at is null`,
   );
+  // Balayage des baux expirés (une page à chaque réclamation) sans lire tout l'arriéré.
+  await client.query(
+    `create index if not exists outbox_claimed_idx on ${outbox} (claimed_until)
+       where claimed_until is not null and failed_at is null`,
+  );
   const policies = await client.query<{ polname: string }>(
     `select polname from pg_policy where polrelid = $1::regclass`,
     [`${schemaName}.outbox`],

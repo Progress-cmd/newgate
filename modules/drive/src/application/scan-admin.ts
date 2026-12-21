@@ -64,30 +64,43 @@ export function createDriveScanAdmin(deps: { db: ModuleDatabase }): DriveScanAdm
     async backfill(tenantId, hooks) {
       const id = parseTenantId(tenantId);
       let total = 0;
-      for (;;) {
-        const queued = await db.withTenant(id, async (tx) => {
-          // Courant = cité par un fichier ; `for update skip locked` : deux rattrapages simultanés ne se marchent pas dessus.
-          const rows = await tx.execute<{ blobId: string; seq: string }>(sql`
-            update drive.blobs set scan_queued_at = now()
-             where blob_id in (
-               select b.blob_id from drive.blobs b
-                where b.scan_status = 'pending' and b.scan_queued_at is null
-                order by exists (select 1 from drive.nodes n
-                                  where n.tenant_id = b.tenant_id and n.blob_id = b.blob_id) desc,
-                         b.blob_id
-                limit ${BACKFILL_BATCH}
-                for update of b skip locked)
-            returning blob_id::text as "blobId", scan_seq::text as seq`);
-          for (const { blobId, seq } of rows.rows) {
-            const payload: BlobScan = { blobId, seq: Number(seq) };
-            await publishEvent(tx, DRIVE_MODULE, { type: BLOB_RESCAN, payload });
-          }
-          return rows.rows.length;
-        });
-        if (queued === 0) return total;
-        total += queued;
-        hooks?.afterBatch?.(queued);
+      // Deux passes, chacune par curseur sur `blob_id` (ordre de la clé primaire, sans tri de l'arriéré à chaque lot) :
+      // les contenus courants (cités par un fichier), puis tous ceux qui restent (versions) sans autre filtre.
+      for (const current of [true, false]) {
+        let after = '00000000-0000-0000-0000-000000000000';
+        for (;;) {
+          const queued = await db.withTenant(id, async (tx) => {
+            const cited = sql`exists (select 1 from drive.nodes n
+                                       where n.tenant_id = b.tenant_id and n.blob_id = b.blob_id
+                                         and n.blob_id > ${after}::uuid)`;
+            // Le lot est choisi (clé primaire, verrouillé), puis mis à jour par ses clés : une jointure `update … from`
+            // lit tout le tenant à chaque lot (parcours séquentiel), donc un coût quadratique.
+            const picked = await tx.execute<{ blobId: string }>(sql`
+              select b.blob_id::text as "blobId" from drive.blobs b
+               where b.scan_status = 'pending' and b.scan_queued_at is null
+                 and b.blob_id > ${after}::uuid
+                 ${current ? sql`and ${cited}` : sql``}
+               order by b.blob_id
+               limit ${BACKFILL_BATCH}
+               for update of b skip locked`);
+            if (picked.rows.length === 0) return [];
+            const rows = await tx.execute<{ blobId: string; seq: string }>(sql`
+              update drive.blobs set scan_queued_at = now()
+               where blob_id = any(${`{${picked.rows.map((r) => r.blobId).join(',')}}`}::uuid[])
+              returning blob_id::text as "blobId", scan_seq::text as seq`);
+            for (const { blobId, seq } of rows.rows) {
+              const payload: BlobScan = { blobId, seq: Number(seq) };
+              await publishEvent(tx, DRIVE_MODULE, { type: BLOB_RESCAN, payload });
+            }
+            return rows.rows.map((r) => r.blobId);
+          });
+          if (queued.length === 0) break;
+          total += queued.length;
+          after = queued.reduce((max, blobId) => (blobId > max ? blobId : max), after);
+          hooks?.afterBatch?.(queued.length);
+        }
       }
+      return total;
     },
 
     async rescan(tenantId, target) {

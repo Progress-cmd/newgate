@@ -20,6 +20,9 @@ export async function databaseInvariantViolations(client: pg.ClientBase): Promis
     select 'rls-not-forced: ' || n.nspname || '.' || c.relname as violation
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
      where c.relkind in ('r', 'p') and ${USER_SCHEMAS}
+       -- Schéma d'administration (migrations, migrations de données) : propriétaire seul, aucun rôle de module n'y
+       -- a de droit (contrôlé plus bas), donc pas de cloisonnement par tenant à y exiger.
+       and n.nspname <> 'newgate_admin'
        and exists (select 1 from pg_attribute a
                     where a.attrelid = c.oid and a.attname = 'tenant_id' and not a.attisdropped)
        and not (c.relrowsecurity and c.relforcerowsecurity)

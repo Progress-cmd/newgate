@@ -12,13 +12,14 @@ export async function ensureAdminSchema(client: pg.Pool | pg.PoolClient): Promis
     `create table if not exists newgate_admin.data_migrations (
        module text not null,
        name text not null,
-       -- Pas de colonne tenant_id : table d'administration hors RLS (le contrôle d'isolation l'exigerait pour ce nom).
-       tenant uuid not null,
+       tenant_id uuid not null,
        done_at timestamptz not null default now(),
-       primary key (module, name, tenant)
+       primary key (module, name, tenant_id)
      )`,
   );
 }
+
+const LOCK = 'select pg_advisory_xact_lock(hashtext($1), hashtext($2))';
 
 /**
  * Migration de données, tenant par tenant (D-93). `perTenant` doit être idempotente : un tenant n'est noté qu'après
@@ -34,25 +35,50 @@ export async function runDataMigration(
     perTenant: (tenantId: TenantId) => Promise<void>;
   },
 ): Promise<{ done: number; skipped: number }> {
-  await ensureAdminSchema(owner);
+  // Une seule connexion : le pool de la commande d'administration n'en a qu'une, et le verrou est de session.
+  const client = await owner.connect();
   let done = 0;
   let skipped = 0;
-  for (const tenantId of opts.tenants) {
-    const known = await owner.query(
-      'select 1 from newgate_admin.data_migrations where module = $1 and name = $2 and tenant = $3',
-      [opts.module, opts.name, tenantId],
-    );
-    if (known.rowCount === 1) {
-      skipped += 1;
-      continue;
+  try {
+    // La création du schéma ne se fait pas deux fois en même temps.
+    await client.query('begin');
+    await client.query(LOCK, ['newgate:data-migration', '']);
+    await ensureAdminSchema(client);
+    await client.query('commit');
+    // Deux lancements de la même migration s'attendent : le second trouve les tenants du premier notés.
+    await client.query('select pg_advisory_lock(hashtext($1), hashtext($2))', [
+      'newgate:data-migration',
+      `${opts.module}:${opts.name}`,
+    ]);
+    try {
+      for (const tenantId of opts.tenants) {
+        const known = await client.query(
+          'select 1 from newgate_admin.data_migrations where module = $1 and name = $2 and tenant_id = $3',
+          [opts.module, opts.name, tenantId],
+        );
+        if (known.rowCount === 1) {
+          skipped += 1;
+          continue;
+        }
+        await opts.perTenant(tenantId);
+        await client.query(
+          `insert into newgate_admin.data_migrations (module, name, tenant_id) values ($1, $2, $3)
+           on conflict do nothing`,
+          [opts.module, opts.name, tenantId],
+        );
+        done += 1;
+      }
+    } finally {
+      await client.query('select pg_advisory_unlock(hashtext($1), hashtext($2))', [
+        'newgate:data-migration',
+        `${opts.module}:${opts.name}`,
+      ]);
     }
-    await opts.perTenant(tenantId);
-    await owner.query(
-      `insert into newgate_admin.data_migrations (module, name, tenant) values ($1, $2, $3)
-       on conflict do nothing`,
-      [opts.module, opts.name, tenantId],
-    );
-    done += 1;
+    return { done, skipped };
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
   }
-  return { done, skipped };
 }
