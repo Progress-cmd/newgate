@@ -1,0 +1,1 @@
+default-src 'none'; script-src <origine>/v/; worker-src <origine>/v/; connect-src <origine>/d <origine>/v/; img-src <origine>/v/ blob: data:; style-src <origine>/v/; font-src <origine>/v/; frame-ancestors <appli>; base-uri 'none'; form-action 'none'; object-src 'none'
