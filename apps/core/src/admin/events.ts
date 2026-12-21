@@ -134,26 +134,41 @@ export async function runEventsFailed(
       return 0;
     }
     const wanted = new Set(p.ids);
-    const done = new Set<string>();
+    const act = (relay: OutboxRelay, ids: string[]) =>
+      p.action === 'retry' ? relay.retryFailed(ids) : relay.discardFailed(ids);
+    const report = (module: string, count: number): void => {
+      io.err(
+        `${module} : ${String(count)} événement(s) ${p.action === 'retry' ? 'remis en circulation' : 'supprimés'}`,
+      );
+    };
     for (const [module, relay] of relays) {
-      // Un lot à la fois : ce qu'on remet ou supprime sort de la file, le lot suivant avance.
-      for (;;) {
-        const batch = (await relay.listFailed(PAGE)).filter((e) => p.all || wanted.has(e.id));
-        const fresh = batch.filter((e) => !done.has(`${module}:${e.id}`));
-        if (fresh.length === 0) break;
-        const ids = fresh.map((e) => e.id);
-        const count =
-          p.action === 'retry' ? await relay.retryFailed(ids) : await relay.discardFailed(ids);
-        for (const e of fresh) {
-          done.add(`${module}:${e.id}`);
-          wanted.delete(e.id);
-          io.out(line(p.action, module, e));
+      if (p.all) {
+        // Un lot à la fois : ce qu'on remet sort de la file, le lot suivant avance.
+        for (;;) {
+          const batch = await relay.listFailed(PAGE);
+          if (batch.length === 0) break;
+          const count = await act(
+            relay,
+            batch.map((e) => e.id),
+          );
+          for (const e of batch) io.out(line(p.action, module, e));
+          report(module, count);
+          if (count === 0) break; // plus rien de traitable (course) : pas de boucle sans fin
         }
-        io.err(
-          `${module} : ${String(count)} événement(s) ${p.action === 'retry' ? 'remis en circulation' : 'supprimés'}`,
-        );
-        if (!p.all) break;
+        continue;
       }
+      // Par identifiant : retrouvés en SQL, sans passer par une page de la file.
+      const found = await relay.findFailed([...wanted]);
+      if (found.length === 0) continue;
+      const count = await act(
+        relay,
+        found.map((e) => e.id),
+      );
+      for (const e of found) {
+        wanted.delete(e.id);
+        io.out(line(p.action, module, e));
+      }
+      report(module, count);
     }
     for (const id of wanted) io.err(`${id} : introuvable dans la file des échecs`);
     return wanted.size > 0 ? 1 : 0;

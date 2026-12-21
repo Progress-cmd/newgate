@@ -175,6 +175,48 @@ describe('admin events failed retry', () => {
   });
 });
 
+describe('an identifier beyond the first page of the queue', () => {
+  /** Plus de lignes en échec que la page de listFailed, toutes plus anciennes que la cible. */
+  async function fill(): Promise<string> {
+    await mdb.env.superuser.query(
+      `insert into drive.outbox (id, tenant_id, type, payload, attempts, failed_at, last_error)
+       select gen_random_uuid(), gen_random_uuid(), 'drive.test.filler', '{}', 10,
+              now() - interval '1 day' - make_interval(secs => g), 'Error'
+         from generate_series(1, 1005) g`,
+    );
+    return (await seed('drive')).id;
+  }
+  const clean = () =>
+    mdb.env.superuser.query(`delete from drive.outbox where type = 'drive.test.filler'`);
+
+  it('is retried, not reported missing, with its journal line', async () => {
+    const id = await fill();
+    try {
+      const { code, out, err } = await run(['retry', id, '--module', 'drive']);
+      expect(err.join('\n')).not.toMatch(/introuvable/);
+      expect(code).toBe(0);
+      expect(out.map((l) => JSON.parse(l) as { id: string })).toEqual([
+        expect.objectContaining({ id, type: 'drive.test.event', attempts: 10 }),
+      ]);
+      expect((await state('drive', id))?.failed).toBe(false);
+    } finally {
+      await clean();
+    }
+  });
+
+  it('is discarded, not reported missing', async () => {
+    const id = await fill();
+    try {
+      const { code, err } = await run(['discard', id, '--confirm', '--module', 'drive']);
+      expect(err.join('\n')).not.toMatch(/introuvable/);
+      expect(code).toBe(0);
+      expect(await state('drive', id)).toBeUndefined();
+    } finally {
+      await clean();
+    }
+  });
+});
+
 describe('admin events failed discard', () => {
   it('refuses without --confirm and touches nothing', async () => {
     const a = await seed('drive');

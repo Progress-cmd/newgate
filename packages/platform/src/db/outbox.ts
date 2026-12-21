@@ -119,6 +119,8 @@ export interface OutboxRelay {
   bury(id: string, errorName: string): Promise<void>;
   /** Événements de la file des échecs, tous tenants, les plus anciens d'abord. */
   listFailed(limit: number): Promise<FailedEvent[]>;
+  /** Parmi ces identifiants, ceux qui sont dans la file des échecs (sans limite de page). */
+  findFailed(ids: readonly string[]): Promise<FailedEvent[]>;
   /** Remet en circulation des événements de la file : `attempts` à 0, `failed_at` nul. Renvoie le nombre remis. */
   retryFailed(ids: readonly string[]): Promise<number>;
   /** Supprime des événements de la file des échecs. Renvoie le nombre supprimé. */
@@ -135,6 +137,15 @@ interface OutboxRow {
   created_at: Date;
   attempts: number;
 }
+
+const toFailedEvent = (r: FailedRow): FailedEvent => ({
+  id: r.id,
+  tenantId: r.tenant_id,
+  type: r.type,
+  attempts: r.attempts,
+  failedAt: r.failed_at.toISOString(),
+  lastError: r.last_error ?? '',
+});
 
 interface FailedRow {
   id: string;
@@ -265,14 +276,17 @@ export function createOutboxRelay(opts: {
            from ${table} where failed_at is not null order by failed_at, id limit $1`,
         [limit],
       );
-      return rows.map((r) => ({
-        id: r.id,
-        tenantId: r.tenant_id,
-        type: r.type,
-        attempts: r.attempts,
-        failedAt: r.failed_at.toISOString(),
-        lastError: r.last_error ?? '',
-      }));
+      return rows.map(toFailedEvent);
+    },
+    async findFailed(ids) {
+      if (ids.length === 0) return [];
+      assertUuids(ids);
+      const { rows } = await pool.query<FailedRow>(
+        `select id, tenant_id, type, attempts, failed_at, last_error
+           from ${table} where id = any($1::uuid[]) and failed_at is not null order by failed_at, id`,
+        [ids],
+      );
+      return rows.map(toFailedEvent);
     },
     async retryFailed(ids) {
       if (ids.length === 0) return 0;

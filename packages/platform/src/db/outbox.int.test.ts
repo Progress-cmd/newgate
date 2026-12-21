@@ -307,6 +307,12 @@ describe('outbox : événements différés, reprise espacée, file des échecs (
     expect(failed.find((f) => f.id === e2?.id)?.lastError).toBe('TypeError');
     expect(await relay.listFailed(1)).toHaveLength(1);
 
+    // findFailed : par identifiant, sans limite de page ; un événement sain ou inconnu est absent.
+    const found = await relay.findFailed([e2?.id ?? '', e3?.id ?? '', newId()]);
+    expect(found.map((f) => f.id)).toEqual([e2?.id]);
+    expect(found[0]).toMatchObject({ tenantId: B, lastError: 'TypeError' });
+    expect(await relay.findFailed([])).toEqual([]);
+
     // retryFailed : attempts à 0, failed_at nul, de nouveau réclamable ; un identifiant sain est ignoré.
     expect(await relay.retryFailed([e1?.id ?? '', e3?.id ?? ''])).toBe(1);
     const [row] = (await rows()).filter((r) => r.id === e1?.id);
@@ -329,6 +335,7 @@ describe('outbox : événements différés, reprise espacée, file des échecs (
     await expect(relay.discardFailed(['x'])).rejects.toThrow(TypeError);
     await expect(relay.bury('x', 'TypeError')).rejects.toThrow(TypeError);
     await expect(relay.retryLater('x', 1)).rejects.toThrow(TypeError);
+    await expect(relay.findFailed(['x'])).rejects.toThrow(TypeError);
     await expect(relay.listFailed(0)).rejects.toThrow(RangeError);
   });
 
