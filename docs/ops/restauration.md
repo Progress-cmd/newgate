@@ -19,7 +19,8 @@ Limites assumées (D-49, D-52) :
 - **Sauvegardes sur le même site** que le serveur : un sinistre du lieu (incendie, vol) emporte les deux. Choix accepté pour une instance personnelle, à revoir avant toute donnée de tiers.
 - **Perte possible (RPO)** : 24 h par la sauvegarde quotidienne. Avec le mail, une dizaine de minutes pour tout ce qui est dans Postgres (messages, agenda, contacts, comptes, arborescence des fichiers), par les journaux ; le **contenu** des fichiers téléversés reste à 24 h. **RTO** : moins de 3 minutes mesurées pour une petite instance dont la machine est intacte (exercices réels, en bas) ; non mesuré sur une machine à réinstaller.
 - Le mot de passe du dépôt restic doit exister **hors du serveur** : sans lui, la sauvegarde est illisible.
-- Un contenu effacé de S3 entre le vidage et la copie restic manque après restauration ; `verify-storage` le signale. La 1.3 (effacement différé de 48 h) ferme cet écart.
+- L'écart connu de D-52 est levé, sous réserve du délai : un contenu quitte S3 **48 h** après que la corbeille a été vidée, qu'une session de téléversement a expiré ou qu'une 31e version l'a chassé (D-92), alors que son quota est rendu tout de suite. La sauvegarde de la veille retrouve donc ses contenus ; `verify-storage` n'a plus d'écart de ce genre à signaler pour une sauvegarde de moins de 48 h. Une sauvegarde plus ancienne peut encore manquer de contenus déjà effacés.
+- Les effacements dont le worker n'est pas venu à bout (S3 indisponible plus de 5 h) sont dans la file des échecs de l'outbox du module `drive` : `docker compose run --rm admin events failed list --module drive`, puis `retry <id…>` une fois S3 revenu. L’effacement est idempotent : un objet déjà absent compte comme effacé.
 - Les contenus créés dans le même intervalle restent dans S3 sans ligne en base : inoffensifs, et `verify-storage` ne les voit pas.
 
 ## Ce que contient une sauvegarde

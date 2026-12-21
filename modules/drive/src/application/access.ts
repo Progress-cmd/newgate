@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { NameTakenError, NotFoundError } from '../domain/errors.ts';
 import { effectiveMaxFileBytes, quotaLimitBytes } from '../domain/quota.ts';
 import { MAX_DEPTH } from '../domain/tree.ts';
-import { BLOBS_DISCARDED, DISCARD_BATCH } from '../events.ts';
+import { BLOBS_DISCARDED, DISCARD_BATCH, DISCARD_DELAY_SECONDS } from '../events.ts';
 import * as repo from '../infra/repository.ts';
 import type { NodeRow } from '../infra/repository.ts';
 import { blobKey, type BlobStorage } from '../infra/s3/blob-storage.ts';
@@ -66,12 +66,13 @@ export function tenantOfSecret(secret: string): TenantId | null {
   }
 }
 
-/** Publie l'effacement de ces contenus, par lots (D-48). */
+/** Publie l'effacement de ces contenus, par lots, différé de 48 h (D-48, D-92). */
 export async function discardLater(tx: TenantDb, blobIds: readonly string[]): Promise<void> {
   for (let i = 0; i < blobIds.length; i += DISCARD_BATCH) {
     await publishEvent(tx, DRIVE_MODULE, {
       type: BLOBS_DISCARDED,
       payload: { blobIds: blobIds.slice(i, i + DISCARD_BATCH) },
+      delaySeconds: DISCARD_DELAY_SECONDS,
     });
   }
 }

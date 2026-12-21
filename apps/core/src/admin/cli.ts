@@ -24,7 +24,8 @@ import pg from 'pg';
 import { z } from 'zod';
 import { CORE_MIGRATIONS } from '../modules.ts';
 import { bootstrapInstance } from './bootstrap.ts';
-import { AdminError } from './errors.ts';
+import { AdminError, UsageError } from './errors.ts';
+import { runEventsFailed } from './events.ts';
 import { createKeycloakAdmin } from './keycloak.ts';
 import { aliasPlan, parseMailAddressesInput, resolveMailUsers } from './mail-addresses.ts';
 import { type DomainZone, mailDns } from './mail-dns.ts';
@@ -53,6 +54,7 @@ export const USAGE = `usage : admin <commande>
   verify-storage   [--tenant <uuid>] ; code 2 si un contenu manque ou diffère
   office revoke    [--tenant <uuid>] ; supprime les jetons et verrous d'édition (incident, D-86). Arrêter l'éditeur avant
   check-stalwart   Stalwart accepte un jeton dérivé (D-69) ; lancé dans le conteneur core
+  events failed    list [--module <m>] [--limit <n>] | retry <id…>|--all --module <m> | discard <id…> --confirm ; file des échecs de l'outbox (D-91)
   mail-addresses   lit mail-addresses.json sur l'entrée standard, écrit le plan des alias et des plafonds (D-74, D-78)
   mail-dns         lit mail-addresses.json puis les zones de Stalwart, écrit les enregistrements DNS
   mail-suspend     --tenant <uuid> --user <uuid> ; coupe l'envoi et les clients (D-78) ; dans le conteneur core
@@ -105,9 +107,6 @@ async function stdinJson(io: AdminIo): Promise<unknown[]> {
     throw new AdminError('entrée standard illisible : une valeur JSON par ligne attendue');
   }
 }
-
-/** Erreur d'usage (options) : code 1 avec l'usage. */
-class UsageError extends Error {}
 
 function options(
   args: readonly string[],
@@ -296,6 +295,10 @@ const commands: Record<
     } finally {
       await db.close();
     }
+  },
+
+  async events(args, env, io) {
+    return runEventsFailed(args, env, io);
   },
 
   async 'mail-suspend'(args, env, io) {

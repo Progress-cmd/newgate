@@ -59,7 +59,7 @@ export {
 } from './infra/s3/blob-storage.ts';
 export { InvalidNameError, normalizeName, type NameRule, withCopySuffix } from './domain/names.ts';
 
-export { BLOBS_DISCARDED, type BlobsDiscarded } from './events.ts';
+export { BLOBS_DISCARDED, type BlobsDiscarded, DISCARD_DELAY_SECONDS } from './events.ts';
 export { loadDriveStorageConfig, loadOfficeConfig, type OfficeConfig } from './config.ts';
 export { createDriveHandlers } from './jobs/discard-blobs.ts';
 

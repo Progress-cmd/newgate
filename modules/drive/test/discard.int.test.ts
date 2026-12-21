@@ -7,8 +7,10 @@ import {
   blobKey,
   type BlobStorage,
   createDriveHandlers,
+  DISCARD_DELAY_SECONDS,
   type DriveActor,
 } from '../src/index.ts';
+import { discardLater } from '../src/application/access.ts';
 import { BUCKET, type DriveFixture, startDriveFixture, uploadFile } from './support.ts';
 
 let f: DriveFixture;
@@ -23,11 +25,28 @@ afterAll(async () => {
   await f.close();
 });
 
-/** Événements d'effacement en attente, acquittés. */
-async function drainDiscards(): Promise<OutboxEvent[]> {
-  const events = await relay.claim(500, 30);
-  await relay.ack(events.map((e) => e.id));
-  return events.filter((e) => e.type === BLOBS_DISCARDED);
+/** Événements d'effacement publiés, retirés de l'outbox (ils sont différés de 48 h : `claim` ne les voit pas). */
+async function drainDiscards(): Promise<(OutboxEvent & { delaySeconds: number })[]> {
+  const { rows } = await f.mdb.env.superuser.query<{
+    id: string;
+    tenant_id: string;
+    payload: unknown;
+    created_at: Date;
+    delay: number;
+  }>(
+    `delete from drive.outbox where type = $1
+     returning id, tenant_id, payload, created_at, extract(epoch from available_at - now())::float8 as delay`,
+    [BLOBS_DISCARDED],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    tenantId: r.tenant_id,
+    type: BLOBS_DISCARDED,
+    payload: r.payload,
+    createdAt: r.created_at.toISOString(),
+    attempts: 0,
+    delaySeconds: r.delay,
+  }));
 }
 
 async function exists(t: TenantId, blobId: string): Promise<boolean> {
@@ -89,8 +108,42 @@ describe('emptying the trash', () => {
       [t, { blobIds: expect.arrayContaining(blobs) as unknown }],
     ]);
     expect((events[0]?.payload as { blobIds: string[] }).blobIds).toHaveLength(2);
-    // Les objets restent jusqu'au passage du worker.
+    // Les objets restent 48 h : la copie de la veille doit pouvoir les retrouver (D-92).
+    expect(events[0]?.delaySeconds).toBeGreaterThan(DISCARD_DELAY_SECONDS - 60);
     expect(await exists(t, blobs[0] ?? '')).toBe(true);
+  });
+
+  it('keeps the erasure 48 h away, so that the worker cannot claim it today', async () => {
+    const { t, actor, root } = await f.tenant();
+    const file = await uploadFile(f.drive, t, actor, root, 'demain.bin', randomBytes(5));
+    await f.drive.trash(t, actor, file.nodeId);
+    await f.drive.emptyTrash(t, actor);
+    expect(DISCARD_DELAY_SECONDS).toBe(172_800);
+    const claimed = (await relay.claim(500, 30)).filter((e) => e.tenantId === t);
+    expect(claimed).toEqual([]);
+    await drainDiscards();
+  });
+
+  it('delays the erasure of an expired upload session by 48 h', async () => {
+    await drainDiscards();
+    const { t, actor, root } = await f.tenant();
+    await f.drive.startUpload(t, actor, { parentId: root, name: 'old.bin', sizeBytes: 10 });
+    await f.mdb.env.superuser.query(
+      `update drive.uploads set status = 'receiving', expires_at = now() - interval '1 second' where tenant_id = $1`,
+      [t],
+    );
+    await f.drive.startUpload(t, actor, { parentId: root, name: 'new.bin', sizeBytes: 10 });
+    const events = await drainDiscards();
+    expect(events).toHaveLength(1);
+    expect(events[0]?.delaySeconds).toBeGreaterThan(DISCARD_DELAY_SECONDS - 60);
+  });
+
+  it('delays the erasure of a content dropped by the 31st version', async () => {
+    await drainDiscards();
+    const { t } = await f.tenant();
+    await f.mdb.open('drive').withTenant(t, (tx) => discardLater(tx, [newId()]));
+    const [event] = await drainDiscards();
+    expect(event?.delaySeconds).toBeGreaterThan(DISCARD_DELAY_SECONDS - 60);
   });
 
   it('frees the sessions that were uploading into a trashed folder', async () => {
@@ -131,6 +184,9 @@ describe('emptying a large trash', () => {
          from b`,
       [t, actor.userId, root, folder.nodeId],
     );
+    // Statistiques fraîches : sans elles, selon le moment de l'analyse automatique, le plan de la
+    // suppression récursive devient quadratique sur 70 000 lignes toutes neuves.
+    await f.mdb.env.superuser.query('analyze drive.nodes');
     await f.drive.trash(t, actor, folder.nodeId);
     expect(await f.drive.emptyTrash(t, actor)).toEqual({ deleted: 70_001 });
     expect(await count('blobs', t)).toBe(0);

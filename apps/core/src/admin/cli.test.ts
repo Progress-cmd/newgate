@@ -85,6 +85,21 @@ describe('admin CLI', () => {
     },
   );
 
+  it.each([[], ['purge'], ['failed'], ['failed', 'purge'], ['failed', 'list', '--bogus']])(
+    'refuses events %j with its usage',
+    async (...args) => {
+      const { io, err } = capture();
+      expect(await runAdmin(['events', ...args], {}, io)).toBe(1);
+      expect(err.join('\n')).toContain('events failed');
+    },
+  );
+
+  it('names the relay variable of the module, without a value, when it is missing', async () => {
+    const { io, err } = capture();
+    expect(await runAdmin(['events', 'failed', 'list', '--module', 'drive'], {}, io)).toBe(1);
+    expect(err.join('\n')).toContain('NEWGATE_RELAY_DATABASE_URL_DRIVE');
+  });
+
   it.each(['mail-suspend', 'mail-resume'])(
     'refuses %s without a tenant and a user',
     async (name) => {
