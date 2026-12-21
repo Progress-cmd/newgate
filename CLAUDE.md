@@ -13,7 +13,7 @@ Stack : TypeScript 6.0 partout (Node ≥ 22.22, cible 24, pnpm, Turborepo, React
 ## À faire en fin de session
 - Ajouter une entrée en haut de `docs/notes/journal.md` (fait / appris / reste).
 - Mettre à jour `docs/decisions.md` si une décision a été prise.
-- Fin de phase : le projet est sur GitHub (D-40). Pousser la branche, ouvrir une pull request, attendre la CI verte (`check`, `e2e`, `images`, `restore`). C'est Francis qui fusionne, sur GitHub, avec un commit de fusion (« Create a merge commit ») ; ne jamais pousser directement sur `main` (protégée).
+- Fin de PR : le projet est sur GitHub (D-40). Pousser la branche, ouvrir la pull request avec `gh` et activer la fusion automatique avec commit de fusion (`gh pr merge <n> --auto --merge`, D-97) ; GitHub fusionne quand la CI est verte (les cinq tâches requises : `check`, `e2e`, `images`, `restore`, `office`) ; pour une PR qui touche au mail, attendre aussi que `mail` soit verte avant de laisser fusionner (sinon retirer la fusion automatique, `gh pr merge <n> --disable-auto`). Si une tâche échoue, lire le journal (`gh run view --log-failed`), corriger, repousser. Prévenir Francis à chaque fusion. Jamais `--admin`, jamais de push direct sur `main` (protégée). Une PR qui change une décision acceptée est montrée à Francis avant fusion.
 
 ## Principes non négociables
 - **Deux priorités qui priment sur le reste : compatibilité et sécurité** (D-27). Chaque fonctionnalité a des critères d'acceptation de compatibilité (formats Office/Google, clients Outlook/Thunderbird/mobiles) et de sécurité.

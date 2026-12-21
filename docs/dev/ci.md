@@ -16,7 +16,7 @@ Le YAML ne contient aucune logique : il installe l'outillage et appelle des scri
 | `publish` | `main` seulement | Poussée sur GHCR, SBOM, signature et attestation | voir plus bas |
 | `mirror` | `main` seulement | Poussée de `main` et des étiquettes vers Codeberg | `bash tools/release/mirror.sh` |
 
-Les tâches `check`, `e2e`, `images` et `restore` sont **requises** pour fusionner ; `publish` attend aussi `mail` et `office`.
+Les tâches `check`, `e2e`, `images`, `restore` et `office` sont **requises** pour fusionner ; `mail` ne l'est pas (une PR qui touche au mail attend qu'elle soit verte avant fusion), mais `publish` attend `mail` et `office`.
 
 ## Sécurité du workflow
 

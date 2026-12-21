@@ -17,7 +17,7 @@ import { createLocalJWKSet, importJWK, jwtVerify, SignJWT } from 'jose';
 import { describe, expect, it } from 'vitest';
 import { parseInstance } from '../instance.ts';
 import { exampleInstance, withOffice } from './fixtures.ts';
-import { OFFICE_PROOF_KEY_FILE, renderSecretsScript, SECRET_FILES } from './secrets.ts';
+import { MODULES, OFFICE_PROOF_KEY_FILE, renderSecretsScript, SECRET_FILES } from './secrets.ts';
 
 function run(secretsDir: string, office = false, path = process.env.PATH ?? '') {
   const instance = parseInstance({
@@ -74,6 +74,13 @@ describe('secrets.sh', () => {
       admin.NEWGATE_PG_RELAY_PASSWORD_DRIVE,
     );
     expect(core.NEWGATE_DATABASE_URL_TENANCY).toBe(admin.NEWGATE_DATABASE_URL_TENANCY);
+    // admin events failed (D-91) : même rôle relais ngr_<module> que le worker, même valeur.
+    for (const m of MODULES.map((x) => x.toUpperCase())) {
+      expect(admin[`NEWGATE_RELAY_DATABASE_URL_${m}`], m).toBe(
+        worker[`NEWGATE_RELAY_DATABASE_URL_${m}`],
+      );
+      expect(admin[`NEWGATE_RELAY_DATABASE_URL_${m}`], m).toMatch(/^postgres:\/\/ngr_/);
+    }
     // admin mail-addresses (D-74) : utilisateur NewGate et compte mail d'un utilisateur Keycloak.
     expect(admin.NEWGATE_DATABASE_URL_IDENTITY).toBe(core.NEWGATE_DATABASE_URL_IDENTITY);
     expect(admin.NEWGATE_DATABASE_URL_MAIL).toBe(core.NEWGATE_DATABASE_URL_MAIL);
@@ -223,6 +230,36 @@ describe('secrets.sh with the office editor (D-85)', () => {
     const admin = envOf(join(dir, 'newgate-admin.env'));
     expect(result.stdout + result.stderr).not.toContain(admin.NEWGATE_PG_PASSWORD_DRIVE);
 
+    expect(run(dir, true).status).toBe(0);
+    expect(snapshot(dir)).toEqual(after);
+  });
+
+  it('adds the relay URLs of admin events to an instance that lacks them, then changes nothing (D-91)', () => {
+    const dir = fresh();
+    expect(run(dir, true).status).toBe(0);
+    const adminPath = join(dir, 'newgate-admin.env');
+    const full = readFileSync(adminPath, 'utf8');
+    const worker = envOf(join(dir, 'newgate-worker.env'));
+    // Instance en service avant D-91 : ni l'URL de relais du drive ni celle du mail.
+    writeFileSync(
+      adminPath,
+      full
+        .split('\n')
+        .filter((l) => !/^NEWGATE_RELAY_DATABASE_URL_(DRIVE|MAIL)=/.test(l))
+        .join('\n'),
+    );
+    const before = snapshot(dir);
+    const result = run(dir, true);
+    expect(result.status, result.stderr).toBe(0);
+    const admin = envOf(adminPath);
+    expect(admin.NEWGATE_RELAY_DATABASE_URL_DRIVE).toBe(worker.NEWGATE_RELAY_DATABASE_URL_DRIVE);
+    expect(admin.NEWGATE_RELAY_DATABASE_URL_MAIL).toBe(worker.NEWGATE_RELAY_DATABASE_URL_MAIL);
+    const after = snapshot(dir);
+    for (const name of Object.keys(before).filter((n) => n !== 'newgate-admin.env')) {
+      expect(after[name], name).toEqual(before[name]);
+    }
+    expect(statSync(adminPath).mode & 0o777).toBe(0o600);
+    expect(result.stdout + result.stderr).not.toContain(admin.NEWGATE_PG_RELAY_PASSWORD_DRIVE);
     expect(run(dir, true).status).toBe(0);
     expect(snapshot(dir)).toEqual(after);
   });

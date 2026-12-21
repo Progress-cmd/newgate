@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { moduleRole, moduleSchema, relayRole } from './identifiers.ts';
+import { moduleRole, moduleSchema, relayRole, scanRole } from './identifiers.ts';
 import { tenantIsolationSql } from './rls.ts';
 import { assertRolePassword, scramVerifier } from './scram.ts';
 
@@ -21,13 +21,17 @@ export class UnsafeModuleRoleError extends Error {
  * Crée (ou remet en conformité) le schéma, le rôle de connexion et l'outbox d'un module.
  * - `ng_<module>` : DML sur son propre schéma (ni DDL, ni BYPASSRLS, ni autre schéma) ; sur l'outbox,
  *   seulement `insert`.
- * - `ngr_<module>` (relais) : lit et acquitte l'outbox du module, tous tenants confondus, et rien d'autre (D-31).
+ * - `ngr_<module>` (relais) : lit et acquitte l'outbox du module, tous tenants confondus, et rien d'autre (D-31),
+ *   plus les colonnes de la reprise espacée et de la file des échecs (D-91).
+ * - `ngw_<module>` (analyse, D-89), si `scanPassword` est donné : connexion et usage du schéma, **aucun** droit sur
+ *   les tables, les séquences, les routines ni l'outbox. Les droits par colonne viennent de la migration du module.
+ *   Sans mot de passe, le rôle n'est ni créé ni modifié (instances antérieures à D-89).
  * Idempotent. À exécuter avec newgate_owner (voir bootstrapDatabase), qui reste propriétaire du schéma.
  * Les mots de passe ne sont envoyés au serveur que sous forme de vérificateur SCRAM-SHA-256.
  */
 export async function provisionModule(
   owner: pg.Pool,
-  opts: { module: string; password: string; relayPassword: string },
+  opts: { module: string; password: string; relayPassword: string; scanPassword?: string },
 ): Promise<void> {
   const roleName = moduleRole(opts.module);
   const relayName = relayRole(opts.module);
@@ -38,16 +42,27 @@ export async function provisionModule(
   const outbox = `${schema}.outbox`;
   assertRolePassword(opts.password);
   assertRolePassword(opts.relayPassword);
+  const scanName = opts.scanPassword === undefined ? undefined : scanRole(opts.module);
+  if (opts.scanPassword !== undefined) assertRolePassword(opts.scanPassword);
   const client = await owner.connect();
   let broken = false;
   try {
     await client.query('begin');
     await upsertLoginRole(client, roleName, opts.password);
     await upsertLoginRole(client, relayName, opts.relayPassword);
+    if (scanName !== undefined && opts.scanPassword !== undefined) {
+      await upsertLoginRole(client, scanName, opts.scanPassword);
+    }
     await client.query(`create schema if not exists ${schema}`);
     await createOutbox(client, schemaName, relayName);
     await client.query(`revoke all on schema ${schema} from ${role}, ${relay}`);
     await client.query(`grant usage on schema ${schema} to ${role}, ${relay}`);
+    if (scanName !== undefined) {
+      // Rôle d'analyse : usage du schéma seulement. Les droits par colonne, en migration (tâche 6).
+      const scan = escapeIdentifier(scanName);
+      await client.query(`revoke all on schema ${schema} from ${scan}`);
+      await client.query(`grant usage on schema ${schema} to ${scan}`);
+    }
     await client.query(
       `grant select, insert, update, delete on all tables in schema ${schema} to ${role}`,
     );
@@ -64,11 +79,14 @@ export async function provisionModule(
     await client.query(
       `alter default privileges in schema ${schema} grant execute on routines to ${role}`,
     );
-    // Outbox : le module publie, le relais lit et acquitte.
+    // Outbox : le module publie (ni état de livraison, ni file des échecs), le relais lit, acquitte et
+    // gère la reprise (D-91).
     await client.query(`revoke all on ${outbox} from ${role}, ${relay}`);
-    await client.query(`grant insert on ${outbox} to ${role}`);
     await client.query(
-      `grant select, update (claimed_until, attempts), delete on ${outbox} to ${relay}`,
+      `grant insert (tenant_id, type, payload, available_at) on ${outbox} to ${role}`,
+    );
+    await client.query(
+      `grant select, update (claimed_until, attempts, available_at, failed_at, last_error), delete on ${outbox} to ${relay}`,
     );
     await client.query('commit');
   } catch (error) {
@@ -119,8 +137,22 @@ async function createOutbox(
        payload jsonb not null,
        created_at timestamptz not null default now(),
        claimed_until timestamptz,
-       attempts int not null default 0
+       attempts int not null default 0,
+       available_at timestamptz not null default now(),
+       failed_at timestamptz,
+       last_error text check (char_length(last_error) <= 128)
      )`,
+  );
+  // Outbox créée avant D-91 : colonnes ajoutées sans perdre un événement (livrable tout de suite).
+  await client.query(
+    `alter table ${outbox} add column if not exists available_at timestamptz not null default now()`,
+  );
+  await client.query(`alter table ${outbox} add column if not exists failed_at timestamptz`);
+  await client.query(
+    `alter table ${outbox} add column if not exists last_error text check (char_length(last_error) <= 128)`,
+  );
+  await client.query(
+    `create index if not exists outbox_available_idx on ${outbox} (available_at, id) where failed_at is null`,
   );
   const policies = await client.query<{ polname: string }>(
     `select polname from pg_policy where polrelid = $1::regclass`,

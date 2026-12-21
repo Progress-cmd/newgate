@@ -55,6 +55,8 @@ export interface ModuleTestDatabase {
 
 export const modulePassword = (module: string): string => `dev-test-${module}-password`;
 export const relayPassword = (module: string): string => `dev-test-relay-${module}-password`;
+/** Mot de passe de `ngw_<module>`, le rôle d'analyse (D-89). */
+export const scanPassword = (module: string): string => `dev-test-scan-${module}-password`;
 
 /** Bootstrappe une base de test, puis provisionne et migre chaque module, dans l'ordre donné. */
 export async function startModuleTestDatabase(opts: {
@@ -69,6 +71,7 @@ export async function startModuleTestDatabase(opts: {
         module,
         password: modulePassword(module),
         relayPassword: relayPassword(module),
+        scanPassword: scanPassword(module),
       });
       await migrateModule(env.owner, { module, migrationsDir });
     }

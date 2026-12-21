@@ -6,7 +6,15 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['**/dist/**', '**/fixtures/**', '**/node_modules/**', '.superpowers/**', '.turbo/**'],
+    ignores: [
+      '**/dist/**',
+      '**/fixtures/**',
+      '**/node_modules/**',
+      '.superpowers/**',
+      '.turbo/**',
+      // Scripts jetables des mesures de la tâche 2 de la 1.3 (docs/notes/clamav-pdfjs-1.3.md), hors de `pnpm check`.
+      'tools/spikes/**',
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,

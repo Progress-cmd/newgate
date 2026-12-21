@@ -40,9 +40,17 @@ export const dev = {
   },
 } as const;
 
-/** Mots de passe de développement des rôles d'un module (ng_<module> et ngr_<module>). */
-export function modulePasswords(module: string): { password: string; relayPassword: string } {
-  return { password: `dev-ng-${module}-password`, relayPassword: `dev-ngr-${module}-password` };
+/** Mots de passe de développement des rôles d'un module (ng_, ngr_ et ngw_<module>). */
+export function modulePasswords(module: string): {
+  password: string;
+  relayPassword: string;
+  scanPassword: string;
+} {
+  return {
+    password: `dev-ng-${module}-password`,
+    relayPassword: `dev-ngr-${module}-password`,
+    scanPassword: `dev-ngw-${module}-password`,
+  };
 }
 
 /** Émetteur OIDC du realm de développement (valeur exacte du claim `iss`). */
@@ -91,10 +99,12 @@ export function devAppEnv(): Record<string, string> {
     NEWGATE_OFFICE_WOPI_URL: 'http://127.0.0.1:3000',
   };
   for (const module of DEV_MODULES.filter((m) => !WITHOUT_DATABASE.includes(m))) {
-    const { password, relayPassword } = modulePasswords(module);
+    const { password, relayPassword, scanPassword } = modulePasswords(module);
     const key = module.toUpperCase();
     env[`NEWGATE_DATABASE_URL_${key}`] = postgresUrl(`ng_${module}`, password);
     env[`NEWGATE_RELAY_DATABASE_URL_${key}`] = postgresUrl(`ngr_${module}`, relayPassword);
+    // Rôle d'analyse du worker (D-89), lu par le gestionnaire d'analyse (tâche 5).
+    env[`NEWGATE_WORKER_DATABASE_URL_${key}`] = postgresUrl(`ngw_${module}`, scanPassword);
   }
   return env;
 }

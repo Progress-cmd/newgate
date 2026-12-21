@@ -178,6 +178,7 @@ describe('migrateModule', () => {
         module,
         password: 'dev-pw-0123456789',
         relayPassword: 'dev-relay-pw-0123456789',
+        scanPassword: 'dev-scan-pw-0123456789',
       });
       const dir = mkdtempSync(join(tmpdir(), 'ng-mig-'));
       try {
@@ -236,6 +237,51 @@ describe('migrateModule', () => {
         'inv_q',
         'create function f() returns int language sql as $f$ select 1 $f$; grant execute on function f() to ngr_inv_q',
         'privilege: ngr_inv_q EXECUTE inv_q.f',
+      ],
+      // Rôle d'analyse (D-89) : rien tant que la migration du module ne l'accorde pas (tâche 6).
+      ['inv_r', 'grant select on notes to ngw_inv_r', 'privilege: ngw_inv_r SELECT inv_r.notes'],
+      [
+        'inv_s',
+        'grant select (body) on notes to ngw_inv_s',
+        'privilege: ngw_inv_s SELECT inv_s.notes.body',
+      ],
+      ['inv_t', 'grant select on outbox to ngw_inv_t', 'privilege: ngw_inv_t SELECT inv_t.outbox'],
+      [
+        'inv_u',
+        'grant usage on schema mig_a to ngw_inv_u',
+        'privilege: ngw_inv_u USAGE schema mig_a',
+      ],
+      [
+        'inv_v',
+        'create function f() returns int language sql as $f$ select 1 $f$; grant execute on function f() to ngw_inv_v',
+        'privilege: ngw_inv_v EXECUTE inv_v.f',
+      ],
+      ['inv_w', 'grant ngw_inv_w to newgate_backup', 'role-membership: ngw_inv_w → newgate_backup'],
+      [
+        'inv_x',
+        'grant create on schema inv_x to ngw_inv_x',
+        'privilege: ngw_inv_x CREATE schema inv_x',
+      ],
+      // File des échecs (D-91) : ni le module ni le relais ne touchent plus que leurs colonnes.
+      [
+        'inv_y',
+        'grant update (failed_at) on outbox to ng_inv_y',
+        'privilege: ng_inv_y UPDATE inv_y.outbox.failed_at',
+      ],
+      [
+        'inv_z',
+        'grant update (type) on outbox to ngr_inv_z',
+        'privilege: ngr_inv_z UPDATE inv_z.outbox.type',
+      ],
+      [
+        'inv_aa',
+        'grant insert (failed_at) on outbox to ng_inv_aa',
+        'privilege: ng_inv_aa INSERT inv_aa.outbox.failed_at',
+      ],
+      [
+        'inv_ab',
+        'grant insert on outbox to ng_inv_ab',
+        'privilege: ng_inv_ab INSERT inv_ab.outbox',
       ],
     ])('refuses dynamic SQL that breaks isolation (%s)', async (module, sql, violation) => {
       const error = await migrateSql(module, tenantTable(module) + dynamic(sql));

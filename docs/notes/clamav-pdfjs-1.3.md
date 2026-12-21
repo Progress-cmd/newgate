@@ -1,0 +1,208 @@
+# Faits ClamAV et pdf.js (tâche 2 de la 1.3 et de la 1.7)
+
+Mesures faites le 2026-12-21, avant tout code, pour confirmer ou corriger D-88, D-89, D-94 et D-95. Les scripts jetables sont dans `tools/spikes/clamav/` et `tools/spikes/pdfjs/` (hors `pnpm check`) ; les fichiers de mesure, les signatures réelles et les corpus sont dans `infra/compose/.local/` (ignoré par git). Aucun fichier de test binaire ni EICAR en clair n'est dans le dépôt : EICAR est assemblé à l'exécution (`eicar.mjs`).
+
+Machine de mesure : Intel Core Ultra 7 155H, 14 Gio. `clamd` était limité à `--cpus 1 --memory 1536m`. **Le portable de D-81 (8 Gio) n'a pas été mesuré** : tout chiffre de débit ci-dessous est à reprendre sur l'instance (tâche 13).
+
+Versions : ClamAV 1.4.7 (LTS, support jusqu'au 2027-08-15 d'après endoflife.date ; clamav.net refuse les accès automatisés), signatures `daily` v28218, `main` v63, `bytecode` v339 (3 628 217 signatures chargées). pdf.js 5.7.284 (dernière 5.x) et 6.5.438 (dernière 6.x). Playwright 1.65.2 : Chromium, Firefox, WebKit.
+
+## Synthèse : ce qui change dans les décisions
+
+| Fait | Effet |
+|---|---|
+| F3 | **Un rechargement raté avec `ConcurrentDatabaseReload no` laisse `clamd` vivant mais sans moteur** : `PING` répond `PONG`, `INSTREAM` répond `ERROR`, et rien ne le répare sauf un redémarrage. La santé se fait par une analyse d'EICAR, jamais par `PING`, et un redémarrage doit être fait par l'unité de santé (Docker ne redémarre pas un conteneur `unhealthy`). D-88 précisée. |
+| F4 | Deux limites de `AlertExceedsMax` : un membre de ZIP plus gros que `MaxFileSize` est ignoré sans alerte ; un ZIP « zip64 en flux » n'est pas analysé du tout. Risque résiduel pour le modèle de menace (AV16). |
+| F11 | **64 Kio ne suffisent pas pour lire les dimensions d'un JPEG** : 3 photos de téléphone sur 32 ont leur SOF au-delà (jusqu'à 522 761 octets). D-89 corrigée : lecture par segments, bornée à 1 Mio. |
+| F12 | L'origine opaque tient sur les trois moteurs, **mesurée mais pas construite**. Conditions : CORS sur `/v/` et `/d`, requête préalable sans ticket, CSP à origines explicites (WebKit refuse `'self'` en origine opaque), directive CSP `sandbox` sur toute réponse de `/v/` (sinon une navigation directe garde l'origine réelle), `e.origin === 'null'` plus contrôle de `e.source`. D-94 précisée ; C1 reste ouverte jusqu'aux tâches 15 et 17. |
+| F8 | `useWasm: false` suffit (0 violation de CSP) mais coûte jusqu'à ×7 sur une page de JPEG 2000. D-95 confirmée avec cette réserve. |
+| F8 | Un PDF mal construit fait ouvrir jusqu'à 11 transferts simultanés : au-delà des 8 par utilisateur de D-51. Décidé : plafond d'aperçu dédié de 16 par utilisateur, décompté dans les 64 de l'instance (tâche 14). |
+| F9 | `freshclam` a besoin de TCP 443 plus DNS ; le chemin DNS dépend de l'hôte. D-88 précisée. |
+| F1, F10 | L'image officielle `1.4.7_base` suffit : pas de repli `newgate-clamav`. |
+
+## F1. L'image officielle tourne-t-elle sans root, en lecture seule, sans capacités ?
+
+**Oui, en remplaçant le point d'entrée.** `clamav/clamav:1.4.7_base` (Alpine, 41 Mo, sans signatures) tourne avec :
+
+```
+--user 100:101 --read-only --cap-drop ALL --security-opt no-new-privileges
+--entrypoint clamd  ...  --foreground
+-v <signatures>:/var/lib/clamav:ro  -v <volume>:/var/log/clamav  -v clamd.conf:/etc/clamav/clamd.conf:ro
+```
+
+sur un réseau `--internal` (aucune sortie, aucune résolution DNS). Le dossier temporaire est un volume nommé monté sur `/var/log/clamav` (créé avec le propriétaire `clamav` par recopie du dossier de l'image). L'hôte atteint l'IP du conteneur sur ce réseau.
+
+Points de friction constatés :
+
+- Le script d'entrée par défaut `/init` échoue sans root (`install -d /run/clamav`, `chown -R /var/lib/clamav`). Les variables `CLAMAV_NO_*` ne marchent qu'avec `/init-unprivileged` ; on les évite en lançant `clamd --foreground` directement.
+- `LogFile /dev/stdout` échoue (« Symbolic link loop ») : ne pas écrire de `LogFile`, avec `Foreground yes` `clamd` journalise sur la sortie standard.
+- La sonde de santé de l'image (`nc localhost 3310`) échoue : `localhost` résout en IPv6 d'abord et `clamd` n'écoute qu'en IPv4. Écrire une sonde qui analyse un EICAR (voir F3 : ni `PING`, ni lecture de `VERSION`).
+- `/init-unprivileged` attend indéfiniment `/tmp/clamd.sock` si `clamd` est mort alors que le conteneur paraît « Up ».
+
+Conclusion : pas de `newgate-clamav`. Preuves : `tools/spikes/clamav/clamd.conf`, commandes `docker run` ci-dessus.
+
+## F2. Mémoire de `clamd` et de `freshclam`
+
+Mesures lues dans le cgroup v2 (`memory.current`, `memory.stat` anon/file, `memory.peak` ; échantillonneur `tools/spikes/clamav/sample.sh`).
+
+| Situation | `clamd` |
+|---|---|
+| Au repos, signatures chargées | 941 Mio anonymes (946 Mio `current`), pic au chargement 958 Mio |
+| Analyse de 100 Mio | 959 Mio anonymes ; 100 Mio dans le dossier temporaire |
+| Analyse de 1 Gio | pic anonyme 1 042 Mio ; dossier temporaire 1 024 Mio |
+| ZIP de 946 Mo de binaires ELF | pic anonyme 1 119 Mio ; dossier temporaire 1 045 Mio |
+| Rechargement, `ConcurrentDatabaseReload no` | environ 28 s ; la mémoire tombe à 3 Mio puis remonte à 941 Mio (pas de doublement) ; `PING` et analyses attendent |
+| Rechargement, `ConcurrentDatabaseReload yes` | environ 10 s ; pic 1 970 Mio (doublement) ; analyses servies par l'ancienne base |
+
+- Le plafond de 1 536 Mio de D-88 tient avec environ 400 Mio de marge pour le pire cas mesuré (1 119 Mio anonymes). Avec `yes`, il faudrait environ 2 Gio.
+- Le cache de pages du fichier temporaire sature le cgroup pendant une grosse analyse : `memory.peak` y est égal à la limite et ne signifie rien ; c'est la mémoire **anonyme** qu'il faut surveiller. Il n'y a pas eu de OOM.
+- `freshclam` : démon au repos 10,5 Mio (pic 17 Mio) ; vérification sans mise à jour 9 Mio ; mise à jour avec `TestDatabases no` pic 120 Mio ; avec le réglage par défaut (`yes`) pic 704 Mio. Les lignes « Testing database » s'impriment quand même avec `no` (c'est une vérification de signature, pas un chargement).
+
+## F3. Que fait `clamd` si le rechargement échoue ?
+
+**Cela contredit l'hypothèse « garde l'ancienne base ou s'arrête ».** Essai : `daily.cvd` tronqué, puis `RELOAD`, avec `ConcurrentDatabaseReload no` (valeur de D-88).
+
+- Le journal dit « keeping the previous instance », mais le moteur est nul.
+- `clamd` reste vivant : `PING` → `PONG` ; `VERSION` → `ClamAV 1.4.7/4294967295/invalid timestam` ; `INSTREAM` → `Error writing to temporary file ERROR` ; mémoire environ 2 Mio.
+- Il **ne se rétablit pas** quand on remet le bon fichier, même avec `RELOAD` (« Invalid arguments, unable to load signature databases ») : seul un redémarrage répare.
+- Des fichiers temporaires restent dans le dossier temporaire quand le moteur est nul.
+- Avec `ConcurrentDatabaseReload yes` : l'ancien moteur est conservé et le rechargement suivant réussit.
+
+Conséquences pour D-88 : (1) la sonde de santé analyse un EICAR assemblé à l'exécution (pas de lecture du texte de `VERSION`) ; (2) la mise à jour atomique des signatures par `freshclam` doit rester la seule écriture (pas de fichier tronqué), et un `clamd` en échec est redémarré par l'unité systemd de santé (Docker et Compose ne redémarrent pas un conteneur `unhealthy`) ; (3) le dossier temporaire est vidé à chaque démarrage (déjà dans D-88). Le worker traite `ERROR` comme un échec à rejouer (D-91), jamais comme `clean` : c'est déjà le cas dans D-89.
+
+## F4. Noms de détection et limites de `AlertExceedsMax`
+
+Liste complète des 83 chaînes `Heuristics.*` extraites de `libclamav.so.12` (scratchpad `heur-names.txt`). Observés :
+
+| Cas | Nom renvoyé | Réglage |
+|---|---|---|
+| ZIP chiffré (ZipCrypto et AES) | `Heuristics.Encrypted.Zip` | `AlertEncryptedArchive yes` |
+| 7z chiffré (contenu ou en-têtes) | `Heuristics.Encrypted.7Zip` | idem |
+| RAR 4 et 5 chiffrés (noms clairs ou chiffrés ; fichiers publics de libarchive) | `Heuristics.Encrypted.RAR` | idem |
+| ZIP à entrées recouvrantes (`zbsm.zip`, bamsoftware.com) | `Heuristics.Zip.OverlappingFiles` | `HeuristicAlerts yes` |
+| 20 ZIP imbriqués | `Heuristics.Limits.Exceeded.MaxRecursion` | `MaxRecursion 16`, `AlertExceedsMax yes` |
+| 10 001 fichiers dans un ZIP | `Heuristics.Limits.Exceeded.MaxFiles` | `MaxFiles 10000` |
+| 4 entrées de 600 Mio de zéros | `Heuristics.Limits.Exceeded.MaxScanSize` | `MaxScanSize` abaissé à 100 Mio pour l'essai |
+| Délai dépassé (limite de 2 s pour l'essai) | `Heuristics.Limits.Exceeded.MaxScanTime` | `MaxScanTime` |
+| Fichier de premier niveau plus gros que la limite | `Heuristics.Limits.Exceeded.MaxFileSize` | `MaxFileSize` |
+| PDF chiffré (mot de passe d'ouverture) | `Heuristics.Encrypted.PDF` | **seulement** avec `AlertEncryptedDoc yes` ; propre avec `no` |
+| docx, xlsx, odt chiffrés ; PDF avec mot de passe propriétaire seul | aucune détection | `AlertEncryptedDoc` sans effet |
+| Macros VBA réelles (`SimpleMacro.docm` et `.xlsm`, Apache POI) | `Heuristics.OLE2.ContainsMacros.VBA` | avec `AlertOLE2Macros yes` ; `OK` avec `no` (D-88 garde `no`) |
+| Signature locale de test | `NewGate.Test.Marker.UNOFFICIAL` | suffixe `.UNOFFICIAL` à connaître pour la validation du nom |
+
+Autres noms de limites : `Heuristics.Limits.Exceeded.Email*` (EmailHeaderBytes, EmailHeaders, EmailLineFoldCnt, EmailMIMEArguments, EmailMIMEPartsPerMessage). Tous respectent `[A-Za-z0-9._:-]{1,128}` : la validation de D-89 les accepte.
+
+**Limites constatées (elles contredisent la prémisse « tout dépassement alerte »)** :
+
+1. Un membre de ZIP plus gros que `MaxFileSize` est **ignoré sans alerte** (le périmètre est tout contenu à signature ZIP, donc aussi les fichiers OOXML et ODF que Collabora ouvre) : un marqueur placé après 120 Mio de zéros dans un ZIP, avec `MaxFileSize 50M`, donne `OK` ; un ZIP à un membre de 1,1 Gio avec la limite de 1 Gio donne `OK` (mesuré une seconde fois après coup : 114 s, `stream: OK`).
+2. Un ZIP « zip64 en flux » (extra zip64 dans l'en-tête local plus descripteur de données de 64 bits, ce que produit `ZipFile.open(..., force_zip64=True)` de Python) **n'est pas analysé** : un marqueur dedans donne `OK`. `zip -fz` et `7z` produisent du zip64 détecté. Reproduction : `tools/spikes/clamav/zip64-stream.py`.
+
+Ce sont des contournements possibles pour qui sait construire le fichier. Ils ne touchent pas que les archives : docx, xlsx, pptx, docm, odt sont des ZIP, ouverts par Collabora, et `AlertOLE2Macros no` laisse passer leurs macros. Ils sont portés par le risque résiduel R12 de `docs/securite/antivirus-visionneuse.md` (propriétaire `securite`, échéance : avant le partage 1.8, signalement en amont à ClamAV) ; la règle « un contenu à signature ZIP n'est jamais partageable sur la seule foi de `clean` » est une question ouverte du cadrage de la 1.8 (`docs/plans/phase-1.md`).
+
+## F5. `INSTREAM`
+
+- Le dossier temporaire est celui de `TemporaryDirectory` ; il reçoit une copie du flux, taille 1:1.
+- Exactement 1 Gio (`StreamMaxLength 1024M`) : `OK`. 1 Gio plus 1 octet : réponse `INSTREAM size limit exceeded. ERROR`, connexion fermée (journal « Size limit reached »). Le worker n'envoie jamais plus de `NEWGATE_SCAN_MAX_BYTES` (D-89), donc cette réponse n'arrive que si la configuration diverge : l'adaptateur la traite comme un échec.
+- Flux interrompu sans terminateur : après 120 s (`ReadTimeout`), `COMMAND READ TIMED OUT`, fichier temporaire nettoyé.
+- Connexion inactive : 30,5 s (`CommandReadTimeout 30`), `COMMAND READ TIMED OUT`.
+- Client qui coupe en cours de flux : fichier temporaire nettoyé.
+- Deux flux bloqués (`MaxThreads 2`) n'empêchent ni une analyse neuve ni `PING`.
+- Client lent (arrêt de 3 s) : sans effet.
+
+Le délai de lecture du client NewGate doit rester inférieur à 120 s entre deux morceaux (le worker lit S3 en flux, donc il envoie en continu).
+
+## F6. Débit (1 cœur)
+
+| Contenu | Débit |
+|---|---|
+| 100 Mio aléatoires | 5,7 s (17,5 Mio/s) |
+| 1 Gio aléatoire | 58 s (17,6 Mio/s) |
+| PNG, JPG, TTF (petits échantillons, surcoût par fichier) | 5 à 8 Mio/s |
+| ZIP « stocké » de bibliothèques ELF, 100 Mio | 65 s |
+| ZIP « stocké » de bibliothèques ELF, 946 Mo | 126 s (7,2 Mio/s) |
+| Nouvelle analyse d'un contenu identique | 170 à 200 Mio/s (cache des résultats par empreinte) |
+
+« 100 Mio en moins de 30 s » tient pour un contenu ordinaire, pas pour une archive d'exécutables (65 s). `MaxScanTime` de 5 min est atteignable sur un portable plus lent. Seuil proposé pour la répétition et la mise en service : au moins 5 Mio/s par cœur sur des documents bureautiques ; à remesurer sur l'instance de D-81. Les contenus aléatoires (1 Gio) tiennent dans 60 s, donc le bail de 15 min de D-89 couvre le pire cas à 1 Gio même à un tiers de ce débit.
+
+## F7. Faux positifs
+
+Signatures officielles, `HeuristicAlerts yes`, `AlertOLE2Macros no`, `AlertEncryptedDoc no` :
+
+- `tools/compat` : 40 fichiers suivis, **0 détection**.
+- Les 771 fichiers suivis du dépôt (hors `graphify-out`, PNG et polices WOFF) : **0 détection**.
+- docx, xlsx, odt, PDF et ZIP de test générés (LibreOffice, Python) : `OK`, hormis les détections voulues du tableau F4.
+
+À poursuivre sur l'instance réelle (D-96) : le corpus personnel de Francis, que cette tâche ne peut pas utiliser.
+
+## F8. pdf.js dans la page de visionneuse
+
+Page minimale écrite pour la mesure (`PDFViewer`, `EventBus`, `PDFLinkService`), CSP de départ de D-95, 20 PDF du corpus de test de pdf.js (JPX, ICC, CJK non incorporé, XFA, JavaScript, pièces jointes, formulaires…) plus des PDF propres, sur Chromium, Firefox et WebKit, en iframe d'origine commune et en iframe sans `allow-same-origin`.
+
+- **0 violation de CSP, tous les PDF s'affichent** (taux d'encre cohérents d'un moteur à l'autre). Première page : médiane environ 250 ms (Chromium), 390 ms (Firefox), 300 à 370 ms (WebKit). Un PDF à mot de passe s'ouvre avec le rappel `onPassword` sur les trois moteurs.
+- `useWasm: false` : JPX et profils ICC s'affichent de façon identique. pdf.js essaie quand même de compiler les fonctions PostScript en wasm (« Failed to compile PostScript function to wasm, falling back to JS »), sans effet. Coût sur `perf_codecs_jpx.pdf` : première page 4,8 s (Chromium), 4,2 s (WebKit), 2,2 à 2,6 s (Firefox), contre 0,62 s et 0,9 s avec `useWasm: true` plus `'wasm-unsafe-eval'`. Le repli suffit ; D-95 garde `useWasm: false`, avec la réserve que les PDF riches en JPEG 2000 s'ouvrent plus lentement.
+- Avec `useWasm: true` et sans `'wasm-unsafe-eval'` : la compilation échoue et pdf.js retombe proprement sur le JavaScript.
+- pdf.js 6.5.438 : mêmes essais sur 8 PDF, Chromium et Firefox, deux variantes : tout passe, 0 violation. Le correctif de CVE-2024-4367 est dans les deux lignes ; licence Apache-2.0 des deux.
+- **PDF de 50 Mio, débit limité à 2 Mio/s par requête.**
+  - Disposition pathologique (dictionnaire de page après chaque image de 1 Mio) : le document ne s'ouvre qu'après avoir lu presque tout (première page 5,2 s, dernier octet 5,8 s) ; 51 requêtes GET dont 50 à plage ; **7 transferts simultanés au plus sur Chromium, 11 sur Firefox et WebKit** (au-delà des 8 par utilisateur de D-51). `rangeChunkSize` de 4 Mio : 13 à 14 GET mais toujours 7 à 11 simultanés et première page plus lente (7,3 s) ; `disableAutoFetch` n'aide pas ici. Sans limitation de débit : 5 à 6 simultanés.
+  - Disposition réaliste (index groupé) : 3 à 5 GET (un complet et des plages), 3 simultanés au plus, première page en 1,2 s (Chromium) et 1,5 s (Firefox, WebKit) avant la fin du chargement.
+- `Sec-Fetch-Dest` vaut toujours `empty` pour les requêtes de la page, et il n'y a pas de `Referer` : aucune requête n'est refusée par la règle de D-94. Le ticket est retiré du fragment par `history.replaceState` ; la page refuse de fonctionner hors d'un cadre.
+
+Conséquence, décidée : `GET /d` a son propre plafond d'aperçu, 16 requêtes simultanées par utilisateur (11 mesurées au pire), décompté dans les 64 transferts de l'instance de D-51 et hors des 8 par utilisateur ; sans cela un PDF mal construit se bloque lui-même. Posé par la tâche 14.
+
+## F9. Chemin réseau de `freshclam`
+
+- Il lui faut HTTPS (TCP 443) vers `database.clamav.net` (CDN, pas d'adresse fixe) et DNS : enregistrement A du miroir, et TXT `current.cvd.clamav.net` (`DNSDatabaseInfo`). `DNSDatabaseInfo` est un nom de domaine, pas un booléen : `no` donne « Can't query no » et un repli sur HTTP ; garder la valeur par défaut.
+- Dans un réseau Docker ordinaire, la résolution passe par le résolveur intégré (127.0.0.11). Avec `--dns <ip>`, les requêtes montantes partent de l'adresse propre du conteneur (donc soumises au filtrage FORWARD de l'hôte). Sur cette machine (`resolv.conf` en 127.0.0.53, vu comme `ExtServers: [host(127.0.0.53)]`) elles partent de l'espace réseau de l'hôte, hors des règles du pont.
+- Dans un réseau `--internal` : aucune résolution du tout.
+- `scan-out` doit donc admettre TCP 443 plus, selon l'hôte, rien pour le DNS (résolveur local en bouclage) ou UDP et TCP 53 vers l'unique résolveur amont. **Le résolveur de l'hôte de D-81 n'est pas établi** : à vérifier à la mise en service (`resolv.conf` de l'hôte). Le résolveur Unbound de `mail-out` n'est pas nécessaire.
+
+## F10. Variante d'image
+
+La variante `_base` existe pour la branche LTS : `1.4.7_base`, `1.4_base`, et `_base-debian13-slim`. À utiliser, épinglée par l'empreinte de l'index OCI :
+
+```
+clamav/clamav:1.4.7_base@sha256:6a9f4d117ac4a9714276effa0ef72e9569c70960c3c97a290d891832f02685c7
+```
+
+D'autres étiquettes existent (1.5.5 stable, 1.0.9) ; la 1.4 reste la LTS retenue.
+
+## F11. Position de la fin du SOF dans les JPEG de téléphone
+
+32 photos publiques de téléphones (jeux drewnoakes/metadata-extractor-images : iPhone 4 à 6+, Pixel 2, Galaxy S à S8 et Note, HTC, LG G3, Moto G, OnePlus 8, Lumia, Xperia, Nexus 4, Oppo, BlackBerry, carte de profondeur Android). Script : `tools/spikes/clamav/jpeg-sof.mjs`.
+
+**3 fichiers sur 32 (9,4 %) ont la fin du SOF au-delà de 64 Kio** : LG G3 (64 680), Moto G (151 397), OnePlus 8 (169 804) ; la carte de profondeur Android est à 522 761. Beaucoup d'autres tombent entre 40 et 64 Kio (Nexus 4 54 056, Galaxy S II 52 613, Note 8 51 186). Cause : segments APP1 (Exif et miniature) et APP2 (profil ICC, MPF) volumineux.
+
+**Cela contredit D-89** (« garder les 64 premiers Kio »). Correction : analyser les segments JPEG au fil du flux, en sautant les longueurs déclarées, jusqu'au premier SOF, avec une borne de 1 Mio ; les 32 fichiers sont atteints dans cette borne. Dimensions inconnues (borne dépassée ou JPEG mal formé) : pas d'aperçu, jamais d'estimation. Le tampon retenu au passage reste de 64 Kio pour les autres formats (PNG, GIF, WebP, AVIF, PDF : octets de signature et en-tête).
+
+## F12. Visionneuse en origine opaque
+
+**Tient sur Chromium, Firefox et WebKit.** `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` (sans `allow-same-origin`) donne `self.origin === 'null'` et `Sec-Fetch-Site: cross-site`, même rendu et mêmes performances que la variante d'origine commune. Conditions établies :
+
+- Un vrai `Worker` est bloqué : pdf.js utilise son faux worker (fil principal) sur les trois moteurs. Avec `isEvalSupported: false` c'est sans effet de sécurité supplémentaire, et le document ne s'exécute toujours pas.
+- Les fichiers de `/v/` (scripts de module) et `/d` doivent répondre avec CORS (`Access-Control-Allow-Origin: *`) ; `/d` autorise les en-têtes `authorization` et `range`. La requête préalable `OPTIONS` ne porte **pas** le ticket : elle est répondue sans ticket (`Access-Control-Max-Age: 600`). Chromium envoie un `OPTIONS` par `GET` (51 sur 51 sur le gros PDF) ; Firefox et WebKit un seul au total.
+- WebKit refuse `'self'` dans la CSP d'un document d'origine opaque : la CSP doit nommer les origines. Variante testée, qui passe sur les trois moteurs (`<origine>` = l'origine de contenu ; passé au banc par `--csp`, texte dans `tools/spikes/pdfjs/csp-explicit.txt`) :
+
+```
+default-src 'none'; script-src <origine>/v/; worker-src <origine>/v/;
+connect-src <origine>/d <origine>/v/; img-src <origine>/v/ blob: data:;
+style-src <origine>/v/; font-src <origine>/v/; frame-ancestors <appli>;
+base-uri 'none'; form-action 'none'; object-src 'none'
+```
+
+- L'appli lit les messages avec `e.origin === 'null'` (origine opaque) et le contrôle `e.source === iframe.contentWindow`.
+- Sur `/d` le ticket reste en en-tête `Authorization` ; pas de cookie.
+
+Navigation directe : sans la directive `sandbox` dans l'en-tête CSP, un onglet ouvert sur `https://<contenu>/v/` s'exécute avec l'origine réelle de l'hôte de contenu (mesuré le 2026-12-21 avec `tools/spikes/pdfjs/toplevel.mjs` : `http://localhost:…` sur Chromium, Firefox et WebKit) ; avec `sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox`, `self.origin` vaut `null` sur les trois. La directive ajoutée à la CSP de départ ne produit aucune violation et ne change ni le rendu ni les temps (pdf.js 5.7.284, trois moteurs, PDF et images, variante opaque).
+
+On retient donc l'origine opaque, **mesurée mais pas construite** : V1 et C1 restent ouverts jusqu'aux tâches 15 et 17 (C1 satisfaite quand elles l'ont prouvé). Résidu non mesuré : dans Chrome, l'appli et la visionneuse restent sous le même site, donc dans le même processus (AV47, AV62) : l'origine opaque protège les jetons, pas l'isolation de processus. Un domaine séparé reste prescrit en SaaS (D-77).
+
+## F13. En-tête `Authorization` et images
+
+- `getDocument({ url, httpHeaders: { Authorization } })` envoie l'en-tête sur la requête complète **et sur chaque requête à plage**, sur les trois moteurs (0 GET sans en-tête sur plus de 124 essais ; 51 sur 51 pour le gros PDF).
+- Images par `fetch` puis `blob:` dans un `<img>` : l'orientation EXIF (6) est respectée (taille naturelle 200×400, marqueur déplacé), PNG et WebP s'affichent, un GIF animé reste animé (3 couleurs distinctes sur 6 captures, trois moteurs). AVIF n'a pas pu être essayé (l'outil de génération n'en écrit pas). En origine opaque les images marchent aussi (`blob:null`), sauf sur WebKit avec une CSP en `'self'` (voir F12).
+
+## Ce qui n'a pas pu être établi
+
+- Débit et mémoire sur le portable de D-81 (8 Gio) et son résolveur DNS (F6, F9).
+- AVIF dans la visionneuse (F13).
+- Exécution du binaire `rar` de rarlab (refusé par le contrôle d'exécution) et `msoffcrypto-tool` par pip (refusé) : les cas RAR viennent des fichiers publics de libarchive, les cas Office chiffrés de LibreOffice.
+- WebKit demandait cinq bibliothèques système absentes (libevent, libavif, libmanette, libgav1, libhidapi) : elles ont été prises dans les paquets Ubuntu officiels et posées dans une copie privée de l'archive Playwright (le cache partagé n'a pas été modifié). L'essai WebKit en CI aura besoin de `playwright install --with-deps webkit`.

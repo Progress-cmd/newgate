@@ -28,6 +28,8 @@ export const SECRET_FILES = {
       `NEWGATE_PG_PASSWORD_${upper(m)}`,
       `NEWGATE_PG_RELAY_PASSWORD_${upper(m)}`,
     ]),
+    // admin events failed (D-91) : rôle relais ngr_<module>, même valeur que celle du worker.
+    ...MODULES.map((m) => `NEWGATE_RELAY_DATABASE_URL_${upper(m)}`),
     'NEWGATE_DATABASE_URL_TENANCY',
     // admin mail-addresses (D-74).
     'NEWGATE_DATABASE_URL_IDENTITY',
@@ -96,24 +98,37 @@ add_office() (
     exit 1
   fi
   TMP=$(mktemp -d "$DIR/.newgate-office.XXXXXX")
-  trap 'rm -f "$TMP/admin.env" "$TMP/key.pem"; rmdir "$TMP"' EXIT
+  trap 'rm -f "$TMP/admin.env" "$TMP/extra.env" "$TMP/key.pem"; rmdir "$TMP"' EXIT
   trap 'exit 1' HUP INT TERM
 
-  # core admin office revoke : même mot de passe que core, déjà dans ce fichier.
-  if ! grep -q '^NEWGATE_DATABASE_URL_DRIVE=.' "$ADMIN"; then
-    PW=$(sed -n 's/^NEWGATE_PG_PASSWORD_DRIVE=//p' "$ADMIN")
-    case "$PW" in
-      '' | *[!A-Za-z0-9]*)
-        echo "secrets.sh : NEWGATE_PG_PASSWORD_DRIVE absente ou de forme inattendue dans $ADMIN" >&2
-        exit 1
-        ;;
-    esac
+  # Lignes à ajouter au fichier d'admin : une par URL manquante, mot de passe repris de ce même fichier.
+  # core admin office revoke : même mot de passe que core. admin events failed (D-91) : même rôle
+  # relais que le worker.
+  EXTRA="$TMP/extra.env"
+  : >"$EXTRA"
+  need() { # clé, rôle, clé du mot de passe
+    if ! grep -q "^$1=." "$ADMIN"; then
+      PW=$(sed -n "s/^$3=//p" "$ADMIN")
+      case "$PW" in
+        '' | *[!A-Za-z0-9]*)
+          echo "secrets.sh : $3 absente ou de forme inattendue dans $ADMIN" >&2
+          exit 1
+          ;;
+      esac
+      echo "$1=postgres://$2:$PW@${internalHost('postgres')}:5432/newgate" >>"$EXTRA"
+      ADDED="$ADDED $1"
+    fi
+  }
+  ADDED=
+  need NEWGATE_DATABASE_URL_DRIVE ng_drive NEWGATE_PG_PASSWORD_DRIVE
+${MODULES.map((m) => `  need NEWGATE_RELAY_DATABASE_URL_${upper(m)} ngr_${m} NEWGATE_PG_RELAY_PASSWORD_${upper(m)}`).join('\n')}
+  if [ -n "$ADDED" ]; then
     # cp -p garde le mode et le propriétaire.
     cp -p "$ADMIN" "$TMP/admin.env"
     [ -z "$(tail -c 1 "$TMP/admin.env")" ] || echo >>"$TMP/admin.env"
-    echo "NEWGATE_DATABASE_URL_DRIVE=${url('ng_drive', '$PW')}" >>"$TMP/admin.env"
+    cat "$EXTRA" >>"$TMP/admin.env"
     mv "$TMP/admin.env" "$ADMIN"
-    echo "secrets.sh : NEWGATE_DATABASE_URL_DRIVE ajoutée à $ADMIN"
+    for k in $ADDED; do echo "secrets.sh : $k ajoutée à $ADMIN"; done
   fi
 
   if [ ! -e "$KEY" ]; then
@@ -257,6 +272,7 @@ NEWGATE_PG_BACKUP_URL=${url('newgate_backup', '$PG_BACKUP')}
 NEWGATE_PG_KEYCLOAK_PASSWORD=$PG_KEYCLOAK
 NEWGATE_PG_STALWART_PASSWORD=$PG_STALWART
 ${lines((_m, M) => `NEWGATE_PG_PASSWORD_${M}=$PW_${M}\nNEWGATE_PG_RELAY_PASSWORD_${M}=$RELAY_${M}`)}
+${lines((m, M) => `NEWGATE_RELAY_DATABASE_URL_${M}=${url(`ngr_${m}`, `$RELAY_${M}`)}`)}
 NEWGATE_DATABASE_URL_TENANCY=${url('ng_tenancy', '$PW_TENANCY')}
 NEWGATE_DATABASE_URL_IDENTITY=${url('ng_identity', '$PW_IDENTITY')}
 NEWGATE_DATABASE_URL_MAIL=${url('ng_mail', '$PW_MAIL')}
