@@ -4,6 +4,24 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-21 — Session 25 : PR B de l'antivirus (faits, outbox différée, effacement à 48 h)
+
+**Fait**
+- D-97 : Claude ouvre les PR avec `gh` et active leur fusion automatique quand la CI est verte ; jamais `--admin`, jamais de push sur `main` ; une PR qui change une décision acceptée est montrée à Francis avant fusion.
+- Tâche 2 : faits ClamAV et pdf.js mesurés (`docs/notes/clamav-pdfjs-1.3.md`) ; D-88, D-89, D-94 et D-95 précisées (image officielle sans root, sonde EICAR au lieu de `PING`, segments JPEG jusqu'à 1 Mio, visionneuse en origine opaque, pdf.js sans WASM).
+- Tâche 3 (D-91) : événements différés (`available_at`), reprise espacée de 1 à 60 min, file des échecs à la 10e tentative, y compris pour un bail expiré sans erreur captée ; voies du worker ; rôle `ngw_<module>` sans droit ; INSERT de `ng_` sur l'outbox limité à quatre colonnes.
+- Tâche 4 (D-92) : tout effacement de contenu attend 48 h, quota rendu tout de suite ; `core admin events failed list|retry|discard`, avec les URL du relais ajoutées à `newgate-admin.env`.
+- Relecture finale (`securite`) : rien de critique ; CLAUDE.md corrigé (cinq tâches requises, `mail` surveillée à la main) ; délai réel avant la file des échecs : environ 4 h.
+
+**Appris**
+- Un gestionnaire qui plante ou dépasse son bail n'alimentait jamais la file des échecs : il faut balayer les baux expirés.
+- Sans statistiques fraîches, la suppression récursive de `drive.nodes` devient quadratique (test des 70 000 fichiers) ; à surveiller en production.
+- Sous la charge de tous les paquets en parallèle, `editor-page.test.tsx` (web) et le test des 70 000 fichiers (drive) dépassent leur délai ; seuls, ils passent.
+
+**Reste**
+- Francis : valider les précisions de D-88, D-89, D-94 et D-95 avant la fusion de la PR B ; rendre `mail` requise et cocher « à jour avec `main` » dans la règle de `main`.
+- PR C à E du plan ; mineurs reportés dans le registre (index du tri de `claim`, liste blanche `ngw_` en tâche 6, `ngw_` par module et noms à figer avant la tâche 12, alerte sur la file des échecs en tâches 12-13).
+
 ## 2026-12-21 — Session 24 : conception de l'antivirus et de la visionneuse
 
 **Fait**
