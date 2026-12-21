@@ -1,4 +1,4 @@
-// pnpm test:antivirus:corpus : faux positifs des signatures officielles sur `tools/compat` (D-96).
+// pnpm test:antivirus:corpus : faux positifs des signatures officielles sur `CORPUS_ROOTS` (D-96).
 // Sur le poste seulement, jamais en CI (miroir limité et bloquant) : les signatures viennent de
 // `pnpm dev:clamav:signatures`. Échoue sur toute réponse autre que `OK` (détection, alerte heuristique, erreur).
 import { execFileSync } from 'node:child_process';
@@ -14,9 +14,15 @@ export interface Detection {
   reply: string;
 }
 
-/** Les fichiers suivis par Git sous `tools/compat`, chemins relatifs à la racine. */
+/**
+ * Dossiers du corpus : `tools/compat` (formats d'échange, PDF sain) et les modèles Office du drive
+ * (docx, xlsx, pptx, odt, ods, odp), analysés sur place sans les dupliquer.
+ */
+export const CORPUS_ROOTS = ['tools/compat/', 'modules/drive/src/office/templates/'] as const;
+
+/** Les fichiers suivis par Git sous les dossiers du corpus, chemins relatifs à la racine. */
 export function corpusFiles(): string[] {
-  const out = execFileSync('git', ['ls-files', '-z', 'tools/compat'], {
+  const out = execFileSync('git', ['ls-files', '-z', ...CORPUS_ROOTS], {
     cwd: ROOT,
     encoding: 'utf8',
   });

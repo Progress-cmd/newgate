@@ -126,6 +126,16 @@ describe('clamd in the dev stack', () => {
   });
 });
 
+describe('parseClamdConf', () => {
+  it('reads settings and skips comments and blank lines', () => {
+    expect(parseClamdConf('# c\n\nFoo bar baz\n  Qux 1  \n')).toEqual({ Foo: 'bar baz', Qux: '1' });
+  });
+
+  it('refuses a line without a value instead of truncating its key', () => {
+    expect(() => parseClamdConf('Foreground yes\nTCPSocke\n')).toThrow(/TCPSocke/);
+  });
+});
+
 describe('freshclamDockerArgs (poste seulement, D-96)', () => {
   const args = freshclamDockerArgs({ uid: 1000, gid: 1000 });
 

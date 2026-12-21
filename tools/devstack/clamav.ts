@@ -34,6 +34,7 @@ export function parseClamdConf(text: string): Record<string, string> {
     const trimmed = line.trim();
     if (trimmed === '' || trimmed.startsWith('#')) continue;
     const space = trimmed.indexOf(' ');
+    if (space === -1) throw new Error(`clamd.conf : réglage sans valeur : ${trimmed}`);
     settings[trimmed.slice(0, space)] = trimmed.slice(space + 1).trim();
   }
   return settings;

@@ -2,6 +2,7 @@ import { deflateRawSync, crc32 } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getContainerRuntimeClient } from 'testcontainers';
 import {
+  CLAMD_TEMP_DIR,
   clamdIsHealthy,
   MARKER_BYTES,
   scanBuffer,
@@ -132,12 +133,36 @@ describe('clamd with the test signatures (D-96)', () => {
 
     const uid = await clamd.container.exec(['id', '-u']);
     expect(uid.output.trim()).toBe('100');
-    const write = await clamd.container.exec(['sh', '-c', 'touch /etc/probe']);
-    expect(write.exitCode).not.toBe(0);
+    // Un dossier que l'utilisateur 100 possède (le dossier temporaire) accepte l'écriture ; le même
+    // utilisateur n'écrit pas dans le dossier des signatures, ni à la racine : racine et signatures en lecture seule.
+    const owned = await clamd.container.exec(['sh', '-c', `touch ${CLAMD_TEMP_DIR}/probe`]);
+    expect(owned.exitCode).toBe(0);
+    const signatures = await clamd.container.exec(['sh', '-c', 'touch /var/lib/clamav/probe']);
+    expect(signatures.exitCode).not.toBe(0);
+    expect(signatures.output).toMatch(/read-only file system/i);
+    const root = await clamd.container.exec(['sh', '-c', 'touch /tmp/probe']);
+    expect(root.exitCode).not.toBe(0);
+    expect(root.output).toMatch(/read-only file system/i);
+
+    // `nc` existe et marche (il joint clamd lui-même), mais rien ne sort : « unreachable » et non un délai.
+    const self = await clamd.container.exec(['nc', '-z', '-w', '3', '127.0.0.1', '3310']);
+    expect(self.exitCode).toBe(0);
     for (const target of ['1.1.1.1:443', '9.9.9.9:53']) {
       const [host, port] = target.split(':');
-      const reach = await clamd.container.exec(['nc', '-w', '3', host ?? '', port ?? '']);
+      const reach = await clamd.container.exec(['nc', '-z', '-w', '3', host ?? '', port ?? '']);
       expect(reach.exitCode).not.toBe(0);
     }
+    // `nc` de busybox ne dit rien ; `wget` donne la cause : pas de route, et non un délai dépassé.
+    const wget = await clamd.container.exec([
+      'wget',
+      '-T',
+      '3',
+      '-q',
+      '-O',
+      '-',
+      'http://1.1.1.1/',
+    ]);
+    expect(wget.exitCode).not.toBe(0);
+    expect(wget.output).toMatch(/Network unreachable/i);
   });
 });

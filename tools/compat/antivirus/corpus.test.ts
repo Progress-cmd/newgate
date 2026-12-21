@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { corpusFiles, scanCorpus } from './corpus.ts';
+import { CORPUS_ROOTS, corpusFiles, scanCorpus } from './corpus.ts';
 
 describe('scanCorpus', () => {
   const files = ['a.docx', 'b.pdf', 'c.zip'];
@@ -28,10 +28,17 @@ describe('scanCorpus', () => {
 });
 
 describe('corpusFiles', () => {
-  it('lists the tracked files of tools/compat, with the antivirus ones', () => {
+  it('lists the tracked files of the corpus roots, with the antivirus ones', () => {
     const files = corpusFiles();
     expect(files.length).toBeGreaterThan(10);
-    expect(files.every((f) => f.startsWith('tools/compat/'))).toBe(true);
+    expect(files.every((f) => CORPUS_ROOTS.some((root) => f.startsWith(root)))).toBe(true);
     expect(files).toContain('tools/compat/antivirus/make-archives.py');
   });
+
+  it.each(['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'pdf'])(
+    'covers at least one .%s document',
+    (extension) => {
+      expect(corpusFiles().some((f) => f.endsWith(`.${extension}`))).toBe(true);
+    },
+  );
 });
