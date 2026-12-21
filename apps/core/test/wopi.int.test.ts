@@ -544,7 +544,7 @@ describe('analysis status of the edited content (D-90)', () => {
     }
   });
 
-  it('checks the content served, not the file: an infected content replaced by a clean version is served again', async () => {
+  it('serves the content again once it is found clean', async () => {
     const file = await open();
     await setScan(file.nodeId, 'infected');
     expect((await wopi(file, GET)).statusCode).toBe(404);

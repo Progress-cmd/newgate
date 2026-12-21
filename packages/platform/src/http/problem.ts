@@ -30,6 +30,8 @@ export class ProblemError extends Error {
   readonly title: string;
   readonly detail: string | undefined;
   readonly headers: Readonly<Record<string, string>>;
+  /** Membres d'extension (RFC 9457 §3.2), au premier niveau du corps ; jamais un membre standard. */
+  readonly extensions: Readonly<Record<string, string>>;
 
   constructor(opts: {
     status: number;
@@ -37,6 +39,7 @@ export class ProblemError extends Error {
     title: string;
     detail?: string;
     headers?: Record<string, string>;
+    extensions?: Readonly<Record<string, string>>;
   }) {
     super(opts.title);
     this.name = 'ProblemError';
@@ -45,8 +48,20 @@ export class ProblemError extends Error {
     this.title = opts.title;
     this.detail = opts.detail;
     this.headers = opts.headers ?? {};
+    this.extensions = opts.extensions ?? {};
   }
 }
+
+/** Membres que le serveur écrit lui-même : une extension ne les remplace jamais. */
+const RESERVED_MEMBERS = new Set([
+  'type',
+  'title',
+  'status',
+  'detail',
+  'instance',
+  'errors',
+  'requestId',
+]);
 
 interface Problem {
   status: number;
@@ -54,6 +69,7 @@ interface Problem {
   title: string;
   detail?: string | undefined;
   errors?: readonly { path: string; code: string }[];
+  extensions?: Readonly<Record<string, string>>;
 }
 
 /** Erreurs de protocole (statut < 500) levées par Fastify lui-même : titre générique, jamais le message. */
@@ -72,7 +88,11 @@ function send(
   problem: Problem,
   headers: Readonly<Record<string, string>> = {},
 ): FastifyReply {
+  const extensions = Object.entries(problem.extensions ?? {}).filter(
+    ([name]) => !RESERVED_MEMBERS.has(name),
+  );
   const body = {
+    ...Object.fromEntries(extensions),
     type: `/problems/${problem.slug}`,
     title: problem.title,
     status: problem.status,

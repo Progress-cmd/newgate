@@ -485,6 +485,13 @@ export function createOfficeModule(
       // 1. Verrou, jeton et quota ; réserve et numéro d'ordre, sous le verrou de l'arbre.
       const started = await mutate(id, [s.nodeId], async (tx) => {
         const node = await writableFile(tx, s);
+        // Avant le verrou : un contenu devenu infecté répond 404, quel que soit le verrou (D-90).
+        await requireServable(
+          tx,
+          { blobId: (await contentOf(tx, node.nodeId)).blobId, fileOwnerId: node.ownerId },
+          s.userId,
+          'edit',
+        );
         const refused = lockConflict(
           await editing.liveLock(tx, node.nodeId),
           lockId,
@@ -492,13 +499,6 @@ export function createOfficeModule(
         );
         if (refused !== null) return refused;
         await liveToken(tx, s);
-        // Un contenu devenu infecté ne reçoit plus d'enregistrement : 404, comme `GetFile` (D-90).
-        await requireServable(
-          tx,
-          { blobId: (await contentOf(tx, node.nodeId)).blobId, fileOwnerId: node.ownerId },
-          s.userId,
-          'edit',
-        );
         // Le format a été vérifié à l'ouverture : le fichier a pu être renommé depuis.
         const zip = formats.get(extensionOf(node.name))?.zip ?? true;
         // Un contenu vide n'est jamais une archive ZIP : il n'est admis que pour un format qui n'en

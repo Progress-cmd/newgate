@@ -55,13 +55,13 @@ export function toProblem(error: unknown): unknown {
       case 'file-infected':
         return problem(409, 'file-infected', 'Fichier infecté');
       case 'file-unscannable':
-        // Seule la raison (liste fermée) est exposée.
-        return problem(
-          409,
-          'file-unscannable',
-          'Fichier impossible à analyser',
-          error.reason ?? undefined,
-        );
+        // Seule la raison (liste fermée) est exposée, en membre d'extension (D-90).
+        return new ProblemError({
+          status: 409,
+          slug: 'file-unscannable',
+          title: 'Fichier impossible à analyser',
+          ...(error.reason === null ? {} : { extensions: { reason: error.reason } }),
+        });
       default:
         return problem(409, 'scan-pending', 'Analyse en cours');
     }

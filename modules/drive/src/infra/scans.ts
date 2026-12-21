@@ -76,12 +76,14 @@ export type ReleaseState = {
   released: boolean;
   /** Génération du verdict (`scanned_seq`), nulle tant qu'aucun verdict n'est écrit. */
   scannedSeq: string | null;
+  /** Déposant (`created_by`), nul pour un contenu d'avant la 1.3. */
+  depositorId: string | null;
 };
 
 export async function releaseStateOf(tx: TenantDb, blobId: string): Promise<ReleaseState | null> {
   const result = await tx.execute<ReleaseState>(sql`
     select scan_status as status, scan_reason as reason, released_at is not null as released,
-           scanned_seq::text as "scannedSeq"
+           scanned_seq::text as "scannedSeq", created_by::text as "depositorId"
       from drive.blobs where blob_id = ${blobId}::uuid`);
   return result.rows[0] ?? null;
 }

@@ -346,7 +346,7 @@ describe('drive routes: analysis status (D-90)', () => {
   const problem = (r: { res: { statusCode: number }; json: Record<string, unknown> }) => [
     r.res.statusCode,
     r.json.type,
-    r.json.detail,
+    r.json.reason,
   ];
 
   it('shows the analysis of a file, and nothing for a folder', async () => {
@@ -376,6 +376,8 @@ describe('drive routes: analysis status (D-90)', () => {
       '/problems/file-unscannable',
       'encrypted',
     ]);
+    const body = (await call(alice, 'POST', `/drive/nodes/${locked.nodeId}/download`)).json;
+    expect(body).not.toHaveProperty('detail');
     const big = await withVerdict(['unscannable', 'too_large', null]);
     expect((await call(alice, 'POST', `/drive/nodes/${big.nodeId}/download`)).res.statusCode).toBe(
       200,

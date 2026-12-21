@@ -197,6 +197,40 @@ describe('versions', () => {
     expect((await f.drive.getNode(v.t, v.actor, v.nodeId)).sizeBytes).toBe(30);
   });
 
+  it('un ticket de version suit le contenu de la version, pas celui du fichier (point 9)', async () => {
+    // (a) version saine, contenu courant infecté : le ticket de la version sert.
+    const a = await withVersion({ status: 'clean' });
+    await setVerdict(f, a.t, await blobIdOf(f, a.t, a.nodeId), INFECTED);
+    await refusal(f.drive.issueDownload(a.t, a.actor, a.nodeId));
+    const { url } = await f.drive.issueDownload(a.t, a.actor, a.nodeId, a.versionId);
+    expect((await f.drive.openDownload(ticketOf(url), {}))?.status).toBe(200);
+    // (b) version saine, devenue infectée après l'émission : le retrait répond null (404).
+    const b = await withVersion({ status: 'clean' });
+    const issued = await f.drive.issueDownload(b.t, b.actor, b.nodeId, b.versionId);
+    await setVerdict(f, b.t, b.blobId, INFECTED);
+    expect(await f.drive.openDownload(ticketOf(issued.url), {})).toBeNull();
+  });
+
+  it('restaurer exige l’usage download sur la version : un non-déposant refusé, une version unscannable libérée d’abord', async () => {
+    const v = await withVersion({ status: 'pending' });
+    const root = (await f.drive.getRoot(v.t, v.actor)).nodeId;
+    const dora: DriveActor = { userId: newId() };
+    await f.authz.writeRelations(v.t, [
+      {
+        object: { type: 'drive_node', id: root },
+        relation: 'editor',
+        subject: { type: 'user', id: dora.userId },
+      },
+    ]);
+    expect(await refusal(f.drive.restoreVersion(v.t, dora, v.nodeId, v.versionId))).toMatchObject({
+      refusal: 'scan-pending',
+    });
+    await setVerdict(f, v.t, v.blobId, ENCRYPTED);
+    await refusal(f.drive.restoreVersion(v.t, v.actor, v.nodeId, v.versionId));
+    await f.drive.release(v.t, v.actor, v.nodeId, v.versionId);
+    expect((await f.drive.restoreVersion(v.t, v.actor, v.nodeId, v.versionId)).sizeBytes).toBe(11);
+  });
+
   it('une version clean restaurée rend le fichier utilisable, avec son statut', async () => {
     const v = await withVersion({ status: 'clean' });
     const restored = await f.drive.restoreVersion(v.t, v.actor, v.nodeId, v.versionId);
@@ -387,6 +421,21 @@ describe('éditeur', () => {
       },
     });
     await expect(office.save(s, 'L', bytes, body.length)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('un enregistrement avec un autre verrou sur un contenu devenu infected répond NotFound, pas un conflit de verrou', async () => {
+    const doc = await openable({ status: 'clean' });
+    const s = await session(doc.t, doc.actor, doc.nodeId);
+    expect(await office.lock(s, 'L')).toEqual({ ok: true });
+    await setVerdict(f, doc.t, doc.blobId, INFECTED);
+    const body = docx();
+    const bytes = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(body);
+        c.close();
+      },
+    });
+    await expect(office.save(s, 'AUTRE', bytes, body.length)).rejects.toBeInstanceOf(NotFoundError);
   });
 
   it('un contenu pending d’un téléversement avec un jeton valide : info et lecture refusées', async () => {

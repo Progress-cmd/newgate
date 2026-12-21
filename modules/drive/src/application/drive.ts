@@ -716,7 +716,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         const state = await scans.releaseStateOf(tx, blobId);
         if (state === null) throw new NotFoundError();
         // Le déposant seul libère : un autre membre voit le fichier, pas la libération (D-90, C2).
-        const depositor = (await scans.scanStateOf(tx, blobId))?.depositorId ?? node.ownerId;
+        const depositor = state.depositorId ?? node.ownerId;
         if (depositor !== a.userId) throw new NotFoundError();
         // Un infected se libère par l'administration seulement (`core admin drive release`) ; `too_large` n'a rien
         // à libérer (déjà téléchargeable par son déposant).
