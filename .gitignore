@@ -29,3 +29,6 @@ infra/compose/.local/
 # Tests E2E (Playwright)
 test-results/
 playwright-report/
+
+# Graphe de connaissances local (graphify update .)
+graphify-out/
