@@ -73,6 +73,15 @@ describe('MenuItem unavailableReason', () => {
     expect(screen.getByRole('menu')).toBeTruthy();
   });
 
+  it('keeps the reason readable on the accent background when the item is highlighted', async () => {
+    await open(() => {});
+    const item = screen.getByRole('menuitem', { name: /Télécharger/ });
+    expect(item.className.split(' ')).toContain('group');
+    expect(screen.getByText('Raison visible').className.split(' ')).toContain(
+      'group-data-[highlighted]:text-accent-text',
+    );
+  });
+
   it('leaves an ordinary item without aria-disabled', async () => {
     await open(() => {});
     const item = screen.getByRole('menuitem', { name: 'Renommer' });

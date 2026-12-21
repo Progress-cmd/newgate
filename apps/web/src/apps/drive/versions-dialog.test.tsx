@@ -401,4 +401,50 @@ describe('versions dialog: scan statuses', () => {
       vi.useRealTimers();
     }
   });
+
+  describe('infected version released by the administration', () => {
+    const released = () =>
+      Promise.resolve([
+        version(null, 8, 3000),
+        withScan(version(OLD, 2, 2000), {
+          status: 'infected',
+          signature: 'Win.Test.X',
+          released: true,
+        }),
+      ]);
+
+    it('asks a warning before issuing the download, and does nothing when cancelled', async () => {
+      const { dialog, user, api } = await openVersions({ listDriveVersions: released });
+      const item = await itemOf(dialog, 1);
+      await user.click(within(item).getByRole('button', { name: /^Télécharger/ }));
+      const warn = await screen.findByRole('dialog', { name: fr.drive.scan.warnDialog.title });
+      expect(api.issueDriveDownload).not.toHaveBeenCalled();
+      const cancel = within(warn).getByRole('button', { name: fr.drive.dialog.cancel });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(cancel);
+      });
+      await user.click(cancel);
+      expect(api.issueDriveDownload).not.toHaveBeenCalled();
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: fr.drive.scan.warnDialog.title })).toBeNull();
+      });
+      expect(
+        within(await itemOf(dialog, 1)).getByRole('button', { name: /^Télécharger/ }),
+      ).toBeTruthy();
+    });
+
+    it('downloads the chosen version once confirmed', async () => {
+      const { dialog, user, api } = await openVersions({ listDriveVersions: released });
+      await user.click(
+        within(await itemOf(dialog, 1)).getByRole('button', { name: /^Télécharger/ }),
+      );
+      const warn = await screen.findByRole('dialog', { name: fr.drive.scan.warnDialog.title });
+      await user.click(
+        within(warn).getByRole('button', { name: fr.drive.scan.warnDialog.confirm }),
+      );
+      await waitFor(() => {
+        expect(api.issueDriveDownload).toHaveBeenCalledWith(FILE, OLD);
+      });
+    });
+  });
 });

@@ -239,3 +239,5 @@ Textes allemands plus longs de 30 % : aucune largeur fixe en `px` ; `StatusBadge
 - Dans le panneau des versions, les actions indisponibles sont des boutons `aria-disabled` (comme « Annuler » pendant une restauration), leur raison est un texte visible relié par `aria-describedby` ; « Libérer pour moi » ouvre le même dialogue, dont le titre porte la date de la version.
 - Annonce d'une version : « « version du {date} » : analyse terminée, aucune menace. » (même phrase que pour un fichier).
 - La page d'attente de l'éditeur interroge `GET` du nœud (même cadence que la liste : 3 s, espacée jusqu'à 30 s, arrêt à 10 min) ; après 60 s elle propose « Revenir aux fichiers » et « Continuer à attendre ».
+- Libération en vol : « Libérer » et « Annuler » sont `aria-disabled` et la fermeture, Échap compris, est ignorée par l'appli tant que la requête n'est pas revenue (conforme au § 3, pas d'écart).
+- Un `infected` libéré par l'administration demande la confirmation d'avertissement sur tout chemin de téléchargement : menu de la liste et panneau des versions.

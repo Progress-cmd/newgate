@@ -7,7 +7,7 @@ import { formatBytes, formatPreciseDate } from '../../lib/format.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { useDriveVersions, useRefreshDrive } from './queries.ts';
-import { ReleaseDialog } from './release-dialog.tsx';
+import { InfectedDownloadDialog, ReleaseDialog } from './release-dialog.tsx';
 import {
   ScanMention,
   scanPresentation,
@@ -73,6 +73,7 @@ function Versions({
   const [busy, setBusy] = useState(false);
   const [waitingEditor, setWaitingEditor] = useState(false);
   const [releasing, setReleasing] = useState<DriveVersion | null>(null);
+  const [warning, setWarning] = useState<DriveVersion | null>(null);
   const mounted = useRef(true);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -208,7 +209,11 @@ function Versions({
               version={version}
               date={date(version)}
               canRestore={canRestore}
-              onDownload={() => void download(version)}
+              onDownload={() => {
+                // Une menace libérée par l'administration : confirmer d'abord, sur tout chemin de téléchargement.
+                if (scanPresentation(version.scan).confirmDownload) setWarning(version);
+                else void download(version);
+              }}
               onRestore={() => {
                 setError(null);
                 setConfirming(version);
@@ -219,6 +224,17 @@ function Versions({
             />
           ))}
         </ul>
+      )}
+      {warning !== null && (
+        <InfectedDownloadDialog
+          name={node.name}
+          signature={warning.scan.signature}
+          returnFocusTo={() => closeButton.current}
+          onConfirm={() => void download(warning)}
+          onClose={() => {
+            setWarning(null);
+          }}
+        />
       )}
       {releasing !== null && (
         <ReleaseDialog

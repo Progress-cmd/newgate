@@ -83,7 +83,7 @@ export function MenuItem({
   }
   return (
     <DropdownMenu.Item
-      className={cx(ITEM, 'items-start', className)}
+      className={cx(ITEM, 'group items-start', className)}
       {...props}
       aria-disabled="true"
       aria-describedby={reasonId}
@@ -94,7 +94,11 @@ export function MenuItem({
       <span className="flex min-w-0 flex-col [overflow-wrap:anywhere]">
         <span>{children}</span>
         {/* Lue comme description de l'entrée, pas dans son nom. */}
-        <span id={reasonId} aria-hidden="true" className="text-sm text-muted">
+        <span
+          id={reasonId}
+          aria-hidden="true"
+          className="text-sm text-muted group-data-[highlighted]:text-accent-text"
+        >
           {unavailableReason}
         </span>
       </span>

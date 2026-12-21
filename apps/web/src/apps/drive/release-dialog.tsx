@@ -21,7 +21,7 @@ export interface ReleaseDialogProps {
 /**
  * Libération d'un contenu que l'antivirus n'a pas pu analyser (D-90). Le focus va sur « Annuler », l'action
  * prudente. La requête une fois partie, « Libérer » et « Annuler » sont inactifs (`aria-disabled` : le focus
- * reste en place) ; fermé par Échap malgré tout, le résultat est quand même annoncé.
+ * reste en place), et la fermeture (Échap compris) est ignorée par l'appli tant que la requête est en vol.
  */
 export function ReleaseDialog({
   nodeId,
