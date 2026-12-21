@@ -351,6 +351,12 @@ describe('release dialog', () => {
         .getByRole('button', { name: fr.drive.dialog.cancel })
         .getAttribute('aria-disabled'),
     ).toBe('true');
+    // Échap pendant l'envoi : refusé, le dialogue reste ouvert (et montrerait une erreur éventuelle).
+    const escape = new Event('cancel', { cancelable: true });
+    act(() => {
+      dialog.closest('dialog')?.dispatchEvent(escape);
+    });
+    expect(escape.defaultPrevented).toBe(true);
     act(() => {
       finish();
     });

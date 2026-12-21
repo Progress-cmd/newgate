@@ -21,7 +21,7 @@ export interface ReleaseDialogProps {
 /**
  * Libération d'un contenu que l'antivirus n'a pas pu analyser (D-90). Le focus va sur « Annuler », l'action
  * prudente. La requête une fois partie, « Libérer » et « Annuler » sont inactifs (`aria-disabled` : le focus
- * reste en place), et la fermeture (Échap compris) est ignorée par l'appli tant que la requête est en vol.
+ * reste en place), et Échap est annulé (`dismissible={false}` : l'événement `cancel` du `<dialog>` est refusé) tant que la requête est en vol : le dialogue reste ouvert, avec son focus et son erreur éventuelle.
  */
 export function ReleaseDialog({
   nodeId,
@@ -66,9 +66,8 @@ export function ReleaseDialog({
           ? t('drive.scan.releaseDialog.title')
           : t('drive.scan.releaseDialog.titleAt', { date: versionDate })
       }
-      onClose={() => {
-        if (!busy) onClose();
-      }}
+      dismissible={!busy}
+      onClose={onClose}
       {...(returnFocusTo === undefined ? {} : { returnFocusTo })}
     >
       <p className="font-medium [overflow-wrap:anywhere]">{name}</p>

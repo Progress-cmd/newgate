@@ -11,6 +11,11 @@ export interface DialogProps {
   returnFocusTo?: () => HTMLElement | null | undefined;
   children: ReactNode;
   className?: string;
+  /**
+   * Faux : Échap n'a aucun effet (l'événement `cancel` est annulé) ; à poser pendant une action qu'on ne peut
+   * pas interrompre, pour que le dialogue ne se ferme pas à l'insu du parent. Vrai par défaut.
+   */
+  dismissible?: boolean;
 }
 
 const FOCUSABLE =
@@ -29,6 +34,7 @@ export function Dialog({
   returnFocusTo,
   children,
   className,
+  dismissible = true,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -37,6 +43,9 @@ export function Dialog({
   // Fermeture par le navigateur (Échap) : prévenir le parent s'il croit le dialogue ouvert.
   const closedByBrowser = useEffectEvent(() => {
     if (open) onClose();
+  });
+  const keepOpen = useEffectEvent((event: Event) => {
+    if (!dismissible) event.preventDefault();
   });
   const focusTarget = useEffectEvent(() => returnFocusTo?.());
   const shown = useRef(false);
@@ -84,9 +93,14 @@ export function Dialog({
     const closed = () => {
       closedByBrowser();
     };
+    const cancelled = (event: Event) => {
+      keepOpen(event);
+    };
     dialog.addEventListener('close', closed);
+    dialog.addEventListener('cancel', cancelled);
     return () => {
       dialog.removeEventListener('close', closed);
+      dialog.removeEventListener('cancel', cancelled);
     };
   }, []);
 
