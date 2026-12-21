@@ -160,7 +160,8 @@ Sur une instance nouvelle, ces étapes se font avec le premier déploiement (sec
 8. Contrôles :
    - `curl -s -o /dev/null -w '%{http_code}' https://<office>/health` répond `200`, et `https://<office>/hosting/discovery` répond `404` (liste blanche) ;
    - créer un document dans Fichiers, l'ouvrir, taper, revenir : le contenu courant a changé et l'ancien est dans les versions ;
-   - `sudo docker inspect --format '{{.RestartCount}} {{.State.OOMKilled}}' newgate-collabora` : `0 false`.
+   - `sudo docker inspect --format '{{.RestartCount}} {{.State.OOMKilled}}' newgate-collabora` : `0 false` ;
+   - la clé appartient à l'uid 1001 de l'hôte, qui est souvent un deuxième compte humain : `getent passwd 1001` dit lequel, et `sudo stat -c %a <secrets>` doit répondre `700` (ou `750` si ce compte n'est pas dans le groupe du dossier, `id -nG <compte>`). Ainsi seul Docker, qui monte le fichier dans Collabora, l'atteint.
 9. **Supervision** : moniteur Uptime Kuma sur `https://<office>/health` ; redémarrages et manques de mémoire dans Docker et le journal du noyau (README de la stack, section Éditeur Office).
 10. Commit de `/srv/stacks`.
 
