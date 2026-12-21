@@ -4,6 +4,32 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-21 — Session 22 : PR C, éditeur dans la stack d'instance (2.3, tâches 10 et 11)
+
+**Fait**
+- PR B fusionnée (#25). Dependabot : les versions majeures de Node et .NET ne sont plus proposées (Node 25 n'a plus `corepack`, le validateur est en .NET 10) ; branche `fix/dependabot-versions-majeures`, la PR #26 est à fermer.
+- PR C écrite et relue sur `feat/phase-2.3-instance` (poussée) :
+  - l'appli dit jusqu'à quelle heure une session interrompue réserve le fichier (`lockedUntil`) ;
+  - journaux Docker bornés pour tous les services ;
+  - stack : `hosts.office`, Collabora durci sur le réseau interne `office`, site `web:8081` (liste blanche, `/health`), trois routeurs Traefik sans journal d'accès ni trace (débit par adresse, 10 WebSockets et 4 envois à la fois), clé de preuve ajoutée par `secrets.sh` à une instance en service, contrôles de `deploy.sh` (Landlock, clé, 2 cœurs, accès de `office revoke`) ;
+  - le journal de Caddy n'écrit plus la demande (jeton et clé du presse-papiers y passaient sur une réponse coupée, par l'adresse et par `Referer`) ;
+  - répétition : document écrit en deux sessions par le vrai Collabora, contenu et versions identiques après chaque restauration, éditeur limité à `core` et `web`, procédure d'incident jouée, aucun jeton dans les journaux ; elle restaure de nouveau comme `restauration.md` (à part, puis en place) ;
+  - `drive` : un ticket de téléchargement pendant un enregistrement ne répond plus 500, sans interblocage avec l'élagage des versions.
+- Relectures : `devops` par tâche, `securite` sur la branche ; tout corrigé. `pnpm check` vert (lint sans `infra/compose/.local`), répétition verte en 12 min 47.
+
+**Appris**
+- Arrêter Collabora perd le texte non enregistré, quel que soit le délai d'arrêt : faire fermer les documents avant `deploy.sh`.
+- `inFlightReq` de Traefik compte par hôte demandé si l'on ne donne pas `ipstrategy.depth=0`.
+- Le DNAT de Docker passe avant `ufw` : seule une sonde depuis le conteneur prouve que l'hôte est fermé.
+- Le drapeau `OOMKilled` passe à vrai quand un processus fils est tué, sans redémarrage.
+
+**Reste**
+- Francis : ouvrir la PR C (et celle de Dependabot), fusionner après la CI verte.
+- Tâche 12 après la fusion : vérifier sur le serveur Landlock, mémoire, disque, `allowEncodedSlash` ; sonde de l'hôte depuis Collabora (passerelle et adresse du réseau privé, arrêt si la passerelle est vide) avant le DNS ; scripts dans `~/newgate/` ; recette de Francis.
+- Mineurs reportés : bandeau du verrou à 320 px, test « rendu inchangé » par mots, `freeSession` qui crée un jeton par essai, exception `newgate-mail-relay` dans le contrôle des droits restaurés.
+
+---
+
 ## 2026-12-16 — Session 21 : fin de la PR B (éditeur Office en dev)
 
 **Fait**
