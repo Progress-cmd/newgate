@@ -34,7 +34,7 @@ Décision D-56 (2026-12-08) : poser d'abord **la base de chaque appli**, puis re
 - **2.2, exposition** : une boîte mail principale exige un SMTP entrant joignable depuis Internet (port 25), ce que D-49 excluait. Tranché par D-72 et D-73 (VPS public, sortie réservée à Stalwart) ; la 2.2 se construit en dev en attendant la PR D. D-82 remplace le VPS par l'instance à domicile, port 25 seul ouvert.
 - **Bases** : la 2.1 et la réception du mail (2.2) tournent sur la première instance (D-81, D-82). L’envoi est en pause à la demande de Francis : la 2.3 est lancée sans l’attendre. Les indicateurs d’usage restent à mesurer.
 - **2.2, invitations** : la planification CalDAV (RFC 6638) est coupée en 2.1. Elle ne sera rallumée qu'avec un cadrage iTIP, pour qu'aucune invitation ne parte par surprise.
-- **2.3** : sans le banc 1.4, D-08 est confirmée par un essai réduit (D-84), et la licence de Collabora CODE n'est pas instruite pour le SaaS (acceptable pour l'instance personnelle).
+- **2.3** : en service sur l'instance depuis le 2026-12-21, recette de Francis réussie (`docs/compat/office.md`) ; reste à mesurer l'indicateur d'usage. Sans le banc 1.4, D-08 est confirmée par un essai réduit (D-84), et la licence de Collabora CODE n'est pas instruite pour le SaaS (acceptable pour l'instance personnelle).
 - **Netbird sur le téléphone** : la synchronisation ne marche que VPN actif. La batterie et la synchronisation en arrière-plan sont à observer dès la recette de la 2.1.
 
 ## User stories de la sous-phase 2.1
@@ -158,3 +158,10 @@ Rapport de l'agent `produit` (2026-12-10), détaillé dans `docs/notes/cadrage-2
 - **Principal** : jours par semaine avec au moins un message envoyé depuis une adresse NewGate, quel que soit le client. Cible : au moins 5 sur 7, pendant 4 semaines.
 - **Bascule** : 100 % du courrier entrant arrive par le MX de NewGate ; plus aucun envoi depuis les anciennes boîtes après la date de bascule.
 - **Fiabilité** : aucun message en file depuis plus d'1 h ; DMARC `pass` dans les rapports de Google et de Microsoft.
+
+## Indicateurs d'usage de la 2.3
+
+Proposés à la mise en service (2026-12-21), à confirmer par Francis. Mesurés par requête sur l'instance (versions de `drive`), sans télémétrie tierce.
+- **Principal** : jours par semaine avec au moins un document Office enregistré par l'éditeur de NewGate. Cible : au moins 2 sur 7, pendant 4 semaines.
+- **Bascule** : les documents modifiés pendant ces 4 semaines le sont dans NewGate, pas dans Microsoft 365 ou Google.
+- **Fiabilité** : aucun enregistrement perdu ni fichier resté réservé au-delà de 30 minutes ; l'éditeur ne redémarre pas.

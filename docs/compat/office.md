@@ -100,6 +100,13 @@ Le texte garde toutes les touches, Tab comprise. Maj+F6 va à la barre de l'édi
 
 Essai de Francis du 2026-12-14 : les trois modèles vierges s'ouvrent dans Word, Excel en ligne et PowerPoint 16 sans réparation signalée. PowerPoint montre trois dispositions ; les lignes d'Excel font 15 points. Essai de Francis du 2026-12-16 : un DOCX, un XLSX et un PPTX **enregistrés par l'éditeur** (texte mis en forme, tableau, formules, image, deux diapositives) s'ouvrent dans Word, Excel et PowerPoint sans réparation, contenu intact.
 
+### Recette sur l'instance personnelle
+
+Recette de Francis du 2026-12-21, sur l'instance, par le réseau privé :
+- **Ce qui a été essayé** : un document, un tableur et une présentation créés dans « Fichiers », modifiés, téléchargés, puis ouverts dans Word, Excel et PowerPoint en ligne. Le texte mis en forme, le tableau, les cellules et les deux diapositives sont intacts. La version précédente a été restaurée, et un essai a été fait depuis le téléphone avec Netbird. Tout fonctionne.
+- **Restauration juste après la sortie de l'éditeur** : refusée pendant quelques secondes, le temps que Collabora enregistre une dernière fois puis rende le fichier. Depuis, le panneau des versions affiche « L'éditeur termine l'enregistrement… » et réessaie chaque seconde, pendant 15 s au plus. Il n'affiche « encore ouvert » qu'au-delà. Pendant cette attente, la règle de `core` reste la même : pas de restauration tant que le fichier est réservé.
+- **Demandé à cette occasion** : ouvrir les images et les PDF sans les télécharger (backlog).
+
 ## Ce que montre Collabora quand `core` refuse un enregistrement
 
 Relevé dans Chromium avec Collabora CODE 26.04.6.2, interface en français.

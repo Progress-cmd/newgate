@@ -4,6 +4,25 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-21 — Session 23 : mise en service de l'éditeur, clôture de la 2.3
+
+**Fait**
+- PR C fusionnée (#28). Éditeur mis en service sur l'instance (tâche 12) par un script du dossier privé : contrôles (Landlock, cœurs, mémoire, disque), sauvegarde, certificat avec le nom de l'éditeur, `secrets.sh`, `deploy.sh`. Les migrations de `drive` sont passées et les 11 conteneurs sont sains. La sonde de l'hôte depuis Collabora trouve 15 accès fermés (passerelle, adresse du réseau privé et adresse du réseau local ; SSH et ports de Traefik). `/health` répond 200, la découverte 404, sans redémarrage ; Collabora occupe 382 Mio sur 1,5 Gio.
+- Recette de Francis réussie : document, tableur et présentation créés, modifiés, téléchargés et ouverts dans Microsoft 365, versions restaurées, essai depuis le téléphone (`docs/compat/office.md`).
+- Restaurer juste après la sortie de l'éditeur était refusé quelques secondes, le temps que Collabora rende le fichier. Le panneau des versions l'annonce désormais et réessaie seul pendant 15 s.
+- Documentation de la sonde de l'hôte (`docs/ops/instance.md`, README de la stack) alignée sur le script réellement joué : passerelle vide → arrêt, toutes les adresses où Traefik publie, ports du mail.
+- Indicateurs d'usage de la 2.3 proposés (`docs/plans/phase-2.md`). Visionneuse d'images et de PDF, demandée à la recette, notée au backlog.
+
+**Appris**
+- Après « Retour », Collabora garde le verrou WOPI quelques secondes, le temps du dernier enregistrement : tout ce qui dépend du verrou doit attendre ou réessayer, pas échouer.
+- Un `<dialog>` natif ne se ferme pas par Échap dans jsdom : envoyer l'évènement `close`.
+
+**Reste**
+- Francis : ouvrir la PR de clôture (`docs/cloture-2.3`), fusionner après la CI verte ; confirmer les indicateurs de la 2.3 ; regarder pourquoi la sauvegarde signale « sonde Uptime Kuma injoignable » et ajouter le moniteur `/health` de l'éditeur dans Kuma.
+- 2.3 en service ; close quand son indicateur est mesuré (règle de la tournée).
+- Mineurs reportés (registre de la 2.3) : bandeau du verrou à 320 px, `lockedUntil` mal formé, phrase masquée après « Réessayer », `freeSession` qui crée un jeton par essai, exception `newgate-mail-relay` dans le contrôle des droits restaurés, et ceux des PR A et B.
+- Envoi du mail toujours en pause (relais à choisir) ; O6 avant le partage de fichiers, O7 avant le SaaS.
+
 ## 2026-12-21 — Session 22 : PR C, éditeur dans la stack d'instance (2.3, tâches 10 et 11)
 
 **Fait**

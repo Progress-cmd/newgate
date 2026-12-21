@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { ApiError, type ApiClient, type DriveNode, type DriveVersion } from '../../lib/api.ts';
@@ -152,13 +152,86 @@ describe('versions dialog', () => {
     expect(new Set(names).size).toBe(2);
   });
 
-  it('explains that an open file must be closed first', async () => {
-    const { dialog, user } = await openVersions({
-      restoreDriveVersion: () => Promise.reject(new ApiError(409, '/problems/file-in-use')),
-    });
+  it('explains that an open file must be closed first, once the editor had time to let go', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const restoreDriveVersion = vi.fn(() =>
+        Promise.reject(new ApiError(409, '/problems/file-in-use')),
+      );
+      const { dialog, user } = await openVersions({ restoreDriveVersion });
+      await user.click(await within(dialog).findByRole('button', { name: /^Restaurer/ }));
+      await user.click(within(dialog).getByRole('button', { name: fr.drive.versions.restore }));
+      expect(await within(dialog).findByText(fr.drive.versions.waitingEditor)).toBeTruthy();
+      expect(within(dialog).queryByRole('alert')).toBeNull();
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect((await within(dialog).findByRole('alert')).textContent).toBe(
+        fr.problems['file-in-use'],
+      );
+      // Un essai par seconde pendant 15 s, pas davantage.
+      expect(restoreDriveVersion.mock.calls.length).toBeGreaterThan(10);
+      expect(restoreDriveVersion.mock.calls.length).toBeLessThanOrEqual(16);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('restores on its own once the editor has finished saving', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let refusals = 2;
+      const restoreDriveVersion = vi.fn(() =>
+        refusals-- > 0
+          ? Promise.reject(new ApiError(409, '/problems/file-in-use'))
+          : Promise.resolve(node(FILE, 'file', 'rapport.docx')),
+      );
+      const { dialog, user } = await openVersions({ restoreDriveVersion });
+      await user.click(await within(dialog).findByRole('button', { name: /^Restaurer/ }));
+      await user.click(within(dialog).getByRole('button', { name: fr.drive.versions.restore }));
+      await vi.advanceTimersByTimeAsync(3_000);
+      await waitFor(() => {
+        expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe(
+          fr.drive.versions.restored,
+        );
+      });
+      expect(restoreDriveVersion).toHaveBeenCalledTimes(3);
+      expect(within(dialog).queryByRole('alert')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops trying when the dialog is closed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const restoreDriveVersion = vi.fn(() =>
+        Promise.reject(new ApiError(409, '/problems/file-in-use')),
+      );
+      const { dialog, user } = await openVersions({ restoreDriveVersion });
+      await user.click(await within(dialog).findByRole('button', { name: /^Restaurer/ }));
+      await user.click(within(dialog).getByRole('button', { name: fr.drive.versions.restore }));
+      await within(dialog).findByText(fr.drive.versions.waitingEditor);
+      // Échap ferme le <dialog> natif : jsdom ne le fait pas, on envoie l'évènement du navigateur.
+      fireEvent(dialog, new Event('close'));
+      await waitFor(() => {
+        expect(dialog.isConnected).toBe(false);
+      });
+      const calls = restoreDriveVersion.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(restoreDriveVersion.mock.calls.length).toBe(calls);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not wait on other refusals', async () => {
+    const restoreDriveVersion = vi.fn(() =>
+      Promise.reject(new ApiError(404, '/problems/not-found')),
+    );
+    const { dialog, user } = await openVersions({ restoreDriveVersion });
     await user.click(await within(dialog).findByRole('button', { name: /^Restaurer/ }));
     await user.click(within(dialog).getByRole('button', { name: fr.drive.versions.restore }));
-    expect((await within(dialog).findByRole('alert')).textContent).toBe(fr.problems['file-in-use']);
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(fr.problems['not-found']);
+    expect(restoreDriveVersion).toHaveBeenCalledTimes(1);
   });
 
   it('reads the list again after a refused download: the version may be gone', async () => {

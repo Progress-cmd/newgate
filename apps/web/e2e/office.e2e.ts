@@ -64,21 +64,20 @@ test('alice writes a document, finds her text again and restores a version', asy
   expect(questions).toEqual([]);
 
   // Version d'avant la frappe, puis retour au texte. Collabora garde le fichier quelques secondes
-  // après la fermeture : d'ici là, la restauration est refusée avec un message.
+  // après la fermeture : le panneau l'annonce et réessaie seul, un clic suffit.
   const restore = async (index: number, before: number, after: number) => {
     await page.getByRole('button', { name: 'Actions pour lettre.docx' }).click();
     await page.getByRole('menuitem', { name: 'Versions' }).click();
     const dialog = page.getByRole('dialog', { name: 'Versions de « lettre.docx »' });
     const items = dialog.getByRole('listitem');
     await expect(items).toHaveCount(before);
-    await expect(async () => {
-      await items
-        .nth(index)
-        .getByRole('button', { name: /^Restaurer/ })
-        .click();
-      await dialog.getByRole('button', { name: 'Restaurer', exact: true }).click();
-      await expect(items).toHaveCount(after, { timeout: 2_000 });
-    }).toPass({ timeout: 60_000 });
+    await items
+      .nth(index)
+      .getByRole('button', { name: /^Restaurer/ })
+      .click();
+    await dialog.getByRole('button', { name: 'Restaurer', exact: true }).click();
+    await expect(items).toHaveCount(after, { timeout: 20_000 });
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Fermer' }).click();
   };
   await restore(1, 2, 3);
