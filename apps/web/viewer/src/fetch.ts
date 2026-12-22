@@ -5,7 +5,11 @@ import type { ErrorCode } from './messages.ts';
 
 export const MAX_RETRIES = 4;
 const DEFAULT_DELAY_SECONDS = 1;
-const MAX_DELAY_SECONDS = 10;
+// La fenêtre du limiteur par adresse est d'une minute : un `Retry-After` légitime ne la dépasse pas. Borner
+// plus bas ferait rejouer des demandes sûrement refusées ; au-delà, on abandonne tout de suite.
+const MAX_DELAY_SECONDS = 60;
+/** Part de hasard ajoutée au délai, pour disperser des pages refusées ensemble. */
+const JITTER = 0.25;
 
 export type Failure = Exclude<ErrorCode, 'password'>;
 
@@ -23,11 +27,10 @@ function wait(ms: number, signal: AbortSignal | null | undefined): Promise<void>
   });
 }
 
-/** `Retry-After` en secondes, borné ; une seconde s'il manque. Un peu de hasard disperse une rafale. */
-function delay(response: Response | null): number {
+/** `Retry-After` en secondes, une seconde s'il manque. */
+function askedDelay(response: Response | null): number {
   const asked = Number(response?.headers.get('retry-after') ?? DEFAULT_DELAY_SECONDS);
-  const seconds = Number.isFinite(asked) ? asked : DEFAULT_DELAY_SECONDS;
-  return Math.min(Math.max(seconds, 1), MAX_DELAY_SECONDS) * 1000 + Math.random() * 250;
+  return Number.isFinite(asked) ? Math.max(asked, 1) : DEFAULT_DELAY_SECONDS;
 }
 
 export function contentFetch(opts: {
@@ -51,15 +54,16 @@ export function contentFetch(opts: {
           throw error;
         }
       }
+      const seconds = askedDelay(response);
       if (response !== null) {
         if (response.ok) return response;
         const busy = response.status === 429 || response.status === 503;
-        if (!busy || retries >= MAX_RETRIES) {
+        if (!busy || retries >= MAX_RETRIES || seconds > MAX_DELAY_SECONDS) {
           opts.onFailure(response.status === 404 ? 'expired' : 'load');
           return response;
         }
       }
-      await wait(delay(response), init?.signal);
+      await wait(seconds * 1000 * (1 + Math.random() * JITTER), init?.signal);
     }
   };
 }

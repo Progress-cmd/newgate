@@ -109,6 +109,10 @@ Caddy monte `apps/web` en lecture seule : une pile démarrée avant ce montage d
 
 Dans l'image `web`, les pages sont servies sur le port 8082, seulement si `NEWGATE_APP_ORIGIN` et `NEWGATE_CONTENT_ORIGIN` sont donnés et différents ; le port 8080 de l'appli répond 404 sous `/v/`.
 
+**Navigateurs.** La visionneuse PDF embarque le build `legacy` de pdf.js 6.5.438, dont le projet annonce la prise en charge à partir de **Chrome et Edge 125**, **Safari 18** (« Mostly ») et **Firefox ESR** (et Opera), sans test automatisé de sa part : [FAQ de pdf.js](https://github.com/mozilla/pdf.js/wiki/Frequently-Asked-Questions) et `ENV_TARGETS` de [`gulpfile.mjs` en v6.5.438](https://github.com/mozilla/pdf.js/blob/v6.5.438/gulpfile.mjs). Ce sont ses annonces, pas nos mesures : nous avons vérifié l'affichage sur Chromium 159 et Firefox 159, et, sur Chromium, après avoir retiré une à une du fil principal `Map.getOrInsertComputed`, `Math.sumPrecise`, `RegExp.escape`, `URL.parse` et `Promise.try` ; WebKit n'a pas pu être lancé sur le poste. Une API qui manque au démarrage affiche « impossible d'afficher » ; une syntaxe que le navigateur ne sait pas lire laisserait la page sur « Chargement… ».
+
+Les polices de repli sont Liberation Sans 2.1.5 (`apps/web/viewer/fonts/`) ; les composants tiers des pages sont listés dans `THIRD-PARTY-NOTICES.md`, livré avec elles.
+
 ## Identifiants de développement
 
 Ce sont des valeurs volontairement simples, valables **uniquement** sur cette pile. Chacune peut être remplacée par la variable d'environnement indiquée.

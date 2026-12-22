@@ -101,6 +101,20 @@ export function openPage(
     { signal: abort.signal },
   );
   win.addEventListener('pagehide', close, { signal: abort.signal });
+  // Jusqu'à l'affichage, une erreur que rien ne rattrape (une API absente d'un navigateur trop ancien, par
+  // exemple) laisserait la page sur « Chargement… ». Sans exception, ce n'est qu'un avis du navigateur
+  // (`ResizeObserver`), que l'on ignore.
+  const failUnlessShown = () => {
+    if (!shown) fail('load');
+  };
+  win.addEventListener(
+    'error',
+    (event) => {
+      if ((event.error ?? null) !== null) failUnlessShown();
+    },
+    { signal: abort.signal },
+  );
+  win.addEventListener('unhandledrejection', failUnlessShown, { signal: abort.signal });
 
   if (ticket === null) fail('load');
   else status.textContent = text('loading');

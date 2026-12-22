@@ -8,13 +8,18 @@ import {
   GlobalWorkerOptions,
   PasswordResponses,
   version,
-} from 'pdfjs-dist';
+} from 'pdfjs-dist/legacy/build/pdf.mjs';
 // Après `pdfjs-dist`, dont il lit `globalThis.pdfjsLib`.
-import { EventBus, LinkTarget, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
-import 'pdfjs-dist/web/pdf_viewer.css';
+import {
+  EventBus,
+  LinkTarget,
+  PDFLinkService,
+  PDFViewer,
+} from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
+import 'pdfjs-dist/legacy/web/pdf_viewer.css';
 import { contentFetch } from './fetch.ts';
 import type { Zoom } from './keys.ts';
-import { byId, openPage } from './page.ts';
+import { byId, openPage, type Page } from './page.ts';
 
 const RANGE_BYTES = 1024 * 1024;
 const ZOOM_STEP = 1.25;
@@ -36,12 +41,11 @@ class SafeLinkService extends PDFLinkService {
 }
 
 export function startPdfViewer(win: Window & typeof globalThis): () => void {
-  const doc = win.document;
   // Branchés une fois le document demandé : une page au ticket mal formé n'a rien à zoomer ni à défaire.
-  const hooks = {
-    escape: (): boolean => false,
-    zoom: (() => undefined) as (kind: Zoom) => void,
-    cleanup: (): void => undefined,
+  const hooks: Hooks = {
+    escape: () => false,
+    zoom: () => undefined,
+    cleanup: () => undefined,
   };
   const page = openPage(win, {
     title: 'titlePdf',
@@ -56,6 +60,23 @@ export function startPdfViewer(win: Window & typeof globalThis): () => void {
   if (page === null) return () => undefined;
   if (page.ticket === null) return page.close;
 
+  // Une API absente du navigateur fait lever pdf.js dès son démarrage : la page le dit au lieu de rester muette.
+  try {
+    showDocument(win, page, page.ticket, hooks);
+  } catch {
+    page.fail('load');
+  }
+  return page.close;
+}
+
+interface Hooks {
+  escape: () => boolean;
+  zoom: (kind: Zoom) => void;
+  cleanup: () => void;
+}
+
+function showDocument(win: Window & typeof globalThis, page: Page, ticket: string, hooks: Hooks) {
+  const doc = win.document;
   const field = byId(doc, 'page-number') as HTMLInputElement;
   const panel = byId(doc, 'password-panel');
   const password = byId(doc, 'password') as HTMLInputElement;
@@ -78,18 +99,22 @@ export function startPdfViewer(win: Window & typeof globalThis): () => void {
     externalLinkRel: 'noopener noreferrer',
   });
   const assets = `${import.meta.env.BASE_URL}assets/pdfjs-${version}/`;
-  const viewer = new PDFViewer({
+  // Aucun script du document ne s'exécute : `PDFViewer` n'en lance qu'avec un `scriptingManager`, qui n'est ni
+  // passé ni livré (pas de `pdf.sandbox`), et pdf.js n'évalue plus de code (l'option `isEvalSupported` a
+  // disparu), ce que la CSP interdirait (pas de `unsafe-eval`).
+  // `abortSignal`, lu par `PDFViewer`, manque à ses types.
+  const options: ConstructorParameters<typeof PDFViewer>[0] & { abortSignal: AbortSignal } = {
     container: page.region as HTMLDivElement,
     viewer: byId(doc, 'viewer') as HTMLDivElement,
     eventBus,
     linkService,
-    // Formulaires dessinés, non interactifs ; aucune édition d'annotations, aucun script du document.
+    // Formulaires dessinés, non interactifs ; aucune édition d'annotations.
     annotationMode: AnnotationMode.ENABLE,
     annotationEditorMode: AnnotationEditorType.DISABLE,
-    enableScripting: false,
     imageResourcesPath: `${assets}images/`,
     abortSignal: signal,
-  } as ConstructorParameters<typeof PDFViewer>[0]);
+  };
+  const viewer = new PDFViewer(options);
   linkService.setViewer(viewer);
 
   /** « Taille réelle » enfoncé : 100 %. Relâché : ajusté. */
@@ -178,13 +203,15 @@ export function startPdfViewer(win: Window & typeof globalThis): () => void {
   const native = win.fetch;
   // pdf.js lit par `fetch`, sur le fil principal (origine opaque : pas de worker).
   win.fetch = contentFetch({ fetch: native, onFailure: page.fail });
+  hooks.cleanup = () => {
+    win.fetch = native;
+  };
   GlobalWorkerOptions.workerSrc = `${assets}pdf.worker.min.mjs`;
   const params = {
     url: '/d',
-    httpHeaders: { Authorization: `Ticket ${page.ticket}` },
+    httpHeaders: { Authorization: `Ticket ${ticket}` },
     withCredentials: false,
     rangeChunkSize: RANGE_BYTES,
-    isEvalSupported: false,
     enableXfa: false,
     useWasm: false,
     cMapUrl: `${assets}cmaps/`,
@@ -256,7 +283,6 @@ export function startPdfViewer(win: Window & typeof globalThis): () => void {
       page.fail(name === 'ResponseException' && status === 404 ? 'expired' : 'load');
     },
   );
-  return page.close;
 }
 
 if (document.documentElement.dataset.viewer === 'pdf') startPdfViewer(window);

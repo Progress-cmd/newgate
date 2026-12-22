@@ -51,12 +51,30 @@ describe('contentFetch', () => {
   });
 
   it('gives up after a bounded number of retries, and says load', async () => {
-    const { inner, onFailure, get } = make(status(429, { 'retry-after': '3600' }));
+    const { inner, onFailure, get } = make(status(429, { 'retry-after': '2' }));
     const done = get('/d');
-    await vi.advanceTimersByTimeAsync(MAX_RETRIES * 11_000);
+    await vi.advanceTimersByTimeAsync(MAX_RETRIES * 2500);
     expect((await done).status).toBe(429);
     expect(MAX_RETRIES).toBe(4);
     expect(inner).toHaveBeenCalledTimes(MAX_RETRIES + 1);
+    expect(onFailure.mock.calls).toEqual([['load']]);
+  });
+
+  it('waits the whole window of the limiter, one minute, spread by up to a quarter', async () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.999);
+    const { inner, get } = make(status(429, { 'retry-after': '60' }), status(200));
+    const done = get('/d');
+    await vi.advanceTimersByTimeAsync(74_000);
+    expect(inner).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await done).status).toBe(200);
+    random.mockRestore();
+  });
+
+  it('fails at once when asked to wait longer: an earlier retry would be refused', async () => {
+    const { inner, onFailure, get } = make(status(429, { 'retry-after': '61' }));
+    expect((await get('/d')).status).toBe(429);
+    expect(inner).toHaveBeenCalledTimes(1);
     expect(onFailure.mock.calls).toEqual([['load']]);
   });
 

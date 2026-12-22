@@ -19,17 +19,20 @@ const lib = vi.hoisted(() => {
     viewer: undefined as unknown as { currentScale: number; currentPageNumber: number },
     handlers: new Map<string, ((event: Record<string, unknown>) => void)[]>(),
     links: [] as { url: string; newWindow: boolean }[],
+    /** API absente du navigateur : `EventBus.on` ou `getDocument` lève. */
+    broken: undefined as 'on' | 'getDocument' | undefined,
   };
   return state;
 });
 
-vi.mock('pdfjs-dist', () => ({
+vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
   version: '9.9.9',
   GlobalWorkerOptions: { workerSrc: '' },
   AnnotationMode: { ENABLE: 1, ENABLE_FORMS: 2 },
   AnnotationEditorType: { DISABLE: -1 },
   PasswordResponses: { NEED_PASSWORD: 1, INCORRECT_PASSWORD: 2 },
   getDocument: (params: Record<string, unknown>) => {
+    if (lib.broken === 'getDocument') throw new TypeError('Promise.try is not a function');
     lib.params = params;
     let resolve: (doc: unknown) => void = () => undefined;
     let reject: (error: unknown) => void = () => undefined;
@@ -39,9 +42,10 @@ vi.mock('pdfjs-dist', () => ({
   },
 }));
 
-vi.mock('pdfjs-dist/web/pdf_viewer.mjs', () => {
+vi.mock('pdfjs-dist/legacy/web/pdf_viewer.mjs', () => {
   class EventBus {
     on(name: string, handler: (event: Record<string, unknown>) => void) {
+      if (lib.broken === 'on') throw new TypeError('getOrInsertComputed is not a function');
       lib.handlers.set(name, [...(lib.handlers.get(name) ?? []), handler]);
     }
   }
@@ -83,7 +87,7 @@ vi.mock('pdfjs-dist/web/pdf_viewer.mjs', () => {
   }
   return { EventBus, PDFLinkService, PDFViewer, LinkTarget: { BLANK: 2 } };
 });
-vi.mock('pdfjs-dist/web/pdf_viewer.css', () => ({}));
+vi.mock('pdfjs-dist/legacy/web/pdf_viewer.css', () => ({}));
 
 function emit(name: string, event: Record<string, unknown> = {}) {
   for (const handler of lib.handlers.get(name) ?? []) handler(event);
@@ -98,6 +102,7 @@ describe('pdf page', () => {
     lib.handlers.clear();
     lib.params = undefined;
     lib.links = [];
+    lib.broken = undefined;
   });
   afterEach(() => {
     stop();
@@ -124,7 +129,6 @@ describe('pdf page', () => {
       url: '/d',
       httpHeaders: { Authorization: `Ticket ${TICKET}` },
       withCredentials: false,
-      isEvalSupported: false,
       enableXfa: false,
       useWasm: false,
       rangeChunkSize: 1024 * 1024,
@@ -138,10 +142,11 @@ describe('pdf page', () => {
     expect(lib.viewerOptions).toMatchObject({
       annotationMode: 1,
       annotationEditorMode: -1,
-      enableScripting: false,
       imageResourcesPath: '/assets/pdfjs-9.9.9/images/',
     });
     expect(lib.viewerOptions?.downloadManager).toBeUndefined();
+    // Sans gestionnaire de scripts, `PDFViewer` n'exécute rien du document.
+    expect(lib.viewerOptions).not.toHaveProperty('scriptingManager');
     expect(lib.linkOptions).toMatchObject({
       externalLinkTarget: 2,
       externalLinkRel: 'noopener noreferrer',
@@ -309,6 +314,49 @@ describe('pdf page', () => {
     await settle();
     emit('pagerendered', { pageNumber: 1, error: new Error('mémoire') });
     expect(sent()).toEqual([{ source: 'newgate-viewer', type: 'error', code: 'load' }]);
+  });
+
+  const failedToLoad = [{ source: 'newgate-viewer', type: 'error', code: 'load' }];
+
+  it.each(['on', 'getDocument'] as const)(
+    'says load when pdf.js cannot start (%s throws), and gives fetch back',
+    (broken) => {
+      lib.broken = broken;
+      const { sent } = open();
+      expect(sent()).toEqual(failedToLoad);
+      expect(byId('failure').hidden).toBe(false);
+      expect(byId('status').textContent).toBe('');
+      stop();
+      expect(window).toHaveProperty('fetch', request);
+    },
+  );
+
+  const thrown = () =>
+    new ErrorEvent('error', { error: new TypeError('Math.sumPrecise is not a function') });
+
+  it.each([
+    ['error', thrown],
+    ['unhandledrejection', () => new Event('unhandledrejection')],
+  ])('says load on an %s before the first page', (_name, event) => {
+    const { sent } = open();
+    window.dispatchEvent(event());
+    window.dispatchEvent(event());
+    expect(sent()).toEqual(failedToLoad);
+    expect(byId('failure').hidden).toBe(false);
+  });
+
+  it('ignores a browser warning that carries no exception', () => {
+    const { sent } = open();
+    window.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop' }));
+    expect(sent()).toEqual([]);
+  });
+
+  it('says nothing of a later error once the document is shown', async () => {
+    const { sent } = open();
+    await loaded();
+    window.dispatchEvent(thrown());
+    window.dispatchEvent(new Event('unhandledrejection'));
+    expect(sent().map((m) => m.type)).toEqual(['ready']);
   });
 
   it('destroys the document on close', () => {

@@ -10,8 +10,14 @@ import { defineConfig, type Plugin } from 'vite';
 import { RUNTIME_APP_ORIGIN } from './viewer-csp.ts';
 
 const pdfjs = join(import.meta.dirname, 'node_modules/pdfjs-dist');
+const fonts = join(import.meta.dirname, 'viewer/fonts');
+const notices = join(import.meta.dirname, '../../THIRD-PARTY-NOTICES.md');
 
-/** Ce que pdf.js charge à l'exécution. Ni WebAssembly, ni moteur de scripts, ni cartes de sources. */
+/**
+ * Ce que pdf.js charge à l'exécution. Ni WebAssembly, ni moteur de scripts, ni cartes de sources. Les polices
+ * Liberation du paquet (1.07.4, GPL v2 sans leurs sources) sont remplacées par les nôtres (2.1.5, OFL-1.1).
+ * Les fichiers qui contiennent pdf.js portent un bandeau qui renvoie à sa licence et aux mentions.
+ */
 function pdfjsAssets(): Plugin {
   const { version } = JSON.parse(readFileSync(join(pdfjs, 'package.json'), 'utf8')) as {
     version: string;
@@ -20,14 +26,39 @@ function pdfjsAssets(): Plugin {
     readdirSync(join(pdfjs, dir))
       .filter(keep)
       .map((name): [string, string] => [`${dir}/${name}`, name]);
+  const banner = `/*! Contient pdf.js, Copyright Mozilla Foundation, licence Apache-2.0. Texte et mentions : /v/assets/pdfjs-${version}/ (LICENSE, NOTICES.txt). */\n`;
   return {
     name: 'newgate-pdfjs-assets',
-    generateBundle() {
+    // Après les greffons de Vite : les feuilles de style sont alors écrites.
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== 'chunk' || !chunk.moduleIds.some((id) => id.includes('/pdfjs-dist/'))) {
+          continue;
+        }
+        chunk.code = banner + chunk.code;
+        for (const name of chunk.viteMetadata?.importedCss ?? []) {
+          const css = bundle[name];
+          if (css?.type === 'asset') css.source = banner + css.source.toString();
+        }
+      }
+      const emit = (target: string, source: string | Buffer) => {
+        this.emitFile({ type: 'asset', fileName: `assets/pdfjs-${version}/${target}`, source });
+      };
+      // Le build `legacy` : les navigateurs un peu anciens n'ont pas les API récentes qu'attend l'autre.
+      const worker = readFileSync(join(pdfjs, 'legacy/build/pdf.worker.min.mjs'), 'utf8');
+      emit('pdf.worker.min.mjs', banner + worker);
+      emit('NOTICES.txt', readFileSync(notices));
+      for (const name of readdirSync(fonts)) {
+        if (name !== 'README.md') emit(`standard_fonts/${name}`, readFileSync(join(fonts, name)));
+      }
       const files: [string, string][] = [
-        ['build/pdf.worker.min.mjs', 'pdf.worker.min.mjs'],
         ['LICENSE', 'LICENSE'],
-        ...['cmaps', 'standard_fonts', 'iccs'].flatMap((dir) =>
+        ...['cmaps', 'iccs'].flatMap((dir) =>
           all(dir).map(([source, name]): [string, string] => [source, `${dir}/${name}`]),
+        ),
+        ...all('standard_fonts', (name) => !/^(LiberationSans-|LICENSE_LIBERATION)/.test(name)).map(
+          ([source, name]): [string, string] => [source, `standard_fonts/${name}`],
         ),
         // Décodeurs en JavaScript (useWasm: false) et leurs licences.
         ...all(
@@ -40,13 +71,7 @@ function pdfjsAssets(): Plugin {
           ([source, name]): [string, string] => [source, `images/${name}`],
         ),
       ];
-      for (const [source, target] of files) {
-        this.emitFile({
-          type: 'asset',
-          fileName: `assets/pdfjs-${version}/${target}`,
-          source: readFileSync(join(pdfjs, source)),
-        });
-      }
+      for (const [source, target] of files) emit(target, readFileSync(join(pdfjs, source)));
     },
   };
 }

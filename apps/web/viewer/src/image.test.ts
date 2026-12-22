@@ -64,6 +64,14 @@ describe('image page', () => {
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:null/1');
   });
 
+  it('says load on an asynchronous error before the image is shown', () => {
+    request.mockImplementation(() => new Promise<Response>(() => undefined));
+    const { sent } = mountPage('image');
+    stop = startImageViewer(window);
+    window.dispatchEvent(new Event('unhandledrejection'));
+    expect(sent()).toEqual([{ source: 'newgate-viewer', type: 'error', code: 'load' }]);
+  });
+
   it('toggles between fitted and actual size', async () => {
     mountPage('image');
     stop = startImageViewer(window);
