@@ -6,7 +6,13 @@ import { createI18n } from './i18n.ts';
 import { problemMessage } from './problems.ts';
 
 describe('problemMessage: analysis status (D-90)', () => {
-  const slugs = ['file-infected', 'file-unscannable', 'scan-pending', 'not-releasable'] as const;
+  const slugs = [
+    'file-infected',
+    'file-unscannable',
+    'scan-pending',
+    'not-releasable',
+    'preview-unavailable',
+  ] as const;
 
   it.each([
     ['fr', fr],

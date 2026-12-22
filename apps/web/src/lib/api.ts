@@ -34,6 +34,8 @@ export const driveNodeSchema = z.object({
   trashedAt: z.string().nullable(),
   /** Analyse du contenu courant d'un fichier ; nul pour un dossier. */
   scan: driveScanSchema.nullable(),
+  /** Ce que la visionneuse sait afficher (D-94) ; nul sinon. La liste peut être périmée. */
+  preview: z.enum(['image', 'pdf']).nullable(),
 });
 export type DriveNode = z.infer<typeof driveNodeSchema>;
 export const driveNodeWithPathSchema = driveNodeSchema.extend({
@@ -59,6 +61,8 @@ export const driveUsageSchema = z.object({
   maxFileBytes: z.number(),
   /** Cette instance a un éditeur Office (D-85). */
   officeEnabled: z.boolean(),
+  /** Cette instance affiche des aperçus (D-94). */
+  previewEnabled: z.boolean(),
 });
 export type DriveUsage = z.infer<typeof driveUsageSchema>;
 export const DOCUMENT_KINDS = ['document', 'spreadsheet', 'presentation'] as const;
@@ -79,6 +83,14 @@ const downloadSchema = z.object({
   url: z.string().regex(/^\/api\/v1\/drive\/downloads\/[A-Za-z0-9._-]+$/),
   expiresAt: z.string(),
 });
+
+const previewSchema = z.object({
+  kind: z.enum(['image', 'pdf']),
+  /** Page de visionneuse de l'origine de contenu, ticket dans le fragment : l'appli vérifie l'origine. */
+  url: z.string(),
+  expiresAt: z.string(),
+});
+export type PreviewLink = z.infer<typeof previewSchema>;
 
 /** Contrats de l'agenda (modules/calendar/src/http/routes.ts). */
 // Couleur servie par Stalwart (posée par n'importe quel client) : seule une couleur hexadécimale
@@ -306,6 +318,8 @@ const sentSchema = z.object({
 export type SentResult = z.infer<typeof sentSchema>;
 
 const PROBLEM_TYPE = /^\/problems\/[a-z0-9-]{1,64}$/;
+/** Membre `reason` d'un refus : un code d'une liste fermée du serveur, jamais un texte. */
+const PROBLEM_REASON = /^[a-z_-]{1,32}$/;
 const REAUTHENTICATE = '/problems/reauthentication-required';
 
 export class ApiError extends Error {
@@ -314,11 +328,13 @@ export class ApiError extends Error {
    * @param status statut HTTP (0 : le serveur n'a pas répondu).
    * @param type type RFC 9457 de core (`/problems/<slug>`), ou un type générique de ce client.
    * @param retryAfter délai d'attente annoncé par `Retry-After`, en secondes (refus 429 ou 503).
+   * @param reason code du membre `reason` (aperçu indisponible, contenu non analysable).
    */
   constructor(
     readonly status: number,
     readonly type: string,
     readonly retryAfter?: number,
+    readonly reason?: string,
   ) {
     super(`API : ${type} (HTTP ${String(status)})`);
   }
@@ -388,6 +404,8 @@ export interface ApiClient {
   ) => Promise<{ url: string; expiresAt: string }>;
   listDriveVersions: (nodeId: string) => Promise<DriveVersion[]>;
   restoreDriveVersion: (nodeId: string, versionId: string) => Promise<DriveNode>;
+  /** Adresse de la visionneuse pour le contenu courant : ticket de 10 minutes (D-94). */
+  issueDrivePreview: (nodeId: string) => Promise<PreviewLink>;
   /** Libère un contenu inanalysable pour son déposant (D-90) : le contenu courant, ou une version. */
   releaseDriveContent: (nodeId: string, versionId?: string) => Promise<DriveNode>;
   /** Le nom reçoit l'extension du format s'il ne l'a pas. */
@@ -463,17 +481,19 @@ export interface CreateApiClientOptions {
   language?: () => string;
 }
 
-async function problemType(response: Response): Promise<string> {
+async function problemOf(response: Response): Promise<{ type: string; reason?: string }> {
+  const unknown = { type: '/problems/unknown' };
   if (!(response.headers.get('content-type') ?? '').startsWith('application/problem+json')) {
-    return '/problems/unknown';
+    return unknown;
   }
   try {
     const body: unknown = await response.json();
-    const type =
-      typeof body === 'object' && body !== null ? (body as { type?: unknown }).type : null;
-    return typeof type === 'string' && PROBLEM_TYPE.test(type) ? type : '/problems/unknown';
+    if (typeof body !== 'object' || body === null) return unknown;
+    const { type, reason } = body as { type?: unknown; reason?: unknown };
+    if (typeof type !== 'string' || !PROBLEM_TYPE.test(type)) return unknown;
+    return typeof reason === 'string' && PROBLEM_REASON.test(reason) ? { type, reason } : { type };
   } catch {
-    return '/problems/unknown';
+    return unknown;
   }
 }
 
@@ -517,7 +537,7 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
   async function call<T>(c: Call, schema: z.ZodType<T>): Promise<T> {
     const sent = options.auth.current()?.accessToken;
     let response = await send(c, sent);
-    if (response.status === 401 && (await problemType(response.clone())) === REAUTHENTICATE) {
+    if (response.status === 401 && (await problemOf(response.clone())).type === REAUTHENTICATE) {
       // Session valide mais trop ancienne pour cette action : la page demande une reconnexion.
       throw new ApiError(401, REAUTHENTICATE);
     }
@@ -538,7 +558,8 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     }
     if (!response.ok) {
       const retryAfter = parseRetryAfter(response.headers.get('retry-after'));
-      throw new ApiError(response.status, await problemType(response), retryAfter);
+      const { type, reason } = await problemOf(response);
+      throw new ApiError(response.status, type, retryAfter, reason);
     }
     if (response.status === 204) return schema.parse(undefined);
     const parsed = schema.safeParse(await response.json().catch(() => undefined));
@@ -600,6 +621,8 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         },
         driveNodeSchema,
       ),
+    issueDrivePreview: (nodeId) =>
+      call({ method: 'POST', path: `/drive/nodes/${id(nodeId)}/preview` }, previewSchema),
     releaseDriveContent: (nodeId, versionId) =>
       call(
         {

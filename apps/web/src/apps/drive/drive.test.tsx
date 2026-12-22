@@ -25,6 +25,7 @@ function fakeDrive(editor = false) {
       createdAt: NOW,
       updatedAt: NOW,
       trashedAt: null,
+      preview: null,
       scan: null,
     };
     nodes.set(node.nodeId, node);
@@ -132,6 +133,7 @@ function fakeDrive(editor = false) {
         limitBytes: 5_000_000_000,
         maxFileBytes: 20_000_000_000,
         officeEnabled: editor,
+        previewEnabled: false,
       }),
     ),
     ensureDriveFolders: vi.fn((parentId: string, paths: readonly string[]) =>

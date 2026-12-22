@@ -5,7 +5,13 @@ export interface DialogProps {
   open: boolean;
   /** Appelé quand l'utilisateur ferme (Échap, bouton) : le parent repasse `open` à faux. */
   onClose: () => void;
-  title: string;
+  title: ReactNode;
+  /** `fullscreen` : tout l'écran, un en-tête bordé et le focus sur le titre. */
+  variant?: 'modal' | 'fullscreen';
+  /** Sous le titre, dans l'en-tête. */
+  subtitle?: ReactNode;
+  /** Commandes de l'en-tête, après le titre. */
+  actions?: ReactNode;
   description?: ReactNode;
   /** Élément qui reprend le focus à la fermeture (le bouton d'actions de la ligne, par exemple). */
   returnFocusTo?: () => HTMLElement | null | undefined;
@@ -30,6 +36,9 @@ export function Dialog({
   open,
   onClose,
   title,
+  variant = 'modal',
+  subtitle,
+  actions,
   description,
   returnFocusTo,
   children,
@@ -39,6 +48,7 @@ export function Dialog({
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
+  const full = variant === 'fullscreen';
   const previous = useRef<Element | null>(null);
   // Fermeture par le navigateur (Échap) : prévenir le parent s'il croit le dialogue ouvert.
   const closedByBrowser = useEffectEvent(() => {
@@ -109,17 +119,49 @@ export function Dialog({
       ref={ref}
       aria-labelledby={titleId}
       aria-describedby={description === undefined ? undefined : descriptionId}
+      // `cx` ne résout pas les conflits : les deux présentations ne partagent aucune classe de boîte. Jamais de
+      // `flex` sur `<dialog>` : fermé, il resterait visible.
       className={cx(
-        'm-auto w-[min(32rem,calc(100vw-2rem))] rounded-md border border-border bg-bg p-4 text-text shadow-lg sm:p-6',
+        full
+          ? 'm-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-bg p-0 text-text'
+          : 'm-auto w-[min(32rem,calc(100vw-2rem))] rounded-md border border-border bg-bg p-4 text-text shadow-lg sm:p-6',
         'backdrop:bg-black/50',
         className,
       )}
     >
       {open && (
-        <div className="flex flex-col gap-4">
-          <h2 id={titleId} className="text-lg font-semibold [overflow-wrap:anywhere]">
-            {title}
-          </h2>
+        <div
+          className={
+            full
+              ? 'flex h-full flex-col overflow-auto pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]'
+              : 'flex flex-col gap-4'
+          }
+        >
+          {full ? (
+            <div className="flex flex-col gap-2 border-b border-border p-2 sm:flex-row sm:flex-wrap sm:items-start sm:justify-end sm:px-4">
+              {/* Écran large et bas (téléphone en paysage) : le sous-titre passe à côté du titre. */}
+              <div className="min-w-0 sm:min-w-[14rem] sm:flex-1 [@media(min-width:40rem)_and_(max-height:31.24rem)]:flex [@media(min-width:40rem)_and_(max-height:31.24rem)]:items-baseline [@media(min-width:40rem)_and_(max-height:31.24rem)]:gap-3">
+                <h2
+                  id={titleId}
+                  tabIndex={-1}
+                  data-autofocus=""
+                  className="line-clamp-2 text-lg font-semibold [overflow-wrap:anywhere]"
+                >
+                  {title}
+                </h2>
+                {subtitle}
+              </div>
+              {actions !== undefined && <div className="flex shrink-0 gap-2">{actions}</div>}
+            </div>
+          ) : (
+            <>
+              <h2 id={titleId} className="text-lg font-semibold [overflow-wrap:anywhere]">
+                {title}
+              </h2>
+              {subtitle}
+              {actions}
+            </>
+          )}
           {description !== undefined && (
             <div id={descriptionId} className="text-muted">
               {description}

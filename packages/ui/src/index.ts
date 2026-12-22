@@ -10,7 +10,7 @@ export {
   type FileListProps,
   type FileListRow,
 } from './file-list.tsx';
-export { LiveRegionProvider, useAnnounce } from './live-region.tsx';
+export { LiveRegionProvider, useAnnounce, useLiveRegion } from './live-region.tsx';
 export {
   Menu,
   MenuContent,

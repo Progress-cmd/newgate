@@ -1,0 +1,624 @@
+// Visionneuse d'images et de PDF (D-94, D-95 ; maquettes drive-visionneuse.md). L'appli n'affiche aucun octet du
+// fichier : une iframe en origine opaque porte la page de visionneuse de l'origine de contenu, avec un ticket.
+import { Alert, Button, Dialog, Spinner, useAnnounce, useLiveRegion } from '@newgate/ui';
+import {
+  type ReactNode,
+  type SyntheticEvent,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+} from 'react';
+import { useTranslation } from 'react-i18next';
+import { ApiError, type DriveNode } from '../../lib/api.ts';
+import { contentUrlOn } from '../../lib/content-url.ts';
+import { formatBytes } from '../../lib/format.ts';
+import { useOnline } from '../../lib/online.ts';
+import { problemMessage } from '../../lib/problems.ts';
+import { useServices } from '../../lib/services.ts';
+import { ChevronIcon, CloseIcon, DownloadIcon } from './icons.tsx';
+import { neighbourOf, positionOf, type Refusal, refusalOf } from './previewable.ts';
+import { useRefreshDrive } from './queries.ts';
+import { InfectedDownloadDialog } from './release-dialog.tsx';
+import { ScanMention, scanPresentation } from './scan-status.tsx';
+import { startDownload } from './start-download.ts';
+
+/** Origine opaque (D-94) : jamais `allow-same-origin`. */
+const SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox';
+/** Sans « ready » ni « password » passé ce délai, on propose de réessayer. */
+const SLOW_AFTER_MS = 20_000;
+/** Limites dites à l'utilisateur, arrondies sous celles du serveur (50 et 200 Mio). */
+const LIMITS = { imageBytes: 50_000_000, pdfBytes: 200_000_000, megapixels: 100 };
+
+const TITLES: Record<Refusal, string> = {
+  format: 'formatTitle',
+  'too-large': 'tooLargeTitle',
+  disabled: 'unavailableTitle',
+  pending: 'pendingTitle',
+  infected: 'infectedTitle',
+  unscannable: 'unavailableTitle',
+  released: 'unavailableTitle',
+  'scan-too-large': 'unavailableTitle',
+};
+
+/** Ce qu'a donné la demande d'aperçu du fichier affiché. */
+type Answer =
+  | {
+      kind: 'frame';
+      src: string;
+      /** Premier `load` reçu. */
+      loaded: boolean;
+      /** La page a parlé. */
+      answered: boolean;
+      slow: boolean;
+      /** La page a dit « échec » hors ligne : on le propose à nouveau au retour du réseau. */
+      lost: boolean;
+    }
+  | { kind: 'failed' | 'expired' | 'gone' }
+  | { kind: 'refused'; reason: string; detail: string | undefined }
+  | { kind: 'error'; error: unknown };
+
+export interface NextPage {
+  rows: readonly DriveNode[];
+  hasNextPage: boolean;
+  error: unknown;
+}
+
+export interface ViewerDialogProps {
+  /** Fichier ouvert au départ : une des lignes. */
+  node: DriveNode;
+  /** Lignes chargées du dossier, dans l'ordre de la liste. */
+  rows: readonly DriveNode[];
+  hasNextPage: boolean;
+  loadMore: () => Promise<NextPage>;
+  returnFocusTo: () => HTMLElement | null | undefined;
+  onClose: () => void;
+}
+
+export function ViewerDialog({
+  node: opened,
+  rows,
+  hasNextPage,
+  loadMore,
+  returnFocusTo,
+  onClose,
+}: ViewerDialogProps) {
+  const { t, i18n } = useTranslation();
+  const { api, config } = useServices();
+  const announceInApp = useAnnounce();
+  const { region: liveRegion, announce: say } = useLiveRegion();
+  const refresh = useRefreshDrive();
+  const online = useOnline();
+  const positionId = useId();
+  const reasonId = useId();
+
+  const [currentId, setCurrentId] = useState(opened.nodeId);
+  // Le fichier affiché peut quitter la liste : on garde sa dernière lecture et son dernier rang.
+  const [known, setKnown] = useState(() => ({
+    node: opened,
+    index: rows.findIndex((r) => r.nodeId === opened.nodeId),
+  }));
+  const index = rows.findIndex((r) => r.nodeId === currentId);
+  const listed = rows[index];
+  if (listed !== undefined && (listed !== known.node || index !== known.index)) {
+    setKnown({ node: listed, index });
+  }
+  const node = listed ?? known.node;
+
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ key: string; answer: Answer } | null>(null);
+  const [renewed, setRenewed] = useState(false);
+  const [actionError, setActionError] = useState<unknown>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+
+  // Une réponse par fichier, par statut d'analyse et par essai : toute autre est oubliée.
+  const key = `${currentId}:${node.scan?.status ?? ''}:${String(attempt)}`;
+  const answer = result?.key === key ? result.answer : null;
+  // Hors ligne, un échec ne se garde pas : la demande repartira au retour du réseau.
+  const dropped =
+    result !== null &&
+    (result.key !== key ||
+      (!online && ['failed', 'expired', 'error'].includes(result.answer.kind)));
+  if (dropped) setResult(null);
+
+  const refusal =
+    answer?.kind === 'refused'
+      ? refusalOf(node.scan, answer.reason, answer.detail)
+      : refusalOf(node.scan, null);
+  const frameShown = answer?.kind === 'frame' && refusal === null;
+  const stalled = !online && !frameShown;
+
+  const nameRef = useRef<HTMLElement>(null);
+  const downloadRef = useRef<HTMLButtonElement>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const loadedFrames = useRef(new WeakSet<HTMLIFrameElement>());
+  const frameFocusWanted = useRef(false);
+  const seeking = useRef(false);
+  const shownId = useRef(currentId);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const heading = () => nameRef.current?.closest('h2') ?? null;
+
+  const patchFrame = (change: Partial<Extract<Answer, { kind: 'frame' }>>) => {
+    setResult((previous) =>
+      previous?.answer.kind === 'frame'
+        ? { key: previous.key, answer: { ...previous.answer, ...change } }
+        : previous,
+    );
+  };
+
+  const request = useEffectEvent((live: () => boolean) => {
+    const settle = (next: Answer) => {
+      if (live()) setResult({ key, answer: next });
+    };
+    void api.issueDrivePreview(currentId).then(
+      ({ url }) => {
+        const safe = contentUrlOn(config.contentOrigin, url);
+        const lang = i18n.language.startsWith('fr') ? 'fr' : 'en';
+        settle(
+          safe === null
+            ? { kind: 'failed' }
+            : {
+                kind: 'frame',
+                src: `${safe}&lang=${lang}`,
+                loaded: false,
+                answered: false,
+                slow: false,
+                lost: false,
+              },
+        );
+      },
+      (error: unknown) => {
+        if (!live()) return;
+        if (!(error instanceof ApiError)) {
+          settle({ kind: 'error', error });
+          return;
+        }
+        if (error.status === 0 && !navigator.onLine) return;
+        const slug = error.type.replace(/^\/problems\//, '');
+        if (error.status === 404) {
+          settle({ kind: 'gone' });
+        } else if (error.status === 409 || error.status === 422) {
+          const reason = error.status === 422 ? (error.reason ?? '') : slug;
+          settle(
+            refusalOf(node.scan, reason) === null
+              ? { kind: 'error', error }
+              : { kind: 'refused', reason, detail: error.reason },
+          );
+        } else {
+          settle({ kind: 'error', error });
+          return;
+        }
+        // La liste était périmée.
+        void refresh();
+      },
+    );
+  });
+
+  // Aucun ticket pour un contenu que son analyse bloque.
+  const wanted = online && answer === null && refusalOf(node.scan, null) === null;
+  useEffect(() => {
+    if (!wanted) return;
+    let current = true;
+    request(() => current);
+    return () => {
+      current = false;
+    };
+  }, [wanted, key]);
+
+  const waiting = frameShown && !answer.answered;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => {
+      patchFrame({ slow: true });
+    }, SLOW_AFTER_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [waiting, key]);
+
+  // Un élément retiré qui avait le focus (iframe, « Réessayer ») : retour au titre.
+  useEffect(() => {
+    if (document.activeElement === null || document.activeElement === document.body) {
+      heading()?.focus();
+    }
+  });
+
+  const retry = () => {
+    setActionError(null);
+    setAttempt((n) => n + 1);
+  };
+
+  const showFile = (target: DriveNode, list: readonly DriveNode[], fromPage: boolean) => {
+    // La page demandait : le titre garde la place pendant le chargement, puis la nouvelle page la reprend.
+    if (fromPage) heading()?.focus();
+    frameFocusWanted.current = fromPage;
+    shownId.current = target.nodeId;
+    setCurrentId(target.nodeId);
+    setKnown({ node: target, index: list.findIndex((r) => r.nodeId === target.nodeId) });
+    setAttempt(0);
+    setResult(null);
+    setRenewed(false);
+    setActionError(null);
+  };
+
+  const target = (direction: -1 | 1) => neighbourOf(rows, currentId, known.index, direction);
+
+  /** « Suivant » après le dernier chargé : lire les pages jusqu'à un fichier, ou jusqu'au bout. */
+  const seek = async (fromPage: boolean) => {
+    const from = currentId;
+    seeking.current = true;
+    try {
+      let more = true;
+      while (more) {
+        const next = await loadMore();
+        if (!mounted.current || shownId.current !== from) return;
+        if (next.error !== null) {
+          setActionError(next.error);
+          return;
+        }
+        const found = neighbourOf(next.rows, from, known.index, 1);
+        if (found !== null) {
+          showFile(found, next.rows, fromPage);
+          return;
+        }
+        more = next.hasNextPage;
+      }
+      say(t('drive.viewer.last'));
+    } finally {
+      seeking.current = false;
+    }
+  };
+
+  const go = (direction: -1 | 1, fromPage: boolean) => {
+    if (stalled || seeking.current) return;
+    const found = target(direction);
+    if (found !== null) showFile(found, rows, fromPage);
+    else if (direction === 1 && hasNextPage) void seek(fromPage);
+    else say(t(direction === -1 ? 'drive.viewer.first' : 'drive.viewer.last'));
+  };
+
+  const focusFrameFromHeading = () => {
+    if (document.activeElement === heading()) frameRef.current?.focus();
+    frameFocusWanted.current = false;
+  };
+
+  const onMessage = useEffectEvent((event: MessageEvent) => {
+    // Origine opaque : « null » ne désigne personne, c'est la source qui identifie l'iframe.
+    const source = frameRef.current?.contentWindow;
+    if (event.origin !== 'null' || !source || event.source !== source) return;
+    const data = event.data as { source?: unknown; type?: unknown; code?: unknown } | null;
+    if (data?.source !== 'newgate-viewer') return;
+    switch (data.type) {
+      case 'ready':
+        patchFrame({ answered: true, slow: false });
+        if (frameFocusWanted.current) focusFrameFromHeading();
+        break;
+      case 'prev':
+        go(-1, true);
+        break;
+      case 'next':
+        go(1, true);
+        break;
+      case 'close':
+        onClose();
+        break;
+      case 'error':
+        if (data.code === 'password') {
+          patchFrame({ answered: true, slow: false });
+          focusFrameFromHeading();
+        } else if (!online) {
+          patchFrame({ answered: true, slow: false, lost: true });
+        } else if (data.code === 'load') {
+          setResult({ key, answer: { kind: 'failed' } });
+        } else if (data.code === 'expired') {
+          if (renewed) setResult({ key, answer: { kind: 'expired' } });
+          else {
+            setRenewed(true);
+            frameFocusWanted.current = document.activeElement === frameRef.current;
+            retry();
+          }
+        }
+        break;
+    }
+  });
+  useEffect(() => {
+    const listener = (event: MessageEvent) => {
+      onMessage(event);
+    };
+    window.addEventListener('message', listener);
+    return () => {
+      window.removeEventListener('message', listener);
+    };
+  }, []);
+
+  const onKey = useEffectEvent((event: KeyboardEvent) => {
+    const { key: pressed } = event;
+    if (pressed !== 'ArrowLeft' && pressed !== 'ArrowRight') return;
+    if (event.defaultPrevented || event.repeat) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    // Seulement les touches de cette fenêtre, pas d'un dialogue ouvert par-dessus.
+    const own = nameRef.current?.closest('dialog');
+    if (!(event.target instanceof Node) || own?.contains(event.target) !== true) return;
+    event.preventDefault();
+    const back = (pressed === 'ArrowLeft') !== (document.documentElement.dir === 'rtl');
+    go(back ? -1 : 1, false);
+  });
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => {
+      onKey(event);
+    };
+    window.addEventListener('keydown', listener);
+    return () => {
+      window.removeEventListener('keydown', listener);
+    };
+  }, []);
+
+  // Un second `load` : la page est partie ailleurs, on ne montre pas ce qu'elle a ouvert.
+  const onLoad = (event: SyntheticEvent<HTMLIFrameElement>) => {
+    const element = event.currentTarget;
+    if (loadedFrames.current.has(element)) {
+      announceInApp(t('drive.viewer.closedNavigation'));
+      onClose();
+      return;
+    }
+    loadedFrames.current.add(element);
+    patchFrame({ loaded: true });
+  };
+
+  const position = positionOf(rows, currentId);
+  const positionText =
+    position === null
+      ? null
+      : t(hasNextPage ? 'drive.viewer.positionMore' : 'drive.viewer.position', position);
+
+  const info = refusal === null ? node.scan : refusal.scan;
+  const presentation = scanPresentation(info);
+  const whyNot = presentation.download.ok ? null : presentation.download.reason;
+  const downloadOff = whyNot !== null || answer?.kind === 'gone' || stalled || downloading;
+
+  const download = async () => {
+    setDownloading(true);
+    setActionError(null);
+    try {
+      const { url } = await api.issueDriveDownload(currentId);
+      startDownload(url);
+    } catch (caught) {
+      setActionError(caught);
+      if (caught instanceof ApiError && caught.status === 409) await refresh();
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const refusalTitle = refusal === null ? null : t(`drive.viewer.refusal.${TITLES[refusal.kind]}`);
+
+  // Bandeau au-dessus de l'aperçu, qui reste en place.
+  let banner: { text: string; retry: boolean } | null = null;
+  if (frameShown) {
+    if (!online) banner = { text: t('drive.viewer.offlineShown'), retry: false };
+    else if (answer.lost) banner = { text: t('drive.viewer.partial'), retry: true };
+    else if (answer.slow) banner = { text: t('drive.viewer.slow'), retry: true };
+  }
+
+  // Panne qui remplace l'aperçu.
+  let failure: { text: string; retry: boolean } | null = null;
+  if (refusal === null) {
+    if (stalled) failure = { text: t('drive.viewer.offline'), retry: false };
+    else if (answer?.kind === 'failed') failure = { text: t('drive.viewer.failed'), retry: true };
+    else if (answer?.kind === 'expired') failure = { text: t('drive.viewer.expired'), retry: true };
+    else if (answer?.kind === 'gone') failure = { text: t('drive.viewer.gone'), retry: false };
+    else if (answer?.kind === 'error')
+      failure = { text: problemMessage(t, answer.error), retry: true };
+  }
+
+  // Annonces dans la région intérieure : celle de l'application est inerte derrière la fenêtre.
+  const notice = banner?.text ?? failure?.text ?? null;
+  const status = node.scan?.status;
+  const spoken = useRef({
+    id: currentId,
+    changed: false,
+    title: null as string | null,
+    notice: null as string | null,
+    status,
+  });
+  useEffect(() => {
+    const before = spoken.current;
+    const moved = before.id !== currentId;
+    const changed = moved || before.changed;
+    const named = (rest: string) => t('drive.viewer.shown', { name: node.name, position: rest });
+    if (moved) {
+      const rest = refusalTitle ?? positionText;
+      say(rest === null ? node.name : named(rest));
+    } else if (before.status === 'pending' && status === 'clean') {
+      say(t('drive.viewer.scanDone'));
+    } else if (refusalTitle !== null && refusalTitle !== before.title) {
+      say(changed ? named(refusalTitle) : refusalTitle);
+    } else if (notice !== null && notice !== before.notice) {
+      say(notice);
+    }
+    spoken.current = { id: currentId, changed, title: refusalTitle, notice, status };
+  }, [currentId, refusalTitle, notice, status, node.name, positionText, say, t]);
+
+  const retryButton = (
+    <Button variant="secondary" onClick={retry}>
+      {t('drive.viewer.retry')}
+    </Button>
+  );
+
+  let panel: ReactNode = null;
+  if (refusal !== null) {
+    panel = (
+      <Panel>
+        <h3 className="text-lg font-semibold">{refusalTitle}</h3>
+        {refusal.kind === 'format' && <p>{t('drive.viewer.refusal.formatText')}</p>}
+        {refusal.kind === 'too-large' && (
+          <p>
+            {t('drive.viewer.refusal.tooLargeText', {
+              image: formatBytes(LIMITS.imageBytes, i18n.language),
+              pdf: formatBytes(LIMITS.pdfBytes, i18n.language),
+              pixels: LIMITS.megapixels,
+            })}
+          </p>
+        )}
+        {refusal.kind === 'disabled' && <p>{t('drive.viewer.refusal.disabledText')}</p>}
+        {refusal.kind === 'pending' && <p>{t('drive.viewer.refusal.pendingText')}</p>}
+        {refusal.kind === 'released' && <p>{t('drive.viewer.refusal.releasedText')}</p>}
+        {['infected', 'unscannable', 'scan-too-large'].includes(refusal.kind) && (
+          <ScanMention scan={refusal.scan} />
+        )}
+        {whyNot !== null && (
+          <p id={reasonId} className="text-muted">
+            {t(`drive.scan.reason.${whyNot}`)}
+          </p>
+        )}
+      </Panel>
+    );
+  } else if (failure !== null) {
+    panel = (
+      <Panel>
+        {stalled ? <p>{failure.text}</p> : <Alert tone="error">{failure.text}</Alert>}
+        {failure.retry && retryButton}
+      </Panel>
+    );
+  }
+
+  const opening = panel === null && (answer === null || (frameShown && !answer.loaded));
+  const atEnd = (direction: -1 | 1) =>
+    target(direction) === null && !(direction === 1 && hasNextPage);
+  const navigation = (direction: -1 | 1) => {
+    const off = stalled || atEnd(direction);
+    return (
+      <Button
+        variant="secondary"
+        className={HEADER_BUTTON}
+        aria-disabled={off || undefined}
+        aria-describedby={off && position !== null ? positionId : undefined}
+        onClick={() => {
+          go(direction, false);
+        }}
+      >
+        <ChevronIcon direction={direction === -1 ? 'left' : 'right'} />
+        <span className="max-sm:sr-only">
+          {t(direction === -1 ? 'drive.viewer.previous' : 'drive.viewer.next')}
+        </span>
+      </Button>
+    );
+  };
+
+  return (
+    <>
+      <Dialog
+        open
+        variant="fullscreen"
+        title={
+          <bdi ref={nameRef} title={node.name}>
+            {node.name}
+          </bdi>
+        }
+        subtitle={
+          positionText !== null && (
+            <p id={positionId} className="text-sm text-muted">
+              {positionText}
+            </p>
+          )
+        }
+        actions={
+          <>
+            {navigation(-1)}
+            {navigation(1)}
+            <Button
+              ref={downloadRef}
+              variant="secondary"
+              className={`${HEADER_BUTTON} max-sm:ms-auto`}
+              aria-disabled={downloadOff || undefined}
+              aria-describedby={whyNot !== null && refusal !== null ? reasonId : undefined}
+              onClick={() => {
+                if (downloadOff) return;
+                if (presentation.confirmDownload) setConfirming(true);
+                else void download();
+              }}
+            >
+              <DownloadIcon />
+              <span className="max-sm:sr-only">{t('drive.download')}</span>
+            </Button>
+            <Button variant="secondary" className={HEADER_BUTTON} onClick={onClose}>
+              <CloseIcon />
+              <span className="max-sm:sr-only">{t('drive.viewer.close')}</span>
+            </Button>
+          </>
+        }
+        onClose={onClose}
+        returnFocusTo={returnFocusTo}
+      >
+        {banner !== null && (
+          <div className="p-2">
+            <Alert tone="info">
+              <span className="flex flex-wrap items-center justify-between gap-2">
+                {banner.text}
+                {banner.retry && retryButton}
+              </span>
+            </Alert>
+          </div>
+        )}
+        {actionError !== null && (
+          <div className="p-2">
+            <Alert tone="error">{problemMessage(t, actionError)}</Alert>
+          </div>
+        )}
+        {/* La barre de la page et 5 rem de contenu au moins : sur un écran très bas, la fenêtre défile. */}
+        <div className="relative flex min-h-48 flex-1 flex-col">
+          {panel}
+          {frameShown && (
+            <iframe
+              key={key}
+              ref={frameRef}
+              src={answer.src}
+              sandbox={SANDBOX}
+              title={node.name}
+              referrerPolicy="no-referrer"
+              onLoad={onLoad}
+              className="min-h-0 w-full flex-1 border-0"
+            />
+          )}
+          {opening && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <Spinner label={t('drive.viewer.opening')} />
+            </div>
+          )}
+        </div>
+        {liveRegion}
+      </Dialog>
+      {confirming && (
+        <InfectedDownloadDialog
+          name={node.name}
+          signature={info?.signature ?? null}
+          returnFocusTo={() => downloadRef.current}
+          onConfirm={() => void download()}
+          onClose={() => {
+            setConfirming(false);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** Cibles de 44 px et icône seule sous 640 px. */
+const HEADER_BUTTON = 'max-sm:min-h-11 max-sm:min-w-11 max-sm:px-2';
+
+function Panel({ children }: { children: ReactNode }) {
+  return (
+    <div className="m-auto flex max-w-[32rem] flex-col items-start gap-3 p-4 [overflow-wrap:anywhere]">
+      {children}
+    </div>
+  );
+}

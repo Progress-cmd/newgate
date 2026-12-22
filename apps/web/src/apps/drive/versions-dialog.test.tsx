@@ -27,6 +27,7 @@ const node = (id: string, kind: DriveNode['kind'], name: string): DriveNode => (
   createdAt: at(1),
   updatedAt: at(8),
   trashedAt: null,
+  preview: null,
   scan: null,
 });
 
@@ -54,6 +55,7 @@ async function openVersions(overrides: Partial<ApiClient> = {}) {
         limitBytes: 1e9,
         maxFileBytes: 1e9,
         officeEnabled: false,
+        previewEnabled: false,
       }),
     ),
     listDriveVersions: vi.fn(() => Promise.resolve(list)),

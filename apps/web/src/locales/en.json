@@ -109,7 +109,8 @@
     "file-infected": "The antivirus found a threat in this file: it can be neither opened nor downloaded. If you think this is a mistake, contact your administrator.",
     "file-unscannable": "The antivirus could not scan this file (password-protected, too complex or too large). It does not open in the editor; the person who uploaded it can release it so it can be downloaded.",
     "scan-pending": "This file is being scanned by the antivirus. Try again in a few moments.",
-    "not-releasable": "There is nothing to release for this file: its scan status has changed. Refresh the list, then try again."
+    "not-releasable": "There is nothing to release for this file: its scan status has changed. Refresh the list, then try again.",
+    "preview-unavailable": "No preview is available for this file."
   },
   "drive": {
     "title": "Files",
@@ -334,6 +335,40 @@
       "offlineWait": "Reconnect to continue.",
       "releaseAt": "Release for me the version from {{date}}",
       "versionOf": "version from {{date}}"
+    },
+    "viewer": {
+      "open": "Preview",
+      "previous": "Previous",
+      "next": "Next",
+      "close": "Close",
+      "position": "{{index}} of {{total}}",
+      "positionMore": "{{index}} of {{total}} or more",
+      "opening": "Opening preview…",
+      "first": "First file",
+      "last": "Last file",
+      "shown": "{{name}}, {{position}}",
+      "slow": "The preview is slow to respond. You can wait, try again or download the file.",
+      "failed": "This file cannot be displayed.",
+      "expired": "The preview has expired.",
+      "retry": "Try again",
+      "offline": "You are offline. The preview will open when the connection is back.",
+      "offlineShown": "You are offline: part of the file may be missing.",
+      "partial": "Part of the file may be missing.",
+      "gone": "This file no longer exists or you no longer have access to it.",
+      "closedNavigation": "The preview was closed because the page tried to open another one.",
+      "scanDone": "Scan complete, no threat found.",
+      "refusal": {
+        "formatTitle": "No preview for this format",
+        "formatText": "Download the file to open it on your device.",
+        "tooLargeTitle": "Too large to preview",
+        "tooLargeText": "Images: up to {{image}} and {{pixels}} megapixels. PDF: up to {{pdf}}.",
+        "unavailableTitle": "Preview unavailable",
+        "disabledText": "Preview is not turned on.",
+        "pendingTitle": "Scanning",
+        "pendingText": "The preview will appear once the scan is complete.",
+        "infectedTitle": "Threat detected",
+        "releasedText": "A released file cannot be previewed or shared."
+      }
     }
   },
   "boot": {
