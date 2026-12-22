@@ -241,12 +241,20 @@ describe('freshclam (D-88)', () => {
     expect(keys).not.toContain('DNSDatabaseInfo');
   });
 
+  it('opens nothing in IPv6: the network has none and the rules accept no IPv6 address', () => {
+    expect(base.compose.networks['scan-out']).toMatchObject({ enable_ipv6: false });
+    const accepts = base.files['scan-firewall.nft']
+      .split('\n')
+      .filter((line) => /\bip6\b/.test(line) && /\baccept\b/.test(line));
+    expect(accepts).toEqual([]);
+  });
+
   it('asks the resolver of the host only when the instance names one', () => {
     expect(freshclam.dns).toBeUndefined();
-    const named = render({ ...exampleInstance(), scanResolver: '192.168.1.1' });
-    expect(named.service('freshclam').dns).toEqual(['192.168.1.1']);
-    expect(named.files['scan-firewall.nft']).toContain('192.168.1.1');
-    expect(base.files['scan-firewall.nft']).not.toContain('192.168.1.1');
+    const named = render({ ...exampleInstance(), scanResolver: '192.168.50.53' });
+    expect(named.service('freshclam').dns).toEqual(['192.168.50.53']);
+    expect(named.files['scan-firewall.nft']).toContain('192.168.50.53');
+    expect(base.files['scan-firewall.nft']).not.toContain('192.168.50.53');
   });
 });
 
@@ -359,6 +367,9 @@ const INTERNET = '198.51.100.9';
 const PUBLIC_RESOLVER = '198.51.100.53';
 const HOME = '192.168.50.9';
 const HOME_RESOLVER = '192.168.50.53';
+// Métadonnées du nuage (lien local) et réseau du VPN de l'hôte (CGNAT) : joignables en mode témoin.
+const METADATA = '169.254.169.254';
+const VPN_HOST = '100.64.0.9';
 
 const LISTENER = `
 const net = require('node:net');
@@ -416,10 +427,11 @@ for ns in clam world; do ip netns add $ns; ip -n $ns link set lo up; done
 ip link add ng-scan-out type veth peer name eth0 netns clam
 ip link add wan type veth peer name eth0 netns world
 ip addr add ${HOST}/28 dev ng-scan-out; ip link set ng-scan-out up
-ip addr add 198.51.100.1/24 dev wan; ip addr add 192.168.50.1/24 dev wan; ip link set wan up
+ip addr add 198.51.100.1/24 dev wan; ip addr add 192.168.50.1/24 dev wan
+ip addr add 100.64.0.1/24 dev wan; ip addr add 169.254.169.1/24 dev wan; ip link set wan up
 for a in ${FRESHCLAM} ${OTHER}; do ip -n clam addr add $a/28 dev eth0; done
 ip -n clam link set eth0 up; ip -n clam route add default via ${HOST}
-for a in ${INTERNET} ${PUBLIC_RESOLVER} ${HOME} ${HOME_RESOLVER}; do ip -n world addr add $a/24 dev eth0; done
+for a in ${INTERNET} ${PUBLIC_RESOLVER} ${HOME} ${HOME_RESOLVER} ${METADATA} ${VPN_HOST}; do ip -n world addr add $a/24 dev eth0; done
 ip -n world link set eth0 up; ip -n world route add 10.213.80.0/28 via 198.51.100.1
 echo 1 >/proc/sys/net/ipv4/ip_forward
 nft -f rules.nft
@@ -462,6 +474,10 @@ const REFUSED: Case[] = [
   // Ni le réseau du domicile, ni son résolveur, ni l'hôte.
   ['tcp', FRESHCLAM, HOME, 443],
   ['tcp', FRESHCLAM, HOME, 80],
+  // Ni les métadonnées du nuage, ni une machine du VPN de l'hôte (100.64.0.0/10).
+  ['tcp', FRESHCLAM, METADATA, 443],
+  ['tcp', FRESHCLAM, METADATA, 80],
+  ['tcp', FRESHCLAM, VPN_HOST, 443],
   ['udp', FRESHCLAM, HOME_RESOLVER, 53],
   ['tcp', FRESHCLAM, HOST, 22],
   ['tcp', FRESHCLAM, HOST, 443],
@@ -617,6 +633,8 @@ describe('scan-host.sh install, firewall and check', () => {
     const health = unit('newgate-scan-health.service');
     expect(health).toContain(`ExecStart=${h.stack}/scan-host.sh health`);
     expect(health).toMatch(/^Type=oneshot$/m);
+    // Un docker qui se fige ne doit pas bloquer les passages suivants du timer.
+    expect(health).toMatch(/^TimeoutStartSec=10min$/m);
     expect(health).toMatch(/^Requires=docker\.service$/m);
     const timer = unit('newgate-scan-health.timer');
     expect(timer).toMatch(/^OnCalendar=\*:0\/15$/m);
@@ -668,6 +686,10 @@ describe('scan-host.sh db (signatures of the volume)', () => {
       'newgate-test.ndb',
       'newgate-eicar.hdb',
       'daily.cvd.bak',
+      // Le préfixe tmp. ne doit pas servir de laissez-passer à une extension que libclamav charge.
+      'tmp.x.ign2',
+      'tmp.x.ldb',
+      'tmp.x.cvd',
     ]) {
       const result = db(`main.cvd\ndaily.cld\n${extra}\n`);
       expect(result.status, extra).toBe(1);
@@ -799,6 +821,20 @@ describe('scan-host.sh health (the unit of the timer, D-88, D-91)', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('x.ign2');
     expect(pushes(result.calls)).toEqual([]);
+  });
+
+  it('fails when the scan-out firewall is no longer loaded, but still runs the other checks', () => {
+    for (const FAKE_FAIL of ['list table inet newgate_scan', 'is-enabled']) {
+      const h = host();
+      h.withProbe();
+      const result = h.run(['health'], { FAKE_FAIL });
+      expect(result.status, FAKE_FAIL).toBe(1);
+      expect(result.stderr, FAKE_FAIL).toContain('sudo ./scan-host.sh install');
+      expect(result.calls, FAKE_FAIL).toContain(
+        'docker compose exec -T clamd sh /usr/local/bin/canary.sh',
+      );
+      expect(pushes(result.calls), FAKE_FAIL).toEqual([]);
+    }
   });
 
   it('fails when admin health reports a problem, but still runs the other checks', () => {

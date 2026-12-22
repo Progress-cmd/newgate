@@ -221,10 +221,10 @@ describe('instance configuration', () => {
     const memory = parseInstance({ ...valid(), memory: { clamd: '2g', freshclam: '384m' } }).memory;
     expect(memory).toMatchObject({ clamd: '2g', freshclam: '384m' });
     expect(parseInstance(valid()).scanResolver).toBeUndefined();
-    expect(parseInstance({ ...valid(), scanResolver: '192.168.1.1' }).scanResolver).toBe(
-      '192.168.1.1',
+    expect(parseInstance({ ...valid(), scanResolver: '192.168.50.53' }).scanResolver).toBe(
+      '192.168.50.53',
     );
-    for (const bad of ['dns.example.org', '192.168.1', '127.0.0.53', '::1', '192.168.1.1/32']) {
+    for (const bad of ['dns.example.org', '192.168.1', '127.0.0.53', '::1', '192.168.50.53/32']) {
       expect(issuesOf({ ...valid(), scanResolver: bad }), bad).toEqual(['scanResolver']);
     }
   });

@@ -60,9 +60,10 @@ db() {
     }
   [ -n "$files" ] || return 2
   [ "${NEWGATE_SCAN_TEST_SIGNATURES:-}" != 1 ] || return 0
-  # Un nom qui n'est pas dans la liste, jamais le contenu d'un fichier ; les tmp. sont ceux d'une mise à jour en cours.
+  # Un nom qui n'est pas dans la liste, jamais le contenu d'un fichier ; les tmp. (sans second point : jamais une
+  # extension que libclamav charge, .ign2 ou .ldb) sont ceux d'une mise à jour en cours.
   unknown=$(printf '%s\n' "$files" |
-    grep -Ev '^(main|daily|bytecode)\.c[vl]d$|^freshclam\.dat$|^tmp\.[A-Za-z0-9._-]+$' | tr -c 'A-Za-z0-9._\n-' '?' | head -n 5) || unknown=
+    grep -Ev '^(main|daily|bytecode)\.c[vl]d$|^freshclam\.dat$|^tmp\.[A-Za-z0-9_-]+$' | tr -c 'A-Za-z0-9._\n-' '?' | head -n 5) || unknown=
   if [ -n "$unknown" ]; then
     echo "scan-host.sh : fichier hors des noms officiels dans $VOLUME : $(printf '%s' "$unknown" | tr '\n' ' ')" >&2
     return 1
@@ -125,6 +126,8 @@ push() {
 }
 
 health() {
+  # Un redémarrage qui a vidé les tables (nftables.service) laisserait freshclam sortir sans filtre.
+  (check) || problem "pare-feu de scan-out absent ou non rechargé au démarrage"
   docker compose run --rm -T admin health >&2 ||
     problem "admin health : événement en échec ou analyse en attente depuis plus de 10 min (docker compose run --rm admin events failed list, admin drive scan-status)"
   signatures_age
@@ -164,6 +167,8 @@ Type=oneshot
 Environment=HOME=/root
 ExecStart=$STACK/scan-host.sh health
 Nice=10
+# Un docker qui se fige ne doit pas empiler les passages du timer.
+TimeoutStartSec=10min
 EOF
   # AccuracySec : par défaut, systemd décale d'une minute.
   cat >"$UNITS/newgate-scan-health.timer" <<EOF

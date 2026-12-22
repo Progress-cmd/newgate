@@ -37,7 +37,7 @@ trustedProxies:
 # scan-host.sh (TCP 443 et DNS seulement). Le DNS passe par le résolveur de l'hôte ; s'il n'est pas en bouclage
 # (127.0.0.53, 127.0.0.1), nommer ici son adresse : c'est la seule que scan-out laisse joindre.
 # scanOutSubnet: 10.213.80.0/28
-# scanResolver: 192.168.1.1
+# scanResolver: 192.0.2.53
 
 uid: 1000 # propriétaire des dossiers de données
 gid: 1000
