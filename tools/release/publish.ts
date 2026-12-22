@@ -6,7 +6,7 @@ import { mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { localTag, selectImages } from '../images/images.ts';
-import { attestCommands, digestFor, pushCommands, releaseTargets } from './plan.ts';
+import { attestCommands, digestFor, pushCommands, releaseTargets, withRetries } from './plan.ts';
 
 // `verbose` : la sortie standard est affichée au lieu d'être capturée (docker push dit là quelle couche pose problème).
 function run(args: readonly string[], verbose = false): string {
@@ -18,6 +18,14 @@ function run(args: readonly string[], verbose = false): string {
   });
   if (result.status !== 0) throw new Error(`échec : ${args.slice(0, 3).join(' ')} …`);
   return result.stdout;
+}
+
+// GHCR accepte parfois une couche puis répond 404 à la vérification immédiate du client (« unknown blob »).
+// Relancer le job reconstruit une autre couche et n'y change rien : c'est la même image qu'il faut repousser.
+const PUSH_RETRY_SECONDS = [10, 30, 60];
+function waitBeforeRetry(seconds: number): void {
+  console.log(`push en échec, nouvel essai dans ${String(seconds)} s`);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000);
 }
 
 const env = process.env;
@@ -41,7 +49,9 @@ if (!statSync(paths.dockerConfig, { throwIfNoEntry: false })?.isFile()) {
 const skipSigning = env.NEWGATE_RELEASE_SKIP_SIGNING === '1';
 
 for (const target of targets) {
-  for (const command of pushCommands(target)) run(command, true);
+  for (const command of pushCommands(target)) {
+    withRetries(() => run(command, true), PUSH_RETRY_SECONDS, waitBeforeRetry);
+  }
   const repoDigests = JSON.parse(
     run(['docker', 'inspect', '--format', '{{json .RepoDigests}}', localTag(target.image)]),
   ) as string[];

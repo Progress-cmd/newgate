@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attestCommands, digestFor, pushCommands, releaseTargets } from './plan.ts';
+import { attestCommands, digestFor, pushCommands, releaseTargets, withRetries } from './plan.ts';
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 const DIGEST = `sha256:${'e'.repeat(64)}`;
@@ -149,5 +149,36 @@ describe('attestCommands', () => {
     expect(() =>
       attestCommands(target, 'sha256:abc', { dockerConfig: '/x', sbomDir: '/y', user: '1:1' }),
     ).toThrow('empreinte invalide');
+  });
+});
+
+describe('withRetries', () => {
+  function failing(times: number) {
+    const state = { calls: 0, waits: [] as number[] };
+    const action = () => {
+      state.calls += 1;
+      if (state.calls <= times) throw new Error(`échec ${String(state.calls)}`);
+    };
+    return { state, action, wait: (seconds: number) => state.waits.push(seconds) };
+  }
+
+  it('does not wait when the first attempt succeeds', () => {
+    const { state, action, wait } = failing(0);
+    withRetries(action, [10, 30], wait);
+    expect(state).toEqual({ calls: 1, waits: [] });
+  });
+
+  it('retries after each delay until the action succeeds', () => {
+    const { state, action, wait } = failing(2);
+    withRetries(action, [10, 30, 60], wait);
+    expect(state).toEqual({ calls: 3, waits: [10, 30] });
+  });
+
+  it('throws the last error once the delays are exhausted', () => {
+    const { state, action, wait } = failing(9);
+    expect(() => {
+      withRetries(action, [10, 30], wait);
+    }).toThrow('échec 3');
+    expect(state).toEqual({ calls: 3, waits: [10, 30] });
   });
 });
