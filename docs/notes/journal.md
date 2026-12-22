@@ -4,6 +4,16 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-23 — Session 30 : durée des sessions
+
+**Fait**
+- Retour d'usage de Francis : reconnexions trop fréquentes, second facteur compris. Cause : durées par défaut de Keycloak (30 minutes sans activité, 10 heures au plus) et `rememberMe` à `false`.
+- D-98 : case « Se souvenir de moi », 14 jours sans activité et 30 jours au plus. Essayé sur un Keycloak jetable, realm d'avant mis à jour par `kcadm` : cookie persistant, jeton de rafraîchissement de 14 jours, retour silencieux, `max_age=0` qui redemande toujours le mot de passe, fermeture des sessions par l'API.
+
+**Reste**
+- Appliquer le réglage sur l'instance (une instance existante ne relit pas le realm).
+- Éditeur Office : essayer l'interface compacte et la barre d'état masquée de Collabora, avec un avant et un après pour Francis.
+
 ## 2026-12-22 — Session 29 : antivirus en service sur l'instance
 
 **Fait**

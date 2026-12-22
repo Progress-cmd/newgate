@@ -16,6 +16,7 @@
 | `code` et `state` retirés de l'URL au retour, réussite ou échec | Code d'autorisation dans l'historique | `auth.test.ts`, E2E |
 | PKCE `S256` exigé par Keycloak pour `newgate-web` | Interception du code d'autorisation | Realm (`pkce.code.challenge.method`) |
 | Rotation des jetons de rafraîchissement (`revokeRefreshToken`, réutilisation 0) | Rejeu d'un jeton de rafraîchissement volé | Realm |
+| Session longue seulement si la personne coche « Se souvenir de moi » : 14 jours sans activité, 30 jours au plus ; sinon 30 minutes et 10 heures (D-98) | Session laissée ouverte sur un appareil prêté | `realm.test.ts` ; essai sur un vrai Keycloak (cookie, jetons, `max_age=0`) |
 | Pas de `dangerouslySetInnerHTML` ; React échappe tout texte ; i18next sans échappement propre (`escapeValue: false`) mais rendu par React | Injection HTML | Revue ; lint |
 | Erreurs de l'API réduites au statut et au `type` (`/problems/<slug>` validé) ; message traduit, jamais le `detail` | Contenu contrôlé par le serveur affiché tel quel | `api.test.ts`, `shell.test.tsx` |
 
