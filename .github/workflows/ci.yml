@@ -43,7 +43,8 @@ jobs:
   e2e:
     name: e2e
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # 10 à 15 minutes d'habitude ; les paquets des navigateurs (222 Mo) en ont pris plus de 25 un jour de miroir lent.
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
