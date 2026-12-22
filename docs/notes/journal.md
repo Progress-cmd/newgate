@@ -4,6 +4,22 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-22 — Session 28 : mise en service de l'antivirus, première tentative
+
+**Fait**
+- Publication des images réparée (#35, #36) : GHCR accepte une couche puis répond 404 à la vérification du client (« unknown blob ») ; `publish.ts` repousse la même image après 10, 30 puis 60 secondes. Un nouvel essai a suffi au premier run.
+- Première tentative sur l'instance arrêtée par `admin migrate` (`MigrationInvariantError`), avant tout démarrage de la nouvelle version ; l'ancienne est restée en service. Cause : les modules étaient provisionnés puis contrôlés un par un, alors que le contrôle des invariants porte sur toute la base et refuse les droits d'outbox d'avant D-91 des modules pas encore repris. `migrateInstance` et `pnpm db:migrate` provisionnent maintenant tous les modules avant la première migration.
+- Mise à niveau rejouée sur une base jetable avec les images publiées : version en service, version en échec, version corrigée (événements en attente conservés, relance sans effet).
+- Répétition de restauration : le client SMTP de test attend 60 secondes au lieu de 15 (l'analyse d'un message par Stalwart a dépassé 15 secondes sur un runner lent).
+- Tâche CI `e2e` : limite portée de 30 à 60 minutes. Deux fois de suite, le miroir Ubuntu du runner, très lent, a épuisé les 30 minutes pendant `pnpm e2e:install`, avant le premier test.
+
+**Appris**
+- Tous les essais partaient d'une base neuve, la répétition de restauration comprise : aucun ne mettait à niveau la version en service. Un test d'intégration couvre désormais ce cas pour les outbox.
+
+**Reste**
+- Reprendre la tâche 13 avec les images corrigées : mise en service, mesures de mémoire, recette de Francis.
+- À proposer : une mise à niveau depuis la dernière version publiée dans la tâche CI `restore`.
+
 ## 2026-12-22 — Session 27 : PR D de l'antivirus (stack d'instance, répétition de restauration)
 
 **Fait**

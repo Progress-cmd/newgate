@@ -56,6 +56,21 @@ describe('admin bootstrap and migrate', () => {
     expect(again.every((m) => m.applied.length === 0)).toBe(true);
   });
 
+  it('upgrades an instance whose outboxes all predate D-91', async () => {
+    // État laissé par la version d'avant : droit d'insertion sur toute la table, sans les colonnes de reprise.
+    for (const { module } of CORE_MIGRATIONS) {
+      await superuser.query(
+        `alter table ${module}.outbox drop column available_at, drop column failed_at, drop column last_error`,
+      );
+      await superuser.query(`revoke all on ${module}.outbox from ng_${module}`);
+      await superuser.query(`grant insert on ${module}.outbox to ng_${module}`);
+    }
+    const ownerUrl = db.urlFor('newgate_owner', OWNER);
+    const upgraded = await migrateInstance({ ownerUrl, passwords });
+    expect(upgraded.map((m) => m.module)).toEqual(CORE_MIGRATIONS.map((m) => m.module));
+    for (const { module } of CORE_MIGRATIONS) await assertRlsCoverage(superuser, module);
+  });
+
   it('gives Keycloak its own database and role, closed to others', async () => {
     const url = new URL(db.urlFor('keycloak', KEYCLOAK));
     url.pathname = '/keycloak';
