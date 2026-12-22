@@ -71,7 +71,7 @@ const net = require('node:net');
 const { host, port, preamble, lines } = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
 const replies = [];
 let buffer = '';
-const socket = net.connect({ host, port, timeout: 15000 });
+const socket = net.connect({ host, port, timeout: 60000 });
 const end = () => { console.log(JSON.stringify(replies)); process.exit(0); };
 socket.on('connect', () => preamble && socket.write(Buffer.from(preamble, 'base64')));
 socket.on('data', (chunk) => {
