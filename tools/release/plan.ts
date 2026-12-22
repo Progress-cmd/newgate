@@ -52,6 +52,23 @@ export function pushCommands(target: ImageTarget): string[][] {
   ];
 }
 
+/** Rejoue `action` après chaque délai (en secondes) tant qu'elle échoue ; la dernière erreur remonte. */
+export function withRetries(
+  action: () => void,
+  delays: readonly number[],
+  wait: (seconds: number) => void,
+): void {
+  for (const seconds of delays) {
+    try {
+      action();
+      return;
+    } catch {
+      wait(seconds);
+    }
+  }
+  action();
+}
+
 /** Empreinte poussée pour `repo`, lue dans `RepoDigests` de `docker inspect`. */
 export function digestFor(repoDigests: readonly string[], repo: string): string {
   for (const entry of repoDigests) {
