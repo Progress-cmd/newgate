@@ -539,7 +539,7 @@ export function registerDriveRoutes(
         summary:
           'Libérer un contenu inanalysable (archive chiffrée ou piégée, limites atteintes) : il se télécharge ensuite, par son déposant seul',
         params: nodeParams,
-        body: z.object({ versionId: z.uuid().optional() }).strict().optional(),
+        body: z.object({ versionId: z.uuid().optional() }).strict().nullish(),
         response: { 200: node },
       },
     },

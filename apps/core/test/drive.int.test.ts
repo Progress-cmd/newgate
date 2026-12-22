@@ -458,6 +458,13 @@ describe('drive routes: analysis status (D-90)', () => {
       expect((await call(alice, 'POST', url, { json: {} })).res.statusCode).toBe(200);
     });
 
+    it('accepts a release without any body, as the web app sends it', async () => {
+      const file = await withVerdict(['unscannable', 'encrypted', 'Heuristics.Encrypted.Zip']);
+      const released = await call(alice, 'POST', `/drive/nodes/${file.nodeId}/release`);
+      expect(released.res.statusCode).toBe(200);
+      expect(released.json).toMatchObject({ scan: { released: true } });
+    });
+
     it('logs the tenant, user, node and content, never the name of the file', async () => {
       const file = await withVerdict(['unscannable', 'limits', null]);
       logLines.length = 0;
