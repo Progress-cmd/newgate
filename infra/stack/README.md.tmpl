@@ -33,6 +33,9 @@ Un fichier par service dans `{{secretsDir}}`, mode 600, produits **une seule foi
 - `newgate-postgres.env`, `newgate-keycloak.env`, `newgate-core.env`, `newgate-worker.env`, `newgate-seaweedfs-s3.json` : un par service ;
 - `newgate-stalwart.env` (mot de passe de la base `stalwart`) et `newgate-stalwart-jwks.json` (clé publique des jetons que `core` signe pour Stalwart ; la clé privée est dans `newgate-core.env`) ;
 - `newgate-admin.env` : lu seulement par `docker compose run --rm admin …`.
+- `newgate-scan-push.url` : **à créer à la main** (mode 600, propriétaire root), l'adresse de la sonde « push » de l'antivirus (section Antivirus) ; son jeton est dans l'adresse, donc un secret.
+
+`secrets.sh` complète aussi une instance en service : il ajoute ce qui manque (rôle d'analyse `ngw_drive`, accès de `admin` au drive et aux relais) sans rien changer d'autre.
 
 Stalwart garde tout dans sa base Postgres (`stalwart`, rôle `stalwart`) : le vidage de Postgres le sauvegarde. Sa configuration vient de `stalwart-config.json` et du plan `stalwart-plan.ndjson`, appliqué par `deploy.sh` à chaque déploiement.
 
@@ -40,11 +43,32 @@ Avec une section `mail` dans `instance.yaml`, `deploy.sh` pose aussi les adresse
 
 Les sauvegarder avec la routine du serveur : sans eux, une restauration est impossible. Attention : `docker compose config` **sans** `-q` affiche toutes les valeurs des `env_file`.
 
+## Antivirus
+
+Chaque contenu du drive est analysé par ClamAV avant d'être servi (D-88 à D-93) ; obligatoire sur toute instance.
+
+| Service | Mémoire | Réseau | Rôle |
+|---|---|---|---|
+| `clamd` | `{{clamdMemory}}` (1 cœur) | `scan`, interne : le `worker` seul le joint | Analyse ; santé = analyse d'un EICAR assemblé à l'exécution (`canary.sh`), jamais `PING` |
+| `freshclam` | `{{freshclamMemory}}` | `scan-out` (`{{scanOutSubnet}}`, réglage `scanOutSubnet`), seul à sortir | Signatures, 4 vérifications par jour |
+
+- **Mémoire** : `deploy.sh` refuse de démarrer, avant tout, si la mémoire disponible (plus celle que `clamd` tient déjà) est sous `memory.clamd` + 512 Mio, et donne les deux nombres.
+- **Volumes Docker nommés**, hors de `{{data}}` donc hors de la sauvegarde : `newgate-clamav-db` (signatures : `deploy.sh` les télécharge par un `freshclam` ponctuel s'il est vide, sans rien sauvegarder) et `newgate-clamd-tmp` (temporaires de `clamd`, sur disque, vidés à chaque démarrage ; ne jamais les sauvegarder ni les mettre en mémoire : `INSTREAM` y recopie le flux entier). Prévoir 3 Go de disque libres (images, signatures, temporaires).
+- **Sortie de `freshclam`** : TCP 443 seulement, jamais vers une adresse privée, locale ou l'hôte ; résolution DNS : {{scanResolver}} (réglage `scanResolver` de `instance.yaml`, facultatif : rien à nommer si l'hôte résout par un résolveur local en bouclage ; sinon le résolveur amont, lu avec `resolvectl status`, jamais une adresse de l'hôte). Règles : `scan-firewall.nft`, chargées avant Docker par `newgate-scan-firewall.service` et rechargées par `deploy.sh`.
+- **Santé** : `newgate-scan-health.timer`, toutes les 15 minutes, lance `scan-host.sh health` : événements en échec et analyses en attente (`admin health`), âge des signatures (échec au-delà de 3 jours), canari EICAR (seconde tentative 60 s plus tard, puis **redémarrage de `clamd`** : Docker et Compose ne redémarrent pas un conteneur `unhealthy`), fichiers du volume des signatures (tout nom hors `main`, `daily`, `bytecode` est refusé) ; puis appel de la sonde « push ». Un échec se voit avec `systemctl --failed` et `journalctl -u newgate-scan-health`.
+- **Sonde « push »** : créer dans Uptime Kuma une sonde de type « Push » (intervalle 60 min), écrire son adresse dans `{{secretsDir}}/newgate-scan-push.url` (`sudo sh -c 'umask 077; cat >{{secretsDir}}/newgate-scan-push.url'`, coller l'adresse, Ctrl-D ; jamais dans Git). Sans ce fichier, la santé ne prévient de rien et le dit dans son journal.
+- Commandes : `docker compose run --rm admin drive scan-status`, `drive rescan`, `drive release` ; `admin events failed list`.
+
+Retour arrière :
+
+- **Repli à chaud** (l'antivirus gêne, le reste doit continuer) : `sudo systemctl stop newgate-scan-health.timer` (sinon la santé redémarre `clamd` dans les 15 minutes), puis `sudo docker compose stop clamd freshclam`. Le worker continue, effacements compris ; les contenus restent `pending` (téléchargeables par leur propriétaire, jamais marqués sains) ; les événements d'analyse retombent dans la file des échecs vers 4 h. Au retour : `sudo docker compose up -d --wait clamd freshclam`, `sudo systemctl start newgate-scan-health.timer`, puis `sudo docker compose run --rm admin events failed retry --all --module drive`.
+- **Repli complet** : arrêter d'abord `sudo systemctl stop newgate-scan-health.timer` (le rendu précédent n'a pas de `clamd` : la santé le ferait redémarrer ou échouer sans fin), puis redéployer le rendu précédent, repris dans l'historique git de ce dossier (section Retour arrière plus bas) ; les migrations ne font qu'ajouter, l'ancienne version les ignore. Si l'antivirus est retiré durablement : `sudo systemctl disable --now newgate-scan-health.timer newgate-scan-firewall.service`, puis `sudo nft delete table inet newgate_scan` (à défaut, l'unité de santé et le pare-feu de `scan-out` restent sur l'hôte, sans service à surveiller) ; `sudo ./scan-host.sh install` les rétablit au retour. Le worker d'avant l'antivirus acquitte sans les traiter les événements d'analyse : au retour de la version actuelle, relancer `drive rescan --tenant <uuid> --status pending` pour chaque tenant.
+
 {{mailSection}}{{officeSection}}## Premier déploiement
 
 1. `sudo install -d -m 700 -o {{uid}} -g {{gid}} {{data}}/postgres {{data}}/seaweedfs`
 2. `sudo ./secrets.sh`
-3. Avec le mail, d'abord les deux commandes `install` de la section Mail. Puis `sudo ./deploy.sh` : base, bucket, migrations, plan Stalwart, puis démarrage et contrôle des ports.
+3. D'abord `sudo ./scan-host.sh install` (pare-feu de `scan-out` et santé de l'antivirus), puis, avec le mail, les deux commandes `install` de la section Mail. Puis `sudo ./deploy.sh` : mémoire, base, bucket, migrations, signatures et `clamd`, plan Stalwart, démarrage de toute la stack, puis rattrapage de l'analyse des contenus existants (après le démarrage, pour que le nouveau worker et un `clamd` sain soient là) et contrôle des ports.
 4. Organisation et membres, dans Keycloak. La console d'administration est désactivée et aucun compte d'administration permanent n'existe : on en crée un temporaire le temps de l'opération, depuis un conteneur ponctuel de l'image Keycloak (pas `exec` : un second Java dans le conteneur en marche dépasse sa limite de mémoire ; sans étiquette Traefik : il ne doit pas recevoir de trafic).
 
    ```sh

@@ -66,8 +66,17 @@ copy_journals() {
   # Sans ce contrôle, la sonde resterait verte pendant que les journaux s'accumulent sans fin.
   [ -z "$(find "$WAL/BASE" -mtime +1)" ] ||
     fail "journaux copiés, mais la dernière copie complète a plus de 2 jours : journalctl -u newgate-base"
+  # L'adresse entre dans une ligne de configuration de curl : un guillemet, une barre oblique inverse ou un saut de
+  # ligne y ajouterait des directives (output, config...). Refusée sans la nommer : elle porte un jeton.
+  case "${NEWGATE_WAL_PUSH_URL:-}" in
+    *[!A-Za-z0-9._~:/?\&=%+@-]*)
+      echo "sonde de supervision : adresse refusée (caractère non permis dans NEWGATE_WAL_PUSH_URL) : aucun appel" >&2
+      return 0
+      ;;
+  esac
+  # Elle passe par l'entrée de curl, jamais par ses arguments (visibles dans /proc).
   [ -z "${NEWGATE_WAL_PUSH_URL:-}" ] ||
-    curl -fsS -m 15 -o /dev/null "$NEWGATE_WAL_PUSH_URL" 2>/dev/null ||
+    printf 'url = "%s"\n' "$NEWGATE_WAL_PUSH_URL" | curl -fsS -m 15 -o /dev/null -K - 2>/dev/null ||
     echo "sonde de supervision injoignable" >&2
 }
 

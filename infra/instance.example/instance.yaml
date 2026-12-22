@@ -33,12 +33,19 @@ trustedProxies:
 # groupwareSubnet: 10.213.66.0/28
 # Sous-réseau de la sortie du mail (Stalwart, Unbound, D-73). Par défaut 10.213.79.0/28 ; même règle.
 # mailOutSubnet: 10.213.79.0/28
+# Sortie de l'antivirus (freshclam, D-88) : même règle, par défaut 10.213.80.0/28, filtrée sur l'hôte par
+# scan-host.sh (TCP 443 et DNS seulement). Le DNS passe par le résolveur de l'hôte ; s'il n'est pas en bouclage
+# (127.0.0.53, 127.0.0.1), il n'y a rien à nommer. Sinon, nommer ici le résolveur amont (resolvectl status, pas
+# /etc/resolv.conf) : c'est la seule adresse que scan-out laisse joindre ; jamais une adresse de l'hôte lui-même.
+# scanOutSubnet: 10.213.80.0/28
+# scanResolver: 192.0.2.53
 
 uid: 1000 # propriétaire des dossiers de données
 gid: 1000
 
 # Plafonds de mémoire (mem_limit). Valeurs par défaut : web 64m, core 512m, worker 256m,
-# keycloak 768m, postgres 512m, seaweedfs 512m, stalwart 384m, collabora 1536m (avec hosts.office).
+# keycloak 768m, postgres 512m, seaweedfs 512m, stalwart 384m, collabora 1536m (avec hosts.office), clamd 1536m
+# et freshclam 256m (antivirus, sur toute instance : deploy.sh veut memory.clamd + 512 Mio de libres).
 # memory:
 #   keycloak: 1g
 

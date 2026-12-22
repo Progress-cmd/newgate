@@ -42,6 +42,14 @@ function envOf(file: string): Record<string, string> {
   );
 }
 
+const snapshot = (dir: string) =>
+  Object.fromEntries(
+    readdirSync(dir).map((name) => {
+      const { mode, mtimeMs, ino } = statSync(join(dir, name));
+      return [name, { mode, mtimeMs, ino, text: readFileSync(join(dir, name), 'latin1') }];
+    }),
+  );
+
 describe('secrets.sh', () => {
   it('writes every expected key, one file per service, mode 600, and prints no value', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ng-secrets-'));
@@ -70,6 +78,23 @@ describe('secrets.sh', () => {
     const keycloak = envOf(join(dir, 'newgate-keycloak.env'));
     const password = (url: string | undefined) => decodeURIComponent(new URL(url ?? '').password);
     expect(password(core.NEWGATE_DATABASE_URL_DRIVE)).toBe(admin.NEWGATE_PG_PASSWORD_DRIVE);
+    // Rôle d'analyse (D-89) : `admin migrate` le crée avec ce mot de passe, le worker s'y connecte avec.
+    expect(new URL(worker.NEWGATE_WORKER_DATABASE_URL_DRIVE ?? '').username).toBe('ngw_drive');
+    expect(password(worker.NEWGATE_WORKER_DATABASE_URL_DRIVE)).toBe(
+      admin.NEWGATE_PG_WORKER_PASSWORD_DRIVE,
+    );
+    expect(admin.NEWGATE_PG_WORKER_PASSWORD_DRIVE).toMatch(/^[A-Za-z0-9]{43}$/);
+    // Un seul module a un rôle d'analyse, et ce n'est pas le rôle du drive ni celui de son relais.
+    expect(admin.NEWGATE_PG_WORKER_PASSWORD_DRIVE).not.toBe(admin.NEWGATE_PG_PASSWORD_DRIVE);
+    expect(admin.NEWGATE_PG_WORKER_PASSWORD_DRIVE).not.toBe(admin.NEWGATE_PG_RELAY_PASSWORD_DRIVE);
+    expect(Object.keys(worker).filter((k) => k.startsWith('NEWGATE_WORKER_DATABASE_URL_'))).toEqual(
+      ['NEWGATE_WORKER_DATABASE_URL_DRIVE'],
+    );
+    expect(Object.keys(admin).filter((k) => k.startsWith('NEWGATE_PG_WORKER_PASSWORD_'))).toEqual([
+      'NEWGATE_PG_WORKER_PASSWORD_DRIVE',
+    ]);
+    // admin health et admin drive scan-backfill (D-91, D-93) : l'accès au drive et le relais, dans admin.
+    expect(admin.NEWGATE_RELAY_DATABASE_URL_DRIVE).toBe(worker.NEWGATE_RELAY_DATABASE_URL_DRIVE);
     expect(password(worker.NEWGATE_RELAY_DATABASE_URL_DRIVE)).toBe(
       admin.NEWGATE_PG_RELAY_PASSWORD_DRIVE,
     );
@@ -156,14 +181,25 @@ describe('secrets.sh', () => {
     );
   });
 
-  it('never overwrites existing secrets', () => {
+  it('never overwrites existing secrets: a complete instance is left as it is', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ng-secrets-'));
     expect(run(dir).status).toBe(0);
-    const before = readFileSync(join(dir, 'newgate-core.env'), 'utf8');
+    const before = snapshot(dir);
+    const again = run(dir);
+    expect(again.status, again.stderr).toBe(0);
+    expect(again.stdout).toContain('complets');
+    expect(snapshot(dir)).toEqual(before);
+  });
+
+  it('refuses a part of the files without writing anything, office editor or not', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ng-secrets-'));
+    expect(run(dir).status).toBe(0);
+    rmSync(join(dir, 'newgate-core.env'));
+    const before = snapshot(dir);
     const again = run(dir);
     expect(again.status).toBe(1);
-    expect(again.stderr).toContain('existe déjà');
-    expect(readFileSync(join(dir, 'newgate-core.env'), 'utf8')).toBe(before);
+    expect(again.stderr).toContain('newgate-core.env');
+    expect(snapshot(dir)).toEqual(before);
   });
 
   it('creates the directory in mode 700, but leaves the mode of an existing one', () => {
@@ -181,13 +217,17 @@ describe('secrets.sh', () => {
 
 describe('secrets.sh with the office editor (D-85)', () => {
   const fresh = () => mkdtempSync(join(tmpdir(), 'ng-secrets-'));
-  const snapshot = (dir: string) =>
-    Object.fromEntries(
-      readdirSync(dir).map((name) => {
-        const { mode, mtimeMs, ino } = statSync(join(dir, name));
-        return [name, { mode, mtimeMs, ino, text: readFileSync(join(dir, name), 'latin1') }];
-      }),
+  /** Une instance d'avant l'éditeur : l'accès de admin au drive n'y est pas. */
+  const withoutDriveAccess = (dir: string) => {
+    const admin = join(dir, 'newgate-admin.env');
+    writeFileSync(
+      admin,
+      readFileSync(admin, 'utf8')
+        .split('\n')
+        .filter((l) => !l.startsWith('NEWGATE_DATABASE_URL_DRIVE='))
+        .join('\n'),
     );
+  };
   const expectComplete = (dir: string) => {
     expect(readdirSync(dir).sort()).toEqual(
       [...Object.keys(SECRET_FILES), OFFICE_PROOF_KEY_FILE].sort(),
@@ -214,6 +254,7 @@ describe('secrets.sh with the office editor (D-85)', () => {
   it('completes an existing instance without touching its other secrets, then changes nothing', () => {
     const dir = fresh();
     expect(run(dir).status).toBe(0);
+    withoutDriveAccess(dir);
     const before = snapshot(dir);
     const result = run(dir, true);
     expect(result.status, result.stderr).toBe(0);
@@ -267,6 +308,7 @@ describe('secrets.sh with the office editor (D-85)', () => {
   it('adds its line after a file edited by hand without a final newline', () => {
     const dir = fresh();
     expect(run(dir).status).toBe(0);
+    withoutDriveAccess(dir);
     const admin = join(dir, 'newgate-admin.env');
     const text = readFileSync(admin, 'utf8').trimEnd();
     writeFileSync(admin, text);
@@ -297,6 +339,7 @@ describe('secrets.sh with the office editor (D-85)', () => {
   it('refuses an empty key or a password it cannot put in an address, naming the file', () => {
     const dir = fresh();
     expect(run(dir).status).toBe(0);
+    withoutDriveAccess(dir);
     const admin = join(dir, 'newgate-admin.env');
     const text = readFileSync(admin, 'utf8');
     writeFileSync(admin, text.replace(/^(NEWGATE_PG_PASSWORD_DRIVE=).*$/m, '$1dev@mot/passe'));
@@ -327,5 +370,132 @@ describe('secrets.sh with the office editor (D-85)', () => {
     expect(readdirSync(dir).sort()).toEqual(Object.keys(SECRET_FILES).sort());
     expect(run(dir, true).status).toBe(0);
     expectComplete(dir);
+  });
+});
+
+describe('secrets.sh with the antivirus (D-88, D-89)', () => {
+  const fresh = () => mkdtempSync(join(tmpdir(), 'ng-secrets-'));
+  const WORKER_URL = /^NEWGATE_WORKER_DATABASE_URL_DRIVE=/m;
+  const WORKER_PASSWORD = /^NEWGATE_PG_WORKER_PASSWORD_DRIVE=/m;
+  const without = (file: string, pattern: RegExp) => {
+    const text = readFileSync(file, 'utf8');
+    writeFileSync(
+      file,
+      text
+        .split('\n')
+        .filter((line) => !pattern.test(line))
+        .join('\n'),
+    );
+  };
+  const password = (url: string | undefined) => decodeURIComponent(new URL(url ?? '').password);
+
+  /** Une instance en service avant D-88 : sans rôle d'analyse, ni dans admin, ni dans le worker. */
+  function legacy() {
+    const dir = fresh();
+    expect(run(dir).status).toBe(0);
+    without(join(dir, 'newgate-admin.env'), WORKER_PASSWORD);
+    without(join(dir, 'newgate-worker.env'), WORKER_URL);
+    return dir;
+  }
+
+  it('adds the analysis role to an existing instance, with one password, and nothing else changes', () => {
+    const dir = legacy();
+    const before = snapshot(dir);
+    const result = run(dir);
+    expect(result.status, result.stderr).toBe(0);
+    const admin = envOf(join(dir, 'newgate-admin.env'));
+    const worker = envOf(join(dir, 'newgate-worker.env'));
+    expect(admin.NEWGATE_PG_WORKER_PASSWORD_DRIVE).toMatch(/^[A-Za-z0-9]{43}$/);
+    expect(password(worker.NEWGATE_WORKER_DATABASE_URL_DRIVE)).toBe(
+      admin.NEWGATE_PG_WORKER_PASSWORD_DRIVE,
+    );
+    expect(worker.NEWGATE_WORKER_DATABASE_URL_DRIVE).toMatch(
+      /^postgres:\/\/ngw_drive:[A-Za-z0-9]{43}@newgate-postgres:5432\/newgate$/,
+    );
+    const after = snapshot(dir);
+    for (const name of Object.keys(before).filter(
+      (n) => !n.endsWith('-admin.env') && n !== 'newgate-worker.env',
+    )) {
+      expect(after[name], name).toEqual(before[name]);
+    }
+    // Seules les lignes ajoutées en fin de fichier : le reste est octet pour octet celui d'avant.
+    for (const [name, key] of [
+      ['newgate-admin.env', 'NEWGATE_PG_WORKER_PASSWORD_DRIVE'],
+      ['newgate-worker.env', 'NEWGATE_WORKER_DATABASE_URL_DRIVE'],
+    ] as const) {
+      const added = (after[name]?.text ?? '').replace(before[name]?.text ?? '', '');
+      expect(added, name).toMatch(new RegExp(`^${key}=\\S+\\n$`));
+      expect(after[name]?.mode, name).toBe(before[name]?.mode);
+      expect((after[name]?.mode ?? 0) & 0o777, name).toBe(0o600);
+    }
+    // Ni mot de passe ni adresse ne sortent.
+    expect(result.stdout + result.stderr).not.toContain(admin.NEWGATE_PG_WORKER_PASSWORD_DRIVE);
+    expect(result.stdout).toContain('NEWGATE_PG_WORKER_PASSWORD_DRIVE');
+    expect(result.stdout).toContain('NEWGATE_WORKER_DATABASE_URL_DRIVE');
+
+    expect(run(dir).status).toBe(0);
+    expect(snapshot(dir)).toEqual(after);
+  });
+
+  it('derives the address of the worker from the password of admin when only the address is missing', () => {
+    const dir = legacy();
+    // Coupée entre les deux fichiers : admin a reçu son mot de passe, le worker n'a pas encore son adresse.
+    const adminPath = join(dir, 'newgate-admin.env');
+    const text = readFileSync(adminPath, 'utf8');
+    writeFileSync(
+      adminPath,
+      `${text}NEWGATE_PG_WORKER_PASSWORD_DRIVE=abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG\n`,
+    );
+    expect(run(dir).status).toBe(0);
+    const worker = envOf(join(dir, 'newgate-worker.env'));
+    expect(password(worker.NEWGATE_WORKER_DATABASE_URL_DRIVE)).toBe(
+      'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG',
+    );
+    expect(readFileSync(adminPath, 'utf8')).toBe(
+      `${text}NEWGATE_PG_WORKER_PASSWORD_DRIVE=abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG\n`,
+    );
+  });
+
+  it('refuses an address without its password, rather than drawing a password that would not match', () => {
+    const dir = legacy();
+    const workerPath = join(dir, 'newgate-worker.env');
+    writeFileSync(
+      workerPath,
+      `${readFileSync(workerPath, 'utf8')}NEWGATE_WORKER_DATABASE_URL_DRIVE=postgres://ngw_drive:x@h/n\n`,
+    );
+    const before = snapshot(dir);
+    const result = run(dir);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('NEWGATE_PG_WORKER_PASSWORD_DRIVE');
+    expect(snapshot(dir)).toEqual(before);
+  });
+
+  it('refuses a password it cannot put in an address, naming the key and never the value', () => {
+    const dir = legacy();
+    const adminPath = join(dir, 'newgate-admin.env');
+    writeFileSync(
+      adminPath,
+      `${readFileSync(adminPath, 'utf8')}NEWGATE_PG_WORKER_PASSWORD_DRIVE=dev@mot/passe\n`,
+    );
+    const result = run(dir);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('NEWGATE_PG_WORKER_PASSWORD_DRIVE');
+    expect(result.stderr).not.toContain('dev@mot');
+    expect(readFileSync(join(dir, 'newgate-worker.env'), 'utf8')).not.toMatch(WORKER_URL);
+  });
+
+  it('completes the office editor and the analysis role together on an instance with both missing', () => {
+    const dir = legacy();
+    const result = run(dir, true);
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(join(dir, 'newgate-worker.env'), 'utf8')).toMatch(WORKER_URL);
+    expect(readFileSync(join(dir, 'newgate-admin.env'), 'utf8')).toMatch(WORKER_PASSWORD);
+    expect(readdirSync(dir).sort()).toEqual(
+      [...Object.keys(SECRET_FILES), OFFICE_PROOF_KEY_FILE].sort(),
+    );
+  });
+
+  it('keeps the push probe of the unit out of the generated files: it is written by hand', () => {
+    expect(Object.keys(SECRET_FILES)).not.toContain('newgate-scan-push.url');
   });
 });

@@ -4,6 +4,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stringify } from 'yaml';
+import { CLAMD_ENTRYPOINT, CLAMD_USER } from '@newgate/testing';
+import { CLAMAV_IMAGE } from '../../devstack/clamav.ts';
 import { COLLABORA_IMAGE, collaboraParams } from '../../devstack/office.ts';
 import type { Instance } from '../instance.ts';
 import {
@@ -15,6 +17,7 @@ import {
   unboundIp,
 } from './mail-out.ts';
 import { autoconfigHosts, mailDomains, renderMailAddresses } from './mail-addresses.ts';
+import { CLAMAV_DB_VOLUME, freshclamIp, renderScanFirewall, SCAN_OUT_BRIDGE } from './scan-out.ts';
 import { traefikLabels } from './profiles/traefik.ts';
 import {
   internalHost,
@@ -94,6 +97,12 @@ export interface Templates {
   mailCert: string;
   walArchive: string;
   walBackup: string;
+  /** Antivirus (D-88) : réglages de clamd et de freshclam, sonde, part de l'hôte, pare-feu de scan-out. */
+  clamdConf: string;
+  freshclamConf: string;
+  canary: string;
+  scanHost: string;
+  scanFirewall: string;
 }
 
 export function loadTemplates(): Templates {
@@ -110,6 +119,11 @@ export function loadTemplates(): Templates {
     mailCert: read('infra', 'stack', 'mail-cert.mjs'),
     walArchive: read('infra', 'stack', 'wal-archive.sh'),
     walBackup: read('infra', 'stack', 'wal-backup.sh'),
+    clamdConf: read('infra', 'services', 'clamav', 'clamd.conf'),
+    freshclamConf: read('infra', 'services', 'clamav', 'freshclam.conf'),
+    canary: read('infra', 'services', 'clamav', 'canary.sh'),
+    scanHost: read('infra', 'stack', 'scan-host.sh'),
+    scanFirewall: read('infra', 'stack', 'scan-firewall.nft'),
   };
 }
 
@@ -126,10 +140,19 @@ const KEYCLOAK_URL = `http://${internalHost('keycloak')}:8080`;
 const COLLABORA_ADDRESS = `${internalHost('collabora')}:9980`;
 const WOPI_URL = `http://${internalHost('core')}:3000`;
 
+/** clamd, vu du worker sur le réseau scan (D-88, D-89) : TCP, jamais exposé. */
+const CLAMD_URL = `tcp://${internalHost('clamd')}:3310`;
+/** Volume des temporaires de clamd : disque, à lui seul, hors de la sauvegarde (D-88). */
+const CLAMD_TMP_VOLUME = 'newgate-clamd-tmp';
+
+/** Taille Docker (384m, 1g) en Mio : celle que deploy.sh compare à la mémoire disponible. */
+const memoryMb = (size: string): number =>
+  size.endsWith('g') ? Number.parseInt(size, 10) * 1024 : Number.parseInt(size, 10);
+
 const issuer = (i: Instance) => `https://${i.hosts.auth}/realms/newgate`;
 
 /** Durcissement commun : modèle /srv/stacks. */
-function hardened(name: string, memory: string, pids: number, readOnly = true) {
+function hardened(name: string, memory: string, pids: number, readOnly = true, tmp = true) {
   return {
     container_name: internalHost(name),
     mem_limit: memory,
@@ -137,7 +160,8 @@ function hardened(name: string, memory: string, pids: number, readOnly = true) {
     security_opt: ['no-new-privileges:true'],
     cap_drop: ['ALL'],
     read_only: readOnly,
-    tmpfs: ['/tmp'],
+    // clamd n'en a pas : un tmpfs compterait dans sa mémoire, et il n'écrit que sur ses volumes.
+    ...(tmp ? { tmpfs: ['/tmp'] } : {}),
     // Sans borne, des refus en boucle rempliraient le disque : 30 Mio au plus par conteneur.
     logging: { driver: 'json-file', options: { 'max-size': '10m', 'max-file': '3' } },
   };
@@ -212,6 +236,66 @@ const collaboraOf = (instance: Instance, host: string) => ({
     ...health(['CMD', '/usr/bin/coolwsd', '--probe', '--o:ssl.enable=false'], '60s'),
     timeout: '10s',
   },
+});
+
+/**
+ * Analyse des contenus (D-88) : clamd sur le réseau interne scan, sans sortie, que le worker seul joint. Image
+ * officielle sans root ni capacité, racine en lecture seule, un cœur ; ses temporaires (INSTREAM recopie tout le
+ * flux avant de l'analyser) sont sur un volume disque vidé à chaque démarrage, jamais sauvegardé. Sa santé est
+ * l'analyse d'un EICAR (canary.sh), jamais PING : après un rechargement raté des signatures il reste vivant sans
+ * moteur, et seul un redémarrage le répare (scan-host.sh health, minuterie).
+ */
+const clamdOf = (instance: Instance) => ({
+  image: CLAMAV_IMAGE,
+  ...hardened('clamd', instance.memory.clamd, 100, true, false),
+  // Égal à mem_limit : pas d'échange sur disque en plus.
+  memswap_limit: instance.memory.clamd,
+  cpus: 1,
+  restart: 'unless-stopped',
+  user: CLAMD_USER,
+  entrypoint: [...CLAMD_ENTRYPOINT],
+  volumes: [
+    './clamd.conf:/etc/clamav/clamd.conf:ro',
+    'clamav-db:/var/lib/clamav:ro',
+    'clamd-tmp:/var/log/clamav',
+    './canary.sh:/usr/local/bin/canary.sh:ro',
+  ],
+  networks: ['scan'],
+  // Les signatures prennent une trentaine de secondes à charger, un rechargement autant : analyses en attente.
+  healthcheck: {
+    test: ['CMD', 'sh', '/usr/local/bin/canary.sh'],
+    interval: '30s',
+    timeout: '10s',
+    retries: 4,
+    start_period: '180s',
+  },
+});
+
+/**
+ * Signatures (D-88) : seul conteneur de la paire à sortir, par scan-out, en TCP 443 (le CDN n'a pas d'adresse
+ * fixe) et DNS ; filtré sur l'hôte par scan-host.sh. Il écrit le volume que clamd lit en lecture seule. Quatre
+ * vérifications par jour, sans second chargement des bases (TestDatabases no, freshclam.conf).
+ */
+const freshclamOf = (instance: Instance) => ({
+  image: CLAMAV_IMAGE,
+  ...hardened('freshclam', instance.memory.freshclam, 50),
+  memswap_limit: instance.memory.freshclam,
+  restart: 'unless-stopped',
+  user: CLAMD_USER,
+  entrypoint: ['freshclam'],
+  command: [
+    '--daemon',
+    '--foreground',
+    '--stdout',
+    '--checks=4',
+    '--config-file=/etc/clamav/freshclam.conf',
+  ],
+  volumes: ['./freshclam.conf:/etc/clamav/freshclam.conf:ro', 'clamav-db:/var/lib/clamav'],
+  networks: { 'scan-out': { ipv4_address: freshclamIp(instance) } },
+  // Le résolveur de l'hôte, quand l'instance en nomme un : le pare-feu n'ouvre le port 53 que vers lui.
+  ...(instance.scanResolver === undefined ? {} : { dns: [instance.scanResolver] }),
+  // Pas de port : vivant tant que son processus l'est.
+  healthcheck: health(['CMD-SHELL', 'kill -0 1']),
 });
 
 /**
@@ -397,8 +481,16 @@ function composeOf(instance: Instance, release: Release) {
         ...hardened('worker', instance.memory.worker, 100),
         restart: 'unless-stopped',
         env_file: envFile(instance, 'newgate-worker.env'),
-        environment: { NEWGATE_LOG_LEVEL: 'info', NEWGATE_MODULES: modules, ...s3 },
-        networks: ['db', 'storage'],
+        environment: {
+          NEWGATE_LOG_LEVEL: 'info',
+          NEWGATE_MODULES: modules,
+          // Le rôle d'analyse ngw_drive est dans newgate-worker.env (D-89) ; clamd, lui, n'est pas un secret.
+          NEWGATE_CLAMD_URL: CLAMD_URL,
+          ...s3,
+        },
+        // scan : clamd seul y répond ; ni sortie, ni autre service (D-88).
+        networks: ['db', 'storage', 'scan'],
+        // Pas clamd : un clamd arrêté laisse les contenus en attente, il ne doit pas arrêter les effacements.
         depends_on: { postgres: healthy, seaweedfs: healthy },
         // Le worker n'a pas encore de sonde (pas de port) : vivant tant que son processus l'est.
         healthcheck: health(['CMD-SHELL', 'kill -0 1']),
@@ -438,6 +530,8 @@ function composeOf(instance: Instance, release: Release) {
       ...(instance.hosts.office === undefined
         ? {}
         : { collabora: collaboraOf(instance, instance.hosts.office) }),
+      clamd: clamdOf(instance),
+      freshclam: freshclamOf(instance),
       // Émetteur statique des jetons dérivés (D-69) : découverte et clé publique, sur groupware seul.
       'stalwart-issuer': {
         image: image('core'),
@@ -540,6 +634,14 @@ function composeOf(instance: Instance, release: Release) {
       proxy: { external: true, name: instance.traefik.network },
       // Collabora, core et web (D-85) : ni Internet, ni Postgres, ni S3, ni les voisins du proxy.
       ...(office === null ? {} : { office: { internal: true } }),
+      // clamd et le worker (D-88) : aucune sortie, aucun autre membre.
+      scan: { internal: true },
+      // freshclam seul (D-88) : IPv4, adresse fixe, TCP 443 et DNS, filtré sur l'hôte (scan-host.sh).
+      'scan-out': {
+        enable_ipv6: false,
+        ipam: { config: [{ subnet: instance.scanOutSubnet }] },
+        driver_opts: { 'com.docker.network.bridge.name': SCAN_OUT_BRIDGE },
+      },
       // Seule sortie de la stack (D-73) : Stalwart et Unbound, IPv4, filtrée sur l'hôte (mail-host.sh).
       ...(mail
         ? {
@@ -550,6 +652,12 @@ function composeOf(instance: Instance, release: Release) {
             },
           }
         : {}),
+    },
+    // Noms explicites : scan-host.sh lit le volume des signatures sans passer par compose. Ni l'un ni l'autre n'est
+    // sous paths.data : la sauvegarde ne les prend pas (les signatures se retéléchargent, les temporaires se vident).
+    volumes: {
+      'clamav-db': { name: CLAMAV_DB_VOLUME },
+      'clamd-tmp': { name: CLAMD_TMP_VOLUME },
     },
   };
 }
@@ -604,6 +712,10 @@ function renderReadme(
     secretsDir: instance.paths.secretsDir,
     uid: String(instance.uid),
     gid: String(instance.gid),
+    clamdMemory: instance.memory.clamd,
+    freshclamMemory: instance.memory.freshclam,
+    scanOutSubnet: instance.scanOutSubnet,
+    scanResolver: instance.scanResolver ?? '(aucun : résolveur de l\u2019hôte en bouclage)',
     sourceUrl: instance.sourceUrl,
     mailHost: instance.hosts.mail ?? '',
     autoconfigHosts: autoconfigHosts(instance)
@@ -656,7 +768,12 @@ export type StackFile =
   | 'realm-newgate.json'
   | 'stalwart-config.json'
   | 'stalwart-plan.ndjson'
-  | 'mail-addresses.json';
+  | 'mail-addresses.json'
+  | 'clamd.conf'
+  | 'freshclam.conf'
+  | 'canary.sh'
+  | 'scan-host.sh'
+  | 'scan-firewall.nft';
 export type MailStackFile =
   | 'unbound.conf'
   | 'mail-firewall.nft'
@@ -691,6 +808,7 @@ export function renderStack(
           ? `${instance.paths.secretsDir}/${MAIL_RELAY_FILE}`
           : '',
       )
+      .replaceAll('__NEWGATE_CLAMD_MEMORY_MB__', String(memoryMb(instance.memory.clamd)))
       .replaceAll('__NEWGATE_PROXY_NETWORK__', instance.traefik.network)
       .replaceAll(
         '__NEWGATE_TRUSTED_PROXIES__',
@@ -701,5 +819,13 @@ export function renderStack(
     'stalwart-config.json': stalwartConfig(),
     'stalwart-plan.ndjson': stalwartPlan(instance),
     'mail-addresses.json': renderMailAddresses(instance),
+    'clamd.conf': templates.clamdConf,
+    'freshclam.conf': templates.freshclamConf,
+    'canary.sh': templates.canary,
+    'scan-host.sh': templates.scanHost
+      .replaceAll('__NEWGATE_CLAMAV_IMAGE__', CLAMAV_IMAGE)
+      .replaceAll('__NEWGATE_CLAMAV_DB_VOLUME__', CLAMAV_DB_VOLUME)
+      .replaceAll('__NEWGATE_SECRETS_DIR__', instance.paths.secretsDir),
+    'scan-firewall.nft': renderScanFirewall(instance, templates.scanFirewall),
   };
 }

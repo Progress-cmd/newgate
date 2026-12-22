@@ -1,12 +1,12 @@
 # Mise en service d'une instance personnelle
 
-> Phase 1.2 (D-49 à D-55). Instance derrière un Traefik existant (profil `traefik`), au modèle `/srv/stacks`. Phase 2.1 : Stalwart (agenda, contacts, CalDAV et CardDAV, D-63, D-66). Les valeurs propres au serveur (domaine, adresses, chemins) ne vont **jamais** dans le dépôt : elles sont dans `instance.yaml`, gardé hors du dépôt public. Phase 2.2 : mail à domicile (D-82). Phase 2.3 : éditeur Office (D-84 à D-87, section 7). Mise à jour : 2026-12-20.
+> Phase 1.2 (D-49 à D-55). Instance derrière un Traefik existant (profil `traefik`), au modèle `/srv/stacks`. Phase 2.1 : Stalwart (agenda, contacts, CalDAV et CardDAV, D-63, D-66). Les valeurs propres au serveur (domaine, adresses, chemins) ne vont **jamais** dans le dépôt : elles sont dans `instance.yaml`, gardé hors du dépôt public. Phase 2.2 : mail à domicile (D-82). Phase 2.3 : éditeur Office (D-84 à D-87, section 7). Retour sur la phase 1 : antivirus (D-88 à D-96, section 8). Mise à jour : 2026-12-22.
 
 Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<auth>` = `newgate-auth.<domaine>`, `<dav>` = `newgate-dav.<domaine>`, `<commit>` (commit de `main` dont les images sont publiées), `<secrets>` (dossier des secrets, `paths.secretsDir` de `instance.yaml`, par exemple `/srv/secrets`).
 
 ## 1. Préparer le serveur
 
-1. **Hôte.** `free -h` : il faut la mémoire au repos de la stack (environ 1,35 Go dont 40 à 70 Mio pour Stalwart, mesurée par la répétition en CI, résumé de la tâche `restore`) plus 800 Mo de marge. Un Pi 5 de 4 Go ne suffit pas avec le reste du serveur. Hôte arm64 : faire d'abord les images multi-architecture (D-54).
+1. **Hôte.** `free -h` : il faut la mémoire au repos de la stack (environ 1,35 Go dont 40 à 70 Mio pour Stalwart, mesurée par la répétition en CI, résumé de la tâche `restore`) plus 800 Mo de marge. Avec l'antivirus (section 8), ajouter la mémoire de `clamd` (plafond de 1 536 Mio, 941 Mio mesurés au repos avec les vraies signatures) : `deploy.sh` refuse de démarrer sous ce plafond plus 512 Mio disponibles. Un Pi 5 de 4 Go ne suffit pas avec le reste du serveur. Hôte arm64 : faire d'abord les images multi-architecture (D-54).
 2. **Traefik** (stack `traefik` du serveur), puis commit dans `/srv/stacks` :
    - version 3.1 ou plus récente (`docker exec traefik traefik version`) : le routeur de l'API coupe son journal d'accès par `observability.accessLogs`, parce que l'URL d'un téléchargement porte un ticket (D-46) ;
    - entrée `private` : `transport.respondingTimeouts.readTimeout` à `0` ou à plusieurs heures (les gros envois sont limités par `core`, pas par Traefik, D-51) ;
@@ -197,6 +197,67 @@ sudo docker compose stop collabora &&
 Si une commande échoue, le bloc s'arrête là : corriger la cause, puis relancer **tout** le bloc. Chaque commande peut être rejouée sans dommage (`rm -f`, `secrets.sh` ne recrée que ce qui manque).
 
 Après : l'ancien jeton est refusé (404), une demande signée avec l'ancienne clé aussi (500), et un document s'ouvre de nouveau ; c'est ce que la répétition vérifie, en jouant ces commandes telles qu'elles sont écrites dans le README de la stack. Les personnes rouvrent leurs documents ; ce qui a été enregistré avant reste dans les versions. Ensuite : trouver le document en cause, mettre l'image à jour si un correctif existe, et consigner l'incident.
+
+## 8. Antivirus (D-88 à D-96)
+
+Chaque contenu du drive est analysé par ClamAV avant d'être servi ; obligatoire sur toute instance, sans réglage à part (le `worker` refuse de démarrer sans `clamd`). Deux services : `clamd` (réseau `scan`, interne : le `worker` seul le joint) et `freshclam` (réseau `scan-out`, seul à sortir, TCP 443). Un contenu est `pending` jusqu'à son verdict (`clean`, `infected`, `unscannable`) ; seul le propriétaire télécharge un `pending`, plus personne un `infected` (409 `file-infected`) sans libération explicite. Le détail de la stack (volumes, pare-feu, minuterie) est dans le `README.md` de la stack, section Antivirus.
+
+### Mémoire
+
+| Mesure | `clamd` | Origine |
+|---|---|---|
+| Au repos, vraies signatures | 941 Mio (anonymes) | `docs/notes/clamav-pdfjs-1.3.md`, F2 : poste de développement, signatures officielles |
+| Pire cas mesuré (archive de 946 Mo) | 1 119 Mio | idem |
+| Pendant un rechargement des signatures | 941 Mio, retombe à 3 Mio puis remonte (environ 28 s, analyses en attente) | idem |
+| `freshclam`, au repos | environ 10 Mio (pic de mise à jour 120 Mio avec `TestDatabases no`) | idem |
+| **Sur l'instance, au repos, rattrapage en cours, Collabora ouvert** | **non mesuré** | à relever à la mise en service (tâche 13), puis à écrire ici |
+
+La répétition de la CI (résumé de la tâche `restore`) liste aussi `clamd` et `freshclam`, mais avec les **signatures de test** (quelques lignes) : sa valeur est basse et ne dit rien de la mémoire de l'instance. À la mise en service, relever `docker stats --no-stream newgate-clamd newgate-freshclam newgate-collabora` au repos, puis pendant le rattrapage (`drive scan-status` qui décroît) et pendant un rechargement des signatures, Collabora ouvert, et consigner les nombres ici. Aucun arrêt par manque de mémoire (`dmesg | grep -i 'out of memory'`, `docker inspect -f '{{.State.OOMKilled}}' newgate-clamd`) ne doit avoir lieu.
+
+### Mise en service
+
+1. `instance.yaml` : `memory.clamd`, `memory.freshclam`, `scanOutSubnet` (sous-réseau libre, `ip -4 route`) et `scanResolver`, **facultatif**. Si l'hôte résout par un résolveur local en bouclage (`127.0.0.53` de systemd-resolved, `127.0.0.1`), il n'y a rien à nommer et rien à ouvrir : la résolution de `freshclam` part de l'hôte, hors des règles du pont. Sinon, nommer le résolveur amont : c'est la seule adresse où `scan-out` laisse passer le DNS (UDP et TCP 53). `/etc/resolv.conf` ne le donne pas quand il pointe sur `127.0.0.53` (refusé par le schéma) : lire les serveurs amont avec `resolvectl status` (ou `/run/systemd/resolve/resolv.conf`). `scanResolver` ne doit **pas** être une adresse de l'hôte lui-même (son trafic tombe sur la chaîne `input`, fermée à `scan-out`) : le schéma refuse celles de `scanOutSubnet` (dont la passerelle), pas l'adresse LAN de l'hôte, que seul l'administrateur connaît. Le chemin DNS de l'hôte n'est pas établi à l'avance : à vérifier à ce moment.
+2. `sudo ./scan-host.sh install` (pare-feu de `scan-out` chargé avant Docker, minuterie de santé toutes les 15 minutes), puis `sudo ./secrets.sh` (ajoute le rôle d'analyse et les accès de `admin` au drive, sans rien changer d'autre) et `sudo ./deploy.sh`.
+3. Au premier `deploy.sh` : téléchargement des signatures par un `freshclam` ponctuel (volume vide), démarrage de `clamd`, puis de toute la stack, et **ensuite** rattrapage des contenus existants (`admin drive scan-backfill`) : il vient après le démarrage parce que l'ancien worker, tant qu'il tourne, acquitterait sans les traiter les événements d'analyse (les contenus resteraient `pending` pour toujours). Il est repris tel quel par un nouveau `deploy.sh` s'il échoue. Les signatures ne sont jamais sauvegardées : `deploy.sh` les retélécharge sur une machine restaurée (`docs/ops/restauration.md`).
+
+**`NEWGATE_SCAN_TEST_SIGNATURES=1` désactive les contrôles de noms et d'âge des signatures** : `scan-host.sh` la lit (`deploy.sh` l'appelle et la lui transmet). Réservée à la répétition de restauration : ne jamais la poser sur une instance (ni dans l'environnement du service, ni dans un `.env`).
+
+### Sonde « push » à créer dans Uptime Kuma
+
+Sans elle, rien ne prévient d'une panne de l'antivirus (le journal de la minuterie le dit, personne ne le lit).
+
+1. Uptime Kuma : nouvelle sonde de type **Push**, nom « NewGate : antivirus », **intervalle 60 minutes** (la minuterie passe toutes les 15 minutes : quatre appels manqués d'affilée font tomber la sonde), notification ntfy.
+2. Écrire son adresse (le jeton est dedans : un secret) dans `<secrets>/newgate-scan-push.url`, mode 600, propriétaire root : `sudo sh -c 'umask 077; cat > <secrets>/newgate-scan-push.url'`, coller l'adresse, Ctrl-D. Jamais dans Git, jamais dans un journal ; le fichier est lu par `scan-host.sh`, qui ne l'affiche pas. Sans ce fichier, `scan-host.sh health` ne le dit que dans son journal.
+
+3. Essai : `sudo systemctl start newgate-scan-health.service`, puis `journalctl -u newgate-scan-health -n 30` (la sonde repasse au vert) ; `docker compose stop clamd`, attendre que la santé redémarre ou signale (`systemctl --failed`), puis constater l'alerte dans l'heure et `docker compose start clamd`.
+
+La sonde n'est appelée que si **tous** les contrôles passent : événements en échec, contenu en attente depuis plus de 10 min, signatures de plus de 3 jours, canari EICAR, noms des fichiers du volume des signatures, pare-feu de `scan-out`. Un appel manqué n'est donc pas forcément une panne de la minuterie : lire `journalctl -u newgate-scan-health`.
+
+### Commandes (depuis `/srv/stacks/newgate`)
+
+| Commande | Rôle |
+|---|---|
+| `docker compose run --rm admin drive scan-status` | nombres par statut, identifiants (jamais de nom) des `infected` et `unscannable` ; `--check` : code 1 si une analyse attend plus de 10 min |
+| `docker compose run --rm admin drive rescan --tenant <uuid> (--blob <uuid> \| --status <statut>)` | nouvelle analyse, sans changer le statut avant le nouveau verdict (faux positif corrigé par de nouvelles signatures) ; tout nouveau verdict efface une libération : à refaire |
+| `docker compose run --rm admin drive release --tenant <uuid> --blob <uuid> --reason <false-positive\|owner-request\|test> --confirm` | libère un `infected` ou un `unscannable` (sauf `too_large`) : seul chemin pour un `infected` |
+| `docker compose run --rm admin events failed list [--module drive]` | file des échecs de l'outbox : un événement y entre à la 10e tentative, soit environ 4 h après le premier échec (reprise espacée : 1, 2, 4… 60 min) |
+| `docker compose run --rm admin events failed retry <id…>` ou `--all --module <m>` | remet en circulation (après avoir réparé la cause) ; `discard <id…> --confirm` supprime pour de bon |
+| `docker compose run --rm admin health` | une ligne par problème, code 1 s'il y en a (file des échecs, contenu en attente depuis plus de 10 min) |
+
+Un contenu `infected` ne se libère qu'après avoir vérifié la signature (`drive scan-status` donne le tenant et le contenu, la base la signature : `select scan_signature from drive.blobs where blob_id = '<uuid>'` en superutilisateur) : un faux positif connu se libère avec `--reason false-positive`, jamais en série.
+
+### Quand l'alerte sonne
+
+- **Un contenu attend plus de 10 min** (`admin health`, `drive scan-status --check`) : `clamd` est-il sain (`docker compose ps clamd`, `docker compose exec clamd sh /usr/local/bin/canary.sh; echo $?`) ? Un rechargement des signatures retient les analyses une trentaine de secondes ; au-delà, la santé de l'hôte redémarre `clamd` seule. `docker compose logs --tail 50 clamd worker`.
+- **Rattrapage long** : `admin health` répond 1 dès qu'**un** contenu attend plus de 10 min, y compris pendant un rattrapage normal, où les contenus sont analysés un à un (de l'ordre de 5 à 17 Mio/s par cœur, `docs/notes/clamav-pdfjs-1.3.md`, F6). Un rattrapage de plusieurs gigaoctets déclenche donc l'alerte (au bout d'une heure de silence de la sonde) sans qu'il y ait panne : vérifier que le nombre de `pending` de `drive scan-status` diminue, puis laisser finir. Ne pas désactiver la sonde.
+- **File des échecs non vide** : `events failed list --module drive` ; la colonne `lastError` donne le nom de l'erreur (jamais son message). Réparer la cause (`clamd` arrêté trop longtemps, S3 indisponible), puis `retry`.
+- **Signatures périmées** (plus de 3 jours) : `freshclam` ne met plus à jour. `docker compose logs --tail 50 freshclam` : DNS (`scanResolver` faux, résolveur amont changé), TCP 443 refusé par le pare-feu (`sudo ./scan-host.sh check`, `sudo nft list table inet newgate_scan`), miroir limité. Mise à jour ponctuelle pour vérifier : `docker compose stop freshclam && docker compose run --rm --no-deps freshclam --foreground --stdout --config-file=/etc/clamav/freshclam.conf`, puis `docker compose up -d freshclam`. Un `clamd` sans moteur après un fichier tronqué est redémarré par la santé (`docker compose restart clamd`).
+- **Fichier inattendu dans le volume des signatures** : `deploy.sh` et la santé refusent tout nom hors `main`, `daily`, `bytecode` (`.cvd` ou `.cld`), `freshclam.dat` et `tmp.*`. Ne jamais y déposer de signatures locales : `docker run --rm -v newgate-clamav-db:/v alpine ls -A /v` pour le voir, puis comprendre d'où il vient avant de l'effacer.
+
+Retour arrière (détail dans le `README.md` de la stack) :
+
+- **Repli à chaud** : `sudo systemctl stop newgate-scan-health.timer` (sinon la santé redémarre `clamd`), puis `sudo docker compose stop clamd freshclam`. Le worker continue, effacements compris ; les contenus restent `pending` (jamais marqués sains) ; les événements d'analyse retombent dans la file des échecs vers 4 h. Au retour : `docker compose up -d --wait clamd freshclam`, relancer la minuterie, puis `docker compose run --rm admin events failed retry --all --module drive`.
+- **Repli complet** : arrêter d'abord `sudo systemctl stop newgate-scan-health.timer` (le rendu précédent n'a pas de `clamd` : la santé le ferait redémarrer ou échouer sans fin), puis redéployer le rendu précédent depuis l'historique git de `/srv/stacks` ; les migrations ne font qu'ajouter. Si l'antivirus est retiré durablement : `sudo systemctl disable --now newgate-scan-health.timer newgate-scan-firewall.service`, puis `sudo nft delete table inet newgate_scan` ; `sudo ./scan-host.sh install` les rétablit au retour. Le worker d'avant l'antivirus acquitte les événements d'analyse sans les traiter : au retour, `drive rescan --tenant <uuid> --status pending` pour chaque tenant.
 
 ## Envoi de mail : plafonds et suspension (D-78)
 

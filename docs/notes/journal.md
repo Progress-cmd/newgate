@@ -4,6 +4,25 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-22 — Session 27 : PR D de l'antivirus (stack d'instance, répétition de restauration)
+
+**Fait**
+- PR C fusionnée (#33) après trois corrections venues de la CI : banc WOPI sans worker (fichier déclaré sain avant l'édition), clic forcé sur l'entrée `aria-disabled` dans le parcours e2e, et libération sans corps refusée en 400 par le schéma (trouvée par l'e2e, test ajouté).
+- Tâche 11 : `clamd` et `freshclam` dans la stack (réseaux `scan` interne et `scan-out` filtré par `scan-firewall.nft`), `scan-host.sh` (pare-feu, unité et minuterie de santé de 15 min, canari EICAR, redémarrage de `clamd`), `secrets.sh` qui complète une instance existante, `deploy.sh` (garde mémoire, signatures officielles seules, rattrapage, sondes de sortie).
+- Tâche 12 : répétition de restauration avec antivirus (statuts conservés, effacement différé, rattrapage, isolement, rechargement raté, `clamd` arrêté pendant un dépôt), worker strict (`SCAN_REQUIRED = true`), docs (`instance.md` § Antivirus, `restauration.md`, architecture, README).
+- Relecture finale (Opus) : le rattrapage tournait avant le démarrage de la stack, or l'ancien worker d'une instance non encore mise à jour acquitte et supprime les événements qu'il ne connaît pas ; il passe maintenant après tous les contrôles d'étanchéité. Retour arrière documenté réécrit (arrêt à chaud, redéploiement du rendu précédent).
+- D-96 précisée : en répétition, `freshclam` démarre tel que rendu mais sur un miroir qui ne se résout pas, puis est arrêté ; `clamav-db` porte les signatures de test (`NEWGATE_SCAN_TEST_SIGNATURES=1`, lue par `scan-host.sh`, absente par défaut).
+
+**Appris**
+- Un correctif de schéma peut passer tous les tests d'intégration et échouer en vrai : les tests envoyaient toujours `{}`, l'interface n'envoie aucun corps.
+- Le DNS de l'hôte du serveur passe par un routeur du réseau local (systemd-resolved en bouclage) : `scanResolver` est donc à renseigner dans `instance.yaml` privé (lire `resolvectl status`).
+- Mémoire de l'hôte au repos : environ 4,9 Gio disponibles sur 7,2 Gio, 80 Gio de disque libres : la garde de `deploy.sh` (clamd 1,5 Gio + 512 Mio) passe.
+
+**Reste**
+- Francis : valider la précision de D-96 avant la fusion de la PR D.
+- Tâche 13 après la fusion et la publication des images : script de mise en service dans le dossier privé (`scanOutSubnet`, `scanResolver`, `secrets.sh`, `scan-host.sh install`, `deploy.sh`), sonde « push » à créer dans Uptime Kuma, mesures de mémoire et recette de Francis.
+- Mineurs reportés dans le registre : sonde de sortie qui passe sur un `exec` impossible, IP fixe de `freshclam` avec `compose run`, `checkScanFirewall` jamais exécuté hors CI (la première CI `restore` est l'essai réel), chemin de log du test `scan.test.ts`.
+
 ## 2026-12-22 — Session 26 : PR C de l'antivirus (analyse en dev, statuts dans Fichiers)
 
 **Fait**

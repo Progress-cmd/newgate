@@ -13,6 +13,15 @@
 // jouée, par les commandes du README de la stack. Résumé (mémoire comprise) sur la sortie standard et dans
 // $GITHUB_STEP_SUMMARY.
 //
+// Antivirus (D-88 à D-96) : `clamd` tourne avec les signatures de test du dépôt, écrites dans son volume ; la
+// répétition ne télécharge jamais les signatures officielles (`freshclam` démarre sur un miroir qui ne se résout
+// pas, puis est arrêté). Un EICAR et des fichiers sains reçoivent leur verdict, qui revient identique après la
+// restauration (l'EICAR reste refusé) ; des contenus d'avant l'antivirus sont rattrapés par deploy.sh ; `clamd`
+// arrêté pendant un dépôt laisse le contenu en attente, sans entrée dans la file des échecs ; une corbeille
+// vidée entre le vidage de la base et la copie de S3 ne manque pas à la restauration (effacement différé,
+// D-92) ; `clamd`, `freshclam` et leur réseau sont isolés ; un rechargement raté des signatures est réparé par
+// la santé de l'hôte.
+//
 // NEWGATE_REHEARSAL_SKIP_BUILD=1 : images newgate-*:local déjà construites.
 // NEWGATE_REHEARSAL_KEEP=1 : ne rien arrêter ni effacer à la fin (diagnostic).
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
@@ -29,8 +38,13 @@ import {
 } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { PUBLISHED_STALWART_IMAGE } from '@newgate/testing';
+import { basename, join } from 'node:path';
+import {
+  CLAMAV_IMAGE,
+  eicar,
+  PUBLISHED_STALWART_IMAGE,
+  writeTestSignatures,
+} from '@newgate/testing';
 import { Agent, buildConnector, fetch as undiciFetch } from 'undici';
 import { connectEditor, type EditorClient } from '../compat/office/editor-client.ts';
 import { browserLogin } from '../devstack/browser-login.ts';
@@ -65,6 +79,25 @@ import {
   textMismatch,
   wopiHeaders,
 } from './rehearsal/office.ts';
+import {
+  agedQueueSql,
+  calmHealthMismatch,
+  cutSignature,
+  EXPECTED_SIGNATURE,
+  freshclamOffline,
+  INSTREAM_PROBE,
+  isInfectedProblem,
+  LEGACY_NAMES,
+  legacySql,
+  OUTAGE_NAME,
+  parseInstreamReply,
+  SCAN_SAMPLES,
+  sampleBytes,
+  scanLines,
+  scanMemoryNote,
+  TRASH_NAME,
+  waitingScans,
+} from './rehearsal/scan.ts';
 import {
   compareListings,
   CONTACTS,
@@ -120,7 +153,12 @@ const DEPLOY_ENV = {
   NEWGATE_FIREWALL_SKIP: '1',
   // Pas de minuterie ici : la répétition lance wal-backup.sh elle-même.
   NEWGATE_WAL_SKIP: '1',
+  // Signatures de test dans clamav-db (D-96) : scan-host.sh les accepte, jamais autrement.
+  NEWGATE_SCAN_TEST_SIGNATURES: '1',
 };
+/** Volumes de l'antivirus (noms explicites de la stack) : hors sauvegarde, donc remis à neuf avec la machine. */
+const SIGNATURES_VOLUME = 'newgate-clamav-db';
+const CLAMD_TMP_VOLUME = 'newgate-clamd-tmp';
 
 const keep = process.env.NEWGATE_REHEARSAL_KEEP === '1';
 const skipBuild = process.env.NEWGATE_REHEARSAL_SKIP_BUILD === '1';
@@ -284,18 +322,20 @@ async function api(
 
 interface Node {
   nodeId: string;
+  kind: string;
   name: string;
   sizeBytes: number;
+  scan: { status: string; signature: string | null } | null;
 }
 
 async function rootId(token: string): Promise<string> {
   return ((await api(token, 'GET', '/drive/root')) as Node).nodeId;
 }
 
-/** Fichiers du dossier racine, triés : id, nom, taille. */
-async function listing(token: string): Promise<string[]> {
+/** Contenu du dossier racine (toutes les pages). */
+async function rootChildren(token: string): Promise<Node[]> {
   const root = await rootId(token);
-  const lines: string[] = [];
+  const items: Node[] = [];
   let cursor: string | null = null;
   do {
     const query: string = cursor === null ? '' : `?cursor=${encodeURIComponent(cursor)}`;
@@ -303,11 +343,22 @@ async function listing(token: string): Promise<string[]> {
       items: Node[];
       next: string | null;
     };
-    for (const item of page.items)
-      lines.push(`${item.nodeId}\t${item.name}\t${String(item.sizeBytes)}`);
+    items.push(...page.items);
     cursor = page.next;
   } while (cursor !== null);
-  return lines.sort();
+  return items;
+}
+
+/** Fichiers du dossier racine, triés : id, nom, taille. */
+async function listing(token: string): Promise<string[]> {
+  return (await rootChildren(token))
+    .map((item) => `${item.nodeId}\t${item.name}\t${String(item.sizeBytes)}`)
+    .sort();
+}
+
+/** Statut d'analyse de chaque fichier du dossier racine, trié : id, statut. */
+async function scanStatuses(token: string): Promise<string[]> {
+  return scanLines(await rootChildren(token));
 }
 
 /** `fetch` vers le Traefik de répétition, quel que soit l'hôte de l'URL (connexion par navigateur). */
@@ -389,6 +440,7 @@ async function contactLines(token: string): Promise<string[]> {
 
 interface Snapshot {
   files: string[];
+  scans: string[];
   events: string[];
   contacts: string[];
 }
@@ -396,6 +448,7 @@ interface Snapshot {
 async function snapshot(token: string): Promise<Snapshot> {
   return {
     files: await listing(token),
+    scans: await scanStatuses(token),
     events: await eventLines(token),
     contacts: await contactLines(token),
   };
@@ -520,6 +573,9 @@ function deployFresh(ctx: Context, digests: Record<VerifiedImage, string>): void
     loadTemplates(),
   );
   mkdirSync(ctx.stack, { recursive: true });
+  // freshclam tourne tel que rendu (réseau, utilisateur, volume) mais sans miroir joignable : un démarrage de
+  // freshclam télécharge aussitôt les signatures officielles, que la répétition ne prend jamais (D-96).
+  files['freshclam.conf'] = freshclamOffline(files['freshclam.conf']);
   for (const [name, content] of Object.entries(files)) {
     writeFileSync(join(ctx.stack, name), content);
     if (name.endsWith('.sh')) chmodSync(join(ctx.stack, name), 0o755);
@@ -561,8 +617,69 @@ function asRoot(ctx: Context, script: string, args: readonly string[]): string {
 }
 
 function deploy(ctx: Context): void {
+  ensureSignatures(ctx);
   run('sh', [join(ctx.stack, 'deploy.sh')], { cwd: ctx.stack, env: DEPLOY_ENV });
 }
+
+const signaturesDir = (ctx: Context): string => join(ctx.root, 'clamav-test-signatures');
+
+/**
+ * Le volume `clamav-db` porte les signatures de test (D-96), comme une machine où freshclam aurait déjà téléchargé :
+ * il n'est jamais sauvegardé (les signatures se retéléchargent), donc absent d'une machine restaurée. Remplit un
+ * volume absent ; ne touche pas à un volume présent. Créé avec les étiquettes de Compose, qui le reconnaît ainsi.
+ */
+function ensureSignatures(ctx: Context): void {
+  const exists = run('docker', ['volume', 'inspect', SIGNATURES_VOLUME], {
+    capture: true,
+    allowFail: true,
+  });
+  if (exists.status === 0) return;
+  run(
+    'docker',
+    [
+      ...['volume', 'create', '--label', `com.docker.compose.project=${basename(ctx.stack)}`],
+      ...['--label', 'com.docker.compose.volume=clamav-db', SIGNATURES_VOLUME],
+    ],
+    { capture: true },
+  );
+  writeSignatures(ctx);
+}
+
+/** (Re)copie les signatures de test dans `clamav-db`, avec l'utilisateur et l'image de clamd. */
+function writeSignatures(ctx: Context): void {
+  writeTestSignatures(signaturesDir(ctx));
+  run(
+    'docker',
+    [
+      ...[
+        'run',
+        '--rm',
+        '--network',
+        'none',
+        '--read-only',
+        '--cap-drop',
+        'ALL',
+        '--user',
+        '100:101',
+      ],
+      ...['-v', `${SIGNATURES_VOLUME}:/var/lib/clamav`, '-v', `${signaturesDir(ctx)}:/src:ro`],
+      ...['--entrypoint', 'sh', CLAMAV_IMAGE, '-c'],
+      'cp /src/newgate-eicar.hdb /src/newgate-test.ndb /var/lib/clamav/',
+    ],
+    { capture: true },
+  );
+}
+
+/** Requête SQL en superutilisateur de la répétition (RLS ignorée), sur la base de NewGate ; rend sa sortie. */
+const newgateSql = (query: string): string =>
+  run(
+    'docker',
+    ['exec', '-i', 'newgate-postgres', 'psql', '-q', '-U', 'postgres', '-d', 'newgate'],
+    {
+      capture: true,
+      input: `\\set ON_ERROR_STOP on\n\\pset tuples_only on\n\\pset format unaligned\n${query}\n`,
+    },
+  ).stdout.trim();
 
 function makeDataDirs(ctx: Context): void {
   // wal/ : Postgres démarre avant deploy.sh à la restauration, et Docker le créerait au nom de root.
@@ -638,25 +755,124 @@ rm -f ~/.keycloak/kcadm.config
   }
 }
 
+/** Dépose un fichier dans la racine de l'utilisateur, par l'API (ouverture, puis contenu). */
+async function putFile(
+  token: string,
+  parentId: string,
+  name: string,
+  bytes: Buffer,
+): Promise<void> {
+  const { uploadId } = (await api(token, 'POST', '/drive/uploads', {
+    parentId,
+    name,
+    sizeBytes: bytes.length,
+  })) as { uploadId: string };
+  await api(token, 'PUT', `/drive/uploads/${uploadId}/content`, undefined, bytes);
+}
+
 async function uploadFiles(ctx: Context): Promise<void> {
   step('40 fichiers par l’API');
   for (const owner of Object.keys(ORGS) as Owner[]) {
     const token = await getToken(owner, ctx.userPassword);
     const parentId = await rootId(token);
     for (const file of FILES.filter((f) => f.owner === owner)) {
-      const { uploadId } = (await api(token, 'POST', '/drive/uploads', {
-        parentId,
-        name: file.name,
-        sizeBytes: file.size,
-      })) as { uploadId: string };
-      await api(
-        token,
-        'PUT',
-        `/drive/uploads/${uploadId}/content`,
-        undefined,
-        randomBytes(file.size),
-      );
+      await putFile(token, parentId, file.name, randomBytes(file.size));
     }
+  }
+}
+
+/** Un EICAR, des fichiers sains et celui de la corbeille : leurs verdicts reviendront identiques (D-90). */
+async function uploadScanSamples(ctx: Context): Promise<void> {
+  step('antivirus : un EICAR et des fichiers sains');
+  for (const owner of Object.keys(ORGS) as Owner[]) {
+    const token = await getToken(owner, ctx.userPassword);
+    const parentId = await rootId(token);
+    for (const sample of SCAN_SAMPLES.filter((s) => s.owner === owner)) {
+      await putFile(token, parentId, sample.name, sampleBytes(sample));
+    }
+    if (owner === 'alice') {
+      await putFile(token, parentId, TRASH_NAME, sampleBytes({ name: TRASH_NAME, kind: 'clean' }));
+    }
+  }
+}
+
+/** Utilisateurs dont les fichiers sont analysés. */
+const OWNERS = Object.keys(ORGS) as Owner[];
+
+/** Attend que plus aucun fichier de la racine n'attende son verdict. */
+async function waitVerdicts(ctx: Context, what: string): Promise<void> {
+  await until(
+    `verdicts de l’antivirus (${what})`,
+    async () => {
+      for (const owner of OWNERS) {
+        const items = await rootChildren(await getToken(owner, ctx.userPassword));
+        if (waitingScans(items) > 0) return undefined;
+      }
+      return true;
+    },
+    300_000,
+  );
+}
+
+/** Tout fichier est `clean`, sauf l'EICAR, `infected` sous le nom de la signature de test. */
+async function checkVerdicts(ctx: Context): Promise<void> {
+  step('antivirus : verdicts');
+  const wrong: string[] = [];
+  let files = 0;
+  for (const owner of OWNERS) {
+    for (const item of await rootChildren(await getToken(owner, ctx.userPassword))) {
+      if (item.kind !== 'file') continue;
+      files += 1;
+      const infected = SCAN_SAMPLES.some((s) => s.kind === 'eicar' && s.name === item.name);
+      const status = item.scan?.status ?? 'absent';
+      if (status !== (infected ? 'infected' : 'clean')) wrong.push(`${item.name} : ${status}`);
+      if (infected && !EXPECTED_SIGNATURE.test(item.scan?.signature ?? '')) {
+        wrong.push(`${item.name} : signature ${item.scan?.signature ?? 'absente'}`);
+      }
+    }
+  }
+  if (wrong.length > 0) throw new RehearsalError(`verdicts inattendus :\n${wrong.join('\n')}`);
+  await checkInfectedRefused(ctx);
+  ctx.summary.push(
+    `- antivirus : ${String(files)} fichiers analysés, tous clean sauf l’EICAR (infected, signature de test), refusé au téléchargement (409 file-infected)`,
+  );
+}
+
+/** Demande de téléchargement de `nodeId` : statut et corps de la réponse. */
+async function downloadAnswer(token: string, nodeId: string): Promise<Response> {
+  return https(REHEARSAL_HOSTS.app, 'POST', `/api/v1/drive/nodes/${nodeId}/download`, {
+    headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+  });
+}
+
+async function nodeNamed(token: string, name: string): Promise<Node> {
+  const found = (await rootChildren(token)).find((item) => item.name === name);
+  if (found === undefined) throw new RehearsalError(`fichier « ${name} » introuvable`);
+  return found;
+}
+
+/** L'EICAR d'alice : pas de ticket, 409 `/problems/file-infected`. */
+async function checkInfectedRefused(ctx: Context): Promise<void> {
+  const token = await getToken('alice', ctx.userPassword);
+  const eicarName = SCAN_SAMPLES.find((s) => s.kind === 'eicar')?.name ?? '';
+  const answer = await downloadAnswer(token, (await nodeNamed(token, eicarName)).nodeId);
+  if (!isInfectedProblem(answer.status, answer.body.toString())) {
+    throw new RehearsalError(
+      `téléchargement de l’EICAR : ${String(answer.status)} au lieu de 409 file-infected`,
+    );
+  }
+}
+
+/** Un fichier sain se télécharge, octet pour octet. */
+async function checkCleanDownload(ctx: Context, name: string): Promise<void> {
+  const token = await getToken('alice', ctx.userPassword);
+  const node = await nodeNamed(token, name);
+  const link = (await api(token, 'POST', `/drive/nodes/${node.nodeId}/download`)) as {
+    url: string;
+  };
+  const content = await https(REHEARSAL_HOSTS.app, 'GET', link.url);
+  if (content.status !== 200 || !content.body.equals(sampleBytes({ name, kind: 'clean' }))) {
+    throw new RehearsalError(`téléchargement de « ${name} » : ${String(content.status)}`);
   }
 }
 
@@ -1184,6 +1400,9 @@ function measureMemory(ctx: Context): void {
   const text = memorySummary(services);
   console.log(text);
   ctx.summary.push('### Mémoire au repos', '', '```', text, '```', '');
+  const note = scanMemoryNote(services);
+  console.log(note);
+  ctx.summary.push(`- ${note}`, '');
 }
 
 /** Cas d'écart : un contenu effacé directement dans SeaweedFS, avant la sauvegarde. */
@@ -1200,7 +1419,7 @@ function deleteOneBlob(): StorageIssue {
       '-d',
       'newgate',
       '-tAc',
-      "SELECT tenant_id || ' ' || blob_id FROM drive.nodes WHERE blob_id IS NOT NULL AND size_bytes > 0 AND name NOT LIKE '%.docx' ORDER BY name LIMIT 1",
+      "SELECT tenant_id || ' ' || blob_id FROM drive.nodes WHERE blob_id IS NOT NULL AND size_bytes > 0 AND name NOT LIKE '%.docx' AND name NOT LIKE 'analyse-%' ORDER BY name LIMIT 1",
     ],
     { capture: true },
   ).stdout.trim();
@@ -1214,9 +1433,9 @@ function deleteOneBlob(): StorageIssue {
   return { tenantId, blobId, problem: 'missing' };
 }
 
-/** 7. Sauvegarde comme le serveur : vidage Postgres, filer SeaweedFS, puis restic. */
-function backup(ctx: Context): void {
-  step('sauvegarde (pg_dumpall + restic)');
+/** 7. Sauvegarde comme le serveur, première moitié : le vidage de Postgres. */
+function backupDatabase(ctx: Context): void {
+  step('sauvegarde : pg_dumpall');
   const dump = join(ctx.backup, 'dump');
   mkdirSync(dump, { recursive: true });
   // Non compressé (D-80) : restic compresse, et ne recopie que ce qui a changé depuis la veille.
@@ -1224,6 +1443,12 @@ function backup(ctx: Context): void {
     '-c',
     `docker exec newgate-postgres pg_dumpall --clean --if-exists -U postgres > '${dump}/newgate.sql'`,
   ]);
+}
+
+/** Seconde moitié : filer SeaweedFS, puis restic. Après le vidage, comme la nuit (D-92). */
+function backupFiles(ctx: Context): void {
+  step('sauvegarde : filer SeaweedFS + restic');
+  const dump = join(ctx.backup, 'dump');
   // Métadonnées du filer exportées à côté de ses fichiers : copie cohérente même si sa base change
   // pendant la copie de restic.
   run('docker', ['exec', '-i', 'newgate-seaweedfs', 'weed', 'shell'], {
@@ -1268,6 +1493,21 @@ function wipe(ctx: Context): void {
   compose(ctx, ['--profile', 'admin', 'down', '--remove-orphans']);
   for (const dir of [ctx.data, ctx.secrets, join(ctx.backup, 'dump')]) {
     rmSync(dir, { recursive: true, force: true });
+  }
+  // Les signatures ne sont pas sauvegardées (D-88) : une machine vierge n'a pas ce volume, deploy.sh le remplit.
+  removeAntivirusVolumes();
+}
+
+/**
+ * Vrai une fois que cette exécution a vérifié que les volumes de l'antivirus n'existaient pas : seuls ceux qu'elle a
+ * créés sont effacés (jamais le volume d'une instance, ni celui d'une autre répétition que la garde a refusé).
+ */
+const antivirus = { ownsVolumes: false };
+
+function removeAntivirusVolumes(): void {
+  if (!antivirus.ownsVolumes) return;
+  for (const volume of [SIGNATURES_VOLUME, CLAMD_TMP_VOLUME]) {
+    run('docker', ['volume', 'rm', '-f', volume], { allowFail: true, capture: true });
   }
 }
 
@@ -1346,13 +1586,444 @@ function restore(ctx: Context): void {
   removeWorkDir(ctx);
 }
 
+// ---------------------------------------------------------------- antivirus (D-88 à D-96)
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Contenus d'avant l'antivirus (D-93) : worker et `clamd` arrêtés, trois fichiers déposés, puis ramenés à l'état
+ * d'une base migrée sans analyse (`pending`, aucune date de mise en file, aucun événement, rattrapage oublié). Le
+ * prochain deploy.sh les met en file ; checkLegacy attend leurs verdicts.
+ */
+async function prepareLegacy(ctx: Context): Promise<string[]> {
+  step('contenus d’avant l’antivirus : worker et clamd arrêtés');
+  compose(ctx, ['stop', 'worker', 'clamd']);
+  const token = await getToken('alice', ctx.userPassword);
+  const parentId = await rootId(token);
+  for (const name of LEGACY_NAMES) {
+    await putFile(token, parentId, name, Buffer.from(`ancien contenu ${name}\n`));
+  }
+  const names = LEGACY_NAMES.map((name) => `'${name}'`).join(', ');
+  const ids = newgateSql(`select blob_id from drive.nodes where name in (${names}) order by name`)
+    .split('\n')
+    .filter(Boolean);
+  if (ids.length !== LEGACY_NAMES.length) {
+    throw new RehearsalError(
+      `${String(ids.length)} contenus d’avant l’antivirus au lieu de ${String(LEGACY_NAMES.length)}`,
+    );
+  }
+  newgateSql(legacySql(ids));
+  const list = ids.map((id) => `'${id}'`).join(', ');
+  const orphans = newgateSql(
+    `select count(*) from drive.blobs where blob_id in (${list}) and scan_status = 'pending' and scan_queued_at is null`,
+  );
+  if (orphans !== String(ids.length)) {
+    throw new RehearsalError(
+      `contenus d’avant l’antivirus mal préparés : ${orphans}/${String(ids.length)}`,
+    );
+  }
+  return ids;
+}
+
+/** Après deploy.sh (qui a lancé le rattrapage et démarré clamd puis le worker) : tous les contenus ont un verdict. */
+async function checkLegacy(ctx: Context, ids: readonly string[]): Promise<void> {
+  step('rattrapage de l’antivirus par deploy.sh (D-93)');
+  const list = ids.map((id) => `'${id}'`).join(', ');
+  await until('verdicts du rattrapage', () => {
+    const statuses = newgateSql(
+      `select string_agg(scan_status, ',' order by blob_id) from drive.blobs where blob_id in (${list})`,
+    );
+    return Promise.resolve(
+      statuses.split(',').every((status) => status === 'clean') ? statuses : undefined,
+    );
+  });
+  const unqueued = newgateSql(
+    `select count(*) from drive.blobs where blob_id in (${list}) and scan_queued_at is null`,
+  );
+  if (unqueued !== '0')
+    throw new RehearsalError(`${unqueued} contenu(s) du rattrapage sans date de mise en file`);
+  ctx.summary.push(
+    `- rattrapage : ${String(ids.length)} contenus d’avant l’antivirus (sans événement), mis en file par deploy.sh, tous clean`,
+  );
+}
+
+/**
+ * `clamd` arrêté pendant un dépôt (D-91) : le contenu reste `pending` (jamais clean), la file des échecs reste vide
+ * (la reprise est espacée), `admin health` ne répond 1 qu'au-delà de 10 minutes (l'horloge est « injectée » : la
+ * date de mise en file est reculée), puis `clamd` revient et le contenu devient `clean` sans intervention.
+ */
+async function rehearseClamdOutage(ctx: Context): Promise<void> {
+  step('clamd arrêté pendant un dépôt (D-91)');
+  compose(ctx, ['stop', 'clamd']);
+  const token = await getToken('alice', ctx.userPassword);
+  await putFile(token, await rootId(token), OUTAGE_NAME, Buffer.from('déposé sans antivirus\n'));
+  await sleep(8000);
+  const waiting = await nodeNamed(token, OUTAGE_NAME);
+  if (waiting.scan?.status !== 'pending') {
+    throw new RehearsalError(
+      `contenu déposé sans clamd : ${waiting.scan?.status ?? 'sans statut'}, pending attendu`,
+    );
+  }
+  const failed = admin(ctx, ['events', 'failed', 'list', '--module', 'drive'], true);
+  if (failed.status !== 0 || failed.stdout.trim() !== '') {
+    throw new RehearsalError(
+      `file des échecs non vide après un arrêt de clamd :\n${failed.stdout}${failed.stderr}`,
+    );
+  }
+  const quiet = admin(ctx, ['health'], true);
+  if (quiet.status !== 0)
+    throw new RehearsalError(
+      `admin health avant 10 min : code ${String(quiet.status)}\n${quiet.stderr}`,
+    );
+
+  const blobId = newgateSql(`select blob_id from drive.nodes where name = '${OUTAGE_NAME}'`);
+  newgateSql(agedQueueSql(blobId, 11));
+  const late = admin(ctx, ['health'], true);
+  if (late.status !== 1 || !late.stderr.includes('attendent leur analyse')) {
+    throw new RehearsalError(
+      `admin health au-delà de 10 min : code ${String(late.status)} au lieu de 1\n${late.stderr}`,
+    );
+  }
+
+  compose(ctx, ['up', '-d', '--wait', '--wait-timeout', '300', 'clamd']);
+  await until(
+    'verdict après le retour de clamd',
+    async () => ((await nodeNamed(token, OUTAGE_NAME)).scan?.status === 'clean' ? true : undefined),
+    480_000,
+  );
+  const after = admin(ctx, ['health'], true);
+  const queue = admin(ctx, ['events', 'failed', 'list', '--module', 'drive'], true);
+  if (after.status !== 0 || queue.stdout.trim() !== '') {
+    throw new RehearsalError(
+      `après le retour de clamd : health ${String(after.status)}\n${after.stderr}${queue.stdout}`,
+    );
+  }
+  ctx.summary.push(
+    '- clamd arrêté pendant un dépôt : contenu pending, aucune entrée dans la file des échecs, `admin health` répond 1 au-delà de 10 min (date de mise en file reculée) puis 0 ; clean au retour de clamd',
+  );
+}
+
+/**
+ * Effacement différé (D-92) : la base est déjà vidée (pg_dumpall) ; la corbeille d'alice est vidée, le worker passe,
+ * et l'objet est toujours dans S3, son effacement attendant 48 h. La copie de S3 qui suit contient donc ce que la
+ * base sauvegardée cite : verify-storage ne le signalera pas manquant après la restauration.
+ */
+async function emptyTrashAfterDump(ctx: Context): Promise<void> {
+  step('effacement différé : corbeille vidée entre le vidage de la base et la copie de S3 (D-92)');
+  const [tenantId, blobId] = newgateSql(
+    `select tenant_id || ' ' || blob_id from drive.nodes where name = '${TRASH_NAME}'`,
+  ).split(' ');
+  if (tenantId === undefined || blobId === undefined)
+    throw new RehearsalError(`« ${TRASH_NAME} » sans contenu`);
+  const token = await getToken('alice', ctx.userPassword);
+  await api(token, 'DELETE', `/drive/nodes/${(await nodeNamed(token, TRASH_NAME)).nodeId}`);
+  const { deleted } = (await api(token, 'DELETE', '/drive/trash')) as { deleted: number };
+  if (deleted !== 1)
+    throw new RehearsalError(`corbeille vidée : ${String(deleted)} élément(s) au lieu de 1`);
+  // Le worker réclame ce qui est livrable : l'effacement, différé de 48 h, ne l'est pas.
+  await sleep(5000);
+  const deferred = newgateSql(
+    `select count(*) from drive.outbox where type = 'drive.blobs.discarded' and failed_at is null and available_at > now() + interval '47 hours'`,
+  );
+  if (Number(deferred) < 1)
+    throw new RehearsalError('effacement non différé de 48 h dans l’outbox');
+  const listed = run('docker', ['exec', '-i', 'newgate-seaweedfs', 'weed', 'shell'], {
+    capture: true,
+    input: `fs.ls /buckets/newgate/t/${tenantId}/drive/\nexit\n`,
+  }).stdout;
+  if (!listed.includes(blobId)) throw new RehearsalError(`objet ${blobId} déjà effacé de S3`);
+  ctx.summary.push(
+    '- effacement différé : corbeille vidée après le vidage de la base, l’objet est encore dans S3 (effacement dans 48 h)',
+  );
+}
+
+/** Nom des réseaux de la stack d'un conteneur, triés. */
+const networksOf = (container: string): string[] =>
+  run(
+    'docker',
+    [
+      'inspect',
+      '--format',
+      '{{range $name, $v := .NetworkSettings.Networks}}{{println $name}}{{end}}',
+      container,
+    ],
+    {
+      capture: true,
+    },
+  )
+    .stdout.split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .sort();
+
+/** Un service de la stack : son nom, son port et ses adresses sur tous ses réseaux. */
+const serviceAt = (container: string, port: number) => ({
+  container,
+  port,
+  addresses: run(
+    'docker',
+    [
+      ...['inspect', '--format'],
+      '{{range .NetworkSettings.Networks}}{{println .IPAddress}}{{end}}',
+      container,
+    ],
+    { capture: true },
+  )
+    .stdout.split('\n')
+    .map((ip) => ip.trim()),
+});
+
+/**
+ * Isolement de l'antivirus (D-88) : depuis le réseau de `clamd`, ni Internet, ni Postgres, ni S3, ni Keycloak, ni
+ * Stalwart, ni core ; `freshclam`, seul à sortir, n'est que sur `scan-out` et ne joint aucun service. En CI, avec le
+ * pare-feu de l'hôte (scan-host.sh install) : seul TCP 443 sort de `scan-out`, jamais vers une adresse privée ni
+ * l'hôte. Puis `freshclam` est arrêté, comme le dit D-96 : il n'a rien téléchargé, et ne le fera pas.
+ */
+function checkScanIsolation(ctx: Context): void {
+  step('isolement de l’antivirus (D-88)');
+  const project = basename(ctx.stack);
+  const [scan, scanOut] = [`${project}_scan`, `${project}_scan-out`];
+  const internal = (network: string) =>
+    run('docker', ['network', 'inspect', '--format', '{{.Internal}}', network], {
+      capture: true,
+    }).stdout.trim();
+  if (internal(scan) !== 'true') throw new RehearsalError(`réseau ${scan} non interne`);
+  if (internal(scanOut) !== 'false')
+    throw new RehearsalError(`réseau ${scanOut} interne : freshclam ne sortirait pas`);
+  for (const [container, expected] of [
+    ['newgate-clamd', scan],
+    ['newgate-freshclam', scanOut],
+  ] as const) {
+    const networks = networksOf(container);
+    if (networks.join() !== expected) {
+      throw new RehearsalError(`${container} sur ${networks.join(', ')} au lieu de ${expected}`);
+    }
+  }
+  if (!networksOf('newgate-worker').includes(scan))
+    throw new RehearsalError(`worker absent de ${scan}`);
+
+  const reachable = (from: string, targets: readonly TcpTarget[]) => {
+    const open = tcpReach(from, targets);
+    return targets.filter((_, i) => open[i] === true).map((target) => target.join(':'));
+  };
+  const services = editorTargets([
+    serviceAt('newgate-postgres', 5432),
+    serviceAt('newgate-seaweedfs', 8333),
+    serviceAt('newgate-keycloak', 8080),
+    serviceAt('newgate-stalwart', 8080),
+    serviceAt('newgate-core', 3000),
+  ]);
+  // Contrôles positifs : le worker joint clamd, core joint Postgres, un voisin joint Internet.
+  if (reachable('container:newgate-worker', [['newgate-clamd', 3310]]).length !== 1) {
+    throw new RehearsalError('sonde inopérante : le worker ne joint pas clamd');
+  }
+  if (!reachable('container:newgate-core', [['newgate-postgres', 5432]]).length) {
+    throw new RehearsalError('sonde inopérante : core ne joint pas Postgres');
+  }
+  const internet: TcpTarget[] = [
+    ['1.1.1.1', 443],
+    ['example.com', 443],
+  ];
+  if (reachable(EDGE_NETWORK, internet).length !== internet.length) {
+    throw new RehearsalError(`sonde inopérante : Internet injoignable depuis ${EDGE_NETWORK}`);
+  }
+  const fromClamd = reachable('container:newgate-clamd', [...services, ...internet]);
+  if (fromClamd.length > 0) throw new RehearsalError(`clamd joint ${fromClamd.join(', ')}`);
+  const fromFreshclam = reachable('container:newgate-freshclam', services);
+  if (fromFreshclam.length > 0)
+    throw new RehearsalError(`freshclam joint ${fromFreshclam.join(', ')}`);
+  ctx.summary.push(
+    `- clamd (réseau interne seul) ne joint ni Internet, ni Postgres, ni S3, ni Keycloak, ni Stalwart, ni core (${String(services.length + internet.length)} accès essayés, par nom et par adresse) ; freshclam, seul sur scan-out, ne joint aucun service`,
+  );
+
+  if (withFirewall) checkScanFirewall(ctx, scanOut);
+  else {
+    const notice =
+      '- **non vérifié ici** : le pare-feu de la sortie de freshclam (80 et 53 fermés, 443 ouvert ; root requis, la CI le fait)';
+    console.log(notice);
+    ctx.summary.push(notice);
+  }
+  compose(ctx, ['stop', 'freshclam']);
+  const running = compose(ctx, ['ps', '--status', 'running', '-q', 'freshclam'], {
+    capture: true,
+  }).stdout.trim();
+  if (running !== '') throw new RehearsalError('freshclam tourne encore');
+  ctx.summary.push('- freshclam arrêté, sans avoir téléchargé de signatures (miroir injoignable)');
+}
+
+/** Pare-feu de `scan-out`, installé comme sur le serveur : la sortie de `freshclam` se limite à TCP 443. */
+function checkScanFirewall(ctx: Context, scanOut: string): void {
+  const reach = (targets: readonly TcpTarget[]) => tcpReach('container:newgate-freshclam', targets);
+  const gateway = run(
+    'docker',
+    ['network', 'inspect', '--format', '{{(index .IPAM.Config 0).Gateway}}', scanOut],
+    { capture: true },
+  ).stdout.trim();
+  const targets = [
+    ['1.1.1.1', 80],
+    ['1.1.1.1', 53],
+    ['1.1.1.1', 443],
+  ] as const;
+  const before = reach(targets);
+  if (before.includes(false))
+    throw new RehearsalError(`sonde de sortie inopérante avant le pare-feu : ${String(before)}`);
+  run('sudo', ['sh', join(ctx.stack, 'scan-host.sh'), 'install']);
+  run('sudo', ['sh', join(ctx.stack, 'scan-host.sh'), 'check']);
+  // La minuterie de santé tournerait en même temps que la répétition (elle redémarrerait clamd au mauvais moment).
+  run('sudo', ['systemctl', 'stop', 'newgate-scan-health.timer']);
+  const after = reach(targets);
+  if (after.join() !== 'false,false,true') {
+    throw new RehearsalError(`sortie de freshclam (80, 53, 443) : ${String(after)}`);
+  }
+  // Non-régression seulement, pas une preuve : ces cibles n'ont pas de témoin ouvert (en général rien n'écoute sur
+  // l'hôte, et ces adresses privées ne sont pas routées ici). Que le pare-feu refuse l'hôte et les adresses privées est prouvé
+  // par tools/ops/stack/scan.test.ts, qui charge les vraies règles dans un espace réseau isolé, avec un témoin sans
+  // filtre.
+  const closed: TcpTarget[] = [
+    [gateway, 22],
+    [gateway, 443],
+    ['10.0.0.1', 443],
+    ['192.168.50.1', 443],
+    ['100.64.0.1', 443],
+    ['169.254.169.254', 443],
+  ];
+  const open = reach(closed).flatMap((ok, i) => (ok ? [closed[i]?.join(':') ?? ''] : []));
+  if (open.length > 0)
+    throw new RehearsalError(`freshclam joint ${open.join(', ')} malgré le pare-feu`);
+  ctx.summary.push(
+    '- sortie de freshclam, pare-feu chargé par `scan-host.sh install` (table vérifiée par `check`) : 80 et 53 vers l’extérieur fermés, 443 ouvert. Le refus de l’hôte et des adresses privées est prouvé par `tools/ops/stack/scan.test.ts` (vraies règles, espace réseau isolé, témoin sans filtre), pas ici',
+  );
+}
+
+/** Réponse de `clamd` à un EICAR par INSTREAM, depuis son propre espace réseau (vide s'il ne répond pas). */
+const instreamReply = (): string =>
+  parseInstreamReply(
+    run(
+      'docker',
+      [
+        ...['run', '--rm', '--network', 'container:newgate-clamd', '-e', 'PAYLOAD_B64'],
+        ...['-e', 'CLAMD_HOST=127.0.0.1', '-e', 'CLAMD_PORT=3310'],
+        ...['--entrypoint', 'node', imageOf('newgate-core'), '-e', INSTREAM_PROBE],
+      ],
+      { capture: true, env: { PAYLOAD_B64: eicar().toString('base64') } },
+    ).stdout,
+  );
+
+const canaryStatus = (): number | null =>
+  run('docker', ['exec', 'newgate-clamd', 'sh', '/usr/local/bin/canary.sh'], {
+    capture: true,
+    allowFail: true,
+  }).status;
+
+/**
+ * Rechargement raté (fait 3 de docs/notes/clamav-pdfjs-1.3.md) : un fichier de signatures coupé, RELOAD : clamd reste
+ * vivant sans moteur (INSTREAM en ERROR, canari en échec). La santé de l'hôte (scan-host.sh health), qui est la
+ * seule à pouvoir le réparer, le redémarre : sans cela, la tâche échoue.
+ */
+async function rehearseFailedReload(ctx: Context): Promise<void> {
+  step('rechargement raté des signatures : la santé redémarre clamd (D-88, fait 3)');
+  if (canaryStatus() !== 0) throw new RehearsalError('canari de clamd en échec avant l’essai');
+  const hdb = readFileSync(join(signaturesDir(ctx), 'newgate-eicar.hdb'), 'utf8');
+  run(
+    'docker',
+    [
+      ...[
+        'run',
+        '--rm',
+        '--network',
+        'none',
+        '--read-only',
+        '--cap-drop',
+        'ALL',
+        '--user',
+        '100:101',
+      ],
+      ...['-e', 'CUT', '-v', `${SIGNATURES_VOLUME}:/var/lib/clamav`],
+      ...[
+        '--entrypoint',
+        'sh',
+        CLAMAV_IMAGE,
+        '-c',
+        'printf %s "$CUT" > /var/lib/clamav/newgate-eicar.hdb',
+      ],
+    ],
+    { capture: true, env: { CUT: cutSignature(hdb) } },
+  );
+  run(
+    'docker',
+    ['exec', 'newgate-clamd', 'sh', '-c', "printf 'nRELOAD\\n' | nc -w 5 127.0.0.1 3310"],
+    {
+      capture: true,
+    },
+  );
+  const reply = await until('INSTREAM en ERROR après le rechargement', () => {
+    const answer = instreamReply();
+    return Promise.resolve(/ERROR/.test(answer) ? answer : undefined);
+  });
+  if (canaryStatus() === 0) throw new RehearsalError('canari de clamd réussi sans moteur');
+  // Un fichier lisible de nouveau (freshclam l'écrirait ainsi) ; clamd, lui, ne se répare pas sans redémarrage.
+  writeSignatures(ctx);
+  const health = run(join(ctx.stack, 'scan-host.sh'), ['health'], {
+    cwd: ctx.stack,
+    capture: true,
+    allowFail: true,
+    env: { ...DEPLOY_ENV, NEWGATE_SCAN_RETRY_SECONDS: '0' },
+  });
+  if (!health.stderr.includes('redémarrage')) {
+    throw new RehearsalError(
+      `scan-host.sh health (code ${String(health.status)}) n’a pas redémarré clamd :\n${health.stderr}`,
+    );
+  }
+  await until(
+    'canari de clamd après le redémarrage',
+    () => Promise.resolve(canaryStatus() === 0 && /FOUND/.test(instreamReply()) ? true : undefined),
+    180_000,
+  );
+  // Plus rien à réparer. Sans root, `health` ne peut pas lire la table nft : le pare-feu (« 1 problème(s) ») est le
+  // seul écart attendu, en CI aussi, où il est vérifié à part par `sudo scan-host.sh check` (checkScanFirewall).
+  const calm = run(join(ctx.stack, 'scan-host.sh'), ['health'], {
+    cwd: ctx.stack,
+    capture: true,
+    allowFail: true,
+    env: { ...DEPLOY_ENV, NEWGATE_SCAN_RETRY_SECONDS: '0' },
+  });
+  const mismatch = calmHealthMismatch(calm);
+  if (mismatch !== undefined) {
+    throw new RehearsalError(
+      `scan-host.sh health après la réparation (${mismatch}) :\n${calm.stderr}`,
+    );
+  }
+  ctx.summary.push(
+    `- rechargement raté (signatures coupées, RELOAD) : INSTREAM répond « ${reply} », canari en échec ; scan-host.sh health redémarre clamd, qui analyse de nouveau`,
+  );
+}
+
 async function rehearse(ctx: Context): Promise<void> {
+  // Un volume de l'antivirus qui n'est pas celui de cette répétition (reste d'un essai, instance sur la machine)
+  // porterait des signatures officielles : refus plutôt que d'y toucher, et de l'effacer au nettoyage.
+  for (const volume of [SIGNATURES_VOLUME, CLAMD_TMP_VOLUME]) {
+    if (
+      run('docker', ['volume', 'inspect', volume], { capture: true, allowFail: true }).status === 0
+    ) {
+      throw new RehearsalError(
+        `le volume ${volume} existe déjà : reste d'une répétition ? docker volume rm ${volume}`,
+      );
+    }
+  }
+  antivirus.ownsVolumes = true;
   const digests = publishLocalImages(ctx);
   deployFresh(ctx, digests);
   createTenants(ctx);
   await uploadFiles(ctx);
+  await uploadScanSamples(ctx);
+  await waitVerdicts(ctx, 'premiers dépôts');
+  await checkVerdicts(ctx);
   const { dav: appPassword, token } = await createGroupware(ctx);
+  // Le second deploy.sh (ouverture du mail) rattrape ces contenus et redémarre clamd et le worker.
+  const legacy = await prepareLegacy(ctx);
   const carol = await openMail(ctx, token);
+  await checkLegacy(ctx, legacy);
+  await rehearseClamdOutage(ctx);
   await exchangeMail(ctx, carol);
   const mailbox = mailboxLines(await arrangeMailbox(carol));
   const records = dnsRecords(ctx);
@@ -1360,20 +2031,30 @@ async function rehearse(ctx: Context): Promise<void> {
 
   step('verify-storage');
   const before = verifyStorage(ctx);
-  if (before.status !== 0 || before.checked !== FILES.length) {
-    throw new RehearsalError(`verify-storage avant sauvegarde : ${JSON.stringify(before)}`);
+  const blobs = Number(newgateSql('select count(*) from drive.blobs'));
+  if (before.status !== 0 || before.checked !== blobs || blobs < FILES.length) {
+    throw new RehearsalError(
+      `verify-storage avant sauvegarde : ${JSON.stringify(before)} pour ${String(blobs)} contenus`,
+    );
   }
-  ctx.summary.push(`- verify-storage: ${String(before.checked)}/${String(FILES.length)}`);
+  ctx.summary.push(
+    `- verify-storage: ${String(before.checked)}/${String(blobs)} contenus (dont ${String(FILES.length)} fichiers de la répétition)`,
+  );
 
   measureMemory(ctx);
   const document = await writeDocument(ctx);
+  // Le contenu du document, écrit par l'éditeur, a son verdict avant l'instantané : sinon l'instantané porterait
+  // `pending` et la base sauvegardée `clean`.
+  await waitVerdicts(ctx, 'document de l’éditeur');
   const snapshots: Record<Owner, Snapshot> = {
     alice: await snapshot(await getToken('alice', ctx.userPassword)),
     bob: await snapshot(await getToken('bob', ctx.userPassword)),
   };
   const deleted = deleteOneBlob();
 
-  backup(ctx);
+  backupDatabase(ctx);
+  await emptyTrashAfterDump(ctx);
+  backupFiles(ctx);
   step('cas d’écart : un événement créé après la sauvegarde');
   const aliceToken = await getToken('alice', ctx.userPassword);
   await api(aliceToken, 'POST', '/calendar/events', {
@@ -1400,7 +2081,7 @@ async function rehearse(ctx: Context): Promise<void> {
     );
   }
   ctx.summary.push(
-    `- écart attendu signalé : ${deleted.blobId} manquant (verify-storage code 2, ${String(after.checked)} vérifiés)`,
+    `- écart attendu signalé : ${deleted.blobId} manquant (verify-storage code 2, ${String(after.checked)} vérifiés) ; le contenu de la corbeille vidée après le vidage de la base n'y manque pas (effacement différé, D-92)`,
   );
 
   const health = await https(REHEARSAL_HOSTS.app, 'GET', '/health/ready');
@@ -1409,7 +2090,12 @@ async function rehearse(ctx: Context): Promise<void> {
 
   for (const owner of Object.keys(ORGS) as Owner[]) {
     const after = await snapshot(await getToken(owner, ctx.userPassword));
-    const KINDS = { files: 'fichiers', events: 'événements', contacts: 'contacts' } as const;
+    const KINDS = {
+      files: 'fichiers',
+      scans: 'statuts d’analyse',
+      events: 'événements',
+      contacts: 'contacts',
+    } as const;
     for (const kind of Object.keys(KINDS) as (keyof typeof KINDS)[]) {
       const was = snapshots[owner][kind];
       const now = after[kind];
@@ -1423,6 +2109,14 @@ async function rehearse(ctx: Context): Promise<void> {
       );
     }
   }
+  // L'EICAR reste refusé ; les fichiers sains, dont celui de la corbeille vidée, se téléchargent octet pour octet.
+  await checkInfectedRefused(ctx);
+  const cleanOfAlice =
+    SCAN_SAMPLES.find((s) => s.owner === 'alice' && s.kind === 'clean')?.name ?? '';
+  for (const name of [TRASH_NAME, cleanOfAlice]) await checkCleanDownload(ctx, name);
+  ctx.summary.push(
+    '- après restauration : l’EICAR est toujours refusé (409 file-infected), les fichiers sains se téléchargent à l’identique, dont celui de la corbeille vidée',
+  );
 
   // L'écart provoqué : l'événement créé après la sauvegarde manque, et lui seul.
   const gap = compareListings(lateEvents, (await snapshot(aliceToken)).events);
@@ -1445,6 +2139,8 @@ async function rehearse(ctx: Context): Promise<void> {
   checkIsolation(ctx);
   checkEditorIsolation(ctx);
   checkFirewall(ctx);
+  checkScanIsolation(ctx);
+  await rehearseFailedReload(ctx);
   await rehearseJournals(ctx, carol, records, deleted);
   // En dernier : elle écrit des contenus que la sauvegarde n'a pas.
   await checkDocument(ctx, document);
@@ -1706,21 +2402,7 @@ const tcpReach = (network: string, targets: readonly TcpTarget[]): boolean[] =>
  */
 function checkEditorIsolation(ctx: Context): void {
   step('isolement de l’éditeur (D-85)');
-  const service = (container: string, port: number) => ({
-    container,
-    port,
-    addresses: run(
-      'docker',
-      [
-        ...['inspect', '--format'],
-        '{{range .NetworkSettings.Networks}}{{println .IPAddress}}{{end}}',
-        container,
-      ],
-      { capture: true },
-    )
-      .stdout.split('\n')
-      .map((ip) => ip.trim()),
-  });
+  const service = serviceAt;
   const reachable = (from: string, targets: readonly TcpTarget[]) => {
     const open = tcpReach(from, targets);
     return targets.filter((_, i) => open[i] === true).map((target) => target.join(':'));
@@ -1796,15 +2478,20 @@ function checkFirewall(ctx: Context): void {
 
 function removeFirewall(): void {
   if (!withFirewall) return;
-  const units = ['newgate-mail-maintain.timer', 'newgate-mail-firewall.service'];
+  const units = [
+    'newgate-mail-maintain.timer',
+    'newgate-mail-firewall.service',
+    'newgate-scan-health.timer',
+    'newgate-scan-firewall.service',
+  ];
   run('sudo', ['systemctl', 'disable', '--now', ...units], { allowFail: true, capture: true });
-  for (const unit of [...units, 'newgate-mail-maintain.service']) {
+  for (const unit of [...units, 'newgate-mail-maintain.service', 'newgate-scan-health.service']) {
     run('sudo', ['rm', '-f', `/etc/systemd/system/${unit}`], { allowFail: true, capture: true });
   }
-  run('sudo', ['nft', 'delete', 'table', 'inet', 'newgate_mail'], {
-    allowFail: true,
-    capture: true,
-  });
+  run('sudo', ['systemctl', 'daemon-reload'], { allowFail: true, capture: true });
+  for (const table of ['newgate_mail', 'newgate_scan']) {
+    run('sudo', ['nft', 'delete', 'table', 'inet', table], { allowFail: true, capture: true });
+  }
 }
 
 function teardown(ctx: Context): void {
@@ -1822,6 +2509,7 @@ function teardown(ctx: Context): void {
       capture: true,
     });
   }
+  removeAntivirusVolumes();
   run('docker', ['compose', '-f', TRAEFIK_COMPOSE, 'down'], { allowFail: true, capture: true });
   run('docker', ['rm', '-f', REGISTRY_CONTAINER], { allowFail: true, capture: true });
   try {

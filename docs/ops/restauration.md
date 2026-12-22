@@ -1,6 +1,6 @@
 # Restauration d'une instance personnelle
 
-> Phase 1.2 : instance NewGate déployée au modèle `/srv/stacks` (stack rendue par `pnpm ops:stack`, D-53). Décisions D-49 à D-55 (proposées) ; Stalwart depuis la phase 2.1 (D-66), mail et sauvegarde continue depuis la 2.2 (D-80, D-82), éditeur Office depuis la 2.3 (D-84 à D-87). Procédure suivie pas à pas par la répétition `pnpm ops:rehearse` (`tools/ops/rehearse.ts`), qui fait foi en cas de doute. Mise à jour : 2026-12-20.
+> Phase 1.2 : instance NewGate déployée au modèle `/srv/stacks` (stack rendue par `pnpm ops:stack`, D-53). Décisions D-49 à D-55 (proposées) ; Stalwart depuis la phase 2.1 (D-66), mail et sauvegarde continue depuis la 2.2 (D-80, D-82), éditeur Office depuis la 2.3 (D-84 à D-87), antivirus depuis la 1.3 (D-88 à D-96). Procédure suivie pas à pas par la répétition `pnpm ops:rehearse` (`tools/ops/rehearse.ts`), qui fait foi en cas de doute. Mise à jour : 2026-12-22.
 
 ## Objet et limites
 
@@ -38,6 +38,7 @@ restic backup --tag newgate --exclude <data>/postgres --exclude <data>/wal <data
 - **`<data>/seaweedfs`** : volumes et base du filer, plus `filer.meta`, export des métadonnées du filer. Il garde une copie cohérente même si la base du filer change pendant la copie de restic. **La ligne `fs.meta.save` est à ajouter à la routine**, avant restic.
 - **Les secrets** : sans eux, le vidage ne sert à rien (mots de passe des rôles, clés S3, secret du compte de service Keycloak, clé de signature des jetons que `core` remet à Stalwart et sa clé publique `newgate-stalwart-jwks.json`, clé de preuve de l'éditeur `newgate-office-proof.pem`). La routine tourne en root : la clé de l'éditeur n'est lisible que par l'utilisateur 1001. Ils doivent venir du **même instantané** que le vidage.
 - **Les journaux**, avec le mail (`wal-backup.sh` de la stack, dans le même dépôt) : instantanés `newgate-base` (copie complète, chaque jour) et `newgate-wal` (journaux depuis cette copie, toutes les 5 minutes). Chaque instantané de journaux nomme sa copie complète dans `BASE`.
+- **Pas les signatures de l'antivirus** (D-88) : les volumes `newgate-clamav-db` (signatures de `clamd`) et `newgate-clamd-tmp` (ses temporaires) sont des volumes Docker nommés, hors de `<data>` : ni restic ni le vidage ne les prennent. Les signatures se retéléchargent : sur une machine neuve ou restaurée, le volume est absent ou vide, et `deploy.sh` lance un `freshclam` ponctuel (TCP 443 et DNS ouverts, `docs/ops/instance.md`, section 8) avant de démarrer `clamd`. Les **verdicts** d'analyse, eux, sont dans le vidage (`drive.blobs`) et reviennent avec lui : un contenu `infected` reste refusé, un `clean` reste servi, sans nouvelle analyse. Un contenu déposé depuis la sauvegarde n'a pas de ligne, donc rien à analyser.
 - **Pas la stack** : `<stack>` se retrouve par le dépôt git du serveur, ou se refait avec `pnpm ops:stack <commit> --instance <instance.yaml> --out <dossier>`. Garder `instance.yaml` ailleurs si la routine ne couvre pas `/srv/stacks`.
 
 Keycloak n'a rien à part : sa base est dans le même Postgres (base `keycloak`) et revient avec le vidage. Le realm n'est pas réimporté (`--import-realm` ignore un realm qui existe déjà). Utilisateurs, mots de passe et seconds facteurs sont ceux de la sauvegarde.
@@ -128,7 +129,7 @@ Tout se fait dans un shell root (`sudo -i`), `umask 077`, depuis `<stack>`. `<tm
    ./deploy.sh
    ```
 
-   Comme pour une mise à jour : contrôle des secrets (dossier hors de `/srv/stacks`, secret du client d'administration présent), `config -q`, images, démarrage de Postgres et SeaweedFS, puis `bootstrap`, `create-bucket` et `migrate`, et le plan Stalwart. Ces commandes sont idempotentes : `bootstrap` remet les mots de passe des rôles d'après les secrets (`stalwart` compris), `migrate` répond « à jour » si le vidage vient du même commit. Viennent ensuite le démarrage de toute la stack et le contrôle des ports. Le rappel `git commit` final est sans objet si `<stack>` n'a pas changé.
+   Comme pour une mise à jour (avec l'antivirus : pare-feu de `scan-out` à remettre d'abord, `./scan-host.sh install`, puis **téléchargement des signatures** après les migrations, qui échoue si TCP 443 ou le DNS de `freshclam` sont fermés, et, après le démarrage de toute la stack, rattrapage des contenus sans verdict) : contrôle des secrets (dossier hors de `/srv/stacks`, secret du client d'administration présent), `config -q`, images, démarrage de Postgres et SeaweedFS, puis `bootstrap`, `create-bucket` et `migrate`, et le plan Stalwart. Ces commandes sont idempotentes : `bootstrap` remet les mots de passe des rôles d'après les secrets (`stalwart` compris), `migrate` répond « à jour » si le vidage vient du même commit. Viennent ensuite le démarrage de toute la stack et le contrôle des ports. Le rappel `git commit` final est sans objet si `<stack>` n'a pas changé.
 
 6. **Contrôler** (section suivante), puis effacer `<tmp>` (secrets et vidage en clair) et, quand tout est confirmé, les dossiers `*.avant-restauration`.
 
@@ -151,7 +152,8 @@ Puis :
 - ses messages sont là, dans leurs dossiers, et un client de messagerie se reconnecte avec son mot de passe d'application ; `dns-records.txt` n'a pas changé (mêmes clés DKIM) ;
 - ses événements et ses contacts sont là, et un client synchronisé (DAVx⁵, Thunderbird, iOS) se reconnecte avec son mot de passe d'application ; ce qui a été créé après la sauvegarde manque, et le client le renvoie s'il le garde encore ;
 - après une restauration par **vidage**, un mot de passe d'application révoqué depuis la sauvegarde rouvre : chaque utilisateur relit sa liste (page « Synchronisation ») et révoque ce qu'il ne reconnaît pas ; refaire `mail-suspend` pour un compte suspendu entre-temps ;
-- les moniteurs de supervision (D-55) repassent au vert ;
+- `docker compose run --rm admin drive scan-status` : les nombres par statut sont ceux d'avant, aucun contenu ne reste `pending` au-delà de quelques minutes, et `clamd` est sain (`docker compose ps clamd`) ; un `infected` connu reste refusé (409 `file-infected`) ;
+- les moniteurs de supervision (D-55) repassent au vert, dont la sonde « push » de l'antivirus (au plus 60 minutes) ;
 - avec le mail, `./wal-backup.sh base` réussit : l'archivage continue sur la base restaurée ;
 - avec l'éditeur, un document s'ouvre, et son contenu et ses versions sont ceux attendus (onglet Versions de Fichiers). Les jetons d'édition de la sauvegarde revivent (8 h au plus) : après une restauration à cause d'un incident, ou si la sauvegarde a moins de 8 h, `docker compose run --rm admin office revoke`. Un document ouvert au moment de la sauvegarde peut rester en lecture seule jusqu'à 30 minutes, la même commande le libère.
 
@@ -194,7 +196,7 @@ Voir le `README.md` de la stack (« Retour arrière ») : refaire le rendu du co
 
 1. rendu et déploiement de la stack ;
 2. deux organisations, deux tenants, 40 fichiers, 40 événements et 40 contacts créés par l'API, et un mot de passe d'application (connexion par navigateur avec enrôlement d'un TOTP, D-62) qui ouvre le DAV ;
-3. `verify-storage` (40/40), relevé de la mémoire au repos (Stalwart compris, résumé de la CI) et empreintes des listes de fichiers, d'événements et de contacts de chaque utilisateur ;
+3. `verify-storage` (tous les contenus de la base, 48 à ce stade), relevé de la mémoire au repos (Stalwart, `clamd` et `freshclam` compris, résumé de la CI : les deux derniers avec les signatures de test, donc des valeurs basses) et empreintes des listes de fichiers, de leurs statuts d'analyse, d'événements et de contacts de chaque utilisateur ;
 4. un contenu **effacé exprès dans SeaweedFS avant la sauvegarde** ;
 5. sauvegarde (vidage, `fs.meta.save`, restic), puis un événement créé **après** la sauvegarde, puis tout est effacé ;
 6. restauration et `deploy.sh` (plan Stalwart compris) ;
@@ -203,7 +205,14 @@ Voir le `README.md` de la stack (« Retour arrière ») : refaire le rendu du co
 9. isolement (D-71) : un conteneur posé sur le réseau partagé joint Traefik mais aucun service de NewGate (`web`, `core`, Keycloak, Stalwart), ni par nom ni par adresse, et `core`, `web` et Keycloak n'ont pas de sortie Internet ; en CI, le pare-feu limite celle de Stalwart ;
 10. journaux (D-82) : copie complète, message reçu ensuite, copie des journaux, tout est effacé de nouveau, puis `wal-backup.sh restore` et `deploy.sh`. Le message est là, et l'archivage reprend ;
 11. éditeur Office (D-84 à D-87) : avant la sauvegarde, un document créé par l'API, ouvert à travers Traefik et `web` par un client de la WebSocket de Collabora (sans navigateur), tapé et enregistré deux fois dans une session (une seule version, D-87), puis une fois dans une seconde ; mémoire de Collabora avec le document ouvert. Après chaque restauration : contenu courant et versions identiques (SHA-256, par l'API), et l'éditeur rouvre le document avec son texte. Collabora ne joint que `core` et `web` : Internet (adresse et nom), Traefik, Postgres, S3, Keycloak et Stalwart, par nom et par adresse, sont fermés. Contrôle positif de la sonde : `core` joint chaque service par son nom, et un conteneur du réseau partagé joint Internet et Traefik ; les adresses ne sont pas contrôlées une à une ;
-12. procédure d'incident de l'éditeur, par les commandes du README de la stack, document ouvert : ensuite, l'ancien jeton (404) et l'ancienne clé (500) sont refusés, les autres secrets n'ont pas changé, et un nouveau document s'ouvre et s'enregistre.
+12. procédure d'incident de l'éditeur, par les commandes du README de la stack, document ouvert : ensuite, l'ancien jeton (404) et l'ancienne clé (500) sont refusés, les autres secrets n'ont pas changé, et un nouveau document s'ouvre et s'enregistre ;
+13. antivirus (D-88 à D-96), avec les **signatures de test** du dépôt écrites dans `clamav-db` (la CI ne télécharge jamais les officielles, D-96 ; `freshclam` démarre sur un miroir qui ne se résout pas, est contrôlé puis arrêté) :
+    - un EICAR et des fichiers sains reçoivent leur verdict avant la sauvegarde ; après la restauration, les statuts sont identiques (empreinte), l'EICAR est toujours refusé (409 `file-infected`) et les fichiers sains se téléchargent à l'identique ;
+    - des contenus « d'avant l'antivirus » (sans date de mise en file ni événement, `clamd` et worker arrêtés) sont rattrapés par `deploy.sh` : tous reçoivent un verdict ;
+    - `clamd` arrêté pendant un dépôt : le contenu reste `pending`, la file des échecs reste vide, `admin health` répond 1 au-delà de 10 minutes (date de mise en file reculée à la main, pas d'horloge injectée) puis 0, et le contenu devient `clean` au retour de `clamd` ;
+    - effacement différé (D-92) : une corbeille vidée **entre** le vidage de la base et la copie de S3, le worker passé, laisse l'objet dans S3 (événement d'effacement dans 48 h) : après la restauration, `verify-storage` ne signale que l'écart provoqué, et le fichier se télécharge ;
+    - isolement : depuis le réseau de `clamd`, Internet, Postgres, S3, Keycloak, Stalwart et `core` sont injoignables ; `freshclam` n'est que sur `scan-out` et ne joint aucun service ; en CI, avec le pare-feu de l'hôte (`scan-host.sh install`, `sudo`), la table est chargée et `freshclam` ne sort plus par 80 ni 53, seulement par 443. Que le pare-feu refuse aussi l'hôte et les adresses privées n'est **pas** prouvé par la répétition (aucun témoin ouvert pour ces cibles) : c'est `tools/ops/stack/scan.test.ts` qui charge les vraies règles dans un espace réseau isolé, avec un témoin sans filtre ;
+    - rechargement raté : un fichier de signatures coupé, `RELOAD` : `INSTREAM` répond `ERROR` et le canari échoue ; `scan-host.sh health` redémarre `clamd`, qui analyse de nouveau (sans cela, la tâche échoue).
 
 La sauvegarde et la restauration se font en root dans un conteneur, comme sur le serveur. La restauration suit les étapes 2 et 3 : extraction des seuls fichiers de NewGate dans un dossier à part, puis les mêmes `mv` et `rm` par root, relevé `stat` comparé à ce que dit l'étape 3 (la clé de l'éditeur en `400 1001:1001`), et le dossier à part effacé à la fin (étape 6).
 
@@ -216,6 +225,8 @@ Ce que la répétition ne couvre pas :
 
 - `fs.meta.load` ;
 - les minuteries de `wal-backup.sh`, et un dépôt restic distant en ajout seulement ;
+- les signatures officielles et leur téléchargement (`freshclam` ponctuel de `deploy.sh`, DNS de l'hôte), l'âge des signatures et la minuterie de santé de l'antivirus : sur un serveur seulement ;
+- le pare-feu de `scan-out` hors de la CI (root requis : « non vérifié ici » dans le résumé), et, même en CI, le refus de l'hôte et des adresses privées (voir plus haut) ;
 - la reprise d'un contenu depuis une sauvegarde plus ancienne ;
 - les propriétaires root des secrets (tout y appartient à l'utilisateur du runner, sauf la clé de l'éditeur) ;
 - l'écart de l'existant (`*.avant-restauration`, étape 3) : la répétition part d'une machine vierge ;

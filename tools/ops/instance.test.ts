@@ -8,6 +8,7 @@ import { ROOT } from '../devstack/dev-env.ts';
 import {
   DEFAULT_GROUPWARE_SUBNET,
   DEFAULT_MEMORY,
+  DEFAULT_SCAN_OUT_SUBNET,
   InstanceError,
   loadInstance,
   parseInstance,
@@ -196,6 +197,51 @@ describe('instance configuration', () => {
     expect(at('192.168.251.5/28')).toEqual(['mailOutSubnet']);
     expect(at('8.8.8.0/28')).toEqual(['mailOutSubnet']);
     expect(at('10.213.66.0/28')).toEqual(['mailOutSubnet']);
+  });
+
+  it('fixes the subnet of the antivirus exit network, apart from the two other fixed ones (D-88)', () => {
+    expect(DEFAULT_SCAN_OUT_SUBNET).toBe('10.213.80.0/28');
+    expect(parseInstance(valid()).scanOutSubnet).toBe(DEFAULT_SCAN_OUT_SUBNET);
+    const at = (scanOutSubnet: string) => issuesOf({ ...valid(), scanOutSubnet });
+    expect(at('192.168.251.16/28')).toEqual([]);
+    expect(at('192.168.251.0/30')).toEqual(['scanOutSubnet']);
+    expect(at('192.168.251.5/28')).toEqual(['scanOutSubnet']);
+    expect(at('8.8.8.0/28')).toEqual(['scanOutSubnet']);
+    // Les trois sous-réseaux fixes ne se chevauchent pas : le pare-feu filtre sur l'adresse.
+    expect(at('10.213.79.0/28')).toEqual(['scanOutSubnet']);
+    expect(at('10.213.66.0/28')).toEqual(['scanOutSubnet']);
+    expect(
+      issuesOf({ ...valid(), scanOutSubnet: '10.213.80.0/28', mailOutSubnet: '10.213.80.0/28' }),
+    ).toEqual(['scanOutSubnet']);
+  });
+
+  it('takes the memory of clamd and freshclam, and an optional upstream resolver (D-88)', () => {
+    expect(DEFAULT_MEMORY.clamd).toBe('1536m');
+    expect(DEFAULT_MEMORY.freshclam).toBe('256m');
+    const memory = parseInstance({ ...valid(), memory: { clamd: '2g', freshclam: '384m' } }).memory;
+    expect(memory).toMatchObject({ clamd: '2g', freshclam: '384m' });
+    expect(parseInstance(valid()).scanResolver).toBeUndefined();
+    expect(parseInstance({ ...valid(), scanResolver: '192.168.50.53' }).scanResolver).toBe(
+      '192.168.50.53',
+    );
+    for (const bad of ['dns.example.org', '192.168.1', '127.0.0.53', '::1', '192.168.50.53/32']) {
+      expect(issuesOf({ ...valid(), scanResolver: bad }), bad).toEqual(['scanResolver']);
+    }
+  });
+
+  it('refuses a resolver inside the antivirus exit network: that is the host (gateway) or the stack itself', () => {
+    // La passerelle de scan-out est l'hôte : son trafic tombe sur la chaîne `input`, fermée à ce réseau.
+    for (const bad of ['10.213.80.1', '10.213.80.2', '10.213.80.15']) {
+      expect(issuesOf({ ...valid(), scanResolver: bad }), bad).toEqual(['scanResolver']);
+    }
+    expect(parseInstance({ ...valid(), scanResolver: '10.213.80.16' }).scanResolver).toBe(
+      '10.213.80.16',
+    );
+    const custom = { ...valid(), scanOutSubnet: '192.168.250.16/28' };
+    expect(issuesOf({ ...custom, scanResolver: '192.168.250.17' })).toEqual(['scanResolver']);
+    expect(parseInstance({ ...custom, scanResolver: '192.168.250.33' }).scanResolver).toBe(
+      '192.168.250.33',
+    );
   });
 
   it('fixes the subnet of the groupware network, outside the default Docker pools (D-66)', () => {

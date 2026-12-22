@@ -4,6 +4,8 @@
 import type { Instance } from '../instance.ts';
 
 export const MODULES = ['tenancy', 'identity', 'authz', 'drive', 'mail'] as const;
+/** Modules qui ont un rôle d'analyse `ngw_<module>` (D-89) : le drive seul. */
+export const SCAN_MODULES = ['drive'] as const;
 const upper = (m: string) => m.toUpperCase();
 const S3 = ['NEWGATE_S3_ACCESS_KEY_ID', 'NEWGATE_S3_SECRET_ACCESS_KEY'];
 
@@ -17,7 +19,12 @@ export const SECRET_FILES = {
     // Clé privée ES256 des jetons dérivés (D-69), en JWK : core seul signe.
     'NEWGATE_STALWART_TOKEN_KEY',
   ],
-  'newgate-worker.env': [...MODULES.map((m) => `NEWGATE_RELAY_DATABASE_URL_${upper(m)}`), ...S3],
+  'newgate-worker.env': [
+    ...MODULES.map((m) => `NEWGATE_RELAY_DATABASE_URL_${upper(m)}`),
+    // Rôle d'analyse `ngw_drive` (D-89) : le seul module qui analyse ses contenus.
+    ...SCAN_MODULES.map((m) => `NEWGATE_WORKER_DATABASE_URL_${upper(m)}`),
+    ...S3,
+  ],
   'newgate-admin.env': [
     'NEWGATE_PG_SUPERUSER_URL',
     'NEWGATE_PG_OWNER_URL',
@@ -28,9 +35,13 @@ export const SECRET_FILES = {
       `NEWGATE_PG_PASSWORD_${upper(m)}`,
       `NEWGATE_PG_RELAY_PASSWORD_${upper(m)}`,
     ]),
+    // admin migrate crée le rôle d'analyse ngw_<module> avec ce mot de passe (D-89).
+    ...SCAN_MODULES.map((m) => `NEWGATE_PG_WORKER_PASSWORD_${upper(m)}`),
     // admin events failed (D-91) : rôle relais ngr_<module>, même valeur que celle du worker.
     ...MODULES.map((m) => `NEWGATE_RELAY_DATABASE_URL_${upper(m)}`),
     'NEWGATE_DATABASE_URL_TENANCY',
+    // admin drive scan-backfill (D-93) et admin office revoke (D-85) : l'accès au drive.
+    'NEWGATE_DATABASE_URL_DRIVE',
     // admin mail-addresses (D-74).
     'NEWGATE_DATABASE_URL_IDENTITY',
     'NEWGATE_DATABASE_URL_MAIL',
@@ -76,34 +87,33 @@ export const internalHost = (service: string): string => `newgate-${service}`;
 const url = (role: string, password: string, db = 'newgate') =>
   `postgres://${role}:${password}@${internalHost('postgres')}:5432/${db}`;
 
-const REFUSE_EXISTING = `for f in $FILES; do
-  if [ -e "$DIR/$f" ]; then
-    echo "secrets.sh : $DIR/$f existe déjà ; rien n'est écrit" >&2
-    exit 1
-  fi
-done
-`;
-
 /**
- * Avec l'éditeur : une instance complète est complétée, une instance incomplète refusée. La clé vient
- * en dernier : présente, elle dit que tout y est.
+ * Une instance en service est complétée, jamais refaite : chaque fichier est écrit à côté puis déplacé d'un coup,
+ * ce qui manque est ajouté et le reste ne bouge pas. Une instance incomplète est refusée. Ajoute le rôle d'analyse
+ * (D-89) à toute instance, l'accès au drive et les relais de `admin` (D-91, D-93) de même, et avec l'éditeur
+ * (D-85) sa clé de preuve, en dernier : présente, elle dit que tout y est.
  */
-const COMPLETE_EXISTING = `# Éditeur Office (D-85) : ajoute ce qui manque, chaque fichier écrit à côté puis déplacé d'un coup.
-# Dans un sous-shell, pour son propre nettoyage.
-add_office() (
-  KEY="$DIR/${OFFICE_PROOF_KEY_FILE}"
+function completeExisting(office: boolean): string {
+  return `# Ajoute ce qui manque à une instance en service. Dans un sous-shell, pour son propre nettoyage.
+complete() (
   ADMIN="$DIR/newgate-admin.env"
+  WORKER="$DIR/newgate-worker.env"
+${
+  office
+    ? `  KEY="$DIR/${OFFICE_PROOF_KEY_FILE}"
   if [ -e "$KEY" ] && { [ ! -f "$KEY" ] || [ ! -s "$KEY" ]; }; then
     echo "secrets.sh : $KEY n'est pas une clé (dossier ou fichier vide) ; le retirer, puis relancer" >&2
     exit 1
   fi
-  TMP=$(mktemp -d "$DIR/.newgate-office.XXXXXX")
-  trap 'rm -f "$TMP/admin.env" "$TMP/extra.env" "$TMP/key.pem"; rmdir "$TMP"' EXIT
+`
+    : ''
+}  TMP=$(mktemp -d "$DIR/.newgate-complete.XXXXXX")
+  trap 'rm -f "$TMP/admin.env" "$TMP/extra.env" "$TMP/worker.env" "$TMP/key.pem"; rmdir "$TMP"' EXIT
   trap 'exit 1' HUP INT TERM
 
   # Lignes à ajouter au fichier d'admin : une par URL manquante, mot de passe repris de ce même fichier.
-  # core admin office revoke : même mot de passe que core. admin events failed (D-91) : même rôle
-  # relais que le worker.
+  # scan-backfill (D-93) et la révocation de l'éditeur : même mot de passe que core. admin events failed et admin health (D-91) :
+  # même rôle relais que le worker.
   EXTRA="$TMP/extra.env"
   : >"$EXTRA"
   need() { # clé, rôle, clé du mot de passe
@@ -122,15 +132,56 @@ add_office() (
   ADDED=
   need NEWGATE_DATABASE_URL_DRIVE ng_drive NEWGATE_PG_PASSWORD_DRIVE
 ${MODULES.map((m) => `  need NEWGATE_RELAY_DATABASE_URL_${upper(m)} ngr_${m} NEWGATE_PG_RELAY_PASSWORD_${upper(m)}`).join('\n')}
+
+  # Rôle d'analyse (D-89) : un mot de passe neuf, que admin migrate pose et que le worker présente. Une adresse
+  # sans mot de passe est refusée : en tirer un autre ferait deux valeurs qui ne s'accordent pas.
+${SCAN_MODULES.map(
+  (m) => `  WORKER_PW=$(sed -n "s/^NEWGATE_PG_WORKER_PASSWORD_${upper(m)}=//p" "$ADMIN")
+  WORKER_HAS_URL=no
+  if grep -q "^NEWGATE_WORKER_DATABASE_URL_${upper(m)}=." "$WORKER"; then WORKER_HAS_URL=yes; fi
+  if [ -z "$WORKER_PW" ]; then
+    if [ "$WORKER_HAS_URL" = yes ]; then
+      echo "secrets.sh : NEWGATE_WORKER_DATABASE_URL_${upper(m)} existe dans $WORKER, mais pas NEWGATE_PG_WORKER_PASSWORD_${upper(m)} dans $ADMIN ; rien n'est écrit" >&2
+      exit 1
+    fi
+    WORKER_PW=$(rand)
+    echo "NEWGATE_PG_WORKER_PASSWORD_${upper(m)}=$WORKER_PW" >>"$EXTRA"
+    ADDED="$ADDED NEWGATE_PG_WORKER_PASSWORD_${upper(m)}"
+  fi
+  case "$WORKER_PW" in
+    *[!A-Za-z0-9]*)
+      echo "secrets.sh : NEWGATE_PG_WORKER_PASSWORD_${upper(m)} de forme inattendue dans $ADMIN" >&2
+      exit 1
+      ;;
+  esac`,
+).join('\n')}
+
   if [ -n "$ADDED" ]; then
     # cp -p garde le mode et le propriétaire.
     cp -p "$ADMIN" "$TMP/admin.env"
     [ -z "$(tail -c 1 "$TMP/admin.env")" ] || echo >>"$TMP/admin.env"
     cat "$EXTRA" >>"$TMP/admin.env"
+  fi
+${SCAN_MODULES.map(
+  (m) => `  if [ "$WORKER_HAS_URL" = no ]; then
+    cp -p "$WORKER" "$TMP/worker.env"
+    [ -z "$(tail -c 1 "$TMP/worker.env")" ] || echo >>"$TMP/worker.env"
+    echo "NEWGATE_WORKER_DATABASE_URL_${upper(m)}=${url(`ngw_${m}`, '$WORKER_PW')}" >>"$TMP/worker.env"
+    ADDED_WORKER=NEWGATE_WORKER_DATABASE_URL_${upper(m)}
+  fi`,
+).join('\n')}
+  # L'administration d'abord : le worker n'a son adresse qu'une fois le mot de passe écrit chez elle.
+  if [ -n "$ADDED" ]; then
     mv "$TMP/admin.env" "$ADMIN"
     for k in $ADDED; do echo "secrets.sh : $k ajoutée à $ADMIN"; done
   fi
-
+  if [ "$WORKER_HAS_URL" = no ]; then
+    mv "$TMP/worker.env" "$WORKER"
+    echo "secrets.sh : $ADDED_WORKER ajoutée à $WORKER"
+  fi
+${
+  office
+    ? `
   if [ ! -e "$KEY" ]; then
     # PEM PKCS#1 : -traditional depuis OpenSSL 3, seule forme avant.
     openssl genrsa -traditional -out "$TMP/key.pem" 2048 2>/dev/null ||
@@ -143,7 +194,9 @@ ${MODULES.map((m) => `  need NEWGATE_RELAY_DATABASE_URL_${upper(m)} ngr_${m} NEW
     mv "$TMP/key.pem" "$KEY"
     echo "secrets.sh : $KEY créée"
   fi
-)
+`
+    : ''
+})
 
 PRESENT=
 MISSING=
@@ -155,20 +208,27 @@ if [ -n "$PRESENT" ] && [ -n "$MISSING" ]; then
   exit 1
 fi
 if [ -n "$PRESENT" ]; then
-  add_office
+  complete
   echo "secrets.sh : secrets de $DIR complets, ceux déjà présents inchangés"
   exit 0
 fi
-if [ -e "$DIR/${OFFICE_PROOF_KEY_FILE}" ]; then
+${
+  office
+    ? `if [ -e "$DIR/${OFFICE_PROOF_KEY_FILE}" ]; then
   echo "secrets.sh : $DIR/${OFFICE_PROOF_KEY_FILE} existe déjà, sans les autres ; rien n'est écrit" >&2
   exit 1
 fi
-`;
+`
+    : ''
+}`;
+}
 
 /** Script POSIX qui génère les fichiers de secrets ; à lancer une fois, en root, sur le serveur. */
 export function renderSecretsScript(instance: Instance): string {
   const files = Object.keys(SECRET_FILES).join(' ');
   const office = instance.hosts.office !== undefined;
+  const worker = (m: string, M: string) =>
+    `NEWGATE_WORKER_DATABASE_URL_${M}=${url(`ngw_${m}`, `$WORKER_${M}`)}`;
   const lines = (f: (m: string, M: string) => string) =>
     MODULES.map((m) => f(m, upper(m))).join('\n');
   // Deux identités S3 : celle de core et du worker, limitée aux objets du bucket ; celle des commandes
@@ -193,10 +253,10 @@ if ! command -v openssl >/dev/null 2>&1; then
   echo "secrets.sh : openssl est requis (clé de signature des jetons dérivés)" >&2
   exit 1
 fi
-${office ? COMPLETE_EXISTING : REFUSE_EXISTING}
+
 # 43 caractères alphanumériques tirés de /dev/urandom : plus de 256 bits.
 rand() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 43; }
-
+${completeExisting(office)}
 PG_SUPER=$(rand)
 PG_OWNER=$(rand)
 PG_BACKUP=$(rand)
@@ -204,6 +264,7 @@ PG_KEYCLOAK=$(rand)
 PG_STALWART=$(rand)
 KID="newgate-$(rand | head -c 16)"
 ${lines((_m, M) => `PW_${M}=$(rand)\nRELAY_${M}=$(rand)`)}
+${SCAN_MODULES.map((m) => `WORKER_${upper(m)}=$(rand)`).join('\n')}
 S3_APP=$(rand)
 S3_ADMIN=$(rand)
 ADMIN_CLIENT=$(rand)
@@ -262,6 +323,7 @@ EOF
 
 cat >"$TMP/newgate-worker.env" <<EOF
 ${lines((m, M) => `NEWGATE_RELAY_DATABASE_URL_${M}=${url(`ngr_${m}`, `$RELAY_${M}`)}`)}
+${SCAN_MODULES.map((m) => worker(m, upper(m))).join('\n')}
 ${s3}
 EOF
 
@@ -272,8 +334,10 @@ NEWGATE_PG_BACKUP_URL=${url('newgate_backup', '$PG_BACKUP')}
 NEWGATE_PG_KEYCLOAK_PASSWORD=$PG_KEYCLOAK
 NEWGATE_PG_STALWART_PASSWORD=$PG_STALWART
 ${lines((_m, M) => `NEWGATE_PG_PASSWORD_${M}=$PW_${M}\nNEWGATE_PG_RELAY_PASSWORD_${M}=$RELAY_${M}`)}
+${SCAN_MODULES.map((m) => `NEWGATE_PG_WORKER_PASSWORD_${upper(m)}=$WORKER_${upper(m)}`).join('\n')}
 ${lines((m, M) => `NEWGATE_RELAY_DATABASE_URL_${M}=${url(`ngr_${m}`, `$RELAY_${M}`)}`)}
 NEWGATE_DATABASE_URL_TENANCY=${url('ng_tenancy', '$PW_TENANCY')}
+NEWGATE_DATABASE_URL_DRIVE=${url('ng_drive', '$PW_DRIVE')}
 NEWGATE_DATABASE_URL_IDENTITY=${url('ng_identity', '$PW_IDENTITY')}
 NEWGATE_DATABASE_URL_MAIL=${url('ng_mail', '$PW_MAIL')}
 NEWGATE_KEYCLOAK_ADMIN_CLIENT_SECRET=$ADMIN_CLIENT
@@ -293,5 +357,5 @@ for f in $FILES; do
   mv "$TMP/$f" "$DIR/$f"
 done
 echo "secrets.sh : fichiers de secrets écrits dans $DIR (mode 600)"
-${office ? 'add_office\n' : ''}`;
+${office ? 'complete\n' : ''}`;
 }

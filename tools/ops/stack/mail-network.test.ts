@@ -209,7 +209,8 @@ describe('outgoing mail network (D-73, D-82)', () => {
     ]);
     // Tout autre réseau de la stack reste sans sortie.
     for (const [name, network] of Object.entries(direct.compose.networks)) {
-      if (name === 'mail-out' || name === 'proxy') continue;
+      // scan-out : la seule autre sortie, celle de freshclam (D-88), filtrée par scan-host.sh.
+      if (name === 'mail-out' || name === 'scan-out' || name === 'proxy') continue;
       expect(network.internal, name).toBe(true);
     }
   });
@@ -265,7 +266,14 @@ describe('instance without mail', () => {
       /mail-out\b.*subnet|traefik\.tcp|klutchell|newgate-stalwart-tls:/,
     );
     const compose = parse(withoutMail['compose.yaml']) as Compose;
-    expect(Object.keys(compose.networks)).toEqual(['db', 'storage', 'groupware', 'proxy']);
+    expect(Object.keys(compose.networks)).toEqual([
+      'db',
+      'storage',
+      'groupware',
+      'proxy',
+      'scan',
+      'scan-out',
+    ]);
     expect(compose.services).not.toHaveProperty('unbound');
   });
 });

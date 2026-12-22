@@ -34,6 +34,8 @@ describe('loadWorkerConfig', () => {
         NEWGATE_RELAY_DATABASE_URL_AUTHZ: url('authz'),
         NEWGATE_RELAY_DATABASE_URL_DRIVE: url('drive'),
         NEWGATE_RELAY_DATABASE_URL_MAIL: url('mail'),
+        NEWGATE_WORKER_DATABASE_URL_DRIVE: 'postgres://ngw_drive:p@db/newgate',
+        NEWGATE_CLAMD_URL: 'tcp://clamd:3310',
         ...S3,
       }),
     ).toEqual({
@@ -52,7 +54,11 @@ describe('loadWorkerConfig', () => {
         accessKeyId: 'newgate',
         secretAccessKey: 'dev-s3-secret',
       },
-      scan: null,
+      scan: {
+        databaseUrl: 'postgres://ngw_drive:p@db/newgate',
+        clamdUrl: 'tcp://clamd:3310',
+        maxBytes: 1024 ** 3,
+      },
       pollMs: 1000,
       logLevel: 'info',
     });
@@ -131,8 +137,8 @@ describe('loadWorkerConfig', () => {
       }
     });
 
-    it('is off without any of the two variables (contents stay pending, never clean)', () => {
-      expect(loadWorkerConfig(base).scan).toBeNull();
+    it('can be left off explicitly (contents stay pending, never clean)', () => {
+      expect(loadWorkerConfig(base, { requireScan: false }).scan).toBeNull();
     });
 
     it.each([
@@ -142,7 +148,10 @@ describe('loadWorkerConfig', () => {
       'one variable without the other (%s alone) is refused, naming the missing one',
       (kept, missing) => {
         try {
-          loadWorkerConfig({ ...base, [kept]: scanEnv[kept as keyof typeof scanEnv] });
+          loadWorkerConfig(
+            { ...base, [kept]: scanEnv[kept as keyof typeof scanEnv] },
+            { requireScan: false },
+          );
           throw new Error('ConfigError attendue');
         } catch (error) {
           expect(error).toBeInstanceOf(ConfigError);
@@ -191,8 +200,18 @@ describe('loadWorkerConfig', () => {
       expect(loadWorkerConfig({ ...base, ...scanEnv }, { requireScan: true }).scan).not.toBeNull();
     });
 
-    it('is not required in this version: the instances get clamd with the next change (task 11)', () => {
-      expect(SCAN_REQUIRED).toBe(false);
+    it('is required by default: every rendered stack gives clamd and the role URL (task 11)', () => {
+      expect(SCAN_REQUIRED).toBe(true);
+      try {
+        loadWorkerConfig(base);
+        throw new Error('ConfigError attendue');
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConfigError);
+        expect((error as ConfigError).issues.map((i) => i.key).sort()).toEqual([
+          'NEWGATE_CLAMD_URL',
+          'NEWGATE_WORKER_DATABASE_URL_DRIVE',
+        ]);
+      }
     });
   });
 });
