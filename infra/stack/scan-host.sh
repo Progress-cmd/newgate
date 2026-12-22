@@ -117,8 +117,9 @@ check_canary() {
 
 push() {
   if [ -s "$PUSH_FILE" ]; then
-    # L'adresse porte un jeton : ni dans le journal, ni dans l'erreur de curl.
-    curl -fsS -m 15 -o /dev/null "$(cat "$PUSH_FILE")" 2>/dev/null ||
+    # L'adresse porte un jeton : ni dans le journal, ni dans l'erreur de curl, ni dans ses arguments (lisibles par tous
+    # dans /proc/*/cmdline) : elle passe par la configuration de curl, sur son entrée standard.
+    printf 'url = "%s"\n' "$(cat "$PUSH_FILE")" | curl -fsS -m 15 -o /dev/null -K - 2>/dev/null ||
       echo "scan-host.sh : sonde de supervision injoignable" >&2
   else
     echo "scan-host.sh : pas de sonde (fichier $PUSH_FILE absent ou vide) : aucun appel, l'alerte de silence ne sera pas armée"

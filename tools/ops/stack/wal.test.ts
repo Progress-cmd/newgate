@@ -137,6 +137,8 @@ function host() {
     docker: FAKE_DOCKER,
     restic: FAKE_RESTIC,
     systemctl: '#!/bin/sh\necho "systemctl $*" >>"$FAKE_LOG"\nexit "${FAKE_SYSTEMCTL:-0}"\n',
+    // curl note ses arguments, et ce qu'il lit sur son entrée standard.
+    curl: '#!/bin/sh\necho "curl $*" >>"$FAKE_LOG"\ncat >"$FAKE_DIR/curlin"\n',
   }))
     writeFileSync(join(bin, name), body, { mode: 0o755 });
   const run = (command: string | string[], env: Record<string, string> = {}) =>
@@ -201,6 +203,21 @@ describe('wal-backup.sh', () => {
     const second = h.run('wal');
     expect(second.status, second.stderr).toBe(0);
     expect(h.log().match(/pg_basebackup/g)).toHaveLength(1);
+  });
+
+  it('wal: gives the probe address to curl on its standard input, never in its arguments', () => {
+    const h = host();
+    const url = 'https://uptime.example.org/api/push/jeton-secret?status=up';
+    const result = h.run('wal', { NEWGATE_WAL_PUSH_URL: url });
+    expect(result.status, result.stderr).toBe(0);
+    const call = h
+      .log()
+      .split('\n')
+      .find((line) => line.startsWith('curl '));
+    expect(call, h.log()).toBeDefined();
+    expect(call).toMatch(/ -K -/);
+    expect(call).not.toContain('jeton-secret');
+    expect(readFileSync(join(h.dir, 'curlin'), 'utf8')).toContain(`url = "${url}"`);
   });
 
   it('wal: fails when Postgres cannot archive, or restic cannot copy', () => {

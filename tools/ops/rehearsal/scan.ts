@@ -127,7 +127,9 @@ export function calmHealthMismatch(result: {
 }): string | undefined {
   if (result.status !== 1) return `code ${String(result.status)} au lieu de 1`;
   if (/redémarrage/.test(result.stderr)) return 'nouveau redémarrage de clamd';
-  if (!result.stderr.includes('1 problème(s)')) return 'autre chose que « 1 problème(s) »';
+  // Ancrée : « 11 problème(s) » ou une autre ligne qui cite « 1 problème(s) » ne doit pas passer.
+  if (!/^scan-host\.sh : 1 problème\(s\)/m.test(result.stderr))
+    return 'autre chose que « 1 problème(s) »';
   if (!result.stderr.includes('pare-feu')) return 'le problème n’est pas celui du pare-feu';
   return undefined;
 }

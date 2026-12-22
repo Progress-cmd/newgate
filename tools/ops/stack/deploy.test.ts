@@ -249,8 +249,6 @@ describe('deploy.sh', () => {
       'docker compose run --rm admin bootstrap',
       'docker compose run --rm admin create-bucket',
       'docker compose run --rm admin migrate',
-      // Après la migration : le rattrapage met en file les contenus d'avant l'analyse (D-93).
-      SCAN_BACKFILL,
       'scan-host db',
       // Les signatures sont là : clamd et freshclam démarrent, et l'on attend clamd sain (D-88).
       CLAMD_UP,
@@ -259,6 +257,9 @@ describe('deploy.sh', () => {
       PLAN_APPLY,
       'docker compose --profile setup rm -sf stalwart-plan',
       'docker compose up -d --remove-orphans --wait --wait-timeout 300',
+      // Le nouveau worker et un clamd sain sont en place : le rattrapage met alors en file les contenus d'avant
+      // l'analyse (D-93).
+      SCAN_BACKFILL,
       MEMBERS,
       PROBE,
     ];
@@ -365,7 +366,6 @@ describe('deploy.sh', () => {
     expect(r.status, r.stderr).toBe(0);
     const order = [
       'docker compose run --rm admin migrate',
-      SCAN_BACKFILL,
       KEYCLOAK_UP,
       MAIL_ADDRESSES,
       'docker compose stop stalwart',
@@ -374,6 +374,7 @@ describe('deploy.sh', () => {
       ZONES,
       'docker compose --profile setup rm -sf stalwart-plan',
       'docker compose up -d --remove-orphans --wait --wait-timeout 300',
+      SCAN_BACKFILL,
       PROBE,
       MAIL_DNS,
     ];
@@ -728,16 +729,28 @@ describe('deploy.sh antivirus (D-88, D-93)', () => {
     expect(r.calls.some((c) => c.includes('exec -T clamd nc'))).toBe(true);
   });
 
-  it('runs the backfill of the analysis right after the migrations, and stops there when it fails (D-93)', () => {
+  it('runs the backfill of the analysis after the migrations AND after the whole stack is up (D-93)', () => {
+    // Avant ce démarrage, l'ancien worker (qui ne connaît pas les événements d'analyse) tourne encore : il les
+    // acquitterait sans les traiter, et `scan_queued_at` déjà posé, un second rattrapage ne les republierait pas.
     const r = deploy();
-    expect(r.calls.indexOf(SCAN_BACKFILL)).toBe(
-      r.calls.indexOf('docker compose run --rm admin migrate') + 1,
+    const migrate = r.calls.indexOf('docker compose run --rm admin migrate');
+    const up = r.calls.findIndex((c) =>
+      /^docker compose up -d --remove-orphans --wait --wait-timeout 300$/.test(c),
     );
+    const backfill = r.calls.indexOf(SCAN_BACKFILL);
+    expect(migrate).toBeGreaterThanOrEqual(0);
+    expect(up).toBeGreaterThan(migrate);
+    expect(backfill).toBeGreaterThan(up);
+    expect(r.calls.indexOf(CLAMD_UP)).toBeLessThan(backfill);
+    expect(r.calls.filter((c) => c === SCAN_BACKFILL)).toHaveLength(1);
+  });
+
+  it('says the stack is already started when the backfill fails, and leaves it running (resumable)', () => {
     const failed = deploy({ FAKE_FAIL: 'drive scan-backfill' });
     expect(failed.status).toBe(1);
     expect(failed.stderr).toContain('scan-backfill');
-    expect(failed.calls).not.toContain(CLAMD_UP);
-    expect(fullUp(failed.calls)).toBe(false);
+    expect(failed.stderr).toContain('démarrée');
+    expect(failed.calls).not.toContain('docker compose down');
   });
 
   it('starts clamd with its signatures, and waits for it to be healthy before touching Stalwart', () => {

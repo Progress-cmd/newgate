@@ -48,6 +48,15 @@ export const DEFAULT_MAIL_ENTRYPOINTS = {
 export type MailEntrypoint = keyof typeof DEFAULT_MAIL_ENTRYPOINTS;
 
 /** Bloc aligné sur son masque, d'au plus /29 : la passerelle, Unbound et Stalwart y tiennent. */
+/** Adresse IPv4 dans un sous-réseau (CIDR) : les deux sont déjà validés. */
+function inSubnet(ip: string, cidr: string): boolean {
+  const toInt = (value: string) =>
+    value.split('.').reduce((sum, octet) => sum * 256 + Number(octet), 0);
+  const [network = '', bits = '32'] = cidr.split('/');
+  const size = 2 ** (32 - Number(bits));
+  return Math.floor(toInt(ip) / size) === Math.floor(toInt(network) / size);
+}
+
 function isSmallSubnet(cidr: string): boolean {
   const [ip = '', bits = ''] = cidr.split('/');
   const prefix = Number(bits);
@@ -283,6 +292,17 @@ const schema = z
         code: 'custom',
         path: ['scanOutSubnet'],
         message: 'sous-réseau distinct de groupwareSubnet et de mailOutSubnet attendu',
+      });
+    }
+    if (
+      instance.scanResolver !== undefined &&
+      inSubnet(instance.scanResolver, instance.scanOutSubnet)
+    ) {
+      // La passerelle du réseau est l'hôte : son trafic tombe sur la chaîne `input`, fermée à scan-out.
+      ctx.addIssue({
+        code: 'custom',
+        path: ['scanResolver'],
+        message: 'résolveur hors de scanOutSubnet attendu (la passerelle de ce réseau est l’hôte)',
       });
     }
     if (!mail) return;

@@ -197,6 +197,12 @@ describe('calmHealthMismatch', () => {
       stderr: firewallOnly.stderr.replace('1 problème', '2 problème'),
     };
     expect(calmHealthMismatch(more)).toMatch(/1 problème/);
+    // « 11 problème(s) » contient « 1 problème(s) » : seul le compte entier de la ligne finale compte.
+    const eleven = {
+      ...firewallOnly,
+      stderr: firewallOnly.stderr.replace('1 problème', '11 problème'),
+    };
+    expect(calmHealthMismatch(eleven)).toMatch(/1 problème/);
     const restarted = {
       ...firewallOnly,
       stderr: `${firewallOnly.stderr}scan-host.sh : clamd n'analyse plus EICAR après 0 s : redémarrage\n`,

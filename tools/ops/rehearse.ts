@@ -1875,8 +1875,8 @@ function checkScanFirewall(ctx: Context, scanOut: string): void {
   if (after.join() !== 'false,false,true') {
     throw new RehearsalError(`sortie de freshclam (80, 53, 443) : ${String(after)}`);
   }
-  // Non-régression seulement, pas une preuve : ces cibles n'ont pas de témoin ouvert (rien n'écoute sur l'hôte, et
-  // ces adresses privées ne sont pas routées ici). Que le pare-feu refuse l'hôte et les adresses privées est prouvé
+  // Non-régression seulement, pas une preuve : ces cibles n'ont pas de témoin ouvert (en général rien n'écoute sur
+  // l'hôte, et ces adresses privées ne sont pas routées ici). Que le pare-feu refuse l'hôte et les adresses privées est prouvé
   // par tools/ops/stack/scan.test.ts, qui charge les vraies règles dans un espace réseau isolé, avec un témoin sans
   // filtre.
   const closed: TcpTarget[] = [

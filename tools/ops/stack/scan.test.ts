@@ -554,6 +554,16 @@ exit 0
 const recorder = (name: string) =>
   `#!/bin/sh\necho "${name} $*" >>"$FAKE_LOG"\ncase "$*" in *"\${FAKE_FAIL:-@}"*) exit 1 ;; esac\nexit 0\n`;
 
+// curl factice : ses arguments au journal, et ce qu'il lit sur son entrée standard (`-K -`) à part, car c'est là que
+// la sonde met son adresse. Il échoue si l'un ou l'autre contient FAKE_FAIL.
+const FAKE_CURL = `#!/bin/sh
+echo "curl $*" >>"$FAKE_LOG"
+input=$(cat)
+printf '%s\\n' "$input" >>"$FAKE_LOG.curlin"
+case "$* $input" in *"\${FAKE_FAIL:-@}"*) exit 1 ;; esac
+exit 0
+`;
+
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** Version telle que clamd la rend : `ClamAV <moteur>/<base>/<date de la base>` (ctime, UTC). */
@@ -588,7 +598,7 @@ function host() {
     ['docker', FAKE_DOCKER],
     ['nft', recorder('nft')],
     ['systemctl', recorder('systemctl')],
-    ['curl', recorder('curl')],
+    ['curl', FAKE_CURL],
   ] as const) {
     writeFileSync(join(bin, name), content, { mode: 0o755 });
   }
@@ -596,9 +606,10 @@ function host() {
   const pushFile = join(secrets, 'newgate-scan-push.url');
   const run = (args: string[], env: Record<string, string> = {}) => {
     writeFileSync(log, '');
-    spawnSync('rm', ['-f', `${log}.canary`]);
+    spawnSync('rm', ['-f', `${log}.canary`, `${log}.curlin`]);
     const result = spawnSync('sh', [join(stack, 'scan-host.sh'), ...args], {
       encoding: 'utf8',
+      input: '',
       env: {
         PATH: `${bin}:/usr/bin:/bin`,
         FAKE_LOG: log,
@@ -751,7 +762,7 @@ describe('scan-host.sh health (the unit of the timer, D-88, D-91)', () => {
     ).toBe(true);
     expect(restarts(result.calls)).toEqual([]);
     const [push] = pushes(result.calls);
-    expect(push).toContain(PUSH_URL);
+    // L'adresse est sur l'entrée standard de curl (test suivant), pas dans ses arguments.
     expect(push).toMatch(/-m 15/);
     // Après tous les contrôles.
     expect(result.calls.indexOf(push ?? '')).toBeGreaterThan(Math.max(...positions));
@@ -861,6 +872,20 @@ describe('scan-host.sh health (the unit of the timer, D-88, D-91)', () => {
     expect(empty.status).toBe(0);
     expect(pushes(empty.calls)).toEqual([]);
     expect(empty.stdout + empty.stderr).toContain('newgate-scan-push.url');
+  });
+
+  it('gives the probe address to curl on its standard input, never in its arguments (visible in /proc)', () => {
+    const h = host();
+    h.withProbe();
+    const result = h.run(['health']);
+    expect(result.status, result.stderr).toBe(0);
+    const [call] = pushes(result.calls);
+    expect(call).toBeDefined();
+    expect(call).not.toContain('sonde-secrete');
+    expect(call).not.toContain('uptime.example.org');
+    expect(call).toMatch(/ -K -/);
+    const stdin = readFileSync(`${join(h.stack, '..', '..', 'calls.log')}.curlin`, 'utf8');
+    expect(stdin).toContain(`url = "${PUSH_URL}"`);
   });
 
   it('keeps the probe address out of its journal, and does not fail when the probe is unreachable', () => {

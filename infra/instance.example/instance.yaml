@@ -35,7 +35,8 @@ trustedProxies:
 # mailOutSubnet: 10.213.79.0/28
 # Sortie de l'antivirus (freshclam, D-88) : même règle, par défaut 10.213.80.0/28, filtrée sur l'hôte par
 # scan-host.sh (TCP 443 et DNS seulement). Le DNS passe par le résolveur de l'hôte ; s'il n'est pas en bouclage
-# (127.0.0.53, 127.0.0.1), nommer ici son adresse : c'est la seule que scan-out laisse joindre.
+# (127.0.0.53, 127.0.0.1), il n'y a rien à nommer. Sinon, nommer ici le résolveur amont (resolvectl status, pas
+# /etc/resolv.conf) : c'est la seule adresse que scan-out laisse joindre ; jamais une adresse de l'hôte lui-même.
 # scanOutSubnet: 10.213.80.0/28
 # scanResolver: 192.0.2.53
 

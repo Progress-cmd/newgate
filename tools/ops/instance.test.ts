@@ -229,6 +229,21 @@ describe('instance configuration', () => {
     }
   });
 
+  it('refuses a resolver inside the antivirus exit network: that is the host (gateway) or the stack itself', () => {
+    // La passerelle de scan-out est l'hôte : son trafic tombe sur la chaîne `input`, fermée à ce réseau.
+    for (const bad of ['10.213.80.1', '10.213.80.2', '10.213.80.15']) {
+      expect(issuesOf({ ...valid(), scanResolver: bad }), bad).toEqual(['scanResolver']);
+    }
+    expect(parseInstance({ ...valid(), scanResolver: '10.213.80.16' }).scanResolver).toBe(
+      '10.213.80.16',
+    );
+    const custom = { ...valid(), scanOutSubnet: '192.168.250.16/28' };
+    expect(issuesOf({ ...custom, scanResolver: '192.168.250.17' })).toEqual(['scanResolver']);
+    expect(parseInstance({ ...custom, scanResolver: '192.168.250.33' }).scanResolver).toBe(
+      '192.168.250.33',
+    );
+  });
+
   it('fixes the subnet of the groupware network, outside the default Docker pools (D-66)', () => {
     expect(DEFAULT_GROUPWARE_SUBNET).toBe('10.213.66.0/28');
     expect(parseInstance(valid()).groupwareSubnet).toBe(DEFAULT_GROUPWARE_SUBNET);

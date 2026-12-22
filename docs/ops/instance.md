@@ -216,9 +216,11 @@ La répétition de la CI (résumé de la tâche `restore`) liste aussi `clamd` e
 
 ### Mise en service
 
-1. `instance.yaml` : `memory.clamd`, `memory.freshclam`, `scanOutSubnet` (sous-réseau libre, `ip -4 route`) et `scanResolver` (le résolveur amont de l'hôte, lu dans `/etc/resolv.conf` ; sans lui, le pare-feu refuse tout DNS de `freshclam`). Le chemin DNS de l'hôte n'est pas établi à l'avance : à vérifier à ce moment.
+1. `instance.yaml` : `memory.clamd`, `memory.freshclam`, `scanOutSubnet` (sous-réseau libre, `ip -4 route`) et `scanResolver`, **facultatif**. Si l'hôte résout par un résolveur local en bouclage (`127.0.0.53` de systemd-resolved, `127.0.0.1`), il n'y a rien à nommer et rien à ouvrir : la résolution de `freshclam` part de l'hôte, hors des règles du pont. Sinon, nommer le résolveur amont : c'est la seule adresse où `scan-out` laisse passer le DNS (UDP et TCP 53). `/etc/resolv.conf` ne le donne pas quand il pointe sur `127.0.0.53` (refusé par le schéma) : lire les serveurs amont avec `resolvectl status` (ou `/run/systemd/resolve/resolv.conf`). `scanResolver` ne doit **pas** être une adresse de l'hôte lui-même (son trafic tombe sur la chaîne `input`, fermée à `scan-out`) : le schéma refuse celles de `scanOutSubnet` (dont la passerelle), pas l'adresse LAN de l'hôte, que seul l'administrateur connaît. Le chemin DNS de l'hôte n'est pas établi à l'avance : à vérifier à ce moment.
 2. `sudo ./scan-host.sh install` (pare-feu de `scan-out` chargé avant Docker, minuterie de santé toutes les 15 minutes), puis `sudo ./secrets.sh` (ajoute le rôle d'analyse et les accès de `admin` au drive, sans rien changer d'autre) et `sudo ./deploy.sh`.
-3. Au premier `deploy.sh` : rattrapage des contenus existants (`admin drive scan-backfill`), puis téléchargement des signatures par un `freshclam` ponctuel (volume vide), puis démarrage de `clamd`. Les signatures ne sont jamais sauvegardées : `deploy.sh` les retélécharge sur une machine restaurée (`docs/ops/restauration.md`).
+3. Au premier `deploy.sh` : téléchargement des signatures par un `freshclam` ponctuel (volume vide), démarrage de `clamd`, puis de toute la stack, et **ensuite** rattrapage des contenus existants (`admin drive scan-backfill`) : il vient après le démarrage parce que l'ancien worker, tant qu'il tourne, acquitterait sans les traiter les événements d'analyse (les contenus resteraient `pending` pour toujours). Il est repris tel quel par un nouveau `deploy.sh` s'il échoue. Les signatures ne sont jamais sauvegardées : `deploy.sh` les retélécharge sur une machine restaurée (`docs/ops/restauration.md`).
+
+**`NEWGATE_SCAN_TEST_SIGNATURES=1` désactive les contrôles de noms et d'âge des signatures** : `scan-host.sh` la lit (`deploy.sh` l'appelle et la lui transmet). Réservée à la répétition de restauration : ne jamais la poser sur une instance (ni dans l'environnement du service, ni dans un `.env`).
 
 ### Sonde « push » à créer dans Uptime Kuma
 
@@ -227,7 +229,6 @@ Sans elle, rien ne prévient d'une panne de l'antivirus (le journal de la minute
 1. Uptime Kuma : nouvelle sonde de type **Push**, nom « NewGate : antivirus », **intervalle 60 minutes** (la minuterie passe toutes les 15 minutes : quatre appels manqués d'affilée font tomber la sonde), notification ntfy.
 2. Écrire son adresse (le jeton est dedans : un secret) dans `<secrets>/newgate-scan-push.url`, mode 600, propriétaire root : `sudo sh -c 'umask 077; cat > <secrets>/newgate-scan-push.url'`, coller l'adresse, Ctrl-D. Jamais dans Git, jamais dans un journal ; le fichier est lu par `scan-host.sh`, qui ne l'affiche pas. Sans ce fichier, `scan-host.sh health` ne le dit que dans son journal.
 
-**`NEWGATE_SCAN_TEST_SIGNATURES=1` désactive les contrôles de noms et d'âge des signatures** de `scan-host.sh` et `deploy.sh` : réservé à la répétition de restauration, ne jamais le poser sur une instance (ni dans l'environnement du service, ni dans un `.env`).
 3. Essai : `sudo systemctl start newgate-scan-health.service`, puis `journalctl -u newgate-scan-health -n 30` (la sonde repasse au vert) ; `docker compose stop clamd`, attendre que la santé redémarre ou signale (`systemctl --failed`), puis constater l'alerte dans l'heure et `docker compose start clamd`.
 
 La sonde n'est appelée que si **tous** les contrôles passent : événements en échec, contenu en attente depuis plus de 10 min, signatures de plus de 3 jours, canari EICAR, noms des fichiers du volume des signatures, pare-feu de `scan-out`. Un appel manqué n'est donc pas forcément une panne de la minuterie : lire `journalctl -u newgate-scan-health`.
@@ -253,7 +254,10 @@ Un contenu `infected` ne se libère qu'après avoir vérifié la signature (`dri
 - **Signatures périmées** (plus de 3 jours) : `freshclam` ne met plus à jour. `docker compose logs --tail 50 freshclam` : DNS (`scanResolver` faux, résolveur amont changé), TCP 443 refusé par le pare-feu (`sudo ./scan-host.sh check`, `sudo nft list table inet newgate_scan`), miroir limité. Mise à jour ponctuelle pour vérifier : `docker compose stop freshclam && docker compose run --rm --no-deps freshclam --foreground --stdout --config-file=/etc/clamav/freshclam.conf`, puis `docker compose up -d freshclam`. Un `clamd` sans moteur après un fichier tronqué est redémarré par la santé (`docker compose restart clamd`).
 - **Fichier inattendu dans le volume des signatures** : `deploy.sh` et la santé refusent tout nom hors `main`, `daily`, `bytecode` (`.cvd` ou `.cld`), `freshclam.dat` et `tmp.*`. Ne jamais y déposer de signatures locales : `docker run --rm -v newgate-clamav-db:/v alpine ls -A /v` pour le voir, puis comprendre d'où il vient avant de l'effacer.
 
-Retour arrière : voir le `README.md` de la stack (retirer `clamd` et `freshclam` du rendu, redéployer ; les nouveaux contenus restent `pending`, rien n'est marqué sain sans analyse).
+Retour arrière (détail dans le `README.md` de la stack) :
+
+- **Repli à chaud** : `sudo systemctl stop newgate-scan-health.timer` (sinon la santé redémarre `clamd`), puis `sudo docker compose stop clamd freshclam`. Le worker continue, effacements compris ; les contenus restent `pending` (jamais marqués sains) ; les événements d'analyse retombent dans la file des échecs vers 4 h. Au retour : `docker compose up -d --wait clamd freshclam`, relancer la minuterie, puis `docker compose run --rm admin events failed retry --all --module drive`.
+- **Repli complet** : redéployer le rendu précédent depuis l'historique git de `/srv/stacks` ; les migrations ne font qu'ajouter. Le worker d'avant l'antivirus acquitte les événements d'analyse sans les traiter : au retour, `drive rescan --tenant <uuid> --status pending` pour chaque tenant.
 
 ## Envoi de mail : plafonds et suspension (D-78)
 

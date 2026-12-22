@@ -66,8 +66,9 @@ copy_journals() {
   # Sans ce contrôle, la sonde resterait verte pendant que les journaux s'accumulent sans fin.
   [ -z "$(find "$WAL/BASE" -mtime +1)" ] ||
     fail "journaux copiés, mais la dernière copie complète a plus de 2 jours : journalctl -u newgate-base"
+  # L'adresse contient le jeton de la sonde : elle passe par l'entrée de curl, jamais par ses arguments (visibles dans /proc).
   [ -z "${NEWGATE_WAL_PUSH_URL:-}" ] ||
-    curl -fsS -m 15 -o /dev/null "$NEWGATE_WAL_PUSH_URL" 2>/dev/null ||
+    printf 'url = "%s"\n' "$NEWGATE_WAL_PUSH_URL" | curl -fsS -m 15 -o /dev/null -K - 2>/dev/null ||
     echo "sonde de supervision injoignable" >&2
 }
 
