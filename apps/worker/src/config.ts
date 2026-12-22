@@ -25,12 +25,13 @@ export const WORKER_MODULE_NAMES: readonly string[] = [
 export const MODULES_WITHOUT_OUTBOX: readonly string[] = ['calendar', 'contacts', 'email'];
 
 /**
- * L'analyse des contenus est-elle exigée au démarrage ? Pas dans cette version : les instances reçoivent `clamd` et
- * la variable avec la mise en service (tâche 11 du plan 1.3), dans la même PR que `clamd` de la répétition de
- * restauration. Jusque-là, sans `NEWGATE_CLAMD_URL`, aucun contenu n'est analysé : tous restent `pending`, jamais
- * `clean`, et les événements d'analyse attendent dans l'outbox (le worker ne les acquitte pas).
+ * L'analyse des contenus est exigée au démarrage quand `drive` est activé (D-88, D-89) : toute stack rendue donne
+ * `clamd` (`NEWGATE_CLAMD_URL`) et le rôle d'analyse (`NEWGATE_WORKER_DATABASE_URL_DRIVE`), la pile de dev aussi, et
+ * `deploy.sh` refuse de démarrer sans eux. Un worker qui démarrerait sans analyse laisserait tous les contenus
+ * `pending`, jamais `clean`, en silence : mieux vaut qu'il refuse de démarrer en nommant la variable absente.
+ * `requireScan: false` ne sert qu'aux tests.
  */
-export const SCAN_REQUIRED = false;
+export const SCAN_REQUIRED = true;
 
 /** Plafond de `NEWGATE_SCAN_MAX_BYTES` : `StreamMaxLength` de clamd (D-88, D-89). */
 const SCAN_MAX_BYTES_LIMIT = 1024 ** 3;
