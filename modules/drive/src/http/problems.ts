@@ -10,6 +10,7 @@ import {
   NotEditableError,
   NotFoundError,
   NotReleasableError,
+  PreviewUnavailableError,
   QuotaExceededError,
   ScanBlockedError,
   TooManyUploadsError,
@@ -68,6 +69,14 @@ export function toProblem(error: unknown): unknown {
   }
   if (error instanceof NotReleasableError) {
     return problem(409, 'not-releasable', 'Contenu non libérable');
+  }
+  if (error instanceof PreviewUnavailableError) {
+    return new ProblemError({
+      status: 422,
+      slug: 'preview-unavailable',
+      title: 'Aperçu non disponible',
+      extensions: { reason: error.reason },
+    });
   }
   if (error instanceof OfficeDiscoveryError) {
     return problem(503, 'unavailable', 'Éditeur injoignable');

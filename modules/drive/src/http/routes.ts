@@ -46,6 +46,8 @@ const node = z.object({
   trashedAt: z.string().nullable(),
   /** Analyse du contenu courant d'un fichier ; nul pour un dossier. */
   scan: scan.nullable(),
+  /** Ce que la visionneuse sait montrer de ce contenu (D-94). */
+  preview: z.enum(['image', 'pdf']).nullable(),
 });
 const nodeWithPath = node.extend({
   path: z.array(z.object({ nodeId: z.uuid(), name: z.string() })),
@@ -68,6 +70,7 @@ const version = z.object({
   scan,
 });
 const downloadLink = z.object({ url: z.string(), expiresAt: z.string() });
+const previewLink = downloadLink.extend({ kind: z.enum(['image', 'pdf']) });
 const uploadParams = z.object({ uploadId: z.uuid() });
 
 /** Limites des routes du drive (D-51). */
@@ -101,10 +104,13 @@ export const DEFAULT_DRIVE_LIMITS: DriveLimits = {
   minimumRate: { bytes: 64 * 1024, windowMs: 60_000 },
 };
 
-/** Chemin de la route publique de téléchargement : le ticket n'apparaît jamais dans un journal. */
+/**
+ * Chemin de la route publique de téléchargement : le ticket n'apparaît jamais dans un journal. De même sous `/d/`,
+ * qui ne répond pas : un ticket d'aperçu placé là par erreur n'est pas écrit.
+ */
 export const DOWNLOAD_PATH = /\/drive\/downloads\/[^/?#]*/;
 export const redactDownloadTicket = (url: string): string =>
-  url.replace(DOWNLOAD_PATH, '/drive/downloads/[ticket]');
+  url.replace(DOWNLOAD_PATH, '/drive/downloads/[ticket]').replace(/^\/d\/.*$/, '/d/[ticket]');
 
 export function registerDriveRoutes(
   app: AnyFastifyInstance,
@@ -115,6 +121,8 @@ export function registerDriveRoutes(
     limits?: Partial<DriveLimits>;
     /** Absent : pas d'éditeur configuré. */
     office?: Pick<OfficeApi, 'open' | 'create'>;
+    /** Vrai si l'origine de contenu est configurée (D-94) : annoncé à l'interface. */
+    previewEnabled?: boolean;
     /** Places de transfert, à partager avec les routes WOPI ; propres à ces routes par défaut. */
     transfers?: TransferGate;
   },
@@ -176,6 +184,7 @@ export function registerDriveRoutes(
             limitBytes: z.number().int(),
             maxFileBytes: z.number().int(),
             officeEnabled: z.boolean(),
+            previewEnabled: z.boolean(),
           }),
         },
       },
@@ -183,7 +192,11 @@ export function registerDriveRoutes(
     async (request) => {
       const { t } = await who(request);
       const usage = await run(() => drive.getUsage(t));
-      return { ...usage, officeEnabled: deps.office !== undefined };
+      return {
+        ...usage,
+        officeEnabled: deps.office !== undefined,
+        previewEnabled: deps.previewEnabled === true,
+      };
     },
   );
 
@@ -489,6 +502,26 @@ export function registerDriveRoutes(
     async (request) => {
       const { t, a } = await who(request);
       return run(() => drive.issueDownload(t, a, request.params.nodeId));
+    },
+  );
+
+  api.post(
+    '/drive/nodes/:nodeId/preview',
+    {
+      preHandler: perUser('drive-tickets', limits.ticketsPerMinute),
+      schema: {
+        tags,
+        operationId: 'issueDrivePreview',
+        summary:
+          'Obtenir l’adresse de la page de visionneuse d’une image ou d’un PDF, valable 10 minutes',
+        params: nodeParams,
+        body: z.object({ versionId: z.uuid().optional() }).strict().nullish(),
+        response: { 200: previewLink },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      return run(() => drive.issuePreview(t, a, request.params.nodeId, request.body?.versionId));
     },
   );
 

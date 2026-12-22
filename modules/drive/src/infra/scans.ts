@@ -51,22 +51,59 @@ export type ScanSummary = {
   released: boolean;
 };
 
-/** Statut d'analyse du contenu courant de ces fichiers, par identifiant de fichier. */
+/** Ce qui décide de l'aperçu d'un contenu (`previewKind`, D-94). */
+export interface PreviewFacts {
+  scan: ScanState;
+  mediaType: string | null;
+  pixels: number | null;
+  sizeBytes: number;
+}
+
+type FactsRow = ScanSummary & {
+  origin: ScanState['origin'];
+  mediaType: string | null;
+  pixels: string | null;
+  sizeBytes: string;
+};
+
+/** Colonnes d'un contenu `b` lues pour l'aperçu. */
+const FACTS = sql`b.scan_status as status, b.scan_reason as reason, b.scan_signature as signature,
+  b.released_at is not null as released, b.origin, b.media_type as "mediaType",
+  b.media_pixels::text as pixels, b.size_bytes::text as "sizeBytes"`;
+
+const factsOf = ({ mediaType, pixels, sizeBytes, ...scan }: FactsRow): PreviewFacts => ({
+  scan,
+  mediaType,
+  pixels: pixels === null ? null : Number(pixels),
+  sizeBytes: Number(sizeBytes),
+});
+
+export async function previewFactsOf(tx: TenantDb, blobId: string): Promise<PreviewFacts | null> {
+  const result = await tx.execute<FactsRow>(
+    sql`select ${FACTS} from drive.blobs b where b.blob_id = ${blobId}::uuid`,
+  );
+  const row = result.rows[0];
+  return row === undefined ? null : factsOf(row);
+}
+
+export type NodeScan = { facts: PreviewFacts; depositorId: string | null };
+
+/** Analyse du contenu courant de ces fichiers, par identifiant de fichier. */
 export async function scansOfNodes(
   tx: TenantDb,
   nodeIds: readonly string[],
-): Promise<Map<string, ScanSummary & { depositorId: string | null }>> {
-  const found = new Map<string, ScanSummary & { depositorId: string | null }>();
+): Promise<Map<string, NodeScan>> {
+  const found = new Map<string, NodeScan>();
   if (nodeIds.length === 0) return found;
   // Un seul paramètre (tableau) : une page de 200 éléments, mais aucune raison de multiplier les paramètres.
-  const result = await tx.execute<ScanSummary & { nodeId: string; depositorId: string | null }>(sql`
-    select n.node_id::text as "nodeId", b.scan_status as status, b.scan_reason as reason,
-           b.scan_signature as signature, b.released_at is not null as released,
-           b.created_by::text as "depositorId"
+  const result = await tx.execute<FactsRow & { nodeId: string; depositorId: string | null }>(sql`
+    select n.node_id::text as "nodeId", b.created_by::text as "depositorId", ${FACTS}
       from drive.nodes n
       join drive.blobs b on b.tenant_id = n.tenant_id and b.blob_id = n.blob_id
      where n.node_id = any(${`{${nodeIds.join(',')}}`}::uuid[])`);
-  for (const { nodeId, ...summary } of result.rows) found.set(nodeId, summary);
+  for (const { nodeId, depositorId, ...row } of result.rows) {
+    found.set(nodeId, { facts: factsOf(row), depositorId });
+  }
   return found;
 }
 

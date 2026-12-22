@@ -1,4 +1,4 @@
-// Configuration du drive : stockage S3, lu par core et par le worker, et éditeur Office, lu par core.
+// Configuration du drive : stockage S3, lu par core et par le worker ; éditeur Office et origine de contenu, lus par core.
 // Une erreur ne cite que le nom des variables, jamais leur valeur (secret).
 import { ConfigError, loadConfig } from '@newgate/platform';
 import { z } from 'zod';
@@ -75,4 +75,26 @@ export function loadOfficeConfig(
     wopiUrl: c.NEWGATE_OFFICE_WOPI_URL,
     appUrl: c.NEWGATE_APP_URL,
   };
+}
+
+const contentSchema = z.object({
+  NEWGATE_CONTENT_URL: originOf(['https:']),
+  NEWGATE_APP_URL: originOf(['https:']),
+});
+
+/**
+ * Origine de contenu des aperçus (D-94), la même que celle des messages (D-77) : null si elle n'est pas donnée,
+ * et il n'y a alors pas d'aperçu. Jamais l'origine de l'appli.
+ */
+export function loadContentOrigin(
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  if ((env.NEWGATE_CONTENT_URL ?? '') === '') return null;
+  const c = loadConfig(contentSchema, env);
+  if (c.NEWGATE_CONTENT_URL === c.NEWGATE_APP_URL) {
+    throw new ConfigError([
+      { key: 'NEWGATE_CONTENT_URL', message: 'origine distincte de NEWGATE_APP_URL attendue' },
+    ]);
+  }
+  return c.NEWGATE_CONTENT_URL;
 }

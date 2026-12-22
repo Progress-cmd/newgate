@@ -123,7 +123,7 @@ export async function buildCoreApp(opts: {
     { prefix: '/api/v1' },
   );
 
-  registerContentRoutes(app, opts.modules);
+  registerContentRoutes(app, opts.modules, transfers, limits.drive);
   registerOfficeRoutes(app, opts.modules, transfers, limits.wopi);
 
   const probe = { config: { rateLimit: false }, schema: { hide: true } } as const;

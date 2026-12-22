@@ -50,6 +50,7 @@ export async function startCore(
       : {
           storage,
           maxUploadBytes: config.drive.maxUploadBytes,
+          ...(config.drive.contentUrl === undefined ? {} : { contentUrl: config.drive.contentUrl }),
           ...(config.office === null
             ? {}
             : {

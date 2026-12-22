@@ -13,6 +13,9 @@ export {
   type DriveVersion,
   MAX_OPEN_UPLOADS,
   MAX_TICKET_USES,
+  PREVIEW_SECURITY_HEADERS,
+  PREVIEW_TICKET_MAX_USES,
+  PREVIEW_TICKET_TTL_SECONDS,
   TICKET_TTL_SECONDS,
 } from './application/drive.ts';
 export type { ScanSummary } from './infra/scans.ts';
@@ -55,6 +58,7 @@ export {
   NotEditableError,
   NotFoundError,
   NotReleasableError,
+  PreviewUnavailableError,
   QuotaExceededError,
   RevocationIncompleteError,
   ScanBlockedError,
@@ -92,7 +96,12 @@ export {
   type ScanState,
   type ScanStatus,
 } from './domain/scan.ts';
-export { loadDriveStorageConfig, loadOfficeConfig, type OfficeConfig } from './config.ts';
+export {
+  loadContentOrigin,
+  loadDriveStorageConfig,
+  loadOfficeConfig,
+  type OfficeConfig,
+} from './config.ts';
 export { createDriveHandlers } from './jobs/discard-blobs.ts';
 export {
   createDriveScanHandlers,
@@ -112,6 +121,12 @@ export {
 } from './infra/clamav/clamd.ts';
 export { classify, type ScanOutcome, type Verdict } from './domain/verdict.ts';
 export { JPEG_SCAN_LIMIT, type MediaInfo, type MediaType, sniffMedia } from './domain/media.ts';
+export {
+  PREVIEW_LIMITS,
+  type PreviewKind,
+  previewKind,
+  type PreviewRefusal,
+} from './domain/preview.ts';
 
 /** Dossier des migrations SQL du module (provisioning et migration : outils et tests). */
 export const DRIVE_MIGRATIONS_DIR = join(import.meta.dirname, 'migrations');
@@ -121,5 +136,11 @@ export {
   redactDownloadTicket,
   registerDriveRoutes,
 } from './http/routes.ts';
-export { createTransferGate, type TransferGate } from './http/transfers.ts';
+export {
+  createTransferGate,
+  PREVIEW_MAX_CONCURRENT_PER_USER,
+  type TransferGate,
+  type TransferKind,
+} from './http/transfers.ts';
+export { registerDriveContentRoutes } from './http/content-routes.ts';
 export { DEFAULT_WOPI_LIMITS, registerWopiRoutes, type WopiLimits } from './http/wopi-routes.ts';

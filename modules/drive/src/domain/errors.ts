@@ -148,3 +148,13 @@ export class NotReleasableError extends Error {
     this.name = 'NotReleasableError';
   }
 }
+
+/** Contenu sain sans aperçu : format hors de la liste, ou trop gros (D-94). */
+export class PreviewUnavailableError extends Error {
+  readonly reason: 'format' | 'too-large';
+  constructor(reason: 'format' | 'too-large') {
+    super('aperçu non disponible');
+    this.name = 'PreviewUnavailableError';
+    this.reason = reason;
+  }
+}

@@ -26,7 +26,8 @@ export interface DriveFixture {
   client: S3Client;
   storage: BlobStorage;
   drive: DriveApi;
-  makeDrive(maxUploadBytes: number): DriveApi;
+  /** `contentUrl` : origine de contenu, sans laquelle il n'y a pas d'aperçu (D-94). */
+  makeDrive(maxUploadBytes: number, contentUrl?: string): DriveApi;
   /** Édition Office devant un éditeur fictif, qui annonce une page pour tous les formats. */
   makeOffice(opts?: { storage?: BlobStorage; formats?: EditableFormats }): OfficeApi;
   authz: AuthzApi;
@@ -82,7 +83,11 @@ export async function startDriveFixture(): Promise<DriveFixture> {
     storage,
     maxUploadBytes,
   });
-  const makeDrive = (maxUploadBytes: number): DriveApi => createDriveModule(depsOf(maxUploadBytes));
+  const makeDrive = (maxUploadBytes: number, contentUrl?: string): DriveApi =>
+    createDriveModule({
+      ...depsOf(maxUploadBytes),
+      ...(contentUrl === undefined ? {} : { contentUrl }),
+    });
   const makeOffice: DriveFixture['makeOffice'] = (opts = {}) =>
     createOfficeModule({
       ...depsOf(1024 * MIB),
@@ -182,6 +187,8 @@ export async function setVerdict(
     `update drive.blobs
         set scan_status = $3, scan_reason = $4, scan_signature = $5,
             scanned_seq = case when $3 = 'pending' then null else scan_seq end,
+            media_type = case when $3 = 'clean' then media_type end,
+            media_pixels = case when $3 = 'clean' then media_pixels end,
             released_at = null, released_by = null
       where tenant_id = $1 and blob_id = $2`,
     [t, blobId, v.status, 'reason' in v ? v.reason : null, 'signature' in v ? v.signature : null],

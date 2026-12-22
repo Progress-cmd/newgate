@@ -6,6 +6,7 @@ import {
   createTransferGate,
   meteredDownload,
   minimumRate,
+  PREVIEW_MAX_CONCURRENT_PER_USER,
   TransferTooSlowError,
 } from './transfers.ts';
 
@@ -34,6 +35,29 @@ describe('transfer gate', () => {
     const again = gate.acquire('bob');
     expect(typeof again).toBe('function');
     expect(gate.acquire('carol')).toBe('busy');
+  });
+});
+
+describe('preview transfers', () => {
+  it('have their own per-user limit of 16, apart from the 8 of ordinary transfers', () => {
+    expect(PREVIEW_MAX_CONCURRENT_PER_USER).toBe(16);
+    const gate = createTransferGate({ global: 64, perUser: 8 });
+    const take = (kind: 'transfer' | 'preview', n: number) =>
+      Array.from({ length: n }, () => gate.acquire('alice', kind));
+    expect(take('preview', 16).every((slot) => typeof slot === 'function')).toBe(true);
+    expect(gate.acquire('alice', 'preview')).toBe('user-busy');
+    expect(take('transfer', 8).every((slot) => typeof slot === 'function')).toBe(true);
+    expect(gate.acquire('alice')).toBe('user-busy');
+  });
+
+  it('count within the global limit of the instance, and free their own slot', () => {
+    const gate = createTransferGate({ global: 2, perUser: 1, previewPerUser: 1 });
+    const release = gate.acquire('alice', 'preview');
+    expect(typeof gate.acquire('bob')).toBe('function');
+    expect(gate.acquire('carol', 'preview')).toBe('busy');
+    if (typeof release !== 'function') throw new Error('refusé');
+    release();
+    expect(typeof gate.acquire('alice', 'preview')).toBe('function');
   });
 });
 
