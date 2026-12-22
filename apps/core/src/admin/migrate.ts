@@ -1,4 +1,4 @@
-// admin migrate : provisionne puis migre chaque module, en newgate_owner (jamais en superutilisateur).
+// admin migrate : provisionne tous les modules, puis les migre, en newgate_owner (jamais en superutilisateur).
 import { migrateModule, provisionModule } from '@newgate/platform';
 import pg from 'pg';
 import { CORE_MIGRATIONS } from '../modules.ts';
@@ -15,8 +15,12 @@ export async function migrateInstance(opts: {
   const owner = new pg.Pool({ connectionString: opts.ownerUrl, max: 1 });
   const done: { module: string; applied: string[] }[] = [];
   try {
-    for (const { module, migrationsDir } of CORE_MIGRATIONS) {
+    // Tous les modules sont provisionnés avant la première migration : le contrôle des invariants porte sur toute la
+    // base, et refuserait les droits d'une version antérieure encore en place sur un module pas encore repris.
+    for (const { module } of CORE_MIGRATIONS) {
       await provisionModule(owner, { module, ...opts.passwords(module) });
+    }
+    for (const { module, migrationsDir } of CORE_MIGRATIONS) {
       const { applied } = await migrateModule(owner, { module, migrationsDir });
       done.push({ module, applied: [...applied] });
     }
