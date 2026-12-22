@@ -41,6 +41,7 @@
     "dav:sync": "tsx tools/limits/run.ts 'pnpm --filter @newgate/tools exec vitest run --config compat/dav/vitest.config.ts'",
     "dev:core": "tsx tools/devstack/run-app.ts core",
     "dev:worker": "tsx tools/devstack/run-app.ts worker",
+    "dev:worker:up": "tsx tools/devstack/worker-up.ts",
     "dev:web": "pnpm --filter @newgate/web dev",
     "dev:mail:addresses": "tsx tools/devstack/mail-addresses.ts",
     "dev:realm:reset": "tsx tools/devstack/realm-reset.ts",

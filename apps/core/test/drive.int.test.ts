@@ -353,7 +353,13 @@ describe('drive routes: analysis status (D-90)', () => {
     const root = await rootOf(alice);
     const file = await withVerdict('clean');
     const got = await ok(alice, 'GET', `/drive/nodes/${file.nodeId}`);
-    expect(got.scan).toEqual({ status: 'clean', reason: null, signature: null, released: false });
+    expect(got.scan).toEqual({
+      status: 'clean',
+      reason: null,
+      signature: null,
+      released: false,
+      mine: true,
+    });
     expect((await ok(alice, 'GET', `/drive/nodes/${root}`)).scan).toBeNull();
     const page = (await ok(alice, 'GET', `/drive/nodes/${root}/children?limit=200`)) as {
       items: { nodeId: string; scan: unknown }[];
