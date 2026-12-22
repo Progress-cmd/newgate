@@ -1,24 +1,27 @@
 // Aperçus sur l'origine de contenu (D-94) : émission par l'API, octets par `GET /d`, ticket en en-tête.
 import { createHash, randomBytes } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
 import { AUTHZ_MIGRATIONS_DIR } from '@newgate/module-authz';
 import {
   createS3BlobStorage,
+  createTransferGate,
   DRIVE_MIGRATIONS_DIR,
+  registerDriveContentRoutes,
   type S3BlobStorage,
   sniffMedia,
 } from '@newgate/module-drive';
 import { IDENTITY_MIGRATIONS_DIR } from '@newgate/module-identity';
 import { TENANCY_MIGRATIONS_DIR } from '@newgate/module-tenancy';
-import { newId } from '@newgate/platform';
-import { createTokenVerifier } from '@newgate/platform/http';
+import { newId, parseTenantId } from '@newgate/platform';
+import { createTokenVerifier, registerProblemHandling } from '@newgate/platform/http';
 import { startModuleTestDatabase, type ModuleTestDatabase } from '@newgate/platform/testing';
 import { startS3, type TestS3 } from '@newgate/testing';
-import type { FastifyInstance, InjectOptions } from 'fastify';
+import Fastify, { type FastifyInstance, type InjectOptions } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildCoreApp } from '../src/app.ts';
-import { composeModules } from '../src/modules.ts';
+import { composeModules, type CoreModules } from '../src/modules.ts';
 
 const ISSUER = 'https://issuer.test/realms/newgate';
 const CONTENT = 'https://content.example.test';
@@ -33,6 +36,9 @@ let privateKey: KeyPair['privateKey'];
 let mdb: ModuleTestDatabase;
 let s3: TestS3;
 let storage: S3BlobStorage;
+let modules: CoreModules;
+/** Vrai : toute lecture d'objet échoue. */
+let failing = false;
 /** Avec origine de contenu ; sans ; avec 2 transferts au plus sur l'instance. */
 let app: FastifyInstance;
 let bare: FastifyInstance;
@@ -84,6 +90,7 @@ beforeAll(async () => {
   const holding: S3BlobStorage = {
     ...storage,
     get: async (key, range) => {
+      if (failing) throw new Error('S3 injoignable');
       const waiting = held;
       if (waiting !== null) await new Promise<void>((resume) => waiting.push(resume));
       return storage.get(key, range);
@@ -91,7 +98,7 @@ beforeAll(async () => {
   };
   const resources = { storage: holding, maxUploadBytes: 2 ** 20 };
   const names = ['tenancy', 'identity', 'authz', 'drive'];
-  const modules = composeModules(names, (m) => mdb.open(m), { ...resources, contentUrl: CONTENT });
+  modules = composeModules(names, (m) => mdb.open(m), { ...resources, contentUrl: CONTENT });
   const tenancy = modules.tenancy;
   if (tenancy === undefined) throw new Error('tenancy absent');
   A = (await tenancy.createTenant({ kind: 'organization', name: 'Acme', planId: 'business' }))
@@ -240,7 +247,8 @@ const HEADERS = {
   'cache-control': 'no-store',
   'referrer-policy': 'no-referrer',
   'access-control-allow-origin': '*',
-  'access-control-expose-headers': 'content-length, content-range, accept-ranges, content-type',
+  'access-control-expose-headers':
+    'content-length, content-range, accept-ranges, content-type, retry-after',
 };
 
 describe('preview issuance', () => {
@@ -484,24 +492,24 @@ describe('GET /d', () => {
   });
 });
 
+/** Lance `n` requêtes qui restent ouvertes, et attend qu'elles tiennent toutes leur place. */
+async function hold(n: number, request: () => Promise<{ statusCode: number }>) {
+  held ??= [];
+  const before = held.length;
+  const pending = Array.from({ length: n }, () => request());
+  await vi.waitFor(() => {
+    expect(held?.length).toBe(before + n);
+  }, 10_000);
+  return pending;
+}
+
+function releaseAll() {
+  const waiting = held ?? [];
+  held = null;
+  for (const resume of waiting) resume();
+}
+
 describe('preview transfer limits', () => {
-  /** Lance `n` requêtes qui restent ouvertes, et attend qu'elles tiennent toutes leur place. */
-  async function hold(n: number, request: () => Promise<{ statusCode: number }>) {
-    held ??= [];
-    const before = held.length;
-    const pending = Array.from({ length: n }, () => request());
-    await vi.waitFor(() => {
-      expect(held?.length).toBe(before + n);
-    }, 10_000);
-    return pending;
-  }
-
-  function releaseAll() {
-    const waiting = held ?? [];
-    held = null;
-    for (const resume of waiting) resume();
-  }
-
   it('lets 16 previews of a user run, refuses the 17th, and leaves downloads alone', async () => {
     const { ticket, nodeId } = await previewed();
     const link = async () =>
@@ -527,6 +535,217 @@ describe('preview transfer limits', () => {
     expect(over.headers['access-control-allow-origin']).toBe('*');
     releaseAll();
     for (const res of await Promise.all(open)) expect(res.statusCode).toBe(200);
+  }, 60_000);
+});
+
+describe('preview ticket checks, bounded before the database', () => {
+  /**
+   * Ralentit la vérification du compte, faite pendant qu'une connexion du pool de drive (5) est tenue, et relève
+   * le nombre de vérifications en cours à la fois.
+   */
+  function slowChecks(ms: number) {
+    const identity = modules.identity;
+    if (identity === undefined) throw new Error('identity absent');
+    const real = identity.getUser.bind(identity);
+    const seen = { now: 0, most: 0, total: 0 };
+    const spy = vi.spyOn(identity, 'getUser').mockImplementation(async (t, userId) => {
+      seen.now += 1;
+      seen.total += 1;
+      seen.most = Math.max(seen.most, seen.now);
+      await new Promise((resume) => setTimeout(resume, ms));
+      try {
+        return await real(t, userId);
+      } finally {
+        seen.now -= 1;
+      }
+    });
+    const restore = () => {
+      spy.mockRestore();
+    };
+    return { seen, restore };
+  }
+
+  const from = (ip: string, ticket: string) =>
+    app.inject({
+      method: 'GET',
+      url: '/d',
+      remoteAddress: ip,
+      headers: { host: CONTENT_HOST, authorization: `Ticket ${ticket}`, range: 'bytes=0-1' },
+    });
+
+  /** Temps qu'attend une lecture d'un autre tenant sur le même pool. */
+  async function otherTenantRead(nodeId: string, userId: string): Promise<number> {
+    const start = performance.now();
+    await modules.drive?.getNode(parseTenantId(B), { userId }, nodeId);
+    return performance.now() - start;
+  }
+
+  async function bobFile() {
+    const { nodeId } = await cleanFile(bob, png());
+    const { rows } = await mdb.env.superuser.query<{ owner: string }>(
+      'select owner_id::text as owner from drive.nodes where node_id = $1',
+      [nodeId],
+    );
+    return { nodeId, userId: rows[0]?.owner ?? '' };
+  }
+
+  it('refuses a burst of one address on a saturated ticket, and leaves the pool to others', async () => {
+    const { ticket } = await previewed();
+    const other = await bobFile();
+    const open = await hold(16, () => get(ticket));
+    const checks = slowChecks(40);
+    try {
+      const burst = Array.from({ length: 200 }, () => from('192.0.2.1', ticket));
+      await vi.waitFor(() => {
+        expect(checks.seen.now).toBeGreaterThan(0);
+      });
+      expect(await otherTenantRead(other.nodeId, other.userId)).toBeLessThan(500);
+      const answers = await Promise.all(burst);
+      expect(new Set(answers.map((r) => r.statusCode))).toEqual(new Set([429]));
+      expect(checks.seen.most).toBeLessThanOrEqual(3);
+      // 16 au plus de cette adresse ont atteint la base : le reste est refusé avant.
+      expect(checks.seen.total).toBeLessThanOrEqual(16);
+      for (const answer of answers) {
+        expect(answer.headers).toMatchObject({
+          'retry-after': '5',
+          'access-control-allow-origin': '*',
+        });
+        expect(answer.headers['access-control-expose-headers']).toContain('retry-after');
+      }
+      // Places de vérification rendues : la même adresse est de nouveau entendue jusqu'à la base.
+      const before = checks.seen.total;
+      await from('192.0.2.1', ticket);
+      expect(checks.seen.total).toBe(before + 1);
+    } finally {
+      checks.restore();
+      releaseAll();
+    }
+    for (const res of await Promise.all(open)) expect(res.statusCode).toBe(200);
+  }, 60_000);
+
+  it('bounds the checks of many addresses and tickets at once', async () => {
+    const tickets = [(await previewed()).ticket, (await previewed()).ticket];
+    const other = await bobFile();
+    const checks = slowChecks(20);
+    try {
+      const burst = Array.from({ length: 160 }, (_, i) =>
+        from(`198.51.100.${String(i % 10)}`, tickets[i % 2] ?? ''),
+      );
+      await vi.waitFor(() => {
+        expect(checks.seen.now).toBeGreaterThan(0);
+      });
+      expect(await otherTenantRead(other.nodeId, other.userId)).toBeLessThan(500);
+      const statuses = (await Promise.all(burst)).map((r) => r.statusCode);
+      expect(checks.seen.most).toBeLessThanOrEqual(3);
+      // Au plus 64 vérifications en cours ou en attente sur l'instance : 503 au-delà.
+      expect(statuses).toContain(503);
+      expect(statuses.every((s) => [206, 429, 503].includes(s))).toBe(true);
+      expect((await from('198.51.100.1', tickets[0] ?? '')).statusCode).toBe(206);
+    } finally {
+      checks.restore();
+    }
+  }, 60_000);
+
+  it('lets the burst of pdf.js pass: 11 simultaneous ranges on one ticket', async () => {
+    const { ticket } = await previewed();
+    const checks = slowChecks(20);
+    try {
+      const answers = await Promise.all(
+        Array.from({ length: 11 }, () => from('203.0.113.7', ticket)),
+      );
+      expect(answers.map((r) => r.statusCode)).toEqual(Array<number>(11).fill(206));
+    } finally {
+      checks.restore();
+    }
+  }, 60_000);
+});
+
+describe('preview transfer places are given back', () => {
+  it('after a success, a 416, a client abort and a storage error', async () => {
+    const gate = createTransferGate({ global: 64, perUser: 8 });
+    const count = { held: 0, taken: 0 };
+    const target = Fastify();
+    registerProblemHandling(target);
+    if (modules.drive === undefined) throw new Error('drive absent');
+    registerDriveContentRoutes(target, {
+      drive: modules.drive,
+      contentUrl: CONTENT,
+      transfers: {
+        acquire: (key, kind) => {
+          const slot = gate.acquire(key, kind);
+          if (typeof slot !== 'function') return slot;
+          count.held += 1;
+          count.taken += 1;
+          let given = false;
+          return () => {
+            if (!given) count.held -= 1;
+            given = true;
+            slot();
+          };
+        },
+      },
+    });
+    await target.listen({ port: 0, host: '127.0.0.1' });
+    const address = target.server.address();
+    const port = typeof address === 'object' && address !== null ? address.port : 0;
+    const { ticket } = await previewed();
+
+    /** Une vraie connexion ; `abort` : coupée par le client pendant que l'objet se lit. */
+    const call = (headers: Record<string, string> = {}, abort?: Promise<void>) =>
+      new Promise<number | 'aborted'>((resolve) => {
+        const req = httpRequest(
+          {
+            host: '127.0.0.1',
+            port,
+            path: '/d',
+            agent: false,
+            headers: { host: CONTENT_HOST, authorization: `Ticket ${ticket}`, ...headers },
+          },
+          (res) => {
+            res.resume();
+            res.on('end', () => {
+              resolve(res.statusCode ?? 0);
+            });
+          },
+        );
+        req.on('error', () => {
+          resolve('aborted');
+        });
+        req.end();
+        void abort?.then(() => req.destroy());
+      });
+    const givenBack = () =>
+      vi.waitFor(() => {
+        expect(count.held).toBe(0);
+      });
+
+    try {
+      expect(await call()).toBe(200);
+      await givenBack();
+      expect(await call({ range: 'bytes=999999-' })).toBe(416);
+      await givenBack();
+      failing = true;
+      expect(await call()).toBe(500);
+      failing = false;
+      await givenBack();
+
+      held = [];
+      let abort = () => {};
+      const aborted = call({}, new Promise<void>((resolve) => (abort = resolve)));
+      await vi.waitFor(() => {
+        expect(count.held).toBe(1);
+        expect(held?.length).toBe(1);
+      });
+      abort();
+      expect(await aborted).toBe('aborted');
+      await givenBack();
+      releaseAll();
+      expect(count.taken).toBe(4);
+    } finally {
+      failing = false;
+      releaseAll();
+      await target.close();
+    }
   }, 60_000);
 });
 

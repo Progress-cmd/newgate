@@ -46,10 +46,13 @@ Le refus est toujours la même réponse : 401, `WWW-Authenticate: Bearer realm="
   - Au retrait : compte actif, fichier hors corbeille et droit de lecture revérifiés ; 32 requêtes au plus par ticket. Tout refus donne la même 404.
   - Réponse toujours inerte : `application/octet-stream`, pièce jointe, `nosniff`, `CSP: sandbox; default-src 'none'; frame-ancestors 'none'`, `CORP: same-origin`, `Referrer-Policy: no-referrer`, `private, no-store`, y compris sur 404 et 416.
   - Modèle de menace complet : `docs/securite/drive.md`. Prévu en 1.3 : le retrait revérifie aussi le statut d'analyse du contenu du ticket (D-90).
-- **Exception à D-35 prévue en 1.7 : les octets d'aperçu (D-94).** `GET /d`, hors de `/api/v1`, servi seulement sur l'hôte de contenu (autre hôte : 404).
+- **Exception à D-35 : les octets d'aperçu (D-94).** `GET /d`, hors de `/api/v1`, servi seulement sur l'hôte de contenu (autre hôte : 404).
   - Pourquoi : la page de visionneuse vit sur l'origine de contenu et ne reçoit jamais le jeton Keycloak.
   - Le droit vient d'un ticket d'aperçu (10 min, 512 requêtes, lié à l'utilisateur, au fichier et au contenu, empreinte seule stockée, `purpose = 'preview'`), émis par `POST /api/v1/drive/nodes/{id}/preview` (avec jeton). Il voyage dans l'en-tête `Authorization: Ticket <ticket>`, jamais dans l'adresse ; un ticket dans le chemin, ou un ticket de téléchargement, donne 404.
-  - Compte, droit, nœud vivant et statut `clean` revérifiés à chaque requête ; `Sec-Fetch-Dest` autre que `empty` refusé ; type reconnu par le worker, `nosniff`, `CSP: sandbox; default-src 'none'`, `CORP: same-origin`, `no-referrer`, `no-store`.
+  - Compte, droit, nœud vivant et statut `clean` revérifiés à chaque requête ; `Sec-Fetch-Dest` autre que `empty` refusé ; type reconnu par le worker, `nosniff`, `CSP: sandbox; default-src 'none'`, `CORP: same-origin`, `no-referrer`, `no-store`, plages comme D-46.
+  - CORS pour la page en origine opaque : `Access-Control-Allow-Origin: *`, sans cookie ni `Allow-Credentials` ; `OPTIONS /d` répond sans ticket.
+  - Bornes : 16 vérifications de ticket par adresse (429), 64 sur l'instance (503), 3 à la fois sur la base (pool de 5) ; puis 16 transferts d'aperçu par utilisateur (429), dans les 64 de l'instance (503). La limite par IP de D-51 s'applique aussi.
+  - L'API n'annonce d'aperçu que si `NEWGATE_CONTENT_URL` est configurée ; les pages de visionneuse et le routage de la stack viennent avec les tâches 15 et 18.
   - Modèle de menace : `docs/securite/antivirus-visionneuse.md` (AV43 à AV70).
 - **Mots de passe d'application (D-62, D-68)** : `GET`, `POST /app-passwords`, `DELETE /app-passwords/{id}`, `GET /app-passwords/dav-settings`.
   - Générés, vérifiés et révoqués par Stalwart ; NewGate n'en garde ni secret ni empreinte. Permissions `Replace` : DAV agenda et carnets seulement (pas de JMAP, testé).
@@ -91,7 +94,7 @@ Le refus est toujours la même réponse : 401, `WWW-Authenticate: Bearer realm="
 
 ## Journaux
 
-- Ni jeton, ni en-tête `Authorization` (pino les masque, et Fastify ne journalise pas les en-têtes) : testé (`never logs the token`). Le ticket d'aperçu (1.7) passe par cet en-tête : même garantie, test étendu à `GET /d`.
+- Ni jeton, ni en-tête `Authorization` (pino les masque, et Fastify ne journalise pas les en-têtes) : testé (`never logs the token`). Le ticket d'aperçu passe par cet en-tête : même garantie, testée sur `GET /d` au niveau `trace`.
 - Le journal des requêtes est écrit par `core` lui-même, l'URL passée par `redactDownloadTicket` : le ticket d'un téléchargement n'apparaît jamais, même en 404 ou 416 (testé dans `apps/core/test/drive.int.test.ts`). Caddy n'a pas de journal d'accès.
 - Toute ligne de journal passe par `scrubSecrets` (`@newgate/platform`) : un secret de mot de passe d'application (`app_…`) ou un JWT y est masqué, quel que soit le champ (testé dans `logger.test.ts` et `apps/core/test/app-passwords.int.test.ts`).
 - Une erreur de configuration liste les variables en cause, jamais leur valeur.

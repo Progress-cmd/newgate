@@ -3,14 +3,17 @@
 // aucun journal ni cache. CORS ouvert et sans identifiants : sans ticket, une page tierce n'obtient rien.
 import { Readable } from 'node:stream';
 import type {} from '@fastify/swagger'; // champs OpenAPI des schémas de route
+import { clientAddressKey } from '@newgate/platform';
 import { type AnyFastifyInstance, ProblemError } from '@newgate/platform/http';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { type DriveApi, PREVIEW_SECURITY_HEADERS } from '../application/drive.ts';
 import { DEFAULT_DRIVE_LIMITS, type DriveLimits } from './routes.ts';
 import {
   acquireTransfer,
+  createCheckGate,
   createTransferGate,
   meteredDownload,
+  PREVIEW_CHECK_LIMITS,
   type Release,
   type TransferGate,
 } from './transfers.ts';
@@ -22,7 +25,8 @@ const RESPONSE_HEADERS = {
   ...PREVIEW_SECURITY_HEADERS,
   ...CORS,
   // pdf.js ne lit par plages que s'il voit `Accept-Ranges` et `Content-Length` (mesuré à la tâche 2).
-  'access-control-expose-headers': 'content-length, content-range, accept-ranges, content-type',
+  'access-control-expose-headers':
+    'content-length, content-range, accept-ranges, content-type, retry-after',
 };
 
 const AUTHORIZATION = /^Ticket ([A-Za-z0-9._-]{1,128})$/i;
@@ -46,6 +50,8 @@ export function registerDriveContentRoutes(
   const transfers =
     deps.transfers ??
     createTransferGate({ global: limits.transfersGlobal, perUser: limits.transfersPerUser });
+  // Avant la base : un ticket, sans jeton, ne doit pas pouvoir occuper le pool de tous les tenants.
+  const checks = createCheckGate(PREVIEW_CHECK_LIMITS);
   const onContentHost = (request: FastifyRequest) => request.host.toLowerCase() === contentHost;
 
   // Pas de HEAD automatique : il lirait l'objet entier pour le jeter, et consommerait un usage du ticket.
@@ -93,6 +99,7 @@ export function registerDriveContentRoutes(
     try {
       response = await deps.drive.openPreview(ticket, request.headers.range, {
         ...(ifRange === undefined ? {} : { ifRange }),
+        guard: (check) => checks(`ip:${clientAddressKey(request.ip)}`, check),
         admit: (userKey) => {
           release = acquireTransfer(transfers, userKey, 'preview');
           if (closed) release();

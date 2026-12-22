@@ -185,13 +185,18 @@ export interface DriveApi {
   ): Promise<{ kind: PreviewKind; url: string; expiresAt: string }>;
   /**
    * Une requête de la visionneuse, sans jeton : ticket, compte, droit et statut du contenu du ticket
-   * revérifiés. null si le ticket ne donne pas (ou plus) accès (404 identique). `admit` prend la place de
-   * transfert avant la lecture de l'objet ; s'il lève, la requête n'est pas décomptée du ticket.
+   * revérifiés. null si le ticket ne donne pas (ou plus) accès (404 identique). `guard` enveloppe la
+   * transaction de vérification : il la borne, ou lève avant toute connexion à la base. `admit` prend la
+   * place de transfert avant la lecture de l'objet ; s'il lève, la requête n'est pas décomptée du ticket.
    */
   openPreview(
     ticket: string,
     range: string | undefined,
-    opts?: { ifRange?: string; admit?: (userKey: string) => void },
+    opts?: {
+      ifRange?: string;
+      guard?: <T>(check: () => Promise<T>) => Promise<T>;
+      admit?: (userKey: string) => void;
+    },
   ): Promise<(DownloadResponse & { mediaType: string }) | null>;
   /**
    * Libère un contenu inanalysable (`encrypted`, `bomb`, `limits`) : il se télécharge ensuite, par son déposant seul
@@ -873,9 +878,9 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
     async openPreview(ticket, range, opts = {}) {
       const id = tenantOfSecret(ticket);
       if (id === null) return null;
-      let found;
-      try {
-        found = await db.withTenant(id, async (tx) => {
+      const guard = opts.guard ?? (<T>(check: () => Promise<T>) => check());
+      const check = () =>
+        db.withTenant(id, async (tx) => {
           const use = await tickets.useTicket(
             tx,
             ticketHash(ticket),
@@ -895,6 +900,9 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           opts.admit?.(`${id}:${use.userId}`);
           return { ...content, mediaType: facts.mediaType };
         });
+      let found;
+      try {
+        found = await guard(check);
       } catch (error) {
         if (error instanceof NotFoundError) return null;
         throw error;

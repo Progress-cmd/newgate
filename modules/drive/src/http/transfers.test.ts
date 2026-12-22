@@ -3,7 +3,9 @@ import { PassThrough, Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  createCheckGate,
   createTransferGate,
+  PREVIEW_CHECK_LIMITS,
   meteredDownload,
   minimumRate,
   PREVIEW_MAX_CONCURRENT_PER_USER,
@@ -58,6 +60,53 @@ describe('preview transfers', () => {
     if (typeof release !== 'function') throw new Error('refusé');
     release();
     expect(typeof gate.acquire('alice', 'preview')).toBe('function');
+  });
+});
+
+describe('check gate', () => {
+  /** Une vérification qu'on termine à la main. */
+  function pending() {
+    let finish = () => {};
+    const done = new Promise<void>((resolve) => (finish = resolve));
+    const state = { started: false, finish };
+    const check = async () => {
+      state.started = true;
+      await done;
+    };
+    return { state, check };
+  }
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+  it('runs 3 checks at once, below the pool of 5, the others waiting in order', async () => {
+    expect(PREVIEW_CHECK_LIMITS).toEqual({ perKey: 16, atOnce: 3, pending: 64 });
+    const run = createCheckGate(PREVIEW_CHECK_LIMITS);
+    const all = Array.from({ length: 5 }, pending);
+    const done = all.map((p) => run('a', p.check));
+    await tick();
+    expect(all.map((p) => p.state.started)).toEqual([true, true, true, false, false]);
+    all[1]?.state.finish();
+    await tick();
+    expect(all.map((p) => p.state.started)).toEqual([true, true, true, true, false]);
+    for (const p of all) p.state.finish();
+    await Promise.all(done);
+  });
+
+  it('refuses a key past its bound (429) and everyone past the total (503)', async () => {
+    const run = createCheckGate({ perKey: 2, atOnce: 1, pending: 3 });
+    const [first, second, third] = [pending(), pending(), pending()];
+    const done = [run('a', first.check), run('a', second.check)];
+    await expect(run('a', third.check)).rejects.toMatchObject({ status: 429 });
+    done.push(run('b', third.check));
+    await expect(run('c', pending().check)).rejects.toMatchObject({ status: 503 });
+    for (const p of [first, second, third]) p.state.finish();
+    await Promise.all(done);
+    await expect(run('a', () => Promise.resolve(1))).resolves.toBe(1);
+  });
+
+  it('gives its place back when a check fails', async () => {
+    const run = createCheckGate({ perKey: 1, atOnce: 1, pending: 1 });
+    await expect(run('a', () => Promise.reject(new Error('base')))).rejects.toThrow('base');
+    await expect(run('a', () => Promise.resolve(1))).resolves.toBe(1);
   });
 });
 
