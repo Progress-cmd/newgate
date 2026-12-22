@@ -47,7 +47,6 @@ export const DEFAULT_MAIL_ENTRYPOINTS = {
 };
 export type MailEntrypoint = keyof typeof DEFAULT_MAIL_ENTRYPOINTS;
 
-/** Bloc aligné sur son masque, d'au plus /29 : la passerelle, Unbound et Stalwart y tiennent. */
 /** Adresse IPv4 dans un sous-réseau (CIDR) : les deux sont déjà validés. */
 function inSubnet(ip: string, cidr: string): boolean {
   const toInt = (value: string) =>
@@ -57,6 +56,7 @@ function inSubnet(ip: string, cidr: string): boolean {
   return Math.floor(toInt(ip) / size) === Math.floor(toInt(network) / size);
 }
 
+/** Bloc aligné sur son masque, d'au plus /29 : la passerelle, Unbound et Stalwart y tiennent. */
 function isSmallSubnet(cidr: string): boolean {
   const [ip = '', bits = ''] = cidr.split('/');
   const prefix = Number(bits);

@@ -257,11 +257,11 @@ describe('deploy.sh', () => {
       PLAN_APPLY,
       'docker compose --profile setup rm -sf stalwart-plan',
       'docker compose up -d --remove-orphans --wait --wait-timeout 300',
-      // Le nouveau worker et un clamd sain sont en place : le rattrapage met alors en file les contenus d'avant
-      // l'analyse (D-93).
-      SCAN_BACKFILL,
       MEMBERS,
       PROBE,
+      // Le nouveau worker et un clamd sain sont en place, et tous les contrôles d'étanchéité ont passé : le
+      // rattrapage met alors en file les contenus d'avant l'analyse (D-93).
+      SCAN_BACKFILL,
     ];
     const positions = order.map((c) => r.calls.indexOf(c));
     expect(
@@ -374,8 +374,8 @@ describe('deploy.sh', () => {
       ZONES,
       'docker compose --profile setup rm -sf stalwart-plan',
       'docker compose up -d --remove-orphans --wait --wait-timeout 300',
-      SCAN_BACKFILL,
       PROBE,
+      SCAN_BACKFILL,
       MAIL_DNS,
     ];
     const positions = order.map((c) => r.calls.indexOf(c));
@@ -751,6 +751,25 @@ describe('deploy.sh antivirus (D-88, D-93)', () => {
     expect(failed.stderr).toContain('scan-backfill');
     expect(failed.stderr).toContain('démarrée');
     expect(failed.calls).not.toContain('docker compose down');
+  });
+
+  it('has run every tightness check before the backfill, so that its failure leaves a checked stack', () => {
+    // Ces contrôles font tomber la stack (stop_and_fail) : un rattrapage en échec ne doit pas les sauter.
+    const failed = deploy({ FAKE_FAIL: 'drive scan-backfill' });
+    expect(failed.status).toBe(1);
+    const backfill = failed.calls.indexOf(SCAN_BACKFILL);
+    expect(backfill).toBeGreaterThanOrEqual(0);
+    for (const check of [
+      MEMBERS,
+      'docker compose exec -T clamd nc -w 3 1.1.1.1 443',
+      'docker compose exec -T freshclam nc -w 3 1.1.1.1 80',
+      PROBE,
+      'docker inspect --format {{json .HostConfig.PortBindings}} c1',
+    ]) {
+      const at = failed.calls.indexOf(check);
+      expect(at, `${check}\n${failed.calls.join('\n')}`).toBeGreaterThanOrEqual(0);
+      expect(at, check).toBeLessThan(backfill);
+    }
   });
 
   it('starts clamd with its signatures, and waits for it to be healthy before touching Stalwart', () => {

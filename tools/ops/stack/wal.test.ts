@@ -220,6 +220,21 @@ describe('wal-backup.sh', () => {
     expect(readFileSync(join(h.dir, 'curlin'), 'utf8')).toContain(`url = "${url}"`);
   });
 
+  it('wal: refuses a probe address that could add a line to the curl configuration, without calling curl or naming it', () => {
+    const h = host();
+    for (const bad of [
+      'https://uptime.example.org/push/jeton-secret"\noutput = "/tmp/x',
+      'https://uptime.example.org/push/jeton-secret"',
+    ]) {
+      const result = h.run('wal', { NEWGATE_WAL_PUSH_URL: bad });
+      expect(result.status, result.stderr).toBe(0);
+      expect(h.log(), bad).not.toMatch(/^curl /m);
+      expect(result.stdout + result.stderr, bad).not.toContain('jeton-secret');
+      expect(result.stdout + result.stderr, bad).not.toContain('uptime.example.org');
+      expect(result.stderr, bad).toMatch(/sonde.*refusée/);
+    }
+  });
+
   it('wal: fails when Postgres cannot archive, or restic cannot copy', () => {
     const h = host();
     writeFileSync(join(h.wal, 'BASE'), '0123abcd\n');

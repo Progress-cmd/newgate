@@ -257,16 +257,6 @@ step "démarrage de la stack"
 # shellcheck disable=SC2086
 docker compose up -d --remove-orphans $WAIT || unhealthy
 
-step "rattrapage de l'analyse des contenus (D-93)"
-# Après le démarrage complet, jamais avant : tant que l'ancien worker (d'avant l'antivirus) tourne, il réclame tout type
-# d'événement et acquitte, sans les traiter, ceux qu'il ne connaît pas ; `scan_queued_at` déjà posé, un second
-# rattrapage ne les republierait pas, et les contenus resteraient `pending`. Ici le nouveau worker et un clamd sain
-# sont en place. Les fichiers déposés par l'ancien core entre la migration et ce démarrage, sans événement, sont
-# repris aussi. Reprenable : rien n'est republié pour un contenu déjà en file ou analysé ; le débit est celui de la
-# voie d'analyse du worker, l'instance reste utilisable.
-docker compose run --rm admin drive scan-backfill ||
-  fail "admin drive scan-backfill en échec (la stack est démarrée ; relancer ./deploy.sh : le rattrapage reprend où il s'est arrêté)"
-
 step "contrôle des membres du réseau $PROXY_NETWORK (D-71)"
 # Chaque adresse de confiance est celle de Traefik, jamais d'un conteneur de la stack (il serait cru quand
 # il pose X-Forwarded-For), et aucun conteneur d'une autre stack n'est sur le réseau. Les conteneurs de
@@ -337,6 +327,17 @@ for id in $(docker compose ps -q); do
     *) stop_and_fail "port publié par le conteneur $id : $bindings ; stack arrêtée" ;;
   esac
 done
+
+step "rattrapage de l'analyse des contenus (D-93)"
+# Après le démarrage complet, jamais avant : tant que l'ancien worker (d'avant l'antivirus) tourne, il réclame tout
+# type d'événement et acquitte, sans les traiter, ceux qu'il ne connaît pas ; `scan_queued_at` déjà posé, un second
+# rattrapage ne les republierait pas, et les contenus resteraient `pending`. Ici le nouveau worker et un clamd sain
+# sont en place. Et après tous les contrôles d'étanchéité, qui font tomber la stack : un rattrapage en échec ne doit
+# pas les faire sauter. Les fichiers déposés par l'ancien core entre la migration et ce démarrage, sans événement,
+# sont repris aussi. Reprenable : rien n'est republié pour un contenu déjà en file ou analysé ; le débit est celui
+# de la voie d'analyse du worker, l'instance reste utilisable.
+docker compose run --rm admin drive scan-backfill ||
+  fail "admin drive scan-backfill en échec (la stack est démarrée ; relancer ./deploy.sh : le rattrapage reprend où il s'est arrêté)"
 
 if [ "$MAIL" = yes ]; then
   step "enregistrements DNS du mail (D-74)"

@@ -257,7 +257,7 @@ Un contenu `infected` ne se libère qu'après avoir vérifié la signature (`dri
 Retour arrière (détail dans le `README.md` de la stack) :
 
 - **Repli à chaud** : `sudo systemctl stop newgate-scan-health.timer` (sinon la santé redémarre `clamd`), puis `sudo docker compose stop clamd freshclam`. Le worker continue, effacements compris ; les contenus restent `pending` (jamais marqués sains) ; les événements d'analyse retombent dans la file des échecs vers 4 h. Au retour : `docker compose up -d --wait clamd freshclam`, relancer la minuterie, puis `docker compose run --rm admin events failed retry --all --module drive`.
-- **Repli complet** : redéployer le rendu précédent depuis l'historique git de `/srv/stacks` ; les migrations ne font qu'ajouter. Le worker d'avant l'antivirus acquitte les événements d'analyse sans les traiter : au retour, `drive rescan --tenant <uuid> --status pending` pour chaque tenant.
+- **Repli complet** : arrêter d'abord `sudo systemctl stop newgate-scan-health.timer` (le rendu précédent n'a pas de `clamd` : la santé le ferait redémarrer ou échouer sans fin), puis redéployer le rendu précédent depuis l'historique git de `/srv/stacks` ; les migrations ne font qu'ajouter. Si l'antivirus est retiré durablement : `sudo systemctl disable --now newgate-scan-health.timer newgate-scan-firewall.service`, puis `sudo nft delete table inet newgate_scan` ; `sudo ./scan-host.sh install` les rétablit au retour. Le worker d'avant l'antivirus acquitte les événements d'analyse sans les traiter : au retour, `drive rescan --tenant <uuid> --status pending` pour chaque tenant.
 
 ## Envoi de mail : plafonds et suspension (D-78)
 

@@ -349,6 +349,29 @@ describe('files of the antivirus in the stack', () => {
     expect(readme).not.toMatch(/\{\{|\}\}/);
   });
 
+  it('documents both fallbacks in the README, each one stopping the health timer first', () => {
+    const readme = base.files['README.md'];
+    const hot = readme.split('\n').find((l) => l.includes('Repli à chaud')) ?? '';
+    const full = readme.split('\n').find((l) => l.includes('Repli complet')) ?? '';
+    expect(hot).toContain('systemctl stop newgate-scan-health.timer');
+    expect(hot).toContain('docker compose stop clamd freshclam');
+    expect(hot).toContain('events failed retry --all --module drive');
+    // Le rendu d'avant n'a pas de clamd : sa santé le ferait redémarrer (ou échouer) sans fin.
+    expect(full).toContain('systemctl stop newgate-scan-health.timer');
+    expect(full).toMatch(
+      /systemctl disable --now newgate-scan-health\.timer newgate-scan-firewall\.service/,
+    );
+    expect(full).toContain('scan-host.sh');
+  });
+
+  it('tells where to read the resolver of scanResolver without sending to /etc/resolv.conf', () => {
+    const line =
+      base.files['README.md'].split('\n').find((l) => l.includes('Sortie de `freshclam`')) ?? '';
+    expect(line).toContain('resolvectl status');
+    expect(line).not.toContain('/etc/resolv.conf');
+    expect(line).toMatch(/facultatif|bouclage/);
+  });
+
   it('passes the memory of clamd and the image to deploy.sh and scan-host.sh', () => {
     expect(base.files['deploy.sh']).toContain(`CLAMD_MEMORY_MB='1536'`);
     expect(render({ ...exampleInstance(), memory: { clamd: '2g' } }).files['deploy.sh']).toContain(
@@ -886,6 +909,24 @@ describe('scan-host.sh health (the unit of the timer, D-88, D-91)', () => {
     expect(call).toMatch(/ -K -/);
     const stdin = readFileSync(`${join(h.stack, '..', '..', 'calls.log')}.curlin`, 'utf8');
     expect(stdin).toContain(`url = "${PUSH_URL}"`);
+  });
+
+  it('refuses a probe address that could add a line to the curl configuration, without calling curl or naming it', () => {
+    const h = host();
+    h.withProbe();
+    for (const bad of [
+      'https://uptime.example.org/push/sonde-secrete-0123"\noutput = "/tmp/x',
+      'https://uptime.example.org/push/sonde-secrete-0123"',
+      'https://uptime.example.org/push/sonde-secrete\\0123',
+    ]) {
+      writeFileSync(h.pushFile, `${bad}\n`, { mode: 0o600 });
+      const result = h.run(['health']);
+      expect(result.status, bad).toBe(0);
+      expect(pushes(result.calls), bad).toEqual([]);
+      expect(result.stdout + result.stderr, bad).not.toContain('sonde-secrete');
+      expect(result.stdout + result.stderr, bad).not.toContain('uptime.example.org');
+      expect(result.stderr, bad).toMatch(/sonde.*refusée/);
+    }
   });
 
   it('keeps the probe address out of its journal, and does not fail when the probe is unreachable', () => {

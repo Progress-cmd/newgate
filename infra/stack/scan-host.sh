@@ -117,9 +117,18 @@ check_canary() {
 
 push() {
   if [ -s "$PUSH_FILE" ]; then
+    url=$(cat "$PUSH_FILE")
+    # L'adresse entre dans une ligne de configuration de curl : un guillemet, une barre oblique inverse ou un saut de
+    # ligne y ajouterait des directives (output, config...). Refusée sans la nommer : elle porte un jeton.
+    case "$url" in
+      *[!A-Za-z0-9._~:/?\&=%+@-]*)
+        echo "scan-host.sh : adresse de la sonde refusée (caractère non permis dans $PUSH_FILE) : aucun appel" >&2
+        return 0
+        ;;
+    esac
     # L'adresse porte un jeton : ni dans le journal, ni dans l'erreur de curl, ni dans ses arguments (lisibles par tous
     # dans /proc/*/cmdline) : elle passe par la configuration de curl, sur son entrée standard.
-    printf 'url = "%s"\n' "$(cat "$PUSH_FILE")" | curl -fsS -m 15 -o /dev/null -K - 2>/dev/null ||
+    printf 'url = "%s"\n' "$url" | curl -fsS -m 15 -o /dev/null -K - 2>/dev/null ||
       echo "scan-host.sh : sonde de supervision injoignable" >&2
   else
     echo "scan-host.sh : pas de sonde (fichier $PUSH_FILE absent ou vide) : aucun appel, l'alerte de silence ne sera pas armée"
