@@ -17,7 +17,7 @@ function run(args: readonly string[], verbose = false): string {
     stdio: ['ignore', verbose ? 'inherit' : 'pipe', 'inherit'],
   });
   if (result.status !== 0) throw new Error(`échec : ${args.slice(0, 3).join(' ')} …`);
-  return result.stdout ?? '';
+  return result.stdout;
 }
 
 const env = process.env;
