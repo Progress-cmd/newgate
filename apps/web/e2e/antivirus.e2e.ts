@@ -129,7 +129,9 @@ test('uploaded files get a verdict that decides what can be done with them', asy
   // Atteinte au clavier ou au clic : aucun effet, le menu reste ouvert, aucun téléchargement.
   let downloads = 0;
   page.on('download', () => (downloads += 1));
-  await download.click();
+  // `force` : Playwright tient une entrée `aria-disabled` pour inactive et attendrait sans fin ; un
+  // utilisateur, lui, peut la cliquer.
+  await download.click({ force: true });
   await expect(menu).toBeVisible();
   // Même un appel direct est refusé par le serveur (409), jamais un ticket.
   const direct = await page.request.post(`${APP}/api/v1/drive/nodes/${nodeId ?? ''}/download`, {
