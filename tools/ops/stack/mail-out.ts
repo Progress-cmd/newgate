@@ -9,7 +9,7 @@ export const UNBOUND_IMAGE =
 export const MAIL_OUT_BRIDGE = 'ng-mail-out';
 
 /** Adresse n° `index` du sous-réseau (la première, .1, est la passerelle de Docker). */
-function address(subnet: string, index: number): string {
+export function address(subnet: string, index: number): string {
   const bytes = (subnet.split('/')[0] ?? '').split('.').map(Number);
   bytes[3] = (bytes[3] ?? 0) + index;
   return bytes.join('.');

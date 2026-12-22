@@ -193,10 +193,15 @@ describe('runStack', () => {
     expect(written.sort()).toEqual(
       [
         'README.md',
+        'canary.sh',
+        'clamd.conf',
         'compose.yaml',
         'deploy.sh',
+        'freshclam.conf',
         'mail-addresses.json',
         'realm-newgate.json',
+        'scan-firewall.nft',
+        'scan-host.sh',
         'secrets.sh',
         'stalwart-config.json',
         'stalwart-plan.ndjson',
@@ -223,6 +228,9 @@ describe('runStack', () => {
     const scripts = written.filter((name) => name.endsWith('.sh'));
     expect(scripts).toContain('mail-host.sh');
     expect(scripts).toContain('wal-backup.sh');
+    // Antivirus (D-88) : la part de l'hôte et la sonde, sur toute instance.
+    expect(scripts).toContain('scan-host.sh');
+    expect(scripts).toContain('canary.sh');
     for (const name of written) {
       expect(statSync(join(out, name)).mode & 0o111, name).toBe(name.endsWith('.sh') ? 0o111 : 0);
     }

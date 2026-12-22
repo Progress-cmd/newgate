@@ -19,11 +19,15 @@ MAIL='__NEWGATE_MAIL__'
 RELAY_FILE='__NEWGATE_MAIL_RELAY_FILE__'
 # Clé de preuve de l'éditeur Office (D-85) ; vide sans éditeur.
 OFFICE_PROOF_KEY='__NEWGATE_OFFICE_PROOF_KEY__'
+# Mémoire de clamd (memory.clamd, D-88), en Mio : avec 512 Mio de marge, ce que le serveur doit avoir de libre.
+CLAMD_MEMORY_MB='__NEWGATE_CLAMD_MEMORY_MB__'
 # Journaux archivés de Postgres (avec mail), et leur propriétaire.
 WAL_DIR='__NEWGATE_WAL_DIR__'
 OWNER='__NEWGATE_OWNER__'
 CREATE="docker network create --internal --subnet <sous-réseau> --ip-range <moitié haute> $PROXY_NETWORK"
 WAIT='--wait --wait-timeout 300'
+# freshclam ponctuel, avant le premier démarrage de clamd : mêmes réglages que le service, sans le démon.
+FRESHCLAM_ONCE='--foreground --stdout --config-file=/etc/clamav/freshclam.conf'
 
 step() { printf '\n== %s\n' "$1"; }
 fail() {
@@ -64,6 +68,20 @@ KEY=NEWGATE_ADMIN_CLIENT_SECRET
 grep -q "^$KEY=." "$ENV_DIR/newgate-keycloak.env" ||
   fail "$KEY absente ou vide dans $ENV_DIR/newgate-keycloak.env (lancer ./secrets.sh)"
 
+# L'antivirus est de toute instance (D-88) : rôle d'analyse, accès de admin au drive (rattrapage D-93, santé D-91).
+# Tout ce qui manque est dit d'un coup ; secrets.sh complète une instance en service sans rien changer d'autre.
+ABSENT_KEYS=
+for entry in "newgate-admin.env NEWGATE_DATABASE_URL_DRIVE" \
+  "newgate-admin.env NEWGATE_RELAY_DATABASE_URL_DRIVE" \
+  "newgate-admin.env NEWGATE_PG_WORKER_PASSWORD_DRIVE" \
+  "newgate-worker.env NEWGATE_WORKER_DATABASE_URL_DRIVE"; do
+  # shellcheck disable=SC2086
+  set -- $entry
+  grep -q "^$2=." "$ENV_DIR/$1" 2>/dev/null || ABSENT_KEYS="$ABSENT_KEYS $2 ($1)"
+done
+[ -z "$ABSENT_KEYS" ] ||
+  fail "absentes ou vides :$ABSENT_KEYS : lancer ./secrets.sh, qui les ajoute sans rien changer d'autre ; rien n'est démarré"
+
 [ -z "$RELAY_FILE" ] || [ -s "$RELAY_FILE" ] ||
   fail "$RELAY_FILE absent ou vide : y écrire le mot de passe du relais (propriétaire 2000, mode 400)"
 
@@ -83,9 +101,32 @@ if [ -n "$OFFICE_PROOF_KEY" ]; then
   # Collabora (utilisateur 1001) doit la lire, et lui seul : illisible, il ne signerait plus ses demandes.
   [ "$(stat -c '%u %a' "$OFFICE_PROOF_KEY")" = '1001 400' ] ||
     fail "$OFFICE_PROOF_KEY doit être à l'utilisateur 1001, en mode 400 : chown 1001:1001 $OFFICE_PROOF_KEY && chmod 400 $OFFICE_PROOF_KEY ; rien n'est démarré"
-  # `office revoke` (incident) y lit l'accès à la base de drive : sans lui, la procédure échouerait.
-  grep -q '^NEWGATE_DATABASE_URL_DRIVE=.' "$ENV_DIR/newgate-admin.env" 2>/dev/null ||
-    fail "NEWGATE_DATABASE_URL_DRIVE absente ou vide dans $ENV_DIR/newgate-admin.env : lancer ./secrets.sh, qui l'ajoute sans rien changer d'autre ; rien n'est démarré"
+fi
+
+step "contrôle de la mémoire pour clamd (D-88)"
+# clamd tient ses signatures en mémoire (941 Mio mesurés, 1,1 Gio au pic) : sans la place, le noyau arrêterait un
+# service au hasard. Ce que clamd tient déjà compte comme libre, sinon un redéploiement s'en refuserait lui-même.
+MEMINFO=${NEWGATE_MEMINFO_FILE:-/proc/meminfo}
+AVAILABLE_MB=$(awk '/^MemAvailable:/ { printf "%d", $2 / 1024 }' "$MEMINFO") ||
+  fail "MemAvailable illisible dans $MEMINFO ; rien n'est démarré"
+[ -n "$AVAILABLE_MB" ] || fail "MemAvailable absent de $MEMINFO ; rien n'est démarré"
+CLAMD_MB=0
+CLAMD_ID=$(docker compose ps -q clamd 2>/dev/null) || CLAMD_ID=
+if [ -n "$CLAMD_ID" ]; then
+  CLAMD_MB=$(docker stats --no-stream --format '{{.MemUsage}}' "$CLAMD_ID" 2>/dev/null |
+    awk '{ n = $1; u = $1; sub(/[0-9.]+/, "", u); sub(/[A-Za-z]+$/, "", n);
+      m = (u == "GiB") ? n * 1024 : (u == "MiB") ? n : (u == "KiB") ? n / 1024 : 0; printf "%d", m }') || CLAMD_MB=0
+  [ -n "$CLAMD_MB" ] || CLAMD_MB=0
+fi
+NEEDED_MB=$((CLAMD_MEMORY_MB + 512))
+[ $((AVAILABLE_MB + CLAMD_MB)) -ge "$NEEDED_MB" ] ||
+  fail "mémoire insuffisante pour clamd : $AVAILABLE_MB Mio disponibles + $CLAMD_MB Mio déjà à clamd = $((AVAILABLE_MB + CLAMD_MB)) Mio, il en faut $NEEDED_MB Mio (memory.clamd $CLAMD_MEMORY_MB + 512) ; rien n'est démarré"
+
+if [ "${NEWGATE_FIREWALL_SKIP:-}" != 1 ]; then
+  step "contrôle du pare-feu de scan-out (D-88)"
+  ./scan-host.sh check || fail "pare-feu de la sortie de l'antivirus (scan-out) absent : rien n'est démarré"
+  # Celles de ce rendu : un changement de sous-réseau ou de résolveur change les règles.
+  ./scan-host.sh firewall || fail "pare-feu de la sortie de l'antivirus (scan-out) refusé : rien n'est démarré"
 fi
 
 if [ "$MAIL" = yes ] && [ "${NEWGATE_FIREWALL_SKIP:-}" != 1 ]; then
@@ -153,6 +194,33 @@ for command in bootstrap create-bucket migrate; do
   docker compose run --rm admin "$command" ||
     fail "admin $command en échec : aucun autre service n'est démarré"
 done
+
+step "rattrapage de l'analyse des contenus (D-93)"
+# Les contenus d'avant l'antivirus sont mis en file, tenant par tenant ; reprenable, rien n'est republié pour un
+# contenu déjà en file ou analysé. Le débit est celui de la voie d'analyse du worker : l'instance reste utilisable.
+docker compose run --rm admin drive scan-backfill ||
+  fail "admin drive scan-backfill en échec : aucun autre service n'est démarré"
+
+step "signatures de l'antivirus (D-88)"
+# Obligatoires : sans clamd, aucun contenu ne sort de l'attente. Un volume vide est rempli par un freshclam
+# ponctuel, dont on attend la fin ; un volume qui contient autre chose que les bases officielles est refusé.
+code=0
+./scan-host.sh db || code=$?
+case "$code" in
+  0) ;;
+  2)
+    # Le démon de freshclam, s'il tourne, a l'adresse du service : un seul à la fois.
+    docker compose stop freshclam || fail "arrêt de freshclam en échec : aucun autre service n'est démarré"
+    # shellcheck disable=SC2086
+    docker compose run --rm --no-deps freshclam $FRESHCLAM_ONCE ||
+      fail "premier téléchargement des signatures (freshclam) en échec : TCP 443 et DNS sont-ils ouverts ? (docs/ops/instance.md) ; aucun autre service n'est démarré"
+    ./scan-host.sh db ||
+      fail "signatures absentes ou refusées après le téléchargement : aucun autre service n'est démarré"
+    ;;
+  *) fail "signatures de l'antivirus refusées (main et daily officiels seuls, jamais de signatures de test) : aucun autre service n'est démarré" ;;
+esac
+# shellcheck disable=SC2086
+docker compose up -d $WAIT clamd freshclam || unhealthy
 
 if [ "$MAIL" = yes ]; then
   step "adresses mail (D-74)"
@@ -223,6 +291,17 @@ FOREIGN=$(printf '%s\n' "$MEMBERS" | awk -v ours="$OURS" -v trusted=" $TRAEFIK_I
   '$1 != "" && index(ours, " " $1 " ") == 0 { split($2, a, "/"); if (index(trusted, " " a[1] " ") == 0) print $1 }')
 [ -z "$FOREIGN" ] ||
   stop_and_fail "conteneurs d'autres stacks sur $PROXY_NETWORK : $(printf '%s\n' "$FOREIGN" | tr '\n' ' ') ; stack arrêtée"
+
+step "contrôle des sorties de l'antivirus (D-88)"
+# clamd n'a que le réseau scan, interne : aucune sortie, quel que soit le pare-feu de l'hôte.
+if docker compose exec -T clamd nc -w 3 1.1.1.1 443 </dev/null >/dev/null 2>&1; then
+  stop_and_fail "clamd atteint Internet : son réseau n'est pas interne ; stack arrêtée"
+fi
+# freshclam sort en TCP 443 seulement (le CDN des signatures n'a pas d'adresse fixe) : le port 80 doit être fermé.
+if [ "${NEWGATE_FIREWALL_SKIP:-}" != 1 ] &&
+  docker compose exec -T freshclam nc -w 3 1.1.1.1 80 </dev/null >/dev/null 2>&1; then
+  stop_and_fail "freshclam sort vers Internet hors du port 443 : sudo ./scan-host.sh install ; stack arrêtée"
+fi
 
 step "contrôle de Stalwart (D-69)"
 # Stalwart ne lit l'émetteur des jetons dérivés qu'au démarrage : healthy ne prouve pas qu'il les accepte.

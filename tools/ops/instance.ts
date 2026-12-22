@@ -19,6 +19,9 @@ export const SERVICES = [
   'seaweedfs',
   'stalwart',
   'collabora',
+  // Antivirus (D-88) : analyse et signatures.
+  'clamd',
+  'freshclam',
 ] as const;
 export type Service = (typeof SERVICES)[number];
 
@@ -31,6 +34,9 @@ export const DEFAULT_GROUPWARE_SUBNET = '10.213.66.0/28';
 
 /** Sous-réseau de mail-out (D-73) : Unbound en .2, Stalwart en .3, filtrés sur l'hôte. */
 export const DEFAULT_MAIL_OUT_SUBNET = '10.213.79.0/28';
+
+/** Sous-réseau de scan-out (D-88) : freshclam en .2, seul à sortir, filtré sur l'hôte (scan-host.sh). */
+export const DEFAULT_SCAN_OUT_SUBNET = '10.213.80.0/28';
 
 /** Entrées TCP de Traefik, une par port du mail : smtp publique, les autres privées (D-82). */
 export const DEFAULT_MAIL_ENTRYPOINTS = {
@@ -62,6 +68,10 @@ export const DEFAULT_MEMORY: Record<Service, string> = {
   stalwart: '384m',
   // Éditeur Office (D-84), tmpfs compris ; sans effet sans hosts.office.
   collabora: '1536m',
+  // Antivirus (D-88) : pic mesuré 1 119 Mio anonymes sur une archive de 946 Mo, rechargement non concurrent.
+  clamd: '1536m',
+  // Mise à jour des signatures avec TestDatabases no : pic mesuré 120 Mio.
+  freshclam: '256m',
 };
 
 const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -215,6 +225,21 @@ const schema = z
         'bloc CIDR privé (RFC 1918) de /16 à /29, aligné sur son masque, attendu',
       )
       .default(DEFAULT_MAIL_OUT_SUBNET),
+    scanOutSubnet: z
+      .string()
+      .refine(
+        (cidr) => isPrivateIpv4Cidr(cidr) && isSmallSubnet(cidr),
+        'bloc CIDR privé (RFC 1918) de /16 à /29, aligné sur son masque, attendu',
+      )
+      .default(DEFAULT_SCAN_OUT_SUBNET),
+    // Résolveur DNS amont de l'hôte, quand il n'est pas en bouclage : le seul que scan-out laisse joindre (D-88).
+    scanResolver: z
+      .ipv4('adresse IPv4 attendue')
+      .refine(
+        (ip) => !ip.startsWith('127.') && !ip.startsWith('0.'),
+        'adresse hors bouclage attendue',
+      )
+      .optional(),
     uid: z.number().int().min(1, 'utilisateur non-root attendu'),
     gid: z.number().int().min(1, 'groupe non-root attendu'),
     memory: z
@@ -227,6 +252,8 @@ const schema = z
         seaweedfs: memory.optional(),
         stalwart: memory.optional(),
         collabora: memory.optional(),
+        clamd: memory.optional(),
+        freshclam: memory.optional(),
       })
       .optional(),
     images: z.strictObject({
@@ -246,6 +273,16 @@ const schema = z
         code: 'custom',
         path: ['mailOutSubnet'],
         message: 'sous-réseau distinct de groupwareSubnet attendu',
+      });
+    }
+    if (
+      instance.scanOutSubnet === instance.groupwareSubnet ||
+      instance.scanOutSubnet === instance.mailOutSubnet
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['scanOutSubnet'],
+        message: 'sous-réseau distinct de groupwareSubnet et de mailOutSubnet attendu',
       });
     }
     if (!mail) return;
@@ -329,6 +366,9 @@ export interface Instance {
   trustedProxies: string[];
   groupwareSubnet: string;
   mailOutSubnet: string;
+  scanOutSubnet: string;
+  /** Résolveur DNS amont de l'hôte (D-88), s'il n'est pas en bouclage. */
+  scanResolver?: string | undefined;
   uid: number;
   gid: number;
   memory: Record<Service, string>;

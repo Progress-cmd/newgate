@@ -1,0 +1,33 @@
+# Sortie de l'antivirus (D-88), rendu par pnpm ops:stack et chargé par scan-host.sh. Table à part, avant celles
+# de Docker : un refus ici est définitif, un accord laisse Docker décider ensuite. Seul freshclam sort, sur
+# scan-out, et seulement en TCP 443 (le CDN des signatures n'a pas d'adresse fixe) ; la résolution DNS passe
+# par le résolveur de l'hôte (rien à ouvrir s'il est en bouclage) ou, quand l'instance en nomme un, par lui seul.
+table inet newgate_scan
+delete table inet newgate_scan
+table inet newgate_scan {
+  chain forward {
+    type filter hook forward priority filter - 10; policy accept;
+    iifname "__NEWGATE_SCAN_OUT_BRIDGE__" jump egress
+    oifname "__NEWGATE_SCAN_OUT_BRIDGE__" jump ingress
+  }
+  chain egress {
+    ct state established,related accept
+    oifname "__NEWGATE_SCAN_OUT_BRIDGE__" accept
+__NEWGATE_SCAN_DNS_RULES__
+    # Ni le réseau du domicile, ni les autres stacks, ni le VPN, ni l'hôte.
+    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } drop
+    ip saddr __NEWGATE_FRESHCLAM_IP__ tcp dport 443 accept
+    drop
+  }
+  chain ingress {
+    ct state established,related accept
+    iifname "__NEWGATE_SCAN_OUT_BRIDGE__" accept
+    drop
+  }
+  # L'hôte lui-même (SSH, agent de supervision), fermé par ce réseau.
+  chain input {
+    type filter hook input priority filter - 10; policy accept;
+    iifname "__NEWGATE_SCAN_OUT_BRIDGE__" ct state established,related accept
+    iifname "__NEWGATE_SCAN_OUT_BRIDGE__" drop
+  }
+}

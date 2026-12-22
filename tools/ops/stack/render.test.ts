@@ -152,7 +152,16 @@ describe('compose.yaml', () => {
           volume ===
             `${instance.paths.secretsDir}/newgate-stalwart-jwks.json:/issuer/jwks.json:ro` ||
           volume === './stalwart-config.json:/etc/stalwart/config.json:ro' ||
-          volume === './stalwart-plan.ndjson:/etc/stalwart/plan.ndjson:ro';
+          volume === './stalwart-plan.ndjson:/etc/stalwart/plan.ndjson:ro' ||
+          // Antivirus (D-88) : réglages et sonde de la stack, volumes nommés hors de paths.data.
+          [
+            './clamd.conf:/etc/clamav/clamd.conf:ro',
+            './canary.sh:/usr/local/bin/canary.sh:ro',
+            './freshclam.conf:/etc/clamav/freshclam.conf:ro',
+            'clamav-db:/var/lib/clamav:ro',
+            'clamav-db:/var/lib/clamav',
+            'clamd-tmp:/var/log/clamav',
+          ].includes(volume);
         expect(allowed, `${name} : ${volume}`).toBe(true);
       }
     }
@@ -171,7 +180,7 @@ describe('compose.yaml', () => {
     expect(compose.services.seaweedfs?.networks).toEqual(['storage']);
     expect(compose.services.keycloak?.networks).toEqual(['db', 'proxy']);
     expect(compose.services.core?.networks).toEqual(['db', 'storage', 'proxy', 'groupware']);
-    expect(compose.services.worker?.networks).toEqual(['db', 'storage']);
+    expect(compose.services.worker?.networks).toEqual(['db', 'storage', 'scan']);
     expect(compose.services.admin?.networks).toEqual(['db', 'storage']);
     expect(compose.services.web?.networks).toEqual(['proxy']);
     const keycloak = new Set(compose.services.keycloak?.networks as string[]);
@@ -621,10 +630,15 @@ describe('other rendered files', () => {
     expect(Object.keys(files).sort()).toEqual(
       [
         'README.md',
+        'canary.sh',
+        'clamd.conf',
         'compose.yaml',
         'deploy.sh',
+        'freshclam.conf',
         'mail-addresses.json',
         'realm-newgate.json',
+        'scan-firewall.nft',
+        'scan-host.sh',
         'secrets.sh',
         'stalwart-config.json',
         'stalwart-plan.ndjson',
