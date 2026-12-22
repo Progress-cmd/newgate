@@ -211,7 +211,7 @@ Voir le `README.md` de la stack (« Retour arrière ») : refaire le rendu du co
     - des contenus « d'avant l'antivirus » (sans date de mise en file ni événement, `clamd` et worker arrêtés) sont rattrapés par `deploy.sh` : tous reçoivent un verdict ;
     - `clamd` arrêté pendant un dépôt : le contenu reste `pending`, la file des échecs reste vide, `admin health` répond 1 au-delà de 10 minutes (date de mise en file reculée à la main, pas d'horloge injectée) puis 0, et le contenu devient `clean` au retour de `clamd` ;
     - effacement différé (D-92) : une corbeille vidée **entre** le vidage de la base et la copie de S3, le worker passé, laisse l'objet dans S3 (événement d'effacement dans 48 h) : après la restauration, `verify-storage` ne signale que l'écart provoqué, et le fichier se télécharge ;
-    - isolement : depuis le réseau de `clamd`, Internet, Postgres, S3, Keycloak, Stalwart et `core` sont injoignables ; `freshclam` n'est que sur `scan-out` et ne joint aucun service ; en CI, avec le pare-feu de l'hôte (`scan-host.sh install`, `sudo`), seul TCP 443 sort de `scan-out`, jamais vers l'hôte ni une adresse privée ;
+    - isolement : depuis le réseau de `clamd`, Internet, Postgres, S3, Keycloak, Stalwart et `core` sont injoignables ; `freshclam` n'est que sur `scan-out` et ne joint aucun service ; en CI, avec le pare-feu de l'hôte (`scan-host.sh install`, `sudo`), la table est chargée et `freshclam` ne sort plus par 80 ni 53, seulement par 443. Que le pare-feu refuse aussi l'hôte et les adresses privées n'est **pas** prouvé par la répétition (aucun témoin ouvert pour ces cibles) : c'est `tools/ops/stack/scan.test.ts` qui charge les vraies règles dans un espace réseau isolé, avec un témoin sans filtre ;
     - rechargement raté : un fichier de signatures coupé, `RELOAD` : `INSTREAM` répond `ERROR` et le canari échoue ; `scan-host.sh health` redémarre `clamd`, qui analyse de nouveau (sans cela, la tâche échoue).
 
 La sauvegarde et la restauration se font en root dans un conteneur, comme sur le serveur. La restauration suit les étapes 2 et 3 : extraction des seuls fichiers de NewGate dans un dossier à part, puis les mêmes `mv` et `rm` par root, relevé `stat` comparé à ce que dit l'étape 3 (la clé de l'éditeur en `400 1001:1001`), et le dossier à part effacé à la fin (étape 6).
@@ -226,7 +226,7 @@ Ce que la répétition ne couvre pas :
 - `fs.meta.load` ;
 - les minuteries de `wal-backup.sh`, et un dépôt restic distant en ajout seulement ;
 - les signatures officielles et leur téléchargement (`freshclam` ponctuel de `deploy.sh`, DNS de l'hôte), l'âge des signatures et la minuterie de santé de l'antivirus : sur un serveur seulement ;
-- le pare-feu de `scan-out` hors de la CI (root requis : « non vérifié ici » dans le résumé) ;
+- le pare-feu de `scan-out` hors de la CI (root requis : « non vérifié ici » dans le résumé), et, même en CI, le refus de l'hôte et des adresses privées (voir plus haut) ;
 - la reprise d'un contenu depuis une sauvegarde plus ancienne ;
 - les propriétaires root des secrets (tout y appartient à l'utilisateur du runner, sauf la clé de l'éditeur) ;
 - l'écart de l'existant (`*.avant-restauration`, étape 3) : la répétition part d'une machine vierge ;

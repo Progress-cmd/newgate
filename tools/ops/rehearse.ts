@@ -81,6 +81,7 @@ import {
 } from './rehearsal/office.ts';
 import {
   agedQueueSql,
+  calmHealthMismatch,
   cutSignature,
   EXPECTED_SIGNATURE,
   freshclamOffline,
@@ -1497,7 +1498,14 @@ function wipe(ctx: Context): void {
   removeAntivirusVolumes();
 }
 
+/**
+ * Vrai une fois que cette exécution a vérifié que les volumes de l'antivirus n'existaient pas : seuls ceux qu'elle a
+ * créés sont effacés (jamais le volume d'une instance, ni celui d'une autre répétition que la garde a refusé).
+ */
+const antivirus = { ownsVolumes: false };
+
 function removeAntivirusVolumes(): void {
+  if (!antivirus.ownsVolumes) return;
   for (const volume of [SIGNATURES_VOLUME, CLAMD_TMP_VOLUME]) {
     run('docker', ['volume', 'rm', '-f', volume], { allowFail: true, capture: true });
   }
@@ -1831,7 +1839,7 @@ function checkScanIsolation(ctx: Context): void {
   if (withFirewall) checkScanFirewall(ctx, scanOut);
   else {
     const notice =
-      '- **non vérifié ici** : le pare-feu de la sortie de freshclam (TCP 443 seul, ni adresse privée ni hôte ; root requis, la CI le fait)';
+      '- **non vérifié ici** : le pare-feu de la sortie de freshclam (80 et 53 fermés, 443 ouvert ; root requis, la CI le fait)';
     console.log(notice);
     ctx.summary.push(notice);
   }
@@ -1867,6 +1875,10 @@ function checkScanFirewall(ctx: Context, scanOut: string): void {
   if (after.join() !== 'false,false,true') {
     throw new RehearsalError(`sortie de freshclam (80, 53, 443) : ${String(after)}`);
   }
+  // Non-régression seulement, pas une preuve : ces cibles n'ont pas de témoin ouvert (rien n'écoute sur l'hôte, et
+  // ces adresses privées ne sont pas routées ici). Que le pare-feu refuse l'hôte et les adresses privées est prouvé
+  // par tools/ops/stack/scan.test.ts, qui charge les vraies règles dans un espace réseau isolé, avec un témoin sans
+  // filtre.
   const closed: TcpTarget[] = [
     [gateway, 22],
     [gateway, 443],
@@ -1879,7 +1891,7 @@ function checkScanFirewall(ctx: Context, scanOut: string): void {
   if (open.length > 0)
     throw new RehearsalError(`freshclam joint ${open.join(', ')} malgré le pare-feu`);
   ctx.summary.push(
-    '- sortie de freshclam : 80 et 53 fermés, 443 ouvert, ni l’hôte ni une adresse privée (scan-host.sh install)',
+    '- sortie de freshclam, pare-feu chargé par `scan-host.sh install` (table vérifiée par `check`) : 80 et 53 vers l’extérieur fermés, 443 ouvert. Le refus de l’hôte et des adresses privées est prouvé par `tools/ops/stack/scan.test.ts` (vraies règles, espace réseau isolé, témoin sans filtre), pas ici',
   );
 }
 
@@ -1967,22 +1979,18 @@ async function rehearseFailedReload(ctx: Context): Promise<void> {
     () => Promise.resolve(canaryStatus() === 0 && /FOUND/.test(instreamReply()) ? true : undefined),
     180_000,
   );
-  // Plus rien à réparer : la santé passe (en CI ; ailleurs, seul le pare-feu de l'hôte, non installé, manque).
+  // Plus rien à réparer. Sans root, `health` ne peut pas lire la table nft : le pare-feu (« 1 problème(s) ») est le
+  // seul écart attendu, en CI aussi, où il est vérifié à part par `sudo scan-host.sh check` (checkScanFirewall).
   const calm = run(join(ctx.stack, 'scan-host.sh'), ['health'], {
     cwd: ctx.stack,
     capture: true,
     allowFail: true,
     env: { ...DEPLOY_ENV, NEWGATE_SCAN_RETRY_SECONDS: '0' },
   });
-  // Ailleurs qu'en CI, le pare-feu de l'hôte n'est pas installé : c'est le seul problème attendu.
-  const only = withFirewall ? '' : '1 problème(s)';
-  const unexpected =
-    /redémarrage/.test(calm.stderr) ||
-    calm.status !== (withFirewall ? 0 : 1) ||
-    (!withFirewall && !(calm.stderr.includes(only) && calm.stderr.includes('pare-feu')));
-  if (unexpected) {
+  const mismatch = calmHealthMismatch(calm);
+  if (mismatch !== undefined) {
     throw new RehearsalError(
-      `scan-host.sh health après la réparation (code ${String(calm.status)}) :\n${calm.stderr}`,
+      `scan-host.sh health après la réparation (${mismatch}) :\n${calm.stderr}`,
     );
   }
   ctx.summary.push(
@@ -1991,16 +1999,18 @@ async function rehearseFailedReload(ctx: Context): Promise<void> {
 }
 
 async function rehearse(ctx: Context): Promise<void> {
-  // Un volume de signatures qui n'est pas celui de cette répétition (reste d'un essai, instance sur la machine)
-  // porterait des signatures officielles : refus plutôt que d'y toucher.
-  if (
-    run('docker', ['volume', 'inspect', SIGNATURES_VOLUME], { capture: true, allowFail: true })
-      .status === 0
-  ) {
-    throw new RehearsalError(
-      `le volume ${SIGNATURES_VOLUME} existe déjà : reste d'une répétition ? docker volume rm ${SIGNATURES_VOLUME}`,
-    );
+  // Un volume de l'antivirus qui n'est pas celui de cette répétition (reste d'un essai, instance sur la machine)
+  // porterait des signatures officielles : refus plutôt que d'y toucher, et de l'effacer au nettoyage.
+  for (const volume of [SIGNATURES_VOLUME, CLAMD_TMP_VOLUME]) {
+    if (
+      run('docker', ['volume', 'inspect', volume], { capture: true, allowFail: true }).status === 0
+    ) {
+      throw new RehearsalError(
+        `le volume ${volume} existe déjà : reste d'une répétition ? docker volume rm ${volume}`,
+      );
+    }
   }
+  antivirus.ownsVolumes = true;
   const digests = publishLocalImages(ctx);
   deployFresh(ctx, digests);
   createTenants(ctx);

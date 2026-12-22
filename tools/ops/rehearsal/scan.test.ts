@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { FILES } from './scenario.ts';
 import {
   agedQueueSql,
+  calmHealthMismatch,
   cutSignature,
   EXPECTED_SIGNATURE,
   freshclamOffline,
@@ -168,6 +169,45 @@ describe('scanMemoryNote', () => {
 
   it('says so when a service is not running', () => {
     expect(scanMemoryNote([{ name: 'newgate-clamd', bytes: MIB }])).toContain('freshclam absent');
+  });
+});
+
+describe('calmHealthMismatch', () => {
+  // scan-host.sh health lancé sans root (la répétition, en CI comme ailleurs) : `nft list table` y échoue, c'est le
+  // seul problème attendu (le pare-feu est vérifié à part, par `sudo scan-host.sh check`).
+  const firewallOnly = {
+    status: 1,
+    stderr:
+      'scan-host.sh : « nft list table inet newgate_scan » en échec : sudo ./scan-host.sh install\n' +
+      'scan-host.sh : pare-feu de scan-out absent ou non rechargé au démarrage\n' +
+      'scan-host.sh : 1 problème(s), sonde non appelée\n',
+  };
+
+  it('accepts the firewall alone as the only problem, with or without root on the runner', () => {
+    expect(calmHealthMismatch(firewallOnly)).toBeUndefined();
+  });
+
+  it('refuses a clean exit: without root the firewall check cannot pass, so something is not what we think', () => {
+    expect(calmHealthMismatch({ status: 0, stderr: '' })).toMatch(/code 0/);
+  });
+
+  it('refuses a second problem, a restart of clamd, or a problem other than the firewall', () => {
+    const more = {
+      ...firewallOnly,
+      stderr: firewallOnly.stderr.replace('1 problème', '2 problème'),
+    };
+    expect(calmHealthMismatch(more)).toMatch(/1 problème/);
+    const restarted = {
+      ...firewallOnly,
+      stderr: `${firewallOnly.stderr}scan-host.sh : clamd n'analyse plus EICAR après 0 s : redémarrage\n`,
+    };
+    expect(calmHealthMismatch(restarted)).toMatch(/redémarrage/);
+    const other = {
+      status: 1,
+      stderr:
+        'scan-host.sh : date des signatures illisible\nscan-host.sh : 1 problème(s), sonde non appelée\n',
+    };
+    expect(calmHealthMismatch(other)).toMatch(/pare-feu/);
   });
 });
 

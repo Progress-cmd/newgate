@@ -115,6 +115,23 @@ export function freshclamOffline(conf: string): string {
   return conf.replace(/^DatabaseMirror .+$/m, 'DatabaseMirror rehearsal-offline.invalid');
 }
 
+/**
+ * Seconde passe de `scan-host.sh health`, après la réparation. La répétition la lance sans root, en CI comme
+ * ailleurs : `nft list table inet newgate_scan` y échoue (CAP_NET_ADMIN), et c'est le seul problème attendu, car le
+ * pare-feu est vérifié à part (`sudo scan-host.sh check`). Rend ce qui s'écarte de cela, ou `undefined`. Un code 0
+ * est refusé aussi : sans root, il voudrait dire que le contrôle du pare-feu ne contrôle plus rien.
+ */
+export function calmHealthMismatch(result: {
+  status: number | null;
+  stderr: string;
+}): string | undefined {
+  if (result.status !== 1) return `code ${String(result.status)} au lieu de 1`;
+  if (/redémarrage/.test(result.stderr)) return 'nouveau redémarrage de clamd';
+  if (!result.stderr.includes('1 problème(s)')) return 'autre chose que « 1 problème(s) »';
+  if (!result.stderr.includes('pare-feu')) return 'le problème n’est pas celui du pare-feu';
+  return undefined;
+}
+
 /** Ligne du résumé : mémoire de `clamd` et `freshclam`, dite basse parce que les signatures sont celles de test. */
 export function scanMemoryNote(services: readonly { name: string; bytes: number }[]): string {
   const mib = (name: string): string => {

@@ -226,6 +226,8 @@ Sans elle, rien ne prévient d'une panne de l'antivirus (le journal de la minute
 
 1. Uptime Kuma : nouvelle sonde de type **Push**, nom « NewGate : antivirus », **intervalle 60 minutes** (la minuterie passe toutes les 15 minutes : quatre appels manqués d'affilée font tomber la sonde), notification ntfy.
 2. Écrire son adresse (le jeton est dedans : un secret) dans `<secrets>/newgate-scan-push.url`, mode 600, propriétaire root : `sudo sh -c 'umask 077; cat > <secrets>/newgate-scan-push.url'`, coller l'adresse, Ctrl-D. Jamais dans Git, jamais dans un journal ; le fichier est lu par `scan-host.sh`, qui ne l'affiche pas. Sans ce fichier, `scan-host.sh health` ne le dit que dans son journal.
+
+**`NEWGATE_SCAN_TEST_SIGNATURES=1` désactive les contrôles de noms et d'âge des signatures** de `scan-host.sh` et `deploy.sh` : réservé à la répétition de restauration, ne jamais le poser sur une instance (ni dans l'environnement du service, ni dans un `.env`).
 3. Essai : `sudo systemctl start newgate-scan-health.service`, puis `journalctl -u newgate-scan-health -n 30` (la sonde repasse au vert) ; `docker compose stop clamd`, attendre que la santé redémarre ou signale (`systemctl --failed`), puis constater l'alerte dans l'heure et `docker compose start clamd`.
 
 La sonde n'est appelée que si **tous** les contrôles passent : événements en échec, contenu en attente depuis plus de 10 min, signatures de plus de 3 jours, canari EICAR, noms des fichiers du volume des signatures, pare-feu de `scan-out`. Un appel manqué n'est donc pas forcément une panne de la minuterie : lire `journalctl -u newgate-scan-health`.
