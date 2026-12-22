@@ -40,9 +40,18 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], timezoneId: 'America/New_York' },
       testMatch: 'calendar.e2e.ts',
     },
-    // Le parcours des fichiers (téléversement, téléchargement) tourne aussi sur Firefox et WebKit.
-    { name: 'firefox', use: { ...devices['Desktop Firefox'] }, testMatch: 'drive.e2e.ts' },
-    { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: 'drive.e2e.ts' },
+    // Les parcours des fichiers (téléversement, téléchargement, statuts d'analyse) tournent aussi sur
+    // Firefox et WebKit. Les statuts exigent le worker et `clamd` de la pile de dev (pnpm dev:worker).
+    {
+      name: 'firefox',
+      use: { ...devices['Desktop Firefox'] },
+      testMatch: ['drive.e2e.ts', 'antivirus.e2e.ts'],
+    },
+    {
+      name: 'webkit',
+      use: { ...devices['Desktop Safari'] },
+      testMatch: ['drive.e2e.ts', 'antivirus.e2e.ts'],
+    },
     // Mobile (D-27) : les deux parcours. WebKit ne se lance pas sur tous les postes de dev : en CI.
     { name: 'mobile-chrome', use: { ...devices['Pixel 7'] } },
     // Redistribution à 320 px de large (WCAG 1.4.10) : aucun défilement horizontal.

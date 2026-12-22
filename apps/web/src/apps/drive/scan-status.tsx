@@ -1,0 +1,239 @@
+// Statuts d'analyse dans Fichiers (D-90) : ce que dit et permet chaque état, la mention affichée,
+// l'interrogation bornée et les annonces aux lecteurs d'écran. L'interface ne présume jamais un statut :
+// elle montre celui que l'API rapporte, et le serveur refuse de toute façon ce qui n'est pas permis.
+import { StatusBadge, type StatusTone, useAnnounce } from '@newgate/ui';
+import type { TFunction } from 'i18next';
+import { useEffect, useEffectEvent, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { DriveNode } from '../../lib/api.ts';
+import { ScanIcon, type ScanIconName } from './icons.tsx';
+
+/** Analyse d'un contenu, telle que l'API la rapporte à cet utilisateur. */
+export type ScanInfo = NonNullable<DriveNode['scan']>;
+
+export type MentionLabel =
+  'pending' | 'infected' | 'infectedNoSignature' | 'encrypted' | 'bomb' | 'limits' | 'tooLarge';
+
+/** Pourquoi une action est indisponible (clé de `drive.scan.reason.*`) : toujours dite, jamais générique. */
+export type UnavailableReason =
+  'uploaderOnly' | 'uploaderOnlyAlways' | 'infected' | 'releaseFirst' | 'unscannable';
+export type Availability = { ok: true } | { ok: false; reason: UnavailableReason };
+
+export interface Mention {
+  label: MentionLabel;
+  signature?: string;
+  tone: StatusTone;
+  icon: ScanIconName;
+  /** Libéré par l'utilisateur (`self`) ou par l'administration (`admin`). */
+  released: 'self' | 'admin' | null;
+}
+
+export interface ScanPresentation {
+  mention: Mention | null;
+  download: Availability;
+  /** Le nom ouvre l'éditeur. Un contenu en cours d'analyse l'attend (l'éditeur patiente) ; le serveur tranche. */
+  editor: boolean;
+  /** « Libérer pour moi » est proposé (absent, jamais désactivé, sinon). */
+  canRelease: boolean;
+  /** Un `infected` libéré par l'administration demande une confirmation avant le téléchargement. */
+  confirmDownload: boolean;
+}
+
+const OPEN: ScanPresentation = {
+  mention: null,
+  download: { ok: true },
+  editor: true,
+  canRelease: false,
+  confirmDownload: false,
+};
+
+/** Reflète `scanAccess` (modules/drive/src/domain/scan.ts) : le serveur reste seul juge. */
+export function scanPresentation(scan: ScanInfo | null): ScanPresentation {
+  if (scan === null) return OPEN;
+  const depositorOnly = (reason: UnavailableReason): Availability =>
+    scan.mine ? { ok: true } : { ok: false, reason };
+  switch (scan.status) {
+    case 'clean':
+      return OPEN;
+    case 'pending':
+      return {
+        mention: { label: 'pending', tone: 'neutral', icon: 'hourglass', released: null },
+        download: depositorOnly('uploaderOnly'),
+        editor: true,
+        canRelease: false,
+        confirmDownload: false,
+      };
+    case 'infected': {
+      const mention: Mention = {
+        label: scan.signature === null ? 'infectedNoSignature' : 'infected',
+        tone: 'danger',
+        icon: 'triangle',
+        released: scan.released ? 'admin' : null,
+      };
+      if (scan.signature !== null) mention.signature = scan.signature;
+      const allowed = scan.released && scan.mine;
+      return {
+        mention,
+        download: allowed ? { ok: true } : { ok: false, reason: 'infected' },
+        editor: false,
+        canRelease: false,
+        confirmDownload: allowed,
+      };
+    }
+    case 'unscannable': {
+      if (scan.reason === 'too_large') {
+        return {
+          mention: { label: 'tooLarge', tone: 'neutral', icon: 'minus', released: null },
+          download: depositorOnly('uploaderOnlyAlways'),
+          editor: false,
+          canRelease: false,
+          confirmDownload: false,
+        };
+      }
+      const label: MentionLabel =
+        scan.reason === 'bomb' ? 'bomb' : scan.reason === 'limits' ? 'limits' : 'encrypted';
+      const download: Availability =
+        scan.released && scan.mine
+          ? { ok: true }
+          : { ok: false, reason: scan.mine ? 'releaseFirst' : 'unscannable' };
+      return {
+        mention: scan.released
+          ? { label, tone: 'neutral', icon: 'released', released: 'self' }
+          : { label, tone: 'warning', icon: 'unknown', released: null },
+        download,
+        editor: false,
+        canRelease: !scan.released && scan.mine,
+        confirmDownload: false,
+      };
+    }
+  }
+}
+
+/** Mention d'un état : texte toujours visible, signature en texte brut isolé de la direction du texte. */
+export function ScanMention({ scan, className }: { scan: ScanInfo | null; className?: string }) {
+  const { t } = useTranslation();
+  const mention = scanPresentation(scan).mention;
+  if (mention === null) return null;
+  const note =
+    mention.released === 'self'
+      ? t('drive.scan.released')
+      : mention.released === 'admin'
+        ? t('drive.scan.releasedByAdmin')
+        : null;
+  return (
+    <StatusBadge
+      tone={mention.tone}
+      icon={<ScanIcon name={mention.icon} />}
+      {...(className === undefined ? {} : { className })}
+    >
+      {mention.label === 'infected' ? (
+        <>
+          {t('drive.scan.infectedLead')}{' '}
+          <bdi dir="ltr" className="[overflow-wrap:anywhere]">
+            {mention.signature}
+          </bdi>
+        </>
+      ) : (
+        t(`drive.scan.${mention.label}`)
+      )}
+      {note !== null && ` · ${note}`}
+    </StatusBadge>
+  );
+}
+
+/** Interrogation : toutes les 3 s au début, puis espacée jusqu'à 30 s ; arrêtée après 10 minutes. */
+export const POLL_STOP_MS = 600_000;
+export function nextPollDelay(elapsedMs: number): number | null {
+  if (elapsedMs >= POLL_STOP_MS) return null;
+  return Math.min(30_000, 3_000 * 2 ** Math.floor(elapsedMs / 30_000));
+}
+
+/**
+ * Relève périodiquement tant que `active` : la mention reste après l'arrêt, un rechargement relance. Un seul
+ * minuteur à la fois, aucun si rien n'est en attente.
+ */
+export function useScanPolling(active: boolean, poll: () => void): void {
+  const run = useEffectEvent(poll);
+  useEffect(() => {
+    if (!active) return;
+    const start = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      const delay = nextPollDelay(Date.now() - start);
+      if (delay === null) return;
+      timer = setTimeout(() => {
+        run();
+        schedule();
+      }, delay);
+    };
+    schedule();
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [active]);
+}
+
+export interface ScanMove {
+  name: string;
+  /** Verdict arrivé. */
+  to: ScanInfo;
+}
+
+const lower = (t: TFunction, key: string) => t(key).toLocaleLowerCase();
+
+/** Une seule annonce pour tous les verdicts arrivés entre deux relevés ; rien s'il n'y en a pas. */
+export function announceTransitions(t: TFunction, moves: readonly ScanMove[]): string | null {
+  const [first] = moves;
+  if (first === undefined) return null;
+  if (moves.length === 1) {
+    const { name, to } = first;
+    if (to.status === 'clean') return t('drive.scan.announce.clean', { name });
+    if (to.status === 'infected') return t('drive.scan.announce.infected', { name });
+    const label = scanPresentation(to).mention?.label ?? 'encrypted';
+    return t('drive.scan.announce.unscannable', { name, reason: lower(t, `drive.scan.${label}`) });
+  }
+  const count = (status: ScanInfo['status']) => moves.filter((m) => m.to.status === status).length;
+  const parts = [
+    ['Clean', count('clean')],
+    ['Infected', count('infected')],
+    ['Unscannable', count('unscannable')],
+  ] as const;
+  return t('drive.scan.announce.group', {
+    count: moves.length,
+    parts: parts
+      .filter(([, n]) => n > 0)
+      .map(([key, n]) => t(`drive.scan.announce.group${key}`, { count: n }))
+      .join(', '),
+  });
+}
+
+/**
+ * Annonce (région live polie partagée) les verdicts arrivés pour des contenus vus `pending` au relevé
+ * précédent : jamais au premier chargement, jamais pour une interrogation sans changement. `items` doit être
+ * stable entre deux relevés (mémoïsé).
+ */
+export function useScanAnnouncements(
+  items: readonly { key: string; name: string; scan: ScanInfo | null }[],
+): void {
+  const { t } = useTranslation();
+  const announce = useAnnounce();
+  const seen = useRef<Map<string, ScanInfo['status']> | null>(null);
+  useEffect(() => {
+    const before = seen.current;
+    const now = new Map<string, ScanInfo['status']>();
+    const moves: ScanMove[] = [];
+    for (const { key, name, scan } of items) {
+      if (scan === null) continue;
+      now.set(key, scan.status);
+      const arrived =
+        before?.get(key) === 'pending' &&
+        scan.status !== 'pending' &&
+        // « Trop volumineux » est dit d'emblée, jamais attendu.
+        !(scan.status === 'unscannable' && scan.reason === 'too_large');
+      if (arrived) moves.push({ name, to: scan });
+    }
+    seen.current = now;
+    const message = announceTransitions(t, moves);
+    if (message !== null) announce(message);
+  }, [items, t, announce]);
+}

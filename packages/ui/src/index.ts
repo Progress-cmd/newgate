@@ -15,6 +15,7 @@ export {
   Menu,
   MenuContent,
   MenuItem,
+  type MenuItemProps,
   MenuLabel,
   MenuRadioGroup,
   MenuRadioItem,
@@ -34,5 +35,6 @@ export {
   type TimeGridItem,
   type TimeGridProps,
 } from './time-grid.tsx';
+export { StatusBadge, type StatusBadgeProps, type StatusTone } from './status-badge.tsx';
 export { VisuallyHidden } from './visually-hidden.tsx';
 export { cx } from './class-names.ts';

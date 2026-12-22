@@ -15,6 +15,13 @@ const EDITOR = 'https://office.newgate.localhost';
 const TOKEN = 'jeton-tres-secret';
 const TTL = Date.now() + 8 * 3_600_000;
 const PATH = `/drive/edit/${FILE}`;
+const CLEAN = {
+  status: 'clean',
+  reason: null,
+  signature: null,
+  released: false,
+  mine: true,
+} as const;
 
 const file = (overrides: Partial<DriveNode> = {}) => ({
   nodeId: FILE,
@@ -25,6 +32,7 @@ const file = (overrides: Partial<DriveNode> = {}) => ({
   createdAt: '2026-12-01T09:00:00.000Z',
   updatedAt: '2026-12-08T09:00:00.000Z',
   trashedAt: null,
+  scan: null,
   path: [
     { nodeId: ROOT, name: '' },
     { nodeId: FOLDER, name: 'Projets' },
@@ -178,6 +186,7 @@ describe('editor page', () => {
         sizeBytes: 3000,
         authorId: 'a',
         authorName: 'Alice',
+        scan: CLEAN,
         at: '2026-12-08T09:00:00.000Z',
       },
       {
@@ -185,6 +194,7 @@ describe('editor page', () => {
         sizeBytes: 2000,
         authorId: 'a',
         authorName: 'Alice',
+        scan: CLEAN,
         at: '2026-12-02T09:00:00.000Z',
       },
     ];
@@ -733,5 +743,115 @@ describe('unsaved work', () => {
     const { user } = await refused();
     await user.click(screen.getByRole('button', { name: t.copy }));
     expect(screen.getByRole('status').textContent).toBe(t.copyPreparing);
+  });
+});
+
+describe('editor page: file still being scanned (D-90)', () => {
+  const pendingScan = { ...CLEAN, status: 'pending' as const };
+  const pendingFile = (scan: DriveNode['scan'] = pendingScan) => file({ scan });
+  const opened = {
+    action: `${EDITOR}/browser/abc/cool.html?WOPISrc=http%3A%2F%2Fcore%2Fwopi%2Ffiles%2F${FILE}`,
+    accessToken: TOKEN,
+    accessTokenTtl: TTL,
+  };
+
+  /** Le serveur refuse tant que l'analyse court, puis ouvre. */
+  function waiting(verdict: () => DriveNode['scan'], overrides: Partial<ApiClient> = {}) {
+    const open = vi.fn(() =>
+      verdict()?.status === 'pending'
+        ? Promise.reject(new ApiError(409, '/problems/scan-pending'))
+        : Promise.resolve(opened),
+    );
+    const view = openPage({
+      openDriveEditor: open,
+      getDriveNode: vi.fn((id: string) =>
+        Promise.resolve(id === FILE ? pendingFile(verdict()) : folder),
+      ),
+      ...overrides,
+    });
+    return { ...view, open };
+  }
+
+  it('waits in a status region, with the file name focused, then opens by itself and announces it', async () => {
+    fakeTimers();
+    let scan: DriveNode['scan'] = pendingScan;
+    const { open } = waiting(() => scan);
+    expect(await screen.findByText(fr.drive.scan.waitEditor)).toBeTruthy();
+    const heading = screen.getByRole('heading', { level: 1, name: 'rapport.docx' });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+    scan = CLEAN;
+    await act(() => vi.advanceTimersByTimeAsync(3_100));
+    await editorFrame();
+    expect(open.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(document.querySelector('[aria-live="polite"]')?.textContent).toBe(
+      '« rapport.docx » : analyse terminée, ouverture.',
+    );
+  });
+
+  it('says the scan takes longer after 60 s, and offers to wait or go back', async () => {
+    fakeTimers();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    waiting(() => pendingScan);
+    await screen.findByText(fr.drive.scan.waitEditor);
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(await screen.findByText(fr.drive.scan.waitLong)).toBeTruthy();
+    expect(screen.queryByText(fr.drive.scan.waitEditor)).toBeNull();
+    const back = screen.getByRole('link', { name: fr.drive.scan.backToFiles });
+    expect(back.getAttribute('href')).toBe(`/drive/${FOLDER}`);
+    await user.click(screen.getByRole('button', { name: fr.drive.scan.keepWaiting }));
+    expect(await screen.findByText(fr.drive.scan.waitEditor)).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(await screen.findByText(fr.drive.scan.waitLong)).toBeTruthy();
+  });
+
+  it.each([
+    [
+      'infected',
+      { ...CLEAN, status: 'infected' as const, signature: 'S' },
+      fr.drive.scan.blockedInfected,
+    ],
+    [
+      'unscannable',
+      { ...CLEAN, status: 'unscannable' as const, reason: 'encrypted' as const },
+      fr.drive.scan.blockedUnscannable,
+    ],
+  ])(
+    'shows a clear refusal when the verdict is %s, with no editor',
+    async (_name, verdict, text) => {
+      fakeTimers();
+      let scan: DriveNode['scan'] = pendingScan;
+      waiting(() => scan);
+      await screen.findByText(fr.drive.scan.waitEditor);
+      scan = verdict;
+      await act(() => vi.advanceTimersByTimeAsync(3_100));
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toContain(text);
+      expect(document.querySelector('iframe')).toBeNull();
+      expect(screen.getByRole('link', { name: fr.drive.scan.backToFiles })).toBeTruthy();
+      expect(await axeViolations()).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['/problems/file-infected', fr.drive.scan.blockedInfected],
+    ['/problems/file-unscannable', fr.drive.scan.blockedUnscannable],
+  ])('shows a refusal %s straight away', async (type, text) => {
+    openPage({ openDriveEditor: vi.fn(() => Promise.reject(new ApiError(409, type))) });
+    expect((await screen.findByRole('alert')).textContent).toContain(text);
+    expect(screen.getByRole('link', { name: fr.drive.scan.backToFiles })).toBeTruthy();
+  });
+
+  it('stops asking after 10 minutes, without changing the message', async () => {
+    fakeTimers();
+    const { api } = waiting(() => pendingScan);
+    await screen.findByText(fr.drive.scan.waitEditor);
+    await act(() => vi.advanceTimersByTimeAsync(601_000));
+    const calls = vi.mocked(api.getDriveNode).mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(vi.mocked(api.getDriveNode).mock.calls.length).toBe(calls);
   });
 });

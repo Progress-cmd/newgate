@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import pg from 'pg';
+import { ensureAdminSchema } from './data-migrations.ts';
 import { moduleSchema } from './identifiers.ts';
 import { databaseInvariantViolations } from './invariants.ts';
 import { lintMigration, MigrationLintError } from './migration-lint.ts';
+import { applyScanGrants } from './scan-grants.ts';
 
 const { escapeIdentifier } = pg;
 const MIGRATION_FILE = /^\d{4}_[a-z0-9_]+\.sql$/;
@@ -81,8 +83,7 @@ export async function migrateModule(
         );
       }
       // L'historique vit dans un schéma réservé à l'administration : aucun rôle de module n'y a accès.
-      await client.query('create schema if not exists newgate_admin');
-      await client.query('revoke all on schema newgate_admin from public');
+      await ensureAdminSchema(client);
       await client.query(
         `create table if not exists newgate_admin.migrations (
            module text not null,
@@ -119,6 +120,15 @@ export async function migrateModule(
       });
       if (ran) applied.push(file);
     }
+    // Droits du rôle d'analyse (D-89), après toutes les migrations : une migration ne peut pas les accorder.
+    // À chaque appel, pour qu'un rôle créé après coup les reçoive aussi.
+    await inTransaction(client, async () => {
+      await client.query(LOCK, lockArgs);
+      await applyScanGrants(client, opts.module);
+      const violations = await databaseInvariantViolations(client);
+      if (violations.length > 0)
+        throw new MigrationInvariantError("(droits d'analyse)", violations);
+    });
     return { applied };
   } finally {
     client.release();

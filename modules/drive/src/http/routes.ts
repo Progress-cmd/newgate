@@ -27,6 +27,14 @@ import {
   type TransferGate,
 } from './transfers.ts';
 
+const scan = z.object({
+  status: z.enum(['pending', 'clean', 'infected', 'unscannable']),
+  reason: z.enum(['encrypted', 'bomb', 'limits', 'too_large']).nullable(),
+  signature: z.string().nullable(),
+  released: z.boolean(),
+  /** L'acteur est le déposant de ce contenu (D-90) : il décide de ce que l'interface propose. */
+  mine: z.boolean(),
+});
 const node = z.object({
   nodeId: z.uuid(),
   kind: z.enum(['root', 'folder', 'file']),
@@ -36,6 +44,8 @@ const node = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   trashedAt: z.string().nullable(),
+  /** Analyse du contenu courant d'un fichier ; nul pour un dossier. */
+  scan: scan.nullable(),
 });
 const nodeWithPath = node.extend({
   path: z.array(z.object({ nodeId: z.uuid(), name: z.string() })),
@@ -55,6 +65,7 @@ const version = z.object({
   authorId: z.uuid(),
   authorName: z.string(),
   at: z.string(),
+  scan,
 });
 const downloadLink = z.object({ url: z.string(), expiresAt: z.string() });
 const uploadParams = z.object({ uploadId: z.uuid() });
@@ -69,6 +80,8 @@ export interface DriveLimits {
   ensureFoldersPerMinute: number;
   /** Ouvertures dans l'éditeur par utilisateur et par minute : chacune laisse un jeton de 8 h (D-86). */
   editsPerMinute: number;
+  /** Libérations de contenu par utilisateur et par minute (D-90) : confirmées, rares, journalisées. */
+  releasesPerMinute: number;
   /** Transferts de contenu simultanés sur l'instance (503 au-delà). */
   transfersGlobal: number;
   /** Transferts de contenu simultanés par utilisateur, ou par IP pour les tickets (429 au-delà). */
@@ -82,6 +95,7 @@ export const DEFAULT_DRIVE_LIMITS: DriveLimits = {
   ticketsPerMinute: 300,
   ensureFoldersPerMinute: 60,
   editsPerMinute: 60,
+  releasesPerMinute: 30,
   transfersGlobal: 64,
   transfersPerUser: 8,
   minimumRate: { bytes: 64 * 1024, windowMs: 60_000 },
@@ -512,6 +526,35 @@ export function registerDriveRoutes(
           ...(lockedUntil === undefined ? {} : { lockedUntil }),
         };
       });
+    },
+  );
+
+  api.post(
+    '/drive/nodes/:nodeId/release',
+    {
+      preHandler: perUser('drive-release', limits.releasesPerMinute),
+      schema: {
+        tags,
+        operationId: 'releaseDriveContent',
+        summary:
+          'Libérer un contenu inanalysable (archive chiffrée ou piégée, limites atteintes) : il se télécharge ensuite, par son déposant seul',
+        params: nodeParams,
+        body: z.object({ versionId: z.uuid().optional() }).strict().nullish(),
+        response: { 200: node },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      const versionId = request.body?.versionId;
+      const { node: released, blobId } = await run(() =>
+        drive.release(t, a, request.params.nodeId, versionId),
+      );
+      // Identifiants seulement : ni nom de fichier ni signature (D-90).
+      request.log.info(
+        { tenantId: t, userId: a.userId, nodeId: released.nodeId, blobId },
+        'contenu libéré',
+      );
+      return released;
     },
   );
 

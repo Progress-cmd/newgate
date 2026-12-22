@@ -25,6 +25,7 @@ function fakeDrive(editor = false) {
       createdAt: NOW,
       updatedAt: NOW,
       trashedAt: null,
+      scan: null,
     };
     nodes.set(node.nodeId, node);
     return node;

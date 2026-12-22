@@ -79,7 +79,7 @@ function parse(args: readonly string[]): Parsed {
 }
 
 /** Modules visés et URL de leur relais ; une variable absente ou mal formée est nommée (ConfigError). */
-function relayUrlsOf(
+export function relayUrlsOf(
   module: string | undefined,
   env: Record<string, string | undefined>,
 ): Record<string, string> {

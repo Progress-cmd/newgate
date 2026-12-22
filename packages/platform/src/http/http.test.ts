@@ -89,6 +89,23 @@ async function build(): Promise<AnyFastifyInstance> {
       typed.get('/problem', { config: { public: true } }, () => {
         throw new ProblemError({ status: 409, slug: 'conflict-x', title: 'Conflit', detail: 'd' });
       });
+      typed.get('/extended', { config: { public: true } }, () => {
+        throw new ProblemError({
+          status: 409,
+          slug: 'with-extension',
+          title: 'Titre',
+          detail: 'texte humain',
+          extensions: {
+            reason: 'encrypted',
+            type: 'pirate',
+            title: 'pirate',
+            status: '1',
+            detail: 'pirate',
+            instance: 'pirate',
+            requestId: 'pirate',
+          },
+        });
+      });
       done();
     },
     { prefix: '/api/v1' },
@@ -116,6 +133,14 @@ describe('registerProblemHandling', () => {
     const res = await (await build()).inject({ url: '/api/v1/problem' });
     const body = expectProblem(res, 409, 'conflict-x');
     expect(body).toMatchObject({ title: 'Conflit', detail: 'd' });
+  });
+
+  it('serializes extension members at the top level, without overriding the standard ones', async () => {
+    const res = await (await build()).inject({ url: '/api/v1/extended' });
+    const body = expectProblem(res, 409, 'with-extension');
+    expect(body).toMatchObject({ reason: 'encrypted', title: 'Titre', detail: 'texte humain' });
+    expect(body).not.toHaveProperty('instance');
+    expect(res.body).not.toContain('pirate');
   });
 
   it('validation errors list path and code only', async () => {

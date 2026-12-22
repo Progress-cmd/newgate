@@ -1,6 +1,6 @@
 import { ConfigError } from '@newgate/platform';
 import { describe, expect, it } from 'vitest';
-import { loadWorkerConfig } from './config.ts';
+import { loadWorkerConfig, SCAN_REQUIRED } from './config.ts';
 
 const S3 = {
   NEWGATE_S3_ENDPOINT: 'http://seaweedfs:8333',
@@ -52,6 +52,7 @@ describe('loadWorkerConfig', () => {
         accessKeyId: 'newgate',
         secretAccessKey: 'dev-s3-secret',
       },
+      scan: null,
       pollMs: 1000,
       logLevel: 'info',
     });
@@ -98,5 +99,100 @@ describe('loadWorkerConfig', () => {
         NEWGATE_RELAY_DATABASE_URL_IDENTITY: 'postgres://ngr_identity:p@db/newgate',
       }).modules,
     ).toEqual(['identity']);
+  });
+
+  describe('analysis of the contents (D-89)', () => {
+    const base = {
+      NEWGATE_MODULES: 'drive',
+      NEWGATE_RELAY_DATABASE_URL_DRIVE: 'postgres://ngr_drive:p@db/newgate',
+      ...S3,
+    };
+    const scanEnv = {
+      NEWGATE_WORKER_DATABASE_URL_DRIVE: 'postgres://ngw_drive:p@db/newgate',
+      NEWGATE_CLAMD_URL: 'tcp://clamd:3310',
+    };
+
+    it('reads the scan role URL, the clamd address and the 1 GiB default', () => {
+      expect(loadWorkerConfig({ ...base, ...scanEnv }).scan).toEqual({
+        databaseUrl: 'postgres://ngw_drive:p@db/newgate',
+        clamdUrl: 'tcp://clamd:3310',
+        maxBytes: 1024 ** 3,
+      });
+    });
+
+    it('reads NEWGATE_SCAN_MAX_BYTES, never above the StreamMaxLength of clamd (1 GiB)', () => {
+      expect(
+        loadWorkerConfig({ ...base, ...scanEnv, NEWGATE_SCAN_MAX_BYTES: '5000' }).scan?.maxBytes,
+      ).toBe(5000);
+      for (const bad of [String(1024 ** 3 + 1), '0', '-1', 'abc']) {
+        expect(() =>
+          loadWorkerConfig({ ...base, ...scanEnv, NEWGATE_SCAN_MAX_BYTES: bad }),
+        ).toThrow(ConfigError);
+      }
+    });
+
+    it('is off without any of the two variables (contents stay pending, never clean)', () => {
+      expect(loadWorkerConfig(base).scan).toBeNull();
+    });
+
+    it.each([
+      ['NEWGATE_CLAMD_URL', 'NEWGATE_WORKER_DATABASE_URL_DRIVE'],
+      ['NEWGATE_WORKER_DATABASE_URL_DRIVE', 'NEWGATE_CLAMD_URL'],
+    ])(
+      'one variable without the other (%s alone) is refused, naming the missing one',
+      (kept, missing) => {
+        try {
+          loadWorkerConfig({ ...base, [kept]: scanEnv[kept as keyof typeof scanEnv] });
+          throw new Error('ConfigError attendue');
+        } catch (error) {
+          expect(error).toBeInstanceOf(ConfigError);
+          expect((error as ConfigError).issues.map((i) => i.key)).toEqual([missing]);
+        }
+      },
+    );
+
+    it('refuses a malformed clamd address or role URL, without quoting them', () => {
+      for (const env of [
+        { ...scanEnv, NEWGATE_CLAMD_URL: 'http://clamd:3310' },
+        { ...scanEnv, NEWGATE_CLAMD_URL: 'clamd' },
+        { ...scanEnv, NEWGATE_WORKER_DATABASE_URL_DRIVE: 'mysql://x' },
+      ]) {
+        try {
+          loadWorkerConfig({ ...base, ...env });
+          throw new Error('ConfigError attendue');
+        } catch (error) {
+          expect(error).toBeInstanceOf(ConfigError);
+          expect(JSON.stringify((error as ConfigError).issues)).not.toContain('clamd:3310');
+        }
+      }
+    });
+
+    it('is not read without drive', () => {
+      expect(
+        loadWorkerConfig({
+          NEWGATE_MODULES: 'identity',
+          NEWGATE_RELAY_DATABASE_URL_IDENTITY: 'postgres://ngr_identity:p@db/newgate',
+          ...scanEnv,
+        }).scan,
+      ).toBeNull();
+    });
+
+    it('when required, refuses to start without the clamd address or the role URL, naming the variable', () => {
+      try {
+        loadWorkerConfig(base, { requireScan: true });
+        throw new Error('ConfigError attendue');
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConfigError);
+        expect((error as ConfigError).issues.map((i) => i.key).sort()).toEqual([
+          'NEWGATE_CLAMD_URL',
+          'NEWGATE_WORKER_DATABASE_URL_DRIVE',
+        ]);
+      }
+      expect(loadWorkerConfig({ ...base, ...scanEnv }, { requireScan: true }).scan).not.toBeNull();
+    });
+
+    it('is not required in this version: the instances get clamd with the next change (task 11)', () => {
+      expect(SCAN_REQUIRED).toBe(false);
+    });
   });
 });

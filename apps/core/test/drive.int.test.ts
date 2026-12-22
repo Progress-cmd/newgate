@@ -222,6 +222,7 @@ function routes(f: Awaited<ReturnType<typeof aliceFixtures>>): Route[] {
     ['GET', `/drive/nodes/${f.file}/versions`],
     ['POST', `/drive/nodes/${f.file}/versions/${f.version}/download`],
     ['POST', `/drive/nodes/${f.file}/versions/${f.version}/restore`],
+    ['POST', `/drive/nodes/${f.file}/release`, {}],
   ];
 }
 
@@ -313,6 +314,200 @@ describe('drive routes: versions', () => {
       const { res, json } = await call(alice, 'POST', `${url}/${action}`);
       expect([res.statusCode, json.type]).toEqual([404, '/problems/not-found']);
     }
+  });
+});
+
+describe('drive routes: analysis status (D-90)', () => {
+  const INFECTED = ['infected', null, 'Test.Signature'] as const;
+
+  /** Un fichier d'Alice dont le contenu porte ce verdict, posé comme le ferait le gestionnaire d'analyse. */
+  async function withVerdict(
+    verdict: readonly [string, string | null, string | null] | 'clean' | 'pending',
+    who: Who = alice,
+  ) {
+    const root = await rootOf(who);
+    const name = `${newId()}.bin`;
+    const up = await uploadVia(who, root, name, Buffer.from('contenu'));
+    const nodeId = up.json.nodeId as string;
+    const [status, reason, signature] =
+      typeof verdict === 'string' ? [verdict, null, null] : verdict;
+    const blob = (
+      await mdb.env.superuser.query<{ blob_id: string }>(
+        `update drive.blobs set scan_status = $2, scan_reason = $3, scan_signature = $4,
+                scanned_seq = case when $2 = 'pending' then null else scan_seq end
+          where blob_id = (select blob_id from drive.nodes where node_id = $1)
+         returning blob_id::text`,
+        [nodeId, status, reason, signature],
+      )
+    ).rows[0]?.blob_id;
+    return { nodeId, name, blobId: blob ?? '' };
+  }
+
+  const problem = (r: { res: { statusCode: number }; json: Record<string, unknown> }) => [
+    r.res.statusCode,
+    r.json.type,
+    r.json.reason,
+  ];
+
+  it('shows the analysis of a file, and nothing for a folder', async () => {
+    const root = await rootOf(alice);
+    const file = await withVerdict('clean');
+    const got = await ok(alice, 'GET', `/drive/nodes/${file.nodeId}`);
+    expect(got.scan).toEqual({
+      status: 'clean',
+      reason: null,
+      signature: null,
+      released: false,
+      mine: true,
+    });
+    expect((await ok(alice, 'GET', `/drive/nodes/${root}`)).scan).toBeNull();
+    const page = (await ok(alice, 'GET', `/drive/nodes/${root}/children?limit=200`)) as {
+      items: { nodeId: string; scan: unknown }[];
+    };
+    expect(page.items.find((n) => n.nodeId === file.nodeId)?.scan).toMatchObject({
+      status: 'clean',
+    });
+  });
+
+  it('answers 409 file-infected and file-unscannable (with its reason) when issuing a ticket', async () => {
+    const infected = await withVerdict(INFECTED);
+    expect(problem(await call(alice, 'POST', `/drive/nodes/${infected.nodeId}/download`))).toEqual([
+      409,
+      '/problems/file-infected',
+      undefined,
+    ]);
+    const locked = await withVerdict(['unscannable', 'encrypted', null]);
+    expect(problem(await call(alice, 'POST', `/drive/nodes/${locked.nodeId}/download`))).toEqual([
+      409,
+      '/problems/file-unscannable',
+      'encrypted',
+    ]);
+    const body = (await call(alice, 'POST', `/drive/nodes/${locked.nodeId}/download`)).json;
+    expect(body).not.toHaveProperty('detail');
+    const big = await withVerdict(['unscannable', 'too_large', null]);
+    expect((await call(alice, 'POST', `/drive/nodes/${big.nodeId}/download`)).res.statusCode).toBe(
+      200,
+    );
+  });
+
+  it('answers 404 to a ticket issued on a clean content that a rescan then found infected', async () => {
+    const file = await withVerdict('clean');
+    const { url } = (await ok(alice, 'POST', `/drive/nodes/${file.nodeId}/download`)) as {
+      url: string;
+    };
+    expect((await app.inject({ method: 'GET', url })).statusCode).toBe(200);
+    await mdb.env.superuser.query(
+      `update drive.blobs set scan_status = 'infected', scan_signature = 'Test.Signature',
+              scanned_seq = scan_seq where blob_id = $1`,
+      [file.blobId],
+    );
+    const refused = await app.inject({ method: 'GET', url });
+    expect([refused.statusCode, (JSON.parse(refused.body) as { type: string }).type]).toEqual([
+      404,
+      '/problems/not-found',
+    ]);
+  });
+
+  it('refuses the infected version of a file, and restores a clean one', async () => {
+    const f = await aliceFixtures();
+    const [version] = (
+      await mdb.env.superuser.query<{ blob_id: string }>(
+        'select blob_id::text from drive.versions where version_id = $1',
+        [f.version],
+      )
+    ).rows;
+    const base = `/drive/nodes/${f.file}/versions/${f.version}`;
+    await mdb.env.superuser.query(
+      `update drive.blobs set scan_status = 'infected', scan_signature = 'Test.Signature',
+              scanned_seq = scan_seq where blob_id = $1`,
+      [version?.blob_id],
+    );
+    for (const action of ['download', 'restore']) {
+      expect(problem(await call(alice, 'POST', `${base}/${action}`))[1]).toBe(
+        '/problems/file-infected',
+      );
+    }
+    const list = (await ok(alice, 'GET', `/drive/nodes/${f.file}/versions`)) as {
+      items: { versionId: string | null; scan: { status: string } }[];
+    };
+    expect(list.items.map((v) => v.scan.status)).toEqual(['pending', 'infected']);
+    await mdb.env.superuser.query(
+      `update drive.blobs set scan_status = 'clean', scan_signature = null where blob_id = $1`,
+      [version?.blob_id],
+    );
+    expect(await ok(alice, 'POST', `${base}/restore`)).toMatchObject({
+      sizeBytes: 6,
+      scan: { status: 'clean' },
+    });
+  });
+
+  describe('release', () => {
+    it('lets the depositor release an unscannable content, then download it', async () => {
+      const file = await withVerdict(['unscannable', 'bomb', null]);
+      const url = `/drive/nodes/${file.nodeId}/release`;
+      const released = await call(alice, 'POST', url, { json: {} });
+      expect(released.res.statusCode).toBe(200);
+      expect(released.json).toMatchObject({
+        nodeId: file.nodeId,
+        scan: { status: 'unscannable', reason: 'bomb', released: true },
+      });
+      expect(
+        (await call(alice, 'POST', `/drive/nodes/${file.nodeId}/download`)).res.statusCode,
+      ).toBe(200);
+      // Idempotent.
+      expect((await call(alice, 'POST', url, { json: {} })).res.statusCode).toBe(200);
+    });
+
+    it('accepts a release without any body, as the web app sends it', async () => {
+      const file = await withVerdict(['unscannable', 'encrypted', 'Heuristics.Encrypted.Zip']);
+      const released = await call(alice, 'POST', `/drive/nodes/${file.nodeId}/release`);
+      expect(released.res.statusCode).toBe(200);
+      expect(released.json).toMatchObject({ scan: { released: true } });
+    });
+
+    it('logs the tenant, user, node and content, never the name of the file', async () => {
+      const file = await withVerdict(['unscannable', 'limits', null]);
+      logLines.length = 0;
+      await ok(alice, 'POST', `/drive/nodes/${file.nodeId}/release`, {});
+      const line = logLines
+        .map((l) => JSON.parse(l) as Record<string, unknown>)
+        .find((l) => l.msg === 'contenu libéré');
+      expect(line).toMatchObject({
+        tenantId: alice.tenant,
+        nodeId: file.nodeId,
+        blobId: file.blobId,
+      });
+      expect(typeof line?.userId).toBe('string');
+      expect(logLines.join('\n')).not.toContain(file.name);
+    });
+
+    it('answers 409 not-releasable for an infected, a clean and a pending content', async () => {
+      for (const verdict of [INFECTED, 'clean', 'pending'] as const) {
+        const file = await withVerdict(verdict);
+        expect(
+          problem(await call(alice, 'POST', `/drive/nodes/${file.nodeId}/release`, { json: {} })),
+        ).toEqual([409, '/problems/not-releasable', undefined]);
+      }
+    });
+
+    it('answers the 404 of an unknown id for another file, version or user', async () => {
+      const file = await withVerdict(['unscannable', 'encrypted', null]);
+      const other = await withVerdict(['unscannable', 'encrypted', null]);
+      const unknown = await call(alice, 'POST', `/drive/nodes/${newId()}/release`, { json: {} });
+      expect(problem(unknown)).toEqual([404, '/problems/not-found', undefined]);
+      for (const who of [bob, carol]) {
+        const r = await call(who, 'POST', `/drive/nodes/${file.nodeId}/release`, { json: {} });
+        expect(problem(r)).toEqual(problem(unknown));
+      }
+      const foreign = await call(alice, 'POST', `/drive/nodes/${file.nodeId}/release`, {
+        json: { versionId: newId() },
+      });
+      expect(problem(foreign)).toEqual(problem(unknown));
+      expect(
+        (await call(alice, 'POST', `/drive/nodes/${other.nodeId}/release`, { json: { extra: 1 } }))
+          .res.statusCode,
+      ).toBe(400);
+    });
   });
 });
 
@@ -520,6 +715,7 @@ describe('drive routes: limits (D-51)', () => {
           uploadsPerMinute: 3,
           ticketsPerMinute: 2,
           ensureFoldersPerMinute: 2,
+          releasesPerMinute: 2,
           transfersGlobal: 3,
           transfersPerUser: 2,
         },
@@ -604,6 +800,19 @@ describe('drive routes: limits (D-51)', () => {
     expect((await issue()).res.statusCode).toBe(200);
     expect((await issue()).res.statusCode).toBe(200);
     expect((await issue()).res.statusCode).toBe(429);
+  });
+
+  it('limits releases per user', async () => {
+    const gil = fresh();
+    const root = (await on(gil, 'GET', '/drive/root')).json.nodeId as string;
+    const file = await uploadVia(gil, root, 'r.bin', Buffer.from('r'));
+    const release = () => on(gil, 'POST', `/drive/nodes/${file.json.nodeId as string}/release`, {});
+    // Refusals (not releasable) count too: the limit is on the route, not on the outcome.
+    expect((await release()).res.statusCode).toBe(409);
+    expect((await release()).res.statusCode).toBe(409);
+    const third = await release();
+    expect([third.res.statusCode, third.json.type]).toEqual([429, '/problems/rate-limited']);
+    expect((await on(fresh(), 'GET', '/drive/root')).res.statusCode).toBe(200);
   });
 
   it('bounds concurrent transfers per user (429) and on the instance (503)', async () => {

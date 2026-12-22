@@ -119,7 +119,9 @@ describe('emptying the trash', () => {
     await f.drive.trash(t, actor, file.nodeId);
     await f.drive.emptyTrash(t, actor);
     expect(DISCARD_DELAY_SECONDS).toBe(172_800);
-    const claimed = (await relay.claim(500, 30)).filter((e) => e.tenantId === t);
+    const claimed = (await relay.claim(500, 30)).filter(
+      (e) => e.tenantId === t && e.type === BLOBS_DISCARDED,
+    );
     expect(claimed).toEqual([]);
     await drainDiscards();
   });

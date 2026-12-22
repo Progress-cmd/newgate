@@ -1,4 +1,5 @@
 // Erreurs du module drive. Chacune correspond à un type de problème RFC 9457 (tâche 6).
+import type { ScanReason, ScanRefusal } from './scan.ts';
 import { MAX_DEPTH } from './tree.ts';
 
 /** Élément inexistant, d'un autre tenant, sans droit, ou masqué par la corbeille : même refus (D-43). */
@@ -121,5 +122,29 @@ export class RevocationIncompleteError extends Error {
     this.name = 'RevocationIncompleteError';
     this.remaining = remaining;
     this.revoked = revoked;
+  }
+}
+
+/**
+ * Le statut d'analyse du contenu interdit cet usage (D-90). `reason` : raison d'un contenu inanalysable. Ne dit
+ * jamais ni nom de fichier ni nom de signature.
+ */
+export class ScanBlockedError extends Error {
+  readonly refusal: ScanRefusal;
+  readonly reason: ScanReason | null;
+
+  constructor(refusal: ScanRefusal, reason: ScanReason | null) {
+    super(`Contenu refusé par son statut d'analyse (${refusal})`);
+    this.name = 'ScanBlockedError';
+    this.refusal = refusal;
+    this.reason = reason;
+  }
+}
+
+/** Ce contenu n'a rien à libérer : sain, en attente, trop gros pour l'analyse ou infecté (libération par l'administration). */
+export class NotReleasableError extends Error {
+  constructor() {
+    super('Ce contenu ne peut pas être libéré');
+    this.name = 'NotReleasableError';
   }
 }

@@ -9,7 +9,9 @@ import {
   NameTakenError,
   NotEditableError,
   NotFoundError,
+  NotReleasableError,
   QuotaExceededError,
+  ScanBlockedError,
   TooManyUploadsError,
   UploadNotPendingError,
   UploadSizeMismatchError,
@@ -47,6 +49,25 @@ export function toProblem(error: unknown): unknown {
   }
   if (error instanceof NotEditableError) {
     return problem(422, 'not-editable', 'Fichier non modifiable dans l’éditeur');
+  }
+  if (error instanceof ScanBlockedError) {
+    switch (error.refusal) {
+      case 'file-infected':
+        return problem(409, 'file-infected', 'Fichier infecté');
+      case 'file-unscannable':
+        // Seule la raison (liste fermée) est exposée, en membre d'extension (D-90).
+        return new ProblemError({
+          status: 409,
+          slug: 'file-unscannable',
+          title: 'Fichier impossible à analyser',
+          ...(error.reason === null ? {} : { extensions: { reason: error.reason } }),
+        });
+      default:
+        return problem(409, 'scan-pending', 'Analyse en cours');
+    }
+  }
+  if (error instanceof NotReleasableError) {
+    return problem(409, 'not-releasable', 'Contenu non libérable');
   }
   if (error instanceof OfficeDiscoveryError) {
     return problem(503, 'unavailable', 'Éditeur injoignable');

@@ -14,7 +14,7 @@ import {
   VisuallyHidden,
 } from '@newgate/ui';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, DOCUMENT_KINDS, type DocumentKind, type DriveNode } from '../../lib/api.ts';
 import type { AuthUser } from '../../lib/auth.ts';
@@ -29,6 +29,7 @@ import { isEditable } from './editable.ts';
 import { KindIcon } from './icons.tsx';
 import { MoveDialog } from './move-dialog.tsx';
 import { NameDialog } from './name-dialog.tsx';
+import { InfectedDownloadDialog, ReleaseDialog } from './release-dialog.tsx';
 import {
   flatten,
   useDriveChildren,
@@ -36,6 +37,12 @@ import {
   useDriveUsage,
   useRefreshDrive,
 } from './queries.ts';
+import {
+  ScanMention,
+  scanPresentation,
+  useScanAnnouncements,
+  useScanPolling,
+} from './scan-status.tsx';
 import { startDownload } from './start-download.ts';
 import { UploadsPanel } from './uploads-panel.tsx';
 import { VersionsDialog } from './versions-dialog.tsx';
@@ -46,6 +53,8 @@ type DialogState =
   | { kind: 'rename'; node: DriveNode }
   | { kind: 'move'; node: DriveNode }
   | { kind: 'versions'; node: DriveNode }
+  | { kind: 'release'; node: DriveNode }
+  | { kind: 'infected-download'; node: DriveNode }
   | null;
 
 const supportsFolders = () => 'webkitdirectory' in document.createElement('input');
@@ -78,6 +87,16 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
   const [folderUpload] = useState(supportsFolders);
 
   const rows = flatten(children.data?.pages);
+  // Interrogation tant qu'une ligne attend son verdict, et annonce des verdicts arrivés (D-90).
+  useScanPolling(
+    rows.some((n) => n.scan?.status === 'pending'),
+    () => void children.refetch(),
+  );
+  const scanned = useMemo(
+    () => flatten(children.data?.pages).map((n) => ({ key: n.nodeId, name: n.name, scan: n.scan })),
+    [children.data],
+  );
+  useScanAnnouncements(scanned);
   const name = (n: { name: string }) => (n.name === '' ? t('drive.root') : n.name);
   const title = folder.data === undefined ? t('drive.title') : name(folder.data);
 
@@ -147,6 +166,8 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
       await action();
     } catch (caught) {
       setActionError(caught);
+      // Un refus d'état (409) : la ligne a pu changer entre l'affichage et le clic, la relire.
+      if (caught instanceof ApiError && caught.status === 409) await refresh();
     }
   };
 
@@ -363,100 +384,133 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
                   header: <VisuallyHidden>{t('drive.columns.actions')}</VisuallyHidden>,
                 },
               ]}
-              rows={rows.map((node) => ({
-                id: node.nodeId,
-                cells: [
-                  <Fragment key="name">
-                    <span className="flex items-center gap-2">
-                      <KindIcon kind={node.kind} />
-                      {node.kind === 'folder' ? (
-                        <Link
-                          to="/drive/$folderId"
-                          params={{ folderId: node.nodeId }}
-                          className="text-accent underline-offset-4 hover:underline"
-                        >
-                          {node.name}
-                        </Link>
-                      ) : editor && isEditable(node) ? (
-                        <Link
-                          to="/drive/edit/$fileId"
-                          params={{ fileId: node.nodeId }}
-                          className="text-accent underline-offset-4 hover:underline"
-                        >
-                          {node.name}
-                        </Link>
-                      ) : (
-                        <span>{node.name}</span>
-                      )}
-                      <VisuallyHidden>
-                        , {t(node.kind === 'folder' ? 'drive.kind.folder' : 'drive.kind.file')}
-                      </VisuallyHidden>
-                    </span>
-                    {/* Colonne de date masquée sur petit écran : la date passe sous le nom. */}
-                    <time
-                      dateTime={node.updatedAt}
-                      className="ms-6 block text-sm text-muted sm:hidden"
-                    >
-                      {t('drive.modifiedAt', { date: formatDate(node.updatedAt, i18n.language) })}
-                    </time>
-                  </Fragment>,
-                  node.kind === 'file' ? (
-                    formatBytes(node.sizeBytes, i18n.language)
-                  ) : (
-                    <span key="size">
-                      <span aria-hidden="true">—</span>
-                      <VisuallyHidden>{t('drive.noSize')}</VisuallyHidden>
-                    </span>
-                  ),
-                  <time key="date" dateTime={node.updatedAt}>
-                    {formatDate(node.updatedAt, i18n.language)}
-                  </time>,
-                  <Menu key="actions">
-                    <MenuTrigger
-                      data-actions-for={node.nodeId}
-                      className="min-h-8 min-w-8 justify-center"
-                    >
-                      <span aria-hidden="true">⋯</span>
-                      <VisuallyHidden>{t('drive.actionsFor', { name: node.name })}</VisuallyHidden>
-                    </MenuTrigger>
-                    <MenuContent
-                      onCloseAutoFocus={(e) => {
-                        e.preventDefault();
-                      }}
-                    >
-                      {node.kind === 'file' && (
-                        <>
-                          <MenuItem onSelect={() => void download(node)}>
-                            {t('drive.download')}
-                          </MenuItem>
-                          <MenuItem
-                            onSelect={() => {
-                              setDialog({ kind: 'versions', node });
-                            }}
+              rows={rows.map((node) => {
+                const scanned = scanPresentation(node.scan);
+                return {
+                  id: node.nodeId,
+                  cells: [
+                    <Fragment key="name">
+                      <span className="flex items-center gap-2">
+                        <KindIcon kind={node.kind} />
+                        {node.kind === 'folder' ? (
+                          <Link
+                            to="/drive/$folderId"
+                            params={{ folderId: node.nodeId }}
+                            className="text-accent underline-offset-4 hover:underline"
                           >
-                            {t('drive.versions.open')}
-                          </MenuItem>
-                        </>
+                            {node.name}
+                          </Link>
+                        ) : editor && isEditable(node) && scanned.editor ? (
+                          <Link
+                            to="/drive/edit/$fileId"
+                            params={{ fileId: node.nodeId }}
+                            className="text-accent underline-offset-4 hover:underline"
+                          >
+                            {node.name}
+                          </Link>
+                        ) : (
+                          <span>{node.name}</span>
+                        )}
+                        <VisuallyHidden>
+                          , {t(node.kind === 'folder' ? 'drive.kind.folder' : 'drive.kind.file')}
+                        </VisuallyHidden>
+                      </span>
+                      {node.scan !== null && scanned.mention !== null && (
+                        <div className="ms-6 mt-1">
+                          <ScanMention scan={node.scan} />
+                        </div>
                       )}
-                      <MenuItem
-                        onSelect={() => {
-                          setDialog({ kind: 'rename', node });
+                      {/* Colonne de date masquée sur petit écran : la date passe sous le nom. */}
+                      <time
+                        dateTime={node.updatedAt}
+                        className="ms-6 block text-sm text-muted sm:hidden"
+                      >
+                        {t('drive.modifiedAt', { date: formatDate(node.updatedAt, i18n.language) })}
+                      </time>
+                    </Fragment>,
+                    node.kind === 'file' ? (
+                      formatBytes(node.sizeBytes, i18n.language)
+                    ) : (
+                      <span key="size">
+                        <span aria-hidden="true">—</span>
+                        <VisuallyHidden>{t('drive.noSize')}</VisuallyHidden>
+                      </span>
+                    ),
+                    <time key="date" dateTime={node.updatedAt}>
+                      {formatDate(node.updatedAt, i18n.language)}
+                    </time>,
+                    <Menu key="actions">
+                      <MenuTrigger
+                        data-actions-for={node.nodeId}
+                        className="min-h-8 min-w-8 justify-center"
+                      >
+                        <span aria-hidden="true">⋯</span>
+                        <VisuallyHidden>
+                          {t('drive.actionsFor', { name: node.name })}
+                        </VisuallyHidden>
+                      </MenuTrigger>
+                      <MenuContent
+                        onCloseAutoFocus={(e) => {
+                          e.preventDefault();
                         }}
                       >
-                        {t('drive.rename')}
-                      </MenuItem>
-                      <MenuItem
-                        onSelect={() => {
-                          setDialog({ kind: 'move', node });
-                        }}
-                      >
-                        {t('drive.move')}
-                      </MenuItem>
-                      <MenuItem onSelect={() => void trash(node)}>{t('drive.trash')}</MenuItem>
-                    </MenuContent>
-                  </Menu>,
-                ],
-              }))}
+                        {node.kind === 'file' && (
+                          <>
+                            <MenuItem
+                              {...(scanned.download.ok
+                                ? {
+                                    onSelect: () => {
+                                      if (scanned.confirmDownload) {
+                                        setDialog({ kind: 'infected-download', node });
+                                      } else void download(node);
+                                    },
+                                  }
+                                : {
+                                    unavailableReason: t(
+                                      `drive.scan.reason.${scanned.download.reason}`,
+                                    ),
+                                  })}
+                            >
+                              {t('drive.download')}
+                            </MenuItem>
+                            {scanned.canRelease && (
+                              <MenuItem
+                                onSelect={() => {
+                                  setDialog({ kind: 'release', node });
+                                }}
+                              >
+                                {t('drive.scan.release')}
+                              </MenuItem>
+                            )}
+                            <MenuItem
+                              onSelect={() => {
+                                setDialog({ kind: 'versions', node });
+                              }}
+                            >
+                              {t('drive.versions.open')}
+                            </MenuItem>
+                          </>
+                        )}
+                        <MenuItem
+                          onSelect={() => {
+                            setDialog({ kind: 'rename', node });
+                          }}
+                        >
+                          {t('drive.rename')}
+                        </MenuItem>
+                        <MenuItem
+                          onSelect={() => {
+                            setDialog({ kind: 'move', node });
+                          }}
+                        >
+                          {t('drive.move')}
+                        </MenuItem>
+                        <MenuItem onSelect={() => void trash(node)}>{t('drive.trash')}</MenuItem>
+                      </MenuContent>
+                    </Menu>,
+                  ],
+                };
+              })}
             />
           )}
           {children.hasNextPage && (
@@ -531,6 +585,27 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
         <VersionsDialog
           node={dialog.node}
           returnFocusTo={() => actionsButton(dialog.node.nodeId)}
+          onClose={() => {
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === 'release' && (
+        <ReleaseDialog
+          nodeId={dialog.node.nodeId}
+          name={dialog.node.name}
+          returnFocusTo={() => actionsButton(dialog.node.nodeId)}
+          onClose={() => {
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === 'infected-download' && (
+        <InfectedDownloadDialog
+          name={dialog.node.name}
+          signature={dialog.node.scan?.signature ?? null}
+          returnFocusTo={() => actionsButton(dialog.node.nodeId)}
+          onConfirm={() => void download(dialog.node)}
           onClose={() => {
             setDialog(null);
           }}

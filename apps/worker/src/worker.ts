@@ -48,9 +48,17 @@ export function createWorker(opts: {
   leaseSeconds?: number;
   /** Voies à part (analyse) ; la voie par défaut prend tous les autres types. */
   lanes?: readonly Lane[];
+  /**
+   * Types qu'aucune voie ne réclame : leurs événements attendent dans l'outbox au lieu d'être acquittés sans
+   * gestionnaire (analyse non configurée : un contenu doit rester `pending`, et sa tâche d'analyse ne se perd pas).
+   */
+  reservedTypes?: readonly string[];
 }): Worker {
   const log = opts.logger;
-  const reserved = (opts.lanes ?? []).flatMap((lane) => lane.filter.types ?? []);
+  const reserved = [
+    ...(opts.lanes ?? []).flatMap((lane) => lane.filter.types ?? []),
+    ...(opts.reservedTypes ?? []),
+  ];
   const lanes: readonly Lane[] = [
     {
       name: 'default',

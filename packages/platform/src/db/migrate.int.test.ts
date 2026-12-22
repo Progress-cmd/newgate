@@ -238,7 +238,7 @@ describe('migrateModule', () => {
         'create function f() returns int language sql as $f$ select 1 $f$; grant execute on function f() to ngr_inv_q',
         'privilege: ngr_inv_q EXECUTE inv_q.f',
       ],
-      // Rôle d'analyse (D-89) : rien tant que la migration du module ne l'accorde pas (tâche 6).
+      // Rôle d'analyse (D-89) : hors la liste blanche de scan-grants.ts (drive.blobs), aucun droit.
       ['inv_r', 'grant select on notes to ngw_inv_r', 'privilege: ngw_inv_r SELECT inv_r.notes'],
       [
         'inv_s',

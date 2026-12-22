@@ -32,6 +32,7 @@ export {
   MigrationInvariantError,
   migrateModule,
 } from './db/migrate.ts';
+export { runDataMigration } from './db/data-migrations.ts';
 export { databaseInvariantViolations } from './db/invariants.ts';
 export {
   lintMigration,

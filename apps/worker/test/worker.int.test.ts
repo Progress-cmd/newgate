@@ -371,6 +371,33 @@ describe('createWorker : voies', () => {
     expect(seen).toContainEqual({ excludeTypes: ['identity.user.created'] });
   });
 
+  it('reserved types are claimed by no lane: their events wait in the outbox (scan not configured)', async () => {
+    const A = await newTenant('reserve');
+    await identity.createUser(A, { keycloakSub: newId(), email: 'r@r.test', displayName: 'r' });
+    const seen: (ClaimFilter | undefined)[] = [];
+    const handled: string[] = [];
+    const worker = createWorker({
+      sources: [{ module: 'identity', relay: spyRelay(mdb.openRelay('identity'), seen) }],
+      handlers: {
+        'identity.user.created': [
+          (e) => {
+            handled.push(e.type);
+            return Promise.resolve();
+          },
+        ],
+      },
+      logger: silent_,
+      reservedTypes: ['identity.user.created'],
+    });
+    expect(await worker.runOnce()).toEqual({ delivered: 0, failed: 0 });
+    expect(seen).toEqual([{ excludeTypes: ['identity.user.created'] }]);
+    expect(handled).toEqual([]);
+    const left = await mdb.env.superuser.query(
+      `select count(*)::int as n from identity.outbox where type = 'identity.user.created'`,
+    );
+    expect((left.rows[0] as { n: number }).n).toBeGreaterThan(0);
+  });
+
   it('delivers each event on the lane of its type, once', async () => {
     const A = await newTenant('voies');
     await identity.createUser(A, { keycloakSub: newId(), email: 'v@v.test', displayName: 'v' });

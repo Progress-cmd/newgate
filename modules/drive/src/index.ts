@@ -15,6 +15,8 @@ export {
   MAX_TICKET_USES,
   TICKET_TTL_SECONDS,
 } from './application/drive.ts';
+export type { ScanSummary } from './infra/scans.ts';
+export type { ScanView } from './application/drive.ts';
 export { DRIVE_MODULE, type DriveActor, type DriveDeps } from './application/access.ts';
 export {
   createOfficeModule,
@@ -27,6 +29,16 @@ export {
   type OfficeRevocation,
   type OfficeSession,
 } from './application/office.ts';
+export {
+  ADMIN_RELEASER,
+  BACKFILL_BATCH,
+  type AdminReleaseResult,
+  createDriveScanAdmin,
+  type DriveScanAdmin,
+  RELEASE_REASONS,
+  type ReleaseReason,
+  type RescanTarget,
+} from './application/scan-admin.ts';
 export { type EditableFormats, MAX_EDITABLE_BYTES } from './domain/office.ts';
 export { type DocumentKind } from './office/templates.ts';
 export {
@@ -42,8 +54,10 @@ export {
   NameTakenError,
   NotEditableError,
   NotFoundError,
+  NotReleasableError,
   QuotaExceededError,
   RevocationIncompleteError,
+  ScanBlockedError,
   StaleSessionError,
   TooManyUploadsError,
   UploadNotPendingError,
@@ -59,9 +73,45 @@ export {
 } from './infra/s3/blob-storage.ts';
 export { InvalidNameError, normalizeName, type NameRule, withCopySuffix } from './domain/names.ts';
 
-export { BLOBS_DISCARDED, type BlobsDiscarded, DISCARD_DELAY_SECONDS } from './events.ts';
+export {
+  BLOB_RESCAN,
+  BLOB_STORED,
+  BLOBS_DISCARDED,
+  type BlobScan,
+  blobScanSchema,
+  type BlobsDiscarded,
+  DISCARD_DELAY_SECONDS,
+  SCAN_EVENT_TYPES,
+} from './events.ts';
+export {
+  type BlobOrigin,
+  type ContentUse,
+  scanAccess,
+  type ScanReason,
+  type ScanRefusal,
+  type ScanState,
+  type ScanStatus,
+} from './domain/scan.ts';
 export { loadDriveStorageConfig, loadOfficeConfig, type OfficeConfig } from './config.ts';
 export { createDriveHandlers } from './jobs/discard-blobs.ts';
+export {
+  createDriveScanHandlers,
+  ScanFailedError,
+  type ScanLane,
+  type ScanLogger,
+  scanTimeoutMs,
+  SCAN_LEASE_SECONDS,
+  SCAN_TIMEOUT_CAP_MS,
+  CLAMD_MAX_SCAN_TIME_MS,
+} from './jobs/scan-blob.ts';
+export {
+  type ClamdResult,
+  createClamdScanner,
+  parseClamdUrl,
+  type Scanner,
+} from './infra/clamav/clamd.ts';
+export { classify, type ScanOutcome, type Verdict } from './domain/verdict.ts';
+export { JPEG_SCAN_LIMIT, type MediaInfo, type MediaType, sniffMedia } from './domain/media.ts';
 
 /** Dossier des migrations SQL du module (provisioning et migration : outils et tests). */
 export const DRIVE_MIGRATIONS_DIR = join(import.meta.dirname, 'migrations');

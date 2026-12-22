@@ -6,7 +6,7 @@ import type { PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as uploads from '../src/infra/uploads.ts';
 import { MAX_VERSIONS, releaseBlobs, replaceContent } from '../src/infra/versions.ts';
-import { blobKey, type DriveActor, NotFoundError } from '../src/index.ts';
+import { BLOBS_DISCARDED, blobKey, type DriveActor, NotFoundError } from '../src/index.ts';
 import {
   BUCKET,
   type DriveFixture,
@@ -72,7 +72,13 @@ async function replace(
   const blobId = newId();
   const { orphanBlobIds } = await db.withTenant(t, async (tx) => {
     await uploads.reserve(tx, size, Number.MAX_SAFE_INTEGER);
-    await uploads.insertBlob(tx, t, { blobId, sizeBytes: size, sha256: randomBytes(32) });
+    await uploads.insertBlob(tx, t, {
+      blobId,
+      sizeBytes: size,
+      sha256: randomBytes(32),
+      origin: 'upload',
+      createdBy: null,
+    });
     await uploads.release(tx, size, true);
     return replaceContent(
       tx,
@@ -156,7 +162,13 @@ describe('drive versions (model)', () => {
       // Cette transaction commence avant l'autre, mais remplace après elle.
       await uploads.reserve(tx, 0, Number.MAX_SAFE_INTEGER);
       await tx.execute(`select now()`);
-      await uploads.insertBlob(tx, t, { blobId: late, sizeBytes: 0, sha256: randomBytes(32) });
+      await uploads.insertBlob(tx, t, {
+        blobId: late,
+        sizeBytes: 0,
+        sha256: randomBytes(32),
+        origin: 'upload',
+        createdBy: null,
+      });
       // Connexion du superutilisateur : le quota est verrouillé par la transaction en cours.
       first = newId();
       await f.mdb.env.superuser.query(
@@ -202,8 +214,8 @@ describe('drive versions (model)', () => {
     await f.drive.emptyTrash(t, actor);
     expect(await used(t)).toBe(0);
     const events = await rows<{ payload: { blobIds: string[] } }>(
-      `select payload from drive.outbox where tenant_id = $1`,
-      [t],
+      `select payload from drive.outbox where tenant_id = $1 and type = $2`,
+      [t, BLOBS_DISCARDED],
     );
     expect(events.flatMap((e) => e.payload.blobIds).sort()).toEqual([old, blobId].sort());
   });
@@ -217,7 +229,16 @@ describe('drive versions (model)', () => {
       [nodeId],
     );
     const legacy = { sizeBytes: 10, authorId: actor.userId, at: '2026-01-02T03:04:05.000Z' };
-    expect(await f.drive.listVersions(t, actor, nodeId)).toEqual([{ versionId: null, ...legacy }]);
+    const pending = {
+      status: 'pending',
+      reason: null,
+      signature: null,
+      released: false,
+      mine: true,
+    };
+    expect(await f.drive.listVersions(t, actor, nodeId)).toEqual([
+      { versionId: null, ...legacy, scan: pending },
+    ]);
     await replace(t, nodeId, 7);
     expect((await f.drive.listVersions(t, actor, nodeId))[1]).toMatchObject(legacy);
     expect((await versionsOf(nodeId))[0]?.blob_id).toBe(old);
@@ -235,8 +256,8 @@ describe('drive versions (model)', () => {
     await f.drive.emptyTrash(t, actor);
     expect(await used(t)).toBe(0);
     const events = await rows<{ payload: { blobIds: string[] } }>(
-      `select payload from drive.outbox where tenant_id = $1`,
-      [t],
+      `select payload from drive.outbox where tenant_id = $1 and type = $2`,
+      [t, BLOBS_DISCARDED],
     );
     expect(events.flatMap((e) => e.payload.blobIds).sort()).toEqual([old, blobId].sort());
   });
