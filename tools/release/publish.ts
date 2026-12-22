@@ -8,15 +8,16 @@ import { join } from 'node:path';
 import { localTag, selectImages } from '../images/images.ts';
 import { attestCommands, digestFor, pushCommands, releaseTargets } from './plan.ts';
 
-function run(args: readonly string[]): string {
+// `verbose` : la sortie standard est affichée au lieu d'être capturée (docker push dit là quelle couche pose problème).
+function run(args: readonly string[], verbose = false): string {
   const [program, ...rest] = args;
   const result = spawnSync(program ?? '', rest, {
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'inherit'],
+    stdio: ['ignore', verbose ? 'inherit' : 'pipe', 'inherit'],
   });
   if (result.status !== 0) throw new Error(`échec : ${args.slice(0, 3).join(' ')} …`);
-  return result.stdout;
+  return result.stdout ?? '';
 }
 
 const env = process.env;
@@ -40,7 +41,7 @@ if (!statSync(paths.dockerConfig, { throwIfNoEntry: false })?.isFile()) {
 const skipSigning = env.NEWGATE_RELEASE_SKIP_SIGNING === '1';
 
 for (const target of targets) {
-  for (const command of pushCommands(target)) run(command);
+  for (const command of pushCommands(target)) run(command, true);
   const repoDigests = JSON.parse(
     run(['docker', 'inspect', '--format', '{{json .RepoDigests}}', localTag(target.image)]),
   ) as string[];
