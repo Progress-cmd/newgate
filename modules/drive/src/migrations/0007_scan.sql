@@ -83,7 +83,10 @@ begin
        or new.scanned_seq is distinct from old.scanned_seq
        or new.scan_engine is distinct from old.scan_engine
        or new.media_type is distinct from old.media_type
-       or new.media_pixels is distinct from old.media_pixels then
+       or new.media_pixels is distinct from old.media_pixels
+       -- Entrées de scanAccess : l'origine décide de l'édition d'un contenu en attente, le déposant de ce qu'il voit.
+       or new.origin is distinct from old.origin
+       or new.created_by is distinct from old.created_by then
       raise exception 'seul le gestionnaire d''analyse écrit un verdict' using errcode = '42501';
     end if;
   elsif current_user = 'ngw_' || tg_table_schema then

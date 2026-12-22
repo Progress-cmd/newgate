@@ -28,7 +28,7 @@ const pgUrl = z.string().regex(/^postgres(ql)?:\/\/[^/]+\/[^/]+$/);
 export const DRIVE_USAGE = `drive scan-backfill ; publie l'analyse des contenus existants, tenant par tenant (D-93)
   drive scan-status [--check] ; nombres par statut, identifiants des infected et unscannable ; --check : code 1 si une analyse attend plus de 10 min
   drive release --tenant <uuid> --blob <uuid> --reason <${RELEASE_REASONS.join('|')}> --confirm
-  drive rescan --tenant <uuid> (--blob <uuid> | --status <${STATUSES.join('|')}>)`;
+  drive rescan --tenant <uuid> (--blob <uuid> | --status <${STATUSES.join('|')}>) ; tout nouveau verdict efface la libération : à refaire après un rescan`;
 
 interface Io {
   out: (line: string) => void;

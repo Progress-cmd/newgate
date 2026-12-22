@@ -278,6 +278,8 @@ describe('déclencheur : seul le gestionnaire d’analyse écrit un verdict', ()
     `scan_engine = 'x'`,
     `media_type = 'image/png'`,
     `media_pixels = 5, media_type = 'image/png'`,
+    `origin = 'editor'`,
+    `created_by = gen_random_uuid()`,
   ])('refuse à ng_drive de modifier : %s', async (set) => {
     await expect(
       asModule(`update drive.blobs set ${set} where blob_id = '${blobId}'`),
