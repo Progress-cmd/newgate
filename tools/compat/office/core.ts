@@ -139,6 +139,13 @@ export async function startOfficeCore(opts: {
         new Uint8Array(content),
       );
       const nodeId = String(file.nodeId);
+      // Pas de worker ici : le contenu déposé est déclaré sain, comme le ferait l'analyse (D-90 refuse
+      // d'éditer un dépôt encore en analyse).
+      await mdb.env.superuser.query(
+        `update drive.blobs set scan_status = 'clean', scanned_seq = scan_seq
+          where blob_id = (select blob_id from drive.nodes where node_id = $1)`,
+        [nodeId],
+      );
       const session = await api('POST', `/nodes/${nodeId}/edit`);
       return {
         nodeId,
