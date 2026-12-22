@@ -4,6 +4,25 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-22 — Session 26 : PR C de l'antivirus (analyse en dev, statuts dans Fichiers)
+
+**Fait**
+- Tâche 5 : `clamd` dans la pile de dev (image officielle épinglée, signatures de test, santé par EICAR assemblé à l'exécution), serveur de test sans réseau, corpus anti faux positifs (`pnpm test:antivirus:corpus`, poste seulement).
+- Tâche 6 : migration `0007_scan` (statut par contenu, déclencheur `blobs_scan_guard`, droits par colonne de `ngw_drive` posés par `migrateModule`) et `scanAccess`, seule fonction de décision (D-90).
+- Tâche 7 : job d'analyse dans le worker (INSTREAM, taille et SHA-256 contrôlés en flux, verdict écrit seulement pour la dernière génération), médias de la liste fermée de D-94.
+- Tâche 8 : contrôle d'analyse à l'émission et au service de chaque accès au contenu (tickets, versions, restauration, éditeur, WOPI) ; libération par le déposant et par l'administration ; `admin drive rescan`.
+- Tâche 9 : rattrapage des contenus existants (`admin drive scan-backfill`, reprise dans `newgate_admin.data_migrations`), `scan-status`, `admin health`.
+- Tâche 10 : statuts d'analyse dans Fichiers (badge, raisons d'indisponibilité, libération, avertissement avant de télécharger un infecté libéré), `scan.mine` dans l'API, `StatusBadge` et jeton `warning-text` dans `@newgate/ui`, Échap bloqué pendant une libération ; le worker tourne dans la tâche CI `e2e`.
+- Relecture finale (Opus) : aucun chemin ne sert un contenu sans `scanAccess` ; `origin` et `created_by` gelés pour `ng_drive` ; D-89 et D-90 précisées (délai d'analyse, préfixes `Heuristics.*`, restauration soumise à `download`, membre `reason`, tout nouveau verdict efface la libération).
+
+**Appris**
+- Le `<dialog>` natif se ferme sur Échap même si l'appli l'ignore : il faut annuler l'événement `cancel` (et Chrome laisse passer un second Échap rapide).
+- `eslint` sur tout le dépôt a besoin de 3 Gio de tas (`pnpm lint` les donne).
+
+**Reste**
+- Francis : valider les précisions de D-89 et D-90 avant la fusion de la PR C ; recréer la base de dev (0007 a changé).
+- Ne pas déployer l'instance entre les PR C et D. PR D (antivirus sur l'instance) puis PR E (visionneuse). Mineurs reportés dans le registre (libération par la CLI indiscernable pour la base avant le SaaS, `aria-describedby` du message hors ligne, interrogation onglet masqué…).
+
 ## 2026-12-21 — Session 25 : PR B de l'antivirus (faits, outbox différée, effacement à 48 h)
 
 **Fait**
