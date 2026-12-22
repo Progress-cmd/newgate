@@ -106,14 +106,30 @@ newgate.localhost {
 	}
 }
 
-# Messages et pièces jointes (D-77) : origine à part, deux chemins servis par core, rien d'autre.
-# Aucun journal d'accès : l'URL contient un ticket.
+# Origine de contenu : messages et pièces jointes (D-77), octets des aperçus (/d, D-94), servis par core, et
+# pages de visionneuse (/v/, D-95), construites par `pnpm --filter @newgate/web build` ; rien d'autre.
+# Aucun journal d'accès : des URL contiennent un ticket.
 content.newgate.localhost {
 	import security_headers
 
-	@content path /m/* /a/*
+	@content path /m/* /a/* /d
 	handle @content {
 		reverse_proxy 127.0.0.1:3000
+	}
+
+	# Mêmes en-têtes que l'image web (web-content.Caddyfile), erreurs comprises ; la CSP vient de
+	# apps/web/viewer-csp.ts (comparée au caractère près par tools/devstack/viewer.test.ts).
+	handle_path /v/* {
+		header {
+			Content-Security-Policy "default-src 'none'; script-src https://content.newgate.localhost:{$NEWGATE_HTTPS_PORT:443}/v/; worker-src https://content.newgate.localhost:{$NEWGATE_HTTPS_PORT:443}/v/; connect-src https://content.newgate.localhost:{$NEWGATE_HTTPS_PORT:443}/d https://content.newgate.localhost:{$NEWGATE_HTTPS_PORT:443}/v/; img-src https://content.newgate.localhost:{$NEWGATE_HTTPS_PORT:443}/v/ blob: data:; style-src https://content.newgate.localhost:{$NEWGATE_HTTPS_PORT:443}/v/; font-src https://content.newgate.localhost:{$NEWGATE_HTTPS_PORT:443}/v/; frame-ancestors https://newgate.localhost:{$NEWGATE_HTTPS_PORT:443}; base-uri 'none'; form-action 'none'; object-src 'none'; sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox"
+			Referrer-Policy no-referrer
+			Origin-Agent-Cluster "?1"
+			Access-Control-Allow-Origin "*"
+			X-Content-Type-Options nosniff
+		}
+		header Cache-Control no-cache
+		root * /web-app/dist-viewer
+		file_server
 	}
 
 	handle {

@@ -59,7 +59,7 @@ Keycloak n'importe `infra/services/keycloak/realm-newgate.json` que si le realm 
 | Valkey | `127.0.0.1:63790` | Cache, files, verrous |
 | SMTP (Mailpit) | `127.0.0.1:1025` | Envoi de courriels de test |
 | CalDAV et CardDAV (Stalwart) | https://dav.newgate.localhost | Clients tiers (Thunderbird, DAVx⁵) avec un mot de passe d'application. Seuls `/dav/cal/`, `/dav/card/`, `/dav/pal/`, `/.well-known/caldav` et `/.well-known/carddav` atteignent Stalwart ; le reste répond 404 (D-63). `https://newgate.localhost/.well-known/caldav` et `carddav` redirigent ici |
-| Messages et pièces jointes du webmail | https://content.newgate.localhost | Origine de contenu (D-77) : `/m/<ticket>` et `/a/<ticket>` seulement, servis par `core` ; le reste répond 404. Ouvrir une fois `https://newgate.localhost` avec la CA de Caddy importée suffit, les deux hôtes ont la même CA |
+| Origine de contenu (webmail et aperçus) | https://content.newgate.localhost | D-77 et D-94 : `/m/<ticket>`, `/a/<ticket>` et `/d`, servis par `core`, et les pages de visionneuse sous `/v/` (voir « Visionneuse ») ; le reste répond 404. Ouvrir une fois `https://newgate.localhost` avec la CA de Caddy importée suffit, les deux hôtes ont la même CA |
 | Éditeur Office (Collabora), si démarré | https://office.newgate.localhost | Seuls `cool.html`, ses fichiers sous `/browser/<empreinte>/`, l'ouverture de la WebSocket `/cool/ws` et la copie du document ouvert atteignent Collabora ; le reste répond 404 (D-85). Accès direct : `http://127.0.0.1:9980` |
 | Antivirus (`clamd`) | `127.0.0.1:13310` | ClamAV (D-88) avec les **signatures de test** du dépôt, jamais celles de la CI ni d'une instance. Protocole `INSTREAM`, sans Caddy. Appelé par le worker (`pnpm dev:worker`, `NEWGATE_CLAMD_URL`) |
 | Stalwart, accès direct | `http://127.0.0.1:18090` | Amont de Caddy ; `core` y appelle JMAP avec des jetons dérivés (D-60, D-61) |
@@ -100,6 +100,14 @@ Collabora tourne sous le profil Compose `office`, absent de `pnpm dev:infra`. Im
 - **Santé** : `pnpm dev:infra:check` fait analyser un EICAR et attend `FOUND`. Jamais `PING` : après un rechargement raté, `clamd` répond `PONG` sans moteur (D-88). Le conteneur est « healthy » sur la même épreuve.
 - **Tests** : `startClamdTestServer()` de `@newgate/testing` lance la même image, sur un réseau Docker interne (aucune sortie), non-root, en lecture seule ; il est joint par l'adresse du conteneur (aucun port publié). Les tests d'intégration de `@newgate/testing` l'utilisent en CI avec les signatures de test seulement.
 - **Signatures officielles (poste seulement)** : `pnpm dev:clamav:signatures` lance `freshclam` une fois vers `infra/compose/.local/clamav-db` (accès Internet, plusieurs centaines de Mo). `pnpm test:antivirus:corpus` analyse alors les fichiers suivis de `tools/compat` et les modèles Office du drive (`modules/drive/src/office/templates/`, docx, xlsx, pptx, odt, ods, odp) avec elles et échoue sur toute détection : faux positifs, D-96. Jamais en CI.
+
+### Visionneuse (images et PDF)
+
+Les pages (`apps/web/viewer/`, D-95) sont des fichiers statiques, construits à part de l'appli dans `apps/web/dist-viewer` et servis par Caddy sous `https://content.newgate.localhost/v/`. `pnpm dev:web` ne les construit pas : lancer `pnpm --filter @newgate/web build` après une modification (pas de rechargement à chaud). La construction y écrit l'origine de l'appli (`https://newgate.localhost`, avec `NEWGATE_HTTPS_PORT` s'il est donné). La CSP des pages est écrite dans le Caddyfile de dev ; `tools/devstack/viewer.test.ts` la compare à `apps/web/viewer-csp.ts`.
+
+Caddy monte `apps/web` en lecture seule : une pile démarrée avant ce montage doit recréer son conteneur (`pnpm dev:infra` le fait).
+
+Dans l'image `web`, les pages sont servies sur le port 8082, seulement si `NEWGATE_APP_ORIGIN` et `NEWGATE_CONTENT_ORIGIN` sont donnés et différents ; le port 8080 de l'appli répond 404 sous `/v/`.
 
 ## Identifiants de développement
 

@@ -1,0 +1,52 @@
+# Pages de visionneuse (D-95), sur l'origine de contenu : port 8082 de l'image web, /v/ et rien d'autre.
+# web-entrypoint.sh n'importe ce fichier que si NEWGATE_APP_ORIGIN et NEWGATE_CONTENT_ORIGIN sont donnés ;
+# sans lui, rien n'écoute sur 8082. Les octets (/d) sont servis par core, jamais ici.
+# Aucun journal d'accès, et le journal d'erreurs du bloc global retire la demande.
+
+# En-têtes de toute réponse, erreurs comprises, posés immédiatement. La CSP (apps/web/viewer-csp.ts) porte la
+# directive sandbox : une page ouverte hors du cadre reste en origine opaque. CORS sans identifiants : en
+# origine opaque, les scripts de module de la page sont lus en CORS.
+(viewer_security) {
+	header {
+		Content-Security-Policy "{$NEWGATE_VIEWER_CSP}"
+		Referrer-Policy no-referrer
+		Origin-Agent-Cluster "?1"
+		Access-Control-Allow-Origin "*"
+		X-Content-Type-Options nosniff
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+	}
+}
+
+:8082 {
+	encode zstd gzip
+	import viewer_security
+	header -Server
+
+	# Les deux pages, où l'origine de l'appli a été écrite au démarrage : toujours revalidées.
+	@pages path /v/image.html /v/pdf.html
+	handle @pages {
+		header Cache-Control no-cache
+		root * {$NEWGATE_WEB_RUNTIME_DIR:/tmp/newgate}/viewer
+		file_server
+	}
+
+	# Fichiers construits, nommés par empreinte ou par version de pdf.js : immuables s'ils existent.
+	handle /v/assets/* {
+		root * /srv-viewer
+		uri strip_prefix /v
+		@present file
+		header @present Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	handle {
+		error 404
+	}
+
+	handle_errors {
+		import viewer_security
+		header -Server
+		header Cache-Control no-store
+		respond "{err.status_code} {err.status_text}"
+	}
+}

@@ -3,11 +3,13 @@
 # démarrage, pas à la construction. Une même image sert donc toutes les instances.
 #   NEWGATE_OIDC_ISSUER     émetteur OIDC (https://hôte[:port]/chemin)
 #   NEWGATE_OIDC_ORIGIN     son origine (https://hôte[:port]), ajoutée à la CSP
-#   NEWGATE_CONTENT_ORIGIN  origine des messages du webmail (D-77) ; vide ou absente sans webmail
-#   Éditeur Office (D-85), les trois ou aucune :
+#   NEWGATE_CONTENT_ORIGIN  origine de contenu : messages du webmail (D-77) et aperçus (D-94) ; vide ou
+#                           absente sans eux
+#   NEWGATE_APP_ORIGIN      origine de l'interface : seule admise à encadrer l'éditeur et les pages de
+#                           visionneuse. Avec NEWGATE_CONTENT_ORIGIN, les pages sont servies sur 8082 (D-95)
+#   Éditeur Office (D-85), les deux ci-dessous avec NEWGATE_APP_ORIGIN, ou aucune :
 #   NEWGATE_OFFICE_ORIGIN   son origine, pour la CSP
 #   NEWGATE_OFFICE_UPSTREAM Collabora sur le réseau interne (hôte:port), servi sur le port 8081
-#   NEWGATE_APP_ORIGIN      origine de l'interface, seule admise à encadrer l'éditeur
 #   NEWGATE_OIDC_CLIENT_ID  client public de l'interface (défaut : newgate-web)
 #   NEWGATE_SOURCE_URL      dépôt du code source (AGPL §13), https:// ou vide
 # Chaque valeur est validée par un motif strict avant d'être écrite : aucune ne peut injecter une
@@ -19,6 +21,9 @@ CSP_TEMPLATE="${NEWGATE_CSP_TEMPLATE:-/etc/caddy/csp.template}"
 TOKEN='__NEWGATE_OIDC_ORIGIN__'
 CONTENT_TOKEN='__NEWGATE_CONTENT_ORIGIN__'
 OFFICE_TOKEN='__NEWGATE_OFFICE_ORIGIN__'
+APP_TOKEN='__NEWGATE_APP_ORIGIN__'
+VIEWER_CSP_TEMPLATE="${NEWGATE_VIEWER_CSP_TEMPLATE:-/etc/caddy/viewer-csp.template}"
+VIEWER_PAGES="${NEWGATE_VIEWER_PAGES:-/etc/caddy/viewer-pages}"
 
 HOST='[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?'
 PATH_PART='(/[A-Za-z0-9._~/-]*)?'
@@ -61,13 +66,17 @@ if [ -n "$content" ]; then
 	matches "$content" "https://${HOST}" ||
 		fail NEWGATE_CONTENT_ORIGIN 'origine https:// stricte ou vide attendue'
 fi
+if [ -n "$app" ]; then
+	matches "$app" "https://${HOST}" ||
+		fail NEWGATE_APP_ORIGIN 'origine https:// stricte attendue'
+fi
 caddyfile=/etc/caddy/Caddyfile
-if [ -n "$office$office_upstream$app" ]; then
+if [ -n "$office$office_upstream" ]; then
 	matches "$office" "https://${HOST}" ||
 		fail NEWGATE_OFFICE_ORIGIN 'origine https:// stricte attendue avec un éditeur'
 	matches "$office_upstream" '[a-z0-9]([a-z0-9.-]*[a-z0-9])?:[0-9]{1,5}' ||
 		fail NEWGATE_OFFICE_UPSTREAM 'hôte:port attendu avec un éditeur'
-	matches "$app" "https://${HOST}" ||
+	[ -n "$app" ] ||
 		fail NEWGATE_APP_ORIGIN 'origine https:// stricte attendue avec un éditeur'
 	caddyfile=/etc/caddy/office.Caddyfile
 fi
@@ -86,5 +95,25 @@ mv "$RUNTIME_DIR/config.json.tmp" "$RUNTIME_DIR/config.json"
 # Les origines validées ne contiennent ni « | » ni « & » ni « \ » : sans danger pour sed.
 NEWGATE_CSP="$(printf '%s' "$template" | sed "s|$TOKEN|$origin|g; s| $CONTENT_TOKEN|${content:+ $content}|g; s| $OFFICE_TOKEN|${office:+ $office}|g")"
 export NEWGATE_CSP
+
+# Pages de visionneuse (D-95) : seulement avec les deux origines, qui doivent différer (les pages
+# exécutent pdf.js sur un fichier hostile, à côté de rien).
+if [ -n "$app" ] && [ -n "$content" ]; then
+	[ "$app" != "$content" ] ||
+		fail NEWGATE_CONTENT_ORIGIN "elle doit différer de NEWGATE_APP_ORIGIN"
+	viewer="$(cat "$VIEWER_CSP_TEMPLATE")"
+	case "$viewer" in
+	*"$APP_TOKEN"*) ;;
+	*) fail "$VIEWER_CSP_TEMPLATE" 'modèle de CSP sans origine à remplacer' ;;
+	esac
+	NEWGATE_VIEWER_CSP="$(printf '%s' "$viewer" | sed "s|$APP_TOKEN|$app|g; s|$CONTENT_TOKEN|$content|g")"
+	export NEWGATE_VIEWER_CSP
+	mkdir -p "$RUNTIME_DIR/viewer/v"
+	for page in image.html pdf.html; do
+		sed "s|$APP_TOKEN|$app|g" "$VIEWER_PAGES/$page" >"$RUNTIME_DIR/viewer/v/$page"
+	done
+	printf 'import %s\nimport /etc/caddy/content.Caddyfile\n' "$caddyfile" >"$RUNTIME_DIR/Caddyfile"
+	caddyfile="$RUNTIME_DIR/Caddyfile"
+fi
 
 exec caddy run --config "$caddyfile" --adapter caddyfile

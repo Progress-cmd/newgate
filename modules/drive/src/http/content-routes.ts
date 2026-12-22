@@ -20,13 +20,21 @@ import {
 
 const CORS = { 'access-control-allow-origin': '*' } as const;
 
-/** En-têtes de toute réponse à `GET /d`, refus compris : la page doit pouvoir lire le statut. */
-const RESPONSE_HEADERS = {
-  ...PREVIEW_SECURITY_HEADERS,
+/**
+ * Ce qui permet à la page de lire le statut et les en-têtes d'une réponse de `GET /d`. Exporté pour les refus
+ * prononcés avant la route (limiteur par adresse de core).
+ */
+export const PREVIEW_CORS_HEADERS = {
   ...CORS,
   // pdf.js ne lit par plages que s'il voit `Accept-Ranges` et `Content-Length` (mesuré à la tâche 2).
   'access-control-expose-headers':
     'content-length, content-range, accept-ranges, content-type, retry-after',
+} as const;
+
+/** En-têtes de toute réponse à `GET /d`, refus compris : la page doit pouvoir lire le statut. */
+const RESPONSE_HEADERS = {
+  ...PREVIEW_SECURITY_HEADERS,
+  ...PREVIEW_CORS_HEADERS,
 };
 
 const AUTHORIZATION = /^Ticket ([A-Za-z0-9._-]{1,128})$/i;

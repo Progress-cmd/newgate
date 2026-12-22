@@ -33,6 +33,7 @@ const logger = pino({ level: 'trace' }, { write: (line: string) => void logLines
 
 type KeyPair = Awaited<ReturnType<typeof generateKeyPair>>;
 let privateKey: KeyPair['privateKey'];
+let verifier: ReturnType<typeof createTokenVerifier>;
 let mdb: ModuleTestDatabase;
 let s3: TestS3;
 let storage: S3BlobStorage;
@@ -63,7 +64,7 @@ beforeAll(async () => {
   const pair = await generateKeyPair('RS256', { extractable: true });
   privateKey = pair.privateKey;
   const jwk = { ...(await exportJWK(pair.publicKey)), kid: 'k1', alg: 'RS256' };
-  const verifier = createTokenVerifier({
+  verifier = createTokenVerifier({
     issuer: ISSUER,
     audience: 'newgate-api',
     keys: createLocalJWKSet({ keys: [jwk] }),
@@ -333,6 +334,34 @@ describe('preview issuance', () => {
     expect([issued.res.statusCode, issued.json.type]).toEqual([404, '/problems/not-found']);
     const { ticket } = await preview(alice, file.nodeId);
     expect((await get(ticket, {}, '/d', bare)).statusCode).toBe(404);
+  });
+});
+
+describe('the per-address limiter in front of GET /d', () => {
+  it('answers 429 with the CORS headers of the route, so that the page can read it', async () => {
+    const throttled = await buildCoreApp({
+      modules,
+      verifier,
+      logger,
+      limits: { perIpPerMinute: 1 },
+    });
+    try {
+      const first = await get(null, {}, '/d', throttled);
+      expect(first.statusCode).toBe(404);
+      const second = await get(null, {}, '/d', throttled);
+      expect(second.statusCode).toBe(429);
+      expect(second.headers).toMatchObject({
+        'access-control-allow-origin': '*',
+        'access-control-expose-headers': HEADERS['access-control-expose-headers'],
+      });
+      expect(second.headers['retry-after']).toMatch(/^\d+$/);
+      // Les autres routes ne gagnent aucun en-tête CORS.
+      const api = await get(null, {}, '/api/v1/me', throttled);
+      expect(api.statusCode).toBe(429);
+      expect(api.headers['access-control-allow-origin']).toBeUndefined();
+    } finally {
+      await throttled.close();
+    }
   });
 });
 

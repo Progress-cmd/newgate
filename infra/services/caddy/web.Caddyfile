@@ -43,6 +43,11 @@
 		file_server
 	}
 
+	# Les pages de visionneuse n'existent que sur l'origine de contenu (port 8082), jamais sur celle de l'appli.
+	handle /v/* {
+		error 404
+	}
+
 	# Configuration de l'interface, lue au démarrage de la SPA : jamais en cache.
 	handle /config.json {
 		header Cache-Control no-store

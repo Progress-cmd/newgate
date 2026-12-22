@@ -194,9 +194,9 @@ describe('Caddyfile', () => {
     expect(dav).toMatch(/handle \{\s*respond 404\s*\}/);
   });
 
-  it('routes only messages and attachments on the content host (D-77)', () => {
+  it('routes messages, attachments and previews on the content host (D-77, D-94)', () => {
     const content = site('content.newgate.localhost');
-    expect(/@content path (.+)/.exec(content)?.[1]).toBe('/m/* /a/*');
+    expect(/@content path (.+)/.exec(content)?.[1]).toBe('/m/* /a/* /d');
     expect(content).toMatch(/handle \{\s*respond 404\s*\}/);
   });
 

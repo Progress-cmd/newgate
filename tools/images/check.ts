@@ -21,6 +21,7 @@ import {
   checkRuntimeConfig,
   checkStalwartVersion,
   checkStatus,
+  checkViewerResponse,
   checkWebHeaders,
 } from './checks.ts';
 import { type ImageSpec, localTag, parseStalwartVersion, selectImages } from './images.ts';
@@ -53,6 +54,9 @@ function listFiles(image: ImageSpec): string[] {
   ]);
   return listing.stdout.split('\n').filter(Boolean);
 }
+
+/** Pages de visionneuse de l'image web : hors de la racine de la SPA, mêmes interdits. */
+const VIEWER_ROOT = '/srv-viewer';
 
 function commonChecks(image: ImageSpec, files: readonly string[]): CheckResult[] {
   const user = docker(['inspect', '-f', '{{.Config.User}}', localTag(image.name)]);
@@ -178,10 +182,96 @@ async function officeSiteChecks(image: ImageSpec, id: string): Promise<CheckResu
         ok: listens(8080) && !listens(8081),
         detail: `8080 : ${String(listens(8080))}, 8081 : ${String(listens(8081))}`,
       },
+      {
+        name: "sans origine de l'appli, rien sur le port 8082",
+        ok: listens(8080) && !listens(8082),
+        detail: `8082 : ${String(listens(8082))}`,
+      },
     ];
   } finally {
     docker(['rm', '-f', plain]);
   }
+}
+
+/**
+ * Pages de visionneuse (D-95), port 8082 du conteneur `id` : /v/ et rien d'autre, chaque réponse avec la CSP
+ * de apps/web/viewer-csp.ts, directive `sandbox` comprise. Le port 8080, celui de l'appli, ne les sert pas.
+ */
+async function viewerSiteChecks(id: string, files: readonly string[]): Promise<CheckResult[]> {
+  const emitted = spawnSync(
+    process.execPath,
+    [join(ROOT, 'apps', 'web', 'emit-csp.ts'), 'viewer'],
+    { encoding: 'utf8', env: { PATH: process.env.PATH ?? '' } },
+  );
+  if (emitted.status !== 0) throw new Error(`emit-csp.ts viewer a échoué : ${emitted.stderr}`);
+  const csp = emitted.stdout
+    .trim()
+    .replaceAll('__NEWGATE_APP_ORIGIN__', WEB_ENV.NEWGATE_APP_ORIGIN)
+    .replaceAll(RUNTIME_CONTENT_TOKEN, WEB_ENV.NEWGATE_CONTENT_ORIGIN);
+  const base = `http://127.0.0.1:${String(published(id, 8082).port)}`;
+  const served = async (path: string, status: number) => {
+    const response = await get(base, path);
+    return checkViewerResponse(
+      `${path} → ${String(status)}`,
+      { status: response.status, headers: Object.fromEntries(response.headers) },
+      status,
+      csp,
+    );
+  };
+  const assets = files
+    .filter((file) => file.startsWith(`${VIEWER_ROOT}/assets/`))
+    .map((file) => `/v${file.slice(VIEWER_ROOT.length)}`);
+  const wanted = [
+    /\/pdf\.worker\.min\.mjs$/,
+    /\/openjpeg_nowasm_fallback\.js$/,
+    /\/pdf-[^/]+\.js$/,
+  ];
+  const scripts = wanted.map((name) => assets.find((path) => name.test(path)));
+  const found: CheckResult[] = [];
+  for (const path of ['/v/image.html', '/v/pdf.html']) {
+    found.push(await served(path, 200));
+    const html = await (await get(base, path)).text();
+    found.push({
+      name: `visionneuse : origine de l'appli écrite dans ${path}`,
+      ok:
+        html.includes(`content="${WEB_ENV.NEWGATE_APP_ORIGIN}"`) &&
+        !html.includes('__NEWGATE_APP_ORIGIN__'),
+      detail: 'jeton non remplacé',
+    });
+  }
+  for (const [index, path] of scripts.entries()) {
+    if (path === undefined) {
+      found.push({ name: 'visionneuse : script', ok: false, detail: String(wanted[index]) });
+      continue;
+    }
+    found.push(await served(path, 200));
+    const type = (await get(base, path)).headers.get('content-type');
+    found.push({
+      name: `visionneuse : ${path} est un script`,
+      ok: type?.startsWith('text/javascript') === true,
+      detail: `content-type ${String(type)}`,
+    });
+  }
+  for (const path of [
+    '/',
+    '/index.html',
+    '/api/',
+    '/config.json',
+    '/d',
+    '/v',
+    '/v/',
+    '/v/absent.html',
+    '/v/assets/absent.js',
+    '/assets/absent.js',
+  ]) {
+    found.push(await served(path, 404));
+  }
+  const app = `http://127.0.0.1:${String(published(id, 8080).port)}`;
+  for (const path of ['/v/pdf.html', '/v/image.html', scripts[0] ?? '/v/assets/x.js']) {
+    const response = await get(app, path);
+    found.push(checkStatus(`port de l'appli : ${path}`, response.status, 404));
+  }
+  return found;
 }
 
 async function webChecks(image: ImageSpec, files: readonly string[]): Promise<CheckResult[]> {
@@ -202,6 +292,7 @@ async function webChecks(image: ImageSpec, files: readonly string[]): Promise<Ch
   // Faux éditeur : le Caddy de la même image, sur la boucle locale que le conteneur web partage.
   const fake = docker([
     ...['run', '-d', '--rm', '-p', '127.0.0.1::8080', '-p', '127.0.0.1::8081'],
+    ...['-p', '127.0.0.1::8082'],
     ...['--entrypoint', 'caddy', localTag(image.name)],
     ...['respond', '--listen', '127.0.0.1:9980', '--header', 'Server: faux', 'OK'],
   ]);
@@ -273,6 +364,7 @@ async function webChecks(image: ImageSpec, files: readonly string[]): Promise<Ch
         ok: home.headers.get('cache-control') === 'no-cache',
         detail: `cache-control ${String(home.headers.get('cache-control'))}`,
       },
+      ...(await viewerSiteChecks(fakeId, files)),
       ...(await officeSiteChecks(image, fakeId)),
     ];
   } finally {
@@ -320,7 +412,10 @@ for (const image of selectImages(process.argv.slice(2))) {
     console.error(`image ${localTag(image.name)} absente : lancer pnpm images:build`);
     process.exit(1);
   }
-  const files = listFiles(image);
+  const files = [
+    ...listFiles(image),
+    ...(image.name === 'web' ? listFiles({ ...image, root: VIEWER_ROOT }) : []),
+  ];
   const specific =
     image.name === 'web'
       ? await webChecks(image, files)

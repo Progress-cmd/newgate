@@ -35,3 +35,4 @@ graphify-out/
 
 # Journal du worker démarré par pnpm dev:worker:up
 worker.log
+dist-viewer/

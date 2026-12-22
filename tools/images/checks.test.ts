@@ -11,6 +11,7 @@ import {
   checkNoEnterpriseCode,
   checkSpamRules,
   checkStalwartVersion,
+  checkViewerResponse,
 } from './checks.ts';
 
 describe('checkNonRoot', () => {
@@ -333,5 +334,40 @@ describe('checkOfficeSite', () => {
     [{ ...page, 'content-security-policy': "default-src 'none'" }, refused],
   ])('refuses %j, %j', (badPage, badRefusal) => {
     expect(checkOfficeSite(badPage, badRefusal, app).ok).toBe(false);
+  });
+});
+
+describe('checkViewerResponse', () => {
+  const csp = "default-src 'none'; sandbox allow-scripts";
+  const headers = {
+    'content-security-policy': csp,
+    'referrer-policy': 'no-referrer',
+    'origin-agent-cluster': '?1',
+    'access-control-allow-origin': '*',
+    'x-content-type-options': 'nosniff',
+  };
+
+  it('accepts the expected status with every header', () => {
+    expect(checkViewerResponse('page', { status: 200, headers }, 200, csp).ok).toBe(true);
+  });
+
+  it.each(Object.keys(headers))('refuses a response without %s', (name) => {
+    const rest = Object.fromEntries(Object.entries(headers).filter(([key]) => key !== name));
+    const result = checkViewerResponse('page', { status: 404, headers: rest }, 404, csp);
+    expect(result.ok).toBe(false);
+    expect(result.detail).toContain(name);
+  });
+
+  it('refuses another status, another CSP, credentials and a server header', () => {
+    for (const extra of [
+      { 'content-security-policy': `${csp} allow-same-origin` },
+      { 'access-control-allow-credentials': 'true' },
+      { server: 'Caddy' },
+      { 'set-cookie': 'a=b' },
+    ]) {
+      const response = { status: 200, headers: { ...headers, ...extra } };
+      expect(checkViewerResponse('page', response, 200, csp).ok, JSON.stringify(extra)).toBe(false);
+    }
+    expect(checkViewerResponse('page', { status: 200, headers }, 404, csp).ok).toBe(false);
   });
 });

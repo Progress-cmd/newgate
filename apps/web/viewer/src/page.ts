@@ -1,0 +1,126 @@
+// Ce que les deux pages ont en commun : le fragment, la langue, le refus hors cadre, l'état annoncé et les échecs.
+import { bindKeys, type Zoom } from './keys.ts';
+import { createMessenger, type Send } from './messages.ts';
+import type { Failure } from './fetch.ts';
+import { TEXTS, type TextKey } from './texts.ts';
+import { readFragment } from './ticket.ts';
+
+export function byId(doc: Document, id: string): HTMLElement {
+  const element = doc.getElementById(id);
+  if (element === null) throw new Error(`#${id} absent de la page`);
+  return element;
+}
+
+export interface Page {
+  /** Nul : fragment mal formé, l'échec est déjà dit ; les touches restent actives. */
+  ticket: string | null;
+  send: Send;
+  text: (key: TextKey, n?: number) => string;
+  lang: string;
+  /** Interrompu à la fermeture de la page : les écouteurs s'y rattachent. */
+  signal: AbortSignal;
+  /** Zone de défilement. */
+  region: HTMLElement;
+  /** Le contenu est affiché : annonce, commandes, message `ready`. Une seule fois. */
+  ready: (announcement: string) => void;
+  /** Un seul échec par page. Ce qui est déjà affiché le reste. */
+  fail: (failure: Failure) => void;
+  close: () => void;
+}
+
+/** Nul hors d'un cadre : la page ne fait alors rien. */
+export function openPage(
+  win: Window,
+  opts: {
+    title: TextKey;
+    onEscape?: () => boolean;
+    zoom?: (zoom: Zoom) => void;
+    onClose?: () => void;
+  },
+): Page | null {
+  const doc = win.document;
+  const { ticket, lang } = readFragment(win);
+  const text = (key: TextKey, n?: number) =>
+    TEXTS[lang][key].replace('{n}', n === undefined ? '' : String(n));
+  doc.documentElement.lang = lang;
+  doc.documentElement.dir = 'ltr';
+  doc.title = text(opts.title);
+  for (const element of doc.querySelectorAll<HTMLElement>('[data-text]')) {
+    element.textContent = text(element.dataset.text as TextKey);
+  }
+  for (const element of doc.querySelectorAll<HTMLElement>('[data-label]')) {
+    element.setAttribute('aria-label', text(element.dataset.label as TextKey));
+  }
+
+  const status = byId(doc, 'status');
+  const failure = byId(doc, 'failure');
+  const show = (key: TextKey) => {
+    status.textContent = '';
+    failure.textContent = text(key);
+    failure.hidden = false;
+  };
+  if (win.parent === win) {
+    show('outsideFrame');
+    return null;
+  }
+
+  const send = createMessenger(win);
+  const abort = new AbortController();
+  const region = byId(doc, 'container');
+  let shown = false;
+  let failed = false;
+
+  const close = () => {
+    if (abort.signal.aborted) return;
+    abort.abort();
+    opts.onClose?.();
+  };
+  const fail = (code: Failure) => {
+    if (failed || abort.signal.aborted) return;
+    failed = true;
+    if (!shown) {
+      status.textContent = '';
+      if (code === 'load') show('failed');
+    }
+    send('error', code);
+  };
+
+  bindKeys(win, {
+    send,
+    region,
+    signal: abort.signal,
+    ...(opts.onEscape === undefined ? {} : { onEscape: opts.onEscape }),
+    ...(opts.zoom === undefined ? {} : { zoom: opts.zoom }),
+  });
+  // Le cadre reçoit le focus : les touches de défilement agissent aussitôt sur le contenu.
+  win.addEventListener(
+    'focus',
+    () => {
+      if (doc.activeElement === null || doc.activeElement === doc.body) region.focus();
+    },
+    { signal: abort.signal },
+  );
+  win.addEventListener('pagehide', close, { signal: abort.signal });
+
+  if (ticket === null) fail('load');
+  else status.textContent = text('loading');
+
+  return {
+    ticket,
+    send,
+    text,
+    lang,
+    signal: abort.signal,
+    region,
+    ready: (announcement) => {
+      if (shown || failed) return;
+      shown = true;
+      status.textContent = announcement;
+      status.classList.add('visually-hidden');
+      byId(doc, 'controls').hidden = false;
+      send('ready');
+    },
+    fail,
+    close,
+  };
+}

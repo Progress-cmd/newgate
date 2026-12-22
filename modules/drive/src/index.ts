@@ -142,5 +142,5 @@ export {
   type TransferGate,
   type TransferKind,
 } from './http/transfers.ts';
-export { registerDriveContentRoutes } from './http/content-routes.ts';
+export { PREVIEW_CORS_HEADERS, registerDriveContentRoutes } from './http/content-routes.ts';
 export { DEFAULT_WOPI_LIMITS, registerWopiRoutes, type WopiLimits } from './http/wopi-routes.ts';
