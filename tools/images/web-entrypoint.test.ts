@@ -33,7 +33,7 @@ const OFFICE_ENV = {
 };
 
 /** Lance le script avec un faux `caddy` qui enregistre NEWGATE_CSP et ses arguments. */
-function start(env: Record<string, string>) {
+function start(env: Record<string, string>, opts: { viewerTemplate?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'newgate-web-entry-'));
   const bin = join(dir, 'bin');
   spawnSync('mkdir', ['-p', bin]);
@@ -43,7 +43,7 @@ function start(env: Record<string, string>) {
   );
   chmodSync(join(bin, 'caddy'), 0o755);
   writeFileSync(join(dir, 'csp.template'), `${TEMPLATE}\n`);
-  writeFileSync(join(dir, 'viewer-csp.template'), `${VIEWER_TEMPLATE}\n`);
+  writeFileSync(join(dir, 'viewer-csp.template'), `${opts.viewerTemplate ?? VIEWER_TEMPLATE}\n`);
   mkdirSync(join(dir, 'pages'));
   for (const page of ['image.html', 'pdf.html']) {
     writeFileSync(join(dir, 'pages', page), '<meta content="__NEWGATE_APP_ORIGIN__">\n');
@@ -160,6 +160,39 @@ describe('web entrypoint', () => {
     expect(run.output).toContain('NEWGATE_CONTENT_ORIGIN');
     expect(run.args).toBeUndefined();
   });
+
+  it.each([
+    ['https://content.example.org:443', 'https://content.example.org'],
+    ['https://content.example.org', 'https://content.example.org:443'],
+    ['https://content.example.org:0443', 'https://content.example.org'],
+  ])('knows that %s and %s are one origin', (app, content) => {
+    const run = start({ ...VALID, NEWGATE_APP_ORIGIN: app, NEWGATE_CONTENT_ORIGIN: content });
+    expect(run.status).toBe(1);
+    expect(run.output).toContain('NEWGATE_CONTENT_ORIGIN');
+    expect(run.args).toBeUndefined();
+  });
+
+  it('keeps two ports of one host apart', () => {
+    const run = start({
+      ...VALID,
+      NEWGATE_APP_ORIGIN: 'https://a.example.org:8443',
+      NEWGATE_CONTENT_ORIGIN: 'https://a.example.org',
+    });
+    expect(run.status).toBe(0);
+  });
+
+  it.each(['__NEWGATE_APP_ORIGIN__', '__NEWGATE_CONTENT_ORIGIN__'])(
+    'refuses a viewer CSP template without %s',
+    (token) => {
+      const run = start(
+        { ...VALID, ...VIEWER_ENV },
+        { viewerTemplate: VIEWER_TEMPLATE.replaceAll(token, 'https://fixed.example.org') },
+      );
+      expect(run.status).toBe(1);
+      expect(run.output).toContain('viewer-csp.template');
+      expect(run.args).toBeUndefined();
+    },
+  );
 
   it('accepts an empty source URL and a custom client id', () => {
     const run = start({ ...VALID, NEWGATE_SOURCE_URL: '', NEWGATE_OIDC_CLIENT_ID: 'web-1' });

@@ -266,3 +266,11 @@ export function checkViewerResponse(
   }
   return result(`visionneuse : ${name}`, problems);
 }
+
+/** Port 8082 (D-95) : aucun journal des demandes, qui porterait ce que l'adresse ou les en-têtes disent. */
+export function checkNoRequestLog(logs: string, marker: string): CheckResult {
+  return result(
+    'visionneuse : aucune demande dans le journal',
+    logs.includes(marker) ? [`« ${marker} » est dans le journal du conteneur`] : [],
+  );
+}

@@ -99,12 +99,17 @@ export NEWGATE_CSP
 # Pages de visionneuse (D-95) : seulement avec les deux origines, qui doivent différer (les pages
 # exécutent pdf.js sur un fichier hostile, à côté de rien).
 if [ -n "$app" ] && [ -n "$content" ]; then
-	[ "$app" != "$content" ] ||
+	# « :443 » est le port par défaut : avec ou sans lui, c'est la même origine.
+	[ "$(printf '%s' "$app" | sed 's/:0*443$//')" != "$(printf '%s' "$content" | sed 's/:0*443$//')" ] ||
 		fail NEWGATE_CONTENT_ORIGIN "elle doit différer de NEWGATE_APP_ORIGIN"
 	viewer="$(cat "$VIEWER_CSP_TEMPLATE")"
 	case "$viewer" in
 	*"$APP_TOKEN"*) ;;
 	*) fail "$VIEWER_CSP_TEMPLATE" 'modèle de CSP sans origine à remplacer' ;;
+	esac
+	case "$viewer" in
+	*"$CONTENT_TOKEN"*) ;;
+	*) fail "$VIEWER_CSP_TEMPLATE" 'modèle de CSP sans origine de contenu à remplacer' ;;
 	esac
 	NEWGATE_VIEWER_CSP="$(printf '%s' "$viewer" | sed "s|$APP_TOKEN|$app|g; s|$CONTENT_TOKEN|$content|g")"
 	export NEWGATE_VIEWER_CSP

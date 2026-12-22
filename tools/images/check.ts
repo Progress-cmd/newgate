@@ -22,6 +22,7 @@ import {
   checkStalwartVersion,
   checkStatus,
   checkViewerResponse,
+  checkNoRequestLog,
   checkWebHeaders,
 } from './checks.ts';
 import { type ImageSpec, localTag, parseStalwartVersion, selectImages } from './images.ts';
@@ -197,7 +198,11 @@ async function officeSiteChecks(image: ImageSpec, id: string): Promise<CheckResu
  * Pages de visionneuse (D-95), port 8082 du conteneur `id` : /v/ et rien d'autre, chaque réponse avec la CSP
  * de apps/web/viewer-csp.ts, directive `sandbox` comprise. Le port 8080, celui de l'appli, ne les sert pas.
  */
-async function viewerSiteChecks(id: string, files: readonly string[]): Promise<CheckResult[]> {
+async function viewerSiteChecks(
+  id: string,
+  webId: string,
+  files: readonly string[],
+): Promise<CheckResult[]> {
   const emitted = spawnSync(
     process.execPath,
     [join(ROOT, 'apps', 'web', 'emit-csp.ts'), 'viewer'],
@@ -266,6 +271,12 @@ async function viewerSiteChecks(id: string, files: readonly string[]): Promise<C
   ]) {
     found.push(await served(path, 404));
   }
+  // Une page servie et une adresse inconnue, reconnaissables : rien ne doit en rester dans le journal.
+  const marker = 'sonde-journal-visionneuse';
+  await get(base, `/v/pdf.html?${marker}`);
+  await get(base, `/${marker}`);
+  await sleep(500);
+  found.push(checkNoRequestLog(docker(['logs', webId]).output, marker));
   const app = `http://127.0.0.1:${String(published(id, 8080).port)}`;
   for (const path of ['/v/pdf.html', '/v/image.html', scripts[0] ?? '/v/assets/x.js']) {
     const response = await get(app, path);
@@ -364,7 +375,7 @@ async function webChecks(image: ImageSpec, files: readonly string[]): Promise<Ch
         ok: home.headers.get('cache-control') === 'no-cache',
         detail: `cache-control ${String(home.headers.get('cache-control'))}`,
       },
-      ...(await viewerSiteChecks(fakeId, files)),
+      ...(await viewerSiteChecks(fakeId, id, files)),
       ...(await officeSiteChecks(image, fakeId)),
     ];
   } finally {

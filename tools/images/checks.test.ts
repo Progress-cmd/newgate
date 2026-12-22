@@ -9,6 +9,7 @@ import {
   checkRefusedStart,
   checkRuntimeConfig,
   checkNoEnterpriseCode,
+  checkNoRequestLog,
   checkSpamRules,
   checkStalwartVersion,
   checkViewerResponse,
@@ -369,5 +370,18 @@ describe('checkViewerResponse', () => {
       expect(checkViewerResponse('page', response, 200, csp).ok, JSON.stringify(extra)).toBe(false);
     }
     expect(checkViewerResponse('page', { status: 200, headers }, 404, csp).ok).toBe(false);
+  });
+});
+
+describe('checkNoRequestLog', () => {
+  const marker = 'sonde-journal';
+
+  it('accepts logs that name nothing of the request', () => {
+    expect(checkNoRequestLog('{"level":"info","msg":"serving"}', marker).ok).toBe(true);
+  });
+
+  it('rejects an access log line', () => {
+    const line = `{"logger":"http.log.access","request":{"uri":"/v/pdf.html?${marker}"}}`;
+    expect(checkNoRequestLog(line, marker).ok).toBe(false);
   });
 });
