@@ -99,7 +99,12 @@ export function registerDriveContentRoutes(
     try {
       response = await deps.drive.openPreview(ticket, request.headers.range, {
         ...(ifRange === undefined ? {} : { ifRange }),
-        guard: (check) => checks(`ip:${clientAddressKey(request.ip)}`, check),
+        guard: (check) =>
+          checks(`ip:${clientAddressKey(request.ip)}`, () => {
+            // Parti pendant son attente : ni vérification, ni usage du ticket. La réponse se perd.
+            if (closed) throw notFound();
+            return check();
+          }),
         admit: (userKey) => {
           release = acquireTransfer(transfers, userKey, 'preview');
           if (closed) release();

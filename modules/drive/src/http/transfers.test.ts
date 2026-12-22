@@ -78,7 +78,7 @@ describe('check gate', () => {
   const tick = () => new Promise((resolve) => setImmediate(resolve));
 
   it('runs 3 checks at once, below the pool of 5, the others waiting in order', async () => {
-    expect(PREVIEW_CHECK_LIMITS).toEqual({ perKey: 16, atOnce: 3, pending: 64 });
+    expect(PREVIEW_CHECK_LIMITS).toEqual({ perKey: 16, atOnce: 3, pending: 64, maxWaitMs: 5000 });
     const run = createCheckGate(PREVIEW_CHECK_LIMITS);
     const all = Array.from({ length: 5 }, pending);
     const done = all.map((p) => run('a', p.check));
@@ -92,7 +92,7 @@ describe('check gate', () => {
   });
 
   it('refuses a key past its bound (429) and everyone past the total (503)', async () => {
-    const run = createCheckGate({ perKey: 2, atOnce: 1, pending: 3 });
+    const run = createCheckGate({ perKey: 2, atOnce: 1, pending: 3, maxWaitMs: 60_000 });
     const [first, second, third] = [pending(), pending(), pending()];
     const done = [run('a', first.check), run('a', second.check)];
     await expect(run('a', third.check)).rejects.toMatchObject({ status: 429 });
@@ -104,9 +104,37 @@ describe('check gate', () => {
   });
 
   it('gives its place back when a check fails', async () => {
-    const run = createCheckGate({ perKey: 1, atOnce: 1, pending: 1 });
+    const run = createCheckGate({ perKey: 1, atOnce: 1, pending: 1, maxWaitMs: 60_000 });
     await expect(run('a', () => Promise.reject(new Error('base')))).rejects.toThrow('base');
     await expect(run('a', () => Promise.resolve(1))).resolves.toBe(1);
+  });
+
+  it('bounds the wait to 5 s: 503 with Retry-After, and the place is given back', async () => {
+    vi.useFakeTimers();
+    try {
+      const run = createCheckGate({ perKey: 2, atOnce: 1, pending: 2, maxWaitMs: 5000 });
+      const [first, late] = [pending(), pending()];
+      const running = run('a', first.check);
+      let refusal: unknown;
+      const waiting = run('a', late.check).catch((error: unknown) => (refusal = error));
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(refusal).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(refusal).toMatchObject({ status: 503, headers: { 'retry-after': '5' } });
+      await waiting;
+      // La place est rendue : une autre entre, et passera après la première.
+      const next = pending();
+      const queued = run('a', next.check);
+      first.state.finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(late.state.started).toBe(false);
+      expect(next.state.started).toBe(true);
+      next.state.finish();
+      await Promise.all([running, queued]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

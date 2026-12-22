@@ -55,17 +55,18 @@ export function createTransferGate(limits: {
 /** Délai suggéré quand les transferts sont saturés. */
 const TRANSFER_RETRY_SECONDS = '5';
 
+const saturated = () =>
+  new ProblemError({
+    status: 503,
+    slug: 'unavailable',
+    title: 'Service momentanément saturé',
+    headers: { 'retry-after': TRANSFER_RETRY_SECONDS },
+  });
+
 /** Une place de transfert, ou 503 (instance saturée) / 429 (trop de transferts pour ce client). */
 export function acquireTransfer(gate: TransferGate, key: string, kind?: TransferKind): Release {
   const slot = gate.acquire(key, kind);
-  if (slot === 'busy') {
-    throw new ProblemError({
-      status: 503,
-      slug: 'unavailable',
-      title: 'Service momentanément saturé',
-      headers: { 'retry-after': TRANSFER_RETRY_SECONDS },
-    });
-  }
+  if (slot === 'busy') throw saturated();
   if (slot === 'user-busy') {
     throw new ProblemError({
       status: 429,
@@ -82,29 +83,48 @@ export function acquireTransfer(gate: TransferGate, key: string, kind?: Transfer
  * au-dessous du pool, qui sert tous les tenants. `perKey` (par adresse) laisse passer la rafale de pdf.js
  * (11 plages simultanées mesurées) ; `pending` borne la file de l'instance.
  */
-export const PREVIEW_CHECK_LIMITS = { perKey: 16, atOnce: 3, pending: 64 } as const;
+export const PREVIEW_CHECK_LIMITS = {
+  perKey: 16,
+  atOnce: 3,
+  pending: 64,
+  maxWaitMs: 5000,
+} as const;
 
 export type CheckGate = <T>(key: string, check: () => Promise<T>) => Promise<T>;
 
 /**
  * Borne en mémoire, à passer avant la base : au plus `atOnce` vérifications à la fois, les autres attendent
  * leur tour sans rien tenir ; 429 au-delà de `perKey` en cours ou en attente pour une clé, 503 au-delà de
- * `pending` en tout.
+ * `pending` en tout ou après `maxWaitMs` d'attente.
  */
 export function createCheckGate(limits: {
   perKey: number;
   atOnce: number;
   pending: number;
+  maxWaitMs: number;
 }): CheckGate {
   const admitted = createTransferGate({ global: limits.pending, perUser: limits.perKey });
   const waiting: (() => void)[] = [];
   let running = 0;
+  /** Attend la place d'une vérification qui finit ; au-delà de `maxWaitMs`, sort de la file (503). */
+  const turn = () =>
+    new Promise<void>((resolve, reject) => {
+      const take = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        waiting.splice(waiting.indexOf(take), 1);
+        reject(saturated());
+      }, limits.maxWaitMs);
+      waiting.push(take);
+    });
   return async (key, check) => {
     const leave = acquireTransfer(admitted, key);
     try {
       if (running < limits.atOnce) running += 1;
       // La place d'une vérification qui finit passe directement à la suivante : `running` ne bouge pas.
-      else await new Promise<void>((turn) => waiting.push(turn));
+      else await turn();
       try {
         return await check();
       } finally {
