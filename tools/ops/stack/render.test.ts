@@ -594,20 +594,20 @@ describe('preview viewer (D-94, D-95)', () => {
   });
 
   it('rolls back from the last render that was deployed, after a failed deployment too', () => {
-    const rollback = (markdown: string | undefined) =>
-      [
-        ...(
-          /### Retour arrière des aperçus\n([\s\S]*?)(?=\n#{2,3} )/.exec(markdown ?? '')?.[1] ?? ''
-        ).matchAll(/```sh\n([\s\S]*?)```/g),
-      ]
+    const section = (markdown: string | undefined, title: string) =>
+      new RegExp(`### ${title}\\n([\\s\\S]*?)(?=\\n#{2,3} )`).exec(markdown ?? '')?.[1] ?? '';
+    const rollback = (text: string) =>
+      [...text.matchAll(/```sh\n([\s\S]*?)```/g)]
         .flatMap((block) => (block[1] ?? '').split('\n'))
         .map((line) => line.replace(/\s+#.*$/, '').trim())
         .filter((line) => line !== '' && !line.startsWith('#'));
-    const commands = rollback(preview.out['README.md']);
+    const general = section(preview.out['README.md'], 'Retour arrière');
+    const commands = rollback(general);
     // deploy.sh ne demande le commit qu'après un succès : un rendu raté se commite d'abord, seul.
     expect(commands).toEqual([
       'git status --short -- .',
       'git add -A -- . && git commit -m "newgate : rendu raté" -- .',
+      'head -1 compose.yaml',
       'git log --oneline -- .',
       'git show <commit>:./compose.yaml | head -1',
       'git restore --source=<commit> --staged --worktree -- .',
@@ -620,7 +620,37 @@ describe('preview viewer (D-94, D-95)', () => {
       join(import.meta.dirname, '..', '..', '..', 'docs', 'ops', 'instance.md'),
       'utf8',
     );
-    expect(rollback(documented)).toEqual(commands);
+    expect(rollback(section(documented, 'Retour arrière des aperçus'))).toEqual(commands);
+    // Une seule procédure dans le README : la même sans visionneuse, et la section des aperçus y renvoie.
+    expect(section(files['README.md'], 'Retour arrière')).toBe(general);
+    expect(rollback(section(preview.out['README.md'], 'Retour arrière des aperçus'))).toEqual([]);
+    expect(general).not.toContain('Refaire le rendu pour ce commit');
+    expect(general).toContain('restauration de la sauvegarde');
+    for (const text of [general, section(documented, 'Retour arrière des aperçus')]) {
+      // La ligne à reprendre se reconnaît à son commit NewGate, pas à son rang.
+      expect(text).toContain('dont le commit NewGate diffère de celui qu’on quitte');
+      expect(text).toContain('jamais une ligne « rendu raté »');
+    }
+    // Avant chaque deploy.sh, avec l'éditeur : documents fermés.
+    for (const text of [
+      section(withViewer['with the office editor'].out['README.md'], 'Retour arrière'),
+      section(preview.out['README.md'], 'Retour arrière des aperçus'),
+      section(documented, 'Retour arrière des aperçus'),
+      section(documented, 'Mettre en service').concat(documented.split('## 10. ')[1] ?? ''),
+    ]) {
+      expect(text).toContain('attendre une minute');
+    }
+  });
+
+  it('warns that going back before the viewer drops the antivirus hardening', () => {
+    const documented = readFileSync(
+      join(import.meta.dirname, '..', '..', '..', 'docs', 'ops', 'instance.md'),
+      'utf8',
+    );
+    for (const text of [documented.split('## 10. ')[1] ?? '', preview.out['README.md']]) {
+      expect(text).toContain('`ScanImageFuzzyHash no`');
+      expect(text).toContain('arrêter l’antivirus');
+    }
   });
 
   it('asks for the Traefik that knows observability per router (3.3)', () => {

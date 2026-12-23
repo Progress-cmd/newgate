@@ -158,7 +158,32 @@ Sur le poste de développement : `pnpm ops:stack <commit> --instance <instance.y
 
 ### Retour arrière
 
-Le commit précédent est dans l'historique de ce dossier (`git log`). Refaire le rendu pour ce commit, le copier ici, puis `sudo ./deploy.sh`. Les migrations ne reviennent jamais en arrière : si la mise à jour en a appliqué une, l'ancienne version ne la connaît pas et le retour arrière passe par la restauration de la sauvegarde d'avant la mise à jour (ci-dessous).
+Reprendre par git, dans ce dossier, les fichiers du rendu précédent (chaque rendu déployé doit y avoir été commité). Avec l’éditeur Office, faire d’abord fermer les documents et attendre une minute : `deploy.sh` recrée des services. `deploy.sh` ne demande le commit qu’après un succès : après un déploiement raté, le rendu en place n’est pas commité, et la première ligne du journal git est déjà le précédent. Regarder d’abord :
+
+```sh
+git status --short -- .
+```
+
+S’il affiche des changements, commiter ce rendu raté, et lui seul (les autres stacks du dépôt n’y entrent pas) :
+
+```sh
+git add -A -- . && git commit -m "newgate : rendu raté" -- .
+```
+
+Puis, dans les deux cas, prendre la ligne la plus récente dont le commit NewGate diffère de celui qu’on quitte, jamais une ligne « rendu raté » (pour annuler un simple réglage, même commit NewGate : la dernière ligne d’avant ce réglage) :
+
+```sh
+head -1 compose.yaml   # le commit NewGate qu'on quitte
+git log --oneline -- .
+git show <commit>:./compose.yaml | head -1   # le commit NewGate de ce rendu : bien celui qu'on veut ?
+git restore --source=<commit> --staged --worktree -- .
+git commit -m "newgate : retour au rendu précédent" -- .
+sudo ./deploy.sh
+```
+
+Ne pas refaire le rendu avec un outil plus récent : `pnpm ops:stack` prend les images du commit demandé, mais les modèles et les étiquettes de la copie de travail, et l’ancienne image `web` peut alors refuser de démarrer, interface comprise. `instance.yaml`, s’il est dans ce dossier, revient à sa version d’alors.
+
+Les migrations ne reviennent jamais en arrière : si la mise à jour en a appliqué une, l’ancienne version ne la connaît pas et le retour arrière passe par la restauration de la sauvegarde d’avant la mise à jour (ci-dessous).
 
 ## Restauration
 

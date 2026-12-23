@@ -289,7 +289,7 @@ Deux routes sur cet hôte : `/v/` → `web`, port 8082 (page et pdf.js) ; `/d` �
 
 1. **DNS privé et certificat** : `<content>` comme les autres noms (section 1). Jamais d'enregistrement public.
 2. **Traefik** : 3.3 ou plus récent (section 1).
-3. `instance.yaml` : `hosts.content`, s'il n'y est pas. Rendu (section 2), copie vers `/srv/stacks/newgate`, sauvegarde du serveur, `sudo ./deploy.sh`.
+3. `instance.yaml` : `hosts.content`, s'il n'y est pas. Rendu (section 2), copie vers `/srv/stacks/newgate`, sauvegarde du serveur, `sudo ./deploy.sh`. Avec l’éditeur Office, avant ce `deploy.sh` : faire fermer les documents et attendre une minute (section 7), sinon un enregistrement en cours échoue et le fichier peut rester en lecture seule jusqu’à 30 minutes.
 4. **Vérifier `clamd`** : la version qui apporte la visionneuse ajoute `ScanImageFuzzyHash no` à `clamd.conf` (un PNG géant de quelques dizaines de Kio faisait sinon tuer `clamd` faute de mémoire, donc l'antivirus de tous). `deploy.sh` le recrée ; les analyses attendent une trentaine de secondes.
 
    ```sh
@@ -304,7 +304,7 @@ Deux routes sur cet hôte : `/v/` → `web`, port 8082 (page et pdf.js) ; `/d` �
 
 ### Retour arrière des aperçus
 
-Reprendre par git, dans `/srv/stacks/newgate`, les fichiers du rendu précédent (chaque rendu déployé doit y avoir été commité). `deploy.sh` ne demande ce commit qu'après un succès : après un déploiement raté, le rendu en place n'est pas commité, et la première ligne du journal git est déjà le précédent. Regarder d'abord :
+Reprendre par git, dans `/srv/stacks/newgate`, les fichiers du rendu précédent (chaque rendu déployé doit y avoir été commité). Avec l’éditeur Office, faire d’abord fermer les documents et attendre une minute (section 7) : sinon un enregistrement en cours échoue et le fichier peut rester en lecture seule jusqu’à 30 minutes. `deploy.sh` ne demande ce commit qu'après un succès : après un déploiement raté, le rendu en place n'est pas commité, et la première ligne du journal git est déjà le précédent. Regarder d'abord :
 
 ```sh
 git status --short -- .
@@ -316,10 +316,11 @@ S'il affiche des changements, commiter ce rendu raté, et lui seul (les autres s
 git add -A -- . && git commit -m "newgate : rendu raté" -- .
 ```
 
-Puis, dans les deux cas :
+Puis, dans les deux cas, prendre la ligne la plus récente dont le commit NewGate diffère de celui qu’on quitte, jamais une ligne « rendu raté » (pour annuler un simple réglage, même commit NewGate : la dernière ligne d’avant ce réglage) :
 
 ```sh
-git log --oneline -- .   # la première ligne est le rendu qu'on quitte, la suivante le précédent
+head -1 compose.yaml   # le commit NewGate qu'on quitte
+git log --oneline -- .
 git show <commit>:./compose.yaml | head -1   # le commit NewGate de ce rendu : bien celui qu'on veut ?
 git restore --source=<commit> --staged --worktree -- .
 git commit -m "newgate : retour au rendu précédent" -- .
@@ -329,6 +330,8 @@ sudo ./deploy.sh
 Ne pas refaire le rendu avec un outil plus récent : `pnpm ops:stack` prend les images du commit demandé, mais les modèles et les étiquettes de la copie de travail, et l'ancienne image `web` peut alors refuser de démarrer, interface comprise. `instance.yaml`, s'il est dans ce dossier, revient à sa version d'alors.
 
 Les fichiers et leurs statuts restent intacts. La migration des aperçus (`0008_previews.sql`) ne fait qu'ajouter et l'ancienne version l'ignore : aucune sauvegarde à restaurer pour elle. Cette exception vaut pour elle seule ; si la mise à jour a appliqué d'autres migrations, la section Mise à jour et retour arrière s'applique.
+
+Revenir avant la visionneuse retire aussi `ScanImageFuzzyHash no` de `clamd.conf` : une grande image peut de nouveau arrêter l’antivirus. Revenir vite à une version corrigée.
 
 Sans mail, on peut aussi couper les seuls aperçus sans changer de version : retirer `hosts.content` d'`instance.yaml`, refaire le rendu depuis une copie de travail placée sur le commit déployé, puis `sudo ./deploy.sh`.
 

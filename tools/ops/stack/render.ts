@@ -750,6 +750,10 @@ function renderReadme(
         ? ''
         : `\n| \`${office}\` | éditeur Office : chemins en liste blanche (\`web\` → Collabora) et \`/health\` |`,
     office: instance.hosts.office ?? '',
+    officeClose:
+      office === null
+        ? ''
+        : ' Avec l’éditeur Office, faire d’abord fermer les documents et attendre une minute : `deploy.sh` recrée des services.',
     content: instance.hosts.content ?? '',
     date,
     commit: release.commit,
