@@ -1,4 +1,6 @@
 // Rendu de la stack (D-53) : compose.yaml au modèle /srv/stacks, sans secret ni port publié.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { COLLABORA_IMAGE, collaboraParams } from '../../devstack/office.ts';
@@ -588,6 +590,40 @@ describe('preview viewer (D-94, D-95)', () => {
     expect(mailReadme).toContain('## Aperçus');
     expect(mailReadme).not.toMatch(/\{\{|\}\}/);
     expect(files['README.md']).not.toMatch(/Aperçus|\/v\//);
+  });
+
+  it('rolls back from the last render that was deployed, after a failed deployment too', () => {
+    const rollback = (markdown: string | undefined) =>
+      [
+        ...(
+          /### Retour arrière des aperçus\n([\s\S]*?)(?=\n#{2,3} )/.exec(markdown ?? '')?.[1] ?? ''
+        ).matchAll(/```sh\n([\s\S]*?)```/g),
+      ]
+        .flatMap((block) => (block[1] ?? '').split('\n'))
+        .map((line) => line.replace(/\s+#.*$/, '').trim())
+        .filter((line) => line !== '' && !line.startsWith('#'));
+    const commands = rollback(preview.out['README.md']);
+    // deploy.sh ne demande le commit qu'après un succès : un rendu raté se commite d'abord, seul.
+    expect(commands).toEqual([
+      'git status --short -- .',
+      'git add -A -- . && git commit -m "newgate : rendu raté" -- .',
+      'git log --oneline -- .',
+      'git show <commit>:./compose.yaml | head -1',
+      'git restore --source=<commit> --staged --worktree -- .',
+      'git commit -m "newgate : retour au rendu précédent" -- .',
+      'sudo ./deploy.sh',
+    ]);
+    // La première ligne du rendu nomme son commit NewGate, ce que la commande ci-dessus lit.
+    expect(preview.out['compose.yaml'].split('\n')[0]).toContain(`pour le commit ${COMMIT}`);
+    const documented = readFileSync(
+      join(import.meta.dirname, '..', '..', '..', 'docs', 'ops', 'instance.md'),
+      'utf8',
+    );
+    expect(rollback(documented)).toEqual(commands);
+  });
+
+  it('asks for the Traefik that knows observability per router (3.3)', () => {
+    expect(files['README.md']).toContain('Traefik 3.3 ou plus récent');
   });
 
   // Référence : le rendu d'avant la visionneuse (831d1d0). Une instance sans hôte de contenu ne doit

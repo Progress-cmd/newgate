@@ -2,6 +2,8 @@
 
 Suite collaborative open source et souveraine : mail, agenda, contacts, drive, documents, tableur, présentations. Version cloud d'abord, auto-hébergement libre.
 
+Déjà là : fichiers (analysés par un antivirus, images et PDF consultables sans téléchargement, documents Office éditables avec Collabora), agenda, contacts, mail.
+
 > Nom de code provisoire (voir décision D-25). Statut : développement en cours (voir le [journal](docs/notes/journal.md)).
 
 ## Démarrer
@@ -23,7 +25,7 @@ Services sur `https://*.newgate.localhost`, utilisateurs de démonstration et d�
 - [Architecture](docs/02-architecture.md) : composants, modules, droits, données, déploiement
 - [Décisions](docs/decisions.md) : registre des choix
 - [Journal](docs/notes/journal.md) : avancement session par session
-- [Instance personnelle](docs/ops/instance.md) : mise en service (éditeur Office et antivirus compris), et [restauration](docs/ops/restauration.md) (répétition en CI comprise)
+- [Instance personnelle](docs/ops/instance.md) : mise en service (éditeur Office, antivirus et visionneuse compris), et [restauration](docs/ops/restauration.md) (répétition en CI comprise)
 
 ## Organisation du dépôt
 

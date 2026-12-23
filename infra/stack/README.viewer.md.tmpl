@@ -11,12 +11,25 @@ Les images et les PDF sains se consultent dans Fichiers sans être téléchargé
 
 ### Retour arrière des aperçus
 
-Reprendre par git, dans ce dossier, les fichiers du rendu précédent (chaque rendu déployé doit y avoir été commité) :
+Reprendre par git, dans ce dossier, les fichiers du rendu précédent (chaque rendu déployé doit y avoir été commité). `deploy.sh` ne demande ce commit qu'après un succès : après un déploiement raté, le rendu en place n'est pas commité, et la première ligne du journal git est déjà le précédent. Regarder d'abord :
 
 ```sh
-git log --oneline -- .   # la première ligne est le rendu en place, la suivante le précédent
+git status --short -- .
+```
+
+S'il affiche des changements, commiter ce rendu raté, et lui seul (les autres stacks du dépôt n'y entrent pas) :
+
+```sh
+git add -A -- . && git commit -m "newgate : rendu raté" -- .
+```
+
+Puis, dans les deux cas :
+
+```sh
+git log --oneline -- .   # la première ligne est le rendu qu'on quitte, la suivante le précédent
+git show <commit>:./compose.yaml | head -1   # le commit NewGate de ce rendu : bien celui qu'on veut ?
 git restore --source=<commit> --staged --worktree -- .
-git commit -m "newgate : retour au rendu précédent"
+git commit -m "newgate : retour au rendu précédent" -- .
 sudo ./deploy.sh
 ```
 
