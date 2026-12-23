@@ -238,8 +238,9 @@ function showDocument(win: Window & typeof globalThis, page: Page, ticket: strin
   };
 
   let submit: ((value: string) => void) | undefined;
+  // Sans défilement, comme la zone de contenu (page.ts) : un clic en cours ne doit pas se perdre.
   const focusPassword = () => {
-    if (!panel.hidden) password.focus();
+    if (!panel.hidden) password.focus({ preventScroll: true });
   };
   const unlock = () => {
     if (password.value !== '') submit?.(password.value);

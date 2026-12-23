@@ -223,7 +223,10 @@ describe('image page', () => {
     mountPage('image');
     stop = startImageViewer(window);
     await shown();
+    const focus = vi.spyOn(byId('container'), 'focus');
     window.dispatchEvent(new Event('focus'));
     expect(document.activeElement).toBe(byId('container'));
+    // Sans défilement : sinon la fenêtre de l'appli bouge sous le doigt, entre l'appui et le relâchement.
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
   });
 });

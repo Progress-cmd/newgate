@@ -94,11 +94,14 @@ export function openPage(
     ...(opts.onEscape === undefined ? {} : { onEscape: opts.onEscape }),
     ...(opts.zoom === undefined ? {} : { zoom: opts.zoom }),
   });
-  // Le cadre reçoit le focus : les touches de défilement agissent aussitôt sur le contenu.
+  // Le cadre reçoit le focus : les touches de défilement agissent aussitôt sur le contenu. Sans défilement : le
+  // focus arrive au premier appui dans le cadre, et la fenêtre de l'appli, en bougeant, ferait perdre ce clic.
   win.addEventListener(
     'focus',
     () => {
-      if (doc.activeElement === null || doc.activeElement === doc.body) region.focus();
+      if (doc.activeElement === null || doc.activeElement === doc.body) {
+        region.focus({ preventScroll: true });
+      }
     },
     { signal: abort.signal },
   );

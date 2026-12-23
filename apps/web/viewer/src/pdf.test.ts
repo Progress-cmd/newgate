@@ -295,6 +295,14 @@ describe('pdf page', () => {
     expect(byId('status').textContent).toBe('PDF affiché, 1 page');
   });
 
+  it('focuses the password field without scrolling when the frame gets the focus', () => {
+    open();
+    lib.task.onPassword?.(vi.fn(), 1);
+    const focus = vi.spyOn(byId('password'), 'focus');
+    window.dispatchEvent(new Event('focus'));
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
   it.each([
     [{ name: 'ResponseException', status: 404 }, 'expired'],
     [{ name: 'ResponseException', status: 500 }, 'load'],
