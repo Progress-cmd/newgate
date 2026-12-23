@@ -210,7 +210,9 @@ Chaque contenu du drive est analysé par ClamAV avant d'être servi ; obligatoir
 | Pire cas mesuré (archive de 946 Mo) | 1 119 Mio | idem |
 | Pendant un rechargement des signatures | 941 Mio, retombe à 3 Mio puis remonte (environ 28 s, analyses en attente) | idem |
 | `freshclam`, au repos | environ 10 Mio (pic de mise à jour 120 Mio avec `TestDatabases no`) | idem |
-| **Sur l'instance, au repos, rattrapage en cours, Collabora ouvert** | **non mesuré** | à relever à la mise en service (tâche 13), puis à écrire ici |
+| **Sur l'instance, rattrapage en cours, Collabora démarré** | 951 Mio (`freshclam` 3 Mio, Collabora 787 Mio ; 3,6 Gio disponibles sur 6,9 pour la machine) | mise en service du 2026-12-22, 9 contenus à analyser, signatures officielles |
+| **Sur l'instance, au repos** | 944 Mio (`freshclam` 2 Mio, Collabora 787 Mio) | idem, quelques minutes plus tard |
+| **Sur l'instance, pendant un rechargement des signatures** | non mesuré | à relever après une mise à jour par `freshclam` |
 
 La répétition de la CI (résumé de la tâche `restore`) liste aussi `clamd` et `freshclam`, mais avec les **signatures de test** (quelques lignes) : sa valeur est basse et ne dit rien de la mémoire de l'instance. À la mise en service, relever `docker stats --no-stream newgate-clamd newgate-freshclam newgate-collabora` au repos, puis pendant le rattrapage (`drive scan-status` qui décroît) et pendant un rechargement des signatures, Collabora ouvert, et consigner les nombres ici. Aucun arrêt par manque de mémoire (`dmesg | grep -i 'out of memory'`, `docker inspect -f '{{.State.OOMKilled}}' newgate-clamd`) ne doit avoir lieu.
 
@@ -226,8 +228,8 @@ La répétition de la CI (résumé de la tâche `restore`) liste aussi `clamd` e
 
 Sans elle, rien ne prévient d'une panne de l'antivirus (le journal de la minuterie le dit, personne ne le lit).
 
-1. Uptime Kuma : nouvelle sonde de type **Push**, nom « NewGate : antivirus », **intervalle 60 minutes** (la minuterie passe toutes les 15 minutes : quatre appels manqués d'affilée font tomber la sonde), notification ntfy.
-2. Écrire son adresse (le jeton est dedans : un secret) dans `<secrets>/newgate-scan-push.url`, mode 600, propriétaire root : `sudo sh -c 'umask 077; cat > <secrets>/newgate-scan-push.url'`, coller l'adresse, Ctrl-D. Jamais dans Git, jamais dans un journal ; le fichier est lu par `scan-host.sh`, qui ne l'affiche pas. Sans ce fichier, `scan-host.sh health` ne le dit que dans son journal.
+1. Uptime Kuma : nouvelle sonde de type **Push**, nom « NewGate : antivirus », **intervalle 3600 secondes** (Uptime Kuma propose 60 par défaut, ce qui alerterait entre deux passages de la minuterie, toutes les 15 minutes ; avec 3600, quatre appels manqués d'affilée font tomber la sonde), **nouvelles tentatives 0**, notification ntfy.
+2. Écrire son adresse (le jeton est dedans : un secret) dans `<secrets>/newgate-scan-push.url`, mode 600, propriétaire root : `sudo sh -c 'umask 077; cat > <secrets>/newgate-scan-push.url'`, coller l'adresse, Ctrl-D. Jamais dans Git, jamais dans un journal ; le fichier est lu par `scan-host.sh`, qui ne l'affiche pas. Sans ce fichier, `scan-host.sh health` ne le dit que dans son journal. Coller l'adresse de la sonde (`…/api/push/<jeton>`), pas celle d'une page d'Uptime Kuma ni celle d'une autre sonde : les deux répondent 200, et `scan-host.sh` ne voit pas la différence. Toujours vérifier que **cette** sonde passe au vert (point 3).
 
 3. Essai : `sudo systemctl start newgate-scan-health.service`, puis `journalctl -u newgate-scan-health -n 30` (la sonde repasse au vert) ; `docker compose stop clamd`, attendre que la santé redémarre ou signale (`systemctl --failed`), puis constater l'alerte dans l'heure et `docker compose start clamd`.
 
@@ -258,6 +260,22 @@ Retour arrière (détail dans le `README.md` de la stack) :
 
 - **Repli à chaud** : `sudo systemctl stop newgate-scan-health.timer` (sinon la santé redémarre `clamd`), puis `sudo docker compose stop clamd freshclam`. Le worker continue, effacements compris ; les contenus restent `pending` (jamais marqués sains) ; les événements d'analyse retombent dans la file des échecs vers 4 h. Au retour : `docker compose up -d --wait clamd freshclam`, relancer la minuterie, puis `docker compose run --rm admin events failed retry --all --module drive`.
 - **Repli complet** : arrêter d'abord `sudo systemctl stop newgate-scan-health.timer` (le rendu précédent n'a pas de `clamd` : la santé le ferait redémarrer ou échouer sans fin), puis redéployer le rendu précédent depuis l'historique git de `/srv/stacks` ; les migrations ne font qu'ajouter. Si l'antivirus est retiré durablement : `sudo systemctl disable --now newgate-scan-health.timer newgate-scan-firewall.service`, puis `sudo nft delete table inet newgate_scan` ; `sudo ./scan-host.sh install` les rétablit au retour. Le worker d'avant l'antivirus acquitte les événements d'analyse sans les traiter : au retour, `drive rescan --tenant <uuid> --status pending` pour chaque tenant.
+
+## 9. Sessions (D-98)
+
+« Se souvenir de moi » garde la session 14 jours sans activité et 30 jours au plus ; sans la case, 30 minutes et 10 heures.
+
+**Instance créée avant D-98** : Keycloak n'importe le realm qu'à la création, `deploy.sh` ne change donc rien. Depuis un conteneur ponctuel et un compte d'administration temporaire (README de la stack, étape 4), une seule fois :
+
+```sh
+$KC update realms/newgate -s rememberMe=true \
+  -s ssoSessionIdleTimeout=1800 -s ssoSessionMaxLifespan=36000 \
+  -s ssoSessionIdleTimeoutRememberMe=1209600 -s ssoSessionMaxLifespanRememberMe=2592000
+```
+
+Sans redémarrage. Les sessions ouvertes gardent leurs anciennes durées : se reconnecter en cochant la case.
+
+**Appareil perdu ou volé** : la personne ferme ses sessions depuis `https://<auth>/realms/newgate/account/` (activité des appareils) et change son mot de passe. À défaut, dans le même conteneur ponctuel, `$KC create "users/<id Keycloak>/logout" -r newgate` ferme toutes ses sessions. L'accès cesse en 5 minutes au plus (durée du jeton d'accès). Les mots de passe d'application (mail, agenda) sont à part : les révoquer dans NewGate, page Synchronisation.
 
 ## Envoi de mail : plafonds et suspension (D-78)
 

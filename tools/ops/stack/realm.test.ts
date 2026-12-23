@@ -1,4 +1,5 @@
 // Realm de production (infra/services/keycloak/realm-prod.json), rendu pour l'instance.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseInstance } from '../instance.ts';
 import { exampleInstance } from './fixtures.ts';
@@ -21,6 +22,11 @@ interface Client {
 const realm = JSON.parse(renderRealm(parseInstance(exampleInstance()), loadTemplates())) as {
   realm: string;
   registrationAllowed: boolean;
+  rememberMe: boolean;
+  ssoSessionIdleTimeout: number;
+  ssoSessionMaxLifespan: number;
+  ssoSessionIdleTimeoutRememberMe: number;
+  ssoSessionMaxLifespanRememberMe: number;
   bruteForceProtected: boolean;
   passwordPolicy: string;
   sslRequired: string;
@@ -77,6 +83,33 @@ describe('realm-prod.json', () => {
     );
     const all = flows.flatMap((f) => f.authenticationExecutions);
     expect(all.some((e) => e.requirement === 'CONDITIONAL')).toBe(false);
+  });
+
+  it('keeps a session 14 days idle and 30 days at most, only when the user asks for it (D-98)', () => {
+    expect(realm.rememberMe).toBe(true);
+    expect(realm.ssoSessionIdleTimeoutRememberMe).toBe(14 * 86_400);
+    expect(realm.ssoSessionMaxLifespanRememberMe).toBe(30 * 86_400);
+    // Case non cochée : valeurs écrites, pour ne pas dépendre des valeurs par défaut de Keycloak.
+    expect(realm.ssoSessionIdleTimeout).toBe(30 * 60);
+    expect(realm.ssoSessionMaxLifespan).toBe(10 * 3600);
+  });
+
+  it('gives the development realm the same session lifetimes', () => {
+    const dev = JSON.parse(
+      readFileSync(
+        new URL('../../../infra/services/keycloak/realm-newgate.json', import.meta.url),
+        'utf8',
+      ),
+    ) as typeof realm;
+    for (const key of [
+      'rememberMe',
+      'ssoSessionIdleTimeout',
+      'ssoSessionMaxLifespan',
+      'ssoSessionIdleTimeoutRememberMe',
+      'ssoSessionMaxLifespanRememberMe',
+    ] as const) {
+      expect(dev[key], key).toBe(realm[key]);
+    }
   });
 
   it('names the production realm, and lets only an admin change an e-mail address', () => {

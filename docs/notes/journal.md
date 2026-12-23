@@ -4,6 +4,34 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-23 — Session 30 : durée des sessions
+
+**Fait**
+- Retour d'usage de Francis : reconnexions trop fréquentes, second facteur compris. Cause : durées par défaut de Keycloak (30 minutes sans activité, 10 heures au plus) et `rememberMe` à `false`.
+- D-98 : case « Se souvenir de moi », 14 jours sans activité et 30 jours au plus. Essayé sur un Keycloak jetable, realm d'avant mis à jour par `kcadm` : cookie persistant, jeton de rafraîchissement de 14 jours, retour silencieux, `max_age=0` qui redemande toujours le mot de passe, fermeture des sessions par l'API.
+
+**Reste**
+- Appliquer le réglage sur l'instance (une instance existante ne relit pas le realm).
+- Éditeur Office : essayer l'interface compacte et la barre d'état masquée de Collabora, avec un avant et un après pour Francis.
+
+## 2026-12-22 — Session 29 : antivirus en service sur l'instance
+
+**Fait**
+- Tâche 13 : antivirus en service sur l'instance (e73c78e), migration `0007_scan.sql` passée, 9 contenus existants analysés, tous sains, aucun événement en échec.
+- Recette de Francis réussie : EICAR bloqué, archive protégée bloquée puis téléchargée après libération, document Office ouvert juste après son dépôt.
+- Essai de l'alerte réussi : `clamd`, `freshclam` et la minuterie de santé arrêtés, notification ntfy reçue, santé de nouveau verte au redémarrage.
+- Mesures de mémoire écrites dans `docs/ops/instance.md` (`clamd` : 951 Mio pendant le rattrapage).
+- Visionneuse (PR E) commencée.
+
+**Appris**
+- La sonde « push » n'a d'abord rien surveillé de visible : le script de mise en service acceptait toute adresse en `https://`, et l'intervalle par défaut d'Uptime Kuma (60 secondes) ne convient pas. Une sonde se vérifie en la regardant passer au vert, puis au rouge.
+
+**Reste**
+- `scan-host.sh` : lire la réponse d'Uptime Kuma (`"ok":true`) au lieu du seul code HTTP.
+- Mémoire de `clamd` pendant un rechargement des signatures sur l'instance.
+- À proposer : une mise à niveau depuis la dernière version publiée dans la tâche CI `restore`.
+- L'indicateur de fiabilité de la 1.3 commence à courir (D-56).
+
 ## 2026-12-22 — Session 28 : mise en service de l'antivirus, première tentative
 
 **Fait**
