@@ -13,7 +13,6 @@ export {
   type DriveVersion,
   MAX_OPEN_UPLOADS,
   MAX_TICKET_USES,
-  PREVIEW_SECURITY_HEADERS,
   PREVIEW_TICKET_MAX_USES,
   PREVIEW_TICKET_TTL_SECONDS,
   TICKET_TTL_SECONDS,
@@ -121,12 +120,6 @@ export {
 } from './infra/clamav/clamd.ts';
 export { classify, type ScanOutcome, type Verdict } from './domain/verdict.ts';
 export { JPEG_SCAN_LIMIT, type MediaInfo, type MediaType, sniffMedia } from './domain/media.ts';
-export {
-  PREVIEW_LIMITS,
-  type PreviewKind,
-  previewKind,
-  type PreviewRefusal,
-} from './domain/preview.ts';
 
 /** Dossier des migrations SQL du module (provisioning et migration : outils et tests). */
 export const DRIVE_MIGRATIONS_DIR = join(import.meta.dirname, 'migrations');
@@ -140,7 +133,6 @@ export {
   createTransferGate,
   PREVIEW_MAX_CONCURRENT_PER_USER,
   type TransferGate,
-  type TransferKind,
 } from './http/transfers.ts';
 export {
   PREVIEW_CORS_HEADERS,

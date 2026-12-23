@@ -79,4 +79,11 @@ describe('API publique du module', () => {
   it('donne à core le chemin des aperçus, qui appartient à drive (D-94)', () => {
     expect(api).toHaveProperty('PREVIEW_PATH', '/d');
   });
+
+  it.each(['PREVIEW_LIMITS', 'previewKind', 'PREVIEW_SECURITY_HEADERS'])(
+    'ne publie pas %s, sans usage hors du module',
+    (name) => {
+      expect(api).not.toHaveProperty(name);
+    },
+  );
 });
