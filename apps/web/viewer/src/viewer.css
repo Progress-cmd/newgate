@@ -134,6 +134,36 @@ input {
   }
 }
 
+/* Téléphone : la barre tient sur une ligne. L'étiquette du champ reste lue par les lecteurs d'écran. */
+@media (max-width: 639px) {
+  .controls {
+    gap: 0.25rem 0.5rem;
+  }
+
+  /* Serré : une police large (DejaVu Sans) tient encore à 390 px. */
+  .controls .set {
+    gap: 0.25rem;
+  }
+
+  .controls button,
+  #page-number {
+    padding-inline: 0.25rem;
+  }
+
+  #actual-size {
+    font-size: 0.875rem;
+  }
+
+  .pages label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 :focus-visible {
   outline: 3px solid var(--ng-color-focus);
   outline-offset: 2px;
