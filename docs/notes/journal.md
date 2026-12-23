@@ -4,6 +4,21 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-23 — Session 32 : visionneuse en service, CI plus courte
+
+**Fait**
+- PR #40 (visionneuse) et #43 (deux tests instables) fusionnées. Tâche 20 : visionneuse en service sur l'instance (946c2f0), recette de Francis réussie sur Firefox.
+- CI : `e2e`, `office` et `restore` en morceaux simultanés. Une PR attendait 38 min, puis 17 min 30 avec les deux premières.
+- Tickets expirés : chaque émission en efface jusqu'à 100 du même tenant.
+
+**Appris**
+- Trois tests échouaient selon la vitesse de la machine ou le hasard : morceaux de flux de WebKit, certificat de Caddy pas encore prêt, ticket « altéré » qui redonnait les mêmes octets (180 000 tickets essayés : aucun ticket différent n'est accepté).
+- Mail : l'envoi direct depuis le sous-domaine d'essai n'arrive plus en indésirables au dernier essai de Francis.
+
+**Reste**
+- Mail : confirmer l'envoi direct sur plusieurs jours (Gmail et Outlook), copie des sauvegardes hors du site, puis migration vers le domaine principal. Ensuite, recherche par nom et miniatures, puis partage (O6 avant).
+- Lire `daily_stats` (commande à écrire) pour l'indicateur de la 1.7.
+
 ## 2026-12-23 — Session 31 : visionneuse d'images et de PDF (PR E)
 
 **Fait**
@@ -26,9 +41,9 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Les parcours E2E ont besoin du `worker` : sans lui, l'antivirus ne rend aucun verdict et tous attendent.
 
 **Reste**
-- Tâche 20 : mise en service et recette de Francis (Firefox Android en premier), puis indicateur de la 1.7 (D-56), avec une commande pour lire `daily_stats`.
+- Tâche 20 : faite (session 32). Indicateur de la 1.7 (D-56) à lire, avec une commande pour `daily_stats`.
 - Avant tout tiers : un PDF piégé peut encore geler l'appli sur Firefox et sur mobile (AV87, C4).
-- Backlog : purge des tickets expirés (une ligne par photo parcourue) ; page courante gardée après « Réessayer » ; fichier qui tue `clamd` à répétition à mettre à part, sans jamais le dire sain ; flux Flate corrompu affiché vide sans avis ; liste des fichiers qui déborde à 320 px avec un texte à 200 % ; mentions de licence des dépendances absentes de `apps/web/dist`.
+- Backlog : page courante gardée après « Réessayer » ; fichier qui tue `clamd` à répétition à mettre à part, sans jamais le dire sain ; flux Flate corrompu affiché vide sans avis ; liste des fichiers qui déborde à 320 px avec un texte à 200 % ; mentions de licence des dépendances absentes de `apps/web/dist`.
 - Sur une instance sans webmail, `/mail` saisi à la main ouvre encore l'appli, qui échoue.
 
 ## 2026-12-23 — Session 30 : durée des sessions
