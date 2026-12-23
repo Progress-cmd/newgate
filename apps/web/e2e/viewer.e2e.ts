@@ -627,10 +627,8 @@ folderTest(
   },
 );
 
-// DÉFAUT OUVERT (tâche 17) : ClamAV décode l'image pour en calculer une empreinte visuelle, et `clamd` est tué
-// faute de mémoire (1 536 Mio, D-88) : toute l'analyse s'arrête, pour tous les tenants. La correction touche
-// D-88 et attend une décision. Retirer `fixme` avec elle ; sans elle, ce parcours casse tous les suivants.
-folderTest.fixme(
+// Sans `ScanImageFuzzyHash no` (clamd.conf), ce fichier fait tuer `clamd` faute de mémoire : aucun verdict n'arrive.
+folderTest(
   'a 20000 × 20000 PNG is refused and leaves the antivirus running',
   async ({ page, folder }) => {
     await folder([file('geant.png', corpus.giantPng())], ['geant.png']);

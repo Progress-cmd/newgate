@@ -24,7 +24,7 @@ pnpm exec tsx tools/compat/viewer/build.ts /un/dossier/vide
 | `orientation-exif-6.jpg` | EXIF orientation 6 | tourné d'un quart de tour horaire |
 | `anime.gif` | rouge puis bleu | animé |
 | `geant-10100.png` | 102 mégapixels | trop volumineux, téléchargement proposé |
-| `geant-20000.png` | 400 mégapixels, quelques dizaines de Kio | idem. **Ne pas le déposer sur une instance en service** : au réglage actuel, `clamd` est tué faute de mémoire en l'analysant |
+| `geant-20000.png` | 400 mégapixels, quelques dizaines de Kio | idem. Sans `ScanImageFuzzyHash no` (clamd.conf), `clamd` est tué faute de mémoire en l'analysant : ne pas le déposer sur une instance qui ne l'a pas encore |
 | `grande.png` | plus grande que l'écran | « Taille réelle » proposé |
 
 Les charges sont inertes : au pire une boîte de dialogue ou une demande vers `example.org`, qui prouveraient un blocage manquant.

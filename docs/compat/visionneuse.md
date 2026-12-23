@@ -8,6 +8,8 @@ Projets Playwright : `chromium`, `firefox`, `webkit`, `mobile-chrome` (Pixel 7 �
 
 Sur `mobile-chrome` et `reflow-320`, la séparation des cadres `sandbox` en processus est désactivée : avec elle, l'émulation applique deux fois la densité d'écran à la visionneuse (122 px pour un cadre de 320). Ces deux projets ne prouvent donc rien sur cette séparation, que le projet `chromium` garde.
 
+AVIF (mesuré par ces parcours) : affiché sur les six projets.
+
 ### Écarts mesurés entre moteurs
 
 Relevés par ces parcours (Chromium 159, Firefox 159, WebKit de Playwright 1.65.2) ; chacun est fixé par un test, sauf le dernier.
@@ -43,12 +45,12 @@ Firefox Android vient en tête : le build de pdf.js et l'origine opaque n'y ont 
 | Texte agrandi à 200 % : « Fermer » reste atteignable | | | | | | |
 | Rotation de l'écran | | | | | | |
 
-Le PNG `geant-20000.png` ne se dépose **pas** sur une instance en service (voir ci-dessous) ; utiliser `geant-10100.png`.
+Le PNG `geant-20000.png` ne se dépose sur une instance en service qu'une fois le réglage `ScanImageFuzzyHash no` déployé (voir ci-dessous) ; sinon utiliser `geant-10100.png`.
 
 Noter pour chaque colonne la version du navigateur et du système, et la date.
 
 ## Limites connues
 
-- **Défaut ouvert** : un PNG de 20 000 × 20 000 (49 Kio) fait tuer `clamd` faute de mémoire, ce qui arrête toute l'analyse. Le parcours correspondant est marqué `fixme` dans `viewer.e2e.ts` en attendant une décision sur D-88.
+- L'antivirus ne calcule pas l'empreinte visuelle des images (`ScanImageFuzzyHash no`) : les signatures officielles fondées sur elle (logos d'hameçonnage) ne s'appliquent pas. La calculer décode l'image, et un fichier de quelques dizaines de Kio suffisait à faire tuer `clamd` faute de mémoire.
 - Une image n'a pas de description : son texte de remplacement est générique. Un PDF scanné ou non balisé reste illisible au lecteur d'écran (drive-visionneuse.md, § 11).
 - Au bout de 10 min ou de 512 demandes, l'aperçu est rouvert à la page 1, et le mot de passe redemandé.
