@@ -1,5 +1,6 @@
 import {
   Menu,
+  MenuCheckboxItem,
   MenuContent,
   MenuItem,
   MenuLabel,
@@ -14,6 +15,7 @@ import type { Me } from '../lib/api.ts';
 import type { AuthUser } from '../lib/auth.ts';
 import { isLanguage, LANGUAGES } from '../lib/i18n.ts';
 import { useServices } from '../lib/services.ts';
+import { usePreference } from '../lib/use-preference.ts';
 
 export function displayName(user: AuthUser, me: Me | undefined): string {
   return me?.user.displayName ?? user.profile.name ?? user.profile.email ?? user.profile.sub;
@@ -31,6 +33,7 @@ export function AccountMenu({ user, me }: { user: AuthUser; me: Me | undefined }
   const { t, i18n } = useTranslation();
   const { auth, config } = useServices();
   const navigate = useNavigate();
+  const [shortcuts, setShortcuts] = usePreference('shortcuts');
   const email = me?.user.email ?? user.profile.email;
   return (
     <Menu>
@@ -69,6 +72,15 @@ export function AccountMenu({ user, me }: { user: AuthUser; me: Me | undefined }
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>
+        <MenuSeparator />
+        <MenuCheckboxItem
+          checked={shortcuts === 'on'}
+          onCheckedChange={(on) => {
+            setShortcuts(on ? 'on' : 'off');
+          }}
+        >
+          {t('account.shortcuts')}
+        </MenuCheckboxItem>
         <MenuSeparator />
         {/* Mot de passe, second facteur et appareils : page de Keycloak. Nouvel onglet, pour ne pas
             interrompre un téléversement ni perdre les jetons, gardés en mémoire (D-38). */}

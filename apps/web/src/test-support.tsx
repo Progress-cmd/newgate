@@ -8,6 +8,7 @@ import type { ApiClient, Me } from './lib/api.ts';
 import type { Auth, AuthUser } from './lib/auth.ts';
 import type { WebConfig } from './lib/config.ts';
 import { createI18n } from './lib/i18n.ts';
+import { createPreferences, type Preferences } from './lib/preferences.ts';
 import { createServices, type Services } from './lib/services.ts';
 import type { ContentSender } from './lib/upload.ts';
 
@@ -45,6 +46,8 @@ export interface Setup {
   me?: () => Promise<Me>;
   completeLogin?: () => Promise<AuthUser>;
   config?: WebConfig;
+  /** Préférences de l'appareil ; neuves par défaut. */
+  preferences?: Preferences;
 }
 
 export function memoryStorage(): Storage {
@@ -108,6 +111,7 @@ export function renderApp(setup: Setup = {}): Rendered {
     config: setup.config ?? CONFIG,
     auth,
     i18n,
+    preferences: setup.preferences ?? createPreferences(memoryStorage()),
     ...(setup.send === undefined ? {} : { send: setup.send }),
     api: (handlers) => {
       onUnauthenticated = handlers.onUnauthenticated;

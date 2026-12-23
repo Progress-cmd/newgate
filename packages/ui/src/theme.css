@@ -23,6 +23,14 @@
   --color-danger-text: var(--ng-color-danger-text);
   --color-warning-text: var(--ng-color-warning-text);
   --color-on-danger: var(--ng-color-on-danger);
+  --color-star: var(--ng-color-star);
+  --color-type-folder: var(--ng-color-type-folder);
+  --color-type-document: var(--ng-color-type-document);
+  --color-type-spreadsheet: var(--ng-color-type-spreadsheet);
+  --color-type-presentation: var(--ng-color-type-presentation);
+  --color-type-pdf: var(--ng-color-type-pdf);
+  --color-type-image: var(--ng-color-type-image);
+  --color-type-text: var(--ng-color-type-text);
 
   --spacing: 0.25rem;
   --radius-sm: var(--ng-radius-sm);

@@ -1,58 +1,80 @@
-import { Alert, Button, Dialog, FileList, Spinner, useAnnounce, VisuallyHidden } from '@newgate/ui';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Alert, Button, Dialog, Spinner, useAnnounce } from '@newgate/ui';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DriveNode } from '../../lib/api.ts';
-import type { AuthUser } from '../../lib/auth.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
-import { ShellLayout } from '../../shell/shell-layout.tsx';
-import { formatDate } from '../../lib/format.ts';
-import { driveSidebar } from './drive-sidebar.tsx';
-import { KindIcon } from './icons.tsx';
-import { flatten, useDriveTrash, useRefreshDrive } from './queries.ts';
+import { useStable } from '../../lib/use-stable.ts';
+import { useDrivePage } from './drive-context.ts';
+import { NodeList } from './node-list.tsx';
+import { useDriveTrash, useListing, useRefreshDrive } from './queries.ts';
+import { runBatch } from './run-batch.ts';
+import { SelectionBar } from './selection-bar.tsx';
+import { useListKeys } from './use-list-keys.ts';
+import { useSelection } from './use-selection.ts';
 
 const restoreButton = (id: string) =>
   document.querySelector<HTMLElement>(`[data-restore="${CSS.escape(id)}"]`);
+const ignore = () => undefined;
+const opensNothing = () => null;
 
-/** Corbeille : restaurer un élément, vider après confirmation. */
-export function TrashView({ user }: { user: AuthUser }) {
-  const { t, i18n } = useTranslation();
+/** Corbeille : restaurer un ou plusieurs éléments, vider après confirmation. */
+export function TrashView() {
+  const { t } = useTranslation();
   const { api } = useServices();
   const announce = useAnnounce();
   const refresh = useRefreshDrive();
-  const trash = useDriveTrash();
+  const page = useDrivePage();
+  const listing = useListing(useDriveTrash());
+  const { nodes, isFetching } = listing;
   const [confirming, setConfirming] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const pendingFocus = useRef<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const emptyButton = useRef<HTMLButtonElement>(null);
-  const rows = flatten(trash.data?.pages);
+  const ids = useMemo(() => nodes.map((n) => n.nodeId), [nodes]);
+  const selection = useSelection(ids);
+  const count = selection.selected.size;
   const title = t('drive.trashPage.title');
 
-  // Après une restauration : focus sur la ligne voisine une fois la liste relue, sinon le titre.
   useEffect(() => {
-    const id = pendingFocus.current;
-    if (id === null || trash.isFetching) return;
-    pendingFocus.current = null;
-    (restoreButton(id) ?? heading.current)?.focus();
-  }, [trash.isFetching, trash.data]);
+    const active = document.activeElement;
+    if (active === null || active === document.body) heading.current?.focus();
+  }, []);
 
-  const restore = async (node: DriveNode) => {
-    setError(null);
-    const index = rows.findIndex((r) => r.nodeId === node.nodeId);
-    const next = rows[index + 1]?.nodeId ?? rows[index - 1]?.nodeId ?? '';
-    try {
-      const restored = await api.restoreDriveNode(node.nodeId);
-      announce(t('drive.announce.restored', { name: restored.name }));
-      pendingFocus.current = next;
-      await refresh();
-    } catch (caught) {
-      setError(caught);
+  // Après une restauration : focus sur la ligne voisine une fois la liste relue, sinon le titre.
+  const { takeFocus } = page;
+  useEffect(() => {
+    if (isFetching) return;
+    const id = takeFocus();
+    if (id !== null) (restoreButton(id) ?? heading.current)?.focus();
+  }, [isFetching, nodes, takeFocus]);
+
+  useEffect(() => {
+    if (count > 0) announce(t('drive.selection.count', { count }));
+  }, [count, announce, t]);
+
+  const restore = async (targets: readonly DriveNode[]) => {
+    page.report(null);
+    const leaving = new Set(targets.map((n) => n.nodeId));
+    const last = nodes.findLastIndex((n) => leaving.has(n.nodeId));
+    const next = nodes[last + 1] ?? nodes.slice(0, last).findLast((n) => !leaving.has(n.nodeId));
+    let name = '';
+    const { done, failed } = await runBatch(targets, async (n) => {
+      name = (await api.restoreDriveNode(n.nodeId)).name;
+    });
+    if (done.length > 0) {
+      page.focusLater(next?.nodeId ?? '');
+      page.notify(
+        done.length === 1
+          ? t('drive.announce.restored', { name })
+          : t('drive.batch.restored', { count: done.length }),
+      );
     }
+    page.reportFailures(failed);
+    await refresh();
   };
 
   const empty = async () => {
-    setError(null);
+    page.report(null);
     try {
       await api.emptyDriveTrash();
       setConfirming(false);
@@ -61,112 +83,96 @@ export function TrashView({ user }: { user: AuthUser }) {
       heading.current?.focus();
     } catch (caught) {
       setConfirming(false);
-      setError(caught);
+      page.report(caught);
     }
   };
 
-  return (
-    <ShellLayout
-      user={user}
-      sidebar={driveSidebar('trash')}
-      title={t('drive.pageTitle', { name: title })}
+  useListKeys({
+    ...(nodes.length > 0 ? { onSelectAll: selection.all } : {}),
+    ...(count > 0 ? { onClear: selection.clear } : {}),
+  });
+  const onCheck = useStable((id: string, extend: boolean) => {
+    if (extend) selection.range(id);
+    else selection.toggle(id);
+  });
+  const restoreOne = useStable((node: DriveNode) => void restore([node]));
+  const trashAction = useStable((node: DriveNode) => (
+    <Button
+      variant="secondary"
+      data-restore={node.nodeId}
+      // Le nom commence par le libellé visible (WCAG 2.5.3).
+      aria-label={t('drive.trashPage.restoreName', { name: node.name })}
+      onClick={() => {
+        restoreOne(node);
+      }}
     >
-      <div className="flex flex-col gap-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold outline-none">
-            {title}
-          </h1>
-          <div className="flex flex-wrap gap-2">
-            {rows.length > 0 && (
-              <Button
-                ref={emptyButton}
-                variant="danger"
-                onClick={() => {
-                  setConfirming(true);
-                }}
-              >
-                {t('drive.trashPage.emptyTrash')}
-              </Button>
-            )}
-          </div>
-        </div>
-        {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
-        {trash.isPending ? (
-          <Spinner label={t('app.loading')} />
-        ) : trash.isError ? (
-          <Alert tone="error">{problemMessage(t, trash.error)}</Alert>
-        ) : rows.length === 0 ? (
-          <p className="text-muted">{t('drive.trashPage.empty')}</p>
-        ) : (
-          <FileList
-            caption={t('drive.trashPage.caption')}
-            busy={trash.isFetching}
-            columns={[
-              { id: 'name', header: t('drive.columns.name') },
-              {
-                id: 'trashed',
-                header: t('drive.columns.trashed'),
-                className: 'hidden whitespace-nowrap sm:table-cell',
-              },
-              {
-                id: 'actions',
-                header: <VisuallyHidden>{t('drive.columns.actions')}</VisuallyHidden>,
-              },
-            ]}
-            rows={rows.map((node) => ({
-              id: node.nodeId,
-              cells: [
-                <Fragment key="name">
-                  <span className="flex items-center gap-2">
-                    <KindIcon kind={node.kind} />
-                    <span>{node.name}</span>
-                    <VisuallyHidden>
-                      , {t(node.kind === 'folder' ? 'drive.kind.folder' : 'drive.kind.file')}
-                    </VisuallyHidden>
-                  </span>
-                  {/* Colonne de date masquée sur petit écran : la date passe sous le nom. */}
-                  {node.trashedAt !== null && (
-                    <time
-                      dateTime={node.trashedAt}
-                      className="ms-6 block text-sm text-muted sm:hidden"
-                    >
-                      {t('drive.trashPage.trashedAt', {
-                        date: formatDate(node.trashedAt, i18n.language),
-                      })}
-                    </time>
-                  )}
-                </Fragment>,
-                node.trashedAt === null ? null : (
-                  <time key="date" dateTime={node.trashedAt}>
-                    {formatDate(node.trashedAt, i18n.language)}
-                  </time>
-                ),
-                <Button
-                  key="restore"
-                  variant="secondary"
-                  data-restore={node.nodeId}
-                  // Le nom commence par le libellé visible (WCAG 2.5.3).
-                  aria-label={t('drive.trashPage.restoreName', { name: node.name })}
-                  onClick={() => void restore(node)}
-                >
-                  {t('drive.trashPage.restore')}
-                </Button>,
-              ],
-            }))}
-          />
-        )}
-        {trash.hasNextPage && (
-          <div>
-            <Button
-              variant="secondary"
-              disabled={trash.isFetchingNextPage}
-              onClick={() => void trash.fetchNextPage()}
-            >
-              {t('drive.loadMore')}
-            </Button>
-          </div>
+      {t('drive.trashPage.restore')}
+    </Button>
+  ));
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold outline-none">
+          {title}
+        </h1>
+        {nodes.length > 0 && (
+          <Button
+            ref={emptyButton}
+            variant="danger"
+            onClick={() => {
+              setConfirming(true);
+            }}
+          >
+            {t('drive.trashPage.emptyTrash')}
+          </Button>
         )}
       </div>
+      {count > 0 && (
+        <SelectionBar
+          count={count}
+          actions={[{ id: 'restore', label: t('drive.trashPage.restore'), icon: 'back' }]}
+          onAction={() => void restore(nodes.filter((n) => selection.selected.has(n.nodeId)))}
+          onClear={selection.clear}
+        />
+      )}
+      {listing.isPending ? (
+        <Spinner label={t('app.loading')} />
+      ) : listing.error !== null ? (
+        <Alert tone="error">{problemMessage(t, listing.error)}</Alert>
+      ) : nodes.length === 0 ? (
+        <p className="text-muted">{t('drive.trashPage.empty')}</p>
+      ) : (
+        <NodeList
+          caption={t('drive.trashPage.caption')}
+          busy={isFetching}
+          nodes={nodes}
+          selected={selection.selected}
+          targetOf={opensNothing}
+          menuFor={null}
+          dropOn={null}
+          draggable={false}
+          onCheck={onCheck}
+          onStar={ignore}
+          onMenu={ignore}
+          onCheckAll={() => {
+            if (count === nodes.length) selection.clear();
+            else selection.all();
+          }}
+          trashAction={trashAction}
+        />
+      )}
+      {listing.hasNextPage && (
+        <div>
+          <Button
+            variant="secondary"
+            disabled={listing.isFetchingNextPage}
+            onClick={() => void listing.loadMore()}
+          >
+            {t('drive.loadMore')}
+          </Button>
+        </div>
+      )}
       <Dialog
         open={confirming}
         title={t('drive.trashPage.confirmTitle')}
@@ -191,6 +197,6 @@ export function TrashView({ user }: { user: AuthUser }) {
           </Button>
         </div>
       </Dialog>
-    </ShellLayout>
+    </>
   );
 }

@@ -1,31 +1,32 @@
 // Icônes décoratives : le type est toujours dit en texte à côté.
+import { Icon, type IconName } from '@newgate/ui';
+import type { DriveNode, FileType } from '../../lib/api.ts';
 
-export function KindIcon({ kind }: { kind: 'root' | 'folder' | 'file' }) {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 16 16"
-      width="16"
-      height="16"
-      className="shrink-0 text-muted"
-    >
-      {kind === 'file' ? (
-        <path
-          d="M4 1.5h5l3 3v10H4z M9 1.5v3h3"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.2"
-        />
-      ) : (
-        <path
-          d="M1.5 3.5h5l1.5 1.5h6.5v8h-13z"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.2"
-        />
-      )}
-    </svg>
-  );
+/** Icône et couleur de chaque type ; le type est aussi dit en texte. */
+const TYPES = {
+  folder: ['folder', 'text-type-folder'],
+  document: ['document', 'text-type-document'],
+  spreadsheet: ['spreadsheet', 'text-type-spreadsheet'],
+  presentation: ['presentation', 'text-type-presentation'],
+  pdf: ['pdf', 'text-type-pdf'],
+  image: ['image', 'text-type-image'],
+  text: ['text', 'text-type-text'],
+  other: ['file', 'text-type-text'],
+} as const satisfies Record<FileType | 'folder', readonly [IconName, string]>;
+
+/** Type d'un élément (clé de `drive.type.*`). */
+export const typeOf = (node: Pick<DriveNode, 'kind' | 'type'>): keyof typeof TYPES =>
+  node.kind === 'file' ? (node.type ?? 'other') : 'folder';
+
+export function TypeIcon({
+  node,
+  size = 20,
+}: {
+  node: Pick<DriveNode, 'kind' | 'type'>;
+  size?: number;
+}) {
+  const [name, color] = TYPES[typeOf(node)];
+  return <Icon name={name} size={size} className={color} />;
 }
 
 export type ScanIconName = 'hourglass' | 'triangle' | 'unknown' | 'minus' | 'released';

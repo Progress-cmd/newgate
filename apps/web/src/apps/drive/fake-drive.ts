@@ -1,0 +1,268 @@
+// Drive en mémoire pour les tests de l'appli Fichiers.
+import { screen } from '@testing-library/react';
+import { vi } from 'vitest';
+import {
+  ApiError,
+  type ApiClient,
+  type DocumentKind,
+  type DriveListOptions,
+  type DriveNode,
+  type FileType,
+} from '../../lib/api.ts';
+import type { Preferences } from '../../lib/preferences.ts';
+import type { ContentSender } from '../../lib/upload.ts';
+import { renderApp } from '../../test-support.tsx';
+
+const TYPES: Record<string, FileType> = {
+  docx: 'document',
+  xlsx: 'spreadsheet',
+  pptx: 'presentation',
+  pdf: 'pdf',
+  png: 'image',
+  jpg: 'image',
+  txt: 'text',
+};
+const fold = (name: string) => name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+const NOW = '2026-12-08T09:00:00.000Z';
+
+/** Drive en mémoire, au comportement du serveur (noms sans casse, corbeille, 404). */
+export function fakeDrive(editor = false) {
+  const nodes = new Map<string, DriveNode>();
+  const pending = new Map<string, { parentId: string; name: string; sizeBytes: number }>();
+  let seq = 0;
+  const newId = () => `0193a000-0000-7000-8000-${String(++seq).padStart(12, '0')}`;
+  const add = (
+    kind: DriveNode['kind'],
+    parentId: string | null,
+    name: string,
+    sizeBytes = 0,
+    patch: Partial<DriveNode> = {},
+  ) => {
+    const node: DriveNode = {
+      nodeId: newId(),
+      kind,
+      parentId,
+      name,
+      sizeBytes,
+      createdAt: NOW,
+      updatedAt: NOW,
+      trashedAt: null,
+      preview: null,
+      scan: null,
+      type: kind === 'file' ? (TYPES[name.split('.').at(-1) ?? ''] ?? 'other') : null,
+      favorite: false,
+      ...patch,
+    };
+    nodes.set(node.nodeId, node);
+    return node;
+  };
+  const root = add('root', null, '');
+  const photos = add('folder', root.nodeId, 'Photos');
+  add('file', root.nodeId, 'rapport.pdf', 1_234_000);
+  add('file', root.nodeId, 'notes.txt', 300);
+
+  const live = (n: DriveNode) => n.trashedAt === null;
+  const get = (id: string) => {
+    const n = nodes.get(id);
+    if (n === undefined || !live(n)) throw new ApiError(404, '/problems/not-found');
+    return n;
+  };
+  const taken = (parentId: string, name: string, self?: string) =>
+    [...nodes.values()].some(
+      (n) =>
+        n.parentId === parentId &&
+        live(n) &&
+        n.nodeId !== self &&
+        n.name.toLowerCase() === name.toLowerCase(),
+    );
+  const sorted = (list: DriveNode[]) =>
+    list
+      .sort((a, b) =>
+        a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'folder' ? -1 : 1,
+      )
+      .map((n) => ({ ...n }));
+  const ordered = (list: DriveNode[], { sort = 'name', order = 'asc' }: DriveListOptions) => {
+    const value = (n: DriveNode) =>
+      sort === 'size'
+        ? String(n.sizeBytes).padStart(15, '0')
+        : sort === 'modified'
+          ? n.updatedAt
+          : n.name;
+    const way = order === 'asc' ? 1 : -1;
+    return list
+      .sort((a, b) =>
+        a.kind === b.kind ? value(a).localeCompare(value(b)) * way : a.kind === 'folder' ? -1 : 1,
+      )
+      .map((n) => ({ ...n }));
+  };
+  const pathOf = (n: DriveNode) => {
+    const path: { nodeId: string; name: string }[] = [];
+    let c = n.parentId === null ? undefined : nodes.get(n.parentId);
+    while (c !== undefined) {
+      path.unshift({ nodeId: c.nodeId, name: c.name });
+      c = c.parentId === null ? undefined : nodes.get(c.parentId);
+    }
+    return path;
+  };
+
+  const api: Partial<ApiClient> = {
+    getDriveRoot: vi.fn(() => Promise.resolve({ ...root })),
+    getDriveNode: vi.fn((id: string) =>
+      Promise.resolve().then(() => {
+        const n = get(id);
+        return { ...n, path: pathOf(n) };
+      }),
+    ),
+    listDriveChildren: vi.fn((id: string, _cursor?: string, options: DriveListOptions = {}) =>
+      Promise.resolve({
+        items: ordered(
+          [...nodes.values()].filter(
+            (n) =>
+              n.parentId === id &&
+              live(n) &&
+              (options.type === undefined || n.type === options.type),
+          ),
+          options,
+        ),
+        next: null,
+      }),
+    ),
+    searchDrive: vi.fn((q: string, options: { type?: FileType | undefined } = {}) =>
+      Promise.resolve({
+        items: sorted(
+          [...nodes.values()].filter(
+            (n) =>
+              n.kind !== 'root' &&
+              live(n) &&
+              fold(n.name).includes(fold(q)) &&
+              (options.type === undefined || n.type === options.type),
+          ),
+        ).map((n) => ({ ...n, path: pathOf(n) })),
+        next: null,
+      }),
+    ),
+    listDriveRecent: vi.fn(() =>
+      Promise.resolve({
+        items: [...nodes.values()]
+          .filter((n) => n.kind === 'file' && live(n))
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          .map((n) => ({ ...n, path: pathOf(n) })),
+        next: null,
+      }),
+    ),
+    listDriveFavorites: vi.fn(() =>
+      Promise.resolve({
+        items: sorted([...nodes.values()].filter((n) => n.favorite && live(n))).map((n) => ({
+          ...n,
+          path: pathOf(n),
+        })),
+        next: null,
+      }),
+    ),
+    setDriveFavorite: vi.fn((id: string, favorite: boolean) =>
+      Promise.resolve().then(() => {
+        get(id).favorite = favorite;
+      }),
+    ),
+    createDriveDocument: vi.fn((parentId: string, _kind: DocumentKind, name: string) =>
+      Promise.resolve().then(() => {
+        if (taken(parentId, `${name}.docx`)) throw new ApiError(409, '/problems/name-taken');
+        return { ...add('file', parentId, `${name}.docx`, 3659) };
+      }),
+    ),
+    openDriveEditor: vi.fn(() => new Promise<never>(() => undefined)),
+    createDriveFolder: vi.fn((parentId: string, name: string) =>
+      Promise.resolve().then(() => {
+        if (taken(parentId, name)) throw new ApiError(409, '/problems/name-taken');
+        return { ...add('folder', parentId, name) };
+      }),
+    ),
+    updateDriveNode: vi.fn((id: string, patch: { name?: string; parentId?: string }) =>
+      Promise.resolve().then(() => {
+        const n = get(id);
+        const parentId = patch.parentId ?? n.parentId ?? '';
+        const name = patch.name ?? n.name;
+        if (taken(parentId, name, id)) throw new ApiError(409, '/problems/name-taken');
+        Object.assign(n, { parentId, name });
+        return { ...n };
+      }),
+    ),
+    trashDriveNode: vi.fn((id: string) =>
+      Promise.resolve().then(() => {
+        get(id).trashedAt = NOW;
+      }),
+    ),
+    listDriveTrash: vi.fn(() =>
+      Promise.resolve({ items: sorted([...nodes.values()].filter((n) => !live(n))), next: null }),
+    ),
+    restoreDriveNode: vi.fn((id: string) =>
+      Promise.resolve().then(() => {
+        const n = nodes.get(id);
+        if (n === undefined) throw new ApiError(404, '/problems/not-found');
+        n.trashedAt = null;
+        return { ...n };
+      }),
+    ),
+    emptyDriveTrash: vi.fn(() =>
+      Promise.resolve().then(() => {
+        const gone = [...nodes.values()].filter((n) => !live(n));
+        for (const n of gone) nodes.delete(n.nodeId);
+        return { deleted: gone.length };
+      }),
+    ),
+    getDriveUsage: vi.fn(() =>
+      Promise.resolve({
+        usedBytes: 1_234_300,
+        reservedBytes: 0,
+        limitBytes: 5_000_000_000,
+        maxFileBytes: 20_000_000_000,
+        officeEnabled: editor,
+        previewEnabled: false,
+      }),
+    ),
+    ensureDriveFolders: vi.fn((parentId: string, paths: readonly string[]) =>
+      Promise.resolve(Object.fromEntries(paths.map((p) => [p, add('folder', parentId, p).nodeId]))),
+    ),
+    startDriveUpload: vi.fn((input: { parentId: string; name: string; sizeBytes: number }) => {
+      const uploadId = newId();
+      pending.set(uploadId, input);
+      return Promise.resolve({ uploadId, expiresAt: NOW });
+    }),
+    issueDriveDownload: vi.fn(() =>
+      Promise.resolve({ url: '/api/v1/drive/downloads/t.abc', expiresAt: NOW }),
+    ),
+  };
+  const send = vi.fn<ContentSender>((uploadId, file, onProgress) => {
+    onProgress(file.size);
+    const p = pending.get(uploadId);
+    if (p !== undefined) add('file', p.parentId, p.name, p.sizeBytes);
+    return Promise.resolve();
+  });
+  return { api, send, root, photos, add, nodes };
+}
+
+/** Dernière annonce faite aux lecteurs d'écran. */
+export const live = () => document.querySelector('[aria-live="polite"]')?.textContent ?? '';
+
+type Fake = ReturnType<typeof fakeDrive>;
+
+export function openDrive(
+  path = '/drive',
+  editor = false,
+  options: { fill?: (drive: Fake) => void; preferences?: Preferences } = {},
+) {
+  const drive = fakeDrive(editor);
+  options.fill?.(drive);
+  const view = renderApp({
+    path,
+    api: drive.api,
+    send: drive.send,
+    ...(options.preferences === undefined ? {} : { preferences: options.preferences }),
+  });
+  return { ...drive, ...view };
+}
+
+export async function rowActions(name: string) {
+  return screen.findByRole('button', { name: `Actions pour ${name}` });
+}

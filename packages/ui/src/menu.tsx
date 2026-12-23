@@ -1,5 +1,12 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { type ComponentProps, type ComponentPropsWithRef, type ReactNode, useId } from 'react';
+import {
+  type ComponentProps,
+  type ComponentPropsWithRef,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useId,
+} from 'react';
 import { buttonClasses } from './button.tsx';
 import { cx } from './class-names.ts';
 
@@ -121,6 +128,21 @@ export function MenuRadioItem({
   );
 }
 
+export function MenuCheckboxItem({
+  className,
+  children,
+  ...props
+}: ComponentPropsWithRef<typeof DropdownMenu.CheckboxItem>) {
+  return (
+    <DropdownMenu.CheckboxItem className={cx(ITEM, 'pl-8 relative', className)} {...props}>
+      <DropdownMenu.ItemIndicator className="absolute left-3" aria-hidden="true">
+        ✓
+      </DropdownMenu.ItemIndicator>
+      {children}
+    </DropdownMenu.CheckboxItem>
+  );
+}
+
 export function MenuLabel({
   className,
   ...props
@@ -135,4 +157,83 @@ export function MenuSeparator({
   ...props
 }: ComponentPropsWithRef<typeof DropdownMenu.Separator>) {
   return <DropdownMenu.Separator className={cx('my-1 h-px bg-border', className)} {...props} />;
+}
+
+export interface PointMenuProps {
+  /** Où l'ouvrir, dans la fenêtre : un point (clic droit) ou le rectangle d'un bouton. Nul : fermé. */
+  at: { x: number; y: number; width?: number; height?: number } | null;
+  /** Nom du menu. */
+  label: string;
+  onClose: () => void;
+  /** Vrai pour le bouton qui l'a ouvert : appuyer dessus ne le ferme pas, c'est à lui de le faire. */
+  keepOpenFor?: (target: Element) => boolean;
+  onCloseAutoFocus?: (event: Event) => void;
+  align?: 'start' | 'end';
+  children: ReactNode;
+}
+
+/**
+ * Menu unique d'une longue liste, ouvert là où l'utilisateur le demande : un menu par ligne coûterait trop
+ * cher. Il se ferme quand la page défile, sinon il resterait loin de sa ligne.
+ */
+export function PointMenu({
+  at,
+  label,
+  onClose,
+  keepOpenFor,
+  onCloseAutoFocus,
+  align = 'start',
+  children,
+}: PointMenuProps) {
+  const open = at !== null;
+  const close = useEffectEvent(onClose);
+  useEffect(() => {
+    if (!open) return;
+    const onScroll = () => {
+      close();
+    };
+    window.addEventListener('scroll', onScroll);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+    };
+  }, [open]);
+  return (
+    // Toujours monté : Radix sait ainsi si l'ouverture vient du clavier, et place alors le focus sur la
+    // première entrée.
+    <Menu
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      {/* Ancre invisible : jamais atteinte au clavier ni lue. */}
+      <DropdownMenu.Trigger
+        aria-hidden="true"
+        tabIndex={-1}
+        className="pointer-events-none fixed"
+        style={{
+          left: at?.x ?? 0,
+          top: at?.y ?? 0,
+          width: at?.width ?? 0,
+          height: at?.height ?? 0,
+        }}
+      />
+      <MenuContent
+        align={align}
+        aria-labelledby={undefined}
+        aria-label={label}
+        onCloseAutoFocus={(event) => {
+          // L'ancre ne prend jamais le focus.
+          event.preventDefault();
+          onCloseAutoFocus?.(event);
+        }}
+        onInteractOutside={(event) => {
+          const target = event.detail.originalEvent.target;
+          if (target instanceof Element && keepOpenFor?.(target) === true) event.preventDefault();
+        }}
+      >
+        {children}
+      </MenuContent>
+    </Menu>
+  );
 }

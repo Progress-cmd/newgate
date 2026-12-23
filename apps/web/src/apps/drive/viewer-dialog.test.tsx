@@ -34,6 +34,8 @@ const file = (name: string, over: Partial<DriveNode> = {}): DriveNode => ({
   trashedAt: null,
   scan: scan(),
   preview: name.endsWith('.pdf') ? 'pdf' : name.endsWith('.png') ? 'image' : null,
+  type: null,
+  favorite: false,
   ...over,
 });
 
@@ -48,6 +50,8 @@ const root: DriveNode = {
   trashedAt: null,
   scan: null,
   preview: null,
+  type: null,
+  favorite: false,
 };
 
 interface Options {

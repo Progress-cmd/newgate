@@ -14,6 +14,7 @@ export { Icon, type IconName } from './icon.tsx';
 export { LiveRegionProvider, useAnnounce, useLiveRegion } from './live-region.tsx';
 export {
   Menu,
+  MenuCheckboxItem,
   MenuContent,
   MenuItem,
   type MenuItemProps,
@@ -22,6 +23,8 @@ export {
   MenuRadioItem,
   MenuSeparator,
   MenuTrigger,
+  PointMenu,
+  type PointMenuProps,
 } from './menu.tsx';
 export { MonthGrid, type MonthGridDay, type MonthGridProps } from './month-grid.tsx';
 export { Progress, type ProgressProps } from './progress.tsx';
@@ -37,5 +40,6 @@ export {
   type TimeGridProps,
 } from './time-grid.tsx';
 export { StatusBadge, type StatusBadgeProps, type StatusTone } from './status-badge.tsx';
+export { Toast, type ToastProps } from './toast.tsx';
 export { VisuallyHidden } from './visually-hidden.tsx';
 export { cx } from './class-names.ts';

@@ -23,6 +23,8 @@ const node = (nodeId: string, over: Partial<DriveNode> = {}): DriveNode => ({
   trashedAt: null,
   scan: scan(),
   preview: 'image',
+  type: null,
+  favorite: false,
   ...over,
 });
 

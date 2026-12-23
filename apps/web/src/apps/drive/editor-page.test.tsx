@@ -33,6 +33,8 @@ const file = (overrides: Partial<DriveNode> = {}) => ({
   updatedAt: '2026-12-08T09:00:00.000Z',
   trashedAt: null,
   preview: null,
+  type: null,
+  favorite: false,
   scan: null,
   path: [
     { nodeId: ROOT, name: '' },

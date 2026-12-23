@@ -2,10 +2,13 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { cx } from './class-names.ts';
 
 export interface DropZoneProps {
-  /** Reçoit le DataTransfer du dépôt (à lire tout de suite, avant toute attente). */
-  onDrop: (data: DataTransfer) => void;
-  /** Consigne affichée en permanence. */
-  hint: string;
+  /**
+   * Reçoit le DataTransfer du dépôt (à lire tout de suite, avant toute attente) et l'élément visé, qui peut
+   * être un dossier de la liste.
+   */
+  onDrop: (data: DataTransfer, target: Element) => void;
+  /** Consigne affichée en permanence ; absente, rien n'est affiché au repos. */
+  hint?: string;
   /** Texte affiché pendant le survol : l'état ne repose pas sur la couleur seule. */
   activeLabel: string;
   disabled?: boolean;
@@ -76,11 +79,11 @@ export function DropZone({
         if (!carriesFiles(event.nativeEvent)) return;
         event.preventDefault();
         reset();
-        if (!disabled) onDrop(event.dataTransfer);
+        if (!disabled) onDrop(event.dataTransfer, event.target as Element);
       }}
     >
       {children}
-      <p className="px-3 py-2 text-sm text-muted">{hint}</p>
+      {hint !== undefined && <p className="px-3 py-2 text-sm text-muted">{hint}</p>}
       {active && (
         <p className="absolute inset-x-0 top-0 rounded-md bg-surface px-3 py-2 text-center font-medium">
           {activeLabel}

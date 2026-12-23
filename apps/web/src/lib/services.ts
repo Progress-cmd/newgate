@@ -5,7 +5,9 @@ import { createContext, useContext, useSyncExternalStore } from 'react';
 import type { ApiClient } from './api.ts';
 import type { Auth } from './auth.ts';
 import type { WebConfig } from './config.ts';
+import { createPreferences, type Preferences } from './preferences.ts';
 import { createSessionStore, type SessionState, type SessionStore } from './session.ts';
+import { browserStorage } from './storage.ts';
 import {
   type ContentSender,
   createContentSender,
@@ -20,6 +22,8 @@ export interface Services {
   api: ApiClient;
   session: SessionStore;
   queryClient: QueryClient;
+  /** Préférences d'affichage de cet appareil. */
+  preferences: Preferences;
   /** File de téléversement du drive, qui survit à la navigation entre dossiers. */
   uploads: UploadQueue;
 }
@@ -32,6 +36,8 @@ export interface CreateServicesOptions {
   api: (handlers: { onUnauthenticated: (reason: 'expired' | 'rejected') => void }) => ApiClient;
   /** Envoi du contenu d'un téléversement ; par défaut XMLHttpRequest avec le jeton courant. */
   send?: ContentSender;
+  /** Préférences ; par défaut celles du navigateur. */
+  preferences?: Preferences;
 }
 
 export function createServices(options: CreateServicesOptions): Services {
@@ -52,6 +58,7 @@ export function createServices(options: CreateServicesOptions): Services {
     api,
     session,
     queryClient,
+    preferences: options.preferences ?? createPreferences(browserStorage('localStorage')),
     uploads: createUploadQueue({
       api,
       send: options.send ?? createContentSender({ auth: options.auth }),

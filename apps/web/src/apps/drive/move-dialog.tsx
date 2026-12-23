@@ -8,40 +8,44 @@ import { useServices } from '../../lib/services.ts';
 import { driveKeys, useDriveNode } from './queries.ts';
 
 export interface MoveDialogProps {
-  node: DriveNode | null;
+  /** Un ou plusieurs éléments. */
+  nodes: readonly DriveNode[];
   onClose: () => void;
-  /** Après le déplacement, avec le nom du dossier de destination. */
-  onMoved: (node: DriveNode, target: string) => void;
+  /** Déplace dans ce dossier ; une erreur reste affichée dans le dialogue. */
+  onMove: (folderId: string, folderName: string) => Promise<void>;
   returnFocusTo?: () => HTMLElement | null | undefined;
 }
 
 /** Choix d'une destination : navigation dans l'arborescence, puis « Déplacer dans « X » ». */
-export function MoveDialog({ node, onClose, onMoved, returnFocusTo }: MoveDialogProps) {
+export function MoveDialog({ nodes, onClose, onMove, returnFocusTo }: MoveDialogProps) {
   const { t } = useTranslation();
+  const [first] = nodes;
+  if (first === undefined) return null;
   return (
     <Dialog
-      open={node !== null}
-      title={t('drive.dialog.moveTitle', { name: node?.name ?? '' })}
+      open
+      title={
+        nodes.length === 1
+          ? t('drive.dialog.moveTitle', { name: first.name })
+          : t('drive.dialog.moveManyTitle', { count: nodes.length })
+      }
       onClose={onClose}
       {...(returnFocusTo === undefined ? {} : { returnFocusTo })}
     >
-      {node !== null && <Picker node={node} onClose={onClose} onMoved={onMoved} />}
+      <Picker nodes={nodes} start={first.parentId ?? ''} onClose={onClose} onMove={onMove} />
     </Dialog>
   );
 }
 
 function Picker({
-  node,
+  nodes,
+  start,
   onClose,
-  onMoved,
-}: {
-  node: DriveNode;
-  onClose: () => void;
-  onMoved: (node: DriveNode, target: string) => void;
-}) {
+  onMove,
+}: Pick<MoveDialogProps, 'nodes' | 'onClose' | 'onMove'> & { start: string }) {
   const { t } = useTranslation();
   const { api } = useServices();
-  const [folderId, setFolderId] = useState(node.parentId ?? '');
+  const [folderId, setFolderId] = useState(start);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const sameId = useId();
@@ -61,7 +65,10 @@ function Picker({
   });
   const name = (n: { name: string; kind?: string }) => (n.name === '' ? t('drive.root') : n.name);
   const current = folder.data === undefined ? '' : name(folder.data);
-  const same = folderId === node.parentId;
+  const same = nodes.every((n) => n.parentId === folderId);
+  // Un dossier n'entre pas dans lui-même : ceux qu'on déplace ne s'ouvrent pas.
+  const moving = new Set(nodes.map((n) => n.nodeId));
+  const open = folders.data?.filter((f) => !moving.has(f.nodeId)) ?? [];
   // Le bouton « Ouvrir X » disparaît avec la liste : le focus va au nom du dossier ouvert.
   const currentLine = useRef<HTMLParagraphElement>(null);
   const navigated = useRef(false);
@@ -73,8 +80,7 @@ function Picker({
     if (same || busy) return;
     setBusy(true);
     try {
-      const moved = await api.updateDriveNode(node.nodeId, { parentId: folderId });
-      onMoved(moved, current);
+      await onMove(folderId, current);
     } catch (caught) {
       setError(caught);
       setBusy(false);
@@ -108,31 +114,27 @@ function Picker({
         <Spinner label={t('app.loading')} />
       ) : (
         <ul className="flex max-h-64 flex-col gap-1 overflow-y-auto">
-          {folders.data
-            .filter((f) => f.nodeId !== node.nodeId)
-            .map((f) => (
-              <li key={f.nodeId}>
-                <Button
-                  variant="ghost"
-                  className="w-full justify-start [overflow-wrap:anywhere]"
-                  onClick={() => {
-                    navigated.current = true;
-                    setFolderId(f.nodeId);
-                  }}
-                >
-                  {t('drive.dialog.open', { name: f.name })}
-                </Button>
-              </li>
-            ))}
-          {folders.data.every((f) => f.nodeId === node.nodeId) && (
-            <li className="text-muted">{t('drive.dialog.noFolders')}</li>
-          )}
+          {open.map((f) => (
+            <li key={f.nodeId}>
+              <Button
+                variant="ghost"
+                className="w-full justify-start [overflow-wrap:anywhere]"
+                onClick={() => {
+                  navigated.current = true;
+                  setFolderId(f.nodeId);
+                }}
+              >
+                {t('drive.dialog.open', { name: f.name })}
+              </Button>
+            </li>
+          ))}
+          {open.length === 0 && <li className="text-muted">{t('drive.dialog.noFolders')}</li>}
         </ul>
       )}
       {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
       {same && (
         <p id={sameId} className="text-sm text-muted">
-          {t('drive.dialog.sameFolder')}
+          {t(nodes.length === 1 ? 'drive.dialog.sameFolder' : 'drive.dialog.sameFolderMany')}
         </p>
       )}
       <div className="flex flex-wrap justify-end gap-2">
