@@ -10,13 +10,11 @@ export const MAIN_ID = 'contenu';
 export interface PageLayoutProps {
   /** Titre de la page (onglet du navigateur). */
   title: string;
-  /** Contenu de l'en-tête à droite du nom du produit (navigation du shell). */
-  header?: ReactNode;
   children: ReactNode;
 }
 
-/** Structure commune : lien d'évitement, en-tête, contenu principal, pied de page. */
-export function PageLayout({ title, header, children }: PageLayoutProps) {
+/** Pages hors des applis (accueil public, code source) : lien d'évitement, en-tête, contenu principal, pied de page. */
+export function PageLayout({ title, children }: PageLayoutProps) {
   const { t } = useTranslation();
   useDocumentTitle(title);
   const product = t('product.name');
@@ -31,7 +29,6 @@ export function PageLayout({ title, header, children }: PageLayoutProps) {
         >
           {product}
         </Link>
-        {header}
       </header>
       <main
         id={MAIN_ID}

@@ -10,10 +10,11 @@ import {
   ALICE,
   BOB,
   expect,
-  expectInViewport,
   expectTouchTarget,
   expectUsableScreen,
   login,
+  openApp,
+  openSection,
   test,
 } from './fixtures.ts';
 
@@ -33,7 +34,8 @@ function folderToUpload(): { dir: string; docx: Buffer } {
 
 const quota = (page: Page) =>
   page
-    .getByRole('meter', { name: 'Espace utilisé' })
+    // La barre latérale est repliée sur petit écran.
+    .getByRole('meter', { name: 'Espace utilisé', includeHidden: true })
     .evaluate((meter) => (meter as HTMLMeterElement).value);
 
 async function newFolder(page: Page, name: string): Promise<void> {
@@ -62,9 +64,7 @@ test('alice manages her files; bob cannot open them', async ({ page, browser }, 
   const { dir, docx } = folderToUpload();
 
   await login(page, ALICE);
-  await page.getByRole('button', { name: 'Applications' }).click();
-  await expectInViewport(page.getByRole('link', { name: 'Fichiers' }));
-  await page.getByRole('link', { name: 'Fichiers' }).click();
+  await openApp(page, 'Fichiers');
   await expect(page.getByRole('heading', { level: 1, name: 'Mes fichiers' })).toBeVisible();
   await expect(page).toHaveTitle('Mes fichiers – Fichiers · NewGate');
   await expectUsableScreen(page);
@@ -150,7 +150,7 @@ test('alice manages her files; bob cannot open them', async ({ page, browser }, 
   await openFolder(page, 'Niveau 2');
   await rowAction(page, 'bilan.docx', 'Mettre à la corbeille');
   await expect(page.getByRole('rowheader', { name: /bilan\.docx/ })).toHaveCount(0);
-  await page.getByRole('link', { name: 'Corbeille' }).click();
+  await openSection(page, 'Corbeille');
   await expect(page.getByRole('heading', { level: 1, name: 'Corbeille' })).toBeVisible();
   await expectUsableScreen(page);
   await expectTouchTarget(page.getByRole('button', { name: 'Restaurer bilan.docx' }));
@@ -172,13 +172,13 @@ test('alice manages her files; bob cannot open them', async ({ page, browser }, 
   const full = await quota(page);
   await rowAction(page, sandbox, 'Mettre à la corbeille');
   await expect(page.getByRole('link', { name: sandbox, exact: true })).toHaveCount(0);
-  await page.getByRole('link', { name: 'Corbeille' }).click();
+  await openSection(page, 'Corbeille');
   await page.getByRole('button', { name: 'Vider la corbeille' }).click();
   const confirm = page.getByRole('dialog', { name: 'Vider la corbeille ?' });
   await expect(confirm.getByRole('button', { name: 'Annuler' })).toBeFocused();
   await expectUsableScreen(page);
   await confirm.getByRole('button', { name: 'Supprimer définitivement' }).click();
   await expect(page.getByText('La corbeille est vide.')).toBeVisible();
-  await page.getByRole('link', { name: 'Retour à Mes fichiers' }).click();
+  await openSection(page, 'Mes fichiers');
   await expect.poll(() => quota(page)).toBeLessThanOrEqual(full - docx.length);
 });

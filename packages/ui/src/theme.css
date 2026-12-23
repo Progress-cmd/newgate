@@ -10,13 +10,16 @@
 @theme inline {
   --color-bg: var(--ng-color-bg);
   --color-surface: var(--ng-color-surface);
+  --color-tint: var(--ng-color-tint);
   --color-text: var(--ng-color-text);
   --color-muted: var(--ng-color-text-muted);
   --color-border: var(--ng-color-border);
   --color-accent: var(--ng-color-accent);
+  --color-accent-hover: var(--ng-color-accent-hover);
   --color-accent-text: var(--ng-color-accent-text);
   --color-focus: var(--ng-color-focus);
   --color-danger: var(--ng-color-danger);
+  --color-danger-hover: var(--ng-color-danger-hover);
   --color-danger-text: var(--ng-color-danger-text);
   --color-warning-text: var(--ng-color-warning-text);
   --color-on-danger: var(--ng-color-on-danger);

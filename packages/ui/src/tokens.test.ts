@@ -58,6 +58,12 @@ describe('design tokens', () => {
       ['accent-text', 'accent', 4.5],
       // Liens : text-accent sur le fond.
       ['accent', 'bg', 4.5],
+      // Élément courant : accent et texte sur la teinte.
+      ['accent', 'tint', 4.5],
+      ['text', 'tint', 4.5],
+      ['text-muted', 'tint', 4.5],
+      ['accent', 'surface', 4.5],
+      ['focus', 'tint', 3],
       ['danger-text', 'surface', 4.5],
       ['danger-text', 'bg', 4.5],
       // Mentions d'avertissement (StatusBadge).
@@ -65,6 +71,9 @@ describe('design tokens', () => {
       ['warning-text', 'bg', 4.5],
       // Bouton danger : on-danger sur danger.
       ['on-danger', 'danger', 4.5],
+      // Boutons survolés.
+      ['accent-text', 'accent-hover', 4.5],
+      ['on-danger', 'danger-hover', 4.5],
       ['focus', 'bg', 3],
       ['focus', 'surface', 3],
     ])('%s on %s ≥ %d:1', (fg, bg, min) => {

@@ -4,8 +4,10 @@ import {
   AUTH_HOST,
   BOB,
   expect,
+  expectInViewport,
   expectUsableScreen,
   login,
+  openApp,
   recordNavigations,
   tabTo,
   test,
@@ -29,16 +31,46 @@ test('alice signs in and sees her shell', async ({ page }) => {
   await expect(page).toHaveTitle('Accueil · NewGate');
   await expectUsableScreen(page);
 
-  const launcher = page.getByRole('button', { name: 'Applications' });
-  await launcher.click();
-  await expect(launcher).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByRole('link', { name: 'Fichiers' })).toBeVisible();
+  const apps = page.getByRole('navigation', { name: 'Applications' });
+  await expectInViewport(apps.getByRole('link', { name: 'Fichiers' }));
 
   await page.getByRole('button', { name: ALICE.name }).click();
   const menu = page.getByRole('menu');
   await expect(menu.getByText(ALICE.username)).toBeVisible();
   await expect(menu.getByText(ALICE.tenant, { exact: true })).toBeVisible();
   await expectUsableScreen(page);
+});
+
+test('the apps stay one click away, and the sidebar opens with the keyboard', async ({ page }) => {
+  await login(page, ALICE);
+  for (const name of ['Agenda', 'Contacts', 'Fichiers']) {
+    await openApp(page, name);
+    await expect(
+      page.getByRole('heading', { level: 1, name: name === 'Fichiers' ? 'Mes fichiers' : name }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('navigation', { name: 'Applications' }).getByRole('link', { name }),
+    ).toHaveAttribute('aria-current', 'page');
+    await expectUsableScreen(page);
+  }
+
+  const width = page.viewportSize()?.width ?? 1280;
+  // Fenêtre basse, comme un zoom à 400 % : le contenu reste entier et rien ne le couvre.
+  await page.setViewportSize({ width: 320, height: 256 });
+  await expectUsableScreen(page);
+  await page.setViewportSize({ width: 1280, height: 450 });
+  await expectUsableScreen(page);
+  await page.setViewportSize({ width: Math.min(width, 800), height: 700 });
+
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  await menu.focus();
+  await page.keyboard.press('Enter');
+  const trash = page.getByRole('link', { name: 'Corbeille' });
+  await expectInViewport(trash);
+  await expectUsableScreen(page);
+  await page.keyboard.press('Escape');
+  await expect(trash).toBeHidden();
+  await expect(menu).toBeFocused();
 });
 
 test('the account menu opens the account page without another sign-in', async ({ page }) => {

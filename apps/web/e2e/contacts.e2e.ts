@@ -1,7 +1,7 @@
 // Parcours de l'appli Contacts (phase 2.1), sur ordinateur et mobile : création, recherche sans
 // accents, modification, suppression, import du .vcf Android du corpus, cloisonnement (Bob : 404).
 import { join } from 'node:path';
-import { ALICE, BOB, expect, expectUsableScreen, login, test } from './fixtures.ts';
+import { ALICE, BOB, expect, expectUsableScreen, login, openApp, test } from './fixtures.ts';
 
 const ANDROID_VCF = join(import.meta.dirname, '../../../tools/compat/contacts/android.vcf');
 
@@ -10,8 +10,7 @@ test('alice manages a contact; bob cannot open it', async ({ page, browser }, in
   const family = `Durand ${info.project.name} ${String(Date.now())}`;
   const full = `Hélène ${family}`;
   await login(page, ALICE);
-  await page.getByRole('button', { name: 'Applications' }).click();
-  await page.getByRole('link', { name: 'Contacts' }).click();
+  await openApp(page, 'Contacts');
   await expect(page.getByRole('heading', { level: 1, name: 'Contacts' })).toBeVisible();
   await expectUsableScreen(page);
 
@@ -104,9 +103,8 @@ test('2 000 contacts: the first page shows in less than 2 s', async ({ page }) =
     await route.fulfill({ json: { items: all.slice(offset, offset + limit), next } });
   });
   await login(page, ALICE);
-  await page.getByRole('button', { name: 'Applications' }).click();
   const started = Date.now();
-  await page.getByRole('link', { name: 'Contacts' }).click();
+  await openApp(page, 'Contacts');
   await expect(
     page.getByRole('list', { name: 'Liste des contacts' }).getByRole('link'),
   ).toHaveCount(200);

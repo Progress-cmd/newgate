@@ -10,6 +10,17 @@ export class NotFoundError extends Error {
   }
 }
 
+/**
+ * Le contenu vient d'être effacé, remplacé par un enregistrement : relire le fichier donne le nouveau. 404 si personne
+ * ne relit.
+ */
+export class ContentGoneError extends NotFoundError {
+  constructor() {
+    super();
+    this.name = 'ContentGoneError';
+  }
+}
+
 /** Un élément vivant du dossier porte déjà ce nom (casse et normalisation ignorées). */
 export class NameTakenError extends Error {
   constructor() {

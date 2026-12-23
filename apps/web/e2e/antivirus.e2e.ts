@@ -17,6 +17,7 @@ import {
   expectTouchTarget,
   expectUsableScreen,
   login,
+  openSection,
   test,
 } from './fixtures.ts';
 
@@ -201,7 +202,7 @@ test('uploaded files get a verdict that decides what can be done with them', asy
     .getByRole('menuitem', { name: 'Mettre à la corbeille' })
     .click();
   await expect(page.getByRole('link', { name: sandbox, exact: true })).toHaveCount(0);
-  await page.getByRole('link', { name: 'Corbeille' }).click();
+  await openSection(page, 'Corbeille');
   await page.getByRole('button', { name: 'Vider la corbeille' }).click();
   await page
     .getByRole('dialog', { name: 'Vider la corbeille ?' })

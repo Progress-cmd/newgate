@@ -11,6 +11,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - CI : `e2e`, `office` et `restore` en morceaux simultanés. Une PR attendait 38 min, puis 17 min 30 avec les deux premières.
 - Tickets expirés : chaque émission en efface jusqu'à 100 du même tenant.
 
+- PR A de l'interface : cadre commun (barre du haut, applis, barre latérale repliable), appliqué aux quatre applis. Aspect vérifié avec des données factices à 320, 390, 820 et 1366 px, et sur fenêtre basse.
+
 **Appris**
 - Trois tests échouaient selon la vitesse de la machine ou le hasard : morceaux de flux de WebKit, certificat de Caddy pas encore prêt, ticket « altéré » qui redonnait les mêmes octets (180 000 tickets essayés : aucun ticket différent n'est accepté).
 - Mail : l'envoi direct depuis le sous-domaine d'essai n'arrive plus en indésirables au dernier essai de Francis.

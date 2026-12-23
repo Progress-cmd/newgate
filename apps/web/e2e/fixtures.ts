@@ -116,6 +116,22 @@ export async function expectUsableScreen(page: Page): Promise<void> {
   expect(violations).toEqual([]);
 }
 
+/** Ouvre une appli par la barre du cadre, présente sur chaque page. */
+export async function openApp(page: Page, name: string): Promise<void> {
+  const link = page
+    .getByRole('navigation', { name: 'Applications' })
+    .getByRole('link', { name, exact: true });
+  await expectInViewport(link);
+  await link.click();
+}
+
+/** Suit un lien de la barre latérale, repliée derrière un bouton sur petit écran. */
+export async function openSection(page: Page, name: string, menu = 'Menu'): Promise<void> {
+  const toggle = page.getByRole('button', { name: menu, exact: true });
+  if (await toggle.isVisible()) await toggle.click();
+  await page.locator('nav:not([aria-label="Applications"])').getByRole('link', { name }).click();
+}
+
 /** Cible tactile d'au moins 24 × 24 px (WCAG 2.5.8). */
 export async function expectTouchTarget(target: Locator): Promise<void> {
   const box = await target.boundingBox();

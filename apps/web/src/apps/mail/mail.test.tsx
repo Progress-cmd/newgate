@@ -229,9 +229,8 @@ describe('mail: folders and list', () => {
   });
 
   it('is absent from the launcher of an instance without webmail', async () => {
-    const user = userEvent.setup();
     renderApp({ config: { ...CONFIG, webmail: false } });
-    await user.click(await screen.findByRole('button', { name: 'Applications' }));
+    await screen.findByRole('navigation', { name: 'Applications' });
     expect(screen.getByRole('link', { name: 'Fichiers' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Mail' })).toBeNull();
   });

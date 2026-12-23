@@ -44,7 +44,7 @@ export function FileList({ caption, columns, rows, busy = false, className }: Fi
               <th
                 key={column.id}
                 scope="col"
-                className={cx('px-3 py-2 font-medium', column.className)}
+                className={cx('px-3 py-2 text-start font-medium', column.className)}
               >
                 {column.header}
               </th>
@@ -60,7 +60,7 @@ export function FileList({ caption, columns, rows, busy = false, className }: Fi
                   <th
                     key={columns[index]?.id ?? index}
                     scope="row"
-                    className={cx(cls, 'font-normal [overflow-wrap:anywhere]')}
+                    className={cx(cls, 'text-start font-normal [overflow-wrap:anywhere]')}
                   >
                     {cell}
                   </th>

@@ -3,7 +3,7 @@
 // import du .ics Google du corpus (série, exception et occurrence déplacée).
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import { ALICE, expect, expectUsableScreen, login, test } from './fixtures.ts';
+import { ALICE, expect, expectUsableScreen, login, openApp, test } from './fixtures.ts';
 
 const GOOGLE_ICS = join(import.meta.dirname, '../../../tools/compat/calendar/google.ics');
 
@@ -20,8 +20,7 @@ test('alice opens the calendar from the launcher, in the right view for her scre
   page,
 }) => {
   await login(page, ALICE);
-  await page.getByRole('button', { name: 'Applications' }).click();
-  await page.getByRole('link', { name: 'Agenda' }).click();
+  await openApp(page, 'Agenda');
   await expect(page.getByRole('heading', { level: 1, name: 'Agenda' })).toBeVisible();
   await expect(page).toHaveTitle('Agenda · NewGate');
   const small = (page.viewportSize()?.width ?? 1000) < 640;

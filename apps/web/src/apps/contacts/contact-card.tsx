@@ -46,7 +46,7 @@ export function ContactCard({ user, contactId }: { user: AuthUser; contactId: st
   };
 
   return (
-    <ShellLayout user={user} title={data?.name.full ?? t('contacts.title')}>
+    <ShellLayout user={user} width="text" title={data?.name.full ?? t('contacts.title')}>
       <div className="flex flex-col gap-4">
         <Link to="/contacts" className="self-start text-accent underline">
           {t('contacts.back')}
