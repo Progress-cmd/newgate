@@ -6,6 +6,8 @@ Sous-phase 1.7 réduite (D-27, D-94 à D-96). Deux niveaux : les parcours automa
 
 Projets Playwright : `chromium`, `firefox`, `webkit`, `mobile-chrome` (Pixel 7 émulé, moteur de bureau), `reflow-320`, et `mobile-safari` (iPhone 15 émulé, en CI seulement). Une émulation n'est pas un appareil : ni le vrai Chrome Android, ni le vrai Safari iOS ne sont couverts ici.
 
+Sur `mobile-chrome` et `reflow-320`, la séparation des cadres `sandbox` en processus est désactivée : avec elle, l'émulation applique deux fois la densité d'écran à la visionneuse (122 px pour un cadre de 320). Ces deux projets ne prouvent donc rien sur cette séparation, que le projet `chromium` garde.
+
 ### Écarts mesurés entre moteurs
 
 Relevés par ces parcours (Chromium 159, Firefox 159, WebKit de Playwright 1.65.2) ; chacun est fixé par un test, sauf le dernier.
@@ -48,6 +50,5 @@ Noter pour chaque colonne la version du navigateur et du système, et la date.
 ## Limites connues
 
 - **Défaut ouvert** : un PNG de 20 000 × 20 000 (49 Kio) fait tuer `clamd` faute de mémoire, ce qui arrête toute l'analyse. Le parcours correspondant est marqué `fixme` dans `viewer.e2e.ts` en attendant une décision sur D-88.
-
 - Une image n'a pas de description : son texte de remplacement est générique. Un PDF scanné ou non balisé reste illisible au lecteur d'écran (drive-visionneuse.md, § 11).
 - Au bout de 10 min ou de 512 demandes, l'aperçu est rouvert à la page 1, et le mot de passe redemandé.
