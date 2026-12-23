@@ -122,13 +122,16 @@ export function ScanMention({
 }) {
   const { t } = useTranslation();
   const mention = scanPresentation(scan).mention;
-  if (mention === null || (signatureOnly && mention.signature === undefined)) return null;
+  if (mention === null) return null;
   const note =
     mention.released === 'self'
       ? t('drive.scan.released')
       : mention.released === 'admin'
         ? t('drive.scan.releasedByAdmin')
         : null;
+  // Sans signature, il ne reste à dire que la libération, quand il y en a une.
+  const unnamed = signatureOnly && mention.signature === undefined;
+  if (unnamed && note === null) return null;
   return (
     <StatusBadge
       tone={mention.tone}
@@ -142,10 +145,12 @@ export function ScanMention({
             {mention.signature}
           </bdi>
         </>
+      ) : unnamed ? (
+        note
       ) : (
         t(`drive.scan.${mention.label}`)
       )}
-      {note !== null && ` · ${note}`}
+      {!unnamed && note !== null && ` · ${note}`}
     </StatusBadge>
   );
 }
