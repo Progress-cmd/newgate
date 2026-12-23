@@ -29,17 +29,23 @@ import {
   DraftBusyError,
   ForbiddenSenderError,
   InvalidCursorError,
+  MailboxLimitError,
+  MailboxNameTakenError,
   MailboxNotEmptiableError,
+  MailboxNotEmptyError,
+  MailboxProtectedError,
   MessageTooLargeError,
   NoRecipientError,
   NotDraftError,
   RecipientsRefusedError,
   SendLimitReachedError,
 } from '../domain/errors.ts';
-import { type Locale, MAILBOX_ROLES } from '../domain/views.ts';
+import { type Locale, MAILBOX_ROLES, MESSAGE_FILTERS } from '../domain/views.ts';
 
 /** Écritures par utilisateur et par minute (D-51, contraintes globales du plan 2.2). */
 export const EMAIL_WRITES_PER_MINUTE = 300;
+/** Recherches par utilisateur et par minute : chacune peut parcourir toute la boîte. */
+export const EMAIL_SEARCHES_PER_MINUTE = 120;
 /** Corps JSON d'un brouillon : texte d'un million de caractères au plus, échappé. */
 const DRAFT_BODY_LIMIT = 4 * 2 ** 20;
 
@@ -53,6 +59,10 @@ const PROBLEMS: readonly (readonly [new (...args: never[]) => Error, number, str
   [NoRecipientError, 422, 'no-recipient', 'Aucun destinataire'],
   [RecipientsRefusedError, 422, 'recipients-refused', 'Aucun destinataire accepté'],
   [MailboxNotEmptiableError, 409, 'mailbox-not-emptiable', 'Ce dossier ne se vide pas'],
+  [MailboxProtectedError, 409, 'mailbox-protected', 'Dossier standard'],
+  [MailboxNameTakenError, 409, 'mailbox-name-taken', 'Un dossier porte déjà ce nom'],
+  [MailboxLimitError, 409, 'mailbox-limit-reached', 'Nombre maximal de dossiers atteint'],
+  [MailboxNotEmptyError, 409, 'mailbox-not-empty', 'Ce dossier n’est pas vide'],
   [NotDraftError, 409, 'draft-already-sent', 'Ce message n’est plus un brouillon'],
   [DraftBusyError, 409, 'draft-busy', 'Brouillon déjà en cours d’enregistrement ou d’envoi'],
   [MailNotAvailableError, 409, 'mail-not-available', 'Aucune adresse mail pour ce compte'],
@@ -97,6 +107,15 @@ const mailbox = z.object({
   total: z.number().int(),
   unread: z.number().int(),
 });
+/** Nom de dossier : ni commande, ni séparateur, ni caractère qui inverse la lecture (IMAP le montre aussi). */
+const mailboxName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .regex(/^[^\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069/\\]*$/u)
+  // Stalwart compte en octets.
+  .refine((name) => Buffer.byteLength(name) <= 255);
 const summary = z.object({
   id: z.string(),
   mailboxId: z.string(),
@@ -106,6 +125,8 @@ const summary = z.object({
   preview: z.string(),
   receivedAt: z.string(),
   seen: z.boolean(),
+  flagged: z.boolean(),
+  answered: z.boolean(),
   draft: z.boolean(),
   hasAttachment: z.boolean(),
 });
@@ -122,6 +143,8 @@ const message = z.object({
   date: z.string(),
   receivedAt: z.string(),
   seen: z.boolean(),
+  flagged: z.boolean(),
+  answered: z.boolean(),
   draft: z.boolean(),
   text: z.string(),
   textTruncated: z.boolean(),
@@ -171,6 +194,10 @@ export function registerEmailRoutes(
   const api = app.withTypeProvider<ZodTypeProvider>();
   const tags = ['email'];
   const writes = userRateLimit(app, { name: 'email-writes', perMinute: EMAIL_WRITES_PER_MINUTE });
+  const searches = userRateLimit(app, {
+    name: 'email-search',
+    perMinute: EMAIL_SEARCHES_PER_MINUTE,
+  });
 
   async function who(request: FastifyRequest): Promise<EmailContext> {
     const tenantId = parseTenantId(requireAuth(request).tenantId);
@@ -205,6 +232,59 @@ export function registerEmailRoutes(
       },
     },
     async (request) => ({ items: await run(request, (ctx) => email.listMailboxes(ctx)) }),
+  );
+
+  api.post(
+    '/email/mailboxes',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'createMailbox',
+        summary: 'Créer un dossier',
+        body: z.object({ name: mailboxName }).strict(),
+        response: { 201: mailbox },
+      },
+    },
+    async (request, reply) =>
+      reply
+        .status(201)
+        .send(await run(request, (ctx) => email.createMailbox(ctx, request.body.name))),
+  );
+
+  api.patch(
+    '/email/mailboxes/:id',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'renameMailbox',
+        summary: 'Renommer un dossier de l’utilisateur',
+        params: z.object({ id }),
+        body: z.object({ name: mailboxName }).strict(),
+      },
+    },
+    async (request, reply) => {
+      await run(request, (ctx) => email.renameMailbox(ctx, request.params.id, request.body.name));
+      return reply.status(204).send();
+    },
+  );
+
+  api.delete(
+    '/email/mailboxes/:id',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'deleteMailbox',
+        summary: 'Supprimer un dossier vide de l’utilisateur',
+        params: z.object({ id }),
+      },
+    },
+    async (request, reply) => {
+      await run(request, (ctx) => email.deleteMailbox(ctx, request.params.id));
+      return reply.status(204).send();
+    },
   );
 
   api.delete(
@@ -244,18 +324,43 @@ export function registerEmailRoutes(
   api.get(
     '/email/messages',
     {
+      preHandler: async function (request, reply) {
+        if ((request.query as { q?: unknown }).q !== undefined) {
+          await searches.call(this, request, reply);
+        }
+      },
       schema: {
         tags,
         operationId: 'listMessages',
-        summary: 'Messages d’un dossier, du plus récent au plus ancien (50 par page)',
-        querystring: z.object({ mailbox: id, cursor: z.string().max(128).optional() }).strict(),
+        summary:
+          'Messages du plus récent au plus ancien (50 par page) : un dossier, une recherche, ou les deux',
+        querystring: z
+          .object({
+            mailbox: id.optional(),
+            q: z
+              .string()
+              .trim()
+              .min(1)
+              .max(200)
+              .regex(/^\P{Cc}*$/u)
+              .optional(),
+            filter: z.enum(MESSAGE_FILTERS).optional(),
+            cursor: z.string().max(128).optional(),
+          })
+          .strict()
+          .refine(({ mailbox, q }) => mailbox !== undefined || q !== undefined),
         response: { 200: z.object({ items: z.array(summary), next: z.string().nullable() }) },
       },
     },
     async (request) => {
-      const { mailbox: mailboxId, cursor } = request.query;
+      const { mailbox: mailboxId, q, filter, cursor } = request.query;
       return run(request, (ctx) =>
-        email.listMessages(ctx, { mailboxId, ...(cursor === undefined ? {} : { cursor }) }),
+        email.listMessages(ctx, {
+          ...(mailboxId === undefined ? {} : { mailboxId }),
+          ...(q === undefined ? {} : { q }),
+          ...(filter === undefined ? {} : { filter }),
+          ...(cursor === undefined ? {} : { cursor }),
+        }),
       );
     },
   );
@@ -281,10 +386,14 @@ export function registerEmailRoutes(
       schema: {
         tags,
         operationId: 'updateMessage',
-        summary: 'Marquer lu ou non lu, ranger dans un dossier',
+        summary: 'Marquer lu ou non lu, suivre, ranger dans un dossier',
         params: z.object({ id }),
         body: z
-          .object({ seen: z.boolean().optional(), mailboxId: id.optional() })
+          .object({
+            seen: z.boolean().optional(),
+            flagged: z.boolean().optional(),
+            mailboxId: id.optional(),
+          })
           .strict()
           .refine((changes) => Object.keys(changes).length > 0),
       },
