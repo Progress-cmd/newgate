@@ -258,7 +258,7 @@ export const LINKS = {
   web: `${TRAP_HOST}/lien`,
   mail: 'mailto:personne@example.org',
   ftp: 'ftp://example.org/fichier',
-  phone: 'tel:+33123456789',
+  phone: 'tel:+33199000000',
   script: "javascript:alert('piege')",
   file: 'file:///etc/hostname',
 } as const;
