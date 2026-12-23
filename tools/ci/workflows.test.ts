@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { E2E_PARTS, OFFICE_PARTS } from '../../apps/web/e2e/parts.ts';
 import { ROOT } from '../devstack/dev-env.ts';
+import { REHEARSAL_PARTS } from '../ops/rehearsal/parts.ts';
 import { checkWorkflow } from './workflows.ts';
 
 const SHA = 'a'.repeat(40);
@@ -181,27 +182,6 @@ describe('repository workflows', () => {
     expect(writers).toEqual(['publish']);
   });
 
-  it('rehearses a restore on every PR and on main, and publishes only after it', () => {
-    const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
-      jobs: Record<
-        string,
-        {
-          if?: string;
-          needs?: string[];
-          permissions?: Record<string, string>;
-          steps: { run?: string }[];
-        }
-      >;
-    };
-    const restore = doc.jobs.restore;
-    expect(restore?.if).toBeUndefined();
-    expect(restore?.permissions).toEqual({ contents: 'read' });
-    expect((restore?.steps ?? []).map((step) => step.run).filter(Boolean)).toContain(
-      'pnpm ops:rehearse',
-    );
-    expect(doc.jobs.publish?.needs).toContain('restore');
-  });
-
   it('runs the mail world on every PR and on main, and publishes only after it', () => {
     const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
       jobs: Record<
@@ -236,11 +216,26 @@ describe('repository workflows', () => {
     (job?.steps ?? []).map((step) => step.run).filter(Boolean);
 
   it.each([
-    ['e2e', ['e2e-part'], 'e2e-part', 'pnpm e2e', E2E_PARTS],
-    ['office', ['wopi', 'office-part'], 'office-part', 'pnpm e2e:office', OFFICE_PARTS],
+    ['e2e', ['e2e-part'], 'e2e-part', 'pnpm e2e', 'E2E_PART', Object.keys(E2E_PARTS)],
+    [
+      'office',
+      ['wopi', 'office-part'],
+      'office-part',
+      'pnpm e2e:office',
+      'E2E_PART',
+      Object.keys(OFFICE_PARTS),
+    ],
+    [
+      'restore',
+      ['restore-part'],
+      'restore-part',
+      'pnpm ops:rehearse',
+      'NEWGATE_REHEARSAL_PART',
+      REHEARSAL_PARTS,
+    ],
   ] as const)(
     'runs %s in parallel parts, and the required job fails unless all of them pass',
-    (required, needs, parted, script, parts) => {
+    (required, needs, parted, script, variable, parts) => {
       const all = jobs();
       const gate = all[required];
       expect(gate?.name).toBe(required);
@@ -255,9 +250,9 @@ describe('repository workflows', () => {
       expect(part?.if).toBeUndefined();
       expect(part?.permissions).toEqual({ contents: 'read' });
       expect(part?.strategy?.['fail-fast']).toBe(false);
-      expect(part?.strategy?.matrix?.part).toEqual(Object.keys(parts));
+      expect(part?.strategy?.matrix?.part).toEqual(parts);
       const run = part?.steps.find((step) => step.run === script);
-      expect(run?.env).toEqual({ E2E_PART: '${{ matrix.part }}' });
+      expect(run?.env).toEqual({ [variable]: '${{ matrix.part }}' });
     },
   );
 

@@ -125,9 +125,14 @@ jobs:
       - run: pnpm images:check
 
   # Répétition de restauration (D-52) : stack rendue et déployée comme sur le serveur, sauvegarde
-  # (pg_dumpall + restic), machine vierge, restauration, contrôles. Résumé dans celui de la tâche.
-  restore:
-    name: restore
+  # (pg_dumpall + restic), machine vierge, restauration, contrôles, pannes. En deux morceaux simultanés
+  # (tools/ops/rehearsal/parts.ts), chacun avec son résumé.
+  restore-part:
+    name: restore (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [backup, failures]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -143,6 +148,25 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm ops:rehearse
+        env:
+          NEWGATE_REHEARSAL_PART: ${{ matrix.part }}
+
+  # Tâche requise pour fusionner, comme `e2e`.
+  restore:
+    name: restore
+    needs: [restore-part]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash tools/ci/all-passed.sh
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
 
   # Monde mail de test (plan 2.2) : deux Stalwart, CoreDNS et Mailpit sur un réseau Docker dédié ;
   # échanges SMTP et IMAP avec l'extérieur simulé.

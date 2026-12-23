@@ -26,6 +26,7 @@
 // la santé de l'hôte.
 //
 // NEWGATE_REHEARSAL_SKIP_BUILD=1 : images newgate-*:local déjà construites.
+// NEWGATE_REHEARSAL_PART=backup|failures : un seul morceau (rehearsal/parts.ts) ; tout sinon.
 // NEWGATE_REHEARSAL_KEEP=1 : ne rien arrêter ni effacer à la fin (diagnostic).
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -124,6 +125,7 @@ import {
   TRAEFIK_PORT,
   unexpectedModes,
 } from './rehearsal/scenario.ts';
+import { rehearsalPlan } from './rehearsal/parts.ts';
 import { VIEWER_SAMPLES } from './rehearsal/viewer.ts';
 import { checkViewer } from './rehearsal/viewer-steps.ts';
 import { loadTemplates, renderStack, type VerifiedImage } from './stack/render.ts';
@@ -166,6 +168,7 @@ const SIGNATURES_VOLUME = 'newgate-clamav-db';
 const CLAMD_TMP_VOLUME = 'newgate-clamd-tmp';
 
 const keep = process.env.NEWGATE_REHEARSAL_KEEP === '1';
+const plan = rehearsalPlan(process.env.NEWGATE_REHEARSAL_PART);
 const skipBuild = process.env.NEWGATE_REHEARSAL_SKIP_BUILD === '1';
 
 class RehearsalError extends Error {}
@@ -2045,14 +2048,17 @@ async function rehearse(ctx: Context): Promise<void> {
   await checkVerdicts(ctx);
   const { dav: appPassword, token } = await createGroupware(ctx);
   // Le second deploy.sh (ouverture du mail) rattrape ces contenus et redémarre clamd et le worker.
-  const legacy = await prepareLegacy(ctx);
+  const legacy = plan.failures ? await prepareLegacy(ctx) : undefined;
   const carol = await openMail(ctx, token);
-  await checkLegacy(ctx, legacy);
-  await rehearseClamdOutage(ctx);
+  if (legacy !== undefined) {
+    await checkLegacy(ctx, legacy);
+    await rehearseClamdOutage(ctx);
+  }
   await exchangeMail(ctx, carol);
   const mailbox = mailboxLines(await arrangeMailbox(carol));
   const records = dnsRecords(ctx);
-  const stillIdle = await idleSession(carol, 70_000);
+  // Attend pendant les étapes qui suivent ; lue avant d'effacer la machine.
+  const stillIdle = plan.backup ? await idleSession(carol, 70_000) : undefined;
 
   step('verify-storage');
   const before = verifyStorage(ctx);
@@ -2071,6 +2077,38 @@ async function rehearse(ctx: Context): Promise<void> {
   // Le contenu du document, écrit par l'éditeur, a son verdict avant l'instantané : sinon l'instantané porterait
   // `pending` et la base sauvegardée `clean`.
   await waitVerdicts(ctx, 'document de l’éditeur');
+  const deleted = stillIdle
+    ? await rehearseBackup(ctx, { carol, mailbox, records, document, appPassword, stillIdle })
+    : undefined;
+  if (!plan.failures) return;
+  await rehearseFailedReload(ctx);
+  if (deleted === undefined) {
+    // Les journaux complètent la sauvegarde de la nuit : fichiers et secrets en viennent.
+    backupDatabase(ctx);
+    backupFiles(ctx);
+  }
+  await rehearseJournals(ctx, carol, records, deleted === undefined ? [] : [deleted]);
+  // En dernier : elle écrit des contenus que la sauvegarde n'a pas.
+  await checkDocument(ctx, document);
+  await rehearseIncident(ctx, document);
+}
+
+/**
+ * Sauvegarde, machine vierge, restauration, puis contrôles de l'instance restaurée, isolements compris : ils valent
+ * alors aussi pour une instance neuve. Rend l'écart de stockage provoqué, qui reste ensuite.
+ */
+async function rehearseBackup(
+  ctx: Context,
+  before: {
+    carol: Credentials;
+    mailbox: readonly string[];
+    records: string;
+    document: RehearsedDocument;
+    appPassword: AppPassword;
+    stillIdle: () => Promise<boolean>;
+  },
+): Promise<StorageIssue> {
+  const { carol, mailbox, records, document, appPassword, stillIdle } = before;
   const snapshots: Record<Owner, Snapshot> = {
     alice: await snapshot(await getToken('alice', ctx.userPassword)),
     bob: await snapshot(await getToken('bob', ctx.userPassword)),
@@ -2180,11 +2218,7 @@ async function rehearse(ctx: Context): Promise<void> {
   checkEditorIsolation(ctx);
   checkFirewall(ctx);
   checkScanIsolation(ctx);
-  await rehearseFailedReload(ctx);
-  await rehearseJournals(ctx, carol, records, deleted);
-  // En dernier : elle écrit des contenus que la sauvegarde n'a pas.
-  await checkDocument(ctx, document);
-  await rehearseIncident(ctx, document);
+  return deleted;
 }
 
 const dnsRecords = (ctx: Context): string =>
@@ -2264,7 +2298,7 @@ async function rehearseJournals(
   ctx: Context,
   carol: Credentials,
   records: string,
-  deleted: StorageIssue,
+  expected: readonly StorageIssue[],
 ): Promise<void> {
   step('journaux : copie complète, message reçu ensuite, copie des journaux');
   walBackup(ctx, 'base');
@@ -2288,7 +2322,7 @@ async function rehearseJournals(
   await checkMailbox(ctx, carol, mailbox, records);
   ctx.summary.push('- le message reçu après la copie complète est revenu par les journaux');
   const storage = verifyStorage(ctx);
-  if (JSON.stringify(storage.issues) !== JSON.stringify([deleted])) {
+  if (JSON.stringify(storage.issues) !== JSON.stringify(expected)) {
     throw new RehearsalError(`verify-storage après les journaux : ${JSON.stringify(storage)}`);
   }
   // L'archivage continue sur la base restaurée.

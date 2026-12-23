@@ -192,7 +192,9 @@ Voir le `README.md` de la stack (« Retour arrière ») : refaire le rendu du co
 
 ## Répétition en CI
 
-`pnpm ops:rehearse` (tâche `restore` de la CI, sur chaque PR et sur `main`, `docs/dev/ci.md`) refait toute la procédure sur une machine vierge. Elle utilise un dossier temporaire au lieu de `/srv`, un registre local et un Traefik de répétition, sur deux réseaux comme celui du serveur (D-71) : `edge`, partagé, et `newgate-proxy`, interne, dédié à NewGate :
+`pnpm ops:rehearse` (tâche `restore` de la CI, sur chaque PR et sur `main`, `docs/dev/ci.md`) refait toute la procédure sur une machine vierge. Elle utilise un dossier temporaire au lieu de `/srv`, un registre local et un Traefik de répétition, sur deux réseaux comme celui du serveur (D-71) : `edge`, partagé, et `newgate-proxy`, interne, dédié à NewGate.
+
+La CI la joue en deux morceaux simultanés, chacun sur sa machine (`NEWGATE_REHEARSAL_PART`, `tools/ops/rehearsal/parts.ts`) : `backup` (sauvegarde, restauration, puis visionneuse, isolements et pare-feu sur l'instance restaurée) et `failures` (pannes de l'antivirus, journaux, incident sur l'éditeur, sur une instance neuve). Sans la variable, tout s'enchaîne sur la même instance :
 
 1. rendu et déploiement de la stack ;
 2. deux organisations, deux tenants, 40 fichiers, 40 événements et 40 contacts créés par l'API, et un mot de passe d'application (connexion par navigateur avec enrôlement d'un TOTP, D-62) qui ouvre le DAV ;
