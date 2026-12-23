@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import en from '../../locales/en.json';
+import { ApiError } from '../../lib/api.ts';
 import fr from '../../locales/fr.json';
 import { axeViolations, renderApp } from '../../test-support.tsx';
 import { live, openDrive, rowActions } from './fake-drive.ts';
@@ -213,12 +214,99 @@ describe('drive: folder page', () => {
     click.mockRestore();
   });
 
-  it('offers no download for a folder', async () => {
+  it('downloads a folder, or several items, as one archive', async () => {
     const user = userEvent.setup();
-    openDrive();
+    const hrefs: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      hrefs.push(this.getAttribute('href') ?? '');
+    });
+    const { api, photos } = openDrive();
     await user.click(await rowActions('Photos'));
-    expect(screen.getByRole('menuitem', { name: fr.drive.rename })).toBeTruthy();
-    expect(screen.queryByRole('menuitem', { name: fr.drive.download })).toBeNull();
+    await user.click(screen.getByRole('menuitem', { name: fr.drive.archive.action }));
+    await waitFor(() => {
+      expect(hrefs).toEqual(['/api/v1/drive/archives/t.abc']);
+    });
+    expect(api.issueDriveArchive).toHaveBeenLastCalledWith([photos.nodeId]);
+
+    await user.click(screen.getByRole('checkbox', { name: 'Sélectionner Photos' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Sélectionner rapport.pdf' }));
+    await user.click(screen.getByRole('button', { name: fr.drive.archive.action }));
+    await waitFor(() => {
+      expect(hrefs).toHaveLength(2);
+    });
+    expect(vi.mocked(api.issueDriveArchive).mock.lastCall?.[0]).toHaveLength(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+    click.mockRestore();
+  });
+
+  it('says which files the archive leaves out, and starts nothing when none is left', async () => {
+    const user = userEvent.setup();
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+    const { api } = openDrive();
+    const skipped = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        nodeId: `0193a000-0000-7000-8000-00000000010${String(i)}`,
+        name: `virus${String(i)}.exe`,
+        reason: 'file-infected' as const,
+      }));
+    vi.mocked(api.issueDriveArchive).mockResolvedValueOnce({
+      url: '/api/v1/drive/archives/t.abc',
+      expiresAt: null,
+      skipped: skipped(4),
+      skippedCount: 250,
+    });
+    await user.click(await rowActions('Photos'));
+    await user.click(screen.getByRole('menuitem', { name: fr.drive.archive.action }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(
+      "250 fichiers ne sont pas dans l'archive (virus0.exe, virus1.exe, virus2.exe et 247 de plus).",
+    );
+    expect(alert.textContent).toContain(fr.drive.archive.reason['file-infected']);
+    expect(click).toHaveBeenCalledOnce();
+
+    vi.mocked(api.issueDriveArchive).mockResolvedValueOnce({
+      url: null,
+      expiresAt: null,
+      skipped: skipped(1),
+      skippedCount: 1,
+    });
+    await user.click(await rowActions('Photos'));
+    await user.click(screen.getByRole('menuitem', { name: fr.drive.archive.action }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain(
+        'Ce fichier ne peut pas être téléchargé en ZIP (virus0.exe).',
+      );
+    });
+
+    // Des raisons différentes : aucune n'est donnée pour toutes.
+    vi.mocked(api.issueDriveArchive).mockResolvedValueOnce({
+      url: null,
+      expiresAt: null,
+      skipped: skipped(2).map((s, n) => (n === 0 ? s : { ...s, reason: 'scan-pending' as const })),
+      skippedCount: 2,
+    });
+    await user.click(await rowActions('Photos'));
+    await user.click(screen.getByRole('menuitem', { name: fr.drive.archive.action }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain(fr.drive.archive.reason.mixed);
+    });
+    expect(click).toHaveBeenCalledOnce();
+    click.mockRestore();
+  });
+
+  it('explains that an archive is already on its way', async () => {
+    const user = userEvent.setup();
+    const { api } = openDrive();
+    vi.mocked(api.issueDriveArchive).mockRejectedValueOnce(
+      new ApiError(429, '/problems/archive-in-progress'),
+    );
+    await user.click(await rowActions('Photos'));
+    await user.click(screen.getByRole('menuitem', { name: fr.drive.archive.action }));
+    expect((await screen.findByRole('alert')).textContent).toBe(fr.problems['archive-in-progress']);
   });
 
   it('uploads the chosen files, lists them and announces the result', async () => {

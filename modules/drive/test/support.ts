@@ -27,7 +27,7 @@ export interface DriveFixture {
   storage: BlobStorage;
   drive: DriveApi;
   /** `contentUrl` : origine de contenu, sans laquelle il n'y a pas d'aperçu (D-94). */
-  makeDrive(maxUploadBytes: number, contentUrl?: string): DriveApi;
+  makeDrive(maxUploadBytes: number, contentUrl?: string, storage?: BlobStorage): DriveApi;
   /** Édition Office devant un éditeur fictif, qui annonce une page pour tous les formats. */
   makeOffice(opts?: {
     storage?: BlobStorage;
@@ -37,6 +37,7 @@ export interface DriveFixture {
   authz: AuthzApi;
   /** Statut des comptes vu par identity (actif par défaut). */
   disabled: Set<string>;
+  identity: DriveDeps['identity'];
   tenant(overrides?: Partial<Entitlements>): Promise<{
     t: TenantId;
     actor: DriveActor;
@@ -77,19 +78,21 @@ export async function startDriveFixture(): Promise<DriveFixture> {
   const authz = createAuthzModule({ db: mdb.open('authz') });
 
   const db = mdb.open('drive');
+  const identity: DriveDeps['identity'] = {
+    isActive: (_t, userId) => Promise.resolve(!disabled.has(userId)),
+  };
   const depsOf = (maxUploadBytes: number): DriveDeps => ({
     db,
     authz,
     tenancy: { getEntitlements: (t) => Promise.resolve(entitlements.get(t) ?? PLANS.free) },
-    identity: {
-      isActive: (_t, userId) => Promise.resolve(!disabled.has(userId)),
-    },
+    identity,
     storage,
     maxUploadBytes,
   });
-  const makeDrive = (maxUploadBytes: number, contentUrl?: string): DriveApi =>
+  const makeDrive: DriveFixture['makeDrive'] = (maxUploadBytes, contentUrl, other = storage) =>
     createDriveModule({
       ...depsOf(maxUploadBytes),
+      storage: other,
       ...(contentUrl === undefined ? {} : { contentUrl }),
     });
   const makeOffice: DriveFixture['makeOffice'] = (opts = {}) =>
@@ -111,6 +114,7 @@ export async function startDriveFixture(): Promise<DriveFixture> {
     makeOffice,
     authz,
     disabled,
+    identity,
     tenants,
     async tenant(overrides = {}) {
       const t = parseTenantId(newId());

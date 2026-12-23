@@ -8,6 +8,7 @@ import { scanPresentation, type UnavailableReason } from './scan-status.tsx';
 export type NodeActionId =
   | 'open'
   | 'download'
+  | 'archive'
   | 'release'
   | 'versions'
   | 'rename'
@@ -49,6 +50,12 @@ const favorite = (on: boolean): NodeAction =>
     ? { id: 'unfavorite', label: 'drive.favorite.remove', icon: 'star' }
     : { id: 'favorite', label: 'drive.favorite.add', icon: 'star' };
 const MOVE: NodeAction = { id: 'move', label: 'drive.move', icon: 'move' };
+/** Un dossier ou plusieurs éléments, en un fichier ZIP. */
+const ARCHIVE: NodeAction = {
+  id: 'archive',
+  label: 'drive.archive.action',
+  icon: 'download',
+};
 const TRASH: NodeAction = { id: 'trash', label: 'drive.trash', icon: 'trash' };
 
 export function nodeActions(node: DriveNode, context: NodeActionContext): NodeAction[] {
@@ -70,7 +77,7 @@ export function nodeActions(node: DriveNode, context: NodeActionContext): NodeAc
     });
     if (canRelease) actions.push({ id: 'release', label: 'drive.scan.release', icon: 'shield' });
     actions.push({ id: 'versions', label: 'drive.versions.open', icon: 'clock' });
-  }
+  } else actions.push(ARCHIVE);
   actions.push(
     { id: 'rename', label: 'drive.rename', icon: 'pen' },
     MOVE,
@@ -89,5 +96,5 @@ export function selectionActions(
   const [first] = nodes;
   if (first === undefined) return [];
   if (nodes.length === 1) return nodeActions(first, context);
-  return [MOVE, favorite(nodes.every((n) => n.favorite)), TRASH];
+  return [ARCHIVE, MOVE, favorite(nodes.every((n) => n.favorite)), TRASH];
 }

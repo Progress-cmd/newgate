@@ -139,9 +139,30 @@ describe('scanAccess : édition d’un contenu en attente selon l’origine (D-9
 
 describe('scanAccess : refus par défaut', () => {
   it('un statut hors liste est refusé, quel que soit l’usage', () => {
-    for (const use of ['download', 'edit', 'preview', 'share'] as const) {
+    for (const use of ['download', 'archive', 'edit', 'preview', 'share'] as const) {
       const forced = { ...stateOf('clean', null, true, 'editor'), status: 'trusted' as ScanStatus };
       expect(scanAccess(forced, use, true)).toEqual({ ok: false, refusal: 'scan-pending' });
+    }
+  });
+});
+
+describe('scanAccess: archive', () => {
+  it('suit le téléchargement, sauf un infecté libéré : il se télécharge seul, après avertissement', () => {
+    for (const [status, reason, released, use, depositor, other] of TABLE) {
+      if (use !== 'download') continue;
+      for (const [mine, allowed] of [
+        [true, depositor],
+        [false, other],
+      ] as const) {
+        const state = stateOf(status, reason, released, 'upload');
+        expect([status, reason, released, mine, scanAccess(state, 'archive', mine).ok]).toEqual([
+          status,
+          reason,
+          released,
+          mine,
+          status === 'infected' ? false : allowed,
+        ]);
+      }
     }
   });
 });

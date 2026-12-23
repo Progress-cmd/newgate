@@ -11,6 +11,7 @@ import {
   type TenantDb,
   type TenantId,
 } from '@newgate/platform';
+import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { NameTakenError, NotFoundError } from '../domain/errors.ts';
 import { effectiveMaxFileBytes, quotaLimitBytes } from '../domain/quota.ts';
@@ -67,6 +68,28 @@ export function tenantOfSecret(secret: string): TenantId | null {
     throw error;
   }
 }
+
+/** Durée de validité d'un ticket (D-46). */
+export const TICKET_TTL_SECONDS = 300;
+
+/**
+ * En-têtes de toute réponse de la route de téléchargement, 404 compris : le contenu n'est jamais
+ * interprété dans l'origine de l'interface (D-46, docs/securite/drive.md).
+ */
+export const DOWNLOAD_SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  'content-type': 'application/octet-stream',
+  'x-content-type-options': 'nosniff',
+  'content-security-policy': "sandbox; default-src 'none'; frame-ancestors 'none'",
+  'cross-origin-resource-policy': 'same-origin',
+  'referrer-policy': 'no-referrer',
+  'cache-control': 'private, no-store',
+};
+
+/** Secret remis au client : `<tenant>.<32 octets>` ; seule son empreinte est stockée. */
+export const newTicket = (tenantId: TenantId): string =>
+  `${tenantId}.${randomBytes(32).toString('base64url')}`;
+
+export const ticketHash = (ticket: string): Buffer => createHash('sha256').update(ticket).digest();
 
 /** Publie l'effacement de ces contenus, par lots, différé de 48 h (D-48, D-92). */
 export async function discardLater(tx: TenantDb, blobIds: readonly string[]): Promise<void> {
