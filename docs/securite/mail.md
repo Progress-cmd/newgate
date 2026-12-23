@@ -45,11 +45,15 @@
 |---|---|---|---|
 | S | Appel avec le jeton d'un autre tenant, ou identifiant d'un autre compte | `ctx` vient du jeton ; `accountId` posé par `mail` ; Bob et Carol → 404 au même corps qu'un identifiant inexistant | `isolation.int.test.ts` du module `email` |
 | S | Envoi « en tant que » une autre adresse | `From` construit par `core` depuis une identité du compte (alias compris) ; enveloppe contrôlée par Stalwart (fait 18) | `email.int.test.ts` : identité étrangère → `/problems/forbidden-sender` |
+| T | Dossier supprimé avec ses messages, ou dossier standard renommé | `onDestroyRemoveEmails: false` : Stalwart refuse un dossier non vide ; un message rangé là pendant la suppression est remis dans la boîte de réception ; dossiers standards protégés par la façade | `email.int.test.ts` : 409 `mailbox-not-empty`, `mailbox-protected` |
+| I | Texte cherché ou nom de dossier dans les journaux | Requête journalisée sans sa partie `?…` ; la recherche se fait dans le seul compte de l'utilisateur | `email.int.test.ts` de `core` ; recherche de Bob vide dans `isolation.int.test.ts` |
 | T | Réponse ou transfert qui injecte du HTML cité dans l'origine de l'appli | Rédaction en texte brut en 2.2 ; plus tard, HTML régénéré depuis le modèle de l'éditeur, jamais collé (D-76) | `mail.test.tsx` : message cité affiché comme texte |
 | S | Un expéditeur (ou un utilisateur, par IMAP `APPEND`) écrit lui-même un en-tête `Authentication-Results` favorable | Seul le premier en-tête est lu ; il n'est de Stalwart que pour un message entré par le port 25. Valeurs entre guillemets et en-têtes de plus de 8 Kio jamais crus ; sans politique DMARC, un sous-domaine ne répond pas de son domaine parent. Un utilisateur ne peut se tromper ainsi que lui-même | `sender-check.test.ts`, `content.int.test.ts` |
 | D | Un message piégé arrête ou gèle `core`, donc tous les tenants (mémoire du worker, expression rationnelle, images lourdes) | Worker isolé dont aucune erreur n'atteint `core` ; en-têtes lus en temps linéaire et bornés ; messages ouverts à tour de rôle, un par utilisateur et 4 en tout, 8 demandes au plus par utilisateur, 429 au-delà | `sanitize.test.ts`, `gate.test.ts`, `content.int.test.ts` |
 | D | Message aux en-têtes ou aux parties démesurés qui rend un dossier illisible, ou qu'on ne peut plus supprimer | Liste relue par petits groupes, aperçu seul au-delà des bornes, suppression sans lire le corps | `content.int.test.ts` |
 | I | Objet, adresse ou corps dans les journaux | Redaction dans `core` ; outbox sans contenu (D-31) | Tâche 10 : marqueurs absents des journaux |
+| D | Recherches en rafale, chacune sur toute la boîte | 120 par minute et par utilisateur, 200 caractères ; aucun comptage du total, la lecture s'arrête à la page demandée | `email.int.test.ts` de `core` : 429 |
+| T | Message présent dans deux dossiers (copie IMAP) détruit depuis la Corbeille | Il n'est retiré que de la Corbeille | `email.int.test.ts` |
 | D | Envois en rafale par le webmail | Limitation par utilisateur (D-51 ; 300 par minute, pour les écritures seulement) et plafonds de D-78 | `limits.int.test.ts` |
 
 ## F2 : `core` → Stalwart (JMAP Mail)

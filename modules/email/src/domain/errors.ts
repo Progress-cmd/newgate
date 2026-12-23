@@ -78,3 +78,35 @@ export class BusyError extends Error {
     this.name = 'BusyError';
   }
 }
+
+/** Dossier standard : ni renommé, ni supprimé. */
+export class MailboxProtectedError extends Error {
+  constructor() {
+    super('Dossier standard');
+    this.name = 'MailboxProtectedError';
+  }
+}
+
+/** Un autre dossier porte déjà ce nom. */
+export class MailboxNameTakenError extends Error {
+  constructor() {
+    super('Nom de dossier déjà pris');
+    this.name = 'MailboxNameTakenError';
+  }
+}
+
+/** Le dossier contient des messages ou des dossiers : le supprimer les détruirait. */
+export class MailboxNotEmptyError extends Error {
+  constructor() {
+    super('Dossier non vide');
+    this.name = 'MailboxNotEmptyError';
+  }
+}
+
+/** Nombre maximal de dossiers atteint. */
+export class MailboxLimitError extends Error {
+  constructor() {
+    super('Trop de dossiers');
+    this.name = 'MailboxLimitError';
+  }
+}

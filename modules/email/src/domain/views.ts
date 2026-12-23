@@ -29,9 +29,17 @@ export interface MessageSummary {
   preview: string;
   receivedAt: string;
   seen: boolean;
+  /** Suivi (étoile). */
+  flagged: boolean;
+  /** Une réponse est partie. */
+  answered: boolean;
   draft: boolean;
   hasAttachment: boolean;
 }
+
+/** Ce que la liste garde. */
+export const MESSAGE_FILTERS = ['unread', 'flagged', 'attachment'] as const;
+export type MessageFilter = (typeof MESSAGE_FILTERS)[number];
 
 export interface Attachment {
   blobId: string;
@@ -69,6 +77,10 @@ export interface Message {
   date: string;
   receivedAt: string;
   seen: boolean;
+  /** Suivi (étoile). */
+  flagged: boolean;
+  /** Une réponse est partie. */
+  answered: boolean;
   draft: boolean;
   /** Version texte ; vide si le message n'a qu'une version HTML. */
   text: string;
@@ -209,6 +221,8 @@ export function toSummary(email: JmapEmail): MessageSummary {
     preview: email.preview ?? '',
     receivedAt: email.receivedAt,
     seen: email.keywords?.$seen === true,
+    flagged: email.keywords?.$flagged === true,
+    answered: email.keywords?.$answered === true,
     draft: email.keywords?.$draft === true,
     hasAttachment: email.hasAttachment === true,
   };
@@ -234,6 +248,8 @@ export function toMessage(email: JmapEmail): Message {
     date: email.sentAt ?? email.receivedAt,
     receivedAt: email.receivedAt,
     seen: email.keywords?.$seen === true,
+    flagged: email.keywords?.$flagged === true,
+    answered: email.keywords?.$answered === true,
     draft: email.keywords?.$draft === true,
     text: texts.map((value) => value?.value ?? '').join('\n'),
     textTruncated: texts.some((value) => value === undefined || value.isTruncated === true),
