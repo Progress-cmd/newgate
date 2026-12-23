@@ -31,9 +31,14 @@ export const AUTH_HOST = 'auth.newgate.localhost';
  * Chaque test échoue sur toute violation de CSP (console du navigateur ou événement
  * securitypolicyviolation) et sur toute erreur JavaScript non rattrapée de l'interface.
  */
-export const test = base.extend<{ guard: undefined }>({
+export const test = base.extend<{ guard: undefined; expectedViolations: RegExp[] }>({
+  // Une violation provoquée par le test lui-même (une tentative qui doit être bloquée) : il l'ajoute ici.
+  // eslint-disable-next-line no-empty-pattern -- Playwright exige le motif, même vide.
+  expectedViolations: async ({}, provide) => {
+    await provide([]);
+  },
   guard: [
-    async ({ page, browserName }, use) => {
+    async ({ page, browserName, expectedViolations }, use) => {
       const problems: string[] = [];
       // La page de l'éditeur a sa propre CSP. Seul Firefox y signale des styles que Collabora
       // pose lui-même : on n'excuse que ceux-là. Toute autre violation, dont un appel vers un
@@ -54,9 +59,14 @@ export const test = base.extend<{ guard: undefined }>({
         const text = message.text();
         if (!/content.security.policy/i.test(text)) return;
         if (excused(message.location().url, text)) return;
+        if (expectedViolations.some((expected) => expected.test(text))) return;
         problems.push(text);
       });
-      page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
+      page.on('pageerror', (error) => {
+        // WebKit remonte comme erreur de page le refus du bac à sable (navigation de l'onglet tentée).
+        if (expectedViolations.some((expected) => expected.test(error.message))) return;
+        problems.push(`pageerror: ${error.message}`);
+      });
       await use(undefined);
       expect(problems).toEqual([]);
     },
