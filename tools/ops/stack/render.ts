@@ -507,6 +507,8 @@ function composeOf(instance: Instance, release: Release) {
           NEWGATE_OIDC_CLIENT_ID: 'newgate-web',
           NEWGATE_SOURCE_URL: instance.sourceUrl,
           ...(content === null ? {} : { NEWGATE_CONTENT_ORIGIN: content }),
+          // « Mail » dans l'interface : l'origine de contenu seule ne le dit pas (visionneuse).
+          ...(mail ? { NEWGATE_WEBMAIL: 'true' } : {}),
           // Seule origine admise à encadrer les pages de visionneuse (D-95) et l'éditeur (D-85).
           ...(content === null && office === null
             ? {}

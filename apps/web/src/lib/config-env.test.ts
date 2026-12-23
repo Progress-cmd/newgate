@@ -8,6 +8,7 @@ describe('web config from the build environment', () => {
       oidcClientId: 'newgate-web',
       sourceUrl: null,
       contentOrigin: 'https://content.newgate.localhost',
+      webmail: true,
     });
   });
 
@@ -23,7 +24,14 @@ describe('web config from the build environment', () => {
       oidcClientId: 'web',
       sourceUrl: 'https://code.example.org/newgate',
       contentOrigin: 'https://content.newgate.localhost',
+      webmail: true,
     });
+  });
+
+  it('can turn the webmail of the development stack off, with true or false only', () => {
+    expect(loadWebConfig({ VITE_NEWGATE_WEBMAIL: 'false' }).webmail).toBe(false);
+    expect(loadWebConfig({ VITE_NEWGATE_WEBMAIL: 'true' }).webmail).toBe(true);
+    expect(() => loadWebConfig({ VITE_NEWGATE_WEBMAIL: 'no' })).toThrow('VITE_NEWGATE_WEBMAIL');
   });
 
   it('treats an empty source URL as absent', () => {

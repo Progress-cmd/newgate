@@ -114,6 +114,7 @@ describe('production build', () => {
         oidcClientId: 'newgate-web',
         sourceUrl: '',
         contentOrigin: 'https://content.newgate.localhost',
+        webmail: true,
       });
     });
 

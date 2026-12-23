@@ -953,6 +953,30 @@ describe('mounted configuration files', () => {
   });
 });
 
+describe('webmail announced to the interface', () => {
+  const webEnvironment = (raw: Record<string, unknown>) => {
+    const out = renderStack(
+      parseInstance(raw),
+      { commit: COMMIT, digests: DIGESTS },
+      '2026-12-08',
+      loadTemplates(),
+    );
+    return (parse(out['compose.yaml']) as typeof compose).services.web?.environment;
+  };
+  const mail = exampleMailInstance({ domains: { primary: 'example.org' } });
+
+  it('says so with a mail section, with or without the viewer host', () => {
+    expect(webEnvironment(mail)?.NEWGATE_WEBMAIL).toBe('true');
+    expect(webEnvironment(withContent(mail))?.NEWGATE_WEBMAIL).toBe('true');
+  });
+
+  it('says nothing without mail, even with a content host', () => {
+    expect(webEnvironment(withContent())).toHaveProperty('NEWGATE_CONTENT_ORIGIN');
+    expect(webEnvironment(withContent())).not.toHaveProperty('NEWGATE_WEBMAIL');
+    expect(webEnvironment(exampleInstance())).not.toHaveProperty('NEWGATE_WEBMAIL');
+  });
+});
+
 describe('other rendered files', () => {
   it('takes the organization id from its creation in the README, never from a search', () => {
     // La recherche de Keycloak porte sur le nom : un alias absent du nom ne donnerait aucun id, un

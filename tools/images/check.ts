@@ -107,6 +107,7 @@ const WEB_ENV = {
   NEWGATE_OFFICE_ORIGIN: 'https://office.example.org',
   NEWGATE_OFFICE_UPSTREAM: '127.0.0.1:9980',
   NEWGATE_SOURCE_URL: 'https://code.example.org/newgate',
+  NEWGATE_WEBMAIL: 'true',
 } as const;
 
 /** La CSP attendue : le modèle de apps/web/emit-csp.ts, complété par l'origine de test. */
@@ -375,6 +376,7 @@ async function webChecks(image: ImageSpec, files: readonly string[]): Promise<Ch
         oidcClientId: 'newgate-web',
         sourceUrl: WEB_ENV.NEWGATE_SOURCE_URL,
         contentOrigin: WEB_ENV.NEWGATE_CONTENT_ORIGIN,
+        webmail: true,
       }),
       checkStatus('accueil', home.status, 200),
       checkWebHeaders(Object.fromEntries(home.headers), expectedCsp),

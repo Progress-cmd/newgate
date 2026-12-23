@@ -32,6 +32,7 @@ export const CONFIG: WebConfig = {
   oidcClientId: 'newgate-web',
   sourceUrl: null,
   contentOrigin: 'https://content.newgate.localhost',
+  webmail: true,
 };
 
 export interface Setup {

@@ -7,6 +7,8 @@
 #                           absente sans eux
 #   NEWGATE_APP_ORIGIN      origine de l'interface : seule admise à encadrer l'éditeur et les pages de
 #                           visionneuse. Avec NEWGATE_CONTENT_ORIGIN, les pages sont servies sur 8082 (D-95)
+#   NEWGATE_WEBMAIL         true si l'instance a un webmail (l'interface propose « Mail ») ; vide, absente
+#                           ou false sinon
 #   Éditeur Office (D-85), les deux ci-dessous avec NEWGATE_APP_ORIGIN, ou aucune :
 #   NEWGATE_OFFICE_ORIGIN   son origine, pour la CSP
 #   NEWGATE_OFFICE_UPSTREAM Collabora sur le réseau interne (hôte:port), servi sur le port 8081
@@ -47,6 +49,7 @@ content="${NEWGATE_CONTENT_ORIGIN:-}"
 office="${NEWGATE_OFFICE_ORIGIN:-}"
 office_upstream="${NEWGATE_OFFICE_UPSTREAM:-}"
 app="${NEWGATE_APP_ORIGIN:-}"
+webmail="${NEWGATE_WEBMAIL:-false}"
 
 matches "$issuer" "https://${HOST}${PATH_PART}" ||
 	fail NEWGATE_OIDC_ISSUER 'URL https:// attendue'
@@ -70,6 +73,10 @@ if [ -n "$app" ]; then
 	matches "$app" "https://${HOST}" ||
 		fail NEWGATE_APP_ORIGIN 'origine https:// stricte attendue'
 fi
+case "$webmail" in
+true | false) ;;
+*) fail NEWGATE_WEBMAIL 'true, false ou vide attendu' ;;
+esac
 caddyfile=/etc/caddy/Caddyfile
 if [ -n "$office$office_upstream" ]; then
 	matches "$office" "https://${HOST}" ||
@@ -88,8 +95,8 @@ case "$template" in
 esac
 
 mkdir -p "$RUNTIME_DIR"
-printf '{"oidcIssuer":"%s","oidcClientId":"%s","sourceUrl":"%s","contentOrigin":"%s"}\n' \
-	"$issuer" "$client_id" "$source_url" "$content" >"$RUNTIME_DIR/config.json.tmp"
+printf '{"oidcIssuer":"%s","oidcClientId":"%s","sourceUrl":"%s","contentOrigin":"%s","webmail":%s}\n' \
+	"$issuer" "$client_id" "$source_url" "$content" "$webmail" >"$RUNTIME_DIR/config.json.tmp"
 mv "$RUNTIME_DIR/config.json.tmp" "$RUNTIME_DIR/config.json"
 
 # Les origines validées ne contiennent ni « | » ni « & » ni « \ » : sans danger pour sed.

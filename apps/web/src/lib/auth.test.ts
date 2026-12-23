@@ -8,6 +8,7 @@ const config: WebConfig = {
   oidcClientId: 'newgate-web',
   sourceUrl: null,
   contentOrigin: null,
+  webmail: false,
 };
 const ORIGIN = 'https://newgate.localhost';
 const SECRET = 'eyJ-secret-access-token';

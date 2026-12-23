@@ -8,8 +8,10 @@ export interface WebConfig {
   oidcClientId: string;
   /** URL du dépôt public du code source (AGPL §13), ou null tant qu'il n'est pas ouvert. */
   sourceUrl: string | null;
-  /** Origine où sont servis les messages (D-77) ; null : cette instance n'a pas de webmail. */
+  /** Origine de contenu : messages du webmail (D-77) et aperçus (D-94) ; null : ni l'un ni l'autre. */
   contentOrigin: string | null;
+  /** L'instance a un webmail : une origine de contenu seule ne le dit pas, la visionneuse en a une aussi. */
+  webmail: boolean;
 }
 
 const SOURCE = '/config.json';
@@ -38,6 +40,8 @@ export function parseWebConfig(raw: unknown): WebConfig {
   }
   const source = record.sourceUrl;
   const content = record.contentOrigin;
+  const webmail = record.webmail === undefined ? false : record.webmail;
+  if (typeof webmail !== 'boolean') throw new Error(`${SOURCE} : webmail doit être un booléen`);
   return {
     oidcIssuer: httpsUrl(record.oidcIssuer, 'oidcIssuer'),
     oidcClientId: clientId,
@@ -46,6 +50,7 @@ export function parseWebConfig(raw: unknown): WebConfig {
       content === undefined || content === ''
         ? null
         : new URL(httpsUrl(content, 'contentOrigin')).origin,
+    webmail,
   };
 }
 

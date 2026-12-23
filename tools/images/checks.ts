@@ -180,7 +180,7 @@ export function checkRuntimeConfig(
   status: number,
   headers: Readonly<Record<string, string | undefined>>,
   body: unknown,
-  expected: Readonly<Record<string, string>>,
+  expected: Readonly<Record<string, string | boolean>>,
 ): CheckResult {
   const problems: string[] = [];
   if (status !== 200) problems.push(`statut ${String(status)} au lieu de 200`);

@@ -24,6 +24,15 @@ function httpsUrl(env: Env, name: string, fallback?: string): string | undefined
   return value;
 }
 
+/** `true` ou `false` ; la pile de dev a le mail. */
+function webmailOf(env: Env): boolean {
+  const value = read(env, 'VITE_NEWGATE_WEBMAIL') ?? 'true';
+  if (value !== 'true' && value !== 'false') {
+    throw new Error('VITE_NEWGATE_WEBMAIL : true ou false attendu');
+  }
+  return value === 'true';
+}
+
 export function loadWebConfig(env: Env): WebConfig {
   return {
     oidcIssuer:
@@ -32,6 +41,7 @@ export function loadWebConfig(env: Env): WebConfig {
     sourceUrl: httpsUrl(env, 'VITE_NEWGATE_SOURCE_URL') ?? null,
     contentOrigin:
       httpsUrl(env, 'VITE_NEWGATE_CONTENT_ORIGIN', 'https://content.newgate.localhost') ?? null,
+    webmail: webmailOf(env),
   };
 }
 

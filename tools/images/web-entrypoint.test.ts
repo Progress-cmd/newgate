@@ -80,6 +80,26 @@ function start(env: Record<string, string>, opts: { viewerTemplate?: string } = 
 }
 
 describe('web entrypoint', () => {
+  it('announces a webmail only when NEWGATE_WEBMAIL says true', () => {
+    const webmail = (env: Record<string, string>) =>
+      (JSON.parse(start({ ...VALID, ...env }).config ?? '{}') as { webmail?: unknown }).webmail;
+    expect(webmail({})).toBe(false);
+    expect(webmail(VIEWER_ENV)).toBe(false);
+    expect(webmail({ NEWGATE_WEBMAIL: '' })).toBe(false);
+    expect(webmail({ NEWGATE_WEBMAIL: 'false' })).toBe(false);
+    expect(webmail({ NEWGATE_WEBMAIL: 'true' })).toBe(true);
+  });
+
+  it.each(['yes', '1', 'true\nfalse', 'true,"sourceUrl":"x"'])(
+    'refuses to start with NEWGATE_WEBMAIL=%j',
+    (value) => {
+      const result = start({ ...VALID, NEWGATE_WEBMAIL: value });
+      expect(result.status).not.toBe(0);
+      expect(result.output).toContain('NEWGATE_WEBMAIL');
+      expect(result.config).toBeUndefined();
+    },
+  );
+
   it('writes config.json and the CSP, then starts Caddy', () => {
     const run = start(VALID);
     expect(run.status).toBe(0);
@@ -88,6 +108,7 @@ describe('web entrypoint', () => {
       oidcClientId: 'newgate-web',
       sourceUrl: VALID.NEWGATE_SOURCE_URL,
       contentOrigin: '',
+      webmail: false,
     });
     // Sans webmail ni éditeur, aucune de leurs origines dans la CSP.
     expect(run.csp).toBe(
@@ -101,6 +122,7 @@ describe('web entrypoint', () => {
     expect(run.status).toBe(0);
     expect(JSON.parse(run.config ?? '')).toMatchObject({
       contentOrigin: 'https://content.example.org',
+      webmail: false,
     });
     expect(run.csp).toContain(
       "frame-src 'self' https://auth.example.org https://content.example.org;",

@@ -45,6 +45,17 @@ describe('shell', () => {
     expect(screen.getByRole('link', { name: fr.footer.source })).toBeTruthy();
   });
 
+  // Avec la seule visionneuse, l'instance a une origine de contenu mais pas de mail.
+  it.each([
+    ['a content origin without webmail', { webmail: false }, 0],
+    ['a webmail', { contentOrigin: null, webmail: true }, 1],
+  ])('lists Mail in the launcher according to the webmail: %s', async (_, over, links) => {
+    const user = userEvent.setup();
+    renderApp({ config: { ...CONFIG, ...over } });
+    await user.click(await screen.findByRole('button', { name: fr.launcher.button }));
+    expect(screen.queryAllByRole('link', { name: fr.launcher.mail })).toHaveLength(links);
+  });
+
   it('account menu shows the email and the tenant', async () => {
     const user = userEvent.setup();
     renderApp();
