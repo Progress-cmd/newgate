@@ -24,8 +24,10 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Recette de la version téléphone réussie. Défaut vu par Francis : dans la visionneuse, un nom long et la barre du PDF prenaient presque la moitié de l'écran. Le nom tient maintenant sur une ligne, la position est à côté des boutons, et la barre du PDF tient sur une ligne à 390 px.
 - Mail : un message sans objet demande confirmation avant de partir ; « Annuler » ramène au champ « Objet ». Demande de Francis après un nouvel essai d'envoi réussi.
 - PR D des Fichiers : un dossier ou une sélection se télécharge en ZIP, écrit en flux (D-104). Droit et statut d'analyse relus fichier par fichier ; ce qui manque est dit à l'écran et dans l'archive. La relecture indépendante y a trouvé trois défauts sérieux, corrigés avec un test : mémoire du serveur épuisable par des chemins très longs, contrôles qui continuaient après le départ du client, refus coûteux.
+- PR A des adresses et redirections : D-105 acceptée, droits et compte de service dans le plan Stalwart, 14 essais contre un vrai serveur (faits 40 à 44). Aucune route ne s'en sert encore. Une destination qui refuse ne produit aucun avis : sans copie, le message ira à la corbeille (accord de Francis).
 
 **Appris**
+- La signature d'essai GTUBE ne compte que dans l'objet d'un message, pas dans son corps ; et les règles antispam de Stalwart se chargent environ 2 s après son démarrage.
 - Une requête récursive de Postgres peut devenir quadratique juste après un gros envoi, faute de statistiques à jour : 4,5 s pour 10 000 éléments, 56 ms en lisant un niveau de dossiers à la fois.
 - `sr-only` est en position absolue : dans un bouton qui coupe son texte, il s'échappe et élargit la page si le bouton n'est pas `relative`. Les parcours ne le voyaient pas, faute d'événement au titre long.
 - Une permission de plus se juge en rejouant les tests d'isolation, pas en la comparant aux autres : `jmapCalendarUpdate` semblait ne rien ouvrir de neuf, et laissait partager un agenda avec un autre compte. CalDAV fait le même travail sans elle.

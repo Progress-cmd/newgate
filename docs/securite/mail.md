@@ -64,6 +64,20 @@
 | E | Partage d'une boîte (`Mailbox/set shareWith`, `SETACL`) | Permissions ACL retirées du rôle `user` ; garde | Tâche 7 : `SETACL` → `NO` ; `shareWith` refusé |
 | I | Téléchargement d'une pièce d'un autre compte | `downloadBlob` sur le compte du jeton seulement | `isolation.int.test.ts` |
 
+### Adresses et redirections (D-105)
+
+Seuls les droits sont posés dans Stalwart ; aucune route de `core` ne s'en sert encore. Les parades marquées « à écrire » sont exigées par les PR B et C.
+
+| | Menace | Parade | Preuve |
+|---|---|---|---|
+| E | Compte de service des adresses détourné : lire le mail d'autrui, créer un compte ou un domaine, poser un mot de passe | Refusé par Stalwart : le compte n'a que le rôle `user`, plus lire et modifier un compte | Fait 41 |
+| D, E | Le même compte bloque quelqu'un en changeant son rôle, ou lui donne ses propres droits | Stalwart le permet : `core` n'envoie que des alias ; jeton `full` de 60 s signé pour ce seul compte | À écrire (PR B) |
+| E | Un utilisateur se donne l'adresse d'un autre | Un compte ordinaire ne modifie aucun compte, même avec la portée `full` ; un alias pris est refusé | Faits 40 et 41 |
+| I | Redirection cachée, posée avec un appareil volé | Impossible avec un mot de passe d'application ; dans l'appli, connexion récente, code envoyé à la destination, bandeau | Fait 42 ; reste à écrire (PR C) |
+| S | Message qui usurpe notre domaine, « blanchi » par la redirection : il repartirait de notre serveur | Condition `dmarc=fail` dans chaque règle : il reste ici | Fait 43 |
+| D | Redirection en boucle, ou envoi massif par redirection | Stalwart arrête les boucles ; le plafond d'envoi **ne compte pas** les redirections (fait 44) | Limite à écrire (PR C) |
+| D | Destination qui refuse : message perdu sans avis | Copie gardée d'office ; sinon le message va à la corbeille | Fait 43 ; reste à écrire (PR C) |
+
 ## F3 : clients IMAP et SMTP → Stalwart
 
 | | Menace | Parade | Preuve |
@@ -117,7 +131,7 @@ Tous les dossiers sont non fiables, Brouillons et Envoyés compris : un `APPEND`
 ## Isolation multi-tenant : synthèse
 
 Stalwart n'a pas de tenants : domaines, alias et ACL sont globaux. L'isolation repose sur :
-1. des adresses attribuées seulement par le plan (mode récupération), uniques sur l'instance, jamais par `core` ni par l'utilisateur (D-74) ;
+1. des adresses attribuées seulement par le plan (mode récupération), uniques sur l'instance, jamais par `core` ni par l'utilisateur (D-74 ; D-105 l'ouvrira par un compte de service, unicité tenue par Stalwart) ;
 2. `Identity` limitée aux adresses du compte, `From` imposé par `core`, enveloppe contrôlée par Stalwart ;
 3. ni ACL IMAP, ni `shareWith`, ni espace partagé ;
 4. la garde JMAP de `mail` (liste fermée, références refusées) ;

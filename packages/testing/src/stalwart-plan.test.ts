@@ -7,6 +7,7 @@ import {
   renderStalwartPlan,
   SPAM_RULES_FILE_URL,
   type StalwartPlanValues,
+  ADDRESS_SERVICE_ID,
 } from './stalwart-plan.ts';
 
 const values: StalwartPlanValues = {
@@ -144,6 +145,43 @@ describe('renderStalwartPlan with mail (D-74, D-75, D-78)', () => {
     ).toEqual([]);
     expect(granted).not.toContain('jmapEmailSubmissionUpdate');
     expect(granted).not.toContain('jmapEmailSubmissionDestroy');
+  });
+
+  it('lets a user manage their own redirections, by rules only (D-105)', () => {
+    const [role] = bodies(plan, 'Role');
+    const granted = Object.keys(role?.enabledPermissions ?? {});
+    expect(granted.filter((p) => /MailRule|Sieve/.test(p)).sort()).toEqual([
+      'jmapSieveScriptCreate',
+      'sysMailRuleCreate',
+      'sysMailRuleDestroy',
+      'sysMailRuleGet',
+      'sysMailRuleQuery',
+      'sysMailRuleUpdate',
+    ]);
+    expect(granted.filter((p) => /^sys(Account|Domain|Role)/.test(p))).toEqual([]);
+  });
+
+  it('gives the addresses account the user role plus reading and changing accounts, nothing else (D-105)', () => {
+    const roles = bodies(plan, 'Role');
+    expect(roles).toHaveLength(2);
+    expect(roles[1]).toEqual({
+      description: 'NewGate addresses (D-105)',
+      roleIds: { '#role-user': true },
+      enabledPermissions: {
+        sysAccountGet: true,
+        sysAccountQuery: true,
+        sysAccountUpdate: true,
+        sysDomainGet: true,
+        sysDomainQuery: true,
+      },
+    });
+    const accounts = bodies(plan, 'Account');
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]).toMatchObject({
+      name: ADDRESS_SERVICE_ID,
+      roles: { '@type': 'Custom', roleIds: { '#role-addresses': true } },
+    });
+    expect(accounts[0]).not.toHaveProperty('credentials');
   });
 
   it('listens on 25 (STARTTLS offered), 465 and 993 (implicit TLS) and 587 (STARTTLS), never 110, 143 or 4190', () => {
