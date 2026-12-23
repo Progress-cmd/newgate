@@ -166,6 +166,8 @@ describe('clamd (D-88)', () => {
     expect(text).not.toMatch(/VirusEvent|OnAccess/);
     expect(settings(conf).BytecodeUnsigned).toBe('no');
     expect(settings(conf).ConcurrentDatabaseReload).toBe('no');
+    // Sans lui, un PNG géant de quelques Kio fait tuer clamd faute de mémoire.
+    expect(settings(conf).ScanImageFuzzyHash).toBe('no');
   });
 
   it('is started by nobody: no service waits for it, and the worker does not die with it', () => {

@@ -62,6 +62,7 @@ describe('clamd in the dev stack', () => {
       LogClean: 'no',
       ConcurrentDatabaseReload: 'no',
       SelfCheck: '3600',
+      ScanImageFuzzyHash: 'no',
     });
     expect(CLAMD_SETTINGS).not.toHaveProperty('VirusEvent');
     expect(CLAMD_SETTINGS).not.toHaveProperty('OnAccess');

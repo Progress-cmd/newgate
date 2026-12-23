@@ -51,6 +51,8 @@ export const CLAMD_SETTINGS: Readonly<Record<string, string>> = {
   HeuristicScanPrecedence: 'no',
   BytecodeSecurity: 'TrustSigned',
   BytecodeUnsigned: 'no',
+  // ClamAV décode les images pour leur empreinte floue : un PNG géant de 49 Kio fait tuer clamd (1 536 Mio).
+  ScanImageFuzzyHash: 'no',
 };
 
 /** Utilisateur et groupe `clamav` de l'image. */
@@ -157,10 +159,18 @@ export interface ClamdTestServer {
 export interface ClamdTestOptions {
   /** `'test'` (défaut) : signatures de test du dépôt ; sinon un dossier de signatures officielles, monté en lecture seule. */
   signatures?: string;
+  /** Limite de mémoire du conteneur, en Gio. Défaut : 0,5 avec les signatures de test, 1,5 sinon. */
+  memoryGb?: number;
 }
 
-/** `GenericContainer` n'expose pas la racine en lecture seule. */
+/** `GenericContainer` n'expose ni la racine en lecture seule ni la limite de swap. */
 class HardenedContainer extends GenericContainer {
+  /** Comme `memswap_limit` = `mem_limit` dans la stack : sans cela Docker accorde autant de swap que de mémoire. */
+  noSwap(memoryGb: number): this {
+    this.hostConfig.MemorySwap = memoryGb * 1024 ** 3;
+    return this;
+  }
+
   readOnlyRoot(): this {
     this.hostConfig.ReadonlyRootfs = true;
     return this;
@@ -204,9 +214,11 @@ export async function startClamdTestServer(opts: ClamdTestOptions = {}): Promise
     cleanups.push(() => network.stop());
 
     // Les signatures officielles demandent environ 1,1 Gio (tâche 2, F2) ; D-88 retient 1 536 Mio.
-    const quota = signatures === 'test' ? { cpu: 1, memory: 0.5 } : { cpu: 1, memory: 1.5 };
+    const memory = opts.memoryGb ?? (signatures === 'test' ? 0.5 : 1.5);
+    const quota = { cpu: 1, memory };
     const container = await new HardenedContainer(CLAMAV_IMAGE)
       .withResourcesQuota(quota)
+      .noSwap(memory)
       .withEntrypoint([...CLAMD_ENTRYPOINT])
       .withUser(CLAMD_USER)
       .withDroppedCapabilities('ALL')

@@ -1,4 +1,4 @@
-import { deflateRawSync, crc32 } from 'node:zlib';
+import { deflateRawSync, deflateSync, crc32 } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getContainerRuntimeClient } from 'testcontainers';
 import {
@@ -96,6 +96,12 @@ describe('clamd with the test signatures (D-96)', () => {
     expect(await scan(archive)).toMatch(/^stream: NewGate\.Test\.Marker(\.UNOFFICIAL)? FOUND$/);
   });
 
+  it('detects EICAR inside a compressed ZIP', async () => {
+    const archive = zip('eicar.com', eicar(), { method: 8 });
+    expect(archive.includes(eicar())).toBe(false);
+    expect(await scan(archive)).toMatch(/^stream: NewGate\.Test\.EICAR(\.UNOFFICIAL)? FOUND$/);
+  });
+
   it('flags an encrypted ZIP by the heuristic of D-88', async () => {
     const archive = zip('secret.bin', Buffer.alloc(24, 7), { method: 0, flags: 1 });
     expect(await scan(archive)).toBe('stream: Heuristics.Encrypted.Zip FOUND');
@@ -164,5 +170,61 @@ describe('clamd with the test signatures (D-96)', () => {
     ]);
     expect(wget.exitCode).not.toBe(0);
     expect(wget.output).toMatch(/Network unreachable/i);
+  });
+});
+
+/** PNG gris 1 bit, uni : 49 Kio pour 20 000 × 20 000, soit 400 Mpx à décoder. */
+function giantPng(side: number): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(side, 0);
+  header.writeUInt32BE(side, 4);
+  header.set([1, 0, 0, 0, 0], 8);
+  const rows = Buffer.alloc((1 + Math.ceil(side / 8)) * side);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(rows, { level: 9 })),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+describe('clamd under the memory limit of the stack (D-88)', () => {
+  let clamd: ClamdTestServer;
+
+  beforeAll(async () => {
+    clamd = await startClamdTestServer({ memoryGb: 1.5 });
+  });
+  afterAll(async () => {
+    await clamd.stop();
+  });
+
+  it('scans a 20000 × 20000 PNG and stays alive', async () => {
+    const client = await getContainerRuntimeClient();
+    const container = client.container.getById(clamd.container.getId());
+    const limit = 1536 * 1024 * 1024;
+    // Sans swap, comme dans la stack (memswap_limit = mem_limit) : avec, le dépassement passerait inaperçu.
+    expect((await container.inspect()).HostConfig).toMatchObject({
+      Memory: limit,
+      MemorySwap: limit,
+    });
+
+    const reply = await scanBuffer(clamd.url, giantPng(20_000)).catch((error: unknown) =>
+      String(error),
+    );
+    const { State } = await container.inspect();
+    expect({ reply, running: State.Running, oomKilled: State.OOMKilled }).toEqual({
+      reply: 'stream: OK',
+      running: true,
+      oomKilled: false,
+    });
+    expect(await clamdIsHealthy(clamd.url)).toBe(true);
   });
 });
