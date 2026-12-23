@@ -11,11 +11,11 @@ export interface ButtonProps extends ComponentPropsWithRef<'button'> {
 }
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  primary: 'bg-accent text-accent-text hover:opacity-90',
+  primary: 'bg-accent text-accent-text hover:bg-accent-hover',
   secondary: 'border border-border bg-surface text-text hover:bg-bg',
   ghost: 'text-text hover:bg-surface',
   // Actions destructives et irréversibles (vider la corbeille).
-  danger: 'bg-danger text-on-danger hover:opacity-90',
+  danger: 'bg-danger text-on-danger hover:bg-danger-hover',
 };
 
 /** Classes d'un bouton, pour un élément qui doit en avoir l'apparence sans en être un. */
