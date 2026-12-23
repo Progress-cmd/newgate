@@ -79,4 +79,12 @@ describe('the corpus of the viewer', () => {
     );
     expect(corpus.CORPUS['jpeg2000-demesure.pdf']).toBe(corpus.jpeg2000BombPdf);
   });
+
+  // Une page A4 numérisée à 600 ppp (34,8 Mpx) doit rester sous le plafond d'image de la visionneuse (AV87).
+  it('carries an A4 page scanned at 600 dpi, one bit per pixel', () => {
+    expect(text(corpus.scanA4Pdf())).toContain(
+      '/Width 4960 /Height 7016 /ColorSpace /DeviceGray /BitsPerComponent 1',
+    );
+    expect(corpus.CORPUS['numerisation-a4-600ppp.pdf']).toBe(corpus.scanA4Pdf);
+  });
 });

@@ -196,6 +196,28 @@ main {
   max-height: none;
 }
 
+/* Avis qu'on peut masquer, posé au bas du document (AV87) : jamais plus haut que la zone. */
+.removed {
+  position: absolute;
+  inset-block-end: 0.5rem;
+  inset-inline: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  max-height: calc(100% - 1rem);
+  overflow: auto;
+  padding: 0.5rem;
+  background: var(--ng-color-bg);
+  border: 1px solid var(--v-color-control);
+  border-radius: 0.5rem;
+}
+
+.removed p {
+  margin: 0;
+}
+
 .notice {
   position: absolute;
   inset-block-start: 40%;

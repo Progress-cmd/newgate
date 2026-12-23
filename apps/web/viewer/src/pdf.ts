@@ -27,6 +27,18 @@ const MIN_SCALE = 0.25;
 const MAX_SCALE = 4;
 const LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 
+/**
+ * AV87 : sans worker, pdf.js décode sur le fil principal, et un JPEG 2000 démesuré gelait jusqu'à l'appli. Au-delà
+ * de ce nombre de pixels (`/Width` × `/Height` de l'image), elle n'est pas décodée. Une page A4 numérisée à
+ * 600 ppp en fait 34,8 millions.
+ */
+const MAX_IMAGE_PIXELS = 40_000_000;
+/**
+ * Ce que pdf.js écrit quand il retire une telle image : il n'a pas d'événement pour le dire, et sans worker
+ * l'avertissement est émis dans cette page. Un test compare ce texte au build livré.
+ */
+const IMAGE_REMOVED = 'Warning: Image exceeded maximum allowed size and was removed.';
+
 /** Liens du document : absolus et de la liste, dans un nouvel onglet ; les autres ne mènent nulle part. */
 class SafeLinkService extends PDFLinkService {
   override addLinkAttributes(link: HTMLAnchorElement, url: string): void {
@@ -189,12 +201,32 @@ function showDocument(win: Window & typeof globalThis, page: Page, ticket: strin
     return edited;
   };
 
+  // Une image retirée se dit, une seule fois par document.
+  const notice = byId(doc, 'image-removed');
+  let removed = false;
+  let shown = false;
+  const { warn } = win.console;
+  win.console.warn = (...args: unknown[]) => {
+    warn.apply(win.console, args);
+    if (removed || args[0] !== IMAGE_REMOVED) return;
+    removed = true;
+    notice.hidden = false;
+    // Avant l'affichage, l'annonce part avec lui.
+    if (shown) page.announce(page.text('imageRemoved'));
+  };
+  listen(byId(doc, 'image-removed-hide'), 'click', () => {
+    notice.hidden = true;
+    page.region.focus({ preventScroll: true });
+  });
+
   eventBus.on('pagerendered', ({ error }: { error?: unknown }) => {
     if (error !== undefined && error !== null) {
       page.fail('load');
       return;
     }
-    page.ready(page.text(total === 1 ? 'pdfShownOne' : 'pdfShownMany', total));
+    shown = true;
+    const announcement = page.text(total === 1 ? 'pdfShownOne' : 'pdfShownMany', total);
+    page.ready(removed ? `${announcement}. ${page.text('imageRemoved')}` : announcement);
   });
   // pdf.js rend ses couches de texte tabulables, sans nom : la zone de défilement suffit au clavier.
   eventBus.on('textlayerrendered', () => {
@@ -210,15 +242,18 @@ function showDocument(win: Window & typeof globalThis, page: Page, ticket: strin
   const native = win.fetch;
   // pdf.js lit par `fetch`, sur le fil principal (origine opaque : pas de worker).
   win.fetch = contentFetch({ fetch: native, onFailure: page.fail });
-  hooks.cleanup = () => {
+  const restoreGlobals = () => {
     win.fetch = native;
+    win.console.warn = warn;
   };
+  hooks.cleanup = restoreGlobals;
   GlobalWorkerOptions.workerSrc = `${assets}pdf.worker.min.mjs`;
   const params = {
     url: '/d',
     httpHeaders: { Authorization: `Ticket ${ticket}` },
     withCredentials: false,
     rangeChunkSize: RANGE_BYTES,
+    maxImageSize: MAX_IMAGE_PIXELS,
     enableXfa: false,
     useWasm: false,
     cMapUrl: `${assets}cmaps/`,
@@ -229,7 +264,7 @@ function showDocument(win: Window & typeof globalThis, page: Page, ticket: strin
   };
   const task = getDocument(params);
   hooks.cleanup = () => {
-    win.fetch = native;
+    restoreGlobals();
     void task.destroy();
   };
 

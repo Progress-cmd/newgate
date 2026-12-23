@@ -492,6 +492,28 @@ export function jpeg2000BombPdf(): Buffer {
   );
 }
 
+/** Page A4 numérisée à 600 ppp, noir et blanc : un pavé noir au milieu d'une page blanche. */
+export function scanA4Pdf(): Buffer {
+  const [width, height] = [4960, 7016];
+  const stride = width / 8;
+  const rows = Buffer.alloc(stride * height, 0xff);
+  for (let y = 3000; y < 4000; y += 1) rows.fill(0, y * stride + 200, y * stride + 420);
+  return pdfDocument(
+    [3],
+    [
+      pageDict(4, 5).replace('/Resources << ', '/Resources << /XObject << /Im 6 0 R >> '),
+      { dict: '', data: latin1('q 595 0 0 842 0 0 cm /Im Do Q') },
+      HELVETICA,
+      {
+        dict:
+          `/Type /XObject /Subtype /Image /Width ${String(width)} /Height ${String(height)} ` +
+          '/ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /FlateDecode',
+        data: deflateSync(rows),
+      },
+    ],
+  );
+}
+
 /** AVIF (64 × 64, rouge sur bleu) : une trame AV1 encodée une fois par Chromium (WebCodecs), mise en boîtes. */
 export function avifImage(): Buffer {
   return Buffer.from(
@@ -685,6 +707,7 @@ export function largeImage(width = 1600, height = 2400): Buffer {
 
 export const CORPUS: Readonly<Record<string, () => Buffer>> = {
   'jpeg2000-demesure.pdf': jpeg2000BombPdf,
+  'numerisation-a4-600ppp.pdf': scanA4Pdf,
   'piege-goto.pdf': gotoPdf,
   'douze-pages.pdf': twelvePagesPdf,
   'gros-50-mio.pdf': largePdf,

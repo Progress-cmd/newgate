@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startPdfViewer } from './pdf.ts';
 import { byId, mountPage, press, TICKET } from './test-support.ts';
@@ -131,6 +133,8 @@ describe('pdf page', () => {
       withCredentials: false,
       enableXfa: false,
       useWasm: false,
+      // AV87 : au-delà, pdf.js ne décode pas l'image (une page A4 à 600 ppp fait 34,8 Mpx).
+      maxImageSize: 40_000_000,
       rangeChunkSize: 1024 * 1024,
       cMapUrl: '/assets/pdfjs-9.9.9/cmaps/',
       cMapPacked: true,
@@ -392,6 +396,79 @@ describe('pdf page', () => {
     window.dispatchEvent(thrown());
     window.dispatchEvent(new Event('unhandledrejection'));
     expect(sent().map((m) => m.type)).toEqual(['ready']);
+  });
+
+  // pdf.js retire sans bruit une image au-delà de `maxImageSize` : son avertissement est le seul signal.
+  describe('an image too large to be drawn', () => {
+    const REMOVED = 'Warning: Image exceeded maximum allowed size and was removed.';
+    const notice = () => byId('image-removed');
+    const said = () => byId('status').textContent;
+    const TEXT = 'Une image trop grande n’est pas affichée. Téléchargez le fichier pour la voir.';
+
+    it('is said on the page, once per document, and announced with the display', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      open();
+      expect(notice().hidden).toBe(true);
+      console.warn(REMOVED);
+      expect(notice().hidden).toBe(false);
+      expect(byId('image-removed-text').textContent).toBe(TEXT);
+      await loaded();
+      expect(said()).toBe(`PDF affiché, 12 pages. ${TEXT}`);
+      byId('zoom-in').click();
+      console.warn(REMOVED);
+      expect(said()).toMatch(/^125\s%$/);
+      // L'avertissement de pdf.js reste dans la console.
+      expect(warn).toHaveBeenCalledTimes(2);
+    });
+
+    it('is announced when found after the display, on a later page', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      open();
+      await loaded();
+      console.warn(REMOVED);
+      expect(said()).toBe(TEXT);
+      expect(notice().hidden).toBe(false);
+    });
+
+    it('can be hidden, gives the focus back to the document, and never comes back', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { sent } = open();
+      await loaded();
+      console.warn(REMOVED);
+      const hide = byId('image-removed-hide');
+      expect(hide.textContent).toBe('Masquer');
+      hide.focus();
+      hide.click();
+      expect(notice().hidden).toBe(true);
+      expect(document.activeElement).toBe(byId('container'));
+      console.warn(REMOVED);
+      expect(notice().hidden).toBe(true);
+      expect(sent().map((m) => m.type)).toEqual(['ready']);
+    });
+
+    it('speaks English, ignores the other warnings, and gives console.warn back on close', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      open(`#t=${TICKET}&lang=en`);
+      console.warn('Warning: Indexing all PDF objects');
+      console.warn(new Error('autre'));
+      expect(notice().hidden).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(2);
+      console.warn(REMOVED);
+      expect(byId('image-removed-text').textContent).toBe(
+        'An image that is too large is not shown. Download the file to see it.',
+      );
+      expect(byId('image-removed-hide').textContent).toBe('Hide');
+      window.dispatchEvent(new Event('pagehide'));
+      expect(console.warn).toBe(warn);
+    });
+
+    // Une montée de version de pdf.js qui change ce texte rendrait le retrait muet.
+    it('matches the warning that the shipped pdf.js writes', () => {
+      const build = join(import.meta.dirname, '../../node_modules/pdfjs-dist/legacy/build');
+      const worker = readFileSync(join(build, 'pdf.worker.min.mjs'), 'utf8');
+      expect(worker).toContain(REMOVED.replace('Warning: ', ''));
+      expect(worker).toMatch(/console\.warn\(`Warning: \$\{[\w$]+\}`\)/);
+    });
   });
 
   it('destroys the document on close', () => {

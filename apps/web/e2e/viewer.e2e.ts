@@ -585,13 +585,11 @@ folderTest('a JPEG 2000 image inside a PDF is decoded', async ({ page, folder })
   await close(page, 'jpx.pdf');
 });
 
-// AV87 : pdf.js décode sur le fil principal de la page. DÉFAUT OUVERT hors du projet `chromium` : Firefox et
-// les émulations mobiles gardent le cadre dans le processus de l'appli, qui gèle le temps du décodage (20 s pour
-// ce fichier, plus avec plusieurs images). La correction demande une décision.
+// AV87 : pdf.js décode sur le fil principal de la page, et Firefox comme les émulations mobiles la gardent dans
+// le processus de l'appli. Au-delà de 40 millions de pixels, l'image n'est pas décodée, et la page le dit.
 folderTest(
-  'an oversized JPEG 2000 inside a PDF leaves the app responsive',
-  async ({ page, context, folder }, info) => {
-    test.fixme(info.project.name !== 'chromium', 'AV87 : l’appli gèle pendant le décodage');
+  'an oversized JPEG 2000 inside a PDF is left out, said once, and nothing freezes',
+  async ({ page, folder }, info) => {
     await folder([file('bombe.pdf', corpus.jpeg2000BombPdf())], ['bombe.pdf']);
     // Une horloge dans la page de l'appli : son plus long silence dit combien de temps elle a gelé.
     await page.evaluate(() => {
@@ -604,26 +602,55 @@ folderTest(
         last = now;
       }, 50);
     });
-    const decoder = context.waitForEvent('request', {
-      predicate: (request) => request.url().includes('openjpeg'),
-    });
     const frame = await open(page, 'bombe.pdf');
-    await decoder;
-    const painted = () =>
-      frame.locator('.page canvas').evaluate((el) => {
-        const canvas = el as HTMLCanvasElement;
-        const pixel = canvas
-          .getContext('2d')
-          ?.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data;
-        return (pixel?.[0] ?? 0) > 150 && (pixel?.[2] ?? 255) < 60;
-      });
-    await expect.poll(painted, { timeout: 90_000 }).toBe(true);
+    const message =
+      'Une image trop grande n’est pas affichée. Téléchargez le fichier pour la voir.';
+    await shown(frame, `PDF affiché, 1 page. ${message}`);
+    await expect(frame.getByText(message, { exact: true })).toBeVisible();
+
+    // À 320 px : l'avis tient dans l'écran, sans défilement horizontal.
+    await page.setViewportSize({ width: 320, height: 640 });
+    const handle = await frameHandle(page, 'bombe.pdf');
+    await settle(handle);
+    const hide = frame.getByRole('button', { name: 'Masquer' });
+    await expect(hide).toBeInViewport({ ratio: WHOLE });
+    await noHorizontalScroll(handle, 'page avec l’avis');
+    await expectUsableScreen(page);
+    await hide.click();
+    await expect(frame.getByText(message, { exact: true })).toBeHidden();
+    await expect(frame.locator('#container')).toBeFocused();
+
     const gap = await page.evaluate(() => (window as unknown as { gap: number }).gap);
-    info.annotations.push({ type: 'gel de l’appli (ms)', description: String(Math.round(gap)) });
-    expect(gap, 'gel de l’appli').toBeLessThan(2_000);
+    const start = Date.now();
     await close(page, 'bombe.pdf');
+    const closed = Date.now() - start;
+    info.annotations.push({
+      type: 'AV87 (ms)',
+      description: `gel ${String(Math.round(gap))}, Fermer ${String(closed)}`,
+    });
+    expect(gap, 'gel de l’appli').toBeLessThan(2_000);
+    expect(closed, '« Fermer »').toBeLessThan(2_000);
   },
 );
+
+folderTest('an A4 page scanned at 600 dpi is drawn', async ({ page, folder }) => {
+  await folder([file('scan.pdf', corpus.scanA4Pdf())], ['scan.pdf']);
+  const frame = await open(page, 'scan.pdf');
+  await shown(frame, 'PDF affiché, 1 page');
+  // Le pavé noir du milieu, et le blanc de la page.
+  const read = () =>
+    frame.locator('.page canvas').evaluate((el) => {
+      const canvas = el as HTMLCanvasElement;
+      const context = canvas.getContext('2d');
+      const red = (x: number, y: number) =>
+        context?.getImageData(Math.floor(x * canvas.width), Math.floor(y * canvas.height), 1, 1)
+          .data[0] ?? -1;
+      return { block: red(0.5, 0.5) < 60, paper: red(0.9, 0.1) > 200 };
+    });
+  await expect.poll(read, SHOWN).toEqual({ block: true, paper: true });
+  await expect(frame.getByRole('button', { name: 'Masquer' })).toBeHidden();
+  await close(page, 'scan.pdf');
+});
 
 // --- Formats ---
 
