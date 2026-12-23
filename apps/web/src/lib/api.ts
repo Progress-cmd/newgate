@@ -109,6 +109,25 @@ const downloadSchema = z.object({
   expiresAt: z.string(),
 });
 
+const archiveSchema = z.object({
+  /** Nulle : aucun des fichiers choisis ne peut être téléchargé. */
+  url: z
+    .string()
+    .regex(/^\/api\/v1\/drive\/archives\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/)
+    .nullable(),
+  expiresAt: z.string().nullable(),
+  /** Fichiers laissés de côté, 100 au plus. */
+  skipped: z.array(
+    z.object({
+      nodeId: z.string(),
+      name: z.string(),
+      reason: z.enum(['scan-pending', 'file-infected', 'file-unscannable']),
+    }),
+  ),
+  skippedCount: z.number().int(),
+});
+export type ArchiveLink = z.infer<typeof archiveSchema>;
+
 const previewSchema = z.object({
   kind: z.enum(['image', 'pdf']),
   /** Page de visionneuse de l'origine de contenu, ticket dans le fragment : l'appli vérifie l'origine. */
@@ -467,6 +486,8 @@ export interface ApiClient {
     nodeId: string,
     versionId?: string,
   ) => Promise<{ url: string; expiresAt: string }>;
+  /** Ces éléments et tout ce qu'ils contiennent, en un fichier ZIP. */
+  issueDriveArchive: (nodeIds: readonly string[]) => Promise<ArchiveLink>;
   listDriveVersions: (nodeId: string) => Promise<DriveVersion[]>;
   restoreDriveVersion: (nodeId: string, versionId: string) => Promise<DriveNode>;
   /** Adresse de la visionneuse pour le contenu courant : ticket de 10 minutes (D-94). */
@@ -704,6 +725,8 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         downloadSchema,
       );
     },
+    issueDriveArchive: (nodeIds) =>
+      call({ method: 'POST', path: '/drive/archives', body: { nodeIds } }, archiveSchema),
     listDriveVersions: async (nodeId) =>
       (
         await get(

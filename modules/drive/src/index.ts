@@ -3,7 +3,6 @@ import { join } from 'node:path';
 
 export {
   createDriveModule,
-  DOWNLOAD_SECURITY_HEADERS,
   type DownloadResponse,
   type DriveApi,
   type DriveNode,
@@ -16,11 +15,24 @@ export {
   MAX_TICKET_USES,
   PREVIEW_TICKET_MAX_USES,
   PREVIEW_TICKET_TTL_SECONDS,
-  TICKET_TTL_SECONDS,
 } from './application/drive.ts';
 export type { ScanSummary } from './infra/scans.ts';
 export type { ScanView } from './application/drive.ts';
-export { DRIVE_MODULE, type DriveActor, type DriveDeps } from './application/access.ts';
+export {
+  DOWNLOAD_SECURITY_HEADERS,
+  DRIVE_MODULE,
+  type DriveActor,
+  type DriveDeps,
+  TICKET_TTL_SECONDS,
+} from './application/access.ts';
+export {
+  ARCHIVE_MAX_BYTES,
+  ARCHIVE_MAX_ENTRIES,
+  ARCHIVE_MAX_TICKET_USES,
+  type ArchiveApi,
+  type ArchiveLink,
+  type ArchiveSkipped,
+} from './application/archives.ts';
 export {
   createOfficeModule,
   createOfficeRevocation,
@@ -51,6 +63,7 @@ export {
 } from './infra/office/discovery.ts';
 export { FILE_TYPES, type FileType, fileTypeOf } from './domain/file-type.ts';
 export {
+  ArchiveTooLargeError,
   DepthLimitError,
   FavoriteLimitError,
   ViewTimeoutError,

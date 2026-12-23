@@ -170,9 +170,9 @@ Partage et liens publics (1.8, 1.9), recherche dans le contenu, couleurs de doss
 
 **Produit** : `POST /drive/archives` `{ nodeIds }` → `{ url, expiresAt, skipped }` ; contenu écrit en flux, sans compression ni fichier temporaire. Bibliothèque choisie sur licence, ZIP64 et absence de dépendance (agent `juridique` si besoin).
 
-- [ ] Limites : 10 000 fichiers et 20 Gio par archive, une à la fois par utilisateur, comptée dans les transferts.
-- [ ] Tests : `scanAccess` appliqué à chaque fichier **au moment de l'écrire** ; un fichier refusé est absent et nommé dans `skipped` ; noms accentués justes sous Windows, macOS et Linux ; chemins sans `..` ni racine ; archive de plus de 4 Gio lisible ; dossiers vides présents ; client parti → lecture S3 arrêtée ; Bob et Carol → 404.
-- [ ] `docs/securite/drive.md`, relecture de sécurité, PR D.
+- [x] Limites : 10 000 fichiers et 20 Gio par archive, une à la fois par utilisateur, comptée dans les transferts.
+- [x] Tests : `scanAccess` appliqué à chaque fichier **au moment de l'écrire** ; un fichier refusé est absent et nommé dans `skipped` ; noms accentués justes sous Windows, macOS et Linux ; chemins sans `..` ni racine ; archive de plus de 4 Gio lisible ; dossiers vides présents ; client parti → lecture S3 arrêtée ; Bob et Carol → 404.
+- [ ] `docs/securite/drive.md` (fait), relecture de sécurité, PR D. Choix retenus : D-104.
 
 ## Ensuite
 

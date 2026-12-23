@@ -3,6 +3,7 @@ import { PassThrough, Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  acquireTransfer,
   createCheckGate,
   createTransferGate,
   PREVIEW_CHECK_LIMITS,
@@ -37,6 +38,29 @@ describe('transfer gate', () => {
     const again = gate.acquire('bob');
     expect(typeof again).toBe('function');
     expect(gate.acquire('carol')).toBe('busy');
+  });
+});
+
+describe('archive transfers', () => {
+  it('admit one archive at a time per user, apart from their other transfers', () => {
+    const gate = createTransferGate({ global: 3, perUser: 8 });
+    const release = gate.acquire('alice', 'archive');
+    expect(gate.acquire('alice', 'archive')).toBe('user-busy');
+    expect(typeof gate.acquire('alice')).toBe('function');
+    expect(typeof gate.acquire('bob', 'archive')).toBe('function');
+    if (typeof release !== 'function') throw new Error('refusé');
+    release();
+    expect(typeof gate.acquire('alice', 'archive')).toBe('function');
+    // Les archives comptent dans le total de l'instance.
+    expect(gate.acquire('carol', 'archive')).toBe('busy');
+  });
+
+  it('say that an archive is already on its way, not that there are too many transfers', () => {
+    const gate = createTransferGate({ global: 4, perUser: 8 });
+    acquireTransfer(gate, 'alice', 'archive');
+    expect(() => acquireTransfer(gate, 'alice', 'archive')).toThrow(
+      expect.objectContaining({ status: 429, slug: 'archive-in-progress' }) as Error,
+    );
   });
 });
 
@@ -217,6 +241,18 @@ describe('metered download', () => {
     const chunks: Buffer[] = [];
     for await (const chunk of body) chunks.push(chunk as Buffer);
     expect(Buffer.concat(chunks).toString()).toBe('abcdef');
+  });
+
+  it('waits for a slow source as long as its reader has nothing left to read', async () => {
+    const source = new PassThrough();
+    const body = meteredDownload(source, { bytes: 1024, windowMs: 1000 });
+    const chunks: Buffer[] = [];
+    body.on('data', (chunk: Buffer) => chunks.push(chunk));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(body.destroyed).toBe(false);
+    source.end('enfin');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(Buffer.concat(chunks).toString()).toBe('enfin');
   });
 
   it('destroys the source when the reader goes away', async () => {
