@@ -4,6 +4,33 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-23 — Session 31 : visionneuse d'images et de PDF (PR E)
+
+**Fait**
+- Tâches 14 à 19 : tickets d'aperçu, pages `/v/` en origine opaque, visionneuse dans Fichiers, corpus piégé et parcours sur les moteurs de Chromium, Firefox et WebKit, stack d'instance, répétition derrière un vrai Traefik. C1 satisfaite pour l'instance personnelle.
+- Précisions de D-88, D-94 et D-95 validées par Francis.
+- PR #41 (lien « Gérer mon compte ») et #42 (éditeur Office compact, D-99) fusionnées.
+- Éditeur Office compact essayé sur la pile de dev (`ui_defaults` dans le formulaire d'ouverture), captures montrées à Francis : affichage compact retenu, volet « Propriétés » fermé, barre d'état gardée dans le tableur.
+- D-98 appliquée sur l'instance le 2026-12-23, valeurs relues.
+
+**Appris**
+- Une image de 49 Kio (20 000 × 20 000 pixels) suffisait à arrêter `clamd`, donc l'antivirus de tous : `ScanImageFuzzyHash no`. Le banc d'essai le cachait, faute de borner le swap.
+- Un fichier piégé doit être vu agir sans la protection : la première police de CVE-2024-4367 n'atteignait pas le code vulnérable, et le premier contrôle des erreurs de Traefik ne pouvait pas échouer (journaux colorés).
+- Le dictionnaire d'un PDF peut mentir sur la taille d'une image : `maxImageSize` ne suffit pas, il faut relire les dimensions devant le décodeur.
+- `web` était tué faute de mémoire sous quelques dizaines de demandes compressées en `zstd` : `gzip` seul et 128 Mio.
+- `deploy.sh` ne recréait pas un service dont seul un fichier monté changeait.
+- La documentation demandait Traefik 3.1 ; l'observabilité par routeur date de la 3.3.
+- `Origin-Agent-Cluster` sur l'appli met l'éditeur Office dans un autre processus de Chrome : le texte tapé pendant une coupure revient dans le désordre. Gardé sur `/v/` seulement ; c'est la tâche `office` de la CI qui l'a montré.
+- Un script de module n'attend pas les feuilles de style : rouvert depuis le cache, il les devançait sur WebKit et pdf.js refusait de démarrer (« Impossible d'afficher ce fichier », au hasard). La page attend `load`. Un échec rare en CI était donc un vrai défaut.
+- WebKit livre parfois plusieurs Mio en un morceau : une coupure simulée doit couper le morceau.
+- Les parcours E2E ont besoin du `worker` : sans lui, l'antivirus ne rend aucun verdict et tous attendent.
+
+**Reste**
+- Tâche 20 : mise en service et recette de Francis (Firefox Android en premier), puis indicateur de la 1.7 (D-56), avec une commande pour lire `daily_stats`.
+- Avant tout tiers : un PDF piégé peut encore geler l'appli sur Firefox et sur mobile (AV87, C4).
+- Backlog : purge des tickets expirés (une ligne par photo parcourue) ; page courante gardée après « Réessayer » ; fichier qui tue `clamd` à répétition à mettre à part, sans jamais le dire sain ; flux Flate corrompu affiché vide sans avis ; liste des fichiers qui déborde à 320 px avec un texte à 200 % ; mentions de licence des dépendances absentes de `apps/web/dist`.
+- Sur une instance sans webmail, `/mail` saisi à la main ouvre encore l'appli, qui échoue.
+
 ## 2026-12-23 — Session 30 : durée des sessions
 
 **Fait**

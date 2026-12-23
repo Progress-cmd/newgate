@@ -13,6 +13,9 @@
 // jouée, par les commandes du README de la stack. Résumé (mémoire comprise) sur la sortie standard et dans
 // $GITHUB_STEP_SUMMARY.
 //
+// Visionneuse (D-94, D-95) : après la restauration, à travers Traefik, avec son journal d'accès, les aperçus
+// sont essayés (rehearsal/viewer-steps.ts) : octets, refus, routes, en-têtes, /m/ et /a/, débit, journaux.
+//
 // Antivirus (D-88 à D-96) : `clamd` tourne avec les signatures de test du dépôt, écrites dans son volume ; la
 // répétition ne télécharge jamais les signatures officielles (`freshclam` démarre sur un miroir qui ne se résout
 // pas, puis est arrêté). Un EICAR et des fichiers sains reçoivent leur verdict, qui revient identique après la
@@ -121,6 +124,8 @@ import {
   TRAEFIK_PORT,
   unexpectedModes,
 } from './rehearsal/scenario.ts';
+import { VIEWER_SAMPLES } from './rehearsal/viewer.ts';
+import { checkViewer } from './rehearsal/viewer-steps.ts';
 import { loadTemplates, renderStack, type VerifiedImage } from './stack/render.ts';
 import { OFFICE_PROOF_KEY_FILE } from './stack/secrets.ts';
 import { STALWART_PIN } from './stack/stalwart.ts';
@@ -218,6 +223,7 @@ function run(
 interface Response {
   status: number;
   headers: Record<string, string | string[] | undefined>;
+  rawHeaders: string[];
   body: Buffer;
 }
 
@@ -252,6 +258,7 @@ function https(
           resolve({
             status: res.statusCode ?? 0,
             headers: res.headers,
+            rawHeaders: res.rawHeaders,
             body: Buffer.concat(chunks),
           });
         });
@@ -484,6 +491,8 @@ interface Context {
   commit: string;
   userPassword: string;
   resticPassword: string;
+  /** Second facteur de carol, enrôlé à sa première connexion par navigateur. */
+  secondFactor: { secret?: Buffer };
   certificate: Certificate;
   summary: string[];
 }
@@ -796,6 +805,16 @@ async function uploadScanSamples(ctx: Context): Promise<void> {
   }
 }
 
+/** Un PDF sain et un SVG d'alice : après la restauration, seul le premier s'aperçoit. */
+async function uploadViewerSamples(ctx: Context): Promise<void> {
+  step('visionneuse : un PDF et un SVG');
+  const token = await getToken('alice', ctx.userPassword);
+  const parentId = await rootId(token);
+  for (const sample of Object.values(VIEWER_SAMPLES)) {
+    await putFile(token, parentId, sample.name, sample.bytes);
+  }
+}
+
 /** Utilisateurs dont les fichiers sont analysés. */
 const OWNERS = Object.keys(ORGS) as Owner[];
 
@@ -876,6 +895,18 @@ async function checkCleanDownload(ctx: Context, name: string): Promise<void> {
   }
 }
 
+/** Connexion par navigateur de carol, à travers Traefik ; son TOTP est enrôlé la première fois. */
+const signInCarol = (ctx: Context): Promise<string> =>
+  browserLogin(
+    { username: DAV_USER, password: ctx.userPassword },
+    {
+      issuer: `https://${REHEARSAL_HOSTS.auth}/realms/newgate`,
+      redirectUri: `https://${REHEARSAL_HOSTS.app}/auth/callback`,
+      fetch: traefikFetch,
+      secondFactor: ctx.secondFactor,
+    },
+  );
+
 /** 20 événements et 20 contacts par utilisateur ; deux mots de passe d'application pour carol. */
 async function createGroupware(ctx: Context): Promise<{ dav: AppPassword; token: string }> {
   step('40 événements et 40 contacts par l’API');
@@ -900,14 +931,7 @@ async function createGroupware(ctx: Context): Promise<{ dav: AppPassword; token:
 
   step('mot de passe d’application (connexion par navigateur, D-62)');
   // Le jeton par mot de passe n'a pas d'auth_time : la création exige une connexion récente.
-  const token = await browserLogin(
-    { username: DAV_USER, password: ctx.userPassword },
-    {
-      issuer: `https://${REHEARSAL_HOSTS.auth}/realms/newgate`,
-      redirectUri: `https://${REHEARSAL_HOSTS.app}/auth/callback`,
-      fetch: traefikFetch,
-    },
-  );
+  const token = await signInCarol(ctx);
   const settings = (await api(token, 'GET', '/app-passwords/dav-settings')) as {
     username: string;
   };
@@ -2016,6 +2040,7 @@ async function rehearse(ctx: Context): Promise<void> {
   createTenants(ctx);
   await uploadFiles(ctx);
   await uploadScanSamples(ctx);
+  await uploadViewerSamples(ctx);
   await waitVerdicts(ctx, 'premiers dépôts');
   await checkVerdicts(ctx);
   const { dav: appPassword, token } = await createGroupware(ctx);
@@ -2135,6 +2160,21 @@ async function rehearse(ctx: Context): Promise<void> {
 
   await checkMailbox(ctx, carol, mailbox, records);
   await checkDocument(ctx, document);
+  await checkViewer({
+    https,
+    token: (user) => getToken(user, ctx.userPassword),
+    mailToken: () => signInCarol(ctx),
+    nodeId: async (user, name) => (await nodeNamed(user, name)).nodeId,
+    sql: newgateSql,
+    run: (command, args) => run(command, args, { capture: true }),
+    deliver: (lines) =>
+      neighbourSmtp(EDGE_NETWORK, { host: 'newgate-rehearsal-traefik', port: 25, lines }),
+    summary: ctx.summary,
+    hstsSeconds: rehearsalInstance({ root: ctx.root, uid: 1000, gid: 1000 }).traefik.hstsSeconds,
+    fail: (message) => {
+      throw new RehearsalError(message);
+    },
+  });
 
   checkIsolation(ctx);
   checkEditorIsolation(ctx);
@@ -2531,6 +2571,7 @@ async function main(): Promise<number> {
     commit: run('git', ['rev-parse', 'HEAD'], { capture: true }).stdout.trim(),
     userPassword: `Rh-${randomBytes(18).toString('base64url')}`,
     resticPassword: randomBytes(24).toString('base64url'),
+    secondFactor: {},
     certificate: wildcardCertificate('rehearsal.test'),
     summary: ['## Répétition de restauration', ''],
   };

@@ -104,6 +104,10 @@ export function checkWebHeaders(
   ) {
     problems.push('x-content-type-options différent de nosniff');
   }
+  // D-94 : seulement sur les pages de visionneuse, l'éditeur Office en souffre.
+  if (headers['origin-agent-cluster'] !== undefined) {
+    problems.push('origin-agent-cluster présent sur l’appli');
+  }
   if (headers.server !== undefined) problems.push(`server présent (${headers.server})`);
   return result('en-têtes de sécurité', problems);
 }
@@ -174,7 +178,7 @@ export function checkRuntimeConfig(
   status: number,
   headers: Readonly<Record<string, string | undefined>>,
   body: unknown,
-  expected: Readonly<Record<string, string>>,
+  expected: Readonly<Record<string, string | boolean>>,
 ): CheckResult {
   const problems: string[] = [];
   if (status !== 200) problems.push(`statut ${String(status)} au lieu de 200`);
@@ -232,4 +236,79 @@ export function checkStalwartVersion(
     ok,
     detail: ok ? expected : `attendu ${expected}, obtenu ${JSON.stringify(run.output.trim())}`,
   };
+}
+
+/** En-têtes de toute réponse de /v/, erreurs comprises (D-95) ; la CSP est comparée au caractère près. */
+const VIEWER_HEADERS = {
+  'referrer-policy': 'no-referrer',
+  'origin-agent-cluster': '?1',
+  'access-control-allow-origin': '*',
+  'x-content-type-options': 'nosniff',
+} as const;
+
+export function checkViewerResponse(
+  name: string,
+  response: { status: number; headers: Readonly<Record<string, string | undefined>> },
+  expectedStatus: number,
+  expectedCsp: string,
+): CheckResult {
+  const { status, headers } = response;
+  const problems: string[] = [];
+  if (status !== expectedStatus) {
+    problems.push(`statut ${String(status)} au lieu de ${String(expectedStatus)}`);
+  }
+  if (headers['content-security-policy'] !== expectedCsp) {
+    problems.push(
+      `content-security-policy : ${JSON.stringify(headers['content-security-policy'])}`,
+    );
+  }
+  for (const [header, value] of Object.entries(VIEWER_HEADERS)) {
+    if (headers[header] !== value) problems.push(`${header} : ${String(headers[header])}`);
+  }
+  for (const header of ['access-control-allow-credentials', 'set-cookie', 'server']) {
+    if (headers[header] !== undefined) problems.push(`${header} présent`);
+  }
+  return result(`visionneuse : ${name}`, problems);
+}
+
+/** Adresse du script d'entrée de l'appli. Un script pris au hasard peut passer sous les 512 octets que Caddy exige. */
+export function mainScript(files: readonly string[]): string | undefined {
+  return files.find((file) => /^\/srv\/assets\/main-[^/]+\.js$/.test(file))?.slice('/srv'.length);
+}
+
+/** En-têtes qui changent légitimement avec la compression. */
+const ENCODING_HEADERS = new Set([
+  ...['content-encoding', 'content-length', 'transfer-encoding', 'accept-ranges'],
+  ...['etag', 'vary', 'date'],
+]);
+
+/**
+ * Réponse compressée d'un fichier : gzip seulement (zstd coûte trop de mémoire à web, plafonné à 128 Mio),
+ * `Vary` et `ETag` présents, et aucun en-tête de la réponse simple perdu ni changé (CSP, cache…).
+ */
+export function checkCompressed(
+  name: string,
+  plain: Readonly<Record<string, string | undefined>>,
+  compressed: Readonly<Record<string, string | undefined>>,
+): CheckResult {
+  const problems: string[] = [];
+  if (compressed['content-encoding'] !== 'gzip') {
+    problems.push(`content-encoding : ${String(compressed['content-encoding'])}`);
+  }
+  if (!/accept-encoding/i.test(compressed.vary ?? '')) problems.push('vary sans Accept-Encoding');
+  if (!compressed.etag) problems.push('etag absent');
+  for (const [header, value] of Object.entries(plain)) {
+    if (!ENCODING_HEADERS.has(header) && compressed[header] !== value) {
+      problems.push(`${header} différent de la réponse simple`);
+    }
+  }
+  return result(`compression : ${name}`, problems);
+}
+
+/** Port 8082 (D-95) : aucun journal des demandes, qui porterait ce que l'adresse ou les en-têtes disent. */
+export function checkNoRequestLog(logs: string, marker: string): CheckResult {
+  return result(
+    'visionneuse : aucune demande dans le journal',
+    logs.includes(marker) ? [`« ${marker} » est dans le journal du conteneur`] : [],
+  );
 }

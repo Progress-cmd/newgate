@@ -1,0 +1,278 @@
+/*
+ * Pages de visionneuse (maquettes, § 4). Aucun code partagé avec l'appli : les couleurs recopient les jetons
+ * de packages/ui/src/tokens.css, sous les mêmes noms (comparés par styles.test.ts).
+ */
+:root {
+  color-scheme: light dark;
+
+  --ng-color-bg: #ffffff;
+  --ng-color-surface: #f4f5f7;
+  --ng-color-text: #1a1d23;
+  --ng-color-text-muted: #545a65;
+  --ng-color-border: #c4c9d1;
+  --ng-color-accent: #1f5fbf;
+  --ng-color-accent-text: #ffffff;
+  --ng-color-focus: #1f5fbf;
+  --ng-color-danger-text: #b42318;
+  --v-color-control: #6b7280;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ng-color-bg: #14161a;
+    --ng-color-surface: #1e2127;
+    --ng-color-text: #eceef2;
+    --ng-color-text-muted: #a8aeb9;
+    --ng-color-border: #3d424c;
+    --ng-color-accent: #7fb0ff;
+    --ng-color-accent-text: #0d1220;
+    --ng-color-focus: #7fb0ff;
+    --ng-color-danger-text: #ff8a80;
+    --v-color-control: #8b93a1;
+  }
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--ng-color-surface);
+  color: var(--ng-color-text);
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    'Noto Sans',
+    'Liberation Sans',
+    sans-serif;
+  font-size: 1rem;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.5rem;
+  background: var(--ng-color-bg);
+  border-block-end: 1px solid var(--ng-color-border);
+}
+
+.set {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.pages {
+  margin-inline-start: auto;
+}
+
+.muted {
+  color: var(--ng-color-text-muted);
+  font-size: 0.875rem;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+  background: var(--ng-color-bg);
+  border: 1px solid var(--v-color-control);
+  border-radius: 0.25rem;
+  min-height: 2.75rem;
+  box-sizing: border-box;
+}
+
+button {
+  min-width: 2.75rem;
+  padding: 0.25rem 0.5rem;
+  cursor: pointer;
+}
+
+button[aria-pressed='true'],
+button.primary {
+  background: var(--ng-color-accent);
+  border-color: var(--ng-color-accent);
+  color: var(--ng-color-accent-text);
+}
+
+button[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+input {
+  padding: 0.25rem 0.5rem;
+}
+
+#page-number {
+  width: 6ch;
+  min-width: 4ch;
+}
+
+@media (min-width: 640px) {
+  button,
+  input {
+    min-height: 2rem;
+  }
+
+  button {
+    min-width: 2rem;
+  }
+}
+
+:focus-visible {
+  outline: 3px solid var(--ng-color-focus);
+  outline-offset: 2px;
+}
+
+main {
+  position: relative;
+  flex: 1;
+  min-height: 5rem;
+}
+
+/* pdf.js exige une zone en position absolue. */
+#container {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+}
+
+#container:focus-visible {
+  outline-offset: -3px;
+}
+
+#container.image {
+  display: flex;
+}
+
+#container.image.zoomable {
+  padding-block-end: 4.75rem;
+}
+
+/* Posé sur l'image : fond opaque et double liseré, lisibles sur n'importe quelle image. */
+.floating {
+  position: absolute;
+  inset-block-end: 1rem;
+  inset-inline-end: 1rem;
+}
+
+.floating button {
+  box-shadow:
+    0 0 0 2px var(--ng-color-bg),
+    0 0 0 3px var(--v-color-control);
+}
+
+.floating button:focus-visible {
+  box-shadow: 0 0 0 6px var(--ng-color-bg);
+}
+
+#container.image img {
+  margin: auto;
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+#container.image.actual img {
+  flex: none;
+  max-width: none;
+  max-height: none;
+}
+
+/* Avis qu'on peut masquer, posé au bas du document (AV87) : jamais plus haut que la zone. */
+.removed {
+  position: absolute;
+  inset-block-end: 0.5rem;
+  inset-inline: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  max-height: calc(100% - 1rem);
+  overflow: auto;
+  padding: 0.5rem;
+  background: var(--ng-color-bg);
+  border: 1px solid var(--v-color-control);
+  border-radius: 0.5rem;
+}
+
+.removed p {
+  margin: 0;
+}
+
+.notice {
+  position: absolute;
+  inset-block-start: 40%;
+  inset-inline: 1rem;
+  margin: 0;
+  text-align: center;
+  pointer-events: none;
+}
+
+.panel {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 0.5rem;
+  padding: 1rem;
+  background: var(--ng-color-surface);
+  text-align: center;
+}
+
+.panel h1 {
+  font-size: 1rem;
+  margin: 0;
+}
+
+.panel input {
+  width: min(100%, 20rem);
+}
+
+.failure {
+  color: var(--ng-color-danger-text);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Aucune animation : l'icône d'attente des pages de pdf.js est retirée. */
+@media (prefers-reduced-motion: reduce) {
+  .pdfViewer .page.loadingIcon::after {
+    display: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  button[aria-pressed='true'] {
+    background: Highlight;
+    color: HighlightText;
+  }
+}

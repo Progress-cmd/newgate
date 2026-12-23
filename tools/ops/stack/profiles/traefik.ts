@@ -2,7 +2,8 @@
 // Tous les routeurs sont sur l'entrée de l'instance, en TLS 1.3 avec HSTS. Sur l'hôte auth, seul le
 // realm newgate et ses ressources sont routés : /admin et /realms/master donnent 404 (Traefik). Sur
 // l'hôte dav, seule la liste blanche DAV atteint Stalwart (D-63, D-70) ; sur les hôtes autoconfig,
-// seule la configuration des clients de mail (D-74).
+// seule la configuration des clients de mail (D-74) ; sur l'hôte de contenu, seuls /v/, /d et, avec le
+// mail, /m/ et /a/ (D-77, D-94).
 import { AUTOCONFIG_PATHS, DAV_PATHS } from '../../../devstack/stalwart.ts';
 import type { Instance, MailEntrypoint } from '../../instance.ts';
 import { autoconfigHosts } from '../mail-addresses.ts';
@@ -114,6 +115,62 @@ const OFFICE_SOCKETS = 10;
 const OFFICE_UPLOADS = 4;
 
 /**
+ * `GET /d` et les messages, par adresse. Un ticket d'aperçu permet 512 lectures, chacune précédée au pire
+ * d'une requête préalable (origine opaque, en-tête Authorization) ; core admet 1200 demandes par minute et
+ * par adresse, et répond 429 avec les en-têtes CORS que le proxy n'a pas. Le proxy ne refuse donc pas
+ * avant lui. Les transferts simultanés (16 aperçus, D-95) sont bornés par core seul.
+ *
+ * Traefik oublie le seau d'une adresse après environ 2 s sans demande (3.8.1, à 20 par seconde) : un débit
+ * par salves obtient la rafale entière toutes les 2 à 3 s. La limite ne borne qu'un flux continu ; ici
+ * c'est la limite par minute de core qui tient.
+ */
+const CONTENT_RATE = { average: 20, burst: 1200 };
+/** Fichiers statiques des pages : au pire la page, ses scripts et les 192 cMaps, polices et profils. */
+const VIEWER_RATE = { average: 20, burst: 300 };
+/**
+ * Demandes simultanées vers /v/ par adresse : web n'a pas de limite propre. Un chargement normal reste sous
+ * la moitié (la page et ses scripts, le worker, au plus les 14 polices, quelques cMaps et profils) ; en
+ * HTTP/2 un navigateur les demande en même temps.
+ */
+const VIEWER_REQUESTS = 64;
+/** En IPv6, un abonné a tout un /64 : il compte pour une seule adresse. */
+const IPV6_SUBNET = 64;
+
+/**
+ * Hôte de contenu vers core (D-77, D-94) : `GET /d` des aperçus, et les messages et pièces jointes avec le
+ * mail. Ces chemins seulement : l'API n'est pas sur cet hôte. Le reste donne 404 (Traefik).
+ */
+function contentRouter(instance: Instance): Record<string, string> {
+  if (instance.hosts.content === undefined) return {};
+  const paths = [
+    'Path(`/d`)',
+    ...(instance.mail === undefined ? [] : ['PathPrefix(`/m/`)', 'PathPrefix(`/a/`)']),
+  ];
+  const any = paths.join(' || ');
+  const rule = `Host(\`${instance.hosts.content}\`) && ${paths.length === 1 ? any : `(${any})`}`;
+  return {
+    ...router(instance, 'newgate-content', rule, 3000, ['newgate-content-rate']),
+    ...rateLimit('newgate-content-rate', CONTENT_RATE, IPV6_SUBNET),
+    ...unobserved('newgate-content'),
+  };
+}
+
+/** Pages de visionneuse (D-95) : /v/ du même hôte, servies par web sur son port 8082. */
+function viewerRouter(instance: Instance): Record<string, string> {
+  if (instance.hosts.content === undefined) return {};
+  const rule = `Host(\`${instance.hosts.content}\`) && PathPrefix(\`/v/\`)`;
+  return {
+    ...router(instance, 'newgate-viewer', rule, 8082, [
+      'newgate-viewer-rate',
+      'newgate-viewer-inflight',
+    ]),
+    ...rateLimit('newgate-viewer-rate', VIEWER_RATE, IPV6_SUBNET),
+    ...inFlight('newgate-viewer-inflight', VIEWER_REQUESTS, IPV6_SUBNET),
+    ...unobserved('newgate-viewer'),
+  };
+}
+
+/**
  * Routeur dont l'adresse porte un secret (jeton d'édition, ticket, adresse mail) : ni journal d'accès,
  * ni trace, qui en garderait l'adresse elle aussi.
  */
@@ -124,9 +181,17 @@ function unobserved(name: string) {
   };
 }
 
+/** Adresses IPv6 regroupées par sous-réseau (Traefik 3.2 au moins). */
+function subnetCriterion(limit: string, ipv6Subnet: number | undefined): Record<string, string> {
+  return ipv6Subnet === undefined
+    ? {}
+    : { [`${limit}.sourcecriterion.ipstrategy.ipv6subnet`]: String(ipv6Subnet) };
+}
+
 /** Middleware qui limite (429) le débit de chaque adresse, en demandes par seconde. */
-function rateLimit(name: string, limit: { average: number; burst: number }) {
+function rateLimit(name: string, limit: { average: number; burst: number }, ipv6Subnet?: number) {
   return {
+    ...subnetCriterion(`traefik.http.middlewares.${name}.ratelimit`, ipv6Subnet),
     [`traefik.http.middlewares.${name}.ratelimit.average`]: String(limit.average),
     [`traefik.http.middlewares.${name}.ratelimit.burst`]: String(limit.burst),
   };
@@ -136,9 +201,10 @@ function rateLimit(name: string, limit: { average: number; burst: number }) {
  * Middleware qui limite (429) les demandes simultanées de chaque adresse. Profondeur 0 : l'adresse du
  * client. Par défaut, Traefik compterait par hôte demandé, donc pour tout le monde ensemble.
  */
-function inFlight(name: string, amount: number) {
+function inFlight(name: string, amount: number, ipv6Subnet?: number) {
   const limit = `traefik.http.middlewares.${name}.inflightreq`;
   return {
+    ...subnetCriterion(limit, ipv6Subnet),
     [`${limit}.amount`]: String(amount),
     [`${limit}.sourcecriterion.ipstrategy.depth`]: '0',
   };
@@ -183,19 +249,6 @@ export function traefikLabels(instance: Instance): Record<RoutedService, Record<
     p.endsWith('/') ? `PathPrefix(\`${p}\`)` : `Path(\`${p}\`)`,
   ).join(' || ');
   const imports = `${app} && (Path(\`/api/v1/calendar/imports\`) || Path(\`/api/v1/contacts/imports\`))`;
-  // Messages et pièces jointes (D-77) : ces deux chemins seulement, l'API n'est pas sur cet hôte.
-  const content =
-    instance.mail === undefined || instance.hosts.content === undefined
-      ? {}
-      : {
-          ...router(
-            instance,
-            'newgate-content',
-            `Host(\`${instance.hosts.content}\`) && (PathPrefix(\`/m/\`) || PathPrefix(\`/a/\`))`,
-            3000,
-          ),
-          ...unobserved('newgate-content'),
-        };
   return {
     core: {
       // Imports .ics et .vcf : corps borné au proxy, en plus de core. Priorité au-dessus de /api/.
@@ -211,9 +264,13 @@ export function traefikLabels(instance: Instance): Record<RoutedService, Record<
       ),
       // L'URL d'un téléchargement porte un ticket (D-46) : pas de journal d'accès de Traefik.
       ...unobserved('newgate-api'),
-      ...content,
+      ...contentRouter(instance),
     },
-    web: { ...router(instance, 'newgate-web', app, 8080), ...officeRouters(instance) },
+    web: {
+      ...router(instance, 'newgate-web', app, 8080),
+      ...officeRouters(instance),
+      ...viewerRouter(instance),
+    },
     keycloak: router(
       instance,
       'newgate-auth',

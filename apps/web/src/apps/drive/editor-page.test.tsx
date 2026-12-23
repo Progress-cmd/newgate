@@ -32,6 +32,7 @@ const file = (overrides: Partial<DriveNode> = {}) => ({
   createdAt: '2026-12-01T09:00:00.000Z',
   updatedAt: '2026-12-08T09:00:00.000Z',
   trashedAt: null,
+  preview: null,
   scan: null,
   path: [
     { nodeId: ROOT, name: '' },
@@ -82,6 +83,7 @@ function openPage(overrides: Partial<ApiClient> = {}, path = PATH) {
         limitBytes: 1e9,
         maxFileBytes: 1e9,
         officeEnabled: true,
+        previewEnabled: false,
       }),
     ),
     listDriveVersions: vi.fn(() => Promise.resolve([])),

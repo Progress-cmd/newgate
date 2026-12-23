@@ -118,6 +118,48 @@ describe('loadCoreConfig', () => {
     ).toBeNull();
   });
 
+  describe('content origin shared with the drive previews (D-94)', () => {
+    const base = { ...URLS, ...S3, NEWGATE_OIDC_ISSUER: ISSUER };
+    const origins = {
+      NEWGATE_APP_URL: 'https://app.example.org/',
+      NEWGATE_CONTENT_URL: 'https://content.example.org/',
+    };
+
+    it('gives it to the drive when present, without the mail', () => {
+      expect(loadCoreConfig({ ...base, ...origins }).drive?.contentUrl).toBe(
+        'https://content.example.org',
+      );
+    });
+
+    it('leaves previews off without it', () => {
+      for (const env of [base, { ...base, ...origins, NEWGATE_CONTENT_URL: '' }]) {
+        const { drive } = loadCoreConfig(env);
+        expect(drive).not.toBeNull();
+        expect(drive).not.toHaveProperty('contentUrl');
+      }
+    });
+
+    it('refuses to start with the origin of the app, or one that is not an https origin', () => {
+      for (const url of [
+        'https://app.example.org',
+        'http://content.example.org',
+        'https://content.example.org/x',
+      ]) {
+        expect(
+          keysOf(() => loadCoreConfig({ ...base, ...origins, NEWGATE_CONTENT_URL: url })),
+          url,
+        ).toEqual(['NEWGATE_CONTENT_URL']);
+      }
+    });
+
+    it('needs the origin of the app, to tell them apart', () => {
+      const { NEWGATE_CONTENT_URL } = origins;
+      expect(keysOf(() => loadCoreConfig({ ...base, NEWGATE_CONTENT_URL }))).toEqual([
+        'NEWGATE_APP_URL',
+      ]);
+    });
+  });
+
   describe('office editor (D-85), all or nothing', () => {
     const base = { ...URLS, ...S3, NEWGATE_OIDC_ISSUER: ISSUER };
     const office = {

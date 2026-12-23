@@ -46,6 +46,7 @@ import {
 import { startDownload } from './start-download.ts';
 import { UploadsPanel } from './uploads-panel.tsx';
 import { VersionsDialog } from './versions-dialog.tsx';
+import { ViewerDialog } from './viewer-dialog.tsx';
 
 type DialogState =
   | { kind: 'create' }
@@ -55,12 +56,16 @@ type DialogState =
   | { kind: 'versions'; node: DriveNode }
   | { kind: 'release'; node: DriveNode }
   | { kind: 'infected-download'; node: DriveNode }
+  | { kind: 'viewer'; node: DriveNode; from: 'name' | 'menu' }
   | null;
 
 const supportsFolders = () => 'webkitdirectory' in document.createElement('input');
 
 const actionsButton = (id: string) =>
   document.querySelector<HTMLElement>(`[data-actions-for="${CSS.escape(id)}"]`);
+
+const previewButton = (id: string) =>
+  document.querySelector<HTMLElement>(`[data-preview-for="${CSS.escape(id)}"]`);
 
 /** Dossier du drive : fil d'Ariane, actions, contenu, quota et téléversements. */
 export function FolderView({ user, folderId }: { user: AuthUser; folderId: string }) {
@@ -74,6 +79,8 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
   const navigate = useNavigate();
   // Sans éditeur dans l'instance, rien de lui n'apparaît (D-85).
   const editor = usage.data?.officeEnabled === true;
+  // Sans aperçu dans l'instance, aucune visionneuse (D-94).
+  const previewable = usage.data?.previewEnabled === true;
   const online = useOnline();
   const [dialog, setDialog] = useState<DialogState>(null);
   const [actionError, setActionError] = useState<unknown>(null);
@@ -187,8 +194,10 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
       await refresh();
     });
 
-  if (folder.isError) {
-    const missing = folder.error instanceof ApiError && folder.error.status === 404;
+  // Une relecture qui échoue laisse la page en place (visionneuse et dialogues compris) : seuls un dossier
+  // jamais lu ou un dossier disparu la remplacent.
+  const missing = folder.error instanceof ApiError && folder.error.status === 404;
+  if (folder.isError && (folder.data === undefined || missing)) {
     return (
       <ShellLayout user={user} title={t('drive.title')}>
         <div className="flex flex-col gap-4">
@@ -408,6 +417,19 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
                           >
                             {node.name}
                           </Link>
+                        ) : previewable ? (
+                          // Tout fichier : la visionneuse dit pourquoi quand elle ne peut pas l'afficher.
+                          <button
+                            type="button"
+                            aria-haspopup="dialog"
+                            data-preview-for={node.nodeId}
+                            className="min-h-6 text-start text-accent underline-offset-4 [overflow-wrap:anywhere] hover:underline"
+                            onClick={() => {
+                              setDialog({ kind: 'viewer', node, from: 'name' });
+                            }}
+                          >
+                            {node.name}
+                          </button>
                         ) : (
                           <span>{node.name}</span>
                         )}
@@ -456,6 +478,15 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
                       >
                         {node.kind === 'file' && (
                           <>
+                            {previewable && node.preview !== null && (
+                              <MenuItem
+                                onSelect={() => {
+                                  setDialog({ kind: 'viewer', node, from: 'menu' });
+                                }}
+                              >
+                                {t('drive.viewer.open')}
+                              </MenuItem>
+                            )}
                             <MenuItem
                               {...(scanned.download.ok
                                 ? {
@@ -578,6 +609,28 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
             announce(t('drive.announce.renamed', { from: dialog.node.name, to: renamed.name }));
             pendingFocus.current = renamed.nodeId;
             await refresh();
+          }}
+        />
+      )}
+      {dialog?.kind === 'viewer' && (
+        <ViewerDialog
+          node={dialog.node}
+          rows={rows}
+          hasNextPage={children.hasNextPage}
+          loadMore={async () => {
+            const next = await children.fetchNextPage();
+            return {
+              rows: flatten(next.data?.pages),
+              hasNextPage: next.hasNextPage,
+              error: next.isError ? next.error : null,
+            };
+          }}
+          returnFocusTo={() =>
+            (dialog.from === 'name' ? previewButton : actionsButton)(dialog.node.nodeId) ??
+            heading.current
+          }
+          onClose={() => {
+            setDialog(null);
           }}
         />
       )}

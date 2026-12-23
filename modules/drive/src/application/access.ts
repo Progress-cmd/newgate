@@ -37,6 +37,8 @@ export interface DriveDeps {
   storage: BlobStorage;
   /** Plafond de déploiement d'un fichier, en octets (NEWGATE_DRIVE_MAX_UPLOAD_BYTES, D-47). */
   maxUploadBytes: number;
+  /** Origine de contenu (NEWGATE_CONTENT_URL), sans barre finale ; absente : pas d'aperçu (D-94). */
+  contentUrl?: string;
 }
 
 export const uuid = z.uuid();

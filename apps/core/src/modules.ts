@@ -22,6 +22,7 @@ import {
   type OfficeApi,
   type OfficeConfig,
   type OfficeDiscovery,
+  registerDriveContentRoutes,
   registerDriveRoutes,
   registerWopiRoutes,
   type S3BlobStorage,
@@ -105,6 +106,8 @@ export interface CoreModules {
   identity?: IdentityApi;
   authz?: AuthzApi;
   drive?: DriveApi;
+  /** Origine de contenu des aperçus du drive ; absente : pas d'aperçu (D-94). */
+  previewUrl?: string;
   /** Éditeur Office ; absent s'il n'est pas configuré (D-85). */
   office?: { api: OfficeApi; discovery: OfficeDiscovery; config: OfficeConfig };
   mail?: MailApi;
@@ -122,6 +125,8 @@ export interface DriveResources {
   storage: S3BlobStorage;
   /** Plafond de déploiement d'un fichier (NEWGATE_DRIVE_MAX_UPLOAD_BYTES). */
   maxUploadBytes: number;
+  /** Origine de contenu (NEWGATE_CONTENT_URL) : avec elle, les aperçus. */
+  contentUrl?: string;
   office?: {
     config: OfficeConfig;
     /** Dans les tests seulement : éditeur fictif et extension du validateur WOPI. */
@@ -166,7 +171,9 @@ export function composeModules(
       },
       storage: drive.storage,
       maxUploadBytes: drive.maxUploadBytes,
+      ...(drive.contentUrl === undefined ? {} : { contentUrl: drive.contentUrl }),
     };
+    if (drive.contentUrl !== undefined) modules.previewUrl = drive.contentUrl;
     modules.drive = createDriveModule(deps);
     if (drive.office !== undefined) {
       const { config, formats } = drive.office;
@@ -246,6 +253,7 @@ export function registerModuleRoutes(
       identity: modules.identity,
       tenancy: modules.tenancy,
       transfers,
+      previewEnabled: modules.previewUrl !== undefined,
       ...(modules.office === undefined ? {} : { office: modules.office.api }),
       ...(driveLimits === undefined ? {} : { limits: driveLimits }),
     });
@@ -296,10 +304,24 @@ export function registerModuleRoutes(
   }
 }
 
-/** Routes hors de l'API : l'origine de contenu du webmail, à la racine (D-77). */
-export function registerContentRoutes(app: AnyFastifyInstance, modules: CoreModules): void {
-  if (modules.email === undefined) return;
-  registerEmailContentRoutes(app, { email: modules.email, ...modules.email.config });
+/** Routes hors de l'API, à la racine : l'origine de contenu du webmail (D-77) et des aperçus (D-94). */
+export function registerContentRoutes(
+  app: AnyFastifyInstance,
+  modules: CoreModules,
+  transfers: TransferGate,
+  driveLimits?: Partial<DriveLimits>,
+): void {
+  if (modules.email !== undefined) {
+    registerEmailContentRoutes(app, { email: modules.email, ...modules.email.config });
+  }
+  if (modules.drive !== undefined && modules.previewUrl !== undefined) {
+    registerDriveContentRoutes(app, {
+      drive: modules.drive,
+      contentUrl: modules.previewUrl,
+      transfers,
+      ...(driveLimits === undefined ? {} : { limits: driveLimits }),
+    });
+  }
 }
 
 /** Hôte WOPI, à la racine et hors de l'API : jamais publié (D-85). */

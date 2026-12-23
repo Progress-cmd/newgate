@@ -83,3 +83,40 @@ export function ScanIcon({ name }: { name: ScanIconName }) {
       );
   }
 }
+
+/** Traits des commandes de la visionneuse : seules à l'écran sous 640 px, leur libellé reste lu. */
+function Stroke({ path, className }: { path: string; className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className === undefined ? 'shrink-0' : `shrink-0 ${className}`}
+    >
+      <path d={path} />
+    </svg>
+  );
+}
+
+export function ChevronIcon({ direction }: { direction: 'left' | 'right' }) {
+  return (
+    <Stroke
+      path={direction === 'left' ? 'M10 3 5 8l5 5' : 'm6 3 5 5-5 5'}
+      className="rtl:-scale-x-100"
+    />
+  );
+}
+
+export function DownloadIcon() {
+  return <Stroke path="M8 2v8 M4.5 6.5 8 10l3.5-3.5 M3 13.5h10" />;
+}
+
+export function CloseIcon() {
+  return <Stroke path="M4 4l8 8 M12 4l-8 8" />;
+}

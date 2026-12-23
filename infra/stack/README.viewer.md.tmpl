@@ -1,0 +1,18 @@
+## Aperçus
+
+Les images et les PDF sains se consultent dans Fichiers sans être téléchargés (D-94, D-95), dans un cadre servi par `https://{{content}}`. Ce nom doit, comme les autres, pointer vers ce serveur (DNS) et figurer au certificat de Traefik.
+
+- **Routes** : `/v/` → `web`, port 8082 (pages statiques et pdf.js) ; `/d` exactement → `core` (les octets, sur présentation d'un ticket dans l'en-tête `Authorization`). Tout autre chemin répond 404. Aucun port publié sur l'hôte ; ni journal d'accès ni trace sur ces routeurs.
+- **Limites par adresse** (IPv6 : par `/64`), au-delà 429 : 20 demandes par seconde en moyenne, rafale de 1200 vers `core` et de 300 pour les pages, 64 demandes simultanées pour les pages. Traefik oublie le compteur d'une adresse après environ 2 s sans demande : la rafale entière revient après chaque pause, la moyenne ne borne qu'un flux continu. Vers `core`, sa limite de 1200 demandes par minute tient en plus.
+- **Contrôles**, depuis le réseau privé :
+  - `curl -s -o /dev/null -w '%{http_code}' -X OPTIONS https://{{content}}/d` répond `204` : la route atteint `core` (un `GET` sans ticket répond 404, comme une adresse sans route, et ne prouve rien) ;
+  - `curl -sI https://{{content}}/v/pdf.html | grep -i '^content-security-policy:' | grep -o 'sandbox allow-scripts[^;]*'` affiche la directive `sandbox` (sans elle, rien ne s'affiche) ;
+  - `curl -s -o /dev/null -w '%{http_code}'` sur `https://{{content}}/` et sur `https://{{app}}/v/pdf.html` répond `404`.
+
+### Retour arrière des aperçus
+
+Suivre la section Retour arrière plus bas (avec l’éditeur Office : documents fermés, puis attendre une minute). Les fichiers et leurs statuts restent intacts. La migration des aperçus ne fait qu’ajouter et l’ancienne version l’ignore : aucune sauvegarde à restaurer pour elle. Cette exception vaut pour `0008_previews.sql` seule ; si la mise à jour a appliqué d’autres migrations, la restauration s’applique.
+
+Revenir avant la visionneuse retire aussi `ScanImageFuzzyHash no` de `clamd.conf` : une grande image peut de nouveau arrêter l’antivirus. Revenir vite à une version corrigée.
+
+Sans mail, on peut aussi couper les seuls aperçus sans changer de version : retirer `hosts.content` d’`instance.yaml`, refaire le rendu depuis une copie de travail placée sur le commit déployé, puis `sudo ./deploy.sh` (mêmes précautions avec l’éditeur).

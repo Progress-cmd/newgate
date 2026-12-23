@@ -1,0 +1,45 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFragment } from './ticket.ts';
+import { TICKET } from './test-support.ts';
+
+const at = (hash: string) => {
+  history.replaceState(null, '', `/v/pdf.html${hash}`);
+  return readFragment(window);
+};
+
+describe('readFragment', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('reads the ticket and the language, then removes the whole fragment', () => {
+    const before = history.length;
+    expect(at(`#t=${TICKET}&lang=fr`)).toEqual({ ticket: TICKET, lang: 'fr' });
+    expect(location.hash).toBe('');
+    expect(location.href).not.toContain(TICKET);
+    expect(location.pathname).toBe('/v/pdf.html');
+    expect(history.length).toBe(before);
+  });
+
+  it.each([
+    '',
+    '#t=',
+    '#t=abc',
+    `#t=${TICKET}x`,
+    `#t=${TICKET}%0d%0aX`,
+    `#t=${TICKET}&t=${TICKET}`,
+    `#t=../${TICKET}`,
+  ])('refuses a malformed ticket (%j), and still removes the fragment', (hash) => {
+    expect(at(hash).ticket).toBeNull();
+    expect(location.hash).toBe('');
+  });
+
+  it.each([
+    [['en-GB', 'fr-FR'], '', 'en'],
+    [['de-DE', 'fr-CA'], '&lang=es', 'fr'],
+    [['de-DE'], '', 'en'],
+    [['fr-FR'], '&lang=en', 'en'],
+    [['fr-FR'], '&lang=FR"><x', 'fr'],
+  ])('takes the language from a closed list (%j, %j)', (languages, lang, expected) => {
+    vi.spyOn(navigator, 'languages', 'get').mockReturnValue(languages);
+    expect(at(`#t=${TICKET}${lang}`).lang).toBe(expected);
+  });
+});

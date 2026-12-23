@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en" data-viewer="pdf">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="newgate-app-origin" content="__NEWGATE_APP_ORIGIN__" />
+    <title>PDF preview</title>
+    <link rel="stylesheet" href="./src/viewer.css" />
+  </head>
+  <body>
+    <div id="controls" class="controls" role="group" data-label="controls" hidden>
+      <span class="set">
+        <button type="button" id="zoom-out" data-label="zoomOut">−</button>
+        <span id="zoom-level" class="muted"></span>
+        <button type="button" id="zoom-in" data-label="zoomIn">+</button>
+        <button type="button" id="actual-size" aria-pressed="false" data-text="actualSize"></button>
+      </span>
+      <span class="set pages">
+        <label for="page-number" data-text="page"></label>
+        <input
+          id="page-number"
+          inputmode="numeric"
+          autocomplete="off"
+          aria-describedby="page-total"
+        />
+        <span id="page-total" class="muted"></span>
+      </span>
+    </div>
+    <main>
+      <div id="container" tabindex="0" role="region" data-label="regionPdf">
+        <div id="viewer" class="pdfViewer"></div>
+      </div>
+      <div id="image-removed" class="removed" hidden>
+        <p id="image-removed-text" data-text="imageRemoved"></p>
+        <button type="button" id="image-removed-hide" data-text="hide"></button>
+      </div>
+      <div id="loading" class="notice">
+        <p id="status" role="status"></p>
+        <span id="progress" class="muted" aria-hidden="true"></span>
+      </div>
+      <div id="password-panel" class="panel" hidden>
+        <h1 data-text="passwordTitle"></h1>
+        <label for="password" data-text="password"></label>
+        <input id="password" type="password" autocomplete="off" />
+        <button type="button" id="unlock" class="primary" data-text="unlock"></button>
+        <p id="password-error" class="failure" role="alert" data-text="wrongPassword" hidden></p>
+      </div>
+      <p id="failure" class="notice failure" role="alert" hidden></p>
+    </main>
+    <script type="module" src="./src/pdf.ts"></script>
+  </body>
+</html>

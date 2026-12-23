@@ -1,0 +1,773 @@
+# Stack NewGate, rendue par pnpm ops:stack pour le commit 0123456789abcdef0123456789abcdef01234567.
+# Ne pas modifier à la main : refaire le rendu. Voir README.md.
+name: newgate
+services:
+  postgres:
+    image: postgres:18.7-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411  # figé le 2026-12-23
+    container_name: newgate-postgres
+    mem_limit: 512m
+    pids_limit: 200
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    restart: unless-stopped
+    user: 1000:1000
+    env_file:
+      - /srv/secrets/newgate-postgres.env
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: newgate
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - /srv/data/newgate/postgres:/var/lib/postgresql
+    networks:
+      - db
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -h 127.0.0.1 -U postgres
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d  # figé le 2026-12-23
+    container_name: newgate-seaweedfs
+    mem_limit: 512m
+    pids_limit: 200
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    restart: unless-stopped
+    user: 1000:1000
+    command:
+      - server
+      - -dir=/data
+      - -ip=127.0.0.1
+      - -ip.bind=127.0.0.1
+      - -s3.ip.bind=0.0.0.0
+      - -s3.port.iceberg=0
+      - -s3.port.lance=0
+      - -volume.max=0
+      - -s3
+      - -s3.port=8333
+      - -s3.config=/etc/seaweedfs/s3.json
+    volumes:
+      - /srv/data/newgate/seaweedfs:/data
+      - /srv/secrets/newgate-seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
+    networks:
+      - storage
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget -qO- http://127.0.0.1:9333/cluster/status | grep -q '"IsLeader":true' && wget -qO- http://127.0.0.1:9333/dir/status | grep -q '"DataNodes":\[{' && wget -q -O /dev/null http://127.0.0.1:8333/healthz
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 180s
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43  # figé le 2026-12-23
+    container_name: newgate-keycloak
+    mem_limit: 768m
+    pids_limit: 500
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: false
+    tmpfs:
+      - /tmp
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    restart: unless-stopped
+    command:
+      - start
+      - --import-realm
+    env_file:
+      - /srv/secrets/newgate-keycloak.env
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://newgate-postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_HOSTNAME: https://newgate-auth.example.org
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_PROXY_TRUSTED_ADDRESSES: 10.213.78.2/32
+      KC_HEALTH_ENABLED: "true"
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_DB_POOL_MAX_SIZE: "20"
+      KC_FEATURES_DISABLED: admin
+      JAVA_OPTS_KC_HEAP: -XX:MaxRAMPercentage=65 -XX:InitialRAMPercentage=25
+    volumes:
+      - ./realm-newgate.json:/opt/keycloak/data/import/realm-newgate.json:ro
+    networks:
+      - db
+      - proxy
+    depends_on:
+      postgres: &a1
+        condition: service_healthy
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: newgate-proxy
+      traefik.http.routers.newgate-auth.rule: Host(`newgate-auth.example.org`) && (PathPrefix(`/realms/newgate/`) || PathPrefix(`/resources/`))
+      traefik.http.routers.newgate-auth.entrypoints: private
+      traefik.http.routers.newgate-auth.tls: "true"
+      traefik.http.routers.newgate-auth.tls.options: tls13@file
+      traefik.http.routers.newgate-auth.middlewares: newgate-auth-hsts@docker
+      traefik.http.middlewares.newgate-auth-hsts.headers.stsSeconds: "15552000"
+      traefik.http.middlewares.newgate-auth-hsts.headers.stsIncludeSubdomains: "false"
+      traefik.http.middlewares.newgate-auth-hsts.headers.stsPreload: "false"
+      traefik.http.routers.newgate-auth.service: newgate-auth
+      traefik.http.services.newgate-auth.loadbalancer.server.port: "8080"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /realms/newgate/.well-known/openid-configuration HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 300s
+  core:
+    image: ghcr.io/example/newgate-core:sha-0123456789abcdef0123456789abcdef01234567@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # figé le 2026-12-23, cosign vérifié
+    container_name: newgate-core
+    mem_limit: 512m
+    pids_limit: 200
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    restart: unless-stopped
+    env_file:
+      - /srv/secrets/newgate-core.env
+    environment:
+      NEWGATE_OIDC_ISSUER: https://newgate-auth.example.org/realms/newgate
+      NEWGATE_OIDC_DISCOVERY_BASE: http://newgate-keycloak:8080/realms/newgate
+      NEWGATE_HTTP_HOST: 0.0.0.0
+      NEWGATE_HTTP_PORT: "3000"
+      NEWGATE_TRUSTED_PROXIES: 10.213.78.2/32
+      NEWGATE_LOG_LEVEL: info
+      NEWGATE_MODULES: tenancy,identity,authz,drive,mail,calendar,contacts
+      NEWGATE_STALWART_JMAP_URL: http://newgate-stalwart-groupware:8080
+      NEWGATE_STALWART_ISSUER: http://newgate-stalwart-issuer:8080
+      NEWGATE_STALWART_ACCOUNT_DOMAIN: newgate-dav.example.org
+      NEWGATE_DAV_URL: https://newgate-dav.example.org
+      NEWGATE_APP_URL: https://newgate.example.org
+      NEWGATE_OFFICE_PUBLIC_URL: https://newgate-office.example.org
+      NEWGATE_OFFICE_INTERNAL_URL: http://newgate-collabora:9980
+      NEWGATE_OFFICE_WOPI_URL: http://newgate-core:3000
+      NEWGATE_S3_ENDPOINT: http://newgate-seaweedfs:8333
+      NEWGATE_S3_BUCKET: newgate
+    networks:
+      - db
+      - storage
+      - proxy
+      - groupware
+      - office
+    depends_on:
+      postgres: *a1
+      seaweedfs: *a1
+      keycloak: *a1
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: newgate-proxy
+      traefik.http.routers.newgate-imports.rule: Host(`newgate.example.org`) && (Path(`/api/v1/calendar/imports`) || Path(`/api/v1/contacts/imports`))
+      traefik.http.routers.newgate-imports.entrypoints: private
+      traefik.http.routers.newgate-imports.tls: "true"
+      traefik.http.routers.newgate-imports.tls.options: tls13@file
+      traefik.http.routers.newgate-imports.middlewares: newgate-imports-hsts@docker,newgate-imports-limit@docker
+      traefik.http.middlewares.newgate-imports-hsts.headers.stsSeconds: "15552000"
+      traefik.http.middlewares.newgate-imports-hsts.headers.stsIncludeSubdomains: "false"
+      traefik.http.middlewares.newgate-imports-hsts.headers.stsPreload: "false"
+      traefik.http.routers.newgate-imports.service: newgate-imports
+      traefik.http.services.newgate-imports.loadbalancer.server.port: "3000"
+      traefik.http.middlewares.newgate-imports-limit.buffering.maxRequestBodyBytes: "10485760"
+      traefik.http.routers.newgate-imports.priority: "201"
+      traefik.http.routers.newgate-api.rule: Host(`newgate.example.org`) && (PathPrefix(`/api/`) || Path(`/health/ready`))
+      traefik.http.routers.newgate-api.entrypoints: private
+      traefik.http.routers.newgate-api.tls: "true"
+      traefik.http.routers.newgate-api.tls.options: tls13@file
+      traefik.http.routers.newgate-api.middlewares: newgate-api-hsts@docker
+      traefik.http.middlewares.newgate-api-hsts.headers.stsSeconds: "15552000"
+      traefik.http.middlewares.newgate-api-hsts.headers.stsIncludeSubdomains: "false"
+      traefik.http.middlewares.newgate-api-hsts.headers.stsPreload: "false"
+      traefik.http.routers.newgate-api.service: newgate-api
+      traefik.http.services.newgate-api.loadbalancer.server.port: "3000"
+      traefik.http.routers.newgate-api.observability.accessLogs: "false"
+      traefik.http.routers.newgate-api.observability.tracing: "false"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+  worker:
+    image: ghcr.io/example/newgate-worker:sha-0123456789abcdef0123456789abcdef01234567@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  # figé le 2026-12-23, cosign vérifié
+    container_name: newgate-worker
+    mem_limit: 256m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    restart: unless-stopped
+    env_file:
+      - /srv/secrets/newgate-worker.env
+    environment:
+      NEWGATE_LOG_LEVEL: info
+      NEWGATE_MODULES: tenancy,identity,authz,drive,mail,calendar,contacts
+      NEWGATE_CLAMD_URL: tcp://newgate-clamd:3310
+      NEWGATE_S3_ENDPOINT: http://newgate-seaweedfs:8333
+      NEWGATE_S3_BUCKET: newgate
+    networks:
+      - db
+      - storage
+      - scan
+    depends_on:
+      postgres: *a1
+      seaweedfs: *a1
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - kill -0 1
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+  web:
+    image: ghcr.io/example/newgate-web:sha-0123456789abcdef0123456789abcdef01234567@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  # figé le 2026-12-23, cosign vérifié
+    container_name: newgate-web
+    mem_limit: 128m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    restart: unless-stopped
+    environment:
+      NEWGATE_OIDC_ISSUER: https://newgate-auth.example.org/realms/newgate
+      NEWGATE_OIDC_ORIGIN: https://newgate-auth.example.org
+      NEWGATE_OIDC_CLIENT_ID: newgate-web
+      NEWGATE_SOURCE_URL: https://code.example.org/newgate
+      NEWGATE_APP_ORIGIN: https://newgate.example.org
+      NEWGATE_OFFICE_ORIGIN: https://newgate-office.example.org
+      NEWGATE_OFFICE_UPSTREAM: newgate-collabora:9980
+      XDG_DATA_HOME: /tmp/caddy
+      XDG_CONFIG_HOME: /tmp/caddy
+    networks:
+      - proxy
+      - office
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: newgate-proxy
+      traefik.http.routers.newgate-web.rule: Host(`newgate.example.org`)
+      traefik.http.routers.newgate-web.entrypoints: private
+      traefik.http.routers.newgate-web.tls: "true"
+      traefik.http.routers.newgate-web.tls.options: tls13@file
+      traefik.http.routers.newgate-web.middlewares: newgate-web-hsts@docker
+      traefik.http.middlewares.newgate-web-hsts.headers.stsSeconds: "15552000"
+      traefik.http.middlewares.newgate-web-hsts.headers.stsIncludeSubdomains: "false"
+      traefik.http.middlewares.newgate-web-hsts.headers.stsPreload: "false"
+      traefik.http.routers.newgate-web.service: newgate-web
+      traefik.http.services.newgate-web.loadbalancer.server.port: "8080"
+      traefik.http.routers.newgate-office.rule: Host(`newgate-office.example.org`)
+      traefik.http.routers.newgate-office.entrypoints: private
+      traefik.http.routers.newgate-office.tls: "true"
+      traefik.http.routers.newgate-office.tls.options: tls13@file
+      traefik.http.routers.newgate-office.middlewares: newgate-office-hsts@docker,newgate-office-rate@docker
+      traefik.http.middlewares.newgate-office-hsts.headers.stsSeconds: "15552000"
+      traefik.http.middlewares.newgate-office-hsts.headers.stsIncludeSubdomains: "false"
+      traefik.http.middlewares.newgate-office-hsts.headers.stsPreload: "false"
+      traefik.http.routers.newgate-office.service: newgate-office
+      traefik.http.services.newgate-office.loadbalancer.server.port: "8081"
+      traefik.http.middlewares.newgate-office-rate.ratelimit.average: "20"
+      traefik.http.middlewares.newgate-office-rate.ratelimit.burst: "300"
+      traefik.http.routers.newgate-office.observability.accessLogs: "false"
+      traefik.http.routers.newgate-office.observability.tracing: "false"
+      traefik.http.routers.newgate-office-ws.rule: Host(`newgate-office.example.org`) && Path(`/cool/ws`)
+      traefik.http.routers.newgate-office-ws.entrypoints: private
+      traefik.http.routers.newgate-office-ws.tls: "true"
+      traefik.http.routers.newgate-office-ws.tls.options: tls13@file
+      traefik.http.routers.newgate-office-ws.middlewares: newgate-office-ws-hsts@docker,newgate-office-ws-rate@docker,newgate-office-ws-inflight@docker
+      traefik.http.middlewares.newgate-office-ws-hsts.headers.stsSeconds: "15552000"
+      traefik.http.middlewares.newgate-office-ws-hsts.headers.stsIncludeSubdomains: "false"
+      traefik.http.middlewares.newgate-office-ws-hsts.headers.stsPreload: "false"
+      traefik.http.routers.newgate-office-ws.service: newgate-office-ws
+      traefik.http.services.newgate-office-ws.loadbalancer.server.port: "8081"
+      traefik.http.routers.newgate-office-ws.priority: "154"
+      traefik.http.routers.newgate-office-ws.observability.accessLogs: "false"
+      traefik.http.routers.newgate-office-ws.observability.tracing: "false"
+      traefik.http.middlewares.newgate-office-ws-rate.ratelimit.average: "1"
+      traefik.http.middlewares.newgate-office-ws-rate.ratelimit.burst: "10"
+      traefik.http.middlewares.newgate-office-ws-inflight.inflightreq.amount: "10"
+      traefik.http.middlewares.newgate-office-ws-inflight.inflightreq.sourcecriterion.ipstrategy.depth: "0"
+      traefik.http.routers.newgate-office-uploads.rule: Host(`newgate-office.example.org`) && Method(`POST`) && PathPrefix(`/cool/`)
+      traefik.http.routers.newgate-office-uploads.entrypoints: private
+      traefik.http.routers.newgate-office-uploads.tls: "true"
+      traefik.http.routers.newgate-office-uploads.tls.options: tls13@file
+      traefik.http.routers.newgate-office-uploads.middlewares: newgate-office-uploads-hsts@docker,newgate-office-rate@docker,newgate-office-uploads-inflight@docker
+      traefik.http.middlewares.newgate-office-uploads-hsts.headers.stsSeconds: "15552000"
+      traefik.http.middlewares.newgate-office-uploads-hsts.headers.stsIncludeSubdomains: "false"
+      traefik.http.middlewares.newgate-office-uploads-hsts.headers.stsPreload: "false"
+      traefik.http.routers.newgate-office-uploads.service: newgate-office-uploads
+      traefik.http.services.newgate-office-uploads.loadbalancer.server.port: "8081"
+      traefik.http.routers.newgate-office-uploads.priority: "176"
+      traefik.http.routers.newgate-office-uploads.observability.accessLogs: "false"
+      traefik.http.routers.newgate-office-uploads.observability.tracing: "false"
+      traefik.http.middlewares.newgate-office-uploads-inflight.inflightreq.amount: "4"
+      traefik.http.middlewares.newgate-office-uploads-inflight.inflightreq.sourcecriterion.ipstrategy.depth: "0"
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:8080/config.json
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+  collabora:
+    image: collabora/code@sha256:a2f5d4e88addd46033d8440f7a13b82f7e6fe444bf8c6b5a3eadc789f0b5342b  # figé le 2026-12-23
+    container_name: newgate-collabora
+    mem_limit: 1536m
+    pids_limit: 512
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:uid=1001,gid=1001
+      - /opt/cool/child-roots:exec,uid=1001,gid=1001
+      - /opt/cool/cache:uid=1001,gid=1001
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    memswap_limit: 1536m
+    cpus: 2
+    restart: unless-stopped
+    command:
+      - --o:ssl.enable=false
+      - --o:ssl.termination=true
+      - --o:net.proto=IPv4
+      - --o:mount_jail_tree=false
+      - --o:admin_console.enable=false
+      - --o:security.enable_macros_execution=false
+      - --o:home_mode.enable=true
+      - --o:allow_update_popup=false
+      - --o:fetch_update_check=0
+      - --o:zotero.enable=false
+      - --o:document_signing.enable=false
+      - --o:logging.level=fatal
+      - --o:logging.most_verbose_level_settable_from_client=fatal
+      - --o:logging.level_startup=warning
+      - --o:logging.anonymize.anonymize_user_data=true
+      - --o:storage.wopi.alias_groups[@mode]=groups
+      - --o:net.listen=any
+      - --o:server_name=newgate-office.example.org
+      - --o:net.content_security_policy=frame-ancestors https://newgate.example.org
+      - --o:storage.wopi.alias_groups.group[0].host=http://newgate-core:3000
+      - --o:storage.wopi.alias_groups.group[0].host[@allow]=true
+    volumes:
+      - type: bind
+        source: /srv/secrets/newgate-office-proof.pem
+        target: /etc/coolwsd/proof_key
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - office
+    healthcheck:
+      test:
+        - CMD
+        - /usr/bin/coolwsd
+        - --probe
+        - --o:ssl.enable=false
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 60s
+  clamd:
+    image: clamav/clamav:1.4.7_base@sha256:6a9f4d117ac4a9714276effa0ef72e9569c70960c3c97a290d891832f02685c7  # figé le 2026-12-23
+    container_name: newgate-clamd
+    mem_limit: 1536m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    memswap_limit: 1536m
+    cpus: 1
+    restart: unless-stopped
+    user: 100:101
+    entrypoint:
+      - sh
+      - -c
+      - find /var/log/clamav -mindepth 1 -delete; exec clamd --foreground --config-file=/etc/clamav/clamd.conf
+    volumes:
+      - ./clamd.conf:/etc/clamav/clamd.conf:ro
+      - clamav-db:/var/lib/clamav:ro
+      - clamd-tmp:/var/log/clamav
+      - ./canary.sh:/usr/local/bin/canary.sh:ro
+    networks:
+      - scan
+    healthcheck:
+      test:
+        - CMD
+        - sh
+        - /usr/local/bin/canary.sh
+      interval: 30s
+      timeout: 10s
+      retries: 4
+      start_period: 180s
+    labels:
+      newgate.config-sha256: 62900e49ea298c4845bb7ff6604b499d5ebdf81106431b7c14bbe43573cd15b0
+  freshclam:
+    image: clamav/clamav:1.4.7_base@sha256:6a9f4d117ac4a9714276effa0ef72e9569c70960c3c97a290d891832f02685c7  # figé le 2026-12-23
+    container_name: newgate-freshclam
+    mem_limit: 256m
+    pids_limit: 50
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    memswap_limit: 256m
+    restart: unless-stopped
+    user: 100:101
+    entrypoint:
+      - freshclam
+    command:
+      - --daemon
+      - --foreground
+      - --stdout
+      - --checks=4
+      - --config-file=/etc/clamav/freshclam.conf
+    volumes:
+      - ./freshclam.conf:/etc/clamav/freshclam.conf:ro
+      - clamav-db:/var/lib/clamav
+    networks:
+      scan-out:
+        ipv4_address: 10.213.80.2
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - kill -0 1
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    labels:
+      newgate.config-sha256: 7d8ba2440f780827137d0481fdc549979b008af3d7bc89acc44afa7bb9bfa2f6
+  stalwart-issuer:
+    image: ghcr.io/example/newgate-core:sha-0123456789abcdef0123456789abcdef01234567@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # figé le 2026-12-23, cosign vérifié
+    container_name: newgate-stalwart-issuer
+    mem_limit: 64m
+    pids_limit: 50
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    restart: unless-stopped
+    user: 1000:1000
+    entrypoint:
+      - node
+      - -e
+      - |
+        'use strict';
+        const http = require('node:http');
+        const fs = require('node:fs');
+        const issuer = process.env.ISSUER_URL;
+        const jwks = fs.readFileSync(process.env.ISSUER_JWKS || '/issuer/jwks.json');
+        const discovery = JSON.stringify({
+          issuer,
+          jwks_uri: issuer + '/jwks.json',
+          authorization_endpoint: issuer + '/authorize',
+          token_endpoint: issuer + '/token',
+          response_types_supported: ['code'],
+          subject_types_supported: ['public'],
+          id_token_signing_alg_values_supported: ['ES256'],
+        });
+        const routes = { '/.well-known/openid-configuration': discovery, '/jwks.json': jwks };
+        http
+          .createServer((req, res) => {
+            const body = Object.hasOwn(routes, req.url) ? routes[req.url] : undefined;
+            if (body === undefined) return res.writeHead(404).end();
+            if (req.method !== 'GET' && req.method !== 'HEAD') return res.writeHead(405).end();
+            res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+            res.end(req.method === 'HEAD' ? undefined : body);
+          })
+          .listen(Number(process.env.PORT || 8080), process.env.HOST || '0.0.0.0');
+    environment:
+      ISSUER_URL: http://newgate-stalwart-issuer:8080
+      ISSUER_JWKS: /issuer/jwks.json
+    volumes:
+      - /srv/secrets/newgate-stalwart-jwks.json:/issuer/jwks.json:ro
+    networks:
+      - groupware
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/jwks.json').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+  stalwart:
+    image: ghcr.io/example/newgate-stalwart:sha-fd74aa3d81821cf8f478cfa67666eb678fc3159a@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd  # figé le 2026-12-23, cosign vérifié
+    container_name: newgate-stalwart
+    mem_limit: 384m
+    pids_limit: 500
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    restart: unless-stopped
+    entrypoint:
+      - /bin/sh
+      - -c
+      - until curl -fsS -o /dev/null http://newgate-stalwart-issuer:8080/jwks.json; do sleep 1; done; exec /usr/local/bin/stalwart --config /etc/stalwart/config.json
+    env_file:
+      - /srv/secrets/newgate-stalwart.env
+    volumes:
+      - ./stalwart-config.json:/etc/stalwart/config.json:ro
+    networks:
+      db: null
+      groupware:
+        aliases:
+          - newgate-stalwart-groupware
+      proxy: null
+    depends_on:
+      postgres: *a1
+      stalwart-issuer: *a1
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: newgate-proxy
+      traefik.http.routers.newgate-dav.rule: Host(`newgate-dav.example.org`) && (Path(`/dav/cal`) || Path(`/dav/card`) || Path(`/dav/pal`) || PathPrefix(`/dav/cal/`) || PathPrefix(`/dav/card/`) || PathPrefix(`/dav/pal/`) || Path(`/.well-known/caldav`) || Path(`/.well-known/carddav`))
+      traefik.http.routers.newgate-dav.entrypoints: private
+      traefik.http.routers.newgate-dav.tls: "true"
+      traefik.http.routers.newgate-dav.tls.options: tls13@file
+      traefik.http.routers.newgate-dav.middlewares: newgate-dav-hsts@docker,newgate-dav-limit@docker
+      traefik.http.middlewares.newgate-dav-hsts.headers.stsSeconds: "15552000"
+      traefik.http.middlewares.newgate-dav-hsts.headers.stsIncludeSubdomains: "false"
+      traefik.http.middlewares.newgate-dav-hsts.headers.stsPreload: "false"
+      traefik.http.routers.newgate-dav.service: newgate-dav
+      traefik.http.services.newgate-dav.loadbalancer.server.port: "8080"
+      traefik.http.middlewares.newgate-dav-limit.buffering.maxRequestBodyBytes: "10485760"
+      traefik.http.routers.newgate-dav-discovery.rule: Host(`newgate.example.org`) && (Path(`/.well-known/caldav`) || Path(`/.well-known/carddav`))
+      traefik.http.routers.newgate-dav-discovery.entrypoints: private
+      traefik.http.routers.newgate-dav-discovery.tls: "true"
+      traefik.http.routers.newgate-dav-discovery.tls.options: tls13@file
+      traefik.http.routers.newgate-dav-discovery.middlewares: newgate-dav-discovery-hsts@docker,newgate-dav-discovery@docker
+      traefik.http.middlewares.newgate-dav-discovery-hsts.headers.stsSeconds: "15552000"
+      traefik.http.middlewares.newgate-dav-discovery-hsts.headers.stsIncludeSubdomains: "false"
+      traefik.http.middlewares.newgate-dav-discovery-hsts.headers.stsPreload: "false"
+      traefik.http.routers.newgate-dav-discovery.service: newgate-dav-discovery
+      traefik.http.services.newgate-dav-discovery.loadbalancer.server.port: "8080"
+      traefik.http.middlewares.newgate-dav-discovery.redirectregex.regex: ^https://[^/]+/\.well-known/(caldav|carddav)$
+      traefik.http.middlewares.newgate-dav-discovery.redirectregex.replacement: https://newgate-dav.example.org/.well-known/$1
+      traefik.http.middlewares.newgate-dav-discovery.redirectregex.permanent: "true"
+      newgate.config-sha256: b2963af695bb77cf9b66b4ab324bc175225d063433d4e9053472e7a9d6551a69
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -fsS
+        - http://127.0.0.1:8080/healthz/live
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+  stalwart-plan:
+    image: ghcr.io/example/newgate-stalwart:sha-fd74aa3d81821cf8f478cfa67666eb678fc3159a@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd  # figé le 2026-12-23, cosign vérifié
+    container_name: newgate-stalwart-plan
+    mem_limit: 384m
+    pids_limit: 500
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    profiles:
+      - setup
+    restart: no
+    env_file:
+      - /srv/secrets/newgate-stalwart.env
+    environment:
+      STALWART_RECOVERY_MODE: "1"
+      STALWART_RECOVERY_MODE_BIND: 127.0.0.1
+      STALWART_RECOVERY_MODE_PORT: "8081"
+      STALWART_RECOVERY_ADMIN: null
+    volumes:
+      - ./stalwart-config.json:/etc/stalwart/config.json:ro
+      - ./stalwart-plan.ndjson:/etc/stalwart/plan.ndjson:ro
+    networks:
+      - db
+    depends_on:
+      postgres: *a1
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -fsS
+        - http://127.0.0.1:8081/healthz/live
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    labels:
+      newgate.config-sha256: 7548f1405d620e9a3446600048e5cac016764490ce3f2cfe1482b5518fd38d19
+  admin:
+    image: ghcr.io/example/newgate-core:sha-0123456789abcdef0123456789abcdef01234567@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # figé le 2026-12-23, cosign vérifié
+    container_name: newgate-admin
+    mem_limit: 256m
+    pids_limit: 100
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    profiles:
+      - admin
+    restart: no
+    entrypoint:
+      - /bin/sh
+      - -c
+      - exec node apps/core/src/main.ts admin "$@"
+      - --
+    env_file:
+      - /srv/secrets/newgate-admin.env
+    environment:
+      NEWGATE_KEYCLOAK_URL: http://newgate-keycloak:8080
+      NEWGATE_S3_ENDPOINT: http://newgate-seaweedfs:8333
+      NEWGATE_S3_BUCKET: newgate
+    networks:
+      - db
+      - storage
+networks:
+  db:
+    internal: true
+  storage:
+    internal: true
+  groupware:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.213.66.0/28
+  proxy:
+    external: true
+    name: newgate-proxy
+  office:
+    internal: true
+  scan:
+    internal: true
+  scan-out:
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: 10.213.80.0/28
+    driver_opts:
+      com.docker.network.bridge.name: ng-scan-out
+volumes:
+  clamav-db:
+    name: newgate-clamav-db
+  clamd-tmp:
+    name: newgate-clamd-tmp

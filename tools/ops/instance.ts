@@ -66,7 +66,8 @@ function isSmallSubnet(cidr: string): boolean {
 }
 
 export const DEFAULT_MEMORY: Record<Service, string> = {
-  web: '64m',
+  // Mesuré : 64m ne tenait pas 48 demandes compressées à la fois sur l'interface.
+  web: '128m',
   // Dont 192 Mio au plus pour l'assainissement des messages (D-77), dans un fil à part.
   core: '512m',
   worker: '256m',
@@ -156,7 +157,7 @@ const schema = z
     profile: z.enum(PROFILES, `profil inconnu ; profils connus : ${PROFILES.join(', ')}`),
     // dav : CalDAV et CardDAV (D-63), sur leur propre hôte, distinct de l'appli et de Keycloak.
     hosts: z
-      // content : messages et pièces jointes (D-77), exigé avec la section mail.
+      // content : aperçus (D-94) et messages (D-77) ; exigé avec la section mail, facultatif sinon.
       // mail : nom public du serveur (MX, PTR, EHLO, D-82), exigé de même.
       .strictObject({
         app: host,
@@ -310,7 +311,7 @@ const schema = z
       ctx.addIssue({
         code: 'custom',
         path: ['hosts', 'content'],
-        message: 'hôte des messages attendu avec la section mail (D-77)',
+        message: 'hôte de contenu attendu avec la section mail (D-77)',
       });
     }
     if (instance.hosts.mail === undefined) {

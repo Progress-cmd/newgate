@@ -118,6 +118,9 @@ services:
       - ../services/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ../services/office/allowlist.caddy:/etc/caddy/allowlist.caddy:ro
       - ../services/caddy/site:/srv:ro
+      # Pages de visionneuse (dist-viewer, D-95). Le dossier parent est monté : dist-viewer peut ne pas
+      # exister encore, et Docker le créerait alors au nom de root.
+      - ../../apps/web:/web-app:ro
       # Découverte et JWKS de l'émetteur des jetons dérivés (D-69), écrits par pnpm dev:infra.
       - ./.local/stalwart-issuer/public:/issuer:ro
       - caddy-data:/data

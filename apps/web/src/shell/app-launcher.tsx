@@ -4,7 +4,7 @@ import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useServices } from '../lib/services.ts';
 
-/** Applications du lanceur ; « Mail » n'existe que sur une instance qui a un webmail (D-77). */
+/** Applications du lanceur ; « Mail » n'existe que sur une instance qui a un webmail (`webmail`). */
 const APPS = [
   { id: 'mail', to: '/mail' },
   { id: 'files', to: '/drive' },
@@ -38,21 +38,19 @@ export function AppLauncher() {
         className="absolute inset-x-4 top-full z-40 mt-1 rounded-md border border-border bg-bg p-4 shadow-lg sm:inset-x-auto sm:end-0 sm:top-auto sm:mt-2 sm:w-64"
       >
         <ul className="flex flex-col gap-1">
-          {APPS.filter(({ id }) => id !== 'mail' || config.contentOrigin !== null).map(
-            ({ id, to }) => (
-              <li key={id}>
-                <Link
-                  to={to}
-                  className="block rounded-md px-3 py-2 text-accent hover:bg-surface"
-                  onClick={() => {
-                    setOpen(false);
-                  }}
-                >
-                  {t(`launcher.${id}`)}
-                </Link>
-              </li>
-            ),
-          )}
+          {APPS.filter(({ id }) => id !== 'mail' || config.webmail).map(({ id, to }) => (
+            <li key={id}>
+              <Link
+                to={to}
+                className="block rounded-md px-3 py-2 text-accent hover:bg-surface"
+                onClick={() => {
+                  setOpen(false);
+                }}
+              >
+                {t(`launcher.${id}`)}
+              </Link>
+            </li>
+          ))}
         </ul>
       </div>
     </div>

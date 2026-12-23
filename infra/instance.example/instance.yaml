@@ -6,7 +6,7 @@ hosts:
   app: newgate.example.org # interface et API (/api)
   auth: newgate-auth.example.org # Keycloak
   dav: newgate-dav.example.org # CalDAV et CardDAV (DAVx⁵, Thunderbird, iOS)
-  # content: newgate-content.example.org # messages du webmail, isolés de l'interface (D-77) ; avec mail
+  # content: newgate-content.example.org # aperçus (D-94) et messages (D-77), isolés de l'interface ; exigé avec mail
   # mail: newgate-mail.example.org # nom public du serveur : MX, PTR et EHLO (D-82) ; avec mail
   # office: newgate-office.example.org # éditeur Office (D-85), facultatif : sans lui, pas d'éditeur
 
@@ -43,7 +43,7 @@ trustedProxies:
 uid: 1000 # propriétaire des dossiers de données
 gid: 1000
 
-# Plafonds de mémoire (mem_limit). Valeurs par défaut : web 64m, core 512m, worker 256m,
+# Plafonds de mémoire (mem_limit). Valeurs par défaut : web 128m, core 512m, worker 256m,
 # keycloak 768m, postgres 512m, seaweedfs 512m, stalwart 384m, collabora 1536m (avec hosts.office), clamd 1536m
 # et freshclam 256m (antivirus, sur toute instance : deploy.sh veut memory.clamd + 512 Mio de libres).
 # memory:

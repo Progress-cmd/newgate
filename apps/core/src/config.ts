@@ -1,4 +1,5 @@
 import {
+  loadContentOrigin,
   loadDriveStorageConfig,
   loadOfficeConfig,
   type OfficeConfig,
@@ -30,8 +31,11 @@ export interface CoreConfig {
   /** Proxies (CIDR privés) dont l'en-tête X-Forwarded-For est cru (D-51). */
   trustedProxies: string[];
   logLevel: string;
-  /** Stockage et plafond de taille du drive, quand il est activé (D-42, D-47). */
-  drive: { storage: S3BlobStorageConfig; maxUploadBytes: number } | null;
+  /**
+   * Stockage et plafond de taille du drive, quand il est activé (D-42, D-47), et origine de contenu des aperçus,
+   * partagée avec le webmail : sans elle, pas d'aperçu (D-94).
+   */
+  drive: { storage: S3BlobStorageConfig; maxUploadBytes: number; contentUrl?: string } | null;
   /** Éditeur Office, facultatif, quand drive est activé (D-85). */
   office: OfficeConfig | null;
   /** Stalwart, jetons dérivés et hôte DAV, quand mail est activé (D-60, D-61, D-69). */
@@ -101,10 +105,15 @@ export function loadCoreConfig(env: Record<string, string | undefined> = process
   const withDrive = modules.includes('drive');
   const storage = withDrive ? attempt(() => loadDriveStorageConfig(env)) : null;
   const cap = withDrive ? attempt(() => loadConfig(driveSchema, env)) : null;
+  const contentUrl = withDrive ? attempt(() => loadContentOrigin(env)) : null;
   const drive =
     storage === null || cap === null
       ? null
-      : { storage, maxUploadBytes: cap.NEWGATE_DRIVE_MAX_UPLOAD_BYTES };
+      : {
+          storage,
+          maxUploadBytes: cap.NEWGATE_DRIVE_MAX_UPLOAD_BYTES,
+          ...(contentUrl === null ? {} : { contentUrl }),
+        };
   const office = withDrive ? attempt(() => loadOfficeConfig(env)) : null;
   const mail = modules.includes('mail') ? attempt(() => loadMailConfig(env)) : null;
   const email = modules.includes('email') ? attempt(() => loadEmailConfig(env)) : null;

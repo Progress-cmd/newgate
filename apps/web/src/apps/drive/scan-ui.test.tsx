@@ -30,6 +30,7 @@ const file = (name: string, s: ScanInfo | null): DriveNode => ({
   createdAt: NOW,
   updatedAt: NOW,
   trashedAt: null,
+  preview: null,
   scan: s,
 });
 
@@ -42,6 +43,7 @@ const root: DriveNode = {
   createdAt: NOW,
   updatedAt: NOW,
   trashedAt: null,
+  preview: null,
   scan: null,
 };
 
@@ -60,6 +62,7 @@ function open(initial: DriveNode[], overrides: Partial<ApiClient> = {}, officeEn
         limitBytes: 1e9,
         maxFileBytes: 1e9,
         officeEnabled,
+        previewEnabled: false,
       }),
     ),
     issueDriveDownload: vi.fn(() =>

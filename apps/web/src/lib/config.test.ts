@@ -6,6 +6,7 @@ const valid = {
   oidcClientId: 'newgate-web',
   sourceUrl: 'https://code.example.org/newgate',
   contentOrigin: 'https://content.example.org',
+  webmail: true,
 };
 
 function fakeFetch(response: Response) {
@@ -26,7 +27,17 @@ describe('runtime web config', () => {
     expect(parseWebConfig({ ...valid, sourceUrl: '' }).sourceUrl).toBeNull();
   });
 
-  it('has no webmail without a content origin', () => {
+  // La visionneuse a une origine de contenu sans webmail (D-94) : seul ce champ dit qu'il y a du mail.
+  it('has a webmail only when told so, strictly', () => {
+    expect(parseWebConfig({ ...valid, webmail: undefined }).webmail).toBe(false);
+    expect(parseWebConfig({ ...valid, webmail: false }).webmail).toBe(false);
+    expect(parseWebConfig(valid).webmail).toBe(true);
+    for (const webmail of ['true', 'false', 1, null, {}]) {
+      expect(() => parseWebConfig({ ...valid, webmail })).toThrow('webmail');
+    }
+  });
+
+  it('has no content origin when it is empty or absent', () => {
     expect(parseWebConfig({ ...valid, contentOrigin: '' }).contentOrigin).toBeNull();
     expect(parseWebConfig({ ...valid, contentOrigin: undefined }).contentOrigin).toBeNull();
     expect(() => parseWebConfig({ ...valid, contentOrigin: 'http://x.test' })).toThrow(

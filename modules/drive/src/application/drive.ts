@@ -10,17 +10,21 @@ import {
   NameTakenError,
   NotFoundError,
   NotReleasableError,
+  PreviewUnavailableError,
   QuotaExceededError,
+  ScanBlockedError,
   TooManyUploadsError,
   UploadNotPendingError,
 } from '../domain/errors.ts';
 import { normalizeName, withCopySuffix } from '../domain/names.ts';
+import { type PreviewKind, previewKind } from '../domain/preview.ts';
 import { parseRange } from '../domain/range.ts';
 import type { BlobOrigin } from '../domain/scan.ts';
 import { canMove, MAX_DEPTH } from '../domain/tree.ts';
 import * as editing from '../infra/edit-sessions.ts';
 import * as repo from '../infra/repository.ts';
 import * as scans from '../infra/scans.ts';
+import { countIssued } from '../infra/stats.ts';
 import type { NodeKind, NodeRow } from '../infra/repository.ts';
 import type { ScanSummary } from '../infra/scans.ts';
 
@@ -53,6 +57,8 @@ export interface DriveNode {
   trashedAt: string | null;
   /** Analyse du contenu courant d'un fichier (D-89, D-90) ; nul pour un dossier. */
   scan: ScanView | null;
+  /** Ce que la visionneuse sait montrer du contenu courant (D-94) ; nul sinon, et sans origine de contenu. */
+  preview: PreviewKind | null;
 }
 
 export interface DriveNodeWithPath extends DriveNode {
@@ -167,6 +173,32 @@ export interface DriveApi {
     versionId?: string,
   ): Promise<{ url: string; expiresAt: string }>;
   /**
+   * Ticket d'aperçu d'un fichier lisible par l'acteur, ou d'une de ses versions, valable 10 minutes (D-94) :
+   * adresse de la page de visionneuse, le ticket dans le fragment. `ScanBlockedError` selon le statut ;
+   * `PreviewUnavailableError` pour le format, la taille, ou des aperçus désactivés (sans origine de contenu).
+   */
+  issuePreview(
+    tenantId: TenantId,
+    actor: DriveActor,
+    nodeId: string,
+    versionId?: string,
+  ): Promise<{ kind: PreviewKind; url: string; expiresAt: string }>;
+  /**
+   * Une requête de la visionneuse, sans jeton : ticket, compte, droit et statut du contenu du ticket
+   * revérifiés. null si le ticket ne donne pas (ou plus) accès (404 identique). `guard` enveloppe la
+   * transaction de vérification : il la borne, ou lève avant toute connexion à la base. `admit` prend la
+   * place de transfert avant la lecture de l'objet ; s'il lève, la requête n'est pas décomptée du ticket.
+   */
+  openPreview(
+    ticket: string,
+    range: string | undefined,
+    opts?: {
+      ifRange?: string;
+      guard?: <T>(check: () => Promise<T>) => Promise<T>;
+      admit?: (userKey: string) => void;
+    },
+  ): Promise<(DownloadResponse & { mediaType: string }) | null>;
+  /**
    * Libère un contenu inanalysable (`encrypted`, `bomb`, `limits`) : il se télécharge ensuite, par son déposant seul
    * (D-90). Le contenu courant, ou la version désignée. `NotReleasableError` pour tout autre statut ; 404 pour qui
    * n'est pas le déposant. Sans effet sur un contenu déjà libéré. `blobId` : pour le journal de l'appelant.
@@ -211,6 +243,26 @@ export const DOWNLOAD_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'cache-control': 'private, no-store',
 };
 
+/** Durée de validité d'un ticket d'aperçu (D-94). */
+export const PREVIEW_TICKET_TTL_SECONDS = 600;
+/** Requêtes au plus par ticket d'aperçu : un PDF se lit par plages. */
+export const PREVIEW_TICKET_MAX_USES = 512;
+
+/**
+ * En-têtes de toute réponse de `GET /d`, avec le type reconnu (D-94) : affiché par la page de visionneuse
+ * seulement, jamais comme document. Les en-têtes CORS sont ceux de la route.
+ */
+export const PREVIEW_SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  'x-content-type-options': 'nosniff',
+  'cross-origin-resource-policy': 'same-origin',
+  'content-security-policy': "sandbox; default-src 'none'",
+  'cache-control': 'no-store',
+  'referrer-policy': 'no-referrer',
+};
+
+const newTicket = (tenantId: TenantId): string =>
+  `${tenantId}.${randomBytes(32).toString('base64url')}`;
+
 const ticketHash = (ticket: string): Buffer => createHash('sha256').update(ticket).digest();
 
 export interface DriveUsage {
@@ -254,7 +306,11 @@ function decodeCursor<T>(schema: z.ZodType<T>, cursor: string | undefined): T | 
   return schema.parse(value);
 }
 
-const toNode = (r: NodeRow, scan: ScanView | null = null): DriveNode => ({
+const toNode = (
+  r: NodeRow,
+  scan: ScanView | null = null,
+  preview: PreviewKind | null = null,
+): DriveNode => ({
   nodeId: r.nodeId,
   kind: r.kind,
   parentId: r.parentId,
@@ -264,13 +320,18 @@ const toNode = (r: NodeRow, scan: ScanView | null = null): DriveNode => ({
   updatedAt: r.updatedAt.toISOString(),
   trashedAt: r.trashedAt === null ? null : r.trashedAt.toISOString(),
   scan,
+  preview,
 });
 
-/** Les nœuds, avec l'analyse du contenu courant des fichiers (une requête pour tous). */
+/**
+ * Les nœuds, avec l'analyse du contenu courant des fichiers (une requête pour tous) et, si `previews`, ce que la
+ * visionneuse en montrerait.
+ */
 async function toNodes(
   tx: TenantDb,
   rows: readonly NodeRow[],
   actorId: string,
+  previews: boolean,
 ): Promise<DriveNode[]> {
   const found = await scans.scansOfNodes(
     tx,
@@ -279,13 +340,24 @@ async function toNodes(
   return rows.map((r) => {
     const content = found.get(r.nodeId);
     if (content === undefined) return toNode(r);
-    const { depositorId, ...summary } = content;
-    return toNode(r, { ...summary, mine: isDepositor(depositorId, r.ownerId, actorId) });
+    const { status, reason, signature, released } = content.facts.scan;
+    const mine = isDepositor(content.depositorId, r.ownerId, actorId);
+    const kind = previews && r.trashedAt === null ? previewKind(content.facts) : null;
+    return toNode(
+      r,
+      { status, reason, signature, released, mine },
+      kind === 'image' || kind === 'pdf' ? kind : null,
+    );
   });
 }
 
-async function toOneNode(tx: TenantDb, row: NodeRow, actorId: string): Promise<DriveNode> {
-  const [node] = await toNodes(tx, [row], actorId);
+async function toOneNode(
+  tx: TenantDb,
+  row: NodeRow,
+  actorId: string,
+  previews: boolean,
+): Promise<DriveNode> {
+  const [node] = await toNodes(tx, [row], actorId, previews);
   if (node === undefined) throw new Error('nœud sans résultat');
   return node;
 }
@@ -308,7 +380,8 @@ export function createDriveModule(deps: DriveDeps): DriveApi {
  * origine ne se choisit pas depuis une route.
  */
 export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi {
-  const { db, authz, identity, storage } = deps;
+  const { db, authz, identity, storage, contentUrl } = deps;
+  const previews = contentUrl !== undefined;
   const { limits, abandon, may, authorize, mutate } = createDriveAccess(deps);
 
   /** Contenu d'une version de ce fichier, sinon 404. */
@@ -351,6 +424,43 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
     return toNode(root);
   }
 
+  /** Le contenu entier, ou la seule plage demandée (`If-Range` respecté) : D-46, D-94. */
+  async function serve(
+    tenantId: TenantId,
+    content: { blobId: string; sizeBytes: number; sha256: string },
+    opts: { range?: string; ifRange?: string },
+    security: Readonly<Record<string, string>>,
+    described: Readonly<Record<string, string>> = {},
+  ): Promise<DownloadResponse> {
+    const size = content.sizeBytes;
+    const etag = `"${content.sha256}"`;
+    let range = parseRange(opts.range, size);
+    if (opts.ifRange !== undefined && opts.ifRange !== etag) range = null;
+    if (range === 'unsatisfiable') {
+      return {
+        status: 416,
+        headers: { ...security, 'content-range': `bytes */${String(size)}` },
+        body: null,
+      };
+    }
+    const headers = { ...security, ...described, etag, 'accept-ranges': 'bytes' };
+    const key = blobKey(tenantId, content.blobId);
+    if (range === null) {
+      const { body } = await storage.get(key);
+      return { status: 200, headers: { ...headers, 'content-length': String(size) }, body };
+    }
+    const { body } = await storage.get(key, range);
+    return {
+      status: 206,
+      headers: {
+        ...headers,
+        'content-length': String(range.end - range.start + 1),
+        'content-range': `bytes ${String(range.start)}-${String(range.end)}/${String(size)}`,
+      },
+      body,
+    };
+  }
+
   return {
     getRoot,
 
@@ -363,7 +473,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           .slice(1)
           .reverse()
           .map((n) => ({ nodeId: n.nodeId, name: n.name }));
-        return { ...(await toOneNode(tx, head(c), a.userId)), path };
+        return { ...(await toOneNode(tx, head(c), a.userId, previews)), path };
       });
     },
 
@@ -382,7 +492,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           rows.length > limit && last !== undefined
             ? encodeCursor([last.kind === 'file', last.nameKey, last.nodeId])
             : null;
-        return { items: await toNodes(tx, items, a.userId), next };
+        return { items: await toNodes(tx, items, a.userId, previews), next };
       });
     },
 
@@ -471,6 +581,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           tx,
           await repo.placeNode(tx, node.nodeId, { parent, name, nameKey }),
           a.userId,
+          previews,
         );
       });
     },
@@ -501,7 +612,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           rows.length > limit && last?.trashedAt != null
             ? encodeCursor([last.trashedAt.toISOString(), last.nodeId])
             : null;
-        return { items: await toNodes(tx, items, a.userId), next };
+        return { items: await toNodes(tx, items, a.userId, previews), next };
       });
     },
 
@@ -528,6 +639,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
               tx,
               await repo.placeNode(tx, node.nodeId, { parent, name, nameKey: key }),
               a.userId,
+              previews,
             );
           }
         }
@@ -627,7 +739,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
             sizeBytes: stored.bytes,
             authorId: a.userId,
           });
-          return toOneNode(tx, node, a.userId);
+          return toOneNode(tx, node, a.userId, previews);
         });
       } catch (error) {
         await abandon(id, uploadId, session.blobId);
@@ -696,7 +808,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           );
           await discardLater(tx, orphanBlobIds);
         }
-        return toOneNode(tx, head(await repo.chain(tx, node.nodeId)), a.userId);
+        return toOneNode(tx, head(await repo.chain(tx, node.nodeId)), a.userId, previews);
       });
     },
 
@@ -711,16 +823,102 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           versionId === undefined ? current : (await versionOf(tx, node, versionId)).blobId;
         if (blobId === null) throw new NotFoundError();
         await requireScanAccess(tx, { blobId, fileOwnerId: node.ownerId }, a.userId, 'download');
-        const ticket = `${id}.${randomBytes(32).toString('base64url')}`;
+        const ticket = newTicket(id);
         const expiresAt = await tickets.insertTicket(tx, id, {
           hash: ticketHash(ticket),
           userId: a.userId,
           nodeId: node.nodeId,
           blobId,
           ttlSeconds: TICKET_TTL_SECONDS,
+          purpose: 'download',
         });
+        await countIssued(tx, id, 'downloads');
         return { url: `/api/v1/drive/downloads/${ticket}`, expiresAt: expiresAt.toISOString() };
       });
+    },
+
+    async issuePreview(tenantId, actor, nodeId, versionId) {
+      const id = parseTenantId(tenantId);
+      const a = parseActor(actor);
+      // Avant toute lecture : la même réponse pour tous, qu'un élément existe ou non.
+      if (contentUrl === undefined) throw new PreviewUnavailableError('disabled');
+      return db.withTenant(id, async (tx) => {
+        const node = head(await authorize(tx, id, a, nodeId, 'viewer'));
+        // Même ordre de verrous que le téléchargement : le fichier d'abord.
+        const current = await tickets.currentBlob(tx, node.nodeId);
+        const blobId =
+          versionId === undefined ? current : (await versionOf(tx, node, versionId)).blobId;
+        if (blobId === null) throw new NotFoundError();
+        const facts = await scans.previewFactsOf(tx, blobId);
+        if (facts === null) throw new NotFoundError();
+        const kind = previewKind(facts);
+        if (kind === 'format' || kind === 'too-large') throw new PreviewUnavailableError(kind);
+        if (kind !== 'image' && kind !== 'pdf') {
+          throw new ScanBlockedError(kind, facts.scan.reason);
+        }
+        const ticket = newTicket(id);
+        const expiresAt = await tickets.insertTicket(tx, id, {
+          hash: ticketHash(ticket),
+          userId: a.userId,
+          nodeId: node.nodeId,
+          blobId,
+          ttlSeconds: PREVIEW_TICKET_TTL_SECONDS,
+          purpose: 'preview',
+        });
+        await countIssued(tx, id, kind === 'pdf' ? 'previews_pdf' : 'previews_image');
+        // Le ticket dans le fragment : jamais envoyé à un serveur, donc dans aucun journal.
+        return {
+          kind,
+          url: `${contentUrl}/v/${kind}.html#t=${ticket}`,
+          expiresAt: expiresAt.toISOString(),
+        };
+      });
+    },
+
+    async openPreview(ticket, range, opts = {}) {
+      const id = tenantOfSecret(ticket);
+      if (id === null) return null;
+      const guard = opts.guard ?? (<T>(check: () => Promise<T>) => check());
+      const check = () =>
+        db.withTenant(id, async (tx) => {
+          const use = await tickets.useTicket(
+            tx,
+            ticketHash(ticket),
+            PREVIEW_TICKET_MAX_USES,
+            'preview',
+          );
+          if (use === null || !(await identity.isActive(id, use.userId))) return null;
+          const node = head(await authorize(tx, id, { userId: use.userId }, use.nodeId, 'viewer'));
+          const content = await tickets.fileContent(tx, node.nodeId, use.blobId);
+          if (content === null) return null;
+          // Statut, type et limites relus sur le contenu du ticket, jamais sur le contenu courant.
+          const facts = await scans.previewFactsOf(tx, content.blobId);
+          if (facts === null || facts.mediaType === null) return null;
+          const kind = previewKind(facts);
+          if (kind !== 'image' && kind !== 'pdf') return null;
+          // Dans la transaction : un refus annule le décompte du ticket.
+          opts.admit?.(`${id}:${use.userId}`);
+          return { ...content, mediaType: facts.mediaType };
+        });
+      let found;
+      try {
+        found = await guard(check);
+      } catch (error) {
+        if (error instanceof NotFoundError) return null;
+        throw error;
+      }
+      if (found === null) return null;
+      const response = await serve(
+        id,
+        found,
+        { ...opts, ...(range === undefined ? {} : { range }) },
+        {
+          ...PREVIEW_SECURITY_HEADERS,
+          'content-type': found.mediaType,
+          'content-disposition': 'inline',
+        },
+      );
+      return { ...response, mediaType: found.mediaType };
     },
 
     async release(tenantId, actor, nodeId, versionId) {
@@ -749,7 +947,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           throw new NotReleasableError();
         }
         return {
-          node: await toOneNode(tx, head(await repo.chain(tx, node.nodeId)), a.userId),
+          node: await toOneNode(tx, head(await repo.chain(tx, node.nodeId)), a.userId, previews),
           blobId,
         };
       });
@@ -761,7 +959,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       let found;
       try {
         found = await db.withTenant(id, async (tx) => {
-          const use = await tickets.useTicket(tx, ticketHash(ticket), MAX_TICKET_USES);
+          const use = await tickets.useTicket(tx, ticketHash(ticket), MAX_TICKET_USES, 'download');
           if (use === null || !(await identity.isActive(id, use.userId))) return null;
           const node = head(await authorize(tx, id, { userId: use.userId }, use.nodeId, 'viewer'));
           // Contenu remplacé depuis l'émission et absent des versions : le ticket ne vaut plus.
@@ -782,38 +980,9 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         throw error;
       }
       if (found === null) return null;
-      const size = found.sizeBytes;
-      const etag = `"${found.sha256}"`;
-      let range = parseRange(opts.range, size);
-      if (opts.ifRange !== undefined && opts.ifRange !== etag) range = null;
-      if (range === 'unsatisfiable') {
-        return {
-          status: 416,
-          headers: { ...DOWNLOAD_SECURITY_HEADERS, 'content-range': `bytes */${String(size)}` },
-          body: null,
-        };
-      }
-      const headers = {
-        ...DOWNLOAD_SECURITY_HEADERS,
+      return serve(id, found, opts, DOWNLOAD_SECURITY_HEADERS, {
         'content-disposition': contentDisposition(found.name),
-        etag,
-        'accept-ranges': 'bytes',
-      };
-      const key = blobKey(id, found.blobId);
-      if (range === null) {
-        const { body } = await storage.get(key);
-        return { status: 200, headers: { ...headers, 'content-length': String(size) }, body };
-      }
-      const { body } = await storage.get(key, range);
-      return {
-        status: 206,
-        headers: {
-          ...headers,
-          'content-length': String(range.end - range.start + 1),
-          'content-range': `bytes ${String(range.start)}-${String(range.end)}/${String(size)}`,
-        },
-        body,
-      };
+      });
     },
   };
 }

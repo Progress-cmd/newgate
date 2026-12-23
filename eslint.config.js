@@ -8,6 +8,7 @@ export default tseslint.config(
   {
     ignores: [
       '**/dist/**',
+      '**/dist-viewer/**',
       '**/fixtures/**',
       '**/node_modules/**',
       '.superpowers/**',

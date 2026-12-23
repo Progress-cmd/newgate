@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  checkCompressed,
   checkConfigErrorExit,
   checkForbiddenPaths,
   checkNonRoot,
@@ -9,8 +12,10 @@ import {
   checkRefusedStart,
   checkRuntimeConfig,
   checkNoEnterpriseCode,
+  checkNoRequestLog,
   checkSpamRules,
   checkStalwartVersion,
+  checkViewerResponse,
 } from './checks.ts';
 
 describe('checkNonRoot', () => {
@@ -176,6 +181,14 @@ describe('checkWebHeaders', () => {
     expect(checkWebHeaders(rest, csp).detail).toContain(name);
   });
 
+  // D-94 : réservé aux pages de visionneuse. Sur l'appli, l'éditeur Office passe dans un autre processus de
+  // Chrome et rend dans le désordre le texte tapé pendant une coupure.
+  it('rejects an origin-agent-cluster on the app', async () => {
+    const { checkWebHeaders } = await import('./checks.ts');
+    const result = checkWebHeaders({ ...headers, 'origin-agent-cluster': '?1' }, csp);
+    expect(result.detail).toContain('origin-agent-cluster');
+  });
+
   it('rejects a Server header', async () => {
     const { checkWebHeaders } = await import('./checks.ts');
     expect(checkWebHeaders({ ...headers, server: 'Caddy' }, csp).detail).toContain('server');
@@ -334,4 +347,105 @@ describe('checkOfficeSite', () => {
   ])('refuses %j, %j', (badPage, badRefusal) => {
     expect(checkOfficeSite(badPage, badRefusal, app).ok).toBe(false);
   });
+});
+
+describe('checkViewerResponse', () => {
+  const csp = "default-src 'none'; sandbox allow-scripts";
+  const headers = {
+    'content-security-policy': csp,
+    'referrer-policy': 'no-referrer',
+    'origin-agent-cluster': '?1',
+    'access-control-allow-origin': '*',
+    'x-content-type-options': 'nosniff',
+  };
+
+  it('accepts the expected status with every header', () => {
+    expect(checkViewerResponse('page', { status: 200, headers }, 200, csp).ok).toBe(true);
+  });
+
+  it.each(Object.keys(headers))('refuses a response without %s', (name) => {
+    const rest = Object.fromEntries(Object.entries(headers).filter(([key]) => key !== name));
+    const result = checkViewerResponse('page', { status: 404, headers: rest }, 404, csp);
+    expect(result.ok).toBe(false);
+    expect(result.detail).toContain(name);
+  });
+
+  it('refuses another status, another CSP, credentials and a server header', () => {
+    for (const extra of [
+      { 'content-security-policy': `${csp} allow-same-origin` },
+      { 'access-control-allow-credentials': 'true' },
+      { server: 'Caddy' },
+      { 'set-cookie': 'a=b' },
+    ]) {
+      const response = { status: 200, headers: { ...headers, ...extra } };
+      expect(checkViewerResponse('page', response, 200, csp).ok, JSON.stringify(extra)).toBe(false);
+    }
+    expect(checkViewerResponse('page', { status: 200, headers }, 404, csp).ok).toBe(false);
+  });
+});
+
+describe('checkNoRequestLog', () => {
+  const marker = 'sonde-journal';
+
+  it('accepts logs that name nothing of the request', () => {
+    expect(checkNoRequestLog('{"level":"info","msg":"serving"}', marker).ok).toBe(true);
+  });
+
+  it('rejects an access log line', () => {
+    const line = `{"logger":"http.log.access","request":{"uri":"/v/pdf.html?${marker}"}}`;
+    expect(checkNoRequestLog(line, marker).ok).toBe(false);
+  });
+});
+
+describe('checkCompressed', () => {
+  const plain = {
+    'content-security-policy': "default-src 'none'",
+    etag: '"abc"',
+    vary: 'Accept-Encoding',
+    'x-content-type-options': 'nosniff',
+  };
+  const gzipped = { ...plain, 'content-encoding': 'gzip', etag: 'W/"abc"' };
+
+  it('accepts a gzip answer that keeps the headers of the plain one', () => {
+    expect(checkCompressed('script', plain, gzipped).ok).toBe(true);
+  });
+
+  it.each([
+    ['no compression', { ...gzipped, 'content-encoding': undefined }],
+    ['zstd, too costly in memory for web', { ...gzipped, 'content-encoding': 'zstd' }],
+    ['no Vary', { ...gzipped, vary: undefined }],
+    ['no ETag', { ...gzipped, etag: undefined }],
+    ['another CSP', { ...gzipped, 'content-security-policy': "default-src 'self'" }],
+    ['a lost header', { ...gzipped, 'x-content-type-options': undefined }],
+  ])('rejects %s', (_, headers) => {
+    expect(checkCompressed('script', plain, headers).ok).toBe(false);
+  });
+});
+
+// zstd tient des fenêtres de plusieurs Mio par réponse : 48 demandes à la fois tuaient web à 64 Mio.
+describe('mainScript', () => {
+  it('takes the entry script whatever the names are: Caddy leaves a script under 512 bytes as it is', async () => {
+    const { mainScript } = await import('./checks.ts');
+    const files = [
+      '/srv/assets/aaa-1.js',
+      '/srv/assets/main-Ab_9-x.css',
+      '/srv/assets/main-Ab_9-x.js',
+    ];
+    expect(mainScript(files)).toBe('/assets/main-Ab_9-x.js');
+    expect(mainScript(['/srv/assets/aaa-1.js'])).toBeUndefined();
+  });
+});
+
+describe('compression of web', () => {
+  it.each(['web.Caddyfile', 'web-content.Caddyfile', 'web-office.Caddyfile'])(
+    'never offers zstd (%s)',
+    (file) => {
+      const text = readFileSync(
+        join(import.meta.dirname, '..', '..', 'infra', 'services', 'caddy', file),
+        'utf8',
+      );
+      const directives = [...text.matchAll(/^\s*encode\b.*$/gm)].map((m) => m[0].trim());
+      expect(directives).toEqual(file === 'web-office.Caddyfile' ? [] : ['encode gzip']);
+    },
+  );
 });

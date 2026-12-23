@@ -4,11 +4,14 @@
 !package.json
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
+# Lu par le build des pages de visionneuse.
+!THIRD-PARTY-NOTICES.md
 !apps
 !modules
 !packages
 !infra/services/caddy/web.Caddyfile
 !infra/services/caddy/web-office.Caddyfile
+!infra/services/caddy/web-content.Caddyfile
 !infra/services/office/allowlist.caddy
 !infra/docker/web-entrypoint.sh
 
@@ -28,3 +31,4 @@ packages/testing
 **/playwright-report
 **/.env
 **/.env.*
+**/dist-viewer

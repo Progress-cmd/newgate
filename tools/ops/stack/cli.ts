@@ -2,11 +2,23 @@
 // commit (empreintes, cosign), puis écrit la stack rendue. Rien n'est écrit si une vérification échoue.
 import { spawn } from 'node:child_process';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve as resolvePath } from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadInstance } from '../instance.ts';
 import { loadTemplates, renderStack } from './render.ts';
 import { type CommandRunner, verifyImages } from './verify.ts';
+
+const ROOT = resolvePath(import.meta.dirname, '..', '..', '..');
+
+/**
+ * Le rendu prend les images du commit demandé, mais les modèles et les étiquettes de la copie de travail :
+ * pour un autre commit, l'ancienne image peut refuser de démarrer. Averti, sans refus.
+ */
+async function workingCopyWarning(commit: string, runner: CommandRunner): Promise<string | null> {
+  const head = await runner('git', ['-C', ROOT, 'rev-parse', 'HEAD']);
+  if (head.code === 0 && head.stdout.trim() === commit) return null;
+  return `attention : le commit demandé n'est pas celui de la copie de travail. Les images viennent de ${commit}, mais les modèles et les étiquettes de cette copie : l'ancienne image peut refuser de démarrer. Pour un retour arrière, reprendre par git le rendu précédent dans le dossier de la stack.`;
+}
 
 export async function runStack(opts: {
   commit: string;
@@ -14,6 +26,7 @@ export async function runStack(opts: {
   out: string;
   runner: CommandRunner;
   today: string;
+  warn?: (message: string) => void;
 }): Promise<string[]> {
   const instance = loadInstance(opts.instanceFile);
   const digests = await verifyImages({ instance, commit: opts.commit, runner: opts.runner });
@@ -29,6 +42,9 @@ export async function runStack(opts: {
     writeFileSync(path, content);
     chmodSync(path, name.endsWith('.sh') ? 0o755 : 0o644);
   }
+  const warning = await workingCopyWarning(opts.commit, opts.runner);
+  // Après le rendu, pour que l'avertissement ne se perde pas avant la fin des vérifications.
+  if (warning !== null) (opts.warn ?? console.warn)(warning);
   return Object.keys(files);
 }
 

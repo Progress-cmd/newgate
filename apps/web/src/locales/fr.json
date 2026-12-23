@@ -110,7 +110,8 @@
     "file-infected": "L'antivirus a trouvé une menace dans ce fichier : il ne peut être ni ouvert ni téléchargé. En cas d'erreur, contactez votre administrateur.",
     "file-unscannable": "L'antivirus n'a pas pu analyser ce fichier (archive protégée par un mot de passe, trop complexe ou trop volumineuse). Il ne s'ouvre pas dans l'éditeur ; la personne qui l'a déposé peut le libérer pour le télécharger.",
     "scan-pending": "Ce fichier est en cours d'analyse par l'antivirus. Réessayez dans quelques instants.",
-    "not-releasable": "Ce fichier n'a rien à libérer : son état d'analyse a changé. Actualisez la liste, puis réessayez."
+    "not-releasable": "Ce fichier n'a rien à libérer : son état d'analyse a changé. Actualisez la liste, puis réessayez.",
+    "preview-unavailable": "L'aperçu n'est pas disponible pour ce fichier."
   },
   "drive": {
     "title": "Fichiers",
@@ -335,6 +336,41 @@
       "offlineWait": "Reconnectez-vous pour continuer.",
       "releaseAt": "Libérer pour moi la version du {{date}}",
       "versionOf": "version du {{date}}"
+    },
+    "viewer": {
+      "open": "Aperçu",
+      "previous": "Précédent",
+      "next": "Suivant",
+      "close": "Fermer",
+      "position": "{{index}} sur {{total}}",
+      "positionMore": "{{index}} sur {{total}} ou plus",
+      "opening": "Ouverture de l'aperçu…",
+      "first": "Premier fichier",
+      "last": "Dernier fichier",
+      "shown": "{{name}}, {{position}}",
+      "slow": "L'aperçu met du temps à répondre. Vous pouvez attendre, réessayer ou télécharger le fichier.",
+      "failed": "Impossible d'afficher ce fichier.",
+      "expired": "L'aperçu a expiré.",
+      "retry": "Réessayer",
+      "offline": "Vous êtes hors ligne. L'aperçu s'ouvrira au retour de la connexion.",
+      "offlineKnown": "Vous êtes hors ligne.",
+      "offlineShown": "Vous êtes hors ligne : une partie du fichier peut manquer.",
+      "partial": "Une partie du fichier peut manquer.",
+      "gone": "Ce fichier n'existe plus ou vous n'y avez plus accès.",
+      "closedNavigation": "L'aperçu a été fermé, car la page tentait d'en ouvrir une autre.",
+      "scanDone": "Analyse terminée, aucune menace.",
+      "refusal": {
+        "formatTitle": "Aperçu non disponible pour ce format",
+        "formatText": "Téléchargez le fichier pour l'ouvrir sur votre appareil.",
+        "tooLargeTitle": "Trop volumineux pour l'aperçu",
+        "tooLargeText": "Images : {{image}} et {{pixels}} mégapixels au plus. PDF : {{pdf}} au plus.",
+        "unavailableTitle": "Aperçu non disponible",
+        "disabledText": "L'aperçu n'est pas activé.",
+        "pendingTitle": "Analyse en cours",
+        "pendingText": "L'aperçu s'affichera quand l'analyse sera terminée.",
+        "infectedTitle": "Menace détectée",
+        "releasedText": "Un fichier libéré ne s'affiche pas et ne se partage pas."
+      }
     }
   },
   "boot": {

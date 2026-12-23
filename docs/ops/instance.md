@@ -1,6 +1,6 @@
 # Mise en service d'une instance personnelle
 
-> Phase 1.2 (D-49 à D-55). Instance derrière un Traefik existant (profil `traefik`), au modèle `/srv/stacks`. Phase 2.1 : Stalwart (agenda, contacts, CalDAV et CardDAV, D-63, D-66). Les valeurs propres au serveur (domaine, adresses, chemins) ne vont **jamais** dans le dépôt : elles sont dans `instance.yaml`, gardé hors du dépôt public. Phase 2.2 : mail à domicile (D-82). Phase 2.3 : éditeur Office (D-84 à D-87, section 7). Retour sur la phase 1 : antivirus (D-88 à D-96, section 8). Mise à jour : 2026-12-22.
+> Phase 1.2 (D-49 à D-55). Instance derrière un Traefik existant (profil `traefik`), au modèle `/srv/stacks`. Phase 2.1 : Stalwart (agenda, contacts, CalDAV et CardDAV, D-63, D-66). Les valeurs propres au serveur (domaine, adresses, chemins) ne vont **jamais** dans le dépôt : elles sont dans `instance.yaml`, gardé hors du dépôt public. Phase 2.2 : mail à domicile (D-82). Phase 2.3 : éditeur Office (D-84 à D-87, section 7). Retour sur la phase 1 : antivirus (D-88 à D-96, section 8) et visionneuse d'images et de PDF (D-94, D-95, section 10). Mise à jour : 2026-12-23.
 
 Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<auth>` = `newgate-auth.<domaine>`, `<dav>` = `newgate-dav.<domaine>`, `<commit>` (commit de `main` dont les images sont publiées), `<secrets>` (dossier des secrets, `paths.secretsDir` de `instance.yaml`, par exemple `/srv/secrets`).
 
@@ -8,14 +8,14 @@ Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<au
 
 1. **Hôte.** `free -h` : il faut la mémoire au repos de la stack (environ 1,35 Go dont 40 à 70 Mio pour Stalwart, mesurée par la répétition en CI, résumé de la tâche `restore`) plus 800 Mo de marge. Avec l'antivirus (section 8), ajouter la mémoire de `clamd` (plafond de 1 536 Mio, 941 Mio mesurés au repos avec les vraies signatures) : `deploy.sh` refuse de démarrer sous ce plafond plus 512 Mio disponibles. Un Pi 5 de 4 Go ne suffit pas avec le reste du serveur. Hôte arm64 : faire d'abord les images multi-architecture (D-54).
 2. **Traefik** (stack `traefik` du serveur), puis commit dans `/srv/stacks` :
-   - version 3.1 ou plus récente (`docker exec traefik traefik version`) : le routeur de l'API coupe son journal d'accès par `observability.accessLogs`, parce que l'URL d'un téléchargement porte un ticket (D-46) ;
+   - version 3.3 ou plus récente (`docker exec traefik traefik version`) : le routeur de l'API coupe son journal d'accès par `observability.accessLogs`, parce que l'URL d'un téléchargement porte un ticket (D-46), et ce réglage par routeur date de la 3.3.0 (la répétition utilise la 3.8.1) ;
    - entrée `private` : `transport.respondingTimeouts.readTimeout` à `0` ou à plusieurs heures (les gros envois sont limités par `core`, pas par Traefik, D-51) ;
    - option TLS `tls13` dans la configuration de fichiers : `minVersion: VersionTLS13` ; elle est désignée `tls13@file` dans `instance.yaml` ;
    - réseau dédié à NewGate (D-71), **interne**, créé une fois : `sudo docker network create --internal --subnet 10.213.78.0/24 --ip-range 10.213.78.128/25 newgate-proxy` (sous-réseau libre sur le serveur, `ip -4 route`). Il ne relie que Traefik et les services exposés de NewGate (`web`, `core`, Keycloak, Stalwart) : les autres stacks restent sur le réseau partagé du serveur (ex. `edge`) et ne joignent NewGate qu'en passant par Traefik. Interne, il ne donne aucune sortie Internet aux services de NewGate (Traefik garde la sienne par son autre réseau ; avec Docker 28 ou plus, `gw_priority: 1` sur ce réseau-là la rend explicite). `--ip-range` réserve la moitié basse aux adresses fixes : un service de NewGate démarré avant Traefik (redémarrage de l'hôte) ne prend jamais son adresse ;
    - dans la stack Traefik : déclarer `newgate-proxy` en réseau externe (`networks: newgate-proxy: {external: true}`) et y attacher Traefik avec une **adresse fixe** hors de `--ip-range` (`ipv4_address: 10.213.78.2`), en plus de ses réseaux actuels, sans changer `providers.docker.network` : les routeurs de NewGate désignent leur réseau par `traefik.docker.network`. Cette adresse en `/32` est `trustedProxies` dans `instance.yaml` (seule forme acceptée) : `web`, voisin sur ce réseau, n'est pas cru quand il pose `X-Forwarded-For` ;
    - ordre : créer le réseau, recréer Traefik (courte coupure des autres stacks), commit de `/srv/stacks`, puis `deploy.sh`. Jamais de `docker network connect` à la main : non versionné, perdu à la recréation, et refusé par `deploy.sh`, qui arrête la stack si un conteneur d'une autre stack est sur le réseau, si l'adresse de Traefik manque ou si un service de NewGate la porte ;
    - l'hôte et les conteneurs en réseau hôte (agent Netbird) joignent encore les services par leur adresse sur `newgate-proxy` sans passer par Traefik : c'est root, accepté.
-3. **DNS** (avec la section `mail` de `instance.yaml`, ajouter `newgate-content` pour l'affichage des messages, D-77) : CNAME `newgate`, `newgate-auth` et `newgate-dav` vers le nom Netbird du serveur, couverts par le certificat générique du domaine.
+3. **DNS privé** : CNAME `newgate`, `newgate-auth` et `newgate-dav` vers le nom Netbird du serveur, couverts par le certificat générique du domaine. Avec `hosts.content` dans `instance.yaml` (exigé avec le mail, D-77 ; nécessaire aux aperçus, D-94), ajouter de même `newgate-content` : le nom doit être dans le DNS privé **et** couvert par le certificat de Traefik.
 
 ### Avec le mail (D-82)
 
@@ -224,6 +224,8 @@ La répétition de la CI (résumé de la tâche `restore`) liste aussi `clamd` e
 
 **`NEWGATE_SCAN_TEST_SIGNATURES=1` désactive les contrôles de noms et d'âge des signatures** : `scan-host.sh` la lit (`deploy.sh` l'appelle et la lui transmet). Réservée à la répétition de restauration : ne jamais la poser sur une instance (ni dans l'environnement du service, ni dans un `.env`).
 
+**Changement d'un fichier de configuration** (`clamd.conf`, `canary.sh`, `freshclam.conf`, la configuration de Stalwart, et avec le mail `unbound.conf` et `wal-archive.sh`) : `deploy.sh` recrée le service qui le monte, grâce à l'étiquette `newgate.config-sha256` du rendu. Le royaume Keycloak fait exception : il n'est lu qu'à sa première importation.
+
 ### Sonde « push » à créer dans Uptime Kuma
 
 Sans elle, rien ne prévient d'une panne de l'antivirus (le journal de la minuterie le dit, personne ne le lit).
@@ -277,6 +279,62 @@ Sans redémarrage. Les sessions ouvertes gardent leurs anciennes durées : se re
 
 **Appareil perdu ou volé** : la personne ferme ses sessions depuis `https://<auth>/realms/newgate/account/` (activité des appareils) et change son mot de passe. À défaut, dans le même conteneur ponctuel, `$KC create "users/<id Keycloak>/logout" -r newgate` ferme toutes ses sessions. L'accès cesse en 5 minutes au plus (durée du jeton d'accès). Les mots de passe d'application (mail, agenda) sont à part : les révoquer dans NewGate, page Synchronisation.
 
+## 10. Visionneuse d'images et de PDF (D-94, D-95)
+
+Les images et les PDF sains se consultent dans Fichiers sans être téléchargés. Facultatif : elle existe dès que `instance.yaml` a `hosts.content` (avec le mail, il y est déjà). Notation : `<content>` = `newgate-content.<domaine>`, distinct des autres hôtes.
+
+Deux routes sur cet hôte : `/v/` → `web`, port 8082 (page et pdf.js) ; `/d` → `core` (les octets, sur présentation d'un ticket de 10 minutes dans l'en-tête `Authorization`, jamais dans l'adresse). Ni journal d'accès ni trace ; limites par adresse dans le `README.md` de la stack, section Aperçus. La répétition de restauration joue tout cela à travers un vrai Traefik : octets, refus, routes, en-têtes, débit, journaux.
+
+### Mettre en service
+
+1. **DNS privé et certificat** : `<content>` comme les autres noms (section 1). Jamais d'enregistrement public.
+2. **Traefik** : 3.3 ou plus récent (section 1).
+3. `instance.yaml` : `hosts.content`, s'il n'y est pas. Rendu (section 2), copie vers `/srv/stacks/newgate`, sauvegarde du serveur, `sudo ./deploy.sh`. Avec l’éditeur Office, avant ce `deploy.sh` : faire fermer les documents et attendre une minute (section 7), sinon un enregistrement en cours échoue et le fichier peut rester en lecture seule jusqu’à 30 minutes.
+4. **Vérifier `clamd`** : la version qui apporte la visionneuse ajoute `ScanImageFuzzyHash no` à `clamd.conf` (un PNG géant de quelques dizaines de Kio faisait sinon tuer `clamd` faute de mémoire, donc l'antivirus de tous). `deploy.sh` le recrée ; les analyses attendent une trentaine de secondes.
+
+   ```sh
+   sudo docker compose exec clamd grep ScanImageFuzzyHash /etc/clamav/clamd.conf   # « ScanImageFuzzyHash no »
+   ```
+5. Contrôles, depuis le réseau privé :
+   - `curl -s -o /dev/null -w '%{http_code}' -X OPTIONS https://<content>/d` répond `204` : la route atteint `core` (un `GET` sans ticket répond 404, comme une adresse sans route, et ne prouve rien) ;
+   - `curl -sI https://<content>/v/pdf.html | grep -i '^content-security-policy:' | grep -o 'sandbox allow-scripts[^;]*'` affiche la directive `sandbox` (sans elle, rien ne s'affiche) ;
+   - `curl -s -o /dev/null -w '%{http_code}'` sur `https://<content>/` et sur `https://<app>/v/pdf.html` répond `404` ;
+   - dans Fichiers, ouvrir un PDF et une photo, sur ordinateur et sur téléphone (`docs/compat/visionneuse.md`).
+6. Commit de `/srv/stacks`.
+
+### Retour arrière des aperçus
+
+Reprendre par git, dans `/srv/stacks/newgate`, les fichiers du rendu précédent (chaque rendu déployé doit y avoir été commité). Avec l’éditeur Office, faire d’abord fermer les documents et attendre une minute (section 7) : sinon un enregistrement en cours échoue et le fichier peut rester en lecture seule jusqu’à 30 minutes. `deploy.sh` ne demande ce commit qu'après un succès : après un déploiement raté, le rendu en place n'est pas commité, et la première ligne du journal git est déjà le précédent. Regarder d'abord :
+
+```sh
+git status --short -- .
+```
+
+S'il affiche des changements, commiter ce rendu raté, et lui seul (les autres stacks du dépôt n'y entrent pas) :
+
+```sh
+git add -A -- . && git commit -m "newgate : rendu raté" -- .
+```
+
+Puis, dans les deux cas, prendre la ligne la plus récente dont le commit NewGate diffère de celui qu’on quitte, jamais une ligne « rendu raté » (pour annuler un simple réglage, même commit NewGate : la dernière ligne d’avant ce réglage) :
+
+```sh
+head -1 compose.yaml   # le commit NewGate qu'on quitte
+git log --oneline -- .
+git show <commit>:./compose.yaml | head -1   # le commit NewGate de ce rendu : bien celui qu'on veut ?
+git restore --source=<commit> --staged --worktree -- .
+git commit -m "newgate : retour au rendu précédent" -- .
+sudo ./deploy.sh
+```
+
+Ne pas refaire le rendu avec un outil plus récent : `pnpm ops:stack` prend les images du commit demandé, mais les modèles et les étiquettes de la copie de travail, et l'ancienne image `web` peut alors refuser de démarrer, interface comprise. `instance.yaml`, s'il est dans ce dossier, revient à sa version d'alors.
+
+Les fichiers et leurs statuts restent intacts. La migration des aperçus (`0008_previews.sql`) ne fait qu'ajouter et l'ancienne version l'ignore : aucune sauvegarde à restaurer pour elle. Cette exception vaut pour elle seule ; si la mise à jour a appliqué d'autres migrations, la section Mise à jour et retour arrière s'applique.
+
+Revenir avant la visionneuse retire aussi `ScanImageFuzzyHash no` de `clamd.conf` : une grande image peut de nouveau arrêter l’antivirus. Revenir vite à une version corrigée.
+
+Sans mail, on peut aussi couper les seuls aperçus sans changer de version : retirer `hosts.content` d'`instance.yaml`, refaire le rendu depuis une copie de travail placée sur le commit déployé, puis `sudo ./deploy.sh`.
+
 ## Envoi de mail : plafonds et suspension (D-78)
 
 - Plafonds par utilisateur, tirés des droits d'usage du tenant : `mailSendPerDay` (destinataires par jour) et `mailMaxMessageMb`. `deploy.sh` les pose avec les adresses. Un changement d'offre ou de dérogation vaut donc **au déploiement suivant** ; d'ici là, un compte ouvert depuis le dernier déploiement a les plafonds les plus bas.
@@ -287,5 +345,7 @@ Sans redémarrage. Les sessions ouvertes gardent leurs anciennes durées : se re
 ## Mise à jour et retour arrière
 
 README de la stack : nouveau rendu pour le nouveau commit, sauvegarde juste avant, `sudo ./deploy.sh`. Les migrations ne reviennent pas en arrière : après une migration, le retour arrière passe par la restauration.
+
+**Première mise à jour avec les étiquettes `newgate.config-sha256`** (arrivées avec la visionneuse) : `deploy.sh` recrée une fois `clamd`, `freshclam` et Stalwart, et avec le mail `unbound` et **Postgres** (coupure de quelques dizaines de secondes de toute l'application).
 
 **Première mise à jour après la phase 2.3** : les journaux Docker de chaque service sont désormais bornés (`json-file`, 3 fichiers de 10 Mo). Ce changement touche tous les services : le premier `deploy.sh` après cette version **recrée tous les conteneurs**, Postgres, Keycloak et Stalwart compris, et non les seuls dont l'image change. Coupure de quelques minutes à prévoir, documents fermés avant (section 7) ; les anciens journaux des conteneurs disparaissent avec eux.

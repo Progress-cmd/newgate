@@ -77,6 +77,8 @@ describe('instance configuration', () => {
     // SeaweedFS (maître, volumes, filer et S3 dans un processus) dépasse 256 Mio sous charge : la
     // répétition de restauration l'a vu redémarrer.
     expect(DEFAULT_MEMORY.seaweedfs).toBe('512m');
+    // Assez pour 128 demandes compressées à la fois (mesuré) ; 64m ne tenait pas 48.
+    expect(DEFAULT_MEMORY.web).toBe('128m');
   });
 
   it('refuses a secret-looking key and names it without its value', () => {

@@ -1,6 +1,7 @@
 // Rendu de la stack d'une instance (D-53), au modèle /srv/stacks : compose.yaml, README.md,
 // deploy.sh, secrets.sh et le realm Keycloak. Fonction pure : aucune lecture de secret, aucun accès
 // réseau ; les empreintes des images NewGate viennent de verify.ts, déjà vérifiées par cosign.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stringify } from 'yaml';
@@ -60,11 +61,9 @@ export const STACK_MODULES = [
 export const stackModules = (instance: Instance): readonly string[] =>
   instance.mail === undefined ? STACK_MODULES : [...STACK_MODULES, 'email'];
 
-/** Origine des messages et des pièces jointes (D-77), ou null sur une instance sans mail. */
+/** Origine de contenu : aperçus (D-94) et, avec le mail, messages (D-77) ; null sans `hosts.content`. */
 export const contentOrigin = (instance: Instance): string | null =>
-  instance.mail === undefined || instance.hosts.content === undefined
-    ? null
-    : `https://${instance.hosts.content}`;
+  instance.hosts.content === undefined ? null : `https://${instance.hosts.content}`;
 
 /** Origine publique de l'éditeur Office (D-85), ou null sur une instance sans éditeur. */
 export const officeOrigin = (instance: Instance): string | null =>
@@ -90,6 +89,8 @@ export interface Templates {
   readmeMail: string;
   /** Partie du README propre à l'éditeur Office (D-85). */
   readmeOffice: string;
+  /** Partie du README propre aux aperçus (D-94). */
+  readmeViewer: string;
   realm: string;
   unbound: string;
   mailFirewall: string;
@@ -112,6 +113,7 @@ export function loadTemplates(): Templates {
     readme: read('infra', 'stack', 'README.md.tmpl'),
     readmeMail: read('infra', 'stack', 'README.mail.md.tmpl'),
     readmeOffice: read('infra', 'stack', 'README.office.md.tmpl'),
+    readmeViewer: read('infra', 'stack', 'README.viewer.md.tmpl'),
     realm: read('infra', 'services', 'keycloak', 'realm-prod.json'),
     unbound: read('infra', 'stack', 'unbound.conf'),
     mailFirewall: read('infra', 'stack', 'mail-firewall.nft'),
@@ -505,10 +507,15 @@ function composeOf(instance: Instance, release: Release) {
           NEWGATE_OIDC_CLIENT_ID: 'newgate-web',
           NEWGATE_SOURCE_URL: instance.sourceUrl,
           ...(content === null ? {} : { NEWGATE_CONTENT_ORIGIN: content }),
+          // « Mail » dans l'interface : l'origine de contenu seule ne le dit pas (visionneuse).
+          ...(mail ? { NEWGATE_WEBMAIL: 'true' } : {}),
+          // Seule origine admise à encadrer les pages de visionneuse (D-95) et l'éditeur (D-85).
+          ...(content === null && office === null
+            ? {}
+            : { NEWGATE_APP_ORIGIN: `https://${instance.hosts.app}` }),
           ...(office === null
             ? {}
             : {
-                NEWGATE_APP_ORIGIN: `https://${instance.hosts.app}`,
                 NEWGATE_OFFICE_ORIGIN: office,
                 NEWGATE_OFFICE_UPSTREAM: COLLABORA_ADDRESS,
               }),
@@ -662,10 +669,48 @@ function composeOf(instance: Instance, release: Release) {
   };
 }
 
+/** Fichiers montés qu'un service ne lit qu'à sa première mise en service : le recréer n'y changerait rien. */
+const NOT_REREAD: readonly string[] = ['realm-newgate.json'];
+
+/**
+ * Compose ne recrée pas un conteneur quand seul le contenu d'un fichier monté change : l'empreinte des fichiers
+ * rendus qu'un service monte en fait partie, en étiquette.
+ */
+function fingerprinted(service: object, files: Readonly<Record<string, string>>): object {
+  const { volumes, labels } = service as { volumes?: unknown[]; labels?: object };
+  const mounted = (volumes ?? []).flatMap((volume) => {
+    const name = typeof volume === 'string' ? /^\.\/([^:]+):/.exec(volume)?.[1] : undefined;
+    return name === undefined || NOT_REREAD.includes(name) ? [] : [name];
+  });
+  if (mounted.length === 0) return service;
+  const hash = createHash('sha256');
+  for (const name of mounted) {
+    const content = files[name];
+    if (content === undefined) throw new Error(`fichier monté non rendu : ${name}`);
+    hash.update(`${name}\0${content}\0`);
+  }
+  return {
+    ...service,
+    labels: { ...labels, 'newgate.config-sha256': hash.digest('hex') },
+  };
+}
+
 /** compose.yaml, avec la date de figement en commentaire de chaque image. */
-function renderCompose(instance: Instance, release: Release, date: string): string {
+function renderCompose(
+  instance: Instance,
+  release: Release,
+  date: string,
+  files: Readonly<Record<string, string>>,
+): string {
   const header = `# Stack NewGate, rendue par pnpm ops:stack pour le commit ${release.commit}.\n# Ne pas modifier à la main : refaire le rendu. Voir README.md.\n`;
-  const body = stringify(composeOf(instance, release), { lineWidth: 0 });
+  const compose = composeOf(instance, release);
+  const services = Object.fromEntries(
+    Object.entries(compose.services).map(([name, service]) => [
+      name,
+      fingerprinted(service, files),
+    ]),
+  );
+  const body = stringify({ ...compose, services }, { lineWidth: 0 });
   return (
     header +
     body
@@ -695,12 +740,21 @@ function renderReadme(
     contentRow:
       content === null
         ? ''
-        : `\n| \`${content}\` | messages et pièces jointes du webmail (\`/m/\` et \`/a/\` → \`core\`), isolés de l’interface |`,
+        : `\n| \`${content}\` | aperçus des images et des PDF (\`/v/\` → \`web\`, \`/d\` → \`core\`)${
+            instance.mail === undefined
+              ? ''
+              : ' ; messages et pièces jointes du webmail (`/m/` et `/a/` → `core`)'
+          } ; isolé de l’interface, 404 sur tout autre chemin |`,
     officeRow:
       office === null
         ? ''
         : `\n| \`${office}\` | éditeur Office : chemins en liste blanche (\`web\` → Collabora) et \`/health\` |`,
     office: instance.hosts.office ?? '',
+    officeClose:
+      office === null
+        ? ''
+        : ' Avec l’éditeur Office, faire d’abord fermer les documents et attendre une minute : `deploy.sh` recrée des services.',
+    content: instance.hosts.content ?? '',
     date,
     commit: release.commit,
     app: instance.hosts.app,
@@ -729,9 +783,11 @@ function renderReadme(
   };
   const mailSection = instance.mail ? `${templates.readmeMail.trim()}\n\n` : '';
   const officeSection = instance.hosts.office ? `${templates.readmeOffice.trim()}\n\n` : '';
+  const viewerSection = content === null ? '' : `${templates.readmeViewer.trim()}\n\n`;
   const template = templates.readme
     .replace('{{mailSection}}', () => mailSection)
-    .replace('{{officeSection}}', () => officeSection);
+    .replace('{{officeSection}}', () => officeSection)
+    .replace('{{viewerSection}}', () => viewerSection);
   return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) => values[key] ?? match);
 }
 
@@ -788,9 +844,8 @@ export function renderStack(
   date: string,
   templates: Templates,
 ): Record<StackFile, string> & Partial<Record<MailStackFile, string>> {
-  return {
+  const rendered = {
     ...(instance.mail ? mailFiles(instance, release, templates) : {}),
-    'compose.yaml': renderCompose(instance, release, date),
     'README.md': renderReadme(instance, release, date, templates),
     'deploy.sh': templates.deploy
       .replaceAll('__NEWGATE_COMMIT__', release.commit)
@@ -828,4 +883,5 @@ export function renderStack(
       .replaceAll('__NEWGATE_SECRETS_DIR__', instance.paths.secretsDir),
     'scan-firewall.nft': renderScanFirewall(instance, templates.scanFirewall),
   };
+  return { ...rendered, 'compose.yaml': renderCompose(instance, release, date, rendered) };
 }

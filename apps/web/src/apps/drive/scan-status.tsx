@@ -110,7 +110,16 @@ export function scanPresentation(scan: ScanInfo | null): ScanPresentation {
 }
 
 /** Mention d'un état : texte toujours visible, signature en texte brut isolé de la direction du texte. */
-export function ScanMention({ scan, className }: { scan: ScanInfo | null; className?: string }) {
+export function ScanMention({
+  scan,
+  className,
+  signatureOnly = false,
+}: {
+  scan: ScanInfo | null;
+  className?: string;
+  /** Sous un titre qui dit déjà « Menace détectée » : la signature, sans le répéter. */
+  signatureOnly?: boolean;
+}) {
   const { t } = useTranslation();
   const mention = scanPresentation(scan).mention;
   if (mention === null) return null;
@@ -120,6 +129,9 @@ export function ScanMention({ scan, className }: { scan: ScanInfo | null; classN
       : mention.released === 'admin'
         ? t('drive.scan.releasedByAdmin')
         : null;
+  // Sans signature, il ne reste à dire que la libération, quand il y en a une.
+  const unnamed = signatureOnly && mention.signature === undefined;
+  if (unnamed && note === null) return null;
   return (
     <StatusBadge
       tone={mention.tone}
@@ -128,15 +140,17 @@ export function ScanMention({ scan, className }: { scan: ScanInfo | null; classN
     >
       {mention.label === 'infected' ? (
         <>
-          {t('drive.scan.infectedLead')}{' '}
+          {!signatureOnly && `${t('drive.scan.infectedLead')} `}
           <bdi dir="ltr" className="[overflow-wrap:anywhere]">
             {mention.signature}
           </bdi>
         </>
+      ) : unnamed ? (
+        note
       ) : (
         t(`drive.scan.${mention.label}`)
       )}
-      {note !== null && ` · ${note}`}
+      {!unnamed && note !== null && ` · ${note}`}
     </StatusBadge>
   );
 }

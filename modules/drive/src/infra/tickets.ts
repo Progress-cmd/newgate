@@ -1,15 +1,25 @@
-// Requêtes des tickets de téléchargement (D-46). Toujours dans une transaction withTenant.
+// Requêtes des tickets de téléchargement (D-46) et d'aperçu (D-94). Toujours dans une transaction withTenant.
 import type { TenantDb, TenantId } from '@newgate/platform';
 import { sql } from 'drizzle-orm';
+
+/** Un ticket ne sert qu'à l'usage pour lequel il a été émis. */
+export type TicketPurpose = 'download' | 'preview';
 
 export async function insertTicket(
   tx: TenantDb,
   tenantId: TenantId,
-  t: { hash: Buffer; userId: string; nodeId: string; blobId: string; ttlSeconds: number },
+  t: {
+    hash: Buffer;
+    userId: string;
+    nodeId: string;
+    blobId: string;
+    ttlSeconds: number;
+    purpose: TicketPurpose;
+  },
 ): Promise<Date> {
   const result = await tx.execute<{ expiresAt: string | Date }>(sql`
-    insert into drive.download_tickets (tenant_id, ticket_hash, user_id, node_id, blob_id, expires_at)
-    values (${tenantId}, ${t.hash}, ${t.userId}, ${t.nodeId}, ${t.blobId},
+    insert into drive.download_tickets (tenant_id, ticket_hash, user_id, node_id, blob_id, purpose, expires_at)
+    values (${tenantId}, ${t.hash}, ${t.userId}, ${t.nodeId}, ${t.blobId}, ${t.purpose},
             now() + make_interval(secs => ${t.ttlSeconds}))
     returning expires_at as "expiresAt"`);
   const at = result.rows[0]?.expiresAt;
@@ -17,15 +27,16 @@ export async function insertTicket(
   return at instanceof Date ? at : new Date(at);
 }
 
-/** Compte une requête sur un ticket valide ; null s'il est inconnu, expiré ou épuisé. */
+/** Compte une requête sur un ticket valide de cet usage ; null s'il est inconnu, d'un autre usage, expiré ou épuisé. */
 export async function useTicket(
   tx: TenantDb,
   hash: Buffer,
   maxUses: number,
+  purpose: TicketPurpose,
 ): Promise<{ userId: string; nodeId: string; blobId: string } | null> {
   const result = await tx.execute<{ userId: string; nodeId: string; blobId: string }>(sql`
     update drive.download_tickets set uses = uses + 1
-     where ticket_hash = ${hash} and expires_at > now() and uses < ${maxUses}
+     where ticket_hash = ${hash} and purpose = ${purpose} and expires_at > now() and uses < ${maxUses}
     returning user_id as "userId", node_id as "nodeId", blob_id as "blobId"`);
   return result.rows[0] ?? null;
 }

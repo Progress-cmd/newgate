@@ -238,6 +238,23 @@ describe('announceTransitions', () => {
 });
 
 describe('ScanMention', () => {
+  // Sous le titre « Menace détectée » (visionneuse) : la signature seule, et la libération quand il y en a une.
+  it.each([
+    ['nothing without a signature nor a release', null, false, ''],
+    ['the release even without a signature', null, true, fr.drive.scan.releasedByAdmin],
+    ['the signature alone', 'Win.Test.X', false, 'Win.Test.X'],
+    ['both', 'Win.Test.X', true, `Win.Test.X · ${fr.drive.scan.releasedByAdmin}`],
+  ])('signatureOnly shows %s', async (_case, signature, released, text) => {
+    const i18n = createI18n({ storage: memoryStorage(), navigatorLanguages: ['fr'] });
+    const { I18nextProvider } = await import('react-i18next');
+    const { container } = render(
+      <I18nextProvider i18n={i18n}>
+        <ScanMention scan={scan({ status: 'infected', signature, released })} signatureOnly />
+      </I18nextProvider>,
+    );
+    expect(container.textContent).toBe(text);
+  });
+
   it('shows the signature as plain text, never as markup', async () => {
     const hostile = '<img src=x onerror=alert(1)>';
     const i18n = createI18n({ storage: memoryStorage(), navigatorLanguages: ['fr'] });

@@ -35,6 +35,13 @@ export function withOffice(
   return { ...raw, hosts: { ...(raw.hosts as object), office: 'newgate-office.example.org' } };
 }
 
+/** Une instance (l'exemple par défaut) avec l'origine de contenu : `hosts.content` (D-94). */
+export function withContent(
+  raw: Record<string, unknown> = exampleInstance(),
+): Record<string, unknown> {
+  return { ...raw, hosts: { ...(raw.hosts as object), content: 'newgate-content.example.org' } };
+}
+
 export function exampleInstance(): Record<string, unknown> {
   return parse(readFileSync(EXAMPLE_FILE, 'utf8')) as Record<string, unknown>;
 }

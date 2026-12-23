@@ -3,6 +3,8 @@ import {
   createTransferGate,
   DEFAULT_DRIVE_LIMITS,
   type DriveLimits,
+  PREVIEW_CORS_HEADERS,
+  PREVIEW_PATH,
   redactDownloadTicket,
   type WopiLimits,
 } from '@newgate/module-drive';
@@ -76,6 +78,9 @@ export async function buildCoreApp(opts: {
     reply.header('x-request-id', request.id);
     // Les réponses de l'API contiennent des données personnelles : jamais en cache.
     if (request.url.startsWith('/api/')) reply.header('cache-control', 'no-store');
+    // Posés ici, avant le limiteur par adresse : sans eux, son 429 à `GET /d` (D-94) serait pour la page de
+    // visionneuse une erreur réseau, sans statut ni `Retry-After`.
+    if (request.url.split('?', 1)[0] === PREVIEW_PATH) reply.headers(PREVIEW_CORS_HEADERS);
   });
 
   // Par IP, sur toutes les requêtes (avant l'authentification), sauf les sondes de santé.
@@ -123,7 +128,7 @@ export async function buildCoreApp(opts: {
     { prefix: '/api/v1' },
   );
 
-  registerContentRoutes(app, opts.modules);
+  registerContentRoutes(app, opts.modules, transfers, limits.drive);
   registerOfficeRoutes(app, opts.modules, transfers, limits.wopi);
 
   const probe = { config: { rateLimit: false }, schema: { hide: true } } as const;

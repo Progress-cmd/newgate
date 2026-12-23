@@ -1,8 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { E2E_PARTS, OFFICE_PARTS } from '../../apps/web/e2e/parts.ts';
 import { ROOT } from '../devstack/dev-env.ts';
 import { checkWorkflow } from './workflows.ts';
 
@@ -220,28 +221,69 @@ describe('repository workflows', () => {
     expect(doc.jobs.publish?.needs).toContain('mail');
   });
 
-  it('runs the WOPI validator and the real editor on every PR, and publishes only after them', () => {
-    const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
-      jobs: Record<
-        string,
-        {
-          if?: string;
-          needs?: string[];
-          permissions?: Record<string, string>;
-          'timeout-minutes'?: number;
-          steps: { run?: string; 'timeout-minutes'?: number }[];
-        }
-      >;
-    };
-    const office = doc.jobs.office;
-    expect(office?.if).toBeUndefined();
-    expect(office?.permissions).toEqual({ contents: 'read' });
-    // Validateur, image de Collabora, pile et trois navigateurs : 45 minutes, étape E2E comprise.
-    expect(office?.['timeout-minutes']).toBe(45);
-    const runs = (office?.steps ?? []).map((step) => step.run).filter(Boolean);
-    expect(runs).toEqual([
+  interface PartedJob {
+    name?: string;
+    if?: string;
+    needs?: string[];
+    permissions?: Record<string, string>;
+    'timeout-minutes'?: number;
+    strategy?: { 'fail-fast'?: boolean; matrix?: { part?: string[] } };
+    steps: { run?: string; env?: Record<string, string>; 'timeout-minutes'?: number }[];
+  }
+  const jobs = () =>
+    (parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as { jobs: Record<string, PartedJob> }).jobs;
+  const runsOf = (job: PartedJob | undefined) =>
+    (job?.steps ?? []).map((step) => step.run).filter(Boolean);
+
+  it.each([
+    ['e2e', ['e2e-part'], 'e2e-part', 'pnpm e2e', E2E_PARTS],
+    ['office', ['wopi', 'office-part'], 'office-part', 'pnpm e2e:office', OFFICE_PARTS],
+  ] as const)(
+    'runs %s in parallel parts, and the required job fails unless all of them pass',
+    (required, needs, parted, script, parts) => {
+      const all = jobs();
+      const gate = all[required];
+      expect(gate?.name).toBe(required);
+      expect(gate?.needs).toEqual(needs);
+      // Sans `always()`, un morceau en échec ferait sauter la tâche, et GitHub compte « sauté » comme réussi.
+      expect(gate?.if).toBe('always()');
+      const check = gate?.steps.find((step) => step.run === 'bash tools/ci/all-passed.sh');
+      expect(check?.env).toEqual({ RESULTS: "${{ join(needs.*.result, ' ') }}" });
+      expect(all.publish?.needs).toContain(required);
+
+      const part = all[parted];
+      expect(part?.if).toBeUndefined();
+      expect(part?.permissions).toEqual({ contents: 'read' });
+      expect(part?.strategy?.['fail-fast']).toBe(false);
+      expect(part?.strategy?.matrix?.part).toEqual(Object.keys(parts));
+      const run = part?.steps.find((step) => step.run === script);
+      expect(run?.env).toEqual({ E2E_PART: '${{ matrix.part }}' });
+    },
+  );
+
+  it.each([
+    ['success', 0],
+    ['success success', 0],
+    ['success failure', 1],
+    ['cancelled success', 1],
+    ['skipped', 1],
+    ['', 1],
+  ])('the gate of the parts, given « %s », exits with %i', (results, status) => {
+    const gate = spawnSync('bash', [join(ROOT, 'tools', 'ci', 'all-passed.sh')], {
+      env: { ...process.env, RESULTS: results },
+    });
+    expect(gate.status).toBe(status);
+  });
+
+  it('runs the WOPI validator and the real editor on every PR', () => {
+    const all = jobs();
+    expect(all.wopi?.if).toBeUndefined();
+    expect(all.wopi?.permissions).toEqual({ contents: 'read' });
+    expect(runsOf(all.wopi)).toEqual(['pnpm install --frozen-lockfile', 'pnpm test:office']);
+    const office = all['office-part'];
+    expect(office?.['timeout-minutes']).toBe(35);
+    expect(runsOf(office)).toEqual([
       'pnpm install --frozen-lockfile',
-      'pnpm test:office',
       'pnpm dev:infra',
       'pnpm dev:office',
       'pnpm dev:infra:check --office',
@@ -252,17 +294,13 @@ describe('repository workflows', () => {
     const e2e = office?.steps.find((step) => step.run === 'pnpm e2e:office');
     expect(e2e?.['timeout-minutes']).toBe(25);
     // Les autres parcours ne téléchargent pas Collabora, et ne lancent pas ceux de l'éditeur.
-    const others = (doc.jobs.e2e?.steps ?? []).map((step) => step.run).filter(Boolean);
+    const others = runsOf(all['e2e-part']);
     expect(others).not.toContain('pnpm dev:office');
     expect(others).not.toContain('pnpm e2e:office');
-    expect(doc.jobs.publish?.needs).toContain('office');
   });
 
-  it('syncs CalDAV and CardDAV against the dev stack in the e2e job', () => {
-    const doc = parse(readFileSync(join(dir, 'ci.yml'), 'utf8')) as {
-      jobs: Record<string, { steps: { run?: string }[] }>;
-    };
-    const runs = (doc.jobs.e2e?.steps ?? []).map((step) => step.run).filter(Boolean);
+  it('syncs CalDAV and CardDAV against the dev stack in the e2e parts', () => {
+    const runs = runsOf(jobs()['e2e-part']);
     expect(runs).toContain('pnpm dav:sync');
     // Après la vérification de la pile, qui la sait prête.
     expect(runs.indexOf('pnpm dav:sync')).toBeGreaterThan(runs.indexOf('pnpm dev:infra:check'));

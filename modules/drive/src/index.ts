@@ -13,6 +13,8 @@ export {
   type DriveVersion,
   MAX_OPEN_UPLOADS,
   MAX_TICKET_USES,
+  PREVIEW_TICKET_MAX_USES,
+  PREVIEW_TICKET_TTL_SECONDS,
   TICKET_TTL_SECONDS,
 } from './application/drive.ts';
 export type { ScanSummary } from './infra/scans.ts';
@@ -55,6 +57,7 @@ export {
   NotEditableError,
   NotFoundError,
   NotReleasableError,
+  PreviewUnavailableError,
   QuotaExceededError,
   RevocationIncompleteError,
   ScanBlockedError,
@@ -92,7 +95,12 @@ export {
   type ScanState,
   type ScanStatus,
 } from './domain/scan.ts';
-export { loadDriveStorageConfig, loadOfficeConfig, type OfficeConfig } from './config.ts';
+export {
+  loadContentOrigin,
+  loadDriveStorageConfig,
+  loadOfficeConfig,
+  type OfficeConfig,
+} from './config.ts';
 export { createDriveHandlers } from './jobs/discard-blobs.ts';
 export {
   createDriveScanHandlers,
@@ -121,5 +129,14 @@ export {
   redactDownloadTicket,
   registerDriveRoutes,
 } from './http/routes.ts';
-export { createTransferGate, type TransferGate } from './http/transfers.ts';
+export {
+  createTransferGate,
+  PREVIEW_MAX_CONCURRENT_PER_USER,
+  type TransferGate,
+} from './http/transfers.ts';
+export {
+  PREVIEW_CORS_HEADERS,
+  PREVIEW_PATH,
+  registerDriveContentRoutes,
+} from './http/content-routes.ts';
 export { DEFAULT_WOPI_LIMITS, registerWopiRoutes, type WopiLimits } from './http/wopi-routes.ts';

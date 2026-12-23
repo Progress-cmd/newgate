@@ -161,6 +161,7 @@ describe('api client', () => {
       createdAt: '',
       updatedAt: '',
       trashedAt: null,
+      preview: null,
       scan: {
         status: 'unscannable',
         reason: 'encrypted',
@@ -392,4 +393,52 @@ describe('api client: contacts and app passwords', () => {
     expect(call?.headers.get('content-type')).toBe('text/vcard');
     expect(call?.body).toBe(file);
   });
+});
+
+describe('drive preview calls (D-94)', () => {
+  const NODE = '01a25215-ba26-7e56-9b98-a8af7abc7009';
+  const call = async (response: Response) => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(response));
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    const result = await api.issueDrivePreview(NODE).catch((error: unknown) => error);
+    const [url, init] = fetch.mock.calls[0] ?? [];
+    return { result, url, method: init?.method };
+  };
+
+  it('asks for a viewer address', async () => {
+    const link = {
+      kind: 'pdf',
+      url: 'https://content.example.org/v/pdf.html#t=abc',
+      expiresAt: '2026-12-22T10:00:00.000Z',
+    };
+    const { result, url, method } = await call(json(200, link));
+    expect(result).toEqual(link);
+    expect(url).toBe(`/api/v1/drive/nodes/${NODE}/preview`);
+    expect(method).toBe('POST');
+  });
+
+  const refusal = (status: number, slug: string, reason: unknown) =>
+    json(
+      status,
+      { type: `/problems/${slug}`, title: 'T', status, reason },
+      'application/problem+json',
+    );
+
+  it.each([
+    [422, 'preview-unavailable', 'too-large'],
+    [409, 'file-unscannable', 'too_large'],
+  ])('keeps the reason of a %i refusal', async (status, slug, reason) => {
+    const { result } = await call(refusal(status, slug, reason));
+    expect(result).toBeInstanceOf(ApiError);
+    expect((result as ApiError).type).toBe(`/problems/${slug}`);
+    expect((result as ApiError).reason).toBe(reason);
+  });
+
+  it.each([['<b>texte libre</b>'], [12], ['x'.repeat(65)]])(
+    'drops a reason that is not a short code (%s)',
+    async (reason) => {
+      const { result } = await call(refusal(422, 'preview-unavailable', reason));
+      expect((result as ApiError).reason).toBeUndefined();
+    },
+  );
 });

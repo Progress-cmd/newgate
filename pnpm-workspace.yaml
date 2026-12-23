@@ -25,3 +25,6 @@ permissions:
   # Refus d'installer les « skills » d'agent IA fournies par le paquet : inutiles au build.
   '@tanstack/react-router':
     skills: false
+ignoredOptionalDependencies:
+  # Rendu de pdf.js sous Node (binaire natif) : la visionneuse ne rend que dans le navigateur (D-95).
+  - '@napi-rs/canvas'
