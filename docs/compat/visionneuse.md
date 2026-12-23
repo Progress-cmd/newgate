@@ -6,6 +6,18 @@ Sous-phase 1.7 réduite (D-27, D-94 à D-96). Deux niveaux : les parcours automa
 
 Projets Playwright : `chromium`, `firefox`, `webkit`, `mobile-chrome` (Pixel 7 émulé, moteur de bureau), `reflow-320`, et `mobile-safari` (iPhone 15 émulé, en CI seulement). Une émulation n'est pas un appareil : ni le vrai Chrome Android, ni le vrai Safari iOS ne sont couverts ici.
 
+### Écarts mesurés entre moteurs
+
+Relevés par ces parcours (Chromium 159, Firefox 159, WebKit de Playwright 1.65.2) ; chacun est fixé par un test, sauf le dernier.
+
+| Comportement | Chromium | Firefox | WebKit |
+|---|---|---|---|
+| Le cadre tente une adresse que `frame-src` refuse, après son premier chargement : la visionneuse se ferme | oui | **non** (pas de second `load` : la fenêtre reste, vide, et se ferme à la main ; rien ne part) | oui |
+| Après une fermeture pour navigation du cadre, appuis sur « Précédent » pour quitter le dossier | 2 (le premier sans effet) | 1 | 2 (le premier sans effet) |
+| Lien d'un PDF : après un clic sur la page puis sur un lien désarmé (`tel`, `ftp`), le lien suivant répond au premier clic | oui | **non** : un clic ailleurs dans la page le rétablit | oui |
+
+À 320 px **et** texte à 200 %, la fenêtre de la visionneuse ne défile pas en largeur, mais la liste des fichiers derrière elle déborde (en-tête et tableau) : défaut antérieur à la visionneuse, à corriger à part.
+
 ## Grille manuelle
 
 Fichiers d'essai : `pnpm exec tsx tools/compat/viewer/build.ts <dossier vide>` (contenu et résultat attendu dans `tools/compat/viewer/README.md`), plus quelques PDF et photos réels. Les déposer dans « Fichiers », puis les ouvrir par leur nom.
@@ -29,9 +41,13 @@ Firefox Android vient en tête : le build de pdf.js et l'origine opaque n'y ont 
 | Texte agrandi à 200 % : « Fermer » reste atteignable | | | | | | |
 | Rotation de l'écran | | | | | | |
 
+Le PNG `geant-20000.png` ne se dépose **pas** sur une instance en service (voir ci-dessous) ; utiliser `geant-10100.png`.
+
 Noter pour chaque colonne la version du navigateur et du système, et la date.
 
 ## Limites connues
+
+- **Défaut ouvert** : un PNG de 20 000 × 20 000 (49 Kio) fait tuer `clamd` faute de mémoire, ce qui arrête toute l'analyse. Le parcours correspondant est marqué `fixme` dans `viewer.e2e.ts` en attendant une décision sur D-88.
 
 - Une image n'a pas de description : son texte de remplacement est générique. Un PDF scanné ou non balisé reste illisible au lecteur d'écran (drive-visionneuse.md, § 11).
 - Au bout de 10 min ou de 512 demandes, l'aperçu est rouvert à la page 1, et le mot de passe redemandé.
