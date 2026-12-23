@@ -393,4 +393,31 @@ describe('daily usage counters', () => {
   it('isolates every table of the module', async () => {
     await assertRlsCoverage(f.mdb.env.superuser, 'drive');
   });
+
+  // Une ligne par photo parcourue : sans ménage, la table ne ferait que grossir.
+  it('forgets the expired tickets of the tenant when it issues a new one, and only those', async () => {
+    const mine = await previewed();
+    const other = await previewed();
+    const live = await drive.issuePreview(mine.t, mine.actor, mine.node.nodeId);
+    const expire = (t: TenantId, ticket: string) =>
+      f.mdb.env.superuser.query(
+        "update drive.download_tickets set expires_at = now() - interval '1 second' where tenant_id = $1 and ticket_hash = $2",
+        [t, createHash('sha256').update(ticket).digest()],
+      );
+    const count = async (t: TenantId) =>
+      Number(
+        (
+          await f.mdb.env.superuser.query<{ n: string }>(
+            'select count(*) as n from drive.download_tickets where tenant_id = $1',
+            [t],
+          )
+        ).rows[0]?.n,
+      );
+    await expire(mine.t, mine.ticket);
+    await expire(other.t, other.ticket);
+    await drive.issueDownload(mine.t, mine.actor, mine.node.nodeId);
+    expect(await count(mine.t)).toBe(2);
+    expect(await count(other.t)).toBe(1);
+    expect((await served(ticketOf(live.url)))?.status).toBe(200);
+  });
 });
