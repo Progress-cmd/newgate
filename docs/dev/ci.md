@@ -18,7 +18,7 @@ Le YAML ne contient aucune logique : il installe l'outillage et appelle des scri
 
 Les tâches `check`, `e2e`, `images`, `restore` et `office` sont **requises** pour fusionner ; `mail` ne l'est pas (une PR qui touche au mail attend qu'elle soit verte avant fusion), mais `publish` attend `mail` et `office`.
 
-`e2e` et `office` sont découpées en morceaux qui tournent en même temps, chacun sur sa machine et avec sa pile : `e2e (chromium)`, `e2e (firefox)`, `e2e (webkit)`, `e2e (iphone)` ; `wopi`, `office (saves)`, `office (coverage)`. Les tâches requises `e2e` et `office` ne font que vérifier que tous leurs morceaux ont réussi (`tools/ci/all-passed.sh`). La répartition est dans `apps/web/e2e/parts.ts` ; un projet Playwright oublié fait échouer les tests. Rejouer un morceau : `E2E_PART=firefox pnpm e2e`. Quand un morceau dépasse nettement les autres, déplacer un projet.
+`e2e`, `office` et `restore` sont découpées en morceaux qui tournent en même temps, chacun sur sa machine et avec sa pile : `e2e (chromium)`, `e2e (firefox)`, `e2e (webkit)`, `e2e (iphone)` ; `wopi`, `office (saves)`, `office (coverage)` ; `restore (backup)`, `restore (failures)`. Les tâches requises `e2e`, `office` et `restore` ne font que vérifier que tous leurs morceaux ont réussi (`tools/ci/all-passed.sh`). La répartition est dans `apps/web/e2e/parts.ts` ; un projet Playwright oublié fait échouer les tests. Rejouer un morceau : `E2E_PART=firefox pnpm e2e`, `NEWGATE_REHEARSAL_PART=failures pnpm ops:rehearse`. Quand un morceau dépasse nettement les autres, déplacer un projet.
 
 ## Sécurité du workflow
 

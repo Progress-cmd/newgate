@@ -49,8 +49,13 @@ Le PNG `geant-20000.png` ne se dépose sur une instance en service qu'une fois l
 
 Noter pour chaque colonne la version du navigateur et du système, et la date.
 
+### Recette sur l'instance, 2026-12-23
+
+Francis, sur Firefox, version 946c2f0 : tout est bien. Contrôles proposés : photo du téléphone, PDF de plusieurs pages, PDF protégé, SVG refusé. Les autres lignes et les autres navigateurs restent à remplir ; le modèle d'appareil n'a pas été noté, donc aucune case n'est cochée ci-dessus.
+
 ## Limites connues
 
+- **Avertissement de Firefox sur le mot de passe d'un PDF** : « Cette connexion n'est pas sécurisée ». La page est en HTTPS et le mot de passe reste dans le navigateur. Firefox semble l'afficher pour tout champ de mot de passe en origine opaque (cause non prouvée par un essai). Laissé tel quel : un champ de texte masqué ferait retenir le mot de passe par des claviers, et lire à voix haute par des lecteurs d'écran.
 - L'antivirus ne calcule pas l'empreinte visuelle des images (`ScanImageFuzzyHash no`) : les signatures officielles fondées sur elle (logos d'hameçonnage) ne s'appliquent pas. La calculer décode l'image, et un fichier de quelques dizaines de Kio suffisait à faire tuer `clamd` faute de mémoire.
 - **Images non affichées** (AV87) : au-delà de 40 millions de pixels, une image d'un PDF n'est pas affichée. Comme pour une image abîmée ou un flux que le contrôle ne sait pas lire, la page le dit (un avis par document) et le fichier reste téléchargeable. pdf.js compare ce plafond au dictionnaire du PDF ; pour JPEG 2000 et JBIG2, la taille réelle du flux est aussi contrôlée avant le décodage (y compris les masques). Un flux JPEG 2000 ou JBIG2 que ce contrôle ne sait pas lire n'est pas décodé (JBIG2 à longueur de segment inconnue compris). Un flux Flate corrompu peut en revanche donner une image vide sans avis.
 - **Restent ouverts** (AV87) : sur Firefox et en émulation mobile de Chromium, le décodage d'images sous le plafond gèle l'appli (« Fermer » compris) jusqu'à la dernière image. Relevé sur un poste de bureau, sans bridage, pour des images JPEG 2000 :
