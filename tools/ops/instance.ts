@@ -311,7 +311,7 @@ const schema = z
       ctx.addIssue({
         code: 'custom',
         path: ['hosts', 'content'],
-        message: 'hôte des messages attendu avec la section mail (D-77)',
+        message: 'hôte de contenu attendu avec la section mail (D-77)',
       });
     }
     if (instance.hosts.mail === undefined) {
