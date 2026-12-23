@@ -22,6 +22,16 @@
   --ng-color-warning-text: #8a4b00;
   --ng-color-on-danger: #ffffff;
 
+  /* Étoile d'un favori, icônes de type de fichier : jamais seules à porter l'information. */
+  --ng-color-star: #b87900;
+  --ng-color-type-folder: #3f7fdc;
+  --ng-color-type-document: #1f5fbf;
+  --ng-color-type-spreadsheet: #1b7a43;
+  --ng-color-type-presentation: #b4500b;
+  --ng-color-type-pdf: #b42318;
+  --ng-color-type-image: #7a3fb0;
+  --ng-color-type-text: #545a65;
+
   --ng-space-1: 0.25rem;
   --ng-space-2: 0.5rem;
   --ng-space-3: 0.75rem;
@@ -62,5 +72,15 @@
     --ng-color-danger-text: #ff8a80;
     --ng-color-warning-text: #f5b361;
     --ng-color-on-danger: #14161a;
+
+    /* Favori et types de fichier. */
+    --ng-color-star: #f5c451;
+    --ng-color-type-folder: #6b9fee;
+    --ng-color-type-document: #7fb0ff;
+    --ng-color-type-spreadsheet: #6fcf97;
+    --ng-color-type-presentation: #f5a261;
+    --ng-color-type-pdf: #ff8a80;
+    --ng-color-type-image: #c79bf2;
+    --ng-color-type-text: #a8aeb9;
   }
 }

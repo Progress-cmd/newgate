@@ -169,11 +169,11 @@ test('keyboard only: sign in, open the account menu, sign out', async ({ page })
   await page.keyboard.press('Enter');
   const signOut = page.getByRole('menuitem', { name: 'Se déconnecter' });
   await expect(signOut).toBeVisible();
-  for (let i = 0; i < 10; i += 1) {
-    if (await signOut.evaluate((el) => el === document.activeElement)) break;
+  // Le menu déplace le focus un instant après la touche : une pression, puis on regarde.
+  await expect(async () => {
     await page.keyboard.press('ArrowDown');
-  }
-  await expect(signOut).toBeFocused();
+    await expect(signOut).toBeFocused({ timeout: 300 });
+  }).toPass({ timeout: 15_000 });
   await page.keyboard.press('Enter');
 
   await page.waitForURL(`${APP}/`);

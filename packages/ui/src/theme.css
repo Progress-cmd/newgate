@@ -23,6 +23,14 @@
   --color-danger-text: var(--ng-color-danger-text);
   --color-warning-text: var(--ng-color-warning-text);
   --color-on-danger: var(--ng-color-on-danger);
+  --color-star: var(--ng-color-star);
+  --color-type-folder: var(--ng-color-type-folder);
+  --color-type-document: var(--ng-color-type-document);
+  --color-type-spreadsheet: var(--ng-color-type-spreadsheet);
+  --color-type-presentation: var(--ng-color-type-presentation);
+  --color-type-pdf: var(--ng-color-type-pdf);
+  --color-type-image: var(--ng-color-type-image);
+  --color-type-text: var(--ng-color-type-text);
 
   --spacing: 0.25rem;
   --radius-sm: var(--ng-radius-sm);
@@ -48,6 +56,47 @@
   :focus-visible {
     outline: 3px solid var(--ng-color-focus);
     outline-offset: 2px;
+  }
+
+  /*
+   * Jauge aux couleurs du thème : le fond natif, presque blanc en mode sombre, faisait
+   * passer une jauge vide pour une jauge pleine. Les couleurs forcées gardent le rendu natif.
+   */
+  @media (forced-colors: none) {
+    meter,
+    meter::-webkit-meter-inner-element {
+      appearance: none;
+    }
+
+    meter,
+    meter::-webkit-meter-bar {
+      overflow: hidden;
+      border: 0;
+      border-radius: var(--ng-radius-sm);
+      background: var(--ng-color-border);
+    }
+
+    meter::-webkit-meter-bar {
+      height: 100%;
+    }
+
+    meter::-webkit-meter-optimum-value {
+      background: var(--ng-color-accent);
+    }
+
+    meter::-webkit-meter-suboptimum-value,
+    meter::-webkit-meter-even-less-good-value {
+      background: var(--ng-color-danger);
+    }
+
+    meter::-moz-meter-bar {
+      background: var(--ng-color-accent);
+    }
+
+    meter:-moz-meter-sub-optimum::-moz-meter-bar,
+    meter:-moz-meter-sub-sub-optimum::-moz-meter-bar {
+      background: var(--ng-color-danger);
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {

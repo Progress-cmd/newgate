@@ -49,7 +49,8 @@
       "en": "English"
     },
     "signOut": "Se déconnecter",
-    "sync": "Synchronisation"
+    "sync": "Synchronisation",
+    "shortcuts": "Raccourci « / » pour chercher"
   },
   "footer": {
     "license": "Logiciel libre sous licence AGPL-3.0.",
@@ -112,7 +113,8 @@
     "file-unscannable": "L'antivirus n'a pas pu analyser ce fichier (archive protégée par un mot de passe, trop complexe ou trop volumineuse). Il ne s'ouvre pas dans l'éditeur ; la personne qui l'a déposé peut le libérer pour le télécharger.",
     "scan-pending": "Ce fichier est en cours d'analyse par l'antivirus. Réessayez dans quelques instants.",
     "not-releasable": "Ce fichier n'a rien à libérer : son état d'analyse a changé. Actualisez la liste, puis réessayez.",
-    "preview-unavailable": "L'aperçu n'est pas disponible pour ce fichier."
+    "preview-unavailable": "L'aperçu n'est pas disponible pour ce fichier.",
+    "favorite-limit": "Vous avez atteint le nombre maximal de favoris. Retirez-en un pour en ajouter un autre."
   },
   "drive": {
     "title": "Fichiers",
@@ -121,7 +123,6 @@
     "breadcrumb": "Fil d'Ariane",
     "expandPath": "Afficher le chemin complet",
     "caption": "Contenu du dossier {{name}}",
-    "actionsBar": "Actions sur le dossier",
     "columns": {
       "name": "Nom",
       "size": "Taille",
@@ -129,14 +130,9 @@
       "actions": "Actions",
       "trashed": "Mis à la corbeille le"
     },
-    "kind": {
-      "folder": "Dossier",
-      "file": "Fichier"
-    },
     "noSize": "Sans objet",
     "empty": "Ce dossier est vide.",
     "loadMore": "Afficher plus",
-    "newFolder": "Nouveau dossier",
     "uploadFiles": "Téléverser des fichiers",
     "uploadFolder": "Téléverser un dossier",
     "sections": "Emplacements",
@@ -148,7 +144,7 @@
     "trash": "Mettre à la corbeille",
     "folderNotFound": "Ce dossier n'existe pas ou vous n'y avez pas accès.",
     "offline": "Vous êtes hors ligne : le téléversement est indisponible.",
-    "dropHint": "Glissez des fichiers ici ou utilisez les boutons ci-dessus.",
+    "dropHint": "Glissez des fichiers ici ou utilisez « Nouveau ».",
     "dropActive": "Déposez pour téléverser dans « {{name}} »",
     "dialog": {
       "name": "Nom",
@@ -164,7 +160,10 @@
       "up": "Dossier parent",
       "current": "Dossier : {{name}}",
       "sameFolder": "L'élément est déjà dans ce dossier.",
-      "noFolders": "Aucun sous-dossier."
+      "noFolders": "Aucun sous-dossier.",
+      "moveManyTitle_one": "Déplacer {{count}} élément",
+      "moveManyTitle_other": "Déplacer {{count}} éléments",
+      "sameFolderMany": "Ces éléments sont déjà dans ce dossier."
     },
     "announce": {
       "created": "Dossier « {{name}} » créé.",
@@ -226,7 +225,6 @@
       "close": "Fermer"
     },
     "office": {
-      "new": "Nouveau",
       "document": "Document",
       "spreadsheet": "Tableur",
       "presentation": "Présentation",
@@ -373,6 +371,116 @@
         "infectedTitle": "Menace détectée",
         "releasedText": "Un fichier libéré ne s'affiche pas et ne se partage pas."
       }
+    },
+    "open": "Ouvrir",
+    "recent": "Récents",
+    "favorites": "Favoris",
+    "recentEmpty": "Aucun fichier modifié pour l'instant.",
+    "favoritesEmpty": "Aucun favori. Utilisez l'étoile d'un fichier ou d'un dossier pour le retrouver ici.",
+    "pathRow": "Dans {{path}}",
+    "new": "Nouveau",
+    "newFolderEntry": "Dossier",
+    "type": {
+      "folder": "Dossier",
+      "document": "Document",
+      "spreadsheet": "Tableur",
+      "presentation": "Présentation",
+      "pdf": "PDF",
+      "image": "Image",
+      "text": "Texte",
+      "other": "Fichier"
+    },
+    "filter": {
+      "label": "Filtrer par type",
+      "all": "Tous",
+      "document": "Documents",
+      "spreadsheet": "Tableurs",
+      "presentation": "Présentations",
+      "pdf": "PDF",
+      "image": "Images",
+      "empty": "Aucun fichier de ce type ici."
+    },
+    "view": {
+      "label": "Affichage",
+      "list": "Vue en liste",
+      "grid": "Vue en grille",
+      "folders": "Dossiers",
+      "files": "Fichiers"
+    },
+    "sortBy": {
+      "label": "Trier par",
+      "nameAsc": "Nom, de A à Z",
+      "nameDesc": "Nom, de Z à A",
+      "modifiedDesc": "Plus récents d'abord",
+      "modifiedAsc": "Plus anciens d'abord",
+      "sizeDesc": "Plus gros d'abord",
+      "sizeAsc": "Plus petits d'abord"
+    },
+    "favorite": {
+      "add": "Ajouter aux favoris",
+      "remove": "Retirer des favoris",
+      "toggle": "Favori : {{name}}",
+      "on": "Favori"
+    },
+    "selection": {
+      "toolbar": "Actions sur la sélection",
+      "count_one": "{{count}} sélectionné",
+      "count_other": "{{count}} sélectionnés",
+      "clear": "Tout désélectionner",
+      "select": "Sélectionner {{name}}",
+      "all": "Tout sélectionner",
+      "actionsFor_one": "Actions pour {{count}} élément",
+      "actionsFor_other": "Actions pour {{count}} éléments"
+    },
+    "search": {
+      "label": "Rechercher dans Fichiers",
+      "title": "Résultats pour « {{q}} »",
+      "empty": "Recherche",
+      "start": "Tapez un mot du nom d'un fichier ou d'un dossier.",
+      "none": "Aucun fichier trouvé pour « {{q}} ».",
+      "count_one": "{{count}} résultat",
+      "count_other": "{{count}} résultats",
+      "countMore": "{{count}} résultats ou plus",
+      "tooManyWords": "Cherchez avec {{count}} mots au plus."
+    },
+    "details": {
+      "open": "Détails",
+      "title": "Détails",
+      "toggle": "Panneau de détails",
+      "close": "Fermer les détails",
+      "none": "Sélectionnez un fichier pour voir ses informations et ses versions.",
+      "many_one": "{{count}} élément",
+      "many_other": "{{count}} éléments",
+      "total": "Taille des fichiers : {{size}}",
+      "info": "Informations",
+      "type": "Type",
+      "size": "Taille",
+      "modified": "Modifié",
+      "created": "Ajouté",
+      "location": "Emplacement",
+      "scan": "Antivirus",
+      "clean": "Aucune menace trouvée"
+    },
+    "undo": {
+      "action": "Annuler",
+      "hint": "Ctrl+Z pour annuler.",
+      "done": "Action annulée.",
+      "renamed_one": "{{count}} élément remis sous un autre nom, le sien étant repris.",
+      "renamed_other": "{{count}} éléments remis sous un autre nom, le leur étant repris.",
+      "close": "Fermer le message",
+      "moved_one": "{{count}} élément remis dans Mes fichiers, son dossier n'étant plus là.",
+      "moved_other": "{{count}} éléments remis dans Mes fichiers, leur dossier n'étant plus là."
+    },
+    "batch": {
+      "trashed_one": "{{count}} élément mis à la corbeille.",
+      "trashed_other": "{{count}} éléments mis à la corbeille.",
+      "moved_one": "{{count}} élément déplacé dans « {{to}} ».",
+      "moved_other": "{{count}} éléments déplacés dans « {{to}} ».",
+      "restored_one": "{{count}} élément restauré.",
+      "restored_other": "{{count}} éléments restaurés.",
+      "failed_one": "{{count}} élément n'a pas pu être traité ({{names}}). {{reason}}",
+      "failed_other": "{{count}} éléments n'ont pas pu être traités ({{names}}). {{reason}}",
+      "more": "{{names}} et {{count}} de plus"
     }
   },
   "boot": {

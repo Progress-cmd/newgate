@@ -18,31 +18,31 @@ import { SyncPage } from './shell/sync-page.tsx';
 
 const rootRoute = createRootRoute({ component: Outlet, notFoundComponent: NotFoundPage });
 
+// Appli Fichiers : chargée à la demande. Une seule page pour toutes ses vues, que son chemin distingue : la
+// barre du haut (et le texte en train d'y être tapé) reste en place de l'une à l'autre.
+const driveRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: 'drive-browser',
+  component: lazyRouteComponent(() => import('./apps/drive/pages.tsx'), 'DriveBrowserPage'),
+});
+
 const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: '/', component: HomePage }),
   createRoute({ getParentRoute: () => rootRoute, path: CALLBACK_PATH, component: CallbackPage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/source', component: SourcePage }),
   createRoute({ getParentRoute: () => rootRoute, path: '/sync', component: SyncPage }),
-  // Appli Fichiers : chargée à la demande.
-  createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/drive',
-    component: lazyRouteComponent(() => import('./apps/drive/pages.tsx'), 'DriveRootPage'),
-  }),
-  createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/drive/trash',
-    component: lazyRouteComponent(() => import('./apps/drive/pages.tsx'), 'DriveTrashPage'),
-  }),
+  driveRoute.addChildren([
+    createRoute({ getParentRoute: () => driveRoute, path: '/drive' }),
+    createRoute({ getParentRoute: () => driveRoute, path: '/drive/recent' }),
+    createRoute({ getParentRoute: () => driveRoute, path: '/drive/favorites' }),
+    createRoute({ getParentRoute: () => driveRoute, path: '/drive/search' }),
+    createRoute({ getParentRoute: () => driveRoute, path: '/drive/trash' }),
+    createRoute({ getParentRoute: () => driveRoute, path: '/drive/$folderId' }),
+  ]),
   createRoute({
     getParentRoute: () => rootRoute,
     path: '/drive/edit/$fileId',
     component: lazyRouteComponent(() => import('./apps/drive/pages.tsx'), 'DriveEditorPage'),
-  }),
-  createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/drive/$folderId',
-    component: lazyRouteComponent(() => import('./apps/drive/pages.tsx'), 'DriveFolderPage'),
   }),
   // Appli Mail : chargée à la demande ; brouillon, réponse ou transfert dans l'URL de rédaction.
   createRoute({

@@ -49,7 +49,8 @@
       "en": "English"
     },
     "signOut": "Sign out",
-    "sync": "Synchronization"
+    "sync": "Synchronization",
+    "shortcuts": "“/” shortcut to search"
   },
   "footer": {
     "license": "Free software under the AGPL-3.0 licence.",
@@ -112,7 +113,8 @@
     "file-unscannable": "The antivirus could not scan this file (password-protected, too complex or too large). It does not open in the editor; the person who uploaded it can release it so it can be downloaded.",
     "scan-pending": "This file is being scanned by the antivirus. Try again in a few moments.",
     "not-releasable": "There is nothing to release for this file: its scan status has changed. Refresh the list, then try again.",
-    "preview-unavailable": "No preview is available for this file."
+    "preview-unavailable": "No preview is available for this file.",
+    "favorite-limit": "You have reached the maximum number of favorites. Remove one to add another."
   },
   "drive": {
     "title": "Files",
@@ -121,7 +123,6 @@
     "breadcrumb": "Breadcrumb",
     "expandPath": "Show the full path",
     "caption": "Contents of folder {{name}}",
-    "actionsBar": "Folder actions",
     "columns": {
       "name": "Name",
       "size": "Size",
@@ -129,14 +130,9 @@
       "actions": "Actions",
       "trashed": "Moved to trash"
     },
-    "kind": {
-      "folder": "Folder",
-      "file": "File"
-    },
     "noSize": "Not applicable",
     "empty": "This folder is empty.",
     "loadMore": "Show more",
-    "newFolder": "New folder",
     "uploadFiles": "Upload files",
     "uploadFolder": "Upload a folder",
     "sections": "Locations",
@@ -148,7 +144,7 @@
     "trash": "Move to trash",
     "folderNotFound": "This folder does not exist, or you do not have access to it.",
     "offline": "You are offline: uploading is unavailable.",
-    "dropHint": "Drag files here or use the buttons above.",
+    "dropHint": "Drag files here or use “New”.",
     "dropActive": "Drop to upload into “{{name}}”",
     "dialog": {
       "name": "Name",
@@ -164,7 +160,10 @@
       "up": "Parent folder",
       "current": "Folder: {{name}}",
       "sameFolder": "The item is already in this folder.",
-      "noFolders": "No subfolders."
+      "noFolders": "No subfolders.",
+      "moveManyTitle_one": "Move {{count}} item",
+      "moveManyTitle_other": "Move {{count}} items",
+      "sameFolderMany": "These items are already in this folder."
     },
     "announce": {
       "created": "Folder “{{name}}” created.",
@@ -226,7 +225,6 @@
       "close": "Close"
     },
     "office": {
-      "new": "New",
       "document": "Document",
       "spreadsheet": "Spreadsheet",
       "presentation": "Presentation",
@@ -373,6 +371,116 @@
         "infectedTitle": "Threat detected",
         "releasedText": "A released file cannot be previewed or shared."
       }
+    },
+    "open": "Open",
+    "recent": "Recent",
+    "favorites": "Favorites",
+    "recentEmpty": "No file has been changed yet.",
+    "favoritesEmpty": "No favorites. Use the star of a file or folder to find it here.",
+    "pathRow": "In {{path}}",
+    "new": "New",
+    "newFolderEntry": "Folder",
+    "type": {
+      "folder": "Folder",
+      "document": "Document",
+      "spreadsheet": "Spreadsheet",
+      "presentation": "Presentation",
+      "pdf": "PDF",
+      "image": "Image",
+      "text": "Text",
+      "other": "File"
+    },
+    "filter": {
+      "label": "Filter by type",
+      "all": "All",
+      "document": "Documents",
+      "spreadsheet": "Spreadsheets",
+      "presentation": "Presentations",
+      "pdf": "PDF",
+      "image": "Images",
+      "empty": "No file of this type here."
+    },
+    "view": {
+      "label": "View",
+      "list": "List view",
+      "grid": "Grid view",
+      "folders": "Folders",
+      "files": "Files"
+    },
+    "sortBy": {
+      "label": "Sort by",
+      "nameAsc": "Name, A to Z",
+      "nameDesc": "Name, Z to A",
+      "modifiedDesc": "Newest first",
+      "modifiedAsc": "Oldest first",
+      "sizeDesc": "Largest first",
+      "sizeAsc": "Smallest first"
+    },
+    "favorite": {
+      "add": "Add to favorites",
+      "remove": "Remove from favorites",
+      "toggle": "Favorite: {{name}}",
+      "on": "Favorite"
+    },
+    "selection": {
+      "toolbar": "Selection actions",
+      "count_one": "{{count}} selected",
+      "count_other": "{{count}} selected",
+      "clear": "Clear selection",
+      "select": "Select {{name}}",
+      "all": "Select all",
+      "actionsFor_one": "Actions for {{count}} item",
+      "actionsFor_other": "Actions for {{count}} items"
+    },
+    "search": {
+      "label": "Search in Files",
+      "title": "Results for “{{q}}”",
+      "empty": "Search",
+      "start": "Type a word from the name of a file or folder.",
+      "none": "No file found for “{{q}}”.",
+      "count_one": "{{count}} result",
+      "count_other": "{{count}} results",
+      "countMore": "{{count}} results or more",
+      "tooManyWords": "Search with {{count}} words at most."
+    },
+    "details": {
+      "open": "Details",
+      "title": "Details",
+      "toggle": "Details panel",
+      "close": "Close details",
+      "none": "Select a file to see its information and versions.",
+      "many_one": "{{count}} item",
+      "many_other": "{{count}} items",
+      "total": "Size of the files: {{size}}",
+      "info": "Information",
+      "type": "Type",
+      "size": "Size",
+      "modified": "Modified",
+      "created": "Added",
+      "location": "Location",
+      "scan": "Antivirus",
+      "clean": "No threat found"
+    },
+    "undo": {
+      "action": "Undo",
+      "hint": "Ctrl+Z to undo.",
+      "done": "Action undone.",
+      "renamed_one": "{{count}} item put back under another name, as its own was taken.",
+      "renamed_other": "{{count}} items put back under another name, as theirs were taken.",
+      "close": "Close message",
+      "moved_one": "{{count}} item put back in My files, as its folder is gone.",
+      "moved_other": "{{count}} items put back in My files, as their folder is gone."
+    },
+    "batch": {
+      "trashed_one": "{{count}} item moved to trash.",
+      "trashed_other": "{{count}} items moved to trash.",
+      "moved_one": "{{count}} item moved to “{{to}}”.",
+      "moved_other": "{{count}} items moved to “{{to}}”.",
+      "restored_one": "{{count}} item restored.",
+      "restored_other": "{{count}} items restored.",
+      "failed_one": "{{count}} item could not be processed ({{names}}). {{reason}}",
+      "failed_other": "{{count}} items could not be processed ({{names}}). {{reason}}",
+      "more": "{{names}} and {{count}} more"
     }
   },
   "boot": {

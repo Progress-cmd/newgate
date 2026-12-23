@@ -24,6 +24,7 @@ import {
   expectUsableScreen,
   login,
   test as base,
+  newItem,
 } from './fixtures.ts';
 
 const CONTENT = 'https://content.newgate.localhost';
@@ -163,7 +164,7 @@ const folderTest = test.extend<{ folder: (files: Payload[], names: string[]) => 
       await login(page, ALICE);
       await page.goto('/drive');
       await expect(page.getByRole('heading', { level: 1, name: 'Mes fichiers' })).toBeVisible();
-      await page.getByRole('button', { name: 'Nouveau dossier' }).click();
+      await newItem(page, 'Dossier');
       const create = page.getByRole('dialog', { name: 'Nouveau dossier' });
       await create.getByRole('textbox', { name: 'Nom' }).fill(folder);
       await create.getByRole('textbox', { name: 'Nom' }).press('Enter');

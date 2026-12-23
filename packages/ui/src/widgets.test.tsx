@@ -399,7 +399,7 @@ describe('DropZone', () => {
     drag('dragenter', zone);
     expect(screen.getByText('Déposez pour envoyer')).toBeTruthy();
     const data = drag('drop', zone);
-    expect(onDrop).toHaveBeenCalledWith(data);
+    expect(onDrop).toHaveBeenCalledWith(data, expect.any(Element));
     expect(screen.queryByText('Déposez pour envoyer')).toBeNull();
   });
 

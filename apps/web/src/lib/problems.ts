@@ -20,6 +20,7 @@ const KNOWN = [
   'scan-pending',
   'not-releasable',
   'preview-unavailable',
+  'favorite-limit',
   'move-cycle',
   'depth-limit',
   'file-too-large',

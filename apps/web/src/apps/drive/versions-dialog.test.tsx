@@ -28,6 +28,8 @@ const node = (id: string, kind: DriveNode['kind'], name: string): DriveNode => (
   updatedAt: at(8),
   trashedAt: null,
   preview: null,
+  type: null,
+  favorite: false,
   scan: null,
 });
 

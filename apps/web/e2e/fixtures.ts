@@ -102,11 +102,22 @@ export async function login(page: Page, user: DemoUser): Promise<void> {
  * compris sur mobile (D-27, sous 400 px de large).
  */
 export async function expectUsableScreen(page: Page): Promise<void> {
-  const overflow = await page.evaluate(() => {
-    const root = document.documentElement;
-    return { scrollWidth: root.scrollWidth, clientWidth: root.clientWidth };
+  // Après un changement de taille, la page se remet en place au rendu suivant.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const root = document.documentElement;
+          return root.scrollWidth - root.clientWidth;
+        }),
+      { message: 'défilement horizontal', timeout: 2_000 },
+    )
+    .toBeLessThanOrEqual(0);
+  // Une page défilée glisse sous la barre du haut : axe prendrait un lien à demi couvert pour trop petit.
+  // Un menu ouvert, lui, se fermerait avec le défilement.
+  await page.evaluate(() => {
+    if (document.querySelector('[role="menu"]') === null) window.scrollTo(0, 0);
   });
-  expect(overflow.scrollWidth, 'défilement horizontal').toBeLessThanOrEqual(overflow.clientWidth);
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
     .analyze();
@@ -130,6 +141,12 @@ export async function openSection(page: Page, name: string, menu = 'Menu'): Prom
   const toggle = page.getByRole('button', { name: menu, exact: true });
   if (await toggle.isVisible()) await toggle.click();
   await page.locator('nav:not([aria-label="Applications"])').getByRole('link', { name }).click();
+}
+
+/** Fichiers : choisit une entrée de « Nouveau » (en tête de la barre latérale, flottant sur petit écran). */
+export async function newItem(page: Page, entry: string): Promise<void> {
+  await page.getByRole('button', { name: 'Nouveau', exact: true }).click();
+  await page.getByRole('menuitem', { name: entry, exact: true }).click();
 }
 
 /** Cible tactile d'au moins 24 × 24 px (WCAG 2.5.8). */

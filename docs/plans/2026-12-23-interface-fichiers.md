@@ -23,10 +23,11 @@
 ## Écarts avec la maquette
 
 1. **Miniatures** absentes de ce plan : la grille montre l'icône du type. Elles demandent un traitement isolé et un modèle de menace (étape suivante).
-2. **Télécharger un dossier ou plusieurs fichiers** demande une archive ZIP : PR D. Avant elle, l'action est indisponible, avec sa raison, sauf pour un fichier seul.
+2. **Télécharger un dossier ou plusieurs fichiers** demande une archive ZIP : PR D. Avant elle, l'action n'est proposée que pour un fichier seul.
 3. **`/` se désactive** dans le menu du compte (WCAG 2.1.4 : un raccourci d'une seule touche doit pouvoir être coupé).
 4. **Lien vers le code source** : au pied du contenu, sur chaque page et à toute taille (AGPL §13), et non dans la barre latérale : elle est repliée sur petit écran.
-5. **Mail, Agenda et Contacts** prennent le cadre dès la PR A, avec leur contenu actuel. Aucune recherche affichée là où elle n'existe pas ; celle des contacts monte dans la barre.
+5. **Panneau de détails ouvert par défaut** sur un écran large, comme sur la maquette.
+6. **Mail, Agenda et Contacts** prennent le cadre dès la PR A, avec leur contenu actuel. Aucune recherche affichée là où elle n'existe pas ; celle des contacts monte dans la barre.
 
 ## Hors périmètre
 
@@ -123,8 +124,8 @@ Partage et liens publics (1.8, 1.9), recherche dans le contenu, couleurs de doss
 
 **Produit** : `NodeCollection({ nodes, view, selection, actions, showPath })`, la même pour toutes les vues ; `nodeActions(node, context): NodeAction[]`, source unique du menu « ⋯ », du clic droit, du panneau et de la barre de sélection.
 
-- [ ] Tests : en-tête de tri avec `aria-sort` ; vue et tri retrouvés au retour ; recherche lancée 250 ms après la frappe, réponse ancienne ignorée, « Retour » revient au dossier, nombre de résultats annoncé ; `/` place le focus, sauf dans un champ ou si la préférence est coupée ; liste et grille offrent exactement les mêmes actions pour un fichier `clean`, `pending`, `infected` et `unscannable`.
-- [ ] Voir échouer, écrire, voir passer, commiter.
+- [x] Tests : en-tête de tri avec `aria-sort` ; vue et tri retrouvés au retour ; recherche lancée 250 ms après la frappe, réponse ancienne ignorée, « Retour » revient au dossier, nombre de résultats annoncé ; `/` place le focus, sauf dans un champ ou si la préférence est coupée ; liste et grille offrent exactement les mêmes actions pour un fichier `clean`, `pending`, `infected` et `unscannable`.
+- [x] Voir échouer, écrire, voir passer, commiter.
 
 > Précisé par la relecture de sécurité du 2026-12-23 : le texte cherché ne va pas dans l'adresse de la page (`?q=`), que Traefik journalise ; fragment ou état de navigation.
 
@@ -132,33 +133,33 @@ Partage et liens publics (1.8, 1.9), recherche dans le contenu, couleurs de doss
 
 **Produit** : `useSelection(ids: readonly string[])` → `{ selected: ReadonlySet<string>; toggle(id): void; range(id): void; only(id): void; all(): void; clear(): void }`.
 
-- [ ] Tests : `Ctrl` ajoute, `Maj` étend dans l'ordre affiché, `Ctrl+A` prend les éléments chargés, Échap vide ; un identifiant disparu sort de la sélection ; changer de dossier la vide ; nombre annoncé ; cases à cocher seules suffisantes au clavier ; au doigt, toucher ouvre et la case sélectionne.
-- [ ] Voir échouer, écrire, voir passer, commiter.
+- [x] Tests : `Ctrl` ajoute, `Maj` étend dans l'ordre affiché, `Ctrl+A` prend les éléments chargés, Échap vide ; un identifiant disparu sort de la sélection ; changer de dossier la vide ; nombre annoncé ; cases à cocher seules suffisantes au clavier ; au doigt, toucher ouvre et la case sélectionne.
+- [x] Voir échouer, écrire, voir passer, commiter.
 
 ### Tâche 9 : Actions groupées et annulation
 
 **Produit** : `runBatch<T>(items: readonly T[], act: (item: T) => Promise<void>): Promise<{ done: T[]; failed: { item: T; error: unknown }[] }>` (4 à la fois) ; `Toast` dans `@newgate/ui` avec action facultative.
 
-- [ ] Tests `runBatch` : jamais plus de 4 à la fois ; un échec n'arrête pas les autres ; 429 → attend `Retry-After` puis reprend une fois.
-- [ ] Tests d'interface : corbeille, déplacement et renommage s'annulent (bouton ou `Ctrl+Z`) ; seuls les éléments réussis sont défaits ; nom repris entre-temps → message, rien d'écrasé ; le message reste 10 s, et tant qu'il a le focus ou le pointeur ; `Suppr` et `F2`.
-- [ ] Voir échouer, écrire, voir passer, commiter.
+- [x] Tests `runBatch` : jamais plus de 4 à la fois ; un échec n'arrête pas les autres ; 429 → attend `Retry-After` puis reprend une fois.
+- [x] Tests d'interface : corbeille, déplacement et renommage s'annulent (bouton ou `Ctrl+Z`) ; seuls les éléments réussis sont défaits ; nom repris entre-temps → message, rien d'écrasé ; le message reste 10 s, et tant qu'il a le focus ou le pointeur ; `Suppr` et `F2`.
+- [x] Voir échouer, écrire, voir passer, commiter.
 
 ### Tâche 10 : Glisser-déposer et clic droit
 
-- [ ] Tests : déposer la sélection sur un dossier, sur le fil d'Ariane ; dossier refusé sur lui-même et sur ses descendants ; fichiers du poste déposés sur un dossier → envoyés dedans ; un glissement interne n'ouvre pas la zone d'envoi ; clic droit sur un élément hors sélection → le sélectionne seul ; menu entier dans l'écran.
-- [ ] Voir échouer, écrire, voir passer, commiter. « Déplacer » reste l'équivalent au clavier.
+- [x] Tests : déposer la sélection sur un dossier, sur le fil d'Ariane ; dossier refusé sur lui-même et sur ses descendants ; fichiers du poste déposés sur un dossier → envoyés dedans ; un glissement interne n'ouvre pas la zone d'envoi ; clic droit sur un élément hors sélection → le sélectionne seul ; menu entier dans l'écran.
+- [x] Voir échouer, écrire, voir passer, commiter. « Déplacer » reste l'équivalent au clavier.
 
 ### Tâche 11 : Panneau de détails
 
 **Fichiers** : créer `details-panel.tsx` ; extraire la liste des versions de `versions-dialog.tsx` en `version-list.tsx`, partagée.
 
-- [ ] Tests : type, taille, dates, emplacement, état d'analyse en texte ; versions et restauration ; plusieurs éléments → nombre et taille totale ; panneau par-dessus le contenu sous 1180 px, focus rendu à la fermeture.
-- [ ] Voir échouer, écrire, voir passer, commiter.
+- [x] Tests : type, taille, dates, emplacement, état d'analyse en texte ; versions et restauration ; plusieurs éléments → nombre et taille totale ; panneau par-dessus le contenu sous 1180 px, focus rendu à la fermeture.
+- [x] Voir échouer, écrire, voir passer, commiter.
 
 ### Tâche 12 : Parcours complets et recette
 
-- [ ] E2E `drive.e2e.ts` sur les quatre projets : chercher sans accents, trier, mettre en favori, sélectionner trois fichiers, les déplacer à la souris (bureau) et par le dialogue (mobile), annuler, corbeille, restaurer. Axe sur chaque vue, clair et sombre.
-- [ ] Dossier de 2 000 éléments : défilement fluide et sélection sous 100 ms ; sinon affichage par fenêtre, à décider sur mesure.
+- [x] E2E `drive.e2e.ts` sur les quatre projets : chercher sans accents, trier, mettre en favori, sélectionner trois fichiers, les déplacer à la souris (bureau) et par le dialogue (mobile), annuler, corbeille, restaurer. Axe sur chaque vue, clair et sombre.
+- [x] Dossier de 2 000 éléments : défilement fluide et sélection sous 100 ms ; sinon affichage par fenêtre, à décider sur mesure. **Fait le 2026-12-23** : 72 à 87 ms par case, 340 ms pour tout sélectionner, défilement à 60 images par seconde sur le poste de développement ; pas d'affichage par fenêtre.
 - [ ] Captures à Francis, PR C, puis mise en service (script d'instance) et recette sur son ordinateur et son téléphone.
 
 ---

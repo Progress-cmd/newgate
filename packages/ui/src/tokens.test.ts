@@ -76,7 +76,11 @@ describe('design tokens', () => {
       ['on-danger', 'danger-hover', 4.5],
       ['focus', 'bg', 3],
       ['focus', 'surface', 3],
-    ])('%s on %s ≥ %d:1', (fg, bg, min) => {
+      // Étoile d'un favori et icônes de type : des formes, pas du texte.
+      ...['star', 'folder', 'document', 'spreadsheet', 'presentation', 'pdf', 'image', 'text']
+        .map((type) => (type === 'star' ? 'star' : `type-${type}`))
+        .flatMap((name) => ['bg', 'surface', 'tint'].map((on) => [name, on, 3] as const)),
+    ] as const)('%s on %s ≥ %d:1', (fg, bg, min) => {
       expect(contrast(color(fg), color(bg))).toBeGreaterThanOrEqual(min);
     });
   });

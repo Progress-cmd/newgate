@@ -31,6 +31,8 @@ const file = (name: string, s: ScanInfo | null): DriveNode => ({
   updatedAt: NOW,
   trashedAt: null,
   preview: null,
+  type: null,
+  favorite: false,
   scan: s,
 });
 
@@ -44,6 +46,8 @@ const root: DriveNode = {
   updatedAt: NOW,
   trashedAt: null,
   preview: null,
+  type: null,
+  favorite: false,
   scan: null,
 };
 

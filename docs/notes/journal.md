@@ -13,8 +13,10 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 - PR A de l'interface : cadre commun (barre du haut, applis, barre latérale repliable), appliqué aux quatre applis. Aspect vérifié avec des données factices à 320, 390, 820 et 1366 px, et sur fenêtre basse.
 - PR B de l'interface : tri, filtre par type, recherche sans accents, récents et favoris côté serveur (`0009_browse.sql`). La date de modification est désormais celle du contenu : déplacer, renommer ou restaurer ne la change plus. Corrigé au passage : ouvrir un document pendant qu'il s'enregistre pouvait répondre « introuvable » (vu par un test instable de la CI).
+- PR C de l'interface : Fichiers complet (liste et grille, tri, filtres, recherche, sélection, actions groupées, annulation, glisser-déposer, clic droit, favoris, récents, panneau de détails). Une relecture indépendante y a trouvé sept défauts, corrigés avec un test chacun : actions sur des lignes invisibles après une erreur de lecture, `Ctrl+Z` qui défaisait l'action précédente pendant une autre, dossier et contenu choisis ensemble, focus perdu.
 
 **Appris**
+- Deux actions qui se croisent sont la règle, pas l'exception : les actions sur les fichiers passent une par une, et un test qui répond aussitôt ne voit pas ces défauts. Retenir la réponse du faux serveur les montre.
 - Postgres : sans statistiques, un `in (select …)` sur les favoris prenait 10 s ; et la compilation JIT ajoutait 270 ms à une requête de 5 ms. Mesurer sur un gros arbre, avec et sans `analyze`, et avec une corbeille pleine : la relecture y a trouvé une recherche de plus de 60 s que ma mesure ne montrait pas.
 - Trois tests échouaient selon la vitesse de la machine ou le hasard : morceaux de flux de WebKit, certificat de Caddy pas encore prêt, ticket « altéré » qui redonnait les mêmes octets (180 000 tickets essayés : aucun ticket différent n'est accepté).
 - Mail : l'envoi direct depuis le sous-domaine d'essai n'arrive plus en indésirables au dernier essai de Francis.

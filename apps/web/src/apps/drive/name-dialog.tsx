@@ -18,23 +18,33 @@ export interface NameDialogProps {
 
 /** Saisie d'un nom (nouveau dossier, renommage), validée à l'envoi par le serveur. */
 export function NameDialog(props: NameDialogProps) {
+  const [busy, setBusy] = useState(false);
   return (
     <Dialog
       open={props.open}
+      // Une demande partie doit pouvoir dire son échec ici.
+      dismissible={!busy}
       title={props.title}
       onClose={props.onClose}
       {...(props.returnFocusTo === undefined ? {} : { returnFocusTo: props.returnFocusTo })}
     >
-      <NameForm {...props} />
+      <NameForm {...props} busy={busy} setBusy={setBusy} />
     </Dialog>
   );
 }
 
-function NameForm({ submitLabel, initial = '', select, onSubmit, onClose }: NameDialogProps) {
+function NameForm({
+  submitLabel,
+  initial = '',
+  select,
+  onSubmit,
+  onClose,
+  busy,
+  setBusy,
+}: NameDialogProps & { busy: boolean; setBusy: (busy: boolean) => void }) {
   const { t } = useTranslation();
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const inputId = useId();
   const helpId = useId();
@@ -84,7 +94,7 @@ function NameForm({ submitLabel, initial = '', select, onSubmit, onClose }: Name
         </div>
       )}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="secondary" disabled={busy} onClick={onClose}>
           {t('drive.dialog.cancel')}
         </Button>
         <Button type="submit" disabled={busy}>

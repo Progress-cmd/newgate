@@ -21,7 +21,7 @@ export interface BreadcrumbProps {
   renderLink?: (item: BreadcrumbItem & { href: string }, className: string) => ReactNode;
 }
 
-const LINK = 'rounded-sm text-accent underline-offset-4 hover:underline';
+const LINK = 'inline-block min-h-6 rounded-sm text-accent underline-offset-4 hover:underline';
 
 function Separator() {
   return (

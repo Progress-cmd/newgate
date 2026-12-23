@@ -23,6 +23,16 @@ const driveScanSchema = z.object({
   /** Le contenu a été déposé par cet utilisateur (D-90). */
   mine: z.boolean(),
 });
+export const FILE_TYPES = [
+  'document',
+  'spreadsheet',
+  'presentation',
+  'pdf',
+  'image',
+  'text',
+  'other',
+] as const;
+export type FileType = (typeof FILE_TYPES)[number];
 export const driveNodeSchema = z.object({
   nodeId: z.uuid(),
   kind: z.enum(['root', 'folder', 'file']),
@@ -36,6 +46,10 @@ export const driveNodeSchema = z.object({
   scan: driveScanSchema.nullable(),
   /** Ce que la visionneuse sait afficher (D-94) ; nul sinon. La liste peut être périmée. */
   preview: z.enum(['image', 'pdf']).nullable(),
+  /** Type d'un fichier d'après son nom ; nul pour un dossier (D-102). */
+  type: z.enum(FILE_TYPES).nullable(),
+  /** Dans les favoris de l'utilisateur (D-102). */
+  favorite: z.boolean(),
 });
 export type DriveNode = z.infer<typeof driveNodeSchema>;
 export const driveNodeWithPathSchema = driveNodeSchema.extend({
@@ -44,6 +58,17 @@ export const driveNodeWithPathSchema = driveNodeSchema.extend({
 export type DriveNodeWithPath = z.infer<typeof driveNodeWithPathSchema>;
 const drivePageSchema = z.object({ items: z.array(driveNodeSchema), next: z.string().nullable() });
 export type DrivePage = z.infer<typeof drivePageSchema>;
+/** Page d'éléments de plusieurs dossiers : chacun avec son chemin. */
+const drivePathPageSchema = z.object({
+  items: z.array(driveNodeWithPathSchema),
+  next: z.string().nullable(),
+});
+export type DrivePathPage = z.infer<typeof drivePathPageSchema>;
+export interface DriveListOptions {
+  sort?: 'name' | 'modified' | 'size';
+  order?: 'asc' | 'desc';
+  type?: FileType;
+}
 const driveVersionSchema = z.object({
   /** null : le contenu courant. */
   versionId: z.string().nullable(),
@@ -377,7 +402,18 @@ export interface ApiClient {
   getMe: () => Promise<Me>;
   getDriveRoot: () => Promise<DriveNode>;
   getDriveNode: (nodeId: string) => Promise<DriveNodeWithPath>;
-  listDriveChildren: (folderId: string, cursor?: string) => Promise<DrivePage>;
+  listDriveChildren: (
+    folderId: string,
+    cursor?: string,
+    options?: DriveListOptions,
+  ) => Promise<DrivePage>;
+  searchDrive: (
+    q: string,
+    options?: { type?: FileType | undefined; cursor?: string | undefined },
+  ) => Promise<DrivePathPage>;
+  listDriveRecent: () => Promise<DrivePathPage>;
+  listDriveFavorites: (cursor?: string) => Promise<DrivePathPage>;
+  setDriveFavorite: (nodeId: string, favorite: boolean) => Promise<void>;
   createDriveFolder: (parentId: string, name: string) => Promise<DriveNode>;
   ensureDriveFolders: (
     parentId: string,
@@ -569,6 +605,13 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
 
   const get = <T>(path: string, schema: z.ZodType<T>) => call({ method: 'GET', path }, schema);
   const id = encodeURIComponent;
+  /** Paramètres présents seulement ; vide sans aucun. */
+  const query = (values: Record<string, string | undefined>) => {
+    const present = Object.entries(values).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined,
+    );
+    return present.length === 0 ? '' : `?${new URLSearchParams(present).toString()}`;
+  };
   const page = (cursor: string | undefined) =>
     cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`;
 
@@ -576,8 +619,18 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     getMe: () => get('/me', meSchema),
     getDriveRoot: () => get('/drive/root', driveNodeSchema),
     getDriveNode: (nodeId) => get(`/drive/nodes/${id(nodeId)}`, driveNodeWithPathSchema),
-    listDriveChildren: (folderId, cursor) =>
-      get(`/drive/nodes/${id(folderId)}/children${page(cursor)}`, drivePageSchema),
+    listDriveChildren: (folderId, cursor, options) =>
+      get(`/drive/nodes/${id(folderId)}/children${query({ ...options, cursor })}`, drivePageSchema),
+    searchDrive: (q, options) =>
+      get(`/drive/search${query({ q, ...options })}`, drivePathPageSchema),
+    listDriveRecent: () => get('/drive/recent', drivePathPageSchema),
+    listDriveFavorites: (cursor) =>
+      get(`/drive/favorites${query({ cursor })}`, drivePathPageSchema),
+    setDriveFavorite: (nodeId, favorite) =>
+      call(
+        { method: favorite ? 'PUT' : 'DELETE', path: `/drive/nodes/${id(nodeId)}/favorite` },
+        z.undefined(),
+      ),
     createDriveFolder: (parentId, name) =>
       call({ method: 'POST', path: '/drive/folders', body: { parentId, name } }, driveNodeSchema),
     ensureDriveFolders: async (parentId, paths) =>

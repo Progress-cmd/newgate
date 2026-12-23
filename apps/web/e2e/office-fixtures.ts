@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { AxeBuilder } from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { expect, test } from './fixtures.ts';
+import { expect, test, newItem } from './fixtures.ts';
 
 export const UNSAVED = 'Vos dernières modifications ne sont pas enregistrées.';
 
@@ -75,13 +75,12 @@ export async function newDocument(
   if (!tour) await skipTour(page);
   await page.goto('/drive');
   const folder = `office ${String(Date.now())}`;
-  await page.getByRole('button', { name: 'Nouveau dossier' }).click();
+  await newItem(page, 'Dossier');
   await page.getByRole('dialog').getByRole('textbox', { name: 'Nom' }).fill(folder);
   await page.keyboard.press('Enter');
   await page.getByRole('link', { name: folder, exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name: folder })).toBeVisible();
-  await page.getByRole('button', { name: 'Nouveau', exact: true }).click();
-  await page.getByRole('menuitem', { name: KINDS[kind].item }).click();
+  await newItem(page, KINDS[kind].item);
   const input = page
     .getByRole('dialog', { name: KINDS[kind].title })
     .getByRole('textbox', { name: 'Nom' });

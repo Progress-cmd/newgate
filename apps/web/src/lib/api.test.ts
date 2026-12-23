@@ -108,6 +108,49 @@ describe('drive editor calls', () => {
   });
 });
 
+describe('drive browsing calls', () => {
+  const NODE = '01a25215-ba26-7e56-9b98-a8af7abc7009';
+  const sent = async (run: (api: ApiClient) => Promise<unknown>, response?: Response) => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(response ?? json(200, { items: [], next: null })),
+    );
+    await run(createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() }));
+    const [url, init] = fetch.mock.calls[0] ?? [];
+    return `${init?.method ?? ''} ${url as string}`;
+  };
+
+  it('lists a folder sorted and filtered, or as the server decides', async () => {
+    expect(await sent((api) => api.listDriveChildren(NODE))).toBe(
+      `GET /api/v1/drive/nodes/${NODE}/children`,
+    );
+    expect(
+      await sent((api) =>
+        api.listDriveChildren(NODE, 'c/1', { sort: 'size', order: 'desc', type: 'pdf' }),
+      ),
+    ).toBe(`GET /api/v1/drive/nodes/${NODE}/children?sort=size&order=desc&type=pdf&cursor=c%2F1`);
+  });
+
+  it('searches, and lists recents and favorites', async () => {
+    expect(await sent((api) => api.searchDrive('été & co', { type: 'image' }))).toBe(
+      'GET /api/v1/drive/search?q=%C3%A9t%C3%A9+%26+co&type=image',
+    );
+    expect(await sent((api) => api.listDriveRecent())).toBe('GET /api/v1/drive/recent');
+    expect(await sent((api) => api.listDriveFavorites('c2'))).toBe(
+      'GET /api/v1/drive/favorites?cursor=c2',
+    );
+  });
+
+  it('adds and removes a favorite', async () => {
+    const empty = () => new Response(null, { status: 204 });
+    expect(await sent((api) => api.setDriveFavorite(NODE, true), empty())).toBe(
+      `PUT /api/v1/drive/nodes/${NODE}/favorite`,
+    );
+    expect(await sent((api) => api.setDriveFavorite(NODE, false), empty())).toBe(
+      `DELETE /api/v1/drive/nodes/${NODE}/favorite`,
+    );
+  });
+});
+
 describe('api client', () => {
   it('runs zod without eval (strict CSP: no unsafe-eval)', () => {
     expect(z.config().jitless).toBe(true);
@@ -162,6 +205,8 @@ describe('api client', () => {
       updatedAt: '',
       trashedAt: null,
       preview: null,
+      type: null,
+      favorite: false,
       scan: {
         status: 'unscannable',
         reason: 'encrypted',
