@@ -16,7 +16,10 @@ export {
   DraftBusyError,
   ForbiddenSenderError,
   InvalidCursorError,
+  MailboxNameTakenError,
   MailboxNotEmptiableError,
+  MailboxNotEmptyError,
+  MailboxProtectedError,
   MessageTooLargeError,
   NoRecipientError,
   NotDraftError,
@@ -33,5 +36,6 @@ export type {
   Mailbox,
   MailboxRole,
   Message,
+  MessageFilter,
   MessageSummary,
 } from './domain/views.ts';

@@ -28,7 +28,10 @@ import {
   DraftBusyError,
   ForbiddenSenderError,
   InvalidCursorError,
+  MailboxNameTakenError,
   MailboxNotEmptiableError,
+  MailboxNotEmptyError,
+  MailboxProtectedError,
   MessageTooLargeError,
   NoRecipientError,
   NotDraftError,
@@ -44,6 +47,7 @@ import {
   type Mailbox,
   type MailboxRole,
   type Message,
+  type MessageFilter,
   type MessagePart,
   type MessageSummary,
   toMailboxes,
@@ -75,6 +79,8 @@ const OPEN_PER_USER = 8;
 /** Un message que l'assainissement refuse n'est pas rejoué pendant ce temps, ni n'importe combien. */
 const TEXT_ONLY_MS = 5 * 60_000;
 const MAX_TEXT_ONLY = 1_000;
+/** Messages d'un fil relus pour retrouver celui auquel on répond. */
+const MAX_THREAD = 200;
 
 /** Utilisateur authentifié, et ce que la façade doit savoir de lui. */
 export interface EmailContext extends MailContext {
@@ -122,15 +128,24 @@ export interface EmailApi {
   listMailboxes(ctx: EmailContext): Promise<Mailbox[]>;
   /** Détruit le contenu de la Corbeille ou des Indésirables. */
   emptyMailbox(ctx: EmailContext, mailboxId: string): Promise<void>;
+  createMailbox(ctx: EmailContext, name: string): Promise<Mailbox>;
+  renameMailbox(ctx: EmailContext, mailboxId: string, name: string): Promise<void>;
+  /** Supprime un dossier vide de l'utilisateur ; ne détruit jamais un message. */
+  deleteMailbox(ctx: EmailContext, mailboxId: string): Promise<void>;
+  /** Messages d'un dossier, ou de tous sauf la Corbeille et les Indésirables. */
   listMessages(
     ctx: EmailContext,
-    q: { mailboxId: string; cursor?: string },
+    q: { mailboxId?: string; cursor?: string; q?: string; filter?: MessageFilter },
   ): Promise<{ items: MessageSummary[]; next: string | null }>;
   getMessage(ctx: EmailContext, id: string): Promise<MessageView>;
   updateMessage(
     ctx: EmailContext,
     id: string,
-    changes: { seen?: boolean | undefined; mailboxId?: string | undefined },
+    changes: {
+      seen?: boolean | undefined;
+      flagged?: boolean | undefined;
+      mailboxId?: string | undefined;
+    },
   ): Promise<void>;
   /** Vers la Corbeille ; définitif depuis la Corbeille. */
   /** Met à la corbeille ; `permanent` détruit un message qui y est déjà, et lui seul. */
@@ -212,6 +227,30 @@ function decodeCursor(cursor: string): { position: number; last: string } {
 
 /** Images incluses dans un message affiché, en octets, au plus. */
 const MAX_INLINE_BYTES = 10 * 2 ** 20;
+
+const FILTERS: Readonly<Record<MessageFilter, Args>> = {
+  unread: { notKeyword: '$seen' },
+  flagged: { hasKeyword: '$flagged' },
+  attachment: { hasAttachment: true },
+};
+
+/** Dossier créé par l'utilisateur ; un dossier standard ne se renomme ni ne se supprime. */
+function ownMailbox(boxes: readonly JmapMailbox[], id: string): JmapMailbox {
+  const box = boxes.find((m) => m.id === id);
+  if (box === undefined) throw new NotFoundError();
+  if (box.role != null) throw new MailboxProtectedError();
+  return box;
+}
+
+/** Refuse un nom que l'utilisateur voit déjà dans sa liste, à la casse près. */
+function freeName(boxes: readonly JmapMailbox[], locale: Locale, wanted: string): void {
+  const key = (name: string) => name.normalize('NFC').toLocaleLowerCase(locale);
+  const taken = [
+    ...boxes.map((box) => box.name ?? ''),
+    ...toMailboxes(boxes, locale).map((box) => box.name),
+  ];
+  if (taken.some((name) => key(name) === key(wanted))) throw new MailboxNameTakenError();
+}
 
 const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (char) => `&#${String(char.charCodeAt(0))};`);
@@ -655,6 +694,35 @@ export function createEmailModule(deps: {
     return refused;
   }
 
+  /**
+   * Pose « répondu » sur le message auquel on répond. Stalwart n'indexe pas `Message-ID` : on le
+   * cherche dans le fil du message envoyé.
+   */
+  async function markAnswered(ctx: MailContext, sent: string, inReplyTo: readonly string[]) {
+    const [parent] = inReplyTo;
+    if (parent === undefined) return;
+    const thread = await gateway.call(ctx, [
+      ['Email/get', { ids: [sent], properties: ['threadId'] }, 'e'],
+      [
+        'Thread/get',
+        { '#ids': { resultOf: 'e', name: 'Email/get', path: '/list/*/threadId' } },
+        't',
+      ],
+    ]);
+    const [{ emailIds } = { emailIds: [] }] = succeeded(thread('t')).list as {
+      emailIds: string[];
+    }[];
+    const ids = emailIds.filter((id) => id !== sent).slice(-MAX_THREAD);
+    if (ids.length === 0) return;
+    const found = await gateway.call(ctx, [
+      ['Email/get', { ids, properties: ['id', 'messageId'] }, 'g'],
+    ]);
+    const original = (succeeded(found('g')).list as JmapEmail[]).find(
+      (email) => email.messageId?.[0] === parent,
+    );
+    if (original !== undefined) await update(ctx, original.id, { 'keywords/$answered': true });
+  }
+
   return {
     async listMailboxes(ctx) {
       return toMailboxes(await mailboxes(ctx), ctx.locale);
@@ -678,17 +746,79 @@ export function createEmailModule(deps: {
       }
     },
 
-    async listMessages(ctx, { mailboxId, cursor }) {
+    async createMailbox(ctx, name) {
+      const wanted = name.trim();
+      freeName(await mailboxes(ctx), ctx.locale, wanted);
+      const result = await gateway.call(ctx, [
+        ['Mailbox/set', { create: { m: { name: wanted, isSubscribed: true } } }, 's'],
+      ]);
+      const args = succeeded(result('s'));
+      const created = (args.created as Record<string, { id: string }> | null | undefined)?.m;
+      if (created === undefined) {
+        const type = refusal(args, 'notCreated', 'm')?.type ?? 'inconnu';
+        throw new StalwartUnavailableError(`dossier refusé (${type})`);
+      }
+      return { id: created.id, role: null, name: wanted, parentId: null, total: 0, unread: 0 };
+    },
+
+    async renameMailbox(ctx, mailboxId, name) {
+      const boxes = await readMailboxes(ctx);
+      const box = ownMailbox(boxes, mailboxId);
+      const wanted = name.trim();
+      freeName(
+        boxes.filter((other) => other.id !== box.id),
+        ctx.locale,
+        wanted,
+      );
+      const result = await gateway.call(ctx, [
+        ['Mailbox/set', { update: { [box.id]: { name: wanted } } }, 's'],
+      ]);
+      const refused = refusal(succeeded(result('s')), 'notUpdated', box.id);
+      if (refused?.type === 'notFound') throw new NotFoundError();
+      if (refused !== undefined) throw new StalwartUnavailableError(`refus ${refused.type}`);
+    },
+
+    async deleteMailbox(ctx, mailboxId) {
+      const box = ownMailbox(await readMailboxes(ctx), mailboxId);
+      const result = await gateway.call(ctx, [
+        // Stalwart refuse lui-même un dossier non vide : un message arrivé entre-temps est gardé.
+        ['Mailbox/set', { destroy: [box.id], onDestroyRemoveEmails: false }, 's'],
+      ]);
+      const refused = refusal(succeeded(result('s')), 'notDestroyed', box.id);
+      if (refused?.type === 'notFound') throw new NotFoundError();
+      if (refused?.type === 'mailboxHasEmail' || refused?.type === 'mailboxHasChild') {
+        throw new MailboxNotEmptyError();
+      }
+      if (refused !== undefined) throw new StalwartUnavailableError(`refus ${refused.type}`);
+    },
+
+    async listMessages(ctx, { mailboxId, cursor, q, filter }) {
       const from = cursor === undefined ? null : decodeCursor(cursor);
-      const box = messageId.safeParse(mailboxId);
-      if (!box.success) throw new NotFoundError();
+      if (mailboxId !== undefined && !messageId.safeParse(mailboxId).success) {
+        throw new NotFoundError();
+      }
+      const conditions: Args[] = [
+        mailboxId === undefined
+          ? {
+              inMailboxOtherThan: (await readMailboxes(ctx))
+                .filter((box) => box.role === 'trash' || box.role === 'junk')
+                .map((box) => box.id),
+            }
+          : { inMailbox: mailboxId },
+        ...(q === undefined ? [] : [{ text: q }]),
+        ...(filter === undefined ? [] : [FILTERS[filter]]),
+      ];
       const page = (start: Args, opts = { summaries: true }) =>
         gateway.call(ctx, [
-          ['Mailbox/get', { ids: [box.data], properties: ['id'] }, 'm'],
+          [
+            'Mailbox/get',
+            { ids: mailboxId === undefined ? [] : [mailboxId], properties: ['id'] },
+            'm',
+          ],
           [
             'Email/query',
             {
-              filter: { inMailbox: box.data },
+              filter: conditions.length === 1 ? conditions[0] : { operator: 'AND', conditions },
               sort: [{ property: 'receivedAt', isAscending: false }],
               limit: pageSize,
               calculateTotal: true,
@@ -722,7 +852,9 @@ export function createEmailModule(deps: {
         throw error;
       });
       const listed = result ?? (await read({ summaries: false }));
-      if ((succeeded(listed('m')).list as unknown[]).length === 0) throw new NotFoundError();
+      if (mailboxId !== undefined && (succeeded(listed('m')).list as unknown[]).length === 0) {
+        throw new NotFoundError();
+      }
       const query = succeeded(listed('q')) as { ids: string[]; position: number; total: number };
       const emails =
         result === null
@@ -731,7 +863,9 @@ export function createEmailModule(deps: {
       const byId = new Map(emails.map((email) => [email.id, email]));
       const items = query.ids.flatMap((id) => {
         const email = byId.get(id);
-        return email === undefined ? [] : [{ ...toSummary(email), mailboxId: box.data }];
+        if (email === undefined) return [];
+        const summary = toSummary(email);
+        return [mailboxId === undefined ? summary : { ...summary, mailboxId }];
       });
       const last = query.ids.at(-1);
       const end = query.position + query.ids.length;
@@ -745,7 +879,7 @@ export function createEmailModule(deps: {
       return opening(ctx, async () => view(ctx, await load(ctx, id)));
     },
 
-    async updateMessage(ctx, id, { seen, mailboxId }) {
+    async updateMessage(ctx, id, { seen, flagged, mailboxId }) {
       if (!messageId.safeParse(id).success) throw new NotFoundError();
       if (
         mailboxId !== undefined &&
@@ -755,6 +889,7 @@ export function createEmailModule(deps: {
       }
       await update(ctx, id, {
         ...(seen === undefined ? {} : { 'keywords/$seen': seen ? true : null }),
+        ...(flagged === undefined ? {} : { 'keywords/$flagged': flagged ? true : null }),
         ...(mailboxId === undefined ? {} : { mailboxIds: { [mailboxId]: true } }),
       });
     },
@@ -823,7 +958,10 @@ export function createEmailModule(deps: {
           });
           if (input.success) emailId = await replace(ctx, draft, input.data, ownThread(draft));
         }
-        return { refused: await submit(ctx, emailId, identity.id) };
+        const refused = await submit(ctx, emailId, identity.id);
+        // Le message est parti : une marque manquante sur l'original n'est pas un échec.
+        await markAnswered(ctx, emailId, draft.inReplyTo ?? []).catch(() => undefined);
+        return { refused };
       });
     },
 
