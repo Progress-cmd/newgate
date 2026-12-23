@@ -873,6 +873,9 @@ folderTest(
       (request) => request.url() === `${CONTENT}/d` && request.method() === 'GET',
     );
     const frame = await open(page, 'douze.pdf');
+    // Avant l'affichage : une lecture avec cookies serait refusée par CORS, et le témoin doit le dire.
+    expect((await (await framed).allHeaders())['cookie'], 'témoin posé').toContain('ng_probe=1');
+    expect((await (await read).allHeaders())['cookie'], 'cookie vers /d').toBeUndefined();
     await shown(frame, 'PDF affiché, 12 pages');
     const iframe = viewer(page, 'douze.pdf').locator('iframe[sandbox]');
     await expect(iframe).toHaveAttribute('sandbox', SANDBOX);
@@ -905,10 +908,8 @@ folderTest(
     });
 
     // CORS sans cookie, et pré-requête répondue sans ticket.
-    expect((await (await framed).allHeaders())['cookie'], 'témoin posé').toContain('ng_probe=1');
     const request = await read;
     const sent = await request.allHeaders();
-    expect(sent['cookie']).toBeUndefined();
     expect(sent['authorization']).toMatch(/^Ticket /);
     expect((await request.response())?.headers()['access-control-allow-origin']).toBe('*');
     const preflight = await page.request.fetch(`${CONTENT}/d`, {
