@@ -271,6 +271,11 @@ export function checkViewerResponse(
   return result(`visionneuse : ${name}`, problems);
 }
 
+/** Adresse du script d'entrée de l'appli. Un script pris au hasard peut passer sous les 512 octets que Caddy exige. */
+export function mainScript(files: readonly string[]): string | undefined {
+  return files.find((file) => /^\/srv\/assets\/main-[^/]+\.js$/.test(file))?.slice('/srv'.length);
+}
+
 /** En-têtes qui changent légitimement avec la compression. */
 const ENCODING_HEADERS = new Set([
   ...['content-encoding', 'content-length', 'transfer-encoding', 'accept-ranges'],

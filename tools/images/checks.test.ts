@@ -423,6 +423,19 @@ describe('checkCompressed', () => {
 });
 
 // zstd tient des fenêtres de plusieurs Mio par réponse : 48 demandes à la fois tuaient web à 64 Mio.
+describe('mainScript', () => {
+  it('takes the entry script whatever the names are: Caddy leaves a script under 512 bytes as it is', async () => {
+    const { mainScript } = await import('./checks.ts');
+    const files = [
+      '/srv/assets/aaa-1.js',
+      '/srv/assets/main-Ab_9-x.css',
+      '/srv/assets/main-Ab_9-x.js',
+    ];
+    expect(mainScript(files)).toBe('/assets/main-Ab_9-x.js');
+    expect(mainScript(['/srv/assets/aaa-1.js'])).toBeUndefined();
+  });
+});
+
 describe('compression of web', () => {
   it.each(['web.Caddyfile', 'web-content.Caddyfile', 'web-office.Caddyfile'])(
     'never offers zstd (%s)',

@@ -12,6 +12,7 @@ import {
   checkConfigErrorExit,
   checkMissingAsset,
   checkCompressed,
+  mainScript,
   checkForbiddenPaths,
   checkNoEnterpriseCode,
   checkSpamRules,
@@ -400,7 +401,7 @@ async function webChecks(image: ImageSpec, files: readonly string[]): Promise<Ch
         ok: home.headers.get('cache-control') === 'no-cache',
         detail: `cache-control ${String(home.headers.get('cache-control'))}`,
       },
-      await compressionCheck(base, asset?.slice('/srv'.length) ?? '/assets/x.js'),
+      await compressionCheck(base, mainScript(files) ?? '/assets/x.js'),
       ...(await viewerSiteChecks(fakeId, id, files)),
       ...(await officeSiteChecks(image, fakeId)),
     ];
