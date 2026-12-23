@@ -93,7 +93,7 @@
     "end-before-start": "La fin doit être après le début.",
     "nonexistent-local-time": "Cette heure n'existe pas ce jour-là (passage à l'heure d'été). Choisissez une autre heure.",
     "invalid-time-zone": "Ce fuseau horaire n'est pas reconnu.",
-    "read-only-recurrence": "Cet événement fait partie d'une série : modifiez-le depuis votre téléphone ou Thunderbird.",
+    "read-only-recurrence": "Les dates de cette série se changent dans le logiciel qui l'a créée, ou depuis votre téléphone.",
     "invalid-window": "Cette période est trop longue pour être affichée.",
     "import-too-large": "Ce fichier est trop volumineux (10 Mo et 5 000 éléments au plus).",
     "malformed-file": "Ce fichier est illisible ou abîmé : rien n'a été importé.",
@@ -118,7 +118,9 @@
     "mailbox-protected": "Ce dossier est nécessaire au mail : il ne peut être ni renommé ni supprimé.",
     "mailbox-name-taken": "Un dossier porte déjà ce nom.",
     "mailbox-not-empty": "Ce dossier contient encore des messages ou des dossiers. Rangez-les ailleurs, puis supprimez-le.",
-    "mailbox-limit-reached": "Vous avez atteint le nombre maximal de dossiers. Supprimez-en un pour en créer un autre."
+    "mailbox-limit-reached": "Vous avez atteint le nombre maximal de dossiers. Supprimez-en un pour en créer un autre.",
+    "too-many-calendars": "Vous avez déjà 50 agendas, le maximum.",
+    "duplicate-calendar": "Un autre agenda a déjà ce nom et cette couleur. S’ils sont déjà deux, renommez-en un depuis un autre logiciel."
   },
   "common": {
     "selection": {
@@ -509,7 +511,8 @@
       "label": "Affichage",
       "month": "Mois",
       "week": "Semaine",
-      "day": "Jour"
+      "day": "Jour",
+      "list": "Liste"
     },
     "newEvent": "Nouvel événement",
     "allDay": "Journée entière",
@@ -520,14 +523,18 @@
       "when": "Quand",
       "where": "Lieu",
       "description": "Description",
-      "series": "Cet événement fait partie d'une série : modifiez-le depuis votre téléphone ou Thunderbird.",
+      "series": "Cet événement fait partie d'une série créée dans un autre logiciel.",
       "edit": "Modifier",
       "delete": "Supprimer",
       "confirmDelete": "Supprimer « {{title}} » ?",
       "confirm": "Oui, supprimer",
       "cancel": "Annuler",
       "close": "Fermer",
-      "calendar": "Agenda"
+      "calendar": "Agenda",
+      "until": ", jusqu’au {{date}}",
+      "editSeries": "Modifier la série",
+      "deleteSeries": "Supprimer la série",
+      "confirmDeleteSeries": "Supprimer toute la série « {{title}} », y compris les dates passées ?"
     },
     "form": {
       "createTitle": "Nouvel événement",
@@ -546,7 +553,15 @@
       "save": "Enregistrer",
       "cancel": "Annuler",
       "titleRequired": "Obligatoire.",
-      "titleMissing": "Indiquez un titre."
+      "titleMissing": "Indiquez un titre.",
+      "repeat": "Répétition",
+      "until": "Jusqu’au",
+      "untilHelp": "Ce jour compris. Vide : sans fin.",
+      "untilBeforeStart": "La répétition doit finir après le début.",
+      "untilInvalid": "Cette date n’existe pas ou est incomplète.",
+      "shortMonths": "Les mois qui n’ont pas ce jour sont sautés.",
+      "wholeSeries": "Toute la série change, y compris les dates passées.",
+      "fixedDates": "Seuls le titre, le lieu et la description se changent ici, pour toute la série. Ses dates se changent dans le logiciel qui l’a créée."
     },
     "import": {
       "open": "Importer",
@@ -576,6 +591,41 @@
     "announce": {
       "saved": "Événement enregistré.",
       "deleted": "Événement supprimé."
+    },
+    "sidebar": "Mois et agendas",
+    "moved": "« {{title}} » : {{when}}.",
+    "mini": {
+      "label": "Aller à un jour",
+      "previous": "Mois précédent",
+      "next": "Mois suivant"
+    },
+    "calendars": {
+      "title": "Agendas",
+      "create": "Nouvel agenda",
+      "edit": "Modifier l’agenda « {{name}} »",
+      "editTitle": "Modifier l'agenda",
+      "name": "Nom",
+      "nameMissing": "Indiquez un nom.",
+      "color": "Couleur",
+      "otherColor": "Couleur actuelle choisie dans un autre logiciel.",
+      "saved": "Agenda enregistré.",
+      "colors": {
+        "blue": "Bleu",
+        "teal": "Bleu-vert",
+        "green": "Vert",
+        "ochre": "Ocre",
+        "red": "Rouge",
+        "pink": "Rose",
+        "violet": "Violet",
+        "grey": "Gris"
+      }
+    },
+    "repeat": {
+      "never": "Jamais",
+      "daily": "Tous les jours",
+      "weekly": "Toutes les semaines",
+      "monthly": "Tous les mois",
+      "yearly": "Tous les ans"
     }
   },
   "sync": {

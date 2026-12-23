@@ -14,6 +14,7 @@ import {
 import { ACCOUNT_PROVISIONED } from '../events.ts';
 import * as accounts from '../infra/accounts.ts';
 import { createPerAccount } from '../infra/per-account.ts';
+import type { CalendarCollections, CalendarProps } from '../infra/calendar-collections.ts';
 import type { JmapBlob, JmapCallOptions, JmapClient } from '../infra/jmap-client.ts';
 import type { TokenIssuer } from '../infra/token-issuer.ts';
 
@@ -60,6 +61,14 @@ export interface MailApi {
    * pas ou appartient à un autre compte. `type` est déclaré par l'expéditeur : jamais de confiance.
    */
   downloadBlob(ctx: MailContext, scope: MailScope, blobId: string): Promise<JmapBlob>;
+  /** Crée un agenda ; DuplicateCalendarError si un autre a déjà ce nom et cette couleur. */
+  createCalendar(ctx: MailContext, props: CalendarProps): Promise<void>;
+  /** Change l'agenda qui porte aujourd'hui le nom et la couleur de `current` (D-103). */
+  updateCalendar(
+    ctx: MailContext,
+    current: CalendarProps,
+    changes: Partial<CalendarProps>,
+  ): Promise<void>;
   /** Adresse du serveur DAV et identifiant à saisir dans DAVx⁵ ou Thunderbird. */
   getDavSettings(ctx: MailContext): Promise<{ server: string; username: string }>;
   /**
@@ -214,6 +223,7 @@ export function createMailModule(deps: {
   db: ModuleDatabase;
   tokens: TokenIssuer;
   jmap: JmapClient;
+  calendars: CalendarCollections;
   /** Domaine technique des comptes (NEWGATE_STALWART_ACCOUNT_DOMAIN). */
   accountDomain: string;
   /** URL publique de l'hôte DAV (D-63). */
@@ -225,7 +235,7 @@ export function createMailModule(deps: {
   /** Attente entre deux essais d'approvisionnement (fait 12), en millisecondes. */
   provisionRetryMs?: number;
 }): MailApi {
-  const { db, tokens, jmap } = deps;
+  const { db, tokens, jmap, calendars } = deps;
   const perAccount = createPerAccount(deps.maxConcurrentPerAccount ?? 4);
   const retryMs = deps.provisionRetryMs ?? 250;
 
@@ -355,6 +365,25 @@ export function createMailModule(deps: {
       const { accountName, accountId } = await ensureAccount(ctx);
       return perAccount.run(accountName, async () =>
         jmap.download(await tokens.sign(accountName, [scope]), accountId, blobId.data),
+      );
+    },
+
+    async createCalendar(ctx, props) {
+      const { accountName } = await ensureAccount(ctx);
+      await perAccount.run(accountName, async () =>
+        calendars.create(await tokens.sign(accountName, ['calendars']), accountName, props),
+      );
+    },
+
+    async updateCalendar(ctx, current, changes) {
+      const { accountName } = await ensureAccount(ctx);
+      await perAccount.run(accountName, async () =>
+        calendars.update(
+          await tokens.sign(accountName, ['calendars']),
+          accountName,
+          current,
+          changes,
+        ),
       );
     },
 

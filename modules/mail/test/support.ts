@@ -12,6 +12,7 @@ import {
 } from '@newgate/testing';
 import { exportJWK, generateKeyPair } from 'jose';
 import {
+  createCalendarCollections,
   createJmapClient,
   createMailModule,
   createTokenIssuer,
@@ -71,6 +72,7 @@ export async function startMailFixture(
     db: mdb.open('mail'),
     tokens,
     jmap: createJmapClient({ baseUrl: stalwart.baseUrl }),
+    calendars: createCalendarCollections({ baseUrl: stalwart.baseUrl }),
     accountDomain: stalwart.technicalDomain,
     davUrl: DAV_URL,
     mailDomains: ['deux.test', 'un.test'],

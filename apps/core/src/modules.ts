@@ -48,6 +48,7 @@ import {
   type TenancyApi,
 } from '@newgate/module-tenancy';
 import {
+  createCalendarCollections,
   createJmapClient,
   createMailModule,
   createTokenIssuer,
@@ -201,6 +202,7 @@ export function composeModules(
         privateKey: mail.privateKey,
       }),
       jmap: createJmapClient({ baseUrl: mail.jmapUrl }),
+      calendars: createCalendarCollections({ baseUrl: mail.jmapUrl }),
       accountDomain: mail.accountDomain,
       davUrl: mail.davUrl,
       mailDomains: mail.mailDomains,

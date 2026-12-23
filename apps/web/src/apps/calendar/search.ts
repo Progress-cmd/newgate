@@ -1,5 +1,5 @@
 // Paramètres d'URL de l'agenda (/calendar?view=week&date=2026-12-08), lus par le routeur.
-export const CALENDAR_VIEWS = ['month', 'week', 'day'] as const;
+export const CALENDAR_VIEWS = ['month', 'week', 'day', 'list'] as const;
 export type CalendarViewName = (typeof CALENDAR_VIEWS)[number];
 
 export interface CalendarSearch {

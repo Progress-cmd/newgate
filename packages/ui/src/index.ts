@@ -39,6 +39,7 @@ export {
   type TimeGridItem,
   type TimeGridProps,
 } from './time-grid.tsx';
+export { type GridGestures } from './use-grid-gestures.ts';
 export { StatusBadge, type StatusBadgeProps, type StatusTone } from './status-badge.tsx';
 export { Toast, type ToastProps } from './toast.tsx';
 export { VisuallyHidden } from './visually-hidden.tsx';

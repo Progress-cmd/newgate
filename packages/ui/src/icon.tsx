@@ -5,6 +5,7 @@ const PATHS = {
   archive: 'M3 5h18v4H3z M5 9v11h14V9 M10 13h4',
   back: 'M4 12h12a4 4 0 0 1 0 8h-4 M8 8l-4 4 4 4',
   calendar: 'M4 6h16v14H4z M4 10h16 M8 3v4 M16 3v4',
+  chevron: 'M9 5l7 7-7 7',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2',
   close: 'M6 6l12 12 M18 6 6 18',
   copy: 'M9 9h11v11H9z M5 15H4V4h11v1',

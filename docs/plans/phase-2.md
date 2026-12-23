@@ -66,7 +66,7 @@ Si la sous-phase déborde, on coupe d'abord C, puisque le téléphone gère déj
 **US-2.1.3 Créer, modifier et supprimer un événement** (2 à 3 jours)
 - Création, modification et suppression depuis le web, visibles sur le téléphone à la synchronisation suivante.
 - Une fin avant le début est refusée, avec un message traduit.
-- Une série récurrente est en lecture seule dans le web, avec un message qui renvoie au téléphone.
+- Une série récurrente est en lecture seule dans le web, avec un message qui renvoie au téléphone (changé ensuite : D-103).
 - Une modification dans le web garde les propriétés posées par les autres clients (`VALARM`, `ATTENDEE`, `X-*`, `CATEGORIES`, `URL`) : seules les propriétés modifiées sont écrites (D-58). Une journée entière est écrite en `VALUE=DATE`.
 - Aucun envoi d'invitation. Taille plafonnée. Rien dans les journaux. Limitation par utilisateur.
 

@@ -1,8 +1,20 @@
 import { cx, MonthGrid } from '@newgate/ui';
+import type { DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Occurrence } from '../../lib/api.ts';
-import { coversDay, daysOf, formatter, fullDate, type Range, spanOf, timeOfDay } from './dates.ts';
-import { EventChip } from './event-chip.tsx';
+import {
+  coversDay,
+  daysOf,
+  formatter,
+  fullDate,
+  parseDate,
+  type Range,
+  shiftDays,
+  spanOf,
+  timeOfDay,
+  type Times,
+} from './dates.ts';
+import { DRAG_TYPE, EventChip } from './event-chip.tsx';
 import { type PlainDate, Temporal } from './temporal.ts';
 
 /** Événements affichés par case ; au-delà, un lien vers la vue jour. */
@@ -16,7 +28,17 @@ export interface ViewProps {
   calendarOf: (calendarId: string) => { color: string | null; name: string | undefined };
   onOpen: (occurrence: Occurrence) => void;
   onDay: (day: PlainDate) => void;
+  /** Nouvel événement ce jour-là, à ces minutes si on les a choisies. */
+  onCreate: (day: PlainDate, slot?: { start: number; end: number }) => void;
+  onMove: (occurrence: Occurrence, times: Times) => void;
 }
+
+/**
+ * Une série se déplace par son formulaire, qui dit qu'elle change en entier. Un événement sans durée, écrit ailleurs,
+ * ne se déplace pas : l'API demande une fin après le début.
+ */
+export const isMovable = (occurrence: Occurrence) =>
+  !occurrence.recurring && occurrence.start !== occurrence.end;
 
 export function MonthView({
   range,
@@ -26,6 +48,8 @@ export function MonthView({
   calendarOf,
   onOpen,
   onDay,
+  onCreate,
+  onMove,
 }: ViewProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
@@ -53,6 +77,18 @@ export function MonthView({
           key: day.toString(),
           current: day.equals(today),
           outside: day.month !== month,
+          onPick: () => {
+            onCreate(day);
+          },
+          onDropItem: (event: DragEvent<HTMLElement>) => {
+            const key = event.dataTransfer.getData(DRAG_TYPE);
+            const from = event.dataTransfer.getData(`${DRAG_TYPE}-day`);
+            const dropped = occurrences.find((o) => o.occurrenceId === key);
+            const origin = parseDate(from) ?? dropped?.start.slice(0, 10);
+            if (dropped === undefined || origin === undefined || !isMovable(dropped)) return;
+            const { days: shift } = Temporal.PlainDate.from(origin).until(day);
+            if (shift !== 0) onMove(dropped, shiftDays(dropped, shift));
+          },
           header: (
             <button
               type="button"
@@ -75,6 +111,8 @@ export function MonthView({
                   <li key={occurrence.occurrenceId}>
                     <EventChip
                       compact
+                      dragKey={isMovable(occurrence) ? occurrence.occurrenceId : undefined}
+                      dragDay={day.toString()}
                       color={calendarOf(occurrence.calendarId).color}
                       calendarName={calendarOf(occurrence.calendarId).name}
                       onOpen={() => {

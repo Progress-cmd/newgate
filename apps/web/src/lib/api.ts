@@ -131,6 +131,11 @@ export const calendarInfoSchema = z.object({
   isDefault: z.boolean(),
 });
 export type CalendarInfo = z.infer<typeof calendarInfoSchema>;
+export interface CalendarInput {
+  name: string;
+  /** `#rrggbb`. */
+  color: string | null;
+}
 export const occurrenceSchema = z.object({
   eventId: z.string(),
   occurrenceId: z.string(),
@@ -149,6 +154,12 @@ const occurrencePageSchema = z.object({
   items: z.array(occurrenceSchema),
   truncated: z.boolean(),
 });
+export const FREQUENCIES = ['daily', 'weekly', 'monthly', 'yearly'] as const;
+export interface Recurrence {
+  frequency: (typeof FREQUENCIES)[number];
+  /** Dernier jour, inclus ; nul : sans fin. */
+  until: string | null;
+}
 export const calendarEventSchema = z.object({
   id: z.string(),
   calendarId: z.string(),
@@ -162,6 +173,10 @@ export const calendarEventSchema = z.object({
   location: z.string().nullable(),
   description: z.string().nullable(),
   recurring: z.boolean(),
+  /** Répétition simple ; nulle aussi pour une règle que NewGate ne sait pas écrire. */
+  recurrence: z.object({ frequency: z.enum(FREQUENCIES), until: z.string().nullable() }).nullable(),
+  /** Les dates et la répétition se changent depuis un autre logiciel. */
+  fixedDates: z.boolean(),
 });
 export type CalendarEvent = z.infer<typeof calendarEventSchema>;
 export interface EventTiming {
@@ -175,11 +190,17 @@ export interface NewEvent extends EventTiming {
   title: string;
   location?: string;
   description?: string;
+  recurrence?: Recurrence;
   /** Clé d'idempotence : un double envoi ne crée qu'un événement. */
   uid?: string;
 }
 export type EventChanges = Partial<
-  EventTiming & { title: string; location: string | null; description: string | null }
+  EventTiming & {
+    title: string;
+    location: string | null;
+    description: string | null;
+    recurrence: Recurrence | null;
+  }
 >;
 export const importResultSchema = z.object({
   created: z.number().int(),
@@ -457,6 +478,8 @@ export interface ApiClient {
   /** Ouvre une session d'édition ; le jeton ne doit aller que dans le formulaire ou un message. */
   openDriveEditor: (nodeId: string) => Promise<EditSession>;
   listCalendars: () => Promise<CalendarInfo[]>;
+  createCalendar: (input: CalendarInput) => Promise<CalendarInfo>;
+  updateCalendar: (calendarId: string, changes: Partial<CalendarInput>) => Promise<CalendarInfo>;
   listOccurrences: (window: {
     from: string;
     to: string;
@@ -718,6 +741,13 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       (await get('/calendar/calendars', z.object({ items: z.array(calendarInfoSchema) }))).items,
     listOccurrences: (window) =>
       get(`/calendar/occurrences?${new URLSearchParams(window).toString()}`, occurrencePageSchema),
+    createCalendar: (input) =>
+      call({ method: 'POST', path: '/calendar/calendars', body: input }, calendarInfoSchema),
+    updateCalendar: (calendarId, changes) =>
+      call(
+        { method: 'PATCH', path: `/calendar/calendars/${id(calendarId)}`, body: changes },
+        calendarInfoSchema,
+      ),
     getEvent: (eventId) => get(`/calendar/events/${id(eventId)}`, calendarEventSchema),
     createEvent: (input) =>
       call({ method: 'POST', path: '/calendar/events', body: input }, calendarEventSchema),

@@ -1,7 +1,7 @@
 // Module calendar contre un vrai Stalwart (D-58, D-65, D-67) : fuseaux, corpus, récurrences,
 // correctif minimal vérifié par CalDAV, isolation entre comptes.
 import { randomUUID } from 'node:crypto';
-import { type MailContext, NotFoundError } from '@newgate/module-mail';
+import { DuplicateCalendarError, type MailContext, NotFoundError } from '@newgate/module-mail';
 import { newId, parseTenantId } from '@newgate/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -244,23 +244,97 @@ describe('calendar recurrences', () => {
     expect(weekly.every((o) => o.recurring)).toBe(true);
   });
 
-  it('keeps a series and its instances read-only (409 read-only-recurrence)', async () => {
+  it('changes the text of a series written elsewhere, not its dates nor one instance (D-103)', async () => {
     const ctx = user();
     await importIcs(ctx, corpus('google.ics'));
-    const { items } = await f.calendar.listOccurrences(ctx, {
-      from: '2027-01-04',
-      to: '2027-01-05',
-      timeZone: 'Europe/Paris',
-    });
-    const [first] = items;
+    const window = { from: '2027-01-04', to: '2027-01-26', timeZone: 'Europe/Paris' };
+    const before = (await f.calendar.listOccurrences(ctx, window)).items;
+    const first = before.find((o) => o.title.startsWith('Réunion'));
     if (first === undefined) throw new Error('aucune occurrence');
-    expect((await f.calendar.getEvent(ctx, first.eventId)).recurring).toBe(true);
-    for (const id of [first.eventId, first.occurrenceId]) {
-      await expect(f.calendar.updateEvent(ctx, id, { title: 'x' })).rejects.toBeInstanceOf(
-        ReadOnlyRecurrenceError,
-      );
-      await expect(f.calendar.deleteEvent(ctx, id)).rejects.toBeInstanceOf(ReadOnlyRecurrenceError);
-    }
+    expect(await f.calendar.getEvent(ctx, first.eventId)).toMatchObject({
+      recurring: true,
+      fixedDates: true,
+    });
+    await expect(
+      f.calendar.updateEvent(ctx, first.eventId, { end: '2027-01-04T12:00' }),
+    ).rejects.toBeInstanceOf(ReadOnlyRecurrenceError);
+    expect(first.occurrenceId).not.toBe(first.eventId);
+    await expect(
+      f.calendar.updateEvent(ctx, first.occurrenceId, { title: 'x' }),
+    ).rejects.toBeInstanceOf(ReadOnlyRecurrenceError);
+    await expect(f.calendar.deleteEvent(ctx, first.occurrenceId)).rejects.toBeInstanceOf(
+      ReadOnlyRecurrenceError,
+    );
+    await f.calendar.updateEvent(ctx, first.eventId, { location: 'Salle 9' });
+    const after = (await f.calendar.listOccurrences(ctx, window)).items;
+    expect(after.map((o) => o.start)).toEqual(before.map((o) => o.start));
+    await f.calendar.deleteEvent(ctx, first.eventId);
+    const left = (await f.calendar.listOccurrences(ctx, window)).items;
+    expect(left.some((o) => o.eventId === first.eventId)).toBe(false);
+  });
+
+  it('repeats an event across the time change, its last day included, as other clients read it', async () => {
+    const ctx = user();
+    const { event: created } = await f.calendar.createEvent(
+      ctx,
+      event({
+        start: '2027-03-21T10:00',
+        end: '2027-03-21T11:00',
+        recurrence: { frequency: 'weekly', until: '2027-04-04' },
+      }),
+    );
+    expect(created).toMatchObject({
+      recurring: true,
+      fixedDates: false,
+      recurrence: { frequency: 'weekly', until: '2027-04-04' },
+    });
+    const starts = async () =>
+      (
+        await f.calendar.listOccurrences(ctx, {
+          from: '2027-03-15',
+          to: '2027-05-01',
+          timeZone: 'Europe/Paris',
+        })
+      ).items.map((o) => o.start);
+    expect(await starts()).toEqual([
+      '2027-03-21T10:00:00',
+      '2027-03-28T10:00:00',
+      '2027-04-04T10:00:00',
+    ]);
+    await f.calendar.updateEvent(ctx, created.id, {
+      start: '2027-03-22T09:00',
+      end: '2027-03-22T09:30',
+    });
+    expect(await starts()).toEqual(['2027-03-22T09:00:00', '2027-03-29T09:00:00']);
+    await f.calendar.updateEvent(ctx, created.id, { recurrence: null });
+    expect(await starts()).toEqual(['2027-03-22T09:00:00']);
+    expect((await f.calendar.getEvent(ctx, created.id)).recurring).toBe(false);
+  });
+
+  it('repeats a whole day until a date, written as a date for the other clients', async () => {
+    const ctx = user();
+    await f.calendar.createEvent(
+      ctx,
+      event({
+        start: '2027-06-01',
+        end: '2027-06-02',
+        allDay: true,
+        recurrence: { frequency: 'daily', until: '2027-06-03' },
+      }),
+    );
+    const { items } = await f.calendar.listOccurrences(ctx, {
+      from: '2027-05-30',
+      to: '2027-06-10',
+      timeZone: 'America/Los_Angeles',
+    });
+    expect(items.map((o) => o.start)).toEqual(['2027-06-01', '2027-06-02', '2027-06-03']);
+    const { text } = await dav(
+      ctx,
+      'REPORT',
+      await calPath(ctx, ''),
+      '<c:calendar-query xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:d="DAV:"><d:prop><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"/></c:filter></c:calendar-query>',
+    );
+    expect(text).toMatch(/RRULE:FREQ=DAILY;UNTIL=20270603(?!T)/);
   });
 
   it('shows a yearly all-day birthday until 2030', async () => {
@@ -280,6 +354,48 @@ describe('calendar recurrences', () => {
     ]);
     // La réunion du lundi 9 h à Paris tombe le lundi à 21 h à Auckland, encore en 2030.
     expect(items.find((o) => !o.allDay)).toMatchObject({ start: '2030-03-04T21:00:00' });
+  });
+});
+
+describe('calendars', () => {
+  it('creates, renames and colours a calendar, for its owner only', async () => {
+    const alice = user();
+    const created = await f.calendar.createCalendar(alice, { name: 'Travail', color: '#1f5fbf' });
+    expect(created).toMatchObject({ name: 'Travail', color: '#1f5fbf', isDefault: false });
+    expect(await f.calendar.updateCalendar(alice, created.id, { name: 'Bureau' })).toMatchObject({
+      name: 'Bureau',
+      color: '#1f5fbf',
+    });
+    expect(await f.calendar.listCalendars(alice)).toHaveLength(2);
+    const { event: inIt } = await f.calendar.createEvent(alice, event({ calendarId: created.id }));
+    expect(inIt.calendarId).toBe(created.id);
+    for (const other of [user(parseTenantId(newId())), user()]) {
+      // Même identifiant chez l'autre compte : on ne touche jamais qu'à ses propres agendas.
+      await f.calendar.updateCalendar(other, created.id, { name: 'x' }).catch((error: unknown) => {
+        expect(error).toBeInstanceOf(NotFoundError);
+      });
+    }
+    await expect(
+      f.calendar.createCalendar(alice, { name: 'Bureau', color: '#1F5FBF' }),
+    ).rejects.toThrow(DuplicateCalendarError);
+    // Le nom le plus long de l'API, en caractères de trois octets.
+    const long = '漢'.repeat(80);
+    expect(await f.calendar.updateCalendar(alice, created.id, { name: long })).toMatchObject({
+      name: long,
+    });
+    // Ce que l'échappement doit rendre tel quel, puis la couleur retirée.
+    const odd = `R&D <1> "é" 'x' &amp; 👩‍💻`;
+    expect(await f.calendar.updateCalendar(alice, created.id, { name: odd })).toMatchObject({
+      id: created.id,
+      name: odd,
+    });
+    expect(
+      await f.calendar.updateCalendar(alice, created.id, { name: 'Bureau', color: null }),
+    ).toMatchObject({ id: created.id, name: 'Bureau', color: null });
+    expect((await f.calendar.listCalendars(alice)).map((c) => c.name).sort()).toEqual([
+      'Agenda',
+      'Bureau',
+    ]);
   });
 });
 

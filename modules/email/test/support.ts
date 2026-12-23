@@ -1,6 +1,7 @@
 // Montage commun des tests du module email : Postgres (schéma mail) et un vrai Stalwart avec ses
 // écoutes mail. Les adresses `<nom>@un.test` sont posées par un plan, comme `admin mail-addresses`.
 import {
+  createCalendarCollections,
   createJmapClient,
   createMailModule,
   createTokenIssuer,
@@ -75,6 +76,7 @@ export async function startEmailFixture(): Promise<EmailFixture> {
       privateKey: jwk,
     }),
     jmap: createJmapClient({ baseUrl: stalwart.baseUrl }),
+    calendars: createCalendarCollections({ baseUrl: stalwart.baseUrl }),
     accountDomain: stalwart.technicalDomain,
     davUrl: 'https://dav.example.test',
     mailDomains: [DOMAIN],

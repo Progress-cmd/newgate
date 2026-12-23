@@ -6,13 +6,12 @@ import {
   StalwartUnavailableError,
 } from '@newgate/module-mail';
 import {
+  assertWhole,
   type EventChanges,
   type EventInput,
   type EventView,
   eventPatch,
-  isRecurring,
   type Occurrence,
-  ReadOnlyRecurrenceError,
   toEventView,
   toJsEvent,
   toOccurrence,
@@ -27,6 +26,16 @@ export const CALENDAR_MODULE = 'calendar';
 export const MAX_WINDOW_DAYS = 62;
 /** Occurrences rendues au plus par fenêtre (`maxObjectsInGet` de Stalwart) ; au-delà, `truncated`. */
 export const MAX_OCCURRENCES = 500;
+
+/** Agendas par compte au plus : la liste est lue entière à chaque page (D-103). */
+export const MAX_CALENDARS = 50;
+
+export class TooManyCalendarsError extends Error {
+  constructor() {
+    super(`${String(MAX_CALENDARS)} agendas au plus`);
+    this.name = 'TooManyCalendarsError';
+  }
+}
 
 /** Fenêtre vide, mal formée ou de plus de 62 jours. */
 export class InvalidWindowError extends Error {
@@ -43,6 +52,12 @@ export interface CalendarView {
   isDefault: boolean;
 }
 
+/** Nom et couleur d'un agenda ; la couleur est hexadécimale, comme celle qu'écrivent les autres logiciels. */
+export interface CalendarInput {
+  name: string;
+  color: string | null;
+}
+
 export interface OccurrenceQuery {
   /** Date ou heure locale de début, incluse, dans `timeZone`. */
   from: string;
@@ -54,6 +69,12 @@ export interface OccurrenceQuery {
 
 export interface CalendarApi extends CalendarImporter {
   listCalendars(ctx: MailContext): Promise<CalendarView[]>;
+  createCalendar(ctx: MailContext, input: CalendarInput): Promise<CalendarView>;
+  updateCalendar(
+    ctx: MailContext,
+    id: string,
+    changes: Partial<CalendarInput>,
+  ): Promise<CalendarView>;
   listOccurrences(
     ctx: MailContext,
     query: OccurrenceQuery,
@@ -89,7 +110,7 @@ const startOf = (o: Occurrence) => asLocal(o.start);
 const endOf = (o: Occurrence) => asLocal(o.end);
 
 export function createCalendarModule(deps: {
-  mail: Pick<MailApi, 'jmap' | 'uploadBlob'>;
+  mail: Pick<MailApi, 'jmap' | 'uploadBlob' | 'createCalendar' | 'updateCalendar'>;
 }): CalendarApi {
   const gateway = createCalendarGateway(deps.mail);
   const importer = createCalendarImporter(deps);
@@ -104,18 +125,43 @@ export function createCalendarModule(deps: {
     return toEventView(await load(ctx, id));
   }
 
-  return {
-    importIcs: (ctx, body, calendarId) => importer.importIcs(ctx, body, calendarId),
+  async function listCalendars(ctx: MailContext): Promise<CalendarView[]> {
+    const list = await gateway.calendars(ctx);
+    return list.map((c) => ({
+      id: c.id,
+      name: c.name ?? '',
+      color: c.color ?? null,
+      isDefault: c.isDefault === true,
+    }));
+  }
 
-    async listCalendars(ctx) {
-      const list = await gateway.calendars(ctx);
-      return list.map((c) => ({
-        id: c.id,
-        name: c.name ?? '',
-        color: c.color ?? null,
-        isDefault: c.isDefault === true,
-      }));
+  async function getCalendar(ctx: MailContext, id: string): Promise<CalendarView> {
+    const found = (await listCalendars(ctx)).find((c) => c.id === id);
+    if (found === undefined) throw new NotFoundError();
+    return found;
+  }
+
+  return {
+    listCalendars,
+
+    async createCalendar(ctx, input) {
+      const before = await listCalendars(ctx);
+      if (before.length >= MAX_CALENDARS) throw new TooManyCalendarsError();
+      await deps.mail.createCalendar(ctx, input);
+      // CalDAV ne rend pas l'identifiant JMAP : c'est l'agenda qui n'était pas là.
+      const created = (await listCalendars(ctx)).find(
+        (c) => c.name === input.name && !before.some((b) => b.id === c.id),
+      );
+      if (created === undefined) throw new StalwartUnavailableError('agenda créé introuvable');
+      return created;
     },
+
+    async updateCalendar(ctx, id, changes) {
+      await deps.mail.updateCalendar(ctx, await getCalendar(ctx, id), changes);
+      return getCalendar(ctx, id);
+    },
+
+    importIcs: (ctx, body, calendarId) => importer.importIcs(ctx, body, calendarId),
 
     async listOccurrences(ctx, query) {
       const w = window(query);
@@ -172,7 +218,7 @@ export function createCalendarModule(deps: {
 
     async deleteEvent(ctx, id) {
       const js = await load(ctx, id);
-      if (isRecurring(js)) throw new ReadOnlyRecurrenceError();
+      assertWhole(js);
       const result = await gateway.set(ctx, { destroy: [id] });
       const refused = (result.notDestroyed as Record<string, { type: string }> | null)?.[id];
       if (refused?.type === 'notFound') throw new NotFoundError();
