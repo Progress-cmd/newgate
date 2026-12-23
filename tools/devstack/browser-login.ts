@@ -65,6 +65,8 @@ export interface LoginTarget {
   issuer: string;
   redirectUri: string;
   fetch: typeof fetch;
+  /** Secret TOTP du compte : rempli à l'enrôlement, relu quand une connexion suivante demande un code. */
+  secondFactor?: { secret?: Buffer };
 }
 
 const DEV_TARGET: LoginTarget = {
@@ -77,7 +79,7 @@ export async function browserLogin(
   user: { username: string; password: string },
   target: LoginTarget = DEV_TARGET,
 ): Promise<string> {
-  const { issuer, redirectUri, fetch: send } = target;
+  const { issuer, redirectUri, fetch: send, secondFactor } = target;
   const verifier = randomBytes(32).toString('base64url');
   const challenge = createHash('sha256').update(verifier).digest('base64url');
   const jar = new Map<string, string>();
@@ -122,6 +124,7 @@ export async function browserLogin(
       const fields = formFields(setup.body);
       const secret = fields.get('totpSecret');
       if (secret === undefined) throw new Error(`${user.username} : secret TOTP absent de la page`);
+      if (secondFactor !== undefined) secondFactor.secret = Buffer.from(secret, 'utf8');
       fields.set('totp', totp(Buffer.from(secret, 'utf8')));
       fields.set('userLabel', 'connexion scriptée');
       response = await send(setup.action, {
@@ -129,6 +132,16 @@ export async function browserLogin(
         redirect: 'manual',
         headers: { cookie: cookieHeader(jar) },
         body: new URLSearchParams([...fields]),
+      });
+      continue;
+    }
+    const otpForm = formNamed(html, 'kc-otp-login-form');
+    if (otpForm !== undefined && secondFactor?.secret !== undefined) {
+      response = await send(otpForm.action, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { cookie: cookieHeader(jar) },
+        body: new URLSearchParams({ otp: totp(secondFactor.secret) }),
       });
       continue;
     }

@@ -21,6 +21,10 @@ services:
       - --entrypoints.imaps.address=:993
       - --ping=true
       - --log.level=WARN
+      # Journal d'accès, que le serveur peut avoir : sans lui, l'absence de trace des aperçus (D-94) ne
+      # prouverait rien. Les routeurs dont l'adresse porte un secret le refusent par étiquette.
+      - --accesslog=true
+      - --accesslog.format=json
     ports:
       - 127.0.0.1:28443:8443
       - 127.0.0.1:28025:25

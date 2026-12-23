@@ -85,6 +85,9 @@ describe('rehearsalInstance', () => {
     expect(traefik.services.traefik.command).toContain(
       `--providers.docker.network=${PROXY_NETWORK}`,
     );
+    // Sans journal d'accès, l'absence de trace des aperçus ne prouverait rien.
+    expect(traefik.services.traefik.command).toContain('--accesslog=true');
+    expect(traefik.services.traefik.command).toContain('--accesslog.format=json');
   });
 });
 
