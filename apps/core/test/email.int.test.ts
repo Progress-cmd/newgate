@@ -378,7 +378,10 @@ describe('content origin (D-77)', () => {
     const elsewhere = await g.app.inject({ url: path, headers: { host: 'app.example.test' } });
     expect([elsewhere.statusCode, elsewhere.body]).toEqual([404, missing.body]);
     expect((await content(path.replace('/m/', '/a/'))).body).toBe(missing.body);
-    expect((await content(`${path.slice(0, -2)}AA`)).body).toBe(missing.body);
+    // Altéré au début : à la fin, des bits de base64url ne comptent pas, et le ticket pouvait rester le même.
+    const [, sealed = ''] = path.split('/m/');
+    const forged = `/m/${sealed.startsWith('A') ? 'B' : 'A'}${sealed.slice(1)}`;
+    expect((await content(forged)).body).toBe(missing.body);
     const head = await g.app.inject({
       method: 'HEAD',
       url: path,
