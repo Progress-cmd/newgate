@@ -1171,9 +1171,9 @@ folderTest(
           });
         }),
     );
-    await other?.evaluate(() => {
-      window.parent.postMessage({ source: 'newgate-viewer', type: 'close' }, '*');
-    });
+    await other?.evaluate((app) => {
+      window.parent.postMessage({ source: 'newgate-viewer', type: 'close' }, app);
+    }, new URL(page.url()).origin);
     expect(await received).toBe('null');
     await settle(page.mainFrame());
     await expect(viewer(page, 'douze.pdf')).toBeVisible();
@@ -1215,9 +1215,9 @@ folderTest(
     await expect(viewer(page, 'douze.pdf')).toBeVisible();
     expect(watch.popups).toEqual([]);
 
-    await handle.evaluate(() => {
-      window.parent.postMessage({ source: 'newgate-viewer', type: 'close' }, '*');
-    });
+    await handle.evaluate((app) => {
+      window.parent.postMessage({ source: 'newgate-viewer', type: 'close' }, app);
+    }, new URL(page.url()).origin);
     await expect(viewer(page, 'douze.pdf')).toBeHidden();
 
     // La page qui se navigue elle-même vers une adresse admise : second `load`, la visionneuse se ferme.
