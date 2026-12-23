@@ -16,6 +16,7 @@ import { request as httpsRequest } from 'node:https';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { connect as connectTls } from 'node:tls';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { COMPOSE_FILE, dev, devAppEnv, ROOT } from './dev-env.ts';
@@ -379,6 +380,15 @@ describe.each([
         req.end();
       });
 
+    const handshake = () =>
+      new Promise<void>((resolve, reject) => {
+        const socket = connectTls({ host: '127.0.0.1', port: published, ...target }, () => {
+          socket.destroy();
+          resolve();
+        });
+        socket.on('error', reject);
+      });
+
     beforeAll(async () => {
       dir = mkdtempSync(join(tmpdir(), 'newgate-caddy-log-'));
       // Prise Unix : joignable du conteneur quel que soit le pare-feu du poste.
@@ -424,6 +434,8 @@ describe.each([
           interval: 100,
         },
       );
+      // Caddy fabrique son certificat après ce message : jusque-là, il refuse toute connexion TLS.
+      if (send === httpsRequest) await vi.waitFor(handshake, { timeout: 20_000, interval: 100 });
     }, 60_000);
 
     afterAll(() => {
