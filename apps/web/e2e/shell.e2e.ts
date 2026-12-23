@@ -41,6 +41,19 @@ test('alice signs in and sees her shell', async ({ page }) => {
   await expectUsableScreen(page);
 });
 
+test('the account menu opens the account page without another sign-in', async ({ page }) => {
+  await login(page, ALICE);
+  await page.getByRole('button', { name: ALICE.name }).click();
+  const opened = page.waitForEvent('popup');
+  await page.getByRole('menuitem', { name: 'Gérer mon compte' }).click();
+  const account = await opened;
+  // Champ de la fiche du compte : la page de connexion n'a pas d'adresse e-mail à modifier.
+  await expect(account.locator('#email')).toHaveValue(ALICE.username);
+  expect(new URL(account.url()).pathname).toMatch(/^\/realms\/newgate\/account\//);
+  await account.close();
+  await expect(page.getByRole('button', { name: ALICE.name })).toBeVisible();
+});
+
 test('tokens stay out of storage and URL', async ({ page }) => {
   const tokens: string[] = [];
   page.on('response', async (response) => {

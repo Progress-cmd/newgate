@@ -41,6 +41,7 @@
     "contacts": "Contacts"
   },
   "account": {
+    "manage": "Manage my account (new tab)",
     "language": "Language",
     "languages": {
       "fr": "Français",
