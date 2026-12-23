@@ -101,6 +101,32 @@ describe('useLiveRegion', () => {
     vi.useRealTimers();
   });
 
+  it('leaves no timer behind when it goes away before announcing', () => {
+    vi.useFakeTimers();
+    function Local() {
+      const { region, announce } = useLiveRegion();
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              announce('Trop tard');
+            }}
+          >
+            annoncer
+          </button>
+          {region}
+        </>
+      );
+    }
+    const { unmount } = render(<Local />);
+    act(() => {
+      screen.getByRole('button').click();
+    });
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('mounts an empty polite region, then announces a repeated message again', () => {
     vi.useFakeTimers();
     function Local() {
