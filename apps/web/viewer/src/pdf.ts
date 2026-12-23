@@ -134,6 +134,8 @@ function showDocument(win: Window & typeof globalThis, page: Page, ticket: strin
     if (kind === 'in' ? next <= current : next >= current) return;
     actual.setAttribute('aria-pressed', 'false');
     viewer.currentScale = next;
+    // Dit à la demande seulement : un redimensionnement change aussi l'échelle, sans qu'on l'ait demandé.
+    page.announce(percent.format(next));
   };
   hooks.zoom = zoom;
   listen(zoomIn, 'click', () => {
@@ -193,6 +195,11 @@ function showDocument(win: Window & typeof globalThis, page: Page, ticket: strin
       return;
     }
     page.ready(page.text(total === 1 ? 'pdfShownOne' : 'pdfShownMany', total));
+  });
+  // pdf.js rend ses couches de texte tabulables, sans nom : la zone de défilement suffit au clavier.
+  eventBus.on('textlayerrendered', () => {
+    for (const layer of page.region.querySelectorAll<HTMLElement>('.textLayer'))
+      layer.tabIndex = -1;
   });
   eventBus.on('pagesinit', () => {
     setActual(false);

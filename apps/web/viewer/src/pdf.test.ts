@@ -215,6 +215,33 @@ describe('pdf page', () => {
     expect([actual.getAttribute('aria-pressed'), scaleValue()]).toEqual(['false', 'auto']);
   });
 
+  it('announces the zoom after − and + only, never on a change of size', async () => {
+    open();
+    await loaded();
+    const said = () => byId('status').textContent;
+    emit('scalechanging', { scale: 0.8 });
+    window.dispatchEvent(new Event('resize'));
+    expect(said()).toBe('PDF affiché, 12 pages');
+    byId('zoom-in').click();
+    expect(said()).toMatch(/^125\s%$/);
+    byId('zoom-out').click();
+    expect(said()).toMatch(/^100\s%$/);
+    emit('scalechanging', { scale: 2 });
+    expect(said()).toMatch(/^100\s%$/);
+    expect(byId('zoom-level').textContent).toMatch(/^200\s%$/);
+  });
+
+  it('takes the text layers of pdf.js out of the Tab order', async () => {
+    open();
+    await loaded();
+    const layer = document.createElement('div');
+    layer.className = 'textLayer';
+    layer.tabIndex = 0;
+    byId('viewer').append(layer);
+    emit('textlayerrendered', { pageNumber: 1 });
+    expect(layer.getAttribute('tabindex')).toBe('-1');
+  });
+
   it('follows the current page, and goes to a typed page on Enter, within bounds', async () => {
     const { sent } = open();
     await loaded();

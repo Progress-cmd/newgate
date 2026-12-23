@@ -19,12 +19,29 @@ export function startImageViewer(win: Window & typeof globalThis): () => void {
   const doc = win.document;
 
   const actual = byId(doc, 'actual-size');
+  let picture: HTMLImageElement | undefined;
+  /** « Taille réelle » n'est proposé que si l'image dépasse la zone, ou tant qu'il est enfoncé. */
+  const offer = () => {
+    if (picture === undefined) return;
+    const { region } = page;
+    const wanted =
+      actual.getAttribute('aria-pressed') === 'true' ||
+      picture.naturalWidth > region.clientWidth ||
+      picture.naturalHeight > region.clientHeight;
+    // Le bouton parti avec le focus : il revient à l'image.
+    if (!wanted && doc.activeElement === actual) region.focus();
+    actual.hidden = !wanted;
+    // Fait place au bouton sous l'image : la fin de l'image reste atteignable au défilement.
+    region.classList.toggle('zoomable', wanted);
+  };
+  win.addEventListener('resize', offer, { signal: page.signal });
   actual.addEventListener(
     'click',
     () => {
       const pressed = actual.getAttribute('aria-pressed') !== 'true';
       actual.setAttribute('aria-pressed', String(pressed));
       page.region.classList.toggle('actual', pressed);
+      offer();
     },
     { signal: page.signal },
   );
@@ -48,7 +65,11 @@ export function startImageViewer(win: Window & typeof globalThis): () => void {
     url = win.URL.createObjectURL(new Blob([bytes], { type }));
     const image = doc.createElement('img');
     image.alt = page?.text('alt') ?? '';
-    image.addEventListener('load', () => page?.ready(page.text('imageShown')));
+    image.addEventListener('load', () => {
+      page?.ready(page.text('imageShown'));
+      picture = image;
+      offer();
+    });
     image.addEventListener('error', () => page?.fail('load'));
     image.src = url;
     page?.region.append(image);

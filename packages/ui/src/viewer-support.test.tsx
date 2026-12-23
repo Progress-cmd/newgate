@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import axe from 'axe-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Button, Dialog, useLiveRegion } from './index.ts';
+import { Alert, Button, Dialog, useLiveRegion } from './index.ts';
 
 const dialog = () => document.querySelector('dialog') as HTMLDialogElement;
 
@@ -50,6 +50,19 @@ describe('Dialog fullscreen', () => {
     expect(title.className).toContain('sm:min-w-[14rem]');
     expect(title.className).toContain('sm:flex-1');
     expect((title.parentElement as HTMLElement).className).toContain('sm:flex-wrap');
+  });
+
+  it('lets the actions wrap, so that none leaves a narrow screen with large text', () => {
+    render(<Fullscreen />);
+    const actions = screen.getByRole('button').parentElement as HTMLElement;
+    expect(actions.className.split(' ')).toContain('flex-wrap');
+    expect(actions.className.split(' ')).not.toContain('shrink-0');
+  });
+
+  it('puts the subtitle beside the title from 640 px', () => {
+    render(<Fullscreen />);
+    const title = screen.getByRole('heading').parentElement as HTMLElement;
+    expect(title.className.split(' ')).toContain('sm:flex');
   });
 
   it('has no accessibility violation', async () => {
@@ -119,5 +132,23 @@ describe('useLiveRegion', () => {
       });
       expect(region.textContent).toBe('Premier fichier');
     }
+  });
+});
+
+describe('Alert live', () => {
+  it('can be shown without announcing itself, when a live region already does', () => {
+    render(
+      <>
+        <Alert tone="error" live={false}>
+          panne
+        </Alert>
+        <Alert tone="info" live={false}>
+          lent
+        </Alert>
+      </>,
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByText('panne').className).toContain('border-danger');
   });
 });

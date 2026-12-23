@@ -29,6 +29,12 @@ describe('viewer.css', () => {
       expect([name, value]).toEqual([name, theme(tokens, dark).get(name)]);
   });
 
+  it('keeps the floating button opaque, and room under the image to scroll past it', () => {
+    expect(css).toMatch(/\.floating \{[^}]*position: absolute/);
+    expect(css).toMatch(/\.floating button \{[^}]*box-shadow:[^;]*var\(--ng-color-bg\)/);
+    expect(css).toMatch(/#container\.image\.zoomable \{[^}]*padding-block-end:/);
+  });
+
   it('has its own colour for the borders of controls', () => {
     expect(theme(css, false).get('--v-color-control')).toBe('#6b7280');
     expect(theme(css, true).get('--v-color-control')).toBe('#8b93a1');

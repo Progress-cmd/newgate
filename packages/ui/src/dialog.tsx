@@ -139,8 +139,8 @@ export function Dialog({
         >
           {full ? (
             <div className="flex flex-col gap-2 border-b border-border p-2 sm:flex-row sm:flex-wrap sm:items-start sm:justify-end sm:px-4">
-              {/* Écran large et bas (téléphone en paysage) : le sous-titre passe à côté du titre. */}
-              <div className="min-w-0 sm:min-w-[14rem] sm:flex-1 [@media(min-width:40rem)_and_(max-height:31.24rem)]:flex [@media(min-width:40rem)_and_(max-height:31.24rem)]:items-baseline [@media(min-width:40rem)_and_(max-height:31.24rem)]:gap-3">
+              {/* À partir de 640 px, le sous-titre passe à côté du titre : une ligne de moins. */}
+              <div className="min-w-0 sm:flex sm:min-w-[14rem] sm:flex-1 sm:items-baseline sm:gap-3">
                 <h2
                   id={titleId}
                   tabIndex={-1}
@@ -149,9 +149,10 @@ export function Dialog({
                 >
                   {title}
                 </h2>
-                {subtitle}
+                <div className="sm:shrink-0">{subtitle}</div>
               </div>
-              {actions !== undefined && <div className="flex shrink-0 gap-2">{actions}</div>}
+              {/* Texte agrandi sur un écran étroit : les commandes passent à la ligne, aucune ne sort. */}
+              {actions !== undefined && <div className="flex flex-wrap gap-2">{actions}</div>}
             </div>
           ) : (
             <>

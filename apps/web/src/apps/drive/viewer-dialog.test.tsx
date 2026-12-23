@@ -264,7 +264,7 @@ describe('the frame', () => {
     });
     await show(user, 'photo.png');
     expect(await within(dialog()).findByRole('button', { name: t.retry })).toBeTruthy();
-    expect(within(dialog()).getByRole('alert').textContent).toContain(t.failed);
+    expect(dialog().textContent).toContain(t.failed);
     expect(frame()).toBeNull();
   });
 
@@ -356,7 +356,9 @@ describe('messages of the page', () => {
     const { user, api } = await shown();
     post({ type: 'error', code: 'load' });
     expect(frame()).toBeNull();
-    expect(within(dialog()).getByRole('alert').textContent).toContain(t.failed);
+    // Une seule annonce : la région intérieure, pas en plus un rôle `alert`.
+    expect(dialog().textContent).toContain(t.failed);
+    expect(within(dialog()).queryByRole('alert')).toBeNull();
     await waitFor(() => {
       expect(said()).toBe(t.failed);
     });
@@ -378,7 +380,7 @@ describe('messages of the page', () => {
     post({ type: 'ready' });
     post({ type: 'error', code: 'expired' });
     expect(frame()).toBeNull();
-    expect(within(dialog()).getByRole('alert').textContent).toContain(t.expired);
+    expect(dialog().textContent).toContain(t.expired);
     expect(api.issueDrivePreview).toHaveBeenCalledTimes(2);
     await user.click(button(t.retry));
     await theFrame();
@@ -412,6 +414,8 @@ describe('messages of the page', () => {
     expect(within(dialog()).queryByText(t.slow)).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(within(dialog()).getAllByText(t.slow).length).toBeGreaterThan(0);
+    // Le bandeau n'annonce pas lui-même : la région intérieure le fait.
+    expect(within(dialog()).getAllByText(t.slow)[0]?.closest('[role="status"]')).toBeNull();
     expect(button(t.retry)).toBeTruthy();
     expect(frame()).toBe(iframe);
     post({ type: 'ready' });
@@ -776,6 +780,7 @@ describe('reasons', () => {
     await show(user, 'a.png');
     expect(panel()).toBe(title);
     expect(dialog().textContent).toContain(text);
+    expect(dialog().textContent).not.toContain(fr.drive.scan.infectedLead);
     expect(frame()).toBeNull();
     expect(api.issueDrivePreview).not.toHaveBeenCalled();
     expect(unavailable(fr.drive.download)).toBe(why !== null);
@@ -873,7 +878,7 @@ describe('reasons', () => {
       api: { issueDrivePreview: vi.fn(() => Promise.reject(problem(404, 'not-found'))) },
     });
     await show(user, 'a.png');
-    expect((await within(dialog()).findByRole('alert')).textContent).toContain(t.gone);
+    await within(dialog()).findAllByText(t.gone);
     expect(unavailable(fr.drive.download)).toBe(true);
     await waitFor(() => {
       expect(api.listDriveChildren.mock.calls.length).toBeGreaterThan(1);
@@ -889,7 +894,8 @@ describe('reasons', () => {
     const issueDrivePreview = vi.fn(() => Promise.reject(error));
     open([file('a.png')], { api: { issueDrivePreview } });
     await show(user, 'a.png');
-    expect((await within(dialog()).findByRole('alert')).textContent).toContain(text);
+    await within(dialog()).findAllByText(text);
+    expect(within(dialog()).queryByRole('alert')).toBeNull();
     expect(issueDrivePreview).toHaveBeenCalledTimes(1);
     await user.click(button(t.retry));
     expect(issueDrivePreview).toHaveBeenCalledTimes(2);
@@ -981,5 +987,202 @@ describe('accessibility', () => {
     await theFrame();
     post({ type: 'error', code: 'load' });
     expect(await axeViolations()).toEqual([]);
+  });
+});
+
+describe('review round 1', () => {
+  const invalidate = (view: ReturnType<typeof open>) =>
+    act(() => view.services.queryClient.invalidateQueries());
+
+  it('removes the frame when the file on screen turns out infected', async () => {
+    const user = userEvent.setup();
+    const a = file('a.png');
+    const view = open([a]);
+    await show(user, 'a.png');
+    await theFrame();
+    load();
+    post({ type: 'ready' });
+    view.set([{ ...a, scan: scan({ status: 'infected', signature: 'S' }), preview: null }]);
+    await invalidate(view);
+    await within(dialog()).findByRole('heading', { level: 3, name: t.refusal.infectedTitle });
+    expect(frame()).toBeNull();
+    expect(unavailable(fr.drive.download)).toBe(true);
+  });
+
+  it('counts the loads of each frame apart', async () => {
+    const user = userEvent.setup();
+    open([file('a.png'), file('b.png')]);
+    await show(user, 'a.png');
+    await theFrame();
+    load();
+    await user.click(button(t.next));
+    await waitFor(() => {
+      expect(frame()?.title).toBe('b.png');
+    });
+    load();
+    expect(queryDialog()).not.toBeNull();
+  });
+
+  it('leaves the keys of a dialog opened above it alone', async () => {
+    const user = userEvent.setup();
+    const released = scan({ status: 'infected', signature: 'S', released: true });
+    open([file('v.png', { scan: released, preview: null }), file('b.png')]);
+    await show(user, 'v.png');
+    await user.click(button(fr.drive.download));
+    const confirm = screen.getByRole('dialog', { name: fr.drive.scan.warnDialog.title });
+    fireEvent.keyDown(within(confirm).getByRole('button', { name: fr.drive.dialog.cancel }), {
+      key: 'ArrowRight',
+    });
+    expect(screen.getByRole('dialog', { name: 'v.png' })).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'b.png' })).toBeNull();
+  });
+
+  it('keeps the viewer when a later reading of the folder fails', async () => {
+    const user = userEvent.setup();
+    let fail: ApiError | null = null;
+    const getDriveNode = vi.fn(() =>
+      fail === null ? Promise.resolve({ ...root, path: [] }) : Promise.reject(fail),
+    );
+    const view = open([file('a.png')], { api: { getDriveNode } });
+    await show(user, 'a.png');
+    const iframe = await theFrame();
+    fail = problem(429, 'rate-limited');
+    await invalidate(view);
+    await waitFor(() => {
+      expect(view.services.queryClient.isFetching()).toBe(0);
+    });
+    expect(frame()).toBe(iframe);
+    fail = problem(404, 'not-found');
+    await invalidate(view);
+    await screen.findByText(fr.drive.folderNotFound);
+    expect(queryDialog()).toBeNull();
+  });
+
+  it('keeps a download, running or failed, with the file it belongs to', async () => {
+    const user = userEvent.setup();
+    const [a, b] = [file('a.png'), file('b.png')];
+    let fail: () => void = () => undefined;
+    const issueDriveDownload = vi.fn((nodeId: string) =>
+      nodeId === a.nodeId
+        ? new Promise<{ url: string; expiresAt: string }>((_resolve, reject) => {
+            fail = () => {
+              reject(problem(409, 'file-infected'));
+            };
+          })
+        : Promise.resolve({ url: '/api/v1/drive/downloads/t.b', expiresAt: NOW }),
+    );
+    open([a, b], { api: { issueDriveDownload } });
+    await show(user, 'a.png');
+    await user.click(button(fr.drive.download));
+    expect(unavailable(fr.drive.download)).toBe(true);
+    await user.click(button(t.next));
+    expect(unavailable(fr.drive.download)).toBe(false);
+    await act(async () => {
+      fail();
+      await Promise.resolve();
+    });
+    expect(within(dialog()).queryByRole('alert')).toBeNull();
+    await user.click(button(fr.drive.download));
+    expect(downloads).toEqual(['/api/v1/drive/downloads/t.b']);
+  });
+
+  it('offers « Réessayer » when a scan-pending refusal outlives the list', async () => {
+    const user = userEvent.setup();
+    const a = file('a.png');
+    let pending = true;
+    const view: ReturnType<typeof open> = open([a], {
+      api: {
+        issueDrivePreview: vi.fn((nodeId: string) =>
+          pending
+            ? Promise.reject(problem(409, 'scan-pending'))
+            : Promise.resolve(view.link(nodeId)),
+        ),
+      },
+    });
+    await show(user, 'a.png');
+    const retry = await within(dialog()).findByRole('button', { name: t.retry });
+    pending = false;
+    await user.click(retry);
+    await theFrame();
+  });
+
+  it('lets « Précédent » abandon the search of the next pages', async () => {
+    const user = userEvent.setup();
+    const [a, b] = [file('a.png'), file('b.png')];
+    let answer: () => void = () => undefined;
+    const listDriveChildren = vi.fn((_id: string, cursor?: string) =>
+      cursor === undefined
+        ? Promise.resolve({ items: [a, b], next: '1' })
+        : new Promise<{ items: DriveNode[]; next: null }>((resolve) => {
+            answer = () => {
+              resolve({ items: [file('z.png')], next: null });
+            };
+          }),
+    );
+    open([a, b], { api: { listDriveChildren } });
+    await show(user, 'b.png');
+    await user.click(button(t.next));
+    await user.click(button(t.previous));
+    expect(heading().textContent).toBe('a.png');
+    await act(async () => {
+      answer();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(dialog().textContent).toContain('1 sur 3');
+    });
+    expect(heading().textContent).toBe('a.png');
+  });
+
+  it('keeps the closed list of error codes while offline', async () => {
+    const user = userEvent.setup();
+    open([file('a.pdf')]);
+    await show(user, 'a.pdf');
+    await theFrame();
+    post({ type: 'ready' });
+    setOnline(false);
+    post({ type: 'error', code: 'autre' });
+    post({ type: 'error' });
+    setOnline(true);
+    expect(within(dialog()).queryByRole('button', { name: t.retry })).toBeNull();
+  });
+
+  it.each([
+    ['notes.txt', 1],
+    ['a.png', 2],
+  ])('reads the list again after a 422 only if it was wrong (%s)', async (name, reads) => {
+    const user = userEvent.setup();
+    const { api } = open([file(name)], {
+      api: {
+        issueDrivePreview: vi.fn(() =>
+          Promise.reject(problem(422, 'preview-unavailable', 'format')),
+        ),
+      },
+    });
+    await show(user, name);
+    await within(dialog()).findByRole('heading', { level: 3 });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(api.listDriveChildren).toHaveBeenCalledTimes(reads);
+  });
+
+  it('says why the buttons are greyed out, offline with a known refusal', async () => {
+    const user = userEvent.setup();
+    open([file('v.png', { scan: scan({ status: 'infected', signature: 'S' }), preview: null })]);
+    await rowButton('v.png');
+    setOnline(false);
+    await show(user, 'v.png');
+    expect(dialog().textContent).toContain(t.offlineKnown);
+    for (const name of [t.previous, t.next, fr.drive.download]) {
+      const described = button(name).getAttribute('aria-describedby') ?? '';
+      expect(
+        described
+          .split(' ')
+          .map((id) => document.getElementById(id)?.textContent)
+          .join(' '),
+      ).toContain(t.offlineKnown);
+    }
+    await waitFor(() => {
+      expect(said()).toBe(`${t.refusal.infectedTitle} ${t.offlineKnown}`);
+    });
   });
 });

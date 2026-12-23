@@ -110,10 +110,19 @@ export function scanPresentation(scan: ScanInfo | null): ScanPresentation {
 }
 
 /** Mention d'un état : texte toujours visible, signature en texte brut isolé de la direction du texte. */
-export function ScanMention({ scan, className }: { scan: ScanInfo | null; className?: string }) {
+export function ScanMention({
+  scan,
+  className,
+  signatureOnly = false,
+}: {
+  scan: ScanInfo | null;
+  className?: string;
+  /** Sous un titre qui dit déjà « Menace détectée » : la signature, sans le répéter. */
+  signatureOnly?: boolean;
+}) {
   const { t } = useTranslation();
   const mention = scanPresentation(scan).mention;
-  if (mention === null) return null;
+  if (mention === null || (signatureOnly && mention.signature === undefined)) return null;
   const note =
     mention.released === 'self'
       ? t('drive.scan.released')
@@ -128,7 +137,7 @@ export function ScanMention({ scan, className }: { scan: ScanInfo | null; classN
     >
       {mention.label === 'infected' ? (
         <>
-          {t('drive.scan.infectedLead')}{' '}
+          {!signatureOnly && `${t('drive.scan.infectedLead')} `}
           <bdi dir="ltr" className="[overflow-wrap:anywhere]">
             {mention.signature}
           </bdi>

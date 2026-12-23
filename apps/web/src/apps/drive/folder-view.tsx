@@ -194,8 +194,10 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
       await refresh();
     });
 
-  if (folder.isError) {
-    const missing = folder.error instanceof ApiError && folder.error.status === 404;
+  // Une relecture qui échoue laisse la page en place (visionneuse et dialogues compris) : seuls un dossier
+  // jamais lu ou un dossier disparu la remplacent.
+  const missing = folder.error instanceof ApiError && folder.error.status === 404;
+  if (folder.isError && (folder.data === undefined || missing)) {
     return (
       <ShellLayout user={user} title={t('drive.title')}>
         <div className="flex flex-col gap-4">

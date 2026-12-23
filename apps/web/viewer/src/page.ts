@@ -23,6 +23,8 @@ export interface Page {
   region: HTMLElement;
   /** Le contenu est affiché : annonce, commandes, message `ready`. Une seule fois. */
   ready: (announcement: string) => void;
+  /** Changement d'état à dire aux lecteurs d'écran, une fois le contenu affiché. */
+  announce: (text: string) => void;
   /** Un seul échec par page. Ce qui est déjà affiché le reste. */
   fail: (failure: Failure) => void;
   close: () => void;
@@ -133,6 +135,9 @@ export function openPage(
       status.classList.add('visually-hidden');
       byId(doc, 'controls').hidden = false;
       send('ready');
+    },
+    announce: (message) => {
+      if (shown) status.textContent = message;
     },
     fail,
     close,

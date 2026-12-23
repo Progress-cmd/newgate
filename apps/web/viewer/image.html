@@ -8,11 +8,18 @@
     <link rel="stylesheet" href="./src/viewer.css" />
   </head>
   <body>
-    <div id="controls" class="controls" role="group" data-label="controls" hidden>
-      <button type="button" id="actual-size" aria-pressed="false" data-text="actualSize"></button>
-    </div>
     <main>
       <div id="container" class="image" tabindex="0" role="region" data-label="regionImage"></div>
+      <!-- Pas de barre : un bouton posé sur l'image, seulement quand elle dépasse la zone. -->
+      <div id="controls" class="floating" hidden>
+        <button
+          type="button"
+          id="actual-size"
+          aria-pressed="false"
+          data-text="actualSize"
+          hidden
+        ></button>
+      </div>
       <div id="loading" class="notice">
         <p id="status" role="status"></p>
       </div>

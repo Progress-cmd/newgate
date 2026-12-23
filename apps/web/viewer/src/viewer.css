@@ -160,6 +160,27 @@ main {
   display: flex;
 }
 
+#container.image.zoomable {
+  padding-block-end: 4.75rem;
+}
+
+/* Posé sur l'image : fond opaque et double liseré, lisibles sur n'importe quelle image. */
+.floating {
+  position: absolute;
+  inset-block-end: 1rem;
+  inset-inline-end: 1rem;
+}
+
+.floating button {
+  box-shadow:
+    0 0 0 2px var(--ng-color-bg),
+    0 0 0 3px var(--v-color-control);
+}
+
+.floating button:focus-visible {
+  box-shadow: 0 0 0 6px var(--ng-color-bg);
+}
+
 #container.image img {
   margin: auto;
   min-width: 0;

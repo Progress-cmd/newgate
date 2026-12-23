@@ -352,6 +352,7 @@
       "expired": "The preview has expired.",
       "retry": "Try again",
       "offline": "You are offline. The preview will open when the connection is back.",
+      "offlineKnown": "You are offline.",
       "offlineShown": "You are offline: part of the file may be missing.",
       "partial": "Part of the file may be missing.",
       "gone": "This file no longer exists or you no longer have access to it.",

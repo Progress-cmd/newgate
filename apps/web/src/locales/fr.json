@@ -352,6 +352,7 @@
       "expired": "L'aperçu a expiré.",
       "retry": "Réessayer",
       "offline": "Vous êtes hors ligne. L'aperçu s'ouvrira au retour de la connexion.",
+      "offlineKnown": "Vous êtes hors ligne.",
       "offlineShown": "Vous êtes hors ligne : une partie du fichier peut manquer.",
       "partial": "Une partie du fichier peut manquer.",
       "gone": "Ce fichier n'existe plus ou vous n'y avez plus accès.",

@@ -92,6 +92,7 @@ export function ViewerDialog({
   const online = useOnline();
   const positionId = useId();
   const reasonId = useId();
+  const offlineId = useId();
 
   const [currentId, setCurrentId] = useState(opened.nodeId);
   // Le fichier affiché peut quitter la liste : on garde sa dernière lecture et son dernier rang.
@@ -109,8 +110,9 @@ export function ViewerDialog({
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ key: string; answer: Answer } | null>(null);
   const [renewed, setRenewed] = useState(false);
-  const [actionError, setActionError] = useState<unknown>(null);
-  const [downloading, setDownloading] = useState(false);
+  // Un échec et une demande en cours appartiennent à leur fichier, jamais à celui qu'on regarde ensuite.
+  const [actionError, setActionError] = useState<{ nodeId: string; error: unknown } | null>(null);
+  const [downloading, setDownloading] = useState<ReadonlySet<string>>(new Set());
   const [confirming, setConfirming] = useState(false);
 
   // Une réponse par fichier, par statut d'analyse et par essai : toute autre est oubliée.
@@ -135,7 +137,8 @@ export function ViewerDialog({
   const frameRef = useRef<HTMLIFrameElement>(null);
   const loadedFrames = useRef(new WeakSet<HTMLIFrameElement>());
   const frameFocusWanted = useRef(false);
-  const seeking = useRef(false);
+  /** Recherche en cours dans les pages suivantes ; l'abandonner, c'est la remettre à nul. */
+  const search = useRef<symbol | null>(null);
   const shownId = useRef(currentId);
   const mounted = useRef(true);
   useEffect(() => {
@@ -183,6 +186,8 @@ export function ViewerDialog({
           return;
         }
         if (error.status === 0 && !navigator.onLine) return;
+        // Un 422 qui confirme ce que disait la ligne ne la dit pas périmée.
+        const confirmed = error.status === 422 && node.preview === null;
         const slug = error.type.replace(/^\/problems\//, '');
         if (error.status === 404) {
           settle({ kind: 'gone' });
@@ -198,7 +203,7 @@ export function ViewerDialog({
           return;
         }
         // La liste était périmée.
-        void refresh();
+        if (!confirmed) void refresh();
       },
     );
   });
@@ -248,6 +253,7 @@ export function ViewerDialog({
     setResult(null);
     setRenewed(false);
     setActionError(null);
+    search.current = null;
   };
 
   const target = (direction: -1 | 1) => neighbourOf(rows, currentId, known.index, direction);
@@ -255,14 +261,15 @@ export function ViewerDialog({
   /** « Suivant » après le dernier chargé : lire les pages jusqu'à un fichier, ou jusqu'au bout. */
   const seek = async (fromPage: boolean) => {
     const from = currentId;
-    seeking.current = true;
+    const mine = Symbol();
+    search.current = mine;
     try {
       let more = true;
       while (more) {
         const next = await loadMore();
-        if (!mounted.current || shownId.current !== from) return;
+        if (!mounted.current || search.current !== mine || shownId.current !== from) return;
         if (next.error !== null) {
-          setActionError(next.error);
+          setActionError({ nodeId: from, error: next.error });
           return;
         }
         const found = neighbourOf(next.rows, from, known.index, 1);
@@ -274,12 +281,17 @@ export function ViewerDialog({
       }
       say(t('drive.viewer.last'));
     } finally {
-      seeking.current = false;
+      if (search.current === mine) search.current = null;
     }
   };
 
   const go = (direction: -1 | 1, fromPage: boolean) => {
-    if (stalled || seeking.current) return;
+    if (stalled) return;
+    if (search.current !== null) {
+      if (direction === 1) return;
+      // « Précédent » n'attend pas les pages suivantes.
+      search.current = null;
+    }
     const found = target(direction);
     if (found !== null) showFile(found, rows, fromPage);
     else if (direction === 1 && hasNextPage) void seek(fromPage);
@@ -315,11 +327,13 @@ export function ViewerDialog({
         if (data.code === 'password') {
           patchFrame({ answered: true, slow: false });
           focusFrameFromHeading();
+        } else if (data.code !== 'load' && data.code !== 'expired') {
+          break;
         } else if (!online) {
           patchFrame({ answered: true, slow: false, lost: true });
         } else if (data.code === 'load') {
           setResult({ key, answer: { kind: 'failed' } });
-        } else if (data.code === 'expired') {
+        } else {
           if (renewed) setResult({ key, answer: { kind: 'expired' } });
           else {
             setRenewed(true);
@@ -383,19 +397,21 @@ export function ViewerDialog({
   const info = refusal === null ? node.scan : refusal.scan;
   const presentation = scanPresentation(info);
   const whyNot = presentation.download.ok ? null : presentation.download.reason;
-  const downloadOff = whyNot !== null || answer?.kind === 'gone' || stalled || downloading;
+  const downloadOff =
+    whyNot !== null || answer?.kind === 'gone' || stalled || downloading.has(currentId);
 
   const download = async () => {
-    setDownloading(true);
+    const nodeId = currentId;
+    setDownloading((all) => new Set(all).add(nodeId));
     setActionError(null);
     try {
-      const { url } = await api.issueDriveDownload(currentId);
+      const { url } = await api.issueDriveDownload(nodeId);
       startDownload(url);
     } catch (caught) {
-      setActionError(caught);
+      setActionError({ nodeId, error: caught });
       if (caught instanceof ApiError && caught.status === 409) await refresh();
     } finally {
-      setDownloading(false);
+      setDownloading((all) => new Set([...all].filter((other) => other !== nodeId)));
     }
   };
 
@@ -420,8 +436,12 @@ export function ViewerDialog({
       failure = { text: problemMessage(t, answer.error), retry: true };
   }
 
-  // Annonces dans la région intérieure : celle de l'application est inerte derrière la fenêtre.
-  const notice = banner?.text ?? failure?.text ?? null;
+  // Hors ligne avec un refus déjà connu : le panneau reste, et dit pourquoi les boutons sont grisés.
+  const offlineKnown = stalled && refusal !== null ? t('drive.viewer.offlineKnown') : null;
+
+  // Annonces dans la région intérieure : celle de l'application est inerte derrière la fenêtre. Ce qu'elle dit
+  // n'est pas en plus un rôle `alert` ou `status`, qui l'annoncerait deux fois.
+  const notice = banner?.text ?? failure?.text ?? offlineKnown;
   const status = node.scan?.status;
   const spoken = useRef({
     id: currentId,
@@ -440,10 +460,17 @@ export function ViewerDialog({
       say(rest === null ? node.name : named(rest));
     } else if (before.status === 'pending' && status === 'clean') {
       say(t('drive.viewer.scanDone'));
-    } else if (refusalTitle !== null && refusalTitle !== before.title) {
-      say(changed ? named(refusalTitle) : refusalTitle);
-    } else if (notice !== null && notice !== before.notice) {
-      say(notice);
+    } else {
+      // Une seule annonce par changement : un refus et sa précision (hors ligne) se disent ensemble.
+      const fresh = [
+        refusalTitle !== before.title && refusalTitle !== null
+          ? changed
+            ? named(refusalTitle)
+            : refusalTitle
+          : null,
+        notice !== before.notice ? notice : null,
+      ].filter((text) => text !== null);
+      if (fresh.length > 0) say(fresh.join(' '));
     }
     spoken.current = { id: currentId, changed, title: refusalTitle, notice, status };
   }, [currentId, refusalTitle, notice, status, node.name, positionText, say, t]);
@@ -472,7 +499,8 @@ export function ViewerDialog({
         {refusal.kind === 'disabled' && <p>{t('drive.viewer.refusal.disabledText')}</p>}
         {refusal.kind === 'pending' && <p>{t('drive.viewer.refusal.pendingText')}</p>}
         {refusal.kind === 'released' && <p>{t('drive.viewer.refusal.releasedText')}</p>}
-        {['infected', 'unscannable', 'scan-too-large'].includes(refusal.kind) && (
+        {refusal.kind === 'infected' && <ScanMention scan={refusal.scan} signatureOnly />}
+        {['unscannable', 'scan-too-large'].includes(refusal.kind) && (
           <ScanMention scan={refusal.scan} />
         )}
         {whyNot !== null && (
@@ -480,12 +508,21 @@ export function ViewerDialog({
             {t(`drive.scan.reason.${whyNot}`)}
           </p>
         )}
+        {offlineKnown !== null && <p id={offlineId}>{offlineKnown}</p>}
+        {/* Refus d'un instant : la liste, relue, dit le fichier sain. */}
+        {refusal.kind === 'pending' && node.scan?.status !== 'pending' && retryButton}
       </Panel>
     );
   } else if (failure !== null) {
     panel = (
       <Panel>
-        {stalled ? <p>{failure.text}</p> : <Alert tone="error">{failure.text}</Alert>}
+        {stalled ? (
+          <p id={offlineId}>{failure.text}</p>
+        ) : (
+          <Alert tone="error" live={false}>
+            {failure.text}
+          </Alert>
+        )}
         {failure.retry && retryButton}
       </Panel>
     );
@@ -501,7 +538,7 @@ export function ViewerDialog({
         variant="secondary"
         className={HEADER_BUTTON}
         aria-disabled={off || undefined}
-        aria-describedby={off && position !== null ? positionId : undefined}
+        aria-describedby={stalled ? offlineId : off && position !== null ? positionId : undefined}
         onClick={() => {
           go(direction, false);
         }}
@@ -540,7 +577,11 @@ export function ViewerDialog({
               variant="secondary"
               className={`${HEADER_BUTTON} max-sm:ms-auto`}
               aria-disabled={downloadOff || undefined}
-              aria-describedby={whyNot !== null && refusal !== null ? reasonId : undefined}
+              aria-describedby={
+                [whyNot !== null && refusal !== null ? reasonId : null, stalled ? offlineId : null]
+                  .filter((id) => id !== null)
+                  .join(' ') || undefined
+              }
               onClick={() => {
                 if (downloadOff) return;
                 if (presentation.confirmDownload) setConfirming(true);
@@ -561,7 +602,7 @@ export function ViewerDialog({
       >
         {banner !== null && (
           <div className="p-2">
-            <Alert tone="info">
+            <Alert tone="info" live={false}>
               <span className="flex flex-wrap items-center justify-between gap-2">
                 {banner.text}
                 {banner.retry && retryButton}
@@ -569,9 +610,9 @@ export function ViewerDialog({
             </Alert>
           </div>
         )}
-        {actionError !== null && (
+        {actionError?.nodeId === currentId && (
           <div className="p-2">
-            <Alert tone="error">{problemMessage(t, actionError)}</Alert>
+            <Alert tone="error">{problemMessage(t, actionError.error)}</Alert>
           </div>
         )}
         {/* La barre de la page et 5 rem de contenu au moins : sur un écran très bas, la fenêtre défile. */}

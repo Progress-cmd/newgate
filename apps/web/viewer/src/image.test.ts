@@ -85,6 +85,76 @@ describe('image page', () => {
     expect(byId('container').classList.contains('actual')).toBe(false);
   });
 
+  /** jsdom ne mesure rien : la taille de l'image et celle de la zone sont données. */
+  function sizes(natural: [number, number], area: [number, number]) {
+    const define = (target: object, name: string, value: number) => {
+      Object.defineProperty(target, name, { configurable: true, get: () => value });
+    };
+    const element = img() as HTMLImageElement;
+    define(element, 'naturalWidth', natural[0]);
+    define(element, 'naturalHeight', natural[1]);
+    define(byId('container'), 'clientWidth', area[0]);
+    define(byId('container'), 'clientHeight', area[1]);
+    window.dispatchEvent(new Event('resize'));
+  }
+  const zoomable = () => byId('container').classList.contains('zoomable');
+
+  it('has no toolbar: a lone button after the image, reached by Tab', () => {
+    mountPage('image');
+    const button = byId('actual-size');
+    expect(document.querySelector('.controls, [role="group"]')).toBeNull();
+    expect(byId('controls').classList.contains('floating')).toBe(true);
+    expect(button.hidden).toBe(true);
+    expect(button.getAttribute('tabindex')).toBeNull();
+    expect(
+      byId('container').compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it.each([
+    ['wider', [801, 100]],
+    ['taller', [100, 601]],
+  ] as const)('offers « Taille réelle » for an image %s than the area', async (_name, natural) => {
+    mountPage('image');
+    stop = startImageViewer(window);
+    await shown();
+    sizes([...natural], [800, 600]);
+    expect(byId('actual-size').hidden).toBe(false);
+    expect(byId('actual-size').textContent).toBe('Taille réelle');
+    expect(zoomable()).toBe(true);
+  });
+
+  it('measures on display, and again when the frame changes size', async () => {
+    mountPage('image');
+    stop = startImageViewer(window);
+    await shown();
+    sizes([800, 600], [800, 600]);
+    expect(byId('actual-size').hidden).toBe(true);
+    expect(zoomable()).toBe(false);
+    sizes([800, 600], [320, 600]);
+    expect(byId('actual-size').hidden).toBe(false);
+    byId('actual-size').focus();
+    sizes([800, 600], [1000, 700]);
+    expect(byId('actual-size').hidden).toBe(true);
+    // Le bouton parti avec le focus : il revient à l'image.
+    expect(document.activeElement).toBe(byId('container'));
+  });
+
+  it('keeps the button while actual size is on, and drops it once released', async () => {
+    mountPage('image');
+    stop = startImageViewer(window);
+    await shown();
+    sizes([900, 900], [800, 600]);
+    const button = byId('actual-size');
+    button.focus();
+    button.click();
+    sizes([900, 900], [1000, 1000]);
+    expect(button.hidden).toBe(false);
+    button.click();
+    expect(button.hidden).toBe(true);
+    expect(document.activeElement).toBe(byId('container'));
+  });
+
   it.each(['image/svg+xml', 'text/html', 'application/pdf', ''])(
     'refuses the type %j: no blob, error load',
     async (type) => {
