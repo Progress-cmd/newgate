@@ -261,6 +261,22 @@ Retour arrière (détail dans le `README.md` de la stack) :
 - **Repli à chaud** : `sudo systemctl stop newgate-scan-health.timer` (sinon la santé redémarre `clamd`), puis `sudo docker compose stop clamd freshclam`. Le worker continue, effacements compris ; les contenus restent `pending` (jamais marqués sains) ; les événements d'analyse retombent dans la file des échecs vers 4 h. Au retour : `docker compose up -d --wait clamd freshclam`, relancer la minuterie, puis `docker compose run --rm admin events failed retry --all --module drive`.
 - **Repli complet** : arrêter d'abord `sudo systemctl stop newgate-scan-health.timer` (le rendu précédent n'a pas de `clamd` : la santé le ferait redémarrer ou échouer sans fin), puis redéployer le rendu précédent depuis l'historique git de `/srv/stacks` ; les migrations ne font qu'ajouter. Si l'antivirus est retiré durablement : `sudo systemctl disable --now newgate-scan-health.timer newgate-scan-firewall.service`, puis `sudo nft delete table inet newgate_scan` ; `sudo ./scan-host.sh install` les rétablit au retour. Le worker d'avant l'antivirus acquitte les événements d'analyse sans les traiter : au retour, `drive rescan --tenant <uuid> --status pending` pour chaque tenant.
 
+## 9. Sessions (D-98)
+
+« Se souvenir de moi » garde la session 14 jours sans activité et 30 jours au plus ; sans la case, 30 minutes et 10 heures.
+
+**Instance créée avant D-98** : Keycloak n'importe le realm qu'à la création, `deploy.sh` ne change donc rien. Depuis un conteneur ponctuel et un compte d'administration temporaire (README de la stack, étape 4), une seule fois :
+
+```sh
+$KC update realms/newgate -s rememberMe=true \
+  -s ssoSessionIdleTimeout=1800 -s ssoSessionMaxLifespan=36000 \
+  -s ssoSessionIdleTimeoutRememberMe=1209600 -s ssoSessionMaxLifespanRememberMe=2592000
+```
+
+Sans redémarrage. Les sessions ouvertes gardent leurs anciennes durées : se reconnecter en cochant la case.
+
+**Appareil perdu ou volé** : la personne ferme ses sessions depuis `https://<auth>/realms/newgate/account/` (activité des appareils) et change son mot de passe. À défaut, dans le même conteneur ponctuel, `$KC create "users/<id Keycloak>/logout" -r newgate` ferme toutes ses sessions. L'accès cesse en 5 minutes au plus (durée du jeton d'accès). Les mots de passe d'application (mail, agenda) sont à part : les révoquer dans NewGate, page Synchronisation.
+
 ## Envoi de mail : plafonds et suspension (D-78)
 
 - Plafonds par utilisateur, tirés des droits d'usage du tenant : `mailSendPerDay` (destinataires par jour) et `mailMaxMessageMb`. `deploy.sh` les pose avec les adresses. Un changement d'offre ou de dérogation vaut donc **au déploiement suivant** ; d'ici là, un compte ouvert depuis le dernier déploiement a les plafonds les plus bas.
