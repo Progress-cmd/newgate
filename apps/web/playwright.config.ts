@@ -4,6 +4,16 @@ import { defineConfig, devices } from '@playwright/test';
 
 const ROOT = '../..';
 
+// Émulation mobile de Chromium : un cadre `sandbox` placé dans un autre processus reçoit la densité d'écran
+// en double, et la visionneuse se rend alors 2,6 fois trop étroite (mesuré : 122 px de large pour un cadre de
+// 320). Chrome Android ne sépare pas ces cadres ; l'origine opaque (D-94) n'en dépend pas, et le projet
+// `chromium` garde la séparation.
+const PHONE = {
+  launchOptions: {
+    args: ['--disable-site-isolation-trials', '--disable-features=IsolateSandboxedIframes'],
+  },
+};
+
 export default defineConfig({
   testDir: './e2e',
   testMatch: '**/*.e2e.ts',
@@ -53,11 +63,11 @@ export default defineConfig({
       testMatch: ['drive.e2e.ts', 'antivirus.e2e.ts', 'viewer.e2e.ts'],
     },
     // Mobile (D-27) : les deux parcours. WebKit ne se lance pas sur tous les postes de dev : en CI.
-    { name: 'mobile-chrome', use: { ...devices['Pixel 7'] } },
+    { name: 'mobile-chrome', use: { ...devices['Pixel 7'], ...PHONE } },
     // Redistribution à 320 px de large (WCAG 1.4.10) : aucun défilement horizontal.
     {
       name: 'reflow-320',
-      use: { ...devices['Pixel 7'], viewport: { width: 320, height: 640 } },
+      use: { ...devices['Pixel 7'], ...PHONE, viewport: { width: 320, height: 640 } },
     },
     ...(process.env.CI ? [{ name: 'mobile-safari', use: { ...devices['iPhone 15'] } }] : []),
   ],
