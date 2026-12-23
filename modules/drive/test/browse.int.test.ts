@@ -5,7 +5,7 @@ import { newId, parseTenantId } from '@newgate/platform';
 import { startModuleTestDatabase, type ModuleTestDatabase } from '@newgate/platform/testing';
 import { assertRlsCoverage } from '@newgate/testing';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
 import {
   createDriveModule,
@@ -13,9 +13,11 @@ import {
   type DriveActor,
   type DriveApi,
   FavoriteLimitError,
+  FILE_TYPES,
   fileTypeOf,
   MAX_FAVORITES,
   NotFoundError,
+  ViewTimeoutError,
   normalizeName,
 } from '../src/index.ts';
 
@@ -117,31 +119,38 @@ describe('sort and filter', () => {
     const { me, root } = await someone();
     await folder(me, root, 'Zoé');
     await folder(me, root, 'Album');
+    await folder(me, root, 'Musique');
     await file(root, 'b.pdf', { size: 5, at: '2026-03-01T00:00:00.123456Z' });
     await file(root, 'a.txt', { size: 5, at: '2026-03-01T00:00:00.123999Z' });
     await file(root, 'd.txt', { size: 1, at: '2026-05-01T00:00:00Z' });
     await file(root, 'c.txt', { size: 9, at: '2026-03-01T00:00:00.123456Z' });
     await file(root, 'e.txt', { size: 5, at: '2026-01-01T00:00:00Z' });
 
-    const byName = ['Album', 'Zoé', 'a.txt', 'b.pdf', 'c.txt', 'd.txt', 'e.txt'];
+    const byName = ['Album', 'Musique', 'Zoé', 'a.txt', 'b.pdf', 'c.txt', 'd.txt', 'e.txt'];
     expect(await walk(me, root, {})).toEqual(byName);
     expect(await walk(me, root, { sort: 'name', order: 'asc' })).toEqual(byName);
     expect(await walk(me, root, { sort: 'name', order: 'desc' })).toEqual([
-      ...['Zoé', 'Album'],
+      ...['Zoé', 'Musique', 'Album'],
       ...['e.txt', 'd.txt', 'c.txt', 'b.pdf', 'a.txt'],
     ]);
     // À taille ou date égale (à la milliseconde), par nom.
-    const bySize = ['Album', 'Zoé', 'd.txt', 'a.txt', 'b.pdf', 'e.txt', 'c.txt'];
+    const bySize = ['Album', 'Musique', 'Zoé', 'd.txt', 'a.txt', 'b.pdf', 'e.txt', 'c.txt'];
     expect(await walk(me, root, { sort: 'size', order: 'asc' })).toEqual(bySize);
     expect(await walk(me, root, { sort: 'size', order: 'desc' })).toEqual([
-      ...['Album', 'Zoé'],
+      ...['Album', 'Musique', 'Zoé'],
       ...['c.txt', 'a.txt', 'b.pdf', 'e.txt', 'd.txt'],
     ]);
-    const files = (names: string[]) => names.slice(2);
-    expect(files(await walk(me, root, { sort: 'modified', order: 'asc' }))).toEqual([
+    await mdb.env.superuser.query(
+      `update drive.nodes set updated_at = case name when 'Musique' then timestamptz '2026-01-01'
+         else '2025-01-01' end where parent_id = $1 and kind = 'folder'`,
+      [root],
+    );
+    expect(await walk(me, root, { sort: 'modified', order: 'asc' })).toEqual([
+      ...['Album', 'Zoé', 'Musique'],
       ...['e.txt', 'a.txt', 'b.pdf', 'c.txt', 'd.txt'],
     ]);
-    expect(files(await walk(me, root, { sort: 'modified', order: 'desc' }))).toEqual([
+    expect(await walk(me, root, { sort: 'modified', order: 'desc' })).toEqual([
+      ...['Musique', 'Album', 'Zoé'],
       ...['d.txt', 'a.txt', 'b.pdf', 'c.txt', 'e.txt'],
     ]);
   });
@@ -182,9 +191,10 @@ describe('sort and filter', () => {
     // Le filtre SQL et la fonction disent la même chose.
     const items = (await drive.listChildren(A, me, root, { limit: 200 })).items;
     expect(items.find((n) => n.kind === 'folder')?.type).toBeNull();
-    for (const n of items.filter((i) => i.kind === 'file')) {
-      expect(n.type).toBe(fileTypeOf(n.name));
-      expect(await walk(me, root, { type: fileTypeOf(n.name) })).toContain(n.name);
+    for (const type of FILE_TYPES) {
+      const expected = items.filter((n) => n.kind === 'file' && fileTypeOf(n.name) === type);
+      expect(await walk(me, root, { type })).toEqual(expected.map((n) => n.name));
+      expect(expected.every((n) => n.type === type)).toBe(true);
     }
   });
 });
@@ -205,6 +215,10 @@ describe('search', () => {
     expect(await found(me, '2025 facture')).toEqual([]);
     expect(await found(me, 'œuvre')).toEqual(['Œuvre.txt']);
     expect(await found(me, 'papiers')).toEqual(['Papiers']);
+    await file(box, 'ΟΔΟΣΗΜΑΝΣΗ.txt');
+    expect(await found(me, 'ΟΔΟΣ')).toEqual(['ΟΔΟΣΗΜΑΝΣΗ.txt']);
+    await file(box, 'ΔΡΟΜΟΣ');
+    expect(await found(me, 'δρομος')).toEqual(['ΔΡΟΜΟΣ']);
   });
 
   it('takes %, _, quotes and backslashes as plain characters', async () => {
@@ -260,6 +274,85 @@ describe('search', () => {
     expect(await views()).toEqual([[], [], []]);
   });
 
+  it('pages through namesakes, in search and in favorites', async () => {
+    const { me, root } = await someone();
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const id = await file(await folder(me, root, `d${String(i)}`), 'bis.txt');
+      await drive.setFavorite(A, me, id, true);
+      ids.push(id);
+    }
+    type Page = Awaited<ReturnType<DriveApi['search']>>;
+    const pages = async (read: (at: { cursor?: string }) => Promise<Page>) => {
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await read(cursor === undefined ? {} : { cursor });
+        seen.push(...page.items.map((n) => n.nodeId));
+        cursor = page.next ?? undefined;
+      } while (cursor !== undefined && seen.length < 20);
+      return seen;
+    };
+    const sorted = [...ids].sort();
+    expect(await pages((at) => drive.search(A, me, { q: 'bis', limit: 2, ...at }))).toEqual(sorted);
+    expect(await pages((at) => drive.listFavorites(A, me, { limit: 2, ...at }))).toEqual(sorted);
+  });
+
+  it('keeps a folder trashed on its own hidden when only its parent is restored', async () => {
+    const { me, root } = await someone();
+    const top = await folder(me, root, 'Haut');
+    const low = await folder(me, top, 'Bas');
+    await drive.setFavorite(A, me, await file(low, 'secret.txt'), true);
+    await drive.trash(A, me, low);
+    await drive.trash(A, me, top);
+    await drive.restore(A, me, top);
+    expect([await found(me, 'secret'), await recent(me), await favorites(me)]).toEqual([
+      [],
+      [],
+      [],
+    ]);
+    expect(await found(me, 'haut')).toEqual(['Haut']);
+  });
+
+  it('stays fast with thousands of folders in the trash', async () => {
+    const { me, root } = await someone();
+    await mdb.open('drive').withTenant(A, async (tx) => {
+      const blob = newId();
+      await tx.execute(sql`
+        insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256)
+        values (${A}, ${blob}, 3, decode(repeat('00', 32), 'hex'))`);
+      await tx.execute(sql`
+        insert into drive.nodes (tenant_id, node_id, kind, owner_id, root_id, parent_id, name, name_key,
+                                 trashed_at)
+        select ${A}, gen_random_uuid(), 'folder', ${me.userId}, ${root}, ${root}, 'd' || i, 'd' || i, now()
+          from generate_series(1, 5000) i`);
+      await tx.execute(sql`
+        insert into drive.nodes (tenant_id, node_id, kind, owner_id, root_id, parent_id, name, name_key,
+                                 blob_id)
+        select ${A}, gen_random_uuid(), 'file', ${me.userId}, ${root}, ${root}, 'f' || i, 'f' || i, ${blob}
+          from generate_series(1, 20000) i`);
+    });
+    // L'estimation du nombre de dossiers masqués, faite d'après les statistiques, donnait un plan de plusieurs secondes.
+    await mdb.env.superuser.query('analyze drive.nodes');
+    const start = performance.now();
+    expect(await found(me, 'f')).toHaveLength(50);
+    expect(await recent(me)).toHaveLength(50);
+    expect(await favorites(me)).toEqual([]);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+
+  it('gives up on a view that lasts too long, instead of holding a connection', async () => {
+    const { me } = await someone();
+    const client = await mdb.env.superuser.connect();
+    try {
+      await client.query('begin; lock table drive.nodes in access exclusive mode');
+      await expect(drive.search(A, me, { q: 'a', limit: 5 })).rejects.toThrow(ViewTimeoutError);
+    } finally {
+      await client.query('rollback');
+      client.release();
+    }
+  }, 15_000);
+
   it('refuses an empty, too long or unreadable text', async () => {
     const { me } = await someone();
     const bad = ['', '   ', '\u0301', 'a'.repeat(101), 'a b c d e f g h i', 'a\u0000', '\ud800'];
@@ -285,6 +378,16 @@ describe('recent', () => {
   });
 });
 
+it('keeps the date of the content when a file is moved, renamed, trashed or restored', async () => {
+  const { me, root } = await someone();
+  const box = await folder(me, root, 'Dossier');
+  const at = '2020-01-01T00:00:00.000Z';
+  const id = await file(root, 'vieux.txt', { at });
+  await drive.updateNode(A, me, id, { parentId: box, name: 'ancien.txt' });
+  await drive.trash(A, me, id);
+  expect((await drive.restore(A, me, id)).updatedAt).toBe(at);
+});
+
 describe('favorites', () => {
   it('adds and removes, any number of times, and marks the nodes everywhere', async () => {
     const { me, root } = await someone();
@@ -308,6 +411,37 @@ describe('favorites', () => {
     for (const target of [root, id, newId(), 'pas-un-uuid']) {
       await expect(drive.setFavorite(A, me, target, true)).rejects.toThrow(NotFoundError);
     }
+  });
+
+  it('removes a favorite that the trash hides', async () => {
+    const { me, root } = await someone();
+    const box = await folder(me, root, 'Dossier');
+    const id = await file(box, 'a.txt');
+    await drive.setFavorite(A, me, id, true);
+    await drive.trash(A, me, box);
+    await drive.setFavorite(A, me, id, false);
+    await drive.restore(A, me, box);
+    expect(await favorites(me)).toEqual([]);
+  });
+
+  it('answers not found when the node is erased while the favorite waits for its turn', async () => {
+    const { me, root } = await someone();
+    const id = await file(root, 'a.txt');
+    let pending: Promise<unknown> = Promise.resolve();
+    await mdb.open('drive').withTenant(A, async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('drive.favorites'), hashtext(${me.userId}))`,
+      );
+      pending = drive.setFavorite(A, me, id, true).catch((error: unknown) => error);
+      await vi.waitFor(async () => {
+        const { rows } = await mdb.env.superuser.query(
+          "select 1 from pg_locks where locktype = 'advisory' and not granted",
+        );
+        expect(rows).toHaveLength(1);
+      });
+      await mdb.env.superuser.query('delete from drive.nodes where node_id = $1', [id]);
+    });
+    expect(await pending).toBeInstanceOf(NotFoundError);
   });
 
   it('forgets a favorite when the trash is emptied', async () => {

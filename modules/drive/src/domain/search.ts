@@ -16,7 +16,8 @@ export function searchWords(q: string): string[] | null {
     .normalize('NFC')
     .toLowerCase()
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+    .replace(/[\u0300-\u036f]/g, '')
+    .replaceAll('ς', 'σ');
   const words = [...new Set(folded.split(/\s+/).filter((w) => w !== ''))];
   return words.length === 0 || words.length > MAX_SEARCH_WORDS ? null : words;
 }

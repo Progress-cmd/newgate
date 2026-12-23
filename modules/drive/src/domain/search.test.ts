@@ -4,6 +4,7 @@ import { searchWords } from './search.ts';
 describe('searchWords', () => {
   it('folds case and accents, and splits on any space', () => {
     expect(searchWords(' Été\u00a0 2026\tŒuvre ')).toEqual(['ete', '2026', 'œuvre']);
+    expect(searchWords('ΟΔΟΣ ς')).toEqual(['οδοσ', 'σ']);
     expect(searchWords('E\u0301TE\u0301')).toEqual(['ete']);
   });
 

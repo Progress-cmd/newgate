@@ -110,6 +110,8 @@ export interface DriveLimits {
   releasesPerMinute: number;
   /** Recherches par utilisateur et par minute (D-102) : chacune parcourt les noms de son arbre. */
   searchesPerMinute: number;
+  /** Lectures des récents et des favoris, ensemble, par utilisateur et par minute (D-102). */
+  viewsPerMinute: number;
   /** Transferts de contenu simultanés sur l'instance (503 au-delà). */
   transfersGlobal: number;
   /** Transferts de contenu simultanés par utilisateur, ou par IP pour les tickets (429 au-delà). */
@@ -125,6 +127,7 @@ export const DEFAULT_DRIVE_LIMITS: DriveLimits = {
   editsPerMinute: 60,
   releasesPerMinute: 30,
   searchesPerMinute: 60,
+  viewsPerMinute: 120,
   transfersGlobal: 64,
   transfersPerUser: 8,
   minimumRate: { bytes: 64 * 1024, windowMs: 60_000 },
@@ -183,6 +186,8 @@ export function registerDriveRoutes(
     Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined)) as {
       [K in keyof Q]: Exclude<Q[K], undefined>;
     };
+
+  const views = perUser('drive-views', limits.viewsPerMinute);
 
   const tags = ['drive'];
 
@@ -288,6 +293,7 @@ export function registerDriveRoutes(
   api.get(
     '/drive/recent',
     {
+      preHandler: views,
       schema: {
         tags,
         operationId: 'listDriveRecent',
@@ -305,6 +311,7 @@ export function registerDriveRoutes(
   api.get(
     '/drive/favorites',
     {
+      preHandler: views,
       schema: {
         tags,
         operationId: 'listDriveFavorites',

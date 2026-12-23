@@ -160,7 +160,10 @@ export async function insertFolder(
   return inserted;
 }
 
-/** Place le nœud (nom, parent, sortie de corbeille) et propage la racine à son sous-arbre. */
+/**
+ * Place le nœud (nom, parent, sortie de corbeille) et propage la racine à son sous-arbre. `updated_at` ne change pas :
+ * c'est la date du contenu, celle du tri et des récents (D-102).
+ */
 export async function placeNode(
   tx: TenantDb,
   nodeId: string,
@@ -170,7 +173,7 @@ export async function placeNode(
     tx,
     sql`update drive.nodes
            set parent_id = ${to.parent.nodeId}, name = ${to.name}, name_key = ${to.nameKey},
-               trashed_at = null, updated_at = now()
+               trashed_at = null
          where node_id = ${nodeId}::uuid
         returning ${COLUMNS}`,
   );
@@ -192,7 +195,7 @@ export async function placeNode(
 export async function markTrashed(tx: TenantDb, nodeId: string): Promise<void> {
   // À la milliseconde : la date sert de curseur et doit survivre à un aller-retour par Date.
   await tx.execute(sql`
-    update drive.nodes set trashed_at = date_trunc('milliseconds', now()), updated_at = now()
+    update drive.nodes set trashed_at = date_trunc('milliseconds', now())
      where node_id = ${nodeId}::uuid`);
 }
 

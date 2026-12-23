@@ -1,4 +1,10 @@
-import { newId, parseTenantId, type TenantDb, type TenantId } from '@newgate/platform';
+import {
+  DatabaseQueryError,
+  newId,
+  parseTenantId,
+  type TenantDb,
+  type TenantId,
+} from '@newgate/platform';
 import { createHash, randomBytes } from 'node:crypto';
 import { contentDisposition } from '@newgate/platform/http';
 import { z } from 'zod';
@@ -16,6 +22,7 @@ import {
   ScanBlockedError,
   TooManyUploadsError,
   UploadNotPendingError,
+  ViewTimeoutError,
 } from '../domain/errors.ts';
 import { FILE_TYPES, type FileType, fileTypeOf } from '../domain/file-type.ts';
 import { normalizeName, withCopySuffix } from '../domain/names.ts';
@@ -57,6 +64,7 @@ export interface DriveNode {
   name: string;
   sizeBytes: number;
   createdAt: string;
+  /** Date du contenu : ni un déplacement, ni un nouveau nom, ni la corbeille ne la changent. */
   updatedAt: string;
   trashedAt: string | null;
   /** Analyse du contenu courant d'un fichier (D-89, D-90) ; nul pour un dossier. */
@@ -536,6 +544,21 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
     return toNode(root);
   }
 
+  /** Transaction dont ce refus de Postgres (SQLSTATE) devient `refusal`. */
+  async function onSqlState<R>(
+    sqlState: string,
+    refusal: Error,
+    tenantId: TenantId,
+    fn: (tx: TenantDb) => Promise<R>,
+  ): Promise<R> {
+    try {
+      return await db.withTenant(tenantId, fn);
+    } catch (error) {
+      if (error instanceof DatabaseQueryError && error.sqlState === sqlState) throw refusal;
+      throw error;
+    }
+  }
+
   /** Les `limit` premières lignes, et le curseur de la suite s'il en reste. */
   function cut(rows: NodeRow[], limit: number, sort: browse.Sort) {
     const items = rows.slice(0, limit);
@@ -556,10 +579,10 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
   ): Promise<DrivePageWithPaths> {
     const id = parseTenantId(tenantId);
     const { userId } = parseActor(actor);
-    return db.withTenant(id, async (tx) => {
+    return onSqlState('57014', new ViewTimeoutError(), id, async (tx) => {
+      await browse.boundView(tx);
       const root = await repo.rootOfOwner(tx, userId);
       if (root === null) return { items: [], next: null };
-      await browse.withoutJit(tx);
       const { items, next } = cut(await read(tx, root.nodeId, userId), limit, BY_NAME);
       const paths = await browse.paths(tx, items);
       const nodes = await toNodes(tx, items, userId, previews);
@@ -659,8 +682,10 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
     async setFavorite(tenantId, actor, nodeId, favorite) {
       const id = parseTenantId(tenantId);
       const a = parseActor(actor);
-      await db.withTenant(id, async (tx) => {
-        const node = head(await authorize(tx, id, a, nodeId, 'viewer'));
+      // Clé étrangère refusée : l'élément a été effacé pendant l'attente du verrou.
+      await onSqlState('23503', new NotFoundError(), id, async (tx) => {
+        // Un favori que la corbeille masque compte dans le plafond : il doit pouvoir être retiré.
+        const node = head(await authorize(tx, id, a, nodeId, 'viewer', { trashed: !favorite }));
         if (node.kind === 'root') throw new NotFoundError();
         if (!favorite) await browse.removeFavorite(tx, a.userId, node.nodeId);
         else if (!(await browse.addFavorite(tx, id, a.userId, node.nodeId, MAX_FAVORITES))) {

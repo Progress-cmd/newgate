@@ -98,11 +98,11 @@ function ofType(type: FileType): SQL {
 }
 
 /**
- * Éléments de l'arbre qu'aucun dossier à la corbeille ne masque (la corbeille ne marque que l'élément supprimé). On
- * descend depuis les dossiers supprimés, en général peu nombreux, plutôt que de remonter depuis chaque élément.
+ * Dossiers de l'arbre à la corbeille ou sous un dossier à la corbeille (elle ne marque que l'élément supprimé). On
+ * descend depuis les dossiers supprimés, plutôt que de remonter depuis chaque élément.
  */
-const visibleIn = (rootId: string): SQL => sql`
-  root_id = ${rootId}::uuid and kind <> 'root' and parent_id not in (
+async function hiddenFolders(tx: TenantDb, rootId: string): Promise<string[]> {
+  const { rows } = await tx.execute<{ id: string }>(sql`
     with recursive hidden(id) as (
       select node_id from drive.nodes
        where root_id = ${rootId}::uuid and trashed_at is not null and kind = 'folder'
@@ -110,7 +110,20 @@ const visibleIn = (rootId: string): SQL => sql`
       select n.node_id from hidden h join drive.nodes n on n.parent_id = h.id
        where n.kind = 'folder'
     )
-    select id from hidden)`;
+    select id from hidden`);
+  return rows.map((r) => r.id);
+}
+
+/**
+ * Éléments de l'arbre qu'aucun dossier à la corbeille ne masque. Les dossiers masqués sont lus à part et passés en
+ * tableau, que Postgres hache toujours : en sous-requête, il se fie à une estimation très fausse, et une recherche
+ * dépassait 60 s avec 20 000 dossiers supprimés (mesuré).
+ */
+async function visibleIn(tx: TenantDb, rootId: string): Promise<SQL> {
+  const hidden = await hiddenFolders(tx, rootId);
+  return sql`root_id = ${rootId}::uuid and kind <> 'root'
+    and parent_id <> all(${`{${hidden.join(',')}}`}::uuid[])`;
+}
 
 export interface PageOf {
   after: Position | null;
@@ -130,7 +143,7 @@ export const children = (
 const BY_NAME: Sort = { key: 'name', desc: false };
 
 /** Éléments dont le nom contient chaque mot (`searchWords`). `strpos` : aucun caractère n'est un joker. */
-export const search = (
+export const search = async (
   tx: TenantDb,
   rootId: string,
   words: readonly string[],
@@ -138,7 +151,7 @@ export const search = (
 ): Promise<NodeRow[]> =>
   sorted(
     tx,
-    sql`${visibleIn(rootId)} and ${sql.join(
+    sql`${await visibleIn(tx, rootId)} and ${sql.join(
       words.map((w) => sql`strpos(search_key, ${w}) > 0`),
       sql` and `,
     )}`,
@@ -152,7 +165,7 @@ export const search = (
  * Lus à partir des favoris, chacun par sa clé (`offset 0` l'impose) : sans statistiques, Postgres parcourt sinon tous
  * les favoris pour chaque élément de l'arbre (10 s mesurées sur 50 000 éléments).
  */
-export const favorites = (
+export const favorites = async (
   tx: TenantDb,
   rootId: string,
   userId: string,
@@ -160,7 +173,7 @@ export const favorites = (
 ): Promise<NodeRow[]> =>
   sorted(
     tx,
-    visibleIn(rootId),
+    await visibleIn(tx, rootId),
     BY_NAME,
     page.after,
     page.limit,
@@ -171,20 +184,25 @@ export const favorites = (
   );
 
 /** Derniers fichiers modifiés. */
-export const recent = (tx: TenantDb, rootId: string, limit: number): Promise<NodeRow[]> =>
+export const recent = async (tx: TenantDb, rootId: string, limit: number): Promise<NodeRow[]> =>
   many(
     tx,
     sql`select ${COLUMNS} from drive.nodes
-         where kind = 'file' and trashed_at is null and ${visibleIn(rootId)}
+         where kind = 'file' and trashed_at is null and ${await visibleIn(tx, rootId)}
          order by updated_at desc, node_id desc
          limit ${limit}`,
   );
 
+/** Durée maximale d'une requête d'une vue. */
+const VIEW_TIMEOUT_MS = 5000;
+
 /**
- * Coupe la compilation JIT jusqu'à la fin de la transaction : sur un grand arbre, le coût estimé de ces requêtes la
+ * Règle les lectures d'une vue jusqu'à la fin de la transaction. Durée bornée : une vue lente ne garde pas une
+ * connexion du pool, commun à tous les tenants. Compilation JIT coupée : sur un grand arbre, le coût estimé la
  * déclenche, et elle prend 270 ms pour 5 ms de travail (mesuré).
  */
-export async function withoutJit(tx: TenantDb): Promise<void> {
+export async function boundView(tx: TenantDb): Promise<void> {
+  await tx.execute(sql.raw(`set local statement_timeout = ${String(VIEW_TIMEOUT_MS)}`));
   await tx.execute(sql`set local jit = off`);
 }
 

@@ -764,6 +764,7 @@ describe('drive routes: limits (D-51)', () => {
           ensureFoldersPerMinute: 2,
           releasesPerMinute: 2,
           searchesPerMinute: 2,
+          viewsPerMinute: 2,
           transfersGlobal: 3,
           transfersPerUser: 2,
         },
@@ -869,6 +870,14 @@ describe('drive routes: limits (D-51)', () => {
     expect((await on(ivy, 'GET', '/drive/search?q=b')).res.statusCode).toBe(200);
     expect((await on(ivy, 'GET', '/drive/search?q=a')).res.statusCode).toBe(429);
     expect((await on(fresh(), 'GET', '/drive/search?q=a')).res.statusCode).toBe(200);
+  });
+
+  it('limits recent files and favorites per user, together', async () => {
+    const jan = fresh();
+    expect((await on(jan, 'GET', '/drive/recent')).res.statusCode).toBe(200);
+    expect((await on(jan, 'GET', '/drive/favorites')).res.statusCode).toBe(200);
+    expect((await on(jan, 'GET', '/drive/recent')).res.statusCode).toBe(429);
+    expect((await on(jan, 'GET', '/drive/favorites')).res.statusCode).toBe(429);
   });
 
   it('bounds concurrent transfers per user (429) and on the instance (503)', async () => {

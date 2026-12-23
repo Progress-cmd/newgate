@@ -53,6 +53,7 @@ export { FILE_TYPES, type FileType, fileTypeOf } from './domain/file-type.ts';
 export {
   DepthLimitError,
   FavoriteLimitError,
+  ViewTimeoutError,
   FileInUseError,
   FileTooLargeError,
   MoveCycleError,
