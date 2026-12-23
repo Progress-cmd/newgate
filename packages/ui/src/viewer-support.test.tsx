@@ -47,7 +47,8 @@ describe('Dialog fullscreen', () => {
   it('keeps room for the title: the actions wrap under it rather than crush it', () => {
     render(<Fullscreen />);
     const title = screen.getByRole('heading').parentElement as HTMLElement;
-    expect(title.className).toContain('sm:min-w-[14rem]');
+    // 14 rem pour le titre, plus la position (mesuré par les parcours E2E, viewer.e2e.ts).
+    expect(title.className).toContain('sm:min-w-[min(24rem,100%)]');
     expect(title.className).toContain('sm:flex-1');
     expect((title.parentElement as HTMLElement).className).toContain('sm:flex-wrap');
   });

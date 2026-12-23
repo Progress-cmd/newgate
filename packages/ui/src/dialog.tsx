@@ -140,7 +140,8 @@ export function Dialog({
           {full ? (
             <div className="flex flex-col gap-2 border-b border-border p-2 sm:flex-row sm:flex-wrap sm:items-start sm:justify-end sm:px-4">
               {/* À partir de 640 px, le sous-titre passe à côté du titre : une ligne de moins. */}
-              <div className="min-w-0 sm:flex sm:min-w-[14rem] sm:flex-1 sm:items-baseline sm:gap-3">
+              {/* 24 rem : 14 pour le titre, le reste pour la position ; les commandes passent sinon à la ligne. */}
+              <div className="min-w-0 sm:flex sm:min-w-[min(24rem,100%)] sm:flex-1 sm:items-baseline sm:gap-3">
                 <h2
                   id={titleId}
                   tabIndex={-1}
