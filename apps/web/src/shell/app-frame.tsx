@@ -98,7 +98,7 @@ export function AppFrame({
           {product}
         </Link>
         {search !== undefined && (
-          <div className="max-sm:order-last max-sm:basis-full max-sm:pb-2 sm:mx-auto sm:max-w-2xl sm:flex-1">
+          <div className="max-sm:order-last max-sm:basis-full max-sm:px-2 max-sm:pb-3 sm:mx-auto sm:max-w-2xl sm:flex-1">
             {search}
           </div>
         )}

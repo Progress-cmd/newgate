@@ -481,7 +481,10 @@ export function MailPage({ user }: { user: AuthUser }) {
       <div className="lg:grid lg:grid-cols-[minmax(17rem,2fr)_minmax(0,3fr)] lg:gap-6">
         <section
           aria-label={name}
-          className={cx('flex min-w-0 flex-col gap-3', opened !== undefined && 'max-lg:hidden')}
+          className={cx(
+            'flex min-w-0 flex-col gap-3 max-sm:gap-4',
+            opened !== undefined && 'max-lg:hidden',
+          )}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <PageHeading
@@ -517,7 +520,7 @@ export function MailPage({ user }: { user: AuthUser }) {
           {place.search && <p className="text-sm text-muted">{t('mail.search.scope')}</p>}
           <Notice key={`notice ${folder}`} />
           {page.alerts}
-          <div role="group" aria-label={t('mail.filter.label')} className="flex flex-wrap gap-1">
+          <div role="group" aria-label={t('mail.filter.label')} className="flex flex-wrap gap-2">
             {([null, ...MESSAGE_FILTERS] as const).map((f) => (
               <button
                 key={f ?? 'all'}

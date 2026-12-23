@@ -1,4 +1,4 @@
-import { TimeGrid } from '@newgate/ui';
+import { cx, TimeGrid } from '@newgate/ui';
 import { useTranslation } from 'react-i18next';
 import {
   coversDay,
@@ -35,6 +35,8 @@ export function TimeView({
   const dates = fullDate(locale);
   const time = timeOfDay(locale);
   const weekday = formatter(locale, { weekday: 'short', day: 'numeric' });
+  const letter = formatter(locale, { weekday: 'narrow' });
+  const several = daysOf(range).length > 1;
   const spans = occurrences.map((occurrence) => ({ occurrence, span: spanOf(occurrence) }));
   const columns = daysOf(range).map((day) => {
     const covering = spans.filter(({ span }) => coversDay(span, day));
@@ -51,7 +53,13 @@ export function TimeView({
             onDay(day);
           }}
         >
-          {weekday.format(day)}
+          {several && (
+            <span className="flex flex-col sm:hidden">
+              <span>{letter.format(day)}</span>
+              <span>{day.day}</span>
+            </span>
+          )}
+          <span className={several ? 'max-sm:hidden' : undefined}>{weekday.format(day)}</span>
         </button>
       ),
       allDay:
@@ -60,7 +68,7 @@ export function TimeView({
           : allDay.map(({ occurrence }) => (
               <EventChip
                 key={occurrence.occurrenceId}
-                compact
+                size="line"
                 color={calendarOf(occurrence.calendarId).color}
                 calendarName={calendarOf(occurrence.calendarId).name}
                 onOpen={() => {
@@ -88,8 +96,16 @@ export function TimeView({
                 onOpen(occurrence);
               }}
             >
-              <span className="block truncate font-medium">{occurrence.title}</span>
-              <span className="block truncate text-muted">
+              {/* Sept colonnes sur téléphone : le titre passe à la ligne, l'heure se lit dans la grille. */}
+              <span
+                className={cx(
+                  'block font-medium',
+                  several ? 'sm:truncate max-sm:[overflow-wrap:anywhere]' : 'truncate',
+                )}
+              >
+                {occurrence.title}
+              </span>
+              <span className={cx('block truncate text-muted', several && 'max-sm:sr-only')}>
                 {time.format(span.start)} – {time.format(span.end)}
               </span>
             </EventChip>

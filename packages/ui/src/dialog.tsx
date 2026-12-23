@@ -134,7 +134,7 @@ export function Dialog({
           className={
             full
               ? 'flex h-full flex-col overflow-auto pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]'
-              : 'flex flex-col gap-4'
+              : 'flex flex-col gap-4 max-sm:gap-5'
           }
         >
           {full ? (

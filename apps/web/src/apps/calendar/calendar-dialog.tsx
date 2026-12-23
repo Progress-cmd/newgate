@@ -77,7 +77,7 @@ export function CalendarDialog({
       onClose={onClose}
     >
       <form
-        className="flex flex-col gap-4"
+        className="flex flex-col gap-4 max-sm:gap-5"
         noValidate
         onSubmit={(event) => {
           event.preventDefault();

@@ -261,3 +261,36 @@ test('alice colours her calendar from the sidebar', async ({ page }) => {
   await edit.click();
   await expect(dialog.getByRole('radio', { name: next, exact: true })).toBeChecked();
 });
+
+test('month and week stay readable with long titles, phone included', async ({ page }) => {
+  await login(page, ALICE);
+  // Dimanche, dernière colonne : ce qui dépasse de la pastille sort de la page.
+  const sunday = '2027-02-07';
+  const event = (id: string, allDay: boolean) => ({
+    eventId: id,
+    occurrenceId: id,
+    calendarId: 'a',
+    title: 'Assemblée générale de l’association de quartier',
+    start: allDay ? sunday : `${sunday}T09:00:00`,
+    end: allDay ? '2027-02-08' : `${sunday}T11:00:00`,
+    allDay,
+    timeZone: allDay ? null : 'Europe/Paris',
+    recurring: false,
+  });
+  await page.route('**/api/v1/calendar/**', (route) =>
+    route.fulfill({
+      json: route.request().url().includes('/calendars')
+        ? { items: [{ id: 'a', name: 'Association de quartier', color: null, isDefault: true }] }
+        : { items: [event('1', true), event('2', false)], truncated: false },
+    }),
+  );
+  for (const view of ['month', 'week']) {
+    await openCalendar(page, `view=${view}&date=2027-02-02`);
+    await expect(page.getByRole('main').getByRole('button', { name: /Assemblée/ })).toHaveCount(2);
+    await expectUsableScreen(page);
+  }
+  // Vue semaine : le numéro du jour se lit en entier dans sa colonne.
+  const day = page.getByRole('main').getByRole('button', { name: 'dimanche 7 février 2027' });
+  await expect(day).toContainText('7');
+  expect(await day.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+});

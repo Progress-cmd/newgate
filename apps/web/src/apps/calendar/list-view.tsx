@@ -20,16 +20,17 @@ export function ListView({
     return items.length === 0 ? [] : [{ day, items }];
   });
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       {days.map(({ day, items }) => (
-        <section key={day.toString()} className="flex flex-col gap-1">
+        <section key={day.toString()} className="flex flex-col gap-2">
           <h3 className="font-medium first-letter:uppercase">{dates.format(day)}</h3>
-          <ul className="flex flex-col gap-1">
+          <ul className="flex flex-col gap-2">
             {items.map((occurrence) => {
               const { color, name } = calendarOf(occurrence.calendarId);
               return (
-                <li key={occurrence.occurrenceId} className="min-h-12">
+                <li key={occurrence.occurrenceId}>
                   <EventChip
+                    size="large"
                     color={color}
                     calendarName={name}
                     onOpen={() => {

@@ -473,7 +473,7 @@ function ComposeForm({
   return (
     <form
       noValidate
-      className="flex flex-col gap-4"
+      className="flex flex-col gap-4 max-sm:gap-5"
       onSubmit={(e) => {
         e.preventDefault();
         if (!sending && uploads === 0) void send();

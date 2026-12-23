@@ -248,7 +248,7 @@ export function ContactsPage({ user }: { user: AuthUser }) {
       <div className="lg:grid lg:grid-cols-[minmax(17rem,2fr)_minmax(0,3fr)] lg:gap-6">
         <section
           aria-label={t('contacts.list')}
-          className={cx('flex min-w-0 flex-col gap-3', alone && 'hidden')}
+          className={cx('flex min-w-0 flex-col gap-3 max-sm:gap-4', alone && 'hidden')}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Title tabIndex={-1} className="text-xl font-semibold outline-none">
@@ -317,14 +317,14 @@ export function ContactsPage({ user }: { user: AuthUser }) {
                     {starts && (
                       <p
                         aria-hidden="true"
-                        className="border-b border-border bg-surface px-4 py-1 text-sm font-semibold text-muted"
+                        className="border-b border-border bg-surface px-4 py-1 text-sm max-sm:py-2 font-semibold text-muted"
                       >
                         {here}
                       </p>
                     )}
                     <div
                       className={cx(
-                        'group flex items-center gap-2 border-b border-border px-2',
+                        'group flex items-center gap-2 border-b border-border px-2 max-sm:gap-3 max-sm:px-3',
                         checked || isOpen ? 'bg-tint' : 'hover:bg-surface',
                         isOpen && 'shadow-[inset_3px_0_0_var(--ng-color-accent)]',
                       )}
@@ -367,7 +367,7 @@ export function ContactsPage({ user }: { user: AuthUser }) {
                         params={{ contactId: contact.id }}
                         state={{ contactFromList: opened === undefined || fromList }}
                         replace={opened !== undefined}
-                        className="flex min-h-14 min-w-0 flex-1 flex-col justify-center rounded-sm py-2"
+                        className="flex min-h-14 min-w-0 flex-1 flex-col justify-center rounded-sm py-2 max-sm:py-3"
                       >
                         <bdi className="font-medium break-words">{contact.name.full}</bdi>
                         {contact.emails[0] !== undefined && (

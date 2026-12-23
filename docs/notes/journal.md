@@ -20,8 +20,10 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - PR #48 (Fichiers) fusionnée.
 - PR G (interface de l'agenda) : petit mois, agendas à cocher, à créer et à colorer, vue Liste, création et déplacement à la souris avec annulation, heure actuelle, répétition simple et séries entières. D-103 acceptée. Les agendas masqués réapparaissent au rechargement : leurs identifiants n'ont pas leur place dans les préférences (D-101). La relecture indépendante y a trouvé trois défauts importants (annulation qui écrasait une modification plus récente, geste gardé après un relâchement hors de la grille, heure sautée au passage à l'heure d'été), corrigés avec un test chacun.
 - Les quatre interfaces en service sur l'instance (f0f4fd9), recette de Francis réussie. Défaut qu'il a vu : dans le formulaire d'un contact, le bouton « Retirer » écrasait le champ de l'adresse. Corrigé, avec une largeur vérifiée par le parcours.
+- Version téléphone aérée dans les quatre applis (listes, fiches, formulaires, barre de recherche, barre d'outils de l'agenda), après une revue de tous les écrans. Trouvé au passage : en vue Mois, une page de téléphone pouvait dépasser l'écran de plus de 200 px dès qu'un événement avait un titre long. En vue Semaine, les jours se lisent en entier.
 
 **Appris**
+- `sr-only` est en position absolue : dans un bouton qui coupe son texte, il s'échappe et élargit la page si le bouton n'est pas `relative`. Les parcours ne le voyaient pas, faute d'événement au titre long.
 - Une permission de plus se juge en rejouant les tests d'isolation, pas en la comparant aux autres : `jmapCalendarUpdate` semblait ne rien ouvrir de neuf, et laissait partager un agenda avec un autre compte. CalDAV fait le même travail sans elle.
 - Une action envoyée plus tard doit survivre à tout ce qui peut arriver avant : onglet fermé, déconnexion, import, retour du navigateur. Au `pagehide`, seules les requêtes lancées tout de suite partent.
 - Deux actions qui se croisent sont la règle, pas l'exception : les actions sur les fichiers passent une par une, et un test qui répond aussitôt ne voit pas ces défauts. Retenir la réponse du faux serveur les montre.
@@ -30,7 +32,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Mail : l'envoi direct depuis le sous-domaine d'essai n'arrive plus en indésirables au dernier essai de Francis.
 
 **Reste**
-- Version téléphone des quatre applis : Francis trouve les espacements un peu petits ; à affiner.
+- Mettre en service la fiche contact et la version téléphone ; recette de Francis sur son téléphone.
+- Téléchargement de plusieurs fichiers en ZIP (PR D du plan de Fichiers), avec relecture de sécurité.
 - Francis préfère compléter les applis avant la migration du mail (D-100) : maquette du cadre et de Fichiers et plan `docs/plans/2026-12-23-interface-fichiers.md` validés. Ensuite Mail, Agenda, Contacts.
 - Mail, plus tard : confirmer l'envoi direct sur plusieurs jours (Gmail et Outlook), copie des sauvegardes hors du site, puis domaine principal.
 - Lire `daily_stats` (commande à écrire) pour l'indicateur de la 1.7.

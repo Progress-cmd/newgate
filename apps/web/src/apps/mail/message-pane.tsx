@@ -53,7 +53,7 @@ function Headers({ message }: { message: MailMessage }) {
     ...(message.bcc.length > 0 ? ([['bcc', message.bcc]] as const) : []),
   ] as const;
   return (
-    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 max-sm:gap-y-2">
       {rows.map(([key, list]) => (
         <div key={key} className="contents">
           <dt className="text-muted">{t(`mail.message.${key}`)}</dt>
@@ -231,7 +231,7 @@ export function MessagePane({
   );
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-4 max-sm:gap-5">
       <Link
         to="/mail/$mailboxId"
         params={{ mailboxId: folder }}
@@ -261,7 +261,7 @@ export function MessagePane({
           <div
             role="group"
             aria-label={t('mail.message.actions')}
-            className="@container flex flex-wrap gap-2"
+            className="@container flex flex-wrap gap-2 max-sm:gap-3"
           >
             {message.draft ? (
               <Button asChild>
@@ -271,7 +271,8 @@ export function MessagePane({
               </Button>
             ) : (
               <>
-                <Button asChild>
+                {/* Seul sur sa ligne sur téléphone : les cinq icônes tiennent alors sur la suivante. */}
+                <Button asChild className="max-sm:w-full">
                   <Link
                     to="/mail/compose"
                     search={{ reply: messageId }}

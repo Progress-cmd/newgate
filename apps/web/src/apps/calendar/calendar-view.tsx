@@ -236,10 +236,21 @@ export function CalendarView({ user }: { user: AuthUser }) {
       }}
     >
       <div className="flex flex-col gap-4">
-        <h1 tabIndex={-1} className="text-xl font-semibold outline-none">
-          {t('calendar.title')}
-        </h1>
         <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 tabIndex={-1} className="text-xl font-semibold outline-none">
+            {t('calendar.title')}
+          </h1>
+          <Button
+            variant="secondary"
+            aria-label={t('calendar.import.title')}
+            onClick={() => {
+              setImporting(true);
+            }}
+          >
+            {t('calendar.import.open')}
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 max-sm:gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="secondary"
@@ -274,13 +285,17 @@ export function CalendarView({ user }: { user: AuthUser }) {
               <VisuallyHidden>{t('calendar.next')}</VisuallyHidden>
             </Button>
           </div>
-          <div role="group" aria-label={t('calendar.views.label')} className="flex flex-wrap gap-1">
+          <div
+            role="group"
+            aria-label={t('calendar.views.label')}
+            className="flex flex-wrap gap-1 max-sm:w-full"
+          >
             {CALENDAR_VIEWS.map((name) => (
               <Button
                 key={name}
                 variant={name === view ? 'primary' : 'ghost'}
                 aria-pressed={name === view}
-                className="px-3"
+                className="px-3 max-sm:flex-1"
                 onClick={() => {
                   go({ view: name });
                 }}
@@ -288,17 +303,6 @@ export function CalendarView({ user }: { user: AuthUser }) {
                 {t(`calendar.views.${name}`)}
               </Button>
             ))}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="secondary"
-              aria-label={t('calendar.import.title')}
-              onClick={() => {
-                setImporting(true);
-              }}
-            >
-              {t('calendar.import.open')}
-            </Button>
           </div>
         </div>
         <h2
