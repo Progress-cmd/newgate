@@ -361,6 +361,8 @@ services:
       timeout: 10s
       retries: 4
       start_period: 180s
+    labels:
+      newgate.config-sha256: 62900e49ea298c4845bb7ff6604b499d5ebdf81106431b7c14bbe43573cd15b0
   freshclam:
     image: clamav/clamav:1.4.7_base@sha256:6a9f4d117ac4a9714276effa0ef72e9569c70960c3c97a290d891832f02685c7  # figé le 2026-12-23
     container_name: newgate-freshclam
@@ -403,6 +405,8 @@ services:
       timeout: 5s
       retries: 6
       start_period: 30s
+    labels:
+      newgate.config-sha256: 7d8ba2440f780827137d0481fdc549979b008af3d7bc89acc44afa7bb9bfa2f6
   stalwart-issuer:
     image: ghcr.io/example/newgate-core:sha-0123456789abcdef0123456789abcdef01234567@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # figé le 2026-12-23, cosign vérifié
     container_name: newgate-stalwart-issuer
@@ -529,6 +533,7 @@ services:
       traefik.http.middlewares.newgate-dav-discovery.redirectregex.regex: ^https://[^/]+/\.well-known/(caldav|carddav)$
       traefik.http.middlewares.newgate-dav-discovery.redirectregex.replacement: https://newgate-dav.example.org/.well-known/$1
       traefik.http.middlewares.newgate-dav-discovery.redirectregex.permanent: "true"
+      newgate.config-sha256: b2963af695bb77cf9b66b4ab324bc175225d063433d4e9053472e7a9d6551a69
     healthcheck:
       test:
         - CMD
@@ -583,6 +588,8 @@ services:
       timeout: 5s
       retries: 6
       start_period: 30s
+    labels:
+      newgate.config-sha256: 7548f1405d620e9a3446600048e5cac016764490ce3f2cfe1482b5518fd38d19
   admin:
     image: ghcr.io/example/newgate-core:sha-0123456789abcdef0123456789abcdef01234567@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # figé le 2026-12-23, cosign vérifié
     container_name: newgate-admin

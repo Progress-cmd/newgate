@@ -1,6 +1,7 @@
 // Rendu de la stack d'une instance (D-53), au modèle /srv/stacks : compose.yaml, README.md,
 // deploy.sh, secrets.sh et le realm Keycloak. Fonction pure : aucune lecture de secret, aucun accès
 // réseau ; les empreintes des images NewGate viennent de verify.ts, déjà vérifiées par cosign.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stringify } from 'yaml';
@@ -666,10 +667,50 @@ function composeOf(instance: Instance, release: Release) {
   };
 }
 
+/** Fichiers montés qu'un service ne lit qu'à sa première mise en service : le recréer n'y changerait rien. */
+const NOT_REREAD: readonly string[] = ['realm-newgate.json'];
+
+/**
+ * Compose ne recrée pas un conteneur quand seul le contenu d'un fichier monté change : l'empreinte des fichiers
+ * rendus qu'un service monte en fait partie, en étiquette.
+ */
+function fingerprinted(
+  service: { volumes?: readonly unknown[]; labels?: Record<string, string> },
+  files: Readonly<Record<string, string>>,
+) {
+  const mounted = (service.volumes ?? []).flatMap((volume) => {
+    const name = typeof volume === 'string' ? /^\.\/([^:]+):/.exec(volume)?.[1] : undefined;
+    return name === undefined || NOT_REREAD.includes(name) ? [] : [name];
+  });
+  if (mounted.length === 0) return service;
+  const hash = createHash('sha256');
+  for (const name of mounted) {
+    const content = files[name];
+    if (content === undefined) throw new Error(`fichier monté non rendu : ${name}`);
+    hash.update(`${name}\0${content}\0`);
+  }
+  return {
+    ...service,
+    labels: { ...service.labels, 'newgate.config-sha256': hash.digest('hex') },
+  };
+}
+
 /** compose.yaml, avec la date de figement en commentaire de chaque image. */
-function renderCompose(instance: Instance, release: Release, date: string): string {
+function renderCompose(
+  instance: Instance,
+  release: Release,
+  date: string,
+  files: Readonly<Record<string, string>>,
+): string {
   const header = `# Stack NewGate, rendue par pnpm ops:stack pour le commit ${release.commit}.\n# Ne pas modifier à la main : refaire le rendu. Voir README.md.\n`;
-  const body = stringify(composeOf(instance, release), { lineWidth: 0 });
+  const compose = composeOf(instance, release);
+  const services = Object.fromEntries(
+    Object.entries(compose.services).map(([name, service]) => [
+      name,
+      fingerprinted(service, files),
+    ]),
+  );
+  const body = stringify({ ...compose, services }, { lineWidth: 0 });
   return (
     header +
     body
@@ -799,9 +840,8 @@ export function renderStack(
   date: string,
   templates: Templates,
 ): Record<StackFile, string> & Partial<Record<MailStackFile, string>> {
-  return {
+  const rendered = {
     ...(instance.mail ? mailFiles(instance, release, templates) : {}),
-    'compose.yaml': renderCompose(instance, release, date),
     'README.md': renderReadme(instance, release, date, templates),
     'deploy.sh': templates.deploy
       .replaceAll('__NEWGATE_COMMIT__', release.commit)
@@ -839,4 +879,5 @@ export function renderStack(
       .replaceAll('__NEWGATE_SECRETS_DIR__', instance.paths.secretsDir),
     'scan-firewall.nft': renderScanFirewall(instance, templates.scanFirewall),
   };
+  return { ...rendered, 'compose.yaml': renderCompose(instance, release, date, rendered) };
 }

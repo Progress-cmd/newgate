@@ -224,7 +224,7 @@ La répétition de la CI (résumé de la tâche `restore`) liste aussi `clamd` e
 
 **`NEWGATE_SCAN_TEST_SIGNATURES=1` désactive les contrôles de noms et d'âge des signatures** : `scan-host.sh` la lit (`deploy.sh` l'appelle et la lui transmet). Réservée à la répétition de restauration : ne jamais la poser sur une instance (ni dans l'environnement du service, ni dans un `.env`).
 
-**Changement de `clamd.conf` sur une instance en service** : `deploy.sh` ne recrée pas `clamd` pour autant ; le faire à la main après le déploiement (section 10, étape 4).
+**Changement d'un fichier de configuration** (`clamd.conf`, `canary.sh`, `freshclam.conf`, et avec le mail `unbound.conf`, `wal-archive.sh`, la configuration de Stalwart) : `deploy.sh` recrée le service qui le monte, grâce à l'étiquette `newgate.config-sha256` du rendu. Le royaume Keycloak fait exception : il n'est lu qu'à sa première importation.
 
 ### Sonde « push » à créer dans Uptime Kuma
 
@@ -290,14 +290,11 @@ Deux routes sur cet hôte : `/v/` → `web`, port 8082 (page et pdf.js) ; `/d` �
 1. **DNS privé et certificat** : `<content>` comme les autres noms (section 1). Jamais d'enregistrement public.
 2. **Traefik** : 3.3 ou plus récent (section 1).
 3. `instance.yaml` : `hosts.content`, s'il n'y est pas. Rendu (section 2), copie vers `/srv/stacks/newgate`, sauvegarde du serveur, `sudo ./deploy.sh`.
-4. **Recréer `clamd`** : la version qui apporte la visionneuse ajoute `ScanImageFuzzyHash no` à `clamd.conf` (un PNG géant de quelques dizaines de Kio faisait sinon tuer `clamd` faute de mémoire, donc l'antivirus de tous). `deploy.sh` ne recrée pas un service dont seul un fichier monté a changé, et `clamd` ne lit sa configuration qu'au démarrage :
+4. **Vérifier `clamd`** : la version qui apporte la visionneuse ajoute `ScanImageFuzzyHash no` à `clamd.conf` (un PNG géant de quelques dizaines de Kio faisait sinon tuer `clamd` faute de mémoire, donc l'antivirus de tous). `deploy.sh` le recrée ; les analyses attendent une trentaine de secondes.
 
    ```sh
-   sudo docker compose up -d --force-recreate --wait clamd
    sudo docker compose exec clamd grep ScanImageFuzzyHash /etc/clamav/clamd.conf   # « ScanImageFuzzyHash no »
    ```
-
-   Les analyses attendent une trentaine de secondes. Même geste après tout déploiement qui change `clamd.conf` (`git -C /srv/stacks diff HEAD -- newgate/clamd.conf`, avant de commiter la stack).
 5. Contrôles, depuis le réseau privé :
    - `curl -s -o /dev/null -w '%{http_code}' -X OPTIONS https://<content>/d` répond `204` : la route atteint `core` (un `GET` sans ticket répond 404, comme une adresse sans route, et ne prouve rien) ;
    - `curl -sI https://<content>/v/pdf.html | grep -i '^content-security-policy:' | grep -o 'sandbox allow-scripts[^;]*'` affiche la directive `sandbox` (sans elle, rien ne s'affiche) ;
@@ -345,5 +342,7 @@ Sans mail, on peut aussi couper les seuls aperçus sans changer de version : ret
 ## Mise à jour et retour arrière
 
 README de la stack : nouveau rendu pour le nouveau commit, sauvegarde juste avant, `sudo ./deploy.sh`. Les migrations ne reviennent pas en arrière : après une migration, le retour arrière passe par la restauration.
+
+**Première mise à jour avec les étiquettes `newgate.config-sha256`** (arrivées avec la visionneuse) : `deploy.sh` recrée une fois `clamd` et `freshclam`, et avec le mail Stalwart, `unbound` et **Postgres** (coupure de quelques dizaines de secondes de toute l'application).
 
 **Première mise à jour après la phase 2.3** : les journaux Docker de chaque service sont désormais bornés (`json-file`, 3 fichiers de 10 Mo). Ce changement touche tous les services : le premier `deploy.sh` après cette version **recrée tous les conteneurs**, Postgres, Keycloak et Stalwart compris, et non les seuls dont l'image change. Coupure de quelques minutes à prévoir, documents fermés avant (section 7) ; les anciens journaux des conteneurs disparaissent avec eux.

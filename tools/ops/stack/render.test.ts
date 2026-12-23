@@ -1,4 +1,5 @@
 // Rendu de la stack (D-53) : compose.yaml au modèle /srv/stacks, sans secret ni port publié.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -648,7 +649,7 @@ describe('preview viewer (D-94, D-95)', () => {
   it('leaves an instance without hosts.content without any trace of the viewer', () => {
     for (const rendered of [files, render(withOffice()).out]) {
       expect(Object.values(rendered).join('\n')).not.toMatch(
-        /newgate-content|newgate-viewer|NEWGATE_CONTENT|8082/,
+        /newgate-content|newgate-viewer|NEWGATE_CONTENT|\b8082\b/,
       );
     }
     expect(compose.services.web?.environment).not.toHaveProperty('NEWGATE_APP_ORIGIN');
@@ -864,6 +865,61 @@ describe('office editor (D-84, D-85)', () => {
       NEWGATE_OFFICE_PUBLIC_URL: 'https://newgate-office.example.org',
     });
     expect(both.stalwart).toEqual(render(mail).compose.services.stalwart);
+  });
+});
+
+// Compose ne recrée pas un conteneur quand seul le contenu d'un fichier monté change.
+describe('mounted configuration files', () => {
+  const LABEL = 'newgate.config-sha256';
+  /** Keycloak ne lit le royaume qu'à sa première importation : le recréer ne l'appliquerait pas. */
+  const NOT_REREAD = ['realm-newgate.json'];
+  const raw = withOffice(withContent(exampleMailInstance({ domains: { primary: 'example.org' } })));
+  const render = (templates = loadTemplates()) => {
+    const out = renderStack(
+      parseInstance(raw),
+      { commit: COMMIT, digests: DIGESTS },
+      '2026-12-08',
+      templates,
+    ) as Record<string, string>;
+    return { out, services: (parse(out['compose.yaml'] ?? '') as typeof compose).services };
+  };
+  const mountedBy = (service: Service) =>
+    (service.volumes ?? [])
+      .filter((volume) => typeof volume === 'string' && volume.startsWith('./'))
+      .map((volume) => volume.slice(2).split(':')[0] ?? '')
+      .filter((name) => !NOT_REREAD.includes(name));
+  const { out, services: rendered } = render();
+
+  it('labels every service that mounts a rendered file with their fingerprint', () => {
+    const mounting = Object.entries(rendered).filter(([, s]) => mountedBy(s).length > 0);
+    expect(mounting.map(([name]) => name).sort()).toEqual(
+      expect.arrayContaining(['clamd', 'freshclam', 'postgres', 'stalwart', 'unbound']),
+    );
+    for (const [name, service] of mounting) {
+      const hash = createHash('sha256');
+      for (const file of mountedBy(service)) hash.update(`${file}\0${out[file] ?? ''}\0`);
+      expect(service.labels?.[LABEL], name).toBe(hash.digest('hex'));
+    }
+    for (const [name, service] of Object.entries(rendered)) {
+      if (mountedBy(service).length === 0) expect(service.labels?.[LABEL], name).toBeUndefined();
+    }
+    // Les routes de Traefik restent sur le service qui en a aussi.
+    expect(rendered.stalwart?.labels?.['traefik.enable']).toBe('true');
+  });
+
+  it.each([
+    ['clamdConf', ['clamd']],
+    ['canary', ['clamd']],
+    ['freshclamConf', ['freshclam']],
+    ['unbound', ['unbound']],
+    ['walArchive', ['postgres']],
+  ] as const)('a change of %s changes only the services %j', (template, expected) => {
+    const templates = loadTemplates();
+    const changed = render({ ...templates, [template]: `${templates[template]}# changé\n` });
+    const names = Object.keys(rendered).filter(
+      (name) => changed.services[name]?.labels?.[LABEL] !== rendered[name]?.labels?.[LABEL],
+    );
+    expect(names).toEqual(expected);
   });
 });
 

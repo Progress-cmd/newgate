@@ -107,7 +107,7 @@ describe('clamd (D-88)', () => {
 
   it('sits on the internal scan network only, with no router and no published port', () => {
     expect(clamd.networks).toEqual(['scan']);
-    expect(clamd.labels).toBeUndefined();
+    expect(Object.keys(clamd.labels ?? {})).toEqual(['newgate.config-sha256']);
     expect(base.compose.networks.scan).toEqual({ internal: true });
     expect(JSON.stringify(clamd)).not.toMatch(/traefik|ports|network_mode/);
   });
@@ -191,7 +191,7 @@ describe('freshclam (D-88)', () => {
       ipam: { config: [{ subnet: '10.213.80.0/28' }] },
       driver_opts: { 'com.docker.network.bridge.name': 'ng-scan-out' },
     });
-    expect(freshclam.labels).toBeUndefined();
+    expect(Object.keys(freshclam.labels ?? {})).toEqual(['newgate.config-sha256']);
     expect(freshclam.depends_on).toBeUndefined();
   });
 
