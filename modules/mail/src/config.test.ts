@@ -48,6 +48,28 @@ describe('loadMailConfig', () => {
     ).toThrow(ConfigError);
   });
 
+  it('opens the creation of addresses to no one by default (D-105)', () => {
+    expect(loadMailConfig(env())).toMatchObject({ addressesOpenTo: [], managedAddresses: [] });
+    const tenant = '0190c3d2-0000-7000-8000-0000000000aa';
+    expect(
+      loadMailConfig(
+        env({
+          NEWGATE_MAIL_OPEN_TO: tenant,
+          NEWGATE_MAIL_MANAGED_ADDRESSES: 'alice@example.org,contact@example.org',
+        }),
+      ),
+    ).toMatchObject({
+      addressesOpenTo: [tenant],
+      managedAddresses: ['alice@example.org', 'contact@example.org'],
+    });
+    for (const wrong of [
+      { NEWGATE_MAIL_OPEN_TO: 'tous' },
+      { NEWGATE_MAIL_MANAGED_ADDRESSES: 'x' },
+    ]) {
+      expect(() => loadMailConfig(env(wrong))).toThrow(ConfigError);
+    }
+  });
+
   it('names the missing variables', () => {
     const error = (() => {
       try {

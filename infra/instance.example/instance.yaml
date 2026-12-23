@@ -67,6 +67,7 @@ sourceUrl: https://code.example.org/newgate # lien vers le code source (AGPL §1
 #     secondary: [ancien.example.org]
 #   addresses:
 #     francis: [francis@example.org, contact@example.org]
+#   openTo: [] # tenants (UUID) dont les membres créent eux-mêmes des adresses, 10 chacun (D-105)
 #   outbound:
 #     mode: direct # ou relay (TLS implicite, mot de passe dans newgate-mail-relay, voir README.md) :
 #     # mode: relay

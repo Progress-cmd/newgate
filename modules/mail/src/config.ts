@@ -17,9 +17,21 @@ export interface MailConfig {
   davUrl: string;
   /** Domaines des adresses lisibles, le principal d'abord (D-74) ; vide sans mail. */
   mailDomains: string[];
+  /** Tenants dont les membres peuvent créer des adresses (`mail.openTo`, D-105) ; aucun par défaut. */
+  addressesOpenTo: string[];
+  /** Adresses attribuées par `instance.yaml` : ni créées, ni retirées dans l'appli. */
+  managedAddresses: string[];
 }
 
 const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+
+/** Liste séparée par des virgules, vide par défaut. */
+const list = (item: z.ZodType<string, string>) =>
+  z
+    .string()
+    .transform((value) => (value === '' ? [] : value.split(',')))
+    .pipe(z.array(item))
+    .default([]);
 
 const schema = z.object({
   NEWGATE_STALWART_JMAP_URL: z.url({ protocol: /^https?$/ }),
@@ -28,11 +40,9 @@ const schema = z.object({
   NEWGATE_STALWART_TOKEN_KEY_FILE: z.string().min(1).optional(),
   NEWGATE_STALWART_TOKEN_KEY: z.string().min(1).optional(),
   NEWGATE_STALWART_ACCOUNT_DOMAIN: z.string().regex(HOST),
-  NEWGATE_MAIL_DOMAINS: z
-    .string()
-    .transform((value) => (value === '' ? [] : value.split(',')))
-    .pipe(z.array(z.string().regex(HOST)))
-    .default([]),
+  NEWGATE_MAIL_DOMAINS: list(z.string().regex(HOST)),
+  NEWGATE_MAIL_OPEN_TO: list(z.uuid()),
+  NEWGATE_MAIL_MANAGED_ADDRESSES: list(z.string().regex(/^[^@\s]+@[^@\s]+$/)),
   NEWGATE_DAV_URL: z.url({ protocol: /^https$/ }),
 });
 
@@ -72,5 +82,7 @@ export function loadMailConfig(env: Record<string, string | undefined>): MailCon
     accountDomain: base.NEWGATE_STALWART_ACCOUNT_DOMAIN,
     davUrl: base.NEWGATE_DAV_URL.replace(/\/+$/, ''),
     mailDomains: base.NEWGATE_MAIL_DOMAINS,
+    addressesOpenTo: base.NEWGATE_MAIL_OPEN_TO,
+    managedAddresses: base.NEWGATE_MAIL_MANAGED_ADDRESSES,
   };
 }

@@ -86,6 +86,8 @@ export async function startGroupware(enabled: readonly string[]): Promise<Groupw
     accountDomain: stalwart.technicalDomain,
     davUrl: DAV_URL,
     mailDomains: [],
+    addressesOpenTo: [],
+    managedAddresses: [],
   };
   const modules = composeModules(enabled, (m) => mdb.open(m), undefined, mail, {
     contentUrl: CONTENT_URL,

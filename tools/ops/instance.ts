@@ -133,6 +133,8 @@ const mailSchema = z.strictObject({
       z.array(z.string().regex(EMAIL, 'adresse électronique attendue')),
     )
     .default({}),
+  // Tenants dont les membres peuvent créer des adresses dans l'appli (D-105).
+  openTo: z.array(z.uuid('identifiant de tenant attendu').toLowerCase()).default([]),
   outbound: z
     .discriminatedUnion(
       'mode',
@@ -402,6 +404,8 @@ export interface InstanceMail {
   domains: { primary: string; secondary: string[] };
   /** Adresses lisibles par nom d'utilisateur Keycloak (D-74). */
   addresses: Record<string, string[]>;
+  /** Tenants dont les membres peuvent créer des adresses (D-105). */
+  openTo: string[];
   outbound: { mode: 'direct' } | { mode: 'relay'; host: string; port: number; username: string };
 }
 

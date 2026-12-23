@@ -15,12 +15,19 @@ import {
   createJmapClient,
   createMailModule,
   createTokenIssuer,
+  listCreatedAddresses,
   loadMailConfig,
   mailAccountStatus,
   NotFoundError,
 } from '@newgate/module-mail';
 import { createTenancyModule, PLAN_IDS, type PlanId } from '@newgate/module-tenancy';
-import { ConfigError, createModuleDatabase, loadConfig, parseTenantId } from '@newgate/platform';
+import {
+  ConfigError,
+  createModuleDatabase,
+  loadConfig,
+  parseTenantId,
+  type TenantId,
+} from '@newgate/platform';
 import pg from 'pg';
 import { z } from 'zod';
 import { CORE_MIGRATIONS } from '../modules.ts';
@@ -30,7 +37,12 @@ import { DRIVE_USAGE, runDriveScan } from './drive-scan.ts';
 import { adminHealth } from './drive-health.ts';
 import { runEventsFailed } from './events.ts';
 import { createKeycloakAdmin } from './keycloak.ts';
-import { aliasPlan, parseMailAddressesInput, resolveMailUsers } from './mail-addresses.ts';
+import {
+  aliasPlan,
+  listCreatedMailAddresses,
+  parseMailAddressesInput,
+  resolveMailUsers,
+} from './mail-addresses.ts';
 import { type DomainZone, mailDns } from './mail-dns.ts';
 import { migrateInstance } from './migrate.ts';
 import { verifyStorage } from './storage.ts';
@@ -128,6 +140,14 @@ function options(
   } catch {
     throw new UsageError(`options attendues : ${names.map((n) => `--${n}`).join(', ')}`);
   }
+}
+
+/** Tous les tenants, lus par le rôle de sauvegarde : la RLS les cache aux modules. */
+async function listTenants(backup: pg.Pool): Promise<TenantId[]> {
+  const { rows } = await backup.query<{ id: string }>(
+    'select tenant_id::text as id from tenancy.tenants order by tenant_id',
+  );
+  return rows.map(({ id }) => parseTenantId(id));
 }
 
 /** mail-suspend et mail-resume : lancés dans core, seul à pouvoir signer un jeton dérivé (D-69). */
@@ -326,6 +346,7 @@ const commands: Record<
         NEWGATE_DATABASE_URL_TENANCY: pgUrl,
         NEWGATE_DATABASE_URL_IDENTITY: pgUrl,
         NEWGATE_DATABASE_URL_MAIL: pgUrl,
+        NEWGATE_PG_BACKUP_URL: pgUrl,
         ...keycloakEnv,
       }),
       env,
@@ -344,6 +365,7 @@ const commands: Record<
       module: 'mail',
       connectionString: c.NEWGATE_DATABASE_URL_MAIL,
     });
+    const backup = new pg.Pool({ connectionString: c.NEWGATE_PG_BACKUP_URL, max: 1 });
     try {
       const tenancy = createTenancyModule({ db: tenancyDb });
       const identity = createIdentityModule({ db: identityDb, tenancy });
@@ -361,16 +383,28 @@ const commands: Record<
         mailAccountStatus: (tenantId, userId) =>
           mailAccountStatus(mailDb, { tenantId: parseTenantId(tenantId), userId }),
       });
-      const { ndjson, missing } = aliasPlan(input, users);
+      const created = await listCreatedMailAddresses({
+        listTenants: () => listTenants(backup),
+        tenancy: {
+          getEntitlements: (tenantId) => tenancy.getEntitlements(parseTenantId(tenantId)),
+        },
+        listCreatedAddresses: (tenantId) => listCreatedAddresses(mailDb, parseTenantId(tenantId)),
+      });
+      const { ndjson, missing, skipped } = aliasPlan(input, users, created);
       io.out(ndjson.trimEnd());
       for (const username of missing) {
         io.err(
           `${username} : pas encore de compte mail ; ses adresses seront posées au déploiement qui suit sa première connexion`,
         );
       }
+      for (const address of skipped) {
+        io.err(
+          `${address} : créée dans l'appli sur un domaine que l'instance n'a plus ; pas posée`,
+        );
+      }
       return 0;
     } finally {
-      await Promise.all([tenancyDb.close(), identityDb.close(), mailDb.close()]);
+      await Promise.all([tenancyDb.close(), identityDb.close(), mailDb.close(), backup.end()]);
     }
   },
 
@@ -443,12 +477,7 @@ const commands: Record<
       const revocation = createOfficeRevocation({
         db,
         // La RLS cache les autres tenants au module : leur liste vient du rôle de sauvegarde.
-        listTenants: async () => {
-          const { rows } = await backup.query<{ id: string }>(
-            'select tenant_id::text as id from tenancy.tenants order by tenant_id',
-          );
-          return rows.map(({ id }) => parseTenantId(id));
-        },
+        listTenants: () => listTenants(backup),
       });
       io.out(
         `✓ ${summary(await revocation.revokeAll(tenant === undefined ? undefined : parseTenantId(tenant)))}`,

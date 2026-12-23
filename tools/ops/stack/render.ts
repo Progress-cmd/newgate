@@ -454,7 +454,17 @@ function composeOf(instance: Instance, release: Release) {
           NEWGATE_STALWART_ISSUER: ISSUER_URL,
           NEWGATE_STALWART_ACCOUNT_DOMAIN: instance.hosts.dav,
           NEWGATE_DAV_URL: `https://${instance.hosts.dav}`,
-          ...(instance.mail ? { NEWGATE_MAIL_DOMAINS: mailDomains(instance).join(',') } : {}),
+          ...(instance.mail
+            ? {
+                NEWGATE_MAIL_DOMAINS: mailDomains(instance).join(','),
+                // D-105 : qui peut créer des adresses, et celles que l'appli ne touche pas.
+                NEWGATE_MAIL_OPEN_TO: instance.mail.openTo.join(','),
+                NEWGATE_MAIL_MANAGED_ADDRESSES: Object.values(instance.mail.addresses)
+                  .flat()
+                  .map((address) => address.toLowerCase())
+                  .join(','),
+              }
+            : {}),
           ...(content === null && office === null
             ? {}
             : { NEWGATE_APP_URL: `https://${instance.hosts.app}` }),

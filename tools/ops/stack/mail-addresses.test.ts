@@ -49,4 +49,23 @@ describe('mail-addresses.json (D-74)', () => {
     expect(coreEnv(instance).NEWGATE_MAIL_DOMAINS).toBe('example.org,ancien.example.org');
     expect(coreEnv(parseInstance(exampleInstance()))).not.toHaveProperty('NEWGATE_MAIL_DOMAINS');
   });
+
+  it('opens the creation of addresses to the listed tenants only, and names those it must not touch (D-105)', () => {
+    expect(coreEnv(instance)).toMatchObject({
+      NEWGATE_MAIL_OPEN_TO: '',
+      NEWGATE_MAIL_MANAGED_ADDRESSES: 'francis@example.org,francis@ancien.example.org',
+    });
+    const tenant = '0190c3d2-0000-7000-8000-0000000000aa';
+    const open = (openTo: string[]) =>
+      parseInstance(
+        exampleMailInstance({
+          domains: { primary: 'example.org' },
+          addresses: {},
+          openTo,
+          outbound: { mode: 'direct' },
+        }),
+      );
+    expect(coreEnv(open([tenant.toUpperCase()])).NEWGATE_MAIL_OPEN_TO).toBe(tenant);
+    expect(() => open(['acme'])).toThrow(/identifiant de tenant attendu/);
+  });
 });
