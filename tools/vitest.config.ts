@@ -2,6 +2,7 @@ import { configDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
+    globalSetup: './test-setup/temp-dir.ts',
     // Les tests lancent sh, docker et node : 5 s (défaut de vitest) ne suffisent pas quand pnpm check fait
     // tourner tous les paquets à la fois, Testcontainers compris (même délai que les autres paquets).
     testTimeout: 60_000,

@@ -3,8 +3,7 @@
 // par le sélecteur sur mobile), téléchargement à l'identique, renommage, déplacement, corbeille,
 // quota, cloisonnement.
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import {
@@ -22,8 +21,8 @@ const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex')
 
 /** Arborescence à téléverser : 3 niveaux, un nom en NFD (macOS), un DOCX. */
 function folderToUpload(): { dir: string; docx: Buffer } {
-  const base = mkdtempSync(join(tmpdir(), 'newgate-e2e-'));
-  const dir = join(base, 'Projet');
+  // Dans les résultats de Playwright, vidés au lancement suivant.
+  const dir = test.info().outputPath('Projet');
   mkdirSync(join(dir, 'Niveau 2', 'Niveau 3'), { recursive: true });
   // Contenu quelconque : seul l'octet près compte (SHA-256), pas la validité du document.
   const docx = randomBytes(300_000);

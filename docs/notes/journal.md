@@ -16,7 +16,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Mail : l'envoi direct depuis le sous-domaine d'essai n'arrive plus en indésirables au dernier essai de Francis.
 
 **Reste**
-- Mail : confirmer l'envoi direct sur plusieurs jours (Gmail et Outlook), copie des sauvegardes hors du site, puis migration vers le domaine principal. Ensuite, recherche par nom et miniatures, puis partage (O6 avant).
+- Francis préfère compléter les applis avant la migration du mail (D-100) : maquette du cadre et de Fichiers et plan `docs/plans/2026-12-23-interface-fichiers.md` validés. Ensuite Mail, Agenda, Contacts.
+- Mail, plus tard : confirmer l'envoi direct sur plusieurs jours (Gmail et Outlook), copie des sauvegardes hors du site, puis domaine principal.
 - Lire `daily_stats` (commande à écrire) pour l'indicateur de la 1.7.
 
 ## 2026-12-23 — Session 31 : visionneuse d'images et de PDF (PR E)
