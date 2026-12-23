@@ -66,6 +66,17 @@ describe('shell', () => {
     expect(screen.getByRole('link', { name: en.footer.source })).toBeTruthy();
   });
 
+  it('account menu links to the account page of the identity provider, in a new tab', async () => {
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole('button', { name: 'Alice Acme' }));
+    const manage = screen.getByRole('menuitem', { name: fr.account.manage });
+    expect(manage.tagName).toBe('A');
+    expect(manage.getAttribute('href')).toBe(`${CONFIG.oidcIssuer}/account/`);
+    expect(manage.getAttribute('target')).toBe('_blank');
+    expect(manage.getAttribute('rel')).toBe('noopener noreferrer');
+  });
+
   it('account menu logs out', async () => {
     const user = userEvent.setup();
     const { auth } = renderApp();
