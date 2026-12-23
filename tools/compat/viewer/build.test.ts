@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest';
+import * as corpus from './build.ts';
+
+const text = (data: Buffer) => data.toString('latin1');
+
+/** Déchiffre la partie `eexec` d'une police Type 1 (Adobe Type 1 Font Format, chapitre 7). */
+function eexec(data: Buffer): string {
+  let r = 55665;
+  const out = Buffer.alloc(data.length);
+  data.forEach((byte, i) => {
+    out[i] = byte ^ (r >> 8);
+    r = ((byte + r) * 52845 + 22719) & 0xffff;
+  });
+  return out.subarray(4).toString('latin1');
+}
+
+describe('the corpus of the viewer', () => {
+  it('is deterministic: two builds give the same bytes', () => {
+    for (const [name, make] of Object.entries(corpus.CORPUS)) {
+      if (name.startsWith('geant')) continue;
+      expect(make().equals(make()), name).toBe(true);
+    }
+  });
+
+  // CVE-2024-4367 : pdf.js ne garde la matrice du PDF que si la police est incorporée, en Type 1, et n'en
+  // déclare aucune. Le rendu `4 Tr` force le tracé des glyphes, là où la matrice était évaluée.
+  it('embeds a Type 1 font without its own FontMatrix, drawn as paths, for the CVE trap', () => {
+    const pdf = corpus.fontMatrixPdf();
+    const source = text(pdf);
+    expect(source).toContain('/FontFile ');
+    expect(source).toContain('4 Tr');
+    expect(source).toMatch(/\/FontMatrix \[1 0 0 1 0 \(0\\\); console\.log\\\('NG-PIEGE police'\)/);
+    const [, length1, length2] = /\/Length1 (\d+) \/Length2 (\d+)/.exec(source) ?? [];
+    const start = source.indexOf('%!PS-AdobeFont');
+    const clear = pdf.subarray(start, start + Number(length1));
+    const hidden = eexec(
+      pdf.subarray(start + Number(length1), start + Number(length1) + Number(length2)),
+    );
+    expect(text(clear)).toMatch(/eexec\s$/);
+    expect(text(clear) + hidden).not.toContain('FontMatrix');
+    expect(hidden).toContain('/CharStrings');
+  });
+
+  it('gives every executable payload an observable effect: a modal is silently ignored in the sandbox', () => {
+    for (const make of [
+      corpus.svgImage,
+      corpus.attachmentPdf,
+      corpus.fontMatrixPdf,
+      corpus.javaScriptPdf,
+    ]) {
+      expect(text(make()), make.name).toContain(corpus.MARKER);
+    }
+    expect(corpus.LINKS.script).toContain(corpus.MARKER);
+    for (const make of [corpus.svgImage, corpus.attachmentPdf, corpus.fontMatrixPdf]) {
+      expect(text(make()), make.name).not.toContain('alert');
+    }
+  });
+
+  it('carries GoToR and GoToE actions, at opening and on links', () => {
+    const source = text(corpus.gotoPdf());
+    expect(source).toMatch(/\/OpenAction << \/Type \/Action \/S \/GoToR/);
+    expect(source).toMatch(/\/AA << \/O << \/Type \/Action \/S \/GoToE/);
+    expect(source.match(/\/Subtype \/Link/g)).toHaveLength(3);
+    expect(corpus.CORPUS['piege-goto.pdf']).toBe(corpus.gotoPdf);
+  });
+
+  // AV87 : quelques dizaines de Kio qui annoncent près de 4 milliards de pixels, toutes les tuiles présentes.
+  it('carries an oversized JPEG 2000 of a few dozen KiB, with every one of its tiles', () => {
+    const image = corpus.jpeg2000BombImage();
+    const siz = image.indexOf(Buffer.from([0xff, 0x51]));
+    expect([image.readUInt32BE(siz + 6), image.readUInt32BE(siz + 10)]).toEqual([61_440, 61_440]);
+    let tiles = 0;
+    const start = Buffer.from([0xff, 0x90, 0x00, 0x0a]);
+    for (let at = image.indexOf(start); at >= 0; at = image.indexOf(start, at + 4)) tiles += 1;
+    expect(tiles).toBe(900);
+    expect(image.length).toBeLessThan(100 * 1024);
+    expect(text(corpus.jpeg2000BombPdf())).toContain(
+      '/Width 61440 /Height 61440 /Filter /JPXDecode',
+    );
+    expect(corpus.CORPUS['jpeg2000-demesure.pdf']).toBe(corpus.jpeg2000BombPdf);
+  });
+});

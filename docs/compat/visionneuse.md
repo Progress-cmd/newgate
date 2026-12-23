@@ -52,5 +52,6 @@ Noter pour chaque colonne la version du navigateur et du système, et la date.
 ## Limites connues
 
 - L'antivirus ne calcule pas l'empreinte visuelle des images (`ScanImageFuzzyHash no`) : les signatures officielles fondées sur elle (logos d'hameçonnage) ne s'appliquent pas. La calculer décode l'image, et un fichier de quelques dizaines de Kio suffisait à faire tuer `clamd` faute de mémoire.
+- **Défaut ouvert** (AV87) : un PDF à JPEG 2000 démesuré fait geler l'appli, pas seulement le cadre, sur Firefox et en émulation mobile de Chromium (mesuré : 14 à 21 s pour une image, 60 s pour quatre ; la durée croît avec le nombre d'images). Chromium de bureau n'est pas touché. Ni Safari ni un appareil réel n'ont été mesurés.
 - Une image n'a pas de description : son texte de remplacement est générique. Un PDF scanné ou non balisé reste illisible au lecteur d'écran (drive-visionneuse.md, § 11).
 - Au bout de 10 min ou de 512 demandes, l'aperçu est rouvert à la page 1, et le mot de passe redemandé.

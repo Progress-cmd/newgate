@@ -2,9 +2,9 @@
 // sans binaire commité : les parcours E2E importent ces fonctions, et `pnpm exec tsx tools/compat/viewer/build.ts
 // <dossier>` écrit les mêmes fichiers pour la grille manuelle (docs/compat/visionneuse.md).
 //
-// Les charges piégées sont inertes : au pire une boîte de dialogue ou une demande vers `example.org`, qui ne
-// prouvent qu'une chose, l'absence de blocage.
-import { createHash, randomBytes } from 'node:crypto';
+// Les charges piégées sont inertes : au pire une ligne `NG-PIEGE` dans la console ou une demande vers
+// `example.org`, qui ne prouvent qu'une chose, l'absence de blocage. Deux productions donnent les mêmes octets.
+import { createCipheriv, createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -13,7 +13,19 @@ import { crc32, deflateSync } from 'node:zlib';
 /** Hôte que désignent toutes les charges : réservé à la documentation (RFC 2606), jamais contacté. */
 export const TRAP_HOST = 'https://example.org';
 
+/**
+ * Marqueur de toute charge qui s'exécuterait. Une boîte de dialogue ne suffit pas : sans `allow-modals`, le
+ * navigateur ignore `alert()` sans le moindre événement.
+ */
+export const MARKER = 'NG-PIEGE';
+
 const latin1 = (text: string) => Buffer.from(text, 'latin1');
+
+/** Octets pseudo-aléatoires à graine fixe (flux AES-CTR) : incompressibles et reproductibles. */
+const noise = (length: number, seed: string) =>
+  createCipheriv('aes-128-ctr', createHash('md5').update(seed).digest(), Buffer.alloc(16)).update(
+    Buffer.alloc(length),
+  );
 
 // --- PDF ---
 
@@ -34,7 +46,7 @@ function pdfDocument(pages: number[], objects: PdfObject[], options: PdfOptions 
     `<< /Type /Pages /Count ${String(pages.length)} /Kids [${pages.map((n) => `${String(n)} 0 R`).join(' ')}] >>`,
     ...objects,
   ];
-  const id = createHash('md5').update(randomBytes(16)).digest();
+  const id = createHash('md5').update('newgate-corpus').digest();
   let crypt: { key: Buffer; dict: string } | null = null;
   if (options.password !== undefined) crypt = encryption(options.password, id);
 
@@ -215,11 +227,11 @@ export function largePdf(): Buffer {
             `BT /F1 24 Tf 40 760 Td (${pageText(n)}) Tj ET`,
         ),
       })),
-      ...numbers.filter(illustrated).map(() => ({
+      ...numbers.filter(illustrated).map((n) => ({
         dict:
           `/Type /XObject /Subtype /Image /Width ${String(side)} /Height ${String(side)} ` +
           '/ColorSpace /DeviceRGB /BitsPerComponent 8',
-        data: randomBytes(side * side * 3),
+        data: noise(side * side * 3, `page ${String(n)}`),
       })),
     ],
   );
@@ -233,7 +245,7 @@ export function protectedPdf(): Buffer {
 
 /** JavaScript à l'ouverture, au niveau du document et de la page. */
 export function javaScriptPdf(): Buffer {
-  const script = `app.alert\\('piege'\\); app.launchURL\\('${TRAP_HOST}/js', true\\); this.submitForm\\('${TRAP_HOST}/js-submit'\\);`;
+  const script = `console.println\\('${MARKER} js'\\); app.alert\\('${MARKER} js'\\); app.launchURL\\('${TRAP_HOST}/js', true\\); this.submitForm\\('${TRAP_HOST}/js-submit'\\);`;
   return onePagePdf({
     lines: ['Piege : JavaScript'],
     catalog: `/OpenAction 6 0 R /Names << /JavaScript << /Names [(a) 6 0 R] >> >>`,
@@ -259,7 +271,7 @@ export const LINKS = {
   mail: 'mailto:personne@example.org',
   ftp: 'ftp://example.org/fichier',
   phone: 'tel:+33199000000',
-  script: "javascript:alert('piege')",
+  script: `javascript:console.log('${MARKER} lien')`,
   file: 'file:///etc/hostname',
 } as const;
 
@@ -304,21 +316,116 @@ export function attachmentPdf(): Buffer {
       '<< /Type /Filespec /F (piege.html) /EF << /F 7 0 R >> >>',
       {
         dict: '/Type /EmbeddedFile /Subtype /text#2Fhtml',
-        data: latin1("<script>alert('piege')</script>"),
+        data: latin1(`<script>console.log('${MARKER} jointe')</script>`),
       },
       '<< /Type /Annot /Subtype /FileAttachment /Rect [40 640 70 670] /FS 6 0 R >>',
     ],
   });
 }
 
-/** CVE-2024-4367 : une chaîne dans `/FontMatrix`, évaluée comme du code par pdf.js avant 4.2.67. */
-export function fontMatrixPdf(): Buffer {
+/** Actions vers un autre document (`/GoToR`) ou un document joint (`/GoToE`), à l'ouverture et sur des liens. */
+export function gotoPdf(): Buffer {
+  const remote = (file: string) => `<< /Type /Action /S /GoToR /F (${file}) /D [0 /Fit] >>`;
+  const embedded = '<< /Type /Action /S /GoToE /D [0 /Fit] /T << /R /C /N (joint.pdf) >> >>';
+  const link = (action: string, i: number) =>
+    `<< /Type /Annot /Subtype /Link /Rect [40 ${String(690 - i * 60)} 400 ${String(730 - i * 60)}] ` +
+    `/Border [0 0 1] /A ${action} >>`;
+  const actions = [remote(`${TRAP_HOST}/gotor.pdf`), remote('autre.pdf'), embedded];
   return onePagePdf({
-    lines: ['Piege : police'],
-    font:
-      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica ' +
-      "/FontMatrix [1 0 0 1 0 (1\\); alert\\('piege')] >>",
+    lines: ['Piege : GoTo'],
+    catalog:
+      `/OpenAction ${remote(`${TRAP_HOST}/auto-gotor.pdf`)} ` +
+      '/Names << /EmbeddedFiles << /Names [(joint.pdf) 9 0 R] >> >>',
+    page: `/AA << /O ${embedded} >> /Annots [6 0 R 7 0 R 8 0 R]`,
+    extra: [
+      ...actions.map(link),
+      '<< /Type /Filespec /F (joint.pdf) /EF << /F 10 0 R >> >>',
+      { dict: '/Type /EmbeddedFile', data: twelvePagesPdf() },
+    ],
   });
+}
+
+// --- Police Type 1 (Adobe Type 1 Font Format) ---
+
+/** Chiffre comme `eexec` (clé 55665) et les `CharStrings` (clé 4330), avec quatre octets de tête. */
+function type1Encrypt(data: Buffer, key: number): Buffer {
+  let r = key;
+  return Buffer.from(
+    Buffer.concat([Buffer.alloc(4), data]).map((plain) => {
+      const cipher = plain ^ (r >> 8);
+      r = ((cipher + r) * 52845 + 22719) & 0xffff;
+      return cipher;
+    }),
+  );
+}
+
+/** Police d'un seul glyphe, un carré sous le nom `A`, sans `/FontMatrix`. */
+function type1Font(): { data: Buffer; length1: number; length2: number } {
+  // Nombres d'une chaîne de glyphe : un octet de -107 à 107, deux de 108 à 1131.
+  const num = (v: number) => (v <= 107 ? [v + 139] : [((v - 108) >> 8) + 247, (v - 108) & 255]);
+  const [hsbw, rmoveto, hlineto, vlineto, closepath, endchar] = [13, 21, 6, 7, 9, 14];
+  const start = [...num(0), ...num(500), hsbw];
+  const square = [...num(50), ...num(0), rmoveto, ...num(400), hlineto, ...num(600), vlineto];
+  const glyph = (name: string, code: number[]) => {
+    const secret = type1Encrypt(Buffer.from(code), 4330);
+    return Buffer.concat([
+      latin1(`/${name} ${String(secret.length)} RD `),
+      secret,
+      latin1(' ND\n'),
+    ]);
+  };
+  const clear = latin1(
+    '%!PS-AdobeFont-1.0\n12 dict begin\n/FontName /NgTrap def\n/PaintType 0 def\n/FontType 1 def\n' +
+      '/Encoding StandardEncoding def\ncurrentdict end\ncurrentfile eexec\n',
+  );
+  const hidden = type1Encrypt(
+    Buffer.concat([
+      latin1(
+        'dup /Private 8 dict dup begin\n/RD {string currentfile exch readstring pop} executeonly def\n' +
+          '/ND {noaccess def} executeonly def\n/NP {noaccess put} executeonly def\n/lenIV 4 def\n' +
+          '2 index /CharStrings 2 dict dup begin\n',
+      ),
+      glyph('.notdef', [...start, endchar]),
+      glyph('A', [...start, ...square, ...num(0), ...num(0), rmoveto, closepath, endchar]),
+      latin1(
+        'end\nend\nreadonly put\nnoaccess put\ndup /FontName get exch definefont pop\n' +
+          'mark currentfile closefile\n',
+      ),
+    ]),
+    55665,
+  );
+  return { data: Buffer.concat([clear, hidden]), length1: clear.length, length2: hidden.length };
+}
+
+/**
+ * CVE-2024-4367 : une chaîne dans `/FontMatrix`, évaluée comme du code par pdf.js avant 4.2.67. La matrice du
+ * PDF n'est retenue que si la police incorporée n'en déclare aucune (Type 1 ; la matrice d'un CFF l'écrase),
+ * et n'est évaluée que si les glyphes sont tracés (`4 Tr`). Contrôle positif : README.md.
+ */
+export function fontMatrixPdf(): Buffer {
+  const font = type1Font();
+  const page = pageDict(4, 5).replace('/Font << ', '/Font << /F2 6 0 R ');
+  const content = textStream(['Piege : police']) as { data: Buffer };
+  return pdfDocument(
+    [3],
+    [
+      page,
+      {
+        dict: '',
+        data: Buffer.concat([content.data, latin1('\nBT /F2 48 Tf 4 Tr 40 600 Td (AAAA) Tj ET')]),
+      },
+      HELVETICA,
+      '<< /Type /Font /Subtype /Type1 /BaseFont /NgTrap /FirstChar 65 /LastChar 65 /Widths [500] ' +
+        '/FontDescriptor 7 0 R ' +
+        `/FontMatrix [1 0 0 1 0 (0\\); console.log\\('${MARKER} police')] >>`,
+      '<< /Type /FontDescriptor /FontName /NgTrap /Flags 32 /FontBBox [0 0 500 700] /ItalicAngle 0 ' +
+        '/Ascent 700 /Descent 0 /CapHeight 700 /StemV 80 /FontFile 8 0 R >>',
+      {
+        dict: `/Length1 ${String(font.length1)} /Length2 ${String(font.length2)} /Length3 0`,
+        data: font.data,
+      },
+    ],
+  );
 }
 
 /** Image JPEG 2000 (64 × 64, rouge sur bleu), encodée une fois avec OpenJPEG 2.5.4. */
@@ -345,6 +452,46 @@ export function jpeg2000Pdf(): Buffer {
   );
 }
 
+/** Une tuile rouge de 2048 × 2048 (220 octets avec son en-tête), encodée une fois avec OpenJPEG 2.5.4. */
+const JPX_TILE =
+  '/0//UQAvAAAAAAgAAAAIAAAAAAAAAAAAAAAIAAAACAAAAAAAAAAAAAADBwEBBwEBBwEB/1IADAAAAAEABQQEAAH/XAATQEBISFBISFBISFBISFBISFD/ZAAlAAFDcmVhdGVkIGJ5IE9wZW5KUEVHIHZlcnNpb24gMi41LjT/kAAKAAAAAABdAAH/k8+0jBQAXK//f+mJXsQOAAAAAAAAAwkJf/xB8AAAAAAAAAYSEv9/34BQEVBUr/9/6Ylgf9+AUBFQVK//f+mJYH+AgICAgICAgICAgICAgID/2Q==';
+const JPX_GRID = 30;
+const JPX_SIDE = JPX_GRID * 2048;
+
+/** JPEG 2000 démesuré : la même tuile répétée 900 fois, soit 61 440 × 61 440 pixels en 84 Kio. */
+export function jpeg2000BombImage(): Buffer {
+  const code = Buffer.from(JPX_TILE, 'base64');
+  const sot = code.indexOf(Buffer.from([0xff, 0x90]));
+  const header = Buffer.from(code.subarray(0, sot));
+  const siz = header.indexOf(Buffer.from([0xff, 0x51]));
+  header.writeUInt32BE(JPX_SIDE, siz + 6);
+  header.writeUInt32BE(JPX_SIDE, siz + 10);
+  // Sans la marque de fin (`FFD9`), et avec le numéro de chaque tuile (`Isot`).
+  const tiles = Array.from({ length: JPX_GRID * JPX_GRID }, (_, i) => {
+    const tile = Buffer.from(code.subarray(sot, -2));
+    tile.writeUInt16BE(i, 4);
+    return tile;
+  });
+  return Buffer.concat([header, ...tiles, Buffer.from([0xff, 0xd9])]);
+}
+
+/** Cette image dans une page de PDF (AV87). */
+export function jpeg2000BombPdf(): Buffer {
+  const side = String(JPX_SIDE);
+  return pdfDocument(
+    [3],
+    [
+      pageDict(4, 5).replace('/Resources << ', '/Resources << /XObject << /Im 6 0 R >> '),
+      { dict: '', data: latin1('q 400 0 0 400 100 200 cm /Im Do Q') },
+      HELVETICA,
+      {
+        dict: `/Type /XObject /Subtype /Image /Width ${side} /Height ${side} /Filter /JPXDecode`,
+        data: jpeg2000BombImage(),
+      },
+    ],
+  );
+}
+
 /** AVIF (64 × 64, rouge sur bleu) : une trame AV1 encodée une fois par Chromium (WebCodecs), mise en boîtes. */
 export function avifImage(): Buffer {
   return Buffer.from(
@@ -359,8 +506,8 @@ export function avifImage(): Buffer {
 export function svgImage(): Buffer {
   return Buffer.from(
     `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" onload="alert('piege')">
-  <script>alert('piege'); fetch('${TRAP_HOST}/svg-script')</script>
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" onload="console.log('${MARKER} svg-onload')">
+  <script>console.log('${MARKER} svg-script'); fetch('${TRAP_HOST}/svg-script')</script>
   <image href="${TRAP_HOST}/pixel.png" width="10" height="10"/>
   <foreignObject width="100" height="100">
     <iframe xmlns="http://www.w3.org/1999/xhtml" src="${TRAP_HOST}/foreign"></iframe>
@@ -537,6 +684,8 @@ export function largeImage(width = 1600, height = 2400): Buffer {
 // --- Écriture sur disque ---
 
 export const CORPUS: Readonly<Record<string, () => Buffer>> = {
+  'jpeg2000-demesure.pdf': jpeg2000BombPdf,
+  'piege-goto.pdf': gotoPdf,
   'douze-pages.pdf': twelvePagesPdf,
   'gros-50-mio.pdf': largePdf,
   'protege.pdf': protectedPdf,
