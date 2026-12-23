@@ -54,6 +54,7 @@ const DENTIST_EVENT: CalendarEvent = {
 
 function fakeCalendar(occurrences: Occurrence[] = [DENTIST], truncated = false) {
   let refusal: Error | null = null;
+  let held: Promise<CalendarEvent> | null = null;
   const events = new Map<string, CalendarEvent>([['ev1', DENTIST_EVENT]]);
   const api: Partial<ApiClient> = {
     listCalendars: vi.fn(() => Promise.resolve(CALENDARS)),
@@ -74,9 +75,12 @@ function fakeCalendar(occurrences: Occurrence[] = [DENTIST], truncated = false) 
     createCalendar: vi.fn(() => Promise.resolve(CALENDARS[0] as CalendarInfo)),
     updateCalendar: vi.fn(() => Promise.resolve(CALENDARS[0] as CalendarInfo)),
     createEvent: vi.fn(() => Promise.resolve(DENTIST_EVENT)),
-    updateEvent: vi.fn(() =>
-      refusal === null ? Promise.resolve(DENTIST_EVENT) : Promise.reject(refusal),
-    ),
+    updateEvent: vi.fn(() => {
+      const first = held;
+      held = null;
+      if (first !== null) return first;
+      return refusal === null ? Promise.resolve(DENTIST_EVENT) : Promise.reject(refusal);
+    }),
     deleteEvent: vi.fn(() => Promise.resolve()),
     importCalendar: vi.fn(() =>
       Promise.resolve<ImportResult>({
@@ -89,13 +93,23 @@ function fakeCalendar(occurrences: Occurrence[] = [DENTIST], truncated = false) 
   const refuse = (error: Error) => {
     refusal = error;
   };
-  return { api, refuse };
+  /** Retient la prochaine écriture ; la fonction rendue la fait échouer. */
+  const hold = () => {
+    let fail: (error: Error) => void = () => undefined;
+    held = new Promise((_, reject) => {
+      fail = reject;
+    });
+    return (error: Error) => {
+      fail(error);
+    };
+  };
+  return { api, refuse, hold };
 }
 
 function openCalendar(path: string, occurrences?: Occurrence[], truncated?: boolean) {
-  const { api, refuse } = fakeCalendar(occurrences, truncated);
+  const { api, refuse, hold } = fakeCalendar(occurrences, truncated);
   const view = renderApp({ path, api });
-  return { api, view, refuse };
+  return { api, view, refuse, hold };
 }
 
 const period = () => screen.findByRole('heading', { level: 2 });
@@ -503,6 +517,22 @@ describe('calendar: recurrence form', () => {
     });
   });
 
+  it('refuses a last day that does not exist, instead of repeating without an end', async () => {
+    const user = userEvent.setup();
+    const { api } = openCalendar('/calendar?view=week&date=2026-12-08');
+    await user.click(await screen.findByRole('button', { name: 'Nouvel événement' }));
+    const form = await screen.findByRole('dialog', { name: 'Nouvel événement' });
+    await user.type(within(form).getByLabelText('Titre'), 'Yoga');
+    await user.selectOptions(within(form).getByLabelText('Répétition'), 'weekly');
+    // Un 31 février : le navigateur rend une valeur vide et le dit dans `validity`.
+    Object.defineProperty(within(form).getByLabelText('Jusqu’au'), 'validity', {
+      value: { badInput: true },
+    });
+    await user.click(within(form).getByRole('button', { name: 'Enregistrer' }));
+    expect(await within(form).findByText(fr.calendar.form.untilInvalid)).toBeTruthy();
+    expect(api.createEvent).not.toHaveBeenCalled();
+  });
+
   it('repeats without an end', async () => {
     const user = userEvent.setup();
     const { api, dialog } = await openForm(user);
@@ -576,6 +606,8 @@ describe('calendar: mouse', () => {
       clientX,
       clientY,
       button: 0,
+      buttons: 1,
+      detail: 1,
       pointerType: 'mouse',
     });
     fireEvent.pointerDown(from, at(start));
@@ -602,7 +634,7 @@ describe('calendar: mouse', () => {
       '15:30',
     ]);
     await user.click(within(dialog).getByRole('button', { name: 'Annuler' }));
-    fireEvent.click(column('2026-12-10'), { clientX: 350, clientY: 8 * 60 + 40 });
+    fireEvent.click(column('2026-12-10'), { clientX: 350, clientY: 8 * 60 + 40, detail: 1 });
     dialog = await screen.findByRole('dialog', { name: 'Nouvel événement' });
     expect([value('Début', 'Date'), value('Début', 'Heure'), value('Fin', 'Heure')]).toEqual([
       '2026-12-10',
@@ -649,7 +681,7 @@ describe('calendar: mouse', () => {
     layOut();
     const edge = () => document.querySelector('[data-resize]') as Element;
     fireEvent.pointerDown(edge(), { clientX: 150, clientY: 660, button: 0, pointerType: 'mouse' });
-    fireEvent.pointerMove(edge(), { clientX: 150, clientY: 720, pointerType: 'mouse' });
+    fireEvent.pointerMove(edge(), { clientX: 150, clientY: 720, buttons: 1, pointerType: 'mouse' });
     fireEvent.keyDown(document.body, { key: 'Escape' });
     fireEvent.pointerUp(edge(), { clientX: 150, clientY: 720, pointerType: 'mouse' });
     expect(api.updateEvent).not.toHaveBeenCalled();
@@ -668,6 +700,70 @@ describe('calendar: mouse', () => {
     drag(chip, [150, 610], [150, 730]);
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.getByRole('button', { name: /Dentiste/ }).textContent).toContain('10:00');
+  });
+
+  it('no longer offers to undo a move once the event has changed otherwise', async () => {
+    const user = userEvent.setup();
+    const { api } = openCalendar('/calendar?view=week&date=2026-12-08');
+    const chip = await screen.findByRole('button', { name: /Dentiste/ });
+    layOut();
+    drag(chip, [150, 610], [150, 730]);
+    await screen.findByRole('button', { name: fr.common.undo.action });
+    await user.click(screen.getByRole('button', { name: /Dentiste/ }));
+    await user.click(await screen.findByRole('button', { name: 'Modifier' }));
+    const form = await screen.findByRole('dialog', { name: "Modifier l'événement" });
+    await user.type(within(form).getByLabelText('Titre'), ' bis');
+    await user.click(within(form).getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(screen.queryByRole('button', { name: fr.common.undo.action })).toBeNull();
+    expect(api.updateEvent).toHaveBeenCalledTimes(2);
+  });
+
+  it('undoes to the hours the server had, not to a move it refused', async () => {
+    const user = userEvent.setup();
+    const { api, hold } = openCalendar('/calendar?view=week&date=2026-12-08', [
+      { ...DENTIST, timeZone: VIEWER_TZ },
+    ]);
+    const chip = await screen.findByRole('button', { name: /Dentiste/ });
+    layOut();
+    const refuseFirst = hold();
+    drag(chip, [150, 610], [150, 730]);
+    drag(screen.getByRole('button', { name: /Dentiste/ }), [150, 730], [150, 790]);
+    refuseFirst(new ApiError(503, '/problems/unavailable'));
+    await user.click(await screen.findByRole('button', { name: fr.common.undo.action }));
+    await waitFor(() => {
+      expect(api.updateEvent).toHaveBeenLastCalledWith('ev1', {
+        start: '2026-12-08T10:00:00',
+        end: '2026-12-08T11:00:00',
+      });
+    });
+  });
+
+  it('forgets a press whose button was let go outside, and swallows no later click', async () => {
+    const user = userEvent.setup();
+    const { api } = openCalendar('/calendar?view=week&date=2026-12-08');
+    const chip = await screen.findByRole('button', { name: /Dentiste/ });
+    layOut();
+    const mouse = { clientX: 150, clientY: 610, button: 0, pointerType: 'mouse' };
+    fireEvent.pointerDown(chip, { ...mouse, buttons: 1 });
+    fireEvent.pointerMove(chip, { ...mouse, clientY: 730, buttons: 0 });
+    fireEvent.pointerUp(chip, { ...mouse, clientY: 730 });
+    expect(api.updateEvent).not.toHaveBeenCalled();
+    // Un geste coupé par le navigateur, puis la touche Entrée (un clic sans souris).
+    fireEvent.pointerDown(chip, { ...mouse, buttons: 1 });
+    fireEvent.pointerMove(chip, { ...mouse, clientY: 730, buttons: 1 });
+    fireEvent.pointerCancel(chip, mouse);
+    chip.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('dialog', { name: 'Dentiste' })).toBeTruthy();
+  });
+
+  it('does not drag an event without duration: the API would refuse it', async () => {
+    openCalendar('/calendar?view=month&date=2026-12-08', [{ ...DENTIST, end: DENTIST.start }]);
+    const chip = await screen.findByRole('button', { name: /Dentiste/ });
+    expect(chip.getAttribute('draggable')).toBe('false');
   });
 
   it('never moves a series, nor anything by touch', async () => {

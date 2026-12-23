@@ -120,7 +120,7 @@
     "mailbox-not-empty": "This folder still holds messages or folders. Move them elsewhere, then delete it.",
     "mailbox-limit-reached": "You have reached the maximum number of folders. Delete one to create another.",
     "too-many-calendars": "You already have 50 calendars, the maximum.",
-    "duplicate-calendar": "Another calendar already has this name and colour. Change one of them."
+    "duplicate-calendar": "Another calendar already has this name and colour. If both already exist, rename one from another app."
   },
   "common": {
     "selection": {
@@ -558,6 +558,7 @@
       "until": "Until",
       "untilHelp": "Including this day. Empty: no end.",
       "untilBeforeStart": "The repetition must end after the start.",
+      "untilInvalid": "This date does not exist or is incomplete.",
       "shortMonths": "Months without this day are skipped.",
       "wholeSeries": "The whole series changes, including past dates.",
       "fixedDates": "Only the title, location and description can be changed here, for the whole series. Change its dates in the app that created it."

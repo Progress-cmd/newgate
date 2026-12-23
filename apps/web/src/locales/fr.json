@@ -120,7 +120,7 @@
     "mailbox-not-empty": "Ce dossier contient encore des messages ou des dossiers. Rangez-les ailleurs, puis supprimez-le.",
     "mailbox-limit-reached": "Vous avez atteint le nombre maximal de dossiers. Supprimez-en un pour en créer un autre.",
     "too-many-calendars": "Vous avez déjà 50 agendas, le maximum.",
-    "duplicate-calendar": "Un autre agenda a déjà ce nom et cette couleur. Changez l’un des deux."
+    "duplicate-calendar": "Un autre agenda a déjà ce nom et cette couleur. S’ils sont déjà deux, renommez-en un depuis un autre logiciel."
   },
   "common": {
     "selection": {
@@ -558,6 +558,7 @@
       "until": "Jusqu’au",
       "untilHelp": "Ce jour compris. Vide : sans fin.",
       "untilBeforeStart": "La répétition doit finir après le début.",
+      "untilInvalid": "Cette date n’existe pas ou est incomplète.",
       "shortMonths": "Les mois qui n’ont pas ce jour sont sautés.",
       "wholeSeries": "Toute la série change, y compris les dates passées.",
       "fixedDates": "Seuls le titre, le lieu et la description se changent ici, pour toute la série. Ses dates se changent dans le logiciel qui l’a créée."

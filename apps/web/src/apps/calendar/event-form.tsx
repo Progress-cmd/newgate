@@ -11,6 +11,7 @@ import {
 } from '../../lib/api.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
+import type { PageActions } from '../../shell/page-actions.tsx';
 import { timesOf } from './dates.ts';
 import { useRefreshCalendar } from './queries.ts';
 import { type PlainDate, Temporal } from './temporal.ts';
@@ -134,6 +135,7 @@ export function EventForm({
   mode,
   calendars,
   timeZone,
+  exclusive,
   returnFocusTo,
   onClose,
   onSaved,
@@ -142,6 +144,8 @@ export function EventForm({
   calendars: readonly CalendarInfo[];
   /** Fuseau de l'affichage, pris pour un nouvel événement. */
   timeZone: string;
+  /** Une écriture retire l'annulation de la précédente, qui écraserait celle-ci. */
+  exclusive: PageActions['exclusive'];
   /** Le bouton d'origine (dans le détail) n'existe plus à la fermeture. */
   returnFocusTo: () => HTMLElement | null;
   onClose: () => void;
@@ -153,7 +157,10 @@ export function EventForm({
   const [initial] = useState(() => initialFields(mode, calendars));
   const [fields, setFields] = useState(initial);
   const [uid] = useState(() => crypto.randomUUID());
-  const [invalidUntil, setInvalidUntil] = useState(false);
+  const [invalidUntil, setInvalidUntil] = useState<'untilInvalid' | 'untilBeforeStart' | null>(
+    null,
+  );
+  const untilInput = useRef<HTMLInputElement>(null);
   const [invalidEnd, setInvalidEnd] = useState(false);
   const [missingTitle, setMissingTitle] = useState(false);
   const titleInput = useRef<HTMLInputElement>(null);
@@ -186,17 +193,22 @@ export function EventForm({
       return;
     }
     setInvalidEnd(false);
+    // Une date incomplète ou impossible se lit comme un champ vide, donc « sans fin ».
+    if (untilInput.current?.validity.badInput === true) {
+      setInvalidUntil('untilInvalid');
+      return;
+    }
     const recurrence = recurrenceOf(fields);
     // Les dates s'écrivent AAAA-MM-JJ : leur ordre est celui du texte.
     if (recurrence?.until != null && recurrence.until < fields.startDate) {
-      setInvalidUntil(true);
+      setInvalidUntil('untilBeforeStart');
       return;
     }
-    setInvalidUntil(false);
+    setInvalidUntil(null);
     setBusy(true);
     try {
       if (mode.kind === 'create') {
-        await api.createEvent({
+        const input = {
           calendarId: fields.calendarId,
           title: fields.title,
           ...timing,
@@ -204,7 +216,8 @@ export function EventForm({
           ...(fields.description.trim() === '' ? {} : { description: fields.description }),
           ...(recurrence === null ? {} : { recurrence }),
           uid,
-        });
+        };
+        await exclusive(() => api.createEvent(input));
       } else {
         const changes: EventChanges = {};
         if (fields.title !== initial.title) changes.title = fields.title;
@@ -216,7 +229,9 @@ export function EventForm({
         if (fields.frequency !== initial.frequency || fields.until !== initial.until) {
           changes.recurrence = recurrence;
         }
-        if (Object.keys(changes).length > 0) await api.updateEvent(mode.event.id, changes);
+        if (Object.keys(changes).length > 0) {
+          await exclusive(() => api.updateEvent(mode.event.id, changes));
+        }
       }
       await refresh();
       onSaved();
@@ -348,12 +363,13 @@ export function EventForm({
                     {t('calendar.form.until')}
                   </label>
                   <input
+                    ref={untilInput}
                     id={`${repeatId}-until`}
                     type="date"
                     min={fields.startDate}
                     value={fields.until}
-                    aria-invalid={invalidUntil ? true : undefined}
-                    aria-describedby={`${repeatId}-help${invalidUntil ? ` ${repeatId}-error` : ''}`}
+                    aria-invalid={invalidUntil === null ? undefined : true}
+                    aria-describedby={`${repeatId}-help${invalidUntil === null ? '' : ` ${repeatId}-error`}`}
                     className={input}
                     onChange={(e) => {
                       set({ until: e.target.value });
@@ -368,9 +384,9 @@ export function EventForm({
             {fields.frequency === 'monthly' && Number(fields.startDate.slice(8, 10)) > 28 && (
               <p className="text-sm text-muted">{t('calendar.form.shortMonths')}</p>
             )}
-            {invalidUntil && (
+            {invalidUntil !== null && (
               <div id={`${repeatId}-error`}>
-                <Alert tone="error">{t('calendar.form.untilBeforeStart')}</Alert>
+                <Alert tone="error">{t(`calendar.form.${invalidUntil}`)}</Alert>
               </div>
             )}
             {!fields.allDay && eventZone !== timeZone && (

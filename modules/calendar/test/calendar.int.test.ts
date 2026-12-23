@@ -378,6 +378,11 @@ describe('calendars', () => {
     await expect(
       f.calendar.createCalendar(alice, { name: 'Bureau', color: '#1F5FBF' }),
     ).rejects.toThrow(DuplicateCalendarError);
+    // Le nom le plus long de l'API, en caractères de trois octets.
+    const long = '漢'.repeat(80);
+    expect(await f.calendar.updateCalendar(alice, created.id, { name: long })).toMatchObject({
+      name: long,
+    });
     // Ce que l'échappement doit rendre tel quel, puis la couleur retirée.
     const odd = `R&D <1> "é" 'x' &amp; 👩‍💻`;
     expect(await f.calendar.updateCalendar(alice, created.id, { name: odd })).toMatchObject({

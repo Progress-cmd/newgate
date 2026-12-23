@@ -1,5 +1,5 @@
 // Calculs de dates de l'agenda (Temporal) et formats de la langue de l'interface (Intl).
-import type { Occurrence } from '../../lib/api.ts';
+import { ApiError, type Occurrence } from '../../lib/api.ts';
 import type { CalendarViewName } from './search.ts';
 import { type PlainDate, type PlainDateTime, Temporal } from './temporal.ts';
 
@@ -110,16 +110,21 @@ export function shiftDays(occurrence: Occurrence, days: number): Times {
   return { start: text(start.add({ days })), end: text(end.add({ days })) };
 }
 
-/** Heures de l'affichage dites dans le fuseau de l'événement, qui le garde. */
+/**
+ * Heures de l'affichage dites dans le fuseau de l'événement, qui le garde. Une heure que le passage à l'heure d'été
+ * saute est refusée, comme dans le formulaire : la décaler changerait la durée sans le dire.
+ */
 export function inEventZone(occurrence: Occurrence, times: Times, viewer: string): Times {
   const zone = occurrence.timeZone;
   if (occurrence.allDay || zone === null) return times;
-  const convert = (value: string) =>
-    Temporal.PlainDateTime.from(value)
-      .toZonedDateTime(viewer)
-      .withTimeZone(zone)
-      .toPlainDateTime()
-      .toString({ smallestUnit: 'second' });
+  const convert = (value: string) => {
+    const local = Temporal.PlainDateTime.from(value);
+    const zoned = local.toZonedDateTime(viewer);
+    if (!zoned.toPlainDateTime().equals(local)) {
+      throw new ApiError(422, '/problems/nonexistent-local-time');
+    }
+    return zoned.withTimeZone(zone).toPlainDateTime().toString({ smallestUnit: 'second' });
+  };
   return { start: convert(times.start), end: convert(times.end) };
 }
 

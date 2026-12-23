@@ -30,7 +30,7 @@ const meeting = (over: Record<string, unknown> = {}) => ({
 });
 
 /** Série hebdomadaire écrite directement dans Stalwart (comme par un téléphone). */
-async function weeklySeries(who: Who): Promise<string> {
+async function weeklySeries(who: Who, rule: Record<string, unknown> = {}): Promise<string> {
   const me = await g.call(who, 'GET', '/me');
   const userId = (me.json.user as { id: string }).id;
   const ctx = { tenantId: parseTenantId(who.tenant), userId };
@@ -50,7 +50,7 @@ async function weeklySeries(who: Who): Promise<string> {
             start: '2027-01-04T09:00:00',
             timeZone: 'Europe/Paris',
             duration: 'PT30M',
-            recurrenceRule: { '@type': 'RecurrenceRule', frequency: 'weekly' },
+            recurrenceRule: { '@type': 'RecurrenceRule', frequency: 'weekly', ...rule },
             calendarIds: { [calId ?? '']: true },
           },
         },
@@ -134,17 +134,53 @@ describe('calendar routes', () => {
     expect([window.status, window.json.type]).toEqual([400, '/problems/invalid-window']);
   });
 
-  it('keeps a series read-only: 409 read-only-recurrence', async () => {
-    const id = await weeklySeries(alice);
-    const read = await g.call(alice, 'GET', `/calendar/events/${id}`);
-    expect(read.json.recurring).toBe(true);
-    for (const [method, json] of [
-      ['PATCH', { title: 'x' }],
-      ['DELETE', undefined],
-    ] as const) {
-      const res = await g.call(alice, method, `/calendar/events/${id}`, json ? { json } : {});
+  it('changes a series as a whole, and only the text of one written elsewhere (D-103)', async () => {
+    const simple = await weeklySeries(alice);
+    const read = await g.call(alice, 'GET', `/calendar/events/${simple}`);
+    expect(read.json).toMatchObject({
+      recurring: true,
+      fixedDates: false,
+      recurrence: { frequency: 'weekly', until: null },
+    });
+    const moved = await g.call(alice, 'PATCH', `/calendar/events/${simple}`, {
+      json: { start: '2027-01-04T10:00', end: '2027-01-04T10:30' },
+    });
+    expect([moved.status, moved.json.start]).toEqual([200, '2027-01-04T10:00:00']);
+    expect((await g.call(alice, 'DELETE', `/calendar/events/${simple}`)).status).toBe(204);
+
+    const rich = await weeklySeries(alice, { interval: 2 });
+    const text = await g.call(alice, 'PATCH', `/calendar/events/${rich}`, { json: { title: 'x' } });
+    expect([text.status, text.json.title, text.json.fixedDates]).toEqual([200, 'x', true]);
+    for (const json of [
+      { start: '2027-01-04T10:00', end: '2027-01-04T10:30' },
+      { recurrence: null },
+    ]) {
+      const res = await g.call(alice, 'PATCH', `/calendar/events/${rich}`, { json });
       expect([res.status, res.json.type]).toEqual([409, '/problems/read-only-recurrence']);
     }
+  });
+
+  it('creates and changes calendars, refuses twins and unwritable names', async () => {
+    const travail = { name: 'Travail', color: '#1f5fbf' };
+    const made = await g.call(alice, 'POST', '/calendar/calendars', { json: travail });
+    expect([made.status, made.json.name]).toEqual([201, 'Travail']);
+    const twin = await g.call(alice, 'POST', '/calendar/calendars', { json: travail });
+    expect([twin.status, twin.json.type]).toEqual([409, '/problems/duplicate-calendar']);
+    for (const name of ['', 'a\u0000b', 'a\ud800', 'a\uffff', 'x'.repeat(81)]) {
+      const res = await g.call(alice, 'POST', '/calendar/calendars', {
+        json: { name, color: null },
+      });
+      expect(res.status, JSON.stringify(name)).toBe(400);
+    }
+    const id = made.json.id as string;
+    for (const other of [bob, carol]) {
+      const res = await g.call(other, 'PATCH', `/calendar/calendars/${id}`, {
+        json: { name: 'volé' },
+      });
+      expect(res.status, other.email).toBe(404);
+    }
+    const list = await g.call(alice, 'GET', '/calendar/calendars');
+    expect(JSON.stringify(list.json)).not.toContain('volé');
   });
 
   it('answers 404 to Bob and Carol on every route for an event of Alice', async () => {
@@ -176,6 +212,8 @@ describe('calendar routes', () => {
   it('refuses every route without a token and writes nothing of the event to the logs', async () => {
     for (const [method, url] of [
       ['GET', '/calendar/calendars'],
+      ['POST', '/calendar/calendars'],
+      ['PATCH', '/calendar/calendars/b'],
       ['GET', '/calendar/occurrences?from=2027-01-01&to=2027-01-02&timeZone=UTC'],
       ['GET', '/calendar/events/b'],
       ['POST', '/calendar/events'],

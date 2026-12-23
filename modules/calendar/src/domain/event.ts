@@ -424,6 +424,9 @@ export function eventPatch(js: JsEvent, changes: EventChanges): Record<string, u
     changes.recurrence === undefined ||
     (changes.recurrence?.frequency === view.recurrence?.frequency &&
       changes.recurrence?.until === view.recurrence?.until);
+  if (view.fixedDates && changes.recurrence !== undefined && !(sameRule && view.recurrence)) {
+    throw new ReadOnlyRecurrenceError();
+  }
   if (!timingChanged && sameRule) return patch;
   const allDay = changes.allDay ?? view.allDay;
   const next = timingToJs({
@@ -432,6 +435,8 @@ export function eventPatch(js: JsEvent, changes: EventChanges): Record<string, u
     allDay,
     timeZone: allDay ? null : (changes.timeZone ?? view.timeZone),
   });
+  // Fuseau inconnu, lu comme une heure flottante : il reste celui de l'événement tant qu'on n'en donne pas.
+  if (!allDay && next.timeZone === null) next.timeZone = js.timeZone ?? null;
   const current = {
     start: js.start,
     duration: js.duration ?? 'PT0S',

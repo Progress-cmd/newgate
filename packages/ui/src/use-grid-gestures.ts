@@ -1,4 +1,5 @@
 import {
+  type MouseEvent,
   type PointerEvent,
   type RefObject,
   useEffect,
@@ -77,7 +78,6 @@ export function useGridGestures(
     columnKey: string,
     item: { key: string; startMinute: number; endMinute: number } | null,
   ) => {
-    swallow.current = false;
     if (gestures === undefined || event.button !== 0 || event.pointerType === 'touch') return;
     event.stopPropagation();
     const grab = minuteAt(event.clientY);
@@ -101,6 +101,12 @@ export function useGridGestures(
   const onPointerMove = (event: PointerEvent<HTMLElement>) => {
     const p = press.current;
     if (p === null) return;
+    // Bouton relâché hors de la grille : rien n'est tenu.
+    if ((event.buttons & 1) === 0) {
+      press.current = null;
+      setSlot(null);
+      return;
+    }
     if (!p.active) {
       if (Math.hypot(event.clientX - p.x, event.clientY - p.y) < THRESHOLD) return;
       p.active = true;
@@ -164,11 +170,16 @@ export function useGridGestures(
     slot,
     begin,
     area: {
+      // Avant tout élément, même ceux qui ne se déplacent pas.
+      onPointerDownCapture: () => {
+        swallow.current = false;
+      },
       onPointerMove,
       onPointerUp,
       onPointerCancel: cancel,
-      onClickCapture: (event: { stopPropagation: () => void; preventDefault: () => void }) => {
-        if (!swallow.current) return;
+      onClickCapture: (event: MouseEvent<HTMLElement>) => {
+        // `detail` nul : un clic du clavier, qui ne suit aucun geste.
+        if (!swallow.current || event.detail === 0) return;
         swallow.current = false;
         event.stopPropagation();
         event.preventDefault();

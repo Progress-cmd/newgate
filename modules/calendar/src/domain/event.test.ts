@@ -234,6 +234,22 @@ describe('event patch', () => {
     },
   });
 
+  it('refuses to change the rule of a series written elsewhere, even to remove it', () => {
+    const rich = stored({
+      ...js,
+      recurrenceRule: { '@type': 'RecurrenceRule', frequency: 'weekly', byDay: [{ day: 'mo' }] },
+    });
+    expect(() => eventPatch(rich, { recurrence: null })).toThrow(ReadOnlyRecurrenceError);
+    expect(eventPatch(rich, { title: 'Autre' })).toEqual({ title: 'Autre' });
+  });
+
+  it('keeps a time zone it does not know when only the hours change', () => {
+    const odd = stored({ start: '2027-03-28T10:00:00', duration: 'PT1H', timeZone: 'Custom/Zone' });
+    expect(eventPatch(odd, { start: '2027-03-28T11:00', end: '2027-03-28T12:00' })).toEqual({
+      start: '2027-03-28T11:00:00',
+    });
+  });
+
   it('writes, changes and removes a simple recurrence', () => {
     expect(eventPatch(js, { recurrence: { frequency: 'daily', until: null } })).toEqual({
       recurrenceRule: { '@type': 'RecurrenceRule', frequency: 'daily' },

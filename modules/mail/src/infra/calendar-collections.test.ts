@@ -98,6 +98,40 @@ describe('calendar collections over CalDAV', () => {
     expect(writes()[0]?.url).toBe(`http://stalwart:8080${HOME}..%2F..%2Fbob/`);
   });
 
+  it('skips an address or a name it cannot read, and still changes the others', async () => {
+    const { api, writes } = server(
+      multistatus(
+        entry(`${HOME}%2e%2e/`, 'Dehors'),
+        entry(`${HOME}%E9/`, 'Latin'),
+        entry(`${HOME}a/`, '&#x110000;'),
+        entry(`${HOME}b/`, 'Travail'),
+      ),
+    );
+    for (const name of ['Dehors', 'Latin']) {
+      await expect(api.update('t', ACCOUNT, { name, color: null }, { name: 'x' })).rejects.toThrow(
+        StalwartUnavailableError,
+      );
+    }
+    await api.update('t', ACCOUNT, { name: 'Travail', color: null }, { name: 'x' });
+    expect(writes().map((w) => w.url)).toEqual([`http://stalwart:8080${HOME}b/`]);
+  });
+
+  it('writes one calendar at a time per account: two equal ones never pass together', async () => {
+    const names: string[] = [];
+    const fake = (async (_url: string, init: RequestInit) => {
+      const list = multistatus(...names.map((n, i) => entry(`${HOME}${String(i)}/`, n)));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (init.method === 'PROPFIND') return new Response(list, { status: 207 });
+      names.push('Travail');
+      return new Response('', { status: 201 });
+    }) as typeof fetch;
+    const api = createCalendarCollections({ baseUrl: 'http://stalwart:8080', fetch: fake });
+    const create = () => api.create('t', ACCOUNT, { name: 'Travail', color: null });
+    const results = await Promise.allSettled([create(), create()]);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+    expect(names).toHaveLength(1);
+  });
+
   it('reports a property refused inside a 207', async () => {
     const { api } = server(LIST, {
       status: 207,

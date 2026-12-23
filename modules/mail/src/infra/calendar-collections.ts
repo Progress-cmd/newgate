@@ -36,14 +36,15 @@ const PROLOG = '<?xml version="1.0" encoding="utf-8"?>';
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const escapeXml = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const codePoint = (n: number) => (n <= 0x10ffff ? String.fromCodePoint(n) : '\uFFFD');
 const unescapeXml = (text: string) =>
   text.replace(
     /&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi,
     (all, hex?: string, dec?: string, name = '') =>
       hex !== undefined
-        ? String.fromCodePoint(parseInt(hex, 16))
+        ? codePoint(parseInt(hex, 16))
         : dec !== undefined
-          ? String.fromCodePoint(Number(dec))
+          ? codePoint(Number(dec))
           : (ENTITIES[name as string] ?? all),
   );
 
@@ -51,6 +52,16 @@ const unescapeXml = (text: string) =>
 const colorKey = (color: string | null) => (color ?? '').toLowerCase().slice(0, 7);
 const same = (a: CalendarProps, b: CalendarProps) =>
   a.name === b.name && colorKey(a.color) === colorKey(b.color);
+
+/** Dernier morceau d'une adresse, décodé ; `null` s'il est illisible ou remonterait hors du compte. */
+function slugOf(href: string): string | null {
+  try {
+    const slug = decodeURIComponent(href.replace(/\/$/, '').split('/').at(-1) ?? '');
+    return ['', '.', '..'].includes(slug) ? null : slug;
+  } catch {
+    return null;
+  }
+}
 
 /** Texte d'une propriété. Un `<` y est toujours échappé : pas besoin d'un lecteur XML complet. */
 function textOf(xml: string, tag: string): string | null {
@@ -127,7 +138,8 @@ export function createCalendarCollections(opts: {
         const href = textOf(xml, 'href') ?? '';
         if (href === root) return [];
         // Seul le dernier morceau de l'adresse sert : on reste dans le compte.
-        const slug = decodeURIComponent(href.replace(/\/$/, '').split('/').at(-1) ?? '');
+        const slug = slugOf(href);
+        if (slug === null) return [];
         return [
           {
             url: `${home(accountName)}${encodeURIComponent(slug)}/`,
@@ -138,39 +150,54 @@ export function createCalendarCollections(opts: {
       });
   }
 
-  return {
-    async create(token, accountName, props) {
-      if ((await list(token, accountName)).some((c) => same(c, props))) {
-        throw new DuplicateCalendarError();
-      }
-      await write(
-        token,
-        'MKCALENDAR',
-        `${home(accountName)}${randomUUID()}/`,
-        `<C:mkcalendar ${NAMESPACES}><D:set><D:prop>${setProps(props)}</D:prop></D:set></C:mkcalendar>`,
-      );
-    },
+  /** Une écriture à la fois par compte : sans cela, deux créations égales passent ensemble. */
+  const queues = new Map<string, Promise<void>>();
+  function inTurn(accountName: string, task: () => Promise<void>): Promise<void> {
+    const turn = (queues.get(accountName) ?? Promise.resolve()).then(task);
+    const settled = turn
+      .catch(() => undefined)
+      .then(() => {
+        if (queues.get(accountName) === settled) queues.delete(accountName);
+      });
+    queues.set(accountName, settled);
+    return turn;
+  }
 
-    async update(token, accountName, current, changes) {
-      const all = await list(token, accountName);
-      const [target, twin] = all.filter((c) => same(c, current));
-      if (target === undefined) throw new StalwartUnavailableError('agenda absent en CalDAV');
-      const next = { ...current, ...changes };
-      if (twin !== undefined || all.some((c) => c !== target && same(c, next))) {
-        throw new DuplicateCalendarError();
-      }
-      const set = setProps(changes);
-      const body = [
-        set === '' ? '' : `<D:set><D:prop>${set}</D:prop></D:set>`,
-        changes.color === null ? '<D:remove><D:prop><I:calendar-color/></D:prop></D:remove>' : '',
-      ].join('');
-      if (body === '') return;
-      await write(
-        token,
-        'PROPPATCH',
-        target.url,
-        `<D:propertyupdate ${NAMESPACES}>${body}</D:propertyupdate>`,
-      );
-    },
+  return {
+    create: (token, accountName, props) =>
+      inTurn(accountName, async () => {
+        if ((await list(token, accountName)).some((c) => same(c, props))) {
+          throw new DuplicateCalendarError();
+        }
+        await write(
+          token,
+          'MKCALENDAR',
+          `${home(accountName)}${randomUUID()}/`,
+          `<C:mkcalendar ${NAMESPACES}><D:set><D:prop>${setProps(props)}</D:prop></D:set></C:mkcalendar>`,
+        );
+      }),
+
+    update: (token, accountName, current, changes) =>
+      inTurn(accountName, async () => {
+        const all = await list(token, accountName);
+        const [target, twin] = all.filter((c) => same(c, current));
+        if (target === undefined) throw new StalwartUnavailableError('agenda absent en CalDAV');
+        const next = { ...current, ...changes };
+        if (twin !== undefined || all.some((c) => c !== target && same(c, next))) {
+          throw new DuplicateCalendarError();
+        }
+        const set = setProps(changes);
+        const body = [
+          set === '' ? '' : `<D:set><D:prop>${set}</D:prop></D:set>`,
+          changes.color === null ? '<D:remove><D:prop><I:calendar-color/></D:prop></D:remove>' : '',
+        ].join('');
+        if (body === '') return;
+        await write(
+          token,
+          'PROPPATCH',
+          target.url,
+          `<D:propertyupdate ${NAMESPACES}>${body}</D:propertyupdate>`,
+        );
+      }),
   };
 }

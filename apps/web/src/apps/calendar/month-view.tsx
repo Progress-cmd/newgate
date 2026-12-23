@@ -33,8 +33,12 @@ export interface ViewProps {
   onMove: (occurrence: Occurrence, times: Times) => void;
 }
 
-/** Une série se déplace par son formulaire, qui dit qu'elle change en entier. */
-export const isMovable = (occurrence: Occurrence) => !occurrence.recurring;
+/**
+ * Une série se déplace par son formulaire, qui dit qu'elle change en entier. Un événement sans durée, écrit ailleurs,
+ * ne se déplace pas : l'API demande une fin après le début.
+ */
+export const isMovable = (occurrence: Occurrence) =>
+  !occurrence.recurring && occurrence.start !== occurrence.end;
 
 export function MonthView({
   range,

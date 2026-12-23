@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { CalendarEvent, Occurrence } from '../../lib/api.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
+import type { PageActions } from '../../shell/page-actions.tsx';
 import { fullDate, whenLabel } from './dates.ts';
 import { useEvent, useRefreshCalendar } from './queries.ts';
 import { Temporal } from './temporal.ts';
@@ -12,6 +13,7 @@ import { Temporal } from './temporal.ts';
 export function EventDetails({
   occurrence,
   calendarName,
+  exclusive,
   returnFocusTo,
   onClose,
   onEdit,
@@ -19,6 +21,8 @@ export function EventDetails({
 }: {
   occurrence: Occurrence;
   calendarName: string | undefined;
+  /** Une écriture retire l'annulation de la précédente, qui écraserait celle-ci. */
+  exclusive: PageActions['exclusive'];
   /** Après une suppression, la pastille n'existe plus : le focus va ailleurs. */
   returnFocusTo: () => HTMLElement | null;
   onClose: () => void;
@@ -49,7 +53,7 @@ export function EventDetails({
   const remove = async () => {
     setBusy(true);
     try {
-      await api.deleteEvent(occurrence.eventId);
+      await exclusive(() => api.deleteEvent(occurrence.eventId));
       deleted.current = true;
       await refresh();
       onDeleted();

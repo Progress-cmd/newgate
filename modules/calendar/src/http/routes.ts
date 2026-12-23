@@ -145,8 +145,10 @@ const calendarInput = z
       .string()
       .trim()
       .min(1)
-      .max(100)
-      .regex(/^[^\p{Cc}]*$/u),
+      // Stalwart compte 250 octets au plus : 80 caractères en font 240 dans toutes les écritures.
+      .max(80)
+      // Ni contrôle, ni demi-caractère : XML ne sait pas les écrire (création en CalDAV).
+      .regex(/^[^\p{Cc}\p{Cs}\uFFFE\uFFFF]*$/u),
     color: z
       .string()
       .regex(/^#[0-9a-f]{6}$/i)

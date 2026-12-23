@@ -108,8 +108,16 @@ export function CalendarView({ user }: { user: AuthUser }) {
         .map((o) => ({ ...o, ...moved.get(o.occurrenceId) })),
     [occurrences.data, hidden, moved],
   );
+  /** Heures connues du serveur des événements en cours de déplacement : celles où ramène l'annulation. */
+  const saved = useRef(new Map<string, { times: Times; pending: number }>());
   const move = async (occurrence: Occurrence, times: Times) => {
     const key = occurrence.occurrenceId;
+    const known = saved.current.get(key) ?? {
+      times: occurrences.data?.items.find((o) => o.occurrenceId === key) ?? occurrence,
+      pending: 0,
+    };
+    known.pending += 1;
+    saved.current.set(key, known);
     const write = async (to: Times) => {
       await api.updateEvent(occurrence.eventId, inEventZone(occurrence, to, timeZone));
       await refresh();
@@ -117,17 +125,24 @@ export function CalendarView({ user }: { user: AuthUser }) {
     page.report(null);
     setMoved((now) => new Map(now).set(key, times));
     try {
-      await page.exclusive(() => write(times));
+      const before = await page.exclusive(async () => {
+        const { start, end } = known.times;
+        await write(times);
+        known.times = times;
+        return { start, end };
+      });
       page.notify(
         t('calendar.moved', {
           title: occurrence.title,
           when: whenLabel({ ...occurrence, ...times }, locale),
         }),
-        () => write(occurrence),
+        () => write(before),
       );
     } catch (error) {
       page.report(error);
     } finally {
+      known.pending -= 1;
+      if (known.pending === 0) saved.current.delete(key);
       setMoved((now) => {
         // Déplacé de nouveau entre-temps : ces heures-là attendent encore.
         if (now.get(key) !== times) return now;
@@ -221,7 +236,9 @@ export function CalendarView({ user }: { user: AuthUser }) {
       }}
     >
       <div className="flex flex-col gap-4">
-        <h1 className="text-xl font-semibold">{t('calendar.title')}</h1>
+        <h1 tabIndex={-1} className="text-xl font-semibold outline-none">
+          {t('calendar.title')}
+        </h1>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -322,6 +339,7 @@ export function CalendarView({ user }: { user: AuthUser }) {
       {opened !== null && (
         <EventDetails
           occurrence={opened}
+          exclusive={page.exclusive}
           calendarName={calendarOf(opened.calendarId).name}
           returnFocusTo={focusPeriod}
           onClose={() => {
@@ -339,6 +357,7 @@ export function CalendarView({ user }: { user: AuthUser }) {
       {form !== null && calendars.data !== undefined && (
         <EventForm
           mode={form}
+          exclusive={page.exclusive}
           calendars={calendars.data}
           timeZone={timeZone}
           returnFocusTo={focusPeriod}
@@ -356,7 +375,7 @@ export function CalendarView({ user }: { user: AuthUser }) {
           accept=".ics,text/calendar"
           reasons={['maxAttendees']}
           targets={calendars.data}
-          run={(file, calendarId) => api.importCalendar(file, calendarId)}
+          run={(file, calendarId) => page.exclusive(() => api.importCalendar(file, calendarId))}
           onImported={refresh}
           onClose={() => {
             setImporting(false);

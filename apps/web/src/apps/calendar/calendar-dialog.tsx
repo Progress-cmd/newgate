@@ -6,7 +6,7 @@ import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { useRefreshCalendar } from './queries.ts';
 
-const NAME_MAX = 100;
+const NAME_MAX = 80;
 const COLORS = {
   blue: '#1f5fbf',
   teal: '#00757a',
