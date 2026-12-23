@@ -223,6 +223,11 @@ function routes(f: Awaited<ReturnType<typeof aliceFixtures>>): Route[] {
     ['POST', `/drive/nodes/${f.file}/versions/${f.version}/download`],
     ['POST', `/drive/nodes/${f.file}/versions/${f.version}/restore`],
     ['POST', `/drive/nodes/${f.file}/release`, {}],
+    ['GET', '/drive/search?q=a'],
+    ['GET', '/drive/recent'],
+    ['GET', '/drive/favorites'],
+    ['PUT', `/drive/nodes/${f.file}/favorite`],
+    ['DELETE', `/drive/nodes/${f.file}/favorite`],
   ];
 }
 
@@ -248,7 +253,7 @@ describe('drive routes: access', () => {
       for (const [method, url, json] of routes(f).filter(([, u]) => targetsAlice(u, f))) {
         const { res, json: body } = await call(who, method, url, {
           ...(json === undefined ? {} : { json }),
-          ...(method === 'PUT'
+          ...(url.endsWith('/content')
             ? {
                 payload: Buffer.from('abc'),
                 headers: { 'content-type': 'application/octet-stream' },
@@ -664,10 +669,52 @@ describe('drive routes: round trip', () => {
       expect.arrayContaining([
         '/api/v1/drive/root',
         '/api/v1/drive/nodes/{nodeId}',
+        '/api/v1/drive/search',
+        '/api/v1/drive/recent',
+        '/api/v1/drive/favorites',
+        '/api/v1/drive/nodes/{nodeId}/favorite',
         '/api/v1/drive/uploads/{uploadId}/content',
         '/api/v1/drive/downloads/{ticket}',
       ]),
     );
+  });
+});
+
+describe('drive routes: browse (D-102)', () => {
+  it('sorts, filters, searches and marks favorites, and keeps the searched text out of logs', async () => {
+    const who: Who = { sub: newId(), tenant: A, email: `${newId()}@acme.test` };
+    const root = await rootOf(who);
+    await uploadVia(who, root, 'grand.pdf', Buffer.alloc(9));
+    const small = await uploadVia(who, root, 'petit Zyxwvut.pdf', Buffer.alloc(1));
+    await uploadVia(who, root, 'note.txt', Buffer.alloc(5));
+    const names = async (url: string) =>
+      ((await ok(who, 'GET', url)).items as { name: string }[]).map((n) => n.name);
+    const children = `/drive/nodes/${root}/children`;
+    expect(await names(`${children}?sort=size&order=desc`)).toEqual([
+      ...['grand.pdf', 'note.txt', 'petit Zyxwvut.pdf'],
+    ]);
+    expect(await names(`${children}?type=text`)).toEqual(['note.txt']);
+
+    logLines.length = 0;
+    const file = `/drive/nodes/${small.json.nodeId as string}/favorite`;
+    expect((await call(who, 'PUT', file)).res.statusCode).toBe(204);
+    const [hit] = (await ok(who, 'GET', '/drive/search?q=zyxwvut%20petit&type=pdf')).items as [
+      Record<string, unknown>,
+    ];
+    expect(hit).toMatchObject({ type: 'pdf', favorite: true, path: [{ nodeId: root, name: '' }] });
+    const refused = await call(who, 'GET', '/drive/search?q=zyxwvut%00');
+    expect([refused.res.statusCode, refused.json.type]).toEqual([400, '/problems/bad-request']);
+    expect(refused.res.body.toLowerCase()).not.toContain('zyxwvut');
+    expect(logLines.length).toBeGreaterThan(0);
+    expect(logLines.join('\n').toLowerCase()).not.toContain('zyxwvut');
+
+    expect(await names('/drive/favorites')).toEqual(['petit Zyxwvut.pdf']);
+    expect((await call(who, 'DELETE', file)).res.statusCode).toBe(204);
+    expect(await names('/drive/favorites')).toEqual([]);
+    expect(await names('/drive/recent?limit=1')).toEqual(['note.txt']);
+    for (const bad of ['?sort=owner', '?type=exe', '?q=a']) {
+      expect((await call(who, 'GET', `${children}${bad}`)).res.statusCode).toBe(400);
+    }
   });
 });
 
@@ -716,6 +763,8 @@ describe('drive routes: limits (D-51)', () => {
           ticketsPerMinute: 2,
           ensureFoldersPerMinute: 2,
           releasesPerMinute: 2,
+          searchesPerMinute: 2,
+          viewsPerMinute: 2,
           transfersGlobal: 3,
           transfersPerUser: 2,
         },
@@ -813,6 +862,22 @@ describe('drive routes: limits (D-51)', () => {
     const third = await release();
     expect([third.res.statusCode, third.json.type]).toEqual([429, '/problems/rate-limited']);
     expect((await on(fresh(), 'GET', '/drive/root')).res.statusCode).toBe(200);
+  });
+
+  it('limits searches per user', async () => {
+    const ivy = fresh();
+    expect((await on(ivy, 'GET', '/drive/search?q=a')).res.statusCode).toBe(200);
+    expect((await on(ivy, 'GET', '/drive/search?q=b')).res.statusCode).toBe(200);
+    expect((await on(ivy, 'GET', '/drive/search?q=a')).res.statusCode).toBe(429);
+    expect((await on(fresh(), 'GET', '/drive/search?q=a')).res.statusCode).toBe(200);
+  });
+
+  it('limits recent files and favorites per user, together', async () => {
+    const jan = fresh();
+    expect((await on(jan, 'GET', '/drive/recent')).res.statusCode).toBe(200);
+    expect((await on(jan, 'GET', '/drive/favorites')).res.statusCode).toBe(200);
+    expect((await on(jan, 'GET', '/drive/recent')).res.statusCode).toBe(429);
+    expect((await on(jan, 'GET', '/drive/favorites')).res.statusCode).toBe(429);
   });
 
   it('bounds concurrent transfers per user (429) and on the instance (503)', async () => {

@@ -1,9 +1,16 @@
-import { newId, parseTenantId, type TenantDb, type TenantId } from '@newgate/platform';
+import {
+  DatabaseQueryError,
+  newId,
+  parseTenantId,
+  type TenantDb,
+  type TenantId,
+} from '@newgate/platform';
 import { createHash, randomBytes } from 'node:crypto';
 import { contentDisposition } from '@newgate/platform/http';
 import { z } from 'zod';
 import {
   DepthLimitError,
+  FavoriteLimitError,
   FileInUseError,
   FileTooLargeError,
   MoveCycleError,
@@ -15,12 +22,16 @@ import {
   ScanBlockedError,
   TooManyUploadsError,
   UploadNotPendingError,
+  ViewTimeoutError,
 } from '../domain/errors.ts';
+import { FILE_TYPES, type FileType, fileTypeOf } from '../domain/file-type.ts';
 import { normalizeName, withCopySuffix } from '../domain/names.ts';
 import { type PreviewKind, previewKind } from '../domain/preview.ts';
 import { parseRange } from '../domain/range.ts';
 import type { BlobOrigin } from '../domain/scan.ts';
+import { searchWords } from '../domain/search.ts';
 import { canMove, MAX_DEPTH } from '../domain/tree.ts';
+import * as browse from '../infra/browse.ts';
 import * as editing from '../infra/edit-sessions.ts';
 import * as repo from '../infra/repository.ts';
 import * as scans from '../infra/scans.ts';
@@ -53,12 +64,17 @@ export interface DriveNode {
   name: string;
   sizeBytes: number;
   createdAt: string;
+  /** Date du contenu : ni un déplacement, ni un nouveau nom, ni la corbeille ne la changent. */
   updatedAt: string;
   trashedAt: string | null;
   /** Analyse du contenu courant d'un fichier (D-89, D-90) ; nul pour un dossier. */
   scan: ScanView | null;
   /** Ce que la visionneuse sait montrer du contenu courant (D-94) ; nul sinon, et sans origine de contenu. */
   preview: PreviewKind | null;
+  /** Type d'un fichier d'après son nom (D-102) ; nul pour un dossier. */
+  type: FileType | null;
+  /** Dans les favoris de l'acteur (D-102). */
+  favorite: boolean;
 }
 
 export interface DriveNodeWithPath extends DriveNode {
@@ -82,6 +98,21 @@ export interface DrivePage {
   next: string | null;
 }
 
+export interface DrivePageWithPaths {
+  items: DriveNodeWithPath[];
+  next: string | null;
+}
+
+/** Tri d'un dossier (D-102) : par nom croissant par défaut, dossiers toujours d'abord. */
+export interface DriveListOptions {
+  cursor?: string;
+  limit: number;
+  sort?: 'name' | 'modified' | 'size';
+  order?: 'asc' | 'desc';
+  /** Seulement les fichiers de ce type. */
+  type?: FileType;
+}
+
 export interface DriveApi {
   /** Racine de l'utilisateur, créée avec sa relation `owner` à la première demande. */
   getRoot(tenantId: TenantId, actor: DriveActor): Promise<DriveNode>;
@@ -90,8 +121,35 @@ export interface DriveApi {
     tenantId: TenantId,
     actor: DriveActor,
     parentId: string,
-    opts: { cursor?: string; limit: number },
+    opts: DriveListOptions,
   ): Promise<DrivePage>;
+  /**
+   * Éléments de l'arbre de l'acteur dont le nom contient chaque mot de `q`, sans casse ni accents (D-102).
+   * Comme les récents et les favoris : rien de ce qu'un dossier à la corbeille masque.
+   */
+  search(
+    tenantId: TenantId,
+    actor: DriveActor,
+    opts: { q: string; type?: FileType; cursor?: string; limit: number },
+  ): Promise<DrivePageWithPaths>;
+  /** Derniers fichiers modifiés de l'arbre de l'acteur, 50 au plus ; `next` toujours nul. */
+  listRecent(
+    tenantId: TenantId,
+    actor: DriveActor,
+    opts: { limit: number },
+  ): Promise<DrivePageWithPaths>;
+  listFavorites(
+    tenantId: TenantId,
+    actor: DriveActor,
+    opts: { cursor?: string; limit: number },
+  ): Promise<DrivePageWithPaths>;
+  /** Répétable. `FavoriteLimitError` au-delà de MAX_FAVORITES ; 404 pour la racine. */
+  setFavorite(
+    tenantId: TenantId,
+    actor: DriveActor,
+    nodeId: string,
+    favorite: boolean,
+  ): Promise<void>;
   createFolder(
     tenantId: TenantId,
     actor: DriveActor,
@@ -276,9 +334,34 @@ export interface DriveUsage {
 /** Sessions ouvertes au plus par utilisateur (docs/securite/drive.md, D3). */
 export const MAX_OPEN_UPLOADS = 100;
 
+/** Favoris au plus par utilisateur (D-102), ceux que la corbeille masque compris. */
+export const MAX_FAVORITES = 1000;
+
+/** Longueur d'un curseur : il porte un nom, 255 idéogrammes au plus (765 octets, 1 020 en base64). */
+export const MAX_CURSOR_LENGTH = 2048;
+
 const pageSchema = z
-  .object({ cursor: z.string().max(1024).optional(), limit: z.number().int().min(1).max(200) })
+  .object({
+    cursor: z.string().max(MAX_CURSOR_LENGTH).optional(),
+    limit: z.number().int().min(1).max(200),
+  })
   .strict();
+const listSchema = pageSchema.extend({
+  sort: z.enum(['name', 'modified', 'size']).default('name'),
+  order: z.enum(['asc', 'desc']).default('asc'),
+  type: z.enum(FILE_TYPES).optional(),
+});
+const searchSchema = pageSchema.extend({
+  q: z.string().transform((q, ctx) => {
+    const words = searchWords(q);
+    if (words !== null) return words;
+    // Sans la valeur reçue : le texte cherché ne va jamais dans une erreur.
+    ctx.addIssue({ code: 'custom', message: 'texte cherché refusé' });
+    return z.NEVER;
+  }),
+  type: z.enum(FILE_TYPES).optional(),
+});
+const recentSchema = z.object({ limit: z.number().int().min(1).max(50) }).strict();
 const pathsSchema = z.array(z.string().min(1).max(8192)).min(1).max(500);
 const patchSchema = z
   .object({ name: z.string().optional(), parentId: z.string().optional() })
@@ -286,7 +369,13 @@ const patchSchema = z
   .refine((p) => p.name !== undefined || p.parentId !== undefined, {
     error: 'rien à modifier',
   });
-const childCursor = z.tuple([z.boolean(), z.string(), z.uuid()]);
+// Un nom que Postgres refuserait (U+0000, surrogate isolé) ne vient pas d'un curseur émis ici.
+const nameInCursor = z.string().refine((s) => !/[\p{Cs}\0]/u.test(s));
+const sortedValue = {
+  name: z.null(),
+  modified: z.iso.datetime().regex(/^[1-9]/),
+  size: z.number().int().min(0),
+};
 const trashCursor = z.tuple([z.iso.datetime(), z.uuid()]);
 
 /** Essais de suffixe `(n)` à la restauration, au-delà : name-taken (docs/securite/drive.md). */
@@ -306,10 +395,32 @@ function decodeCursor<T>(schema: z.ZodType<T>, cursor: string | undefined): T | 
   return schema.parse(value);
 }
 
+/** Curseur d'une liste triée ; celui d'un autre tri est refusé. */
+const encodePosition = (sort: browse.Sort, last: NodeRow): string => {
+  const at = browse.positionOf(sort, last);
+  return encodeCursor([sort.key, sort.desc, at.file, at.value, at.nameKey, at.nodeId]);
+};
+
+function decodePosition(sort: browse.Sort, cursor: string | undefined): browse.Position | null {
+  const schema = z.tuple([
+    z.literal(sort.key),
+    z.literal(sort.desc),
+    z.boolean(),
+    sortedValue[sort.key] as z.ZodType<string | number | null>,
+    nameInCursor,
+    z.uuid(),
+  ]);
+  const at = decodeCursor(schema, cursor);
+  return at === null ? null : { file: at[2], value: at[3], nameKey: at[4], nodeId: at[5] };
+}
+
+const BY_NAME: browse.Sort = { key: 'name', desc: false };
+
 const toNode = (
   r: NodeRow,
   scan: ScanView | null = null,
   preview: PreviewKind | null = null,
+  favorite = false,
 ): DriveNode => ({
   nodeId: r.nodeId,
   kind: r.kind,
@@ -321,11 +432,13 @@ const toNode = (
   trashedAt: r.trashedAt === null ? null : r.trashedAt.toISOString(),
   scan,
   preview,
+  type: r.kind === 'file' ? fileTypeOf(r.name) : null,
+  favorite,
 });
 
 /**
- * Les nœuds, avec l'analyse du contenu courant des fichiers (une requête pour tous) et, si `previews`, ce que la
- * visionneuse en montrerait.
+ * Les nœuds, avec l'analyse du contenu courant des fichiers et les favoris de l'acteur (une requête pour tous à chaque
+ * fois) et, si `previews`, ce que la visionneuse en montrerait.
  */
 async function toNodes(
   tx: TenantDb,
@@ -337,9 +450,15 @@ async function toNodes(
     tx,
     rows.filter((r) => r.kind === 'file').map((r) => r.nodeId),
   );
+  const favorites = await browse.favoritesAmong(
+    tx,
+    actorId,
+    rows.map((r) => r.nodeId),
+  );
   return rows.map((r) => {
     const content = found.get(r.nodeId);
-    if (content === undefined) return toNode(r);
+    const favorite = favorites.has(r.nodeId);
+    if (content === undefined) return toNode(r, null, null, favorite);
     const { status, reason, signature, released } = content.facts.scan;
     const mine = isDepositor(content.depositorId, r.ownerId, actorId);
     const kind = previews && r.trashedAt === null ? previewKind(content.facts) : null;
@@ -347,6 +466,7 @@ async function toNodes(
       r,
       { status, reason, signature, released, mine },
       kind === 'image' || kind === 'pdf' ? kind : null,
+      favorite,
     );
   });
 }
@@ -424,6 +544,52 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
     return toNode(root);
   }
 
+  /** Transaction dont ce refus de Postgres (SQLSTATE) devient `refusal`. */
+  async function onSqlState<R>(
+    sqlState: string,
+    refusal: Error,
+    tenantId: TenantId,
+    fn: (tx: TenantDb) => Promise<R>,
+  ): Promise<R> {
+    try {
+      return await db.withTenant(tenantId, fn);
+    } catch (error) {
+      if (error instanceof DatabaseQueryError && error.sqlState === sqlState) throw refusal;
+      throw error;
+    }
+  }
+
+  /** Les `limit` premières lignes, et le curseur de la suite s'il en reste. */
+  function cut(rows: NodeRow[], limit: number, sort: browse.Sort) {
+    const items = rows.slice(0, limit);
+    const last = items.at(-1);
+    const more = rows.length > limit && last !== undefined;
+    return { items, next: more ? encodePosition(sort, last) : null };
+  }
+
+  /**
+   * Vue de tout l'arbre de l'acteur, avec le chemin de chaque élément. Bornée à sa propre racine : au partage (1.8),
+   * chaque élément partagé devra passer par `authorize`.
+   */
+  async function view(
+    tenantId: TenantId,
+    actor: DriveActor,
+    limit: number,
+    read: (tx: TenantDb, rootId: string, userId: string) => Promise<NodeRow[]>,
+  ): Promise<DrivePageWithPaths> {
+    const id = parseTenantId(tenantId);
+    const { userId } = parseActor(actor);
+    return onSqlState('57014', new ViewTimeoutError(), id, async (tx) => {
+      await browse.boundView(tx);
+      const root = await repo.rootOfOwner(tx, userId);
+      if (root === null) return { items: [], next: null };
+      const { items, next } = cut(await read(tx, root.nodeId, userId), limit, BY_NAME);
+      const paths = await browse.paths(tx, items);
+      const nodes = await toNodes(tx, items, userId, previews);
+      return { items: nodes.map((n) => ({ ...n, path: paths.get(n.nodeId) ?? [] })), next };
+    });
+  }
+
   /** Le contenu entier, ou la seule plage demandée (`If-Range` respecté) : D-46, D-94. */
   async function serve(
     tenantId: TenantId,
@@ -480,19 +646,51 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
     async listChildren(tenantId, actor, parentId, opts) {
       const id = parseTenantId(tenantId);
       const a = parseActor(actor);
-      const { cursor, limit } = pageSchema.parse(opts);
-      const after = decodeCursor(childCursor, cursor);
+      const { cursor, limit, sort: key, order, type } = listSchema.parse(opts);
+      const sort: browse.Sort = { key, desc: order === 'desc' };
+      const after = decodePosition(sort, cursor);
       return db.withTenant(id, async (tx) => {
         const c = await authorize(tx, id, a, parentId, 'viewer');
         if (head(c).kind === 'file') throw new NotFoundError();
-        const rows = await repo.children(tx, parentId, after, limit + 1);
-        const items = rows.slice(0, limit);
-        const last = items.at(-1);
-        const next =
-          rows.length > limit && last !== undefined
-            ? encodeCursor([last.kind === 'file', last.nameKey, last.nodeId])
-            : null;
+        const page = await browse.children(tx, parentId, sort, { after, limit: limit + 1, type });
+        const { items, next } = cut(page, limit, sort);
         return { items: await toNodes(tx, items, a.userId, previews), next };
+      });
+    },
+
+    async search(tenantId, actor, opts) {
+      const { q: words, cursor, limit, type } = searchSchema.parse(opts);
+      const after = decodePosition(BY_NAME, cursor);
+      return view(tenantId, actor, limit, (tx, rootId) =>
+        browse.search(tx, rootId, words, { after, limit: limit + 1, type }),
+      );
+    },
+
+    async listRecent(tenantId, actor, opts) {
+      const { limit } = recentSchema.parse(opts);
+      return view(tenantId, actor, limit, (tx, rootId) => browse.recent(tx, rootId, limit));
+    },
+
+    async listFavorites(tenantId, actor, opts) {
+      const { cursor, limit } = pageSchema.parse(opts);
+      const after = decodePosition(BY_NAME, cursor);
+      return view(tenantId, actor, limit, (tx, rootId, userId) =>
+        browse.favorites(tx, rootId, userId, { after, limit: limit + 1 }),
+      );
+    },
+
+    async setFavorite(tenantId, actor, nodeId, favorite) {
+      const id = parseTenantId(tenantId);
+      const a = parseActor(actor);
+      // Clé étrangère refusée : l'élément a été effacé pendant l'attente du verrou.
+      await onSqlState('23503', new NotFoundError(), id, async (tx) => {
+        // Un favori que la corbeille masque compte dans le plafond : il doit pouvoir être retiré.
+        const node = head(await authorize(tx, id, a, nodeId, 'viewer', { trashed: !favorite }));
+        if (node.kind === 'root') throw new NotFoundError();
+        if (!favorite) await browse.removeFavorite(tx, a.userId, node.nodeId);
+        else if (!(await browse.addFavorite(tx, id, a.userId, node.nodeId, MAX_FAVORITES))) {
+          throw new FavoriteLimitError();
+        }
       });
     },
 

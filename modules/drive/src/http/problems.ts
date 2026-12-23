@@ -3,6 +3,7 @@ import { ProblemError } from '@newgate/platform/http';
 import { ZodError } from 'zod';
 import {
   DepthLimitError,
+  FavoriteLimitError,
   FileInUseError,
   FileTooLargeError,
   MoveCycleError,
@@ -16,6 +17,7 @@ import {
   TooManyUploadsError,
   UploadNotPendingError,
   UploadSizeMismatchError,
+  ViewTimeoutError,
 } from '../domain/errors.ts';
 import { InvalidNameError } from '../domain/names.ts';
 import { OfficeDiscoveryError } from '../infra/office/discovery.ts';
@@ -78,6 +80,10 @@ export function toProblem(error: unknown): unknown {
       extensions: { reason: error.reason },
     });
   }
+  if (error instanceof FavoriteLimitError) {
+    return problem(422, 'favorite-limit', 'Trop de favoris');
+  }
+  if (error instanceof ViewTimeoutError) return problem(503, 'unavailable', 'Lecture trop longue');
   if (error instanceof OfficeDiscoveryError) {
     return problem(503, 'unavailable', 'Éditeur injoignable');
   }

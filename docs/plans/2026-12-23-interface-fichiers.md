@@ -103,7 +103,7 @@ Partage et liens publics (1.8, 1.9), recherche dans le contenu, couleurs de doss
 **Produit** : `GET /drive/search?q=&type=&cursor=&limit=` et `GET /drive/recent?limit=` (50 au plus) ; éléments `node` avec `path` (comme `getDriveNode`). `q` : 1 à 100 caractères, 8 mots au plus, tous présents dans le nom, comparés par `position()` et jamais par `like`. 60 recherches par minute et par utilisateur.
 
 - [ ] Tests : `imposition` trouve « Avis d'Imposition » ; `resume` trouve `résumé` en NFC et en NFD ; `2026 facture` trouve « Facture mars 2026 » ; `%` ne trouve que les noms qui le contiennent ; fichier sous un dossier à la corbeille absent, revenu après restauration ; Bob et Carol ne trouvent rien ; le texte cherché n'est pas dans les journaux ; récents par date décroissante, sans dossier.
-- [ ] Mesure : 50 000 éléments, 10 niveaux, réponse sous 300 ms ; sinon index `pg_trgm`, avec une décision.
+- [ ] Mesure : 50 000 éléments, 10 niveaux, réponse sous 300 ms ; sinon index `pg_trgm`, avec une décision. **Fait le 2026-12-23** : pas d'index ; chiffres dans `docs/securite/drive.md`.
 - [ ] Voir échouer, écrire, voir passer, commiter.
 
 ### Tâche 6 : Favoris
@@ -125,6 +125,8 @@ Partage et liens publics (1.8, 1.9), recherche dans le contenu, couleurs de doss
 
 - [ ] Tests : en-tête de tri avec `aria-sort` ; vue et tri retrouvés au retour ; recherche lancée 250 ms après la frappe, réponse ancienne ignorée, « Retour » revient au dossier, nombre de résultats annoncé ; `/` place le focus, sauf dans un champ ou si la préférence est coupée ; liste et grille offrent exactement les mêmes actions pour un fichier `clean`, `pending`, `infected` et `unscannable`.
 - [ ] Voir échouer, écrire, voir passer, commiter.
+
+> Précisé par la relecture de sécurité du 2026-12-23 : le texte cherché ne va pas dans l'adresse de la page (`?q=`), que Traefik journalise ; fragment ou état de navigation.
 
 ### Tâche 8 : Sélection
 

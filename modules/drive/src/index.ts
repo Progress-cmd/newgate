@@ -11,6 +11,7 @@ export {
   type DrivePage,
   type DriveUsage,
   type DriveVersion,
+  MAX_FAVORITES,
   MAX_OPEN_UPLOADS,
   MAX_TICKET_USES,
   PREVIEW_TICKET_MAX_USES,
@@ -48,8 +49,11 @@ export {
   type OfficeDiscovery,
   OfficeDiscoveryError,
 } from './infra/office/discovery.ts';
+export { FILE_TYPES, type FileType, fileTypeOf } from './domain/file-type.ts';
 export {
   DepthLimitError,
+  FavoriteLimitError,
+  ViewTimeoutError,
   FileInUseError,
   FileTooLargeError,
   MoveCycleError,

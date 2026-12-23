@@ -169,3 +169,19 @@ export class PreviewUnavailableError extends Error {
     this.reason = reason;
   }
 }
+
+/** Lecture d'une vue interrompue : elle dépassait la durée permise (D-102). */
+export class ViewTimeoutError extends Error {
+  constructor() {
+    super('Lecture trop longue');
+    this.name = 'ViewTimeoutError';
+  }
+}
+
+/** L'utilisateur a déjà le nombre maximal de favoris (D-102). */
+export class FavoriteLimitError extends Error {
+  constructor() {
+    super('Trop de favoris');
+    this.name = 'FavoriteLimitError';
+  }
+}
