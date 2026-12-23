@@ -19,10 +19,10 @@ export function displayName(user: AuthUser, me: Me | undefined): string {
   return me?.user.displayName ?? user.profile.name ?? user.profile.email ?? user.profile.sub;
 }
 
-/** Menu du compte : identité, organisation, langue, synchronisation et déconnexion. */
+/** Menu du compte : identité, organisation, langue, page du compte, synchronisation et déconnexion. */
 export function AccountMenu({ user, me }: { user: AuthUser; me: Me | undefined }) {
   const { t, i18n } = useTranslation();
-  const { auth } = useServices();
+  const { auth, config } = useServices();
   const navigate = useNavigate();
   const email = me?.user.email ?? user.profile.email;
   return (
@@ -57,6 +57,13 @@ export function AccountMenu({ user, me }: { user: AuthUser; me: Me | undefined }
           ))}
         </MenuRadioGroup>
         <MenuSeparator />
+        {/* Mot de passe, second facteur et appareils : page de Keycloak. Nouvel onglet, pour ne pas
+            interrompre un téléversement ni perdre les jetons, gardés en mémoire (D-38). */}
+        <MenuItem asChild>
+          <a href={`${config.oidcIssuer}/account/`} target="_blank" rel="noopener noreferrer">
+            {t('account.manage')}
+          </a>
+        </MenuItem>
         <MenuItem onSelect={() => void navigate({ to: '/sync' })}>{t('account.sync')}</MenuItem>
         <MenuItem onSelect={() => void auth.logout()}>{t('account.signOut')}</MenuItem>
       </MenuContent>
