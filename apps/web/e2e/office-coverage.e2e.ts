@@ -164,8 +164,9 @@ for (const kind of ['docx', 'xlsx'] as const) {
       await page.keyboard.press('Enter');
     }
     await page.keyboard.press('Control+s');
-    await page.waitForTimeout(5_000);
-    expect(await wouldAsk(page)).toBe(false);
+    // L'enregistrement prend parfois plus de 5 s sur une machine chargée : attendre sa preuve.
+    await page.waitForTimeout(2_000);
+    await expect.poll(() => wouldAsk(page), { intervals: [1_000], timeout: 15_000 }).toBe(false);
     await page.waitForTimeout(2_000);
     docker('pause', 'newgate-dev-caddy-1');
     try {
