@@ -31,7 +31,11 @@ export const AUTH_HOST = 'auth.newgate.localhost';
  * Chaque test échoue sur toute violation de CSP (console du navigateur ou événement
  * securitypolicyviolation) et sur toute erreur JavaScript non rattrapée de l'interface.
  */
-export const test = base.extend<{ guard: undefined; expectedViolations: RegExp[] }>({
+export const test = base.extend<{
+  /** Déjà posée sur `page` ; à poser sur tout autre onglet que le test ouvre lui-même. */
+  guard: (tab: Page) => Promise<void>;
+  expectedViolations: RegExp[];
+}>({
   // Une violation provoquée par le test lui-même (une tentative qui doit être bloquée) : il l'ajoute ici.
   // eslint-disable-next-line no-empty-pattern -- Playwright exige le motif, même vide.
   expectedViolations: async ({}, provide) => {
@@ -47,27 +51,30 @@ export const test = base.extend<{ guard: undefined; expectedViolations: RegExp[]
         browserName === 'firefox' &&
         (url.startsWith(OFFICE) || text.includes(` in ${OFFICE}`)) &&
         /style-src/i.test(text);
-      await page.addInitScript(() => {
-        document.addEventListener('securitypolicyviolation', (event) => {
-          console.error(
-            // L'adresse de la page dit d'où vient la violation : la console ne le dit pas toujours.
-            `Content Security Policy violation: ${event.violatedDirective} ${event.blockedURI} in ${event.documentURI}`,
-          );
+      const attach = async (tab: Page) => {
+        await tab.addInitScript(() => {
+          document.addEventListener('securitypolicyviolation', (event) => {
+            console.error(
+              // L'adresse de la page dit d'où vient la violation : la console ne le dit pas toujours.
+              `Content Security Policy violation: ${event.violatedDirective} ${event.blockedURI} in ${event.documentURI}`,
+            );
+          });
         });
-      });
-      page.on('console', (message) => {
-        const text = message.text();
-        if (!/content.security.policy/i.test(text)) return;
-        if (excused(message.location().url, text)) return;
-        if (expectedViolations.some((expected) => expected.test(text))) return;
-        problems.push(text);
-      });
-      page.on('pageerror', (error) => {
-        // WebKit remonte comme erreur de page le refus du bac à sable (navigation de l'onglet tentée).
-        if (expectedViolations.some((expected) => expected.test(error.message))) return;
-        problems.push(`pageerror: ${error.message}`);
-      });
-      await use(undefined);
+        tab.on('console', (message) => {
+          const text = message.text();
+          if (!/content.security.policy/i.test(text)) return;
+          if (excused(message.location().url, text)) return;
+          if (expectedViolations.some((expected) => expected.test(text))) return;
+          problems.push(text);
+        });
+        tab.on('pageerror', (error) => {
+          // WebKit remonte comme erreur de page le refus du bac à sable (navigation de l'onglet tentée).
+          if (expectedViolations.some((expected) => expected.test(error.message))) return;
+          problems.push(`pageerror: ${error.message}`);
+        });
+      };
+      await attach(page);
+      await use(attach);
       expect(problems).toEqual([]);
     },
     { auto: true },

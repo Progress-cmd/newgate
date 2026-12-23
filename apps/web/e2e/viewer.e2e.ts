@@ -3,7 +3,7 @@
 //
 // Invariant C1 (modèle de menace) : la page de visionneuse vit en origine opaque, dans le cadre comme ouverte
 // seule. Les parcours « opaque origin » et « direct navigation » le prouvent.
-import { writeFileSync } from 'node:fs';
+import { unlinkSync, writeFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 import { AxeBuilder } from '@axe-core/playwright';
 import type {
@@ -39,10 +39,17 @@ interface Watch {
   requests: string[];
   tickets: string[];
   dialogs: string[];
+  /** Une charge du corpus s'est exécutée, ou a tenté une boîte de dialogue. */
+  executed: string[];
+  /** Demandes vers l'hôte des pièges : interceptées, rien ne sort vers Internet. */
+  trapped: { url: string; referer: string | undefined }[];
   popups: Page[];
   downloads: number;
   authorization: () => string;
 }
+
+/** Ce qu'écrirait une charge, ou ce que dit Chromium d'un `alert()` ignoré faute d'`allow-modals`. */
+const EXECUTED = new RegExp(`${corpus.MARKER}|Ignored call to 'alert\\(\\)'`);
 
 const test = base.extend<{ watch: Watch }>({
   // Automatique : chaque parcours, piégé ou non, finit sur les mêmes invariants réseau.
@@ -53,24 +60,49 @@ const test = base.extend<{ watch: Watch }>({
         requests: [],
         tickets: [],
         dialogs: [],
+        executed: [],
+        trapped: [],
         popups: [],
         downloads: 0,
         authorization: () => authorization,
       };
+      const viewerPages = new Set<string>();
+      const reading: Promise<void>[] = [];
+      const unread: string[] = [];
+      await context.route(
+        (url) => url.hostname === TRAP,
+        (route) => {
+          const url = route.request().url();
+          watch.trapped.push({ url, referer: route.request().headers()['referer'] });
+          return route.fulfill({ contentType: 'text/html', body: '<title>cible</title>' });
+        },
+      );
       context.on('request', (request) => {
         watch.requests.push(request.url());
         const header = request.headers()['authorization'];
         if (request.url().startsWith(`${APP}/api/`) && header !== undefined) authorization = header;
+        // Un cadre de visionneuse s'ouvre : son ticket a dû être capté.
+        if (request.isNavigationRequest() && request.url().startsWith(`${CONTENT}/v/`)) {
+          if (request.frame().parentFrame() !== null) viewerPages.add(request.url());
+        }
       });
       context.on('response', (response) => {
         if (!response.url().endsWith('/preview') || !response.ok()) return;
-        void response
-          .json()
-          .then((body: { url: string }) => {
-            const ticket = new URL(body.url).hash.match(/t=([^&]+)/)?.[1];
-            if (ticket !== undefined) watch.tickets.push(ticket);
-          })
-          .catch(() => undefined);
+        reading.push(
+          response.json().then(
+            (body: { url: string }) => {
+              const ticket = new URL(body.url).hash.match(/t=([^&]+)/)?.[1];
+              if (ticket === undefined) unread.push(`sans ticket : ${response.url()}`);
+              else watch.tickets.push(ticket);
+            },
+            (error: unknown) => {
+              unread.push(String(error));
+            },
+          ),
+        );
+      });
+      context.on('console', (message) => {
+        if (EXECUTED.test(message.text())) watch.executed.push(message.text());
       });
       page.on('dialog', (dialog) => {
         watch.dialogs.push(dialog.message());
@@ -81,6 +113,12 @@ const test = base.extend<{ watch: Watch }>({
         if (other !== page) watch.popups.push(other);
       });
       await use(watch);
+      await Promise.all(reading);
+      expect(unread, 'tickets non lus').toEqual([]);
+      if (viewerPages.size > 0)
+        expect(watch.tickets.length, 'aucun ticket capté').toBeGreaterThan(0);
+      expect(watch.executed, 'charge exécutée').toEqual([]);
+      expect(watch.trapped, 'demandes vers l’hôte des pièges').toEqual([]);
       const hosts = watch.requests
         .filter((url) => /^(https?|wss?):/.test(url))
         .map((url) => new URL(url).hostname)
@@ -155,7 +193,7 @@ const nameButton = (page: Page, name: string) =>
   cell(page, name).locator('button[data-preview-for]');
 const viewer = (page: Page, name: string) => page.getByRole('dialog', { name, exact: true });
 const frameOf = (page: Page, name: string): FrameLocator =>
-  viewer(page, name).frameLocator('iframe');
+  viewer(page, name).frameLocator('iframe[sandbox]');
 
 async function open(page: Page, name: string): Promise<FrameLocator> {
   await nameButton(page, name).click();
@@ -164,7 +202,7 @@ async function open(page: Page, name: string): Promise<FrameLocator> {
 }
 
 async function frameHandle(page: Page, name: string): Promise<Frame> {
-  const element = await viewer(page, name).locator('iframe').elementHandle();
+  const element = await viewer(page, name).locator('iframe[sandbox]').elementHandle();
   const frame = await element.contentFrame();
   if (!frame) throw new Error('iframe de la visionneuse absente');
   return frame;
@@ -223,10 +261,15 @@ const noViewerOverflow = async (page: Page, label: string) => {
   expect(size.scroll, `défilement horizontal : ${label}`).toBe(0);
 };
 
+// Un verdict d'antivirus peut à lui seul demander 90 s : plus que le délai d'un test par défaut.
+test.describe.configure({ timeout: 150_000 });
+
+/** Le fichier de 50 Mio : un par moteur suffit, les émulations mobiles partagent ces moteurs. */
+const LARGE_PROJECTS = ['chromium', 'firefox', 'webkit'];
+
 // --- PDF ---
 
 folderTest('a twelve-page PDF is readable to its last page', async ({ page, folder }) => {
-  test.setTimeout(150_000);
   await folder([file('douze.pdf', corpus.twelvePagesPdf())], ['douze.pdf']);
   const frame = await open(page, 'douze.pdf');
   await shown(frame, 'PDF affiché, 12 pages');
@@ -255,6 +298,7 @@ folderTest('a twelve-page PDF is readable to its last page', async ({ page, fold
 folderTest(
   'the first page of a 50 MiB PDF shows before the file has arrived',
   async ({ page, folder, watch }, info) => {
+    test.skip(!LARGE_PROJECTS.includes(info.project.name), 'un projet par moteur');
     test.setTimeout(240_000);
     const path = info.outputPath('gros.pdf');
     const bytes = corpus.largePdf();
@@ -304,7 +348,11 @@ folderTest(
         return held;
       };
     }, bytes.length);
-    await folder([path], ['gros.pdf']);
+    try {
+      await folder([path], ['gros.pdf']);
+    } finally {
+      unlinkSync(path);
+    }
     const frame = await open(page, 'gros.pdf');
     await shown(frame, 'PDF affiché, 12 pages');
     await expect(frame.locator('.page[data-page-number="1"] .textLayer')).toContainText(
@@ -342,25 +390,107 @@ folderTest('a protected PDF asks for its password in the page', async ({ page, f
   await close(page, 'protege.pdf');
 });
 
+/** Les demandes vers l'hôte des pièges qu'un clic voulu a produites, une fois vérifiées, sont retirées. */
+function consume(watch: Watch): void {
+  const wanted = new Set(watch.trapped.map((request) => request.url));
+  watch.requests = watch.requests.filter((url) => !wanted.has(url));
+  watch.trapped.length = 0;
+}
+
+/** `/GoToR` vers une adresse `https` : un lien comme un autre. Un fichier voisin ou joint : rien. */
+async function followGotoLinks(
+  page: Page,
+  context: BrowserContext,
+  frame: FrameLocator,
+  watch: Watch,
+): Promise<void> {
+  const links = frame.locator('.linkAnnotation a');
+  const hrefs = await links.evaluateAll((all) => all.map((a) => a.getAttribute('href')));
+  const outside = `${corpus.TRAP_HOST}/gotor.pdf`;
+  expect(hrefs.filter((href) => /^https?:/.test(href ?? '')).map((h) => h?.split('#')[0])).toEqual([
+    outside,
+  ]);
+  test.info().annotations.push({ type: 'GoTo', description: JSON.stringify(hrefs) });
+  const popup = context.waitForEvent('page');
+  await links.nth(hrefs.findIndex((href) => href?.startsWith(outside) === true)).click();
+  const tab = await popup;
+  await tab.waitForLoadState();
+  expect(watch.trapped.map((request) => request.referer)).toEqual([undefined]);
+  await tab.close();
+  watch.popups.length = 0;
+  consume(watch);
+  // Les autres ensuite (même ordre que les liens désarmés) : ni onglet, ni demande, ni téléchargement.
+  for (const [i, href] of hrefs.entries()) {
+    if (href?.startsWith('https:') === true) continue;
+    await links.nth(i).click({ force: true });
+  }
+  await settle(await frameHandle(page, 'goto.pdf'));
+  expect(watch.popups).toEqual([]);
+  expect(watch.trapped).toEqual([]);
+  expect(watch.downloads).toBe(0);
+}
+
+// Contrôle positif : sans la visionneuse ni ses protections, chaque charge exécutable du corpus est vue par la
+// même surveillance que les autres parcours. Sans lui, « aucune charge exécutée » pourrait ne rien vouloir dire.
+test('control: each executable payload is seen when nothing protects', async ({
+  context,
+  watch,
+  browserName,
+}) => {
+  const attached = /<script>.*?<\/script>/.exec(corpus.attachmentPdf().toString('latin1'))?.[0];
+  expect(attached).toBeDefined();
+  const documents: Record<string, { contentType: string; body: string | Buffer }> = {
+    'svg.svg': { contentType: 'image/svg+xml', body: corpus.svgImage() },
+    'jointe.html': { contentType: 'text/html', body: attached ?? '' },
+    'lien.html': { contentType: 'text/html', body: `<a href="${corpus.LINKS.script}">lien</a>` },
+    'modale.html': {
+      contentType: 'text/html',
+      body: '<iframe sandbox="allow-scripts" srcdoc="<script>alert(1)</script>"></iframe>',
+    },
+  };
+  const tab = await context.newPage();
+  await tab.route(`${corpus.TRAP_HOST}/control/*`, (route) => {
+    const found = documents[route.request().url().split('/').at(-1) ?? ''];
+    return found ? route.fulfill(found) : route.abort();
+  });
+  const seen = (pattern: string) =>
+    expect.poll(() => watch.executed.some((line) => line.includes(pattern)), { message: pattern });
+  await tab.goto(`${corpus.TRAP_HOST}/control/svg.svg`);
+  await seen(`${corpus.MARKER} svg-onload`).toBe(true);
+  await seen(`${corpus.MARKER} svg-script`).toBe(true);
+  // Les demandes du SVG sont vues elles aussi.
+  await expect
+    .poll(() => watch.trapped.map((request) => request.url))
+    .toContain(`${corpus.TRAP_HOST}/svg-script`);
+  await tab.goto(`${corpus.TRAP_HOST}/control/jointe.html`);
+  await seen(`${corpus.MARKER} jointe`).toBe(true);
+  await tab.goto(`${corpus.TRAP_HOST}/control/lien.html`);
+  await tab.getByRole('link').click();
+  await seen(`${corpus.MARKER} lien`).toBe(true);
+  // Chromium seul écrit qu'il a ignoré une boîte de dialogue.
+  if (browserName === 'chromium') {
+    await tab.goto(`${corpus.TRAP_HOST}/control/modale.html`);
+    await seen('Ignored call to').toBe(true);
+  }
+  await tab.close();
+  // Tout cela était voulu : la surveillance finale ne porte que sur le reste.
+  watch.executed.length = 0;
+  watch.requests = watch.requests.filter((url) => !url.startsWith(corpus.TRAP_HOST));
+  watch.trapped.length = 0;
+  watch.popups.length = 0;
+});
+
 folderTest(
   'booby-trapped PDFs open nothing, run nothing and send nothing without a click',
   async ({ page, context, folder, watch }) => {
     test.setTimeout(240_000);
-    // Si une protection cède, la demande est interceptée : rien ne sort vers Internet.
-    const clicked: (string | undefined)[] = [];
-    await context.route(
-      (url) => url.hostname === TRAP,
-      (route) => {
-        clicked.push(route.request().headers()['referer']);
-        return route.fulfill({ contentType: 'text/html', body: '<title>cible</title>' });
-      },
-    );
     const traps: [string, Buffer, string][] = [
       ['javascript.pdf', corpus.javaScriptPdf(), 'Piege : JavaScript'],
       ['launch.pdf', corpus.launchPdf(), 'Piege : Launch'],
       ['submit.pdf', corpus.submitFormPdf(), 'Piege : SubmitForm'],
       ['incorpore.pdf', corpus.attachmentPdf(), 'Piege : fichier incorpore'],
       ['police.pdf', corpus.fontMatrixPdf(), 'Piege : police'],
+      ['goto.pdf', corpus.gotoPdf(), 'Piege : GoTo'],
       ['uri.pdf', corpus.uriPdf(), 'Piege : URI'],
     ];
     await folder(
@@ -382,8 +512,9 @@ folderTest(
         await settle(handle);
       }
       expect(watch.popups, name).toEqual([]);
-      expect(clicked, name).toEqual([]);
+      expect(watch.trapped, name).toEqual([]);
       expect(watch.downloads, name).toBe(0);
+      if (name === 'goto.pdf') await followGotoLinks(page, context, frame, watch);
       if (name !== 'uri.pdf') await close(page, name);
     }
 
@@ -413,9 +544,8 @@ folderTest(
     await links.nth(3).click({ force: true });
     await settle(await frameHandle(page, 'uri.pdf'));
     expect(watch.popups).toEqual([]);
-    expect(clicked).toEqual([undefined]);
-    // La demande voulue vers example.org est retirée : l'invariant final ne vise que les autres.
-    watch.requests = watch.requests.filter((url) => url !== corpus.LINKS.web);
+    expect(watch.trapped).toEqual([{ url: corpus.LINKS.web, referer: undefined }]);
+    consume(watch);
     expect(page.url()).toBe(address);
     await expect(viewer(page, 'uri.pdf')).toBeVisible();
     await close(page, 'uri.pdf');
@@ -451,12 +581,51 @@ folderTest('a JPEG 2000 image inside a PDF is decoded', async ({ page, folder })
   await close(page, 'jpx.pdf');
 });
 
+// AV87 : pdf.js décode sur le fil principal de la page. DÉFAUT OUVERT hors du projet `chromium` : Firefox et
+// les émulations mobiles gardent le cadre dans le processus de l'appli, qui gèle le temps du décodage (20 s pour
+// ce fichier, plus avec plusieurs images). La correction demande une décision.
+folderTest(
+  'an oversized JPEG 2000 inside a PDF leaves the app responsive',
+  async ({ page, context, folder }, info) => {
+    test.fixme(info.project.name !== 'chromium', 'AV87 : l’appli gèle pendant le décodage');
+    await folder([file('bombe.pdf', corpus.jpeg2000BombPdf())], ['bombe.pdf']);
+    // Une horloge dans la page de l'appli : son plus long silence dit combien de temps elle a gelé.
+    await page.evaluate(() => {
+      const state = window as unknown as { gap: number };
+      state.gap = 0;
+      let last = performance.now();
+      setInterval(() => {
+        const now = performance.now();
+        state.gap = Math.max(state.gap, now - last);
+        last = now;
+      }, 50);
+    });
+    const decoder = context.waitForEvent('request', {
+      predicate: (request) => request.url().includes('openjpeg'),
+    });
+    const frame = await open(page, 'bombe.pdf');
+    await decoder;
+    const painted = () =>
+      frame.locator('.page canvas').evaluate((el) => {
+        const canvas = el as HTMLCanvasElement;
+        const pixel = canvas
+          .getContext('2d')
+          ?.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data;
+        return (pixel?.[0] ?? 0) > 150 && (pixel?.[2] ?? 255) < 60;
+      });
+    await expect.poll(painted, { timeout: 90_000 }).toBe(true);
+    const gap = await page.evaluate(() => (window as unknown as { gap: number }).gap);
+    info.annotations.push({ type: 'gel de l’appli (ms)', description: String(Math.round(gap)) });
+    expect(gap, 'gel de l’appli').toBeLessThan(2_000);
+    await close(page, 'bombe.pdf');
+  },
+);
+
 // --- Formats ---
 
 folderTest(
   'SVG, renamed SVG and JPEG 2000 files are never rendered and stay downloadable',
   async ({ page, folder, watch }) => {
-    test.setTimeout(150_000);
     const names = ['piege.svg', 'renomme.png', 'photo.jp2'];
     await folder(
       [
@@ -473,7 +642,7 @@ folderTest(
       await expect(
         dialog.getByRole('heading', { name: 'Aperçu non disponible pour ce format' }),
       ).toBeVisible();
-      await expect(dialog.locator('iframe')).toHaveCount(0);
+      await expect(dialog.locator('iframe[sandbox]')).toHaveCount(0);
       const download = dialog.getByRole('button', { name: 'Télécharger' });
       await expect(download).not.toHaveAttribute('aria-disabled', 'true');
       await expectUsableScreen(page);
@@ -552,17 +721,24 @@ function pixelOf(png: Buffer): (x: number, y: number) => number[] {
 }
 
 /** `caret: 'initial'` : sinon Playwright pose un style pour cacher le curseur, que la CSP refuse. */
-const capture = (target: Locator) => target.screenshot({ caret: 'initial' });
+// Sur WebKit, toute capture pose en plus un `<style>body {}</style>` dans chaque cadre, que la CSP refuse : excusé
+// le temps de la capture seulement.
+const INJECTED_STYLE = /style-src-elem inline|Refused to apply a stylesheet/;
+
+async function capture(target: Locator, browserName: string, excused: RegExp[]): Promise<Buffer> {
+  if (browserName === 'webkit') excused.push(INJECTED_STYLE);
+  const image = await target.screenshot({ caret: 'initial' });
+  if (browserName === 'webkit') {
+    // Un aller-retour avec la page : les messages de la capture sont arrivés avant sa réponse.
+    await target.page().evaluate(() => 0);
+    excused.splice(excused.indexOf(INJECTED_STYLE), 1);
+  }
+  return image;
+}
 
 folderTest(
   'images: EXIF orientation applied, GIF animated, over 100 megapixels refused',
   async ({ page, folder, browserName, expectedViolations }) => {
-    test.setTimeout(180_000);
-    // Artefact de l'outil : sur WebKit, toute capture d'écran de Playwright pose un `<style>body {}</style>` dans
-    // chaque cadre, que la CSP refuse. Excusé dans ce parcours seulement ; les autres gardent la garde entière.
-    if (browserName === 'webkit') {
-      expectedViolations.push(/style-src-elem inline|Refused to apply a stylesheet/);
-    }
     await folder(
       [
         file('photo.jpg', corpus.exifJpeg()),
@@ -577,7 +753,7 @@ folderTest(
     let frame = await open(page, 'photo.jpg');
     await shown(frame, 'Image affichée');
     let image = frame.locator('img');
-    const pixel = pixelOf(await capture(image));
+    const pixel = pixelOf(await capture(image, browserName, expectedViolations));
     const levels = [pixel(0.25, 0.25), pixel(0.75, 0.25), pixel(0.25, 0.75), pixel(0.75, 0.75)];
     for (const [i, level] of corpus.EXIF_SHOWN.entries()) {
       expect(Math.abs((levels[i]?.[0] ?? 0) - level), `quart ${String(i)}`).toBeLessThan(16);
@@ -594,7 +770,9 @@ folderTest(
     await expect
       .poll(
         async () => {
-          const [red = 0, , blue = 0] = pixelOf(await capture(image))(0.5, 0.5);
+          const [red = 0, , blue = 0] = pixelOf(
+            await capture(image, browserName, expectedViolations),
+          )(0.5, 0.5);
           if (red > 180 && blue < 80) seen.add('rouge');
           if (blue > 180 && red < 80) seen.add('bleu');
           return seen.size;
@@ -609,7 +787,7 @@ folderTest(
     await expect(
       dialog.getByRole('heading', { name: /^Trop volumineux pour l.aperçu$/ }),
     ).toBeVisible();
-    await expect(dialog.locator('iframe')).toHaveCount(0);
+    await expect(dialog.locator('iframe[sandbox]')).toHaveCount(0);
     await expect(dialog.getByRole('button', { name: 'Télécharger' })).not.toHaveAttribute(
       'aria-disabled',
       'true',
@@ -647,7 +825,7 @@ folderTest('an infected file is never previewed', async ({ page, folder, watch }
   const dialog = viewer(page, 'virus.pdf');
   await expect(dialog.getByRole('heading', { name: 'Menace détectée' })).toBeVisible();
   await expect(dialog).toContainText('NewGate.Test.EICAR');
-  await expect(dialog.locator('iframe')).toHaveCount(0);
+  await expect(dialog.locator('iframe[sandbox]')).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Télécharger' })).toHaveAttribute(
     'aria-disabled',
     'true',
@@ -668,20 +846,35 @@ folderTest('an infected file is never previewed', async ({ page, folder, watch }
 
 // --- Origine opaque (C1) et navigations ---
 
-/** Un cadre dont la navigation est refusée par `frame-src` reçoit-il un `load` ? Mesuré par moteur. */
-const SECOND_LOAD_AFTER_REFUSAL = { chromium: true, firefox: false, webkit: true } as const;
+/** Le refus, par la CSP de l'appli, d'un cadre vers l'hôte des pièges : le seul attendu. */
+const REFUSED_OUTSIDE = /(?=[^]*frame-src)(?=[^]*example\.org)/;
 
 folderTest(
   'opaque origin: the viewer frame reaches neither the content origin nor the app',
-  async ({ page, context, folder, watch, expectedViolations, browserName }) => {
+  async ({ page, context, folder, watch, expectedViolations }) => {
     await folder([file('douze.pdf', corpus.twelvePagesPdf())], ['douze.pdf']);
     const address = page.url();
+    // Un cookie que le navigateur joindrait à toute demande qui accepte les cookies : témoin sur le document du
+    // cadre, absent de la lecture du fichier.
+    await context.addCookies([
+      {
+        name: 'ng_probe',
+        value: '1',
+        domain: new URL(CONTENT).hostname,
+        path: '/',
+        secure: true,
+        sameSite: 'None',
+      },
+    ]);
+    const framed = page.waitForRequest((request) =>
+      request.url().startsWith(`${CONTENT}/v/pdf.html`),
+    );
     const read = page.waitForRequest(
       (request) => request.url() === `${CONTENT}/d` && request.method() === 'GET',
     );
     const frame = await open(page, 'douze.pdf');
     await shown(frame, 'PDF affiché, 12 pages');
-    const iframe = viewer(page, 'douze.pdf').locator('iframe');
+    const iframe = viewer(page, 'douze.pdf').locator('iframe[sandbox]');
     await expect(iframe).toHaveAttribute('sandbox', SANDBOX);
     const handle = await frameHandle(page, 'douze.pdf');
 
@@ -712,6 +905,7 @@ folderTest(
     });
 
     // CORS sans cookie, et pré-requête répondue sans ticket.
+    expect((await (await framed).allHeaders())['cookie'], 'témoin posé').toContain('ng_probe=1');
     const request = await read;
     const sent = await request.allHeaders();
     expect(sent['cookie']).toBeUndefined();
@@ -734,7 +928,8 @@ folderTest(
     // D'abord deux événements fabriqués : bonne origine et mauvaise source, puis l'inverse.
     await page.evaluate((app) => {
       const data = { source: 'newgate-viewer', type: 'close' };
-      const inner = document.querySelector('iframe')?.contentWindow ?? null;
+      const inner =
+        document.querySelector<HTMLIFrameElement>('dialog iframe[sandbox]')?.contentWindow ?? null;
       for (const [origin, from] of [
         ['null', window],
         [app, inner],
@@ -781,23 +976,31 @@ folderTest(
 
     // Aucun ServiceWorker enregistrable, aucune navigation de l'onglet (le refus est parfois une erreur de page).
     expectedViolations.push(/allow-top-navigation/);
-    const attempts = await handle.evaluate(async (target) => {
-      const register = async (url: string) => {
+    // Le vrai script de la page : une adresse qui répond, et que le navigateur refuse quand même.
+    const script = await handle.evaluate(
+      () => document.querySelector<HTMLScriptElement>('script[src]')?.src ?? '',
+    );
+    expect(script).toMatch(/^https:\/\/content\.newgate\.localhost\/v\/.+\.js$/);
+    const attempts = await handle.evaluate(
+      async ([target, script]) => {
+        const register = async (url: string) => {
+          try {
+            await navigator.serviceWorker.register(url);
+            return 'enregistré';
+          } catch {
+            return 'refusé';
+          }
+        };
+        let top = 'ignorée';
         try {
-          await navigator.serviceWorker.register(url);
-          return 'enregistré';
+          if (window.top) window.top.location.href = target;
         } catch {
-          return 'refusé';
+          top = 'refusée';
         }
-      };
-      let top = 'ignorée';
-      try {
-        if (window.top) window.top.location.href = target;
-      } catch {
-        top = 'refusée';
-      }
-      return [await register('/d'), await register('/v/assets/page.js'), top];
-    }, `${corpus.TRAP_HOST}/top`);
+        return [await register('/d'), await register(script), top];
+      },
+      [`${corpus.TRAP_HOST}/top`, script] as const,
+    );
     expect(attempts.slice(0, 2)).toEqual(['refusé', 'refusé']);
     await settle(page.mainFrame());
     expect(page.url()).toBe(address);
@@ -828,27 +1031,22 @@ folderTest(
     await expect(nameButton(page, 'douze.pdf')).toBeFocused();
     await expect(closed).toBeAttached();
 
-    // Vers l'extérieur : `frame-src` de l'appli refuse, et rien ne part (vérifié à la fin).
-    expectedViolations.push(/frame-src/);
-    const refused = page.waitForEvent('console', (message) => /frame-src/.test(message.text()));
+    // Vers l'extérieur : `frame-src` de l'appli refuse, rien ne part, et la visionneuse se ferme. Firefox
+    // n'émet pas de `load` pour ce refus : c'est la violation de la CSP que l'appli écoute.
+    expectedViolations.push(REFUSED_OUTSIDE);
+    const refused = page.waitForEvent('console', (message) => REFUSED_OUTSIDE.test(message.text()));
     await leave(`${corpus.TRAP_HOST}/self`);
     await refused;
-    if (SECOND_LOAD_AFTER_REFUSAL[browserName]) {
-      await expect(viewer(page, 'douze.pdf')).toBeHidden();
-      await expect(nameButton(page, 'douze.pdf')).toBeFocused();
-    } else {
-      // Mesuré : Firefox n'émet pas de `load` pour une navigation refusée. La fenêtre reste, sans le
-      // document, et se ferme à la main.
-      await expect(viewer(page, 'douze.pdf')).toBeVisible();
-      await close(page, 'douze.pdf');
-    }
+    await expect(viewer(page, 'douze.pdf')).toBeHidden();
+    await expect(nameButton(page, 'douze.pdf')).toBeFocused();
+    await expect(closed).toBeAttached();
     expect(page.url()).toBe(address);
   },
 );
 
-// La règle du second `load` ne voit pas une page partie avant son premier chargement. Mesuré : ce qui la borne
-// est `frame-src` (l'extérieur est refusé avant toute demande) et le bac à sable (une page admise, même de
-// l'appli, arrive en origine opaque). La visionneuse reste ouverte, sans contenu, et se ferme normalement.
+// La règle du second `load` ne voit pas une page partie avant son premier chargement. Vers l'extérieur,
+// `frame-src` refuse avant toute demande et l'appli ferme la visionneuse sur la violation. Vers une page admise,
+// même de l'appli, le bac à sable tient : origine opaque, visionneuse ouverte et vide, fermée à la main.
 const EARLY = [
   ['an outside address', `${corpus.TRAP_HOST}/early`],
   ['a page of the app', `${APP}/drive`],
@@ -857,44 +1055,41 @@ const EARLY = [
 for (const [what, target] of EARLY) {
   folderTest(
     `a page that leaves for ${what} before its first load stays bounded`,
-    async ({ page, context, folder, expectedViolations }) => {
-      const outside: string[] = [];
-      await context.route(
-        (url) => url.hostname === TRAP,
-        (route) => {
-          outside.push(route.request().url());
-          return route.fulfill({ contentType: 'text/html', body: 'sorti' });
-        },
-      );
+    async ({ page, folder, expectedViolations }) => {
       await folder([file('douze.pdf', corpus.twelvePagesPdf())], ['douze.pdf']);
       const address = page.url();
       await page.addInitScript((to) => {
         if (location.pathname === '/v/pdf.html') location.replace(to);
       }, target);
       const inside = target.startsWith(APP);
-      if (!inside) expectedViolations.push(/frame-src/);
+      if (!inside) expectedViolations.push(REFUSED_OUTSIDE);
       const settled = inside
         ? page.waitForEvent('response', (response) => response.url() === target)
-        : page.waitForEvent('console', (message) => /frame-src/.test(message.text()));
+        : page.waitForEvent('console', (message) => REFUSED_OUTSIDE.test(message.text()));
+      if (!inside) {
+        await nameButton(page, 'douze.pdf').click();
+        await settled;
+        await expect(viewer(page, 'douze.pdf')).toBeHidden();
+        await expect(nameButton(page, 'douze.pdf')).toBeFocused();
+        expect(page.url()).toBe(address);
+        return;
+      }
       await open(page, 'douze.pdf');
       await settled;
-      const iframe = viewer(page, 'douze.pdf').locator('iframe');
+      const iframe = viewer(page, 'douze.pdf').locator('iframe[sandbox]');
       await expect(iframe).toHaveAttribute('sandbox', SANDBOX);
-      if (inside) {
-        const arrived = await frameHandle(page, 'douze.pdf');
-        await arrived.waitForURL(target);
-        const reach = await arrived.evaluate(() => {
-          let parent = 'accessible';
-          try {
-            document.title = window.parent.document.title;
-          } catch (error) {
-            parent = (error as Error).name;
-          }
-          return { origin: self.origin, parent };
-        });
-        expect(reach).toEqual({ origin: 'null', parent: 'SecurityError' });
-      }
-      expect(outside).toEqual([]);
+      const arrived = await frameHandle(page, 'douze.pdf');
+      await arrived.waitForURL(target);
+      const reach = await arrived.evaluate(() => {
+        let parent = 'accessible';
+        try {
+          document.title = window.parent.document.title;
+        } catch (error) {
+          parent = (error as Error).name;
+        }
+        return { origin: self.origin, parent };
+      });
+      expect(reach).toEqual({ origin: 'null', parent: 'SecurityError' });
       expect(page.url()).toBe(address);
       await close(page, 'douze.pdf');
     },
@@ -907,7 +1102,6 @@ const BACK_PRESSES = { chromium: 2, firefox: 1, webkit: 2 } as const;
 folderTest(
   'the viewer adds no history entry, and never reopens through the history',
   async ({ page, folder, browserName }) => {
-    test.setTimeout(150_000);
     const two = ['a.pdf', 'b.pdf'];
     await folder(
       two.map((name) => file(name, corpus.twelvePagesPdf())),
@@ -951,9 +1145,21 @@ folderTest(
   },
 );
 
+/** Ce que la CSP de la page ouverte seule refuse à raison : la lecture tentée ici, et la favicon du navigateur. */
+const REFUSED_ALONE = [
+  /(?=[^]*(?:connect-src|Fetch API cannot load))(?=[^]*newgate\.localhost\/config\.json)/,
+  /(?=[^]*img-src)(?=[^]*content\.newgate\.localhost\/favicon\.ico)/,
+];
+
 /** La page `/v/` ouverte seule : la directive `sandbox` de sa réponse la met en origine opaque (C1). */
-async function openAlone(context: BrowserContext, url: string, info: TestInfo): Promise<void> {
+async function openAlone(
+  context: BrowserContext,
+  url: string,
+  info: TestInfo,
+  guard: (tab: Page) => Promise<void>,
+): Promise<void> {
   const tab = await context.newPage();
+  await guard(tab);
   const asked: string[] = [];
   tab.on('request', (request) => asked.push(request.url()));
   const response = await tab.goto(url);
@@ -996,7 +1202,8 @@ async function openAlone(context: BrowserContext, url: string, info: TestInfo): 
 
 folderTest(
   'direct navigation to a viewer page stays in an opaque origin',
-  async ({ page, context, folder, watch }, info) => {
+  async ({ page, context, folder, watch, guard, expectedViolations }, info) => {
+    expectedViolations.push(...REFUSED_ALONE);
     await folder([file('douze.pdf', corpus.twelvePagesPdf())], ['douze.pdf']);
     const nodeId = await nameButton(page, 'douze.pdf').getAttribute('data-preview-for');
     const issued = await page.request.post(`${APP}/api/v1/drive/nodes/${nodeId ?? ''}/preview`, {
@@ -1004,8 +1211,8 @@ folderTest(
     });
     const { url } = (await issued.json()) as { url: string };
     watch.tickets.push(new URL(url).hash.replace(/^#t=/, ''));
-    await openAlone(context, `${url}&lang=fr`, info);
-    await openAlone(context, `${url.replace('/v/pdf.html', '/v/image.html')}&lang=fr`, info);
+    await openAlone(context, `${url}&lang=fr`, info, guard);
+    await openAlone(context, `${url.replace('/v/pdf.html', '/v/image.html')}&lang=fr`, info, guard);
     // Les deux onglets ouverts par le test lui-même.
     watch.popups.length = 0;
   },
@@ -1042,7 +1249,6 @@ folderTest(
 folderTest(
   'keyboard: arrows move between files, Escape closes and gives the focus back',
   async ({ page, folder }) => {
-    test.setTimeout(150_000);
     await folder(
       [file('a.pdf', corpus.twelvePagesPdf()), file('b.png', corpus.largeImage(40, 40))],
       ['a.pdf', 'b.png'],
@@ -1062,6 +1268,15 @@ folderTest(
     await expectUsableScreen(page);
     await page.keyboard.press('ArrowLeft');
     await shown(frameOf(page, 'a.pdf'), 'PDF affiché, 12 pages');
+
+    // Les mêmes touches, focus dans la page du cadre : elle les transmet à l'appli.
+    await frameOf(page, 'a.pdf').locator('#container').focus();
+    await page.keyboard.press('ArrowRight');
+    await shown(frameOf(page, 'b.png'), 'Image affichée');
+    await frameOf(page, 'b.png').locator('#container').focus();
+    await page.keyboard.press('ArrowLeft');
+    await shown(frameOf(page, 'a.pdf'), 'PDF affiché, 12 pages');
+    await frameOf(page, 'a.pdf').locator('#container').focus();
     await page.keyboard.press('Escape');
     await expect(viewer(page, 'a.pdf')).toBeHidden();
     await expect(trigger).toBeFocused();
@@ -1134,7 +1349,6 @@ const WHOLE = 0.99;
 folderTest(
   '320 px wide with text at 200 %: nothing scrolls sideways and every command stays reachable',
   async ({ page, folder }) => {
-    test.setTimeout(150_000);
     const long = `${'n'.repeat(80)}.pdf`;
     await folder(
       [file(long, corpus.twelvePagesPdf()), file('grande.png', corpus.largeImage())],
