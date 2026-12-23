@@ -273,7 +273,7 @@ services:
   web:
     image: ghcr.io/example/newgate-web:sha-0123456789abcdef0123456789abcdef01234567@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  # figé le 2026-12-23, cosign vérifié
     container_name: newgate-web
-    mem_limit: 64m
+    mem_limit: 128m
     pids_limit: 100
     security_opt:
       - no-new-privileges:true

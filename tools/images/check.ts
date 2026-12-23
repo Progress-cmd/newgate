@@ -11,6 +11,7 @@ import {
   type CheckResult,
   checkConfigErrorExit,
   checkMissingAsset,
+  checkCompressed,
   checkForbiddenPaths,
   checkNoEnterpriseCode,
   checkSpamRules,
@@ -126,6 +127,18 @@ async function get(base: string, path: string): Promise<Response> {
   return fetch(new URL(path, base), { redirect: 'manual' });
 }
 
+/** La même ressource, simple puis demandée comme un navigateur (zstd compris, qui ne doit pas être choisi). */
+async function compressionCheck(base: string, path: string): Promise<CheckResult> {
+  const read = async (encoding: string) => {
+    const response = await fetch(new URL(path, base), {
+      headers: { 'accept-encoding': encoding },
+    });
+    await response.arrayBuffer();
+    return Object.fromEntries(response.headers);
+  };
+  return checkCompressed(path, await read('identity'), await read('zstd, br, gzip'));
+}
+
 /** Adresse sur le poste d'un port publié par un conteneur. */
 const published = (id: string, port: number) => ({
   host: '127.0.0.1',
@@ -156,6 +169,10 @@ async function officeSiteChecks(image: ImageSpec, id: string): Promise<CheckResu
   ]);
   const base = `http://127.0.0.1:${String(target.port)}`;
   const page = await get(base, '/browser/38e5d6ebeb/cool.html');
+  // L'éditeur, servi par le même Caddy : web n'y compresse rien, Collabora s'en charge.
+  const asked = await fetch(new URL('/browser/38e5d6ebeb/cool.html', base), {
+    headers: { 'accept-encoding': 'zstd, br, gzip' },
+  });
   const refused = await get(base, '/hosting/discovery');
 
   // Sans éditeur : l'interface répond, rien n'écoute sur 8081.
@@ -178,6 +195,11 @@ async function officeSiteChecks(image: ImageSpec, id: string): Promise<CheckResu
         Object.fromEntries(refused.headers),
         WEB_ENV.NEWGATE_APP_ORIGIN,
       ),
+      {
+        name: 'éditeur : aucune compression ajoutée',
+        ok: asked.headers.get('content-encoding') === null,
+        detail: `content-encoding ${String(asked.headers.get('content-encoding'))}`,
+      },
       {
         name: 'sans éditeur, rien sur le port 8081',
         ok: listens(8080) && !listens(8081),
@@ -244,6 +266,7 @@ async function viewerSiteChecks(
       detail: 'jeton non remplacé',
     });
   }
+  found.push(await compressionCheck(base, scripts[2] ?? '/v/assets/x.js'));
   for (const [index, path] of scripts.entries()) {
     if (path === undefined) {
       found.push({ name: 'visionneuse : script', ok: false, detail: String(wanted[index]) });
@@ -375,6 +398,7 @@ async function webChecks(image: ImageSpec, files: readonly string[]): Promise<Ch
         ok: home.headers.get('cache-control') === 'no-cache',
         detail: `cache-control ${String(home.headers.get('cache-control'))}`,
       },
+      await compressionCheck(base, asset?.slice('/srv'.length) ?? '/assets/x.js'),
       ...(await viewerSiteChecks(fakeId, id, files)),
       ...(await officeSiteChecks(image, fakeId)),
     ];

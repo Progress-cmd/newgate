@@ -18,7 +18,8 @@
 }
 
 :8082 {
-	encode zstd gzip
+	# gzip seul, comme sur 8080 (Caddyfile) : mémoire.
+	encode gzip
 	import viewer_security
 	header -Server
 

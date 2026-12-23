@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  checkCompressed,
   checkConfigErrorExit,
   checkForbiddenPaths,
   checkNonRoot,
@@ -394,4 +397,44 @@ describe('checkNoRequestLog', () => {
     const line = `{"logger":"http.log.access","request":{"uri":"/v/pdf.html?${marker}"}}`;
     expect(checkNoRequestLog(line, marker).ok).toBe(false);
   });
+});
+
+describe('checkCompressed', () => {
+  const plain = {
+    'content-security-policy': "default-src 'none'",
+    etag: '"abc"',
+    vary: 'Accept-Encoding',
+    'x-content-type-options': 'nosniff',
+  };
+  const gzipped = { ...plain, 'content-encoding': 'gzip', etag: 'W/"abc"' };
+
+  it('accepts a gzip answer that keeps the headers of the plain one', () => {
+    expect(checkCompressed('script', plain, gzipped).ok).toBe(true);
+  });
+
+  it.each([
+    ['no compression', { ...gzipped, 'content-encoding': undefined }],
+    ['zstd, too costly in memory for web', { ...gzipped, 'content-encoding': 'zstd' }],
+    ['no Vary', { ...gzipped, vary: undefined }],
+    ['no ETag', { ...gzipped, etag: undefined }],
+    ['another CSP', { ...gzipped, 'content-security-policy': "default-src 'self'" }],
+    ['a lost header', { ...gzipped, 'x-content-type-options': undefined }],
+  ])('rejects %s', (_, headers) => {
+    expect(checkCompressed('script', plain, headers).ok).toBe(false);
+  });
+});
+
+// zstd tient des fenêtres de plusieurs Mio par réponse : 48 demandes à la fois tuaient web à 64 Mio.
+describe('compression of web', () => {
+  it.each(['web.Caddyfile', 'web-content.Caddyfile', 'web-office.Caddyfile'])(
+    'never offers zstd (%s)',
+    (file) => {
+      const text = readFileSync(
+        join(import.meta.dirname, '..', '..', 'infra', 'services', 'caddy', file),
+        'utf8',
+      );
+      const directives = [...text.matchAll(/^\s*encode\b.*$/gm)].map((m) => m[0].trim());
+      expect(directives).toEqual(file === 'web-office.Caddyfile' ? [] : ['encode gzip']);
+    },
+  );
 });

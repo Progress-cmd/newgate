@@ -66,7 +66,8 @@ function isSmallSubnet(cidr: string): boolean {
 }
 
 export const DEFAULT_MEMORY: Record<Service, string> = {
-  web: '64m',
+  // Mesuré : 64m ne tenait pas 48 demandes compressées à la fois sur l'interface.
+  web: '128m',
   // Dont 192 Mio au plus pour l'assainissement des messages (D-77), dans un fil à part.
   core: '512m',
   worker: '256m',

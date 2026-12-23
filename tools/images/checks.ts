@@ -273,6 +273,35 @@ export function checkViewerResponse(
   return result(`visionneuse : ${name}`, problems);
 }
 
+/** En-têtes qui changent légitimement avec la compression. */
+const ENCODING_HEADERS = new Set([
+  ...['content-encoding', 'content-length', 'transfer-encoding', 'accept-ranges'],
+  ...['etag', 'vary', 'date'],
+]);
+
+/**
+ * Réponse compressée d'un fichier : gzip seulement (zstd coûte trop de mémoire à web, plafonné à 128 Mio),
+ * `Vary` et `ETag` présents, et aucun en-tête de la réponse simple perdu ni changé (CSP, cache…).
+ */
+export function checkCompressed(
+  name: string,
+  plain: Readonly<Record<string, string | undefined>>,
+  compressed: Readonly<Record<string, string | undefined>>,
+): CheckResult {
+  const problems: string[] = [];
+  if (compressed['content-encoding'] !== 'gzip') {
+    problems.push(`content-encoding : ${String(compressed['content-encoding'])}`);
+  }
+  if (!/accept-encoding/i.test(compressed.vary ?? '')) problems.push('vary sans Accept-Encoding');
+  if (!compressed.etag) problems.push('etag absent');
+  for (const [header, value] of Object.entries(plain)) {
+    if (!ENCODING_HEADERS.has(header) && compressed[header] !== value) {
+      problems.push(`${header} différent de la réponse simple`);
+    }
+  }
+  return result(`compression : ${name}`, problems);
+}
+
 /** Port 8082 (D-95) : aucun journal des demandes, qui porterait ce que l'adresse ou les en-têtes disent. */
 export function checkNoRequestLog(logs: string, marker: string): CheckResult {
   return result(

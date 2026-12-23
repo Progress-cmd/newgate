@@ -33,7 +33,9 @@
 
 :8080 {
 	root * /srv
-	encode zstd gzip
+	# gzip seul : zstd tient plusieurs Mio par réponse, et quelques dizaines de demandes à la fois faisaient
+	# tuer web faute de mémoire.
+	encode gzip
 	import security
 	header -Server
 

@@ -43,7 +43,7 @@ trustedProxies:
 uid: 1000 # propriétaire des dossiers de données
 gid: 1000
 
-# Plafonds de mémoire (mem_limit). Valeurs par défaut : web 64m, core 512m, worker 256m,
+# Plafonds de mémoire (mem_limit). Valeurs par défaut : web 128m, core 512m, worker 256m,
 # keycloak 768m, postgres 512m, seaweedfs 512m, stalwart 384m, collabora 1536m (avec hosts.office), clamd 1536m
 # et freshclam 256m (antivirus, sur toute instance : deploy.sh veut memory.clamd + 512 Mio de libres).
 # memory:
