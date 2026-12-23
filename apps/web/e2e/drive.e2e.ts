@@ -60,7 +60,11 @@ async function openFolder(page: Page, name: string): Promise<void> {
   await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible();
 }
 
-test('alice manages her files; bob cannot open them', async ({ page, browser }, info) => {
+test('alice manages her files; bob cannot open them', async ({
+  page,
+  browser,
+  browserName,
+}, info) => {
   const sandbox = `e2e ${info.project.name} ${String(Date.now())}`;
   // Sur mobile, ni glisser-déposer ni dossier : le sélecteur de fichiers.
   const mobile = info.project.name.startsWith('mobile-');
@@ -142,7 +146,10 @@ test('alice manages her files; bob cannot open them', async ({ page, browser }, 
   const zipping = page.waitForEvent('download');
   await rowAction(page, 'Niveau 2', 'Télécharger en ZIP');
   const folderZip = await zipping;
-  expect(folderZip.suggestedFilename()).toBe('Niveau 2.zip');
+  // Le WebKit de Playwright remplace toujours les espaces par « _ », quel que soit l'en-tête.
+  expect(folderZip.suggestedFilename()).toBe(
+    browserName === 'webkit' ? 'Niveau_2.zip' : 'Niveau 2.zip',
+  );
   if (!mobile) expect(unzip(await folderZip.path()).toString()).toBe('bonjour\n');
   await page.getByRole('checkbox', { name: 'Sélectionner rapport.docx' }).click();
   await page.getByRole('checkbox', { name: 'Sélectionner Niveau 2' }).click();
