@@ -360,6 +360,24 @@ describe('recherche, filtres et suivi', () => {
     ).rejects.toMatchObject({ name: 'InvalidCursorError' });
   });
 
+  it('finds French words, whatever their ending', async () => {
+    const reader = context('Francophone');
+    await append(
+      reader,
+      'inbox',
+      rawMessage(
+        ['Subject: Point', 'From: x@autre.test', 'Content-Type: text/plain; charset=utf-8'],
+        'Bonjour, voici les nouvelles du développement : la prochaine réunion est prévue jeudi avec toute l’équipe, dans la grande salle.',
+      ),
+    );
+    // Stalwart racinise le message selon sa langue, et la recherche selon la langue par défaut.
+    for (const q of ['développement', 'développements', 'nouvelles', 'réunions']) {
+      await eventually(async () => {
+        expect(await subjects(reader, { q }), q).toEqual(['Point']);
+      });
+    }
+  });
+
   it('pages through the results of a search', async () => {
     const reader = context('Patiente');
     for (let i = 0; i < 5; i++) {
