@@ -114,8 +114,9 @@ export async function expectUsableScreen(page: Page): Promise<void> {
     )
     .toBeLessThanOrEqual(0);
   // Une page défilée glisse sous la barre du haut : axe prendrait un lien à demi couvert pour trop petit.
+  // Un menu ouvert, lui, se fermerait avec le défilement.
   await page.evaluate(() => {
-    window.scrollTo(0, 0);
+    if (document.querySelector('[role="menu"]') === null) window.scrollTo(0, 0);
   });
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
