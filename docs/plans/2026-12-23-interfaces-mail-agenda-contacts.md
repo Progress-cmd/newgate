@@ -66,7 +66,7 @@ Fichiers : `modules/email/src/{application/email.ts,domain/views.ts,domain/error
 - Fiche : copier une adresse, écrire (ouvre le Mail de NewGate quand il est actif), appeler ; suppression annulable tant que le message est affiché : la suppression n'est envoyée qu'à la fin du délai ou en quittant la page.
 - Sélection et actions groupées : supprimer, exporter en `.vcf`.
 - Doublons : à la création, prévenir si une adresse existe déjà.
-- [ ] Tests, parcours, relecture, PR H.
+- [x] Tests, parcours, relecture, PR H.
 
 ## Laissé à une décision de Francis
 

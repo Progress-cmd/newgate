@@ -470,6 +470,7 @@ export interface ApiClient {
   importCalendar: (file: Blob, calendarId?: string) => Promise<ImportResult>;
   listAddressBooks: () => Promise<AddressBook[]>;
   listContacts: (options: {
+    addressBookId?: string;
     query?: string;
     cursor?: string;
     limit?: number;
@@ -561,6 +562,8 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     body?: unknown;
     /** Corps binaire envoyé tel quel, avec son type. */
     raw?: { type: string; body: Blob };
+    /** La requête survit à la page qui l'envoie. */
+    keepalive?: boolean;
   }
 
   async function send(call: Call, token: string | undefined): Promise<Response> {
@@ -576,6 +579,7 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         method: call.method,
         headers,
         credentials: 'omit',
+        ...(call.keepalive === true ? { keepalive: true } : {}),
         ...(body === undefined ? {} : { body }),
       });
     } catch {
@@ -726,9 +730,10 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       call({ method: 'DELETE', path: `/calendar/events/${id(eventId)}` }, z.undefined()),
     listAddressBooks: async () =>
       (await get('/contacts/address-books', z.object({ items: z.array(addressBookSchema) }))).items,
-    listContacts: ({ query, cursor, limit }) => {
+    listContacts: ({ query, addressBookId, cursor, limit }) => {
       const params = new URLSearchParams();
       if (query !== undefined && query !== '') params.set('query', query);
+      if (addressBookId !== undefined) params.set('addressBookId', addressBookId);
       if (cursor !== undefined) params.set('cursor', cursor);
       if (limit !== undefined) params.set('limit', String(limit));
       const search = params.toString();
@@ -740,7 +745,11 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     updateContact: (contactId, changes) =>
       call({ method: 'PATCH', path: `/contacts/${id(contactId)}`, body: changes }, contactSchema),
     deleteContact: (contactId) =>
-      call({ method: 'DELETE', path: `/contacts/${id(contactId)}` }, z.undefined()),
+      call(
+        // Elle peut partir en quittant la page (annulation différée).
+        { method: 'DELETE', path: `/contacts/${id(contactId)}`, keepalive: true },
+        z.undefined(),
+      ),
     importContacts: (file, addressBookId) =>
       call(
         {

@@ -712,9 +712,14 @@
       "note": "Note",
       "edit": "Modifier",
       "delete": "Supprimer",
-      "cancel": "Annuler",
-      "confirmTitle": "Supprimer « {{name}} » ?",
-      "confirmText": "Le contact sera aussi retiré de vos appareils synchronisés."
+      "pane": "Fiche ouverte",
+      "none": "Choisissez un contact pour voir sa fiche.",
+      "actions": "Actions sur le contact",
+      "copy": "Copier",
+      "copyNamed": "Copier {{value}}",
+      "copied": "Copié.",
+      "notCopied": "La copie n'a pas marché.",
+      "close": "Fermer la fiche"
     },
     "form": {
       "createTitle": "Nouveau contact",
@@ -736,11 +741,12 @@
       "organization": "Organisation",
       "note": "Note",
       "save": "Enregistrer",
-      "cancel": "Annuler"
+      "cancel": "Annuler",
+      "twin": "L’adresse {{email}} est déjà dans la fiche de « {{name}} ».",
+      "saveAnyway": "Enregistrer quand même"
     },
     "announce": {
-      "saved": "Contact enregistré.",
-      "deleted": "Contact supprimé."
+      "saved": "Contact enregistré."
     },
     "import": {
       "open": "Importer",
@@ -766,7 +772,15 @@
     },
     "offline": "Vous êtes hors ligne : la liste affichée peut ne pas être à jour.",
     "found_one": "{{count}} contact trouvé",
-    "found_other": "{{count}} contacts trouvés"
+    "found_other": "{{count}} contacts trouvés",
+    "books": "Carnets d'adresses",
+    "all": "Tous les contacts",
+    "select": "Sélectionner « {{name}} »",
+    "export": "Exporter",
+    "exported_one": "{{count}} contact exporté",
+    "exported_other": "{{count}} contacts exportés",
+    "deleted_one": "{{count}} contact supprimé, aussi sur vos appareils synchronisés.",
+    "deleted_other": "{{count}} contacts supprimés, aussi sur vos appareils synchronisés."
   },
   "mail": {
     "title": "Mail",

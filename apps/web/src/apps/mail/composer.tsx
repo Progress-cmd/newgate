@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import {
   type ApiClient,
   ApiError,
+  type MailAddress,
   type MailAttachment,
   type MailDraft,
   type MailIdentity,
@@ -54,7 +55,7 @@ interface Loaded {
   hasHtml: boolean;
 }
 
-async function load(api: ApiClient, search: ComposeSearch): Promise<Loaded> {
+async function load(api: ApiClient, search: ComposeSearch, to?: MailAddress): Promise<Loaded> {
   const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
   if (search.draft !== undefined) {
     const { from, to, cc, bcc, subject, text, attachments, hasHtml } = await api.getMessage(
@@ -69,7 +70,7 @@ async function load(api: ApiClient, search: ComposeSearch): Promise<Loaded> {
   if (search.forward !== undefined) {
     return { draft: await api.prepareForward(search.forward, { timeZone }), hasHtml: false };
   }
-  return { draft: EMPTY, hasHtml: false };
+  return { draft: to === undefined ? EMPTY : { ...EMPTY, to: [to] }, hasHtml: false };
 }
 
 /** Accord de la rédaction en cours avant de la quitter. */
@@ -96,11 +97,14 @@ const focusOnMount = (element: HTMLElement | null) => {
 export function Composer({
   user,
   initial,
+  to,
   onDraftSaved,
   onNew,
 }: {
   user: AuthUser;
   initial: ComposeSearch;
+  /** Destinataire déjà connu d'un nouveau message. */
+  to?: MailAddress | undefined;
   onDraftSaved: (draftId: string) => void;
   /** Abandon de cette rédaction pour un nouveau message. */
   onNew: () => void;
@@ -110,9 +114,10 @@ export function Composer({
   const identities = useIdentities();
   // Figé au montage : l'URL change ensuite avec chaque version du brouillon.
   const [source] = useState(initial);
+  const [recipient] = useState(to);
   const loaded = useQuery({
-    queryKey: ['mail', 'compose', source],
-    queryFn: () => load(api, source),
+    queryKey: ['mail', 'compose', source, recipient],
+    queryFn: () => load(api, source, recipient),
     staleTime: Infinity,
     gcTime: 0,
   });

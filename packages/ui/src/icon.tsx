@@ -7,6 +7,7 @@ const PATHS = {
   calendar: 'M4 6h16v14H4z M4 10h16 M8 3v4 M16 3v4',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2',
   close: 'M6 6l12 12 M18 6 6 18',
+  copy: 'M9 9h11v11H9z M5 15H4V4h11v1',
   document: 'M6 3h8l4 4v14H6z M9 12h6 M9 16h6',
   download: 'M12 4v12 M7 11l5 5 5-5 M5 20h14',
   file: 'M6 3h8l4 4v14H6z M14 3v4h4',

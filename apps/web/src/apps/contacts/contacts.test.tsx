@@ -2,7 +2,9 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { ApiError, type ApiClient, type Contact } from '../../lib/api.ts';
-import { axeViolations, renderApp } from '../../test-support.tsx';
+import fr from '../../locales/fr.json';
+import { letterOf } from './place.ts';
+import { axeViolations, CONFIG, renderApp } from '../../test-support.tsx';
 
 const HELENE: Contact = {
   id: 'c1',
@@ -15,8 +17,10 @@ const HELENE: Contact = {
   note: '<script>alert(1)</script>',
 };
 
+type Books = { id: string; name: string; isDefault: boolean }[];
+
 /** Carnet de 2 000 contacts, servi par pages comme l'API (curseur opaque). */
-function fakeContacts() {
+function fakeContacts(books = [{ id: 'ab1', name: 'Contacts', isDefault: true }]) {
   const all: Contact[] = [
     HELENE,
     ...Array.from({ length: 1999 }, (_, i) => ({
@@ -30,16 +34,29 @@ function fakeContacts() {
       note: undefined,
     })),
   ];
+  let refusal: Error | null = null;
+  let silent = false;
   const api: Partial<ApiClient> = {
-    listAddressBooks: vi.fn(() =>
-      Promise.resolve([{ id: 'ab1', name: 'Contacts', isDefault: true }]),
-    ),
+    listAddressBooks: vi.fn(() => Promise.resolve(books)),
     listContacts: vi.fn(
-      ({ query, cursor, limit = 100 }: { query?: string; cursor?: string; limit?: number }) => {
+      ({
+        query,
+        cursor,
+        limit = 100,
+        addressBookId,
+      }: {
+        query?: string;
+        cursor?: string;
+        limit?: number;
+        addressBookId?: string;
+      }) => {
         // Recherche sans accents ni casse, comme l'API.
         const fold = (v: string) => v.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
         const matches = all.filter(
-          (c) => query === undefined || fold(c.name.full).includes(fold(query)),
+          (c) =>
+            (addressBookId === undefined || c.addressBookId === addressBookId) &&
+            (query === undefined ||
+              fold([c.name.full, ...c.emails.map((e) => e.value)].join(' ')).includes(fold(query))),
         );
         const start = cursor === undefined ? 0 : Number(cursor);
         const items = matches.slice(start, start + limit);
@@ -55,7 +72,18 @@ function fakeContacts() {
     }),
     createContact: vi.fn(() => Promise.resolve(HELENE)),
     updateContact: vi.fn(() => Promise.resolve(HELENE)),
-    deleteContact: vi.fn(() => Promise.resolve()),
+    deleteContact: vi.fn((id: string) => {
+      if (silent) return new Promise<void>(() => undefined);
+      if (refusal !== null) return Promise.reject(refusal);
+      all.splice(
+        all.findIndex((c) => c.id === id),
+        1,
+      );
+      return Promise.resolve();
+    }),
+    listMailIdentities: vi.fn(() =>
+      Promise.resolve([{ id: 'i1', name: 'Alice', email: 'alice@example.org' }]),
+    ),
     importContacts: vi.fn(() =>
       Promise.resolve({
         created: 3,
@@ -64,13 +92,23 @@ function fakeContacts() {
       }),
     ),
   };
-  return api;
+  const refuse = (error: Error) => {
+    refusal = error;
+  };
+  const hang = () => {
+    silent = true;
+  };
+  return { api, refuse, hang };
 }
 
-function openContacts(path = '/contacts') {
-  const api = fakeContacts();
-  const view = renderApp({ path, api });
-  return { api, view };
+function openContacts(path = '/contacts', options: { webmail?: boolean; books?: Books } = {}) {
+  const { api, refuse, hang } = fakeContacts(options.books);
+  const view = renderApp({
+    path,
+    api,
+    config: { ...CONFIG, webmail: options.webmail ?? true },
+  });
+  return { api, view, refuse, hang };
 }
 
 const list = () => screen.findByRole('list', { name: 'Liste des contacts' });
@@ -142,7 +180,7 @@ describe('contacts: list', () => {
 
 describe('contacts: card', () => {
   it('links e-mails and phones, and shows every field as text', async () => {
-    openContacts('/contacts/c1');
+    openContacts('/contacts/c1', { webmail: false });
     expect(await screen.findByRole('heading', { level: 1, name: 'Hélène Durand' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'helene@example.org' }).getAttribute('href')).toBe(
       'mailto:helene@example.org',
@@ -179,18 +217,203 @@ describe('contacts: card', () => {
     expect(await screen.findByText('Contact enregistré.')).toBeTruthy();
   });
 
-  it('deletes a contact after a confirmation and goes back to the list', async () => {
+  it('writes with NewGate Mail when the instance has it, without the address in the page URL', async () => {
+    const user = userEvent.setup();
+    openContacts('/contacts/c1');
+    const link = await screen.findByRole('link', { name: 'helene@example.org' });
+    expect(link.getAttribute('href')).toBe('/mail/compose');
+    await user.click(link);
+    const to = await screen.findByRole<HTMLInputElement>('combobox', { name: 'À' });
+    expect(to.value).toContain('Hélène Durand <helene@example.org>');
+  });
+
+  it('copies an address and says so', async () => {
+    const user = userEvent.setup();
+    openContacts('/contacts/c1');
+    await user.click(await screen.findByRole('button', { name: 'Copier helene@example.org' }));
+    expect(await navigator.clipboard.readText()).toBe('helene@example.org');
+    expect((await screen.findAllByText('Copié.')).length).toBeGreaterThan(0);
+  });
+
+  it('goes back to its row when closed', async () => {
+    const user = userEvent.setup();
+    openContacts();
+    await user.click(within(await list()).getByRole('link', { name: /Hélène Durand/ }));
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Hélène Durand' });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole('link', { name: /Hélène Durand/ }));
+    });
+  });
+});
+
+describe('contacts: delete', () => {
+  const deleteFromCard = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole('button', { name: 'Supprimer' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('link', { name: /Hélène Durand/ })).toBeNull();
+    });
+  };
+
+  it('hides the contact at once, and deletes it only when the message closes', async () => {
     const user = userEvent.setup();
     const { api } = openContacts('/contacts/c1');
-    await user.click(await screen.findByRole('button', { name: 'Supprimer' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Supprimer « Hélène Durand » ?' });
-    expect(within(dialog).getByText(/retiré de vos appareils synchronisés/)).toBeTruthy();
-    await user.click(within(dialog).getByRole('button', { name: 'Supprimer' }));
+    await list();
+    await deleteFromCard(user);
+    expect(api.deleteContact).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: fr.common.undo.close }));
     await waitFor(() => {
       expect(api.deleteContact).toHaveBeenCalledWith('c1');
     });
-    expect(await list()).toBeTruthy();
-    expect(await screen.findByText('Contact supprimé.')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Hélène Durand/ })).toBeNull();
+  });
+
+  it('brings the contact back when undone, and never deletes it', async () => {
+    const user = userEvent.setup();
+    const { api, view } = openContacts('/contacts/c1');
+    await list();
+    await deleteFromCard(user);
+    await user.click(screen.getByRole('button', { name: fr.common.undo.action }));
+    expect(await screen.findByRole('link', { name: /Hélène Durand/ })).toBeTruthy();
+    view.unmount();
+    // L'envoi part après un tour de boucle : l'attendre, sinon ce test ne prouverait rien.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(api.deleteContact).not.toHaveBeenCalled();
+  });
+
+  it('deletes when the page is left before the message closes', async () => {
+    const user = userEvent.setup();
+    const { api, view } = openContacts('/contacts/c1');
+    await list();
+    await deleteFromCard(user);
+    view.unmount();
+    await waitFor(() => {
+      expect(api.deleteContact).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('sends every deletion at once when the tab closes, and leaves nothing to undo', async () => {
+    const user = userEvent.setup();
+    const { api, hang } = openContacts();
+    // Aucune réponse : ce qui attend son tour ne partirait jamais.
+    hang();
+    await list();
+    await user.keyboard('{Control>}a{/Control}{Delete}');
+    globalThis.dispatchEvent(new Event('pagehide'));
+    await waitFor(() => {
+      expect(api.deleteContact).toHaveBeenCalledTimes(200);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: fr.common.undo.action })).toBeNull();
+    });
+  });
+
+  it('does not reopen a contact deleted on screen', async () => {
+    const user = userEvent.setup();
+    const { api } = openContacts('/contacts/c1');
+    await list();
+    const button = await screen.findByRole('button', { name: 'Supprimer' });
+    // Double clic : la seconde suppression n'emporte pas la première.
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: 'Hélène Durand' })).toBeNull();
+    });
+    await user.click(screen.getByRole('button', { name: fr.common.undo.action }));
+    expect(await screen.findByRole('link', { name: /Hélène Durand/ })).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(api.deleteContact).not.toHaveBeenCalled();
+  });
+
+  it('sends the deletion before signing out, while the session is still open', async () => {
+    const user = userEvent.setup();
+    const { api, view } = openContacts('/contacts/c1');
+    await list();
+    await deleteFromCard(user);
+    await user.click(screen.getByRole('button', { name: /Alice Acme/ }));
+    await user.click(await screen.findByRole('menuitem', { name: fr.account.signOut }));
+    await waitFor(() => {
+      expect(view.auth.logout).toHaveBeenCalled();
+    });
+    expect(vi.mocked(api.deleteContact ?? vi.fn()).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(view.auth).logout.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it('shows again, and names, what the server refused to delete', async () => {
+    const user = userEvent.setup();
+    const { refuse } = openContacts('/contacts/c1');
+    refuse(new ApiError(503, '/problems/unavailable'));
+    await list();
+    await deleteFromCard(user);
+    await user.click(screen.getByRole('button', { name: fr.common.undo.close }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Hélène Durand');
+    expect(screen.getByRole('link', { name: /Hélène Durand/ })).toBeTruthy();
+  });
+});
+
+describe('contacts: letters', () => {
+  it('files each name under the letter where the server sorts it', () => {
+    const names = ['Élodie', 'Œuvre', 'Đorđe', 'Łukasz', 'ßen', '3 Suisses', ' anna', ''];
+    expect(names.map(letterOf)).toEqual(['E', 'O', 'D', 'L', 'S', '#', 'A', '#']);
+  });
+});
+
+describe('contacts: selection and address books', () => {
+  it('exports then deletes the chosen contacts', async () => {
+    const user = userEvent.setup();
+    const { api } = openContacts();
+    await list();
+    const files: Blob[] = [];
+    URL.createObjectURL = (file) => {
+      files.push(file as Blob);
+      return 'blob:vcf';
+    };
+    URL.revokeObjectURL = vi.fn();
+    await user.click(screen.getByRole('checkbox', { name: 'Sélectionner « Hélène Durand »' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Sélectionner « Contact 0002 »' }));
+    expect(await axeViolations()).toEqual([]);
+    await user.click(screen.getByRole('button', { name: 'Exporter' }));
+    const text = (await files[0]?.text()) ?? '';
+    expect(text.match(/BEGIN:VCARD/g)).toHaveLength(2);
+    expect(text).toContain('FN:Contact 0002');
+    await user.click(screen.getByRole('button', { name: 'Supprimer' }));
+    expect(screen.queryByRole('link', { name: /Contact 0002/ })).toBeNull();
+    await user.click(screen.getByRole('button', { name: fr.common.undo.close }));
+    await waitFor(() => {
+      expect(api.deleteContact).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('shows one address book, where new contacts then go', async () => {
+    const user = userEvent.setup();
+    const { api } = openContacts('/contacts', {
+      books: [
+        { id: 'ab1', name: 'Contacts', isDefault: true },
+        { id: 'ab2', name: 'Club', isDefault: false },
+      ],
+    });
+    await list();
+    await user.click(screen.getByRole('button', { name: 'Club' }));
+    await waitFor(() => {
+      expect(api.listContacts).toHaveBeenCalledWith(
+        expect.objectContaining({ addressBookId: 'ab2' }),
+      );
+    });
+    expect(screen.getByRole('button', { name: 'Club' }).getAttribute('aria-pressed')).toBe('true');
+    expect(await screen.findByText(fr.contacts.empty)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Nouveau contact' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Nouveau contact' });
+    await user.type(within(dialog).getByLabelText('Prénom'), 'Zoé');
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => {
+      expect(api.createContact).toHaveBeenCalledWith(
+        expect.objectContaining({ addressBookId: 'ab2' }),
+      );
+    });
   });
 });
 
@@ -205,7 +428,7 @@ describe('contacts: create and import', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Ajouter une adresse e-mail' }));
     // Le focus va sur le champ ajouté.
     expect(document.activeElement).toBe(within(dialog).getByLabelText('Adresse e-mail 1'));
-    await user.type(within(dialog).getByLabelText('Adresse e-mail 1'), 'helene@example.org');
+    await user.type(within(dialog).getByLabelText('Adresse e-mail 1'), 'nouvelle@example.org');
     fireEvent.change(within(dialog).getByLabelText("Type de l'adresse e-mail 1"), {
       target: { value: 'work' },
     });
@@ -216,9 +439,26 @@ describe('contacts: create and import', () => {
       expect(api.createContact).toHaveBeenCalledWith({
         addressBookId: 'ab1',
         name: { given: 'Hélène', family: 'Durand', full: 'Hélène Durand' },
-        emails: [{ type: 'work', value: 'helene@example.org' }],
+        emails: [{ type: 'work', value: 'nouvelle@example.org' }],
         phones: [{ type: 'mobile', value: '+33 6 12 34 56 78' }],
       });
+    });
+  });
+
+  it('warns once when the address is already in another contact', async () => {
+    const user = userEvent.setup();
+    const { api } = openContacts();
+    await user.click(await screen.findByRole('button', { name: 'Nouveau contact' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Nouveau contact' });
+    await user.type(within(dialog).getByLabelText('Prénom'), 'H.');
+    await user.click(within(dialog).getByRole('button', { name: 'Ajouter une adresse e-mail' }));
+    await user.type(within(dialog).getByLabelText('Adresse e-mail 1'), 'Helene@Example.org');
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }));
+    expect(await within(dialog).findByText(/déjà dans la fiche de « Hélène Durand »/)).toBeTruthy();
+    expect(api.createContact).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer quand même' }));
+    await waitFor(() => {
+      expect(api.createContact).toHaveBeenCalledTimes(1);
     });
   });
 

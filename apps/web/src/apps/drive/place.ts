@@ -33,9 +33,3 @@ export function searchStateOf(state: unknown): SearchState {
   };
   return { q: typeof q === 'string' ? q : '', from: from === true };
 }
-
-declare module '@tanstack/react-router' {
-  interface HistoryState {
-    driveSearch?: SearchState;
-  }
-}

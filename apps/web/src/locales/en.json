@@ -712,9 +712,14 @@
       "note": "Note",
       "edit": "Edit",
       "delete": "Delete",
-      "cancel": "Cancel",
-      "confirmTitle": "Delete “{{name}}”?",
-      "confirmText": "The contact will also be removed from your synced devices."
+      "pane": "Open contact",
+      "none": "Choose a contact to see its details.",
+      "actions": "Contact actions",
+      "copy": "Copy",
+      "copyNamed": "Copy {{value}}",
+      "copied": "Copied.",
+      "notCopied": "Could not copy.",
+      "close": "Close contact"
     },
     "form": {
       "createTitle": "New contact",
@@ -736,11 +741,12 @@
       "organization": "Organization",
       "note": "Note",
       "save": "Save",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "twin": "{{email}} is already in the details of “{{name}}”.",
+      "saveAnyway": "Save anyway"
     },
     "announce": {
-      "saved": "Contact saved.",
-      "deleted": "Contact deleted."
+      "saved": "Contact saved."
     },
     "import": {
       "open": "Import",
@@ -766,7 +772,15 @@
     },
     "offline": "You are offline: the list shown may be out of date.",
     "found_one": "{{count}} contact found",
-    "found_other": "{{count}} contacts found"
+    "found_other": "{{count}} contacts found",
+    "books": "Address books",
+    "all": "All contacts",
+    "select": "Select “{{name}}”",
+    "export": "Export",
+    "exported_one": "{{count}} contact exported",
+    "exported_other": "{{count}} contacts exported",
+    "deleted_one": "{{count}} contact deleted, on your synced devices too.",
+    "deleted_other": "{{count}} contacts deleted, on your synced devices too."
   },
   "mail": {
     "title": "Mail",

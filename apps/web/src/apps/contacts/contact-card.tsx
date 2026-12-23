@@ -1,15 +1,18 @@
-import { Alert, Button, Dialog, Spinner, useAnnounce } from '@newgate/ui';
-import { Link, useNavigate } from '@tanstack/react-router';
-import { useState } from 'react';
+import { Alert, Button, Icon, Spinner, useAnnounce, VisuallyHidden } from '@newgate/ui';
+import { Link } from '@tanstack/react-router';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Contact } from '../../lib/api.ts';
-import type { AuthUser } from '../../lib/auth.ts';
+import { isWriting } from '../../lib/is-typing.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
-import { ShellLayout } from '../../shell/shell-layout.tsx';
+import { initials } from '../../shell/account-menu.tsx';
 import { ContactForm } from './contact-form.tsx';
 import { telHref } from './phone.ts';
-import { useContact, useRefreshContacts } from './queries.ts';
+import { useContact } from './queries.ts';
+
+/** Une adresse importée ne doit pas ajouter de champs au message (`?bcc=`). */
+const mailtoHref = (email: string) => `mailto:${encodeURIComponent(email).replaceAll('%40', '@')}`;
 
 function addressLines(address: NonNullable<Contact['address']>): string[] {
   return [
@@ -20,117 +23,203 @@ function addressLines(address: NonNullable<Contact['address']>): string[] {
   ].filter((line): line is string => line !== undefined && line !== '');
 }
 
-/** Fiche d'un contact : tout est affiché comme du texte, aucune ressource distante. */
-export function ContactCard({ user, contactId }: { user: AuthUser; contactId: string }) {
+/** Fiche d'un contact, à côté de la liste ou à sa place : tout est du texte, aucune ressource distante. */
+export function ContactCard({
+  contactId,
+  beside,
+  onRead,
+  onClose,
+  onDelete,
+  onExport,
+}: {
+  contactId: string;
+  /** La liste est visible à côté. */
+  beside: boolean;
+  /** La fiche est lue : la page peut agir dessus. */
+  onRead: (contact: Contact) => void;
+  onClose: () => void;
+  onDelete: (contact: Contact) => void;
+  onExport: (contact: Contact) => void;
+}) {
   const { t } = useTranslation();
-  const { api } = useServices();
-  const navigate = useNavigate();
+  const { config } = useServices();
   const announce = useAnnounce();
-  const refresh = useRefreshContacts();
   const contact = useContact(contactId);
   const [editing, setEditing] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [error, setError] = useState<unknown>(null);
   const data = contact.data;
 
-  const remove = async () => {
+  const tell = useEffectEvent((read: Contact) => {
+    onRead(read);
+  });
+  useEffect(() => {
+    if (data !== undefined) tell(data);
+  }, [data]);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const settled = !contact.isPending;
+  useEffect(() => {
+    if (settled && !isWriting()) heading.current?.focus();
+  }, [settled]);
+
+  const copy = async (value: string) => {
     try {
-      await api.deleteContact(contactId);
-      await refresh();
-      announce(t('contacts.announce.deleted'));
-      void navigate({ to: '/contacts' });
-    } catch (caught) {
-      setDeleting(false);
-      setError(caught);
+      await navigator.clipboard.writeText(value);
+      announce(t('contacts.card.copied'));
+      setCopied(value);
+    } catch {
+      announce(t('contacts.card.notCopied'));
     }
   };
+  const [copied, setCopied] = useState<string | null>(null);
+  const copyButton = (value: string) => (
+    <button
+      type="button"
+      title={t('contacts.card.copy')}
+      className="inline-flex size-9 items-center justify-center rounded-md text-muted hover:bg-surface pointer-coarse:size-11"
+      onClick={() => void copy(value)}
+    >
+      <Icon name="copy" size={18} />
+      <VisuallyHidden>{t('contacts.card.copyNamed', { value })}</VisuallyHidden>
+    </button>
+  );
+  const emailLink = 'inline-block min-h-6 break-all text-accent underline';
 
   return (
-    <ShellLayout user={user} width="text" title={data?.name.full ?? t('contacts.title')}>
-      <div className="flex flex-col gap-4">
-        <Link to="/contacts" className="self-start text-accent underline">
-          {t('contacts.back')}
-        </Link>
-        {contact.isPending && <Spinner label={t('app.loading')} />}
-        {contact.isError && <Alert tone="error">{problemMessage(t, contact.error)}</Alert>}
-        {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
-        {data !== undefined && (
-          <>
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <h1 className="text-xl font-semibold break-words">{data.name.full}</h1>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setDeleting(true);
-                  }}
-                >
-                  {t('contacts.card.delete')}
-                </Button>
-                <Button
-                  onClick={() => {
-                    setEditing(true);
-                  }}
-                >
-                  {t('contacts.card.edit')}
-                </Button>
-              </div>
-            </div>
-            <dl className="flex flex-col gap-4">
-              {data.emails.length > 0 && (
-                <div>
-                  <dt className="text-sm text-muted">{t('contacts.card.emails')}</dt>
-                  {data.emails.map((email, i) => (
-                    <dd key={i} className="flex flex-wrap gap-2">
-                      <a href={`mailto:${email.value}`} className="break-all text-accent underline">
+    <div className="flex min-w-0 flex-col gap-4">
+      <Link
+        to="/contacts"
+        className="inline-flex min-h-11 items-center self-start text-accent underline lg:min-h-6 lg:self-end lg:text-sm"
+        onClick={(e) => {
+          if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+          e.preventDefault();
+          onClose();
+        }}
+      >
+        {t(beside ? 'contacts.card.close' : 'contacts.back')}
+      </Link>
+      {data === undefined && (
+        <h1 ref={heading} tabIndex={-1} className="text-lg font-semibold outline-none">
+          {t('contacts.card.pane')}
+        </h1>
+      )}
+      {contact.isPending && <Spinner label={t('app.loading')} />}
+      {contact.isError && <Alert tone="error">{problemMessage(t, contact.error)}</Alert>}
+      {data !== undefined && (
+        <>
+          <div className="flex items-center gap-4">
+            <span
+              aria-hidden="true"
+              className="grid size-16 shrink-0 place-items-center rounded-full bg-tint text-xl font-semibold text-accent"
+            >
+              {initials(data.name.full)}
+            </span>
+            <h1
+              ref={heading}
+              tabIndex={-1}
+              className="min-w-0 text-xl font-semibold outline-none [overflow-wrap:anywhere]"
+            >
+              <bdi>{data.name.full}</bdi>
+            </h1>
+          </div>
+          <div
+            role="group"
+            aria-label={t('contacts.card.actions')}
+            className="flex flex-wrap gap-2"
+          >
+            <Button
+              onClick={() => {
+                setEditing(true);
+              }}
+            >
+              {t('contacts.card.edit')}
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                onExport(data);
+              }}
+            >
+              {t('contacts.export')}
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                onDelete(data);
+              }}
+            >
+              {t('contacts.card.delete')}
+            </Button>
+          </div>
+          <dl className="flex flex-col gap-4">
+            {data.emails.length > 0 && (
+              <div>
+                <dt className="text-sm text-muted">{t('contacts.card.emails')}</dt>
+                {data.emails.map((email, i) => (
+                  <dd key={i} className="flex flex-wrap items-center gap-x-2">
+                    {config.webmail ? (
+                      // L'adresse passe par l'état de l'historique, pas par celle de la page.
+                      <Link
+                        to="/mail/compose"
+                        state={{ mailTo: { name: data.name.full, email: email.value } }}
+                        className={emailLink}
+                      >
+                        {email.value}
+                      </Link>
+                    ) : (
+                      <a href={mailtoHref(email.value)} className={emailLink}>
                         {email.value}
                       </a>
-                      <span className="text-sm text-muted">
-                        {t(`contacts.emailTypes.${email.type}`)}
-                      </span>
-                    </dd>
-                  ))}
-                </div>
-              )}
-              {data.phones.length > 0 && (
-                <div>
-                  <dt className="text-sm text-muted">{t('contacts.card.phones')}</dt>
-                  {data.phones.map((phone, i) => (
-                    <dd key={i} className="flex flex-wrap gap-2">
-                      <a href={telHref(phone.value)} className="text-accent underline">
-                        {phone.value}
-                      </a>
-                      <span className="text-sm text-muted">
-                        {t(`contacts.phoneTypes.${phone.type}`)}
-                      </span>
-                    </dd>
-                  ))}
-                </div>
-              )}
-              {data.address !== undefined && addressLines(data.address).length > 0 && (
-                <div>
-                  <dt className="text-sm text-muted">{t('contacts.card.address')}</dt>
-                  <dd className="break-words whitespace-pre-line">
-                    {addressLines(data.address).join('\n')}
+                    )}
+                    <span className="text-sm text-muted">
+                      {t(`contacts.emailTypes.${email.type}`)}
+                    </span>
+                    {copyButton(email.value)}
                   </dd>
-                </div>
-              )}
-              {data.organization !== undefined && (
-                <div>
-                  <dt className="text-sm text-muted">{t('contacts.card.organization')}</dt>
-                  <dd className="break-words">{data.organization}</dd>
-                </div>
-              )}
-              {data.note !== undefined && (
-                <div>
-                  <dt className="text-sm text-muted">{t('contacts.card.note')}</dt>
-                  <dd className="break-words whitespace-pre-wrap">{data.note}</dd>
-                </div>
-              )}
-            </dl>
-          </>
-        )}
-      </div>
+                ))}
+              </div>
+            )}
+            {data.phones.length > 0 && (
+              <div>
+                <dt className="text-sm text-muted">{t('contacts.card.phones')}</dt>
+                {data.phones.map((phone, i) => (
+                  <dd key={i} className="flex flex-wrap items-center gap-x-2">
+                    <a
+                      href={telHref(phone.value)}
+                      className="inline-block min-h-6 text-accent underline"
+                    >
+                      {phone.value}
+                    </a>
+                    <span className="text-sm text-muted">
+                      {t(`contacts.phoneTypes.${phone.type}`)}
+                    </span>
+                    {copyButton(phone.value)}
+                  </dd>
+                ))}
+              </div>
+            )}
+            {data.address !== undefined && addressLines(data.address).length > 0 && (
+              <div>
+                <dt className="text-sm text-muted">{t('contacts.card.address')}</dt>
+                <dd className="break-words whitespace-pre-line">
+                  {addressLines(data.address).join('\n')}
+                </dd>
+              </div>
+            )}
+            {data.organization !== undefined && (
+              <div>
+                <dt className="text-sm text-muted">{t('contacts.card.organization')}</dt>
+                <dd className="break-words">{data.organization}</dd>
+              </div>
+            )}
+            {data.note !== undefined && (
+              <div>
+                <dt className="text-sm text-muted">{t('contacts.card.note')}</dt>
+                <dd className="break-words whitespace-pre-wrap">{data.note}</dd>
+              </div>
+            )}
+          </dl>
+          {copied !== null && <p className="text-sm text-muted">{t('contacts.card.copied')}</p>}
+        </>
+      )}
       {editing && data !== undefined && (
         <ContactForm
           contact={data}
@@ -143,30 +232,6 @@ export function ContactCard({ user, contactId }: { user: AuthUser; contactId: st
           }}
         />
       )}
-      {deleting && data !== undefined && (
-        <Dialog
-          open
-          title={t('contacts.card.confirmTitle', { name: data.name.full })}
-          onClose={() => {
-            setDeleting(false);
-          }}
-        >
-          <p className="mb-4">{t('contacts.card.confirmText')}</p>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setDeleting(false);
-              }}
-            >
-              {t('contacts.card.cancel')}
-            </Button>
-            <Button variant="danger" onClick={() => void remove()}>
-              {t('contacts.card.delete')}
-            </Button>
-          </div>
-        </Dialog>
-      )}
-    </ShellLayout>
+    </div>
   );
 }

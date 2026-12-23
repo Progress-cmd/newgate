@@ -1,6 +1,7 @@
 // Pages de l'appli Mail, chargées à la demande par le routeur.
-import { useNavigate, useSearch } from '@tanstack/react-router';
+import { useLocation, useNavigate, useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
+import type { MailAddress } from '../../lib/api.ts';
 import { RequireSession } from '../../shell/require-session.tsx';
 import { Composer } from './composer.tsx';
 import { MailPage } from './mail-page.tsx';
@@ -10,11 +11,20 @@ export function MailBrowserPage() {
   return <RequireSession>{(user) => <MailPage user={user} />}</RequireSession>;
 }
 
+/** Destinataire laissé par Contacts dans l'état de l'historique. */
+function recipientOf(state: unknown): MailAddress | undefined {
+  const to = (state as { mailTo?: { name?: unknown; email?: unknown } } | null)?.mailTo;
+  return typeof to?.name === 'string' && typeof to.email === 'string'
+    ? { name: to.name, email: to.email }
+    : undefined;
+}
+
 export function ComposePage() {
   // Le routeur importe ce fichier : son type y est circulaire (any), d'où la lecture par unknown.
   const raw: unknown = useSearch({ strict: false });
   const search = raw as ComposeSearch;
   const navigate = useNavigate();
+  const location = useLocation() as unknown as { state: unknown };
   // L'URL suit le brouillon enregistré (un rechargement le retrouve) sans repartir d'un formulaire
   // neuf : la même rédaction garde sa clé tant que l'URL porte un de ses propres brouillons.
   const [session, setSession] = useState<{ key: string; drafts: string[] } | null>(null);
@@ -33,6 +43,8 @@ export function ComposePage() {
           key={key}
           user={user}
           initial={search}
+          // « Nouveau message » repart de rien, même avant que l'historique ait suivi.
+          to={fresh === 0 ? recipientOf(location.state) : undefined}
           onDraftSaved={followDraft}
           onNew={() => {
             setFresh((n) => n + 1);

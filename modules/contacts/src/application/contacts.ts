@@ -40,6 +40,8 @@ export interface AddressBookView {
 
 export interface ContactQuery {
   query?: string;
+  /** Un seul carnet ; tous si absent. */
+  addressBookId?: string;
   cursor?: string;
   limit: number;
   /** Langue du tri (Intl.Collator). */
@@ -96,7 +98,13 @@ export function createContactsModule(deps: {
     async listContacts(ctx, q) {
       const offset = q.cursor === undefined ? 0 : decodeCursor(q.cursor);
       const cards = await gateway.allCards(ctx, MAX_LISTED, LIST_PROPERTIES);
-      const views = cards.filter((c) => !isGroup(c)).map(toContactView);
+      const views = cards
+        .filter((c) => !isGroup(c))
+        // Sur la fiche entière : la vue ne garde que le premier de ses carnets.
+        .filter(
+          (c) => q.addressBookId === undefined || c.addressBookIds?.[q.addressBookId] === true,
+        )
+        .map(toContactView);
       const found =
         q.query === undefined || q.query.trim() === ''
           ? views

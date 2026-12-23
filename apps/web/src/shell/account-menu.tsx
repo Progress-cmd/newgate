@@ -16,6 +16,7 @@ import type { AuthUser } from '../lib/auth.ts';
 import { isLanguage, LANGUAGES } from '../lib/i18n.ts';
 import { useServices } from '../lib/services.ts';
 import { usePreference } from '../lib/use-preference.ts';
+import { sendBeforeLeaving } from '../lib/before-leaving.ts';
 
 export function displayName(user: AuthUser, me: Me | undefined): string {
   return me?.user.displayName ?? user.profile.name ?? user.profile.email ?? user.profile.sub;
@@ -90,7 +91,9 @@ export function AccountMenu({ user, me }: { user: AuthUser; me: Me | undefined }
           </a>
         </MenuItem>
         <MenuItem onSelect={() => void navigate({ to: '/sync' })}>{t('account.sync')}</MenuItem>
-        <MenuItem onSelect={() => void auth.logout()}>{t('account.signOut')}</MenuItem>
+        <MenuItem onSelect={() => void sendBeforeLeaving().then(() => auth.logout())}>
+          {t('account.signOut')}
+        </MenuItem>
       </MenuContent>
     </Menu>
   );

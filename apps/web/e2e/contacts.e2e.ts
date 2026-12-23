@@ -1,5 +1,5 @@
 // Parcours de l'appli Contacts (phase 2.1), sur ordinateur et mobile : création, recherche sans
-// accents, modification, suppression, import du .vcf Android du corpus, cloisonnement (Bob : 404).
+// accents, modification, suppression annulée puis faite, import du .vcf Android du corpus, cloisonnement (Bob : 404).
 import { join } from 'node:path';
 import { ALICE, BOB, expect, expectUsableScreen, login, openApp, test } from './fixtures.ts';
 
@@ -9,6 +9,8 @@ test('alice manages a contact; bob cannot open it', async ({ page, browser }, in
   // Un nom de famille par exécution : les comptes de démonstration sont partagés.
   const family = `Durand ${info.project.name} ${String(Date.now())}`;
   const full = `Hélène ${family}`;
+  // Une adresse déjà présente dans une autre fiche ferait demander confirmation.
+  const email = `helene.${String(Date.now())}@example.org`;
   await login(page, ALICE);
   await openApp(page, 'Contacts');
   await expect(page.getByRole('heading', { level: 1, name: 'Contacts' })).toBeVisible();
@@ -19,7 +21,7 @@ test('alice manages a contact; bob cannot open it', async ({ page, browser }, in
   await form.getByLabel('Prénom').fill('Hélène');
   await form.getByLabel('Nom', { exact: true }).fill(family);
   await form.getByRole('button', { name: 'Ajouter une adresse e-mail' }).click();
-  await form.getByLabel('Adresse e-mail 1', { exact: true }).fill('helene@example.org');
+  await form.getByLabel('Adresse e-mail 1', { exact: true }).fill(email);
   await expectUsableScreen(page);
   await form.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(form).toBeHidden();
@@ -31,9 +33,9 @@ test('alice manages a contact; bob cannot open it', async ({ page, browser }, in
   await expect(link).toHaveCount(1);
   await link.click();
   await expect(page.getByRole('heading', { level: 1, name: full })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'helene@example.org' })).toHaveAttribute(
+  await expect(page.getByRole('link', { name: email, exact: true })).toHaveAttribute(
     'href',
-    'mailto:helene@example.org',
+    /^(mailto:helene\.|\/mail\/compose$)/,
   );
   await expectUsableScreen(page);
   const cardUrl = page.url();
@@ -58,10 +60,19 @@ test('alice manages a contact; bob cannot open it', async ({ page, browser }, in
   await expect(bob.getByText(full)).toHaveCount(0);
   await bobContext.close();
 
-  await page.getByRole('button', { name: 'Supprimer' }).click();
-  const confirm = page.getByRole('dialog', { name: `Supprimer « ${full} » ?` });
-  await confirm.getByRole('button', { name: 'Supprimer' }).click();
+  // Supprimer se défait tant que le message est là ; le fermer supprime pour de bon.
+  const remove = page.getByRole('button', { name: 'Supprimer' });
+  await remove.click();
   await expect(page.getByRole('heading', { level: 1, name: 'Contacts' })).toBeVisible();
+  await expect(link).toHaveCount(0);
+  await page.getByRole('button', { name: 'Annuler' }).click();
+  await link.click();
+  await expect(page.getByRole('heading', { level: 1, name: full })).toBeVisible();
+  await remove.click();
+  const deleted = page.waitForResponse((r) => r.request().method() === 'DELETE');
+  await page.getByRole('button', { name: 'Fermer la notification' }).click();
+  expect((await deleted).status()).toBe(204);
+  await page.reload();
   await page.getByRole('searchbox', { name: 'Rechercher un contact' }).fill(family.toLowerCase());
   await expect(page.getByText('Aucun contact ne correspond à cette recherche.')).toBeVisible();
 });

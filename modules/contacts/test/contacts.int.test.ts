@@ -113,6 +113,26 @@ describe('contacts', () => {
     expect(names).toHaveLength(5);
   });
 
+  it('lists one address book when asked', async () => {
+    const ctx = f.user();
+    await f.contacts.createContact(ctx, { name: { family: 'Seule' }, emails: [], phones: [] });
+    const [book] = await f.contacts.listAddressBooks(ctx);
+    const names = async (addressBookId: string) =>
+      (await f.contacts.listContacts(ctx, { addressBookId, limit: 10, locale: 'fr' })).items.map(
+        (c) => c.name.full,
+      );
+    expect(await names(book?.id ?? '')).toEqual(['Seule']);
+    expect(await names('autre')).toEqual([]);
+    // Le carnet d'un autre ne rend jamais que les contacts de qui demande.
+    const other = f.user();
+    const page = await f.contacts.listContacts(other, {
+      addressBookId: book?.id ?? '',
+      limit: 10,
+      locale: 'fr',
+    });
+    expect(page.items).toEqual([]);
+  });
+
   it('pages with an opaque cursor', async () => {
     const ctx = f.user();
     for (const family of ['A', 'B', 'C']) {

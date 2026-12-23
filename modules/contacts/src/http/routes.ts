@@ -165,6 +165,7 @@ export function registerContactsRoutes(
         querystring: z
           .object({
             query: z.string().max(200).optional(),
+            addressBookId: id.optional(),
             cursor: z.string().max(64).optional(),
             limit: z.coerce.number().int().min(1).max(500).default(100),
           })
@@ -174,12 +175,13 @@ export function registerContactsRoutes(
     },
     async (request) => {
       const ctx = await who(request);
-      const { query, cursor, limit } = request.query;
+      const { query, addressBookId, cursor, limit } = request.query;
       return run(() =>
         contacts.listContacts(ctx, {
           limit,
           locale: localeOf(request),
           ...(query === undefined ? {} : { query }),
+          ...(addressBookId === undefined ? {} : { addressBookId }),
           ...(cursor === undefined ? {} : { cursor }),
         }),
       );
