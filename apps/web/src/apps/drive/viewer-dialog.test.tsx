@@ -311,6 +311,35 @@ describe('the frame', () => {
   });
 });
 
+// Firefox n'émet pas de second `load` pour une navigation que `frame-src` refuse : la violation la signale.
+describe('a navigation of the frame refused by the CSP', () => {
+  const violate = (effectiveDirective: string) => {
+    act(() => {
+      const event = new Event('securitypolicyviolation', { bubbles: true });
+      Object.defineProperty(event, 'effectiveDirective', { value: effectiveDirective });
+      document.dispatchEvent(event);
+    });
+  };
+
+  it('closes the viewer, and ignores the violations of other directives', async () => {
+    const user = userEvent.setup();
+    open([file('photo.png')]);
+    await show(user, 'photo.png');
+    await theFrame();
+    load();
+    violate('img-src');
+    expect(queryDialog()).not.toBeNull();
+    violate('frame-src');
+    await waitFor(() => {
+      expect(queryDialog()).toBeNull();
+    });
+    expect(document.activeElement).toBe(await rowButton('photo.png'));
+    await waitFor(() => {
+      expect(appSaid()).toBe(t.closedNavigation);
+    });
+  });
+});
+
 describe('messages of the page', () => {
   async function shown() {
     const user = userEvent.setup();

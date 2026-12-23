@@ -376,12 +376,31 @@ export function ViewerDialog({
     };
   }, []);
 
-  // Un second `load` : la page est partie ailleurs, on ne montre pas ce qu'elle a ouvert.
+  // La page est partie ailleurs, ou l'a tenté : on ne montre pas ce qu'elle a ouvert.
+  const closeForNavigation = () => {
+    announceInApp(t('drive.viewer.closedNavigation'));
+    onClose();
+  };
+
+  // Firefox n'émet pas de second `load` pour une navigation que `frame-src` refuse : la violation la signale.
+  const onViolation = useEffectEvent((event: SecurityPolicyViolationEvent) => {
+    if (event.effectiveDirective === 'frame-src') closeForNavigation();
+  });
+  useEffect(() => {
+    const listener = (event: SecurityPolicyViolationEvent) => {
+      onViolation(event);
+    };
+    document.addEventListener('securitypolicyviolation', listener);
+    return () => {
+      document.removeEventListener('securitypolicyviolation', listener);
+    };
+  }, []);
+
+  // Un second `load` : la page est partie ailleurs.
   const onLoad = (event: SyntheticEvent<HTMLIFrameElement>) => {
     const element = event.currentTarget;
     if (loadedFrames.current.has(element)) {
-      announceInApp(t('drive.viewer.closedNavigation'));
-      onClose();
+      closeForNavigation();
       return;
     }
     loadedFrames.current.add(element);
