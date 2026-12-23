@@ -1,7 +1,7 @@
-import { Alert, Button, Dialog } from '@newgate/ui';
+import { Alert, Button, cx, Dialog } from '@newgate/ui';
 import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { problemMessage } from '../../lib/problems.ts';
+import { problemMessage } from '../lib/problems.ts';
 
 export interface NameDialogProps {
   open: boolean;
@@ -13,6 +13,8 @@ export interface NameDialogProps {
   /** Rejette par une ApiError : le dialogue reste ouvert avec le message. */
   onSubmit: (name: string) => Promise<void>;
   onClose: () => void;
+  /** Aide sous le champ. */
+  help?: string;
   returnFocusTo?: () => HTMLElement | null | undefined;
 }
 
@@ -39,6 +41,7 @@ function NameForm({
   select,
   onSubmit,
   onClose,
+  help,
   busy,
   setBusy,
 }: NameDialogProps & { busy: boolean; setBusy: (busy: boolean) => void }) {
@@ -67,7 +70,7 @@ function NameForm({
     <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
       <div className="flex flex-col gap-1">
         <label htmlFor={inputId} className="font-medium">
-          {t('drive.dialog.name')}
+          {t('common.dialog.name')}
         </label>
         <input
           ref={input}
@@ -75,18 +78,24 @@ function NameForm({
           data-autofocus={select === 'stem' ? 'select-stem' : select === 'all' ? 'select-all' : ''}
           value={value}
           required
+          // Un nom fait d'espaces n'en est pas un.
+          pattern=".*\S.*"
           autoComplete="off"
           spellCheck={false}
           aria-invalid={error === null ? undefined : true}
-          aria-describedby={error === null ? helpId : `${helpId} ${errorId}`}
+          aria-describedby={
+            cx(help !== undefined && helpId, error !== null && errorId) || undefined
+          }
           className="rounded-md border border-border bg-bg px-3 py-2 text-text"
           onChange={(e) => {
             setValue(e.target.value);
           }}
         />
-        <p id={helpId} className="text-sm text-muted">
-          {t('drive.dialog.nameHelp')}
-        </p>
+        {help !== undefined && (
+          <p id={helpId} className="text-sm text-muted">
+            {help}
+          </p>
+        )}
       </div>
       {error !== null && (
         <div id={errorId}>
@@ -95,7 +104,7 @@ function NameForm({
       )}
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="secondary" disabled={busy} onClick={onClose}>
-          {t('drive.dialog.cancel')}
+          {t('common.dialog.cancel')}
         </Button>
         <Button type="submit" disabled={busy}>
           {submitLabel}

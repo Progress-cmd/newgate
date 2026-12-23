@@ -50,7 +50,7 @@
     },
     "signOut": "Se déconnecter",
     "sync": "Synchronisation",
-    "shortcuts": "Raccourci « / » pour chercher"
+    "shortcuts": "Raccourcis d'une seule touche (« / », « j », « e »…)"
   },
   "footer": {
     "license": "Logiciel libre sous licence AGPL-3.0.",
@@ -114,7 +114,34 @@
     "scan-pending": "Ce fichier est en cours d'analyse par l'antivirus. Réessayez dans quelques instants.",
     "not-releasable": "Ce fichier n'a rien à libérer : son état d'analyse a changé. Actualisez la liste, puis réessayez.",
     "preview-unavailable": "L'aperçu n'est pas disponible pour ce fichier.",
-    "favorite-limit": "Vous avez atteint le nombre maximal de favoris. Retirez-en un pour en ajouter un autre."
+    "favorite-limit": "Vous avez atteint le nombre maximal de favoris. Retirez-en un pour en ajouter un autre.",
+    "mailbox-protected": "Ce dossier est nécessaire au mail : il ne peut être ni renommé ni supprimé.",
+    "mailbox-name-taken": "Un dossier porte déjà ce nom.",
+    "mailbox-not-empty": "Ce dossier contient encore des messages ou des dossiers. Rangez-les ailleurs, puis supprimez-le.",
+    "mailbox-limit-reached": "Vous avez atteint le nombre maximal de dossiers. Supprimez-en un pour en créer un autre."
+  },
+  "common": {
+    "selection": {
+      "toolbar": "Actions sur la sélection",
+      "count_one": "{{count}} sélectionné",
+      "count_other": "{{count}} sélectionnés",
+      "clear": "Tout désélectionner"
+    },
+    "undo": {
+      "action": "Annuler",
+      "hint": "Ctrl+Z pour annuler.",
+      "done": "Action annulée.",
+      "close": "Fermer la notification"
+    },
+    "batch": {
+      "failed_one": "{{count}} élément n'a pas pu être traité ({{names}}). {{reason}}",
+      "failed_other": "{{count}} éléments n'ont pas pu être traités ({{names}}). {{reason}}",
+      "more": "{{names}} et {{count}} de plus"
+    },
+    "dialog": {
+      "name": "Nom",
+      "cancel": "Annuler"
+    }
   },
   "drive": {
     "title": "Fichiers",
@@ -147,11 +174,9 @@
     "dropHint": "Glissez des fichiers ici ou utilisez « Nouveau ».",
     "dropActive": "Déposez pour téléverser dans « {{name}} »",
     "dialog": {
-      "name": "Nom",
       "nameHelp": "Caractères refusés : \\ / : * ? \" < > |",
       "create": "Créer",
       "save": "Enregistrer",
-      "cancel": "Annuler",
       "newFolderTitle": "Nouveau dossier",
       "renameTitle": "Renommer « {{name}} »",
       "moveTitle": "Déplacer « {{name}} »",
@@ -423,10 +448,6 @@
       "on": "Favori"
     },
     "selection": {
-      "toolbar": "Actions sur la sélection",
-      "count_one": "{{count}} sélectionné",
-      "count_other": "{{count}} sélectionnés",
-      "clear": "Tout désélectionner",
       "select": "Sélectionner {{name}}",
       "all": "Tout sélectionner",
       "actionsFor_one": "Actions pour {{count}} élément",
@@ -462,12 +483,8 @@
       "clean": "Aucune menace trouvée"
     },
     "undo": {
-      "action": "Annuler",
-      "hint": "Ctrl+Z pour annuler.",
-      "done": "Action annulée.",
       "renamed_one": "{{count}} élément remis sous un autre nom, le sien étant repris.",
       "renamed_other": "{{count}} éléments remis sous un autre nom, le leur étant repris.",
-      "close": "Fermer le message",
       "moved_one": "{{count}} élément remis dans Mes fichiers, son dossier n'étant plus là.",
       "moved_other": "{{count}} éléments remis dans Mes fichiers, leur dossier n'étant plus là."
     },
@@ -477,10 +494,7 @@
       "moved_one": "{{count}} élément déplacé dans « {{to}} ».",
       "moved_other": "{{count}} éléments déplacés dans « {{to}} ».",
       "restored_one": "{{count}} élément restauré.",
-      "restored_other": "{{count}} éléments restaurés.",
-      "failed_one": "{{count}} élément n'a pas pu être traité ({{names}}). {{reason}}",
-      "failed_other": "{{count}} éléments n'ont pas pu être traités ({{names}}). {{reason}}",
-      "more": "{{names}} et {{count}} de plus"
+      "restored_other": "{{count}} éléments restaurés."
     }
   },
   "boot": {
@@ -784,10 +798,18 @@
       "emptyTrash": "Vider la corbeille",
       "emptyJunk": "Vider les indésirables",
       "confirmEmpty": "Supprimer définitivement tous les messages de « {{name}} » ?",
-      "confirmEmptyText": "Cette action est irréversible."
+      "confirmEmptyText": "Cette action est irréversible.",
+      "select": "Sélectionner « {{subject}} »",
+      "selectAll": "Tout sélectionner",
+      "follow": "Suivre « {{subject}} »",
+      "answered": "Répondu",
+      "results": "Résultats de la recherche",
+      "dragged_one": "{{count}} message",
+      "dragged_other": "{{count}} messages"
     },
     "message": {
       "back": "Retour à « {{name}} »",
+      "backToResults": "Retour aux résultats",
       "from": "De",
       "to": "À",
       "cc": "Cc",
@@ -806,7 +828,9 @@
       "preview": "Aperçu",
       "previewNamed": "Aperçu de {{name}}",
       "actions": "Actions sur le message",
-      "unverifiedNoAddress": "L'expéditeur de ce message n'a pas pu être vérifié, et aucune adresse n'est indiquée : n'ouvrez ni lien ni pièce jointe si vous avez un doute."
+      "unverifiedNoAddress": "L'expéditeur de ce message n'a pas pu être vérifié, et aucune adresse n'est indiquée : n'ouvrez ni lien ni pièce jointe si vous avez un doute.",
+      "none": "Choisissez un message pour le lire.",
+      "pane": "Message ouvert"
     },
     "actions": {
       "reply": "Répondre",
@@ -822,9 +846,16 @@
       "deleteForever": "Supprimer définitivement",
       "confirmDelete": "Supprimer définitivement ce message ?",
       "confirmDeleteText": "Cette action est irréversible.",
-      "cancel": "Annuler",
       "close": "Fermer",
-      "more": "Plus d'actions"
+      "more": "Plus d'actions",
+      "archive": "Archiver",
+      "read": "Marquer comme lu",
+      "follow": "Suivre",
+      "unfollow": "Ne plus suivre",
+      "moveMany_one": "Déplacer {{count}} message",
+      "moveMany_other": "Déplacer {{count}} messages",
+      "confirmDeleteMany_one": "Supprimer définitivement {{count}} message ?",
+      "confirmDeleteMany_other": "Supprimer définitivement {{count}} messages ?"
     },
     "compose": {
       "title": "Nouveau message",
@@ -865,22 +896,69 @@
       },
       "backToMail": "Retour au mail",
       "removeNamed": "Retirer {{name}}",
-      "savedExceptInvalid": "Les adresses incorrectes ne sont pas enregistrées"
+      "savedExceptInvalid": "Les adresses incorrectes ne sont pas enregistrées",
+      "suggestions": "Contacts proposés",
+      "suggested_one": "{{count}} contact proposé",
+      "suggested_other": "{{count}} contacts proposés"
     },
     "announce": {
-      "moved": "Message déplacé vers « {{name}} »",
-      "deleted": "Message mis à la corbeille",
-      "unread": "Message marqué comme non lu",
       "emptied": "Dossier vidé",
       "discarded": "Brouillon mis à la corbeille",
       "attached": "{{name}} joint",
       "removed": "{{name}} retiré",
-      "deletedForever": "Message supprimé définitivement",
       "images": "Images affichées",
       "refreshed": "Liste à jour",
       "more_one": "{{count}} message de plus",
       "more_other": "{{count}} messages de plus"
     },
-    "unavailableOffline": "Ce contenu n'est pas disponible hors ligne. Il s'affichera au retour de la connexion."
+    "unavailableOffline": "Ce contenu n'est pas disponible hors ligne. Il s'affichera au retour de la connexion.",
+    "search": {
+      "label": "Rechercher dans le mail",
+      "title": "Recherche",
+      "results": "Résultats pour « {{q}} »",
+      "scope": "Partout, sauf dans la corbeille et les indésirables.",
+      "none": "Aucun message ne correspond à cette recherche.",
+      "count_one": "{{count}} résultat",
+      "count_other": "{{count}} résultats",
+      "countMore": "Plus de {{count}} résultats"
+    },
+    "filter": {
+      "label": "Filtrer les messages",
+      "all": "Tous",
+      "unread": "Non lus",
+      "flagged": "Suivis",
+      "attachment": "Avec pièce jointe",
+      "none": "Aucun message de ce dossier ne correspond à ce filtre."
+    },
+    "folder": {
+      "new": "Nouveau dossier",
+      "create": "Créer",
+      "actionsFor": "Actions pour « {{name}} »",
+      "rename": "Renommer",
+      "renameTitle": "Renommer « {{name}} »",
+      "save": "Enregistrer",
+      "delete": "Supprimer le dossier",
+      "confirmDelete": "Supprimer le dossier « {{name}} » ?",
+      "confirmDeleteText": "Seul un dossier vide peut être supprimé : aucun message n'est perdu.",
+      "created": "Dossier « {{name}} » créé",
+      "renamed": "Dossier renommé en « {{name}} »",
+      "deleted": "Dossier « {{name}} » supprimé"
+    },
+    "done": {
+      "moved_one": "{{count}} message déplacé vers « {{name}} ».",
+      "moved_other": "{{count}} messages déplacés vers « {{name}} ».",
+      "deleted_one": "{{count}} message mis à la corbeille.",
+      "deleted_other": "{{count}} messages mis à la corbeille.",
+      "destroyed_one": "{{count}} message supprimé définitivement.",
+      "destroyed_other": "{{count}} messages supprimés définitivement.",
+      "read_one": "{{count}} message marqué comme lu.",
+      "read_other": "{{count}} messages marqués comme lus.",
+      "unread_one": "{{count}} message marqué comme non lu.",
+      "unread_other": "{{count}} messages marqués comme non lus.",
+      "followed_one": "{{count}} message suivi.",
+      "followed_other": "{{count}} messages suivis.",
+      "unfollowed_one": "{{count}} message n'est plus suivi.",
+      "unfollowed_other": "{{count}} messages ne sont plus suivis."
+    }
   }
 }

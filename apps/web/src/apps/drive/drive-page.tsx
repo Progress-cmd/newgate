@@ -12,13 +12,12 @@ import {
   MenuSeparator,
   MenuTrigger,
   Spinner,
-  Toast,
   useAnnounce,
 } from '@newgate/ui';
 import { useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DOCUMENT_KINDS, type DocumentKind, type DriveNode } from '../../lib/api.ts';
+import { DOCUMENT_KINDS, type DocumentKind } from '../../lib/api.ts';
 import type { AuthUser } from '../../lib/auth.ts';
 import { useOnline } from '../../lib/online.ts';
 import { problemMessage } from '../../lib/problems.ts';
@@ -26,25 +25,19 @@ import { readDroppedTree } from '../../lib/read-dropped-tree.ts';
 import { useServices } from '../../lib/services.ts';
 import type { UploadItem } from '../../lib/upload.ts';
 import { useStable } from '../../lib/use-stable.ts';
-import { SearchField } from '../../shell/search-field.tsx';
+import { usePageActions } from '../../shell/page-actions.tsx';
+import { HistorySearch } from '../../shell/history-search.tsx';
 import { ShellLayout } from '../../shell/shell-layout.tsx';
 import { DrivePageContext, type DrivePageTools } from './drive-context.ts';
 import { DriveSections } from './drive-sidebar.tsx';
 import { FavoritesView, MAX_SEARCH_LENGTH, RecentView, SearchView } from './flat-views.tsx';
 import { FolderView } from './folder-view.tsx';
-import { NameDialog } from './name-dialog.tsx';
+import { NameDialog } from '../../shell/name-dialog.tsx';
 import { placeOf, searchStateOf } from './place.ts';
 import { useDriveNode, useDriveRoot, useDriveUsage, useRefreshDrive } from './queries.ts';
-import type { BatchResult } from './run-batch.ts';
 import { TrashView } from './trash-view.tsx';
 import { UploadsPanel } from './uploads-panel.tsx';
-import { useListKeys } from './use-list-keys.ts';
-import { dropFolderOf } from './use-node-drag.ts';
-
-/** Attente après la frappe avant de chercher. */
-const SEARCH_DELAY_MS = 250;
-/** Noms cités dans un message d'échec. */
-const NAMED = 3;
+import { dropFolderOf } from '../../lib/use-drag-to-folder.ts';
 
 const DOCUMENT_ICONS: Record<DocumentKind, IconName> = {
   document: 'document',
@@ -53,12 +46,6 @@ const DOCUMENT_ICONS: Record<DocumentKind, IconName> = {
 };
 
 const supportsFolders = () => 'webkitdirectory' in document.createElement('input');
-
-interface Message {
-  key: number;
-  text: string;
-  undo: (() => Promise<void>) | undefined;
-}
 
 export function DrivePage({ user }: { user: AuthUser }) {
   const { t } = useTranslation();
@@ -82,14 +69,8 @@ export function DrivePage({ user }: { user: AuthUser }) {
     n === undefined ? t('drive.title') : n.name === '' ? t('drive.root') : n.name;
   const targetName = inFolder ? nameOf(folder.data) : t('drive.root');
 
-  const [error, setError] = useState<unknown>(null);
-  const [failures, setFailures] = useState<BatchResult<DriveNode>['failed']>([]);
-  const [message, setMessage] = useState<Message | null>(null);
-  const [lastUndo, setLastUndo] = useState<(() => Promise<void>) | null>(null);
-  // Actions sur les fichiers, l'une après l'autre.
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
-  const [running, setRunning] = useState(0);
-  const busy = running > 0;
+  const page = usePageActions(pathname);
+  const { report: setError } = page;
   const [creating, setCreating] = useState<'folder' | DocumentKind | null>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const filesInput = useRef<HTMLInputElement>(null);
@@ -101,40 +82,6 @@ export function DrivePage({ user }: { user: AuthUser }) {
   useEffect(() => {
     folderInput.current?.setAttribute('webkitdirectory', '');
   }, [folderUpload]);
-
-  // Un autre endroit : ses erreurs ne sont plus celles qu'on voit.
-  const [shownAt, setShownAt] = useState(pathname);
-  if (shownAt !== pathname) {
-    setShownAt(pathname);
-    setError(null);
-    setFailures([]);
-  }
-
-  const notify = useStable((text: string, undo?: () => Promise<void>) => {
-    announce(undo === undefined ? text : `${text} ${t('drive.undo.hint')}`);
-    setMessage((before) => ({ key: (before?.key ?? 0) + 1, text, undo }));
-    setLastUndo(() => undo ?? null);
-  });
-  const exclusive = useStable(<T,>(task: () => Promise<T>): Promise<T> => {
-    // Ce qu'on pourrait défaire n'est plus la dernière action.
-    setLastUndo(null);
-    setMessage(null);
-    setRunning((n) => n + 1);
-    const result = queue.current.then(task);
-    queue.current = result
-      .catch(() => undefined)
-      .then(() => {
-        setRunning((n) => n - 1);
-      });
-    return result;
-  });
-  const runUndo = () => {
-    if (lastUndo === null || busy) return;
-    setLastUndo(null);
-    setMessage(null);
-    void exclusive(lastUndo).catch(setError);
-  };
-  useListKeys(lastUndo === null ? {} : { onUndo: runUndo });
 
   const uploadTo = async (
     into: string,
@@ -194,17 +141,15 @@ export function DrivePage({ user }: { user: AuthUser }) {
   // Sans éditeur dans l'instance, rien de lui n'apparaît (D-85) ; sans aperçu, aucune visionneuse (D-94).
   const editor = usage.data?.officeEnabled === true;
   const previewable = usage.data?.previewEnabled === true;
+  const { notify, exclusive, busy, report, reportFailures } = page;
   const tools = useMemo<DrivePageTools>(
     () => ({
       can: { editor, previewable },
       notify,
       exclusive,
       busy,
-      report: (caught) => {
-        setError(caught);
-        if (caught === null) setFailures([]);
-      },
-      reportFailures: setFailures,
+      report,
+      reportFailures,
       uploadDropped,
       focusLater: (nodeId) => {
         focusTarget.current = nodeId;
@@ -215,7 +160,7 @@ export function DrivePage({ user }: { user: AuthUser }) {
         return id;
       },
     }),
-    [editor, previewable, notify, exclusive, busy, uploadDropped],
+    [editor, previewable, notify, exclusive, busy, report, reportFailures, uploadDropped],
   );
 
   const title = inFolder
@@ -224,8 +169,6 @@ export function DrivePage({ user }: { user: AuthUser }) {
         // La recherche dit son texte dans la page, pas dans le titre de l'onglet.
         defaultValue: t('drive.search.empty'),
       });
-  const [refused] = failures;
-  const names = failures.slice(0, NAMED).map((f) => f.item.name);
 
   return (
     <ShellLayout
@@ -329,22 +272,7 @@ export function DrivePage({ user }: { user: AuthUser }) {
         >
           <div className="flex flex-col gap-4">
             {!online && <Alert tone="info">{t('drive.offline')}</Alert>}
-            {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
-            {refused !== undefined && (
-              <Alert tone="error">
-                {t('drive.batch.failed', {
-                  count: failures.length,
-                  names:
-                    failures.length > NAMED
-                      ? t('drive.batch.more', {
-                          names: names.join(', '),
-                          count: failures.length - NAMED,
-                        })
-                      : names.join(', '),
-                  reason: problemMessage(t, refused.error),
-                })}
-              </Alert>
-            )}
+            {page.alerts}
             {place.kind === 'trash' ? (
               <TrashView />
             ) : place.kind === 'recent' ? (
@@ -363,29 +291,13 @@ export function DrivePage({ user }: { user: AuthUser }) {
             <UploadsPanel />
           </div>
         </Dropping>
-        {message !== null && (
-          <div className="fixed bottom-4 left-1/2 z-40 w-max -translate-x-1/2 max-lg:not-low:bottom-20 max-sm:not-low:bottom-36">
-            <Toast
-              key={message.key}
-              message={message.text}
-              {...(message.undo === undefined
-                ? {}
-                : { action: { label: t('drive.undo.action'), onAction: runUndo } })}
-              closeLabel={t('drive.undo.close')}
-              onClose={() => {
-                const focused = document.activeElement?.closest('[data-toast]') != null;
-                setMessage(null);
-                setLastUndo(null);
-                if (focused) document.querySelector<HTMLElement>('h1')?.focus();
-              }}
-            />
-          </div>
-        )}
+        {page.toast}
       </DrivePageContext>
 
       {creating !== null && target !== undefined && (
         <NameDialog
           open
+          help={t('drive.dialog.nameHelp')}
           title={
             creating === 'folder'
               ? t('drive.dialog.newFolderTitle')
@@ -456,58 +368,30 @@ function Dropping({
   );
 }
 
-/**
- * Champ de recherche de Fichiers. Le texte part dans l'état de l'historique 250 ms après la frappe ; vider le
- * champ revient où l'on était.
- */
+/** Champ de recherche de Fichiers ; le vider revient où l'on était. */
 function DriveSearch({ pathname, state }: { pathname: string; state: unknown }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { history } = useRouter();
   const searching = placeOf(pathname).kind === 'search';
   const { q, from } = searching ? searchStateOf(state) : { q: '', from: false };
-  const [typed, setTyped] = useState(q);
-  // Un changement de page qui ne vient pas de la frappe remet le champ à ce que dit la page.
-  const here = `${pathname}\n${q}`;
-  const [synced, setSynced] = useState(here);
-  const [sent, setSent] = useState<string | null>(null);
-  if (here !== synced) {
-    setSynced(here);
-    setSent(null);
-    if (q !== sent) setTyped(q);
-  }
-
-  const search = useStable((text: string) => {
-    if (text === q) return;
-    setSent(text);
-    if (text !== '') {
-      void navigate({
-        to: '/drive/search',
-        replace: searching,
-        state: { driveSearch: { q: text, from: searching ? from : true } },
-      });
-    } else if (from) history.back();
-    else void navigate({ to: '/drive', replace: true });
-  });
-  useEffect(() => {
-    const text = typed.trim();
-    const timer = setTimeout(
-      () => {
-        search(text);
-      },
-      text === '' ? 0 : SEARCH_DELAY_MS,
-    );
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [typed, search]);
-
   return (
-    <SearchField
+    <HistorySearch
       label={t('drive.search.label')}
-      value={typed}
       maxLength={MAX_SEARCH_LENGTH}
-      onChange={setTyped}
+      pathname={pathname}
+      q={q}
+      onSearch={(text) => {
+        void navigate({
+          to: '/drive/search',
+          replace: searching,
+          state: { driveSearch: { q: text, from: searching ? from : true } },
+        });
+      }}
+      onClear={() => {
+        if (from) history.back();
+        else void navigate({ to: '/drive', replace: true });
+      }}
     />
   );
 }

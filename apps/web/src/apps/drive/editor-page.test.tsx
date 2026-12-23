@@ -223,7 +223,11 @@ describe('editor page', () => {
     const at = new Date(UNTIL);
     const frenchClock = `${String(at.getHours())} h ${String(at.getMinutes()).padStart(2, '0')}`;
     const englishClock = new Intl.DateTimeFormat('en', { timeStyle: 'short' }).format(at);
-    const oneSpace = { normalizer: (text: string) => text.replaceAll(/\s+/g, ' ').trim() };
+    const oneSpace = {
+      normalizer: (text: string) => text.replaceAll(/\s+/g, ' ').trim(),
+      // La zone vocale répète la phrase un instant : seule la phrase affichée compte.
+      ignore: '[aria-live]',
+    };
     const sessionOf = (extra: object = {}) => ({
       action: `${EDITOR}/browser/abc/cool.html?WOPISrc=http%3A%2F%2Fcore%2Fwopi%2Ffiles%2F${FILE}`,
       accessToken: TOKEN,
@@ -231,7 +235,6 @@ describe('editor page', () => {
       ...extra,
     });
     const held = () => vi.fn(() => Promise.resolve(sessionOf({ lockedUntil: UNTIL })));
-    // La zone vocale répète la phrase un instant : seule la phrase affichée compte.
     const note = () => screen.queryByText(/^Si le fichier s/, { ignore: '[aria-live]' });
 
     it('says until when, in the time of the user, without offering to force it', async () => {
@@ -272,7 +275,7 @@ describe('editor page', () => {
       openPage({ openDriveEditor: held() });
       const { load, say } = await editor();
       load();
-      expect(await screen.findByText(/^Si le fichier s/)).toBeTruthy();
+      expect(await screen.findByText(/^Si le fichier s/, { ignore: '[aria-live]' })).toBeTruthy();
       say('Doc_ModifiedStatus', { Modified: true });
       expect(note()).toBeNull();
     });
@@ -281,7 +284,7 @@ describe('editor page', () => {
       const user = userEvent.setup();
       openPage({ openDriveEditor: held() });
       await editorFrame();
-      await screen.findByText(/^Si le fichier s/);
+      await screen.findByText(/^Si le fichier s/, { ignore: '[aria-live]' });
       await user.click(screen.getByRole('button', { name: t.understood }));
       expect(note()).toBeNull();
     });
@@ -291,7 +294,7 @@ describe('editor page', () => {
       openPage({ openDriveEditor: held() });
       const ed = await editor();
       ed.load();
-      expect(await screen.findByText(/^Si le fichier s/)).toBeTruthy();
+      expect(await screen.findByText(/^Si le fichier s/, { ignore: '[aria-live]' })).toBeTruthy();
       ed.say('Doc_ModifiedStatus', { Modified: true });
       ed.say('Doc_ModifiedStatus', { Modified: false });
       await confirmTimeout();
@@ -321,7 +324,7 @@ describe('editor page', () => {
       openPage({ openDriveEditor: opened });
       const ed = await editor();
       ed.load();
-      expect(await screen.findByText(/^Si le fichier s/)).toBeTruthy();
+      expect(await screen.findByText(/^Si le fichier s/, { ignore: '[aria-live]' })).toBeTruthy();
       ed.say('Doc_ModifiedStatus', { Modified: true });
       ed.say('Doc_ModifiedStatus', { Modified: false });
       await confirmTimeout();

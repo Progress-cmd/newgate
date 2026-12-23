@@ -36,6 +36,9 @@ const BOXES = [
 
 const summary = (id: string, over: Partial<MessageSummary> = {}): MessageSummary => ({
   id,
+  mailboxId: 'in',
+  flagged: false,
+  answered: false,
   from: [BOB],
   to: [ALICE],
   subject: `Sujet ${id}`,
@@ -50,6 +53,8 @@ const summary = (id: string, over: Partial<MessageSummary> = {}): MessageSummary
 const message = (over: Partial<MailMessage> = {}): MailMessage => ({
   id: 'm1',
   mailboxId: 'in',
+  flagged: false,
+  answered: false,
   from: [BOB],
   senderVerified: true,
   to: [ALICE],
@@ -98,9 +103,9 @@ function openMail(path: string, over: Partial<ApiClient> = {}) {
   };
   const api = {
     listMailboxes: vi.fn(() => Promise.resolve(BOXES)),
-    listMessages: vi.fn((id: string, cursor?: string) =>
+    listMessages: vi.fn(({ cursor }: Parameters<ApiClient['listMessages']>[0]) =>
       Promise.resolve({
-        items: id === '' || cursor !== undefined ? [] : [summary('m1', { seen: false })],
+        items: cursor !== undefined ? [] : [summary('m1', { seen: false })],
         next: null as string | null,
       }),
     ),
@@ -108,6 +113,7 @@ function openMail(path: string, over: Partial<ApiClient> = {}) {
     updateMessage: vi.fn(() => Promise.resolve()),
     deleteMessage: vi.fn(() => Promise.resolve()),
     emptyMailbox: vi.fn(() => Promise.resolve()),
+    listContacts: vi.fn(() => Promise.resolve({ items: [], next: null })),
     listMailIdentities: vi.fn(() =>
       Promise.resolve([{ id: 'i1', email: ALICE.email, name: ALICE.name }]),
     ),
@@ -136,6 +142,8 @@ async function form(name: string) {
   await heading(name);
   await screen.findByLabelText('Message');
 }
+/** Le message ouvert, à côté de la liste. */
+const pane = () => within(screen.getByRole('region', { name: 'Message ouvert' }));
 const button = (name: string) => screen.getByRole('button', { name });
 
 beforeAll(async () => {
@@ -165,14 +173,14 @@ describe('mail: folders and list', () => {
     const row = await screen.findByRole('link', { name: /Sujet m1/ });
     expect(row.textContent).toContain('Non lu');
     expect(row.textContent).toContain('Bob Globex');
-    expect(api.listMessages).toHaveBeenCalledWith('in', undefined);
+    expect(api.listMessages).toHaveBeenCalledWith({ mailboxId: 'in' });
     expect(await axeViolations()).toEqual([]);
   });
 
   it('loads the next page on demand', async () => {
     const user = userEvent.setup();
     const { api } = openMail('/mail/in', {
-      listMessages: vi.fn((_id: string, cursor?: string) =>
+      listMessages: vi.fn(({ cursor }: { cursor?: string }) =>
         Promise.resolve(
           cursor === undefined
             ? { items: [summary('a')], next: 'c1' }
@@ -183,7 +191,7 @@ describe('mail: folders and list', () => {
     await screen.findByRole('link', { name: /Sujet a/ });
     await user.click(button('Afficher plus de messages'));
     await screen.findByRole('link', { name: /Sujet b/ });
-    expect(api.listMessages).toHaveBeenLastCalledWith('in', 'c1');
+    expect(api.listMessages).toHaveBeenLastCalledWith({ mailboxId: 'in', cursor: 'c1' });
     expect(screen.queryByRole('button', { name: 'Afficher plus de messages' })).toBeNull();
   });
 
@@ -240,7 +248,7 @@ describe('mail: reading', () => {
   it('shows the real address beside the name, the text as text, and marks the message read', async () => {
     const { api } = openMail('/mail/in/m1');
     await heading('Réunion d’été');
-    expect(screen.getByText('Bob Globex')).toBeTruthy();
+    expect(pane().getByText('Bob Globex')).toBeTruthy();
     expect(screen.getByText('<bob@autre.test>')).toBeTruthy();
     expect(screen.getByText('Bonjour <b>Alice</b>')).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
@@ -361,7 +369,8 @@ describe('mail: reading', () => {
     await heading('Réunion d’été');
     await user.click(button('Supprimer'));
     await heading('Boîte de réception');
-    expect(last.api.deleteMessage).toHaveBeenCalledWith('m1', { permanent: false });
+    expect(last.api.updateMessage).toHaveBeenLastCalledWith('m1', { mailboxId: 'tr' });
+    expect(last.api.deleteMessage).not.toHaveBeenCalled();
   });
 
   it('asks before deleting for good from the trash, and puts junk back in the inbox', async () => {
@@ -790,7 +799,9 @@ describe('mail: focus and connection', () => {
     onlineManager.setOnline(false);
     try {
       openMail('/mail/in/m1');
-      expect(await screen.findByText(/n'est pas disponible hors ligne/)).toBeTruthy();
+      await waitFor(() => {
+        expect(pane().getByText(/n'est pas disponible hors ligne/)).toBeTruthy();
+      });
       expect(screen.queryByText('Chargement…')).toBeNull();
     } finally {
       onlineManager.setOnline(true);

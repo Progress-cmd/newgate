@@ -87,7 +87,7 @@ export function ReleaseDialog({
             if (!busy) onClose();
           }}
         >
-          {t('drive.dialog.cancel')}
+          {t('common.dialog.cancel')}
         </Button>
         <Button
           aria-disabled={busy || !online}
@@ -132,7 +132,7 @@ export function InfectedDownloadDialog({
       </p>
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="secondary" data-autofocus="" onClick={onClose}>
-          {t('drive.dialog.cancel')}
+          {t('common.dialog.cancel')}
         </Button>
         <Button
           variant="danger"

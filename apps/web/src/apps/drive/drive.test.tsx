@@ -83,7 +83,7 @@ describe('drive: folder page', () => {
     const button = await newItem(user, fr.drive.newFolderEntry);
     const dialog = screen.getByRole('dialog', { name: fr.drive.dialog.newFolderTitle });
     await user.type(
-      within(dialog).getByRole('textbox', { name: fr.drive.dialog.name }),
+      within(dialog).getByRole('textbox', { name: fr.common.dialog.name }),
       'Factures{Enter}',
     );
     expect(await screen.findByRole('rowheader', { name: /Factures/ })).toBeTruthy();
@@ -98,7 +98,7 @@ describe('drive: folder page', () => {
     const user = userEvent.setup();
     openDrive();
     await newItem(user, fr.drive.newFolderEntry);
-    const input = screen.getByRole('textbox', { name: fr.drive.dialog.name });
+    const input = screen.getByRole('textbox', { name: fr.common.dialog.name });
     await user.type(input, 'photos{Enter}');
     expect((await screen.findByRole('alert')).textContent).toBe(fr.problems['name-taken']);
     expect(input.getAttribute('aria-invalid')).toBe('true');
@@ -112,7 +112,7 @@ describe('drive: folder page', () => {
     await user.click(screen.getByRole('menuitem', { name: fr.drive.rename }));
     const dialog = await screen.findByRole('dialog', { name: 'Renommer « rapport.pdf »' });
     const input = within(dialog).getByRole<HTMLInputElement>('textbox', {
-      name: fr.drive.dialog.name,
+      name: fr.common.dialog.name,
     });
     await waitFor(() => {
       expect(document.activeElement).toBe(input);
@@ -135,7 +135,7 @@ describe('drive: folder page', () => {
     await user.click(await rowActions('rapport.pdf'));
     await user.click(screen.getByRole('menuitem', { name: fr.drive.rename }));
     const dialog = await screen.findByRole('dialog', { name: 'Renommer « rapport.pdf »' });
-    await user.click(within(dialog).getByRole('button', { name: fr.drive.dialog.cancel }));
+    await user.click(within(dialog).getByRole('button', { name: fr.common.dialog.cancel }));
     expect(screen.queryByRole('dialog')).toBeNull();
     await waitFor(() => {
       expect(document.activeElement).toBe(
@@ -281,7 +281,7 @@ describe('drive: trash', () => {
     await user.click(await screen.findByRole('button', { name: fr.drive.trashPage.emptyTrash }));
     const dialog = screen.getByRole('dialog', { name: fr.drive.trashPage.confirmTitle });
     expect(document.activeElement).toBe(
-      within(dialog).getByRole('button', { name: fr.drive.dialog.cancel }),
+      within(dialog).getByRole('button', { name: fr.common.dialog.cancel }),
     );
     await user.click(within(dialog).getByRole('button', { name: fr.drive.trashPage.confirm }));
     expect(await screen.findByText(fr.drive.trashPage.empty)).toBeTruthy();
@@ -343,7 +343,7 @@ describe('drive: office documents', () => {
       name: fr.drive.office.newTitle.spreadsheet,
     });
     const name = within(dialog).getByRole<HTMLInputElement>('textbox', {
-      name: fr.drive.dialog.name,
+      name: fr.common.dialog.name,
     });
     expect(name.value).toBe(fr.drive.office.untitled);
     await user.clear(name);
@@ -364,7 +364,7 @@ describe('drive: office documents', () => {
     await api.createDriveDocument(root.nodeId, 'document', 'bilan');
     await newItem(user, fr.drive.office.document);
     const dialog = await screen.findByRole('dialog', { name: fr.drive.office.newTitle.document });
-    const name = within(dialog).getByRole('textbox', { name: fr.drive.dialog.name });
+    const name = within(dialog).getByRole('textbox', { name: fr.common.dialog.name });
     await user.clear(name);
     await user.type(name, 'bilan{Enter}');
     expect(await within(dialog).findByText(fr.problems['name-taken'])).toBeTruthy();

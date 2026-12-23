@@ -27,6 +27,10 @@ export interface AppFrameProps {
   children: ReactNode;
 }
 
+/** Menu ou dialogue ouvert depuis la barre latérale : par-dessus elle, il ne la quitte pas. */
+const isOverlay = (target: EventTarget) =>
+  target instanceof Element && target.closest('[role="menu"], dialog') !== null;
+
 /**
  * Cadre des applis (D-101) : barre du haut, applis, barre latérale, contenu. C'est la page qui défile, pas le
  * contenu seul : le clavier, le zoom et la barre d'adresse des téléphones marchent comme sur tout site.
@@ -139,13 +143,16 @@ export function AppFrame({
                 id={panelId}
                 role="group"
                 aria-label={sidebar.label ?? t('nav.menu')}
+                data-drawer={open ? 'open' : undefined}
                 tabIndex={-1}
                 className={cx(
                   'flex flex-1 flex-col overflow-y-auto outline-none lg:p-1.5 max-lg:fixed max-lg:inset-y-0 max-lg:start-0 max-lg:z-50 max-lg:w-72 max-lg:max-w-[85vw] max-lg:bg-bg max-lg:p-3 max-lg:shadow-lg',
                   !open && 'max-lg:hidden',
                 )}
                 onKeyDown={(event) => {
-                  if (event.key !== 'Escape' || !open) return;
+                  if (event.key !== 'Escape' || !open || isOverlay(event.target)) return;
+                  // Traité ici : la page derrière n'a rien à fermer.
+                  event.preventDefault();
                   dismiss();
                 }}
                 onClick={(event) => {
@@ -154,7 +161,7 @@ export function AppFrame({
                 onBlur={(event) => {
                   // Le focus part vers le contenu : il ne doit pas rester caché dessous (WCAG 2.4.11).
                   const to = event.relatedTarget;
-                  if (to === null || to === toggle.current) return;
+                  if (to === null || to === toggle.current || isOverlay(to)) return;
                   if (!event.currentTarget.contains(to)) close();
                 }}
               >

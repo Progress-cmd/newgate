@@ -37,7 +37,7 @@ Fichiers : `modules/email/src/{application/email.ts,domain/views.ts,domain/error
 - Dès 1024 px : liste à gauche, message à droite ; en dessous, un écran à la fois. L'adresse de la page reste `/mail/:dossier/:message`.
 - Liste : pastille aux initiales, expéditeur, objet, extrait, date, étoile, trombone ; non lus en gras.
 - Barre : recherche, filtres (Tous, Non lus, Suivis, Avec pièce jointe).
-- [ ] Tests : ouvrir un message garde la liste, sa position et sa sélection ; « Précédent » ferme le message ; recherche ancienne ignorée.
+- [x] Tests : ouvrir un message garde la liste, sa position et sa sélection ; « Précédent » ferme le message ; recherche ancienne ignorée.
 
 ### Tâche 3 : Agir
 
@@ -45,7 +45,7 @@ Fichiers : `modules/email/src/{application/email.ts,domain/views.ts,domain/error
 - Après une action sur le message ouvert, le suivant s'ouvre.
 - Raccourcis d'une touche, coupés par la même préférence que `/` : `j` `k` message suivant et précédent, `e` archiver, `r` répondre, `a` répondre à tous, `f` transférer, `s` suivre, `u` non lu, `c` nouveau message.
 - Dossiers : créer, renommer, supprimer ; glisser des messages sur un dossier.
-- [ ] Tests d'interface, puis parcours complet.
+- [x] Tests d'interface, puis parcours complet.
 
 ### Tâche 4 : Rédiger
 

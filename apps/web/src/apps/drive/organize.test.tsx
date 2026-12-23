@@ -26,13 +26,14 @@ const chosen = () =>
 const row = (name: string) => box(name).closest('tr') as HTMLElement;
 const shown = (name: string) =>
   screen.queryByRole('rowheader', { name: new RegExp(name) }) !== null;
-const bar = () => screen.getByRole('group', { name: t.selection.toolbar });
+const bar = () => screen.getByRole('group', { name: fr.common.selection.toolbar });
 const open = async (options: Parameters<typeof openDrive>[2] = {}) => {
   const view = openDrive('/drive', false, { fill: letters, ...options });
   await screen.findByRole('table');
   return view;
 };
-const undo = (user: UserEvent) => user.click(screen.getByRole('button', { name: t.undo.action }));
+const undo = (user: UserEvent) =>
+  user.click(screen.getByRole('button', { name: fr.common.undo.action }));
 
 describe('files: selection', () => {
   it('selects with the checkboxes alone, says how many, and clears', async () => {
@@ -47,9 +48,9 @@ describe('files: selection', () => {
       expect(live()).toBe('2 sélectionnés');
     });
     expect(await axeViolations()).toEqual([]);
-    await user.click(within(bar()).getByRole('button', { name: t.selection.clear }));
+    await user.click(within(bar()).getByRole('button', { name: fr.common.selection.clear }));
     expect(chosen()).toEqual([]);
-    expect(screen.queryByRole('group', { name: t.selection.toolbar })).toBeNull();
+    expect(screen.queryByRole('group', { name: fr.common.selection.toolbar })).toBeNull();
   });
 
   it('selects a row, adds with Ctrl, extends with Shift in the order shown', async () => {
@@ -110,7 +111,7 @@ describe('files: selection', () => {
     await user.click(box('a.txt'));
     await user.click(screen.getByRole('link', { name: 'Photos' }));
     await screen.findByRole('heading', { level: 1, name: 'Photos' });
-    expect(screen.queryByRole('group', { name: t.selection.toolbar })).toBeNull();
+    expect(screen.queryByRole('group', { name: fr.common.selection.toolbar })).toBeNull();
   });
 
   it('opens at the touch of a finger, where the box selects', async () => {
@@ -142,9 +143,9 @@ describe('files: actions on several items, and undo', () => {
     });
     expect(api.restoreDriveNode).toHaveBeenCalledTimes(2);
     await waitFor(() => {
-      expect(live()).toBe(t.undo.done);
+      expect(live()).toBe(fr.common.undo.done);
     });
-    expect(screen.queryByRole('button', { name: t.undo.action })).toBeNull();
+    expect(screen.queryByRole('button', { name: fr.common.undo.action })).toBeNull();
   });
 
   it('undoes only what succeeded, and says what did not', async () => {
@@ -213,7 +214,7 @@ describe('files: actions on several items, and undo', () => {
     await open();
     await user.click(box('a.txt'));
     await user.keyboard('{F2}');
-    const input = await screen.findByRole('textbox', { name: t.dialog.name });
+    const input = await screen.findByRole('textbox', { name: fr.common.dialog.name });
     await user.clear(input);
     await user.type(input, 'z.txt{Enter}');
     await waitFor(() => {
@@ -231,7 +232,7 @@ describe('files: actions on several items, and undo', () => {
     const { add, root } = await open();
     await user.click(await rowActions('a.txt'));
     await user.click(screen.getByRole('menuitem', { name: t.rename }));
-    const input = await screen.findByRole('textbox', { name: t.dialog.name });
+    const input = await screen.findByRole('textbox', { name: fr.common.dialog.name });
     await user.clear(input);
     await user.type(input, 'z.txt{Enter}');
     await waitFor(() => {
@@ -268,7 +269,7 @@ describe('files: actions on several items, and undo', () => {
     const { api } = await open();
     await user.click(box('a.txt'));
     await user.keyboard('{Delete}');
-    await screen.findByRole('button', { name: t.undo.action });
+    await screen.findByRole('button', { name: fr.common.undo.action });
     await user.click(screen.getByRole('link', { name: 'Photos' }));
     await screen.findByRole('heading', { level: 1, name: 'Photos' });
     await undo(user);
@@ -365,7 +366,7 @@ describe('files: drag and drop', () => {
       { parentId: photos.nodeId },
       { parentId: photos.nodeId },
     ]);
-    expect(await screen.findByRole('button', { name: t.undo.action })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: fr.common.undo.action })).toBeTruthy();
   });
 
   it('drags only the row grabbed when it is outside the selection', async () => {

@@ -154,7 +154,7 @@ function Picker({
       )}
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="secondary" disabled={busy} onClick={onClose}>
-          {t('drive.dialog.cancel')}
+          {t('common.dialog.cancel')}
         </Button>
         <Button
           aria-disabled={same || busy || folder.data === undefined}

@@ -8,19 +8,28 @@ export function ConfirmDialog({
   action,
   onConfirm,
   onClose,
+  returnFocusTo,
 }: {
   title: string;
   text: string;
   action: string;
   onConfirm: () => void;
   onClose: () => void;
+  /** Quand l'élément d'origine a disparu (une entrée de menu, par exemple). */
+  returnFocusTo?: () => HTMLElement | null | undefined;
 }) {
   const { t } = useTranslation();
   return (
-    <Dialog open title={title} description={text} onClose={onClose}>
+    <Dialog
+      open
+      title={title}
+      description={text}
+      onClose={onClose}
+      {...(returnFocusTo === undefined ? {} : { returnFocusTo })}
+    >
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="secondary" data-autofocus="" onClick={onClose}>
-          {t('mail.actions.cancel')}
+          {t('common.dialog.cancel')}
         </Button>
         <Button variant="danger" onClick={onConfirm}>
           {action}

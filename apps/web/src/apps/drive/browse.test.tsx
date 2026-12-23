@@ -310,7 +310,7 @@ describe('files: recents and favorites', () => {
     await screen.findByText(t.favoritesEmpty);
     await user.click(screen.getByRole('button', { name: t.new }));
     await user.click(screen.getByRole('menuitem', { name: t.newFolderEntry }));
-    await user.type(screen.getByRole('textbox', { name: t.dialog.name }), 'Voyages{Enter}');
+    await user.type(screen.getByRole('textbox', { name: fr.common.dialog.name }), 'Voyages{Enter}');
     expect(await screen.findByRole('rowheader', { name: /Voyages/ })).toBeTruthy();
     expect(screen.getByRole('heading', { level: 1, name: t.root })).toBeTruthy();
   });

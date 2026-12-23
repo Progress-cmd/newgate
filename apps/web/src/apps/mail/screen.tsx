@@ -11,23 +11,27 @@ export const focusIsLost = () =>
 /** Titre de l'écran : prend le focus à l'ouverture, une fois son texte connu (`ready`). */
 export function PageHeading({
   ready = true,
+  level = 1,
   children,
 }: {
   ready?: boolean | undefined;
+  /** 2 : la liste, à côté du message ouvert. */
+  level?: 1 | 2;
   children: ReactNode;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (ready && focusIsLost()) heading.current?.focus();
   }, [ready]);
+  const Title = level === 1 ? 'h1' : 'h2';
   return (
-    <h1
+    <Title
       ref={heading}
       tabIndex={-1}
       className="min-w-0 text-xl font-semibold outline-none [overflow-wrap:anywhere]"
     >
       {children}
-    </h1>
+    </Title>
   );
 }
 

@@ -153,7 +153,7 @@ export function VersionList({
               if (!busy) setConfirming(null);
             }}
           >
-            {t('drive.dialog.cancel')}
+            {t('common.dialog.cancel')}
           </Button>
           <Button
             disabled={versionId === null}

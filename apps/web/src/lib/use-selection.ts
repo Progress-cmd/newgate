@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useStable } from '../../lib/use-stable.ts';
+import { useStable } from './use-stable.ts';
 
 export interface Selection {
   selected: ReadonlySet<string>;

@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent } from 'react';
-import { isTyping } from '../../lib/is-typing.ts';
+import { isTyping } from './is-typing.ts';
 
 export interface ListKeys {
   onSelectAll?: () => void;

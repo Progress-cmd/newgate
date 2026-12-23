@@ -26,3 +26,15 @@ describe('problemMessage: analysis status (D-90)', () => {
     }
   });
 });
+
+describe('problemMessage: every translated refusal is reachable', () => {
+  it.each([
+    ['fr', fr],
+    ['en', en],
+  ] as const)('shows each text of the %s catalogue', (language, texts) => {
+    const i18n = createI18n({ navigatorLanguages: [language] });
+    for (const [slug, text] of Object.entries(texts.problems)) {
+      expect(problemMessage(i18n.t, new ApiError(409, `/problems/${slug}`))).toBe(text);
+    }
+  });
+});

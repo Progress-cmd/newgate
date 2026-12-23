@@ -50,7 +50,7 @@
     },
     "signOut": "Sign out",
     "sync": "Synchronization",
-    "shortcuts": "“/” shortcut to search"
+    "shortcuts": "Single-key shortcuts (“/”, “j”, “e”…)"
   },
   "footer": {
     "license": "Free software under the AGPL-3.0 licence.",
@@ -114,7 +114,34 @@
     "scan-pending": "This file is being scanned by the antivirus. Try again in a few moments.",
     "not-releasable": "There is nothing to release for this file: its scan status has changed. Refresh the list, then try again.",
     "preview-unavailable": "No preview is available for this file.",
-    "favorite-limit": "You have reached the maximum number of favorites. Remove one to add another."
+    "favorite-limit": "You have reached the maximum number of favorites. Remove one to add another.",
+    "mailbox-protected": "Mail needs this folder: it can be neither renamed nor deleted.",
+    "mailbox-name-taken": "A folder already has this name.",
+    "mailbox-not-empty": "This folder still holds messages or folders. Move them elsewhere, then delete it.",
+    "mailbox-limit-reached": "You have reached the maximum number of folders. Delete one to create another."
+  },
+  "common": {
+    "selection": {
+      "toolbar": "Selection actions",
+      "count_one": "{{count}} selected",
+      "count_other": "{{count}} selected",
+      "clear": "Clear selection"
+    },
+    "undo": {
+      "action": "Undo",
+      "hint": "Ctrl+Z to undo.",
+      "done": "Action undone.",
+      "close": "Dismiss notification"
+    },
+    "batch": {
+      "failed_one": "{{count}} item could not be processed ({{names}}). {{reason}}",
+      "failed_other": "{{count}} items could not be processed ({{names}}). {{reason}}",
+      "more": "{{names}} and {{count}} more"
+    },
+    "dialog": {
+      "name": "Name",
+      "cancel": "Cancel"
+    }
   },
   "drive": {
     "title": "Files",
@@ -147,11 +174,9 @@
     "dropHint": "Drag files here or use “New”.",
     "dropActive": "Drop to upload into “{{name}}”",
     "dialog": {
-      "name": "Name",
       "nameHelp": "Characters not allowed: \\ / : * ? \" < > |",
       "create": "Create",
       "save": "Save",
-      "cancel": "Cancel",
       "newFolderTitle": "New folder",
       "renameTitle": "Rename “{{name}}”",
       "moveTitle": "Move “{{name}}”",
@@ -423,10 +448,6 @@
       "on": "Favorite"
     },
     "selection": {
-      "toolbar": "Selection actions",
-      "count_one": "{{count}} selected",
-      "count_other": "{{count}} selected",
-      "clear": "Clear selection",
       "select": "Select {{name}}",
       "all": "Select all",
       "actionsFor_one": "Actions for {{count}} item",
@@ -462,12 +483,8 @@
       "clean": "No threat found"
     },
     "undo": {
-      "action": "Undo",
-      "hint": "Ctrl+Z to undo.",
-      "done": "Action undone.",
       "renamed_one": "{{count}} item put back under another name, as its own was taken.",
       "renamed_other": "{{count}} items put back under another name, as theirs were taken.",
-      "close": "Close message",
       "moved_one": "{{count}} item put back in My files, as its folder is gone.",
       "moved_other": "{{count}} items put back in My files, as their folder is gone."
     },
@@ -477,10 +494,7 @@
       "moved_one": "{{count}} item moved to “{{to}}”.",
       "moved_other": "{{count}} items moved to “{{to}}”.",
       "restored_one": "{{count}} item restored.",
-      "restored_other": "{{count}} items restored.",
-      "failed_one": "{{count}} item could not be processed ({{names}}). {{reason}}",
-      "failed_other": "{{count}} items could not be processed ({{names}}). {{reason}}",
-      "more": "{{names}} and {{count}} more"
+      "restored_other": "{{count}} items restored."
     }
   },
   "boot": {
@@ -784,10 +798,18 @@
       "emptyTrash": "Empty trash",
       "emptyJunk": "Empty junk",
       "confirmEmpty": "Permanently delete all messages in “{{name}}”?",
-      "confirmEmptyText": "This cannot be undone."
+      "confirmEmptyText": "This cannot be undone.",
+      "select": "Select “{{subject}}”",
+      "selectAll": "Select all",
+      "follow": "Follow “{{subject}}”",
+      "answered": "Answered",
+      "results": "Search results",
+      "dragged_one": "{{count}} message",
+      "dragged_other": "{{count}} messages"
     },
     "message": {
       "back": "Back to “{{name}}”",
+      "backToResults": "Back to results",
       "from": "From",
       "to": "To",
       "cc": "Cc",
@@ -806,7 +828,9 @@
       "preview": "Preview",
       "previewNamed": "Preview of {{name}}",
       "actions": "Message actions",
-      "unverifiedNoAddress": "The sender of this message could not be verified, and no address is given: do not open links or attachments if in doubt."
+      "unverifiedNoAddress": "The sender of this message could not be verified, and no address is given: do not open links or attachments if in doubt.",
+      "none": "Choose a message to read it.",
+      "pane": "Open message"
     },
     "actions": {
       "reply": "Reply",
@@ -822,9 +846,16 @@
       "deleteForever": "Delete permanently",
       "confirmDelete": "Permanently delete this message?",
       "confirmDeleteText": "This cannot be undone.",
-      "cancel": "Cancel",
       "close": "Close",
-      "more": "More actions"
+      "more": "More actions",
+      "archive": "Archive",
+      "read": "Mark as read",
+      "follow": "Follow",
+      "unfollow": "Unfollow",
+      "moveMany_one": "Move {{count}} message",
+      "moveMany_other": "Move {{count}} messages",
+      "confirmDeleteMany_one": "Permanently delete {{count}} message?",
+      "confirmDeleteMany_other": "Permanently delete {{count}} messages?"
     },
     "compose": {
       "title": "New message",
@@ -865,22 +896,69 @@
       },
       "backToMail": "Back to mail",
       "removeNamed": "Remove {{name}}",
-      "savedExceptInvalid": "Invalid addresses are not saved"
+      "savedExceptInvalid": "Invalid addresses are not saved",
+      "suggestions": "Suggested contacts",
+      "suggested_one": "{{count}} suggested contact",
+      "suggested_other": "{{count}} suggested contacts"
     },
     "announce": {
-      "moved": "Message moved to “{{name}}”",
-      "deleted": "Message moved to trash",
-      "unread": "Message marked as unread",
       "emptied": "Folder emptied",
       "discarded": "Draft moved to trash",
       "attached": "{{name}} attached",
       "removed": "{{name}} removed",
-      "deletedForever": "Message permanently deleted",
       "images": "Images shown",
       "refreshed": "List up to date",
       "more_one": "{{count}} more message",
       "more_other": "{{count}} more messages"
     },
-    "unavailableOffline": "This content is not available offline. It will appear when you are back online."
+    "unavailableOffline": "This content is not available offline. It will appear when you are back online.",
+    "search": {
+      "label": "Search mail",
+      "title": "Search",
+      "results": "Results for “{{q}}”",
+      "scope": "Everywhere except trash and junk.",
+      "none": "No message matches this search.",
+      "count_one": "{{count}} result",
+      "count_other": "{{count}} results",
+      "countMore": "More than {{count}} results"
+    },
+    "filter": {
+      "label": "Filter messages",
+      "all": "All",
+      "unread": "Unread",
+      "flagged": "Followed",
+      "attachment": "With attachment",
+      "none": "No message in this folder matches this filter."
+    },
+    "folder": {
+      "new": "New folder",
+      "create": "Create",
+      "actionsFor": "Actions for “{{name}}”",
+      "rename": "Rename",
+      "renameTitle": "Rename “{{name}}”",
+      "save": "Save",
+      "delete": "Delete folder",
+      "confirmDelete": "Delete the folder “{{name}}”?",
+      "confirmDeleteText": "Only an empty folder can be deleted: no message is lost.",
+      "created": "Folder “{{name}}” created",
+      "renamed": "Folder renamed to “{{name}}”",
+      "deleted": "Folder “{{name}}” deleted"
+    },
+    "done": {
+      "moved_one": "{{count}} message moved to “{{name}}”.",
+      "moved_other": "{{count}} messages moved to “{{name}}”.",
+      "deleted_one": "{{count}} message moved to trash.",
+      "deleted_other": "{{count}} messages moved to trash.",
+      "destroyed_one": "{{count}} message permanently deleted.",
+      "destroyed_other": "{{count}} messages permanently deleted.",
+      "read_one": "{{count}} message marked as read.",
+      "read_other": "{{count}} messages marked as read.",
+      "unread_one": "{{count}} message marked as unread.",
+      "unread_other": "{{count}} messages marked as unread.",
+      "followed_one": "{{count}} message followed.",
+      "followed_other": "{{count}} messages followed.",
+      "unfollowed_one": "{{count}} message no longer followed.",
+      "unfollowed_other": "{{count}} messages no longer followed."
+    }
   }
 }

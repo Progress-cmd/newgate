@@ -274,16 +274,22 @@ const mailboxSchema = z.object({
 export type Mailbox = z.infer<typeof mailboxSchema>;
 const messageSummarySchema = z.object({
   id: z.string(),
+  mailboxId: z.string(),
   from: z.array(mailAddressSchema),
   to: z.array(mailAddressSchema),
   subject: z.string(),
   preview: z.string(),
   receivedAt: z.string(),
   seen: z.boolean(),
+  flagged: z.boolean(),
+  answered: z.boolean(),
   draft: z.boolean(),
   hasAttachment: z.boolean(),
 });
 export type MessageSummary = z.infer<typeof messageSummarySchema>;
+/** Ce que la liste garde. */
+export const MESSAGE_FILTERS = ['unread', 'flagged', 'attachment'] as const;
+export type MessageFilter = (typeof MESSAGE_FILTERS)[number];
 const messagePageSchema = z.object({
   items: z.array(messageSummarySchema),
   next: z.string().nullable(),
@@ -308,6 +314,8 @@ const messageSchema = z.object({
   subject: z.string(),
   date: z.string(),
   seen: z.boolean(),
+  flagged: z.boolean(),
+  answered: z.boolean(),
   draft: z.boolean(),
   text: z.string(),
   textTruncated: z.boolean(),
@@ -482,11 +490,21 @@ export interface ApiClient {
   listMailboxes: () => Promise<Mailbox[]>;
   /** Vide la Corbeille ou les Indésirables, définitivement. */
   emptyMailbox: (mailboxId: string) => Promise<void>;
-  listMessages: (mailboxId: string, cursor?: string) => Promise<MessagePage>;
+  createMailbox: (name: string) => Promise<Mailbox>;
+  renameMailbox: (mailboxId: string, name: string) => Promise<void>;
+  /** Refusé (409 `mailbox-not-empty`) tant qu'il contient quelque chose. */
+  deleteMailbox: (mailboxId: string) => Promise<void>;
+  /** Un dossier, une recherche (partout sauf Corbeille et Indésirables), ou une recherche dans un dossier. */
+  listMessages: (options: {
+    mailboxId?: string;
+    q?: string;
+    filter?: MessageFilter;
+    cursor?: string;
+  }) => Promise<MessagePage>;
   getMessage: (messageId: string) => Promise<MailMessage>;
   updateMessage: (
     messageId: string,
-    changes: { seen?: boolean; mailboxId?: string },
+    changes: { seen?: boolean; flagged?: boolean; mailboxId?: string },
   ) => Promise<void>;
   /** Vers la Corbeille ; définitif depuis la Corbeille. */
   /** Met à la corbeille ; `permanent` détruit un message qui y est déjà. */
@@ -753,14 +771,23 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       (await get('/email/mailboxes', z.object({ items: z.array(mailboxSchema) }))).items,
     emptyMailbox: (mailboxId) =>
       call({ method: 'DELETE', path: `/email/mailboxes/${id(mailboxId)}/messages` }, z.undefined()),
-    listMessages: (mailboxId, cursor) =>
-      get(
-        `/email/messages?${new URLSearchParams({
-          mailbox: mailboxId,
-          ...(cursor === undefined ? {} : { cursor }),
-        }).toString()}`,
-        messagePageSchema,
+    createMailbox: (name) =>
+      call({ method: 'POST', path: '/email/mailboxes', body: { name } }, mailboxSchema),
+    renameMailbox: (mailboxId, name) =>
+      call(
+        { method: 'PATCH', path: `/email/mailboxes/${id(mailboxId)}`, body: { name } },
+        z.undefined(),
       ),
+    deleteMailbox: (mailboxId) =>
+      call({ method: 'DELETE', path: `/email/mailboxes/${id(mailboxId)}` }, z.undefined()),
+    listMessages: ({ mailboxId, q, filter, cursor }) => {
+      const params = new URLSearchParams();
+      if (mailboxId !== undefined) params.set('mailbox', mailboxId);
+      if (q !== undefined) params.set('q', q);
+      if (filter !== undefined) params.set('filter', filter);
+      if (cursor !== undefined) params.set('cursor', cursor);
+      return get(`/email/messages?${params.toString()}`, messagePageSchema);
+    },
     getMessage: (messageId) => get(`/email/messages/${id(messageId)}`, messageSchema),
     updateMessage: (messageId, changes) =>
       call(

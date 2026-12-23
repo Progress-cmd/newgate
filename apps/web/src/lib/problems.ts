@@ -48,6 +48,10 @@ const KNOWN = [
   'recipients-refused',
   'draft-busy',
   'draft-already-sent',
+  'mailbox-protected',
+  'mailbox-name-taken',
+  'mailbox-not-empty',
+  'mailbox-limit-reached',
 ] as const;
 
 export function problemMessage(t: TFunction, error: unknown): string {
