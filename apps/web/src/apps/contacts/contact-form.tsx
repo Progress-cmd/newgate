@@ -1,4 +1,4 @@
-import { Alert, Button, Dialog } from '@newgate/ui';
+import { Alert, Button, Dialog, Icon, VisuallyHidden } from '@newgate/ui';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -265,7 +265,7 @@ export function ContactForm({
           </div>
         )}
 
-        <fieldset className="flex min-w-0 flex-col gap-2">
+        <fieldset className="flex min-w-0 flex-col gap-4 sm:gap-2">
           <legend className="font-medium">{t('contacts.form.emails')}</legend>
           {fields.emails.map((email, index) => {
             const n = String(index + 1);
@@ -293,30 +293,34 @@ export function ContactForm({
                     ))}
                   </select>
                 </div>
-                <div className="flex min-w-0 flex-1 flex-col gap-1">
-                  <label htmlFor={id(`email-${n}`)} className="text-sm text-muted">
-                    {t('contacts.form.email', { n })}
-                  </label>
-                  <input
-                    id={id(`email-${n}`)}
-                    type="email"
-                    value={email.value}
-                    maxLength={320}
-                    className={input}
-                    onChange={(e) => {
-                      update({ value: e.target.value });
+                <div className="flex min-w-0 grow basis-60 items-end gap-2">
+                  <div className="flex min-w-0 grow flex-col gap-1">
+                    <label htmlFor={id(`email-${n}`)} className="text-sm text-muted">
+                      {t('contacts.form.email', { n })}
+                    </label>
+                    <input
+                      id={id(`email-${n}`)}
+                      type="email"
+                      value={email.value}
+                      maxLength={320}
+                      className={input}
+                      onChange={(e) => {
+                        update({ value: e.target.value });
+                      }}
+                    />
+                  </div>
+                  <Button
+                    variant="ghost"
+                    className="px-3"
+                    onClick={() => {
+                      set({ emails: fields.emails.filter((_, i) => i !== index) });
+                      focusAfterRender('add-email');
                     }}
-                  />
+                  >
+                    <Icon name="trash" />
+                    <VisuallyHidden>{t('contacts.form.removeEmail', { n })}</VisuallyHidden>
+                  </Button>
                 </div>
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    set({ emails: fields.emails.filter((_, i) => i !== index) });
-                    focusAfterRender('add-email');
-                  }}
-                >
-                  {t('contacts.form.removeEmail', { n })}
-                </Button>
               </div>
             );
           })}
@@ -333,7 +337,7 @@ export function ContactForm({
           </Button>
         </fieldset>
 
-        <fieldset className="flex min-w-0 flex-col gap-2">
+        <fieldset className="flex min-w-0 flex-col gap-4 sm:gap-2">
           <legend className="font-medium">{t('contacts.form.phones')}</legend>
           {fields.phones.map((phone, index) => {
             const n = String(index + 1);
@@ -361,31 +365,35 @@ export function ContactForm({
                     ))}
                   </select>
                 </div>
-                <div className="flex min-w-0 flex-1 flex-col gap-1">
-                  <label htmlFor={id(`phone-${n}`)} className="text-sm text-muted">
-                    {t('contacts.form.phone', { n })}
-                  </label>
-                  {/* Numéro gardé tel quel (espaces, indicatif) : rien n'est reformaté. */}
-                  <input
-                    id={id(`phone-${n}`)}
-                    type="tel"
-                    value={phone.value}
-                    maxLength={64}
-                    className={input}
-                    onChange={(e) => {
-                      update({ value: e.target.value });
+                <div className="flex min-w-0 grow basis-60 items-end gap-2">
+                  <div className="flex min-w-0 grow flex-col gap-1">
+                    <label htmlFor={id(`phone-${n}`)} className="text-sm text-muted">
+                      {t('contacts.form.phone', { n })}
+                    </label>
+                    {/* Numéro gardé tel quel (espaces, indicatif) : rien n'est reformaté. */}
+                    <input
+                      id={id(`phone-${n}`)}
+                      type="tel"
+                      value={phone.value}
+                      maxLength={64}
+                      className={input}
+                      onChange={(e) => {
+                        update({ value: e.target.value });
+                      }}
+                    />
+                  </div>
+                  <Button
+                    variant="ghost"
+                    className="px-3"
+                    onClick={() => {
+                      set({ phones: fields.phones.filter((_, i) => i !== index) });
+                      focusAfterRender('add-phone');
                     }}
-                  />
+                  >
+                    <Icon name="trash" />
+                    <VisuallyHidden>{t('contacts.form.removePhone', { n })}</VisuallyHidden>
+                  </Button>
                 </div>
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    set({ phones: fields.phones.filter((_, i) => i !== index) });
-                    focusAfterRender('add-phone');
-                  }}
-                >
-                  {t('contacts.form.removePhone', { n })}
-                </Button>
               </div>
             );
           })}
