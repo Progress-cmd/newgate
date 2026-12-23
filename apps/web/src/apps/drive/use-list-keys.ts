@@ -13,6 +13,8 @@ export interface ListKeys {
 export function useListKeys(keys: ListKeys): void {
   const run = useEffectEvent((event: KeyboardEvent) => {
     if (isTyping(event)) return;
+    // Touche maintenue : une action ne part qu'une fois.
+    if (event.repeat) return;
     const mod = event.ctrlKey || event.metaKey;
     const plain = !mod && !event.altKey && !event.shiftKey;
     const letter = mod && !event.altKey && !event.shiftKey ? event.key.toLowerCase() : '';

@@ -467,7 +467,9 @@
       "done": "Action undone.",
       "renamed_one": "{{count}} item put back under another name, as its own was taken.",
       "renamed_other": "{{count}} items put back under another name, as theirs were taken.",
-      "close": "Close message"
+      "close": "Close message",
+      "moved_one": "{{count}} item put back in My files, as its folder is gone.",
+      "moved_other": "{{count}} items put back in My files, as their folder is gone."
     },
     "batch": {
       "trashed_one": "{{count}} item moved to trash.",

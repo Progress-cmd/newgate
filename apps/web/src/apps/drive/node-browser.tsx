@@ -64,6 +64,7 @@ interface MenuState {
   align: 'start' | 'end';
 }
 
+const NO_NODES: readonly DriveNode[] = [];
 const FILTERS = ['document', 'spreadsheet', 'presentation', 'pdf', 'image'] as const;
 /** Largeur à partir de laquelle le panneau de détails tient à côté de la liste (1180 px). */
 const WIDE = '(width >= 73.75rem)';
@@ -86,6 +87,8 @@ export interface NodeBrowserProps {
   pathOf: (node: DriveNode) => readonly PathStep[];
   /** Vrai si la liste vient de plusieurs dossiers : chaque ligne dit alors où elle se trouve. */
   showPath?: boolean;
+  /** Vrai si un élément qui n'est plus favori quitte la liste. */
+  onlyFavorites?: boolean;
   /** Dossiers du fil d'Ariane, où l'on peut déposer. */
   crumbs?: readonly PathStep[];
   filter?: { value: FileType | undefined; onChange: (value: FileType | undefined) => void };
@@ -101,6 +104,7 @@ export function NodeBrowser({
   empty,
   pathOf,
   showPath = false,
+  onlyFavorites = false,
   crumbs = [],
   filter,
   sort,
@@ -112,7 +116,8 @@ export function NodeBrowser({
   const refresh = useRefreshDrive();
   const showFavorites = useShowFavorites();
   const page = useDrivePage();
-  const { nodes } = listing;
+  // Rien d'affiché, rien à viser : ni sélection, ni raccourci sur des lignes invisibles.
+  const nodes = instead === undefined ? listing.nodes : NO_NODES;
   const { can } = page;
 
   const [view, setView] = usePreference('drive.view');
@@ -130,6 +135,7 @@ export function NodeBrowser({
   const [dialog, setDialog] = useState<DialogState>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const stars = useRef<Promise<unknown>>(Promise.resolve());
   const lastPointer = useRef('mouse');
   /** Ligne d'où vient le dernier menu ouvert : elle reprend le focus quand il se ferme. */
   const menuFrom = useRef<string | null>(null);
@@ -163,7 +169,13 @@ export function NodeBrowser({
   useEffect(() => {
     if (isFetching) return;
     const id = takeFocus();
-    if (id !== null) (actionsButton(id) ?? heading.current)?.focus();
+    if (id === null) return;
+    // Parti ailleurs entre-temps (la recherche, un menu) : on ne lui reprend pas le focus.
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && active.closest('[data-node]') === null) {
+      return;
+    }
+    (actionsButton(id) ?? heading.current)?.focus();
   }, [isFetching, nodes, takeFocus]);
 
   const count = selected.size;
@@ -194,6 +206,12 @@ export function NodeBrowser({
     return (nodes.slice(last + 1).find(stays) ?? nodes.slice(0, last + 1).findLast(stays))?.nodeId;
   };
 
+  /** Un élément suit le dossier choisi avec lui : l'action ne vise que le plus haut des deux. */
+  const topmost = (targets: readonly DriveNode[]) => {
+    const picked = new Set(targets.map((n) => n.nodeId));
+    return targets.filter((n) => !pathOf(n).some((step) => picked.has(step.nodeId)));
+  };
+
   const attempt = async (action: () => Promise<void>) => {
     page.report(null);
     try {
@@ -215,25 +233,30 @@ export function NodeBrowser({
   const undoWith =
     (done: readonly DriveNode[], revert: (node: DriveNode) => Promise<DriveNode>) => async () => {
       let renamed = 0;
+      let moved = 0;
       const back = await runBatch(done, async (node) => {
         const now = await revert(node);
         if (now.name !== node.name) renamed += 1;
+        if (now.parentId !== node.parentId) moved += 1;
       });
       const [first] = back.done;
       if (first !== undefined) {
         page.focusLater(first.nodeId);
         page.notify(
-          [t('drive.undo.done'), renamed > 0 ? t('drive.undo.renamed', { count: renamed }) : '']
-            .join(' ')
-            .trim(),
+          [
+            t('drive.undo.done'),
+            ...(renamed > 0 ? [t('drive.undo.renamed', { count: renamed })] : []),
+            ...(moved > 0 ? [t('drive.undo.moved', { count: moved })] : []),
+          ].join(' '),
         );
       }
       page.reportFailures(back.failed);
       await refresh();
     };
 
-  const trash = async (targets: readonly DriveNode[]) => {
+  const trash = async (picked: readonly DriveNode[]) => {
     page.report(null);
+    const targets = topmost(picked);
     const next = neighbour(targets);
     const { done, failed } = await runBatch(targets, (n) => api.trashDriveNode(n.nodeId));
     const [first] = done;
@@ -250,8 +273,9 @@ export function NodeBrowser({
     await refresh();
   };
 
-  const move = async (targets: readonly DriveNode[], folderId: string, folderName: string) => {
+  const move = async (picked: readonly DriveNode[], folderId: string, folderName: string) => {
     page.report(null);
+    const targets = topmost(picked);
     const next = neighbour(targets);
     const { done, failed } = await runBatch(targets, async (n) => {
       await api.updateDriveNode(n.nodeId, { parentId: folderId });
@@ -289,8 +313,14 @@ export function NodeBrowser({
     page.report(null);
     const changed = targets.filter((n) => n.favorite !== on);
     showFavorites(new Set(changed.map((n) => n.nodeId)), on);
-    const { failed } = await runBatch(changed, (n) => api.setDriveFavorite(n.nodeId, on));
+    // Deux clics de suite sur la même étoile : le second appel attend la réponse du premier.
+    const sent = stars.current.then(() =>
+      runBatch(changed, (n) => api.setDriveFavorite(n.nodeId, on)),
+    );
+    stars.current = sent;
+    const { failed } = await sent;
     page.reportFailures(failed);
+    if (onlyFavorites && !on) page.focusLater(neighbour(changed) ?? '');
     await refresh();
   };
 
@@ -333,7 +363,7 @@ export function NodeBrowser({
         setPanelOpen(true);
         break;
       case 'trash':
-        void trash(targets);
+        if (!page.busy) void page.exclusive(() => trash(targets));
         break;
     }
   };
@@ -377,7 +407,8 @@ export function NodeBrowser({
     },
     label: (n) => t('drive.details.many', { count: n }),
     onMove: (targets, folderId) => {
-      void attempt(() => move(targets, folderId, folderName(folderId)));
+      if (page.busy) return;
+      void attempt(() => page.exclusive(() => move(targets, folderId, folderName(folderId))));
     },
   });
 
@@ -529,10 +560,20 @@ export function NodeBrowser({
               <SelectionBar
                 count={count}
                 actions={barActions}
+                busy={page.busy}
                 onAction={(id) => {
                   perform(id as NodeActionId, chosen);
                 }}
-                onClear={selection.clear}
+                onClear={() => {
+                  const [first] = chosen;
+                  selection.clear();
+                  // La barre disparaît avec son bouton.
+                  (
+                    document.querySelector<HTMLElement>(
+                      `[data-node="${CSS.escape(first?.nodeId ?? '')}"] input[type=checkbox]`,
+                    ) ?? heading.current
+                  )?.focus();
+                }}
               />
             ) : (
               (filter !== undefined || sort !== undefined) && (
@@ -583,11 +624,12 @@ export function NodeBrowser({
               )
             )}
 
+            {listing.error !== null && (
+              <Alert tone="error">{problemMessage(t, listing.error)}</Alert>
+            )}
             {listing.isPending ? (
               <Spinner label={t('app.loading')} />
-            ) : listing.error !== null ? (
-              <Alert tone="error">{problemMessage(t, listing.error)}</Alert>
-            ) : nodes.length === 0 ? (
+            ) : nodes.length === 0 && listing.error !== null ? null : nodes.length === 0 ? (
               <p className="py-6 text-muted">
                 {filter?.value === undefined ? empty : t('drive.filter.empty')}
               </p>
@@ -694,7 +736,7 @@ export function NodeBrowser({
           onClose={() => {
             setDialog(null);
           }}
-          onSubmit={(value) => rename(dialog.node, value)}
+          onSubmit={(value) => page.exclusive(() => rename(dialog.node, value))}
         />
       )}
       {dialog?.kind === 'viewer' && (
@@ -750,7 +792,7 @@ export function NodeBrowser({
             setDialog(null);
           }}
           onMove={async (folderId, name) => {
-            await move(dialog.nodes, folderId, name);
+            await page.exclusive(() => move(dialog.nodes, folderId, name));
             setDialog(null);
           }}
         />
@@ -778,7 +820,7 @@ function ToggleButton({
       type="button"
       aria-pressed={pressed}
       title={label}
-      className="grid size-10 place-items-center rounded-md text-muted hover:bg-surface aria-pressed:bg-tint aria-pressed:text-accent"
+      className="grid size-10 place-items-center pointer-coarse:size-11 rounded-md text-muted hover:bg-surface aria-pressed:bg-tint aria-pressed:text-accent"
       onClick={onClick}
     >
       <Icon name={icon} />

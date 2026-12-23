@@ -14,11 +14,14 @@ export interface BarAction {
 export function SelectionBar({
   count,
   actions,
+  busy = false,
   onAction,
   onClear,
 }: {
   count: number;
   actions: readonly BarAction[];
+  /** Une action est en cours : la suivante attend qu'elle finisse. */
+  busy?: boolean;
   onAction: (id: string) => void;
   onClear: () => void;
 }) {
@@ -27,13 +30,13 @@ export function SelectionBar({
   return (
     <div className="@container z-20 bg-bg py-1 not-low:sticky not-low:top-0 sm:not-low:top-14">
       <div
-        role="toolbar"
+        role="group"
         aria-label={t('drive.selection.toolbar')}
         className="flex min-h-11 flex-wrap items-center gap-1 rounded-md bg-tint px-1 text-accent"
       >
         <button
           type="button"
-          className="grid size-10 place-items-center rounded-md hover:bg-bg"
+          className="grid size-10 place-items-center pointer-coarse:size-11 rounded-md hover:bg-bg"
           onClick={onClear}
         >
           <Icon name="close" />
@@ -44,14 +47,15 @@ export function SelectionBar({
         </span>
         {actions.map(({ id, label, icon, unavailable }) => (
           <button
-            key={id}
+            // Le bouton garde le focus quand l'action devient son contraire.
+            key={id === 'unfavorite' ? 'favorite' : id}
             type="button"
             title={unavailable ?? label}
-            aria-disabled={unavailable === undefined ? undefined : true}
+            aria-disabled={busy || unavailable !== undefined ? true : undefined}
             aria-describedby={unavailable === undefined ? undefined : `${reasons}-${id}`}
-            className="inline-flex min-h-10 min-w-10 items-center justify-center gap-2 rounded-md px-2 text-sm font-medium hover:bg-bg aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+            className="inline-flex min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 items-center justify-center gap-2 rounded-md px-2 text-sm font-medium hover:bg-bg aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
             onClick={() => {
-              if (unavailable === undefined) onAction(id);
+              if (!busy && unavailable === undefined) onAction(id);
             }}
           >
             <Icon name={icon} size={18} />

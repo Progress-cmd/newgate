@@ -58,19 +58,35 @@ export function TrashView() {
     const last = nodes.findLastIndex((n) => leaving.has(n.nodeId));
     const next = nodes[last + 1] ?? nodes.slice(0, last).findLast((n) => !leaving.has(n.nodeId));
     let name = '';
-    const { done, failed } = await runBatch(targets, async (n) => {
-      name = (await api.restoreDriveNode(n.nodeId)).name;
-    });
+    let elsewhere = 0;
+    // Le dernier jeté d'abord, un par un : un dossier revient avant ce qu'il contenait déjà jeté.
+    const latest = targets.toSorted((a, b) => (b.trashedAt ?? '').localeCompare(a.trashedAt ?? ''));
+    const { done, failed } = await runBatch(
+      latest,
+      async (n) => {
+        const now = await api.restoreDriveNode(n.nodeId);
+        name = now.name;
+        if (now.parentId !== n.parentId) elsewhere += 1;
+      },
+      1,
+    );
     if (done.length > 0) {
       page.focusLater(next?.nodeId ?? '');
       page.notify(
-        done.length === 1
-          ? t('drive.announce.restored', { name })
-          : t('drive.batch.restored', { count: done.length }),
+        [
+          done.length === 1
+            ? t('drive.announce.restored', { name })
+            : t('drive.batch.restored', { count: done.length }),
+          ...(elsewhere > 0 ? [t('drive.undo.moved', { count: elsewhere })] : []),
+        ].join(' '),
       );
     }
     page.reportFailures(failed);
     await refresh();
+  };
+
+  const run = (targets: readonly DriveNode[]) => {
+    if (!page.busy) void page.exclusive(() => restore(targets));
   };
 
   const empty = async () => {
@@ -95,7 +111,9 @@ export function TrashView() {
     if (extend) selection.range(id);
     else selection.toggle(id);
   });
-  const restoreOne = useStable((node: DriveNode) => void restore([node]));
+  const restoreOne = useStable((node: DriveNode) => {
+    run([node]);
+  });
   const trashAction = useStable((node: DriveNode) => (
     <Button
       variant="secondary"
@@ -132,15 +150,20 @@ export function TrashView() {
         <SelectionBar
           count={count}
           actions={[{ id: 'restore', label: t('drive.trashPage.restore'), icon: 'back' }]}
-          onAction={() => void restore(nodes.filter((n) => selection.selected.has(n.nodeId)))}
-          onClear={selection.clear}
+          busy={page.busy}
+          onAction={() => {
+            run(nodes.filter((n) => selection.selected.has(n.nodeId)));
+          }}
+          onClear={() => {
+            selection.clear();
+            heading.current?.focus();
+          }}
         />
       )}
+      {listing.error !== null && <Alert tone="error">{problemMessage(t, listing.error)}</Alert>}
       {listing.isPending ? (
         <Spinner label={t('app.loading')} />
-      ) : listing.error !== null ? (
-        <Alert tone="error">{problemMessage(t, listing.error)}</Alert>
-      ) : nodes.length === 0 ? (
+      ) : nodes.length === 0 && listing.error !== null ? null : nodes.length === 0 ? (
         <p className="text-muted">{t('drive.trashPage.empty')}</p>
       ) : (
         <NodeList
@@ -192,7 +215,7 @@ export function TrashView() {
           >
             {t('drive.dialog.cancel')}
           </Button>
-          <Button variant="danger" onClick={() => void empty()}>
+          <Button variant="danger" onClick={() => void page.exclusive(empty)}>
             {t('drive.trashPage.confirm')}
           </Button>
         </div>

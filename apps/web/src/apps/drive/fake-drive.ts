@@ -62,7 +62,11 @@ export function fakeDrive(editor = false) {
   add('file', root.nodeId, 'rapport.pdf', 1_234_000);
   add('file', root.nodeId, 'notes.txt', 300);
 
-  const live = (n: DriveNode) => n.trashedAt === null;
+  /** Vivant, et tous ses dossiers avec lui. */
+  const live = (n: DriveNode): boolean => {
+    const parent = n.parentId === null ? undefined : nodes.get(n.parentId);
+    return n.trashedAt === null && (parent === undefined || live(parent));
+  };
   const get = (id: string) => {
     const n = nodes.get(id);
     if (n === undefined || !live(n)) throw new ApiError(404, '/problems/not-found');
@@ -194,13 +198,18 @@ export function fakeDrive(editor = false) {
       }),
     ),
     listDriveTrash: vi.fn(() =>
-      Promise.resolve({ items: sorted([...nodes.values()].filter((n) => !live(n))), next: null }),
+      Promise.resolve({
+        items: sorted([...nodes.values()].filter((n) => n.trashedAt !== null)),
+        next: null,
+      }),
     ),
     restoreDriveNode: vi.fn((id: string) =>
       Promise.resolve().then(() => {
         const n = nodes.get(id);
         if (n === undefined) throw new ApiError(404, '/problems/not-found');
         n.trashedAt = null;
+        // Un dossier d'accueil encore à la corbeille : l'élément revient dans « Mes fichiers ».
+        if (!live(n)) n.parentId = root.nodeId;
         return { ...n };
       }),
     ),

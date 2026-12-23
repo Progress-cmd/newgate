@@ -26,7 +26,7 @@ const chosen = () =>
 const row = (name: string) => box(name).closest('tr') as HTMLElement;
 const shown = (name: string) =>
   screen.queryByRole('rowheader', { name: new RegExp(name) }) !== null;
-const bar = () => screen.getByRole('toolbar', { name: t.selection.toolbar });
+const bar = () => screen.getByRole('group', { name: t.selection.toolbar });
 const open = async (options: Parameters<typeof openDrive>[2] = {}) => {
   const view = openDrive('/drive', false, { fill: letters, ...options });
   await screen.findByRole('table');
@@ -49,7 +49,7 @@ describe('files: selection', () => {
     expect(await axeViolations()).toEqual([]);
     await user.click(within(bar()).getByRole('button', { name: t.selection.clear }));
     expect(chosen()).toEqual([]);
-    expect(screen.queryByRole('toolbar')).toBeNull();
+    expect(screen.queryByRole('group', { name: t.selection.toolbar })).toBeNull();
   });
 
   it('selects a row, adds with Ctrl, extends with Shift in the order shown', async () => {
@@ -110,7 +110,7 @@ describe('files: selection', () => {
     await user.click(box('a.txt'));
     await user.click(screen.getByRole('link', { name: 'Photos' }));
     await screen.findByRole('heading', { level: 1, name: 'Photos' });
-    expect(screen.queryByRole('toolbar')).toBeNull();
+    expect(screen.queryByRole('group', { name: t.selection.toolbar })).toBeNull();
   });
 
   it('opens at the touch of a finger, where the box selects', async () => {

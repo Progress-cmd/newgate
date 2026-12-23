@@ -467,7 +467,9 @@
       "done": "Action annulée.",
       "renamed_one": "{{count}} élément remis sous un autre nom, le sien étant repris.",
       "renamed_other": "{{count}} éléments remis sous un autre nom, le leur étant repris.",
-      "close": "Fermer le message"
+      "close": "Fermer le message",
+      "moved_one": "{{count}} élément remis dans Mes fichiers, son dossier n'étant plus là.",
+      "moved_other": "{{count}} éléments remis dans Mes fichiers, leur dossier n'étant plus là."
     },
     "batch": {
       "trashed_one": "{{count}} élément mis à la corbeille.",

@@ -122,7 +122,7 @@ export function StarButton({
       data-control=""
       aria-pressed={node.favorite}
       className={cx(
-        'grid size-9 place-items-center rounded-md hover:bg-tint',
+        'grid size-9 place-items-center rounded-md pointer-coarse:size-11 hover:bg-tint',
         node.favorite ? 'text-star' : `text-muted ${HIDDEN_UNTIL}`,
         className,
       )}
@@ -153,7 +153,7 @@ export function MenuButton({
       data-actions-for={node.nodeId}
       aria-haspopup="menu"
       aria-expanded={open}
-      className="grid size-9 shrink-0 place-items-center rounded-md text-text hover:bg-tint"
+      className="grid size-9 shrink-0 place-items-center pointer-coarse:size-11 rounded-md text-text hover:bg-tint"
       onClick={(event) => {
         onMenu(node.nodeId, event.currentTarget);
       }}

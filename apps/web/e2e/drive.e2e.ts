@@ -196,7 +196,7 @@ test('alice finds, sorts and organizes her files', async ({ page }, info) => {
   });
   const row = (name: string) => page.locator('tr', { has: page.getByText(name, { exact: true }) });
   const box = (name: string) => page.getByRole('checkbox', { name: `Sélectionner ${name}` });
-  const bar = page.getByRole('toolbar', { name: 'Actions sur la sélection' });
+  const bar = page.getByRole('group', { name: 'Actions sur la sélection' });
   const order = () => page.locator('tbody [data-name]').allTextContents();
   const files = [`Été ${run}.txt`, 'b.txt', 'c.txt', 'd.txt'];
   const [summer = '', b = '', c = '', d = ''] = files;

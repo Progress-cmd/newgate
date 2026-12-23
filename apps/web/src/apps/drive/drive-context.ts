@@ -9,6 +9,10 @@ export interface DrivePageTools {
   can: NodeActionContext;
   /** Dit ce qui vient d'être fait, avec de quoi le défaire. */
   notify: (message: string, undo?: () => Promise<void>) => void;
+  /** Une seule action à la fois : celle-ci attend la fin de la précédente, et retire son annulation. */
+  exclusive: <T>(task: () => Promise<T>) => Promise<T>;
+  /** Une action est en cours. */
+  busy: boolean;
   /** Affiche une erreur en haut de la page ; nul l'efface. */
   report: (error: unknown) => void;
   /** Dit les éléments d'un lot qui n'ont pas pu être traités ; rien s'il n'y en a pas. */

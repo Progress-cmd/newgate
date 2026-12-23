@@ -12,12 +12,13 @@ export interface BatchResult<T> {
 }
 
 /**
- * Applique `act` à chaque élément, au plus quatre à la fois. Un échec n'arrête pas les autres. Un refus pour
+ * Applique `act` à chaque élément, au plus `atOnce` à la fois (quatre par défaut). Un échec n'arrête pas les autres. Un refus pour
  * débit (429) met tout le lot en attente du délai annoncé, puis l'élément est repris une seule fois.
  */
 export async function runBatch<T>(
   items: readonly T[],
   act: (item: T) => Promise<void>,
+  atOnce = AT_ONCE,
 ): Promise<BatchResult<T>> {
   const outcomes: ({ ok: true } | { ok: false; error: unknown })[] = [];
   let next = 0;
@@ -53,7 +54,7 @@ export async function runBatch<T>(
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(AT_ONCE, items.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(atOnce, items.length) }, worker));
 
   const result: BatchResult<T> = { done: [], failed: [] };
   items.forEach((item, index) => {

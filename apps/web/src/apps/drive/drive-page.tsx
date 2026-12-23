@@ -86,6 +86,10 @@ export function DrivePage({ user }: { user: AuthUser }) {
   const [failures, setFailures] = useState<BatchResult<DriveNode>['failed']>([]);
   const [message, setMessage] = useState<Message | null>(null);
   const [lastUndo, setLastUndo] = useState<(() => Promise<void>) | null>(null);
+  // Actions sur les fichiers, l'une après l'autre.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const [running, setRunning] = useState(0);
+  const busy = running > 0;
   const [creating, setCreating] = useState<'folder' | DocumentKind | null>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const filesInput = useRef<HTMLInputElement>(null);
@@ -111,11 +115,24 @@ export function DrivePage({ user }: { user: AuthUser }) {
     setMessage((before) => ({ key: (before?.key ?? 0) + 1, text, undo }));
     setLastUndo(() => undo ?? null);
   });
-  const runUndo = () => {
-    if (lastUndo === null) return;
+  const exclusive = useStable(<T,>(task: () => Promise<T>): Promise<T> => {
+    // Ce qu'on pourrait défaire n'est plus la dernière action.
     setLastUndo(null);
     setMessage(null);
-    void lastUndo().catch(setError);
+    setRunning((n) => n + 1);
+    const result = queue.current.then(task);
+    queue.current = result
+      .catch(() => undefined)
+      .then(() => {
+        setRunning((n) => n - 1);
+      });
+    return result;
+  });
+  const runUndo = () => {
+    if (lastUndo === null || busy) return;
+    setLastUndo(null);
+    setMessage(null);
+    void exclusive(lastUndo).catch(setError);
   };
   useListKeys(lastUndo === null ? {} : { onUndo: runUndo });
 
@@ -181,6 +198,8 @@ export function DrivePage({ user }: { user: AuthUser }) {
     () => ({
       can: { editor, previewable },
       notify,
+      exclusive,
+      busy,
       report: (caught) => {
         setError(caught);
         if (caught === null) setFailures([]);
@@ -196,7 +215,7 @@ export function DrivePage({ user }: { user: AuthUser }) {
         return id;
       },
     }),
-    [editor, previewable, notify, uploadDropped],
+    [editor, previewable, notify, exclusive, busy, uploadDropped],
   );
 
   const title = inFolder
@@ -354,7 +373,10 @@ export function DrivePage({ user }: { user: AuthUser }) {
                 : { action: { label: t('drive.undo.action'), onAction: runUndo } })}
               closeLabel={t('drive.undo.close')}
               onClose={() => {
+                const focused = document.activeElement?.closest('[data-toast]') != null;
                 setMessage(null);
+                setLastUndo(null);
+                if (focused) document.querySelector<HTMLElement>('h1')?.focus();
               }}
             />
           </div>

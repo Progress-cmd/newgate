@@ -30,7 +30,7 @@ export function useNodeDrag({ grab, above, label, onMove }: NodeDragOptions) {
 
   const accepts = (folderId: string, nodes: readonly DriveNode[]) => {
     const line = new Set([folderId, ...above(folderId)]);
-    return nodes.every((n) => !line.has(n.nodeId) && n.parentId !== folderId);
+    return nodes.every((n) => !line.has(n.nodeId)) && nodes.some((n) => n.parentId !== folderId);
   };
   const end = () => {
     setDragged(null);
@@ -89,7 +89,13 @@ export function useNodeDrag({ grab, above, label, onMove }: NodeDragOptions) {
         end();
         if (nodes === null) return;
         event.preventDefault();
-        if (folder !== null && accepts(folder, nodes)) onMove(nodes, folder);
+        if (folder !== null && accepts(folder, nodes)) {
+          // Ceux qui y sont déjà restent où ils sont.
+          onMove(
+            nodes.filter((n) => n.parentId !== folder),
+            folder,
+          );
+        }
       },
       onDragEnd: end,
     },

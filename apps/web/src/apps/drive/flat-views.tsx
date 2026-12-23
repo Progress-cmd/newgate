@@ -1,6 +1,6 @@
 // Vues qui rassemblent des éléments de plusieurs dossiers (D-102) : récents, favoris, recherche.
 import { useAnnounce } from '@newgate/ui';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DriveNode, FileType } from '../../lib/api.ts';
 import type { PathStep } from './details-panel.tsx';
@@ -39,6 +39,7 @@ export function FavoritesView() {
       empty={t('drive.favoritesEmpty')}
       pathOf={pathOf}
       showPath
+      onlyFavorites
     />
   );
 }
@@ -57,8 +58,12 @@ export function SearchView({ q }: { q: string }) {
   const ready = search.data !== undefined && !search.isPlaceholderData && !search.isFetching;
   const count = listing.nodes.length;
   const more = listing.hasNextPage;
+  // Une relecture ne redit rien : elle couvrirait l'annonce de l'action qui vient d'être faite.
+  const said = useRef<string | null>(null);
+  const asked = `${type ?? ''} ${q}`;
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || said.current === asked) return;
+    said.current = asked;
     announce(
       count === 0
         ? none
@@ -66,7 +71,7 @@ export function SearchView({ q }: { q: string }) {
           ? t('drive.search.countMore', { count })
           : t('drive.search.count', { count }),
     );
-  }, [ready, count, more, none, announce, t]);
+  }, [ready, asked, count, more, none, announce, t]);
 
   return (
     <NodeBrowser

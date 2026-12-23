@@ -20,6 +20,7 @@ export interface MoveDialogProps {
 export function MoveDialog({ nodes, onClose, onMove, returnFocusTo }: MoveDialogProps) {
   const { t } = useTranslation();
   const [first] = nodes;
+  const [busy, setBusy] = useState(false);
   if (first === undefined) return null;
   return (
     <Dialog
@@ -30,9 +31,18 @@ export function MoveDialog({ nodes, onClose, onMove, returnFocusTo }: MoveDialog
           : t('drive.dialog.moveManyTitle', { count: nodes.length })
       }
       onClose={onClose}
+      // Une demande partie doit pouvoir dire son échec ici.
+      dismissible={!busy}
       {...(returnFocusTo === undefined ? {} : { returnFocusTo })}
     >
-      <Picker nodes={nodes} start={first.parentId ?? ''} onClose={onClose} onMove={onMove} />
+      <Picker
+        nodes={nodes}
+        start={first.parentId ?? ''}
+        onClose={onClose}
+        onMove={onMove}
+        busy={busy}
+        setBusy={setBusy}
+      />
     </Dialog>
   );
 }
@@ -42,12 +52,17 @@ function Picker({
   start,
   onClose,
   onMove,
-}: Pick<MoveDialogProps, 'nodes' | 'onClose' | 'onMove'> & { start: string }) {
+  busy,
+  setBusy,
+}: Pick<MoveDialogProps, 'nodes' | 'onClose' | 'onMove'> & {
+  start: string;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+}) {
   const { t } = useTranslation();
   const { api } = useServices();
   const [folderId, setFolderId] = useState(start);
   const [error, setError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
   const sameId = useId();
   const folder = useDriveNode(folderId);
   const folders = useQuery({
@@ -77,7 +92,7 @@ function Picker({
   }, [folderId, folder.data]);
 
   const move = async () => {
-    if (same || busy) return;
+    if (same || busy || folder.data === undefined) return;
     setBusy(true);
     try {
       await onMove(folderId, current);
@@ -138,11 +153,11 @@ function Picker({
         </p>
       )}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="secondary" disabled={busy} onClick={onClose}>
           {t('drive.dialog.cancel')}
         </Button>
         <Button
-          aria-disabled={same || busy}
+          aria-disabled={same || busy || folder.data === undefined}
           aria-describedby={same ? sameId : undefined}
           className="[overflow-wrap:anywhere] aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
           onClick={() => void move()}
