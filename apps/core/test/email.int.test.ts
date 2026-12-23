@@ -133,8 +133,24 @@ describe('email routes', () => {
     const forward = await g.call(bob, 'POST', `/email/messages/${received}/forward`, { json: {} });
     expect(forward.json).toMatchObject({ attachments: [{ name: MARK.name }] });
 
+    // Le texte cherché et le nom d'un dossier non plus ne sont pas journalisés.
+    const [word = ''] = MARK.subject.split(' ');
+    const found = await g.call(bob, 'GET', `/email/messages?q=${encodeURIComponent(word)}`);
+    expect(found.status, found.body).toBe(200);
+    const folder = await g.call(bob, 'POST', '/email/mailboxes', {
+      json: { name: 'Dossier-Zèbre' },
+    });
+    expect(folder.json).toMatchObject({ role: null, name: 'Dossier-Zèbre' });
+
     const logs = g.logLines.join('\n');
-    for (const secret of [...Object.values(MARK), 'un.test', sent.json.blobId as string]) {
+    for (const secret of [
+      'Zèbre',
+      encodeURIComponent('Zèbre'),
+      word,
+      ...Object.values(MARK),
+      'un.test',
+      sent.json.blobId as string,
+    ]) {
       expect(logs).not.toContain(secret);
     }
   });
@@ -166,6 +182,32 @@ describe('email routes', () => {
       409,
       '/problems/mailbox-not-emptiable',
     ]);
+    expect(await problem(g.call(alice, 'DELETE', `/email/mailboxes/${inbox}`))).toEqual([
+      409,
+      '/problems/mailbox-protected',
+    ]);
+    const folder = (name: string) => g.call(alice, 'POST', '/email/mailboxes', { json: { name } });
+    const made = await folder('Factures');
+    expect(made.status).toBe(201);
+    expect(await problem(folder('FACTURES'))).toEqual([409, '/problems/mailbox-name-taken']);
+    for (const name of ['', '   ', 'a/b', 'a\u202Eb', 'x'.repeat(101)]) {
+      expect((await folder(name)).status, JSON.stringify(name)).toBe(400);
+    }
+    const url = `/email/mailboxes/${made.json.id as string}`;
+    expect((await g.call(alice, 'PATCH', url, { json: { name: 'Reçus' } })).status).toBe(204);
+    await g.call(alice, 'PATCH', `/email/messages/${lost}`, {
+      json: { mailboxId: made.json.id, flagged: true },
+    });
+    expect(await problem(g.call(alice, 'DELETE', url))).toEqual([
+      409,
+      '/problems/mailbox-not-empty',
+    ]);
+    await g.call(alice, 'DELETE', `/email/messages/${lost}`);
+    expect((await g.call(alice, 'DELETE', url)).status).toBe(204);
+    // Ni dossier ni texte cherché : la liste de quoi ?
+    for (const query of ['', '?filter=unread', '?q=%20', `?q=${'x'.repeat(201)}`]) {
+      expect((await g.call(alice, 'GET', `/email/messages${query}`)).status, query).toBe(400);
+    }
     expect(
       await problem(g.call(alice, 'GET', `/email/messages?mailbox=${inbox}&cursor=zz`)),
     ).toEqual([400, '/problems/invalid-cursor']);
@@ -229,6 +271,9 @@ describe('email routes', () => {
         ['GET', (x) => `/email/messages/${x}`],
         ['PATCH', (x) => `/email/messages/${x}`, { seen: true }],
         ['DELETE', (x) => `/email/messages/${x}`],
+        ['GET', (x) => `/email/messages?mailbox=${x}`],
+        ['PATCH', (x) => `/email/mailboxes/${x}`, { name: 'Pris' }],
+        ['DELETE', (x) => `/email/mailboxes/${x}`],
         ['PUT', (x) => `/email/drafts/${x}`, {}],
         ['POST', (x) => `/email/drafts/${x}/send`],
         ['POST', (x) => `/email/messages/${x}/reply`, {}],
