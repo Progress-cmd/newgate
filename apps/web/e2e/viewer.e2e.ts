@@ -43,6 +43,8 @@ interface Watch {
   executed: string[];
   /** Demandes vers l'hôte des pièges : interceptées, rien ne sort vers Internet. */
   trapped: { url: string; referer: string | undefined }[];
+  /** Pose l'interception de l'hôte des pièges ; déjà fait au début de chaque parcours. */
+  intercept: () => Promise<void>;
   popups: Page[];
   downloads: number;
   authorization: () => string;
@@ -64,19 +66,21 @@ const test = base.extend<{ watch: Watch }>({
         trapped: [],
         popups: [],
         downloads: 0,
+        intercept: () =>
+          context.route(
+            (url) => url.hostname === TRAP,
+            (route) => {
+              const url = route.request().url();
+              watch.trapped.push({ url, referer: route.request().headers()['referer'] });
+              return route.fulfill({ contentType: 'text/html', body: '<title>cible</title>' });
+            },
+          ),
         authorization: () => authorization,
       };
       const viewerPages = new Set<string>();
       const reading: Promise<void>[] = [];
       const unread: string[] = [];
-      await context.route(
-        (url) => url.hostname === TRAP,
-        (route) => {
-          const url = route.request().url();
-          watch.trapped.push({ url, referer: route.request().headers()['referer'] });
-          return route.fulfill({ contentType: 'text/html', body: '<title>cible</title>' });
-        },
-      );
+      await watch.intercept();
       context.on('request', (request) => {
         watch.requests.push(request.url());
         const header = request.headers()['authorization'];
@@ -854,6 +858,9 @@ folderTest(
   async ({ page, context, folder, watch, expectedViolations }) => {
     await folder([file('douze.pdf', corpus.twelvePagesPdf())], ['douze.pdf']);
     const address = page.url();
+    // WebKit ne montre plus l'en-tête `cookie` des demandes dès qu'une interception est posée : le témoin serait
+    // aveugle. Celle des pièges est retirée le temps de la lecture, puis reposée avant toute tentative de sortie.
+    await context.unrouteAll();
     // Un cookie que le navigateur joindrait à toute demande qui accepte les cookies : témoin sur le document du
     // cadre, absent de la lecture du fichier.
     await context.addCookies([
@@ -877,6 +884,7 @@ folderTest(
     expect((await (await framed).allHeaders())['cookie'], 'témoin posé').toContain('ng_probe=1');
     expect((await (await read).allHeaders())['cookie'], 'cookie vers /d').toBeUndefined();
     await shown(frame, 'PDF affiché, 12 pages');
+    await watch.intercept();
     const iframe = viewer(page, 'douze.pdf').locator('iframe[sandbox]');
     await expect(iframe).toHaveAttribute('sandbox', SANDBOX);
     const handle = await frameHandle(page, 'douze.pdf');
