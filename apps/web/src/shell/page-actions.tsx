@@ -13,6 +13,13 @@ const NAMED = 3;
 
 export type Failures = readonly { item: { name: string }; error: unknown }[];
 
+/** Façon de dire un bilan. */
+export interface Told {
+  label: string;
+  count: number;
+  reason: string;
+}
+
 type Settle = (closing: boolean) => Promise<void>;
 
 export interface PageActions {
@@ -28,8 +35,11 @@ export interface PageActions {
   busy: boolean;
   /** Affiche une erreur en haut de la page ; nul l'efface, avec le bilan. */
   report: (error: unknown) => void;
-  /** Dit les éléments d'un lot qui n'ont pas pu être traités ; rien s'il n'y en a pas. */
-  reportFailures: (failed: Failures) => void;
+  /**
+   * Dit les éléments d'un lot qui n'ont pas pu être traités ; rien s'il n'y en a pas. `as` : une autre phrase
+   * (`label`, avec `count`, `names` et `reason`), leur nombre s'ils ne sont pas tous cités, et la raison.
+   */
+  reportFailures: (failed: Failures, as?: Told) => void;
 }
 
 interface Message {
@@ -49,6 +59,7 @@ export function usePageActions(place: string): PageActions & {
   const announce = useAnnounce();
   const [error, setError] = useState<unknown>(null);
   const [failures, setFailures] = useState<Failures>([]);
+  const [told, setTold] = useState<Told | undefined>();
   const [message, setMessage] = useState<Message | null>(null);
   const [lastUndo, setLastUndo] = useState<(() => Promise<void>) | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -138,7 +149,12 @@ export function usePageActions(place: string): PageActions & {
   };
   useListKeys(lastUndo === null ? {} : { onUndo: runUndo });
 
+  const reportFailures = useStable((failed: Failures, as?: Told) => {
+    setFailures(failed);
+    setTold(as);
+  });
   const [refused] = failures;
+  const failedCount = told?.count ?? failures.length;
   const names = failures
     .slice(0, NAMED)
     .map((f) => f.item.name)
@@ -148,19 +164,19 @@ export function usePageActions(place: string): PageActions & {
     exclusive,
     busy,
     report,
-    reportFailures: setFailures,
+    reportFailures,
     alerts: (
       <>
         {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
         {refused !== undefined && (
           <Alert tone="error">
-            {t('common.batch.failed', {
-              count: failures.length,
+            {t(told?.label ?? 'common.batch.failed', {
+              count: failedCount,
               names:
-                failures.length > NAMED
-                  ? t('common.batch.more', { names, count: failures.length - NAMED })
+                failedCount > NAMED
+                  ? t('common.batch.more', { names, count: failedCount - NAMED })
                   : names,
-              reason: problemMessage(t, refused.error),
+              reason: told?.reason ?? problemMessage(t, refused.error),
             })}
           </Alert>
         )}

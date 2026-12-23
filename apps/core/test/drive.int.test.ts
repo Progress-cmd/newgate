@@ -223,6 +223,7 @@ function routes(f: Awaited<ReturnType<typeof aliceFixtures>>): Route[] {
     ['POST', `/drive/nodes/${f.file}/versions/${f.version}/download`],
     ['POST', `/drive/nodes/${f.file}/versions/${f.version}/restore`],
     ['POST', `/drive/nodes/${f.file}/release`, {}],
+    ['POST', '/drive/archives', { nodeIds: [f.folder] }],
     ['GET', '/drive/search?q=a'],
     ['GET', '/drive/recent'],
     ['GET', '/drive/favorites'],
@@ -236,6 +237,7 @@ const targetsAlice = (url: string, f: Awaited<ReturnType<typeof aliceFixtures>>)
   [f.folder, f.file, f.session].some((id) => url.includes(id)) ||
   url === '/drive/folders' ||
   url === '/drive/folders/ensure' ||
+  url === '/drive/archives' ||
   url === '/drive/uploads';
 
 describe('drive routes: access', () => {
@@ -662,6 +664,49 @@ describe('drive routes: round trip', () => {
     expect(logLines.join('\n')).not.toContain('A'.repeat(43));
   });
 
+  it('downloads several items as one archive, without a token, and keeps the ticket out of the logs', async () => {
+    const f = await aliceFixtures();
+    const issued = (await ok(alice, 'POST', '/drive/archives', { nodeIds: [f.folder] })) as {
+      url: string;
+      skipped: unknown[];
+      skippedCount: number;
+    };
+    expect([issued.skipped, issued.skippedCount]).toEqual([[], 0]);
+    const ticket = issued.url.split('/').at(-1) ?? '';
+    logLines.length = 0;
+    const res = await app.inject({ url: issued.url, headers: { range: 'bytes=0-1' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toBe('application/octet-stream');
+    expect(res.headers['content-disposition']).toMatch(/^attachment; filename="f-.*\.zip"/);
+    expect(res.headers['content-security-policy']).toContain('sandbox');
+    expect(res.headers['content-length']).toBeUndefined();
+    expect(res.rawPayload.subarray(0, 4).toString('latin1')).toBe('PK\u0003\u0004');
+    expect(res.rawPayload.includes('a.txt')).toBe(true);
+    expect((await app.inject({ method: 'HEAD', url: issued.url })).statusCode).toBe(404);
+    const missing = await app.inject({ url: `/api/v1/drive/archives/${A}.${'A'.repeat(43)}` });
+    expect([missing.statusCode, missing.headers['x-content-type-options']]).toEqual([
+      404,
+      'nosniff',
+    ]);
+    expect(logLines.length).toBeGreaterThan(0);
+    expect(logLines.join('\n')).not.toContain(ticket);
+    expect(logLines.join('\n')).not.toContain('A'.repeat(43));
+  });
+
+  it('refuses an archive that is empty or too large', async () => {
+    const f = await aliceFixtures();
+    const empty = await call(alice, 'POST', '/drive/archives', { json: { nodeIds: [] } });
+    expect(empty.res.statusCode).toBe(400);
+    await mdb.env.superuser.query('update drive.nodes set size_bytes = $2 where node_id = $1', [
+      f.file,
+      21 * 2 ** 30,
+    ]);
+    const { res, json } = await call(alice, 'POST', '/drive/archives', {
+      json: { nodeIds: [f.folder] },
+    });
+    expect([res.statusCode, json.type]).toEqual([413, '/problems/archive-too-large']);
+  });
+
   it('describes the drive routes in OpenAPI', async () => {
     const res = await app.inject({ url: '/api/v1/openapi.json' });
     const doc = JSON.parse(res.body) as { paths: Record<string, unknown> };
@@ -675,6 +720,8 @@ describe('drive routes: round trip', () => {
         '/api/v1/drive/nodes/{nodeId}/favorite',
         '/api/v1/drive/uploads/{uploadId}/content',
         '/api/v1/drive/downloads/{ticket}',
+        '/api/v1/drive/archives',
+        '/api/v1/drive/archives/{ticket}',
       ]),
     );
   });
@@ -765,6 +812,7 @@ describe('drive routes: limits (D-51)', () => {
           releasesPerMinute: 2,
           searchesPerMinute: 2,
           viewsPerMinute: 2,
+          archivesPerMinute: 4,
           transfersGlobal: 3,
           transfersPerUser: 2,
         },
@@ -878,6 +926,56 @@ describe('drive routes: limits (D-51)', () => {
     expect((await on(jan, 'GET', '/drive/favorites')).res.statusCode).toBe(200);
     expect((await on(jan, 'GET', '/drive/recent')).res.statusCode).toBe(429);
     expect((await on(jan, 'GET', '/drive/favorites')).res.statusCode).toBe(429);
+  });
+
+  /** 24 Mio de fichiers : plus que ne gardent les tampons du réseau, une archive sans lecteur reste en cours. */
+  async function heavy(who: Who): Promise<string[]> {
+    const root = await rootOf(who);
+    const bytes = randomBytes(2 ** 20);
+    const ids: string[] = [];
+    for (let i = 0; i < 24; i += 1) {
+      ids.push((await uploadVia(who, root, `${String(i)}.bin`, bytes)).json.nodeId as string);
+    }
+    return ids;
+  }
+
+  it('serves one archive at a time per user, and frees the slot when the client leaves', async () => {
+    const kim = fresh();
+    const nodeIds = await heavy(kim);
+    const issue = () => on(kim, 'POST', '/drive/archives', { nodeIds });
+    const [first, second] = [await issue(), await issue()];
+    const origin = await limited.listen({ port: 0, host: '127.0.0.1' });
+    const running = await fetch(`${origin}${first.json.url as string}`);
+    expect(running.status).toBe(200);
+    // Refusée dès la demande : un lien qui échoue ne dirait rien à l'utilisateur.
+    const third = await issue();
+    expect([third.res.statusCode, third.json.type]).toEqual([429, '/problems/archive-in-progress']);
+    expect((await limited.inject({ url: second.json.url as string })).statusCode).toBe(429);
+    await running.body?.cancel();
+    await vi.waitFor(
+      async () => {
+        const again = await fetch(`${origin}${second.json.url as string}`);
+        expect(again.status).toBe(200);
+        await again.body?.cancel();
+      },
+      { timeout: 10_000, interval: 50 },
+    );
+    // Une demande refusée compte aussi : la quatrième est la dernière de la minute.
+    await issue();
+    const { res, json } = await issue();
+    expect([res.statusCode, json.type]).toEqual([429, '/problems/rate-limited']);
+  });
+
+  it('cuts an archive whose client stops reading', async () => {
+    const lea = fresh();
+    const { json } = await call(lea, 'POST', '/drive/archives', {
+      target: impatient,
+      json: { nodeIds: await heavy(lea) },
+    });
+    const origin = await impatient.listen({ port: 0, host: '127.0.0.1' });
+    const stalled = await fetch(`${origin}${json.url as string}`);
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    await expect(stalled.arrayBuffer()).rejects.toThrow();
   });
 
   it('bounds concurrent transfers per user (429) and on the instance (503)', async () => {

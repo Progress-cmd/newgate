@@ -42,9 +42,10 @@ describe('nodeActions', () => {
     ]);
   });
 
-  it('offers no download nor versions on a folder', () => {
+  it('offers a folder as an archive, without versions', () => {
     expect(ids(node({ kind: 'folder', scan: null, preview: null, type: null }))).toEqual([
       'open',
+      'archive',
       'rename',
       'move',
       'favorite',
@@ -93,6 +94,7 @@ describe('selectionActions', () => {
   it('keeps what applies to several items', () => {
     const other = node({ nodeId: '0193a000-0000-7000-8000-000000000002' });
     expect(selectionActions([node(), other], CONTEXT).map((a) => a.id)).toEqual([
+      'archive',
       'move',
       'favorite',
       'trash',
@@ -101,7 +103,7 @@ describe('selectionActions', () => {
       selectionActions([node({ favorite: true }), { ...other, favorite: true }], CONTEXT).map(
         (a) => a.id,
       ),
-    ).toEqual(['move', 'unfavorite', 'trash']);
+    ).toEqual(['archive', 'move', 'unfavorite', 'trash']);
     expect(selectionActions([], CONTEXT)).toEqual([]);
   });
 });

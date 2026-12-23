@@ -39,12 +39,13 @@ Le refus est toujours la même réponse : 401, `WWW-Authenticate: Bearer realm="
 
 ## Routes
 
-- Toute route sous `/api/v1` exige un jeton. Une route publique doit le déclarer (`config.public`) : un oubli ferme la route au lieu de l'ouvrir. Deux routes sont publiques : `/api/v1/openapi.json` et `GET /api/v1/drive/downloads/{ticket}`.
+- Toute route sous `/api/v1` exige un jeton. Une route publique doit le déclarer (`config.public`) : un oubli ferme la route au lieu de l'ouvrir. Trois routes de `core` sont publiques ici : `/api/v1/openapi.json`, `GET /api/v1/drive/downloads/{ticket}` et `GET /api/v1/drive/archives/{ticket}`.
 - **Exception à D-35 : le téléchargement par ticket (D-46).**
   - Pourquoi : un téléchargement natif du navigateur (lien, `<a download>`) ne peut pas porter l'en-tête `Authorization`, et les jetons ne vivent qu'en mémoire (D-38).
   - Le droit vient du ticket : `POST /drive/nodes/{id}/download` (avec jeton) émet un ticket de 5 minutes, 256 bits aléatoires préfixés par le tenant, lié à l'utilisateur, au fichier et à son contenu. Seule son empreinte SHA-256 est stockée.
   - Au retrait : compte actif, fichier hors corbeille et droit de lecture revérifiés ; 32 requêtes au plus par ticket. Tout refus donne la même 404.
   - Réponse toujours inerte : `application/octet-stream`, pièce jointe, `nosniff`, `CSP: sandbox; default-src 'none'; frame-ancestors 'none'`, `CORP: same-origin`, `Referrer-Policy: no-referrer`, `private, no-store`, y compris sur 404 et 416.
+  - Une archive ZIP (D-104) suit les mêmes règles, avec son propre ticket : 3 requêtes au plus, droit et statut d'analyse relus pour chaque fichier.
   - Modèle de menace complet : `docs/securite/drive.md`. Prévu en 1.3 : le retrait revérifie aussi le statut d'analyse du contenu du ticket (D-90).
 - **Exception à D-35 : les octets d'aperçu (D-94).** `GET /d`, hors de `/api/v1`, servi seulement sur l'hôte de contenu (autre hôte : 404).
   - Pourquoi : la page de visionneuse vit sur l'origine de contenu et ne reçoit jamais le jeton Keycloak.

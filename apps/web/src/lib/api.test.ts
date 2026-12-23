@@ -182,6 +182,30 @@ describe('api client', () => {
     expect(onUnauthenticated).not.toHaveBeenCalled();
   });
 
+  it('asks for an archive, and follows only an archive link of this server', async () => {
+    const answer = (url: string | null) =>
+      vi.fn<typeof globalThis.fetch>(() =>
+        Promise.resolve(json(200, { url, expiresAt: null, skipped: [], skippedCount: 0 })),
+      );
+    const ask = (fetch: typeof globalThis.fetch) =>
+      createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() }).issueDriveArchive([
+        'n1',
+        'n2',
+      ]);
+    const fetch = answer('/api/v1/drive/archives/t.abc');
+    expect((await ask(fetch)).url).toBe('/api/v1/drive/archives/t.abc');
+    const [url, init] = fetch.mock.calls[0] ?? [];
+    expect([url, init?.method, init?.body]).toEqual([
+      '/api/v1/drive/archives',
+      'POST',
+      JSON.stringify({ nodeIds: ['n1', 'n2'] }),
+    ]);
+    expect((await ask(answer(null))).url).toBeNull();
+    for (const bad of ['https://evil.test/a', '//evil.test', '/api/v1/drive/archives/../me']) {
+      await expect(ask(answer(bad))).rejects.toThrow();
+    }
+  });
+
   it('addresses the current content or one version of a file', async () => {
     const link = { url: '/api/v1/drive/downloads/t.abc', expiresAt: '2026-12-13T09:00:00Z' };
     const fetch = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(json(200, link)));

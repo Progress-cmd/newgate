@@ -130,7 +130,7 @@ function NodeDetails({
   const reasonId = useId();
   const file = node.kind === 'file';
   const parent = path.at(-1);
-  const main = nodeActions(node, can).filter((a) => a.id === 'open' || a.id === 'download');
+  const main = nodeActions(node, can).filter((a) => ['open', 'download', 'archive'].includes(a.id));
   const reason = main.find((a) => a.unavailable !== undefined)?.unavailable;
   const row = (term: string, value: ReactNode) => (
     <>

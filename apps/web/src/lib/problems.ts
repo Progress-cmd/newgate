@@ -24,6 +24,8 @@ const KNOWN = [
   'move-cycle',
   'depth-limit',
   'file-too-large',
+  'archive-too-large',
+  'archive-in-progress',
   'quota-exceeded',
   'upload-size-mismatch',
   'upload-not-pending',

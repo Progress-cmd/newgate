@@ -12,7 +12,8 @@ export interface ScanState {
   origin: BlobOrigin;
 }
 
-export type ContentUse = 'download' | 'edit' | 'preview' | 'share';
+/** `archive` : le contenu part dans une archive ZIP, parmi d'autres. */
+export type ContentUse = 'download' | 'archive' | 'edit' | 'preview' | 'share';
 export type ScanRefusal = 'scan-pending' | 'file-infected' | 'file-unscannable';
 
 const REFUSAL: Record<Exclude<ScanStatus, 'clean'>, ScanRefusal> = {
@@ -35,6 +36,7 @@ const REFUSAL: Record<Exclude<ScanStatus, 'clean'>, ScanRefusal> = {
  * - `unscannable` : `too_large`, téléchargement par le déposant ; les autres raisons, rien tant que le déposant ne
  *   l'a pas libéré, puis téléchargement par lui seul.
  * - `infected` : rien, sauf libération par l'administration, puis téléchargement par le déposant seul.
+ * - `archive` suit `download`, sauf pour un `infected` libéré : il se télécharge seul, où l'interface avertit.
  * Un contenu libéré n'a jamais d'aperçu, d'édition ni de partage.
  */
 export function scanAccess(
@@ -46,15 +48,16 @@ export function scanAccess(
     yes
       ? { ok: true }
       : { ok: false, refusal: REFUSAL[scan.status as Exclude<ScanStatus, 'clean'>] };
+  const carried = use === 'download' || use === 'archive';
   switch (scan.status) {
     case 'clean':
       return { ok: true };
     case 'pending':
-      if (use === 'download') return granted(actorIsDepositor);
+      if (carried) return granted(actorIsDepositor);
       if (use === 'edit') return granted(scan.origin === 'editor' || scan.origin === 'template');
       return granted(false);
     case 'unscannable':
-      if (use !== 'download') return granted(false);
+      if (!carried) return granted(false);
       if (scan.reason === 'too_large') return granted(actorIsDepositor);
       return granted(scan.released && actorIsDepositor);
     case 'infected':

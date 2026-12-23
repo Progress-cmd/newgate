@@ -238,6 +238,14 @@ export function fakeDrive(editor = false) {
       pending.set(uploadId, input);
       return Promise.resolve({ uploadId, expiresAt: NOW });
     }),
+    issueDriveArchive: vi.fn<ApiClient['issueDriveArchive']>(() =>
+      Promise.resolve({
+        url: '/api/v1/drive/archives/t.abc',
+        expiresAt: NOW,
+        skipped: [],
+        skippedCount: 0,
+      }),
+    ),
     issueDriveDownload: vi.fn(() =>
       Promise.resolve({ url: '/api/v1/drive/downloads/t.abc', expiresAt: NOW }),
     ),
