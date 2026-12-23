@@ -192,6 +192,7 @@ Image, sans barre :
 | Mot de passe | panneau centré (ci-dessous) | `error: password`, une fois |
 | 404 sur `/d` | rien | `error: expired` |
 | Autre échec (statut HTTP, réseau, fichier abîmé, décodage, mémoire), ticket mal formé | « Impossible d'afficher ce fichier. » | `error: load` |
+| Image d'un PDF de plus de 40 Mpx (AV87) | avis posé en bas de la zone, avec « Masquer » ; il se ferme et rend le focus à la zone | annoncé une fois par document (dans « PDF affiché… » s'il est déjà connu) |
 | Hors d'un cadre | « Cette page s'ouvre seulement depuis Fichiers. », aucune demande | aucun |
 
 `error: password` signifie « j'attends le mot de passe » : l'appli **ne retire pas** l'iframe.
@@ -326,6 +327,8 @@ Quand il est vrai, pour un fichier, la première règle qui s'applique :
 | `unlock` | Afficher le document | Show document |
 | `wrongPassword` | Mot de passe incorrect. | Incorrect password. |
 | `failed` | Impossible d'afficher ce fichier. | This file cannot be displayed. |
+| `imageRemoved` | Une image trop grande n'est pas affichée. Téléchargez le fichier pour la voir. | An image that is too large is not shown. Download the file to see it. |
+| `hide` | Masquer | Hide |
 | `outsideFrame` | Cette page s'ouvre seulement depuis Fichiers. | This page only opens from Files. |
 
 Aucune largeur fixe sur un libellé ; propriétés logiques (`ms-`, `me-`, `inset-inline-start`).
@@ -366,7 +369,7 @@ Refus lu dans `reason` ; pas de `disabled` sur les boutons ; annonces dans le di
 
 ## 10. Ajouts au design system
 
-`Dialog` : `variant`, `actions`, `subtitle`, `title: ReactNode`. `Alert` : `live={false}`. `buttonClasses` : style `aria-disabled`. Icônes dans `apps/web/src/apps/drive/icons.tsx`. Aucun nouveau jeton (`--v-color-control` reste dans la page).
+`Dialog` : `variant`, `actions`, `subtitle`, `title: ReactNode`. `Alert` : `live={false}`. `buttonClasses` : style `aria-disabled`. Icônes dans `apps/web/src/apps/drive/icons.tsx`. Aucun nouveau jeton (`--v-color-control` reste dans la page). L'avis « image non affichée » est propre à la page : surimpression bornée par `--v-color-control`, jamais un bandeau permanent.
 
 ## 11. Problèmes signalés (le plan n'est pas modifié)
 

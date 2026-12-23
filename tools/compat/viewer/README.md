@@ -19,7 +19,13 @@ pnpm exec tsx tools/compat/viewer/build.ts /un/dossier/vide
 | `piege-goto.pdf` | `/GoToR` et `/GoToE` à l'ouverture et sur des liens | rien sans clic ; seul le lien vers une adresse `https` mène quelque part |
 | `piege-police-cve-2024-4367.pdf` | code dans `/FontMatrix` | jamais évalué |
 | `jpeg2000.pdf` | image `/JPXDecode` | affichée |
-| `jpeg2000-demesure.pdf` | 84 Kio annonçant 61 440 × 61 440 pixels (AV87) | l'appli reste utilisable (**défaut ouvert** sur Firefox et mobile : elle gèle le temps du décodage) |
+| `jpeg2000-demesure.pdf` | 84 Kio annonçant 61 440 × 61 440 pixels (AV87) | image non affichée, message ; l'appli reste utilisable |
+| `jpeg2000-dictionnaire-menteur.pdf` | 8 192 × 8 192 annoncé 64 × 64 | idem |
+| `jpeg2000-masque.pdf` | 8 192 × 8 192 en `/SMask` d'une image de 64 × 64 | idem |
+| `jbig2-region-menteuse.pdf` | région de 12 000 × 12 000 annoncée 64 × 64 | idem |
+| `jpeg2000-quatre-images.pdf` | quatre images de 37,7 Mpx | affichées ; Firefox et mobile gèlent quelques dizaines de secondes (AV87) |
+| `livre-jpeg2000-300ppp.pdf` | six pages numérisées à 300 ppp en JPEG 2000 | toutes lisibles |
+| `numerisation-a4-600ppp.pdf` | page A4 à 600 ppp, 1 bit (34,8 Mpx) | affichée |
 | `image.jp2` | JPEG 2000 | aperçu refusé (format), téléchargement proposé |
 | `image.avif` | AVIF | affiché, ou échec annoncé et téléchargement proposé |
 | `piege.svg`, `piege-svg-renomme.png` | script, `foreignObject`, image distante | jamais affiché, aucun ticket d'aperçu servi |

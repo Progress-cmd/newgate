@@ -384,6 +384,7 @@ export function ViewerDialog({
 
   // Firefox n'émet pas de second `load` pour une navigation que `frame-src` refuse : la violation la signale.
   const onViolation = useEffectEvent((event: SecurityPolicyViolationEvent) => {
+    // Le renouvellement de session (iframe OIDC) la lèverait aussi si `frame-src` n'admettait pas le fournisseur.
     if (event.effectiveDirective === 'frame-src') closeForNavigation();
   });
   useEffect(() => {

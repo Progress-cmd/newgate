@@ -4,9 +4,9 @@ Sous-phase 1.7 réduite (D-27, D-94 à D-96). Deux niveaux : les parcours automa
 
 ## Parcours automatiques
 
-Projets Playwright : `chromium`, `firefox`, `webkit`, `mobile-chrome` (Pixel 7 émulé, moteur de bureau), `reflow-320`, et `mobile-safari` (iPhone 15 émulé, en CI seulement). Une émulation n'est pas un appareil : ni le vrai Chrome Android, ni le vrai Safari iOS ne sont couverts ici.
+Projets Playwright de la visionneuse : `chromium`, `firefox`, `webkit`, `mobile-chrome-viewer` (Pixel 7 émulé, moteur de bureau), `reflow-320-viewer`, et `mobile-safari` (iPhone 15 émulé, en CI seulement). Une émulation n'est pas un appareil : ni le vrai Chrome Android, ni le vrai Safari iOS ne sont couverts ici.
 
-Sur `mobile-chrome` et `reflow-320`, la séparation des cadres `sandbox` en processus est désactivée : avec elle, l'émulation applique deux fois la densité d'écran à la visionneuse (122 px pour un cadre de 320). Ces deux projets ne prouvent donc rien sur cette séparation, que le projet `chromium` garde.
+Sur `mobile-chrome-viewer` et `reflow-320-viewer`, la séparation des cadres `sandbox` en processus est désactivée : avec elle, l'émulation applique deux fois la densité d'écran à la visionneuse (122 px pour un cadre de 320). Ces deux projets ne prouvent donc rien sur cette séparation, que le projet `chromium` garde.
 
 AVIF (mesuré par ces parcours) : affiché sur les six projets.
 
@@ -16,7 +16,7 @@ Relevés par ces parcours (Chromium 159, Firefox 159, WebKit de Playwright 1.65.
 
 | Comportement | Chromium | Firefox | WebKit |
 |---|---|---|---|
-| Le cadre tente une adresse que `frame-src` refuse, après son premier chargement : la visionneuse se ferme | oui | **non** (pas de second `load` : la fenêtre reste, vide, et se ferme à la main ; rien ne part) | oui |
+| Le cadre tente une adresse que `frame-src` refuse, après son premier chargement : la visionneuse se ferme | oui | oui, par l'évènement `securitypolicyviolation` de l'appli (Firefox n'émet pas de second `load`) | oui |
 | Après une fermeture pour navigation du cadre, appuis sur « Précédent » pour quitter le dossier | 2 (le premier sans effet) | 1 | 2 (le premier sans effet) |
 | Lien d'un PDF : après un clic sur la page puis sur un lien désarmé (`tel`, `ftp`), le lien suivant répond au premier clic | oui | **non** : un clic ailleurs dans la page le rétablit | oui |
 
@@ -52,6 +52,15 @@ Noter pour chaque colonne la version du navigateur et du système, et la date.
 ## Limites connues
 
 - L'antivirus ne calcule pas l'empreinte visuelle des images (`ScanImageFuzzyHash no`) : les signatures officielles fondées sur elle (logos d'hameçonnage) ne s'appliquent pas. La calculer décode l'image, et un fichier de quelques dizaines de Kio suffisait à faire tuer `clamd` faute de mémoire.
-- **Défaut ouvert** (AV87) : un PDF à JPEG 2000 démesuré fait geler l'appli, pas seulement le cadre, sur Firefox et en émulation mobile de Chromium (mesuré : 14 à 21 s pour une image, 60 s pour quatre ; la durée croît avec le nombre d'images). Chromium de bureau n'est pas touché. Ni Safari ni un appareil réel n'ont été mesurés.
+- **Images trop grandes** (AV87) : au-delà de 40 millions de pixels, une image d'un PDF n'est pas affichée, et la page le dit. pdf.js compare ce plafond au dictionnaire du PDF ; pour JPEG 2000 et JBIG2, la taille réelle du flux est aussi contrôlée avant le décodage (y compris les masques). Un flux JPEG 2000 ou JBIG2 que ce contrôle ne sait pas lire n'est pas affiché, sans message (JBIG2 à longueur de segment inconnue compris).
+- **Restent ouverts** (AV87) : sur Firefox et en émulation mobile de Chromium, le décodage d'images sous le plafond gèle l'appli (« Fermer » compris) jusqu'à la dernière image. Relevé sur un poste de bureau, sans bridage, pour des images JPEG 2000 :
+
+  | Une page | Firefox | `mobile-chrome-viewer` |
+  |---|---|---|
+  | 1 image de 39,7 Mpx, contenu bruité | 9,9 s | 7,8 s |
+  | 4 images de 39,7 Mpx, contenu bruité | 37,2 s | 21,7 s |
+  | 4 images de 37,7 Mpx, unies | 29,5 s | 20,0 s |
+
+  pdf.js lance les décodages d'une page à la suite et le décodeur est synchrone : rien ne rend la main entre deux images sans le modifier. Le nombre d'images n'est pas borné. Les images JPEG (`/DCTDecode`) passent aussi le plafond quand le dictionnaire ment (20 000 × 20 000 annoncé 64 × 64 : gel de 0,7 s sur Firefox, 11,8 s sur `mobile-chrome-viewer`). Les dictionnaires de symboles et de motifs JBIG2 ne sont pas contrôlés. Ni Safari ni un appareil réel n'ont été mesurés.
 - Une image n'a pas de description : son texte de remplacement est générique. Un PDF scanné ou non balisé reste illisible au lecteur d'écran (drive-visionneuse.md, § 11).
 - Au bout de 10 min ou de 512 demandes, l'aperçu est rouvert à la page 1, et le mot de passe redemandé.
