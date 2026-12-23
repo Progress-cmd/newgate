@@ -1310,6 +1310,18 @@ for (const [what, target] of EARLY) {
   );
 }
 
+// Page rouverte : le script sort du cache, les styles arrivent après lui. pdf.js refuse une zone sans style.
+folderTest('a PDF shows even when its styles arrive last', async ({ page, folder }, info) => {
+  test.skip(!LARGE_PROJECTS.includes(info.project.name), 'un projet par moteur');
+  await page.route(/\/v\/assets\/.*\.css$/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await route.fallback();
+  });
+  await folder([file('style.pdf', corpus.twelvePagesPdf())], ['style.pdf']);
+  await shown(await open(page, 'style.pdf'), 'PDF affiché, 12 pages');
+  await close(page, 'style.pdf');
+});
+
 /** Appuis sur « Précédent » pour quitter le dossier après une fermeture pour navigation. */
 const BACK_PRESSES = { chromium: 2, firefox: 1, webkit: 2 } as const;
 

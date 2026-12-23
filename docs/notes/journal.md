@@ -21,6 +21,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - `deploy.sh` ne recréait pas un service dont seul un fichier monté changeait.
 - La documentation demandait Traefik 3.1 ; l'observabilité par routeur date de la 3.3.
 - `Origin-Agent-Cluster` sur l'appli met l'éditeur Office dans un autre processus de Chrome : le texte tapé pendant une coupure revient dans le désordre. Gardé sur `/v/` seulement ; c'est la tâche `office` de la CI qui l'a montré.
+- Un script de module n'attend pas les feuilles de style : rouvert depuis le cache, il les devançait sur WebKit et pdf.js refusait de démarrer (« Impossible d'afficher ce fichier », au hasard). La page attend `load`. Un échec rare en CI était donc un vrai défaut.
+- WebKit livre parfois plusieurs Mio en un morceau : une coupure simulée doit couper le morceau.
 - Les parcours E2E ont besoin du `worker` : sans lui, l'antivirus ne rend aucun verdict et tous attendent.
 
 **Reste**

@@ -81,12 +81,19 @@ export function startPdfViewer(win: Window & typeof globalThis): () => void {
   if (page === null) return () => undefined;
   if (page.ticket === null) return page.close;
 
-  // Une API absente du navigateur fait lever pdf.js dès son démarrage : la page le dit au lieu de rester muette.
-  try {
-    showDocument(win, page, page.ticket, hooks);
-  } catch {
-    page.fail('load');
-  }
+  const { ticket } = page;
+  const start = () => {
+    // Une API absente du navigateur fait lever pdf.js dès son démarrage : la page le dit au lieu de rester muette.
+    try {
+      showDocument(win, page, ticket, hooks);
+    } catch {
+      page.fail('load');
+    }
+  };
+  // pdf.js exige une zone déjà mise en page. Les styles n'arrêtent pas un script de module : sorti du cache, il
+  // peut les devancer (constaté sur WebKit). `load` les attend, et part aussi quand l'un d'eux échoue.
+  if (win.document.readyState === 'complete') start();
+  else win.addEventListener('load', start, { once: true, signal: page.signal });
   return page.close;
 }
 

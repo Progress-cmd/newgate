@@ -370,6 +370,26 @@ describe('pdf page', () => {
     },
   );
 
+  // Script en cache, feuille de style encore en route (WebKit) : pdf.js refuse une zone pas encore mise en page.
+  it('starts pdf.js only once the page and its styles have loaded', () => {
+    const state = vi.spyOn(document, 'readyState', 'get').mockReturnValue('interactive');
+    const { sent } = open();
+    expect(lib.params).toBeUndefined();
+    window.dispatchEvent(new Event('load'));
+    expect(lib.params).toBeDefined();
+    expect(sent()).toEqual([]);
+    state.mockRestore();
+  });
+
+  it('never starts pdf.js in a page closed before it has loaded', () => {
+    const state = vi.spyOn(document, 'readyState', 'get').mockReturnValue('interactive');
+    open();
+    stop();
+    window.dispatchEvent(new Event('load'));
+    expect(lib.params).toBeUndefined();
+    state.mockRestore();
+  });
+
   const thrown = () =>
     new ErrorEvent('error', { error: new TypeError('Math.sumPrecise is not a function') });
 
