@@ -1,5 +1,4 @@
 import { Alert, Button, Dialog, FileList, Spinner, useAnnounce, VisuallyHidden } from '@newgate/ui';
-import { Link } from '@tanstack/react-router';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DriveNode } from '../../lib/api.ts';
@@ -8,6 +7,7 @@ import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { ShellLayout } from '../../shell/shell-layout.tsx';
 import { formatDate } from '../../lib/format.ts';
+import { driveSidebar } from './drive-sidebar.tsx';
 import { KindIcon } from './icons.tsx';
 import { flatten, useDriveTrash, useRefreshDrive } from './queries.ts';
 
@@ -66,16 +66,17 @@ export function TrashView({ user }: { user: AuthUser }) {
   };
 
   return (
-    <ShellLayout user={user} title={t('drive.pageTitle', { name: title })}>
+    <ShellLayout
+      user={user}
+      sidebar={driveSidebar('trash')}
+      title={t('drive.pageTitle', { name: title })}
+    >
       <div className="flex flex-col gap-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold outline-none">
             {title}
           </h1>
           <div className="flex flex-wrap gap-2">
-            <Button asChild variant="secondary">
-              <Link to="/drive">{t('drive.trashPage.back')}</Link>
-            </Button>
             {rows.length > 0 && (
               <Button
                 ref={emptyButton}

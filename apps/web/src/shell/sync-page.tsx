@@ -237,7 +237,7 @@ function SyncContent({ user }: { user: AuthUser }) {
   };
 
   return (
-    <ShellLayout user={user} title={t('sync.title')}>
+    <ShellLayout user={user} width="text" title={t('sync.title')}>
       <div className="flex flex-col gap-8">
         <div className="flex flex-col gap-2">
           <h1 className="text-xl font-semibold">{t('sync.title')}</h1>

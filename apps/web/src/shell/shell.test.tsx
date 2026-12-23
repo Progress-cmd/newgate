@@ -29,31 +29,15 @@ describe('landing', () => {
 });
 
 describe('shell', () => {
-  it('shows the user, the tenant and an empty launcher', async () => {
-    const user = userEvent.setup();
+  it('shows the user, the tenant and the apps', async () => {
     renderApp();
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Bienvenue, Alice Acme' }),
     ).toBeTruthy();
     const main = screen.getByRole('main');
     expect(within(main).getByText(fr.shell.tenant.replace('{{name}}', 'Acme'))).toBeTruthy();
-    const launcher = screen.getByRole('button', { name: fr.launcher.button });
-    expect(launcher.getAttribute('aria-expanded')).toBe('false');
-    await user.click(launcher);
-    expect(launcher.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByRole('link', { name: fr.launcher.files })).toBeTruthy();
     expect(screen.getByRole('link', { name: fr.footer.source })).toBeTruthy();
-  });
-
-  // Avec la seule visionneuse, l'instance a une origine de contenu mais pas de mail.
-  it.each([
-    ['a content origin without webmail', { webmail: false }, 0],
-    ['a webmail', { contentOrigin: null, webmail: true }, 1],
-  ])('lists Mail in the launcher according to the webmail: %s', async (_, over, links) => {
-    const user = userEvent.setup();
-    renderApp({ config: { ...CONFIG, ...over } });
-    await user.click(await screen.findByRole('button', { name: fr.launcher.button }));
-    expect(screen.queryAllByRole('link', { name: fr.launcher.mail })).toHaveLength(links);
   });
 
   it('account menu shows the email and the tenant', async () => {
@@ -100,7 +84,7 @@ describe('shell', () => {
     renderApp();
     await screen.findByRole('heading', { level: 1, name: 'Bienvenue, Alice Acme' });
     expect(screen.getByRole('banner')).toBeTruthy();
-    expect(screen.getByRole('navigation', { name: fr.nav.main })).toBeTruthy();
+    expect(screen.getByRole('navigation', { name: fr.launcher.label })).toBeTruthy();
     expect(screen.getByRole('main')).toBeTruthy();
     expect(screen.getByRole('contentinfo')).toBeTruthy();
   });

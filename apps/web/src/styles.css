@@ -5,3 +5,10 @@
 @custom-variant roomy (@media (width >= 40rem) and (height >= 37.5rem));
 /* Le contraire : Tailwind ne sait pas nier une condition double. */
 @custom-variant tight (@media (width < 40rem) or (height < 37.5rem));
+/* Fenêtre basse (zoom à 400 %, clavier ouvert, téléphone couché) : rien ne reste collé à l'écran. */
+@custom-variant low (@media (height < 30rem));
+
+/* L'élément qui reçoit le focus ne se cache pas sous les barres (WCAG 2.4.11). */
+html {
+  scroll-padding-block: 4.5rem;
+}

@@ -134,9 +134,8 @@ describe('contacts: list', () => {
   });
 
   it('is in the application launcher', async () => {
-    const user = userEvent.setup();
     renderApp();
-    await user.click(await screen.findByRole('button', { name: 'Applications' }));
+    await screen.findByRole('navigation', { name: 'Applications' });
     expect(screen.getByRole('link', { name: 'Contacts' }).getAttribute('href')).toBe('/contacts');
   });
 });

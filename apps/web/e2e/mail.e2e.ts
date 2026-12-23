@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { connect } from 'node:tls';
 import type { Page } from '@playwright/test';
-import { ALICE, APP, BOB, expect, expectUsableScreen, login, test } from './fixtures.ts';
+import { ALICE, APP, BOB, expect, expectUsableScreen, login, openApp, test } from './fixtures.ts';
 
 const CORPUS = join(import.meta.dirname, '../../../tools/compat/mail/xss');
 /** CA de dev, exportée par `pnpm dev:infra`, et nom porté par le certificat de Stalwart. */
@@ -115,10 +115,15 @@ test('alice writes to bob with a file, bob replies, alice reads the answer', asy
   const subject = `Réunion d’été ${info.project.name} ${String(Date.now())}`;
   const file = Buffer.from(`contenu ${subject}`);
   await login(page, ALICE);
-  await page.getByRole('button', { name: 'Applications' }).click();
-  await page.getByRole('link', { name: 'Mail' }).click();
+  await openApp(page, 'Mail');
   await expect(page.getByRole('heading', { level: 1, name: 'Boîte de réception' })).toBeVisible();
   await expectUsableScreen(page);
+  // Fenêtre basse, comme un zoom à 400 % : le bouton « Nouveau message » rejoint la page.
+  const size = page.viewportSize() ?? { width: 1280, height: 720 };
+  await page.setViewportSize({ width: 320, height: 256 });
+  await expect(page.getByRole('heading', { level: 1, name: 'Boîte de réception' })).toBeVisible();
+  await expectUsableScreen(page);
+  await page.setViewportSize(size);
 
   await page.getByRole('link', { name: 'Nouveau message' }).click();
   await page.getByLabel('À', { exact: true }).fill('Bob <bob@newgate.localhost>');

@@ -445,9 +445,8 @@ describe('drive: trash', () => {
 
 describe('drive: shell', () => {
   it('the launcher links to Files', async () => {
-    const user = userEvent.setup();
     renderApp();
-    await user.click(await screen.findByRole('button', { name: fr.launcher.button }));
+    await screen.findByRole('navigation', { name: 'Applications' });
     expect(screen.getByRole('link', { name: fr.launcher.files }).getAttribute('href')).toBe(
       '/drive',
     );

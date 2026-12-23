@@ -7,8 +7,9 @@
   },
   "nav": {
     "skip": "Skip to content",
-    "main": "Main navigation",
-    "home": "{{product}} home"
+    "home": "{{product}} home",
+    "menu": "Menu",
+    "closeMenu": "Close the menu"
   },
   "landing": {
     "title": "Welcome",
@@ -34,7 +35,7 @@
     "retry": "Try again"
   },
   "launcher": {
-    "button": "Apps",
+    "label": "Applications",
     "mail": "Mail",
     "files": "Files",
     "calendar": "Calendar",
@@ -138,6 +139,7 @@
     "newFolder": "New folder",
     "uploadFiles": "Upload files",
     "uploadFolder": "Upload a folder",
+    "sections": "Locations",
     "trashLink": "Trash",
     "actionsFor": "Actions for {{name}}",
     "download": "Download",

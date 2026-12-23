@@ -9,7 +9,7 @@ export function Shell({ user }: { user: AuthUser }) {
   const { t } = useTranslation();
   const me = useMe(user);
   return (
-    <ShellLayout user={user} title={t('shell.title')}>
+    <ShellLayout user={user} width="text" title={t('shell.title')}>
       {me.data === undefined ? (
         <div className="flex flex-col gap-4">
           <h1 className="text-xl font-semibold">{t('shell.title')}</h1>

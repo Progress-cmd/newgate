@@ -1,12 +1,13 @@
 import { Alert, Button, Spinner, VisuallyHidden } from '@newgate/ui';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AuthUser } from '../../lib/auth.ts';
 import { useOnline } from '../../lib/online.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { ImportDialog } from '../../shell/import-dialog.tsx';
+import { SearchField } from '../../shell/search-field.tsx';
 import { ShellLayout } from '../../shell/shell-layout.tsx';
 import { ContactForm } from './contact-form.tsx';
 import { useAddressBooks, useContactList, useRefreshContacts } from './queries.ts';
@@ -32,13 +33,16 @@ export function ContactList({ user }: { user: AuthUser }) {
   const contacts = useContactList(query);
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
-  const searchId = useId();
   const online = useOnline();
   const items = contacts.data?.pages.flatMap((page) => page.items) ?? [];
   const defaultBook = (books.data?.find((b) => b.isDefault) ?? books.data?.[0])?.id;
 
   return (
-    <ShellLayout user={user} title={t('contacts.title')}>
+    <ShellLayout
+      user={user}
+      title={t('contacts.title')}
+      search={<SearchField label={t('contacts.search')} value={typed} onChange={setTyped} />}
+    >
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="text-xl font-semibold">{t('contacts.title')}</h1>
@@ -61,21 +65,6 @@ export function ContactList({ user }: { user: AuthUser }) {
               {t('contacts.new')}
             </Button>
           </div>
-        </div>
-        <div role="search" className="flex flex-col gap-1">
-          <label htmlFor={searchId} className="font-medium">
-            {t('contacts.search')}
-          </label>
-          <input
-            id={searchId}
-            type="search"
-            value={typed}
-            autoComplete="off"
-            className="rounded-md border border-border bg-bg px-3 py-2 text-text"
-            onChange={(e) => {
-              setTyped(e.target.value);
-            }}
-          />
         </div>
         {!online && <Alert tone="info">{t('contacts.offline')}</Alert>}
         {contacts.isError && <Alert tone="error">{problemMessage(t, contacts.error)}</Alert>}

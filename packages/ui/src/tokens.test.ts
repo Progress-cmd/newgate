@@ -58,6 +58,12 @@ describe('design tokens', () => {
       ['accent-text', 'accent', 4.5],
       // Liens : text-accent sur le fond.
       ['accent', 'bg', 4.5],
+      // Élément courant : accent et texte sur la teinte.
+      ['accent', 'tint', 4.5],
+      ['text', 'tint', 4.5],
+      ['text-muted', 'tint', 4.5],
+      ['accent', 'surface', 4.5],
+      ['focus', 'tint', 3],
       ['danger-text', 'surface', 4.5],
       ['danger-text', 'bg', 4.5],
       // Mentions d'avertissement (StatusBadge).

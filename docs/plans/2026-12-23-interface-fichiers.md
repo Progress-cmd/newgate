@@ -25,7 +25,7 @@
 1. **Miniatures** absentes de ce plan : la grille montre l'icône du type. Elles demandent un traitement isolé et un modèle de menace (étape suivante).
 2. **Télécharger un dossier ou plusieurs fichiers** demande une archive ZIP : PR D. Avant elle, l'action est indisponible, avec sa raison, sauf pour un fichier seul.
 3. **`/` se désactive** dans le menu du compte (WCAG 2.1.4 : un raccourci d'une seule touche doit pouvoir être coupé).
-4. **Lien vers le code source** : barre latérale sur grand écran, fin du contenu sur petit écran. Il reste sur chaque page (AGPL §13).
+4. **Lien vers le code source** : au pied du contenu, sur chaque page et à toute taille (AGPL §13), et non dans la barre latérale : elle est repliée sur petit écran.
 5. **Mail, Agenda et Contacts** prennent le cadre dès la PR A, avec leur contenu actuel. Aucune recherche affichée là où elle n'existe pas ; celle des contacts monte dans la barre.
 
 ## Hors périmètre
@@ -37,7 +37,7 @@ Partage et liens publics (1.8, 1.9), recherche dans le contenu, couleurs de doss
 - **Isolation** : chaque route nouvelle répond à Bob (autre tenant) et à Carol (même tenant) comme pour un identifiant inexistant ; `assertRlsCoverage` sur la table ajoutée.
 - **Un élément sous un dossier mis à la corbeille n'apparaît nulle part** : ni recherche, ni récents, ni favoris (la corbeille ne marque que l'élément supprimé, D-43).
 - **Règles d'analyse inchangées** : toute action passe par `scanPresentation` et les routes actuelles ; aucune n'est offerte dans une vue et refusée dans l'autre.
-- **Interface** : FR et EN ; axe sans violation ; rien ne déborde à 320 px ; à 200 % de zoom ou sous 480 px de haut, la page entière défile au lieu du seul contenu ; cibles d'au moins 24 px, 44 px au doigt ; toute action à la souris existe au clavier (WCAG 2.5.7).
+- **Interface** : FR et EN ; axe sans violation ; rien ne déborde à 320 px ; c'est la page qui défile, pas le contenu seul ; sous 480 px de haut, aucune barre ne reste collée à l'écran ; cibles d'au moins 24 px, 44 px au doigt ; toute action à la souris existe au clavier (WCAG 2.5.7).
 - **Préférences** (vue, tri, panneau, raccourcis) : `localStorage`, clés `ng.pref.*`, jamais un nom ni un identifiant de fichier ; appli utilisable si le stockage manque.
 - **Journaux** : jamais le texte cherché ni un nom de fichier.
 - **Tests** : TDD, `pnpm check` vert avant chaque PR ; commandes lourdes sous `tools/limits/run.ts`. Commits `git commit -s`, trailer de la session.
@@ -55,6 +55,8 @@ Partage et liens publics (1.8, 1.9), recherche dans le contenu, couleurs de doss
 ## PR A : cadre commun
 
 ### Tâche 1 : Décisions et préférences
+
+> Précisé le 2026-12-23 : les préférences n'ont aucun usage dans la PR A ; elles sont écrites au début de la PR C.
 
 **Fichiers** : `docs/decisions.md` (D-100 à D-102), `docs/plans/phase-1.md` ; créer `apps/web/src/lib/preferences.ts`, `preferences.test.ts`.
 

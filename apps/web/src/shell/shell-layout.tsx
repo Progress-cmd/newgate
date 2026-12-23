@@ -1,11 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
-import { useTranslation } from 'react-i18next';
 import type { AuthUser } from '../lib/auth.ts';
 import { useServices } from '../lib/services.ts';
 import { AccountMenu } from './account-menu.tsx';
-import { AppLauncher } from './app-launcher.tsx';
-import { PageLayout } from './page-layout.tsx';
+import { AppFrame, type AppFrameProps } from './app-frame.tsx';
 
 /** Profil de l'utilisateur connecté (partagé par toutes les pages du shell). */
 export function useMe(user: AuthUser) {
@@ -13,27 +10,11 @@ export function useMe(user: AuthUser) {
   return useQuery({ queryKey: ['me', user.profile.sub], queryFn: () => api.getMe() });
 }
 
-/** Page d'une appli : en-tête du shell (lanceur, compte) et contenu. */
+/** Page d'une appli, dans le cadre commun, pour l'utilisateur connecté. */
 export function ShellLayout({
   user,
-  title,
-  children,
-}: {
-  user: AuthUser;
-  title: string;
-  children: ReactNode;
-}) {
-  const { t } = useTranslation();
+  ...frame
+}: Omit<AppFrameProps, 'account'> & { user: AuthUser }) {
   const me = useMe(user);
-  const navigation = (
-    <nav aria-label={t('nav.main')} className="flex min-w-0 items-center gap-1 sm:gap-2">
-      <AppLauncher />
-      <AccountMenu user={user} me={me.data} />
-    </nav>
-  );
-  return (
-    <PageLayout title={title} header={navigation}>
-      {children}
-    </PageLayout>
-  );
+  return <AppFrame account={<AccountMenu user={user} me={me.data} />} {...frame} />;
 }

@@ -19,6 +19,13 @@ export function displayName(user: AuthUser, me: Me | undefined): string {
   return me?.user.displayName ?? user.profile.name ?? user.profile.email ?? user.profile.sub;
 }
 
+/** Une ou deux initiales : premier et dernier mot du nom. */
+export function initials(name: string): string {
+  const words = name.trim().split(/\s+/);
+  const letters = words.length > 1 ? [words[0], words.at(-1)] : words;
+  return letters.map((word) => Array.from(word ?? '')[0]?.toUpperCase() ?? '').join('');
+}
+
 /** Menu du compte : identité, organisation, langue, page du compte, synchronisation et déconnexion. */
 export function AccountMenu({ user, me }: { user: AuthUser; me: Me | undefined }) {
   const { t, i18n } = useTranslation();
@@ -27,13 +34,19 @@ export function AccountMenu({ user, me }: { user: AuthUser; me: Me | undefined }
   const email = me?.user.email ?? user.profile.email;
   return (
     <Menu>
-      {/* Sur petit écran, le nom est tronqué à l'affichage ; le nom accessible reste entier. */}
-      <MenuTrigger className="min-w-0 max-w-36 sm:max-w-none">
-        <span className="truncate">{displayName(user, me)}</span>
+      {/* Sur petit écran, seules les initiales se voient ; le nom reste celui du bouton. */}
+      <MenuTrigger className="min-w-0 px-2">
+        <span
+          aria-hidden="true"
+          className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-sm font-semibold text-accent-text"
+        >
+          {initials(displayName(user, me))}
+        </span>
+        <span className="truncate max-sm:sr-only">{displayName(user, me)}</span>
       </MenuTrigger>
       <MenuContent>
         <MenuLabel>
-          {/* Nom entier : il peut être tronqué dans le déclencheur sur petit écran. */}
+          {/* Nom entier : il est réduit aux initiales dans le déclencheur sur petit écran. */}
           <span className="block font-medium text-text [overflow-wrap:anywhere]">
             {displayName(user, me)}
           </span>

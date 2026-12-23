@@ -8,6 +8,7 @@ import { problemMessage } from '../../lib/problems.ts';
 import { useSession } from '../../lib/services.ts';
 import { RequireSession } from '../../shell/require-session.tsx';
 import { ShellLayout } from '../../shell/shell-layout.tsx';
+import { driveSidebar } from './drive-sidebar.tsx';
 import { EditorPage } from './editor-page.tsx';
 import { FolderView } from './folder-view.tsx';
 import { useDriveRoot } from './queries.ts';
@@ -18,7 +19,7 @@ function RootFolder({ user }: { user: AuthUser }) {
   const root = useDriveRoot();
   if (root.data !== undefined) return <FolderView user={user} folderId={root.data.nodeId} />;
   return (
-    <ShellLayout user={user} title={t('drive.title')}>
+    <ShellLayout user={user} sidebar={driveSidebar('files')} title={t('drive.title')}>
       {root.isError ? (
         <Alert tone="error">{problemMessage(t, root.error)}</Alert>
       ) : (

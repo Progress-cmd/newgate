@@ -7,8 +7,9 @@
   },
   "nav": {
     "skip": "Aller au contenu",
-    "main": "Navigation principale",
-    "home": "Accueil de {{product}}"
+    "home": "Accueil de {{product}}",
+    "menu": "Menu",
+    "closeMenu": "Fermer le menu"
   },
   "landing": {
     "title": "Bienvenue",
@@ -34,7 +35,7 @@
     "retry": "Réessayer"
   },
   "launcher": {
-    "button": "Applications",
+    "label": "Applications",
     "mail": "Mail",
     "files": "Fichiers",
     "calendar": "Agenda",
@@ -138,6 +139,7 @@
     "newFolder": "Nouveau dossier",
     "uploadFiles": "Téléverser des fichiers",
     "uploadFolder": "Téléverser un dossier",
+    "sections": "Emplacements",
     "trashLink": "Corbeille",
     "actionsFor": "Actions pour {{name}}",
     "download": "Télécharger",

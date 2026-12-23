@@ -10,6 +10,7 @@
 @theme inline {
   --color-bg: var(--ng-color-bg);
   --color-surface: var(--ng-color-surface);
+  --color-tint: var(--ng-color-tint);
   --color-text: var(--ng-color-text);
   --color-muted: var(--ng-color-text-muted);
   --color-border: var(--ng-color-border);

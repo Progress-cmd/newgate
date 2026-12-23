@@ -8,7 +8,6 @@ import {
   MenuContent,
   MenuItem,
   MenuTrigger,
-  QuotaMeter,
   Spinner,
   useAnnounce,
   VisuallyHidden,
@@ -25,6 +24,7 @@ import { useServices } from '../../lib/services.ts';
 import type { UploadItem } from '../../lib/upload.ts';
 import { ShellLayout } from '../../shell/shell-layout.tsx';
 import { formatBytes, formatDate } from '../../lib/format.ts';
+import { driveSidebar } from './drive-sidebar.tsx';
 import { isEditable } from './editable.ts';
 import { KindIcon } from './icons.tsx';
 import { MoveDialog } from './move-dialog.tsx';
@@ -199,7 +199,7 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
   const missing = folder.error instanceof ApiError && folder.error.status === 404;
   if (folder.isError && (folder.data === undefined || missing)) {
     return (
-      <ShellLayout user={user} title={t('drive.title')}>
+      <ShellLayout user={user} sidebar={driveSidebar('files')} title={t('drive.title')}>
         <div className="flex flex-col gap-4">
           <h1 className="text-xl font-semibold">{t('drive.title')}</h1>
           <Alert tone="error">
@@ -229,7 +229,11 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
   const busyCaption = t('drive.caption', { name: title });
 
   return (
-    <ShellLayout user={user} title={t('drive.pageTitle', { name: title })}>
+    <ShellLayout
+      user={user}
+      sidebar={driveSidebar('files')}
+      title={t('drive.pageTitle', { name: title })}
+    >
       <DropZone
         hint={t('drive.dropHint')}
         activeLabel={t('drive.dropActive', { name: title })}
@@ -270,19 +274,6 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
             >
               {title}
             </h1>
-            {usage.data !== undefined && (
-              <QuotaMeter
-                className="w-full sm:w-64"
-                label={t('drive.quota.label')}
-                used={usage.data.usedBytes}
-                limit={usage.data.limitBytes}
-                valueText={t('drive.quota.value', {
-                  used: formatBytes(usage.data.usedBytes, i18n.language),
-                  limit: formatBytes(usage.data.limitBytes, i18n.language),
-                })}
-                nearlyFullText={t('drive.quota.nearlyFull')}
-              />
-            )}
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -342,9 +333,6 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
                 {t('drive.uploadFolder')}
               </Button>
             )}
-            <Button asChild variant="ghost">
-              <Link to="/drive/trash">{t('drive.trashLink')}</Link>
-            </Button>
             <input
               ref={filesInput}
               type="file"

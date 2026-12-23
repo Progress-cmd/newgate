@@ -7,6 +7,8 @@
 
   --ng-color-bg: #ffffff;
   --ng-color-surface: #f4f5f7;
+  /* Élément courant ou sélectionné. */
+  --ng-color-tint: #e6effc;
   --ng-color-text: #1a1d23;
   --ng-color-text-muted: #545a65;
   --ng-color-border: #c4c9d1;
@@ -45,6 +47,7 @@
   :root {
     --ng-color-bg: #14161a;
     --ng-color-surface: #1e2127;
+    --ng-color-tint: #1d2c45;
     --ng-color-text: #eceef2;
     --ng-color-text-muted: #a8aeb9;
     --ng-color-border: #3d424c;
