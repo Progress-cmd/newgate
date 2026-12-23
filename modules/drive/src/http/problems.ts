@@ -2,6 +2,7 @@
 import { ProblemError } from '@newgate/platform/http';
 import { ZodError } from 'zod';
 import {
+  ArchiveTooLargeError,
   DepthLimitError,
   FavoriteLimitError,
   FileInUseError,
@@ -35,6 +36,8 @@ export function toProblem(error: unknown): unknown {
   if (error instanceof DepthLimitError) return problem(409, 'depth-limit', 'Profondeur maximale');
   if (error instanceof FileTooLargeError)
     return problem(413, 'file-too-large', 'Fichier trop gros');
+  if (error instanceof ArchiveTooLargeError)
+    return problem(413, 'archive-too-large', 'Archive trop grosse');
   if (error instanceof QuotaExceededError) {
     return problem(507, 'quota-exceeded', 'Espace de stockage insuffisant');
   }

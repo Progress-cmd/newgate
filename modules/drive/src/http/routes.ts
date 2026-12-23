@@ -13,12 +13,9 @@ import {
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import type { DriveActor } from '../application/access.ts';
-import {
-  DOWNLOAD_SECURITY_HEADERS,
-  type DriveApi,
-  MAX_CURSOR_LENGTH,
-} from '../application/drive.ts';
+import { DOWNLOAD_SECURITY_HEADERS, type DriveActor } from '../application/access.ts';
+import { ARCHIVE_MAX_ENTRIES } from '../application/archives.ts';
+import { type DriveApi, MAX_CURSOR_LENGTH } from '../application/drive.ts';
 import type { OfficeApi } from '../application/office.ts';
 import { NotFoundError } from '../domain/errors.ts';
 import { FILE_TYPES } from '../domain/file-type.ts';
@@ -94,6 +91,18 @@ const version = z.object({
 });
 const downloadLink = z.object({ url: z.string(), expiresAt: z.string() });
 const previewLink = downloadLink.extend({ kind: z.enum(['image', 'pdf']) });
+const archiveLink = z.object({
+  url: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+  skipped: z.array(
+    z.object({
+      nodeId: z.uuid(),
+      name: z.string(),
+      reason: z.enum(['scan-pending', 'file-infected', 'file-unscannable']),
+    }),
+  ),
+  skippedCount: z.number().int(),
+});
 const uploadParams = z.object({ uploadId: z.uuid() });
 
 /** Limites des routes du drive (D-51). */
@@ -112,6 +121,8 @@ export interface DriveLimits {
   searchesPerMinute: number;
   /** Lectures des récents et des favoris, ensemble, par utilisateur et par minute (D-102). */
   viewsPerMinute: number;
+  /** Demandes d'archive ZIP par utilisateur et par minute : chacune parcourt tout ce qu'elle contiendra. */
+  archivesPerMinute: number;
   /** Transferts de contenu simultanés sur l'instance (503 au-delà). */
   transfersGlobal: number;
   /** Transferts de contenu simultanés par utilisateur, ou par IP pour les tickets (429 au-delà). */
@@ -128,18 +139,19 @@ export const DEFAULT_DRIVE_LIMITS: DriveLimits = {
   releasesPerMinute: 30,
   searchesPerMinute: 60,
   viewsPerMinute: 120,
+  archivesPerMinute: 20,
   transfersGlobal: 64,
   transfersPerUser: 8,
   minimumRate: { bytes: 64 * 1024, windowMs: 60_000 },
 };
 
 /**
- * Chemin de la route publique de téléchargement : le ticket n'apparaît jamais dans un journal. De même sous `/d/`,
+ * Chemins des routes publiques de téléchargement (fichier, archive) : le ticket n'apparaît jamais dans un journal. De même sous `/d/`,
  * qui ne répond pas : un ticket d'aperçu placé là par erreur n'est pas écrit.
  */
-export const DOWNLOAD_PATH = /\/drive\/downloads\/[^/?#]*/;
+export const DOWNLOAD_PATH = /\/drive\/(downloads|archives)\/[^/?#]*/;
 export const redactDownloadTicket = (url: string): string =>
-  url.replace(DOWNLOAD_PATH, '/drive/downloads/[ticket]').replace(/^\/d\/.*$/, '/d/[ticket]');
+  url.replace(DOWNLOAD_PATH, '/drive/$1/[ticket]').replace(/^\/d\/.*$/, '/d/[ticket]');
 
 export function registerDriveRoutes(
   app: AnyFastifyInstance,
@@ -789,6 +801,26 @@ export function registerDriveRoutes(
     },
   );
 
+  api.post(
+    '/drive/archives',
+    {
+      preHandler: perUser('drive-archives', limits.archivesPerMinute),
+      schema: {
+        tags,
+        operationId: 'issueDriveArchive',
+        summary: 'Obtenir l’URL d’une archive ZIP de plusieurs éléments, valable 5 minutes',
+        body: z.object({ nodeIds: z.array(z.uuid()).min(1).max(ARCHIVE_MAX_ENTRIES) }).strict(),
+        response: { 200: archiveLink },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      // Une archive est-elle déjà en cours ? Dit ici, où l'interface peut l'expliquer.
+      acquireFrom(transfers, `${t}:${a.userId}`, 'archive')();
+      return run(() => drive.issueArchive(t, a, request.body.nodeIds));
+    },
+  );
+
   // Route publique (exception à D-35, docs/securite/api-core.md) : le ticket fait office de droit.
   // Le corps d'une 404 reste un problème JSON ; les autres en-têtes de sécurité s'appliquent.
   const problemHeaders = Object.fromEntries(
@@ -822,6 +854,64 @@ export function registerDriveRoutes(
     },
   );
 
+  const notFound = () =>
+    new ProblemError({
+      status: 404,
+      slug: 'not-found',
+      title: 'Ressource introuvable',
+      headers: problemHeaders,
+    });
+
+  // Publique, comme la précédente.
+  api.get(
+    '/drive/archives/:ticket',
+    {
+      config: { public: true },
+      exposeHeadRoute: false,
+      schema: {
+        tags,
+        operationId: 'downloadDriveArchive',
+        summary: 'Télécharger une archive ZIP par ticket (sans jeton), en entier',
+        security: [],
+        params: z.object({ ticket: z.string().max(128) }),
+      },
+    },
+    async (request, reply) => {
+      // Une place par adresse avant toute lecture ; celle de l'archive, par utilisateur, la remplace dès qu'on sait
+      // de qui elle est.
+      let release = acquireTransfer(`ip:${request.ip}`);
+      let closed = false;
+      reply.raw.once('close', () => {
+        closed = true;
+        release();
+      });
+      try {
+        const res = await run(() =>
+          drive.openArchive(request.params.ticket, {
+            admit: (userKey) => {
+              const archive = acquireFrom(transfers, userKey, 'archive');
+              release();
+              release = archive;
+            },
+          }),
+        );
+        if (res === null) throw notFound();
+        // Client parti pendant la vérification : rien ne lira ni ne fermera ce flux.
+        if (closed) {
+          await res.body.cancel();
+          throw notFound();
+        }
+        const body = meteredDownload(Readable.fromWeb(res.body as never), limits.minimumRate);
+        // Pas de XSS : mêmes en-têtes qu'un fichier (DOWNLOAD_SECURITY_HEADERS, D-46).
+        // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write
+        return await reply.status(200).headers(res.headers).send(body);
+      } catch (error) {
+        release();
+        throw error;
+      }
+    },
+  );
+
   async function download(
     request: FastifyRequest<{ Params: { ticket: string } }>,
     reply: FastifyReply,
@@ -834,14 +924,7 @@ export function registerDriveRoutes(
       ...(range === undefined ? {} : { range }),
       ...(ifRange === undefined ? {} : { ifRange }),
     });
-    if (res === null) {
-      throw new ProblemError({
-        status: 404,
-        slug: 'not-found',
-        title: 'Ressource introuvable',
-        headers: problemHeaders,
-      });
-    }
+    if (res === null) throw notFound();
     reply.status(res.status).headers(res.headers);
     // Débit minimal aussi au retrait : un lecteur lent ne garde pas sa place indéfiniment (D-51).
     const body =

@@ -82,6 +82,8 @@
     "move-cycle": "Un dossier ne peut pas être déplacé dans son propre contenu.",
     "depth-limit": "L'arborescence est trop profonde (64 niveaux au plus).",
     "file-too-large": "Ce fichier dépasse la taille maximale autorisée.",
+    "archive-too-large": "C'est trop pour une seule archive : 10 000 éléments et 20 Go au plus. Téléchargez en plusieurs fois.",
+    "archive-in-progress": "Une archive est déjà en cours de téléchargement. Attendez qu'elle finisse, ou annulez-la dans votre navigateur.",
     "quota-exceeded": "Votre espace de stockage est plein.",
     "upload-size-mismatch": "Le fichier a changé pendant l'envoi. Réessayez.",
     "upload-not-pending": "Ce fichier est déjà en cours d'envoi.",
@@ -168,6 +170,11 @@
     "trashLink": "Corbeille",
     "actionsFor": "Actions pour {{name}}",
     "download": "Télécharger",
+    "archive": {
+      "action": "Télécharger en ZIP",
+      "skipped_one": "{{count}} fichier n'est pas dans l'archive ({{names}}). {{reason}}",
+      "skipped_other": "{{count}} fichiers ne sont pas dans l'archive ({{names}}). {{reason}}"
+    },
     "rename": "Renommer",
     "move": "Déplacer",
     "trash": "Mettre à la corbeille",

@@ -82,6 +82,8 @@
     "move-cycle": "A folder cannot be moved into its own contents.",
     "depth-limit": "The folder tree is too deep (64 levels at most).",
     "file-too-large": "This file exceeds the maximum allowed size.",
+    "archive-too-large": "This is too much for one archive: 10,000 items and 20 GB at most. Download it in several parts.",
+    "archive-in-progress": "An archive is already downloading. Wait for it to finish, or cancel it in your browser.",
     "quota-exceeded": "Your storage space is full.",
     "upload-size-mismatch": "The file changed while it was being sent. Try again.",
     "upload-not-pending": "This file is already being sent.",
@@ -168,6 +170,11 @@
     "trashLink": "Trash",
     "actionsFor": "Actions for {{name}}",
     "download": "Download",
+    "archive": {
+      "action": "Download as ZIP",
+      "skipped_one": "{{count}} file is not in the archive ({{names}}). {{reason}}",
+      "skipped_other": "{{count}} files are not in the archive ({{names}}). {{reason}}"
+    },
     "rename": "Rename",
     "move": "Move",
     "trash": "Move to trash",

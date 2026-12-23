@@ -6,8 +6,11 @@ import { ProblemError } from '@newgate/platform/http';
 
 export type Release = () => void;
 
-/** `preview` : les requêtes de la visionneuse, au plafond par utilisateur à part (D-95). */
-export type TransferKind = 'transfer' | 'preview';
+/**
+ * `preview` : les requêtes de la visionneuse, au plafond par utilisateur à part (D-95). `archive` : une archive ZIP,
+ * qui peut durer des heures ; une seule à la fois, sans gêner les autres transferts de l'utilisateur.
+ */
+export type TransferKind = 'transfer' | 'preview' | 'archive';
 
 /** Requêtes d'aperçu simultanées par utilisateur : un PDF mal construit en ouvre jusqu'à 11 (D-95). */
 export const PREVIEW_MAX_CONCURRENT_PER_USER = 16;
@@ -30,6 +33,7 @@ export function createTransferGate(limits: {
       limit: limits.previewPerUser ?? PREVIEW_MAX_CONCURRENT_PER_USER,
       users: new Map<string, number>(),
     },
+    archive: { limit: 1, users: new Map<string, number>() },
   };
   return {
     acquire(userKey, kind = 'transfer') {
@@ -70,8 +74,9 @@ export function acquireTransfer(gate: TransferGate, key: string, kind?: Transfer
   if (slot === 'user-busy') {
     throw new ProblemError({
       status: 429,
-      slug: 'too-many-transfers',
-      title: 'Trop de transferts simultanés',
+      ...(kind === 'archive'
+        ? { slug: 'archive-in-progress', title: 'Une archive est déjà en cours' }
+        : { slug: 'too-many-transfers', title: 'Trop de transferts simultanés' }),
       headers: { 'retry-after': TRANSFER_RETRY_SECONDS },
     });
   }

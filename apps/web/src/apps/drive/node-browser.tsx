@@ -229,6 +229,19 @@ export function NodeBrowser({
       startDownload(url);
     });
 
+  const archive = (targets: readonly DriveNode[]) =>
+    attempt(async () => {
+      const link = await api.issueDriveArchive(targets.map((n) => n.nodeId));
+      if (link.url !== null) startDownload(link.url);
+      page.reportFailures(
+        link.skipped.map((item) => ({
+          item,
+          error: new ApiError(409, `/problems/${item.reason}`),
+        })),
+        { label: 'drive.archive.skipped', count: link.skippedCount },
+      );
+    });
+
   /** Défait une action sur ce qui a réussi, dit le reste, et rend le focus au premier élément remis. */
   const undoWith =
     (done: readonly DriveNode[], revert: (node: DriveNode) => Promise<DriveNode>) => async () => {
@@ -344,6 +357,9 @@ export function NodeBrowser({
         if (scanPresentation(node.scan).confirmDownload) {
           setDialog({ kind: 'infected-download', node });
         } else void download(node);
+        break;
+      case 'archive':
+        void archive(targets);
         break;
       case 'release':
       case 'versions':

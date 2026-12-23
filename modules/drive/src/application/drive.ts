@@ -5,7 +5,6 @@ import {
   type TenantDb,
   type TenantId,
 } from '@newgate/platform';
-import { createHash, randomBytes } from 'node:crypto';
 import { contentDisposition } from '@newgate/platform/http';
 import { z } from 'zod';
 import {
@@ -48,13 +47,18 @@ import * as versions from '../infra/versions.ts';
 import {
   createDriveAccess,
   discardLater,
+  DOWNLOAD_SECURITY_HEADERS,
   type DriveActor,
   type DriveDeps,
   head,
+  newTicket,
   parseActor,
   tenantOfSecret,
+  TICKET_TTL_SECONDS,
+  ticketHash,
   uuid,
 } from './access.ts';
+import { type ArchiveApi, createArchives } from './archives.ts';
 import { isDepositor, requireScanAccess, scanRefusal } from './scan-access.ts';
 
 export interface DriveNode {
@@ -113,7 +117,7 @@ export interface DriveListOptions {
   type?: FileType;
 }
 
-export interface DriveApi {
+export interface DriveApi extends ArchiveApi {
   /** Racine de l'utilisateur, créée avec sa relation `owner` à la première demande. */
   getRoot(tenantId: TenantId, actor: DriveActor): Promise<DriveNode>;
   getNode(tenantId: TenantId, actor: DriveActor, nodeId: string): Promise<DriveNodeWithPath>;
@@ -283,23 +287,8 @@ export interface DownloadResponse {
   body: ReadableStream<Uint8Array> | null;
 }
 
-/** Durée de validité d'un ticket (D-46). */
-export const TICKET_TTL_SECONDS = 300;
 /** Requêtes au plus par ticket : un ticket n'est pas un lien public (docs/securite/drive.md, D2). */
 export const MAX_TICKET_USES = 32;
-
-/**
- * En-têtes de toute réponse de la route de téléchargement, 404 compris : le contenu n'est jamais
- * interprété dans l'origine de l'interface (D-46, docs/securite/drive.md).
- */
-export const DOWNLOAD_SECURITY_HEADERS: Readonly<Record<string, string>> = {
-  'content-type': 'application/octet-stream',
-  'x-content-type-options': 'nosniff',
-  'content-security-policy': "sandbox; default-src 'none'; frame-ancestors 'none'",
-  'cross-origin-resource-policy': 'same-origin',
-  'referrer-policy': 'no-referrer',
-  'cache-control': 'private, no-store',
-};
 
 /** Durée de validité d'un ticket d'aperçu (D-94). */
 export const PREVIEW_TICKET_TTL_SECONDS = 600;
@@ -317,11 +306,6 @@ export const PREVIEW_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'cache-control': 'no-store',
   'referrer-policy': 'no-referrer',
 };
-
-const newTicket = (tenantId: TenantId): string =>
-  `${tenantId}.${randomBytes(32).toString('base64url')}`;
-
-const ticketHash = (ticket: string): Buffer => createHash('sha256').update(ticket).digest();
 
 export interface DriveUsage {
   usedBytes: number;
@@ -502,7 +486,8 @@ export function createDriveModule(deps: DriveDeps): DriveApi {
 export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi {
   const { db, authz, identity, storage, contentUrl } = deps;
   const previews = contentUrl !== undefined;
-  const { limits, abandon, may, authorize, mutate } = createDriveAccess(deps);
+  const access = createDriveAccess(deps);
+  const { limits, abandon, may, authorize, mutate } = access;
 
   /** Contenu d'une version de ce fichier, sinon 404. */
   async function versionOf(tx: TenantDb, node: NodeRow, versionId: string) {
@@ -628,6 +613,8 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
   }
 
   return {
+    ...createArchives(deps, access),
+
     getRoot,
 
     async getNode(tenantId, actor, nodeId) {

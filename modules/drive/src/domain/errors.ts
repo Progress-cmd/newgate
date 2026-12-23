@@ -185,3 +185,11 @@ export class FavoriteLimitError extends Error {
     this.name = 'FavoriteLimitError';
   }
 }
+
+/** Archive au-delà de ses limites : nombre d'éléments, octets, ou dossiers d'origine trop nombreux. */
+export class ArchiveTooLargeError extends Error {
+  constructor() {
+    super('Archive trop grosse');
+    this.name = 'ArchiveTooLargeError';
+  }
+}
