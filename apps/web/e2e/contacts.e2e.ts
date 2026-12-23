@@ -21,7 +21,10 @@ test('alice manages a contact; bob cannot open it', async ({ page, browser }, in
   await form.getByLabel('Prénom').fill('Hélène');
   await form.getByLabel('Nom', { exact: true }).fill(family);
   await form.getByRole('button', { name: 'Ajouter une adresse e-mail' }).click();
-  await form.getByLabel('Adresse e-mail 1', { exact: true }).fill(email);
+  const address = form.getByLabel('Adresse e-mail 1', { exact: true });
+  await address.fill(email);
+  // Assez large pour relire ce qu'on tape, téléphone compris.
+  expect((await address.boundingBox())?.width).toBeGreaterThan(180);
   await expectUsableScreen(page);
   await form.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(form).toBeHidden();
@@ -44,6 +47,10 @@ test('alice manages a contact; bob cannot open it', async ({ page, browser }, in
   const edit = page.getByRole('dialog', { name: 'Modifier le contact' });
   await edit.getByRole('button', { name: 'Ajouter un numéro' }).click();
   await edit.getByLabel('Numéro 1', { exact: true }).fill('+33 6 12 34 56 78');
+  // Le bouton qui retire un numéro reste sur la ligne de son champ.
+  const number = await edit.getByLabel('Numéro 1', { exact: true }).boundingBox();
+  const bin = await edit.getByRole('button', { name: 'Retirer le numéro 1' }).boundingBox();
+  expect(bin?.y).toBeLessThan((number?.y ?? 0) + (number?.height ?? 0));
   await edit.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(edit).toBeHidden();
   await expect(page.getByRole('link', { name: '+33 6 12 34 56 78' })).toHaveAttribute(

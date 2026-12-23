@@ -19,6 +19,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - PR H (interface des contacts) : liste par lettre et fiche côte à côte, carnets, sélection, export `.vcf`, suppression annulable, copie, rédaction dans NewGate Mail, avertissement de doublon. La relecture indépendante y a trouvé cinq défauts importants, tous autour de la suppression différée ou du focus, et treize mineurs. Tous corrigés ; les plus graves ont un test. Reste connu : un échec de suppression n'est pas affiché si l'on a déjà quitté Contacts (la fiche réapparaît). Fusionnée après l'accord de Francis.
 - PR #48 (Fichiers) fusionnée.
 - PR G (interface de l'agenda) : petit mois, agendas à cocher, à créer et à colorer, vue Liste, création et déplacement à la souris avec annulation, heure actuelle, répétition simple et séries entières. D-103 acceptée. Les agendas masqués réapparaissent au rechargement : leurs identifiants n'ont pas leur place dans les préférences (D-101). La relecture indépendante y a trouvé trois défauts importants (annulation qui écrasait une modification plus récente, geste gardé après un relâchement hors de la grille, heure sautée au passage à l'heure d'été), corrigés avec un test chacun.
+- Les quatre interfaces en service sur l'instance (f0f4fd9), recette de Francis réussie. Défaut qu'il a vu : dans le formulaire d'un contact, le bouton « Retirer » écrasait le champ de l'adresse. Corrigé, avec une largeur vérifiée par le parcours.
 
 **Appris**
 - Une permission de plus se juge en rejouant les tests d'isolation, pas en la comparant aux autres : `jmapCalendarUpdate` semblait ne rien ouvrir de neuf, et laissait partager un agenda avec un autre compte. CalDAV fait le même travail sans elle.
@@ -29,7 +30,6 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Mail : l'envoi direct depuis le sous-domaine d'essai n'arrive plus en indésirables au dernier essai de Francis.
 
 **Reste**
-- Mettre les quatre interfaces en service en une fois, puis recette de Francis.
 - Version téléphone des quatre applis : Francis trouve les espacements un peu petits ; à affiner.
 - Francis préfère compléter les applis avant la migration du mail (D-100) : maquette du cadre et de Fichiers et plan `docs/plans/2026-12-23-interface-fichiers.md` validés. Ensuite Mail, Agenda, Contacts.
 - Mail, plus tard : confirmer l'envoi direct sur plusieurs jours (Gmail et Outlook), copie des sauvegardes hors du site, puis domaine principal.
