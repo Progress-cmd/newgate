@@ -120,11 +120,11 @@ describe('viewer build', () => {
       'standard_fonts/LICENSE_LIBERATION',
       'standard_fonts/LiberationSans-Regular.ttf',
       'iccs/LICENSE',
-      'decoders-1/openjpeg_nowasm_fallback.js',
-      'decoders-1/openjpeg_nowasm_original.js',
-      'decoders-1/jbig2_nowasm_fallback.js',
-      'decoders-1/jbig2_nowasm_original.js',
-      'decoders-1/guard.js',
+      'decoders-2/openjpeg_nowasm_fallback.js',
+      'decoders-2/openjpeg_nowasm_original.js',
+      'decoders-2/jbig2_nowasm_fallback.js',
+      'decoders-2/jbig2_nowasm_original.js',
+      'decoders-2/guard.js',
       'wasm/LICENSE_OPENJPEG',
       'wasm/LICENSE_JBIG2',
       'images/annotation-note.svg',
@@ -205,10 +205,10 @@ describe('viewer build', () => {
   // AV87 : les décodeurs de pdf.js, sans un octet changé, derrière une enveloppe qui lit la taille du flux.
   it('wraps the decoders of pdf.js without changing them', () => {
     for (const name of ['openjpeg', 'jbig2']) {
-      expect(read(`${root}/decoders-1/${name}_nowasm_original.js`), name).toBe(
+      expect(read(`${root}/decoders-2/${name}_nowasm_original.js`), name).toBe(
         readFileSync(join(web, `node_modules/pdfjs-dist/wasm/${name}_nowasm_fallback.js`), 'utf8'),
       );
-      expect(read(`${root}/decoders-1/${name}_nowasm_fallback.js`)).toContain(
+      expect(read(`${root}/decoders-2/${name}_nowasm_fallback.js`)).toContain(
         `from './${name}_nowasm_original.js'`,
       );
     }
@@ -216,14 +216,14 @@ describe('viewer build', () => {
   });
 
   // Ces fichiers sont servis comme immuables sous un nom qui ne porte que la version de pdf.js : s'ils changent,
-  // le répertoire (`decoders-1`) doit changer de numéro, puis cette empreinte.
+  // le répertoire (`decoders-2`) doit changer de numéro, puis cette empreinte.
   it('keeps the wrappers under a directory renamed whenever they change', () => {
     const hash = createHash('sha256');
     for (const name of ['guard', 'openjpeg_nowasm_fallback', 'jbig2_nowasm_fallback']) {
-      hash.update(readFileSync(join(outDir, root, `decoders-1/${name}.js`)));
+      hash.update(readFileSync(join(outDir, root, `decoders-2/${name}.js`)));
     }
     expect(hash.digest('hex')).toBe(
-      'aa6649c05681ad3bbf04998443ce91ccd248ce9efc2b6cbe4377c766ef32a21a',
+      '95fcede310f331a4cfbc24b942a3f4d97f71215340fcaf690a82250725b9c6fe',
     );
   });
 
@@ -253,7 +253,7 @@ describe('viewer build', () => {
       const task = pdfjs.getDocument({
         data: new Uint8Array(data),
         useWasm: false,
-        wasmUrl: `${join(outDir, root, 'decoders-1')}/`,
+        wasmUrl: `${join(outDir, root, 'decoders-2')}/`,
         maxImageSize: 40_000_000,
       });
       const document = await task.promise;
@@ -286,6 +286,23 @@ describe('viewer build', () => {
         const { sizes, warnings } = await decode(name);
         expect(warnings).toContain(REMOVED);
         expect(sizes.filter((size) => size !== 'none')).toEqual([]);
+      },
+      30_000,
+    );
+
+    // Une image qui ne sort pas se dit toujours : la page reconnaît ces avertissements.
+    it.each([
+      [
+        'jbig2-longueur-inconnue.pdf',
+        /^Warning: Image could not be checked and was not decoded\.$/,
+      ],
+      ['image-abimee.pdf', /^Warning: Unable to decode image /],
+    ])(
+      'warns for %s',
+      async (name, expected) => {
+        const { sizes, warnings } = await decode(name);
+        expect(sizes).toEqual(['none']);
+        expect(warnings).toContainEqual(expect.stringMatching(expected));
       },
       30_000,
     );

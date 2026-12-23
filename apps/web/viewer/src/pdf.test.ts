@@ -140,7 +140,7 @@ describe('pdf page', () => {
       cMapPacked: true,
       standardFontDataUrl: '/assets/pdfjs-9.9.9/standard_fonts/',
       iccUrl: '/assets/pdfjs-9.9.9/iccs/',
-      wasmUrl: '/assets/pdfjs-9.9.9/decoders-1/',
+      wasmUrl: '/assets/pdfjs-9.9.9/decoders-2/',
     });
     expect(String(lib.params?.url)).not.toContain(TICKET);
     expect(lib.viewerOptions).toMatchObject({
@@ -399,11 +399,11 @@ describe('pdf page', () => {
   });
 
   // pdf.js retire sans bruit une image au-delà de `maxImageSize` : son avertissement est le seul signal.
-  describe('an image too large to be drawn', () => {
+  describe('an image that is not drawn', () => {
     const REMOVED = 'Warning: Image exceeded maximum allowed size and was removed.';
     const notice = () => byId('image-removed');
     const said = () => byId('status').textContent;
-    const TEXT = 'Une image trop grande n’est pas affichée. Téléchargez le fichier pour la voir.';
+    const TEXT = 'Une image n’est pas affichée. Téléchargez le fichier pour la voir.';
 
     it('is said on the page, once per document, and announced with the display', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -455,11 +455,25 @@ describe('pdf page', () => {
       expect(warn).toHaveBeenCalledTimes(2);
       console.warn(REMOVED);
       expect(byId('image-removed-text').textContent).toBe(
-        'An image that is too large is not shown. Download the file to see it.',
+        'An image is not shown. Download the file to see it.',
       );
       expect(byId('image-removed-hide').textContent).toBe('Hide');
       window.dispatchEvent(new Event('pagehide'));
       expect(console.warn).toBe(warn);
+    });
+
+    it.each([
+      // Flux que le contrôle au décodeur ne sait pas lire (../decoders/guard.ts).
+      'Warning: Image could not be checked and was not decoded.',
+      'Warning: Unable to decode image "img_p0_1": "JpxError: Unknown error".',
+      'Warning: Unable to decode inline image: "JpegError: SOI not found".',
+    ])('is said too for %s', async (warning) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      open();
+      await loaded();
+      console.warn(warning);
+      expect(notice().hidden).toBe(false);
+      expect(said()).toBe(TEXT);
     });
 
     // Une montée de version de pdf.js qui change ce texte rendrait le retrait muet.
@@ -467,6 +481,8 @@ describe('pdf page', () => {
       const build = join(import.meta.dirname, '../../node_modules/pdfjs-dist/legacy/build');
       const worker = readFileSync(join(build, 'pdf.worker.min.mjs'), 'utf8');
       expect(worker).toContain(REMOVED.replace('Warning: ', ''));
+      expect(worker).toContain('Unable to decode image "${');
+      expect(worker).toContain('Unable to decode inline image: "${');
       expect(worker).toMatch(/console\.warn\(`Warning: \$\{[\w$]+\}`\)/);
     });
   });

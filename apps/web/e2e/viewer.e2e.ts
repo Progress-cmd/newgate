@@ -588,7 +588,7 @@ folderTest('a JPEG 2000 image inside a PDF is decoded', async ({ page, folder })
 
 // AV87 : pdf.js décode sur le fil principal de la page, et Firefox comme les émulations mobiles la gardent dans
 // le processus de l'appli. Au-delà de 40 millions de pixels, l'image n'est pas décodée, et la page le dit.
-const REMOVED = 'Une image trop grande n’est pas affichée. Téléchargez le fichier pour la voir.';
+const REMOVED = 'Une image n’est pas affichée. Téléchargez le fichier pour la voir.';
 
 /** Une horloge dans la page de l'appli : son plus long silence dit combien de temps elle a gelé. */
 const watchFreezes = (page: Page) =>
@@ -668,8 +668,11 @@ for (const [name, label] of [
   ['jpeg2000-dictionnaire-menteur.pdf', 'a JPEG 2000 image whose dictionary lies'],
   ['jpeg2000-masque.pdf', 'an oversized JPEG 2000 mask'],
   ['jbig2-region-menteuse.pdf', 'an oversized JBIG2 region'],
+  // La taille n'y est pour rien : un trou ne reste pas muet pour autant.
+  ['jbig2-longueur-inconnue.pdf', 'a JBIG2 stream the check cannot read'],
+  ['image-abimee.pdf', 'a damaged image'],
 ] as const) {
-  folderTest(`${label} is not decoded, and the page says so`, async ({ page, folder }) => {
+  folderTest(`${label} is not drawn, and the page says so`, async ({ page, folder }) => {
     await folder([file(name, corpus.CORPUS[name]?.() ?? Buffer.alloc(0))], [name]);
     const frame = await open(page, name);
     await shown(frame, `PDF affiché, 1 page. ${REMOVED}`);
@@ -694,6 +697,8 @@ folderTest('a JPEG 2000 book scanned at 300 dpi stays readable', async ({ page, 
 // Sous le seuil, les quatre images sont décodées l'une après l'autre sans que le navigateur reprenne la main :
 // le gel et le temps de « Fermer » sont relevés, pas bornés (AV87).
 folderTest('four images just under the limit are all drawn', async ({ page, folder }, info) => {
+  // Seuls ces deux moteurs gardent le décodage dans le processus de l'appli : ailleurs, la CI n'y apprend rien.
+  folderTest.skip(!['firefox', 'mobile-chrome-viewer'].includes(info.project.name), 'AV87');
   // Firefox y passe plus d'une demi-minute, sans rendre la main.
   folderTest.setTimeout(240_000);
   await folder([file('quatre.pdf', corpus.fourJpeg2000Pdf())], ['quatre.pdf']);

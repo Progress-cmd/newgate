@@ -14,6 +14,8 @@ const MAX_COMPONENTS = 8;
 const MAX_TILES = 65_535;
 /** Les mots de pdf.js, que la page reconnaît pour dire qu'une image n'est pas affichée. */
 const IMAGE_REMOVED = 'Warning: Image exceeded maximum allowed size and was removed.';
+/** Flux que le contrôle ne sait pas lire : non décodé, et la page le dit aussi. */
+const IMAGE_UNCHECKED = 'Warning: Image could not be checked and was not decoded.';
 
 export type Refusal = 'too-large' | 'unreadable' | null;
 
@@ -79,7 +81,8 @@ const SHORTEST_HEADER = 11;
 
 /**
  * Parcourt les segments (T.88, 7.2), sans en-tête de fichier : c'est la forme qu'un PDF embarque. Les tailles
- * des dictionnaires de symboles et de motifs, codées dans leurs données, ne sont pas vérifiables ici.
+ * des symboles, codées dans les données de leurs dictionnaires, ne sont pas vérifiables ici. Celle des motifs
+ * est dans un en-tête fixe (HDPW, HDPH, GRAYMAX), et le décodeur la borne déjà.
  */
 export function jbig2Refusal(...streams: Uint8Array[]): Refusal {
   let regions = 0;
@@ -149,7 +152,7 @@ function guard<T extends Exports>(
       // La mémoire grandit en changeant de tampon : il se relit à chaque appel.
       const reason = refusal(read(memory.buffer, args));
       if (reason === null) return (decode as Decode)(...args);
-      if (reason === 'too-large') console.warn(IMAGE_REMOVED);
+      console.warn(reason === 'too-large' ? IMAGE_REMOVED : IMAGE_UNCHECKED);
       // Sans image produite, pdf.js traite ce code comme un échec du décodage et passe à la suite.
       return 1;
     };

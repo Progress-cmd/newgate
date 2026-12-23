@@ -219,7 +219,9 @@ describe('the decoders, guarded', () => {
     const fake = module(Buffer.alloc(32));
     expect(guardJpx(() => fake.exports, 'm')({}).m(8, 32)).not.toBe(0);
     expect(fake.decode).not.toHaveBeenCalled();
-    expect(warn).not.toHaveBeenCalledWith(REMOVED);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      'Warning: Image could not be checked and was not decoded.',
+    );
   });
 
   it('guards JBIG2 the same way, globals included', () => {

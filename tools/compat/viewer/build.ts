@@ -828,6 +828,46 @@ export function largeImage(width = 1600, height = 2400): Buffer {
 
 // --- Écriture sur disque ---
 
+/** Une image dont les données ne sont pas un JPEG : pdf.js échoue à la décoder. */
+export function damagedImagePdf(): Buffer {
+  const image: PdfObject = {
+    dict: '/Type /XObject /Subtype /Image /Width 64 /Height 64 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode',
+    data: Buffer.concat([Buffer.from([0xff, 0xd8]), noise(400, 'image-abimee')]),
+  };
+  return imagePdf([[{ name: 'Im', object: image, at: [400, 400, 100, 200] }]]);
+}
+
+/** Un segment JBIG2 de longueur inconnue (T.88, 7.2.7) : le contrôle au décodeur ne sait pas le parcourir. */
+export function unknownLengthJbig2Pdf(): Buffer {
+  const segment = Buffer.concat([
+    // Numéro 0, région générique immédiate, aucun renvoi, page 1, longueur inconnue.
+    Buffer.from([0, 0, 0, 0, 38, 0, 1, 0xff, 0xff, 0xff, 0xff]),
+    Buffer.alloc(40),
+  ]);
+  const image: PdfObject = {
+    dict: '/Type /XObject /Subtype /Image /Width 64 /Height 64 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode',
+    data: segment,
+  };
+  return imagePdf([[{ name: 'Im', object: image, at: [400, 400, 100, 200] }]]);
+}
+
+/**
+ * Une image de 64 × 64 sous un masque Flate de 20 000 × 20 000 (400 Mpx) en quelques centaines de Kio. Limite
+ * connue (AV87) : pdf.js ne compare jamais un masque à `maxImageSize`.
+ */
+export function hugeFlateMaskPdf(): Buffer {
+  const mask: PdfObject = {
+    dict: '/Type /XObject /Subtype /Image /Width 20000 /Height 20000 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode',
+    data: deflateSync(Buffer.alloc(20_000 * 20_000, 255)),
+  };
+  // Le masque est le premier objet libre : 3.
+  const image: PdfObject = {
+    dict: '/Type /XObject /Subtype /Image /Width 64 /Height 64 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 3 0 R /Filter /FlateDecode',
+    data: deflateSync(Buffer.alloc(64 * 64 * 3)),
+  };
+  return imagePdf([[{ name: 'Im', object: image, at: [400, 400, 100, 200] }]], [mask]);
+}
+
 export const CORPUS: Readonly<Record<string, () => Buffer>> = {
   'jpeg2000-demesure.pdf': jpeg2000BombPdf,
   'jpeg2000-dictionnaire-menteur.pdf': lyingJpeg2000Pdf,
@@ -835,6 +875,9 @@ export const CORPUS: Readonly<Record<string, () => Buffer>> = {
   'jpeg2000-quatre-images.pdf': fourJpeg2000Pdf,
   'livre-jpeg2000-300ppp.pdf': jpeg2000BookPdf,
   'jbig2-region-menteuse.pdf': lyingJbig2Pdf,
+  'jbig2-longueur-inconnue.pdf': unknownLengthJbig2Pdf,
+  'image-abimee.pdf': damagedImagePdf,
+  'masque-flate-demesure.pdf': hugeFlateMaskPdf,
   'numerisation-a4-600ppp.pdf': scanA4Pdf,
   'piege-goto.pdf': gotoPdf,
   'douze-pages.pdf': twelvePagesPdf,

@@ -116,4 +116,21 @@ describe('the corpus of the viewer', () => {
     expect(text(corpus.jpeg2000BombPdf())).toContain('q 400 0 0 400 100 200 cm /Im Do Q');
     expect(text(corpus.jpeg2000BookPdf())).toContain('q 595 0 0 842 0 0 cm /Im Do Q');
   });
+
+  // Ce qui ne s'affiche pas sans que la taille y soit pour rien.
+  it('carries a damaged image and a JBIG2 segment of unknown length', () => {
+    const damaged = text(corpus.CORPUS['image-abimee.pdf']?.() ?? Buffer.alloc(0));
+    expect(damaged).toContain('/Filter /DCTDecode');
+    const unknown = text(corpus.CORPUS['jbig2-longueur-inconnue.pdf']?.() ?? Buffer.alloc(0));
+    expect(unknown).toContain('/JBIG2Decode');
+    expect(unknown).toContain('\x00\x00\x00\x00\x26\x00\x01\xff\xff\xff\xff');
+  });
+
+  // Limite connue : pdf.js ne compare jamais un masque à son plafond.
+  it('carries a small image under a huge Flate mask', () => {
+    const pdf = text(corpus.CORPUS['masque-flate-demesure.pdf']?.() ?? Buffer.alloc(0));
+    expect(pdf).toContain('/Width 20000 /Height 20000 /ColorSpace /DeviceGray /BitsPerComponent 8');
+    expect(pdf).toContain('/SMask 3 0 R');
+    expect(pdf.length).toBeLessThan(1024 * 1024);
+  });
 });

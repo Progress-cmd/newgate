@@ -39,6 +39,14 @@ const MAX_IMAGE_PIXELS = 40_000_000;
  * l'avertissement est émis dans cette page. Un test compare ce texte au build livré.
  */
 const IMAGE_REMOVED = 'Warning: Image exceeded maximum allowed size and was removed.';
+/**
+ * Toute image qui ne sort pas se dit : refus pour sa taille (pdf.js ou ../decoders/guard.ts), flux que ce
+ * contrôle ne sait pas lire, échec du décodage par pdf.js. Un test casse si ces textes changent.
+ */
+const isImageLost = (warning: unknown) =>
+  warning === IMAGE_REMOVED ||
+  warning === 'Warning: Image could not be checked and was not decoded.' ||
+  (typeof warning === 'string' && /^Warning: Unable to decode (inline )?image\b/.test(warning));
 
 /** Liens du document : absolus et de la liste, dans un nouvel onglet ; les autres ne mènent nulle part. */
 class SafeLinkService extends PDFLinkService {
@@ -202,14 +210,14 @@ function showDocument(win: Window & typeof globalThis, page: Page, ticket: strin
     return edited;
   };
 
-  // Une image retirée se dit, une seule fois par document.
+  // Une image absente se dit, une seule fois par document.
   const notice = byId(doc, 'image-removed');
   let removed = false;
   let shown = false;
   const { warn } = win.console;
   win.console.warn = (...args: unknown[]) => {
     warn.apply(win.console, args);
-    if (removed || args[0] !== IMAGE_REMOVED) return;
+    if (removed || !isImageLost(args[0])) return;
     removed = true;
     notice.hidden = false;
     // Avant l'affichage, l'annonce part avec lui.
@@ -262,7 +270,7 @@ function showDocument(win: Window & typeof globalThis, page: Page, ticket: strin
     standardFontDataUrl: `${assets}standard_fonts/`,
     iccUrl: `${assets}iccs/`,
     // Les décodeurs derrière leur contrôle de taille (vite.viewer.config.ts, AV87).
-    wasmUrl: `${assets}decoders-1/`,
+    wasmUrl: `${assets}decoders-2/`,
   };
   const task = getDocument(params);
   hooks.cleanup = () => {

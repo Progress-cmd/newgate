@@ -22,7 +22,7 @@ const fr = {
   unlock: 'Afficher le document',
   wrongPassword: 'Mot de passe incorrect.',
   failed: "Impossible d'afficher ce fichier.",
-  imageRemoved: 'Une image trop grande n’est pas affichée. Téléchargez le fichier pour la voir.',
+  imageRemoved: 'Une image n’est pas affichée. Téléchargez le fichier pour la voir.',
   hide: 'Masquer',
   outsideFrame: "Cette page s'ouvre seulement depuis Fichiers.",
 };
@@ -48,7 +48,7 @@ const en: typeof fr = {
   unlock: 'Show document',
   wrongPassword: 'Incorrect password.',
   failed: 'This file cannot be displayed.',
-  imageRemoved: 'An image that is too large is not shown. Download the file to see it.',
+  imageRemoved: 'An image is not shown. Download the file to see it.',
   hide: 'Hide',
   outsideFrame: 'This page only opens from Files.',
 };

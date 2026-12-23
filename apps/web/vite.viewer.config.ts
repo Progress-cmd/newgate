@@ -94,15 +94,15 @@ function pdfjsAssets(): Plugin {
       const { outputText } = ts.transpileModule(readFileSync(guard, 'utf8'), {
         compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
       });
-      emit('decoders-1/guard.js', outputText);
+      emit('decoders-2/guard.js', outputText);
       for (const [name, wrap, call] of DECODERS) {
         const original = `${name}_nowasm_original.js`;
         emit(
-          `decoders-1/${original}`,
+          `decoders-2/${original}`,
           readFileSync(join(pdfjs, `wasm/${name}_nowasm_fallback.js`)),
         );
         emit(
-          `decoders-1/${name}_nowasm_fallback.js`,
+          `decoders-2/${name}_nowasm_fallback.js`,
           `import instantiate from './${original}';\n` +
             `import { ${wrap} } from './guard.js';\n` +
             `export default ${wrap}(instantiate, '${decoderExport(worker, call)}');\n`,
