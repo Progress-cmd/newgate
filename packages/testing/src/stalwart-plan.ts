@@ -37,6 +37,12 @@ export const MAIL_MAX_MESSAGE_BYTES = 50 * 1024 * 1024;
 /** Règles antispam épinglées dans l'image newgate-stalwart (D-78, tâche 3 du plan 2.2). */
 export const SPAM_RULES_FILE_URL = 'file:///usr/share/stalwart/spam-filter-rules.json';
 
+/**
+ * Compte de service des adresses (D-105), créé par le plan : il lit et modifie les comptes, rien de plus
+ * que le rôle `user` pour le reste. Identifiant fixe, hors des UUIDv7 des utilisateurs.
+ */
+export const ADDRESS_SERVICE_ID = '00000000-0000-4000-8000-000000000105';
+
 const TEMPLATE_URL = new URL('../../../infra/stalwart/plan.ndjson.tmpl', import.meta.url);
 
 /**

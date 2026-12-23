@@ -2,7 +2,7 @@
 
 > **Pour les agents** : exécuter tâche par tâche avec `superpowers:executing-plans`. Les étapes se cochent (`- [ ]`).
 
-**État** : proposé à Francis le 2026-12-23. Aucun code avant son accord, sur le plan comme sur D-105.
+**État** : accepté par Francis le 2026-12-23, avec D-105 et l'exception à D-61 (portée `full` du compte de service). PR A faite. **PR B en attente** : le fait 43 contredit en partie le point 5 de D-105 (voir « Résultat des essais »).
 
 **Objectif** : depuis l'appli Mail, créer et retirer ses adresses, et faire suivre ce qui arrive sur l'une d'elles vers une autre boîte, sans toucher au serveur.
 
@@ -14,7 +14,7 @@
 
 ## Ce que montre le code de Stalwart 1.2.4
 
-Lu dans le source de la version épinglée (`efe45e2`), **pas encore essayé** : la PR A en fait des tests de contrat.
+Lu dans le source de la version épinglée (`efe45e2`), puis essayé par la PR A (faits 40 à 44).
 
 | Point | Lu dans le code | Conséquence |
 |---|---|---|
@@ -23,6 +23,17 @@ Lu dans le source de la version épinglée (`efe45e2`), **pas encore essayé** :
 | Conditions | Adresse de réception (`RecipientAddress`) et note antispam (`SpamScore`) | Une redirection par adresse, sans faire suivre les indésirables |
 | Expéditeur d'enveloppe d'une redirection | **Le nom du compte**, donc l'adresse technique `<userId>@<domaine technique>` | Ce domaine annonce un MX nul : les avis de non-remise se perdraient, et un serveur peut refuser un expéditeur qui ne reçoit rien. Voir D-105 |
 | Usurpation | Un message non authentifié dont le `From` est du domaine du compte n'est pas redirigé | Ce domaine est le technique, pas les nôtres : contrôle à compléter si l'essai le confirme |
+
+## Résultat des essais (PR A)
+
+Tout ce qui précède est confirmé, avec quatre précisions (`docs/notes/stalwart-1.2.md`, faits 40 à 44) :
+
+- Écrire un alias demande un jeton de portée `full`. Francis a accepté cette exception à D-61.
+- Un message qui usurpe notre domaine serait redirigé : chaque règle porte une condition `dmarc=fail` qui le garde ici.
+- Les redirections ne comptent pas dans le plafond d'envoi : la PR C doit poser une limite.
+- **Une destination qui refuse tout de suite ne produit aucun avis.** Le MX réel ne ramène que les avis envoyés plus tard. Sans copie, le message est perdu en silence.
+
+**À trancher par Francis** : proposition, « Garder une copie ici » décoché classe le message à la corbeille au lieu de ne rien garder. Essayé, cela marche.
 
 ## Décision proposée : D-105 (amende D-59, D-61, D-74, D-75 et D-76)
 
@@ -93,14 +104,14 @@ Import des anciennes boîtes et bascule du domaine (chantier suivant), relève c
 
 ## PR A : faits et décision
 
-Fichiers : `packages/testing/src/stalwart-addresses.int.test.ts`, `packages/testing/src/stalwart-plan.ts`, `infra/stalwart/plan.ndjson.tmpl`, `docs/notes/stalwart-1.2.md`, `docs/securite/mail.md`, `docs/decisions.md`.
+Fichiers : `packages/testing/src/mail-world-addresses.int.test.ts`, `packages/testing/src/stalwart-plan.ts`, `infra/stalwart/plan.ndjson.tmpl`, `docs/notes/stalwart-1.2.md`, `docs/securite/mail.md`, `docs/decisions.md`.
 
-- [ ] Fait 40 : le compte de service ajoute et retire un alias en service ; livraison et `Identity/get` suivent sans redémarrage ; un alias pris est refusé.
-- [ ] Fait 41 : ce compte ne peut ni créer de compte, ni toucher à un domaine, ni élargir un rôle, ni poser un secret.
-- [ ] Fait 42 : une `MailRule` redirige une seule adresse, garde ou non la copie, épargne les indésirables ; un mot de passe d'application ne peut pas en créer.
-- [ ] Fait 43 : enveloppe, signature DKIM d'origine et retour d'un avis de non-remise d'un message redirigé ; usurpation de nos propres domaines ; boucle entre deux comptes.
-- [ ] Fait 44 : les redirections comptent-elles dans le plafond d'envoi (D-78) ? Sinon, trouver une limite par compte.
-- [ ] Modèle de menace, puis D-105. **Si un fait contredit D-105, retour vers Francis avant la PR B.**
+- [x] Fait 40 : le compte de service ajoute et retire un alias en service ; livraison et `Identity/get` suivent sans redémarrage ; un alias pris est refusé.
+- [x] Fait 41 : ce compte ne peut ni créer de compte, ni toucher à un domaine, ni élargir un rôle, ni poser un secret.
+- [x] Fait 42 : une `MailRule` redirige une seule adresse, garde ou non la copie, épargne les indésirables ; un mot de passe d'application ne peut pas en créer.
+- [x] Fait 43 : enveloppe, retour d'un avis de non-remise d'un message redirigé ; usurpation de nos propres domaines ; boucle entre deux comptes. Non essayé : la signature DKIM d'origine d'un message signé (les en-têtes et le corps d'origine repartent intacts dans nos essais) ; à couvrir par l'essai de bout en bout de la PR C.
+- [x] Fait 44 : les redirections comptent-elles dans le plafond d'envoi (D-78) ? Sinon, trouver une limite par compte.
+- [x] Modèle de menace, puis D-105. **Si un fait contredit D-105, retour vers Francis avant la PR B.**
 
 ## PR B : adresses
 
