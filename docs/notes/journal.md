@@ -8,7 +8,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 **Fait**
 - Tâches 14 à 19 : tickets d'aperçu, pages `/v/` en origine opaque, visionneuse dans Fichiers, corpus piégé et parcours sur les moteurs de Chromium, Firefox et WebKit, stack d'instance, répétition derrière un vrai Traefik. C1 satisfaite pour l'instance personnelle.
-- Précisions proposées à D-88, D-94 et D-95, à valider par Francis avant la fusion.
+- Précisions de D-88, D-94 et D-95 validées par Francis.
+- Éditeur Office compact essayé sur la pile de dev (`ui_defaults` dans le formulaire d'ouverture), captures montrées à Francis : affichage compact retenu, volet « Propriétés » fermé, barre d'état gardée dans le tableur.
 - D-98 appliquée sur l'instance le 2026-12-23, valeurs relues.
 
 **Appris**
@@ -18,12 +19,14 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - `web` était tué faute de mémoire sous quelques dizaines de demandes compressées en `zstd` : `gzip` seul et 128 Mio.
 - `deploy.sh` ne recréait pas un service dont seul un fichier monté changeait.
 - La documentation demandait Traefik 3.1 ; l'observabilité par routeur date de la 3.3.
+- Les parcours E2E ont besoin du `worker` : sans lui, l'antivirus ne rend aucun verdict et tous attendent.
 
 **Reste**
 - Tâche 20 : mise en service et recette de Francis (Firefox Android en premier), puis indicateur de la 1.7 (D-56), avec une commande pour lire `daily_stats`.
 - Avant tout tiers : un PDF piégé peut encore geler l'appli sur Firefox et sur mobile (AV87, C4).
 - Backlog : purge des tickets expirés (une ligne par photo parcourue) ; page courante gardée après « Réessayer » ; fichier qui tue `clamd` à répétition à mettre à part, sans jamais le dire sain ; flux Flate corrompu affiché vide sans avis ; liste des fichiers qui déborde à 320 px avec un texte à 200 % ; mentions de licence des dépendances absentes de `apps/web/dist`.
-- PR à part : lien « Gérer mon compte » dans le menu du compte.
+- PR à part : lien « Gérer mon compte » dans le menu du compte (ouverte), puis éditeur Office compact.
+- Sur une instance sans webmail, `/mail` saisi à la main ouvre encore l'appli, qui échoue.
 
 ## 2026-12-23 — Session 30 : durée des sessions
 
