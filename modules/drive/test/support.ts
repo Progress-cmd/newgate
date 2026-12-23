@@ -2,7 +2,7 @@
 import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
 import { AUTHZ_MIGRATIONS_DIR, type AuthzApi, createAuthzModule } from '@newgate/module-authz';
 import { type Entitlements, PLANS } from '@newgate/module-tenancy';
-import { newId, parseTenantId, type TenantId } from '@newgate/platform';
+import { newId, parseTenantId, type ModuleDatabase, type TenantId } from '@newgate/platform';
 import { startModuleTestDatabase, type ModuleTestDatabase } from '@newgate/platform/testing';
 import { startS3 } from '@newgate/testing';
 import {
@@ -29,7 +29,11 @@ export interface DriveFixture {
   /** `contentUrl` : origine de contenu, sans laquelle il n'y a pas d'aperçu (D-94). */
   makeDrive(maxUploadBytes: number, contentUrl?: string): DriveApi;
   /** Édition Office devant un éditeur fictif, qui annonce une page pour tous les formats. */
-  makeOffice(opts?: { storage?: BlobStorage; formats?: EditableFormats }): OfficeApi;
+  makeOffice(opts?: {
+    storage?: BlobStorage;
+    formats?: EditableFormats;
+    db?: ModuleDatabase;
+  }): OfficeApi;
   authz: AuthzApi;
   /** Statut des comptes vu par identity (actif par défaut). */
   disabled: Set<string>;

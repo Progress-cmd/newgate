@@ -16,6 +16,7 @@ import { z } from 'zod';
 import {
   FileTooLargeError,
   NotEditableError,
+  ContentGoneError,
   NotFoundError,
   QuotaExceededError,
   RevocationIncompleteError,
@@ -296,8 +297,8 @@ export function createOfficeModule(
   }
 
   /**
-   * Lit en base le contenu courant, puis S3. Un enregistrement peut remplacer ce contenu entre les
-   * deux et le faire effacer : on relit alors la base, une seule fois.
+   * Lit en base le contenu courant, puis S3. Un enregistrement peut remplacer ce contenu en cours de route et le faire
+   * effacer, de la base ou de S3 : on relit alors la base, une seule fois.
    */
   async function withStored<C, R>(
     current: () => Promise<C>,
@@ -306,7 +307,7 @@ export function createOfficeModule(
     try {
       return await fetch(await current());
     } catch (error) {
-      if (!(error instanceof BlobNotFoundError)) throw error;
+      if (!(error instanceof BlobNotFoundError || error instanceof ContentGoneError)) throw error;
       return fetch(await current());
     }
   }
