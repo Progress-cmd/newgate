@@ -83,6 +83,7 @@ const REQUIRED_WEB_HEADERS = [
   'referrer-policy',
   'cross-origin-opener-policy',
   'permissions-policy',
+  'origin-agent-cluster',
 ] as const;
 
 export function checkWebHeaders(
@@ -103,6 +104,11 @@ export function checkWebHeaders(
     headers['x-content-type-options'] !== 'nosniff'
   ) {
     problems.push('x-content-type-options différent de nosniff');
+  }
+  // D-94 : la même valeur sur l'appli et sur les pages de visionneuse.
+  const cluster = headers['origin-agent-cluster'];
+  if (cluster !== undefined && cluster !== '?1') {
+    problems.push('origin-agent-cluster différent de ?1');
   }
   if (headers.server !== undefined) problems.push(`server présent (${headers.server})`);
   return result('en-têtes de sécurité', problems);

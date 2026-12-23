@@ -26,6 +26,8 @@
 		Referrer-Policy no-referrer
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
 		Cross-Origin-Opener-Policy same-origin
+		# D-94 : agent propre à l'origine, sur l'appli comme sur les pages de visionneuse.
+		Origin-Agent-Cluster "?1"
 	}
 }
 
