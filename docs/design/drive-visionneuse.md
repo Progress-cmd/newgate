@@ -375,7 +375,7 @@ Refus lu dans `reason` ; pas de `disabled` sur les boutons ; annonces dans le di
 
 ## 11. Problèmes signalés (le plan n'est pas modifié)
 
-1. **Ticket expiré au cours d'une longue lecture** : ce qui est affiché reste, sous le bandeau ; « Réessayer » crée une iframe neuve, qui revient à la page 1, au zoom par défaut, et redemande le mot de passe. Aucun message de l'appli vers la page ne permet de restituer la position (D-94) ; le retour à la page courante est au backlog. Le chargement en arrière-plan de pdf.js rend le cas rare.
+1. **Ticket expiré au cours d'une longue lecture** : ce qui est affiché reste, sous le bandeau ; « Réessayer » crée une iframe neuve, qui revient à la page 1, au zoom par défaut, et redemande le mot de passe. Aucun message de l'appli vers la page ne permet de restituer la position (D-94) ; le retour à la page courante est au backlog. Le chargement en arrière-plan de pdf.js rend le cas rare, sauf après une coupure : le reste n'est alors plus demandé qu'à la lecture.
 2. **Images sans alternative textuelle** : NewGate n'a pas de description des images déposées. `alt` générique ; un utilisateur aveugle n'obtient que le nom. De même, un PDF scanné ou non balisé reste illisible au lecteur d'écran. À déclarer comme limite (RGAA, critères 1.1 et 13.3), « Télécharger » ne la levant pas.
 3. **« Boutons » de la page (tâche 15)** : le texte cite des boutons qui envoient `prev`, `next`, `close`. Ici la page n'en a pas, pour éviter le doublon avec l'en-tête ; elle n'envoie ces messages qu'au clavier. À confirmer en revue.
 4. **`&lang=` dans le fragment** : ajout à l'interface des tâches 15 et 16, sans lequel la page ignorerait la langue choisie dans l'appli.
