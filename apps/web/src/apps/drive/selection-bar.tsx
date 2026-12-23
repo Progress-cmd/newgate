@@ -25,7 +25,7 @@ export function SelectionBar({
   const { t } = useTranslation();
   const reasons = useId();
   return (
-    <div className="z-20 bg-bg py-1 not-low:sticky not-low:top-0 sm:not-low:top-14">
+    <div className="@container z-20 bg-bg py-1 not-low:sticky not-low:top-0 sm:not-low:top-14">
       <div
         role="toolbar"
         aria-label={t('drive.selection.toolbar')}
@@ -55,8 +55,8 @@ export function SelectionBar({
             }}
           >
             <Icon name={icon} size={18} />
-            {/* Sous 1280 px, l'icône seule se voit ; son nom reste lu et montré au survol. */}
-            <span className="max-xl:sr-only">{label}</span>
+            {/* Barre étroite : l'icône seule se voit ; son nom reste lu et montré au survol. */}
+            <span className="@max-4xl:sr-only">{label}</span>
             {unavailable !== undefined && (
               <span id={`${reasons}-${id}`} hidden>
                 {unavailable}

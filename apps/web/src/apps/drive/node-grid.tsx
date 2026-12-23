@@ -39,7 +39,7 @@ export function NodeGrid({
           <h2 className="mb-2 text-sm font-semibold text-muted">{label}</h2>
           <ul
             aria-label={label}
-            className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))]"
+            className="grid grid-cols-2 items-start gap-3 sm:grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))]"
           >
             {items.map((node) => (
               <NodeCard
@@ -97,31 +97,30 @@ const NodeCard = memo(function NodeCard({
     >
       <div
         className={cx(
-          'flex items-start justify-between p-2',
-          file && 'relative aspect-[4/3] border-b border-border',
+          'relative flex items-start justify-between p-2',
+          file ? 'aspect-[4/3] border-b border-border' : 'min-h-16',
         )}
       >
         <SelectBox node={node} checked={checked} quiet onCheck={onCheck} />
-        {file && (
-          <span className="pointer-events-none absolute inset-0 grid place-items-center">
-            <TypeIcon node={node} size={56} />
-          </span>
-        )}
+        <span className="pointer-events-none absolute inset-0 grid place-items-center">
+          <TypeIcon node={node} size={file ? 56 : 36} />
+        </span>
         <StarButton node={node} onStar={onStar} className="relative -me-1 -mt-1" />
       </div>
       <div className="flex min-h-14 items-center gap-2 ps-3 pe-1">
-        <TypeIcon node={node} />
+        {file && <TypeIcon node={node} />}
         <span className="min-w-0 flex-1 py-1 text-sm">
           <NodeName node={node} target={target} className="line-clamp-2" />
-          {scanPresentation(node.scan).mention !== null && (
-            <span className="mt-1 block">
-              <ScanMention scan={node.scan} />
-            </span>
-          )}
           {where !== undefined && <span className="block text-muted">{where}</span>}
         </span>
         <MenuButton node={node} open={menuOpen} onMenu={onMenu} />
       </div>
+      {/* Sur sa propre ligne : à côté du menu, il ne reste pas la place d'un mot. */}
+      {scanPresentation(node.scan).mention !== null && (
+        <div className="px-2 pb-2 text-sm">
+          <ScanMention scan={node.scan} />
+        </div>
+      )}
     </li>
   );
 });

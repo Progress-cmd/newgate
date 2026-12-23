@@ -76,8 +76,13 @@ describe('PointMenu', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('menu')).toBeNull();
     await user.click(button);
+    // L'annonce tardive d'un défilement déjà fini.
+    fireEvent.scroll(window);
+    expect(screen.getByRole('menu')).toBeTruthy();
+    vi.stubGlobal('scrollY', 200);
     fireEvent.scroll(window);
     expect(screen.queryByRole('menu')).toBeNull();
+    vi.unstubAllGlobals();
     await user.click(button);
     await user.click(button);
     expect(screen.queryByRole('menu')).toBeNull();

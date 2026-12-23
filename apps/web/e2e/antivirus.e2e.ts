@@ -19,6 +19,7 @@ import {
   login,
   openSection,
   test,
+  newItem,
 } from './fixtures.ts';
 
 const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
@@ -92,7 +93,7 @@ test('uploaded files get a verdict that decides what can be done with them', asy
   await login(page, ALICE);
   await page.goto('/drive');
   await expect(page.getByRole('heading', { level: 1, name: 'Mes fichiers' })).toBeVisible();
-  await page.getByRole('button', { name: 'Nouveau dossier' }).click();
+  await newItem(page, 'Dossier');
   const create = page.getByRole('dialog', { name: 'Nouveau dossier' });
   await create.getByRole('textbox', { name: 'Nom' }).fill(sandbox);
   await create.getByRole('textbox', { name: 'Nom' }).press('Enter');

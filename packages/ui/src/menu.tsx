@@ -172,6 +172,8 @@ export interface PointMenuProps {
   children: ReactNode;
 }
 
+const SCROLLED_AWAY_PX = 8;
+
 /**
  * Menu unique d'une longue liste, ouvert là où l'utilisateur le demande : un menu par ligne coûterait trop
  * cher. Il se ferme quand la page défile, sinon il resterait loin de sa ligne.
@@ -189,8 +191,11 @@ export function PointMenu({
   const close = useEffectEvent(onClose);
   useEffect(() => {
     if (!open) return;
+    // Un défilement d'avant l'ouverture s'annonce parfois après elle : seul un vrai déplacement compte.
+    const { scrollX, scrollY } = window;
     const onScroll = () => {
-      close();
+      const moved = Math.hypot(window.scrollX - scrollX, window.scrollY - scrollY);
+      if (moved > SCROLLED_AWAY_PX) close();
     };
     window.addEventListener('scroll', onScroll);
     return () => {

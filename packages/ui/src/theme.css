@@ -58,6 +58,47 @@
     outline-offset: 2px;
   }
 
+  /*
+   * Jauge aux couleurs du thème : le fond natif, presque blanc en mode sombre, faisait
+   * passer une jauge vide pour une jauge pleine. Les couleurs forcées gardent le rendu natif.
+   */
+  @media (forced-colors: none) {
+    meter,
+    meter::-webkit-meter-inner-element {
+      appearance: none;
+    }
+
+    meter,
+    meter::-webkit-meter-bar {
+      overflow: hidden;
+      border: 0;
+      border-radius: var(--ng-radius-sm);
+      background: var(--ng-color-border);
+    }
+
+    meter::-webkit-meter-bar {
+      height: 100%;
+    }
+
+    meter::-webkit-meter-optimum-value {
+      background: var(--ng-color-accent);
+    }
+
+    meter::-webkit-meter-suboptimum-value,
+    meter::-webkit-meter-even-less-good-value {
+      background: var(--ng-color-danger);
+    }
+
+    meter::-moz-meter-bar {
+      background: var(--ng-color-accent);
+    }
+
+    meter:-moz-meter-sub-optimum::-moz-meter-bar,
+    meter:-moz-meter-sub-sub-optimum::-moz-meter-bar {
+      background: var(--ng-color-danger);
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,

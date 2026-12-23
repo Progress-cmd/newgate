@@ -10,12 +10,14 @@ import {
   ALICE,
   BOB,
   expect,
+  expectInViewport,
   expectTouchTarget,
   expectUsableScreen,
   login,
   openApp,
   openSection,
   test,
+  newItem,
 } from './fixtures.ts';
 
 const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
@@ -39,7 +41,7 @@ const quota = (page: Page) =>
     .evaluate((meter) => (meter as HTMLMeterElement).value);
 
 async function newFolder(page: Page, name: string): Promise<void> {
-  await page.getByRole('button', { name: 'Nouveau dossier' }).click();
+  await newItem(page, 'Dossier');
   const dialog = page.getByRole('dialog', { name: 'Nouveau dossier' });
   await dialog.getByRole('textbox', { name: 'Nom' }).fill(name);
   await dialog.getByRole('textbox', { name: 'Nom' }).press('Enter');
@@ -84,7 +86,7 @@ test('alice manages her files; bob cannot open them', async ({ page, browser }, 
     await openFolder(page, 'Projet');
     await newFolder(page, 'Niveau 2');
     const choosing = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Téléverser des fichiers' }).click();
+    await newItem(page, 'Téléverser des fichiers');
     await (await choosing).setFiles(join(dir, 'rapport.docx'));
     await expect(page.getByRole('rowheader', { name: /rapport\.docx/ })).toBeVisible();
     await expect(
@@ -181,4 +183,122 @@ test('alice manages her files; bob cannot open them', async ({ page, browser }, 
   await expect(page.getByText('La corbeille est vide.')).toBeVisible();
   await openSection(page, 'Mes fichiers');
   await expect.poll(() => quota(page)).toBeLessThanOrEqual(full - docx.length);
+});
+
+test('alice finds, sorts and organizes her files', async ({ page }, info) => {
+  const mobile = info.project.name.startsWith('mobile-') || info.project.name.startsWith('reflow-');
+  const run = String(Date.now());
+  const sandbox = `tri ${info.project.name} ${run}`;
+  const payload = (name: string, size: number) => ({
+    name,
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.alloc(size, 'a'),
+  });
+  const row = (name: string) => page.locator('tr', { has: page.getByText(name, { exact: true }) });
+  const box = (name: string) => page.getByRole('checkbox', { name: `Sélectionner ${name}` });
+  const bar = page.getByRole('toolbar', { name: 'Actions sur la sélection' });
+  const order = () => page.locator('tbody [data-name]').allTextContents();
+  const files = [`Été ${run}.txt`, 'b.txt', 'c.txt', 'd.txt'];
+  const [summer = '', b = '', c = '', d = ''] = files;
+
+  await login(page, ALICE);
+  await page.goto('/drive');
+  await newFolder(page, sandbox);
+  await openFolder(page, sandbox);
+  await newFolder(page, 'Archives');
+  await page
+    .locator('input[type="file"]:not([data-folder])')
+    .setInputFiles([payload(summer, 30), payload(b, 3_000), payload(c, 20), payload(d, 100)]);
+  await expect(row(d)).toBeVisible();
+  await expect(row(summer)).toBeVisible();
+
+  // Trier par taille : les dossiers restent en tête.
+  if (mobile) await page.getByRole('combobox', { name: 'Trier par' }).selectOption('size:desc');
+  else await page.getByRole('columnheader', { name: 'Taille' }).getByRole('button').click();
+  await expect.poll(order).toEqual(['Archives', b, d, summer, c]);
+  await expectUsableScreen(page);
+
+  // La grille, puis retour à la liste ; le tri est gardé.
+  await page.getByRole('button', { name: 'Vue en grille' }).click();
+  await expect(page.getByRole('list', { name: 'Fichiers', exact: true })).toBeVisible();
+  await expectUsableScreen(page);
+  await page.getByRole('button', { name: 'Vue en liste' }).click();
+  await expect.poll(order).toEqual(['Archives', b, d, summer, c]);
+
+  // Favori, retrouvé dans sa vue.
+  await rowAction(page, summer, 'Ajouter aux favoris');
+  await openSection(page, 'Favoris');
+  await expect(page.getByRole('heading', { level: 1, name: 'Favoris' })).toBeVisible();
+  await expect(row(summer)).toContainText(`Mes fichiers › ${sandbox}`);
+  await expectUsableScreen(page);
+  await rowAction(page, summer, 'Retirer des favoris');
+  await expect(row(summer)).toHaveCount(0);
+
+  // Chercher sans accent ni majuscule ; le texte n'entre pas dans l'adresse.
+  const search = page.getByRole('searchbox', { name: 'Rechercher dans Fichiers' });
+  await search.fill(`ete ${run}`);
+  await expect(page.getByRole('heading', { level: 1, name: /^Résultats pour/ })).toBeVisible();
+  await expect(row(summer)).toBeVisible();
+  expect(page.url()).not.toContain(run);
+  await expectUsableScreen(page);
+  await rowAction(page, summer, 'Détails');
+  const details = page.getByRole('complementary', { name: 'Détails' });
+  await expect(details.getByText(`Mes fichiers › ${sandbox}`)).toBeVisible();
+  await expectUsableScreen(page);
+  await details.getByRole('link', { name: `Mes fichiers › ${sandbox}` }).click();
+  await expect(page.getByRole('heading', { level: 1, name: sandbox })).toBeVisible();
+  await expect(search).toHaveValue('');
+
+  // Trois fichiers déplacés : à la souris sur ordinateur, par le dialogue sur téléphone.
+  for (const name of [b, c, d]) await box(name).click();
+  await expect(bar).toContainText('3 sélectionnés');
+  await expectUsableScreen(page);
+  if (mobile) {
+    await bar.getByRole('button', { name: 'Déplacer' }).click();
+    const move = page.getByRole('dialog', { name: 'Déplacer 3 éléments' });
+    await move.getByRole('button', { name: 'Ouvrir Archives' }).click();
+    await move.getByRole('button', { name: 'Déplacer dans « Archives »' }).click();
+  } else {
+    await row(c).dragTo(row('Archives'));
+  }
+  await expect.poll(order).toEqual(['Archives', summer]);
+  const undo = page.getByRole('button', { name: 'Annuler', exact: true });
+  await expect(undo).toBeVisible();
+  await expectUsableScreen(page);
+  await undo.click();
+  await expect.poll(order).toEqual(['Archives', b, d, summer, c]);
+
+  // Clic droit : le menu tient dans l'écran.
+  if (!mobile) {
+    await row(d).click({ button: 'right' });
+    const menu = page.getByRole('menu', { name: `Actions pour ${d}` });
+    await expectInViewport(menu);
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+  }
+
+  // Corbeille à plusieurs, défaite au clavier, puis refaite et restaurée depuis la corbeille.
+  await bar
+    .or(page.getByRole('group', { name: 'Filtrer par type' }))
+    .first()
+    .waitFor();
+  if (await bar.isVisible()) await bar.getByRole('button', { name: 'Tout désélectionner' }).click();
+  for (const name of [b, c]) await box(name).click();
+  await bar.getByRole('button', { name: 'Mettre à la corbeille' }).click();
+  await expect.poll(order).toEqual(['Archives', d, summer]);
+  await page.keyboard.press('Control+z');
+  await expect.poll(order).toEqual(['Archives', b, d, summer, c]);
+  for (const name of [b, c]) await box(name).click();
+  await page.keyboard.press('Delete');
+  await expect.poll(order).toEqual(['Archives', d, summer]);
+  await openSection(page, 'Corbeille');
+  for (const name of [b, c]) await box(name).first().click();
+  await bar.getByRole('button', { name: 'Restaurer' }).click();
+  await expect(box(b)).toHaveCount(0);
+  await expectUsableScreen(page);
+
+  // Ménage.
+  await openSection(page, 'Mes fichiers');
+  await rowAction(page, sandbox, 'Mettre à la corbeille');
+  await expect(page.getByRole('link', { name: sandbox, exact: true })).toHaveCount(0);
 });

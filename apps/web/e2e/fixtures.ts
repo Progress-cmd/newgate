@@ -132,6 +132,12 @@ export async function openSection(page: Page, name: string, menu = 'Menu'): Prom
   await page.locator('nav:not([aria-label="Applications"])').getByRole('link', { name }).click();
 }
 
+/** Fichiers : choisit une entrée de « Nouveau » (en tête de la barre latérale, flottant sur petit écran). */
+export async function newItem(page: Page, entry: string): Promise<void> {
+  await page.getByRole('button', { name: 'Nouveau', exact: true }).click();
+  await page.getByRole('menuitem', { name: entry, exact: true }).click();
+}
+
 /** Cible tactile d'au moins 24 × 24 px (WCAG 2.5.8). */
 export async function expectTouchTarget(target: Locator): Promise<void> {
   const box = await target.boundingBox();
