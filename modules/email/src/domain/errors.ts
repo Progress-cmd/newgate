@@ -102,3 +102,11 @@ export class MailboxNotEmptyError extends Error {
     this.name = 'MailboxNotEmptyError';
   }
 }
+
+/** Nombre maximal de dossiers atteint. */
+export class MailboxLimitError extends Error {
+  constructor() {
+    super('Trop de dossiers');
+    this.name = 'MailboxLimitError';
+  }
+}

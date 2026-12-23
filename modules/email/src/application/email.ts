@@ -1,6 +1,7 @@
 // Cas d'usage du webmail (D-76) : façade REST sur Stalwart, sans table ni cache. L'en-tête `From`
 // vient toujours d'une identité du compte ; un objet d'un autre compte est introuvable.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout } from 'node:timers/promises';
 import {
   AccountConflictError,
   AccountDisabledError,
@@ -28,6 +29,7 @@ import {
   DraftBusyError,
   ForbiddenSenderError,
   InvalidCursorError,
+  MailboxLimitError,
   MailboxNameTakenError,
   MailboxNotEmptiableError,
   MailboxNotEmptyError,
@@ -213,17 +215,34 @@ const MESSAGE_PROPERTIES = [
 /** Ce qu'il faut pour ranger un message ou servir ses pièces, sans lire son corps. */
 const LIGHT_PROPERTIES = ['id', 'mailboxIds', 'attachments'];
 
-/** Curseur : position du prochain message et dernier message rendu. */
-const encodeCursor = (position: number, last: string) =>
-  Buffer.from(`${String(position)}:${last}`).toString('base64url');
+/** Ce que l'on liste ; un curseur ne vaut que pour la liste qui l'a rendu. */
+const listKey = (wanted: { mailboxId?: string; q?: string; filter?: MessageFilter }) =>
+  createHash('sha256')
+    .update(JSON.stringify([wanted.mailboxId ?? null, wanted.q ?? null, wanted.filter ?? null]))
+    .digest('base64url')
+    .slice(0, 8);
 
-function decodeCursor(cursor: string): { position: number; last: string } {
-  const match = /^(\d{1,9}):([A-Za-z0-9_-]{1,64})$/.exec(
+/** Curseur : dernier message rendu, sa date de réception (en secondes) et sa liste. */
+const encodeCursor = (last: JmapEmail, key: string) =>
+  Buffer.from(
+    `${String(Math.floor(Date.parse(last.receivedAt) / 1000))}:${last.id}:${key}`,
+  ).toString('base64url');
+
+function decodeCursor(cursor: string, key: string): { at: number; last: string } {
+  const match = /^(\d{1,11}):([A-Za-z0-9_-]{1,64}):([A-Za-z0-9_-]{8})$/.exec(
     Buffer.from(cursor, 'base64url').toString('utf8'),
   );
-  if (match?.[1] === undefined || match[2] === undefined) throw new InvalidCursorError();
-  return { position: Number(match[1]), last: match[2] };
+  if (match?.[1] === undefined || match[2] === undefined || match[3] !== key) {
+    throw new InvalidCursorError();
+  }
+  return { at: Number(match[1]), last: match[2] };
 }
+
+/** Seconde d'après, au format d'une date JMAP. */
+const afterSecond = (at: number) => `${new Date((at + 1) * 1000).toISOString().slice(0, 19)}Z`;
+
+/** Attente, au plus, de la marque « répondu » après un envoi. */
+const MARK_WAIT_MS = 2_000;
 
 /** Images incluses dans un message affiché, en octets, au plus. */
 const MAX_INLINE_BYTES = 10 * 2 ** 20;
@@ -717,10 +736,20 @@ export function createEmailModule(deps: {
     const found = await gateway.call(ctx, [
       ['Email/get', { ids, properties: ['id', 'messageId'] }, 'g'],
     ]);
-    const original = (succeeded(found('g')).list as JmapEmail[]).find(
+    // Un message envoyé avec soi-même en copie existe en deux exemplaires.
+    const originals = (succeeded(found('g')).list as JmapEmail[]).filter(
       (email) => email.messageId?.[0] === parent,
     );
-    if (original !== undefined) await update(ctx, original.id, { 'keywords/$answered': true });
+    for (const { id } of originals) await update(ctx, id, { 'keywords/$answered': true });
+  }
+
+  /** Range dans la boîte de réception ce qui reste d'un dossier disparu. */
+  async function rescueFrom(ctx: MailContext, gone: string, inbox: string) {
+    const left = await gateway.call(ctx, [
+      ['Email/query', { filter: { inMailbox: gone }, limit: SET_CHUNK }, 'q'],
+    ]);
+    const ids = succeeded(left('q')).ids as string[];
+    for (const id of ids) await update(ctx, id, { mailboxIds: { [inbox]: true } });
   }
 
   return {
@@ -756,6 +785,10 @@ export function createEmailModule(deps: {
       const created = (args.created as Record<string, { id: string }> | null | undefined)?.m;
       if (created === undefined) {
         const type = refusal(args, 'notCreated', 'm')?.type ?? 'inconnu';
+        if (type === 'overQuota') throw new MailboxLimitError();
+        if (type === 'alreadyExists') throw new MailboxNameTakenError();
+        // Conflit d'écriture : un autre onglet a pu créer ce dossier entre-temps.
+        freeName(await readMailboxes(ctx), ctx.locale, wanted);
         throw new StalwartUnavailableError(`dossier refusé (${type})`);
       }
       return { id: created.id, role: null, name: wanted, parentId: null, total: 0, unread: 0 };
@@ -775,13 +808,15 @@ export function createEmailModule(deps: {
       ]);
       const refused = refusal(succeeded(result('s')), 'notUpdated', box.id);
       if (refused?.type === 'notFound') throw new NotFoundError();
+      if (refused?.type === 'alreadyExists') throw new MailboxNameTakenError();
       if (refused !== undefined) throw new StalwartUnavailableError(`refus ${refused.type}`);
     },
 
     async deleteMailbox(ctx, mailboxId) {
-      const box = ownMailbox(await readMailboxes(ctx), mailboxId);
+      const boxes = await readMailboxes(ctx);
+      const box = ownMailbox(boxes, mailboxId);
       const result = await gateway.call(ctx, [
-        // Stalwart refuse lui-même un dossier non vide : un message arrivé entre-temps est gardé.
+        // Stalwart refuse lui-même un dossier non vide.
         ['Mailbox/set', { destroy: [box.id], onDestroyRemoveEmails: false }, 's'],
       ]);
       const refused = refusal(succeeded(result('s')), 'notDestroyed', box.id);
@@ -790,10 +825,22 @@ export function createEmailModule(deps: {
         throw new MailboxNotEmptyError();
       }
       if (refused !== undefined) throw new StalwartUnavailableError(`refus ${refused.type}`);
+      // Un message rangé là pendant la suppression ne serait plus dans aucune liste.
+      const inbox = boxes.find((other) => other.role === 'inbox');
+      if (inbox === undefined) return;
+      const rescue = () => rescueFrom(ctx, box.id, inbox.id);
+      await rescue()
+        .catch(rescue)
+        .catch(() => undefined);
     },
 
     async listMessages(ctx, { mailboxId, cursor, q, filter }) {
-      const from = cursor === undefined ? null : decodeCursor(cursor);
+      const key = listKey({
+        ...(mailboxId === undefined ? {} : { mailboxId }),
+        ...(q === undefined ? {} : { q }),
+        ...(filter === undefined ? {} : { filter }),
+      });
+      const from = cursor === undefined ? null : decodeCursor(cursor, key);
       if (mailboxId !== undefined && !messageId.safeParse(mailboxId).success) {
         throw new NotFoundError();
       }
@@ -808,8 +855,9 @@ export function createEmailModule(deps: {
         ...(q === undefined ? [] : [{ text: q }]),
         ...(filter === undefined ? [] : [FILTERS[filter]]),
       ];
-      const page = (start: Args, opts = { summaries: true }) =>
-        gateway.call(ctx, [
+      const page = (start: Args, opts = { summaries: true }, more: readonly Args[] = []) => {
+        const all = [...conditions, ...more];
+        return gateway.call(ctx, [
           [
             'Mailbox/get',
             { ids: mailboxId === undefined ? [] : [mailboxId], properties: ['id'] },
@@ -818,10 +866,10 @@ export function createEmailModule(deps: {
           [
             'Email/query',
             {
-              filter: conditions.length === 1 ? conditions[0] : { operator: 'AND', conditions },
+              filter: all.length === 1 ? all[0] : { operator: 'AND', conditions: all },
               sort: [{ property: 'receivedAt', isAscending: false }],
-              limit: pageSize,
-              calculateTotal: true,
+              // Un de plus : il y a une suite. Compter le tout ferait parcourir la boîte entière.
+              limit: pageSize + 1,
               ...start,
             },
             'q',
@@ -839,11 +887,13 @@ export function createEmailModule(deps: {
               ] as const)
             : []),
         ]);
+      };
       const read = async (opts?: { summaries: boolean }) => {
         const found = await page(from === null ? {} : { anchor: from.last, anchorOffset: 1 }, opts);
         return from !== null && found('q').error === 'anchorNotFound'
-          ? // Le repère a quitté le dossier : tout a remonté d'au moins un rang.
-            page({ position: Math.max(0, from.position - 1) }, opts)
+          ? // Le repère a quitté la liste, et d'autres avec lui peut-être (lus, rangés) : on reprend à
+            // sa date. Un message de la même seconde peut revenir ; aucun n'est sauté.
+            page({}, opts, [{ before: afterSecond(from.at) }])
           : found;
       };
       // En-têtes démesurés : les messages sont relus par petits groupes, la liste reste lisible.
@@ -855,23 +905,23 @@ export function createEmailModule(deps: {
       if (mailboxId !== undefined && (succeeded(listed('m')).list as unknown[]).length === 0) {
         throw new NotFoundError();
       }
-      const query = succeeded(listed('q')) as { ids: string[]; position: number; total: number };
+      const query = succeeded(listed('q')) as { ids: string[] };
       const emails =
         result === null
           ? await opening(ctx, () => summaries(ctx, query.ids))
           : (succeeded(result('g')).list as JmapEmail[]);
       const byId = new Map(emails.map((email) => [email.id, email]));
-      const items = query.ids.flatMap((id) => {
+      const shown = query.ids.slice(0, pageSize);
+      const items = shown.flatMap((id) => {
         const email = byId.get(id);
         if (email === undefined) return [];
         const summary = toSummary(email);
         return [mailboxId === undefined ? summary : { ...summary, mailboxId }];
       });
-      const last = query.ids.at(-1);
-      const end = query.position + query.ids.length;
+      const last = shown.map((id) => byId.get(id)).findLast((email) => email !== undefined);
       return {
         items,
-        next: last !== undefined && end < query.total ? encodeCursor(end, last) : null,
+        next: last !== undefined && query.ids.length > pageSize ? encodeCursor(last, key) : null,
       };
     },
 
@@ -897,7 +947,13 @@ export function createEmailModule(deps: {
     async deleteMessage(ctx, id, { permanent = false } = {}) {
       const email = await load(ctx, id, { light: true });
       const trash = await mailboxWith(ctx, 'trash');
-      if (email.mailboxIds?.[trash] !== true) {
+      const elsewhere = Object.keys(email.mailboxIds ?? {}).some((box) => box !== trash);
+      if (elsewhere && permanent && email.mailboxIds?.[trash] === true) {
+        // Aussi dans un autre dossier (copie IMAP) : il y reste, on ne détruit que ce qui n'est qu'ici.
+        await update(ctx, email.id, { [`mailboxIds/${trash}`]: null });
+        return;
+      }
+      if (elsewhere) {
         await update(ctx, email.id, { mailboxIds: { [trash]: true } });
         return;
       }
@@ -959,8 +1015,12 @@ export function createEmailModule(deps: {
           if (input.success) emailId = await replace(ctx, draft, input.data, ownThread(draft));
         }
         const refused = await submit(ctx, emailId, identity.id);
-        // Le message est parti : une marque manquante sur l'original n'est pas un échec.
-        await markAnswered(ctx, emailId, draft.inReplyTo ?? []).catch(() => undefined);
+        // Le message est parti : une marque manquante sur l'original n'est pas un échec, et on ne fait
+        // pas attendre longtemps après elle.
+        await Promise.race([
+          markAnswered(ctx, emailId, draft.inReplyTo ?? []).catch(() => undefined),
+          setTimeout(MARK_WAIT_MS, undefined, { ref: false }),
+        ]);
         return { refused };
       });
     },

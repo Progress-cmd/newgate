@@ -54,6 +54,13 @@ it('gives nothing of Alice to Bob nor to Carol', async () => {
   let folder = await email.createMailbox(alice, 'Secret 0');
   for (let i = 1; i < 6; i++) folder = await email.createMailbox(alice, `Secret ${String(i)}`);
 
+  // L'index suit l'écriture : Alice trouve son message avant qu'on le cherche chez les autres.
+  await expect
+    .poll(async () => (await email.listMessages(alice, { q: 'privé' })).items.length, {
+      timeout: 20_000,
+    })
+    .toBe(1);
+
   for (const ctx of others) {
     const attempts: ((id: string) => Promise<unknown>)[] = [
       (id) => email.getMessage(ctx, id),

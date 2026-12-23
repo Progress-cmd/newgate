@@ -16,6 +16,7 @@ export {
   DraftBusyError,
   ForbiddenSenderError,
   InvalidCursorError,
+  MailboxLimitError,
   MailboxNameTakenError,
   MailboxNotEmptiableError,
   MailboxNotEmptyError,
@@ -28,7 +29,11 @@ export {
 } from './domain/errors.ts';
 export { redactContentTicket, registerEmailContentRoutes } from './http/content-routes.ts';
 export { type EmailConfig, loadEmailConfig } from './config.ts';
-export { EMAIL_WRITES_PER_MINUTE, registerEmailRoutes } from './http/routes.ts';
+export {
+  EMAIL_SEARCHES_PER_MINUTE,
+  EMAIL_WRITES_PER_MINUTE,
+  registerEmailRoutes,
+} from './http/routes.ts';
 export type {
   Address,
   Attachment,

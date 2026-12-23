@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { parseTenantId } from '@newgate/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { APP_URL, CONTENT_URL, type Groupware, startGroupware, type Who } from './groupware.ts';
+import { EMAIL_SEARCHES_PER_MINUTE } from '@newgate/module-email';
 import { CAPABILITIES } from '@newgate/module-mail';
 
 let g: Groupware;
@@ -190,7 +191,7 @@ describe('email routes', () => {
     const made = await folder('Factures');
     expect(made.status).toBe(201);
     expect(await problem(folder('FACTURES'))).toEqual([409, '/problems/mailbox-name-taken']);
-    for (const name of ['', '   ', 'a/b', 'a\u202Eb', 'x'.repeat(101)]) {
+    for (const name of ['', '   ', 'a/b', 'a\u202Eb', 'x'.repeat(101), '漢'.repeat(86)]) {
       expect((await folder(name)).status, JSON.stringify(name)).toBe(400);
     }
     const url = `/email/mailboxes/${made.json.id as string}`;
@@ -205,7 +206,7 @@ describe('email routes', () => {
     await g.call(alice, 'DELETE', `/email/messages/${lost}`);
     expect((await g.call(alice, 'DELETE', url)).status).toBe(204);
     // Ni dossier ni texte cherché : la liste de quoi ?
-    for (const query of ['', '?filter=unread', '?q=%20', `?q=${'x'.repeat(201)}`]) {
+    for (const query of ['', '?filter=unread', '?q=%20', `?q=${'x'.repeat(201)}`, '?q=a%00b']) {
       expect((await g.call(alice, 'GET', `/email/messages${query}`)).status, query).toBe(400);
     }
     expect(
@@ -215,6 +216,16 @@ describe('email routes', () => {
       401,
       '/problems/unauthenticated',
     ]);
+  });
+
+  it('limits the searches of a user, not the reading of a folder', async () => {
+    const inbox = await mailboxId(carol, 'inbox');
+    const statuses = new Set<number>();
+    for (let i = 0; i <= EMAIL_SEARCHES_PER_MINUTE; i++) {
+      statuses.add((await g.call(carol, 'GET', '/email/messages?q=x')).status);
+    }
+    expect([...statuses]).toEqual([200, 429]);
+    expect((await g.call(carol, 'GET', `/email/messages?mailbox=${inbox}`)).status).toBe(200);
   });
 
   it('destroys a message only when asked to, and tells one already sent', async () => {

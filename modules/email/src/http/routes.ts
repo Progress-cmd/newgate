@@ -29,6 +29,7 @@ import {
   DraftBusyError,
   ForbiddenSenderError,
   InvalidCursorError,
+  MailboxLimitError,
   MailboxNameTakenError,
   MailboxNotEmptiableError,
   MailboxNotEmptyError,
@@ -43,6 +44,8 @@ import { type Locale, MAILBOX_ROLES, MESSAGE_FILTERS } from '../domain/views.ts'
 
 /** Écritures par utilisateur et par minute (D-51, contraintes globales du plan 2.2). */
 export const EMAIL_WRITES_PER_MINUTE = 300;
+/** Recherches par utilisateur et par minute : chacune peut parcourir toute la boîte. */
+export const EMAIL_SEARCHES_PER_MINUTE = 120;
 /** Corps JSON d'un brouillon : texte d'un million de caractères au plus, échappé. */
 const DRAFT_BODY_LIMIT = 4 * 2 ** 20;
 
@@ -58,6 +61,7 @@ const PROBLEMS: readonly (readonly [new (...args: never[]) => Error, number, str
   [MailboxNotEmptiableError, 409, 'mailbox-not-emptiable', 'Ce dossier ne se vide pas'],
   [MailboxProtectedError, 409, 'mailbox-protected', 'Dossier standard'],
   [MailboxNameTakenError, 409, 'mailbox-name-taken', 'Un dossier porte déjà ce nom'],
+  [MailboxLimitError, 409, 'mailbox-limit-reached', 'Nombre maximal de dossiers atteint'],
   [MailboxNotEmptyError, 409, 'mailbox-not-empty', 'Ce dossier n’est pas vide'],
   [NotDraftError, 409, 'draft-already-sent', 'Ce message n’est plus un brouillon'],
   [DraftBusyError, 409, 'draft-busy', 'Brouillon déjà en cours d’enregistrement ou d’envoi'],
@@ -109,7 +113,9 @@ const mailboxName = z
   .trim()
   .min(1)
   .max(100)
-  .regex(/^[^\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069/\\]*$/u);
+  .regex(/^[^\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069/\\]*$/u)
+  // Stalwart compte en octets.
+  .refine((name) => Buffer.byteLength(name) <= 255);
 const summary = z.object({
   id: z.string(),
   mailboxId: z.string(),
@@ -188,6 +194,10 @@ export function registerEmailRoutes(
   const api = app.withTypeProvider<ZodTypeProvider>();
   const tags = ['email'];
   const writes = userRateLimit(app, { name: 'email-writes', perMinute: EMAIL_WRITES_PER_MINUTE });
+  const searches = userRateLimit(app, {
+    name: 'email-search',
+    perMinute: EMAIL_SEARCHES_PER_MINUTE,
+  });
 
   async function who(request: FastifyRequest): Promise<EmailContext> {
     const tenantId = parseTenantId(requireAuth(request).tenantId);
@@ -314,6 +324,11 @@ export function registerEmailRoutes(
   api.get(
     '/email/messages',
     {
+      preHandler: async function (request, reply) {
+        if ((request.query as { q?: unknown }).q !== undefined) {
+          await searches.call(this, request, reply);
+        }
+      },
       schema: {
         tags,
         operationId: 'listMessages',
@@ -322,7 +337,13 @@ export function registerEmailRoutes(
         querystring: z
           .object({
             mailbox: id.optional(),
-            q: z.string().trim().min(1).max(200).optional(),
+            q: z
+              .string()
+              .trim()
+              .min(1)
+              .max(200)
+              .regex(/^\P{Cc}*$/u)
+              .optional(),
             filter: z.enum(MESSAGE_FILTERS).optional(),
             cursor: z.string().max(128).optional(),
           })

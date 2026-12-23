@@ -8,6 +8,7 @@ import {
   type EmailContext,
   createEmailModule,
   ForbiddenSenderError,
+  MailboxLimitError,
   MailboxNameTakenError,
   MailboxNotEmptiableError,
   MailboxNotEmptyError,
@@ -83,7 +84,13 @@ async function send(ctx: EmailContext, input: Partial<DraftInput>) {
 }
 
 /** Message posé tel quel dans un dossier, comme le ferait un client IMAP. */
-async function append(ctx: EmailContext, role: string, raw: string, keywords = {}) {
+async function append(
+  ctx: EmailContext,
+  role: string,
+  raw: string,
+  keywords = {},
+  receivedAt?: string,
+) {
   const { blobId } = await f.mail.uploadBlob(
     ctx,
     'mail',
@@ -99,7 +106,16 @@ async function append(ctx: EmailContext, role: string, raw: string, keywords = {
     [
       [
         'Email/import',
-        { emails: { i: { blobId, mailboxIds: { [mailboxId]: true }, keywords } } },
+        {
+          emails: {
+            i: {
+              blobId,
+              mailboxIds: { [mailboxId]: true },
+              keywords,
+              ...(receivedAt === undefined ? {} : { receivedAt }),
+            },
+          },
+        },
         'i',
       ],
     ],
@@ -108,6 +124,11 @@ async function append(ctx: EmailContext, role: string, raw: string, keywords = {
   const id = result.created?.i?.id;
   if (id === undefined) throw new Error(JSON.stringify(methodResponses));
   return id;
+}
+
+/** Appel JMAP direct, comme un autre client. */
+async function jmap(ctx: EmailContext, method: string, args: Record<string, unknown>) {
+  await f.mail.jmap(ctx, 'mail', [CAPABILITIES.core, CAPABILITIES.mail], [[method, args, 'x']]);
 }
 
 const rawMessage = (headers: string[], body = 'Bonjour.') =>
@@ -186,6 +207,61 @@ describe('dossiers de l’utilisateur', () => {
     await email.updateMessage(owner, message, { mailboxId: id });
     await expect(email.deleteMailbox(owner, id)).rejects.toBeInstanceOf(MailboxNotEmptyError);
     expect((await email.getMessage(owner, message)).mailboxId).toBe(id);
+    // Un sous-dossier, créé par un autre client, retient aussi son parent.
+    const parent = await email.createMailbox(owner, 'Parent');
+    await jmap(owner, 'Mailbox/set', { create: { c: { name: 'Enfant', parentId: parent.id } } });
+    await expect(email.deleteMailbox(owner, parent.id)).rejects.toBeInstanceOf(
+      MailboxNotEmptyError,
+    );
+  });
+
+  it('puts back in the inbox a message filed while its folder was being deleted', async () => {
+    const owner = context('Croisée');
+    const { id } = await email.createMailbox(owner, 'Projet');
+    const message = await append(owner, 'inbox', rawMessage(['Subject: s', 'From: x@autre.test']));
+    await email.updateMessage(owner, message, { mailboxId: id });
+    // Stalwart a vu le dossier vide et dit l'avoir supprimé ; le message, lui, vient d'y arriver.
+    const racing = createEmailModule({
+      mail: {
+        ...f.mail,
+        jmap: (ctx, scope, using, calls, options) =>
+          JSON.stringify(calls).includes('"destroy":')
+            ? Promise.resolve({
+                methodResponses: [['Mailbox/set', { destroyed: [id] }, 's']],
+              })
+            : f.mail.jmap(ctx, scope, using, calls, options),
+        uploadBlob: f.mail.uploadBlob.bind(f.mail),
+        downloadBlob: f.mail.downloadBlob.bind(f.mail),
+        listIdentities: f.mail.listIdentities.bind(f.mail),
+      },
+      ...CONTENT,
+    });
+    await racing.deleteMailbox(owner, id);
+    expect((await email.getMessage(owner, message)).mailboxId).toBe((await box(owner, 'inbox')).id);
+  });
+
+  it('creates one folder out of two simultaneous requests, and says so to the other', async () => {
+    const owner = context('Pressée');
+    await email.listMailboxes(owner);
+    const results = await Promise.allSettled([
+      email.createMailbox(owner, 'Double'),
+      email.createMailbox(owner, 'Double'),
+    ]);
+    const refused = results.filter((r) => r.status === 'rejected');
+    expect(refused).toHaveLength(1);
+    expect(refused[0]?.reason).toBeInstanceOf(MailboxNameTakenError);
+  });
+
+  it('says when no more folder can be created', async () => {
+    const owner = context('Collectionneuse');
+    await email.listMailboxes(owner);
+    for (let i = 0; i < 6; i++) {
+      const create = Object.fromEntries(
+        Array.from({ length: 50 }, (_, n) => [`c${String(n)}`, { name: `d${String(i * 50 + n)}` }]),
+      );
+      await jmap(owner, 'Mailbox/set', { create });
+    }
+    await expect(email.createMailbox(owner, 'De trop')).rejects.toBeInstanceOf(MailboxLimitError);
   });
 });
 
@@ -217,6 +293,16 @@ describe('recherche, filtres et suivi', () => {
     await add('inbox', 'Repas', 'x@autre.test', 'Samedi midi.');
     await add('trash', 'Vieille ardoise', 'x@autre.test', 'Rien.');
     await add('junk', 'Ardoise gratuite', 'x@autre.test', 'Rien.');
+    // Indexés tous les deux, et trouvés quand on cherche dans leur dossier : absents ailleurs par choix.
+    for (const [role, subject] of [
+      ['trash', 'Vieille ardoise'],
+      ['junk', 'Ardoise gratuite'],
+    ] as const) {
+      const mailboxId = (await box(reader, role)).id;
+      await eventually(async () => {
+        expect(await subjects(reader, { q: 'ardoise', mailboxId })).toEqual([subject]);
+      });
+    }
     await eventually(async () => {
       expect(await subjects(reader, { q: 'ardoise' })).toEqual(['Ardoise', 'Devis']);
     });
@@ -231,6 +317,47 @@ describe('recherche, filtres et suivi', () => {
     expect(found).toBeUndefined();
     const [archived] = (await email.listMessages(reader, { q: 'ardoise rien' })).items;
     expect(archived?.mailboxId).toBe((await box(reader, 'archive')).id);
+  });
+
+  it('never destroys from the trash a message still visible elsewhere', async () => {
+    const reader = context('Dédoublée');
+    const id = await append(reader, 'inbox', rawMessage(['Subject: copie', 'From: x@autre.test']));
+    const inbox = await inboxOf(reader);
+    const trash = (await box(reader, 'trash')).id;
+    // Copie IMAP vers la Corbeille : le même message dans les deux dossiers.
+    const both = { update: { [id]: { mailboxIds: { [trash]: true, [inbox]: true } } } };
+    await jmap(reader, 'Email/set', both);
+    await email.deleteMessage(reader, id, { permanent: true });
+    expect((await list(reader, 'inbox')).map((m) => m.id)).toEqual([id]);
+    expect(await list(reader, 'trash')).toEqual([]);
+    // Et depuis la boîte de réception, il part vraiment à la Corbeille.
+    await jmap(reader, 'Email/set', both);
+    await email.deleteMessage(reader, id);
+    expect(await list(reader, 'inbox')).toEqual([]);
+    expect((await list(reader, 'trash')).map((m) => m.id)).toEqual([id]);
+  });
+
+  it('skips no unread message when a whole page has been read meanwhile', async () => {
+    const reader = context('Rapide');
+    const mailboxId = await inboxOf(reader);
+    for (let i = 0; i < 8; i++) {
+      const at = `2026-01-01T00:00:0${String(i)}Z`;
+      await append(reader, 'inbox', rawMessage([`Subject: n${String(i)}`]), {}, at);
+    }
+    const paged = createEmailModule({ mail: f.mail, ...CONTENT, pageSize: 3 });
+    const query = { mailboxId, filter: 'unread' } as const;
+    const first = await paged.listMessages(reader, query);
+    expect(first.items.map((m) => m.subject)).toEqual(['n7', 'n6', 'n5']);
+    for (const { id } of first.items) await email.updateMessage(reader, id, { seen: true });
+    const second = await paged.listMessages(reader, { ...query, cursor: first.next ?? '' });
+    expect(second.items.map((m) => m.subject)).toEqual(['n4', 'n3', 'n2']);
+    const third = await paged.listMessages(reader, { ...query, cursor: second.next ?? '' });
+    expect(third.items.map((m) => m.subject)).toEqual(['n1', 'n0']);
+    expect(third.next).toBeNull();
+    // Le curseur d'une liste ne sert pas à une autre.
+    await expect(
+      paged.listMessages(reader, { mailboxId, cursor: first.next ?? '' }),
+    ).rejects.toMatchObject({ name: 'InvalidCursorError' });
   });
 
   it('pages through the results of a search', async () => {
@@ -289,7 +416,13 @@ describe('liste', () => {
   it('pages through a mailbox, newest first, without a gap when the last item leaves', async () => {
     const reader = context('Lectrice');
     for (let i = 0; i < 7; i++) {
-      await append(reader, 'inbox', rawMessage([`Subject: n${String(i)}`, 'From: x@autre.test']));
+      await append(
+        reader,
+        'inbox',
+        rawMessage([`Subject: n${String(i)}`, 'From: x@autre.test']),
+        {},
+        `2026-01-01T00:00:0${String(i)}Z`,
+      );
     }
     const { id: mailboxId } = await box(reader, 'inbox');
     const all = (await email.listMessages(reader, { mailboxId })).items.map((m) => m.id);
@@ -305,7 +438,7 @@ describe('liste', () => {
     // Le dernier message de la page est parti : la suite reprend sans en sauter.
     await email.deleteMessage(reader, all[2] ?? '');
     const resumed = await paged.listMessages(reader, { mailboxId, cursor: first.next ?? '' });
-    expect(resumed.items.map((m) => m.id)).toEqual(expect.arrayContaining([all[3], all[4]]));
+    expect(resumed.items.map((m) => m.id)).toEqual(all.slice(3, 6));
   });
 
   it('refuses an unreadable cursor and an unknown mailbox', async () => {
