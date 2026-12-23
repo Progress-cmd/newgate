@@ -43,7 +43,8 @@ export function ComposePage() {
           key={key}
           user={user}
           initial={search}
-          to={recipientOf(location.state)}
+          // « Nouveau message » repart de rien, même avant que l'historique ait suivi.
+          to={fresh === 0 ? recipientOf(location.state) : undefined}
           onDraftSaved={followDraft}
           onNew={() => {
             setFresh((n) => n + 1);

@@ -11,6 +11,9 @@ import { ContactForm } from './contact-form.tsx';
 import { telHref } from './phone.ts';
 import { useContact } from './queries.ts';
 
+/** Une adresse importée ne doit pas ajouter de champs au message (`?bcc=`). */
+const mailtoHref = (email: string) => `mailto:${encodeURIComponent(email).replaceAll('%40', '@')}`;
+
 function addressLines(address: NonNullable<Contact['address']>): string[] {
   return [
     address.street,
@@ -52,10 +55,10 @@ export function ContactCard({
     if (data !== undefined) tell(data);
   }, [data]);
   const heading = useRef<HTMLHeadingElement>(null);
-  const loaded = data !== undefined;
+  const settled = !contact.isPending;
   useEffect(() => {
-    if (loaded && !isWriting()) heading.current?.focus();
-  }, [loaded]);
+    if (settled && !isWriting()) heading.current?.focus();
+  }, [settled]);
 
   const copy = async (value: string) => {
     try {
@@ -93,6 +96,11 @@ export function ContactCard({
       >
         {t(beside ? 'contacts.card.close' : 'contacts.back')}
       </Link>
+      {data === undefined && (
+        <h1 ref={heading} tabIndex={-1} className="text-lg font-semibold outline-none">
+          {t('contacts.card.pane')}
+        </h1>
+      )}
       {contact.isPending && <Spinner label={t('app.loading')} />}
       {contact.isError && <Alert tone="error">{problemMessage(t, contact.error)}</Alert>}
       {data !== undefined && (
@@ -157,7 +165,7 @@ export function ContactCard({
                         {email.value}
                       </Link>
                     ) : (
-                      <a href={`mailto:${email.value}`} className={emailLink}>
+                      <a href={mailtoHref(email.value)} className={emailLink}>
                         {email.value}
                       </a>
                     )}

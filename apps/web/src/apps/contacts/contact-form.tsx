@@ -66,30 +66,45 @@ function normalize(f: Fields) {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** Première fiche qui porte déjà une de ces adresses. */
-async function twinOf(
+const NONE: ReadonlySet<string> = new Set();
+
+interface Twin {
+  email: string;
+  name: string;
+}
+
+/** Fiches qui portent déjà une de ces adresses. */
+async function twinsOf(
   api: ApiClient,
   emails: Contact['emails'],
-): Promise<{ email: string; name: string } | null> {
-  for (const { value } of emails) {
-    const email = value.trim().toLowerCase();
-    // Une recherche qui échoue n'empêche pas d'enregistrer.
-    const found = await api.listContacts({ query: email, limit: 20 }).catch(() => null);
-    const twin = found?.items.find((c) => c.emails.some((e) => e.value.toLowerCase() === email));
-    if (twin !== undefined) return { email, name: twin.name.full };
-  }
-  return null;
+  gone: ReadonlySet<string>,
+): Promise<Twin[]> {
+  const twins = await Promise.all(
+    emails.map(async ({ value }) => {
+      const email = value.trim().toLowerCase();
+      // Une recherche qui échoue n'empêche pas d'enregistrer.
+      const found = await api.listContacts({ query: email, limit: 20 }).catch(() => null);
+      const twin = found?.items.find(
+        (c) => !gone.has(c.id) && c.emails.some((e) => e.value.toLowerCase() === email),
+      );
+      return twin === undefined ? [] : [{ email, name: twin.name.full }];
+    }),
+  );
+  return twins.flat();
 }
 
 export function ContactForm({
   contact,
   addressBookId,
+  gone = NONE,
   onClose,
   onSaved,
 }: {
   /** `null` : nouveau contact. */
   contact: Contact | null;
   addressBookId: string | undefined;
+  /** Fiches supprimées à l'écran, que le serveur a encore. */
+  gone?: ReadonlySet<string>;
   onClose: () => void;
   onSaved: (saved: Contact) => void;
 }) {
@@ -101,13 +116,22 @@ export function ContactForm({
   const [missingName, setMissingName] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  /** Fiche qui porte déjà une des adresses : on prévient une fois, sans empêcher. */
-  const [twin, setTwin] = useState<{ email: string; name: string } | null>(null);
+  /** Fiches qui portent déjà une des adresses : on prévient une fois, sans empêcher. */
+  const [twins, setTwins] = useState<Twin[]>([]);
+  // Fermé pendant la recherche de doublons : rien ne doit être créé.
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   const givenInput = useRef<HTMLInputElement>(null);
   const baseId = useId();
   const id = (name: string) => `${baseId}-${name}`;
   const set = (patch: Partial<Fields>) => {
     setFields((f) => ({ ...f, ...patch }));
+    if (patch.emails !== undefined) setTwins([]);
   };
   // Après l'ajout ou le retrait d'une ligne, le focus suit (champ ajouté, ou bouton « Ajouter »).
   const pendingFocus = useRef<string | null>(null);
@@ -132,9 +156,10 @@ export function ContactForm({
     const next = normalize(fields);
     try {
       if (contact === null) {
-        const found = await twinOf(api, next.emails);
-        if (found !== null && found.email !== twin?.email) {
-          setTwin(found);
+        const found = twins.length > 0 ? [] : await twinsOf(api, next.emails, gone);
+        if (!open.current) return;
+        if (found.length > 0) {
+          setTwins(found);
           setBusy(false);
           return;
         }
@@ -411,14 +436,18 @@ export function ContactForm({
             }}
           />
         </div>
-        {twin !== null && <Alert tone="info">{t('contacts.form.twin', twin)}</Alert>}
+        {twins.map((twin) => (
+          <Alert key={twin.email} tone="info">
+            {t('contacts.form.twin', { ...twin })}
+          </Alert>
+        ))}
         {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>
             {t('contacts.form.cancel')}
           </Button>
           <Button type="submit" disabled={busy}>
-            {t(twin === null ? 'contacts.form.save' : 'contacts.form.saveAnyway')}
+            {t(twins.length === 0 ? 'contacts.form.save' : 'contacts.form.saveAnyway')}
           </Button>
         </div>
       </form>

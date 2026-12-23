@@ -4,7 +4,7 @@ import { Alert, Button, cx, Icon, Spinner, useAnnounce, VisuallyHidden } from '@
 import { Link, useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { Contact } from '../../lib/api.ts';
+import { ApiError, type Contact } from '../../lib/api.ts';
 import type { AuthUser } from '../../lib/auth.ts';
 import { isWriting } from '../../lib/is-typing.ts';
 import { useOnline } from '../../lib/online.ts';
@@ -31,6 +31,21 @@ const SEARCH_DELAY_MS = 250;
 const WIDE = '(width >= 64rem)';
 const NONE: ReadonlySet<string> = new Set();
 
+function idOf(pathname: string): string | undefined {
+  const part = pathname.split('/')[2] ?? '';
+  try {
+    return part === '' ? undefined : decodeURIComponent(part);
+  } catch {
+    // Adresse abîmée : la fiche sera dite introuvable.
+    return part;
+  }
+}
+
+/** Déjà supprimée ailleurs : c'est ce qui était demandé. */
+const ignoreGone = (error: unknown) => {
+  if (!(error instanceof ApiError) || error.status !== 404) throw error;
+};
+
 export function ContactsPage({ user }: { user: AuthUser }) {
   const { t } = useTranslation();
   const { api } = useServices();
@@ -43,8 +58,11 @@ export function ContactsPage({ user }: { user: AuthUser }) {
   // Le routeur importe ce fichier : son type y est circulaire (any), d'où la lecture par unknown.
   const location: unknown = useLocation();
   const { pathname, state } = location as { pathname: string; state: unknown };
-  const id = pathname.split('/')[2] ?? '';
-  const opened = id === '' ? undefined : decodeURIComponent(id);
+  /** Supprimés à l'écran ; le serveur ne le sait qu'une fois l'annulation passée. */
+  const [hidden, setHidden] = useState(NONE);
+  const inPath = idOf(pathname);
+  // Une fiche supprimée à l'écran ne se rouvre pas par le bouton Suivant du navigateur.
+  const opened = inPath === undefined || hidden.has(inPath) ? undefined : inPath;
   /** La fiche cache la liste : aucune touche ne vise ce qui y est coché. */
   const alone = !wide && opened !== undefined;
   const fromList = isFromList(state);
@@ -62,8 +80,6 @@ export function ContactsPage({ user }: { user: AuthUser }) {
   const books = useAddressBooks();
   const [book, setBook] = useState<string | null>(null);
   const contacts = useContactList(query, book);
-  /** Supprimés à l'écran ; le serveur ne le sait qu'une fois l'annulation passée. */
-  const [hidden, setHidden] = useState(NONE);
   const items = useMemo(
     () =>
       (contacts.data?.pages.flatMap((page) => page.items) ?? []).filter((c) => !hidden.has(c.id)),
@@ -111,17 +127,24 @@ export function ContactsPage({ user }: { user: AuthUser }) {
     const back = new Set(targets.map((c) => c.id));
     setHidden((now) => new Set([...now].filter((one) => !back.has(one))));
   };
-  const send = async (targets: readonly Contact[]) => {
-    const { failed } = await runBatch(targets, (c) => api.deleteContact(c.id));
+  const send = async (targets: readonly Contact[], closing: boolean) => {
+    const { failed } = await runBatch(
+      targets,
+      (c) => api.deleteContact(c.id).catch(ignoreGone),
+      // L'onglet se ferme : ce qui attendrait son tour ne partirait jamais.
+      closing ? targets.length : undefined,
+    );
     await refresh();
-    show(targets);
+    show(failed.map(({ item }) => item));
     if (failed.length > 0) {
       page.reportFailures(
         failed.map(({ item, error }) => ({ item: { name: item.name.full }, error })),
       );
     }
   };
-  const remove = (targets: readonly Contact[]) => {
+  const remove = (asked: readonly Contact[]) => {
+    // Un double clic ne doit pas envoyer la première suppression sous couvert de la seconde.
+    const targets = asked.filter((c) => !hidden.has(c.id));
     if (targets.length === 0) return;
     const gone = new Set(targets.map((c) => c.id));
     vacated.current = Math.max(
@@ -139,9 +162,15 @@ export function ContactsPage({ user }: { user: AuthUser }) {
         announce(t('common.undo.done'));
         return Promise.resolve();
       },
-      () => void send(targets),
+      (closing) => send(targets, closing),
     );
   };
+  // Toute la page chargée vient d'être supprimée : la suite prend sa place.
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = contacts;
+  const drained = items.length === 0 && hasNextPage && !isFetchingNextPage;
+  useEffect(() => {
+    if (drained) void fetchNextPage();
+  }, [drained, fetchNextPage]);
   const chosen = items.filter((c) => selected.has(c.id));
   const exportAll = (targets: readonly Contact[]) => {
     const [only] = targets;
@@ -214,6 +243,8 @@ export function ContactsPage({ user }: { user: AuthUser }) {
         ),
       }}
     >
+      {/* Hors de la liste, que la fiche cache sur petit écran. */}
+      <div className="flex flex-col gap-3 not-empty:mb-3">{page.alerts}</div>
       <div className="lg:grid lg:grid-cols-[minmax(17rem,2fr)_minmax(0,3fr)] lg:gap-6">
         <section
           aria-label={t('contacts.list')}
@@ -234,21 +265,20 @@ export function ContactsPage({ user }: { user: AuthUser }) {
             </Button>
           </div>
           {!online && <Alert tone="info">{t('contacts.offline')}</Alert>}
-          {page.alerts}
           {contacts.isError && <Alert tone="error">{problemMessage(t, contacts.error)}</Alert>}
           {contacts.isPending && <Spinner label={t('app.loading')} />}
           {/* Résultat de la recherche annoncé sans déplacer le focus (WCAG 4.1.3). */}
           <div role="status">
             {contacts.data !== undefined &&
-              (items.length === 0 ? (
-                <p className="text-muted">
-                  {query === '' ? t('contacts.empty') : t('contacts.noMatch')}
-                </p>
-              ) : (
-                query !== '' && (
-                  <VisuallyHidden>{t('contacts.found', { count: items.length })}</VisuallyHidden>
-                )
-              ))}
+              (items.length === 0
+                ? !contacts.hasNextPage && (
+                    <p className="text-muted">
+                      {query === '' ? t('contacts.empty') : t('contacts.noMatch')}
+                    </p>
+                  )
+                : (query !== '' || book !== null) && (
+                    <VisuallyHidden>{t('contacts.found', { count: items.length })}</VisuallyHidden>
+                  ))}
           </div>
           {selected.size > 0 && (
             <SelectionBar
@@ -394,6 +424,7 @@ export function ContactsPage({ user }: { user: AuthUser }) {
         <ContactForm
           contact={null}
           addressBookId={target}
+          gone={hidden}
           onClose={() => {
             setCreating(false);
           }}
@@ -408,7 +439,10 @@ export function ContactsPage({ user }: { user: AuthUser }) {
           accept=".vcf,text/vcard,text/x-vcard"
           reasons={['photoTooLarge']}
           targets={books.data}
-          run={(file, addressBookId) => api.importContacts(file, addressBookId)}
+          // Après les suppressions en attente : les contacts encore au serveur seraient dits « déjà présents ».
+          run={(file, addressBookId) =>
+            page.exclusive(() => api.importContacts(file, addressBookId))
+          }
           onImported={refresh}
           onClose={() => {
             setImporting(false);

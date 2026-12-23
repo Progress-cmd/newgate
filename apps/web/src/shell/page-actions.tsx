@@ -3,6 +3,7 @@
 import { Alert, Toast, useAnnounce } from '@newgate/ui';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { beforeLeaving } from '../lib/before-leaving.ts';
 import { problemMessage } from '../lib/problems.ts';
 import { useListKeys } from '../lib/use-list-keys.ts';
 import { useStable } from '../lib/use-stable.ts';
@@ -12,12 +13,15 @@ const NAMED = 3;
 
 export type Failures = readonly { item: { name: string }; error: unknown }[];
 
+type Settle = (closing: boolean) => Promise<void>;
+
 export interface PageActions {
   /**
    * Dit ce qui vient d'être fait, avec de quoi le défaire. `settle` part une fois, quand ce n'est plus possible :
-   * bandeau fermé ou expiré, action suivante, page quittée.
+   * bandeau fermé ou expiré, action suivante, page quittée. L'action suivante attend sa fin. `closing` : l'onglet se
+   * ferme, rien de ce qui n'est pas parti tout de suite ne partira.
    */
-  notify: (message: string, undo?: () => Promise<void>, settle?: () => void) => void;
+  notify: (message: string, undo?: () => Promise<void>, settle?: Settle) => void;
   /** Une seule action à la fois : celle-ci attend la fin de la précédente, et retire son annulation. */
   exclusive: <T>(task: () => Promise<T>) => Promise<T>;
   /** Une action est en cours. */
@@ -50,17 +54,40 @@ export function usePageActions(place: string): PageActions & {
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const [running, setRunning] = useState(0);
   const busy = running > 0;
-  const pending = useRef<(() => void) | undefined>(undefined);
-  const settle = useStable(() => {
+  const pending = useRef<Settle | undefined>(undefined);
+  /** Rend la fin de tout ce qui est en cours. */
+  const settle = useStable<[closing?: boolean], Promise<unknown>>((closing = false) => {
     const act = pending.current;
     pending.current = undefined;
-    act?.();
+    if (act === undefined) return queue.current;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    const sent = act(closing).catch(() => undefined);
+    // Un onglet fermé pendant l'envoi en laisserait une partie : le navigateur demande confirmation.
+    if (!closing) globalThis.addEventListener('beforeunload', warn);
+    const before = queue.current;
+    queue.current = sent
+      .then(() => {
+        globalThis.removeEventListener('beforeunload', warn);
+      })
+      .then(() => before);
+    return queue.current;
   });
   useEffect(() => {
-    globalThis.addEventListener('pagehide', settle);
+    const close = () => {
+      if (pending.current === undefined) return;
+      void settle(true);
+      // La page peut revenir telle quelle (bouton Précédent) : il n'y a plus rien à défaire.
+      setLastUndo(null);
+      setMessage(null);
+    };
+    globalThis.addEventListener('pagehide', close);
+    const forget = beforeLeaving(() => settle());
     return () => {
-      globalThis.removeEventListener('pagehide', settle);
-      settle();
+      globalThis.removeEventListener('pagehide', close);
+      forget();
+      void settle();
     };
   }, [settle]);
 
@@ -75,8 +102,8 @@ export function usePageActions(place: string): PageActions & {
     setError(caught);
     if (caught === null) setFailures([]);
   });
-  const notify = useStable((text: string, undo?: () => Promise<void>, onSettle?: () => void) => {
-    settle();
+  const notify = useStable((text: string, undo?: () => Promise<void>, onSettle?: Settle) => {
+    void settle();
     pending.current = onSettle;
     announce(undo === undefined ? text : `${text} ${t('common.undo.hint')}`);
     setMessage((before) => ({ key: (before?.key ?? 0) + 1, text, undo }));
@@ -84,7 +111,7 @@ export function usePageActions(place: string): PageActions & {
   });
   const exclusive = useStable(<T,>(task: () => Promise<T>): Promise<T> => {
     // Ce qu'on pourrait défaire n'est plus la dernière action.
-    settle();
+    void settle();
     setLastUndo(null);
     setMessage(null);
     setRunning((n) => n + 1);
@@ -150,7 +177,7 @@ export function usePageActions(place: string): PageActions & {
           closeLabel={t('common.undo.close')}
           onClose={() => {
             dropMessage();
-            settle();
+            void settle();
           }}
         />
       </div>

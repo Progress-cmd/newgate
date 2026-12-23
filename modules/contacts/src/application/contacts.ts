@@ -100,8 +100,11 @@ export function createContactsModule(deps: {
       const cards = await gateway.allCards(ctx, MAX_LISTED, LIST_PROPERTIES);
       const views = cards
         .filter((c) => !isGroup(c))
-        .map(toContactView)
-        .filter((v) => q.addressBookId === undefined || v.addressBookId === q.addressBookId);
+        // Sur la fiche entière : la vue ne garde que le premier de ses carnets.
+        .filter(
+          (c) => q.addressBookId === undefined || c.addressBookIds?.[q.addressBookId] === true,
+        )
+        .map(toContactView);
       const found =
         q.query === undefined || q.query.trim() === ''
           ? views

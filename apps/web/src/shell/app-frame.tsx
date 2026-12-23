@@ -156,8 +156,10 @@ export function AppFrame({
                   dismiss();
                 }}
                 onClick={(event) => {
-                  if ((event.target as HTMLElement).closest('a, [data-closes-drawer]') !== null)
-                    close();
+                  const target = event.target as HTMLElement;
+                  if (target.closest('a') !== null) close();
+                  // Aucune page ne s'ouvre pour reprendre le focus : il revient au bouton du menu.
+                  else if (open && target.closest('[data-closes-drawer]') !== null) dismiss();
                 }}
                 onBlur={(event) => {
                   // Le focus part vers le contenu : il ne doit pas rester caché dessous (WCAG 2.4.11).

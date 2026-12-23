@@ -44,7 +44,7 @@ const click = async (name: string) => {
 
 describe('page actions: what is done once undo is no longer possible', () => {
   it('waits while the message shows, then goes once when it closes', async () => {
-    const settle = vi.fn();
+    const settle = vi.fn(() => Promise.resolve());
     const { notify, view } = open();
     notify('Fait.', () => Promise.resolve(), settle);
     expect(settle).not.toHaveBeenCalled();
@@ -55,7 +55,7 @@ describe('page actions: what is done once undo is no longer possible', () => {
   });
 
   it('never goes once undone', async () => {
-    const settle = vi.fn();
+    const settle = vi.fn(() => Promise.resolve());
     const undo = vi.fn(() => Promise.resolve());
     const { notify, view } = open();
     notify('Fait.', undo, settle);
@@ -66,14 +66,17 @@ describe('page actions: what is done once undo is no longer possible', () => {
   });
 
   it('goes at the next action, or when the page is left', () => {
-    const first = vi.fn();
-    const second = vi.fn();
+    const first = vi.fn(() => Promise.resolve());
+    const second = vi.fn<(closing: boolean) => Promise<void>>(() => Promise.resolve());
     const { notify } = open();
     notify('Un.', () => Promise.resolve(), first);
     notify('Deux.', () => Promise.resolve(), second);
     expect(first).toHaveBeenCalledTimes(1);
     expect(second).not.toHaveBeenCalled();
-    globalThis.dispatchEvent(new Event('pagehide'));
-    expect(second).toHaveBeenCalledTimes(1);
+    act(() => {
+      globalThis.dispatchEvent(new Event('pagehide'));
+    });
+    expect(second).toHaveBeenCalledExactlyOnceWith(true);
+    expect(screen.queryByRole('button', { name: fr.common.undo.action })).toBeNull();
   });
 });

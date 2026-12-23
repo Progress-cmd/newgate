@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { ApiError, type ApiClient, type Contact } from '../../lib/api.ts';
 import fr from '../../locales/fr.json';
+import { letterOf } from './place.ts';
 import { axeViolations, CONFIG, renderApp } from '../../test-support.tsx';
 
 const HELENE: Contact = {
@@ -34,16 +35,28 @@ function fakeContacts(books = [{ id: 'ab1', name: 'Contacts', isDefault: true }]
     })),
   ];
   let refusal: Error | null = null;
+  let silent = false;
   const api: Partial<ApiClient> = {
     listAddressBooks: vi.fn(() => Promise.resolve(books)),
     listContacts: vi.fn(
-      ({ query, cursor, limit = 100 }: { query?: string; cursor?: string; limit?: number }) => {
+      ({
+        query,
+        cursor,
+        limit = 100,
+        addressBookId,
+      }: {
+        query?: string;
+        cursor?: string;
+        limit?: number;
+        addressBookId?: string;
+      }) => {
         // Recherche sans accents ni casse, comme l'API.
         const fold = (v: string) => v.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
         const matches = all.filter(
           (c) =>
-            query === undefined ||
-            fold([c.name.full, ...c.emails.map((e) => e.value)].join(' ')).includes(fold(query)),
+            (addressBookId === undefined || c.addressBookId === addressBookId) &&
+            (query === undefined ||
+              fold([c.name.full, ...c.emails.map((e) => e.value)].join(' ')).includes(fold(query))),
         );
         const start = cursor === undefined ? 0 : Number(cursor);
         const items = matches.slice(start, start + limit);
@@ -60,6 +73,7 @@ function fakeContacts(books = [{ id: 'ab1', name: 'Contacts', isDefault: true }]
     createContact: vi.fn(() => Promise.resolve(HELENE)),
     updateContact: vi.fn(() => Promise.resolve(HELENE)),
     deleteContact: vi.fn((id: string) => {
+      if (silent) return new Promise<void>(() => undefined);
       if (refusal !== null) return Promise.reject(refusal);
       all.splice(
         all.findIndex((c) => c.id === id),
@@ -81,17 +95,20 @@ function fakeContacts(books = [{ id: 'ab1', name: 'Contacts', isDefault: true }]
   const refuse = (error: Error) => {
     refusal = error;
   };
-  return { api, refuse };
+  const hang = () => {
+    silent = true;
+  };
+  return { api, refuse, hang };
 }
 
 function openContacts(path = '/contacts', options: { webmail?: boolean; books?: Books } = {}) {
-  const { api, refuse } = fakeContacts(options.books);
+  const { api, refuse, hang } = fakeContacts(options.books);
   const view = renderApp({
     path,
     api,
     config: { ...CONFIG, webmail: options.webmail ?? true },
   });
-  return { api, view, refuse };
+  return { api, view, refuse, hang };
 }
 
 const list = () => screen.findByRole('list', { name: 'Liste des contacts' });
@@ -262,6 +279,8 @@ describe('contacts: delete', () => {
     await user.click(screen.getByRole('button', { name: fr.common.undo.action }));
     expect(await screen.findByRole('link', { name: /Hélène Durand/ })).toBeTruthy();
     view.unmount();
+    // L'envoi part après un tour de boucle : l'attendre, sinon ce test ne prouverait rien.
+    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(api.deleteContact).not.toHaveBeenCalled();
   });
 
@@ -276,6 +295,54 @@ describe('contacts: delete', () => {
     });
   });
 
+  it('sends every deletion at once when the tab closes, and leaves nothing to undo', async () => {
+    const user = userEvent.setup();
+    const { api, hang } = openContacts();
+    // Aucune réponse : ce qui attend son tour ne partirait jamais.
+    hang();
+    await list();
+    await user.keyboard('{Control>}a{/Control}{Delete}');
+    globalThis.dispatchEvent(new Event('pagehide'));
+    await waitFor(() => {
+      expect(api.deleteContact).toHaveBeenCalledTimes(200);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: fr.common.undo.action })).toBeNull();
+    });
+  });
+
+  it('does not reopen a contact deleted on screen', async () => {
+    const user = userEvent.setup();
+    const { api } = openContacts('/contacts/c1');
+    await list();
+    const button = await screen.findByRole('button', { name: 'Supprimer' });
+    // Double clic : la seconde suppression n'emporte pas la première.
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: 'Hélène Durand' })).toBeNull();
+    });
+    await user.click(screen.getByRole('button', { name: fr.common.undo.action }));
+    expect(await screen.findByRole('link', { name: /Hélène Durand/ })).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(api.deleteContact).not.toHaveBeenCalled();
+  });
+
+  it('sends the deletion before signing out, while the session is still open', async () => {
+    const user = userEvent.setup();
+    const { api, view } = openContacts('/contacts/c1');
+    await list();
+    await deleteFromCard(user);
+    await user.click(screen.getByRole('button', { name: /Alice Acme/ }));
+    await user.click(await screen.findByRole('menuitem', { name: fr.account.signOut }));
+    await waitFor(() => {
+      expect(view.auth.logout).toHaveBeenCalled();
+    });
+    expect(vi.mocked(api.deleteContact ?? vi.fn()).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(view.auth).logout.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
   it('shows again, and names, what the server refused to delete', async () => {
     const user = userEvent.setup();
     const { refuse } = openContacts('/contacts/c1');
@@ -285,6 +352,13 @@ describe('contacts: delete', () => {
     await user.click(screen.getByRole('button', { name: fr.common.undo.close }));
     expect((await screen.findByRole('alert')).textContent).toContain('Hélène Durand');
     expect(screen.getByRole('link', { name: /Hélène Durand/ })).toBeTruthy();
+  });
+});
+
+describe('contacts: letters', () => {
+  it('files each name under the letter where the server sorts it', () => {
+    const names = ['Élodie', 'Œuvre', 'Đorđe', 'Łukasz', 'ßen', '3 Suisses', ' anna', ''];
+    expect(names.map(letterOf)).toEqual(['E', 'O', 'D', 'L', 'S', '#', 'A', '#']);
   });
 });
 
@@ -330,6 +404,7 @@ describe('contacts: selection and address books', () => {
       );
     });
     expect(screen.getByRole('button', { name: 'Club' }).getAttribute('aria-pressed')).toBe('true');
+    expect(await screen.findByText(fr.contacts.empty)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Nouveau contact' }));
     const dialog = await screen.findByRole('dialog', { name: 'Nouveau contact' });
     await user.type(within(dialog).getByLabelText('Prénom'), 'Zoé');
