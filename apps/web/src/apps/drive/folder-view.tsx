@@ -231,7 +231,7 @@ export function FolderView({ user, folderId }: { user: AuthUser; folderId: strin
   return (
     <ShellLayout
       user={user}
-      sidebar={driveSidebar('files')}
+      sidebar={driveSidebar(crumbs.length > 1 ? 'folder' : 'files')}
       title={t('drive.pageTitle', { name: title })}
     >
       <DropZone

@@ -11,4 +11,9 @@
 /* L'élément qui reçoit le focus ne se cache pas sous les barres (WCAG 2.4.11). */
 html {
   scroll-padding-block: 4.5rem;
+
+  /* Barre des applis et action flottante, en bas sur téléphone. */
+  @media (width < 40rem) and (height >= 30rem) {
+    scroll-padding-bottom: 8.5rem;
+  }
 }

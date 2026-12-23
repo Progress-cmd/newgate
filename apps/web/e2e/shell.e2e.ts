@@ -58,6 +58,8 @@ test('the apps stay one click away, and the sidebar opens with the keyboard', as
   // Fenêtre basse, comme un zoom à 400 % : le contenu reste entier et rien ne le couvre.
   await page.setViewportSize({ width: 320, height: 256 });
   await expectUsableScreen(page);
+  await page.setViewportSize({ width: 1280, height: 450 });
+  await expectUsableScreen(page);
   await page.setViewportSize({ width: Math.min(width, 800), height: 700 });
 
   const menu = page.getByRole('button', { name: 'Menu', exact: true });

@@ -66,7 +66,7 @@ export function MailLayout({
                           ? t('mail.folderUnread', { name, count: box.unread })
                           : undefined
                       }
-                      className="flex items-center justify-between gap-2 rounded-md px-3 py-2 hover:bg-surface aria-[current=page]:bg-tint aria-[current=page]:font-semibold aria-[current=page]:text-accent"
+                      className="flex items-center justify-between min-h-11 gap-2 rounded-md px-3 py-2 hover:bg-surface aria-[current=page]:bg-tint aria-[current=page]:font-semibold aria-[current=page]:text-accent"
                     >
                       <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
                       {box.unread > 0 && (

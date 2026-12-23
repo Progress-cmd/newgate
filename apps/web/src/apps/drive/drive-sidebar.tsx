@@ -5,10 +5,13 @@ import { formatBytes } from '../../lib/format.ts';
 import type { Sidebar } from '../../shell/app-frame.tsx';
 import { useDriveUsage } from './queries.ts';
 
-const SECTION =
-  'flex items-center gap-3 rounded-md px-3 py-2 hover:bg-surface aria-[current]:bg-tint aria-[current]:font-semibold aria-[current]:text-accent';
+/** `folder` : dans « Mes fichiers », mais pas à sa racine. */
+type Section = 'files' | 'folder' | 'trash';
 
-function DriveSections({ current }: { current: 'files' | 'trash' }) {
+const SECTION =
+  'flex items-center gap-3 min-h-11 rounded-md px-3 py-2 hover:bg-surface aria-[current]:bg-tint aria-[current]:font-semibold aria-[current]:text-accent';
+
+function DriveSections({ current }: { current: Section }) {
   const { t, i18n } = useTranslation();
   const usage = useDriveUsage();
   return (
@@ -19,7 +22,9 @@ function DriveSections({ current }: { current: 'files' | 'trash' }) {
             <Link
               to="/drive"
               activeOptions={{ exact: true }}
-              aria-current={current === 'files' ? 'page' : undefined}
+              aria-current={
+                current === 'files' ? 'page' : current === 'folder' ? 'true' : undefined
+              }
               className={SECTION}
             >
               <Icon name="files" />
@@ -56,6 +61,6 @@ function DriveSections({ current }: { current: 'files' | 'trash' }) {
 }
 
 /** Barre latérale de Fichiers. */
-export const driveSidebar = (current: 'files' | 'trash'): Sidebar => ({
+export const driveSidebar = (current: Section): Sidebar => ({
   content: <DriveSections current={current} />,
 });

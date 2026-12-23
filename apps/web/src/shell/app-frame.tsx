@@ -49,8 +49,22 @@ export function AppFrame({
   const close = () => {
     setOpen(false);
   };
+  const dismiss = () => {
+    close();
+    toggle.current?.focus();
+  };
   useEffect(() => {
-    if (open) panel.current?.focus();
+    if (!open) return;
+    panel.current?.focus();
+    // Écran élargi (tablette tournée) : la barre est de nouveau en place, elle ne doit pas revenir ensuite.
+    const wide = window.matchMedia('(width >= 64rem)');
+    const onChange = (event: { matches: boolean }) => {
+      if (event.matches) setOpen(false);
+    };
+    wide.addEventListener('change', onChange);
+    return () => {
+      wide.removeEventListener('change', onChange);
+    };
   }, [open]);
 
   return (
@@ -63,7 +77,7 @@ export function AppFrame({
             type="button"
             aria-expanded={open}
             aria-controls={panelId}
-            className="grid size-10 place-items-center rounded-md text-muted hover:bg-bg lg:hidden"
+            className="grid size-11 place-items-center rounded-md text-muted hover:bg-bg lg:hidden"
             onClick={() => {
               setOpen(!open);
             }}
@@ -92,7 +106,7 @@ export function AppFrame({
         <AppRail />
         <div className="flex min-w-0 flex-1 max-lg:low:flex-wrap border-t border-border bg-bg sm:rounded-tl-xl sm:border-s">
           {sidebar !== undefined && (
-            <div className="contents lg:sticky lg:top-14 lg:flex lg:h-[calc(100dvh-3.5rem)] lg:w-60 lg:shrink-0 lg:flex-col lg:gap-3 lg:border-e lg:border-border lg:p-3">
+            <div className="contents lg:not-low:sticky lg:not-low:top-14 lg:not-low:h-[calc(100dvh-3.5rem)] lg:flex lg:w-60 lg:shrink-0 lg:flex-col lg:gap-3 lg:border-e lg:border-border lg:p-1.5">
               {sidebar.action !== undefined && (
                 <div
                   className={cx(
@@ -109,24 +123,30 @@ export function AppFrame({
                   type="button"
                   aria-hidden="true"
                   tabIndex={-1}
+                  data-backdrop=""
                   className="fixed inset-0 z-40 bg-black/40 lg:hidden"
-                  onClick={close}
+                  // Sans prendre le focus : il revient au bouton du menu.
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                  }}
+                  onClick={dismiss}
                 />
               )}
               {/* Conteneur : il ferme la barre pour ses liens, son clavier et la sortie du focus. */}
-              {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
+              {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
               <div
                 ref={panel}
                 id={panelId}
+                role="group"
+                aria-label={sidebar.label ?? t('nav.menu')}
                 tabIndex={-1}
                 className={cx(
-                  'flex flex-1 flex-col overflow-y-auto outline-none max-lg:fixed max-lg:inset-y-0 max-lg:start-0 max-lg:z-50 max-lg:w-72 max-lg:max-w-[85vw] max-lg:bg-bg max-lg:p-3 max-lg:shadow-lg',
+                  'flex flex-1 flex-col overflow-y-auto outline-none lg:p-1.5 max-lg:fixed max-lg:inset-y-0 max-lg:start-0 max-lg:z-50 max-lg:w-72 max-lg:max-w-[85vw] max-lg:bg-bg max-lg:p-3 max-lg:shadow-lg',
                   !open && 'max-lg:hidden',
                 )}
                 onKeyDown={(event) => {
                   if (event.key !== 'Escape' || !open) return;
-                  close();
-                  toggle.current?.focus();
+                  dismiss();
                 }}
                 onClick={(event) => {
                   if ((event.target as HTMLElement).closest('a') !== null) close();
@@ -140,11 +160,10 @@ export function AppFrame({
               >
                 <button
                   type="button"
-                  className="mb-2 grid size-10 shrink-0 place-items-center rounded-md text-muted hover:bg-surface lg:hidden"
+                  className="mb-2 grid size-11 shrink-0 place-items-center rounded-md text-muted hover:bg-surface lg:hidden"
                   hidden={!open}
                   onClick={() => {
-                    close();
-                    toggle.current?.focus();
+                    dismiss();
                   }}
                 >
                   <Icon name="close" />

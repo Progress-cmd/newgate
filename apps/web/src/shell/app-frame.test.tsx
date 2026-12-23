@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import fr from '../locales/fr.json' with { type: 'json' };
@@ -83,6 +83,40 @@ describe('app frame', () => {
     await waitFor(() => {
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
     });
+  });
+
+  it('gives the focus back when the backdrop is pressed', async () => {
+    const user = userEvent.setup();
+    openTrash();
+    const toggle = await screen.findByRole('button', { name: fr.nav.menu });
+    await user.click(toggle);
+    const backdrop = document.querySelector<HTMLElement>('[data-backdrop]');
+    if (backdrop === null) throw new Error('voile absent');
+    await user.click(backdrop);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it('names the open sidebar, and closes it when the screen becomes wide', async () => {
+    const user = userEvent.setup();
+    let widen: () => void = () => undefined;
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: (_: string, listener: (e: { matches: boolean }) => void) => {
+        widen = () => {
+          listener({ matches: true });
+        };
+      },
+      removeEventListener: () => undefined,
+    }));
+    openTrash();
+    const toggle = await screen.findByRole('button', { name: fr.nav.menu });
+    await user.click(toggle);
+    expect(document.activeElement).toBe(screen.getByRole('group', { name: fr.nav.menu }));
+    act(widen);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    vi.unstubAllGlobals();
   });
 
   it('keeps one link to the source, the skip link and no accessibility violation', async () => {

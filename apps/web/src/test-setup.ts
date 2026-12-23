@@ -41,3 +41,15 @@ if (typeof Element !== 'undefined') {
     });
   }
 }
+
+// jsdom n'a pas matchMedia : fenêtre d'une largeur quelconque, qui ne change pas.
+if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
+  window.matchMedia = (query) =>
+    Object.assign(new EventTarget(), {
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+    });
+}

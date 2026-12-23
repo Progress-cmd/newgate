@@ -21,7 +21,7 @@ export function AppRail() {
   return (
     <nav
       aria-label={t('launcher.label')}
-      className="z-30 border-border bg-surface max-sm:not-low:fixed max-sm:not-low:inset-x-0 max-sm:not-low:bottom-0 max-sm:not-low:border-t sm:sticky sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-20 sm:shrink-0 sm:overflow-y-auto"
+      className="z-30 border-border bg-surface max-sm:not-low:fixed max-sm:not-low:inset-x-0 max-sm:not-low:bottom-0 max-sm:not-low:border-t sm:not-low:sticky sm:not-low:top-14 sm:not-low:h-[calc(100dvh-3.5rem)] sm:w-20 sm:shrink-0 sm:overflow-y-auto"
     >
       <ul className="flex gap-1 px-2 py-1 sm:flex-col">
         {APPS.filter(({ id }) => id !== 'mail' || config.webmail).map(({ id, to, icon }) => (
