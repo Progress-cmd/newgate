@@ -1,0 +1,167 @@
+# NewGate
+
+Suite collaborative NewGate (fichiers, agenda, contacts, puis mail…), instance personnelle. Stack rendue par `pnpm ops:stack` le 2026-12-23, pour le commit `0123456789abcdef0123456789abcdef01234567` ; images signées et vérifiées par `cosign` avant le rendu. Ne pas modifier à la main : refaire le rendu.
+
+## Adresses
+
+| Hôte | Service |
+|---|---|
+| `https://newgate.example.org` | interface (`web`) ; API (`/api/` et `/health/ready` → `core`) |
+| `https://newgate-auth.example.org` | Keycloak, realm `newgate` seulement (`/admin` et `/realms/master` ne sont pas routés) |
+| `https://newgate-dav.example.org` | CalDAV et CardDAV (Stalwart) : `/dav/cal`, `/dav/card`, `/dav/pal` et `/.well-known/caldav`, `/.well-known/carddav` seulement ; mots de passe d'application créés dans NewGate (Agenda → Synchronisation) |
+| `https://newgate-office.example.org` | éditeur Office : chemins en liste blanche (`web` → Collabora) et `/health` |
+
+Ces noms pointent vers ce serveur (enregistrements DNS). `https://newgate.example.org/.well-known/caldav` et `/.well-known/carddav` redirigent vers `https://newgate-dav.example.org`, pour les clients qui cherchent sur l'adresse de l'appli.
+
+Entrée Traefik `private`, TLS 1.3 (`tls13@file`), HSTS. Aucun port publié sur l'hôte. Traefik 3.1 ou plus récent : le routeur de l'API coupe son journal d'accès (`observability.accessLogs`), parce que l'URL d'un téléchargement porte un ticket ; de même pour l'hôte des messages, s'il y en a un.
+
+## Données
+
+Bind mounts sous `/srv/data/newgate` : `postgres/`, `seaweedfs/`. À créer avant le premier déploiement, propriétaire `1000:1000`, mode 700.
+
+Sauvegarde par la routine du serveur, dans cet ordre :
+
+1. `docker exec newgate-postgres pg_dumpall --clean --if-exists -U postgres` (vidage de Postgres, non compressé : restic compresse, et ne recopie que ce qui change) ;
+2. `printf 'fs.meta.save -o /data/filer.meta /\nexit\n' | docker exec -i newgate-seaweedfs weed shell` (métadonnées du filer, copie cohérente) ;
+3. restic : `/srv/data/newgate` **sans** `/srv/data/newgate/postgres` (dossier brut, inutilisable à chaud) ni `/srv/data/newgate/wal` s'il existe, `/srv/secrets/newgate-*` et le vidage, dans le même instantané.
+
+Ce dossier (`git`) et le fichier `instance.yaml` qui a servi au rendu sont à garder aussi hors du serveur : sans eux, refaire la stack après la perte du serveur demande de réécrire `instance.yaml`. Procédure de restauration : `docs/ops/restauration.md` dans le dépôt NewGate.
+
+## Secrets
+
+Un fichier par service dans `/srv/secrets`, mode 600, produits **une seule fois** par `sudo ./secrets.sh` (aucune valeur affichée, aucun fichier écrasé) :
+
+- `newgate-postgres.env`, `newgate-keycloak.env`, `newgate-core.env`, `newgate-worker.env`, `newgate-seaweedfs-s3.json` : un par service ;
+- `newgate-stalwart.env` (mot de passe de la base `stalwart`) et `newgate-stalwart-jwks.json` (clé publique des jetons que `core` signe pour Stalwart ; la clé privée est dans `newgate-core.env`) ;
+- `newgate-admin.env` : lu seulement par `docker compose run --rm admin …`.
+- `newgate-scan-push.url` : **à créer à la main** (mode 600, propriétaire root), l'adresse de la sonde « push » de l'antivirus (section Antivirus) ; son jeton est dans l'adresse, donc un secret.
+
+`secrets.sh` complète aussi une instance en service : il ajoute ce qui manque (rôle d'analyse `ngw_drive`, accès de `admin` au drive et aux relais) sans rien changer d'autre.
+
+Stalwart garde tout dans sa base Postgres (`stalwart`, rôle `stalwart`) : le vidage de Postgres le sauvegarde. Sa configuration vient de `stalwart-config.json` et du plan `stalwart-plan.ndjson`, appliqué par `deploy.sh` à chaque déploiement.
+
+Avec une section `mail` dans `instance.yaml`, `deploy.sh` pose aussi les adresses lisibles (`mail-addresses.json`) sur les comptes et écrit `dns-records.txt`, les enregistrements DNS à publier. Le compte mail d'un utilisateur naît à sa première connexion : s'il est signalé « pas encore de compte mail », relancer `sudo ./deploy.sh` ensuite. Au premier déploiement, relancer aussi une fois pour obtenir les clés DKIM, que Stalwart crée après son démarrage.
+
+Les sauvegarder avec la routine du serveur : sans eux, une restauration est impossible. Attention : `docker compose config` **sans** `-q` affiche toutes les valeurs des `env_file`.
+
+## Antivirus
+
+Chaque contenu du drive est analysé par ClamAV avant d'être servi (D-88 à D-93) ; obligatoire sur toute instance.
+
+| Service | Mémoire | Réseau | Rôle |
+|---|---|---|---|
+| `clamd` | `1536m` (1 cœur) | `scan`, interne : le `worker` seul le joint | Analyse ; santé = analyse d'un EICAR assemblé à l'exécution (`canary.sh`), jamais `PING` |
+| `freshclam` | `256m` | `scan-out` (`10.213.80.0/28`, réglage `scanOutSubnet`), seul à sortir | Signatures, 4 vérifications par jour |
+
+- **Mémoire** : `deploy.sh` refuse de démarrer, avant tout, si la mémoire disponible (plus celle que `clamd` tient déjà) est sous `memory.clamd` + 512 Mio, et donne les deux nombres.
+- **Volumes Docker nommés**, hors de `/srv/data/newgate` donc hors de la sauvegarde : `newgate-clamav-db` (signatures : `deploy.sh` les télécharge par un `freshclam` ponctuel s'il est vide, sans rien sauvegarder) et `newgate-clamd-tmp` (temporaires de `clamd`, sur disque, vidés à chaque démarrage ; ne jamais les sauvegarder ni les mettre en mémoire : `INSTREAM` y recopie le flux entier). Prévoir 3 Go de disque libres (images, signatures, temporaires).
+- **Sortie de `freshclam`** : TCP 443 seulement, jamais vers une adresse privée, locale ou l'hôte ; résolution DNS : (aucun : résolveur de l’hôte en bouclage) (réglage `scanResolver` de `instance.yaml`, facultatif : rien à nommer si l'hôte résout par un résolveur local en bouclage ; sinon le résolveur amont, lu avec `resolvectl status`, jamais une adresse de l'hôte). Règles : `scan-firewall.nft`, chargées avant Docker par `newgate-scan-firewall.service` et rechargées par `deploy.sh`.
+- **Santé** : `newgate-scan-health.timer`, toutes les 15 minutes, lance `scan-host.sh health` : événements en échec et analyses en attente (`admin health`), âge des signatures (échec au-delà de 3 jours), canari EICAR (seconde tentative 60 s plus tard, puis **redémarrage de `clamd`** : Docker et Compose ne redémarrent pas un conteneur `unhealthy`), fichiers du volume des signatures (tout nom hors `main`, `daily`, `bytecode` est refusé) ; puis appel de la sonde « push ». Un échec se voit avec `systemctl --failed` et `journalctl -u newgate-scan-health`.
+- **Sonde « push »** : créer dans Uptime Kuma une sonde de type « Push » (intervalle 60 min), écrire son adresse dans `/srv/secrets/newgate-scan-push.url` (`sudo sh -c 'umask 077; cat >/srv/secrets/newgate-scan-push.url'`, coller l'adresse, Ctrl-D ; jamais dans Git). Sans ce fichier, la santé ne prévient de rien et le dit dans son journal.
+- Commandes : `docker compose run --rm admin drive scan-status`, `drive rescan`, `drive release` ; `admin events failed list`.
+
+Retour arrière :
+
+- **Repli à chaud** (l'antivirus gêne, le reste doit continuer) : `sudo systemctl stop newgate-scan-health.timer` (sinon la santé redémarre `clamd` dans les 15 minutes), puis `sudo docker compose stop clamd freshclam`. Le worker continue, effacements compris ; les contenus restent `pending` (téléchargeables par leur propriétaire, jamais marqués sains) ; les événements d'analyse retombent dans la file des échecs vers 4 h. Au retour : `sudo docker compose up -d --wait clamd freshclam`, `sudo systemctl start newgate-scan-health.timer`, puis `sudo docker compose run --rm admin events failed retry --all --module drive`.
+- **Repli complet** : arrêter d'abord `sudo systemctl stop newgate-scan-health.timer` (le rendu précédent n'a pas de `clamd` : la santé le ferait redémarrer ou échouer sans fin), puis redéployer le rendu précédent, repris dans l'historique git de ce dossier (section Retour arrière plus bas) ; les migrations ne font qu'ajouter, l'ancienne version les ignore. Si l'antivirus est retiré durablement : `sudo systemctl disable --now newgate-scan-health.timer newgate-scan-firewall.service`, puis `sudo nft delete table inet newgate_scan` (à défaut, l'unité de santé et le pare-feu de `scan-out` restent sur l'hôte, sans service à surveiller) ; `sudo ./scan-host.sh install` les rétablit au retour. Le worker d'avant l'antivirus acquitte sans les traiter les événements d'analyse : au retour de la version actuelle, relancer `drive rescan --tenant <uuid> --status pending` pour chaque tenant.
+
+## Éditeur Office
+
+Word, Excel et PowerPoint s’ouvrent dans NewGate avec Collabora (`newgate-collabora`, 10 documents et 20 connexions à la fois). Le navigateur ne l’atteint qu’à travers `web`, sur `https://newgate-office.example.org` : la page de l’éditeur, ses fichiers et sa connexion au document ; tout le reste répond 404. Collabora n’est que sur le réseau interne `office`, avec `core` et `web`, sans Internet ni accès aux données.
+
+- **Processeur** : au moins 2 cœurs. Collabora en prend 2 au plus (`cpus: 2`), et Docker refuse de le créer sur un hôte qui en a moins.
+- **Noyau** : `deploy.sh` exige `landlock` dans `/sys/kernel/security/lsm`, sans lequel Collabora n’isole plus les documents entre eux.
+- **Hôte** : un conteneur voit l’hôte par la passerelle de son réseau, même interne, et `ufw` ne couvre pas les ports publiés par Docker (DNAT avant lui). Sonde ci-dessous, à passer avant d’enregistrer le DNS de `newgate-office.example.org`.
+- **Secrets** : `newgate-office-proof.pem`, la clé avec laquelle Collabora signe ses demandes à `core` (propriétaire 1001, mode 400). Sur une instance déjà en service, relancer `sudo ./secrets.sh` avant `sudo ./deploy.sh` : il ajoute cette clé et une ligne à `newgate-admin.env`, sans toucher au reste ; relancé, il ne change rien.
+- **Limites** : par adresse, 300 demandes d’affilée puis 20 par seconde (une ouverture en fait une centaine), 10 documents ouverts et 4 envois (image insérée, collage) à la fois. Au-delà, code 429.
+- **Traefik** : ne pas mettre `http.encodedCharacters.allowEncodedSlash` à `false` sur l’entrée `private`. Insérer une image et télécharger sa copie passent par des adresses qui contiennent `%2F` : Traefik les refuserait (400). Son journal doit rester au niveau `INFO` ou au-dessus (`log.level`) : en `DEBUG`, il écrit les adresses demandées, jeton d’édition compris. Les routeurs de l’éditeur n’ont ni journal d’accès ni trace.
+
+**Sonde de l’hôte**, une fois Collabora démarré : depuis l’espace réseau de Collabora, aucun service de l’hôte ne doit répondre, ni SSH (22) ni les ports publiés de Traefik (443, et 465, 587, 993 si le mail est servi). La passerelle ne suffit pas : mettre dans `HOSTS` aussi chaque adresse de ce serveur où Traefik publie ses ports (réseau privé, réseau local).
+
+```sh
+NET=$(sudo docker inspect newgate-collabora --format '{{.HostConfig.NetworkMode}}')
+GW=$(sudo docker network inspect "$NET" --format '{{(index .IPAM.Config 0).Gateway}}')
+[ -n "$GW" ] || { echo "pas de passerelle : sonde impossible, ne pas publier le nom"; exit 1; }
+HOSTS="$GW <adresse réseau privé> <adresse réseau local>"
+IMAGE=$(sudo docker inspect newgate-core --format '{{.Config.Image}}')
+for host in $HOSTS; do for port in 22 443 465 587 993; do
+  sudo docker run --rm --network container:newgate-collabora --entrypoint node "$IMAGE" -e '
+const [host, port] = process.argv.slice(1);
+const s = require("node:net").connect({ host, port: Number(port), timeout: 5000 });
+s.once("connect", () => { console.log(`${host}:${port} OUVERT`); process.exit(1); });
+for (const e of ["timeout", "error"]) s.once(e, () => { console.log(`${host}:${port} fermé`); process.exit(0); });' "$host" "$port"
+done; done
+```
+
+Attendu : uniquement des lignes `fermé`. Une ligne `OUVERT` : ne pas enregistrer le DNS, refuser ce port depuis les réseaux de Docker (chaîne `DOCKER-USER` pour un port publié, `ufw` pour SSH), puis relancer la sonde. Le port 25, s’il est déjà ouvert à Internet pour le mail, n’apporte rien de plus à l’éditeur qu’à n’importe qui.
+
+**Avant `sudo ./deploy.sh`**, faire fermer les documents ouverts : arrêter Collabora, ce que fait `deploy.sh` quand il le recrée, perd ce qui a été tapé depuis le dernier enregistrement (jusqu’à 30 secondes environ), et le fichier reste en lecture seule jusqu’à 30 minutes.
+
+### Incident sur l’éditeur
+
+Au moindre doute, par exemple après l’ouverture d’un document piégé, dans cet ordre, depuis ce dossier :
+
+```sh
+sudo docker compose stop collabora &&
+  sudo docker compose run --rm admin office revoke &&
+  sudo rm -f /srv/secrets/newgate-office-proof.pem &&
+  sudo ./secrets.sh &&
+  sudo docker compose up -d --force-recreate --wait core &&
+  sudo docker compose up -d --force-recreate --wait collabora
+```
+
+Les sessions d’édition sont coupées et la clé remplacée. Détail et suites : `docs/ops/instance.md` dans le dépôt NewGate.
+
+### Surveillance
+
+Moniteur Uptime Kuma : `https://newgate-office.example.org/health` (Collabora répond, à travers Traefik et `web`). Collabora n’écrit que ses erreurs fatales, car les autres contiendraient des jetons d’accès : ses redémarrages et ses manques de mémoire se lisent dans Docker et dans le journal du noyau.
+
+```sh
+sudo docker inspect --format 'redémarrages : {{.RestartCount}}, mémoire : {{.State.OOMKilled}}, depuis : {{.State.StartedAt}}' newgate-collabora
+sudo journalctl -k --since -7d | grep "oom-kill.*$(sudo docker inspect --format '{{.Id}}' newgate-collabora)"
+```
+
+- `RestartCount` compte les relances par Docker après un arrêt anormal, quelle qu’en soit la cause. Il revient à 0 après un redémarrage à la main ou un nouveau conteneur.
+- `OOMKilled` à `true` sur un conteneur en marche : le noyau a tué un de ses processus, donc sans doute un document, depuis le dernier démarrage ; l’éditeur, lui, a continué. Si c’est l’éditeur entier qui a été tué, il redémarre et `OOMKilled` repasse à `false` : seuls `RestartCount` et le journal du noyau en gardent la trace.
+
+## Premier déploiement
+
+1. `sudo install -d -m 700 -o 1000 -g 1000 /srv/data/newgate/postgres /srv/data/newgate/seaweedfs`
+2. `sudo ./secrets.sh`
+3. D'abord `sudo ./scan-host.sh install` (pare-feu de `scan-out` et santé de l'antivirus), puis, avec le mail, les deux commandes `install` de la section Mail. Puis `sudo ./deploy.sh` : mémoire, base, bucket, migrations, signatures et `clamd`, plan Stalwart, démarrage de toute la stack, puis rattrapage de l'analyse des contenus existants (après le démarrage, pour que le nouveau worker et un `clamd` sain soient là) et contrôle des ports.
+4. Organisation et membres, dans Keycloak. La console d'administration est désactivée et aucun compte d'administration permanent n'existe : on en crée un temporaire le temps de l'opération, depuis un conteneur ponctuel de l'image Keycloak (pas `exec` : un second Java dans le conteneur en marche dépasse sa limite de mémoire ; sans étiquette Traefik : il ne doit pas recevoir de trafic).
+
+   ```sh
+   sudo docker compose run --rm --no-deps -l traefik.enable=false --entrypoint bash keycloak
+   # dans le conteneur :
+   export TMP_ADMIN=tmp-admin TMP_PW="$(head -c 24 /dev/urandom | base64)"
+   /opt/keycloak/bin/kc.sh bootstrap-admin user --username:env TMP_ADMIN --password:env TMP_PW
+   KC=/opt/keycloak/bin/kcadm.sh
+   $KC config credentials --server http://newgate-keycloak:8080 --realm master --user "$TMP_ADMIN" --password "$TMP_PW"
+   ORG=$($KC create organizations -r newgate -i -s name="<nom>" -s alias=<alias> -s 'domains=[{"name":"<domaine>"}]')
+   $KC create users -r newgate -s username=<identifiant> -s email=<adresse> -s firstName=<prénom> -s lastName=<nom> -s enabled=true
+   $KC set-password -r newgate --username <identifiant> --new-password '<mot de passe initial>' --temporary
+   USER=$($KC get users -r newgate -q username=<identifiant> -q exact=true --fields id --format csv --noquotes)
+   $KC create "organizations/$ORG/members" -r newgate -b "\"$USER\""
+   # le compte temporaire, puis la session de kcadm :
+   $KC delete "users/$($KC get users -r master -q username=tmp-admin -q exact=true --fields id --format csv --noquotes)" -r master
+   rm -f ~/.keycloak/kcadm.config
+   ```
+
+   Chaque membre change son mot de passe et configure son second facteur à la première connexion.
+5. `sudo docker compose run --rm admin create-tenant --org <alias> --name "<nom>" --plan business`
+6. Moniteurs Uptime Kuma : `https://newgate.example.org/health/ready` (`core`, base et stockage), `https://newgate.example.org/` (`web`) `https://newgate-auth.example.org/realms/newgate/.well-known/openid-configuration` (Keycloak) et `https://newgate-dav.example.org/dav/cal` (Stalwart ; code 401 attendu, sans identifiants).
+
+## Mise à jour
+
+Sur le poste de développement : `pnpm ops:stack <commit> --instance <instance.yaml> --out <dossier>`, copier le dossier ici, puis `sudo ./deploy.sh`. Pas de `update.sh` : il ne vérifie pas les signatures. Lancer la sauvegarde du serveur juste avant.
+
+### Retour arrière
+
+Le commit précédent est dans l'historique de ce dossier (`git log`). Refaire le rendu pour ce commit, le copier ici, puis `sudo ./deploy.sh`. Les migrations ne reviennent jamais en arrière : si la mise à jour en a appliqué une, l'ancienne version ne la connaît pas et le retour arrière passe par la restauration de la sauvegarde d'avant la mise à jour (ci-dessous).
+
+## Restauration
+
+Voir `docs/ops/restauration.md` dans le dépôt NewGate. Contrôle final : `sudo docker compose run --rm admin verify-storage` (code 0 : tous les contenus sont intacts).
+
+Code source : https://code.example.org/newgate

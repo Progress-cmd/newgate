@@ -119,10 +119,22 @@ const OFFICE_UPLOADS = 4;
  * d'une requête préalable (origine opaque, en-tête Authorization) ; core admet 1200 demandes par minute et
  * par adresse, et répond 429 avec les en-têtes CORS que le proxy n'a pas. Le proxy ne refuse donc pas
  * avant lui. Les transferts simultanés (16 aperçus, D-95) sont bornés par core seul.
+ *
+ * Traefik oublie le seau d'une adresse après environ 2 s sans demande (3.8.1, à 20 par seconde) : un débit
+ * par salves obtient la rafale entière toutes les 2 à 3 s. La limite ne borne qu'un flux continu ; ici
+ * c'est la limite par minute de core qui tient.
  */
 const CONTENT_RATE = { average: 20, burst: 1200 };
 /** Fichiers statiques des pages : au pire la page, ses scripts et les 192 cMaps, polices et profils. */
 const VIEWER_RATE = { average: 20, burst: 300 };
+/**
+ * Demandes simultanées vers /v/ par adresse : web n'a pas de limite propre. Un chargement normal reste sous
+ * la moitié (la page et ses scripts, le worker, au plus les 14 polices, quelques cMaps et profils) ; en
+ * HTTP/2 un navigateur les demande en même temps.
+ */
+const VIEWER_REQUESTS = 64;
+/** En IPv6, un abonné a tout un /64 : il compte pour une seule adresse. */
+const IPV6_SUBNET = 64;
 
 /**
  * Hôte de contenu vers core (D-77, D-94) : `GET /d` des aperçus, et les messages et pièces jointes avec le
@@ -138,7 +150,7 @@ function contentRouter(instance: Instance): Record<string, string> {
   const rule = `Host(\`${instance.hosts.content}\`) && ${paths.length === 1 ? any : `(${any})`}`;
   return {
     ...router(instance, 'newgate-content', rule, 3000, ['newgate-content-rate']),
-    ...rateLimit('newgate-content-rate', CONTENT_RATE),
+    ...rateLimit('newgate-content-rate', CONTENT_RATE, IPV6_SUBNET),
     ...unobserved('newgate-content'),
   };
 }
@@ -148,8 +160,12 @@ function viewerRouter(instance: Instance): Record<string, string> {
   if (instance.hosts.content === undefined) return {};
   const rule = `Host(\`${instance.hosts.content}\`) && PathPrefix(\`/v/\`)`;
   return {
-    ...router(instance, 'newgate-viewer', rule, 8082, ['newgate-viewer-rate']),
-    ...rateLimit('newgate-viewer-rate', VIEWER_RATE),
+    ...router(instance, 'newgate-viewer', rule, 8082, [
+      'newgate-viewer-rate',
+      'newgate-viewer-inflight',
+    ]),
+    ...rateLimit('newgate-viewer-rate', VIEWER_RATE, IPV6_SUBNET),
+    ...inFlight('newgate-viewer-inflight', VIEWER_REQUESTS, IPV6_SUBNET),
     ...unobserved('newgate-viewer'),
   };
 }
@@ -165,9 +181,17 @@ function unobserved(name: string) {
   };
 }
 
+/** Adresses IPv6 regroupées par sous-réseau (Traefik 3.2 au moins). */
+function subnetCriterion(limit: string, ipv6Subnet: number | undefined): Record<string, string> {
+  return ipv6Subnet === undefined
+    ? {}
+    : { [`${limit}.sourcecriterion.ipstrategy.ipv6subnet`]: String(ipv6Subnet) };
+}
+
 /** Middleware qui limite (429) le débit de chaque adresse, en demandes par seconde. */
-function rateLimit(name: string, limit: { average: number; burst: number }) {
+function rateLimit(name: string, limit: { average: number; burst: number }, ipv6Subnet?: number) {
   return {
+    ...subnetCriterion(`traefik.http.middlewares.${name}.ratelimit`, ipv6Subnet),
     [`traefik.http.middlewares.${name}.ratelimit.average`]: String(limit.average),
     [`traefik.http.middlewares.${name}.ratelimit.burst`]: String(limit.burst),
   };
@@ -177,9 +201,10 @@ function rateLimit(name: string, limit: { average: number; burst: number }) {
  * Middleware qui limite (429) les demandes simultanées de chaque adresse. Profondeur 0 : l'adresse du
  * client. Par défaut, Traefik compterait par hôte demandé, donc pour tout le monde ensemble.
  */
-function inFlight(name: string, amount: number) {
+function inFlight(name: string, amount: number, ipv6Subnet?: number) {
   const limit = `traefik.http.middlewares.${name}.inflightreq`;
   return {
+    ...subnetCriterion(limit, ipv6Subnet),
     [`${limit}.amount`]: String(amount),
     [`${limit}.sourcecriterion.ipstrategy.depth`]: '0',
   };

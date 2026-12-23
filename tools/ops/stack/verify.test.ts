@@ -1,5 +1,5 @@
 // ops:stack : empreinte de chaque image, signature et attestation cosign vérifiées avant tout rendu.
-import { existsSync, mkdtempSync, writeFileSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -208,6 +208,44 @@ describe('runStack', () => {
       ].sort(),
     );
     for (const file of written) expect(existsSync(join(out, file))).toBe(true);
+  });
+
+  describe('working copy', () => {
+    const OTHER = 'f'.repeat(40);
+    /** Rend la stack, `git rev-parse HEAD` répondant `head` ; les autres appels sont ceux du registre. */
+    async function stackFrom(head: { code: number; stdout: string }) {
+      const { instanceFile, out } = setup();
+      const { runner } = fakeRunner();
+      const warnings: string[] = [];
+      await runStack({
+        commit: COMMIT,
+        instanceFile,
+        out,
+        today: '2026-12-08',
+        runner: (command, args) =>
+          command === 'git' ? Promise.resolve({ ...head, stderr: '' }) : runner(command, args),
+        warn: (message) => warnings.push(message),
+      });
+      return { warnings, compose: readFileSync(join(out, 'compose.yaml'), 'utf8') };
+    }
+
+    it('says nothing when the commit is the one of the working copy', async () => {
+      expect((await stackFrom({ code: 0, stdout: `${COMMIT}\n` })).warnings).toEqual([]);
+    });
+
+    it('warns, without refusing nor changing the render, when it is another one', async () => {
+      const same = await stackFrom({ code: 0, stdout: `${COMMIT}\n` });
+      for (const head of [
+        { code: 0, stdout: `${OTHER}\n` },
+        { code: 128, stdout: '' },
+      ]) {
+        const other = await stackFrom(head);
+        expect(other.warnings).toHaveLength(1);
+        expect(other.warnings[0]).toMatch(/copie de travail/);
+        expect(other.warnings[0]).toMatch(/modèles/);
+        expect(other.compose).toBe(same.compose);
+      }
+    });
   });
 
   it('makes every script executable, those of the mail included', async () => {

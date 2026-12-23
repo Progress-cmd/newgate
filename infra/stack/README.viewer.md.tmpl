@@ -3,8 +3,25 @@
 Les images et les PDF sains se consultent dans Fichiers sans être téléchargés (D-94, D-95), dans un cadre servi par `https://{{content}}`. Ce nom doit, comme les autres, pointer vers ce serveur (DNS) et figurer au certificat de Traefik.
 
 - **Routes** : `/v/` → `web`, port 8082 (pages statiques et pdf.js) ; `/d` exactement → `core` (les octets, sur présentation d'un ticket dans l'en-tête `Authorization`). Tout autre chemin répond 404. Aucun port publié sur l'hôte ; ni journal d'accès ni trace sur ces routeurs.
-- **Débit par adresse** : 20 demandes par seconde en moyenne ; rafale de 1200 vers `core` (autant que sa propre limite par minute), de 300 pour les pages. Au-delà : 429.
+- **Limites par adresse** (IPv6 : par `/64`), au-delà 429 : 20 demandes par seconde en moyenne, rafale de 1200 vers `core` et de 300 pour les pages, 64 demandes simultanées pour les pages. Traefik oublie le compteur d'une adresse après environ 2 s sans demande : la rafale entière revient après chaque pause, la moyenne ne borne qu'un flux continu. Vers `core`, sa limite de 1200 demandes par minute tient en plus.
 - **Contrôles**, depuis le réseau privé :
-  - `curl -s -o /dev/null -w '%{http_code}' https://{{content}}/v/pdf.html` répond `200` ;
-  - la même commande sur `https://{{content}}/d` (sans ticket), sur `https://{{content}}/` et sur `https://{{app}}/v/pdf.html` répond `404`.
-- **Retour arrière** : sans mail, retirer `hosts.content` d'`instance.yaml`, refaire le rendu, puis `sudo ./deploy.sh` : tout se télécharge comme avant. Avec le mail, `hosts.content` est exigé : redéployer le rendu précédent, repris dans l'historique git de ce dossier (section Retour arrière plus bas). Dans les deux cas, les fichiers et leurs statuts restent intacts ; la migration des aperçus ne fait qu'ajouter, l'ancienne version l'ignore : aucune sauvegarde à restaurer pour elle.
+  - `curl -s -o /dev/null -w '%{http_code}' -X OPTIONS https://{{content}}/d` répond `204` : la route atteint `core` (un `GET` sans ticket répond 404, comme une adresse sans route, et ne prouve rien) ;
+  - `curl -sI https://{{content}}/v/pdf.html | grep -i '^content-security-policy:' | grep -o 'sandbox allow-scripts[^;]*'` affiche la directive `sandbox` (sans elle, rien ne s'affiche) ;
+  - `curl -s -o /dev/null -w '%{http_code}'` sur `https://{{content}}/` et sur `https://{{app}}/v/pdf.html` répond `404`.
+
+### Retour arrière des aperçus
+
+Reprendre par git, dans ce dossier, les fichiers du rendu précédent (chaque rendu déployé doit y avoir été commité) :
+
+```sh
+git log --oneline -- .   # la première ligne est le rendu en place, la suivante le précédent
+git restore --source=<commit> --staged --worktree -- .
+git commit -m "newgate : retour au rendu précédent"
+sudo ./deploy.sh
+```
+
+Ne pas refaire le rendu avec un outil plus récent : `pnpm ops:stack` prend les images du commit demandé, mais les modèles et les étiquettes de la copie de travail, et l'ancienne image `web` peut alors refuser de démarrer, interface comprise. `instance.yaml`, s'il est dans ce dossier, revient à sa version d'alors.
+
+Les fichiers et leurs statuts restent intacts. La migration des aperçus ne fait qu'ajouter et l'ancienne version l'ignore : aucune sauvegarde à restaurer pour elle. Cette exception vaut pour `0008_previews.sql` seule ; si la mise à jour a appliqué d'autres migrations, la section Retour arrière plus bas s'applique.
+
+Sans mail, on peut aussi couper les seuls aperçus sans changer de version : retirer `hosts.content` d'`instance.yaml`, refaire le rendu depuis une copie de travail placée sur le commit déployé, puis `sudo ./deploy.sh`.

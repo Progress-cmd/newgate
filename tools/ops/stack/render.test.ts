@@ -417,6 +417,8 @@ describe('preview viewer (D-94, D-95)', () => {
     'without mail': preview,
     'with the office editor': render(withOffice(withContent())),
     'with mail': render(mail),
+    // Le cas de l'instance en service.
+    'with mail and the office editor': render(withOffice(mail)),
   };
   const labelsOf = (rendered: typeof preview) =>
     Object.assign(
@@ -443,14 +445,16 @@ describe('preview viewer (D-94, D-95)', () => {
         ['newgate-viewer', `Host(\`${host}\`) && PathPrefix(\`/v/\`)`, '8082'],
       ]);
     }
-    expect(routersOf(withViewer['with mail'], host)).toEqual([
-      [
-        'newgate-content',
-        `Host(\`${host}\`) && (Path(\`/d\`) || PathPrefix(\`/m/\`) || PathPrefix(\`/a/\`))`,
-        '3000',
-      ],
-      ['newgate-viewer', `Host(\`${host}\`) && PathPrefix(\`/v/\`)`, '8082'],
-    ]);
+    for (const name of ['with mail', 'with mail and the office editor'] as const) {
+      expect(routersOf(withViewer[name], host), name).toEqual([
+        [
+          'newgate-content',
+          `Host(\`${host}\`) && (Path(\`/d\`) || PathPrefix(\`/m/\`) || PathPrefix(\`/a/\`))`,
+          '3000',
+        ],
+        ['newgate-viewer', `Host(\`${host}\`) && PathPrefix(\`/v/\`)`, '8082'],
+      ]);
+    }
     for (const [name, rendered] of Object.entries(withViewer)) {
       expect(rendered.compose.services.core?.labels, name).toHaveProperty([
         'traefik.http.routers.newgate-content.rule',
@@ -491,16 +495,30 @@ describe('preview viewer (D-94, D-95)', () => {
         'traefik.http.routers.newgate-content.middlewares':
           'newgate-content-hsts@docker,newgate-content-rate@docker',
         'traefik.http.routers.newgate-viewer.middlewares':
-          'newgate-viewer-hsts@docker,newgate-viewer-rate@docker',
+          'newgate-viewer-hsts@docker,newgate-viewer-rate@docker,newgate-viewer-inflight@docker',
         'traefik.http.middlewares.newgate-content-rate.ratelimit.average': '20',
         'traefik.http.middlewares.newgate-content-rate.ratelimit.burst': '1200',
         'traefik.http.middlewares.newgate-viewer-rate.ratelimit.average': '20',
         'traefik.http.middlewares.newgate-viewer-rate.ratelimit.burst': '300',
       });
-      // Pas de plafond de demandes simultanées au proxy : core a le sien (16, D-95).
-      expect(
-        Object.keys(labels).filter((k) => /newgate-(content|viewer).*inflight/.test(k)),
-      ).toEqual([]);
+      // /v/ est du statique que rien d'autre ne borne : le seau du débit est oublié après 2 s sans
+      // demande (Traefik), des salves passeraient sans plafond de demandes simultanées.
+      expect(labels).toMatchObject({
+        'traefik.http.middlewares.newgate-viewer-inflight.inflightreq.amount': '64',
+        'traefik.http.middlewares.newgate-viewer-inflight.inflightreq.sourcecriterion.ipstrategy.depth':
+          '0',
+      });
+      // IPv6 : un abonné a tout un /64, il compte pour une seule adresse.
+      for (const limit of [
+        'newgate-content-rate.ratelimit',
+        'newgate-viewer-rate.ratelimit',
+        'newgate-viewer-inflight.inflightreq',
+      ]) {
+        const key = `traefik.http.middlewares.${limit}.sourcecriterion.ipstrategy.ipv6subnet`;
+        expect(labels[key], limit).toBe('64');
+      }
+      // Pas de plafond de demandes simultanées vers core : il a le sien (16 aperçus, D-95).
+      expect(Object.keys(labels).filter((k) => /newgate-content.*inflight/.test(k))).toEqual([]);
     }
     // Un ticket permet 512 lectures (drive), chacune précédée au pire d'une requête préalable ; core
     // admet 1200 demandes par minute et par adresse. Le proxy ne refuse pas avant eux : son 429 n'a pas
@@ -555,6 +573,14 @@ describe('preview viewer (D-94, D-95)', () => {
     expect(readme).toContain('## Aperçus');
     expect(readme).toContain('https://newgate-content.example.org/v/pdf.html');
     expect(readme).toContain('retirer `hosts.content`');
+    // Retour arrière par git : un nouveau rendu prendrait les modèles de la copie de travail.
+    expect(readme).toContain('git log --oneline -- .');
+    expect(readme).toContain('git restore --source=<commit> --staged --worktree -- .');
+    expect(readme).toContain('Ne pas refaire le rendu avec un outil plus récent');
+    expect(readme).toContain('vaut pour `0008_previews.sql` seule');
+    // Contrôles qui prouvent : OPTIONS n'est répondu 204 que par core, le 404 nu ne dit rien.
+    expect(readme).toContain('-X OPTIONS https://newgate-content.example.org/d');
+    expect(readme).toContain("grep -o 'sandbox allow-scripts[^;]*'");
     expect(readme).not.toContain('`/m/`');
     expect(readme).not.toMatch(/\{\{|\}\}/);
     const mailReadme = withViewer['with mail'].out['README.md'];
@@ -562,6 +588,25 @@ describe('preview viewer (D-94, D-95)', () => {
     expect(mailReadme).toContain('## Aperçus');
     expect(mailReadme).not.toMatch(/\{\{|\}\}/);
     expect(files['README.md']).not.toMatch(/Aperçus|\/v\//);
+  });
+
+  // Référence : le rendu d'avant la visionneuse (831d1d0). Une instance sans hôte de contenu ne doit
+  // pas changer d'un octet ; ne mettre ces fichiers à jour que pour un changement voulu de sa stack.
+  it.each([
+    ['plain', exampleInstance()],
+    ['office', withOffice()],
+  ])('renders an instance without hosts.content byte for byte (%s)', async (name, raw) => {
+    const out = renderStack(
+      parseInstance(raw),
+      { commit: COMMIT, digests: DIGESTS },
+      '2026-12-23',
+      loadTemplates(),
+    );
+    for (const file of ['compose.yaml', 'README.md'] as const) {
+      await expect(out[file]).toMatchFileSnapshot(
+        `./__snapshots__/no-content-${name}.${file}.snap`,
+      );
+    }
   });
 
   it('leaves an instance without hosts.content without any trace of the viewer', () => {
