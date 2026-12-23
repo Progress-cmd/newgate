@@ -19,6 +19,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - `web` était tué faute de mémoire sous quelques dizaines de demandes compressées en `zstd` : `gzip` seul et 128 Mio.
 - `deploy.sh` ne recréait pas un service dont seul un fichier monté changeait.
 - La documentation demandait Traefik 3.1 ; l'observabilité par routeur date de la 3.3.
+- `Origin-Agent-Cluster` sur l'appli met l'éditeur Office dans un autre processus de Chrome : le texte tapé pendant une coupure revient dans le désordre. Gardé sur `/v/` seulement ; c'est la tâche `office` de la CI qui l'a montré.
 - Les parcours E2E ont besoin du `worker` : sans lui, l'antivirus ne rend aucun verdict et tous attendent.
 
 **Reste**
