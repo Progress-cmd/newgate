@@ -30,6 +30,7 @@ export {
   AccountDisabledError,
   AppPasswordLimitError,
   BlobTooLargeError,
+  DuplicateCalendarError,
   ForbiddenCallError,
   MailNotAvailableError,
   NotFoundError,
@@ -38,6 +39,11 @@ export {
 } from './domain/errors.ts';
 export { ACCOUNT_PROVISIONED, type AccountProvisioned } from './events.ts';
 export { loadMailConfig, type MailConfig } from './config.ts';
+export {
+  type CalendarCollections,
+  type CalendarProps,
+  createCalendarCollections,
+} from './infra/calendar-collections.ts';
 export {
   createJmapClient,
   DEFAULT_TIMEOUT_MS,

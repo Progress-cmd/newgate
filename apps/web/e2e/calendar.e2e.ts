@@ -9,7 +9,10 @@ const GOOGLE_ICS = join(import.meta.dirname, '../../../tools/compat/calendar/goo
 
 /** Case d'un jour en vue mois, par le nom complet de son bouton. */
 const dayCell = (page: Page, name: string) =>
-  page.getByRole('cell').filter({ has: page.getByRole('button', { name, exact: true }) });
+  page
+    .getByRole('main')
+    .getByRole('cell')
+    .filter({ has: page.getByRole('button', { name, exact: true }) });
 
 async function openCalendar(page: Page, search: string): Promise<void> {
   await page.goto(`/calendar?${search}`);
@@ -133,9 +136,128 @@ test('alice imports the Google export and sees the series, its exception and its
   await expect(meeting('lundi 25 janvier 2027')).toHaveCount(1);
   await expectUsableScreen(page);
 
-  // Une série reste en lecture seule.
+  // Une série venue d'ailleurs : ses textes se changent ici, pas ses dates.
   await meeting('lundi 4 janvier 2027').click();
   const details = page.getByRole('dialog', { name: 'Réunion d’équipe' });
   await expect(details.getByText(/fait partie d'une série/)).toBeVisible();
-  await expect(details.getByRole('button', { name: 'Modifier' })).toHaveCount(0);
+  await details.getByRole('button', { name: 'Modifier la série' }).click();
+  const edit = page.getByRole('dialog', { name: "Modifier l'événement" });
+  await expect(edit.getByText(/^Seuls le titre, le lieu et la description/)).toBeVisible();
+  await expect(edit.getByLabel('Répétition')).toHaveCount(0);
+  await expectUsableScreen(page);
+});
+
+test('alice repeats an event, changes the whole series, then deletes it', async ({
+  page,
+}, info) => {
+  const title = `Yoga ${info.project.name} ${String(Date.now())}`;
+  await login(page, ALICE);
+  // À cheval sur le passage à l'heure d'été, en Europe comme en Amérique.
+  await openCalendar(page, 'view=list&date=2027-03-09');
+  await page.getByRole('button', { name: 'Nouvel événement' }).click();
+  const form = page.getByRole('dialog', { name: 'Nouvel événement' });
+  await form.getByLabel('Titre').fill(title);
+  await form.getByLabel('Répétition').selectOption({ label: 'Toutes les semaines' });
+  await form.getByLabel('Jusqu’au').fill('2027-03-30');
+  await expectUsableScreen(page);
+  await form.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(form).toBeHidden();
+  const chips = page.getByRole('button', { name: new RegExp(title) });
+  await expect(chips).toHaveCount(4);
+  for (const chip of await chips.all()) await expect(chip).toContainText(/9:00\D+10:00/);
+
+  await chips.nth(2).click();
+  const details = page.getByRole('dialog', { name: title });
+  await expect(details).toContainText('Toutes les semaines, jusqu’au mardi 30 mars 2027.');
+  await details.getByRole('button', { name: 'Modifier la série' }).click();
+  const edit = page.getByRole('dialog', { name: "Modifier l'événement" });
+  await edit.getByLabel('Jusqu’au').fill('2027-03-16');
+  await edit.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(edit).toBeHidden();
+  await expect(chips).toHaveCount(2);
+
+  await chips.first().click();
+  await details.getByRole('button', { name: 'Supprimer la série' }).click();
+  await details.getByRole('button', { name: 'Oui, supprimer' }).click();
+  await expect(chips).toHaveCount(0);
+});
+
+test('alice draws, moves and stretches an event with the mouse, and undoes', async ({
+  page,
+  isMobile,
+}, info) => {
+  test.skip(isMobile || (page.viewportSize()?.width ?? 0) < 1024, 'gestes de souris');
+  const title = `Souris ${info.project.name} ${String(Date.now())}`;
+  await login(page, ALICE);
+  await openCalendar(page, 'view=week&date=2027-05-04');
+  // Dessiner demande un agenda où écrire : attendre leur liste.
+  await expect(page.getByRole('button', { name: /^Modifier l’agenda/ }).first()).toBeVisible();
+  const column = (day: string) => page.locator(`[data-column="${day}"]`);
+  /** Point d'une heure dans la colonne d'un jour, une fois l'heure à l'écran. */
+  const at = async (day: string, hour: number) => {
+    const box = await column(day).boundingBox();
+    if (box === null) throw new Error('colonne absente');
+    return [box.x + box.width / 2, box.y + (hour / 24) * box.height] as const;
+  };
+  const drag = async (from: readonly [number, number], to: readonly [number, number]) => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 5 });
+    await page.mouse.up();
+  };
+  await drag(await at('2027-05-04', 9), await at('2027-05-04', 10.5));
+  const form = page.getByRole('dialog', { name: 'Nouvel événement' });
+  await form.getByLabel('Titre').fill(title);
+  await form.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(form).toBeHidden();
+  const chip = page.getByRole('button', { name: new RegExp(title) });
+  await expect(chip).toContainText('9:00 – 10:30');
+
+  const saved = () =>
+    page.waitForResponse((r) => r.request().method() === 'PATCH' && r.status() === 200);
+  let done = saved();
+  await drag(await at('2027-05-04', 9.5), await at('2027-05-05', 11.5));
+  await done;
+  await expect(column('2027-05-05').getByRole('button', { name: new RegExp(title) })).toContainText(
+    '11:00 – 12:30',
+  );
+  await page.getByRole('button', { name: 'Annuler' }).click();
+  await expect(column('2027-05-04').getByRole('button', { name: new RegExp(title) })).toContainText(
+    '9:00 – 10:30',
+  );
+
+  const edge = await column('2027-05-04').locator('[data-item]', { hasText: title }).boundingBox();
+  if (edge === null) throw new Error('événement absent');
+  done = saved();
+  await drag([edge.x + edge.width / 2, edge.y + edge.height - 3], await at('2027-05-04', 12));
+  await done;
+  await expect(chip).toContainText('9:00 – 12:00');
+  await chip.click();
+  const details = page.getByRole('dialog', { name: title });
+  await details.getByRole('button', { name: 'Supprimer' }).click();
+  await details.getByRole('button', { name: 'Oui, supprimer' }).click();
+  await expect(chip).toHaveCount(0);
+});
+
+test('alice colours her calendar from the sidebar', async ({ page }) => {
+  await login(page, ALICE);
+  await openCalendar(page, 'view=month&date=2027-05-04');
+  // Sous 1024 px, les agendas sont dans le tiroir du menu.
+  const narrow = (page.viewportSize()?.width ?? 0) < 1024;
+  const menu = page.getByRole('button', { name: 'Mois et agendas' });
+  const edit = page.getByRole('button', { name: /^Modifier l’agenda/ }).first();
+  if (narrow) await menu.click();
+  await expectUsableScreen(page);
+  await edit.click();
+  const dialog = page.getByRole('dialog', { name: "Modifier l'agenda" });
+  const violet = dialog.getByRole('radio', { name: 'Violet' });
+  const next = (await violet.isChecked()) ? 'Vert' : 'Violet';
+  await dialog.getByRole('radio', { name: next, exact: true }).check();
+  await expectUsableScreen(page);
+  await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  if (narrow) await menu.click();
+  await edit.click();
+  await expect(dialog.getByRole('radio', { name: next, exact: true })).toBeChecked();
 });

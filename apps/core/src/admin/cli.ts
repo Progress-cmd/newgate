@@ -11,6 +11,7 @@ import {
 } from '@newgate/module-drive';
 import { createIdentityModule } from '@newgate/module-identity';
 import {
+  createCalendarCollections,
   createJmapClient,
   createMailModule,
   createTokenIssuer,
@@ -154,6 +155,7 @@ async function changeMailAccount(
         privateKey: config.privateKey,
       }),
       jmap: createJmapClient({ baseUrl: config.jmapUrl }),
+      calendars: createCalendarCollections({ baseUrl: config.jmapUrl }),
       accountDomain: config.accountDomain,
       davUrl: config.davUrl,
     });

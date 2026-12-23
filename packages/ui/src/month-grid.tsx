@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { type DragEvent, type ReactNode, useState } from 'react';
 import { cx } from './class-names.ts';
 import { VisuallyHidden } from './visually-hidden.tsx';
 
@@ -10,6 +10,10 @@ export interface MonthGridDay {
   current?: boolean;
   /** Jour d'un autre mois, affiché en retrait. */
   outside?: boolean;
+  /** Clic sur la place libre de la case ; au clavier, la page offre l'équivalent. */
+  onPick?: () => void;
+  /** Dépôt d'un élément tiré d'une autre case. */
+  onDropItem?: (event: DragEvent<HTMLElement>) => void;
   children?: ReactNode;
 }
 
@@ -23,6 +27,7 @@ export interface MonthGridProps {
 
 /** Vue mois : un tableau de semaines, une colonne par jour, largeur fixe (rien ne déborde à 320 px). */
 export function MonthGrid({ caption, weekdays, weeks }: MonthGridProps) {
+  const [over, setOver] = useState<string | null>(null);
   return (
     <table className="w-full table-fixed border-collapse text-sm">
       <caption className="sr-only">{caption}</caption>
@@ -46,7 +51,24 @@ export function MonthGrid({ caption, weekdays, weeks }: MonthGridProps) {
                 className={cx(
                   'h-24 border border-border p-1 align-top',
                   day.outside === true && 'bg-surface text-muted',
+                  over === day.key && 'bg-tint',
                 )}
+                onClick={(event) => {
+                  if ((event.target as HTMLElement).closest('button') === null) day.onPick?.();
+                }}
+                onDragOver={(event) => {
+                  if (day.onDropItem === undefined) return;
+                  event.preventDefault();
+                  setOver(day.key);
+                }}
+                onDragLeave={() => {
+                  setOver((now) => (now === day.key ? null : now));
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  setOver(null);
+                  day.onDropItem?.(event);
+                }}
               >
                 <div className="flex flex-col gap-1">
                   {day.header}

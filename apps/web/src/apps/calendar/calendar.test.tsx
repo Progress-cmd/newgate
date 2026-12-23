@@ -1,14 +1,17 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type {
-  ApiClient,
-  CalendarEvent,
-  CalendarInfo,
-  ImportResult,
-  Occurrence,
+import {
+  type ApiClient,
+  ApiError,
+  type CalendarEvent,
+  type CalendarInfo,
+  type ImportResult,
+  type Occurrence,
 } from '../../lib/api.ts';
+import fr from '../../locales/fr.json';
 import { axeViolations, renderApp } from '../../test-support.tsx';
+import { Temporal } from './temporal.ts';
 
 const VIEWER_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -45,9 +48,12 @@ const DENTIST_EVENT: CalendarEvent = {
   location: 'Cabinet du Dr Martin',
   description: '<script>alert("x")</script><img src=x onerror=alert(1)>',
   recurring: false,
+  recurrence: null,
+  fixedDates: false,
 };
 
 function fakeCalendar(occurrences: Occurrence[] = [DENTIST], truncated = false) {
+  let refusal: Error | null = null;
   const events = new Map<string, CalendarEvent>([['ev1', DENTIST_EVENT]]);
   const api: Partial<ApiClient> = {
     listCalendars: vi.fn(() => Promise.resolve(CALENDARS)),
@@ -61,11 +67,16 @@ function fakeCalendar(occurrences: Occurrence[] = [DENTIST], truncated = false) 
           description: null,
           location: null,
           recurring: true,
+          fixedDates: true,
         },
       ),
     ),
+    createCalendar: vi.fn(() => Promise.resolve(CALENDARS[0] as CalendarInfo)),
+    updateCalendar: vi.fn(() => Promise.resolve(CALENDARS[0] as CalendarInfo)),
     createEvent: vi.fn(() => Promise.resolve(DENTIST_EVENT)),
-    updateEvent: vi.fn(() => Promise.resolve(DENTIST_EVENT)),
+    updateEvent: vi.fn(() =>
+      refusal === null ? Promise.resolve(DENTIST_EVENT) : Promise.reject(refusal),
+    ),
     deleteEvent: vi.fn(() => Promise.resolve()),
     importCalendar: vi.fn(() =>
       Promise.resolve<ImportResult>({
@@ -75,13 +86,16 @@ function fakeCalendar(occurrences: Occurrence[] = [DENTIST], truncated = false) 
       }),
     ),
   };
-  return api;
+  const refuse = (error: Error) => {
+    refusal = error;
+  };
+  return { api, refuse };
 }
 
 function openCalendar(path: string, occurrences?: Occurrence[], truncated?: boolean) {
-  const api = fakeCalendar(occurrences, truncated);
+  const { api, refuse } = fakeCalendar(occurrences, truncated);
   const view = renderApp({ path, api });
-  return { api, view };
+  return { api, view, refuse };
 }
 
 const period = () => screen.findByRole('heading', { level: 2 });
@@ -92,8 +106,11 @@ async function tabTo(user: UserEvent, name: string): Promise<void> {
   expect(document.activeElement).toBe(target);
 }
 
+const column = (day: string) => document.querySelector(`[data-column="${day}"]`) as Element;
+
 /** Case du jour en vue mois, trouvée par le nom complet de son bouton. */
-const dayCell = (name: string) => screen.getByRole('button', { name }).closest('td') as HTMLElement;
+const dayButton = (name: string) => within(screen.getByRole('main')).getByRole('button', { name });
+const dayCell = (name: string) => dayButton(name).closest('td') as HTMLElement;
 
 // Pages chargées à la demande, polyfill Temporal compris : à précharger hors de la fenêtre de findBy.
 beforeAll(async () => {
@@ -241,7 +258,11 @@ describe('calendar: views', () => {
   it('goes to the day view from a day of the month view', async () => {
     const user = userEvent.setup();
     openCalendar('/calendar?view=month&date=2026-12-08');
-    await user.click(await screen.findByRole('button', { name: 'jeudi 24 décembre 2026' }));
+    await user.click(
+      await within(await screen.findByRole('main')).findByRole('button', {
+        name: 'jeudi 24 décembre 2026',
+      }),
+    );
     expect((await period()).textContent).toBe('jeudi 24 décembre 2026');
   });
 
@@ -286,9 +307,9 @@ describe('calendar: events', () => {
     expect(dialog.querySelector('script, img')).toBeNull();
   });
 
-  it('keeps a recurring series read-only, with a message', async () => {
+  it('changes only the text of a series created elsewhere, and deletes it whole', async () => {
     const user = userEvent.setup();
-    openCalendar('/calendar?view=week&date=2026-12-08', [
+    const { api } = openCalendar('/calendar?view=week&date=2026-12-08', [
       occurrence({
         eventId: 'ev2',
         title: 'Réunion hebdo',
@@ -298,10 +319,21 @@ describe('calendar: events', () => {
       }),
     ]);
     await user.click(await screen.findByRole('button', { name: /Réunion hebdo/ }));
-    const dialog = await screen.findByRole('dialog', { name: 'Réunion hebdo' });
-    expect(await within(dialog).findByText(/fait partie d'une série/)).toBeTruthy();
-    expect(within(dialog).queryByRole('button', { name: 'Modifier' })).toBeNull();
-    expect(within(dialog).queryByRole('button', { name: 'Supprimer' })).toBeNull();
+    let dialog = await screen.findByRole('dialog', { name: 'Réunion hebdo' });
+    expect(await within(dialog).findByText(fr.calendar.details.series)).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Supprimer la série' }));
+    expect(within(dialog).getByText(/toute la série « Réunion hebdo »/)).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Annuler' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Modifier la série' }));
+    dialog = await screen.findByRole('dialog', { name: "Modifier l'événement" });
+    expect(within(dialog).getByText(fr.calendar.form.fixedDates)).toBeTruthy();
+    expect(within(dialog).queryByRole('group', { name: 'Début' })).toBeNull();
+    expect(within(dialog).queryByLabelText('Répétition')).toBeNull();
+    await user.type(within(dialog).getByLabelText('Lieu'), 'Salle 2');
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => {
+      expect(api.updateEvent).toHaveBeenCalledWith('ev2', { location: 'Salle 2' });
+    });
   });
 
   it('creates an event in the time zone of the browser', async () => {
@@ -441,6 +473,296 @@ describe('calendar: events', () => {
     // Le focus revient sur la période, pas sur la pastille disparue.
     expect(document.activeElement).toBe(screen.getByRole('heading', { level: 2 }));
     expect(await screen.findByText('Événement supprimé.')).toBeTruthy();
+  });
+});
+
+describe('calendar: recurrence form', () => {
+  const openForm = async (user: UserEvent) => {
+    const { api } = openCalendar('/calendar?view=week&date=2026-12-08');
+    await user.click(await screen.findByRole('button', { name: 'Nouvel événement' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Nouvel événement' });
+    await user.type(within(dialog).getByLabelText('Titre'), 'Yoga');
+    fireEvent.change(within(dialog).getByLabelText('Répétition'), { target: { value: 'weekly' } });
+    return { api, dialog };
+  };
+
+  it('repeats an event until a day, that day included', async () => {
+    const user = userEvent.setup();
+    const { api, dialog } = await openForm(user);
+    const until = within(dialog).getByLabelText('Jusqu’au');
+    fireEvent.change(until, { target: { value: '2026-12-07' } });
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }));
+    expect(await within(dialog).findByText(fr.calendar.form.untilBeforeStart)).toBeTruthy();
+    expect(api.createEvent).not.toHaveBeenCalled();
+    fireEvent.change(until, { target: { value: '2027-01-26' } });
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => {
+      expect(api.createEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ recurrence: { frequency: 'weekly', until: '2027-01-26' } }),
+      );
+    });
+  });
+
+  it('repeats without an end', async () => {
+    const user = userEvent.setup();
+    const { api, dialog } = await openForm(user);
+    expect(await axeViolations()).toEqual([]);
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => {
+      expect(api.createEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ recurrence: { frequency: 'weekly', until: null } }),
+      );
+    });
+  });
+});
+
+describe('calendar: calendars', () => {
+  it('hides a calendar, and puts a new event in one that shows', async () => {
+    const user = userEvent.setup();
+    const { api } = openCalendar('/calendar?view=week&date=2026-12-08');
+    await screen.findByRole('button', { name: /Dentiste/ });
+    await user.click(screen.getByRole('checkbox', { name: 'Personnel' }));
+    expect(screen.queryByRole('button', { name: /Dentiste/ })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Nouvel événement' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Nouvel événement' });
+    await user.type(within(dialog).getByLabelText('Titre'), 'Point');
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => {
+      expect(api.createEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ calendarId: 'cal-b' }),
+      );
+    });
+  });
+
+  it('creates a calendar, and changes only the colour of another', async () => {
+    const user = userEvent.setup();
+    const { api } = openCalendar('/calendar?view=week&date=2026-12-08');
+    await user.click(await screen.findByRole('button', { name: 'Nouvel agenda' }));
+    let dialog = await screen.findByRole('dialog', { name: 'Nouvel agenda' });
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }));
+    expect(document.activeElement).toBe(within(dialog).getByLabelText('Nom'));
+    await user.type(within(dialog).getByLabelText('Nom'), ' Club ');
+    expect(await axeViolations()).toEqual([]);
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => {
+      expect(api.createCalendar).toHaveBeenCalledWith({ name: 'Club', color: '#1f5fbf' });
+    });
+    await user.click(screen.getByRole('button', { name: 'Modifier l’agenda « Travail »' }));
+    dialog = await screen.findByRole('dialog', { name: "Modifier l'agenda" });
+    await user.click(within(dialog).getByRole('radio', { name: 'Vert' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => {
+      expect(api.updateCalendar).toHaveBeenCalledWith('cal-b', { color: '#2e7d32' });
+    });
+  });
+});
+
+describe('calendar: mouse', () => {
+  /** Une journée de 1440 px de haut (une minute par pixel), des colonnes de 100 px. */
+  const layOut = () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const columns = [...document.querySelectorAll('[data-column]')];
+      const at = columns.indexOf(this);
+      return at === -1 ? new DOMRect() : new DOMRect(at * 100, 0, 100, 1440);
+    });
+  };
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  const drag = (from: Element, start: [number, number], end: [number, number]) => {
+    const at = ([clientX, clientY]: [number, number]) => ({
+      clientX,
+      clientY,
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.pointerDown(from, at(start));
+    fireEvent.pointerMove(from, at(end));
+    fireEvent.pointerUp(from, at(end));
+    fireEvent.click(from, at(end));
+  };
+
+  it('creates an event on the slot that was clicked or drawn', async () => {
+    const user = userEvent.setup();
+    openCalendar('/calendar?view=week&date=2026-12-08');
+    await screen.findByRole('button', { name: /Dentiste/ });
+    layOut();
+    // Mercredi 9, de 14 h à 15 h 30.
+    drag(column('2026-12-09'), [250, 14 * 60], [250, 15 * 60 + 28]);
+    let dialog = await screen.findByRole('dialog', { name: 'Nouvel événement' });
+    const value = (group: string, label: string) =>
+      within(within(dialog).getByRole('group', { name: group })).getByLabelText<HTMLInputElement>(
+        label,
+      ).value;
+    expect([value('Début', 'Date'), value('Début', 'Heure'), value('Fin', 'Heure')]).toEqual([
+      '2026-12-09',
+      '14:00',
+      '15:30',
+    ]);
+    await user.click(within(dialog).getByRole('button', { name: 'Annuler' }));
+    fireEvent.click(column('2026-12-10'), { clientX: 350, clientY: 8 * 60 + 40 });
+    dialog = await screen.findByRole('dialog', { name: 'Nouvel événement' });
+    expect([value('Début', 'Date'), value('Début', 'Heure'), value('Fin', 'Heure')]).toEqual([
+      '2026-12-10',
+      '08:30',
+      '09:30',
+    ]);
+  });
+
+  it('moves an event in its own time zone, without opening it, then undoes it', async () => {
+    const user = userEvent.setup();
+    const { api } = openCalendar('/calendar?view=week&date=2026-12-08', [
+      { ...DENTIST, timeZone: 'America/New_York' },
+    ]);
+    const chip = await screen.findByRole('button', { name: /Dentiste/ });
+    layOut();
+    drag(chip, [150, 10 * 60 + 10], [250, 12 * 60 + 10]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // La pastille est déjà à sa nouvelle place.
+    expect(screen.getByRole('button', { name: /Dentiste/ }).textContent).toContain('12:00');
+    const zoned = (local: string) =>
+      Temporal.PlainDateTime.from(local)
+        .toZonedDateTime(VIEWER_TZ)
+        .withTimeZone('America/New_York')
+        .toPlainDateTime()
+        .toString({ smallestUnit: 'second' });
+    await waitFor(() => {
+      expect(api.updateEvent).toHaveBeenCalledWith('ev1', {
+        start: zoned('2026-12-09T12:00'),
+        end: zoned('2026-12-09T13:00'),
+      });
+    });
+    await user.click(await screen.findByRole('button', { name: fr.common.undo.action }));
+    await waitFor(() => {
+      expect(api.updateEvent).toHaveBeenLastCalledWith('ev1', {
+        start: zoned('2026-12-08T10:00'),
+        end: zoned('2026-12-08T11:00'),
+      });
+    });
+  });
+
+  it('stretches an event by its lower edge, and drops the gesture on Escape', async () => {
+    const { api } = openCalendar('/calendar?view=week&date=2026-12-08');
+    const chip = await screen.findByRole('button', { name: /Dentiste/ });
+    layOut();
+    const edge = () => document.querySelector('[data-resize]') as Element;
+    fireEvent.pointerDown(edge(), { clientX: 150, clientY: 660, button: 0, pointerType: 'mouse' });
+    fireEvent.pointerMove(edge(), { clientX: 150, clientY: 720, pointerType: 'mouse' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    fireEvent.pointerUp(edge(), { clientX: 150, clientY: 720, pointerType: 'mouse' });
+    expect(api.updateEvent).not.toHaveBeenCalled();
+    drag(edge(), [150, 660], [150, 720]);
+    await waitFor(() => {
+      expect(api.updateEvent).toHaveBeenCalledTimes(1);
+    });
+    expect(chip).toBeTruthy();
+  });
+
+  it('puts the event back and says why when the server refuses', async () => {
+    const { refuse } = openCalendar('/calendar?view=week&date=2026-12-08');
+    refuse(new ApiError(503, '/problems/unavailable'));
+    const chip = await screen.findByRole('button', { name: /Dentiste/ });
+    layOut();
+    drag(chip, [150, 610], [150, 730]);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Dentiste/ }).textContent).toContain('10:00');
+  });
+
+  it('never moves a series, nor anything by touch', async () => {
+    const { api } = openCalendar('/calendar?view=week&date=2026-12-08', [
+      { ...DENTIST, recurring: true },
+      occurrence({ title: 'Libre', start: '2026-12-10T10:00:00', end: '2026-12-10T11:00:00' }),
+    ]);
+    const series = await screen.findByRole('button', { name: /Dentiste/ });
+    layOut();
+    drag(series, [150, 610], [150, 730]);
+    const free = screen.getByRole('button', { name: /Libre/ });
+    fireEvent.pointerDown(free, { clientX: 350, clientY: 610, button: 0, pointerType: 'touch' });
+    fireEvent.pointerMove(free, { clientX: 350, clientY: 730, pointerType: 'touch' });
+    fireEvent.pointerUp(free, { clientX: 350, clientY: 730, pointerType: 'touch' });
+    expect(api.updateEvent).not.toHaveBeenCalled();
+  });
+
+  it('moves an event to another day of the month, by the day it was taken from', async () => {
+    const { api } = openCalendar('/calendar?view=month&date=2026-12-08', [
+      occurrence({
+        eventId: 'ev3',
+        title: 'Salon',
+        start: '2026-12-08',
+        end: '2026-12-11',
+        allDay: true,
+        timeZone: null,
+      }),
+    ]);
+    const chips = await screen.findAllByRole('button', { name: /Salon/ });
+    const data = new Map<string, string>();
+    const dataTransfer = {
+      setData: (type: string, value: string) => data.set(type, value),
+      getData: (type: string) => data.get(type) ?? '',
+    };
+    fireEvent.dragStart(chips[1] as Element, { dataTransfer });
+    fireEvent.drop(dayCell('mercredi 16 décembre 2026'), { dataTransfer });
+    await waitFor(() => {
+      expect(api.updateEvent).toHaveBeenCalledWith('ev3', {
+        start: '2026-12-15',
+        end: '2026-12-18',
+      });
+    });
+  });
+});
+
+describe('calendar: list and time line', () => {
+  it('walks the small month with the arrows, from a single tab stop', async () => {
+    const user = userEvent.setup();
+    openCalendar('/calendar?view=day&date=2026-12-30');
+    const mini = within(await screen.findByRole('group', { name: 'Aller à un jour' }));
+    const stops = () =>
+      mini.getAllByRole('button').filter((b) => b.tabIndex === 0 && b.closest('td'));
+    expect(stops()).toHaveLength(1);
+    stops()[0]?.focus();
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('mercredi 6 janvier 2027');
+    expect(stops()).toHaveLength(1);
+    await user.keyboard('{ArrowLeft}{Enter}');
+    expect((await period()).textContent).toBe('mardi 5 janvier 2027');
+  });
+
+  it('lists the coming events once each, under their first day', async () => {
+    openCalendar('/calendar?view=list&date=2026-12-08', [
+      DENTIST,
+      occurrence({
+        title: 'Salon',
+        start: '2026-12-09',
+        end: '2026-12-12',
+        allDay: true,
+        timeZone: null,
+      }),
+    ]);
+    expect(await screen.findAllByRole('heading', { level: 3 })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /Salon/ })).toHaveLength(1);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it('goes to a day from the small month, in the same view', async () => {
+    const user = userEvent.setup();
+    openCalendar('/calendar?view=day&date=2026-12-08');
+    const mini = within(await screen.findByRole('group', { name: 'Aller à un jour' }));
+    await user.click(mini.getByRole('button', { name: 'Mois suivant' }));
+    await user.click(mini.getByRole('button', { name: 'mardi 5 janvier 2027' }));
+    expect((await period()).textContent).toBe('mardi 5 janvier 2027');
+    expect(screen.getByRole('button', { name: 'Jour' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('draws the current time on today only', async () => {
+    openCalendar('/calendar?view=week');
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-now]')).toHaveLength(1);
+    });
+    expect(document.querySelector('[data-now]')?.closest('[data-column]')).toBe(
+      column(Temporal.Now.plainDateISO().toString()),
+    );
   });
 });
 

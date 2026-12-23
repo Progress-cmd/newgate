@@ -3,7 +3,6 @@ import {
   EndBeforeStartError,
   eventInput,
   eventPatch,
-  isRecurring,
   ReadOnlyRecurrenceError,
   toEventView,
   toJsEvent,
@@ -226,13 +225,59 @@ describe('event patch', () => {
     expect(() => eventPatch(js, { end: '2027-03-28T09:00' })).toThrow(EndBeforeStartError);
   });
 
-  it('refuses any change to a series or to one of its instances', () => {
-    const series = stored({ ...js, recurrenceRule: { frequency: 'weekly' } });
-    expect(isRecurring(series)).toBe(true);
-    expect(() => eventPatch(series, { title: 'x' })).toThrow(ReadOnlyRecurrenceError);
+  const weekly = stored({
+    ...js,
+    recurrenceRule: {
+      '@type': 'RecurrenceRule',
+      frequency: 'weekly',
+      until: '2027-06-30T23:59:59',
+    },
+  });
+
+  it('writes, changes and removes a simple recurrence', () => {
+    expect(eventPatch(js, { recurrence: { frequency: 'daily', until: null } })).toEqual({
+      recurrenceRule: { '@type': 'RecurrenceRule', frequency: 'daily' },
+    });
+    expect(
+      eventPatch(weekly, { recurrence: { frequency: 'weekly', until: '2027-06-30' } }),
+    ).toEqual({});
+    expect(eventPatch(weekly, { recurrence: null })).toEqual({ recurrenceRule: null });
+    expect(() =>
+      eventPatch(js, { recurrence: { frequency: 'daily', until: '2027-03-27' } }),
+    ).toThrow(EndBeforeStartError);
+  });
+
+  it('moves a whole simple series, and keeps its last day in the shape of its dates', () => {
+    expect(
+      eventPatch(weekly, { allDay: true, start: '2027-03-28', end: '2027-03-29' }),
+    ).toMatchObject({ showWithoutTime: true, recurrenceRule: { until: '2027-06-30T00:00:00' } });
+    expect(() =>
+      eventPatch(weekly, { start: '2027-07-01T10:00', end: '2027-07-01T11:00' }),
+    ).toThrow(EndBeforeStartError);
+  });
+
+  it('changes the text of a series written elsewhere, never its dates', () => {
+    const series = [
+      stored({ ...js, recurrenceRule: { frequency: 'weekly', byDay: [{ day: 'mo' }] } }),
+      stored({ ...js, recurrenceRule: { frequency: 'weekly', interval: 2 } }),
+      stored({ ...js, recurrenceRule: { frequency: 'weekly', count: 3 } }),
+      stored({ ...weekly, recurrenceOverrides: { '2027-04-04T10:00:00': { excluded: true } } }),
+      // Fin le 30 juin à 8 h : l'occurrence de 10 h ce jour-là n'a pas lieu.
+      stored({ ...js, recurrenceRule: { frequency: 'weekly', until: '2027-06-30T08:00:00' } }),
+    ];
+    for (const one of series) {
+      expect(toEventView(one).fixedDates).toBe(true);
+      expect(eventPatch(one, { title: 'x' })).toEqual({ title: 'x' });
+      expect(eventPatch(one, { start: js.start })).toEqual({});
+      expect(() => eventPatch(one, { start: '2027-03-28T09:00' })).toThrow(ReadOnlyRecurrenceError);
+      expect(() => eventPatch(one, { recurrence: { frequency: 'yearly', until: null } })).toThrow(
+        ReadOnlyRecurrenceError,
+      );
+    }
+  });
+
+  it('refuses any change to one instance of a series', () => {
     const instance = stored({ ...js, baseEventId: 'e', recurrenceId: '2027-03-28T10:00:00' });
     expect(() => eventPatch(instance, { title: 'x' })).toThrow(ReadOnlyRecurrenceError);
-    const overridden = stored({ ...js, recurrenceOverrides: { '2027-03-28T10:00:00': {} } });
-    expect(isRecurring(overridden)).toBe(true);
   });
 });

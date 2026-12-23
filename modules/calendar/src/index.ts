@@ -3,12 +3,15 @@
 export {
   type CalendarApi,
   CALENDAR_MODULE,
+  type CalendarInput,
   type CalendarView,
   createCalendarModule,
   InvalidWindowError,
+  MAX_CALENDARS,
   MAX_OCCURRENCES,
   MAX_WINDOW_DAYS,
   type OccurrenceQuery,
+  TooManyCalendarsError,
 } from './application/calendar.ts';
 export {
   EndBeforeStartError,
@@ -18,6 +21,7 @@ export {
   type EventInput,
   type EventView,
   type Occurrence,
+  type Recurrence,
   ReadOnlyRecurrenceError,
 } from './domain/event.ts';
 export { InvalidTimeZoneError, NonexistentLocalTimeError } from './domain/time.ts';

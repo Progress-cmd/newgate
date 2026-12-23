@@ -72,3 +72,11 @@ export class MailNotAvailableError extends Error {
     this.name = 'MailNotAvailableError';
   }
 }
+
+/** Un autre agenda du compte a déjà ce nom et cette couleur : rien ne les distinguerait (D-103). */
+export class DuplicateCalendarError extends Error {
+  constructor() {
+    super('Un autre agenda a déjà ce nom et cette couleur');
+    this.name = 'DuplicateCalendarError';
+  }
+}

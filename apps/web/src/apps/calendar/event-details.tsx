@@ -4,8 +4,9 @@ import { useTranslation } from 'react-i18next';
 import type { CalendarEvent, Occurrence } from '../../lib/api.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
-import { whenLabel } from './dates.ts';
+import { fullDate, whenLabel } from './dates.ts';
 import { useEvent, useRefreshCalendar } from './queries.ts';
+import { Temporal } from './temporal.ts';
 
 /** Détail d'une occurrence : texte seulement (titre, lieu, description), jamais de balisage. */
 export function EventDetails({
@@ -96,11 +97,32 @@ export function EventDetails({
         </dl>
         {event.isPending && <Spinner label={t('app.loading')} />}
         {event.isError && <Alert tone="error">{problemMessage(t, event.error)}</Alert>}
-        {occurrence.recurring && <Alert tone="info">{t('calendar.details.series')}</Alert>}
+        {data?.recurring === true && (
+          <Alert tone="info">
+            {data.recurrence === null
+              ? t('calendar.details.series')
+              : `${t(`calendar.repeat.${data.recurrence.frequency}`)}${
+                  data.recurrence.until === null
+                    ? ''
+                    : t('calendar.details.until', {
+                        date: fullDate(i18n.language).format(
+                          Temporal.PlainDate.from(data.recurrence.until),
+                        ),
+                      })
+                }.`}
+          </Alert>
+        )}
         {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
         {confirming ? (
           <div className="flex flex-col gap-3">
-            <p>{t('calendar.details.confirmDelete', { title: occurrence.title })}</p>
+            <p>
+              {t(
+                data?.recurring === true
+                  ? 'calendar.details.confirmDeleteSeries'
+                  : 'calendar.details.confirmDelete',
+                { title: occurrence.title },
+              )}
+            </p>
             <div className="flex flex-wrap justify-end gap-2">
               <Button
                 variant="secondary"
@@ -122,7 +144,7 @@ export function EventDetails({
           </div>
         ) : (
           <div className="flex flex-wrap justify-end gap-2">
-            {!occurrence.recurring && data !== undefined && (
+            {data !== undefined && (
               <>
                 <Button
                   ref={deleteButton}
@@ -131,7 +153,7 @@ export function EventDetails({
                     toggle(true);
                   }}
                 >
-                  {t('calendar.details.delete')}
+                  {t(data.recurring ? 'calendar.details.deleteSeries' : 'calendar.details.delete')}
                 </Button>
                 <Button
                   variant="secondary"
@@ -139,7 +161,7 @@ export function EventDetails({
                     onEdit(data);
                   }}
                 >
-                  {t('calendar.details.edit')}
+                  {t(data.recurring ? 'calendar.details.editSeries' : 'calendar.details.edit')}
                 </Button>
               </>
             )}

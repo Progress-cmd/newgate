@@ -58,7 +58,7 @@ Fichiers : `modules/email/src/{application/email.ts,domain/views.ts,domain/error
 - Créer en cliquant ou en tirant sur un créneau ; déplacer et étirer à la souris, avec annulation ; le formulaire reste l'équivalent au clavier.
 - Vue « Liste » des événements à venir ; heure actuelle tracée dans les vues semaine et jour.
 - Répétition : tous les jours, toutes les semaines, tous les mois, tous les ans, avec une fin ; modifier ou supprimer toute la série. Une seule occurrence : après, avec sa propre décision.
-- [ ] Tests (changement d'heure, journée entière, série), parcours, relecture, PR G.
+- [x] Tests (changement d'heure, journée entière, série), parcours, relecture, PR G.
 
 ## PR H : Contacts
 

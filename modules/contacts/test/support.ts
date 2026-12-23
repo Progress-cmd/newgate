@@ -2,6 +2,7 @@
 // confiance à la clé du module mail (D-67, D-69).
 import { readFileSync } from 'node:fs';
 import {
+  createCalendarCollections,
   createJmapClient,
   createMailModule,
   createTokenIssuer,
@@ -48,6 +49,7 @@ export async function startContactsFixture(): Promise<ContactsFixture> {
     db: mdb.open('mail'),
     tokens,
     jmap: createJmapClient({ baseUrl: stalwart.baseUrl }),
+    calendars: createCalendarCollections({ baseUrl: stalwart.baseUrl }),
     accountDomain: stalwart.technicalDomain,
     davUrl: 'https://dav.example.test',
   });

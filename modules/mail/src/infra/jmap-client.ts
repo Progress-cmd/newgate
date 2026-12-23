@@ -62,7 +62,7 @@ export function internalUrl(url: string, baseUrl: string): string {
 }
 
 /** Lit un flux en entier, en refusant au-delà de `max` octets. */
-async function readLimited(
+export async function readLimited(
   body: ReadableStream<Uint8Array>,
   max: number,
   tooLarge: () => Error,

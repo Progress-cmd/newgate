@@ -93,7 +93,7 @@
     "end-before-start": "The end must be after the start.",
     "nonexistent-local-time": "This time does not exist on that day (daylight saving time change). Choose another time.",
     "invalid-time-zone": "This time zone is not recognized.",
-    "read-only-recurrence": "This event is part of a series: change it from your phone or Thunderbird.",
+    "read-only-recurrence": "Change the dates of this series in the app that created it, or from your phone.",
     "invalid-window": "This period is too long to be shown.",
     "import-too-large": "This file is too large (10 MB and 5,000 items at most).",
     "malformed-file": "This file is unreadable or damaged: nothing was imported.",
@@ -118,7 +118,9 @@
     "mailbox-protected": "Mail needs this folder: it can be neither renamed nor deleted.",
     "mailbox-name-taken": "A folder already has this name.",
     "mailbox-not-empty": "This folder still holds messages or folders. Move them elsewhere, then delete it.",
-    "mailbox-limit-reached": "You have reached the maximum number of folders. Delete one to create another."
+    "mailbox-limit-reached": "You have reached the maximum number of folders. Delete one to create another.",
+    "too-many-calendars": "You already have 50 calendars, the maximum.",
+    "duplicate-calendar": "Another calendar already has this name and colour. Change one of them."
   },
   "common": {
     "selection": {
@@ -509,7 +511,8 @@
       "label": "View",
       "month": "Month",
       "week": "Week",
-      "day": "Day"
+      "day": "Day",
+      "list": "List"
     },
     "newEvent": "New event",
     "allDay": "All day",
@@ -520,14 +523,18 @@
       "when": "When",
       "where": "Location",
       "description": "Description",
-      "series": "This event is part of a series: change it from your phone or Thunderbird.",
+      "series": "This event is part of a series created in another app.",
       "edit": "Edit",
       "delete": "Delete",
       "confirmDelete": "Delete “{{title}}”?",
       "confirm": "Yes, delete",
       "cancel": "Cancel",
       "close": "Close",
-      "calendar": "Calendar"
+      "calendar": "Calendar",
+      "until": ", until {{date}}",
+      "editSeries": "Edit series",
+      "deleteSeries": "Delete series",
+      "confirmDeleteSeries": "Delete the whole series “{{title}}”, including past dates?"
     },
     "form": {
       "createTitle": "New event",
@@ -546,7 +553,14 @@
       "save": "Save",
       "cancel": "Cancel",
       "titleRequired": "Required.",
-      "titleMissing": "Enter a title."
+      "titleMissing": "Enter a title.",
+      "repeat": "Repeat",
+      "until": "Until",
+      "untilHelp": "Including this day. Empty: no end.",
+      "untilBeforeStart": "The repetition must end after the start.",
+      "shortMonths": "Months without this day are skipped.",
+      "wholeSeries": "The whole series changes, including past dates.",
+      "fixedDates": "Only the title, location and description can be changed here, for the whole series. Change its dates in the app that created it."
     },
     "import": {
       "open": "Import",
@@ -576,6 +590,41 @@
     "announce": {
       "saved": "Event saved.",
       "deleted": "Event deleted."
+    },
+    "sidebar": "Month and calendars",
+    "moved": "“{{title}}”: {{when}}.",
+    "mini": {
+      "label": "Go to a day",
+      "previous": "Previous month",
+      "next": "Next month"
+    },
+    "calendars": {
+      "title": "Calendars",
+      "create": "New calendar",
+      "edit": "Edit calendar “{{name}}”",
+      "editTitle": "Edit calendar",
+      "name": "Name",
+      "nameMissing": "Enter a name.",
+      "color": "Colour",
+      "otherColor": "The current colour was chosen in another app.",
+      "saved": "Calendar saved.",
+      "colors": {
+        "blue": "Blue",
+        "teal": "Teal",
+        "green": "Green",
+        "ochre": "Ochre",
+        "red": "Red",
+        "pink": "Pink",
+        "violet": "Violet",
+        "grey": "Grey"
+      }
+    },
+    "repeat": {
+      "never": "Never",
+      "daily": "Every day",
+      "weekly": "Every week",
+      "monthly": "Every month",
+      "yearly": "Every year"
     }
   },
   "sync": {

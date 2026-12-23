@@ -9,9 +9,11 @@ import {
   minutesIn,
   spanOf,
   timeOfDay,
+  timesOf,
 } from './dates.ts';
 import { EventChip } from './event-chip.tsx';
-import type { ViewProps } from './month-view.tsx';
+import { isMovable, type ViewProps } from './month-view.tsx';
+import { Temporal } from './temporal.ts';
 
 /** Début de journée montré à l'ouverture des vues semaine et jour. */
 const SCROLL_TO_MINUTE = 7 * 60;
@@ -24,7 +26,10 @@ export function TimeView({
   calendarOf,
   onOpen,
   onDay,
-}: ViewProps) {
+  onCreate,
+  onMove,
+  nowMinute,
+}: ViewProps & { nowMinute: number }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const dates = fullDate(locale);
@@ -70,6 +75,11 @@ export function TimeView({
         .map(({ occurrence, span }) => ({
           key: occurrence.occurrenceId,
           ...minutesIn(span, day),
+          // Un événement qui passe minuit n'a qu'un morceau ici : il se change par le formulaire.
+          movable:
+            isMovable(occurrence) &&
+            span.start.toPlainDate().equals(day) &&
+            Temporal.PlainDateTime.compare(span.end, day.add({ days: 1 }).toPlainDateTime()) <= 0,
           children: (
             <EventChip
               color={calendarOf(occurrence.calendarId).color}
@@ -95,6 +105,23 @@ export function TimeView({
       hours={hourLabels(locale)}
       columns={columns}
       scrollToMinute={SCROLL_TO_MINUTE}
+      nowMinute={nowMinute}
+      gestures={{
+        onCreate: (day, start, end) => {
+          onCreate(Temporal.PlainDate.from(day), { start, end });
+        },
+        onChange: (key, day, start, end) => {
+          const moved = occurrences.find((o) => o.occurrenceId === key);
+          if (moved === undefined) return;
+          const times = timesOf(day, start, end);
+          if (times.start !== moved.start || times.end !== moved.end) onMove(moved, times);
+        },
+        rangeLabel: (start, end) => {
+          const midnight = Temporal.PlainDate.from('2000-01-03').toPlainDateTime();
+          const at = (minutes: number) => time.format(midnight.add({ minutes }));
+          return `${at(start)} – ${at(end)}`;
+        },
+      }}
     />
   );
 }

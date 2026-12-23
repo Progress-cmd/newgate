@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useId, useRef } from 'react';
 import { cx } from './class-names.ts';
+import { type GridGestures, useGridGestures } from './use-grid-gestures.ts';
 
 const DAY_MINUTES = 24 * 60;
 /** Hauteur minimale d'un élément, en minutes : 30 min font 24 px, une cible tactile (WCAG 2.5.8). */
@@ -10,6 +11,8 @@ export interface TimeGridItem {
   /** Minutes depuis minuit, de 0 à 1440, dans le fuseau de l'affichage. */
   startMinute: number;
   endMinute: number;
+  /** Se déplace et s'étire à la souris. */
+  movable?: boolean;
   children: ReactNode;
 }
 
@@ -33,6 +36,10 @@ export interface TimeGridProps {
   columns: readonly TimeGridColumn[];
   /** Défilement initial (le début de journée plutôt que minuit). */
   scrollToMinute?: number;
+  /** Heure actuelle, en minutes, tracée dans la colonne du jour. */
+  nowMinute?: number;
+  /** Créer, déplacer et étirer à la souris ; absent, la grille ne fait que montrer. */
+  gestures?: GridGestures;
 }
 
 export interface Lane {
@@ -83,7 +90,11 @@ export function TimeGrid({
   hours,
   columns,
   scrollToMinute,
+  nowMinute,
+  gestures,
 }: TimeGridProps) {
+  const area = useRef<HTMLDivElement>(null);
+  const drag = useGridGestures(area, gestures);
   const scroller = useRef<HTMLDivElement>(null);
   const baseId = useId();
   const headerId = (key: string) => `${baseId}-${key}`;
@@ -130,7 +141,12 @@ export function TimeGrid({
         tabIndex={0}
         className="max-h-[65vh] overflow-y-auto"
       >
-        <div className={cx(COLUMNS, 'relative h-[72rem]')} style={days}>
+        <div
+          ref={area}
+          className={cx(COLUMNS, 'relative h-[72rem]', drag.slot !== null && 'select-none')}
+          style={days}
+          {...drag.area}
+        >
           <div className="flex flex-col">
             {hours.map((hour) => (
               <div key={hour} className="h-12 shrink-0 px-1 text-end text-xs text-muted">
@@ -141,11 +157,21 @@ export function TimeGrid({
           {columns.map((column) => {
             const lanes = layoutLanes(column.items);
             return (
+              // Au clavier, la même chose se fait par le formulaire de la page.
+              // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
               <div
                 key={column.key}
                 role="group"
                 aria-labelledby={headerId(column.key)}
+                data-column={column.key}
                 className="relative min-w-0 border-s border-border"
+                onPointerDown={(event) => {
+                  drag.begin(event, 'create', column.key, null);
+                }}
+                onClick={(event) => {
+                  if ((event.target as HTMLElement).closest('[data-item]') !== null) return;
+                  drag.pick(column.key, event.clientY);
+                }}
               >
                 {hours.map((hour) => (
                   <div key={hour} aria-hidden="true" className="h-12 border-t border-border" />
@@ -158,18 +184,57 @@ export function TimeGrid({
                     <div
                       key={item.key}
                       // Pas d'overflow-hidden : le contour de focus du bouton déborde.
-                      className="absolute p-px"
+                      data-item=""
+                      className={cx(
+                        'absolute p-px',
+                        drag.slot?.itemKey === item.key && 'opacity-40',
+                      )}
                       style={{
                         top: percent(start),
                         height: percent(end - start),
                         left: `${String((lane.lane / lane.lanes) * 100)}%`,
                         width: `${String(100 / lane.lanes)}%`,
                       }}
+                      onPointerDown={(event) => {
+                        if (item.movable === true) drag.begin(event, 'move', column.key, item);
+                        else event.stopPropagation();
+                      }}
                     >
                       {item.children}
+                      {item.movable === true && gestures !== undefined && (
+                        <div
+                          aria-hidden="true"
+                          data-resize=""
+                          className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize pointer-coarse:hidden"
+                          onPointerDown={(event) => {
+                            drag.begin(event, 'resize', column.key, item);
+                          }}
+                        />
+                      )}
                     </div>
                   );
                 })}
+                {column.current === true && nowMinute !== undefined && (
+                  <div
+                    aria-hidden="true"
+                    data-now=""
+                    className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-danger"
+                    style={{ top: percent(nowMinute) }}
+                  />
+                )}
+                {drag.slot?.columnKey === column.key && (
+                  <div
+                    aria-hidden="true"
+                    data-slot=""
+                    className="pointer-events-none absolute inset-x-0 z-20 overflow-hidden rounded-sm border-2 border-accent bg-tint px-1 text-xs font-medium text-accent"
+                    style={{
+                      top: percent(drag.slot.start),
+                      height: percent(drag.slot.end - drag.slot.start),
+                    }}
+                  >
+                    {gestures?.rangeLabel(drag.slot.start, drag.slot.end)}
+                  </div>
+                )}
               </div>
             );
           })}

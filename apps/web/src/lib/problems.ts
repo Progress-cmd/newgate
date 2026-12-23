@@ -35,6 +35,8 @@ const KNOWN = [
   'nonexistent-local-time',
   'invalid-time-zone',
   'read-only-recurrence',
+  'too-many-calendars',
+  'duplicate-calendar',
   'invalid-window',
   'import-too-large',
   'malformed-file',

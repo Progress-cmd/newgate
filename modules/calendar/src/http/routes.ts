@@ -6,6 +6,7 @@ import {
   AccountConflictError,
   AccountDisabledError,
   BlobTooLargeError,
+  DuplicateCalendarError,
   type MailContext,
   NotFoundError,
   StalwartResponseTooLargeError,
@@ -22,7 +23,11 @@ import {
 import type { FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z, ZodError } from 'zod';
-import { type CalendarApi, InvalidWindowError } from '../application/calendar.ts';
+import {
+  type CalendarApi,
+  InvalidWindowError,
+  TooManyCalendarsError,
+} from '../application/calendar.ts';
 import {
   IMPORT_MAX_BYTES,
   ImportTooLargeError,
@@ -32,6 +37,7 @@ import {
   EndBeforeStartError,
   eventChanges,
   eventInput,
+  FREQUENCIES,
   ReadOnlyRecurrenceError,
 } from '../domain/event.ts';
 import { InvalidTimeZoneError, NonexistentLocalTimeError } from '../domain/time.ts';
@@ -46,7 +52,13 @@ function toProblem(error: unknown): unknown {
     new ProblemError({ status, slug, title });
   if (error instanceof NotFoundError) return problem(404, 'not-found', 'Ressource introuvable');
   if (error instanceof ReadOnlyRecurrenceError) {
-    return problem(409, 'read-only-recurrence', 'Série récurrente en lecture seule');
+    return problem(409, 'read-only-recurrence', 'Dates de la série en lecture seule');
+  }
+  if (error instanceof DuplicateCalendarError) {
+    return problem(409, 'duplicate-calendar', 'Agenda déjà présent');
+  }
+  if (error instanceof TooManyCalendarsError) {
+    return problem(409, 'too-many-calendars', 'Trop d’agendas');
   }
   if (error instanceof NonexistentLocalTimeError) {
     return problem(422, 'nonexistent-local-time', 'Heure inexistante dans ce fuseau');
@@ -124,7 +136,23 @@ const eventView = z.object({
   location: z.string().nullable(),
   description: z.string().nullable(),
   recurring: z.boolean(),
+  recurrence: z.object({ frequency: z.enum(FREQUENCIES), until: z.string().nullable() }).nullable(),
+  fixedDates: z.boolean(),
 });
+const calendarInput = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .regex(/^[^\p{Cc}]*$/u),
+    color: z
+      .string()
+      .regex(/^#[0-9a-f]{6}$/i)
+      .nullable(),
+  })
+  .strict();
 const importResult = z.object({
   created: z.number().int(),
   skipped: z.number().int(),
@@ -182,6 +210,49 @@ export function registerCalendarRoutes(
     async (request) => {
       const ctx = await who(request);
       return { items: await run(() => calendar.listCalendars(ctx)) };
+    },
+  );
+
+  api.post(
+    '/calendar/calendars',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'createCalendar',
+        summary: 'Créer un agenda',
+        body: calendarInput,
+        response: { 201: calendarView },
+      },
+    },
+    async (request, reply) => {
+      const ctx = await who(request);
+      return reply.status(201).send(await run(() => calendar.createCalendar(ctx, request.body)));
+    },
+  );
+
+  api.patch(
+    '/calendar/calendars/:id',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'updateCalendar',
+        summary: 'Changer le nom ou la couleur d’un agenda',
+        params: z.object({ id }),
+        body: calendarInput.partial(),
+        response: { 200: calendarView },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      const { name, color } = request.body;
+      return run(() =>
+        calendar.updateCalendar(ctx, request.params.id, {
+          ...(name === undefined ? {} : { name }),
+          ...(color === undefined ? {} : { color }),
+        }),
+      );
     },
   );
 

@@ -3,6 +3,9 @@ import type { Occurrence } from '../../lib/api.ts';
 import type { CalendarViewName } from './search.ts';
 import { type PlainDate, type PlainDateTime, Temporal } from './temporal.ts';
 
+/** Jours montrés par la vue liste. */
+const LIST_DAYS = 30;
+
 export interface Range {
   from: PlainDate;
   /** Exclu. */
@@ -44,6 +47,7 @@ export function startOfWeek(date: PlainDate, firstDay: number): PlainDate {
 /** Jours affichés : semaines entières pour un mois. */
 export function rangeOf(view: CalendarViewName, date: PlainDate, firstDay: number): Range {
   if (view === 'day') return { from: date, to: date.add({ days: 1 }) };
+  if (view === 'list') return { from: date, to: date.add({ days: LIST_DAYS }) };
   if (view === 'week') {
     const from = startOfWeek(date, firstDay);
     return { from, to: from.add({ days: 7 }) };
@@ -56,7 +60,7 @@ export function rangeOf(view: CalendarViewName, date: PlainDate, firstDay: numbe
 export function shift(view: CalendarViewName, date: PlainDate, step: number): PlainDate {
   if (view === 'month') return date.add({ months: step });
   if (view === 'week') return date.add({ weeks: step });
-  return date.add({ days: step });
+  return date.add({ days: step * (view === 'list' ? LIST_DAYS : 1) });
 }
 
 export function daysOf(range: Range): PlainDate[] {
@@ -80,6 +84,43 @@ export function spanOf(occurrence: Pick<Occurrence, 'start' | 'end'>): Span {
       ? Temporal.PlainDate.from(value).toPlainDateTime()
       : Temporal.PlainDateTime.from(value);
   return { start: at(occurrence.start), end: at(occurrence.end) };
+}
+
+/** Minutes depuis minuit, maintenant. */
+export function minuteOfDay(timeZone: string): number {
+  const now = Temporal.Now.plainTimeISO(timeZone);
+  return now.hour * 60 + now.minute;
+}
+
+/** Même forme que l'API : une date, ou une heure locale. */
+export type Times = Pick<Occurrence, 'start' | 'end'>;
+
+/** Ce créneau d'un jour, en heures locales de l'affichage. */
+export function timesOf(day: string, startMinute: number, endMinute: number): Times {
+  const midnight = Temporal.PlainDate.from(day).toPlainDateTime();
+  const at = (minutes: number) => midnight.add({ minutes }).toString({ smallestUnit: 'second' });
+  return { start: at(startMinute), end: at(endMinute) };
+}
+
+/** L'occurrence, le même temps plus loin. */
+export function shiftDays(occurrence: Occurrence, days: number): Times {
+  const { start, end } = spanOf(occurrence);
+  const text = (t: PlainDateTime) =>
+    occurrence.allDay ? t.toPlainDate().toString() : t.toString({ smallestUnit: 'second' });
+  return { start: text(start.add({ days })), end: text(end.add({ days })) };
+}
+
+/** Heures de l'affichage dites dans le fuseau de l'événement, qui le garde. */
+export function inEventZone(occurrence: Occurrence, times: Times, viewer: string): Times {
+  const zone = occurrence.timeZone;
+  if (occurrence.allDay || zone === null) return times;
+  const convert = (value: string) =>
+    Temporal.PlainDateTime.from(value)
+      .toZonedDateTime(viewer)
+      .withTimeZone(zone)
+      .toPlainDateTime()
+      .toString({ smallestUnit: 'second' });
+  return { start: convert(times.start), end: convert(times.end) };
 }
 
 /** L'occurrence touche ce jour ; un événement sans durée compte le jour de son début. */

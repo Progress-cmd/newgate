@@ -1,25 +1,34 @@
-import { Alert, Button, Spinner, useAnnounce, VisuallyHidden } from '@newgate/ui';
+import { Alert, Button, Icon, Spinner, useAnnounce, VisuallyHidden } from '@newgate/ui';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AuthUser } from '../../lib/auth.ts';
-import type { CalendarEvent, Occurrence } from '../../lib/api.ts';
+import type { CalendarEvent, CalendarInfo, Occurrence } from '../../lib/api.ts';
 import { useOnline } from '../../lib/online.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { ImportDialog } from '../../shell/import-dialog.tsx';
+import { usePageActions } from '../../shell/page-actions.tsx';
 import { ShellLayout } from '../../shell/shell-layout.tsx';
+import { CalendarDialog } from './calendar-dialog.tsx';
+import { CalendarList } from './calendar-list.tsx';
 import {
   firstDayOfWeek,
+  inEventZone,
+  minuteOfDay,
   parseDate,
   periodLabel,
   rangeOf,
   shift,
+  type Times,
   today as todayIn,
   viewerTimeZone,
+  whenLabel,
 } from './dates.ts';
 import { EventDetails } from './event-details.tsx';
 import { EventForm, type EventFormMode } from './event-form.tsx';
+import { ListView } from './list-view.tsx';
+import { MiniMonth } from './mini-month.tsx';
 import { MonthView } from './month-view.tsx';
 import {
   useCalendars,
@@ -37,6 +46,20 @@ const SMALL_SCREEN = '(max-width: 639px)';
 function defaultView(): CalendarViewName {
   const small = typeof window.matchMedia === 'function' && window.matchMedia(SMALL_SCREEN).matches;
   return small ? 'day' : 'month';
+}
+
+/** Heure qui avance avec la montre, pour le trait des vues semaine et jour. */
+function useNow(timeZone: string): number {
+  const [now, setNow] = useState(() => minuteOfDay(timeZone));
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNow(minuteOfDay(timeZone));
+    }, 30_000);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [timeZone]);
+  return now;
 }
 
 export function CalendarView({ user }: { user: AuthUser }) {
@@ -70,6 +93,61 @@ export function CalendarView({ user }: { user: AuthUser }) {
   const [opened, setOpened] = useState<Occurrence | null>(null);
   const [form, setForm] = useState<EventFormMode | null>(null);
   const [importing, setImporting] = useState(false);
+  /** Agenda à nommer ; nul : un nouveau. */
+  const [naming, setNaming] = useState<CalendarInfo | null | undefined>(undefined);
+  const nowMinute = useNow(timeZone);
+  const page = usePageActions('calendar');
+  // Gardé le temps de la page : un identifiant d'agenda n'a pas sa place dans le stockage du navigateur.
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  /** Heures posées à l'écran en attendant le serveur, par occurrence. */
+  const [moved, setMoved] = useState<ReadonlyMap<string, Times>>(new Map());
+  const shown = useMemo(
+    () =>
+      (occurrences.data?.items ?? [])
+        .filter((o) => !hidden.has(o.calendarId))
+        .map((o) => ({ ...o, ...moved.get(o.occurrenceId) })),
+    [occurrences.data, hidden, moved],
+  );
+  const move = async (occurrence: Occurrence, times: Times) => {
+    const key = occurrence.occurrenceId;
+    const write = async (to: Times) => {
+      await api.updateEvent(occurrence.eventId, inEventZone(occurrence, to, timeZone));
+      await refresh();
+    };
+    page.report(null);
+    setMoved((now) => new Map(now).set(key, times));
+    try {
+      await page.exclusive(() => write(times));
+      page.notify(
+        t('calendar.moved', {
+          title: occurrence.title,
+          when: whenLabel({ ...occurrence, ...times }, locale),
+        }),
+        () => write(occurrence),
+      );
+    } catch (error) {
+      page.report(error);
+    } finally {
+      setMoved((now) => {
+        // Déplacé de nouveau entre-temps : ces heures-là attendent encore.
+        if (now.get(key) !== times) return now;
+        const next = new Map(now);
+        next.delete(key);
+        return next;
+      });
+    }
+  };
+  /** Un nouvel événement va dans un agenda affiché : il disparaîtrait sinon à l'enregistrement. */
+  const visible = calendars.data?.filter((c) => !hidden.has(c.id));
+  const create = (day: PlainDate, slot?: { start: number; end: number }) => {
+    if (calendars.data === undefined) return;
+    setForm({
+      kind: 'create',
+      date: day,
+      slot,
+      calendarId: (visible?.find((c) => c.isDefault) ?? visible?.[0])?.id,
+    });
+  };
 
   const go = (next: { view?: CalendarViewName; date?: PlainDate }) => {
     void navigate({
@@ -85,7 +163,9 @@ export function CalendarView({ user }: { user: AuthUser }) {
     range,
     label,
     today,
-    occurrences: occurrences.data?.items ?? [],
+    occurrences: shown,
+    onCreate: create,
+    onMove: (occurrence: Occurrence, times: Times) => void move(occurrence, times),
     calendarOf,
     onOpen: setOpened,
     onDay: (day: PlainDate) => {
@@ -94,7 +174,52 @@ export function CalendarView({ user }: { user: AuthUser }) {
   };
 
   return (
-    <ShellLayout user={user} title={t('calendar.title')}>
+    <ShellLayout
+      user={user}
+      title={t('calendar.title')}
+      sidebar={{
+        label: t('calendar.sidebar'),
+        action: (
+          <Button
+            disabled={calendars.data === undefined}
+            onClick={() => {
+              create(date);
+            }}
+          >
+            <Icon name="plus" />
+            {t('calendar.newEvent')}
+          </Button>
+        ),
+        content: (
+          <div className="flex flex-col gap-4">
+            <MiniMonth
+              date={date}
+              today={today}
+              onPick={(day) => {
+                go({ date: day });
+              }}
+            />
+            {calendars.data !== undefined && (
+              <CalendarList
+                calendars={calendars.data}
+                hidden={hidden}
+                onToggle={(id) => {
+                  setHidden((now) => {
+                    const next = new Set(now);
+                    if (!next.delete(id)) next.add(id);
+                    return next;
+                  });
+                }}
+                onEdit={setNaming}
+                onCreate={() => {
+                  setNaming(null);
+                }}
+              />
+            )}
+          </div>
+        ),
+      }}
+    >
       <div className="flex flex-col gap-4">
         <h1 className="text-xl font-semibold">{t('calendar.title')}</h1>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -132,7 +257,7 @@ export function CalendarView({ user }: { user: AuthUser }) {
               <VisuallyHidden>{t('calendar.next')}</VisuallyHidden>
             </Button>
           </div>
-          <div role="group" aria-label={t('calendar.views.label')} className="flex gap-1">
+          <div role="group" aria-label={t('calendar.views.label')} className="flex flex-wrap gap-1">
             {CALENDAR_VIEWS.map((name) => (
               <Button
                 key={name}
@@ -157,14 +282,6 @@ export function CalendarView({ user }: { user: AuthUser }) {
             >
               {t('calendar.import.open')}
             </Button>
-            <Button
-              disabled={calendars.data === undefined}
-              onClick={() => {
-                setForm({ kind: 'create', date });
-              }}
-            >
-              {t('calendar.newEvent')}
-            </Button>
           </div>
         </div>
         <h2
@@ -175,6 +292,7 @@ export function CalendarView({ user }: { user: AuthUser }) {
         >
           {label}
         </h2>
+        {page.alerts}
         {!online && <Alert tone="info">{t('calendar.offline')}</Alert>}
         {occurrences.isError && <Alert tone="error">{problemMessage(t, occurrences.error)}</Alert>}
         {calendars.isError && <Alert tone="error">{problemMessage(t, calendars.error)}</Alert>}
@@ -182,11 +300,25 @@ export function CalendarView({ user }: { user: AuthUser }) {
           <Alert tone="info">{t('calendar.truncated')}</Alert>
         )}
         {occurrences.isPending && <Spinner label={t('app.loading')} />}
-        {occurrences.data?.items.length === 0 && (
+        {occurrences.data !== undefined && shown.length === 0 && (
           <p className="text-muted">{t('calendar.empty')}</p>
         )}
-        {view === 'month' ? <MonthView {...viewProps} /> : <TimeView {...viewProps} />}
+        {view === 'month' && <MonthView {...viewProps} />}
+        {view === 'list' && <ListView {...viewProps} />}
+        {(view === 'week' || view === 'day') && <TimeView {...viewProps} nowMinute={nowMinute} />}
       </div>
+      {page.toast}
+      {naming !== undefined && (
+        <CalendarDialog
+          calendar={naming}
+          onClose={() => {
+            setNaming(undefined);
+          }}
+          onSaved={() => {
+            announce(t('calendar.calendars.saved'));
+          }}
+        />
+      )}
       {opened !== null && (
         <EventDetails
           occurrence={opened}
