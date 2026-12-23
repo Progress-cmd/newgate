@@ -177,7 +177,7 @@ describe('adresses lisibles', () => {
       );
       expect(text).toContain(`_dmarc.${domain}. IN TXT "v=DMARC1; p=none;`);
     }
-    expect(text).toContain(`${world.newgate.domain}. IN MX 0 .`);
+    expect(text).toContain(`${world.newgate.domain}. IN MX 10 ${world.newgate.domain}.`);
   });
 
   it('serves the Thunderbird configuration: 993 and 465 over TLS, the address as user name', async () => {

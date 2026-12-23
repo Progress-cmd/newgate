@@ -112,3 +112,27 @@ export class LastAddressError extends Error {
     this.name = 'LastAddressError';
   }
 }
+
+/** Destination refusée : mal formée, adresse de la personne elle-même, ou domaine technique. */
+export class RedirectDestinationError extends Error {
+  override name = 'RedirectDestinationError';
+  constructor() {
+    super('destination refusée');
+  }
+}
+
+/** Code faux, expiré ou épuisé : la même réponse dans tous les cas. */
+export class RedirectCodeError extends Error {
+  override name = 'RedirectCodeError';
+  constructor() {
+    super('code refusé');
+  }
+}
+
+/** L'adresse a une redirection active : l'arrêter d'abord. */
+export class AddressRedirectedError extends Error {
+  override name = 'AddressRedirectedError';
+  constructor() {
+    super('adresse redirigée');
+  }
+}

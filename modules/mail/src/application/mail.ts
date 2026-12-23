@@ -25,7 +25,15 @@ import { createPerAccount } from '../infra/per-account.ts';
 import type { CalendarCollections, CalendarProps } from '../infra/calendar-collections.ts';
 import type { JmapBlob, JmapCallOptions, JmapClient } from '../infra/jmap-client.ts';
 import { ADDRESS_SERVICE_ID, type TokenIssuer } from '../infra/token-issuer.ts';
-import { createAddresses, type MailAddress, type MailAddresses } from './addresses.ts';
+import { createAddresses, type MailAddress } from './addresses.ts';
+import {
+  type AllowCode,
+  createRedirects,
+  type MailRedirect,
+  type RedirectRequest,
+} from './redirects.ts';
+import { applyRedirectRules, fileNotice, type RedirectRule } from '../infra/redirect-rules.ts';
+import { createServiceMailer } from '../infra/service-mailer.ts';
 
 export const MAIL_MODULE = 'mail';
 
@@ -86,13 +94,31 @@ export interface MailApi {
    */
   listIdentities(ctx: MailContext): Promise<MailIdentity[]>;
   /** Adresses de l'utilisateur, celles d'`instance.yaml` comprises (D-105). */
-  listAddresses(ctx: MailContext): Promise<MailAddresses>;
+  listAddresses(ctx: MailContext): Promise<{
+    items: (MailAddress & { redirect: MailRedirect | null })[];
+    domains: string[];
+  }>;
+  /**
+   * Demande à faire suivre une adresse vers une autre boîte : un code part vers la destination, et
+   * rien n'est redirigé avant `confirmRedirect`. Ne changer que `keepCopy` vaut tout de suite.
+   */
+  requestRedirect(
+    ctx: MailContext,
+    request: RedirectRequest,
+    allowCode?: AllowCode,
+  ): Promise<MailRedirect>;
+  /** RedirectCodeError si le code est faux, expiré (30 min) ou épuisé (5 essais). */
+  confirmRedirect(ctx: MailContext, id: string, code: string): Promise<MailRedirect>;
+  stopRedirect(ctx: MailContext, id: string): Promise<void>;
   /**
    * Crée une adresse, dans la limite de `max` (droit d'usage `mailMaxAddresses`).
    * AddressesClosedError, AddressLimitError, ou AddressUnavailableError sans dire pourquoi.
    */
   createAddress(ctx: MailContext, address: string, max: number): Promise<MailAddress>;
-  /** Retire une adresse créée par l'utilisateur ; LastAddressError si c'est la seule. */
+  /**
+   * Retire une adresse créée par l'utilisateur ; LastAddressError si c'est la seule,
+   * AddressRedirectedError si elle est redirigée.
+   */
   retireAddress(ctx: MailContext, id: string): Promise<void>;
   /** Mots de passe d'application de l'utilisateur, sans leur secret. */
   listAppPasswords(ctx: MailContext): Promise<AppPassword[]>;
@@ -409,20 +435,47 @@ export function createMailModule(deps: {
     return { imap: { host, port: 993 }, smtp: { host, port: 465 }, username: identity.email };
   }
 
+  // Un seul compte de service pour tous : ses requêtes simultanées sont limitées comme les autres.
+  const serviceJmap: Pick<JmapClient, 'call' | 'session'> = {
+    call: (...args) => perAccount.run(ADDRESS_SERVICE_ID, () => jmap.call(...args)),
+    session: (...args) => perAccount.run(ADDRESS_SERVICE_ID, () => jmap.session(...args)),
+  };
   const addresses = createAddresses({
     db,
-    // Un seul compte de service pour tous : ses requêtes simultanées sont limitées comme les autres.
-    directory: createAddressDirectory({
-      jmap: {
-        call: (...args) => perAccount.run(ADDRESS_SERVICE_ID, () => jmap.call(...args)),
-        session: (...args) => perAccount.run(ADDRESS_SERVICE_ID, () => jmap.session(...args)),
-      },
-      tokens,
-    }),
+    directory: createAddressDirectory({ jmap: serviceJmap, tokens }),
     inPlace: async (owner) => (await listIdentities(owner)).map(({ email }) => email),
     domains,
     openTo: deps.addressesOpenTo ?? [],
     managed: deps.managedAddresses ?? [],
+  });
+  const applyRules = (
+    account: { accountName: string; accountId: string },
+    rules: readonly RedirectRule[],
+  ) =>
+    perAccount.run(account.accountName, () => applyRedirectRules({ jmap, tokens }, account, rules));
+  const redirects = createRedirects({
+    db,
+    mailer: createServiceMailer({ jmap: serviceJmap, tokens }),
+    async apply(ctx, rules) {
+      const account = await ensureAccount(ctx);
+      await applyRules(account, rules);
+      // `admin mail-suspend` tourne dans un autre processus : suspendu entre-temps, tout est retiré.
+      try {
+        await ensureAccount(ctx);
+      } catch (error) {
+        if (error instanceof AccountDisabledError) await applyRules(account, []);
+        throw error;
+      }
+    },
+    notify: async (ctx, notice) => {
+      const account = await ensureAccount(ctx);
+      await perAccount.run(account.accountName, () =>
+        fileNotice({ jmap, tokens }, account, notice),
+      );
+    },
+    inPlace: async (ctx) => (await listIdentities(ctx)).map(({ email }) => email),
+    accountDomain: deps.accountDomain,
+    openTo: deps.addressesOpenTo ?? [],
   });
   /** Compte ouvert et non suspendu, exigé avant toute lecture ou écriture d'adresse. */
   async function owner(raw: MailContext) {
@@ -433,9 +486,24 @@ export function createMailModule(deps: {
   return {
     ensureAccount,
 
-    listAddresses: async (ctx) => addresses.list(await owner(ctx)),
+    async listAddresses(raw) {
+      const ctx = await owner(raw);
+      const { items, domains: open } = await addresses.list(ctx);
+      const byAddress = await redirects.list(ctx);
+      return {
+        items: items.map((item) => ({ ...item, redirect: byAddress.get(item.address) ?? null })),
+        domains: open,
+      };
+    },
+    requestRedirect: async (ctx, request, allowCode) =>
+      redirects.request(await owner(ctx), request, allowCode),
+    confirmRedirect: async (ctx, id, code) => redirects.confirm(await owner(ctx), id, code),
+    stopRedirect: async (ctx, id) => redirects.stop(await owner(ctx), id),
     createAddress: async (ctx, address, max) => addresses.create(await owner(ctx), address, max),
-    retireAddress: async (ctx, id) => addresses.retire(await owner(ctx), id),
+    async retireAddress(raw, id) {
+      const ctx = await owner(raw);
+      await addresses.retire(ctx, id, (address) => redirects.beforeRetire(ctx, address));
+    },
 
     async jmap(ctx, scope, using, methodCalls, opts) {
       const { accountName, accountId } = await ensureAccount(ctx);
@@ -581,6 +649,12 @@ export function createMailModule(deps: {
       // L'état d'abord : core ne signe plus rien pour ce compte, même si Stalwart ne répond pas.
       const { accountName, stalwartAccountId } = await setStatus(raw, 'disabled');
       if (stalwartAccountId === null) return;
+      // Plus rien ne sort d'un compte suspendu, redirections comprises (D-105).
+      // Leur échec n'empêche pas de couper les mots de passe ; il se dit à la fin.
+      const rules = await applyRules({ accountName, accountId: stalwartAccountId }, []).then(
+        () => null,
+        (error: unknown) => ({ error }),
+      );
       // Deuxième tour : une création déjà en cours au moment de la suspension a pu aboutir.
       for (let pass = 1; pass <= 3; pass++) {
         const response = await securityCall(
@@ -593,7 +667,10 @@ export function createMailModule(deps: {
           .array(z.object({ id: z.string() }))
           .parse(response.list)
           .map(({ id }) => id);
-        if (ids.length === 0) return;
+        if (ids.length === 0) {
+          if (rules !== null) throw rules.error;
+          return;
+        }
         await securityCall(
           accountName,
           stalwartAccountId,
@@ -605,7 +682,10 @@ export function createMailModule(deps: {
     },
 
     async resumeAccount(raw) {
-      await setStatus(raw, 'active');
+      const { accountName, stalwartAccountId } = await setStatus(raw, 'active');
+      if (stalwartAccountId === null) return;
+      const rules = await redirects.activeRules(parse(raw));
+      if (rules.length > 0) await applyRules({ accountName, accountId: stalwartAccountId }, rules);
     },
   };
 

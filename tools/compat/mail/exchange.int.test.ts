@@ -1,12 +1,15 @@
 // Échanges avec l'extérieur simulé (D-79) : envoi et réception entre NewGate et un autre serveur,
 // vus des clients (nodemailer, imapflow), et signatures vérifiées par un tiers (mailauth).
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
 import { readdirSync, readFileSync } from 'node:fs';
 import { aliasPlan, type MailAddressesInput } from '@newgate/core/admin/mail-addresses';
 import { type DomainZone, mailDns } from '@newgate/core/admin/mail-dns';
+import { mailRule } from '@newgate/module-mail';
 import {
   type MailAccount,
+  JMAP_CAPABILITY,
+  MAIL_SCOPE,
   type MailWorld,
   plainAuth,
   smtpCommand,
@@ -16,7 +19,7 @@ import {
   WireClient,
 } from '@newgate/testing';
 import { type FetchMessageObject, ImapFlow, type MessageStructureObject } from 'imapflow';
-import { authenticate, type DNSResolver } from 'mailauth';
+import { authenticate, dkimSign, type DNSResolver } from 'mailauth';
 import nodemailer, { type SendMailOptions } from 'nodemailer';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -341,6 +344,122 @@ describe('entrant refusé pendant la session', () => {
     const result = await inbound('x@autre.test', bob, message);
     expect(result.data, result.text).toBeGreaterThanOrEqual(500);
     expect((await (await account(BOB)).rawMessages()).some((m) => m.includes(subject))).toBe(false);
+  });
+});
+
+describe('redirection vers un autre serveur (D-105)', () => {
+  /** La règle même que pose le module `mail`. */
+  async function forward(address: string, to: string): Promise<void> {
+    const bearer = await world.issuer.sign({
+      sub: ALICE,
+      aud: 'newgate-stalwart',
+      scope: MAIL_SCOPE.mail,
+      client_id: 'newgate-core',
+    });
+    const headers = { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' };
+    const session = (await (
+      await fetch(`${world.newgate.baseUrl}/jmap/session`, { headers })
+    ).json()) as { primaryAccounts: Record<string, string> };
+    const response = await fetch(world.newgate.jmapUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        using: Object.values(JMAP_CAPABILITY),
+        methodCalls: [
+          [
+            'x:MailRule/set',
+            {
+              accountId: session.primaryAccounts[JMAP_CAPABILITY.mail],
+              create: {
+                r: mailRule(
+                  { id: randomUUID(), address, destination: to, keepCopy: true },
+                  undefined,
+                ),
+              },
+            },
+            's',
+          ],
+        ],
+      }),
+    });
+    const { methodResponses } = (await response.json()) as {
+      methodResponses: [string, { created?: Record<string, unknown> }][];
+    };
+    expect(methodResponses[0]?.[1].created, JSON.stringify(methodResponses)).toHaveProperty('r');
+  }
+
+  it('keeps the DKIM signature of the author valid; junk, a forged sender and a bounce stay home', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const key = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+    // Un enregistrement TXT se découpe en chaînes de 255 octets au plus.
+    const record = [`v=DKIM1; k=rsa; p=${key.slice(0, 200)}`, key.slice(200)];
+    // Domaine qu'aucun autre essai n'emploie : Stalwart garde en cache l'absence de politique DMARC.
+    await world.dns.set(
+      'signe.test',
+      [
+        `s1._domainkey 5 IN TXT ${record.map((part) => `"${part}"`).join(' ')}`,
+        '_dmarc 5 IN TXT "v=DMARC1; p=none"',
+        '@ 5 IN TXT "v=spf1 ?all"',
+      ].join('\n'),
+    );
+    const x = await world.external.account('x');
+    await forward(alice, x.address);
+
+    const subject = `suivi ${randomUUID()}`;
+    const message = Buffer.from(plain('ami@signe.test', alice, subject));
+    const signer = {
+      signingDomain: 'signe.test',
+      selector: 's1',
+      privateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+      algorithm: 'rsa-sha256' as const,
+    };
+    const signed = await dkimSign(message, {
+      signatureData: [signer],
+    });
+    expect(signed.errors).toEqual([]);
+    const sent = await inbound('ami@signe.test', alice, signed.signatures + message.toString());
+    expect(sent.data, sent.text).toBe(250);
+
+    const got = await received(world.external, x.address, x.password, subject);
+    const resolver = new Resolver();
+    resolver.setServers([`127.0.0.1:${String(world.dns.port)}`]);
+    const technical = `${ALICE}@${world.newgate.domain}`;
+    const result = await authenticate(got.source, {
+      ip: '192.0.2.1',
+      helo: world.newgate.smtpHost,
+      sender: technical,
+      mta: 'verificateur.test',
+      resolver: ((name: string, type: string) => resolver.resolve(name, type)) as DNSResolver,
+    });
+    const author = result.dkim.results.filter((r) => r.signingDomain === 'signe.test');
+    expect(author.map((r) => r.status.result)).toEqual(['pass']);
+    // Le SPF ne peut pas passer après une redirection : DMARC tient par la signature.
+    expect(result.dmarc && result.dmarc.status.result).toBe('pass');
+    expect(got.source.toString('latin1')).toContain(`Return-Path: <${technical}>`);
+
+    // Ni un indésirable, ni un message sans la signature que son domaine promet, ne repart d'ici.
+    const gtube = 'XJS*C4JDBQADN1.NSBN3*2IDNEN*GTUBE-STANDARD-ANTI-UBE-TEST-EMAIL*C.34X';
+    const forged = `usurpé ${randomUUID()}`;
+    for (const kept of [gtube, forged]) {
+      const answer = await inbound('ami@signe.test', alice, plain('ami@signe.test', alice, kept));
+      expect(answer.data, answer.text).toBe(250);
+    }
+
+    // Refus après coup : l'avis revient à l'adresse technique, et n'est pas redirigé à son tour.
+    const bounce = `non remis ${randomUUID()}`;
+    const back = await inbound('', technical, plain('mailer-daemon@signe.test', technical, bounce));
+    expect(back.data, back.text).toBe(250);
+    await received(world.newgate, alice, (await account(ALICE)).password, bounce);
+    // Témoin signé, envoyé en dernier : une fois arrivé, les autres l'auraient été aussi.
+    const witness = `témoin ${randomUUID()}`;
+    const last = Buffer.from(plain('ami@signe.test', alice, witness));
+    const { signatures } = await dkimSign(last, { signatureData: [signer] });
+    expect((await inbound('ami@signe.test', alice, signatures + last.toString())).data).toBe(250);
+    await received(world.external, x.address, x.password, witness);
+    const there = await x.rawMessages();
+    for (const kept of [gtube, forged, bounce]) {
+      expect(there.find((m) => m.includes(kept))?.slice(0, 2_500), kept).toBeUndefined();
+    }
   });
 });
 

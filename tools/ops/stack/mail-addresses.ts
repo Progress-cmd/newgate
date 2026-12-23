@@ -11,6 +11,8 @@ export function renderMailAddresses(instance: Instance): string {
           mailHost: instance.hosts.mail,
           domains: mailDomains(instance),
           addresses: mail.addresses,
+          // Codes des redirections, écrits de noreply@ (D-105) ; rien de plus si personne n'y a droit.
+          ...(mail.openTo.length > 0 && { serviceMail: true }),
         }
       : {},
   )}\n`;

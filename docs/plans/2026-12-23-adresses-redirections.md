@@ -109,7 +109,7 @@ Fichiers : `packages/testing/src/mail-world-addresses.int.test.ts`, `packages/te
 - [x] Fait 40 : le compte de service ajoute et retire un alias en service ; livraison et `Identity/get` suivent sans redémarrage ; un alias pris est refusé.
 - [x] Fait 41 : ce compte ne peut ni créer de compte, ni toucher à un domaine, ni élargir un rôle, ni poser un secret.
 - [x] Fait 42 : une `MailRule` redirige une seule adresse, garde ou non la copie, épargne les indésirables ; un mot de passe d'application ne peut pas en créer.
-- [x] Fait 43 : enveloppe, retour d'un avis de non-remise d'un message redirigé ; usurpation de nos propres domaines ; boucle entre deux comptes. Non essayé : la signature DKIM d'origine d'un message signé (les en-têtes et le corps d'origine repartent intacts dans nos essais) ; à couvrir par l'essai de bout en bout de la PR C.
+- [x] Fait 43 : enveloppe, retour d'un avis de non-remise d'un message redirigé ; usurpation de nos propres domaines ; boucle entre deux comptes. Non essayé : la signature DKIM d'origine d'un message signé (les en-têtes et le corps d'origine repartent intacts dans nos essais) ; couvert depuis par l'essai de bout en bout de la PR C, elle reste valide.
 - [x] Fait 44 : les redirections comptent-elles dans le plafond d'envoi (D-78) ? Sinon, trouver une limite par compte.
 - [x] Modèle de menace, puis D-105. **Si un fait contredit D-105, retour vers Francis avant la PR B.**
 
@@ -126,10 +126,10 @@ Fichiers : `modules/mail/src/migrations/` (table `addresses`), `modules/mail/src
 
 Fichiers : `modules/mail/src/migrations/` (table `redirects`), `modules/mail/src/{domain/redirect.ts,application/redirects.ts,http/routes.ts}`, `apps/core/src/admin/` (suspension), `apps/core/src/admin/mail-dns.ts` (MX du domaine technique).
 
-- [ ] Table `mail.redirects` : adresse, destination, copie, empreinte et échéance du code, essais, état. La règle n'existe dans Stalwart qu'une fois la destination confirmée.
-- [ ] `PUT` et `DELETE /api/v1/mail/addresses/:id/redirect`, `POST …/redirect/confirm`. Envois de code limités par personne et par destination.
-- [ ] Connexion récente, boucle, suspension, isolation.
-- [ ] Essai de bout en bout entre deux serveurs : reçu, redirigé, avis de non-remise revenu.
+- [x] Table `mail.redirects` : adresse, destination, copie, empreinte et échéance du code, essais, état. La règle n'existe dans Stalwart qu'une fois la destination confirmée.
+- [x] `PUT /api/v1/mail/redirects`, `POST` et `DELETE /api/v1/mail/redirects/:id` (`/confirm` pour le code). L'adresse est dans le corps : celles d'`instance.yaml` n'ont pas d'identifiant, et un chemin va aux journaux. Envois de code limités par personne et par destination.
+- [x] Connexion récente, boucle, suspension, isolation.
+- [x] Essai de bout en bout entre deux serveurs : reçu, redirigé, avis de non-remise revenu.
 
 ## PR D : écran
 

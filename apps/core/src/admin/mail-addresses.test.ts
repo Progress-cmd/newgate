@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { ADDRESS_SERVICE_ID } from '@newgate/module-mail';
 import { PLANS } from '@newgate/module-tenancy';
 import { describe, expect, it } from 'vitest';
 import {
@@ -53,7 +54,7 @@ describe('aliasPlan', () => {
       ]),
     );
     const accounts = ops(ndjson).filter((l) => l.object === 'Account');
-    expect(accounts.map((op) => Object.keys(aliasesOf(op)).length)).toEqual([0, 0, 2, 1]);
+    expect(accounts.map((op) => Object.keys(aliasesOf(op)).length)).toEqual([0, 0, 0, 2, 1, 0]);
   });
 
   it('declares each mail domain, then sets the aliases of each known account', () => {
@@ -187,6 +188,18 @@ describe('aliasPlan, addresses created in the app (D-105)', () => {
     const { ndjson, skipped } = aliasPlan(input, users, [created(ALICE, 'alice@parti.example')]);
     expect(skipped).toEqual(['alice@parti.example']);
     expect(namesOf(ndjson)[ALICE]).toEqual(['alice', 'contact']);
+  });
+
+  it('gives NewGate a sender only where addresses are open, and takes it back once closed', () => {
+    const closed = ops(aliasPlan(input, users).ndjson).filter(
+      (op) => op.object === 'Account' && JSON.stringify(op).includes(ADDRESS_SERVICE_ID),
+    );
+    expect(closed.map(aliasesOf)).toEqual([{}, {}]);
+    const open = { ...input, serviceMail: true };
+    expect(namesOf(aliasPlan(open, users).ndjson)[ADDRESS_SERVICE_ID]).toEqual(['noreply']);
+    expect(aliasPlan(open, users).ndjson).toContain('"rate":{"count":500,');
+    const taken = { ...open, addresses: { alice: ['noreply@example.org'] } };
+    expect(namesOf(aliasPlan(taken, users).ndjson)).toEqual({ [ALICE]: ['noreply'] });
   });
 
   it('empties the account of someone who has no address left, without a conflict', () => {

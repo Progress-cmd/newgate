@@ -173,11 +173,17 @@ export function createAddresses(deps: {
     },
 
     /** Retire une adresse : elle cesse de recevoir, et reste réservée à l'utilisateur. */
-    async retire(owner: Owner, id: string): Promise<void> {
+    async retire(
+      owner: Owner,
+      id: string,
+      /** Contrôle avant tout retrait (redirection active). */
+      before: (address: string) => Promise<void> = () => Promise.resolve(),
+    ): Promise<void> {
       await queue.run(owner.userId, async () => {
         const row = (await rowsOf(owner)).find((candidate) => candidate.id === id);
         if (row === undefined || managed.has(row.address)) throw new NotFoundError();
         if (row.state !== 'retired') {
+          await before(row.address);
           const placed = await deps.inPlace(owner);
           if (placed.length === 1 && placed[0] === row.address) throw new LastAddressError();
           await db.withTenant(owner.tenantId, (tx) => table.setAddressState(tx, row.id, 'retired'));

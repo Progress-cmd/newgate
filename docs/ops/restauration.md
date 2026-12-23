@@ -152,6 +152,7 @@ Puis :
 - ses messages sont là, dans leurs dossiers, et un client de messagerie se reconnecte avec son mot de passe d'application ; `dns-records.txt` n'a pas changé (mêmes clés DKIM) ;
 - ses événements et ses contacts sont là, et un client synchronisé (DAVx⁵, Thunderbird, iOS) se reconnecte avec son mot de passe d'application ; ce qui a été créé après la sauvegarde manque, et le client le renvoie s'il le garde encore ;
 - après une restauration par **vidage**, un mot de passe d'application révoqué depuis la sauvegarde rouvre : chaque utilisateur relit sa liste (page « Synchronisation ») et révoque ce qu'il ne reconnaît pas ; refaire `mail-suspend` pour un compte suspendu entre-temps ;
+- une redirection arrêtée depuis la sauvegarde reprend : chaque utilisateur relit ses adresses et arrête ce qu'il ne veut plus. À la première lecture, Stalwart est remis en accord avec la base, et une redirection que la base ne connaît pas est retirée ;
 - `docker compose run --rm admin drive scan-status` : les nombres par statut sont ceux d'avant, aucun contenu ne reste `pending` au-delà de quelques minutes, et `clamd` est sain (`docker compose ps clamd`) ; un `infected` connu reste refusé (409 `file-infected`) ;
 - les moniteurs de supervision (D-55) repassent au vert, dont la sonde « push » de l'antivirus (au plus 60 minutes) ;
 - avec le mail, `./wal-backup.sh base` réussit : l'archivage continue sur la base restaurée ;

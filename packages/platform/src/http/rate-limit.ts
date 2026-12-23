@@ -72,12 +72,12 @@ function userKey(request: FastifyRequest): string {
  */
 export function keyedRateLimit(
   app: AnyFastifyInstance,
-  opts: { name: string; perMinute: number },
+  opts: { name: string } & ({ perMinute: number } | { perHour: number }),
 ): (request: FastifyRequest, key: string) => Promise<void> {
   const keys = new WeakMap<FastifyRequest, string>();
   const check = app.createRateLimit({
-    max: opts.perMinute,
-    timeWindow: MINUTE,
+    max: 'perHour' in opts ? opts.perHour : opts.perMinute,
+    timeWindow: 'perHour' in opts ? HOUR : MINUTE,
     keyGenerator: (request) => `${opts.name}:${keys.get(request) ?? ''}`,
   });
   return async (request, key) => {

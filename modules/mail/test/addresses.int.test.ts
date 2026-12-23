@@ -40,7 +40,12 @@ const MAX = 10;
 const fresh = (domain = 'un.test') => `a-${newId().slice(-8)}@${domain}`;
 const placed = async (ctx: MailContext) =>
   (await f.mail.listIdentities(ctx)).map(({ email }) => email);
-const items = async (ctx: MailContext) => (await f.mail.listAddresses(ctx)).items;
+const items = async (ctx: MailContext) =>
+  // Les redirections ont leurs propres essais.
+  (await f.mail.listAddresses(ctx)).items.map(({ id, address, state, redirect }) => {
+    expect(redirect).toBeNull();
+    return { id, address, state };
+  });
 const sql = (text: string, values: unknown[]) => f.mdb.env.superuser.query(text, values);
 
 describe('créer une adresse', () => {
@@ -51,7 +56,7 @@ describe('créer une adresse', () => {
     expect(created).toMatchObject({ address, state: 'active' });
     expect(await placed(alice)).toEqual([address]);
     expect(await f.mail.listAddresses(alice)).toEqual({
-      items: [created],
+      items: [{ ...created, redirect: null }],
       domains: ['deux.test', 'un.test'],
     });
   });

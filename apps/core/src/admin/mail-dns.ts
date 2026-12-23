@@ -75,9 +75,10 @@ export function mailDns(
     `${host}. IN TXT "v=spf1 a -all"`,
     `; PTR de cette adresse, chez le fournisseur d'accès ou l'hébergeur : ${host}.`,
     '',
-    `; ${technical} : domaine technique des comptes, qui ne reçoit aucun message (MX nul, RFC 7505).`,
-    `; Son SPF couvre les avis de non-remise, envoyés à son nom.`,
-    `${technical}. IN MX 0 .`,
+    `; ${technical} : domaine technique des comptes. Il ne reçoit que les avis de non-remise des`,
+    `; messages redirigés, envoyés à son nom (D-105).`,
+    `; Son SPF couvre les messages redirigés et les avis de non-remise.`,
+    `${technical}. IN MX 10 ${host}.`,
     `${technical}. IN TXT "v=spf1 a:${host} -all"`,
     `_dmarc.${technical}. IN TXT "v=DMARC1; p=reject"`,
   );

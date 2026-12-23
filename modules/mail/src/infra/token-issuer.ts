@@ -29,6 +29,8 @@ const FULL_SCOPE = 'urn:stalwart:oauth:scope:full';
 export interface TokenIssuer {
   /** Seule exception à « jamais la portée full » (D-61) : le compte de service des adresses. */
   signAddressService(): Promise<string>;
+  /** Le même compte, pour écrire un message : portée `mail` seule. */
+  signServiceMail(): Promise<string>;
   /** `sub` est un nom de compte `<uuid>@<domaine technique>` ; une portée, ou les quatre de D-75. */
   sign(accountName: string, scopes: readonly MailScope[]): Promise<string>;
 }
@@ -78,5 +80,6 @@ export function createTokenIssuer(opts: {
       return issue(accountName, sorted.map((s) => SCOPE_NAMES[s]).join(' '));
     },
     signAddressService: () => issue(`${ADDRESS_SERVICE_ID}@${opts.accountDomain}`, FULL_SCOPE),
+    signServiceMail: () => issue(`${ADDRESS_SERVICE_ID}@${opts.accountDomain}`, SCOPE_NAMES.mail),
   };
 }
