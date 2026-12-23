@@ -1,0 +1,125 @@
+# Plan : importer ses anciennes boîtes (Gmail, Outlook)
+
+> **Pour les agents** : exécuter tâche par tâche avec `superpowers:executing-plans`. Les étapes se cochent (`- [ ]`).
+
+**État** : proposé à Francis le 2026-12-24. Aucun code avant son accord, sur le plan comme sur D-106.
+
+**Demande** (2026-12-23) : reprendre le mail de Gmail et d'Outlook. Il y en a beaucoup, et il est trié : le tri doit survivre.
+
+**Objectif** : retrouver dans NewGate Mail tous ses anciens messages, avec leurs dossiers, leurs dates et leur état lu ou non lu, sans rien effacer dans les anciennes boîtes.
+
+## Ce que permettent Gmail et Outlook
+
+Vérifié le 2026-12-24 dans les pages d'aide de Google et de Microsoft.
+
+| | Gmail | Outlook.com |
+|---|---|---|
+| Export en fichier | Google Takeout : `.mbox`, avec les libellés de chaque message dans l'en-tête `X-Gmail-Labels` | `.pst` seulement, avec Outlook pour ordinateur (Windows ou Mac) |
+| IMAP | Oui ; un message à plusieurs libellés apparaît dans plusieurs dossiers, donc plusieurs fois | Oui, à activer ; connexion moderne (OAuth2) obligatoire, pas de simple mot de passe |
+| Classement | Libellés : un message peut en avoir plusieurs | Dossiers : un message est dans un seul |
+
+À confirmer sur un vrai export : la langue des libellés système (« Boîte de réception » ou « Inbox »), la date de réception dans la ligne `From `, la découpe des grosses archives.
+
+## Approches comparées
+
+| Approche | Pour | Contre |
+|---|---|---|
+| **1. Fichier `.mbox` lu par l'appli** (retenue pour Gmail) | Aucun accès à Gmail donné à NewGate ; un message à plusieurs libellés reste **un** message, dans plusieurs dossiers ; reprise possible | L'onglet reste ouvert pendant l'import |
+| **2. Thunderbird, d'une boîte à l'autre** (retenue pour Outlook) | Aucun code ; Thunderbird sait se connecter à Outlook ; dossier pour dossier | Manuel ; pour Gmail, un doublon par libellé |
+| **3. NewGate se connecte à Gmail et Outlook** | Le plus simple à l'usage ; prépare la relève continue | NewGate garde l'accès à d'autres boîtes ; application à déclarer chez Microsoft ; sortie Internet nouvelle pour `core` (contre D-71) ; modèle de menace entier. À reprendre avec la relève continue |
+
+L'import d'un `.mbox` sert aussi aux boîtes exportées par Thunderbird et par beaucoup d'autres logiciels.
+
+## Décision proposée : D-106 (complète D-64 et D-76)
+
+1. **Le navigateur lit le fichier** et envoie les messages par petits lots. Le `.mbox` entier n'est jamais envoyé ni gardé sur le serveur, et `core` n'analyse pas ce format.
+2. **Route d'import** dans le module `email` : un message brut, ses dossiers, sa date, son état. Elle n'envoie jamais rien vers l'extérieur et ne passe ni par les règles de redirection, ni par l'antispam.
+3. **Reprise sans doublon** : une empreinte par message importé (`email.import_items`). Après une coupure, on rechoisit le même fichier et l'import continue.
+4. **Libellés Gmail → dossiers.** Un message à plusieurs libellés est rangé dans plusieurs dossiers, sans être copié.
+5. **Annulable** : « Annuler cet import » retire les messages qu'il a ajoutés et que l'on n'a pas déplacés depuis.
+
+## Règles
+
+- Avant de commencer, un écran montre les libellés trouvés, leur nombre de messages et le dossier d'arrivée de chacun, modifiable. Spam et corbeille sont décochés d'office.
+- Reçus, envoyés, brouillons, corbeille et indésirables vont dans les dossiers de NewGate. Lu, non lu et suivi sont repris. Les catégories de Gmail (Promotions, Réseaux sociaux…) sont ignorées. Un message sans libellé va dans « Archives ».
+- Un message trop gros ou illisible est passé, compté et nommé dans le bilan. L'import continue.
+- Un message importé n'est jamais présenté comme vérifié : l'en-tête d'authentification écrit par Gmail est du texte dans un fichier, pas une preuve.
+- Rien n'est effacé dans Gmail ni dans Outlook. NewGate le rappelle à la fin.
+- Droit d'usage `mailImportMb` par personne, pour l'offre gratuite. Un import à la fois par utilisateur.
+- Ni objet, ni adresse, ni nom de dossier dans les journaux ou l'outbox.
+
+## Écran
+
+```
+Importer des messages                                    Étape 2 sur 3
+------------------------------------------------------------------------
+Tous les messages, y compris Spam.mbox · 18 240 messages
+
+[x] Boîte de réception      2 310   →  Boîte de réception
+[x] Envoyés                 4 120   →  Envoyés
+[x] Travail/Factures          312   →  Travail/Factures  (à créer)
+[ ] Spam                      540   →  Indésirables
+
+                                        [ Annuler ]  [ Importer 17 700 ]
+```
+
+```
+Import en cours · 6 200 sur 17 700            Gardez cet onglet ouvert.
+[==========-------------------]               [ Mettre en pause ]
+```
+
+D-100 : ces croquis valent accord de principe. La PR de l'écran reste ouverte jusqu'au oui de Francis sur les captures.
+
+## Prérequis, avant l'import réel
+
+- **Taille des boîtes** : au-delà d'un seuil à mesurer, les messages passent de Postgres au stockage S3 (D-80). À décider **avant** d'importer, car changer après demande de tout déplacer.
+- **Sauvegarde** : un gros import passe en entier dans les journaux de Postgres sauvegardés toutes les 15 minutes. Mesurer le débit et la place sur l'autre machine.
+- **Copie hors du domicile** : exigée par D-82 avant que cette boîte devienne la principale. L'import seul peut précéder ; la bascule, non.
+
+## Hors périmètre
+
+Fichiers `.pst`, connexion directe à Gmail ou Outlook, relève continue, bascule du domaine, contacts et agendas (déjà importables, D-64), filtres Gmail.
+
+## Contraintes
+
+- Aucune dépendance nouvelle. Messages d'essai fabriqués, en `.test` ; aucun vrai message dans le dépôt.
+- Bob (autre tenant) et Carol (même tenant) : 404 sur l'import d'un autre.
+- FR et EN, clavier, 320 px, WCAG 2.2 AA. Chaque PR attend aussi la tâche CI `mail`.
+
+## PR A : plusieurs dossiers, faits et volume
+
+Le webmail suppose aujourd'hui un seul dossier par message : il n'affiche que le premier, et un déplacement retire le message de **tous** ses dossiers. À corriger d'abord, sinon ranger un message importé déferait son tri.
+
+- [ ] Déplacer un message depuis un dossier ne change que ce dossier ; la corbeille prend le message en entier et l'annulation rend tous ses dossiers.
+- [ ] Le message affiche tous ses dossiers.
+- [ ] Faits contre un vrai Stalwart : `Email/import` dans plusieurs dossiers, avec date et état ; même résultat en IMAP ; quota et place prise ; aucune règle ni antispam ; débit par lots.
+- [ ] Mesure avec 50 000 messages fabriqués : taille en base, durée, sauvegarde. Proposer le seuil de D-80.
+- [ ] Modèle de menace : message hostile importé, saturation du disque, faux en-tête d'authentification.
+
+## PR B : import côté serveur
+
+Fichiers : `modules/email/src/{migrations/,domain/import.ts,application/imports.ts,http/routes.ts}`, `modules/tenancy` (droit d'usage).
+
+- [ ] Tables `email.imports` et `email.import_items` (empreinte, identifiant du message), RLS forcée.
+- [ ] Créer un import, envoyer un lot, lire l'avancement, terminer, annuler. Un lot renvoyé deux fois ne crée aucun doublon, même après une panne entre Stalwart et la base.
+- [ ] Bornes : taille d'un message, d'un lot, nombre de dossiers et profondeur, débit ; isolation.
+
+## PR C : lecture du fichier et écran
+
+Fichiers : `apps/web/src/lib/mbox.ts`, `apps/web/src/apps/mail/import-page.tsx`, traductions, `apps/web/e2e/mail.e2e.ts`.
+
+- [ ] Lecture en flux d'un `.mbox` de plusieurs Gio sans remplir la mémoire ; lignes `>From `, fins de ligne, fichier coupé, en-tête `X-Gmail-Labels` encodé et replié.
+- [ ] Les trois étapes, pause, reprise après fermeture de l'onglet, bilan, annulation. Relecture indépendante, puis captures pour Francis.
+
+## PR D : procédure Outlook et recette
+
+- [ ] `docs/ops/import-mail.md` : Takeout pas à pas ; Outlook par Thunderbird, dossier par dossier, avec contrôle des comptes de messages.
+- [ ] Essai réel avec un petit libellé et un petit dossier, puis import complet par Francis.
+
+## Ce qu'il faut de Francis
+
+1. Son accord sur ce plan et sur D-106.
+2. La taille de chaque boîte et le nombre de libellés ou de dossiers.
+3. Un petit export Takeout (un seul libellé sans rien de sensible), rangé dans `infra/compose/.local/recette/`, que Git ignore.
+
+Sources : [Takeout](https://support.google.com/accounts/answer/3024190), [libellés en IMAP](https://developers.google.com/workspace/gmail/imap/imap-extensions), [export d'Outlook.com](https://support.microsoft.com/en-US/Outlook/export-your-outlook-com-mailbox), [IMAP d'Outlook.com](https://support.microsoft.com/en-us/office/pop-imap-and-smtp-settings-for-outlook-com-d088b986-291d-42b8-9564-9c414e2aa040).
