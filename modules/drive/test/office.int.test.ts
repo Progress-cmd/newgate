@@ -438,6 +438,44 @@ describe('reading a content that is being replaced', () => {
     ]);
   });
 
+  it('reads again when the content goes away between its row and its analysis status', async () => {
+    for (const use of ['open', 'read'] as const) {
+      const d = await document();
+      await office.lock(d.s, 'L1');
+      await save(d.s, 'L1', docx());
+      const real = f.mdb.open('drive');
+      let saves = 0;
+      // Un enregistrement remplace et efface le contenu juste avant la première lecture de son statut.
+      const db: typeof real = {
+        ...real,
+        withTenant: (t, fn) =>
+          real.withTenant(t, (tx) =>
+            fn(
+              new Proxy(tx, {
+                get(target, key) {
+                  const value: unknown = Reflect.get(target, key, target);
+                  if (key !== 'execute' || typeof value !== 'function') return value;
+                  return async (query: { queryChunks: unknown[] }) => {
+                    if (saves === 0 && JSON.stringify(query.queryChunks).includes('scan_status')) {
+                      saves += 1;
+                      await save(d.s, 'L1', docx(70));
+                    }
+                    return value.call(target, query) as unknown;
+                  };
+                },
+              }),
+            ),
+          ),
+      };
+      const racy = f.makeOffice({ db });
+      await expect(
+        use === 'open' ? racy.open(d.t, d.actor, d.nodeId) : racy.read(d.s),
+        use,
+      ).resolves.toBeDefined();
+      expect(saves).toBe(1);
+    }
+  });
+
   it('tries only once more', async () => {
     const r = await racing(2);
     await expect(r.office.read(r.s)).rejects.toBeInstanceOf(BlobNotFoundError);
