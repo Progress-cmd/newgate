@@ -140,7 +140,13 @@ describe('editor page', () => {
         ) as string,
         method: 'post',
         target: frame.name,
-        fields: { access_token: TOKEN, access_token_ttl: String(TTL) },
+        fields: {
+          access_token: TOKEN,
+          access_token_ttl: String(TTL),
+          // La barre d'état du tableur (somme, moyenne) n'est pas citée : elle reste affichée.
+          ui_defaults:
+            'UIMode=compact;TextSidebar=false;SpreadsheetSidebar=false;PresentationSidebar=false;TextStatusbar=false;PresentationStatusbar=false',
+        },
       },
     ]);
     expect(frame.name).not.toBe('');
@@ -694,7 +700,7 @@ describe('unsaved work', () => {
     const button = sent.find((m) => m.MessageId === 'Insert_Button')?.Values.label;
     const help = document.getElementById(frame.getAttribute('aria-describedby') ?? '');
     expect(help?.textContent).toBe(
-      `Pour sortir de l'éditeur au clavier : Maj+F6, puis Maj+Tab jusqu'au bouton « ${String(button)} », puis Entrée.`,
+      `Pour sortir de l'éditeur au clavier : Maj+F6 jusqu'à la barre d'outils, puis Tab jusqu'au bouton « ${String(button)} » (Maj+Tab si le ruban est affiché), puis Entrée.`,
     );
   });
 

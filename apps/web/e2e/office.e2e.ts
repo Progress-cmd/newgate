@@ -288,7 +288,7 @@ test('the keyboard gets out of the editor, to the bar or to the alert', async ({
   const leaveEditor = async () => {
     await page.keyboard.press('Shift+F6');
     await page.waitForTimeout(400);
-    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
   };
   await type(page, 'Mot');
