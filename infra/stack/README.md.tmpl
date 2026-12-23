@@ -64,7 +64,7 @@ Retour arrière :
 - **Repli à chaud** (l'antivirus gêne, le reste doit continuer) : `sudo systemctl stop newgate-scan-health.timer` (sinon la santé redémarre `clamd` dans les 15 minutes), puis `sudo docker compose stop clamd freshclam`. Le worker continue, effacements compris ; les contenus restent `pending` (téléchargeables par leur propriétaire, jamais marqués sains) ; les événements d'analyse retombent dans la file des échecs vers 4 h. Au retour : `sudo docker compose up -d --wait clamd freshclam`, `sudo systemctl start newgate-scan-health.timer`, puis `sudo docker compose run --rm admin events failed retry --all --module drive`.
 - **Repli complet** : arrêter d'abord `sudo systemctl stop newgate-scan-health.timer` (le rendu précédent n'a pas de `clamd` : la santé le ferait redémarrer ou échouer sans fin), puis redéployer le rendu précédent, repris dans l'historique git de ce dossier (section Retour arrière plus bas) ; les migrations ne font qu'ajouter, l'ancienne version les ignore. Si l'antivirus est retiré durablement : `sudo systemctl disable --now newgate-scan-health.timer newgate-scan-firewall.service`, puis `sudo nft delete table inet newgate_scan` (à défaut, l'unité de santé et le pare-feu de `scan-out` restent sur l'hôte, sans service à surveiller) ; `sudo ./scan-host.sh install` les rétablit au retour. Le worker d'avant l'antivirus acquitte sans les traiter les événements d'analyse : au retour de la version actuelle, relancer `drive rescan --tenant <uuid> --status pending` pour chaque tenant.
 
-{{mailSection}}{{officeSection}}## Premier déploiement
+{{mailSection}}{{officeSection}}{{viewerSection}}## Premier déploiement
 
 1. `sudo install -d -m 700 -o {{uid}} -g {{gid}} {{data}}/postgres {{data}}/seaweedfs`
 2. `sudo ./secrets.sh`

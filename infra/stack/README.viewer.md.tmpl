@@ -1,0 +1,10 @@
+## Aperçus
+
+Les images et les PDF sains se consultent dans Fichiers sans être téléchargés (D-94, D-95), dans un cadre servi par `https://{{content}}`. Ce nom doit, comme les autres, pointer vers ce serveur (DNS) et figurer au certificat de Traefik.
+
+- **Routes** : `/v/` → `web`, port 8082 (pages statiques et pdf.js) ; `/d` exactement → `core` (les octets, sur présentation d'un ticket dans l'en-tête `Authorization`). Tout autre chemin répond 404. Aucun port publié sur l'hôte ; ni journal d'accès ni trace sur ces routeurs.
+- **Débit par adresse** : 20 demandes par seconde en moyenne ; rafale de 1200 vers `core` (autant que sa propre limite par minute), de 300 pour les pages. Au-delà : 429.
+- **Contrôles**, depuis le réseau privé :
+  - `curl -s -o /dev/null -w '%{http_code}' https://{{content}}/v/pdf.html` répond `200` ;
+  - la même commande sur `https://{{content}}/d` (sans ticket), sur `https://{{content}}/` et sur `https://{{app}}/v/pdf.html` répond `404`.
+- **Retour arrière** : sans mail, retirer `hosts.content` d'`instance.yaml`, refaire le rendu, puis `sudo ./deploy.sh` : tout se télécharge comme avant. Avec le mail, `hosts.content` est exigé : redéployer le rendu précédent, repris dans l'historique git de ce dossier (section Retour arrière plus bas). Dans les deux cas, les fichiers et leurs statuts restent intacts ; la migration des aperçus ne fait qu'ajouter, l'ancienne version l'ignore : aucune sauvegarde à restaurer pour elle.

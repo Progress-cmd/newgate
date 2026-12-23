@@ -60,11 +60,9 @@ export const STACK_MODULES = [
 export const stackModules = (instance: Instance): readonly string[] =>
   instance.mail === undefined ? STACK_MODULES : [...STACK_MODULES, 'email'];
 
-/** Origine des messages et des pièces jointes (D-77), ou null sur une instance sans mail. */
+/** Origine de contenu : aperçus (D-94) et, avec le mail, messages (D-77) ; null sans `hosts.content`. */
 export const contentOrigin = (instance: Instance): string | null =>
-  instance.mail === undefined || instance.hosts.content === undefined
-    ? null
-    : `https://${instance.hosts.content}`;
+  instance.hosts.content === undefined ? null : `https://${instance.hosts.content}`;
 
 /** Origine publique de l'éditeur Office (D-85), ou null sur une instance sans éditeur. */
 export const officeOrigin = (instance: Instance): string | null =>
@@ -90,6 +88,8 @@ export interface Templates {
   readmeMail: string;
   /** Partie du README propre à l'éditeur Office (D-85). */
   readmeOffice: string;
+  /** Partie du README propre aux aperçus (D-94). */
+  readmeViewer: string;
   realm: string;
   unbound: string;
   mailFirewall: string;
@@ -112,6 +112,7 @@ export function loadTemplates(): Templates {
     readme: read('infra', 'stack', 'README.md.tmpl'),
     readmeMail: read('infra', 'stack', 'README.mail.md.tmpl'),
     readmeOffice: read('infra', 'stack', 'README.office.md.tmpl'),
+    readmeViewer: read('infra', 'stack', 'README.viewer.md.tmpl'),
     realm: read('infra', 'services', 'keycloak', 'realm-prod.json'),
     unbound: read('infra', 'stack', 'unbound.conf'),
     mailFirewall: read('infra', 'stack', 'mail-firewall.nft'),
@@ -505,10 +506,13 @@ function composeOf(instance: Instance, release: Release) {
           NEWGATE_OIDC_CLIENT_ID: 'newgate-web',
           NEWGATE_SOURCE_URL: instance.sourceUrl,
           ...(content === null ? {} : { NEWGATE_CONTENT_ORIGIN: content }),
+          // Seule origine admise à encadrer les pages de visionneuse (D-95) et l'éditeur (D-85).
+          ...(content === null && office === null
+            ? {}
+            : { NEWGATE_APP_ORIGIN: `https://${instance.hosts.app}` }),
           ...(office === null
             ? {}
             : {
-                NEWGATE_APP_ORIGIN: `https://${instance.hosts.app}`,
                 NEWGATE_OFFICE_ORIGIN: office,
                 NEWGATE_OFFICE_UPSTREAM: COLLABORA_ADDRESS,
               }),
@@ -695,12 +699,17 @@ function renderReadme(
     contentRow:
       content === null
         ? ''
-        : `\n| \`${content}\` | messages et pièces jointes du webmail (\`/m/\` et \`/a/\` → \`core\`), isolés de l’interface |`,
+        : `\n| \`${content}\` | aperçus des images et des PDF (\`/v/\` → \`web\`, \`/d\` → \`core\`)${
+            instance.mail === undefined
+              ? ''
+              : ' ; messages et pièces jointes du webmail (`/m/` et `/a/` → `core`)'
+          } ; isolé de l’interface, 404 sur tout autre chemin |`,
     officeRow:
       office === null
         ? ''
         : `\n| \`${office}\` | éditeur Office : chemins en liste blanche (\`web\` → Collabora) et \`/health\` |`,
     office: instance.hosts.office ?? '',
+    content: instance.hosts.content ?? '',
     date,
     commit: release.commit,
     app: instance.hosts.app,
@@ -729,9 +738,11 @@ function renderReadme(
   };
   const mailSection = instance.mail ? `${templates.readmeMail.trim()}\n\n` : '';
   const officeSection = instance.hosts.office ? `${templates.readmeOffice.trim()}\n\n` : '';
+  const viewerSection = content === null ? '' : `${templates.readmeViewer.trim()}\n\n`;
   const template = templates.readme
     .replace('{{mailSection}}', () => mailSection)
-    .replace('{{officeSection}}', () => officeSection);
+    .replace('{{officeSection}}', () => officeSection)
+    .replace('{{viewerSection}}', () => viewerSection);
   return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) => values[key] ?? match);
 }
 

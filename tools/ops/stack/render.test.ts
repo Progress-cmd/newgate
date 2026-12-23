@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { COLLABORA_IMAGE, collaboraParams } from '../../devstack/office.ts';
 import { parseInstance } from '../instance.ts';
-import { exampleInstance, exampleMailInstance, withOffice } from './fixtures.ts';
+import { exampleInstance, exampleMailInstance, withContent, withOffice } from './fixtures.ts';
 import { loadTemplates, renderStack } from './render.ts';
 import { SECRET_FILES } from './secrets.ts';
 
@@ -357,18 +357,21 @@ describe('content origin (D-77)', () => {
   );
   const mailServices = (parse(withMail['compose.yaml']) as typeof compose).services;
 
-  it('routes only messages and attachments to core on the content host, without access logs', () => {
+  it('routes previews, messages and attachments to core on the content host, without access logs', () => {
     expect(mailServices.core?.labels).toMatchObject({
       'traefik.http.routers.newgate-content.rule':
-        'Host(`newgate-content.example.org`) && (PathPrefix(`/m/`) || PathPrefix(`/a/`))',
+        'Host(`newgate-content.example.org`) && (Path(`/d`) || PathPrefix(`/m/`) || PathPrefix(`/a/`))',
       'traefik.http.routers.newgate-content.entrypoints': 'private',
       'traefik.http.routers.newgate-content.tls.options': 'tls13@file',
-      'traefik.http.routers.newgate-content.middlewares': 'newgate-content-hsts@docker',
+      'traefik.http.routers.newgate-content.middlewares':
+        'newgate-content-hsts@docker,newgate-content-rate@docker',
       'traefik.http.routers.newgate-content.observability.accessLogs': 'false',
       'traefik.http.services.newgate-content.loadbalancer.server.port': '3000',
     });
     const others = Object.entries(mailServices).filter(([name]) => name !== 'core');
-    expect(JSON.stringify(others.map(([, s]) => s.labels))).not.toContain('newgate-content');
+    expect(JSON.stringify(others.map(([, s]) => s.labels))).not.toContain(
+      'routers.newgate-content.',
+    );
   });
 
   it('gives core both origins and web the content origin', () => {
@@ -395,6 +398,179 @@ describe('content origin (D-77)', () => {
     expect(Object.values(files).join('\n')).not.toMatch(
       /newgate-content|NEWGATE_CONTENT|NEWGATE_APP_URL/,
     );
+  });
+});
+
+describe('preview viewer (D-94, D-95)', () => {
+  const render = (raw: Record<string, unknown>) => {
+    const out = renderStack(
+      parseInstance(raw),
+      { commit: COMMIT, digests: DIGESTS },
+      '2026-12-08',
+      loadTemplates(),
+    );
+    return { out, compose: parse(out['compose.yaml']) as typeof compose };
+  };
+  const preview = render(withContent());
+  const mail = exampleMailInstance({ domains: { primary: 'example.org' } });
+  const withViewer = {
+    'without mail': preview,
+    'with the office editor': render(withOffice(withContent())),
+    'with mail': render(mail),
+  };
+  const labelsOf = (rendered: typeof preview) =>
+    Object.assign(
+      {},
+      ...Object.values(rendered.compose.services).map((s) => s.labels ?? {}),
+    ) as Record<string, string>;
+  /** Routeurs HTTP dont la règle nomme cet hôte : [nom, règle, port du service]. */
+  const routersOf = (rendered: typeof preview, host: string) => {
+    const labels = labelsOf(rendered);
+    return Object.entries(labels)
+      .filter(([key, value]) => key.endsWith('.rule') && value.includes(`Host(\`${host}\`)`))
+      .map(([key, rule]) => {
+        const name = key.split('.')[3] ?? '';
+        return [name, rule, labels[`traefik.http.services.${name}.loadbalancer.server.port`]];
+      })
+      .sort();
+  };
+
+  it('sends /d to core and /v/ to port 8082 of web, and nothing else on the content host', () => {
+    const host = 'newgate-content.example.org';
+    for (const name of ['without mail', 'with the office editor'] as const) {
+      expect(routersOf(withViewer[name], host), name).toEqual([
+        ['newgate-content', `Host(\`${host}\`) && Path(\`/d\`)`, '3000'],
+        ['newgate-viewer', `Host(\`${host}\`) && PathPrefix(\`/v/\`)`, '8082'],
+      ]);
+    }
+    expect(routersOf(withViewer['with mail'], host)).toEqual([
+      [
+        'newgate-content',
+        `Host(\`${host}\`) && (Path(\`/d\`) || PathPrefix(\`/m/\`) || PathPrefix(\`/a/\`))`,
+        '3000',
+      ],
+      ['newgate-viewer', `Host(\`${host}\`) && PathPrefix(\`/v/\`)`, '8082'],
+    ]);
+    for (const [name, rendered] of Object.entries(withViewer)) {
+      expect(rendered.compose.services.core?.labels, name).toHaveProperty([
+        'traefik.http.routers.newgate-content.rule',
+      ]);
+      expect(rendered.compose.services.web?.labels, name).toHaveProperty([
+        'traefik.http.routers.newgate-viewer.rule',
+      ]);
+    }
+  });
+
+  it('never reaches port 8082 from the host of the application', () => {
+    for (const [name, rendered] of Object.entries(withViewer)) {
+      for (const [router, , port] of routersOf(rendered, 'newgate.example.org')) {
+        expect(port, `${name} : ${String(router)}`).not.toBe('8082');
+      }
+    }
+  });
+
+  it('keeps both routers private, without access logs nor traces', () => {
+    for (const rendered of Object.values(withViewer)) {
+      for (const router of ['newgate-content', 'newgate-viewer']) {
+        expect(labelsOf(rendered)).toMatchObject({
+          [`traefik.http.routers.${router}.entrypoints`]: 'private',
+          [`traefik.http.routers.${router}.tls`]: 'true',
+          [`traefik.http.routers.${router}.tls.options`]: 'tls13@file',
+          [`traefik.http.routers.${router}.observability.accessLogs`]: 'false',
+          [`traefik.http.routers.${router}.observability.tracing`]: 'false',
+          [`traefik.http.middlewares.${router}-hsts.headers.stsSeconds`]: '15552000',
+        });
+      }
+    }
+  });
+
+  it('limits each address, above what one ticket and core allow', () => {
+    for (const rendered of Object.values(withViewer)) {
+      const labels = labelsOf(rendered);
+      expect(labels).toMatchObject({
+        'traefik.http.routers.newgate-content.middlewares':
+          'newgate-content-hsts@docker,newgate-content-rate@docker',
+        'traefik.http.routers.newgate-viewer.middlewares':
+          'newgate-viewer-hsts@docker,newgate-viewer-rate@docker',
+        'traefik.http.middlewares.newgate-content-rate.ratelimit.average': '20',
+        'traefik.http.middlewares.newgate-content-rate.ratelimit.burst': '1200',
+        'traefik.http.middlewares.newgate-viewer-rate.ratelimit.average': '20',
+        'traefik.http.middlewares.newgate-viewer-rate.ratelimit.burst': '300',
+      });
+      // Pas de plafond de demandes simultanées au proxy : core a le sien (16, D-95).
+      expect(
+        Object.keys(labels).filter((k) => /newgate-(content|viewer).*inflight/.test(k)),
+      ).toEqual([]);
+    }
+    // Un ticket permet 512 lectures (drive), chacune précédée au pire d'une requête préalable ; core
+    // admet 1200 demandes par minute et par adresse. Le proxy ne refuse pas avant eux : son 429 n'a pas
+    // les en-têtes CORS, la page ne pourrait pas le lire.
+    const burst = Number(
+      labelsOf(preview)['traefik.http.middlewares.newgate-content-rate.ratelimit.burst'],
+    );
+    expect(burst).toBeGreaterThanOrEqual(2 * 512);
+    expect(burst).toBeGreaterThanOrEqual(1200);
+  });
+
+  it('gives core the content origin and web the two origins, with or without mail or editor', () => {
+    for (const [name, rendered] of Object.entries(withViewer)) {
+      expect(rendered.compose.services.core?.environment, name).toMatchObject({
+        NEWGATE_APP_URL: 'https://newgate.example.org',
+        NEWGATE_CONTENT_URL: 'https://newgate-content.example.org',
+      });
+      expect(rendered.compose.services.web?.environment, name).toMatchObject({
+        NEWGATE_APP_ORIGIN: 'https://newgate.example.org',
+        NEWGATE_CONTENT_ORIGIN: 'https://newgate-content.example.org',
+      });
+    }
+    expect(preview.compose.services.core?.environment?.NEWGATE_MODULES).not.toContain('email');
+  });
+
+  it('adds nothing else: no port, no network, same health check, other services unchanged', () => {
+    const { services: before, networks } = compose;
+    const after = preview.compose.services;
+    expect(preview.compose.networks).toEqual(networks);
+    for (const [name, service] of Object.entries(before)) {
+      if (name === 'core' || name === 'web') continue;
+      expect(after[name], name).toEqual(service);
+    }
+    for (const name of ['core', 'web']) {
+      const { labels, environment, ...rest } = after[name] ?? { image: '' };
+      const {
+        labels: oldLabels,
+        environment: oldEnvironment,
+        ...old
+      } = before[name] ?? { image: '' };
+      expect(rest, name).toEqual(old);
+      expect(labels, name).toMatchObject(oldLabels ?? {});
+      expect(environment, name).toMatchObject(oldEnvironment ?? {});
+    }
+    // Le contrôle de santé reste sur 8080 : le même Caddy sert les deux ports, ou ne démarre pas.
+    expect(after.web?.healthcheck?.test.at(-1)).toBe('http://127.0.0.1:8080/config.json');
+  });
+
+  it('documents the previews and their rollback in the README, only with a content host', () => {
+    const readme = preview.out['README.md'];
+    expect(readme).toContain('| `https://newgate-content.example.org` | aperçus');
+    expect(readme).toContain('## Aperçus');
+    expect(readme).toContain('https://newgate-content.example.org/v/pdf.html');
+    expect(readme).toContain('retirer `hosts.content`');
+    expect(readme).not.toContain('`/m/`');
+    expect(readme).not.toMatch(/\{\{|\}\}/);
+    const mailReadme = withViewer['with mail'].out['README.md'];
+    expect(mailReadme).toContain('`/m/`');
+    expect(mailReadme).toContain('## Aperçus');
+    expect(mailReadme).not.toMatch(/\{\{|\}\}/);
+    expect(files['README.md']).not.toMatch(/Aperçus|\/v\//);
+  });
+
+  it('leaves an instance without hosts.content without any trace of the viewer', () => {
+    for (const rendered of [files, render(withOffice()).out]) {
+      expect(Object.values(rendered).join('\n')).not.toMatch(
+        /newgate-content|newgate-viewer|NEWGATE_CONTENT|8082/,
+      );
+    }
+    expect(compose.services.web?.environment).not.toHaveProperty('NEWGATE_APP_ORIGIN');
   });
 });
 

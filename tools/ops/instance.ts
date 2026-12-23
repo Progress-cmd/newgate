@@ -156,7 +156,7 @@ const schema = z
     profile: z.enum(PROFILES, `profil inconnu ; profils connus : ${PROFILES.join(', ')}`),
     // dav : CalDAV et CardDAV (D-63), sur leur propre hôte, distinct de l'appli et de Keycloak.
     hosts: z
-      // content : messages et pièces jointes (D-77), exigé avec la section mail.
+      // content : aperçus (D-94) et messages (D-77) ; exigé avec la section mail, facultatif sinon.
       // mail : nom public du serveur (MX, PTR, EHLO, D-82), exigé de même.
       .strictObject({
         app: host,
