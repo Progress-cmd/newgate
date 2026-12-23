@@ -51,8 +51,6 @@ export default defineConfig(({ mode }) => {
   };
 
   const common = { host: HOST, port: PORT, strictPort: true, allowedHosts: [PUBLIC_HOST] };
-  // D-94 : comme l'image web (web.Caddyfile).
-  const isolation = { 'Origin-Agent-Cluster': '?1' };
   return {
     plugins: [react(), tailwindcss(), runtimeConfig(config)],
     server: {
@@ -60,7 +58,6 @@ export default defineConfig(({ mode }) => {
       // Rechargement à chaud à travers Caddy : le navigateur ouvre wss://newgate.localhost.
       ws: { protocol: 'wss', host: PUBLIC_HOST, clientPort: httpsPort },
       headers: {
-        ...isolation,
         'Content-Security-Policy': contentSecurityPolicy({
           mode: 'dev',
           issuerOrigin,
@@ -72,7 +69,6 @@ export default defineConfig(({ mode }) => {
     preview: {
       ...common,
       headers: {
-        ...isolation,
         'Content-Security-Policy': contentSecurityPolicy({
           mode: 'strict',
           issuerOrigin,

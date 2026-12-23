@@ -26,8 +26,8 @@
 		Referrer-Policy no-referrer
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
 		Cross-Origin-Opener-Policy same-origin
-		# D-94 : agent propre à l'origine, sur l'appli comme sur les pages de visionneuse.
-		Origin-Agent-Cluster "?1"
+		# Pas d'Origin-Agent-Cluster ici (D-94) : l'éditeur Office passerait dans un autre processus de Chrome,
+		# et le texte tapé pendant une coupure du réseau reviendrait dans le désordre.
 	}
 }
 

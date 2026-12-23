@@ -151,7 +151,6 @@ describe('checkWebHeaders', () => {
     'referrer-policy': 'no-referrer',
     'cross-origin-opener-policy': 'same-origin',
     'permissions-policy': 'camera=(), microphone=()',
-    'origin-agent-cluster': '?1',
   };
 
   it('accepts the production headers with the expected policy', async () => {
@@ -176,17 +175,17 @@ describe('checkWebHeaders', () => {
     'referrer-policy',
     'cross-origin-opener-policy',
     'permissions-policy',
-    // D-94 : sur l'appli comme sur les pages de visionneuse.
-    'origin-agent-cluster',
   ])('rejects a missing %s', async (name) => {
     const { checkWebHeaders } = await import('./checks.ts');
     const rest = Object.fromEntries(Object.entries(headers).filter(([key]) => key !== name));
     expect(checkWebHeaders(rest, csp).detail).toContain(name);
   });
 
-  it('rejects an origin-agent-cluster other than ?1', async () => {
+  // D-94 : réservé aux pages de visionneuse. Sur l'appli, l'éditeur Office passe dans un autre processus de
+  // Chrome et rend dans le désordre le texte tapé pendant une coupure.
+  it('rejects an origin-agent-cluster on the app', async () => {
     const { checkWebHeaders } = await import('./checks.ts');
-    const result = checkWebHeaders({ ...headers, 'origin-agent-cluster': '?0' }, csp);
+    const result = checkWebHeaders({ ...headers, 'origin-agent-cluster': '?1' }, csp);
     expect(result.detail).toContain('origin-agent-cluster');
   });
 
@@ -217,7 +216,6 @@ describe('checkMissingAsset', () => {
     'referrer-policy': 'no-referrer',
     'cross-origin-opener-policy': 'same-origin',
     'permissions-policy': 'camera=()',
-    'origin-agent-cluster': '?1',
   };
 
   it('accepts a 404 with the security headers and no long-lived cache', async () => {

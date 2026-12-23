@@ -1426,11 +1426,12 @@ folderTest(
 );
 
 folderTest(
-  'Origin-Agent-Cluster is sent by the app and by the viewer pages',
+  'Origin-Agent-Cluster is sent by the viewer pages, and not by the app',
   async ({ page, folder }) => {
     for (const path of ['/', '/drive', '/silent-renew.html']) {
       const response = await page.request.get(`${APP}${path}`);
-      expect(response.headers()['origin-agent-cluster'], path).toBe('?1');
+      // L'éditeur Office en souffrirait : texte dans le désordre après une coupure (D-94).
+      expect(response.headers()['origin-agent-cluster'], path).toBeUndefined();
     }
     for (const path of ['/v/pdf.html', '/v/image.html', '/v/absent']) {
       const response = await page.request.get(`${CONTENT}${path}`);
@@ -1440,13 +1441,12 @@ folderTest(
     const frame = await open(page, 'douze.pdf');
     await shown(frame, 'PDF affiché, 12 pages');
     // Indéfini là où le navigateur n'implémente pas la propriété.
-    for (const target of [page.mainFrame(), await frameHandle(page, 'douze.pdf')]) {
-      expect(
-        await target.evaluate(
-          () => (window as { originAgentCluster?: boolean }).originAgentCluster ?? true,
-        ),
-      ).toBe(true);
-    }
+    const target = await frameHandle(page, 'douze.pdf');
+    expect(
+      await target.evaluate(
+        () => (window as { originAgentCluster?: boolean }).originAgentCluster ?? true,
+      ),
+    ).toBe(true);
     await close(page, 'douze.pdf');
   },
 );
