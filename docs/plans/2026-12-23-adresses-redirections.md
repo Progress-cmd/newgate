@@ -2,7 +2,7 @@
 
 > **Pour les agents** : exécuter tâche par tâche avec `superpowers:executing-plans`. Les étapes se cochent (`- [ ]`).
 
-**État** : accepté par Francis le 2026-12-23, avec D-105 et l'exception à D-61 (portée `full` du compte de service). PR A faite. **PR B en attente** : le fait 43 contredit en partie le point 5 de D-105 (voir « Résultat des essais »).
+**État** : accepté par Francis le 2026-12-23, avec D-105 et l'exception à D-61 (portée `full` du compte de service). PR A faite ; le point rouvert par le fait 43 est tranché (voir « Résultat des essais »).
 
 **Objectif** : depuis l'appli Mail, créer et retirer ses adresses, et faire suivre ce qui arrive sur l'une d'elles vers une autre boîte, sans toucher au serveur.
 
@@ -33,7 +33,7 @@ Tout ce qui précède est confirmé, avec quatre précisions (`docs/notes/stalwa
 - Les redirections ne comptent pas dans le plafond d'envoi : la PR C doit poser une limite.
 - **Une destination qui refuse tout de suite ne produit aucun avis.** Le MX réel ne ramène que les avis envoyés plus tard. Sans copie, le message est perdu en silence.
 
-**À trancher par Francis** : proposition, « Garder une copie ici » décoché classe le message à la corbeille au lieu de ne rien garder. Essayé, cela marche.
+**Tranché par Francis le 2026-12-24** : « Garder une copie ici » décoché classe le message à la corbeille au lieu de ne rien garder. Essayé, cela marche.
 
 ## Décision proposée : D-105 (amende D-59, D-61, D-74, D-75 et D-76)
 
@@ -61,7 +61,7 @@ Tout ce qui précède est confirmé, avec quatre précisions (`docs/notes/stalwa
 
 **Redirections**
 
-- Une par adresse, vers une seule destination. « Garder une copie ici » est coché d'office.
+- Une par adresse, vers une seule destination. « Garder une copie ici » est coché d'office ; décoché, le message va à la corbeille, jamais nulle part.
 - La destination confirme : un code lui est envoyé (30 minutes, 5 essais), à saisir dans l'appli. Rien n'est redirigé avant.
 - Création et changement de destination demandent une connexion récente, comme les mots de passe d'application (D-62).
 - Les indésirables ne sont jamais redirigés : ils restent dans la boîte, même sans copie.

@@ -76,7 +76,7 @@ Seuls les droits sont posés dans Stalwart ; aucune route de `core` ne s'en sert
 | I | Redirection cachée, posée avec un appareil volé | Impossible avec un mot de passe d'application ; dans l'appli, connexion récente, code envoyé à la destination, bandeau | Fait 42 ; reste à écrire (PR C) |
 | S | Message qui usurpe notre domaine, « blanchi » par la redirection : il repartirait de notre serveur | Condition `dmarc=fail` dans chaque règle : il reste ici | Fait 43 |
 | D | Redirection en boucle, ou envoi massif par redirection | Stalwart arrête les boucles ; le plafond d'envoi **ne compte pas** les redirections (fait 44) | Limite à écrire (PR C) |
-| D | Destination qui refuse : message perdu sans avis | Copie gardée d'office ; sans copie, à trancher avant la PR C | Fait 43 |
+| D | Destination qui refuse : message perdu sans avis | Copie gardée d'office ; sinon le message va à la corbeille | Fait 43 ; reste à écrire (PR C) |
 
 ## F3 : clients IMAP et SMTP → Stalwart
 
