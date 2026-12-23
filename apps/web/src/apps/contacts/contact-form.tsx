@@ -229,7 +229,7 @@ export function ContactForm({
       onClose={onClose}
     >
       <form
-        className="flex flex-col gap-4"
+        className="flex flex-col gap-4 max-sm:gap-5"
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
@@ -266,7 +266,7 @@ export function ContactForm({
         )}
 
         <fieldset className="flex min-w-0 flex-col gap-4 sm:gap-2">
-          <legend className="font-medium">{t('contacts.form.emails')}</legend>
+          <legend className="font-medium max-sm:mb-2">{t('contacts.form.emails')}</legend>
           {fields.emails.map((email, index) => {
             const n = String(index + 1);
             const update = (patch: Partial<Contact['emails'][number]>) => {
@@ -338,7 +338,7 @@ export function ContactForm({
         </fieldset>
 
         <fieldset className="flex min-w-0 flex-col gap-4 sm:gap-2">
-          <legend className="font-medium">{t('contacts.form.phones')}</legend>
+          <legend className="font-medium max-sm:mb-2">{t('contacts.form.phones')}</legend>
           {fields.phones.map((phone, index) => {
             const n = String(index + 1);
             const update = (patch: Partial<Contact['phones'][number]>) => {

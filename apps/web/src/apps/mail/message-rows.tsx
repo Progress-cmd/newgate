@@ -110,13 +110,13 @@ export const MessageRow = memo(function MessageRow({
       <bdi className="truncate text-sm text-muted">{message.preview}</bdi>
     </>
   );
-  const className = 'flex min-w-0 flex-1 flex-col gap-0.5 py-3 rounded-sm';
+  const className = 'flex min-w-0 flex-1 flex-col gap-0.5 py-3 rounded-sm max-sm:gap-1 max-sm:py-4';
   return (
     <li
       data-node={message.id}
       draggable
       className={cx(
-        'group flex items-center gap-2 px-2',
+        'group flex items-center gap-2 px-2 max-sm:gap-3 max-sm:ps-3',
         checked || opened ? 'bg-tint' : 'hover:bg-surface',
         opened && 'shadow-[inset_3px_0_0_var(--ng-color-accent)]',
       )}

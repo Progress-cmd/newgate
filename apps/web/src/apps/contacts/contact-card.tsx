@@ -84,7 +84,7 @@ export function ContactCard({
   const emailLink = 'inline-block min-h-6 break-all text-accent underline';
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-4 max-sm:gap-5">
       <Link
         to="/contacts"
         className="inline-flex min-h-11 items-center self-start text-accent underline lg:min-h-6 lg:self-end lg:text-sm"
@@ -149,10 +149,10 @@ export function ContactCard({
               {t('contacts.card.delete')}
             </Button>
           </div>
-          <dl className="flex flex-col gap-4">
+          <dl className="flex flex-col gap-4 max-sm:gap-6 max-sm:pt-2">
             {data.emails.length > 0 && (
               <div>
-                <dt className="text-sm text-muted">{t('contacts.card.emails')}</dt>
+                <dt className="text-sm text-muted max-sm:mb-1">{t('contacts.card.emails')}</dt>
                 {data.emails.map((email, i) => (
                   <dd key={i} className="flex flex-wrap items-center gap-x-2">
                     {config.webmail ? (
@@ -179,7 +179,7 @@ export function ContactCard({
             )}
             {data.phones.length > 0 && (
               <div>
-                <dt className="text-sm text-muted">{t('contacts.card.phones')}</dt>
+                <dt className="text-sm text-muted max-sm:mb-1">{t('contacts.card.phones')}</dt>
                 {data.phones.map((phone, i) => (
                   <dd key={i} className="flex flex-wrap items-center gap-x-2">
                     <a
@@ -198,7 +198,7 @@ export function ContactCard({
             )}
             {data.address !== undefined && addressLines(data.address).length > 0 && (
               <div>
-                <dt className="text-sm text-muted">{t('contacts.card.address')}</dt>
+                <dt className="text-sm text-muted max-sm:mb-1">{t('contacts.card.address')}</dt>
                 <dd className="break-words whitespace-pre-line">
                   {addressLines(data.address).join('\n')}
                 </dd>
@@ -206,13 +206,15 @@ export function ContactCard({
             )}
             {data.organization !== undefined && (
               <div>
-                <dt className="text-sm text-muted">{t('contacts.card.organization')}</dt>
+                <dt className="text-sm text-muted max-sm:mb-1">
+                  {t('contacts.card.organization')}
+                </dt>
                 <dd className="break-words">{data.organization}</dd>
               </div>
             )}
             {data.note !== undefined && (
               <div>
-                <dt className="text-sm text-muted">{t('contacts.card.note')}</dt>
+                <dt className="text-sm text-muted max-sm:mb-1">{t('contacts.card.note')}</dt>
                 <dd className="break-words whitespace-pre-wrap">{data.note}</dd>
               </div>
             )}

@@ -495,7 +495,7 @@ export function NodeBrowser({
           cases, les noms et les menus font tout ce que fait la souris. */}
       {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events */}
       <div
-        className="flex min-w-0 flex-1 flex-col gap-3"
+        className="flex min-w-0 flex-1 flex-col gap-3 max-sm:gap-4"
         onPointerDown={(event) => {
           lastPointer.current = event.pointerType;
         }}
@@ -587,7 +587,7 @@ export function NodeBrowser({
               />
             ) : (
               (filter !== undefined || sort !== undefined) && (
-                <div className="flex min-h-13 flex-wrap items-center gap-2">
+                <div className="flex min-h-13 flex-wrap items-center gap-2 max-sm:gap-3">
                   {filter !== undefined && (
                     <div
                       role="group"

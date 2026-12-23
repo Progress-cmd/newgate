@@ -30,7 +30,7 @@ export function DateTimeField(props: DateTimeFieldProps) {
   const input = 'rounded-md border border-border bg-bg px-3 py-2 text-text';
   return (
     <fieldset className="flex min-w-0 flex-col gap-1">
-      <legend className="font-medium">{props.legend}</legend>
+      <legend className="font-medium max-sm:mb-1">{props.legend}</legend>
       <div className="flex flex-wrap gap-3">
         <div className="flex flex-col gap-1">
           <label htmlFor={dateId} className="text-sm text-muted">

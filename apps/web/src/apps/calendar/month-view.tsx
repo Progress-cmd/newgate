@@ -110,7 +110,7 @@ export function MonthView({
                 {shown.map(({ occurrence, span }) => (
                   <li key={occurrence.occurrenceId}>
                     <EventChip
-                      compact
+                      size="line"
                       dragKey={isMovable(occurrence) ? occurrence.occurrenceId : undefined}
                       dragDay={day.toString()}
                       color={calendarOf(occurrence.calendarId).color}
@@ -120,7 +120,9 @@ export function MonthView({
                       }}
                     >
                       {!occurrence.allDay && span.start.toPlainDate().equals(day) && (
-                        <span className="text-muted">{time.format(span.start)} </span>
+                        <span className="text-muted max-sm:sr-only">
+                          {time.format(span.start)}{' '}
+                        </span>
                       )}
                       {occurrence.title}
                     </EventChip>

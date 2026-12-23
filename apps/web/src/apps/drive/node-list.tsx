@@ -34,7 +34,7 @@ export interface NodeListProps extends NodeViewProps {
   trashAction?: (node: DriveNode) => ReactNode;
 }
 
-const CELL = 'px-2 py-1.5 align-middle';
+const CELL = 'px-2 py-1.5 align-middle max-sm:py-2.5';
 
 /** Fichiers en tableau : le nom est l'en-tête de sa ligne, lu avec chaque cellule. */
 export function NodeList({

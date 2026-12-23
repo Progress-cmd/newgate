@@ -8,7 +8,7 @@ export const DRAG_TYPE = 'application/x-newgate-event';
 export function EventChip({
   color,
   calendarName,
-  compact = false,
+  size = 'fill',
   dragKey,
   dragDay,
   onOpen,
@@ -17,7 +17,8 @@ export function EventChip({
   color: string | null;
   /** Nom de l'agenda, lu par les lecteurs d'écran : la couleur seule ne suffit pas (WCAG 1.4.1). */
   calendarName: string | undefined;
-  compact?: boolean;
+  /** `line` : une ligne ; `fill` : toute la place de l'événement ; `large` : liste. */
+  size?: 'line' | 'fill' | 'large';
   /** Se tire vers un autre jour (vue mois). */
   dragKey?: string | undefined;
   /** Jour d'où on la tire : un événement de plusieurs jours a une pastille par jour. */
@@ -37,8 +38,11 @@ export function EventChip({
         event.dataTransfer.effectAllowed = 'move';
       }}
       className={cx(
-        'block w-full min-w-0 overflow-hidden rounded-sm border-s-4 border-accent bg-surface px-1 text-start text-xs text-text hover:bg-bg',
-        compact ? 'min-h-6 truncate' : 'h-full',
+        // `relative` : sans lui, le nom de l'agenda, masqué, sort de la pastille et élargit la page.
+        'relative block w-full min-w-0 overflow-hidden rounded-sm border-s-4 border-accent bg-surface text-start text-xs text-text hover:bg-bg',
+        size === 'line' && 'min-h-6 truncate px-1',
+        size === 'fill' && 'h-full px-1',
+        size === 'large' && 'min-h-12 px-3 py-2',
       )}
       style={color === null ? undefined : { borderInlineStartColor: color }}
     >
