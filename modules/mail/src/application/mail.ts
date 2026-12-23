@@ -13,10 +13,13 @@ import {
 } from '../domain/errors.ts';
 import { ACCOUNT_PROVISIONED } from '../events.ts';
 import * as accounts from '../infra/accounts.ts';
+import { createAddressDirectory } from '../infra/address-directory.ts';
+import * as addressTable from '../infra/addresses.ts';
 import { createPerAccount } from '../infra/per-account.ts';
 import type { CalendarCollections, CalendarProps } from '../infra/calendar-collections.ts';
 import type { JmapBlob, JmapCallOptions, JmapClient } from '../infra/jmap-client.ts';
 import type { TokenIssuer } from '../infra/token-issuer.ts';
+import { createAddresses, type MailAddress, type MailAddresses } from './addresses.ts';
 
 export const MAIL_MODULE = 'mail';
 
@@ -76,6 +79,15 @@ export interface MailApi {
    * technique du compte (D-74). Vide tant qu'aucune adresse lisible ne lui est attribuée.
    */
   listIdentities(ctx: MailContext): Promise<MailIdentity[]>;
+  /** Adresses de l'utilisateur, celles d'`instance.yaml` comprises (D-105). */
+  listAddresses(ctx: MailContext): Promise<MailAddresses>;
+  /**
+   * Crée une adresse, dans la limite de `max` (droit d'usage `mailMaxAddresses`).
+   * AddressesClosedError, AddressLimitError, ou AddressUnavailableError sans dire pourquoi.
+   */
+  createAddress(ctx: MailContext, address: string, max: number): Promise<MailAddress>;
+  /** Retire une adresse créée par l'utilisateur ; LastAddressError si c'est la seule. */
+  retireAddress(ctx: MailContext, id: string): Promise<void>;
   /** Mots de passe d'application de l'utilisateur, sans leur secret. */
   listAppPasswords(ctx: MailContext): Promise<AppPassword[]>;
   /**
@@ -219,6 +231,17 @@ export async function mailAccountStatus(
   return row === null || row.stalwartAccountId === null ? null : row.status;
 }
 
+/**
+ * Adresses créées dans l'appli à poser au déploiement (D-105), pour les comptes déjà ouverts.
+ * Lecture de la base seule, comme mailAccountStatus.
+ */
+export function listCreatedAddresses(
+  db: ModuleDatabase,
+  tenantId: TenantId,
+): Promise<{ userId: string; address: string; suspended: boolean }[]> {
+  return db.withTenant(tenantId, (tx) => addressTable.listLiveAddresses(tx));
+}
+
 export function createMailModule(deps: {
   db: ModuleDatabase;
   tokens: TokenIssuer;
@@ -230,6 +253,10 @@ export function createMailModule(deps: {
   davUrl: string;
   /** Domaines des adresses lisibles, le principal d'abord : ordre de `listIdentities` (D-74). */
   mailDomains?: readonly string[];
+  /** Tenants dont les membres peuvent créer des adresses (`mail.openTo`, D-105) ; aucun par défaut. */
+  addressesOpenTo?: readonly string[];
+  /** Adresses attribuées par `instance.yaml` : jamais créées ni retirées dans l'appli. */
+  managedAddresses?: readonly string[];
   /** Requêtes simultanées par compte : `maxConcurrentRequests` de Stalwart (4 en 1.2.4). */
   maxConcurrentPerAccount?: number;
   /** Attente entre deux essais d'approvisionnement (fait 12), en millisecondes. */
@@ -341,8 +368,26 @@ export function createMailModule(deps: {
     return { imap: { host, port: 993 }, smtp: { host, port: 465 }, username: identity.email };
   }
 
+  const addresses = createAddresses({
+    db,
+    directory: createAddressDirectory({ jmap, tokens }),
+    inPlace: async (owner) => (await listIdentities(owner)).map(({ email }) => email),
+    domains,
+    openTo: deps.addressesOpenTo ?? [],
+    managed: deps.managedAddresses ?? [],
+  });
+  /** Compte ouvert et non suspendu, exigé avant toute lecture ou écriture d'adresse. */
+  async function owner(raw: MailContext) {
+    await ensureAccount(raw);
+    return parse(raw);
+  }
+
   return {
     ensureAccount,
+
+    listAddresses: async (ctx) => addresses.list(await owner(ctx)),
+    createAddress: async (ctx, address, max) => addresses.create(await owner(ctx), address, max),
+    retireAddress: async (ctx, id) => addresses.retire(await owner(ctx), id),
 
     async jmap(ctx, scope, using, methodCalls, opts) {
       const { accountName, accountId } = await ensureAccount(ctx);

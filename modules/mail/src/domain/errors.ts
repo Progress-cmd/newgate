@@ -80,3 +80,35 @@ export class DuplicateCalendarError extends Error {
     this.name = 'DuplicateCalendarError';
   }
 }
+
+/** Les membres de ce tenant ne peuvent pas créer d'adresses (`mail.openTo`, D-105). */
+export class AddressesClosedError extends Error {
+  constructor() {
+    super('Création d’adresses fermée');
+    this.name = 'AddressesClosedError';
+  }
+}
+
+/** Adresse prise, réservée ou gardée pour son ancien titulaire : même réponse, sans dire laquelle. */
+export class AddressUnavailableError extends Error {
+  constructor() {
+    super('Adresse indisponible');
+    this.name = 'AddressUnavailableError';
+  }
+}
+
+/** Nombre maximal d'adresses atteint (droit d'usage `mailMaxAddresses`). */
+export class AddressLimitError extends Error {
+  constructor() {
+    super('Nombre maximal d’adresses atteint');
+    this.name = 'AddressLimitError';
+  }
+}
+
+/** Retirer la dernière adresse laisserait l'utilisateur sans mail. */
+export class LastAddressError extends Error {
+  constructor() {
+    super('Dernière adresse du compte');
+    this.name = 'LastAddressError';
+  }
+}
