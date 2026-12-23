@@ -342,8 +342,13 @@ folderTest(
               controller.close();
               return;
             }
+            // WebKit livre parfois plusieurs Mio d'un coup : la limite coupe le morceau.
+            const head = Math.max(0, MARGIN - passed);
             passed += value.length;
-            controller.enqueue(value);
+            if (head > 0) controller.enqueue(value.slice(0, head));
+            if (head >= value.length) return;
+            await released;
+            controller.enqueue(value.slice(head));
           },
           cancel: (reason: unknown) => reader.cancel(reason),
         });
@@ -426,8 +431,10 @@ for (const [label, status] of [
                   controller.close();
                   return;
                 }
-                passed += value.length;
-                controller.enqueue(value);
+                // WebKit livre parfois plusieurs Mio d'un coup : rien ne passe au-delà de la limite.
+                const kept = value.slice(0, MARGIN - passed);
+                passed += kept.length;
+                controller.enqueue(kept);
               },
               cancel: (reason: unknown) => reader.cancel(reason),
             });
