@@ -674,11 +674,9 @@ const NOT_REREAD: readonly string[] = ['realm-newgate.json'];
  * Compose ne recrée pas un conteneur quand seul le contenu d'un fichier monté change : l'empreinte des fichiers
  * rendus qu'un service monte en fait partie, en étiquette.
  */
-function fingerprinted(
-  service: { volumes?: readonly unknown[]; labels?: Record<string, string> },
-  files: Readonly<Record<string, string>>,
-) {
-  const mounted = (service.volumes ?? []).flatMap((volume) => {
+function fingerprinted(service: object, files: Readonly<Record<string, string>>): object {
+  const { volumes, labels } = service as { volumes?: unknown[]; labels?: object };
+  const mounted = (volumes ?? []).flatMap((volume) => {
     const name = typeof volume === 'string' ? /^\.\/([^:]+):/.exec(volume)?.[1] : undefined;
     return name === undefined || NOT_REREAD.includes(name) ? [] : [name];
   });
@@ -691,7 +689,7 @@ function fingerprinted(
   }
   return {
     ...service,
-    labels: { ...service.labels, 'newgate.config-sha256': hash.digest('hex') },
+    labels: { ...labels, 'newgate.config-sha256': hash.digest('hex') },
   };
 }
 

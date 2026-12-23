@@ -13,6 +13,9 @@ import {
   accessLogProblems,
   CONTENT_PROBES,
   foreignTicket,
+  hstsProblems,
+  restartProblems,
+  type ContainerState,
   labelErrors,
   tamperedTicket,
   ticketOfUrl,
@@ -44,6 +47,8 @@ export interface ViewerEnv {
   /** Message remis à l'entrée 25 de Traefik par un voisin ; rend les réponses SMTP. */
   deliver(lines: string[]): string[];
   summary: string[];
+  /** traefik.hstsSeconds de l'instance. */
+  hstsSeconds: number;
   fail(message: string): never;
 }
 
@@ -55,9 +60,6 @@ function expect(env: ViewerEnv, what: string, ok: boolean, detail = ''): void {
 }
 
 const header = (res: EdgeResponse, name: string): string => String(res.headers[name] ?? '');
-
-const headerCount = (res: EdgeResponse, name: string): number =>
-  res.rawHeaders.filter((value, i) => i % 2 === 0 && value.toLowerCase() === name).length;
 
 /** Comme la page : origine opaque, lecture par script, ticket en en-tête. */
 const readBytes = (
@@ -133,7 +135,8 @@ async function checkBytes(env: ViewerEnv, ticket: string): Promise<void> {
       header(whole, 'content-security-policy') === "sandbox; default-src 'none'" &&
       header(whole, 'cache-control') === 'no-store',
   );
-  expect(env, 'HSTS de /d', headerCount(whole, 'strict-transport-security') === 1);
+  const hsts = hstsProblems('/d', whole.rawHeaders, env.hstsSeconds);
+  expect(env, 'HSTS de /d', hsts.length === 0, hsts.join(' ; '));
 
   const step = Math.ceil(file.length / 3);
   const parts: Buffer[] = [];
@@ -157,6 +160,39 @@ async function checkBytes(env: ViewerEnv, ticket: string): Promise<void> {
   );
 }
 
+/**
+ * L'empreinte porte sur le ticket entier : changer le préfixe d'un ticket émis donnerait 404 même sans
+ * cloisonnement. Une ligne valide du tenant d'Alice reçoit donc l'empreinte d'un ticket préfixé de celui de Bob.
+ */
+async function checkForeignRow(
+  env: ViewerEnv,
+  ticket: string,
+  alpha: string,
+  beta: string,
+): Promise<void> {
+  const secret = randomBytes(32).toString('base64url');
+  const own = foreignTicket(`x.${secret}`, alpha);
+  const foreign = foreignTicket(own, beta);
+  const digest = (value: string) => `decode('${sha256(Buffer.from(value))}', 'hex')`;
+  env.sql(
+    `insert into drive.download_tickets (tenant_id, ticket_hash, user_id, node_id, blob_id, purpose, expires_at)
+     select tenant_id, ${digest(foreign)}, user_id, node_id, blob_id, purpose, expires_at
+       from drive.download_tickets where tenant_id = '${alpha}' and ticket_hash = ${digest(ticket)}`,
+  );
+  const refused = await readBytes(env, foreign);
+  expect(env, 'ligne d’un autre tenant', refused.status === 404, String(refused.status));
+  // Les autres contrôles refuseraient aussi : seul le décompte dit si la ligne a été vue.
+  const uses = env.sql(
+    `select uses from drive.download_tickets where ticket_hash = ${digest(foreign)}`,
+  );
+  expect(env, 'ligne d’un autre tenant vue à travers le cloisonnement', uses === '0', uses);
+  env.sql(
+    `update drive.download_tickets set ticket_hash = ${digest(own)} where ticket_hash = ${digest(foreign)}`,
+  );
+  const witness = await readBytes(env, own);
+  expect(env, 'témoin de la ligne ajoutée', witness.status === 200, String(witness.status));
+}
+
 async function checkRefusals(env: ViewerEnv, nodeId: string, ticket: string): Promise<void> {
   const [alpha, beta] = [VIEWER_SAMPLES.pdf.name, 'analyse-sain-bob.txt'].map((name) =>
     env.sql(`select tenant_id from drive.nodes where name = '${name}'`),
@@ -165,7 +201,6 @@ async function checkRefusals(env: ViewerEnv, nodeId: string, ticket: string): Pr
   const refused: [string, Promise<EdgeResponse>][] = [
     ['ticket absent', readBytes(env, null)],
     ['ticket falsifié', readBytes(env, tamperedTicket(ticket))],
-    ['ticket au nom d’un autre tenant', readBytes(env, foreignTicket(ticket, beta ?? ''))],
     [
       'navigation (Sec-Fetch-Dest: document)',
       readBytes(env, ticket, { 'sec-fetch-dest': 'document' }),
@@ -177,7 +212,11 @@ async function checkRefusals(env: ViewerEnv, nodeId: string, ticket: string): Pr
     expect(env, what, res.status === 404, `${String(res.status)} au lieu de 404`);
   }
 
-  // Devenu infecté après l'émission : le ticket ne sert plus. Puis remis sain, témoin que seul le statut jouait.
+  await checkForeignRow(env, ticket, alpha ?? '', beta ?? '');
+
+  // Devenu infecté après l'émission : le ticket ne sert plus, puis sert de nouveau une fois remis sain. Le type
+  // reconnu est retiré avec le statut, comme à une vraie détection : que le statut seul suffise est prouvé par le
+  // test unitaire de previewKind.
   const blob = env.sql(`select blob_id from drive.nodes where name = '${VIEWER_SAMPLES.pdf.name}'`);
   env.sql(
     `update drive.blobs set scan_status = 'infected', scan_signature = 'NewGate.Test.Later', media_type = null, media_pixels = null where blob_id = '${blob}'`,
@@ -206,7 +245,7 @@ async function checkRefusals(env: ViewerEnv, nodeId: string, ticket: string): Pr
     );
   }
   env.summary.push(
-    '- aperçu refusé (404) : ticket absent, falsifié, d’un autre tenant, navigation directe, fichier devenu infecté après l’émission ; aucun ticket pour l’EICAR (409) ni pour un SVG (422)',
+    '- aperçu refusé (404) : ticket absent, falsifié, ligne d’un autre tenant répondant à l’empreinte du ticket présenté (non décomptée ; témoin 200 au préfixe de son tenant), navigation directe, fichier devenu infecté après l’émission ; aucun ticket pour l’EICAR (409) ni pour un SVG (422)',
   );
 }
 
@@ -262,7 +301,6 @@ async function checkHeaders(env: ViewerEnv): Promise<void> {
     ['/v/assets/absent.js', 404],
   ];
   const problems: string[] = [];
-  let hsts = '';
   for (const [path, status] of pages) {
     const res = await env.https(content, 'GET', path);
     const headers = Object.fromEntries(
@@ -270,13 +308,11 @@ async function checkHeaders(env: ViewerEnv): Promise<void> {
     );
     const check = checkViewerResponse(path, { status: res.status, headers }, status, csp);
     if (!check.ok) problems.push(`${check.name} : ${check.detail}`);
-    const count = headerCount(res, 'strict-transport-security');
-    hsts = header(res, 'strict-transport-security');
-    if (count !== 1) problems.push(`${path} : ${String(count)} Strict-Transport-Security`);
+    problems.push(...hstsProblems(path, res.rawHeaders, env.hstsSeconds));
   }
   expect(env, 'en-têtes de /v/', problems.length === 0, problems.join(' ; '));
   env.summary.push(
-    `- /v/ : CSP au caractère près sur ${String(pages.length)} réponses, erreurs comprises ; un seul Strict-Transport-Security (« ${hsts} »)`,
+    `- /v/ : CSP au caractère près sur ${String(pages.length)} réponses, erreurs comprises ; un seul Strict-Transport-Security (« max-age=${String(env.hstsSeconds)} »)`,
   );
 }
 
@@ -432,7 +468,16 @@ function webMemory(env: ViewerEnv): { peak: number; oomKills: number } {
   };
 }
 
+function webState(env: ViewerEnv): ContainerState {
+  const [restarts, startedAt = ''] = env
+    .run('docker', ['inspect', '--format', '{{.RestartCount}} {{.State.StartedAt}}', 'newgate-web'])
+    .stdout.trim()
+    .split(' ');
+  return { restarts: Number(restarts), startedAt };
+}
+
 async function checkLoad(env: ViewerEnv, nodeId: string, seen: string[]): Promise<void> {
+  const started = webState(env);
   // La lecture d'un PDF de 200 Mio en plages de 1 Mio : 201 demandes, chacune précédée de sa préalable.
   const ticket = await ticketFor(env, nodeId, seen);
   const reading = await burst(402, 8, (i) =>
@@ -464,8 +509,6 @@ async function checkLoad(env: ViewerEnv, nodeId: string, seen: string[]): Promis
     loaded.every((r) => r.status === 200),
     tally(loaded),
   );
-  const memory = webMemory(env);
-  expect(env, 'web arrêté faute de mémoire', memory.oomKills === 0, String(memory.oomKills));
 
   // Au-delà de la rafale de /v/, avec un X-Forwarded-For différent à chaque demande : le compteur ne change pas.
   await new Promise((r) => setTimeout(r, 3000));
@@ -500,15 +543,25 @@ async function checkLoad(env: ViewerEnv, nodeId: string, seen: string[]): Promis
     tally(meanwhile),
   );
 
-  // Vers core : Traefik refuse aussi (son 429 n'a pas les en-têtes CORS de core).
-  const preflights = await burst(2000, 64, () => env.https(content, 'OPTIONS', '/d'));
-  const byProxy = preflights.filter(
-    (r) => r.status === 429 && r.headers['access-control-allow-origin'] === undefined,
-  ).length;
-  const byCore = preflights.filter(
-    (r) => r.status === 429 && r.headers['access-control-allow-origin'] === '*',
-  ).length;
+  // Vers core : Traefik refuse aussi (son 429 n'a pas les en-têtes CORS de core). Chaque demande forge un
+  // X-Forwarded-For différent : core ne refuse que s'il compte l'adresse réelle. Sa fenêtre d'une minute peut
+  // tourner pendant une rafale : trois essais.
+  let preflights: EdgeResponse[] = [];
+  let byProxy = 0;
+  let byCore = 0;
+  for (let attempt = 0; attempt < 3 && (byProxy === 0 || byCore === 0); attempt++) {
+    await new Promise((r) => setTimeout(r, 3000));
+    preflights = await burst(2000, 64, (i) =>
+      env.https(content, 'OPTIONS', '/d', {
+        headers: { 'x-forwarded-for': `198.51.${String(100 + (i >> 8))}.${String(i % 256)}` },
+      }),
+    );
+    const refused = preflights.filter((r) => r.status === 429);
+    byProxy = refused.filter((r) => r.headers['access-control-allow-origin'] === undefined).length;
+    byCore = refused.filter((r) => r.headers['access-control-allow-origin'] === '*').length;
+  }
   expect(env, 'débit vers core non borné au proxy', byProxy > 0, tally(preflights));
+  expect(env, 'core ne compte pas l’adresse réelle', byCore > 0, tally(preflights));
   // core compte à la minute : attendre qu'il laisse de nouveau passer cette adresse.
   for (const deadline = Date.now() + 90_000; ;) {
     await new Promise((r) => setTimeout(r, 3000));
@@ -516,9 +569,15 @@ async function checkLoad(env: ViewerEnv, nodeId: string, seen: string[]): Promis
     expect(env, 'core refuse encore après 90 s', Date.now() < deadline);
   }
 
+  // Après toutes les rafales, l'état du conteneur d'abord : un redémarrage remettrait oom_kill à zéro.
+  const restarted = restartProblems(started, webState(env));
+  expect(env, 'web redémarré pendant la charge', restarted.length === 0, restarted.join());
+  const memory = webMemory(env);
+  expect(env, 'web arrêté faute de mémoire', memory.oomKills === 0, String(memory.oomKills));
+
   env.summary.push(
-    `- débit : 402 demandes d’affilée sans 429 ; au-delà de la rafale, /v/ refuse (${tally(flood)}), X-Forwarded-For forgé sans effet ; une seconde adresse passe (20 × 200) ; /d : ${String(byProxy)} refus de Traefik et ${String(byCore)} de core sur 2000`,
-    `- mémoire de web : pic ${(memory.peak / 1024 / 1024).toFixed(1)} Mio depuis son démarrage, après ${String(all.length)} fichiers compressés (32 à la fois) et les rafales ; aucun arrêt faute de mémoire`,
+    `- débit : 402 demandes d’affilée sans 429 ; au-delà de la rafale, /v/ refuse (${tally(flood)}), X-Forwarded-For forgé sans effet ; une seconde adresse passe (20 × 200) ; /d, X-Forwarded-For forgé à chaque demande : ${String(byProxy)} refus de Traefik et ${String(byCore)} de core sur 2000`,
+    `- mémoire de web : pic ${(memory.peak / 1024 / 1024).toFixed(1)} Mio depuis son démarrage, mesuré après ${String(all.length)} fichiers compressés (32 à la fois) et toutes les rafales ; aucun arrêt faute de mémoire ni redémarrage`,
   );
 }
 
@@ -531,7 +590,10 @@ function checkLogs(env: ViewerEnv, seen: readonly string[]): void {
   const traefik = logsOf(env, 'newgate-rehearsal-traefik');
   const access = accessLogProblems(traefik, content);
   expect(env, 'journal d’accès de Traefik', access.length === 0, access.slice(0, 5).join(' ; '));
-  const labels = labelErrors(traefik);
+  // Témoin : l'erreur provoquée par checkErrorWitness est bien trouvée ; les autres sont des défauts.
+  const errors = labelErrors(traefik);
+  const labels = errors.filter((line) => !line.includes(ERROR_WITNESS));
+  expect(env, 'témoin absent des erreurs de Traefik', errors.length > labels.length);
   expect(env, 'erreurs de Traefik', labels.length === 0, labels.slice(0, 5).join(' ; '));
   const core = logsOf(env, 'newgate-core');
   // Témoin : core journalise bien ces demandes (chemin seul), c'est ce journal qu'on fouille.
@@ -546,8 +608,35 @@ function checkLogs(env: ViewerEnv, seen: readonly string[]): void {
     expect(env, `ticket dans le journal de ${name}`, leaked.length === 0, String(leaked.length));
   }
   env.summary.push(
-    `- journaux : journal d’accès de Traefik actif (demandes à Keycloak), aucune demande à /d, /v/, /m/ ou /a/ ; aucune erreur sur newgate-content ni newgate-viewer ; aucun des ${String(seen.length)} tickets chez Traefik, web ni core`,
+    `- journaux : journal d’accès de Traefik actif (demandes à Keycloak), aucune demande à /d, /v/, /m/ ou /a/ ; aucune erreur sur newgate-content ni newgate-viewer (témoin : une erreur provoquée est trouvée) ; aucun des ${String(seen.length)} tickets chez Traefik, web ni core (journal de web sans témoin : il ne journalise aucune demande)`,
   );
+}
+
+const ERROR_WITNESS = 'newgate-viewer-witness';
+
+/** Un routeur au middleware absent, le temps que Traefik s'en plaigne : la recherche d'erreurs a un témoin. */
+async function provokeRouterError(env: ViewerEnv): Promise<void> {
+  const image = env
+    .run('docker', ['inspect', '--format', '{{.Config.Image}}', 'newgate-core'])
+    .stdout.trim();
+  const router = `traefik.http.routers.${ERROR_WITNESS}`;
+  env.run('docker', [
+    ...['run', '-d', '--name', ERROR_WITNESS, '--network', 'newgate-rehearsal-proxy'],
+    ...['--label', 'traefik.enable=true', '--label', `${router}.rule=Host(\`witness.invalid\`)`],
+    ...['--label', `${router}.entrypoints=private`],
+    ...['--label', `${router}.middlewares=newgate-rehearsal-absent@docker`],
+    ...['--label', `traefik.http.services.${ERROR_WITNESS}.loadbalancer.server.port=1`],
+    ...['--entrypoint', 'node', image, '-e', 'setTimeout(() => {}, 60000)'],
+  ]);
+  try {
+    const found = () =>
+      labelErrors(logsOf(env, 'newgate-rehearsal-traefik')).some((l) => l.includes(ERROR_WITNESS));
+    for (const deadline = Date.now() + 30_000; !found() && Date.now() < deadline;) {
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  } finally {
+    env.run('docker', ['rm', '-f', ERROR_WITNESS]);
+  }
 }
 
 export async function checkViewer(env: ViewerEnv): Promise<void> {
@@ -561,5 +650,6 @@ export async function checkViewer(env: ViewerEnv): Promise<void> {
   await checkHeaders(env);
   await checkMailContent(env, seen);
   await checkLoad(env, nodeId, seen);
+  await provokeRouterError(env);
   checkLogs(env, seen);
 }

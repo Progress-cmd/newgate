@@ -2170,6 +2170,7 @@ async function rehearse(ctx: Context): Promise<void> {
     deliver: (lines) =>
       neighbourSmtp(EDGE_NETWORK, { host: 'newgate-rehearsal-traefik', port: 25, lines }),
     summary: ctx.summary,
+    hstsSeconds: rehearsalInstance({ root: ctx.root, uid: 1000, gid: 1000 }).traefik.hstsSeconds,
     fail: (message) => {
       throw new RehearsalError(message);
     },

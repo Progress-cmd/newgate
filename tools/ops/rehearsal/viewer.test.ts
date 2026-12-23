@@ -4,6 +4,8 @@ import {
   accessLogProblems,
   CONTENT_PROBES,
   foreignTicket,
+  hstsProblems,
+  restartProblems,
   labelErrors,
   tamperedTicket,
   ticketOfUrl,
@@ -63,6 +65,46 @@ describe('labelErrors', () => {
       '2026-12-23T00:00:00Z ERR middleware "newgate-content-rate@docker" does not exist',
     ].join('\n');
     expect(labelErrors(logs)).toHaveLength(2);
+  });
+
+  // Relevée sur traefik:v3.8.1, hors terminal : niveau, noms de champs et message sont colorés.
+  it('reads a real Traefik line, colour codes included', () => {
+    const line =
+      '\x1b[90m2026-12-23T07:08:01Z\x1b[0m \x1b[31mERR\x1b[0m \x1b[36merror=\x1b[0m\x1b[31m\x1b[1m"middleware \\"absent@file\\" does not exist"\x1b[0m\x1b[0m \x1b[36mentryPointName=\x1b[0mhttp \x1b[36mrouterName=\x1b[0mnewgate-viewer@file';
+    expect(labelErrors(line)).toEqual([
+      '2026-12-23T07:08:01Z ERR error="middleware \\"absent@file\\" does not exist" entryPointName=http routerName=newgate-viewer@file',
+    ]);
+  });
+});
+
+describe('hstsProblems', () => {
+  const sts = (...values: string[]) => values.flatMap((v) => ['Strict-Transport-Security', v]);
+  it('accepts the one header of the instance value', () => {
+    expect(hstsProblems('/d', sts('max-age=31536000'), 31_536_000)).toEqual([]);
+  });
+
+  it.each([
+    ['absent', sts()],
+    ['repeated', sts('max-age=31536000', 'max-age=31536000')],
+    ['of another duration', sts('max-age=300')],
+    ['with more than the duration', sts('max-age=31536000; includeSubDomains')],
+  ])('reports a header %s', (_, raw) => {
+    expect(hstsProblems('/d', raw, 31_536_000)).toHaveLength(1);
+  });
+});
+
+describe('restartProblems', () => {
+  const state = { restarts: 0, startedAt: '2026-12-23T00:00:00Z' };
+  it('accepts an untouched container', () => {
+    expect(restartProblems(state, { ...state })).toEqual([]);
+  });
+
+  // oom_kill repart à zéro avec le conteneur : seul cet état le montre.
+  it.each([
+    { restarts: 1, startedAt: state.startedAt },
+    { restarts: 0, startedAt: '2026-12-23T00:01:00Z' },
+  ])('reports a container that restarted (%j)', (after) => {
+    expect(restartProblems(state, after)).toHaveLength(1);
   });
 });
 

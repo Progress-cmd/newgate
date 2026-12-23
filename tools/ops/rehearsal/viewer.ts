@@ -1,4 +1,5 @@
 // Visionneuse dans la répétition de restauration (D-94, D-95) : ce qui ne dépend pas de Docker.
+import { stripVTControlCharacters } from 'node:util';
 import { svgImage, twelvePagesPdf } from '../../compat/viewer/build.ts';
 
 /** Déposés avant la sauvegarde. Le préfixe `analyse-` les écarte du contenu effacé exprès (`deleteOneBlob`). */
@@ -73,9 +74,42 @@ export function accessLogProblems(logs: string, contentHost: string): string[] {
   return problems;
 }
 
-/** Erreurs de Traefik sur les routeurs de l'aperçu (étiquette refusée, middleware absent). */
+/**
+ * Erreurs de Traefik sur les routeurs de l'aperçu (étiquette refusée, middleware absent). Traefik colore son
+ * journal même hors terminal : les couleurs sont retirées avant de chercher.
+ */
 export const labelErrors = (logs: string): string[] =>
-  logs.split('\n').filter((line) => / ERR /.test(line) && /newgate-(content|viewer)/.test(line));
+  stripVTControlCharacters(logs)
+    .split('\n')
+    .filter((line) => / ERR /.test(line) && /newgate-(content|viewer)/.test(line));
+
+/** Un seul Strict-Transport-Security, à la durée de l'instance, sans rien de plus. */
+export function hstsProblems(
+  what: string,
+  rawHeaders: readonly string[],
+  seconds: number,
+): string[] {
+  const values = rawHeaders.filter(
+    (_, i) => i % 2 === 1 && rawHeaders[i - 1]?.toLowerCase() === 'strict-transport-security',
+  );
+  const expected = `max-age=${String(seconds)}`;
+  return values.length === 1 && values[0] === expected
+    ? []
+    : [`${what} : Strict-Transport-Security ${JSON.stringify(values)} au lieu de « ${expected} »`];
+}
+
+export interface ContainerState {
+  restarts: number;
+  startedAt: string;
+}
+
+/** Un conteneur redémarré a des compteurs de mémoire remis à zéro : oom_kill seul ne le dit pas. */
+export const restartProblems = (before: ContainerState, after: ContainerState): string[] =>
+  before.restarts === after.restarts && before.startedAt === after.startedAt
+    ? []
+    : [
+        `redémarré (${String(before.restarts)} puis ${String(after.restarts)} redémarrages, démarré à ${before.startedAt} puis ${after.startedAt})`,
+      ];
 
 /** Ticket du fragment `#t=` de l'adresse rendue par `preview` : jamais dans le chemin ni la requête. */
 export function ticketOfUrl(url: string): string {

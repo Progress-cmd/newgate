@@ -56,6 +56,12 @@ describe('previewKind', () => {
     },
   );
 
+  // Le statut seul décide, même quand le type reconnu est toujours là.
+  it('refuses an infected PDF whose type is still known', () => {
+    const scan: ScanState = { ...clean, status: 'infected' };
+    expect(previewKind(blob('application/pdf', { scan }))).toBe('file-infected');
+  });
+
   it.each([
     ['pending', null, false, 'scan-pending'],
     ['infected', null, false, 'file-infected'],

@@ -12,6 +12,7 @@ import {
   ScanBlockedError,
   sniffMedia,
 } from '../src/index.ts';
+import { useTicket } from '../src/infra/tickets.ts';
 import {
   blobIdOf,
   type DriveFixture,
@@ -271,12 +272,40 @@ describe('preview tickets: service', () => {
     expect(rows[0]?.uses).toBe(0);
   });
 
-  it('refuses an expired, forged or foreign-prefixed ticket, and a download ticket', async () => {
-    const { t, actor, node, ticket } = await previewed();
+  // L'empreinte porte sur le ticket entier : changer le préfixe d'un ticket émis donne 404 même sans cloisonnement.
+  // Ici une ligne du tenant répond à l'empreinte d'un ticket préfixé d'un autre tenant.
+  it('does not see the row of another tenant, even one that matches the presented ticket', async () => {
+    const { t, ticket } = await previewed();
     const other = await previewed();
+    const secret = randomBytes(32).toString('base64url');
+    const digest = (value: string) => createHash('sha256').update(value).digest();
+    const planted = digest(`${other.t}.${secret}`);
+    await f.mdb.env.superuser.query(
+      `insert into drive.download_tickets (tenant_id, ticket_hash, user_id, node_id, blob_id, purpose, expires_at)
+       select tenant_id, $2, user_id, node_id, blob_id, purpose, expires_at
+         from drive.download_tickets where tenant_id = $1 and ticket_hash = $3`,
+      [t, planted, digest(ticket)],
+    );
+    expect(await served(`${other.t}.${secret}`)).toBeNull();
+    // Les contrôles suivants (droits, compte) refuseraient aussi et masqueraient un cloisonnement absent : la
+    // ligne est donc demandée comme openPreview le fait, au nom du tenant du préfixe.
+    const seen = await f.mdb
+      .open('drive')
+      .withTenant(other.t, (tx) => useTicket(tx, planted, PREVIEW_TICKET_MAX_USES, 'preview'));
+    expect(seen).toBeNull();
+    // Témoin : la même ligne, à l'empreinte du préfixe de son tenant, sert.
+    await f.mdb.env.superuser.query(
+      'update drive.download_tickets set ticket_hash = $2 where ticket_hash = $1',
+      [planted, digest(`${t}.${secret}`)],
+    );
+    expect((await served(`${t}.${secret}`))?.status).toBe(200);
+  });
+
+  it('refuses an expired or forged ticket, and a download ticket', async () => {
+    const { t, actor, node, ticket } = await previewed();
     const [, secret = ''] = ticket.split('.');
     const forged = `${ticket.slice(0, -1)}${ticket.endsWith('A') ? 'B' : 'A'}`;
-    for (const wrong of [forged, `${other.t}.${secret}`, 'pas-un-ticket', `${t}.${secret}x`]) {
+    for (const wrong of [forged, 'pas-un-ticket', `${t}.${secret}x`]) {
       expect(await served(wrong)).toBeNull();
     }
     const { url } = await drive.issueDownload(t, actor, node.nodeId);
