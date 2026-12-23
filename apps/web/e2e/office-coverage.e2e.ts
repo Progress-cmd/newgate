@@ -28,6 +28,26 @@ const XLSX = ['xl/workbook.xml', 'xl/worksheets/sheet1.xml', 'xl/styles.xml'];
 const PPTX = ['ppt/presentation.xml', 'ppt/slides/slide1.xml'];
 
 const inside = (page: Page) => editorFrame(page).contentFrame();
+/** Entrée d'un menu de l'affichage compact (D-99). */
+const menuItem = (page: Page, name: string | RegExp) =>
+  inside(page)
+    .locator('#main-menu')
+    .getByRole('menuitem', { name })
+    .locator('visible=true')
+    .first();
+
+/**
+ * Sur une machine lente, l'éditeur occupé ignore le clic : on le refait tant que le menu n'est pas ouvert, jamais
+ * sur un menu ouvert, qu'il refermerait.
+ */
+async function openMenu(page: Page, name: string): Promise<void> {
+  const menu = inside(page).locator('#main-menu > li > a').filter({ hasText: name });
+  await expect(async () => {
+    if ((await menu.getAttribute('aria-expanded')) !== 'true') await menu.click();
+    await expect(menu).toHaveAttribute('aria-expanded', 'true', { timeout: 5_000 });
+  }).toPass({ timeout: 30_000 });
+}
+
 const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8' });
 
 /** L'onglet ne se ferme pas sans question ; elle est refusée, et l'éditeur reste. */
@@ -79,11 +99,8 @@ async function typeInFirstCell(page: Page, text: string): Promise<void> {
 }
 
 async function typeComment(page: Page, text: string): Promise<void> {
-  await inside(page).getByRole('tab', { name: 'Insérer' }).click();
-  await inside(page)
-    .getByRole('button', { name: /Commentaire/ })
-    .first()
-    .click();
+  await openMenu(page, 'Insertion');
+  await menuItem(page, /Commentaire/).click();
   await page.waitForTimeout(1_000);
   await page.keyboard.type(text, { delay: 40 });
 }
@@ -181,14 +198,55 @@ test('a cell typed while the network is cut is asked about once it is back', asy
   await expectQuestionOnClose(page);
 });
 
-test('the button « Nouveau » adds a slide to the presentation', async ({ page }) => {
+// Entrées sans issue chez NewGate : sites extérieurs, pages fermées.
+const DEAD_ENDS = ['Forum', 'Signaler un problème', 'Audit du serveur'];
+
+test('the display is compact, and the ribbon stays one click away and is remembered (D-99)', async ({
+  page,
+}) => {
+  await login(page, ALICE);
+  for (const kind of ['docx', 'xlsx', 'pptx'] as const) {
+    const folder = await newDocument(page, 'compact', kind);
+    await expect(inside(page).getByRole('tab', { name: 'Accueil' })).toBeHidden();
+    await expect(inside(page).locator('#sidebar-dock-wrapper')).toBeHidden();
+    // La somme et la moyenne d'une sélection ne se lisent que là.
+    await expect(inside(page).locator('#toolbar-down')).toBeVisible({ visible: kind === 'xlsx' });
+    await openMenu(page, 'Aide');
+    await expect(menuItem(page, 'Raccourcis clavier')).toBeVisible();
+    for (const name of DEAD_ENDS) await expect(menuItem(page, name)).toBeHidden();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    // Au clavier, la barre d'outils puis le bouton qui rend la main à l'appli : jamais plus d'un tour.
+    const toolbar = inside(page).locator('#overflow-manager-toptoolbar');
+    await clickAt(page, 0.5, 0.5);
+    for (let region = 0; region < 6; region += 1) {
+      await page.keyboard.press('Shift+F6');
+      await page.waitForTimeout(400);
+      if (await toolbar.evaluate((el) => el === document.activeElement)) break;
+    }
+    await expect(toolbar).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(inside(page).locator('#newgate-bar-button')).toBeFocused();
+    await leave(page, folder);
+  }
+
+  await newDocument(page, 'ruban');
+  await openMenu(page, 'Affichage');
+  await menuItem(page, 'Utiliser la vue en onglets').click();
+  await inside(page).getByRole('tab', { name: 'Aide' }).click();
+  await expect(inside(page).getByRole('button', { name: 'Raccourcis clavier' })).toBeVisible();
+  for (const name of DEAD_ENDS) {
+    await expect(inside(page).getByRole('button', { name, exact: true })).toBeHidden();
+  }
+  await newDocument(page, 'ruban gardé');
+  await expect(inside(page).getByRole('tab', { name: 'Accueil' })).toBeVisible();
+});
+
+test('the button « Insérer une diapo » adds a slide to the presentation', async ({ page }) => {
   await login(page, ALICE);
   const folder = await newDocument(page, 'diapos', 'pptx', true);
-  await inside(page)
-    .getByRole('button', { name: /^Nouveau|Nouvelle diapo/ })
-    .first()
-    .click();
-  await expect(inside(page).getByText('Diapo 2 de 2')).toBeVisible();
+  await inside(page).getByRole('button', { name: 'Insérer une diapo', exact: true }).click();
+  await expect(inside(page).getByRole('option', { name: /^aperçu de la page/ })).toHaveCount(2);
   await leave(page, folder);
   const read = inspect(await storedFile(page, 'diapos.pptx'), [...PPTX, 'ppt/slides/slide2.xml']);
   // Deux zones à remplir, et les quatre dispositions du modèle toujours là.
@@ -233,29 +291,13 @@ test('copy and paste, a picture, the PDF and the shortcuts work through the allo
   await page.waitForTimeout(1_000);
   await page.keyboard.press('Escape');
 
-  // Sur une machine lente, l'éditeur encore occupé par l'image ignore le clic : on le refait tant que
-  // l'onglet n'est pas ouvert. Jamais sur l'onglet ouvert : le clic replierait le ruban, et les
-  // boutons masqués plus bas reviendraient.
-  const file = inside(page).getByRole('tab', { name: 'Fichier' });
-  await expect(async () => {
-    if ((await file.getAttribute('aria-selected')) !== 'true') await file.click();
-    await expect(file).toHaveAttribute('aria-selected', 'true', { timeout: 5_000 });
-  }).toPass({ timeout: 30_000 });
-  await inside(page)
-    .getByRole('button', { name: /Télécharger/ })
-    .first()
-    .click();
-  const pdf = await downloaded(page, () =>
-    inside(page).getByText(/PDF/).locator('visible=true').first().click(),
-  );
+  await openMenu(page, 'Fichier');
+  await menuItem(page, /^Télécharger sous/).click();
+  const pdf = await downloaded(page, () => menuItem(page, /PDF/).click());
   expect(execFileSync('head', ['-c', '5', pdf], { encoding: 'utf8' })).toBe('%PDF-');
 
-  await inside(page).getByRole('tab', { name: 'Aide' }).click();
-  // Entrées sans issue chez NewGate : sites extérieurs, pages fermées.
-  for (const name of ['Forum', 'Signaler un problème', 'Audit du serveur']) {
-    await expect(inside(page).getByRole('button', { name, exact: true })).toBeHidden();
-  }
-  await inside(page).getByRole('button', { name: 'Raccourcis clavier' }).click();
+  await openMenu(page, 'Aide');
+  await menuItem(page, 'Raccourcis clavier').click();
   await expect(
     inside(page).getByRole('heading', { name: 'Raccourcis claviers généraux' }),
   ).toBeVisible();

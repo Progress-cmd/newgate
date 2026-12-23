@@ -591,6 +591,29 @@ describe('way out of the editor by keyboard', () => {
     ]);
   });
 
+  it('hides the same entries from the menus of the compact display, where they are menu items', () => {
+    const { load, sent } = open();
+    load();
+    expect(sent.filter((m) => m.id === 'Hide_Menu_Item').map((m) => m.values.id)).toEqual([
+      'forum',
+      'report-an-issue',
+      'latestupdates',
+      'feedback',
+      'serveraudit',
+    ]);
+  });
+
+  it('draws the way out in dark on white, at an address the compact display can encode again', () => {
+    const { load, sent } = open();
+    load();
+    const url = String(sent.find((m) => m.id === 'Insert_Button')?.values.imgurl);
+    // Le ruban prend l'adresse telle quelle, l'affichage compact la passe dans encodeURI.
+    expect(encodeURI(url)).toBe(url);
+    const icon = atob(url.replace('data:image/svg+xml;base64,', ''));
+    expect(icon).toContain('fill="#fff"');
+    expect(icon).toContain('stroke="#333"');
+  });
+
   it('adds a button to the toolbar of the editor, which calls the app back', () => {
     const { session, say, sent, load } = open();
     const onExit = vi.fn();
@@ -602,7 +625,7 @@ describe('way out of the editor by keyboard', () => {
       label: 'Barre NewGate',
       insertBefore: 'save',
     });
-    expect(button?.values.imgurl).toMatch(/^data:image\/svg\+xml,/);
+    expect(button?.values.imgurl).toMatch(/^data:image\/svg\+xml;base64,/);
     say('Clicked_Button', { Id: 'autre' });
     expect(onExit).not.toHaveBeenCalled();
     say('Clicked_Button', { Id: 'newgate-bar' });

@@ -273,7 +273,7 @@
       "retrySave": "Réessayer l'enregistrement",
       "retryFailed": "L'enregistrement a de nouveau échoué. Téléchargez votre copie, puis rouvrez le fichier pour reprendre votre travail.",
       "touchHelp": "Pour modifier, touchez le crayon.",
-      "keyboardHelp": "Pour sortir de l'éditeur au clavier : Maj+F6, puis Maj+Tab jusqu'au bouton « {{label}} », puis Entrée.",
+      "keyboardHelp": "Pour sortir de l'éditeur au clavier : Maj+F6 jusqu'à la barre d'outils, puis Tab jusqu'au bouton « {{label}} » (Maj+Tab si le ruban est affiché), puis Entrée.",
       "refused": "{{product}} n'a pas enregistré vos dernières modifications. Votre texte reste ouvert : utilisez le bandeau au-dessus de l'éditeur.",
       "exit": "Revenir à la barre {{product}}"
     },

@@ -457,6 +457,19 @@ function DownloadButton({ fileId, label }: { fileId: string; label: string }) {
 /** Bouton d'un message : réduit sur un petit écran, estompé pendant qu'il travaille. */
 const COMPACT = 'tight:px-2 tight:py-1 tight:text-sm aria-disabled:opacity-60';
 
+/**
+ * Affichage de départ de l'éditeur (D-99) : compact, volet « Propriétés » fermé, barre d'état gardée dans le
+ * tableur seulement (somme, moyenne). Ce que l'utilisateur change ensuite dans l'éditeur l'emporte.
+ */
+const UI_DEFAULTS = [
+  'UIMode=compact',
+  'TextSidebar=false',
+  'SpreadsheetSidebar=false',
+  'PresentationSidebar=false',
+  'TextStatusbar=false',
+  'PresentationStatusbar=false',
+].join(';');
+
 /** Envoie le jeton dans le corps d'un formulaire, jamais dans une adresse ; rien n'en reste dans la page. */
 function postSession(session: EditSession, language: string, target: string): void {
   const form = document.createElement('form');
@@ -467,6 +480,7 @@ function postSession(session: EditSession, language: string, target: string): vo
   const fields = {
     access_token: session.accessToken,
     access_token_ttl: String(session.accessTokenTtl),
+    ui_defaults: UI_DEFAULTS,
   };
   for (const [name, value] of Object.entries(fields)) {
     const input = document.createElement('input');

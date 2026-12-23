@@ -57,15 +57,16 @@ Relevé avec Collabora CODE 26.04.6.2. Les essais sont dans `apps/web/e2e/office
 | Copier et coller au clavier | oui | oui | oui | non essayé |
 | Copier d'un document à un autre, mise en forme gardée | oui | non essayé | non essayé | non essayé |
 | Insérer une image du poste | oui | oui | oui | non essayé |
-| Exporter en PDF (Fichier > Télécharger) | oui | oui | oui | non essayé |
-| Raccourcis clavier (onglet Aide) | oui | oui | oui | sans objet |
+| Exporter en PDF (Fichier > Télécharger sous) | oui | oui | oui | non essayé |
+| Raccourcis clavier (menu Aide) | oui | oui | oui | sans objet |
 | Thème sombre du système suivi | oui | non essayé | non essayé | non essayé |
 
 « WebKit » est le moteur de Safari fourni par Playwright, pas Safari lui-même. Rien n'a été essayé sur un vrai appareil Apple.
 
 ### Ce qui surprend ou ne marche pas
 
-- **Présentations, « Nouveau » (onglet Accueil)** : depuis la diapositive de titre, la diapositive ajoutée affiche un titre et un texte à puces, mais le fichier la rattache à la disposition « Diapositive de titre ». Effet probable dans PowerPoint, non essayé : « Rétablir » la diapositive lui donne cette disposition. Contournement : la flèche à côté de « Nouveau », ou « Mises en page » dans le volet, pour choisir une autre disposition (effet dans le fichier non vérifié).
+- **Affichage compact** (D-99) : menus et une rangée d'icônes, volet « Propriétés » fermé, barre d'état dans le tableur seulement. Le ruban revient par Affichage > « Utiliser la vue en onglets », et le navigateur s'en souvient. L'éditeur double-encode l'adresse des images de bouton dans cet affichage : la nôtre est en base64.
+- **Présentations, « Insérer une diapo » (« Nouveau » dans le ruban)** : depuis la diapositive de titre, la diapositive ajoutée affiche un titre et un texte à puces, mais le fichier la rattache à la disposition « Diapositive de titre ». Effet probable dans PowerPoint, non essayé : « Rétablir » la diapositive lui donne cette disposition. Contournement : « Changer la mise en page » dans la barre, ou « Mises en page » dans le volet, pour choisir une autre disposition (effet dans le fichier non vérifié).
 - **Noms de fonctions** : ceux de la langue de l'interface, `=SOMME(…)` en français ; `=SUM(…)` y donne `#NOM ?`. Le fichier garde le nom international, qu'Excel traduit.
 - **Tout début d'ouverture** : les touches tapées dans la première demi-seconde sont perdues, et la visite guidée peut prendre le clavier pendant une frappe. Cela se voit à l'écran ; l'appli pose la question si une cellule est restée ouverte.
 - **Formule fausse** (`=1+*`) : l'éditeur ouvre une fenêtre de correction, sans le dire à l'appli. « Retour » pose alors la question. Fermer l'onglet avant d'y répondre peut perdre cette cellule.
@@ -85,7 +86,7 @@ Relevé avec Collabora CODE 26.04.6.2. Les essais sont dans `apps/web/e2e/office
 
 ### Sortir de l'éditeur au clavier
 
-Le texte garde toutes les touches, Tab comprise. Maj+F6 va à la barre de l'éditeur, Maj+Tab mène au bouton « Revenir à la barre NewGate », Entrée l'active. Le focus va alors au bandeau s'il y en a un, sinon au lien « Retour ». Cette aide est lue par les lecteurs d'écran à l'entrée dans l'éditeur.
+Le texte garde toutes les touches, Tab comprise. Maj+F6 va à la barre d'outils (une fois dans un document, trois fois dans un tableur), Tab mène au bouton « Revenir à la barre NewGate », Entrée l'active. Avec le ruban, c'est Maj+Tab. Le focus va alors au bandeau s'il y en a un, sinon au lien « Retour ». Cette aide est lue par les lecteurs d'écran à l'entrée dans l'éditeur.
 
 ### Pannes
 
