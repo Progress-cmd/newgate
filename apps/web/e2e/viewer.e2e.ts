@@ -1570,6 +1570,39 @@ folderTest(
   },
 );
 
+folderTest(
+  'on a phone, a long name keeps one line and leaves the screen to the document',
+  async ({ page, folder }) => {
+    const long = '26-27_Association_Dossier de demande de bourse au mérite.pdf';
+    await folder(
+      [file(long, corpus.twelvePagesPdf()), file('a.pdf', corpus.twelvePagesPdf())],
+      [long, 'a.pdf'],
+    );
+    await page.setViewportSize({ width: 390, height: 800 });
+    const frame = await open(page, long);
+    await shown(frame, 'PDF affiché, 12 pages');
+    const dialog = viewer(page, long);
+    const middle = async (target: Locator) => {
+      const box = await target.boundingBox();
+      if (box === null) throw new Error('élément sans boîte');
+      return box.y + box.height / 2;
+    };
+    const title = await dialog.getByRole('heading', { name: long }).boundingBox();
+    expect(title?.height ?? 99, 'nom sur une ligne').toBeLessThan(32);
+    const shut = dialog.getByRole('button', { name: 'Fermer' });
+    const position = await middle(dialog.getByText('1 sur 2', { exact: true }));
+    expect(Math.abs(position - (await middle(shut))), 'position et boutons').toBeLessThan(4);
+    const zoom = await middle(frame.getByRole('button', { name: 'Taille réelle' }));
+    const field = await middle(frame.getByRole('textbox', { name: 'Page' }));
+    expect(Math.abs(zoom - field), 'barre du PDF sur une ligne').toBeLessThan(4);
+    const content = await frame.locator('#container').boundingBox();
+    expect(content?.y ?? 999, 'début du document').toBeLessThan(170);
+    await noViewerOverflow(page, 'nom long à 390 px');
+    await noHorizontalScroll(await frameHandle(page, long), 'page à 390 px');
+    await close(page, long);
+  },
+);
+
 /** Entier, à l'arrondi d'un sous-pixel près (WebKit rend 0,997). */
 const WHOLE = 0.99;
 
