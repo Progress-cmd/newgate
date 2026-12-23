@@ -185,7 +185,7 @@ function NodeDetails({
               <Link
                 to="/drive/$folderId"
                 params={{ folderId: parent.nodeId }}
-                className="text-accent underline-offset-4 hover:underline"
+                className="inline-block min-h-6 text-accent underline-offset-4 hover:underline"
               >
                 {path.map((p) => (p.name === '' ? t('drive.root') : p.name)).join(' › ')}
               </Link>,
