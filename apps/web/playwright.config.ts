@@ -1,6 +1,7 @@
 // Parcours E2E de l'interface (pnpm e2e) : version construite (vite preview, CSP stricte) derrière
 // Caddy, contre la vraie pile de dev (Keycloak, core). Prérequis : pnpm dev:infra.
 import { defineConfig, devices } from '@playwright/test';
+import { E2E_PARTS, projectsOf } from './e2e/parts.ts';
 
 const ROOT = '../..';
 
@@ -36,59 +37,63 @@ export default defineConfig({
     locale: 'fr-FR',
     trace: 'retain-on-failure',
   },
-  projects: [
-    // L'agenda tourne sous deux fuseaux (projets paris et new-york) plutôt que sous celui du poste.
-    {
-      name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
-      testIgnore: ['calendar.e2e.ts', 'office*.e2e.ts'],
-    },
-    {
-      name: 'paris',
-      use: { ...devices['Desktop Chrome'], timezoneId: 'Europe/Paris' },
-      testMatch: 'calendar.e2e.ts',
-    },
-    {
-      name: 'new-york',
-      use: { ...devices['Desktop Chrome'], timezoneId: 'America/New_York' },
-      testMatch: 'calendar.e2e.ts',
-    },
-    // Les parcours des fichiers (téléversement, téléchargement, statuts d'analyse, visionneuse) tournent
-    // aussi sur Firefox et WebKit. Les statuts exigent le worker et `clamd` de la pile de dev (pnpm dev:worker).
-    {
-      name: 'firefox',
-      use: { ...devices['Desktop Firefox'] },
-      testMatch: ['drive.e2e.ts', 'antivirus.e2e.ts', 'viewer.e2e.ts'],
-    },
-    {
-      name: 'webkit',
-      use: { ...devices['Desktop Safari'] },
-      testMatch: ['drive.e2e.ts', 'antivirus.e2e.ts', 'viewer.e2e.ts'],
-    },
-    // Mobile (D-27) : les deux parcours. WebKit ne se lance pas sur tous les postes de dev : en CI.
-    { name: 'mobile-chrome', use: { ...devices['Pixel 7'] }, testIgnore: MOBILE_IGNORE },
-    // Redistribution à 320 px de large (WCAG 1.4.10) : aucun défilement horizontal.
-    {
-      name: 'reflow-320',
-      use: { ...devices['Pixel 7'], viewport: { width: 320, height: 640 } },
-      testIgnore: MOBILE_IGNORE,
-    },
-    {
-      name: 'mobile-chrome-viewer',
-      testMatch: PHONE_VIEWER.testMatch,
-      use: { ...devices['Pixel 7'], launchOptions: PHONE_VIEWER.launchOptions },
-    },
-    {
-      name: 'reflow-320-viewer',
-      testMatch: PHONE_VIEWER.testMatch,
-      use: {
-        ...devices['Pixel 7'],
-        viewport: { width: 320, height: 640 },
-        launchOptions: PHONE_VIEWER.launchOptions,
+  projects: projectsOf(
+    [
+      // L'agenda tourne sous deux fuseaux (projets paris et new-york) plutôt que sous celui du poste.
+      {
+        name: 'chromium',
+        use: { ...devices['Desktop Chrome'] },
+        testIgnore: ['calendar.e2e.ts', 'office*.e2e.ts'],
       },
-    },
-    ...(process.env.CI ? [{ name: 'mobile-safari', use: { ...devices['iPhone 15'] } }] : []),
-  ],
+      {
+        name: 'paris',
+        use: { ...devices['Desktop Chrome'], timezoneId: 'Europe/Paris' },
+        testMatch: 'calendar.e2e.ts',
+      },
+      {
+        name: 'new-york',
+        use: { ...devices['Desktop Chrome'], timezoneId: 'America/New_York' },
+        testMatch: 'calendar.e2e.ts',
+      },
+      // Les parcours des fichiers (téléversement, téléchargement, statuts d'analyse, visionneuse) tournent
+      // aussi sur Firefox et WebKit. Les statuts exigent le worker et `clamd` de la pile de dev (pnpm dev:worker).
+      {
+        name: 'firefox',
+        use: { ...devices['Desktop Firefox'] },
+        testMatch: ['drive.e2e.ts', 'antivirus.e2e.ts', 'viewer.e2e.ts'],
+      },
+      {
+        name: 'webkit',
+        use: { ...devices['Desktop Safari'] },
+        testMatch: ['drive.e2e.ts', 'antivirus.e2e.ts', 'viewer.e2e.ts'],
+      },
+      // Mobile (D-27) : les deux parcours. WebKit ne se lance pas sur tous les postes de dev : en CI.
+      { name: 'mobile-chrome', use: { ...devices['Pixel 7'] }, testIgnore: MOBILE_IGNORE },
+      // Redistribution à 320 px de large (WCAG 1.4.10) : aucun défilement horizontal.
+      {
+        name: 'reflow-320',
+        use: { ...devices['Pixel 7'], viewport: { width: 320, height: 640 } },
+        testIgnore: MOBILE_IGNORE,
+      },
+      {
+        name: 'mobile-chrome-viewer',
+        testMatch: PHONE_VIEWER.testMatch,
+        use: { ...devices['Pixel 7'], launchOptions: PHONE_VIEWER.launchOptions },
+      },
+      {
+        name: 'reflow-320-viewer',
+        testMatch: PHONE_VIEWER.testMatch,
+        use: {
+          ...devices['Pixel 7'],
+          viewport: { width: 320, height: 640 },
+          launchOptions: PHONE_VIEWER.launchOptions,
+        },
+      },
+      ...(process.env.CI ? [{ name: 'mobile-safari', use: { ...devices['iPhone 15'] } }] : []),
+    ],
+    E2E_PARTS,
+    process.env.E2E_PART,
+  ),
   webServer: [
     {
       command: `pnpm exec tsx ${ROOT}/tools/devstack/run-app.ts core --once`,

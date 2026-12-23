@@ -40,10 +40,15 @@ jobs:
           TURBO_CONCURRENCY: 2
           VITEST_MAX_WORKERS: 2
 
-  e2e:
-    name: e2e
+  # Parcours de l'interface en morceaux simultanés (apps/web/e2e/parts.ts), chacun avec sa pile de dev.
+  e2e-part:
+    name: e2e (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [chromium, firefox, webkit, iphone]
     runs-on: ubuntu-24.04
-    # 10 à 15 minutes d'habitude ; les paquets des navigateurs (222 Mo) en ont pris plus de 25 un jour de miroir lent.
+    # Une douzaine de minutes d'habitude ; les paquets des navigateurs (222 Mo) en ont pris plus de 25 un jour de miroir lent.
     timeout-minutes: 60
     permissions:
       contents: read
@@ -69,16 +74,36 @@ jobs:
       - run: pnpm dev:worker:up
       - run: pnpm e2e:install
       - run: pnpm e2e
+        env:
+          E2E_PART: ${{ matrix.part }}
       - name: rapport Playwright
         if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.part }}
           path: |
             apps/web/playwright-report
             apps/web/test-results
             worker.log
           retention-days: 7
+
+  # Tâche requise pour fusionner : verte seulement si tous les morceaux le sont. Sans `always()`, un échec la
+  # ferait sauter, et GitHub compte une tâche sautée comme réussie.
+  e2e:
+    name: e2e
+    needs: [e2e-part]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash tools/ci/all-passed.sh
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
 
   images:
     name: images
@@ -140,11 +165,11 @@ jobs:
       - run: pnpm test:mail
 
   # Éditeur Office (D-86) : hôte WOPI contre le validateur de Microsoft, journaux du vrai Collabora
-  # après un refus, contrôles de la pile de dev avec l'éditeur, puis parcours de l'interface.
-  office:
-    name: office
+  # après un refus.
+  wopi:
+    name: wopi
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -158,6 +183,28 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:office
+
+  # Contrôles de la pile de dev avec l'éditeur, puis parcours de l'interface, en deux morceaux simultanés.
+  office-part:
+    name: office (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [saves, coverage]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - run: pnpm dev:infra
       - run: pnpm dev:office
       - run: pnpm dev:infra:check --office
@@ -165,13 +212,32 @@ jobs:
       # Coupée avant la tâche, pour que les traces partent quand même.
       - run: pnpm e2e:office
         timeout-minutes: 25
+        env:
+          E2E_PART: ${{ matrix.part }}
       - name: rapport Playwright
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-office
+          name: playwright-office-${{ matrix.part }}
           path: apps/web/test-results
           retention-days: 7
+
+  # Tâche requise pour fusionner, comme `e2e`.
+  office:
+    name: office
+    needs: [wopi, office-part]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash tools/ci/all-passed.sh
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
 
   # Publication sur main seulement : code relu et fusionné, jamais celui d'une PR.
   publish:
