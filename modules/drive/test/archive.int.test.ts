@@ -267,6 +267,40 @@ describe('drive archives: what changes while it is written', () => {
     await expect(readAll(second.body)).rejects.toThrow();
   });
 
+  it('stops checking the files when the client leaves, even if every one of them is refused', async () => {
+    const { t, actor, root } = await f.tenant();
+    const folder = await f.drive.createFolder(t, actor, root, 'Lot');
+    const one = await uploadClean(f, t, actor, folder.nodeId, 'f.txt', Buffer.from('x'));
+    await f.mdb.env.superuser.query(
+      `insert into drive.nodes (tenant_id, node_id, kind, owner_id, root_id, parent_id, name, name_key, blob_id, size_bytes)
+       select tenant_id, gen_random_uuid(), kind, owner_id, root_id, parent_id, 'g' || i, 'g' || i, blob_id, size_bytes
+         from drive.nodes, generate_series(1, 2000) i where tenant_id = $1 and node_id = $2`,
+      [t, one.nodeId],
+    );
+    const { url } = await issue(t, actor, folder);
+    await setVerdict(f, t, await blobIdOf(f, t, one.nodeId), {
+      status: 'infected',
+      signature: 'Eicar',
+    });
+    const isActive = vi.spyOn(f.identity, 'isActive');
+    try {
+      const reader = (await open(url)).body.getReader();
+      // L'en-tête du dossier ; ensuite, plus rien ne s'écrit.
+      await reader.read();
+      await reader.read();
+      await vi.waitFor(() => {
+        expect(isActive.mock.calls.length).toBeGreaterThan(5);
+      });
+      await reader.cancel();
+      const checked = isActive.mock.calls.length;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(isActive.mock.calls.length).toBe(checked);
+      expect(checked).toBeLessThan(2000);
+    } finally {
+      isActive.mockRestore();
+    }
+  });
+
   it('stops reading the storage when the client leaves', async () => {
     const { t, actor, folder, add } = await project();
     await add(folder.nodeId, 'b.txt');
@@ -395,6 +429,16 @@ describe('drive archives: who may', () => {
     ).rejects.toThrow(`${t}:${actor.userId}`);
     for (let i = 0; i < 3; i += 1) await (await open(url)).body.cancel();
     expect(await f.drive.openArchive(ticket)).toBeNull();
+
+    // La place se prend avant de parcourir quoi que ce soit : un refus ne coûte presque rien.
+    const gone = await issue(t, actor, folder);
+    await f.drive.trash(t, actor, folder.nodeId);
+    const full = new Error('plein');
+    const admit = () => {
+      throw full;
+    };
+    await expect(f.drive.openArchive(ticketOf(gone.url), { admit })).rejects.toBe(full);
+    await f.drive.restore(t, actor, folder.nodeId);
 
     const next = await issue(t, actor, folder);
     await f.mdb.env.superuser.query(

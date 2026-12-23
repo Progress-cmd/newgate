@@ -233,12 +233,15 @@ export function NodeBrowser({
     attempt(async () => {
       const link = await api.issueDriveArchive(targets.map((n) => n.nodeId));
       if (link.url !== null) startDownload(link.url);
+      const [first] = link.skipped;
+      const same = link.skipped.every((s) => s.reason === first?.reason);
       page.reportFailures(
-        link.skipped.map((item) => ({
-          item,
-          error: new ApiError(409, `/problems/${item.reason}`),
-        })),
-        { label: 'drive.archive.skipped', count: link.skippedCount },
+        link.skipped.map((item) => ({ item, error: null })),
+        {
+          label: link.url === null ? 'drive.archive.none' : 'drive.archive.skipped',
+          count: link.skippedCount,
+          reason: t(`drive.archive.reason.${same && first !== undefined ? first.reason : 'mixed'}`),
+        },
       );
     });
 

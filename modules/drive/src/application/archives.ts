@@ -118,7 +118,9 @@ export function createArchives(
       if (node === undefined || node.parentId === null || node.trashedAt !== null) {
         throw new NotFoundError();
       }
-      inside.set(node.parentId, [...(inside.get(node.parentId) ?? []), node]);
+      const siblings = inside.get(node.parentId);
+      if (siblings === undefined) inside.set(node.parentId, [node]);
+      else siblings.push(node);
     }
     if (inside.size > MAX_PARENTS) throw new ArchiveTooLargeError();
     const nested = new Set<string>();
@@ -178,6 +180,7 @@ export function createArchives(
     id: TenantId,
     actor: DriveActor,
     entries: readonly ArchiveEntry<Entry>[],
+    left: AbortSignal,
   ): AsyncGenerator<ZipInput> {
     const missing: { path: string; reason: Missing }[] = [];
     let bytes = 0;
@@ -186,6 +189,8 @@ export function createArchives(
         yield { path, modifiedAt: updatedAt };
         continue;
       }
+      // Une suite de fichiers refusés ne produit rien : sans ce contrôle, elle continuerait sans lecteur.
+      if (left.aborted) return;
       const content = await current(id, actor, nodeId);
       if (typeof content === 'string') {
         missing.push({ path, reason: content });
@@ -264,31 +269,35 @@ export function createArchives(
       if (id === null) return null;
       let found;
       try {
-        found = await db.withTenant(id, async (tx) => {
+        const use = await db.withTenant(id, async (tx) => {
           const use = await archives.useArchiveTicket(
             tx,
             ticketHash(ticket),
             ARCHIVE_MAX_TICKET_USES,
           );
           if (use === null || !(await identity.isActive(id, use.userId))) return null;
-          const actor = { userId: use.userId };
-          const { entries, name } = await plan(tx, id, actor, use.nodeIds);
-          // Dans la transaction : un refus annule le décompte du ticket.
+          // Avant tout parcours, pour qu'un refus ne coûte rien ; dans la transaction, pour qu'il annule le décompte.
           opts.admit?.(`${id}:${use.userId}`);
-          return { actor, entries, name };
+          return use;
         });
+        if (use === null) return null;
+        const actor = { userId: use.userId };
+        // Transaction à part : la première tient la ligne du ticket, que d'autres requêtes peuvent attendre.
+        found = {
+          actor,
+          ...(await db.withTenant(id, (tx) => plan(tx, id, actor, use.nodeIds))),
+        };
       } catch (error) {
         if (error instanceof NotFoundError) return null;
         throw error;
       }
-      if (found === null) return null;
       return {
         headers: {
           ...DOWNLOAD_SECURITY_HEADERS,
           'accept-ranges': 'none',
           'content-disposition': contentDisposition(found.name),
         },
-        body: zipStream(contents(id, found.actor, found.entries)),
+        body: zipStream((left) => contents(id, found.actor, found.entries, left)),
       };
     },
   };

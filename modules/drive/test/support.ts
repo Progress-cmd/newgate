@@ -37,6 +37,7 @@ export interface DriveFixture {
   authz: AuthzApi;
   /** Statut des comptes vu par identity (actif par défaut). */
   disabled: Set<string>;
+  identity: DriveDeps['identity'];
   tenant(overrides?: Partial<Entitlements>): Promise<{
     t: TenantId;
     actor: DriveActor;
@@ -77,13 +78,14 @@ export async function startDriveFixture(): Promise<DriveFixture> {
   const authz = createAuthzModule({ db: mdb.open('authz') });
 
   const db = mdb.open('drive');
+  const identity: DriveDeps['identity'] = {
+    isActive: (_t, userId) => Promise.resolve(!disabled.has(userId)),
+  };
   const depsOf = (maxUploadBytes: number): DriveDeps => ({
     db,
     authz,
     tenancy: { getEntitlements: (t) => Promise.resolve(entitlements.get(t) ?? PLANS.free) },
-    identity: {
-      isActive: (_t, userId) => Promise.resolve(!disabled.has(userId)),
-    },
+    identity,
     storage,
     maxUploadBytes,
   });
@@ -112,6 +114,7 @@ export async function startDriveFixture(): Promise<DriveFixture> {
     makeOffice,
     authz,
     disabled,
+    identity,
     tenants,
     async tenant(overrides = {}) {
       const t = parseTenantId(newId());

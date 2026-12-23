@@ -1,6 +1,7 @@
 // Contenu d'une archive : chemins sûrs, sans doublon, dossiers avant leur contenu.
 import { describe, expect, it } from 'vitest';
 import { type ArchiveNode, archiveEntries, archiveName, freeName } from './archive.ts';
+import { ArchiveTooLargeError } from './errors.ts';
 import { InvalidNameError } from './names.ts';
 
 const folder = (nodeId: string, parentId: string, name: string): ArchiveNode => ({
@@ -62,6 +63,22 @@ describe('archiveEntries', () => {
     expect(() => paths(['d'], [folder('d', 'root', 'd'), file('1', 'd', name)])).toThrow(
       InvalidNameError,
     );
+  });
+});
+
+describe('archiveEntries: cost', () => {
+  it('refuses paths that would fill the memory, before writing them', () => {
+    // 62 dossiers imbriqués aux noms de 255 idéogrammes, puis des milliers de dossiers vides au fond.
+    const deep = Array.from({ length: 62 }, (_, i) =>
+      folder(`d${String(i)}`, i === 0 ? 'root' : `d${String(i - 1)}`, '字'.repeat(255)),
+    );
+    const leaves = Array.from({ length: 9_900 }, (_, i) =>
+      folder(`l${String(i)}`, 'd61', `f${String(i)}`),
+    );
+    expect(() => archiveEntries(['d0'], [...deep, ...leaves])).toThrow(ArchiveTooLargeError);
+    // Le même nombre d'éléments, à des profondeurs et des noms ordinaires, passe.
+    const plain = leaves.map((l) => ({ ...l, parentId: 'p' }));
+    expect(archiveEntries(['p'], [folder('p', 'root', 'Projet'), ...plain])).toHaveLength(9_901);
   });
 });
 

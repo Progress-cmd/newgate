@@ -243,6 +243,18 @@ describe('metered download', () => {
     expect(Buffer.concat(chunks).toString()).toBe('abcdef');
   });
 
+  it('waits for a slow source as long as its reader has nothing left to read', async () => {
+    const source = new PassThrough();
+    const body = meteredDownload(source, { bytes: 1024, windowMs: 1000 });
+    const chunks: Buffer[] = [];
+    body.on('data', (chunk: Buffer) => chunks.push(chunk));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(body.destroyed).toBe(false);
+    source.end('enfin');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(Buffer.concat(chunks).toString()).toBe('enfin');
+  });
+
   it('destroys the source when the reader goes away', async () => {
     const source = new PassThrough();
     const body = meteredDownload(source, { bytes: 1, windowMs: 1000 });

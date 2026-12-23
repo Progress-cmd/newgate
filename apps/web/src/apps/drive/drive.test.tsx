@@ -265,7 +265,7 @@ describe('drive: folder page', () => {
     expect(alert.textContent).toContain(
       "250 fichiers ne sont pas dans l'archive (virus0.exe, virus1.exe, virus2.exe et 247 de plus).",
     );
-    expect(alert.textContent).toContain(fr.problems['file-infected']);
+    expect(alert.textContent).toContain(fr.drive.archive.reason['file-infected']);
     expect(click).toHaveBeenCalledOnce();
 
     vi.mocked(api.issueDriveArchive).mockResolvedValueOnce({
@@ -278,8 +278,21 @@ describe('drive: folder page', () => {
     await user.click(screen.getByRole('menuitem', { name: fr.drive.archive.action }));
     await waitFor(() => {
       expect(screen.getByRole('alert').textContent).toContain(
-        "1 fichier n'est pas dans l'archive (virus0.exe).",
+        'Ce fichier ne peut pas être téléchargé en ZIP (virus0.exe).',
       );
+    });
+
+    // Des raisons différentes : aucune n'est donnée pour toutes.
+    vi.mocked(api.issueDriveArchive).mockResolvedValueOnce({
+      url: null,
+      expiresAt: null,
+      skipped: skipped(2).map((s, n) => (n === 0 ? s : { ...s, reason: 'scan-pending' as const })),
+      skippedCount: 2,
+    });
+    await user.click(await rowActions('Photos'));
+    await user.click(screen.getByRole('menuitem', { name: fr.drive.archive.action }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain(fr.drive.archive.reason.mixed);
     });
     expect(click).toHaveBeenCalledOnce();
     click.mockRestore();

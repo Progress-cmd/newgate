@@ -2,6 +2,7 @@
 // Chrome Android et Safari iOS) : dossiers, téléversement (d'un dossier sur ordinateur, de fichiers
 // par le sélecteur sur mobile), téléchargement à l'identique, renommage, déplacement, corbeille,
 // quota, cloisonnement.
+import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -134,6 +135,27 @@ test('alice manages her files; bob cannot open them', async ({ page, browser }, 
   expect(sha256(readFileSync(await (await again).path()))).toBe(sha256(docx));
   await versions.getByRole('button', { name: 'Fermer' }).click();
   await expect(versions).toBeHidden();
+
+  // Un dossier, puis une sélection, en une archive ZIP qu'un outil ordinaire ouvre.
+  const unzip = (archive: string, ...inside: string[]) =>
+    execFileSync('unzip', ['-p', archive, ...inside], { maxBuffer: 2 ** 21 });
+  const zipping = page.waitForEvent('download');
+  await rowAction(page, 'Niveau 2', 'Télécharger en ZIP');
+  const folderZip = await zipping;
+  expect(folderZip.suggestedFilename()).toBe('Niveau 2.zip');
+  if (!mobile) expect(unzip(await folderZip.path()).toString()).toBe('bonjour\n');
+  await page.getByRole('checkbox', { name: 'Sélectionner rapport.docx' }).click();
+  await page.getByRole('checkbox', { name: 'Sélectionner Niveau 2' }).click();
+  await expectUsableScreen(page);
+  const zippingBoth = page.waitForEvent('download');
+  await page
+    .getByRole('group', { name: 'Actions sur la sélection' })
+    .getByRole('button', { name: 'Télécharger en ZIP' })
+    .click();
+  const both = await zippingBoth;
+  expect(both.suggestedFilename()).toBe('Projet.zip');
+  expect(sha256(unzip(await both.path(), 'rapport.docx'))).toBe(sha256(docx));
+  await page.keyboard.press('Escape');
 
   // Renommer, déplacer, mettre à la corbeille, restaurer.
   await rowAction(page, 'rapport.docx', 'Renommer');

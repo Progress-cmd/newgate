@@ -19,9 +19,10 @@ const text = (value: string) => {
   const bytes = Buffer.from(value);
   return { body: bodyOf(bytes), size: bytes.length };
 };
-async function* list(...inputs: ZipInput[]) {
-  for (const input of inputs) yield await Promise.resolve(input);
-}
+const list = (...inputs: ZipInput[]) =>
+  async function* () {
+    for (const input of inputs) yield await Promise.resolve(input);
+  };
 const bytesOf = async (stream: ReadableStream<Uint8Array>) =>
   Buffer.from(await new Response(stream).arrayBuffer());
 
@@ -118,7 +119,7 @@ describe('zipStream', () => {
       yield await Promise.resolve({ path: 'a', modifiedAt: at, body: endless, size: 2 ** 40 });
       next();
     }
-    const reader = zipStream(inputs()).getReader();
+    const reader = zipStream(inputs).getReader();
     for (let i = 0; i < 5; i += 1) await reader.read();
     await reader.cancel();
     expect(cancel).toHaveBeenCalledOnce();
@@ -136,7 +137,7 @@ describe('zipStream', () => {
       asked();
       yield await late;
     }
-    const reader = zipStream(inputs()).getReader();
+    const reader = zipStream(inputs).getReader();
     const reading = reader.read();
     await vi.waitFor(() => {
       expect(asked).toHaveBeenCalledOnce();
@@ -145,6 +146,24 @@ describe('zipStream', () => {
     deliver({ path: 'a', modifiedAt: at, body: new ReadableStream({ cancel }), size: 1 });
     await Promise.all([reading, left]);
     expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('tells its source that the reader has left, even while it has nothing to write', async () => {
+    let checks = 0;
+    async function* refused(signal: AbortSignal): AsyncGenerator<ZipInput> {
+      for (let i = 0; i < 300 && !signal.aborted; i += 1) {
+        checks += 1;
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+      yield* [];
+    }
+    const reader = zipStream(refused).getReader();
+    const reading = reader.read();
+    await vi.waitFor(() => {
+      expect(checks).toBeGreaterThan(2);
+    });
+    await Promise.all([reading, reader.cancel()]);
+    expect(checks).toBeLessThan(300);
   });
 
   it('passes on the failure of a source', async () => {

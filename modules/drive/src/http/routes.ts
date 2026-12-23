@@ -880,9 +880,7 @@ export function registerDriveRoutes(
       // Une place par adresse avant toute lecture ; celle de l'archive, par utilisateur, la remplace dès qu'on sait
       // de qui elle est.
       let release = acquireTransfer(`ip:${request.ip}`);
-      let closed = false;
       reply.raw.once('close', () => {
-        closed = true;
         release();
       });
       try {
@@ -897,7 +895,7 @@ export function registerDriveRoutes(
         );
         if (res === null) throw notFound();
         // Client parti pendant la vérification : rien ne lira ni ne fermera ce flux.
-        if (closed) {
+        if (reply.raw.destroyed) {
           await res.body.cancel();
           throw notFound();
         }

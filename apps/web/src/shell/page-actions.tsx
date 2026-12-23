@@ -13,6 +13,13 @@ const NAMED = 3;
 
 export type Failures = readonly { item: { name: string }; error: unknown }[];
 
+/** Façon de dire un bilan. */
+export interface Told {
+  label: string;
+  count: number;
+  reason: string;
+}
+
 type Settle = (closing: boolean) => Promise<void>;
 
 export interface PageActions {
@@ -29,10 +36,10 @@ export interface PageActions {
   /** Affiche une erreur en haut de la page ; nul l'efface, avec le bilan. */
   report: (error: unknown) => void;
   /**
-   * Dit les éléments d'un lot qui n'ont pas pu être traités ; rien s'il n'y en a pas. `label` : une autre phrase, avec
-   * `count`, `names` et `reason` ; `count` : leur nombre, s'ils ne sont pas tous cités.
+   * Dit les éléments d'un lot qui n'ont pas pu être traités ; rien s'il n'y en a pas. `as` : une autre phrase
+   * (`label`, avec `count`, `names` et `reason`), leur nombre s'ils ne sont pas tous cités, et la raison.
    */
-  reportFailures: (failed: Failures, as?: { label: string; count: number }) => void;
+  reportFailures: (failed: Failures, as?: Told) => void;
 }
 
 interface Message {
@@ -52,7 +59,7 @@ export function usePageActions(place: string): PageActions & {
   const announce = useAnnounce();
   const [error, setError] = useState<unknown>(null);
   const [failures, setFailures] = useState<Failures>([]);
-  const [told, setTold] = useState<{ label: string; count: number } | undefined>();
+  const [told, setTold] = useState<Told | undefined>();
   const [message, setMessage] = useState<Message | null>(null);
   const [lastUndo, setLastUndo] = useState<(() => Promise<void>) | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -142,7 +149,7 @@ export function usePageActions(place: string): PageActions & {
   };
   useListKeys(lastUndo === null ? {} : { onUndo: runUndo });
 
-  const reportFailures = useStable((failed: Failures, as?: { label: string; count: number }) => {
+  const reportFailures = useStable((failed: Failures, as?: Told) => {
     setFailures(failed);
     setTold(as);
   });
@@ -169,7 +176,7 @@ export function usePageActions(place: string): PageActions & {
                 failedCount > NAMED
                   ? t('common.batch.more', { names, count: failedCount - NAMED })
                   : names,
-              reason: problemMessage(t, refused.error),
+              reason: told?.reason ?? problemMessage(t, refused.error),
             })}
           </Alert>
         )}

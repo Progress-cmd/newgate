@@ -21,10 +21,13 @@ export class ZipSizeMismatchError extends Error {
 
 /**
  * L'archive de ces éléments, lus un par un au rythme du lecteur. Toute erreur (source, taille) fait échouer le
- * flux : une archive incomplète ne se termine jamais normalement.
+ * flux : une archive incomplète ne se termine jamais normalement. `inputs` reçoit le signal du départ du lecteur : à
+ * lui de s'arrêter s'il travaille longtemps sans rien produire.
  */
-export function zipStream(inputs: AsyncIterable<ZipInput>): ReadableStream<Uint8Array> {
-  let gone = false;
+export function zipStream(
+  inputs: (left: AbortSignal) => AsyncIterable<ZipInput>,
+): ReadableStream<Uint8Array> {
+  const left = new AbortController();
   let current: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
   async function* exact(body: ReadableStream<Uint8Array>, size: number) {
@@ -49,8 +52,8 @@ export function zipStream(inputs: AsyncIterable<ZipInput>): ReadableStream<Uint8
   }
 
   async function* files() {
-    for await (const { path, modifiedAt, body, size = 0 } of inputs) {
-      if (gone) {
+    for await (const { path, modifiedAt, body, size = 0 } of inputs(left.signal)) {
+      if (left.signal.aborted) {
         await body?.cancel();
         return;
       }
@@ -68,7 +71,7 @@ export function zipStream(inputs: AsyncIterable<ZipInput>): ReadableStream<Uint8
       else controller.enqueue(value);
     },
     async cancel(reason) {
-      gone = true;
+      left.abort();
       // L'annulation remonte à la source en erreur, et n'intéresse plus personne.
       await Promise.allSettled([current?.cancel(reason), zip.cancel(reason)]);
     },

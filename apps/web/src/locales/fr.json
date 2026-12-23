@@ -82,7 +82,7 @@
     "move-cycle": "Un dossier ne peut pas être déplacé dans son propre contenu.",
     "depth-limit": "L'arborescence est trop profonde (64 niveaux au plus).",
     "file-too-large": "Ce fichier dépasse la taille maximale autorisée.",
-    "archive-too-large": "C'est trop pour une seule archive : 10 000 éléments et 20 Go au plus. Téléchargez en plusieurs fois.",
+    "archive-too-large": "C'est trop pour une seule archive : trop d'éléments, trop de dossiers différents, ou plus de 20 Go. Téléchargez en plusieurs fois.",
     "archive-in-progress": "Une archive est déjà en cours de téléchargement. Attendez qu'elle finisse, ou annulez-la dans votre navigateur.",
     "quota-exceeded": "Votre espace de stockage est plein.",
     "upload-size-mismatch": "Le fichier a changé pendant l'envoi. Réessayez.",
@@ -173,7 +173,15 @@
     "archive": {
       "action": "Télécharger en ZIP",
       "skipped_one": "{{count}} fichier n'est pas dans l'archive ({{names}}). {{reason}}",
-      "skipped_other": "{{count}} fichiers ne sont pas dans l'archive ({{names}}). {{reason}}"
+      "skipped_other": "{{count}} fichiers ne sont pas dans l'archive ({{names}}). {{reason}}",
+      "none_one": "Ce fichier ne peut pas être téléchargé en ZIP ({{names}}). {{reason}}",
+      "none_other": "Aucun de ces {{count}} fichiers ne peut être téléchargé en ZIP ({{names}}). {{reason}}",
+      "reason": {
+        "scan-pending": "Analyse antivirus en cours.",
+        "file-infected": "Menace trouvée par l'antivirus.",
+        "file-unscannable": "Analyse antivirus impossible.",
+        "mixed": "L'antivirus les retient, pour des raisons différentes : l'état de chacun est affiché dans son dossier."
+      }
     },
     "rename": "Renommer",
     "move": "Déplacer",

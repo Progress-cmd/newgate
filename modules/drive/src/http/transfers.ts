@@ -159,7 +159,12 @@ export interface RateMeter extends Transform {
  * Flux de passage qui coupe le transfert (TransferTooSlowError) si moins de `bytes` octets passent
  * pendant une fenêtre de `windowMs`. La surveillance s'arrête à la fin ou à la fermeture du flux.
  */
-export function minimumRate(opts: { bytes: number; windowMs: number }): RateMeter {
+export function minimumRate(opts: {
+  bytes: number;
+  windowMs: number;
+  /** Seulement si des octets attendent le lecteur : une source lente n'est pas de son fait. */
+  whenReaderStalls?: boolean;
+}): RateMeter {
   let received = 0;
   let tooSlow = false;
   const meter = new Transform({
@@ -169,7 +174,7 @@ export function minimumRate(opts: { bytes: number; windowMs: number }): RateMete
     },
   });
   const timer = setInterval(() => {
-    if (received < opts.bytes) {
+    if (received < opts.bytes && (opts.whenReaderStalls !== true || meter.readableLength > 0)) {
       tooSlow = true;
       clearInterval(timer);
       meter.destroy(new TransferTooSlowError());
@@ -195,7 +200,7 @@ export function meteredDownload(
   source: Readable,
   rate: { bytes: number; windowMs: number },
 ): RateMeter {
-  const meter = minimumRate(rate);
+  const meter = minimumRate({ ...rate, whenReaderStalls: true });
   pipeline(source, meter, () => undefined);
   return meter;
 }
