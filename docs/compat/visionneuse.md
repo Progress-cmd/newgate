@@ -65,4 +65,4 @@ Noter pour chaque colonne la version du navigateur et du système, et la date.
 - **Masques Flate démesurés** (AV87) : ni pdf.js ni NewGate ne bornent un masque (`/SMask`) en Flate. Une image de 64 × 64 sous un masque de 20 000 × 20 000 sur 8 bits (quelques centaines de Kio) s'affiche après un gel de l'appli de 8,0 s sur Firefox et 13,8 s en `mobile-chrome-viewer` (poste de bureau, sans bridage).
 - **Grands plans** : un plan A1 ou A0 numérisé à 300 ppp en une seule image (environ 70 et 139 millions de pixels) dépasse le plafond et ne s'affiche pas ; la page le dit et propose de télécharger le fichier.
 - Une image n'a pas de description : son texte de remplacement est générique. Un PDF scanné ou non balisé reste illisible au lecteur d'écran (drive-visionneuse.md, § 11).
-- Au bout de 10 min ou de 512 demandes, l'aperçu est rouvert à la page 1, et le mot de passe redemandé.
+- Au bout de 10 min ou de 512 demandes, ou après une coupure, ce qui est affiché reste, sous l'avis « Une partie du fichier peut manquer » ; « Réessayer » rouvre l'aperçu à la page 1, et le mot de passe est redemandé.

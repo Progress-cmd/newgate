@@ -200,11 +200,11 @@ export function twelvePagesPdf(): Buffer {
 /**
  * Au moins 50 Mio : les pages 2 à 11 portent chacune une image de bruit non compressée. Les dictionnaires des
  * pages sont en tête et les images ensuite : ouvrir le document et dessiner la page 1 ne demande que le début et
- * la fin du fichier (pdf.js lit tous les dictionnaires jusqu'à la dernière page avant de l'ouvrir).
+ * la fin du fichier (pdf.js lit tous les dictionnaires jusqu'à la dernière page avant de l'ouvrir). `side` : côté
+ * des images, à réduire pour un parcours qui n'a besoin que de quelques Mio.
  */
-export function largePdf(): Buffer {
+export function largePdf(side = 1330): Buffer {
   const count = 12;
-  const side = 1330;
   const font = 3;
   const contents = 4 + count;
   const image = contents + count;

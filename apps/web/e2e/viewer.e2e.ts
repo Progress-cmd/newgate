@@ -379,6 +379,113 @@ folderTest(
   },
 );
 
+// Un aperçu affiché n'est jamais retiré par un échec de lecture. La coupure et le ticket expiré sont joués dans la
+// page de visionneuse : après les 2 premiers Mio, le corps et les plages attendent, puis échouent.
+for (const [label, status] of [
+  ['a cut connection', 500],
+  ['an expired ticket', 404],
+] as const) {
+  folderTest(
+    `a PDF already shown stays on screen after ${label}`,
+    async ({ page, folder }, info) => {
+      test.skip(!LARGE_PROJECTS.includes(info.project.name), 'un projet par moteur');
+      const bytes = corpus.largePdf(600);
+      await page.addInitScript(
+        ({ size, status }) => {
+          if (!location.pathname.startsWith('/v/')) return;
+          const MARGIN = 2 * 1024 * 1024;
+          const state = window as unknown as { cut: () => void };
+          let cut = (): void => undefined;
+          const lost = new Promise<void>((resolve) => (cut = resolve));
+          let failing = false;
+          state.cut = () => {
+            failing = true;
+            cut();
+          };
+          const native = window.fetch.bind(window);
+          window.fetch = async (input, init) => {
+            const range = new Headers(init?.headers).get('range');
+            if (range !== null) {
+              const start = Number(/bytes=(\d+)/.exec(range)?.[1] ?? 0);
+              if (start >= MARGIN && start < size - MARGIN) await lost;
+              return failing ? new Response(null, { status }) : native(input, init);
+            }
+            const response = await native(input, init);
+            if (!response.url.endsWith('/d') || response.body === null) return response;
+            const reader = response.body.getReader();
+            let passed = 0;
+            const body = new ReadableStream<Uint8Array>({
+              async pull(controller) {
+                if (passed >= MARGIN) {
+                  await lost;
+                  controller.error(new TypeError('coupure'));
+                  return;
+                }
+                const { done, value } = await reader.read();
+                if (done) {
+                  controller.close();
+                  return;
+                }
+                passed += value.length;
+                controller.enqueue(value);
+              },
+              cancel: (reason: unknown) => reader.cancel(reason),
+            });
+            const held = new Response(body, {
+              status: response.status,
+              headers: response.headers,
+            });
+            Object.defineProperty(held, 'url', { value: response.url });
+            return held;
+          };
+        },
+        { size: bytes.length, status },
+      );
+      await folder([file('coupe.pdf', bytes)], ['coupe.pdf']);
+      const frame = await open(page, 'coupe.pdf');
+      await shown(frame, 'PDF affiché, 12 pages');
+      const first = frame.locator('.page[data-page-number="1"] .textLayer');
+      await expect(first).toContainText(corpus.pageText(1), SHOWN);
+      const handle = await frameHandle(page, 'coupe.pdf');
+      await handle.evaluate(() => {
+        (window as unknown as { cut: () => void }).cut();
+      });
+      // Une page dont les octets ne sont pas arrivés.
+      const field = frame.getByRole('textbox', { name: 'Page' });
+      await field.fill('6');
+      await field.press('Enter');
+
+      const dialog = viewer(page, 'coupe.pdf');
+      const banner = dialog.getByText('Une partie du fichier peut manquer.').first();
+      const retry = dialog.getByRole('button', { name: 'Réessayer' });
+      await expect(banner).toBeVisible(SHOWN);
+      // Le même cadre, le même document.
+      expect(handle.isDetached()).toBe(false);
+      await expect(frame.locator('#failure')).toBeHidden();
+      await field.fill('1');
+      await field.press('Enter');
+      await expect(first).toContainText(corpus.pageText(1));
+
+      await page.setViewportSize({ width: 320, height: 640 });
+      await noViewerOverflow(page, 'bandeau à 320 px');
+      const closing = await dialog.getByRole('button', { name: 'Fermer' }).boundingBox();
+      const offered = await retry.boundingBox();
+      const framed = await dialog.locator('iframe[sandbox]').boundingBox();
+      if (closing === null || offered === null || framed === null)
+        throw new Error('boîtes absentes');
+      expect(offered.y, 'bandeau sous l’en-tête').toBeGreaterThanOrEqual(
+        closing.y + closing.height,
+      );
+      expect(offered.y + offered.height, 'bandeau avant le cadre').toBeLessThanOrEqual(framed.y);
+
+      await retry.click();
+      await shown(frameOf(page, 'coupe.pdf'), 'PDF affiché, 12 pages');
+      await expect(retry).toBeHidden();
+      await close(page, 'coupe.pdf');
+    },
+  );
+}
+
 folderTest('a protected PDF asks for its password in the page', async ({ page, folder }) => {
   await folder([file('protege.pdf', corpus.protectedPdf())], ['protege.pdf']);
   const frame = await open(page, 'protege.pdf');

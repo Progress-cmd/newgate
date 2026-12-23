@@ -52,7 +52,7 @@ type Answer =
       /** La page a parlé. */
       answered: boolean;
       slow: boolean;
-      /** La page a dit « échec » hors ligne : on le propose à nouveau au retour du réseau. */
+      /** Une lecture a échoué après l'affichage, ou hors ligne : une partie du fichier peut manquer. */
       lost: boolean;
     }
   | { kind: 'failed' | 'expired' | 'gone' }
@@ -136,6 +136,11 @@ export function ViewerDialog({
   const downloadRef = useRef<HTMLButtonElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const loadedFrames = useRef(new WeakSet<HTMLIFrameElement>());
+  /**
+   * Cadres qui ont dit « ready » : leur aperçu n'est plus retiré par un échec de lecture. Noté sur l'élément, lu
+   * aussitôt : l'échec peut arriver avant que la fenêtre ait rendu l'état posé par « ready ».
+   */
+  const shownFrames = useRef(new WeakSet<HTMLIFrameElement>());
   const frameFocusWanted = useRef(false);
   /** Recherche en cours dans les pages suivantes ; l'abandonner, c'est la remettre à nul. */
   const search = useRef<symbol | null>(null);
@@ -311,6 +316,7 @@ export function ViewerDialog({
     if (data?.source !== 'newgate-viewer') return;
     switch (data.type) {
       case 'ready':
+        if (frameRef.current !== null) shownFrames.current.add(frameRef.current);
         patchFrame({ answered: true, slow: false });
         if (frameFocusWanted.current) focusFrameFromHeading();
         break;
@@ -329,8 +335,10 @@ export function ViewerDialog({
           focusFrameFromHeading();
         } else if (data.code !== 'load' && data.code !== 'expired') {
           break;
-        } else if (!online) {
+        } else if (!online || (frameRef.current && shownFrames.current.has(frameRef.current))) {
           patchFrame({ answered: true, slow: false, lost: true });
+          // `/d` répond aussi 404 pour une menace détectée depuis : la liste, relue, le dit.
+          if (online && data.code === 'expired') void refresh();
         } else if (data.code === 'load') {
           setResult({ key, answer: { kind: 'failed' } });
         } else {

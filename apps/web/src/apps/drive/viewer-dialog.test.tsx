@@ -381,7 +381,7 @@ describe('messages of the page', () => {
     expect(within(dialog()).queryByRole('alert')).toBeNull();
   });
 
-  it('removes the frame on a load failure, and « Réessayer » asks for a new ticket', async () => {
+  it('removes a frame that never showed on a load failure, and « Réessayer » asks for a new ticket', async () => {
     const { user, api } = await shown();
     post({ type: 'error', code: 'load' });
     expect(frame()).toBeNull();
@@ -396,7 +396,7 @@ describe('messages of the page', () => {
     expect(api.issueDrivePreview).toHaveBeenCalledTimes(2);
   });
 
-  it('renews an expired ticket once, silently, then says so', async () => {
+  it('renews a ticket expired before display once, silently, then says so', async () => {
     const { user, api } = await shown();
     const before = said();
     post({ type: 'error', code: 'expired' });
@@ -405,8 +405,6 @@ describe('messages of the page', () => {
     });
     expect(within(dialog()).queryByRole('alert')).toBeNull();
     expect(said()).toBe(before);
-    // « ready » ne rend pas le droit à un renouvellement.
-    post({ type: 'ready' });
     post({ type: 'error', code: 'expired' });
     expect(frame()).toBeNull();
     expect(dialog().textContent).toContain(t.expired);
@@ -461,6 +459,99 @@ describe('messages of the page', () => {
     post({ type: 'error', code: 'password' });
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(within(dialog()).queryByText(t.slow)).toBeNull();
+  });
+});
+
+describe('a preview already shown', () => {
+  async function displayed() {
+    const user = userEvent.setup();
+    const image = file('a.png');
+    const view = open([image, file('b.png')]);
+    await show(user, 'a.png');
+    const iframe = await theFrame();
+    load();
+    post({ type: 'ready' });
+    return { user, image, iframe, ...view };
+  }
+
+  it.each(['load', 'expired'])(
+    'stays on a later « %s » failure, under a banner that offers « Réessayer »',
+    async (code) => {
+      const { user, api, iframe } = await displayed();
+      post({ type: 'error', code });
+      // Plusieurs plages en échec : le même bandeau, la même annonce.
+      post({ type: 'error', code });
+      expect(frame()).toBe(iframe);
+      expect(within(dialog()).queryByRole('alert')).toBeNull();
+      await waitFor(() => {
+        expect(said()).toBe(t.partial);
+      });
+      expect(within(dialog()).getAllByRole('button', { name: t.retry })).toHaveLength(1);
+      expect(api.issueDrivePreview).toHaveBeenCalledTimes(1);
+      await user.click(button(t.retry));
+      await waitFor(() => {
+        expect(frame()?.getAttribute('src')).toContain('.2&');
+      });
+      expect(within(dialog()).queryByRole('button', { name: t.retry })).toBeNull();
+    },
+  );
+
+  it('stays when the failure arrives before the window has rendered « ready »', async () => {
+    const user = userEvent.setup();
+    open([file('a.pdf')]);
+    await show(user, 'a.pdf');
+    const iframe = await theFrame();
+    act(() => {
+      post({ type: 'ready' });
+      post({ type: 'error', code: 'load' });
+    });
+    expect(frame()).toBe(iframe);
+    expect(dialog().textContent).toContain(t.partial);
+  });
+
+  it('does not count a password request as a display', async () => {
+    const user = userEvent.setup();
+    open([file('a.pdf')]);
+    await show(user, 'a.pdf');
+    await theFrame();
+    post({ type: 'error', code: 'password' });
+    post({ type: 'error', code: 'load' });
+    expect(frame()).toBeNull();
+    expect(dialog().textContent).toContain(t.failed);
+  });
+
+  it('starts over with the frame of « Réessayer », not yet shown', async () => {
+    const { user } = await displayed();
+    post({ type: 'error', code: 'load' });
+    await user.click(button(t.retry));
+    await waitFor(() => {
+      expect(frame()?.getAttribute('src')).toContain('.2&');
+    });
+    post({ type: 'error', code: 'load' });
+    expect(frame()).toBeNull();
+    expect(dialog().textContent).toContain(t.failed);
+  });
+
+  it('is removed when « Réessayer » learns the file is gone', async () => {
+    const { user, api } = await displayed();
+    post({ type: 'error', code: 'expired' });
+    api.issueDrivePreview.mockRejectedValueOnce(problem(404, 'not-found'));
+    await user.click(button(t.retry));
+    await waitFor(() => {
+      expect(dialog().textContent).toContain(t.gone);
+    });
+    expect(frame()).toBeNull();
+  });
+
+  // Un 404 sur `/d` couvre aussi la menace détectée depuis : la liste, relue, le dit à l'appli.
+  it('is removed when the list, read again on « expired », finds a threat', async () => {
+    const { image, set } = await displayed();
+    set([{ ...image, scan: scan({ status: 'infected', signature: 'S' }), preview: null }]);
+    post({ type: 'error', code: 'expired' });
+    await waitFor(() => {
+      expect(dialog().textContent).toContain(t.refusal.infectedTitle);
+    });
+    expect(frame()).toBeNull();
   });
 });
 

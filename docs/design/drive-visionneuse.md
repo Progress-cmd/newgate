@@ -87,14 +87,16 @@ Un seul corps à la fois sous l'en-tête. Les panneaux sont centrés, `max-w-[32
 | Affiché | `ready` | iframe seule | tout actif |
 | Mot de passe | `error: password` | iframe seule (la page demande) | tout actif |
 | Lent | ni `ready` ni `password` 20 s après la création de l'iframe | iframe conservée, bandeau `Alert tone="info"` avec « Réessayer » ; retiré au premier message | tout actif |
-| Échec de la page | `error: load` | iframe retirée, `Alert tone="error"` + « Réessayer » | tout actif |
-| Ticket expiré | `error: expired` | un nouveau ticket et une iframe neuve, sans message ; la seconde fois pour ce fichier, panneau « L'aperçu a expiré » + « Réessayer » | tout actif |
+| Échec avant l'affichage | `error: load`, sans `ready` | iframe retirée, `Alert tone="error"` + « Réessayer » | tout actif |
+| Ticket expiré avant l'affichage | `error: expired`, sans `ready` | un nouveau ticket et une iframe neuve, sans message ; la seconde fois pour ce fichier, panneau « L'aperçu a expiré » + « Réessayer » | tout actif |
+| Lecture en échec après l'affichage | `error: load` ou `expired` après `ready` | iframe conservée, bandeau `info` « Une partie du fichier peut manquer. » + « Réessayer », annoncé une fois ; sur `expired`, la liste est relue | tout actif |
 | Refus | voir 3.1 | panneau, pas d'iframe | selon 3.1 |
 | Disparu | `POST` répond 404 | panneau « introuvable » ; la liste est relue | Télécharger indisponible |
 | Autre erreur d'API | 429, 503, réseau | `Alert` avec `problemMessage(t, error)` + « Réessayer » ; aucune relance automatique ajoutée | tout actif |
 | Hors ligne, rien d'affiché | `!online` | « Vous êtes hors ligne » ; ouverture automatique au retour du réseau. Refus déjà connu : son panneau reste, avec « Vous êtes hors ligne. » | Précédent, Suivant, Télécharger indisponibles, reliés à ce texte par `aria-describedby` |
 | Hors ligne, contenu affiché | `!online` | iframe conservée, bandeau `info` ; `error: load` est alors ignoré ; au retour du réseau, le bandeau dit « Une partie du fichier peut manquer. » et propose « Réessayer » si un tel message a été reçu | idem |
 
+- **Un aperçu déjà affiché n'est jamais retiré par un échec de lecture** (coupure, ticket expiré, page qui ne se rend pas). Seul `ready` vaut affichage, pas `password`. Une menace détectée, un droit retiré ou un fichier supprimé, constatés par l'appli, gardent leur effet (refus, panneau « introuvable » au « Réessayer »).
 - Le compteur « une fois » du ticket expiré repart à zéro quand on change de fichier, pas sur `ready`.
 - « Réessayer » demande toujours un nouveau ticket et crée une iframe neuve.
 - Une réponse de `POST …/preview` arrivée après un changement de fichier ou une fermeture est ignorée.
@@ -373,7 +375,7 @@ Refus lu dans `reason` ; pas de `disabled` sur les boutons ; annonces dans le di
 
 ## 11. Problèmes signalés (le plan n'est pas modifié)
 
-1. **Ticket expiré au cours d'une longue lecture** : l'iframe neuve revient à la page 1, au zoom par défaut, et redemande le mot de passe. Aucun message de l'appli vers la page ne permet de restituer la position (D-94). Le chargement en arrière-plan de pdf.js le rend rare ; à mesurer sur le PDF de 50 Mio avec un débit bridé (tâche 17).
+1. **Ticket expiré au cours d'une longue lecture** : ce qui est affiché reste, sous le bandeau ; « Réessayer » crée une iframe neuve, qui revient à la page 1, au zoom par défaut, et redemande le mot de passe. Aucun message de l'appli vers la page ne permet de restituer la position (D-94) ; le retour à la page courante est au backlog. Le chargement en arrière-plan de pdf.js rend le cas rare.
 2. **Images sans alternative textuelle** : NewGate n'a pas de description des images déposées. `alt` générique ; un utilisateur aveugle n'obtient que le nom. De même, un PDF scanné ou non balisé reste illisible au lecteur d'écran. À déclarer comme limite (RGAA, critères 1.1 et 13.3), « Télécharger » ne la levant pas.
 3. **« Boutons » de la page (tâche 15)** : le texte cite des boutons qui envoient `prev`, `next`, `close`. Ici la page n'en a pas, pour éviter le doublon avec l'en-tête ; elle n'envoie ces messages qu'au clavier. À confirmer en revue.
 4. **`&lang=` dans le fragment** : ajout à l'interface des tâches 15 et 16, sans lequel la page ignorerait la langue choisie dans l'appli.
