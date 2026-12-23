@@ -30,7 +30,8 @@ const LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 /**
  * AV87 : sans worker, pdf.js décode sur le fil principal, et un JPEG 2000 démesuré gelait jusqu'à l'appli. Au-delà
  * de ce nombre de pixels (`/Width` × `/Height` de l'image), elle n'est pas décodée. Une page A4 numérisée à
- * 600 ppp en fait 34,8 millions.
+ * 600 ppp en fait 34,8 millions. pdf.js ne regarde que le dictionnaire, jamais un masque : la taille du flux
+ * JPEG 2000 ou JBIG2 se juge au décodeur (../decoders/guard.ts).
  */
 const MAX_IMAGE_PIXELS = 40_000_000;
 /**
@@ -260,7 +261,8 @@ function showDocument(win: Window & typeof globalThis, page: Page, ticket: strin
     cMapPacked: true,
     standardFontDataUrl: `${assets}standard_fonts/`,
     iccUrl: `${assets}iccs/`,
-    wasmUrl: `${assets}wasm/`,
+    // Les décodeurs derrière leur contrôle de taille (vite.viewer.config.ts, AV87).
+    wasmUrl: `${assets}decoders-1/`,
   };
   const task = getDocument(params);
   hooks.cleanup = () => {

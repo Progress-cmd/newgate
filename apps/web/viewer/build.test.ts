@@ -4,9 +4,12 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { build } from 'vite';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import * as corpus from '../../../tools/compat/viewer/build.ts';
+import { decoderExport } from '../vite.viewer.config.ts';
 
 const web = join(import.meta.dirname, '..');
 const outDir = mkdtempSync(join(tmpdir(), 'newgate-viewer-build-'));
@@ -117,8 +120,11 @@ describe('viewer build', () => {
       'standard_fonts/LICENSE_LIBERATION',
       'standard_fonts/LiberationSans-Regular.ttf',
       'iccs/LICENSE',
-      'wasm/openjpeg_nowasm_fallback.js',
-      'wasm/jbig2_nowasm_fallback.js',
+      'decoders-1/openjpeg_nowasm_fallback.js',
+      'decoders-1/openjpeg_nowasm_original.js',
+      'decoders-1/jbig2_nowasm_fallback.js',
+      'decoders-1/jbig2_nowasm_original.js',
+      'decoders-1/guard.js',
       'wasm/LICENSE_OPENJPEG',
       'wasm/LICENSE_JBIG2',
       'images/annotation-note.svg',
@@ -194,5 +200,105 @@ describe('viewer build', () => {
         expect(from).toMatch(/^(\.\/|pdfjs-dist)/);
       }
     }
+  });
+
+  // AV87 : les décodeurs de pdf.js, sans un octet changé, derrière une enveloppe qui lit la taille du flux.
+  it('wraps the decoders of pdf.js without changing them', () => {
+    for (const name of ['openjpeg', 'jbig2']) {
+      expect(read(`${root}/decoders-1/${name}_nowasm_original.js`), name).toBe(
+        readFileSync(join(web, `node_modules/pdfjs-dist/wasm/${name}_nowasm_fallback.js`), 'utf8'),
+      );
+      expect(read(`${root}/decoders-1/${name}_nowasm_fallback.js`)).toContain(
+        `from './${name}_nowasm_original.js'`,
+      );
+    }
+    expect(files().filter((f) => /(^|\/)wasm\/.*\.js$/.test(f))).toEqual([]);
+  });
+
+  // Ces fichiers sont servis comme immuables sous un nom qui ne porte que la version de pdf.js : s'ils changent,
+  // le répertoire (`decoders-1`) doit changer de numéro, puis cette empreinte.
+  it('keeps the wrappers under a directory renamed whenever they change', () => {
+    const hash = createHash('sha256');
+    for (const name of ['guard', 'openjpeg_nowasm_fallback', 'jbig2_nowasm_fallback']) {
+      hash.update(readFileSync(join(outDir, root, `decoders-1/${name}.js`)));
+    }
+    expect(hash.digest('hex')).toBe(
+      'aa6649c05681ad3bbf04998443ce91ccd248ce9efc2b6cbe4377c766ef32a21a',
+    );
+  });
+
+  it('fails the build if the worker of pdf.js calls its decoders otherwise', () => {
+    expect(decoderExport('t._jp2_decode=e.m;m=e.i;', '_jp2_decode')).toBe('m');
+    expect(() => decoderExport('t._jp2_decode=A(1);', '_jp2_decode')).toThrow(/_jp2_decode/);
+    expect(() => decoderExport('a._jp2_decode=e.m;b._jp2_decode=f.n;', '_jp2_decode')).toThrow();
+  });
+
+  describe('the built decoders, run by pdf.js', () => {
+    const REMOVED = 'Warning: Image exceeded maximum allowed size and was removed.';
+
+    /** Décode chaque page d'un document du corpus : tailles des images produites et avertissements. */
+    async function decode(name: string) {
+      const lib = (file: string) =>
+        pathToFileURL(join(web, 'node_modules/pdfjs-dist/legacy/build', file)).href;
+      const pdfjs = (await import(
+        /* @vite-ignore */ lib('pdf.mjs')
+      )) as typeof import('pdfjs-dist');
+      pdfjs.GlobalWorkerOptions.workerSrc = lib('pdf.worker.min.mjs');
+      const warnings: unknown[] = [];
+      for (const method of ['warn', 'log'] as const) {
+        vi.spyOn(console, method).mockImplementation((...args) => void warnings.push(args[0]));
+      }
+      const data = corpus.CORPUS[name]?.();
+      if (!data) throw new Error(name);
+      const task = pdfjs.getDocument({
+        data: new Uint8Array(data),
+        useWasm: false,
+        wasmUrl: `${join(outDir, root, 'decoders-1')}/`,
+        maxImageSize: 40_000_000,
+      });
+      const document = await task.promise;
+      const sizes: string[] = [];
+      for (let number = 1; number <= document.numPages; number += 1) {
+        const page = await document.getPage(number);
+        const operators = await page.getOperatorList();
+        const ids = operators.fnArray.flatMap((fn, i) =>
+          fn === pdfjs.OPS.dependency ? (operators.argsArray[i] as string[]) : [],
+        );
+        for (const id of ids) {
+          const image = await new Promise<{ width: number; height: number } | null>((resolve) => {
+            (id.startsWith('g_') ? page.commonObjs : page.objs).get(id, resolve);
+          });
+          sizes.push(image ? `${String(image.width)}x${String(image.height)}` : 'none');
+        }
+      }
+      await task.destroy();
+      vi.restoreAllMocks();
+      return { sizes, warnings };
+    }
+
+    it.each([
+      'jpeg2000-dictionnaire-menteur.pdf',
+      'jpeg2000-masque.pdf',
+      'jbig2-region-menteuse.pdf',
+    ])(
+      'does not decode the hidden large image of %s, and says so',
+      async (name) => {
+        const { sizes, warnings } = await decode(name);
+        expect(warnings).toContain(REMOVED);
+        expect(sizes.filter((size) => size !== 'none')).toEqual([]);
+      },
+      30_000,
+    );
+
+    it('still decodes the images under the limit', async () => {
+      const book = await decode('livre-jpeg2000-300ppp.pdf');
+      expect(book.warnings).not.toContain(REMOVED);
+      expect(book.sizes).toHaveLength(6);
+      // pdf.js réduit à l'écran les images très grandes : seule leur présence compte.
+      expect(book.sizes).not.toContain('none');
+      const small = await decode('jpeg2000.pdf');
+      expect(small.warnings).not.toContain(REMOVED);
+      expect(small.sizes).not.toContain('none');
+    }, 60_000);
   });
 });

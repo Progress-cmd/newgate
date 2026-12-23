@@ -15,6 +15,10 @@ dans les `package.json` sont contrôlées à part (`pnpm licenses:check`).
 | Décodeur JBIG2 | PDFium Authors et Mozilla Foundation | BSD-3-Clause et Apache-2.0 | `wasm/LICENSE_JBIG2`, `wasm/LICENSE_PDFJS_JBIG2` |
 | core-js 3.51.0, embarqué dans pdf.js | Denis Pushkarev, CoreJS Company | MIT | ci-dessous |
 
+Les décodeurs OpenJPEG et JBIG2 sont livrés sans modification, sous les noms `openjpeg_nowasm_original.js` et
+`jbig2_nowasm_original.js` (répertoire `decoders-1/`). Les noms que pdf.js charge y désignent des enveloppes
+écrites par NewGate (AGPL-3.0), qui contrôlent la taille d'une image avant de les appeler.
+
 ## core-js 3.51.0 (MIT)
 
 ```

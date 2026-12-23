@@ -87,4 +87,33 @@ describe('the corpus of the viewer', () => {
     );
     expect(corpus.CORPUS['numerisation-a4-600ppp.pdf']).toBe(corpus.scanA4Pdf);
   });
+
+  // Les voies par lesquelles une image passe le seuil que pdf.js ne compare qu'au dictionnaire (AV87).
+  it('carries images whose real size the dictionary of the PDF hides', () => {
+    for (const name of ['jpeg2000-dictionnaire-menteur.pdf', 'jpeg2000-masque.pdf']) {
+      const pdf = text(corpus.CORPUS[name]?.() ?? Buffer.alloc(0));
+      expect(pdf, name).toContain('/Width 64 /Height 64');
+      // SIZ : 8 192 × 8 192.
+      const siz = pdf.indexOf('\xff\x51');
+      const bytes = Buffer.from(pdf.slice(siz, siz + 14), 'latin1');
+      expect([bytes.readUInt32BE(6), bytes.readUInt32BE(10)], name).toEqual([8192, 8192]);
+    }
+    expect(text(corpus.CORPUS['jpeg2000-masque.pdf']?.() ?? Buffer.alloc(0))).toContain('/SMask ');
+    const jbig2 = text(corpus.CORPUS['jbig2-region-menteuse.pdf']?.() ?? Buffer.alloc(0));
+    expect(jbig2).toContain('/Width 64 /Height 64');
+    expect(jbig2).toContain('/JBIG2Decode');
+  });
+
+  it('carries four images just under the limit, and a JPEG 2000 book scanned at 300 dpi', () => {
+    const four = text(corpus.CORPUS['jpeg2000-quatre-images.pdf']?.() ?? Buffer.alloc(0));
+    expect(four.match(/\/Width 6144 \/Height 6144 \/Filter \/JPXDecode/g)).toHaveLength(4);
+    const book = text(corpus.CORPUS['livre-jpeg2000-300ppp.pdf']?.() ?? Buffer.alloc(0));
+    expect(book).toContain('/Type /Pages /Count 6');
+    expect(book.match(/\/Width 2480 \/Height 3508 \/Filter \/JPXDecode/g)).toHaveLength(6);
+  });
+
+  it('places each image where it says', () => {
+    expect(text(corpus.jpeg2000BombPdf())).toContain('q 400 0 0 400 100 200 cm /Im Do Q');
+    expect(text(corpus.jpeg2000BookPdf())).toContain('q 595 0 0 842 0 0 cm /Im Do Q');
+  });
 });

@@ -140,7 +140,7 @@ describe('pdf page', () => {
       cMapPacked: true,
       standardFontDataUrl: '/assets/pdfjs-9.9.9/standard_fonts/',
       iccUrl: '/assets/pdfjs-9.9.9/iccs/',
-      wasmUrl: '/assets/pdfjs-9.9.9/wasm/',
+      wasmUrl: '/assets/pdfjs-9.9.9/decoders-1/',
     });
     expect(String(lib.params?.url)).not.toContain(TICKET);
     expect(lib.viewerOptions).toMatchObject({

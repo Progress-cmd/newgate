@@ -458,16 +458,16 @@ const JPX_TILE =
 const JPX_GRID = 30;
 const JPX_SIDE = JPX_GRID * 2048;
 
-/** JPEG 2000 démesuré : la même tuile répétée 900 fois, soit 61 440 × 61 440 pixels en 84 Kio. */
-export function jpeg2000BombImage(): Buffer {
+/** Cette tuile répétée `grid` × `grid` fois : un flux JPEG 2000 rouge de côté `grid` × 2048. */
+export function tiledJpeg2000(grid: number): Buffer {
   const code = Buffer.from(JPX_TILE, 'base64');
   const sot = code.indexOf(Buffer.from([0xff, 0x90]));
   const header = Buffer.from(code.subarray(0, sot));
   const siz = header.indexOf(Buffer.from([0xff, 0x51]));
-  header.writeUInt32BE(JPX_SIDE, siz + 6);
-  header.writeUInt32BE(JPX_SIDE, siz + 10);
+  header.writeUInt32BE(grid * 2048, siz + 6);
+  header.writeUInt32BE(grid * 2048, siz + 10);
   // Sans la marque de fin (`FFD9`), et avec le numéro de chaque tuile (`Isot`).
-  const tiles = Array.from({ length: JPX_GRID * JPX_GRID }, (_, i) => {
+  const tiles = Array.from({ length: grid * grid }, (_, i) => {
     const tile = Buffer.from(code.subarray(sot, -2));
     tile.writeUInt16BE(i, 4);
     return tile;
@@ -475,21 +475,144 @@ export function jpeg2000BombImage(): Buffer {
   return Buffer.concat([header, ...tiles, Buffer.from([0xff, 0xd9])]);
 }
 
+/** JPEG 2000 démesuré : la même tuile répétée 900 fois, soit 61 440 × 61 440 pixels en 84 Kio. */
+export const jpeg2000BombImage = (): Buffer => tiledJpeg2000(JPX_GRID);
+
+/** Une image, une page : `q largeur 0 0 hauteur x y cm /Nom Do Q`. */
+interface Placed {
+  name: string;
+  object: PdfObject;
+  at: [number, number, number, number];
+}
+
+/** Un PDF fait d'images : une liste par page. `masks` suit les pages et se désigne par `maskNumber`. */
+function imagePdf(pages: Placed[][], masks: PdfObject[] = []): Buffer {
+  const objects: PdfObject[] = [...masks];
+  const numbers: number[] = [];
+  // Les objets libres commencent à 3 (1 : catalogue, 2 : arbre des pages).
+  const add = (object: PdfObject) => objects.push(object) + 2;
+  for (const images of pages) {
+    const refs = images.map((i) => `/${i.name} ${String(add(i.object))} 0 R`).join(' ');
+    const draw = images.map(({ name, at: [width, height, x, y] }) =>
+      [`q`, width, 0, 0, height, x, y, `cm /${name} Do Q`].join(' '),
+    );
+    const contents = add({ dict: '', data: latin1(draw.join('\n')) });
+    numbers.push(
+      add(
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${String(contents)} 0 R ` +
+          `/Resources << /XObject << ${refs} >> >> >>`,
+      ),
+    );
+  }
+  return pdfDocument(numbers, objects);
+}
+
 /** Cette image dans une page de PDF (AV87). */
 export function jpeg2000BombPdf(): Buffer {
-  const side = String(JPX_SIDE);
-  return pdfDocument(
-    [3],
+  return imagePdf([
+    [{ name: 'Im', object: jpx(JPX_SIDE, jpeg2000BombImage()), at: [400, 400, 100, 200] }],
+  ]);
+}
+
+const jpx = (side: number, data: Buffer): PdfObject => ({
+  dict: `/Type /XObject /Subtype /Image /Width ${String(side)} /Height ${String(side)} /Filter /JPXDecode`,
+  data,
+});
+
+/** 8 192 × 8 192 pixels (67 Mpx) annoncés 64 × 64 par le dictionnaire : pdf.js ne compare que celui-ci. */
+export function lyingJpeg2000Pdf(): Buffer {
+  return imagePdf([[{ name: 'Im', object: jpx(64, tiledJpeg2000(4)), at: [400, 400, 100, 200] }]]);
+}
+
+/** La même, en masque (`/SMask`) d'une petite image : pdf.js ne compare jamais un masque. */
+export function maskJpeg2000Pdf(): Buffer {
+  const mask: PdfObject = {
+    dict: '/Type /XObject /Subtype /Image /Width 64 /Height 64 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /JPXDecode',
+    data: tiledJpeg2000(4),
+  };
+  // Le masque est le premier objet libre : 3.
+  const image: PdfObject = {
+    dict: '/Type /XObject /Subtype /Image /Width 64 /Height 64 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 3 0 R /Filter /FlateDecode',
+    data: deflateSync(Buffer.alloc(64 * 64 * 3)),
+  };
+  return imagePdf([[{ name: 'Im', object: image, at: [400, 400, 100, 200] }]], [mask]);
+}
+
+/** Quatre images de 37,7 Mpx, chacune sous le seuil, sur la même page. */
+export function fourJpeg2000Pdf(): Buffer {
+  const places: Placed['at'][] = [
+    [250, 250, 30, 500],
+    [250, 250, 310, 500],
+    [250, 250, 30, 200],
+    [250, 250, 310, 200],
+  ];
+  const data = tiledJpeg2000(3);
+  return imagePdf([
+    places.map((at, i) => ({ name: `Im${String(i)}`, object: jpx(6144, data), at })),
+  ]);
+}
+
+/** Une page de 2 480 × 3 508 pixels (A4 à 300 ppp), blanche avec un pavé noir, encodée avec OpenJPEG. */
+const BOOK_PAGE =
+  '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';
+
+/** Un livre numérisé de six pages, chacune son image JPEG 2000 : il doit rester lisible. */
+export function jpeg2000BookPdf(): Buffer {
+  const data = Buffer.from(BOOK_PAGE, 'base64');
+  const page = (): Placed[] => [
+    {
+      name: 'Im',
+      object: {
+        dict: '/Type /XObject /Subtype /Image /Width 2480 /Height 3508 /Filter /JPXDecode',
+        data,
+      },
+      at: [595, 842, 0, 0],
+    },
+  ];
+  return imagePdf(Array.from({ length: 6 }, page));
+}
+
+/** Une région JBIG2 de 12 000 × 12 000 (144 Mpx) annoncée 64 × 64 par le dictionnaire. */
+export function lyingJbig2Pdf(): Buffer {
+  // En-tête de segment (T.88, 7.2) : numéro, type, aucun renvoi, page 1, longueur.
+  const segment = (number: number, type: number, data: Buffer) => {
+    const header = Buffer.alloc(11);
+    header.writeUInt32BE(number, 0);
+    header.writeUInt8(type, 4);
+    header.writeUInt8(1, 6);
+    header.writeUInt32BE(data.length, 7);
+    return Buffer.concat([header, data]);
+  };
+  const info = (length: number) => {
+    const data = Buffer.alloc(length);
+    data.writeUInt32BE(12_000, 0);
+    data.writeUInt32BE(12_000, 4);
+    return data;
+  };
+  // Région générique immédiate, codage arithmétique, pixels adaptatifs par défaut.
+  const region = Buffer.concat([
+    info(17),
+    Buffer.from([0, 3, 0xff, 0xfd, 0xff, 2, 0xfe, 0xfe, 0xfe]),
+    Buffer.alloc(64),
+    Buffer.from([0xff, 0xac]),
+  ]);
+  const data = Buffer.concat([
+    segment(0, 48, info(19)),
+    segment(1, 38, region),
+    segment(2, 49, Buffer.alloc(0)),
+  ]);
+  return imagePdf([
     [
-      pageDict(4, 5).replace('/Resources << ', '/Resources << /XObject << /Im 6 0 R >> '),
-      { dict: '', data: latin1('q 400 0 0 400 100 200 cm /Im Do Q') },
-      HELVETICA,
       {
-        dict: `/Type /XObject /Subtype /Image /Width ${side} /Height ${side} /Filter /JPXDecode`,
-        data: jpeg2000BombImage(),
+        name: 'Im',
+        object: {
+          dict: '/Type /XObject /Subtype /Image /Width 64 /Height 64 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode',
+          data,
+        },
+        at: [400, 400, 100, 200],
       },
     ],
-  );
+  ]);
 }
 
 /** Page A4 numérisée à 600 ppp, noir et blanc : un pavé noir au milieu d'une page blanche. */
@@ -707,6 +830,11 @@ export function largeImage(width = 1600, height = 2400): Buffer {
 
 export const CORPUS: Readonly<Record<string, () => Buffer>> = {
   'jpeg2000-demesure.pdf': jpeg2000BombPdf,
+  'jpeg2000-dictionnaire-menteur.pdf': lyingJpeg2000Pdf,
+  'jpeg2000-masque.pdf': maskJpeg2000Pdf,
+  'jpeg2000-quatre-images.pdf': fourJpeg2000Pdf,
+  'livre-jpeg2000-300ppp.pdf': jpeg2000BookPdf,
+  'jbig2-region-menteuse.pdf': lyingJbig2Pdf,
   'numerisation-a4-600ppp.pdf': scanA4Pdf,
   'piege-goto.pdf': gotoPdf,
   'douze-pages.pdf': twelvePagesPdf,

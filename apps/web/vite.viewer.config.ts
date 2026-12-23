@@ -6,12 +6,32 @@
 //   sinon : l'hôte de la pile de développement.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import ts from 'typescript';
 import { defineConfig, type Plugin } from 'vite';
 import { RUNTIME_APP_ORIGIN } from './viewer-csp.ts';
 
 const pdfjs = join(import.meta.dirname, 'node_modules/pdfjs-dist');
 const fonts = join(import.meta.dirname, 'viewer/fonts');
 const notices = join(import.meta.dirname, '../../THIRD-PARTY-NOTICES.md');
+const guard = join(import.meta.dirname, 'viewer/decoders/guard.ts');
+
+/** Décodeurs que la page enveloppe (AV87) : module de pdf.js, fonction qui le contrôle, appel contrôlé. */
+const DECODERS = [
+  ['openjpeg', 'guardJpx', '_jp2_decode'],
+  ['jbig2', 'guardJbig2', '_jbig2_decode'],
+] as const;
+
+/**
+ * Nom court sous lequel le worker de pdf.js appelle `call` sur un décodeur. La construction casse s'il ne
+ * l'appelle plus sous cette forme : l'enveloppe ne contrôlerait plus rien.
+ */
+export function decoderExport(worker: string, call: string): string {
+  const found = [...worker.matchAll(new RegExp(`\\.${call}=\\w+\\.(\\w+);`, 'g'))];
+  const name = found.length === 1 ? found[0]?.[1] : undefined;
+  if (!name)
+    throw new Error(`pdf.js no longer assigns ${call} as expected: update the decoder guard`);
+  return name;
+}
 
 /**
  * Ce que pdf.js charge à l'exécution. Ni WebAssembly, ni moteur de scripts, ni cartes de sources. Les polices
@@ -60,18 +80,34 @@ function pdfjsAssets(): Plugin {
         ...all('standard_fonts', (name) => !/^(LiberationSans-|LICENSE_LIBERATION)/.test(name)).map(
           ([source, name]): [string, string] => [source, `standard_fonts/${name}`],
         ),
-        // Décodeurs en JavaScript (useWasm: false) et leurs licences.
-        ...all(
-          'wasm',
-          (name) =>
-            name.endsWith('_nowasm_fallback.js') ||
-            (name.startsWith('LICENSE_') && !name.includes('QUICKJS')),
-        ).map(([source, name]): [string, string] => [source, `wasm/${name}`]),
+        // Licences des décodeurs.
+        ...all('wasm', (name) => name.startsWith('LICENSE_') && !name.includes('QUICKJS')).map(
+          ([source, name]): [string, string] => [source, `wasm/${name}`],
+        ),
         ...all('web/images', (name) => name.startsWith('annotation-')).map(
           ([source, name]): [string, string] => [source, `images/${name}`],
         ),
       ];
       for (const [source, target] of files) emit(target, readFileSync(join(pdfjs, source)));
+      // Décodeurs en JavaScript (useWasm: false) : le fichier de pdf.js tel quel sous un autre nom, et sous
+      // le sien une enveloppe qui lit la taille du flux. Le répertoire est numéroté (viewer/src/pdf.ts).
+      const { outputText } = ts.transpileModule(readFileSync(guard, 'utf8'), {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+      });
+      emit('decoders-1/guard.js', outputText);
+      for (const [name, wrap, call] of DECODERS) {
+        const original = `${name}_nowasm_original.js`;
+        emit(
+          `decoders-1/${original}`,
+          readFileSync(join(pdfjs, `wasm/${name}_nowasm_fallback.js`)),
+        );
+        emit(
+          `decoders-1/${name}_nowasm_fallback.js`,
+          `import instantiate from './${original}';\n` +
+            `import { ${wrap} } from './guard.js';\n` +
+            `export default ${wrap}(instantiate, '${decoderExport(worker, call)}');\n`,
+        );
+      }
     },
   };
 }

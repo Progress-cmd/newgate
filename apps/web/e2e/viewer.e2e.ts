@@ -66,15 +66,16 @@ const test = base.extend<{ watch: Watch }>({
         trapped: [],
         popups: [],
         downloads: 0,
-        intercept: () =>
-          context.route(
+        intercept: async () => {
+          await context.route(
             (url) => url.hostname === TRAP,
             (route) => {
               const url = route.request().url();
               watch.trapped.push({ url, referer: route.request().headers()['referer'] });
               return route.fulfill({ contentType: 'text/html', body: '<title>cible</title>' });
             },
-          ),
+          );
+        },
         authorization: () => authorization,
       };
       const viewerPages = new Set<string>();
@@ -587,26 +588,45 @@ folderTest('a JPEG 2000 image inside a PDF is decoded', async ({ page, folder })
 
 // AV87 : pdf.js décode sur le fil principal de la page, et Firefox comme les émulations mobiles la gardent dans
 // le processus de l'appli. Au-delà de 40 millions de pixels, l'image n'est pas décodée, et la page le dit.
+const REMOVED = 'Une image trop grande n’est pas affichée. Téléchargez le fichier pour la voir.';
+
+/** Une horloge dans la page de l'appli : son plus long silence dit combien de temps elle a gelé. */
+const watchFreezes = (page: Page) =>
+  page.evaluate(() => {
+    const state = window as unknown as { gap: number };
+    state.gap = 0;
+    let last = performance.now();
+    setInterval(() => {
+      const now = performance.now();
+      state.gap = Math.max(state.gap, now - last);
+      last = now;
+    }, 50);
+  });
+const longestFreeze = (page: Page) =>
+  page.evaluate(() => (window as unknown as { gap: number }).gap);
+
+/** Le canevas de la page `n` porte-t-il un pavé sombre au point donné, et du blanc dans son coin ? */
+const drawnBlock = (frame: FrameLocator, n: number, x: number, y: number) => () =>
+  frame.locator(`.page[data-page-number="${String(n)}"] canvas`).evaluate(
+    (el, [left, top]) => {
+      const canvas = el as HTMLCanvasElement;
+      const context = canvas.getContext('2d');
+      const red = (px: number, py: number) =>
+        context?.getImageData(Math.floor(px * canvas.width), Math.floor(py * canvas.height), 1, 1)
+          .data[0] ?? -1;
+      return { block: red(left, top) < 60, paper: red(0.95, 0.05) > 200 };
+    },
+    [x, y] as const,
+  );
+
 folderTest(
   'an oversized JPEG 2000 inside a PDF is left out, said once, and nothing freezes',
   async ({ page, folder }, info) => {
     await folder([file('bombe.pdf', corpus.jpeg2000BombPdf())], ['bombe.pdf']);
-    // Une horloge dans la page de l'appli : son plus long silence dit combien de temps elle a gelé.
-    await page.evaluate(() => {
-      const state = window as unknown as { gap: number };
-      state.gap = 0;
-      let last = performance.now();
-      setInterval(() => {
-        const now = performance.now();
-        state.gap = Math.max(state.gap, now - last);
-        last = now;
-      }, 50);
-    });
+    await watchFreezes(page);
     const frame = await open(page, 'bombe.pdf');
-    const message =
-      'Une image trop grande n’est pas affichée. Téléchargez le fichier pour la voir.';
-    await shown(frame, `PDF affiché, 1 page. ${message}`);
-    await expect(frame.getByText(message, { exact: true })).toBeVisible();
+    await shown(frame, `PDF affiché, 1 page. ${REMOVED}`);
+    await expect(frame.getByText(REMOVED, { exact: true })).toBeVisible();
 
     // À 320 px : l'avis tient dans l'écran, sans défilement horizontal.
     await page.setViewportSize({ width: 320, height: 640 });
@@ -617,10 +637,10 @@ folderTest(
     await noHorizontalScroll(handle, 'page avec l’avis');
     await expectUsableScreen(page);
     await hide.click();
-    await expect(frame.getByText(message, { exact: true })).toBeHidden();
+    await expect(frame.getByText(REMOVED, { exact: true })).toBeHidden();
     await expect(frame.locator('#container')).toBeFocused();
 
-    const gap = await page.evaluate(() => (window as unknown as { gap: number }).gap);
+    const gap = await longestFreeze(page);
     const start = Date.now();
     await close(page, 'bombe.pdf');
     const closed = Date.now() - start;
@@ -638,18 +658,57 @@ folderTest('an A4 page scanned at 600 dpi is drawn', async ({ page, folder }) =>
   const frame = await open(page, 'scan.pdf');
   await shown(frame, 'PDF affiché, 1 page');
   // Le pavé noir du milieu, et le blanc de la page.
-  const read = () =>
-    frame.locator('.page canvas').evaluate((el) => {
-      const canvas = el as HTMLCanvasElement;
-      const context = canvas.getContext('2d');
-      const red = (x: number, y: number) =>
-        context?.getImageData(Math.floor(x * canvas.width), Math.floor(y * canvas.height), 1, 1)
-          .data[0] ?? -1;
-      return { block: red(0.5, 0.5) < 60, paper: red(0.9, 0.1) > 200 };
-    });
-  await expect.poll(read, SHOWN).toEqual({ block: true, paper: true });
+  await expect.poll(drawnBlock(frame, 1, 0.5, 0.5), SHOWN).toEqual({ block: true, paper: true });
   await expect(frame.getByRole('button', { name: 'Masquer' })).toBeHidden();
   await close(page, 'scan.pdf');
+});
+
+// pdf.js ne compare son plafond qu'au dictionnaire : la taille du flux se juge au décodeur (AV87).
+for (const [name, label] of [
+  ['jpeg2000-dictionnaire-menteur.pdf', 'a JPEG 2000 image whose dictionary lies'],
+  ['jpeg2000-masque.pdf', 'an oversized JPEG 2000 mask'],
+  ['jbig2-region-menteuse.pdf', 'an oversized JBIG2 region'],
+] as const) {
+  folderTest(`${label} is not decoded, and the page says so`, async ({ page, folder }) => {
+    await folder([file(name, corpus.CORPUS[name]?.() ?? Buffer.alloc(0))], [name]);
+    const frame = await open(page, name);
+    await shown(frame, `PDF affiché, 1 page. ${REMOVED}`);
+    await expect(frame.getByText(REMOVED, { exact: true })).toBeVisible();
+    await close(page, name);
+  });
+}
+
+folderTest('a JPEG 2000 book scanned at 300 dpi stays readable', async ({ page, folder }) => {
+  await folder([file('livre.pdf', corpus.jpeg2000BookPdf())], ['livre.pdf']);
+  const frame = await open(page, 'livre.pdf');
+  await shown(frame, 'PDF affiché, 6 pages');
+  // Le pavé noir de chaque page, jusqu'à la dernière.
+  for (let n = 1; n <= 6; n += 1) {
+    await frame.locator(`.page[data-page-number="${String(n)}"]`).scrollIntoViewIfNeeded();
+    await expect.poll(drawnBlock(frame, n, 0.5, 0.43), SHOWN).toEqual({ block: true, paper: true });
+  }
+  await expect(frame.getByRole('button', { name: 'Masquer' })).toBeHidden();
+  await close(page, 'livre.pdf');
+});
+
+// Sous le seuil, les quatre images sont décodées l'une après l'autre sans que le navigateur reprenne la main :
+// le gel et le temps de « Fermer » sont relevés, pas bornés (AV87).
+folderTest('four images just under the limit are all drawn', async ({ page, folder }, info) => {
+  // Firefox y passe plus d'une demi-minute, sans rendre la main.
+  folderTest.setTimeout(240_000);
+  await folder([file('quatre.pdf', corpus.fourJpeg2000Pdf())], ['quatre.pdf']);
+  await watchFreezes(page);
+  const opened = Date.now();
+  const frame = await open(page, 'quatre.pdf');
+  await expect(frame.locator('#status')).toHaveText('PDF affiché, 1 page', { timeout: 180_000 });
+  const drawn = Date.now() - opened;
+  const gap = await longestFreeze(page);
+  const start = Date.now();
+  await close(page, 'quatre.pdf');
+  info.annotations.push({
+    type: 'AV87 (ms)',
+    description: `affiché ${String(drawn)}, gel ${String(Math.round(gap))}, Fermer ${String(Date.now() - start)}`,
+  });
 });
 
 // --- Formats ---
