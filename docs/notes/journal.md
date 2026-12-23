@@ -16,7 +16,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Mail : l'envoi direct depuis le sous-domaine d'essai n'arrive plus en indésirables au dernier essai de Francis.
 
 **Reste**
-- Francis préfère compléter les applis avant la migration du mail (D-100, proposée) : maquette du cadre et de Fichiers validée, plan `docs/plans/2026-12-23-interface-fichiers.md` à valider. Ensuite Mail, Agenda, Contacts.
+- Francis préfère compléter les applis avant la migration du mail (D-100) : maquette du cadre et de Fichiers et plan `docs/plans/2026-12-23-interface-fichiers.md` validés. Ensuite Mail, Agenda, Contacts.
 - Mail, plus tard : confirmer l'envoi direct sur plusieurs jours (Gmail et Outlook), copie des sauvegardes hors du site, puis domaine principal.
 - Lire `daily_stats` (commande à écrire) pour l'indicateur de la 1.7.
 
