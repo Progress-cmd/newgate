@@ -40,11 +40,3 @@ export function viewOf(state: unknown): MailView {
     back: typeof back === 'string' ? back : null,
   };
 }
-
-declare module '@tanstack/react-router' {
-  interface HistoryState {
-    mailView?: MailView;
-    /** Message ouvert depuis la liste : le fermer revient en arrière, sans allonger l'historique. */
-    mailFromList?: boolean;
-  }
-}

@@ -33,6 +33,13 @@ const mailRoute = createRoute({
   component: lazyRouteComponent(() => import('./apps/mail/pages.tsx'), 'MailBrowserPage'),
 });
 
+// Appli Contacts : la liste et la fiche ouverte, côte à côte.
+const contactsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/contacts',
+  component: lazyRouteComponent(() => import('./apps/contacts/pages.tsx'), 'ContactsBrowserPage'),
+});
+
 const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: '/', component: HomePage }),
   createRoute({ getParentRoute: () => rootRoute, path: CALLBACK_PATH, component: CallbackPage }),
@@ -63,17 +70,10 @@ const routeTree = rootRoute.addChildren([
     validateSearch: composeSearch,
     component: lazyRouteComponent(() => import('./apps/mail/pages.tsx'), 'ComposePage'),
   }),
-  // Appli Contacts : chargée à la demande.
-  createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/contacts',
-    component: lazyRouteComponent(() => import('./apps/contacts/pages.tsx'), 'ContactsPage'),
-  }),
-  createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/contacts/$contactId',
-    component: lazyRouteComponent(() => import('./apps/contacts/pages.tsx'), 'ContactPage'),
-  }),
+  contactsRoute.addChildren([
+    createRoute({ getParentRoute: () => contactsRoute, path: '/' }),
+    createRoute({ getParentRoute: () => contactsRoute, path: '/$contactId' }),
+  ]),
   // Appli Agenda : chargée à la demande, vue et jour dans l'URL.
   createRoute({
     getParentRoute: () => rootRoute,

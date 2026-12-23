@@ -1,0 +1,79 @@
+import { LiveRegionProvider } from '@newgate/ui';
+import { act, render, screen } from '@testing-library/react';
+import { useEffect } from 'react';
+import { I18nextProvider } from 'react-i18next';
+import { describe, expect, it, vi } from 'vitest';
+import { createI18n } from '../lib/i18n.ts';
+import fr from '../locales/fr.json';
+import { usePageActions } from './page-actions.tsx';
+
+type Actions = ReturnType<typeof usePageActions>;
+
+function open() {
+  const seen: Actions[] = [];
+  function Probe() {
+    const actions = usePageActions('ici');
+    useEffect(() => {
+      seen.push(actions);
+    });
+    return <>{actions.toast}</>;
+  }
+  const view = render(
+    <I18nextProvider i18n={createI18n({ storage: localStorage, navigatorLanguages: ['fr-FR'] })}>
+      <LiveRegionProvider>
+        <Probe />
+      </LiveRegionProvider>
+    </I18nextProvider>,
+  );
+  return {
+    view,
+    notify: (...args: Parameters<Actions['notify']>) => {
+      act(() => {
+        seen.at(-1)?.notify(...args);
+      });
+    },
+  };
+}
+
+const click = async (name: string) => {
+  await act(async () => {
+    screen.getByRole('button', { name }).click();
+    await Promise.resolve();
+  });
+};
+
+describe('page actions: what is done once undo is no longer possible', () => {
+  it('waits while the message shows, then goes once when it closes', async () => {
+    const settle = vi.fn();
+    const { notify, view } = open();
+    notify('Fait.', () => Promise.resolve(), settle);
+    expect(settle).not.toHaveBeenCalled();
+    await click(fr.common.undo.close);
+    expect(settle).toHaveBeenCalledTimes(1);
+    view.unmount();
+    expect(settle).toHaveBeenCalledTimes(1);
+  });
+
+  it('never goes once undone', async () => {
+    const settle = vi.fn();
+    const undo = vi.fn(() => Promise.resolve());
+    const { notify, view } = open();
+    notify('Fait.', undo, settle);
+    await click(fr.common.undo.action);
+    view.unmount();
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(settle).not.toHaveBeenCalled();
+  });
+
+  it('goes at the next action, or when the page is left', () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    const { notify } = open();
+    notify('Un.', () => Promise.resolve(), first);
+    notify('Deux.', () => Promise.resolve(), second);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+    globalThis.dispatchEvent(new Event('pagehide'));
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+});

@@ -1,7 +1,7 @@
 // Ce que partagent les applis pour agir (D-102) : une action à la fois, son message avec de quoi la défaire, et
 // le bilan de ce qui n'a pas pu être fait.
 import { Alert, Toast, useAnnounce } from '@newgate/ui';
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { problemMessage } from '../lib/problems.ts';
 import { useListKeys } from '../lib/use-list-keys.ts';
@@ -13,8 +13,11 @@ const NAMED = 3;
 export type Failures = readonly { item: { name: string }; error: unknown }[];
 
 export interface PageActions {
-  /** Dit ce qui vient d'être fait, avec de quoi le défaire. */
-  notify: (message: string, undo?: () => Promise<void>) => void;
+  /**
+   * Dit ce qui vient d'être fait, avec de quoi le défaire. `settle` part une fois, quand ce n'est plus possible :
+   * bandeau fermé ou expiré, action suivante, page quittée.
+   */
+  notify: (message: string, undo?: () => Promise<void>, settle?: () => void) => void;
   /** Une seule action à la fois : celle-ci attend la fin de la précédente, et retire son annulation. */
   exclusive: <T>(task: () => Promise<T>) => Promise<T>;
   /** Une action est en cours. */
@@ -47,6 +50,19 @@ export function usePageActions(place: string): PageActions & {
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const [running, setRunning] = useState(0);
   const busy = running > 0;
+  const pending = useRef<(() => void) | undefined>(undefined);
+  const settle = useStable(() => {
+    const act = pending.current;
+    pending.current = undefined;
+    act?.();
+  });
+  useEffect(() => {
+    globalThis.addEventListener('pagehide', settle);
+    return () => {
+      globalThis.removeEventListener('pagehide', settle);
+      settle();
+    };
+  }, [settle]);
 
   const [shownAt, setShownAt] = useState(place);
   if (shownAt !== place) {
@@ -59,13 +75,16 @@ export function usePageActions(place: string): PageActions & {
     setError(caught);
     if (caught === null) setFailures([]);
   });
-  const notify = useStable((text: string, undo?: () => Promise<void>) => {
+  const notify = useStable((text: string, undo?: () => Promise<void>, onSettle?: () => void) => {
+    settle();
+    pending.current = onSettle;
     announce(undo === undefined ? text : `${text} ${t('common.undo.hint')}`);
     setMessage((before) => ({ key: (before?.key ?? 0) + 1, text, undo }));
     setLastUndo(() => undo ?? null);
   });
   const exclusive = useStable(<T,>(task: () => Promise<T>): Promise<T> => {
     // Ce qu'on pourrait défaire n'est plus la dernière action.
+    settle();
     setLastUndo(null);
     setMessage(null);
     setRunning((n) => n + 1);
@@ -86,6 +105,7 @@ export function usePageActions(place: string): PageActions & {
   };
   const runUndo = () => {
     if (lastUndo === null || busy) return;
+    pending.current = undefined;
     dropMessage();
     void exclusive(lastUndo).catch(setError);
   };
@@ -128,7 +148,10 @@ export function usePageActions(place: string): PageActions & {
             ? {}
             : { action: { label: t('common.undo.action'), onAction: runUndo } })}
           closeLabel={t('common.undo.close')}
-          onClose={dropMessage}
+          onClose={() => {
+            dropMessage();
+            settle();
+          }}
         />
       </div>
     ),

@@ -8,7 +8,7 @@ export const PAGE_SIZE = 200;
 export const contactKeys = {
   all: ['contacts'] as const,
   books: ['contacts', 'books'] as const,
-  list: (query: string) => ['contacts', 'list', query] as const,
+  list: (query: string, book: string | null) => ['contacts', 'list', query, book] as const,
   contact: (id: string) => ['contacts', 'contact', id] as const,
 };
 
@@ -17,14 +17,15 @@ export function useAddressBooks() {
   return useQuery({ queryKey: contactKeys.books, queryFn: () => api.listAddressBooks() });
 }
 
-export function useContactList(query: string) {
+export function useContactList(query: string, book: string | null) {
   const { api } = useServices();
   return useInfiniteQuery({
-    queryKey: contactKeys.list(query),
+    queryKey: contactKeys.list(query, book),
     queryFn: ({ pageParam }) =>
       api.listContacts({
         limit: PAGE_SIZE,
         ...(query === '' ? {} : { query }),
+        ...(book === null ? {} : { addressBookId: book }),
         ...(pageParam === undefined ? {} : { cursor: pageParam }),
       }),
     initialPageParam: undefined as string | undefined,

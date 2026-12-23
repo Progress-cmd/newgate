@@ -2,6 +2,7 @@ import { Alert, Button, Dialog } from '@newgate/ui';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  type ApiClient,
   type Contact,
   type ContactAddress,
   type ContactChanges,
@@ -65,6 +66,21 @@ function normalize(f: Fields) {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+/** Première fiche qui porte déjà une de ces adresses. */
+async function twinOf(
+  api: ApiClient,
+  emails: Contact['emails'],
+): Promise<{ email: string; name: string } | null> {
+  for (const { value } of emails) {
+    const email = value.trim().toLowerCase();
+    // Une recherche qui échoue n'empêche pas d'enregistrer.
+    const found = await api.listContacts({ query: email, limit: 20 }).catch(() => null);
+    const twin = found?.items.find((c) => c.emails.some((e) => e.value.toLowerCase() === email));
+    if (twin !== undefined) return { email, name: twin.name.full };
+  }
+  return null;
+}
+
 export function ContactForm({
   contact,
   addressBookId,
@@ -85,6 +101,8 @@ export function ContactForm({
   const [missingName, setMissingName] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  /** Fiche qui porte déjà une des adresses : on prévient une fois, sans empêcher. */
+  const [twin, setTwin] = useState<{ email: string; name: string } | null>(null);
   const givenInput = useRef<HTMLInputElement>(null);
   const baseId = useId();
   const id = (name: string) => `${baseId}-${name}`;
@@ -113,6 +131,14 @@ export function ContactForm({
     setBusy(true);
     const next = normalize(fields);
     try {
+      if (contact === null) {
+        const found = await twinOf(api, next.emails);
+        if (found !== null && found.email !== twin?.email) {
+          setTwin(found);
+          setBusy(false);
+          return;
+        }
+      }
       let saved: Contact;
       if (contact === null) {
         saved = await api.createContact({
@@ -385,13 +411,14 @@ export function ContactForm({
             }}
           />
         </div>
+        {twin !== null && <Alert tone="info">{t('contacts.form.twin', twin)}</Alert>}
         {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>
             {t('contacts.form.cancel')}
           </Button>
           <Button type="submit" disabled={busy}>
-            {t('contacts.form.save')}
+            {t(twin === null ? 'contacts.form.save' : 'contacts.form.saveAnyway')}
           </Button>
         </div>
       </form>

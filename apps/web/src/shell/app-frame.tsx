@@ -156,7 +156,8 @@ export function AppFrame({
                   dismiss();
                 }}
                 onClick={(event) => {
-                  if ((event.target as HTMLElement).closest('a') !== null) close();
+                  if ((event.target as HTMLElement).closest('a, [data-closes-drawer]') !== null)
+                    close();
                 }}
                 onBlur={(event) => {
                   // Le focus part vers le contenu : il ne doit pas rester caché dessous (WCAG 2.4.11).
