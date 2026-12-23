@@ -14,9 +14,15 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { DriveActor } from '../application/access.ts';
-import { DOWNLOAD_SECURITY_HEADERS, type DriveApi } from '../application/drive.ts';
+import {
+  DOWNLOAD_SECURITY_HEADERS,
+  type DriveApi,
+  MAX_CURSOR_LENGTH,
+} from '../application/drive.ts';
 import type { OfficeApi } from '../application/office.ts';
 import { NotFoundError } from '../domain/errors.ts';
+import { FILE_TYPES } from '../domain/file-type.ts';
+import { MAX_SEARCH_LENGTH } from '../domain/search.ts';
 import { DOCUMENT_KINDS } from '../office/templates.ts';
 import { toProblem } from './problems.ts';
 import {
@@ -48,6 +54,10 @@ const node = z.object({
   scan: scan.nullable(),
   /** Ce que la visionneuse sait montrer de ce contenu (D-94). */
   preview: z.enum(['image', 'pdf']).nullable(),
+  /** Type d'un fichier d'après son nom ; nul pour un dossier (D-102). */
+  type: z.enum(FILE_TYPES).nullable(),
+  /** Dans les favoris de l'utilisateur (D-102). */
+  favorite: z.boolean(),
 });
 const nodeWithPath = node.extend({
   path: z.array(z.object({ nodeId: z.uuid(), name: z.string() })),
@@ -55,10 +65,23 @@ const nodeWithPath = node.extend({
 const page = z.object({ items: z.array(node), next: z.string().nullable() });
 const pageQuery = z
   .object({
-    cursor: z.string().max(1024).optional(),
+    cursor: z.string().max(MAX_CURSOR_LENGTH).optional(),
     limit: z.coerce.number().int().min(1).max(200).default(100),
   })
   .strict();
+const listQuery = pageQuery.extend({
+  sort: z.enum(['name', 'modified', 'size']).default('name'),
+  order: z.enum(['asc', 'desc']).default('asc'),
+  type: z.enum(FILE_TYPES).optional(),
+});
+const searchQuery = pageQuery.extend({
+  q: z.string().min(1).max(MAX_SEARCH_LENGTH),
+  type: z.enum(FILE_TYPES).optional(),
+});
+const recentQuery = z
+  .object({ limit: z.coerce.number().int().min(1).max(50).default(50) })
+  .strict();
+const pageWithPaths = z.object({ items: z.array(nodeWithPath), next: z.string().nullable() });
 const nodeParams = z.object({ nodeId: z.uuid() });
 const versionParams = nodeParams.extend({ versionId: z.uuid() });
 const version = z.object({
@@ -85,6 +108,8 @@ export interface DriveLimits {
   editsPerMinute: number;
   /** Libérations de contenu par utilisateur et par minute (D-90) : confirmées, rares, journalisées. */
   releasesPerMinute: number;
+  /** Recherches par utilisateur et par minute (D-102) : chacune parcourt les noms de son arbre. */
+  searchesPerMinute: number;
   /** Transferts de contenu simultanés sur l'instance (503 au-delà). */
   transfersGlobal: number;
   /** Transferts de contenu simultanés par utilisateur, ou par IP pour les tickets (429 au-delà). */
@@ -99,6 +124,7 @@ export const DEFAULT_DRIVE_LIMITS: DriveLimits = {
   ensureFoldersPerMinute: 60,
   editsPerMinute: 60,
   releasesPerMinute: 30,
+  searchesPerMinute: 60,
   transfersGlobal: 64,
   transfersPerUser: 8,
   minimumRate: { bytes: 64 * 1024, windowMs: 60_000 },
@@ -151,6 +177,12 @@ export function registerDriveRoutes(
       throw toProblem(error);
     }
   }
+
+  /** Sans les paramètres absents : le module refuse une clé à `undefined` (exactOptionalPropertyTypes). */
+  const present = <Q extends object>(query: Q) =>
+    Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined)) as {
+      [K in keyof Q]: Exclude<Q[K], undefined>;
+    };
 
   const tags = ['drive'];
 
@@ -223,23 +255,90 @@ export function registerDriveRoutes(
       schema: {
         tags,
         operationId: 'listDriveChildren',
-        summary: 'Contenu d’un dossier : dossiers d’abord, par nom',
+        summary: 'Contenu d’un dossier : dossiers d’abord, trié et filtré',
         params: nodeParams,
-        querystring: pageQuery,
+        querystring: listQuery,
         response: { 200: page },
       },
     },
     async (request) => {
       const { t, a } = await who(request);
-      const { cursor, limit } = request.query;
-      return run(() =>
-        drive.listChildren(t, a, request.params.nodeId, {
-          limit,
-          ...(cursor === undefined ? {} : { cursor }),
-        }),
-      );
+      return run(() => drive.listChildren(t, a, request.params.nodeId, present(request.query)));
     },
   );
+
+  api.get(
+    '/drive/search',
+    {
+      preHandler: perUser('drive-search', limits.searchesPerMinute),
+      schema: {
+        tags,
+        operationId: 'searchDrive',
+        summary: 'Chercher dans les noms de ses fichiers et dossiers, sans casse ni accents',
+        querystring: searchQuery,
+        response: { 200: pageWithPaths },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      return run(() => drive.search(t, a, present(request.query)));
+    },
+  );
+
+  api.get(
+    '/drive/recent',
+    {
+      schema: {
+        tags,
+        operationId: 'listDriveRecent',
+        summary: 'Derniers fichiers modifiés',
+        querystring: recentQuery,
+        response: { 200: pageWithPaths },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      return run(() => drive.listRecent(t, a, request.query));
+    },
+  );
+
+  api.get(
+    '/drive/favorites',
+    {
+      schema: {
+        tags,
+        operationId: 'listDriveFavorites',
+        summary: 'Favoris de l’utilisateur : dossiers d’abord, par nom',
+        querystring: pageQuery,
+        response: { 200: pageWithPaths },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      return run(() => drive.listFavorites(t, a, present(request.query)));
+    },
+  );
+
+  for (const [method, favorite] of [
+    ['PUT', true],
+    ['DELETE', false],
+  ] as const) {
+    api.route({
+      method,
+      url: '/drive/nodes/:nodeId/favorite',
+      schema: {
+        tags,
+        operationId: favorite ? 'addDriveFavorite' : 'removeDriveFavorite',
+        summary: favorite ? 'Ajouter aux favoris (répétable)' : 'Retirer des favoris (répétable)',
+        params: nodeParams,
+      },
+      handler: async (request, reply) => {
+        const { t, a } = await who(request);
+        await run(() => drive.setFavorite(t, a, request.params.nodeId, favorite));
+        return reply.status(204).send();
+      },
+    });
+  }
 
   api.post(
     '/drive/folders',

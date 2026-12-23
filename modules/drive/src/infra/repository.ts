@@ -35,7 +35,8 @@ type RawNode = {
   trashedAt: string | Date | null;
 };
 
-const COLUMNS = sql.raw(`node_id as "nodeId", kind, owner_id as "ownerId", root_id as "rootId",
+export const COLUMNS =
+  sql.raw(`node_id as "nodeId", kind, owner_id as "ownerId", root_id as "rootId",
   parent_id as "parentId", name, name_key as "nameKey", size_bytes as "sizeBytes",
   created_at as "createdAt", updated_at as "updatedAt", trashed_at as "trashedAt"`);
 
@@ -49,7 +50,7 @@ const toRow = (r: RawNode): NodeRow => ({
   trashedAt: r.trashedAt === null ? null : toDate(r.trashedAt),
 });
 
-async function many(tx: TenantDb, query: SQL): Promise<NodeRow[]> {
+export async function many(tx: TenantDb, query: SQL): Promise<NodeRow[]> {
   const result = await tx.execute<RawNode>(query);
   return result.rows.map(toRow);
 }
@@ -193,26 +194,6 @@ export async function markTrashed(tx: TenantDb, nodeId: string): Promise<void> {
   await tx.execute(sql`
     update drive.nodes set trashed_at = date_trunc('milliseconds', now()), updated_at = now()
      where node_id = ${nodeId}::uuid`);
-}
-
-/** Enfants vivants : dossiers d'abord, puis par clé de nom ; pagination par curseur. */
-export function children(
-  tx: TenantDb,
-  parentId: string,
-  after: readonly [boolean, string, string] | null,
-  limit: number,
-): Promise<NodeRow[]> {
-  const from =
-    after === null
-      ? sql``
-      : sql`and ((kind = 'file'), name_key, node_id) > (${after[0]}, ${after[1]}, ${after[2]}::uuid)`;
-  return many(
-    tx,
-    sql`select ${COLUMNS} from drive.nodes
-         where parent_id = ${parentId}::uuid and trashed_at is null ${from}
-         order by (kind = 'file'), name_key, node_id
-         limit ${limit}`,
-  );
 }
 
 /** Éléments mis à la corbeille dans l'arbre, du plus récent au plus ancien. */

@@ -12,8 +12,10 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Tickets expirés : chaque émission en efface jusqu'à 100 du même tenant.
 
 - PR A de l'interface : cadre commun (barre du haut, applis, barre latérale repliable), appliqué aux quatre applis. Aspect vérifié avec des données factices à 320, 390, 820 et 1366 px, et sur fenêtre basse.
+- PR B de l'interface : tri, filtre par type, recherche sans accents, récents et favoris côté serveur (`0009_browse.sql`).
 
 **Appris**
+- Postgres : sans statistiques, un `in (select …)` sur les favoris prenait 10 s ; et la compilation JIT ajoutait 270 ms à une requête de 5 ms. Mesurer sur un gros arbre, avec et sans `analyze`.
 - Trois tests échouaient selon la vitesse de la machine ou le hasard : morceaux de flux de WebKit, certificat de Caddy pas encore prêt, ticket « altéré » qui redonnait les mêmes octets (180 000 tickets essayés : aucun ticket différent n'est accepté).
 - Mail : l'envoi direct depuis le sous-domaine d'essai n'arrive plus en indésirables au dernier essai de Francis.
 

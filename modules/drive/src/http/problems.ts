@@ -3,6 +3,7 @@ import { ProblemError } from '@newgate/platform/http';
 import { ZodError } from 'zod';
 import {
   DepthLimitError,
+  FavoriteLimitError,
   FileInUseError,
   FileTooLargeError,
   MoveCycleError,
@@ -77,6 +78,9 @@ export function toProblem(error: unknown): unknown {
       title: 'Aperçu non disponible',
       extensions: { reason: error.reason },
     });
+  }
+  if (error instanceof FavoriteLimitError) {
+    return problem(422, 'favorite-limit', 'Trop de favoris');
   }
   if (error instanceof OfficeDiscoveryError) {
     return problem(503, 'unavailable', 'Éditeur injoignable');

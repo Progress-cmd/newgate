@@ -103,7 +103,7 @@ Partage et liens publics (1.8, 1.9), recherche dans le contenu, couleurs de doss
 **Produit** : `GET /drive/search?q=&type=&cursor=&limit=` et `GET /drive/recent?limit=` (50 au plus) ; éléments `node` avec `path` (comme `getDriveNode`). `q` : 1 à 100 caractères, 8 mots au plus, tous présents dans le nom, comparés par `position()` et jamais par `like`. 60 recherches par minute et par utilisateur.
 
 - [ ] Tests : `imposition` trouve « Avis d'Imposition » ; `resume` trouve `résumé` en NFC et en NFD ; `2026 facture` trouve « Facture mars 2026 » ; `%` ne trouve que les noms qui le contiennent ; fichier sous un dossier à la corbeille absent, revenu après restauration ; Bob et Carol ne trouvent rien ; le texte cherché n'est pas dans les journaux ; récents par date décroissante, sans dossier.
-- [ ] Mesure : 50 000 éléments, 10 niveaux, réponse sous 300 ms ; sinon index `pg_trgm`, avec une décision.
+- [ ] Mesure : 50 000 éléments, 10 niveaux, réponse sous 300 ms ; sinon index `pg_trgm`, avec une décision. **Fait le 2026-12-23** : 160 ms au plus, pas d'index. Les favoris prenaient 10 s sans statistiques Postgres : lus depuis la table des favoris, 50 ms.
 - [ ] Voir échouer, écrire, voir passer, commiter.
 
 ### Tâche 6 : Favoris
