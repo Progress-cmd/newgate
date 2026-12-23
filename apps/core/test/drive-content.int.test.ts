@@ -330,8 +330,28 @@ describe('preview issuance', () => {
     expect(usage.json.previewEnabled).toBe(false);
     const node = await api(alice, 'GET', `/drive/nodes/${file.nodeId}`, undefined, bare);
     expect(node.json.preview).toBeNull();
-    const issued = await api(alice, 'POST', `/drive/nodes/${file.nodeId}/preview`, undefined, bare);
-    expect([issued.res.statusCode, issued.json.type]).toEqual([404, '/problems/not-found']);
+    // La même réponse pour tous, que l'élément existe ou non : elle ne dit rien de lui.
+    for (const [who, nodeId] of [
+      [alice, file.nodeId],
+      [alice, newId()],
+      [bob, file.nodeId],
+      [carol, file.nodeId],
+    ] as const) {
+      const issued = await api(who, 'POST', `/drive/nodes/${nodeId}/preview`, undefined, bare);
+      expect([issued.res.statusCode, issued.json.type, issued.json.reason]).toEqual([
+        422,
+        '/problems/preview-unavailable',
+        'disabled',
+      ]);
+    }
+    const anonymous = await api(
+      null,
+      'POST',
+      `/drive/nodes/${file.nodeId}/preview`,
+      undefined,
+      bare,
+    );
+    expect(anonymous.res.statusCode).toBe(401);
     const { ticket } = await preview(alice, file.nodeId);
     expect((await get(ticket, {}, '/d', bare)).statusCode).toBe(404);
   });

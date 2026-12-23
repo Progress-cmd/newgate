@@ -174,8 +174,8 @@ export interface DriveApi {
   ): Promise<{ url: string; expiresAt: string }>;
   /**
    * Ticket d'aperçu d'un fichier lisible par l'acteur, ou d'une de ses versions, valable 10 minutes (D-94) :
-   * adresse de la page de visionneuse, le ticket dans le fragment. `NotFoundError` sans origine de contenu ;
-   * `ScanBlockedError` selon le statut ; `PreviewUnavailableError` pour le format ou la taille.
+   * adresse de la page de visionneuse, le ticket dans le fragment. `ScanBlockedError` selon le statut ;
+   * `PreviewUnavailableError` pour le format, la taille, ou des aperçus désactivés (sans origine de contenu).
    */
   issuePreview(
     tenantId: TenantId,
@@ -840,7 +840,8 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
     async issuePreview(tenantId, actor, nodeId, versionId) {
       const id = parseTenantId(tenantId);
       const a = parseActor(actor);
-      if (contentUrl === undefined) throw new NotFoundError();
+      // Avant toute lecture : la même réponse pour tous, qu'un élément existe ou non.
+      if (contentUrl === undefined) throw new PreviewUnavailableError('disabled');
       return db.withTenant(id, async (tx) => {
         const node = head(await authorize(tx, id, a, nodeId, 'viewer'));
         // Même ordre de verrous que le téléchargement : le fichier d'abord.
@@ -851,7 +852,6 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         const facts = await scans.previewFactsOf(tx, blobId);
         if (facts === null) throw new NotFoundError();
         const kind = previewKind(facts);
-        if (kind === 'disabled') throw new NotFoundError();
         if (kind === 'format' || kind === 'too-large') throw new PreviewUnavailableError(kind);
         if (kind !== 'image' && kind !== 'pdf') {
           throw new ScanBlockedError(kind, facts.scan.reason);

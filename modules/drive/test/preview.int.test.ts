@@ -162,7 +162,16 @@ describe('preview tickets: issuance', () => {
     await expect(drive.issuePreview(t, carol, node.nodeId)).rejects.toThrow(NotFoundError);
     await expect(drive.issuePreview(t, actor, root)).rejects.toThrow(NotFoundError);
     await expect(drive.issuePreview(t, actor, node.nodeId, newId())).rejects.toThrow(NotFoundError);
-    await expect(f.drive.issuePreview(t, actor, node.nodeId)).rejects.toThrow(NotFoundError);
+    // Aperçus désactivés : le même refus avant toute lecture, pour un élément connu comme inconnu.
+    for (const [who, nodeId] of [
+      [actor, node.nodeId],
+      [carol, node.nodeId],
+      [actor, newId()],
+    ] as const) {
+      const error = await f.drive.issuePreview(t, who, nodeId).then(undefined, (e: unknown) => e);
+      expect(error).toBeInstanceOf(PreviewUnavailableError);
+      expect((error as PreviewUnavailableError).reason).toBe('disabled');
+    }
   });
 
   it('tells on each node whether it has a preview', async () => {

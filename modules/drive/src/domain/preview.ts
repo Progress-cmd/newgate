@@ -9,7 +9,7 @@ export const PREVIEW_LIMITS = {
 } as const;
 
 export type PreviewKind = 'image' | 'pdf';
-export type PreviewRefusal = 'disabled' | 'format' | 'too-large' | ScanRefusal;
+export type PreviewRefusal = 'format' | 'too-large' | ScanRefusal;
 
 const IMAGE_TYPES: ReadonlySet<string> = new Set<MediaType>([
   'image/jpeg',
