@@ -50,7 +50,17 @@ describe('Dialog fullscreen', () => {
     // 14 rem pour le titre, plus la position (mesuré par les parcours E2E, viewer.e2e.ts).
     expect(title.className).toContain('sm:min-w-[min(24rem,100%)]');
     expect(title.className).toContain('sm:flex-1');
-    expect((title.parentElement as HTMLElement).className).toContain('sm:flex-wrap');
+    const header = title.parentElement as HTMLElement;
+    expect(header.className.split(' ')).toEqual(expect.arrayContaining(['flex', 'flex-wrap']));
+  });
+
+  it('gives the title a line of its own on a phone, the rest sharing the next one', () => {
+    render(<Fullscreen />);
+    const title = screen.getByRole('heading');
+    expect(title.className.split(' ')).toEqual(
+      expect.arrayContaining(['max-sm:line-clamp-1', 'max-sm:basis-full']),
+    );
+    expect((title.parentElement as HTMLElement).className.split(' ')).toContain('max-sm:contents');
   });
 
   it('lets the actions wrap, so that none leaves a narrow screen with large text', () => {

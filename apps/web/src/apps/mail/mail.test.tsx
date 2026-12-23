@@ -471,6 +471,7 @@ describe('mail: leaving the composer', () => {
     });
     await form('Nouveau message');
     await user.type(screen.getByLabelText('À'), 'a@x.test');
+    await user.type(screen.getByLabelText('Objet'), 'Sujet');
     await user.click(button('Envoyer'));
     await waitFor(() => {
       expect(api.sendDraft).toHaveBeenCalled();
@@ -496,6 +497,7 @@ describe('mail: leaving the composer', () => {
     });
     await form('Nouveau message');
     await user.type(screen.getByLabelText('À'), 'a@x.test');
+    await user.type(screen.getByLabelText('Objet'), 'Sujet');
     await user.click(button('Envoyer'));
     await waitFor(() => {
       expect(api.sendDraft).toHaveBeenCalled();
@@ -514,6 +516,7 @@ describe('mail: leaving the composer', () => {
     });
     await form('Nouveau message');
     await user.type(screen.getByLabelText('À'), 'a@x.test');
+    await user.type(screen.getByLabelText('Objet'), 'Sujet');
     await user.click(button('Envoyer'));
     await screen.findByRole('alert');
     await user.click(button('Envoyer'));
@@ -545,6 +548,24 @@ describe('mail: writing', () => {
     await heading('Boîte de réception');
     // Toujours enregistré juste avant l'envoi : le brouillon envoyé est celui affiché.
     expect(api.sendDraft).toHaveBeenCalledWith('d2');
+  });
+
+  it('asks before sending without a subject, and goes back to the field on « Annuler »', async () => {
+    const user = userEvent.setup();
+    const { api } = openMail('/mail/compose');
+    await form('Nouveau message');
+    await user.type(screen.getByLabelText('À'), 'a@x.test');
+    await user.type(screen.getByLabelText('Objet'), '   ');
+    await user.click(button('Envoyer'));
+    const question = await screen.findByRole('dialog', { name: 'Envoyer sans objet ?' });
+    expect(await axeViolations()).toEqual([]);
+    await user.click(within(question).getByRole('button', { name: 'Annuler' }));
+    expect(document.activeElement).toBe(screen.getByLabelText('Objet'));
+    expect(api.sendDraft).not.toHaveBeenCalled();
+    await user.click(button('Envoyer'));
+    await user.click(await screen.findByRole('button', { name: 'Envoyer sans objet' }));
+    await heading('Boîte de réception');
+    expect(api.sendDraft).toHaveBeenCalledTimes(1);
   });
 
   it('refuses to send without a valid recipient, naming the wrong address', async () => {
@@ -621,6 +642,7 @@ describe('mail: writing', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('trop volumineux');
     expect(screen.queryByRole('list', { name: 'Pièces jointes' })).toBeNull();
     await user.type(screen.getByLabelText('À'), 'a@x.test');
+    await user.type(screen.getByLabelText('Objet'), 'Sujet');
     await user.click(button('Envoyer'));
     await waitFor(() => {
       expect(screen.getByRole('alert').textContent).toContain('plafond');
@@ -637,6 +659,7 @@ describe('mail: writing', () => {
     });
     await form('Nouveau message');
     await user.type(screen.getByLabelText('À'), 'a@x.test, b@x.test');
+    await user.type(screen.getByLabelText('Objet'), 'Sujet');
     await user.click(button('Envoyer'));
     expect(await screen.findByText('b@x.test : adresse refusée')).toBeTruthy();
     const unload = new Event('beforeunload', { cancelable: true });
@@ -712,6 +735,7 @@ describe('mail: writing', () => {
     });
     await form('Nouveau message');
     await user.type(screen.getByLabelText('À'), 'a@x.test, b@x.test');
+    await user.type(screen.getByLabelText('Objet'), 'Sujet');
     await user.click(button('Envoyer'));
     await screen.findByText('b@x.test : adresse refusée');
     expect(document.activeElement?.textContent).toContain('Message envoyé, sauf');
@@ -776,6 +800,7 @@ describe('mail: writing', () => {
     openMail('/mail/compose');
     await form('Nouveau message');
     await user.type(screen.getByLabelText('À'), 'a@x.test');
+    await user.type(screen.getByLabelText('Objet'), 'Sujet');
     await user.click(button('Envoyer'));
     const title = await heading('Boîte de réception');
     expect(within(screen.getByRole('main')).getByText('Message envoyé')).toBeTruthy();

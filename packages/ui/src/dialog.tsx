@@ -138,22 +138,25 @@ export function Dialog({
           }
         >
           {full ? (
-            <div className="flex flex-col gap-2 border-b border-border p-2 sm:flex-row sm:flex-wrap sm:items-start sm:justify-end sm:px-4">
+            <div className="flex flex-wrap items-center gap-2 border-b border-border p-2 sm:items-start sm:justify-end sm:px-4">
               {/* À partir de 640 px, le sous-titre passe à côté du titre : une ligne de moins. */}
               {/* 24 rem : 14 pour le titre, le reste pour la position ; les commandes passent sinon à la ligne. */}
-              <div className="min-w-0 sm:flex sm:min-w-[min(24rem,100%)] sm:flex-1 sm:items-baseline sm:gap-3">
+              {/* Téléphone : le titre sur une ligne, puis le sous-titre et les commandes sur la même. */}
+              <div className="min-w-0 max-sm:contents sm:flex sm:min-w-[min(24rem,100%)] sm:flex-1 sm:items-baseline sm:gap-3">
                 <h2
                   id={titleId}
                   tabIndex={-1}
                   data-autofocus=""
-                  className="line-clamp-2 text-lg font-semibold [overflow-wrap:anywhere]"
+                  className="line-clamp-2 text-lg font-semibold [overflow-wrap:anywhere] max-sm:line-clamp-1 max-sm:basis-full"
                 >
                   {title}
                 </h2>
-                <div className="sm:shrink-0">{subtitle}</div>
+                <div className="max-sm:flex-1 sm:shrink-0">{subtitle}</div>
               </div>
               {/* Texte agrandi sur un écran étroit : les commandes passent à la ligne, aucune ne sort. */}
-              {actions !== undefined && <div className="flex flex-wrap gap-2">{actions}</div>}
+              {actions !== undefined && (
+                <div className="flex flex-wrap gap-2 max-sm:justify-end">{actions}</div>
+              )}
             </div>
           ) : (
             <>

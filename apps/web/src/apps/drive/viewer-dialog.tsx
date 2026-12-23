@@ -603,7 +603,7 @@ export function ViewerDialog({
             <Button
               ref={downloadRef}
               variant="secondary"
-              className={`${HEADER_BUTTON} max-sm:ms-auto`}
+              className={HEADER_BUTTON}
               aria-disabled={downloadOff || undefined}
               aria-describedby={
                 [whyNot !== null && refusal !== null ? reasonId : null, stalled ? offlineId : null]

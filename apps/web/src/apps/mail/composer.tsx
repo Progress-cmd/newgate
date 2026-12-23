@@ -232,6 +232,8 @@ function ComposeForm({
   const [showErrors, setShowErrors] = useState(false);
   const [left, setLeft] = useState<Partial<Record<FieldName, boolean>>>({});
   const [confirming, setConfirming] = useState(false);
+  /** Question « Envoyer sans objet ? » affichée. */
+  const [noSubject, setNoSubject] = useState(false);
   const [refused, setRefused] = useState<SentResult['refused']>([]);
   /** Message parti, jeté ou page quittée : plus rien à enregistrer ni à suivre dans l'URL. */
   const finished = useRef(false);
@@ -389,7 +391,7 @@ function ComposeForm({
     }
   };
 
-  const send = async () => {
+  const send = async (withoutSubject = false) => {
     const none = draft.to.length + draft.cc.length + draft.bcc.length === 0;
     const wrong =
       FIELDS.find((field) => parseAddresses(recipients[field]).invalid.length > 0) ??
@@ -397,6 +399,10 @@ function ComposeForm({
     if (wrong !== undefined) {
       setShowErrors(true);
       document.getElementById(id(wrong))?.focus();
+      return;
+    }
+    if (!withoutSubject && subject.trim() === '') {
+      setNoSubject(true);
       return;
     }
     setError(null);
@@ -673,6 +679,22 @@ function ComposeForm({
           }}
           onClose={() => {
             asking.answer(false);
+          }}
+        />
+      )}
+      {noSubject && (
+        <ConfirmDialog
+          title={t('mail.compose.confirmNoSubject')}
+          text={t('mail.compose.confirmNoSubjectText')}
+          action={t('mail.compose.sendWithoutSubject')}
+          tone="primary"
+          returnFocusTo={() => document.getElementById(id('subject'))}
+          onConfirm={() => {
+            setNoSubject(false);
+            void send(true);
+          }}
+          onClose={() => {
+            setNoSubject(false);
           }}
         />
       )}
