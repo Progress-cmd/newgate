@@ -136,10 +136,13 @@ export const isTouchScreen = () =>
 
 /** Aide de l'éditeur : entrées vers des sites extérieurs, ou vers des pages que la liste blanche ferme. */
 const HIDDEN_BUTTONS = ['forum', 'report-an-issue', 'latestupdates', 'feedback', 'server-audit'];
+/** Les mêmes dans les menus de l'affichage compact : l'éditeur n'y donne pas partout le même identifiant. */
+const HIDDEN_MENU_ITEMS = ['forum', 'report-an-issue', 'latestupdates', 'feedback', 'serveraudit'];
 
 const EXIT_BUTTON = 'newgate-bar';
+/** Flèche foncée sur un carreau blanc : la barre est claire en affichage compact, colorée avec le ruban. */
 const EXIT_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 5h14M12 20V9M7 14l5-5 5 5" fill="none" stroke="#fff" stroke-width="2"/></svg>';
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="4" fill="#fff"/><path d="M5 5h14M12 20V9M7 14l5-5 5 5" fill="none" stroke="#333" stroke-width="2"/></svg>';
 
 export function createEditorSession(options: EditorSessionOptions): EditorSession {
   let state: EditorState = {
@@ -588,12 +591,13 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     });
     send('Insert_Button', {
       id: EXIT_BUTTON,
-      imgurl: `data:image/svg+xml,${encodeURIComponent(EXIT_ICON)}`,
+      imgurl: `data:image/svg+xml;base64,${btoa(EXIT_ICON)}`,
       label: options.labels.exit,
       hint: options.labels.exit,
       insertBefore: 'save',
     });
     for (const id of HIDDEN_BUTTONS) send('Hide_Button', { id });
+    for (const id of HIDDEN_MENU_ITEMS) send('Hide_Menu_Item', { id });
     if (!shown) {
       // Une action plus ancienne n'a pas pu ouvrir de cellule dans ce document.
       soughtAt = Date.now();
