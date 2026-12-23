@@ -1,4 +1,12 @@
-import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 const AnnounceContext = createContext<(message: string) => void>(() => undefined);
 
@@ -9,6 +17,12 @@ const AnnounceContext = createContext<(message: string) => void>(() => undefined
 export function useLiveRegion(): { region: ReactNode; announce: (message: string) => void } {
   const [message, setMessage] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current);
+    },
+    [],
+  );
   const announce = useCallback((next: string) => {
     // Vider puis remplir : un même message répété est annoncé de nouveau.
     setMessage('');
