@@ -4,6 +4,7 @@ import {
   DEFAULT_DRIVE_LIMITS,
   type DriveLimits,
   PREVIEW_CORS_HEADERS,
+  PREVIEW_PATH,
   redactDownloadTicket,
   type WopiLimits,
 } from '@newgate/module-drive';
@@ -79,7 +80,7 @@ export async function buildCoreApp(opts: {
     if (request.url.startsWith('/api/')) reply.header('cache-control', 'no-store');
     // Posés ici, avant le limiteur par adresse : sans eux, son 429 à `GET /d` (D-94) serait pour la page de
     // visionneuse une erreur réseau, sans statut ni `Retry-After`.
-    if (request.url.split('?', 1)[0] === '/d') reply.headers(PREVIEW_CORS_HEADERS);
+    if (request.url.split('?', 1)[0] === PREVIEW_PATH) reply.headers(PREVIEW_CORS_HEADERS);
   });
 
   // Par IP, sur toutes les requêtes (avant l'authentification), sauf les sondes de santé.

@@ -20,6 +20,9 @@ import {
 
 const CORS = { 'access-control-allow-origin': '*' } as const;
 
+/** Chemin des octets d'un aperçu, sur l'hôte de contenu. Exporté pour ce que core pose avant la route. */
+export const PREVIEW_PATH = '/d';
+
 /**
  * Ce qui permet à la page de lire le statut et les en-têtes d'une réponse de `GET /d`. Exporté pour les refus
  * prononcés avant la route (limiteur par adresse de core).
@@ -66,7 +69,7 @@ export function registerDriveContentRoutes(
   const options = { exposeHeadRoute: false, schema: { hide: true } } as const;
 
   // Requête préalable du navigateur : elle ne porte pas le ticket, sa réponse ne dit rien.
-  app.options('/d', options, (request, reply) => {
+  app.options(PREVIEW_PATH, options, (request, reply) => {
     if (!onContentHost(request)) throw notFound();
     return reply
       .status(204)
@@ -78,7 +81,7 @@ export function registerDriveContentRoutes(
       .send();
   });
 
-  app.get('/d', options, async (request, reply) => {
+  app.get(PREVIEW_PATH, options, async (request, reply) => {
     if (!onContentHost(request)) throw notFound();
     reply.headers(RESPONSE_HEADERS);
     // Une navigation ou un élément de page ne passent pas : seule une lecture par script (D-94).

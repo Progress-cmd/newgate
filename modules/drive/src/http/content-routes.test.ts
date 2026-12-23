@@ -3,6 +3,7 @@ import { request } from 'node:http';
 import { registerProblemHandling } from '@newgate/platform/http';
 import Fastify from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
+import * as api from '../index.ts';
 import { registerDriveContentRoutes } from './content-routes.ts';
 
 describe('GET /d, the wait for a check', () => {
@@ -71,5 +72,11 @@ describe('GET /d, the wait for a check', () => {
       app.server.closeAllConnections();
       await app.close();
     }
+  });
+});
+
+describe('API publique du module', () => {
+  it('donne à core le chemin des aperçus, qui appartient à drive (D-94)', () => {
+    expect(api).toHaveProperty('PREVIEW_PATH', '/d');
   });
 });
