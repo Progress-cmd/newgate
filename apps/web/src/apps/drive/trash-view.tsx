@@ -8,10 +8,10 @@ import { useStable } from '../../lib/use-stable.ts';
 import { useDrivePage } from './drive-context.ts';
 import { NodeList } from './node-list.tsx';
 import { useDriveTrash, useListing, useRefreshDrive } from './queries.ts';
-import { runBatch } from './run-batch.ts';
-import { SelectionBar } from './selection-bar.tsx';
-import { useListKeys } from './use-list-keys.ts';
-import { useSelection } from './use-selection.ts';
+import { runBatch } from '../../lib/run-batch.ts';
+import { SelectionBar } from '../../shell/selection-bar.tsx';
+import { useListKeys } from '../../lib/use-list-keys.ts';
+import { useSelection } from '../../lib/use-selection.ts';
 
 const restoreButton = (id: string) =>
   document.querySelector<HTMLElement>(`[data-restore="${CSS.escape(id)}"]`);
@@ -49,7 +49,7 @@ export function TrashView() {
   }, [isFetching, nodes, takeFocus]);
 
   useEffect(() => {
-    if (count > 0) announce(t('drive.selection.count', { count }));
+    if (count > 0) announce(t('common.selection.count', { count }));
   }, [count, announce, t]);
 
   const restore = async (targets: readonly DriveNode[]) => {
@@ -213,7 +213,7 @@ export function TrashView() {
               setConfirming(false);
             }}
           >
-            {t('drive.dialog.cancel')}
+            {t('common.dialog.cancel')}
           </Button>
           <Button variant="danger" onClick={() => void page.exclusive(empty)}>
             {t('drive.trashPage.confirm')}

@@ -18,7 +18,7 @@ const letters = ({ add, root }: ReturnType<typeof fakeDrive>) => {
 const box = (name: string) => screen.getByRole('checkbox', { name: `Sélectionner ${name}` });
 const shown = (name: string) =>
   screen.queryByRole('rowheader', { name: new RegExp(name) }) !== null;
-const bar = () => screen.getByRole('group', { name: t.selection.toolbar });
+const bar = () => screen.getByRole('group', { name: fr.common.selection.toolbar });
 const open = async (options: Parameters<typeof openDrive>[2] = {}, path = '/drive') => {
   const view = openDrive(path, false, { fill: letters, ...options });
   await screen.findByRole('table');
@@ -82,7 +82,7 @@ describe('files: one action at a time', () => {
     const { api } = await open();
     await user.click(box('a.txt'));
     await user.keyboard('{Delete}');
-    await screen.findByRole('button', { name: t.undo.action });
+    await screen.findByRole('button', { name: fr.common.undo.action });
     const release = hold(api.trashDriveNode);
     await user.click(box('b.txt'));
     await user.keyboard('{Delete}');
@@ -123,7 +123,7 @@ describe('files: one action at a time', () => {
     const { api } = await open();
     await user.click(box('a.txt'));
     await user.keyboard('{Delete}');
-    await user.click(await screen.findByRole('button', { name: t.undo.close }));
+    await user.click(await screen.findByRole('button', { name: fr.common.undo.close }));
     await user.keyboard('{Control>}z{/Control}');
     await pause(20);
     expect(api.restoreDriveNode).not.toHaveBeenCalled();
@@ -162,7 +162,7 @@ describe('files: one action at a time', () => {
       }),
     );
     await user.click(go);
-    await user.click(within(dialog).getByRole('button', { name: t.dialog.cancel }));
+    await user.click(within(dialog).getByRole('button', { name: fr.common.dialog.cancel }));
     expect(screen.getByRole('dialog')).toBeTruthy();
     act(() => {
       refuse(new ApiError(409, '/problems/name-taken'));
@@ -193,7 +193,7 @@ describe('files: a folder and what it holds, selected together', () => {
       screen.getByRole('searchbox').blur();
     });
     await user.keyboard('{Control>}a{/Control}{Delete}');
-    await screen.findByRole('button', { name: t.undo.action });
+    await screen.findByRole('button', { name: fr.common.undo.action });
     expect(api.trashDriveNode).toHaveBeenCalledOnce();
     expect(screen.queryByRole('alert')).toBeNull();
     await user.keyboard('{Control>}z{/Control}');
@@ -234,9 +234,9 @@ describe('files: a folder and what it holds, selected together', () => {
     });
     await user.click(box('facture mars.pdf'));
     await user.keyboard('{Delete}');
-    await screen.findByRole('button', { name: t.undo.action });
+    await screen.findByRole('button', { name: fr.common.undo.action });
     for (const n of nodes.values()) if (n.name === 'Mes factures') n.trashedAt = n.createdAt;
-    await user.click(screen.getByRole('button', { name: t.undo.action }));
+    await user.click(screen.getByRole('button', { name: fr.common.undo.action }));
     expect(await screen.findAllByText(/1 élément remis dans Mes fichiers/)).not.toEqual([]);
   });
 });
@@ -255,7 +255,7 @@ describe('files: focus and announcements', () => {
     const user = userEvent.setup();
     await open();
     await user.click(box('b.txt'));
-    await user.click(within(bar()).getByRole('button', { name: t.selection.clear }));
+    await user.click(within(bar()).getByRole('button', { name: fr.common.selection.clear }));
     expect(document.activeElement).toBe(box('b.txt'));
   });
 

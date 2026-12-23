@@ -1,5 +1,5 @@
 // Une action sur plusieurs éléments (D-102) : des appels unitaires, quelques-uns à la fois.
-import { ApiError } from '../../lib/api.ts';
+import { ApiError } from './api.ts';
 
 const AT_ONCE = 4;
 /** Attente quand un refus 429 ne dit pas combien de temps patienter. */

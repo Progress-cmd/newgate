@@ -87,6 +87,29 @@ async function append(
   }
 }
 
+/** Le message ouvert : seul à l'écran sur mobile, à côté de la liste sur ordinateur. */
+const pane = (page: Page) => page.getByRole('region', { name: 'Message ouvert' });
+
+/** Dépose des messages dans la boîte d'Alice, avec un mot de passe d'application le temps de le faire. */
+async function deposit(
+  page: Page,
+  label: string,
+  messages: { subject: string; html: string }[],
+): Promise<void> {
+  const password = await createMailPassword(page, label);
+  try {
+    await append('alice@newgate.localhost', password, messages);
+  } finally {
+    await revokePassword(page, label);
+  }
+}
+
+/** Met le message ouvert à la corbeille : le suivant s'ouvre, ou la liste revient sur petit écran. */
+async function trashOpened(page: Page): Promise<void> {
+  await pane(page).getByRole('button', { name: 'Supprimer', exact: true }).click();
+  await expect(page.getByText('1 message mis à la corbeille.').first()).toBeVisible();
+}
+
 /** Ouvre le message de ce sujet, arrivé dans la boîte de réception ou les Indésirables. */
 async function openMessage(page: Page, subject: string): Promise<void> {
   const link = page.getByRole('link', { name: subject });
@@ -146,8 +169,8 @@ test('alice writes to bob with a file, bob replies, alice reads the answer', asy
   const bob = await bobContext.newPage();
   await login(bob, BOB);
   await openMessage(bob, subject);
-  await expect(bob.getByText('<alice@newgate.localhost>')).toBeVisible();
-  await expect(bob.getByText('voici le plan.')).toBeVisible();
+  await expect(pane(bob).getByText('<alice@newgate.localhost>')).toBeVisible();
+  await expect(pane(bob).getByText('voici le plan.')).toBeVisible();
   const downloading = bob.waitForEvent('download');
   await bob.getByRole('button', { name: 'Télécharger plan été.txt' }).click();
   const download = await downloading;
@@ -167,11 +190,10 @@ test('alice writes to bob with a file, bob replies, alice reads the answer', asy
   await bobContext.close();
 
   await openMessage(page, `Re: ${subject}`);
-  await expect(page.getByText('Bien reçu.')).toBeVisible();
+  await expect(pane(page).getByText('Bien reçu.')).toBeVisible();
   await expectUsableScreen(page);
   const url = page.url();
-  await page.getByRole('button', { name: 'Supprimer' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Boîte de réception' })).toBeVisible();
+  await trashOpened(page);
   await expect(page.getByRole('link', { name: `Re: ${subject}` })).toHaveCount(0);
   expect(url).toContain(`${APP}/mail/`);
 });
@@ -198,19 +220,14 @@ test('hostile messages run nothing, contact nobody and cannot reach the app', as
     void dialog.dismiss();
   });
   await login(page, ALICE);
-  const password = await createMailPassword(page, marker);
-  try {
-    await append(
-      'alice@newgate.localhost',
-      password,
-      groups.map((group, n) => ({
-        subject: `${marker} n${String(n)}`,
-        html: `<p>Début ${String(n)}</p>${group.map((v) => `<div>${v}</div>`).join('\n')}`,
-      })),
-    );
-  } finally {
-    await revokePassword(page, marker);
-  }
+  await deposit(
+    page,
+    marker,
+    groups.map((group, n) => ({
+      subject: `${marker} n${String(n)}`,
+      html: `<p>Début ${String(n)}</p>${group.map((v) => `<div>${v}</div>`).join('\n')}`,
+    })),
+  );
   for (const n of groups.keys()) {
     await openMessage(page, `${marker} n${String(n)}`);
     // Adresse réelle et avertissement : le contrôle DMARC a échoué.
@@ -225,9 +242,122 @@ test('hostile messages run nothing, contact nobody and cannot reach the app', as
       0,
     );
     if (n === 0) await expectUsableScreen(page);
-    await page.getByRole('button', { name: /^Supprimer/ }).click();
-    await expect(page.getByRole('heading', { level: 1, name: /Boîte|Indésirables/ })).toBeVisible();
+    await trashOpened(page);
   }
   expect(strangers).toEqual([]);
   expect(dialogs).toBe(0);
+});
+
+test('alice sorts her mail: search, folder, batch, undo and keyboard', async ({ page }) => {
+  // D'un seul tenant : Stalwart racinise chaque partie d'un mot composé selon la langue du message.
+  const marker = `Tri${String(Date.now())}`;
+  const folder = `Dossier ${marker}`;
+  const subjects = [1, 2, 3].map((n) => `${marker} n${String(n)}`);
+  await login(page, ALICE);
+  await deposit(
+    page,
+    marker,
+    subjects.map((subject) => ({ subject, html: `<p>Texte de ${subject}</p>` })),
+  );
+  await page.goto('/mail');
+  const folders = page.getByRole('navigation', { name: 'Dossiers' });
+  const toggle = page.getByRole('button', { name: 'Dossiers', exact: true });
+  const openFolders = async () => {
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    // Sur petit écran, un tiroir, resté ouvert après une action dans ses dossiers.
+    await expect(folders.or(toggle).filter({ visible: true }).first()).toBeVisible();
+    if (!(await folders.isVisible())) await toggle.click();
+    await expect(folders).toBeVisible();
+  };
+  const results = page.getByRole('list', { name: 'Résultats de la recherche' });
+  const inFolder = page.getByRole('list', { name: `Messages de « ${folder} »` });
+  const row = (n: number) => page.getByRole('link', { name: subjects[n] ?? '' });
+  const box = (n: number) =>
+    page.getByRole('checkbox', { name: `Sélectionner « ${subjects[n] ?? ''} »` });
+
+  // Un dossier à soi.
+  await openFolders();
+  await page.getByRole('button', { name: 'Nouveau dossier' }).click();
+  const naming = page.getByRole('dialog', { name: 'Nouveau dossier' });
+  await naming.getByLabel('Nom').fill(folder);
+  await naming.getByRole('button', { name: 'Créer' }).click();
+  await expect(folders.getByRole('link', { name: folder })).toBeVisible();
+  await page.goto('/mail');
+
+  // Une recherche, dont le texte n'entre pas dans l'adresse. Le serveur range un message un peu après.
+  const search = page.getByRole('searchbox', { name: 'Rechercher dans le mail' });
+  await expect(async () => {
+    await search.fill(marker);
+    await page.getByRole('button', { name: 'Actualiser' }).click();
+    await expect(results.getByRole('listitem')).toHaveCount(3, { timeout: 3_000 });
+  }).toPass();
+  expect(page.url()).not.toContain(marker);
+  await expectUsableScreen(page);
+
+  // Un lot : deux messages rangés, puis l'annulation, puis de nouveau.
+  const moveTwo = async () => {
+    await box(0).check();
+    await box(1).check();
+    await expectUsableScreen(page);
+    const bar = page.getByRole('group', { name: 'Actions sur la sélection' });
+    const direct = bar.getByRole('button', { name: 'Déplacer', exact: true });
+    if (await direct.isVisible()) await direct.click();
+    else {
+      await bar.getByRole('button', { name: "Plus d'actions" }).click();
+      await page.getByRole('menuitem', { name: 'Déplacer', exact: true }).click();
+    }
+    await page
+      .getByRole('dialog', { name: 'Déplacer 2 messages' })
+      .getByRole('button', { name: folder })
+      .click();
+    await expect(page.getByText(`2 messages déplacés vers « ${folder} ».`).first()).toBeVisible();
+  };
+  await moveTwo();
+  await page.getByRole('button', { name: 'Annuler', exact: true }).click();
+  await expect(page.getByText('Action annulée.').first()).toBeVisible();
+  await moveTwo();
+  // Le bandeau reste jusqu'à l'action suivante, et couvre le bas d'un petit écran.
+  await page.getByRole('button', { name: 'Fermer la notification' }).click();
+
+  await openFolders();
+  await folders.getByRole('link', { name: folder }).click();
+  await expect(inFolder.getByRole('listitem')).toHaveCount(2);
+  // Lire, suivre, et le filtre des messages suivis.
+  await row(0).click();
+  await expect(page.getByRole('heading', { level: 1, name: subjects[0] ?? '' })).toBeVisible();
+  await expectUsableScreen(page);
+  await page.keyboard.press('s');
+  await expect(page.getByText('1 message suivi.').first()).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(row(0)).toBeFocused();
+  // Fermé, le message n'est plus derrière « Précédent ».
+  await page.goBack();
+  await expect(page.getByRole('heading', { level: 1, name: subjects[0] ?? '' })).toHaveCount(0);
+  await page.goForward();
+  await expect(inFolder.getByRole('listitem')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Suivis', exact: true }).click();
+  await expect(inFolder.getByRole('listitem')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Tous', exact: true }).click();
+  await expect(inFolder.getByRole('listitem')).toHaveCount(2);
+
+  // Un dossier plein ne se supprime pas ; vidé au clavier, si.
+  const deleteFolder = async () => {
+    await openFolders();
+    await page.getByRole('button', { name: `Actions pour « ${folder} »` }).click();
+    await page.getByRole('menuitem', { name: 'Supprimer le dossier' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Supprimer le dossier' }).click();
+  };
+  await deleteFolder();
+  await expect(page.getByRole('alert')).toContainText('Ce dossier contient encore des messages');
+  await page.reload();
+  await expect(inFolder.getByRole('listitem')).toHaveCount(2);
+  await box(0).focus();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Delete');
+  await expect(page.getByText('2 messages mis à la corbeille.').first()).toBeVisible();
+  await expect(page.getByText('Aucun message dans ce dossier.')).toBeVisible();
+  await deleteFolder();
+  await expect(page.getByRole('heading', { level: 1, name: 'Boîte de réception' })).toBeVisible();
+  await openFolders();
+  await expect(folders.getByRole('link', { name: folder })).toHaveCount(0);
 });

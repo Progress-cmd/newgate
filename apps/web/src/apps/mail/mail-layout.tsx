@@ -5,40 +5,55 @@ import { useTranslation } from 'react-i18next';
 import type { AuthUser } from '../../lib/auth.ts';
 import { useOnline } from '../../lib/online.ts';
 import { problemMessage } from '../../lib/problems.ts';
+import type { useDragToFolder } from '../../lib/use-drag-to-folder.ts';
 import { ShellLayout } from '../../shell/shell-layout.tsx';
-import { mailboxName, useMailboxes } from './queries.ts';
+import { MailFolders } from './mail-folders.tsx';
+import { useMailboxes } from './queries.ts';
+import { useKeyHint } from './use-mail-keys.ts';
 
 /** Page du mail : dossiers dans la barre latérale. */
 export function MailLayout({
   user,
   title,
   current,
+  search,
+  drag,
   onNew,
+  reading = false,
   children,
 }: {
   user: AuthUser;
   title: string;
   /** Dossier affiché. */
   current?: string | undefined;
+  /** Champ de recherche de la barre du haut. */
+  search?: ReactNode;
+  /** Messages glissés vers un dossier. */
+  drag?: Pick<ReturnType<typeof useDragToFolder>, 'over' | 'handlers'>;
   /** « Nouveau message » activé dans cet onglet : remplace la navigation. */
   onNew?: (() => void) | undefined;
+  /** Un message est ouvert. */
+  reading?: boolean;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
   const boxes = useMailboxes();
   const online = useOnline();
+  const hint = useKeyHint();
   return (
     <ShellLayout
       user={user}
       title={t('mail.pageTitle', { name: title })}
+      search={search}
       sidebar={{
         label: t('mail.folders'),
-        // Pendant une rédaction, le bouton couvrirait le texte ou « Envoyer ».
-        actionOnlyWide: onNew !== undefined,
+        // Pendant une lecture ou une rédaction, le bouton couvrirait le texte ou « Envoyer ».
+        actionOnlyWide: reading || onNew !== undefined,
         action: (
           <Button asChild>
             <Link
               to="/mail/compose"
+              {...(onNew === undefined ? hint('compose', t('mail.new')) : {})}
               onClick={(e) => {
                 if (onNew === undefined || e.ctrlKey || e.metaKey || e.shiftKey) return;
                 e.preventDefault();
@@ -50,35 +65,7 @@ export function MailLayout({
             </Link>
           </Button>
         ),
-        content: (
-          <nav aria-label={t('mail.folders')}>
-            <ul className="flex flex-col gap-1">
-              {boxes.data?.map((box) => {
-                const name = mailboxName(t, box);
-                return (
-                  <li key={box.id}>
-                    <Link
-                      to="/mail/$mailboxId"
-                      params={{ mailboxId: box.id }}
-                      aria-current={box.id === current ? 'page' : undefined}
-                      aria-label={
-                        box.unread > 0
-                          ? t('mail.folderUnread', { name, count: box.unread })
-                          : undefined
-                      }
-                      className="flex items-center justify-between min-h-11 gap-2 rounded-md px-3 py-2 hover:bg-surface aria-[current=page]:bg-tint aria-[current=page]:font-semibold aria-[current=page]:text-accent"
-                    >
-                      <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
-                      {box.unread > 0 && (
-                        <span className="text-sm font-semibold">{box.unread}</span>
-                      )}
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          </nav>
-        ),
+        content: <MailFolders current={current} drag={drag} />,
       }}
     >
       <div className="flex min-w-0 flex-col gap-4">

@@ -1,16 +1,36 @@
 // Requêtes du mail (TanStack Query) : dossiers, liste par pages, message, adresses d'expédition.
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
-import type { Mailbox } from '../../lib/api.ts';
+import { useMemo } from 'react';
+import type {
+  Mailbox,
+  MailMessage,
+  MessageFilter,
+  MessagePage,
+  MessageSummary,
+} from '../../lib/api.ts';
 import { useServices } from '../../lib/services.ts';
+import { useStable } from '../../lib/use-stable.ts';
 
 /** Relève du courrier tant que la page est visible. */
 const REFRESH_MS = 60_000;
 
+/** Ce que la liste montre. */
+export interface Listing {
+  mailboxId?: string;
+  q?: string;
+  filter?: MessageFilter;
+}
+
 const mailKeys = {
   boxes: ['mail', 'boxes'] as const,
   lists: ['mail', 'list'] as const,
-  list: (mailboxId: string) => ['mail', 'list', mailboxId] as const,
+  list: (wanted: Listing) => ['mail', 'list', wanted] as const,
   message: (id: string) => ['mail', 'message', id] as const,
   identities: ['mail', 'identities'] as const,
 };
@@ -24,16 +44,95 @@ export function useMailboxes() {
   });
 }
 
-export function useMessageList(mailboxId: string | undefined) {
+/** Messages d'un dossier ou d'une recherche ; `items` les réunit, chacun une fois. */
+export function useMessageList(wanted: Listing, enabled: boolean) {
   const { api } = useServices();
-  return useInfiniteQuery({
-    queryKey: mailKeys.list(mailboxId ?? ''),
-    queryFn: ({ pageParam }) => api.listMessages(mailboxId ?? '', pageParam),
+  const list = useInfiniteQuery({
+    queryKey: mailKeys.list(wanted),
+    queryFn: ({ pageParam }) =>
+      api.listMessages({ ...wanted, ...(pageParam === undefined ? {} : { cursor: pageParam }) }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next ?? undefined,
-    enabled: mailboxId !== undefined,
+    enabled,
     refetchInterval: REFRESH_MS,
   });
+  const { data } = list;
+  const items = useMemo(() => {
+    // Une page peut rendre un message déjà vu, quand la liste a bougé entre-temps.
+    const all = new Map<string, MessageSummary>();
+    for (const item of data?.pages.flatMap((page) => page.items) ?? []) {
+      if (!all.has(item.id)) all.set(item.id, item);
+    }
+    return [...all.values()];
+  }, [data]);
+  return { list, items };
+}
+
+export type MessageMarks = Partial<Pick<MessageSummary, 'seen' | 'flagged'>>;
+
+/** Montre tout de suite un état lu ou suivi, dans les listes et le message ouvert, sans rien relire. */
+export function useMarkShown(): (ids: readonly string[], marks: MessageMarks) => void {
+  const client = useQueryClient();
+  return useStable((ids: readonly string[], marks: MessageMarks) => {
+    const wanted = new Set(ids);
+    client.setQueriesData<InfiniteData<MessagePage>>({ queryKey: mailKeys.lists }, (data) =>
+      data === undefined
+        ? undefined
+        : {
+            ...data,
+            pages: data.pages.map((page) => ({
+              ...page,
+              items: page.items.map((item) => (wanted.has(item.id) ? { ...item, ...marks } : item)),
+            })),
+          },
+    );
+    for (const id of ids) {
+      client.setQueryData<MailMessage>(mailKeys.message(id), (message) =>
+        message === undefined ? undefined : { ...message, ...marks },
+      );
+    }
+  });
+}
+
+/**
+ * Montre tout de suite des messages dans leur nouveau dossier : ils quittent la liste de l'ancien, et les résultats
+ * d'une recherche quand elle n'y cherche pas. La relecture qui suit fait foi.
+ */
+export function useMovedShown(): (ids: readonly string[], to: Mailbox) => void {
+  const client = useQueryClient();
+  return useStable((ids: readonly string[], to: Mailbox) => {
+    const moved = new Set(ids);
+    // Une relecture partie avant le déplacement les ferait revenir.
+    void client.cancelQueries({ queryKey: mailKeys.lists });
+    for (const [key, data] of client.getQueriesData<InfiniteData<MessagePage>>({
+      queryKey: mailKeys.lists,
+    })) {
+      if (data === undefined) continue;
+      const { mailboxId } = key[2] as Listing;
+      const stays =
+        mailboxId === undefined ? to.role !== 'trash' && to.role !== 'junk' : mailboxId === to.id;
+      client.setQueryData<InfiniteData<MessagePage>>(key, {
+        ...data,
+        pages: data.pages.map((page) => ({
+          ...page,
+          items: stays
+            ? page.items.map((m) => (moved.has(m.id) ? { ...m, mailboxId: to.id } : m))
+            : page.items.filter((m) => !moved.has(m.id)),
+        })),
+      });
+    }
+    for (const id of ids) {
+      client.setQueryData<MailMessage>(mailKeys.message(id), (message) =>
+        message === undefined ? undefined : { ...message, mailboxId: to.id },
+      );
+    }
+  });
+}
+
+/** Relit le nombre de messages non lus, sans toucher aux listes. */
+export function useRefreshCounts(): () => Promise<void> {
+  const client = useQueryClient();
+  return useStable(() => client.invalidateQueries({ queryKey: mailKeys.boxes }));
 }
 
 /** Message ouvert : lu une fois, jamais gardé, car ses adresses de contenu expirent. */
@@ -52,14 +151,18 @@ export function useIdentities() {
   return useQuery({ queryKey: mailKeys.identities, queryFn: () => api.listMailIdentities() });
 }
 
-/** Relit les dossiers et les listes après un changement. */
-export function useRefreshMail(): () => Promise<void> {
+/** Relit les dossiers et les listes après un changement ; rend faux si ce qu'on voit n'est pas à jour. */
+export function useRefreshMail(): () => Promise<boolean> {
   const queryClient = useQueryClient();
   return async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: mailKeys.boxes }),
       queryClient.invalidateQueries({ queryKey: mailKeys.lists }),
     ]);
+    return queryClient
+      .getQueryCache()
+      .findAll({ queryKey: mailKeys.lists, type: 'active' })
+      .every(({ state }) => state.status === 'success' && !state.isInvalidated);
   };
 }
 

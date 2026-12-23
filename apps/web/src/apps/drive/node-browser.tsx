@@ -33,20 +33,20 @@ import { useStable } from '../../lib/use-stable.ts';
 import { DetailsPanel, type PathStep } from './details-panel.tsx';
 import { useDrivePage } from './drive-context.ts';
 import { MoveDialog } from './move-dialog.tsx';
-import { NameDialog } from './name-dialog.tsx';
+import { NameDialog } from '../../shell/name-dialog.tsx';
 import { type NodeActionId, openTarget, selectionActions } from './node-actions.ts';
 import { NodeGrid } from './node-grid.tsx';
 import { NodeList } from './node-list.tsx';
 import { type Listing, useRefreshDrive, useShowFavorites } from './queries.ts';
 import { InfectedDownloadDialog, ReleaseDialog } from './release-dialog.tsx';
-import { runBatch } from './run-batch.ts';
+import { runBatch } from '../../lib/run-batch.ts';
 import { scanPresentation, useScanAnnouncements, useScanPolling } from './scan-status.tsx';
-import { SelectionBar } from './selection-bar.tsx';
+import { SelectionBar } from '../../shell/selection-bar.tsx';
 import { nextSort, type Sort, SORTS, type SortKey } from './sort.ts';
 import { startDownload } from './start-download.ts';
-import { useListKeys } from './use-list-keys.ts';
-import { useNodeDrag } from './use-node-drag.ts';
-import { useSelection } from './use-selection.ts';
+import { useListKeys } from '../../lib/use-list-keys.ts';
+import { useDragToFolder } from '../../lib/use-drag-to-folder.ts';
+import { useSelection } from '../../lib/use-selection.ts';
 import { VersionsDialog } from './versions-dialog.tsx';
 import { ViewerDialog } from './viewer-dialog.tsx';
 
@@ -180,7 +180,7 @@ export function NodeBrowser({
 
   const count = selected.size;
   useEffect(() => {
-    if (count > 0) announce(t('drive.selection.count', { count }));
+    if (count > 0) announce(t('common.selection.count', { count }));
   }, [count, announce, t]);
 
   useEffect(() => {
@@ -244,7 +244,7 @@ export function NodeBrowser({
         page.focusLater(first.nodeId);
         page.notify(
           [
-            t('drive.undo.done'),
+            t('common.undo.done'),
             ...(renamed > 0 ? [t('drive.undo.renamed', { count: renamed })] : []),
             ...(moved > 0 ? [t('drive.undo.moved', { count: moved })] : []),
           ].join(' '),
@@ -399,16 +399,26 @@ export function NodeBrowser({
     const step = crumbs.find((c) => c.nodeId === id) ?? nodeOf(id);
     return step === undefined ? '' : stepName(step);
   };
-  const drag = useNodeDrag({
+  const drag = useDragToFolder({
+    files: true,
     grab: around,
-    above: (id) => {
-      const folder = nodeOf(id);
-      return folder === undefined ? [] : pathOf(folder).map((p) => p.nodeId);
+    // Ni dans lui-même, ni dans son propre contenu, ni là où tout est déjà.
+    accepts: (targets, folderId) => {
+      const folder = nodeOf(folderId);
+      const line = new Set([
+        folderId,
+        ...(folder === undefined ? [] : pathOf(folder).map((p) => p.nodeId)),
+      ]);
+      return (
+        targets.every((n) => !line.has(n.nodeId)) && targets.some((n) => n.parentId !== folderId)
+      );
     },
     label: (n) => t('drive.details.many', { count: n }),
     onMove: (targets, folderId) => {
       if (page.busy) return;
-      void attempt(() => page.exclusive(() => move(targets, folderId, folderName(folderId))));
+      // Ceux qui y sont déjà restent où ils sont.
+      const moving = targets.filter((n) => n.parentId !== folderId);
+      void attempt(() => page.exclusive(() => move(moving, folderId, folderName(folderId))));
     },
   });
 
@@ -728,6 +738,7 @@ export function NodeBrowser({
       {dialog?.kind === 'rename' && (
         <NameDialog
           open
+          help={t('drive.dialog.nameHelp')}
           title={t('drive.dialog.renameTitle', { name: dialog.node.name })}
           submitLabel={t('drive.dialog.save')}
           initial={dialog.node.name}

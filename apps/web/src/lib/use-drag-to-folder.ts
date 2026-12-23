@@ -1,7 +1,6 @@
-// Glisser des éléments vers un dossier de la liste ou du fil d'Ariane (D-102). « Déplacer » en est
-// l'équivalent au clavier (WCAG 2.5.7). Les dossiers visés portent `data-drop-folder`.
+// Glisser des éléments vers un dossier (D-102). « Déplacer » en est l'équivalent au clavier (WCAG 2.5.7).
+// Ce qui se saisit porte `data-node`, les dossiers visés `data-drop-folder`.
 import { type DragEvent, useState } from 'react';
-import type { DriveNode } from '../../lib/api.ts';
 
 /** Marque d'un glissement interne : aucun nom ni identifiant ne sort de la page. */
 const INTERNAL = 'application/x-newgate-nodes';
@@ -14,24 +13,29 @@ const folderAt = (target: EventTarget): string | null =>
 /** Dossier de la liste sous ce point ; nul ailleurs. */
 export const dropFolderOf = folderAt;
 
-export interface NodeDragOptions {
+export interface DragOptions<T> {
   /** Éléments entraînés quand celui-ci est saisi : la sélection s'il en est, sinon lui seul. */
-  grab: (id: string) => readonly DriveNode[];
-  /** Identifiants des dossiers au-dessus de celui-ci. */
-  above: (folderId: string) => readonly string[];
+  grab: (id: string) => readonly T[];
+  /** Vrai si ces éléments peuvent aller dans ce dossier. */
+  accepts: (items: readonly T[], folderId: string) => boolean;
   /** Texte montré sous le pointeur pour plusieurs éléments. */
   label: (count: number) => string;
-  onMove: (nodes: readonly DriveNode[], folderId: string) => void;
+  onMove: (items: readonly T[], folderId: string) => void;
+  /** Les fichiers de l'appareil se déposent aussi sur ces dossiers. */
+  files?: boolean;
 }
 
-export function useNodeDrag({ grab, above, label, onMove }: NodeDragOptions) {
-  const [dragged, setDragged] = useState<readonly DriveNode[] | null>(null);
+/** `handlers` se posent sur un conteneur, ou sur celui de la liste et celui des dossiers. */
+export function useDragToFolder<T>({
+  grab,
+  accepts,
+  label,
+  onMove,
+  files = false,
+}: DragOptions<T>) {
+  const [dragged, setDragged] = useState<readonly T[] | null>(null);
   const [over, setOver] = useState<string | null>(null);
 
-  const accepts = (folderId: string, nodes: readonly DriveNode[]) => {
-    const line = new Set([folderId, ...above(folderId)]);
-    return nodes.every((n) => !line.has(n.nodeId)) && nodes.some((n) => n.parentId !== folderId);
-  };
   const end = () => {
     setDragged(null);
     setOver(null);
@@ -68,10 +72,10 @@ export function useNodeDrag({ grab, above, label, onMove }: NodeDragOptions) {
         const folder = folderAt(event.target);
         if (dragged === null) {
           // Fichiers de l'appareil : la zone de dépôt décide, on ne fait que montrer le dossier visé.
-          if (event.dataTransfer.types.includes('Files')) setOver(folder);
+          if (files && event.dataTransfer.types.includes('Files')) setOver(folder);
           return;
         }
-        if (folder === null || !accepts(folder, dragged)) {
+        if (folder === null || !accepts(dragged, folder)) {
           setOver(null);
           return;
         }
@@ -89,13 +93,7 @@ export function useNodeDrag({ grab, above, label, onMove }: NodeDragOptions) {
         end();
         if (nodes === null) return;
         event.preventDefault();
-        if (folder !== null && accepts(folder, nodes)) {
-          // Ceux qui y sont déjà restent où ils sont.
-          onMove(
-            nodes.filter((n) => n.parentId !== folder),
-            folder,
-          );
-        }
+        if (folder !== null && accepts(nodes, folder)) onMove(nodes, folder);
       },
       onDragEnd: end,
     },

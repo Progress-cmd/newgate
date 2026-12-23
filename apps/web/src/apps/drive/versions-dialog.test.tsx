@@ -115,7 +115,7 @@ describe('versions dialog', () => {
     const { dialog, user, api } = await openVersions();
     await user.click(await within(dialog).findByRole('button', { name: /^Restaurer/ }));
     expect(within(dialog).getByText(fr.drive.versions.confirmText)).toBeTruthy();
-    const cancel = within(dialog).getByRole('button', { name: fr.drive.dialog.cancel });
+    const cancel = within(dialog).getByRole('button', { name: fr.common.dialog.cancel });
     await waitFor(() => {
       expect(document.activeElement).toBe(cancel);
     });
@@ -142,7 +142,7 @@ describe('versions dialog', () => {
     });
     await user.click(await within(dialog).findByRole('button', { name: /^Restaurer/ }));
     await user.click(within(dialog).getByRole('button', { name: fr.drive.versions.restore }));
-    const cancel = within(dialog).getByRole('button', { name: fr.drive.dialog.cancel });
+    const cancel = within(dialog).getByRole('button', { name: fr.common.dialog.cancel });
     expect(cancel.getAttribute('aria-disabled')).toBe('true');
     await user.click(cancel);
     expect(within(dialog).getByText(fr.drive.versions.confirmText)).toBeTruthy();
@@ -423,7 +423,7 @@ describe('versions dialog: scan statuses', () => {
       await user.click(within(item).getByRole('button', { name: /^Télécharger/ }));
       const warn = await screen.findByRole('dialog', { name: fr.drive.scan.warnDialog.title });
       expect(api.issueDriveDownload).not.toHaveBeenCalled();
-      const cancel = within(warn).getByRole('button', { name: fr.drive.dialog.cancel });
+      const cancel = within(warn).getByRole('button', { name: fr.common.dialog.cancel });
       await waitFor(() => {
         expect(document.activeElement).toBe(cancel);
       });

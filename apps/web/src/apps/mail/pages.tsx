@@ -1,45 +1,17 @@
 // Pages de l'appli Mail, chargées à la demande par le routeur.
-import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
 import { RequireSession } from '../../shell/require-session.tsx';
 import { Composer } from './composer.tsx';
-import { MessageList } from './message-list.tsx';
-import { MessageView } from './message-view.tsx';
+import { MailPage } from './mail-page.tsx';
 import type { ComposeSearch } from './search.ts';
 
-/** Le routeur importe ce fichier : son type y est circulaire (any), d'où la lecture par unknown. */
-function useRouteParams() {
-  const params: unknown = useParams({ strict: false });
-  return params as { mailboxId?: string; messageId?: string };
-}
-
-export function MailPage() {
-  const { mailboxId } = useRouteParams();
-  return (
-    <RequireSession>
-      {(user) => (
-        <MessageList
-          key={mailboxId ?? ''}
-          user={user}
-          {...(mailboxId === undefined ? {} : { mailboxId })}
-        />
-      )}
-    </RequireSession>
-  );
-}
-
-export function MessagePage() {
-  const { mailboxId = '', messageId = '' } = useRouteParams();
-  return (
-    <RequireSession>
-      {(user) => (
-        <MessageView key={messageId} user={user} mailboxId={mailboxId} messageId={messageId} />
-      )}
-    </RequireSession>
-  );
+export function MailBrowserPage() {
+  return <RequireSession>{(user) => <MailPage user={user} />}</RequireSession>;
 }
 
 export function ComposePage() {
+  // Le routeur importe ce fichier : son type y est circulaire (any), d'où la lecture par unknown.
   const raw: unknown = useSearch({ strict: false });
   const search = raw as ComposeSearch;
   const navigate = useNavigate();

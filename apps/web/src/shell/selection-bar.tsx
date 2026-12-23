@@ -10,6 +10,9 @@ export interface BarAction {
   unavailable?: string;
 }
 
+/** Actions qui prennent la place de leur contraire. */
+const OPPOSITES: Partial<Record<string, string>> = { unfavorite: 'favorite', unread: 'read' };
+
 /** Barre de la sélection : elle reste en vue quand la page défile. */
 export function SelectionBar({
   count,
@@ -31,7 +34,7 @@ export function SelectionBar({
     <div className="@container z-20 bg-bg py-1 not-low:sticky not-low:top-0 sm:not-low:top-14">
       <div
         role="group"
-        aria-label={t('drive.selection.toolbar')}
+        aria-label={t('common.selection.toolbar')}
         className="flex min-h-11 flex-wrap items-center gap-1 rounded-md bg-tint px-1 text-accent"
       >
         <button
@@ -40,15 +43,19 @@ export function SelectionBar({
           onClick={onClear}
         >
           <Icon name="close" />
-          <VisuallyHidden>{t('drive.selection.clear')}</VisuallyHidden>
+          <VisuallyHidden>{t('common.selection.clear')}</VisuallyHidden>
         </button>
         <span className="me-auto font-semibold whitespace-nowrap">
-          {t('drive.selection.count', { count })}
+          {/* Barre étroite : le nombre seul, pour que les actions tiennent sur une ligne. */}
+          <span className="@max-md:sr-only">{t('common.selection.count', { count })}</span>
+          <span aria-hidden="true" className="@md:hidden">
+            {count}
+          </span>
         </span>
         {actions.map(({ id, label, icon, unavailable }) => (
           <button
             // Le bouton garde le focus quand l'action devient son contraire.
-            key={id === 'unfavorite' ? 'favorite' : id}
+            key={OPPOSITES[id] ?? id}
             type="button"
             title={unavailable ?? label}
             aria-disabled={busy || unavailable !== undefined ? true : undefined}

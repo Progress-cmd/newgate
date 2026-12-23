@@ -263,7 +263,7 @@ describe('actions', () => {
     expect(api.issueDriveDownload).not.toHaveBeenCalled();
     await waitFor(() => {
       expect(document.activeElement).toBe(
-        within(dialog).getByRole('button', { name: fr.drive.dialog.cancel }),
+        within(dialog).getByRole('button', { name: fr.common.dialog.cancel }),
       );
     });
     await user.click(
@@ -290,7 +290,7 @@ describe('release dialog', () => {
     const { user, dialog, api } = await openRelease();
     expect(dialog.textContent).toContain(fr.drive.scan.releaseDialog.body);
     expect(dialog.textContent).toContain('chiffre.zip');
-    const cancel = within(dialog).getByRole('button', { name: fr.drive.dialog.cancel });
+    const cancel = within(dialog).getByRole('button', { name: fr.common.dialog.cancel });
     await waitFor(() => {
       expect(document.activeElement).toBe(cancel);
     });
@@ -355,7 +355,7 @@ describe('release dialog', () => {
     expect(confirm.getAttribute('aria-disabled')).toBe('true');
     expect(
       within(dialog)
-        .getByRole('button', { name: fr.drive.dialog.cancel })
+        .getByRole('button', { name: fr.common.dialog.cancel })
         .getAttribute('aria-disabled'),
     ).toBe('true');
     // Échap pendant l'envoi : refusé, le dialogue reste ouvert (et montrerait une erreur éventuelle).

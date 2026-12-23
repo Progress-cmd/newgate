@@ -26,6 +26,13 @@ const driveRoute = createRoute({
   component: lazyRouteComponent(() => import('./apps/drive/pages.tsx'), 'DriveBrowserPage'),
 });
 
+// Appli Mail : une seule page pour ses dossiers, la recherche et le message ouvert, qui restent côte à côte.
+const mailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: 'mail-browser',
+  component: lazyRouteComponent(() => import('./apps/mail/pages.tsx'), 'MailBrowserPage'),
+});
+
 const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: '/', component: HomePage }),
   createRoute({ getParentRoute: () => rootRoute, path: CALLBACK_PATH, component: CallbackPage }),
@@ -44,27 +51,17 @@ const routeTree = rootRoute.addChildren([
     path: '/drive/edit/$fileId',
     component: lazyRouteComponent(() => import('./apps/drive/pages.tsx'), 'DriveEditorPage'),
   }),
-  // Appli Mail : chargée à la demande ; brouillon, réponse ou transfert dans l'URL de rédaction.
-  createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/mail',
-    component: lazyRouteComponent(() => import('./apps/mail/pages.tsx'), 'MailPage'),
-  }),
+  mailRoute.addChildren([
+    createRoute({ getParentRoute: () => mailRoute, path: '/mail' }),
+    createRoute({ getParentRoute: () => mailRoute, path: '/mail/$mailboxId' }),
+    createRoute({ getParentRoute: () => mailRoute, path: '/mail/$mailboxId/$messageId' }),
+  ]),
+  // Brouillon, réponse ou transfert dans l'URL de rédaction.
   createRoute({
     getParentRoute: () => rootRoute,
     path: '/mail/compose',
     validateSearch: composeSearch,
     component: lazyRouteComponent(() => import('./apps/mail/pages.tsx'), 'ComposePage'),
-  }),
-  createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/mail/$mailboxId',
-    component: lazyRouteComponent(() => import('./apps/mail/pages.tsx'), 'MailPage'),
-  }),
-  createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/mail/$mailboxId/$messageId',
-    component: lazyRouteComponent(() => import('./apps/mail/pages.tsx'), 'MessagePage'),
   }),
   // Appli Contacts : chargée à la demande.
   createRoute({

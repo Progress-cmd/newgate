@@ -27,10 +27,11 @@ import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { useMe } from '../../shell/shell-layout.tsx';
 import { formatAddresses, parseAddresses } from './addresses.ts';
-import { ConfirmDialog } from './confirm-dialog.tsx';
+import { ConfirmDialog } from '../../shell/confirm-dialog.tsx';
 import { createDraftSaver } from './draft-saver.ts';
 import { MailLayout } from './mail-layout.tsx';
 import { useIdentities, useRefreshMail } from './queries.ts';
+import { RecipientField } from './recipient-field.tsx';
 import { focusIsLost, Loading, PageHeading, useLeaveNotice } from './screen.tsx';
 import type { ComposeSearch } from './search.ts';
 
@@ -42,7 +43,7 @@ const MAX_RETRY_MS = 300_000;
 /** Enregistrement en quittant : au-delà, demander plutôt que faire attendre. */
 const LEAVE_SAVE_MS = 5_000;
 const FIELDS = ['to', 'cc', 'bcc'] as const;
-type RecipientField = (typeof FIELDS)[number];
+type FieldName = (typeof FIELDS)[number];
 
 const EMPTY: MailDraft = { to: [], cc: [], bcc: [], subject: '', text: '', attachments: [] };
 
@@ -224,7 +225,7 @@ function ComposeForm({
   const [failures, setFailures] = useState(0);
   const [fileError, setFileError] = useState<{ name: string; error: unknown } | null>(null);
   const [showErrors, setShowErrors] = useState(false);
-  const [left, setLeft] = useState<Partial<Record<RecipientField, boolean>>>({});
+  const [left, setLeft] = useState<Partial<Record<FieldName, boolean>>>({});
   const [confirming, setConfirming] = useState(false);
   const [refused, setRefused] = useState<SentResult['refused']>([]);
   /** Message parti, jeté ou page quittée : plus rien à enregistrer ni à suivre dans l'URL. */
@@ -353,7 +354,7 @@ function ComposeForm({
     textarea.current?.setSelectionRange(0, 0);
   }, [source, firstField]);
 
-  const problemOf = (field: RecipientField): string | null => {
+  const problemOf = (field: FieldName): string | null => {
     const { invalid } = parseAddresses(recipients[field]);
     if (invalid.length > 0) return t('mail.compose.invalid', { list: invalid.join(', ') });
     if (!showErrors) return null;
@@ -503,7 +504,7 @@ function ComposeForm({
             <label htmlFor={id(field)} className="font-medium">
               {t(`mail.compose.${field}`)}
             </label>
-            <input
+            <RecipientField
               id={id(field)}
               value={recipients[field]}
               autoComplete="off"
@@ -520,8 +521,8 @@ function ComposeForm({
               onBlur={() => {
                 setLeft((fields) => ({ ...fields, [field]: true }));
               }}
-              onChange={(e) => {
-                setRecipients((r) => ({ ...r, [field]: e.target.value }));
+              onValue={(value) => {
+                setRecipients((r) => ({ ...r, [field]: value }));
               }}
             />
             {problem !== null && (

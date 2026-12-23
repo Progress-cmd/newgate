@@ -1,27 +1,32 @@
 import {
   Alert,
   Button,
+  cx,
+  Icon,
+  type IconName,
   Menu,
   MenuContent,
   MenuItem,
   MenuLabel,
   MenuTrigger,
   useAnnounce,
+  VisuallyHidden,
 } from '@newgate/ui';
-import { Link, useNavigate } from '@tanstack/react-router';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { Link } from '@tanstack/react-router';
+import { type ComponentProps, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { MailAddress, MailMessage } from '../../lib/api.ts';
-import type { AuthUser } from '../../lib/auth.ts';
+import type { MailAddress, Mailbox, MailMessage } from '../../lib/api.ts';
 import { formatDate } from '../../lib/format.ts';
+import { isWriting } from '../../lib/is-typing.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { Attachments } from './attachments.tsx';
-import { ConfirmDialog } from './confirm-dialog.tsx';
 import { useContentUrl } from './content-url.ts';
-import { MailLayout } from './mail-layout.tsx';
-import { mailboxName, useMailboxes, useMessage, useRefreshMail } from './queries.ts';
-import { Loading, PageHeading, useLeaveNotice } from './screen.tsx';
+import { type MailView, SEARCH } from './place.ts';
+import { mailboxName, useMarkShown, useMessage, useRefreshCounts } from './queries.ts';
+import { Loading } from './screen.tsx';
+import type { Target } from './use-mail-actions.ts';
+import { useKeyHint } from './use-mail-keys.ts';
 
 /** Nom et adresse : l'adresse est toujours montrée, un nom se choisit librement. */
 function People({ list }: { list: readonly MailAddress[] }) {
@@ -122,92 +127,142 @@ function Body({ message, onError }: { message: MailMessage; onError: (error: unk
   );
 }
 
-export function MessageView({
-  user,
-  mailboxId,
+const ICON_BUTTON =
+  'grid size-10 shrink-0 place-items-center rounded-md border border-border hover:bg-surface aria-disabled:opacity-60 pointer-coarse:size-11';
+
+/** Le message ouvert, à côté de sa liste ou à sa place sur un petit écran. */
+export function MessagePane({
   messageId,
+  folder,
+  folderName,
+  view,
+  boxes,
+  busy,
+  onRead,
+  onError,
+  onAction,
+  onMove,
+  onClose,
 }: {
-  user: AuthUser;
-  mailboxId: string;
   messageId: string;
+  /** Dossier dans l'adresse de la page, ou la recherche. */
+  folder: string;
+  folderName: string;
+  view: MailView;
+  boxes: readonly Mailbox[];
+  busy: boolean;
+  /** Le message est lu : la page peut agir dessus. */
+  onRead: (target: Target) => void;
+  onError: (error: unknown) => void;
+  onAction: (id: string, targets: readonly Target[]) => void;
+  onMove: (target: Target, to: Mailbox) => void;
+  onClose: () => void;
 }) {
   const { t } = useTranslation();
   const { api } = useServices();
-  const navigate = useNavigate();
-  const announce = useAnnounce();
-  const leaveNotice = useLeaveNotice();
-  const refresh = useRefreshMail();
-  const boxes = useMailboxes();
+  const refreshCounts = useRefreshCounts();
+  const markShown = useMarkShown();
+  const hint = useKeyHint();
   const query = useMessage(messageId);
   const message = query.data;
-  const [error, setError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const box = boxes.data?.find((b) => b.id === mailboxId);
-  const boxName = box === undefined ? t('mail.title') : mailboxName(t, box);
   /** Dossier réel : le message a pu bouger depuis (autre appareil, retour du navigateur). */
-  const actual = boxes.data?.find((b) => b.id === message?.mailboxId) ?? box;
-  const withRole = (role: string) => boxes.data?.find((b) => b.role === role);
+  const actual = boxes.find((b) => b.id === message?.mailboxId);
+  const inTrash = actual?.role === 'trash';
 
   const markRead = useEffectEvent(() => {
     // Sans effet visible s'il échoue : le message reste non lu.
-    void api.updateMessage(messageId, { seen: true }).then(refresh, () => undefined);
+    api.updateMessage(messageId, { seen: true }).then(
+      () => {
+        // La liste n'est pas relue : sous « Non lus », le message disparaîtrait pendant sa lecture.
+        markShown([messageId], { seen: true });
+        void refreshCounts();
+      },
+      () => undefined,
+    );
   });
   const unread = message?.seen === false;
   useEffect(() => {
     if (unread) markRead();
   }, [unread]);
 
-  /** Action qui fait quitter le message : retour au dossier, annoncé. */
-  const leave = async (action: () => Promise<void>, announcement: string) => {
-    setError(null);
-    setConfirming(false);
-    setBusy(true);
-    try {
-      await action();
-      void refresh();
-      announce(announcement);
-      leaveNotice(announcement);
-      await navigate({ to: '/mail/$mailboxId', params: { mailboxId } });
-    } catch (caught) {
-      setError(caught);
-      setBusy(false);
-    }
-  };
-  const moveTo = (target: NonNullable<typeof box>) =>
-    leave(
-      () => api.updateMessage(messageId, { mailboxId: target.id }),
-      t('mail.announce.moved', { name: mailboxName(t, target) }),
-    );
-  const inTrash = actual?.role === 'trash';
-  const remove = () =>
-    leave(
-      () => api.deleteMessage(messageId, { permanent: inTrash }),
-      t(inTrash ? 'mail.announce.deletedForever' : 'mail.announce.deleted'),
-    );
+  const tell = useEffectEvent((read: MailMessage) => {
+    onRead(read);
+  });
+  useEffect(() => {
+    if (message !== undefined) tell(message);
+  }, [message]);
 
-  const spamTarget = withRole(actual?.role === 'junk' ? 'inbox' : 'junk');
-  const subject =
-    message === undefined || message.subject === '' ? t('mail.list.noSubject') : message.subject;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const loaded = message !== undefined;
+  useEffect(() => {
+    if (loaded && !isWriting()) heading.current?.focus();
+  }, [loaded]);
+
+  const act = (id: string) => () => {
+    if (message !== undefined && !busy) onAction(id, [message]);
+  };
+  const iconButton = (
+    id: string,
+    icon: IconName,
+    label: string,
+    props: ComponentProps<'button'> = {},
+  ) => (
+    <button
+      type="button"
+      title={label}
+      aria-disabled={busy ? true : undefined}
+      className={ICON_BUTTON}
+      onClick={act(id)}
+      {...props}
+    >
+      <Icon name={icon} filled={props['aria-pressed'] === true} />
+      <VisuallyHidden>{label}</VisuallyHidden>
+    </button>
+  );
+  const replyAll = (className: string) => (
+    <Link
+      to="/mail/compose"
+      search={{ reply: messageId, all: true }}
+      className={className}
+      {...hint('replyAll', t('mail.actions.replyAll'))}
+    >
+      {t('mail.actions.replyAll')}
+    </Link>
+  );
 
   return (
-    <MailLayout user={user} title={message === undefined ? boxName : subject} current={mailboxId}>
+    <div className="flex min-w-0 flex-col gap-4">
       <Link
         to="/mail/$mailboxId"
-        params={{ mailboxId }}
-        className="self-start text-accent underline"
+        params={{ mailboxId: folder }}
+        state={{ mailView: view }}
+        className="inline-flex min-h-11 items-center gap-2 self-start text-accent underline lg:min-h-6 lg:self-end lg:text-sm"
+        onClick={(e) => {
+          if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+          e.preventDefault();
+          onClose();
+        }}
       >
-        {t('mail.message.back', { name: boxName })}
+        {folder === SEARCH
+          ? t('mail.message.backToResults')
+          : t('mail.message.back', { name: folderName })}
       </Link>
       {query.isPending && <Loading queries={[query]} />}
       {query.isError && <Alert tone="error">{problemMessage(t, query.error)}</Alert>}
-      {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
       {message !== undefined && (
         <>
-          <PageHeading>
-            <bdi>{subject}</bdi>
-          </PageHeading>
-          <div role="group" aria-label={t('mail.message.actions')} className="flex flex-wrap gap-2">
+          <h1
+            ref={heading}
+            tabIndex={-1}
+            className="min-w-0 text-xl font-semibold outline-none [overflow-wrap:anywhere]"
+          >
+            <bdi>{message.subject === '' ? t('mail.list.noSubject') : message.subject}</bdi>
+          </h1>
+          <div
+            role="group"
+            aria-label={t('mail.message.actions')}
+            className="@container flex flex-wrap gap-2"
+          >
             {message.draft ? (
               <Button asChild>
                 <Link to="/mail/compose" search={{ draft: messageId }}>
@@ -217,78 +272,89 @@ export function MessageView({
             ) : (
               <>
                 <Button asChild>
-                  <Link to="/mail/compose" search={{ reply: messageId }}>
+                  <Link
+                    to="/mail/compose"
+                    search={{ reply: messageId }}
+                    {...hint('reply', t('mail.actions.reply'))}
+                  >
+                    <Icon name="reply" size={18} />
                     {t('mail.actions.reply')}
                   </Link>
                 </Button>
-                <Button asChild variant="secondary" className="max-sm:hidden">
-                  <Link to="/mail/compose" search={{ reply: messageId, all: true }}>
-                    {t('mail.actions.replyAll')}
-                  </Link>
+                <Button asChild variant="secondary" className="max-sm:hidden lg:max-2xl:hidden">
+                  {replyAll('')}
                 </Button>
-                <Button asChild variant="secondary" className="max-sm:hidden">
-                  <Link to="/mail/compose" search={{ forward: messageId }}>
+                <Button asChild variant="secondary" className="max-sm:hidden lg:max-2xl:hidden">
+                  <Link
+                    to="/mail/compose"
+                    search={{ forward: messageId }}
+                    {...hint('forward', t('mail.actions.forward'))}
+                  >
                     {t('mail.actions.forward')}
                   </Link>
                 </Button>
               </>
             )}
+            {actual?.role !== 'archive' &&
+              !message.draft &&
+              iconButton(
+                'archive',
+                'archive',
+                t('mail.actions.archive'),
+                hint('archive', t('mail.actions.archive')),
+              )}
+            {iconButton(
+              'delete',
+              'trash',
+              t(inTrash ? 'mail.actions.deleteForever' : 'mail.actions.delete'),
+            )}
             <Menu>
-              <MenuTrigger disabled={busy} className="border border-border bg-surface px-4">
-                {t('mail.actions.move')}
+              <MenuTrigger title={t('mail.actions.move')} className={cx(ICON_BUTTON, 'px-0')}>
+                <Icon name="move" />
+                <VisuallyHidden>{t('mail.actions.move')}</VisuallyHidden>
               </MenuTrigger>
               <MenuContent align="start">
                 <MenuLabel>{t('mail.actions.moveTo')}</MenuLabel>
-                {boxes.data
-                  ?.filter((b) => b.id !== actual?.id && b.role !== 'drafts')
+                {boxes
+                  .filter((b) => b.id !== actual?.id && b.role !== 'drafts')
                   .map((b) => (
-                    <MenuItem key={b.id} onSelect={() => void moveTo(b)}>
+                    <MenuItem
+                      key={b.id}
+                      onSelect={() => {
+                        onMove(message, b);
+                      }}
+                    >
                       {mailboxName(t, b)}
                     </MenuItem>
                   ))}
               </MenuContent>
             </Menu>
-            <Button
-              variant="secondary"
-              disabled={busy}
-              onClick={() => {
-                if (inTrash) setConfirming(true);
-                else void remove();
-              }}
-            >
-              {t(inTrash ? 'mail.actions.deleteForever' : 'mail.actions.delete')}
-            </Button>
+            {iconButton('follow', 'star', t('mail.actions.follow'), {
+              'aria-pressed': message.flagged,
+              ...hint('follow', t('mail.actions.follow')),
+              className: cx(ICON_BUTTON, message.flagged && 'text-star'),
+            })}
             <Menu>
-              <MenuTrigger disabled={busy} className="border border-border bg-surface px-4">
-                {t('mail.actions.more')}
+              <MenuTrigger title={t('mail.actions.more')} className={cx(ICON_BUTTON, 'px-0')}>
+                <Icon name="more" />
+                <VisuallyHidden>{t('mail.actions.more')}</VisuallyHidden>
               </MenuTrigger>
               <MenuContent align="start">
                 {!message.draft && (
                   <>
-                    <MenuItem asChild className="sm:hidden">
-                      <Link to="/mail/compose" search={{ reply: messageId, all: true }}>
-                        {t('mail.actions.replyAll')}
-                      </Link>
+                    <MenuItem asChild className="sm:max-lg:hidden 2xl:hidden">
+                      {replyAll('')}
                     </MenuItem>
-                    <MenuItem asChild className="sm:hidden">
+                    <MenuItem asChild className="sm:max-lg:hidden 2xl:hidden">
                       <Link to="/mail/compose" search={{ forward: messageId }}>
                         {t('mail.actions.forward')}
                       </Link>
                     </MenuItem>
                   </>
                 )}
-                <MenuItem
-                  onSelect={() =>
-                    void leave(
-                      () => api.updateMessage(messageId, { seen: false }),
-                      t('mail.announce.unread'),
-                    )
-                  }
-                >
-                  {t('mail.actions.unread')}
-                </MenuItem>
-                {spamTarget !== undefined && !message.draft && (
-                  <MenuItem onSelect={() => void moveTo(spamTarget)}>
+                <MenuItem onSelect={act('unread')}>{t('mail.actions.unread')}</MenuItem>
+                {!message.draft && (
+                  <MenuItem onSelect={act(actual?.role === 'junk' ? 'notJunk' : 'junk')}>
                     {t(actual?.role === 'junk' ? 'mail.actions.notJunk' : 'mail.actions.junk')}
                   </MenuItem>
                 )}
@@ -303,21 +369,10 @@ export function MessageView({
             </Alert>
           )}
           <Headers message={message} />
-          <Attachments message={message} onError={setError} />
-          <Body message={message} onError={setError} />
+          <Attachments message={message} onError={onError} />
+          <Body message={message} onError={onError} />
         </>
       )}
-      {confirming && (
-        <ConfirmDialog
-          title={t('mail.actions.confirmDelete')}
-          text={t('mail.actions.confirmDeleteText')}
-          action={t('mail.actions.deleteForever')}
-          onConfirm={() => void remove()}
-          onClose={() => {
-            setConfirming(false);
-          }}
-        />
-      )}
-    </MailLayout>
+    </div>
   );
 }

@@ -1154,7 +1154,7 @@ describe('review round 1', () => {
     await show(user, 'v.png');
     await user.click(button(fr.drive.download));
     const confirm = screen.getByRole('dialog', { name: fr.drive.scan.warnDialog.title });
-    fireEvent.keyDown(within(confirm).getByRole('button', { name: fr.drive.dialog.cancel }), {
+    fireEvent.keyDown(within(confirm).getByRole('button', { name: fr.common.dialog.cancel }), {
       key: 'ArrowRight',
     });
     expect(screen.getByRole('dialog', { name: 'v.png' })).toBeTruthy();
