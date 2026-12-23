@@ -224,7 +224,7 @@ La répétition de la CI (résumé de la tâche `restore`) liste aussi `clamd` e
 
 **`NEWGATE_SCAN_TEST_SIGNATURES=1` désactive les contrôles de noms et d'âge des signatures** : `scan-host.sh` la lit (`deploy.sh` l'appelle et la lui transmet). Réservée à la répétition de restauration : ne jamais la poser sur une instance (ni dans l'environnement du service, ni dans un `.env`).
 
-**Changement d'un fichier de configuration** (`clamd.conf`, `canary.sh`, `freshclam.conf`, et avec le mail `unbound.conf`, `wal-archive.sh`, la configuration de Stalwart) : `deploy.sh` recrée le service qui le monte, grâce à l'étiquette `newgate.config-sha256` du rendu. Le royaume Keycloak fait exception : il n'est lu qu'à sa première importation.
+**Changement d'un fichier de configuration** (`clamd.conf`, `canary.sh`, `freshclam.conf`, la configuration de Stalwart, et avec le mail `unbound.conf` et `wal-archive.sh`) : `deploy.sh` recrée le service qui le monte, grâce à l'étiquette `newgate.config-sha256` du rendu. Le royaume Keycloak fait exception : il n'est lu qu'à sa première importation.
 
 ### Sonde « push » à créer dans Uptime Kuma
 
@@ -346,6 +346,6 @@ Sans mail, on peut aussi couper les seuls aperçus sans changer de version : ret
 
 README de la stack : nouveau rendu pour le nouveau commit, sauvegarde juste avant, `sudo ./deploy.sh`. Les migrations ne reviennent pas en arrière : après une migration, le retour arrière passe par la restauration.
 
-**Première mise à jour avec les étiquettes `newgate.config-sha256`** (arrivées avec la visionneuse) : `deploy.sh` recrée une fois `clamd` et `freshclam`, et avec le mail Stalwart, `unbound` et **Postgres** (coupure de quelques dizaines de secondes de toute l'application).
+**Première mise à jour avec les étiquettes `newgate.config-sha256`** (arrivées avec la visionneuse) : `deploy.sh` recrée une fois `clamd`, `freshclam` et Stalwart, et avec le mail `unbound` et **Postgres** (coupure de quelques dizaines de secondes de toute l'application).
 
 **Première mise à jour après la phase 2.3** : les journaux Docker de chaque service sont désormais bornés (`json-file`, 3 fichiers de 10 Mo). Ce changement touche tous les services : le premier `deploy.sh` après cette version **recrée tous les conteneurs**, Postgres, Keycloak et Stalwart compris, et non les seuls dont l'image change. Coupure de quelques minutes à prévoir, documents fermés avant (section 7) ; les anciens journaux des conteneurs disparaissent avec eux.
