@@ -144,6 +144,8 @@ const REGISTRY_CONTAINER = 'newgate-rehearsal-registry';
  * ses jetons par mot de passe demanderaient un code. Alice et Bob gardent les jetons par mot de passe.
  */
 const DAV_USER = 'carol';
+/** Adresse que carol a créée dans l'appli (D-105), absente d'`instance.yaml`. */
+const CREATED_ADDRESS = `atelier@${MAIL_DOMAIN}`;
 const ORGS: Record<Owner, { alias: string; name: string }> = {
   alice: { alias: 'alpha', name: 'Alpha' },
   bob: { alias: 'beta', name: 'Beta' },
@@ -969,12 +971,30 @@ async function checkAutoconfig(): Promise<void> {
   }
 }
 
+/** L'adresse créée dans l'appli ouvre la boîte en IMAP : Stalwart l'a, sans que `core` l'ait reposée. */
+async function checkCreatedAddress(carol: Credentials): Promise<void> {
+  try {
+    await readMailbox({ ...carol, username: CREATED_ADDRESS });
+  } catch (error) {
+    throw new RehearsalError(
+      `adresse créée dans l’appli perdue au déploiement : ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
 /**
  * Le compte de carol existe : un second déploiement lui donne son adresse lisible (README), et les
  * enregistrements DNS ont alors leurs clés DKIM. Puis un mot de passe d'application « Mail ».
  */
 async function openMail(ctx: Context, token: string): Promise<Credentials> {
   step('adresse de carol (second deploy.sh), mot de passe d’application « Mail »');
+  const { username } = (await api(token, 'GET', '/app-passwords/dav-settings')) as {
+    username: string;
+  };
+  // Une adresse créée dans l'appli (D-105), en base seulement : deploy.sh doit la poser lui aussi.
+  newgateSql(`insert into mail.addresses (tenant_id, id, user_id, address, state)
+    select tenant_id, gen_random_uuid(), user_id, '${CREATED_ADDRESS}', 'active'
+    from mail.accounts where account_name = '${username}'`);
   deploy(ctx);
   const records = readFileSync(join(ctx.stack, 'dns-records.txt'), 'utf8');
   for (const expected of [
@@ -992,7 +1012,9 @@ async function openMail(ctx: Context, token: string): Promise<Credentials> {
     label: 'répétition, mail',
     profile: 'mail',
   })) as { secret: string };
-  return { username: `carol@${MAIL_DOMAIN}`, secret: created.secret };
+  const carol = { username: `carol@${MAIL_DOMAIN}`, secret: created.secret };
+  await checkCreatedAddress(carol);
+  return carol;
 }
 
 /** Conversation SMTP depuis un conteneur d'une autre stack, à une adresse connue. */
@@ -2231,6 +2253,7 @@ async function checkMailbox(
   expected: readonly string[],
   records: string,
 ): Promise<void> {
+  await checkCreatedAddress(carol);
   const now = mailboxLines(await readMailbox(carol));
   if (fingerprint(now) !== fingerprint(expected)) {
     throw new RehearsalError(
@@ -2242,7 +2265,7 @@ async function checkMailbox(
     throw new RehearsalError(`enregistrements DNS différents :\n${dnsRecords(ctx)}`);
   }
   ctx.summary.push(
-    `- boîte de carol identique (${String(now.length)} messages : dossiers, drapeaux, contenus), mot de passe « Mail » et clés DKIM conservés`,
+    `- boîte de carol identique (${String(now.length)} messages : dossiers, drapeaux, contenus), mot de passe « Mail », adresse créée dans l’appli et clés DKIM conservés`,
   );
 }
 
