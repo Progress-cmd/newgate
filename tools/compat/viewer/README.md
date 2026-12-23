@@ -25,6 +25,9 @@ pnpm exec tsx tools/compat/viewer/build.ts /un/dossier/vide
 | `jbig2-region-menteuse.pdf` | région de 12 000 × 12 000 annoncée 64 × 64 | idem |
 | `jpeg2000-quatre-images.pdf` | quatre images de 37,7 Mpx | affichées ; Firefox et mobile gèlent quelques dizaines de secondes (AV87) |
 | `livre-jpeg2000-300ppp.pdf` | six pages numérisées à 300 ppp en JPEG 2000 | toutes lisibles |
+| `jbig2-longueur-inconnue.pdf` | segment JBIG2 de longueur inconnue | image non affichée, message |
+| `image-abimee.pdf` | image JPEG faite d'octets quelconques | idem |
+| `masque-flate-demesure.pdf` | image de 64 × 64 sous un masque Flate de 20 000 × 20 000 | **limite connue** : le masque est décodé, l'appli peut geler (AV87) |
 | `numerisation-a4-600ppp.pdf` | page A4 à 600 ppp, 1 bit (34,8 Mpx) | affichée |
 | `image.jp2` | JPEG 2000 | aperçu refusé (format), téléchargement proposé |
 | `image.avif` | AVIF | affiché, ou échec annoncé et téléchargement proposé |

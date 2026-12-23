@@ -52,7 +52,7 @@ Noter pour chaque colonne la version du navigateur et du système, et la date.
 ## Limites connues
 
 - L'antivirus ne calcule pas l'empreinte visuelle des images (`ScanImageFuzzyHash no`) : les signatures officielles fondées sur elle (logos d'hameçonnage) ne s'appliquent pas. La calculer décode l'image, et un fichier de quelques dizaines de Kio suffisait à faire tuer `clamd` faute de mémoire.
-- **Images trop grandes** (AV87) : au-delà de 40 millions de pixels, une image d'un PDF n'est pas affichée, et la page le dit. pdf.js compare ce plafond au dictionnaire du PDF ; pour JPEG 2000 et JBIG2, la taille réelle du flux est aussi contrôlée avant le décodage (y compris les masques). Un flux JPEG 2000 ou JBIG2 que ce contrôle ne sait pas lire n'est pas affiché, sans message (JBIG2 à longueur de segment inconnue compris).
+- **Images non affichées** (AV87) : au-delà de 40 millions de pixels, une image d'un PDF n'est pas affichée. Comme pour une image abîmée ou un flux que le contrôle ne sait pas lire, la page le dit (un avis par document) et le fichier reste téléchargeable. pdf.js compare ce plafond au dictionnaire du PDF ; pour JPEG 2000 et JBIG2, la taille réelle du flux est aussi contrôlée avant le décodage (y compris les masques). Un flux JPEG 2000 ou JBIG2 que ce contrôle ne sait pas lire n'est pas décodé (JBIG2 à longueur de segment inconnue compris). Un flux Flate corrompu peut en revanche donner une image vide sans avis.
 - **Restent ouverts** (AV87) : sur Firefox et en émulation mobile de Chromium, le décodage d'images sous le plafond gèle l'appli (« Fermer » compris) jusqu'à la dernière image. Relevé sur un poste de bureau, sans bridage, pour des images JPEG 2000 :
 
   | Une page | Firefox | `mobile-chrome-viewer` |
@@ -61,6 +61,8 @@ Noter pour chaque colonne la version du navigateur et du système, et la date.
   | 4 images de 39,7 Mpx, contenu bruité | 37,2 s | 21,7 s |
   | 4 images de 37,7 Mpx, unies | 29,5 s | 20,0 s |
 
-  pdf.js lance les décodages d'une page à la suite et le décodeur est synchrone : rien ne rend la main entre deux images sans le modifier. Le nombre d'images n'est pas borné. Les images JPEG (`/DCTDecode`) passent aussi le plafond quand le dictionnaire ment (20 000 × 20 000 annoncé 64 × 64 : gel de 0,7 s sur Firefox, 11,8 s sur `mobile-chrome-viewer`). Les dictionnaires de symboles et de motifs JBIG2 ne sont pas contrôlés. Ni Safari ni un appareil réel n'ont été mesurés.
+  pdf.js lance les décodages d'une page à la suite et le décodeur est synchrone : rien ne rend la main entre deux images sans le modifier. Le nombre d'images n'est pas borné. Les images JPEG (`/DCTDecode`) passent aussi le plafond quand le dictionnaire ment (20 000 × 20 000 annoncé 64 × 64 : gel de 0,7 s sur Firefox, 11,8 s sur `mobile-chrome-viewer`). La taille des symboles JBIG2 n'est pas contrôlée (celle des motifs est bornée par le décodeur). Ni Safari ni un appareil réel n'ont été mesurés.
+- **Masques Flate démesurés** (AV87) : ni pdf.js ni NewGate ne bornent un masque (`/SMask`) en Flate. Une image de 64 × 64 sous un masque de 20 000 × 20 000 sur 8 bits (quelques centaines de Kio) s'affiche après un gel de l'appli de 8,0 s sur Firefox et 13,8 s en `mobile-chrome-viewer` (poste de bureau, sans bridage).
+- **Grands plans** : un plan A1 ou A0 numérisé à 300 ppp en une seule image (environ 70 et 139 millions de pixels) dépasse le plafond et ne s'affiche pas ; la page le dit et propose de télécharger le fichier.
 - Une image n'a pas de description : son texte de remplacement est générique. Un PDF scanné ou non balisé reste illisible au lecteur d'écran (drive-visionneuse.md, § 11).
 - Au bout de 10 min ou de 512 demandes, l'aperçu est rouvert à la page 1, et le mot de passe redemandé.
