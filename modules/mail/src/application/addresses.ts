@@ -58,19 +58,44 @@ export function createAddresses(deps: {
   const rowsOf = ({ tenantId, userId }: Owner) =>
     db.withTenant(tenantId, (tx) => table.listAddresses(tx, userId));
 
-  async function sync(owner: Owner): Promise<void> {
+  /** Rend les adresses réservées que Stalwart refuse (tenues par un autre compte) : elles sont libérées. */
+  async function sync(owner: Owner): Promise<ReadonlySet<string>> {
+    const refused = new Set<string>();
     const rows = (await rowsOf(owner)).filter(known);
-    if (rows.length === 0) return;
-    const live = rows.filter((row) => row.state !== 'retired').map((row) => row.address);
-    await directory.change(owner.userId, domains, (current) => [
-      ...current.filter((address) => !rows.some((row) => row.address === address)),
-      ...live,
-    ]);
+    if (rows.length === 0) return refused;
+    const active = rows.filter((row) => row.state === 'active').map((row) => row.address);
+    const pending = rows.filter((row) => row.state === 'pending');
+    const place = (addresses: readonly string[]) =>
+      directory.change(owner.userId, domains, (current) => [
+        ...current.filter((address) => !rows.some((row) => row.address === address)),
+        ...active,
+        ...addresses,
+      ]);
+    try {
+      await place(pending.map((row) => row.address));
+    } catch (error) {
+      if (!(error instanceof AddressUnavailableError) || pending.length === 0) throw error;
+      // Une par une : une adresse refusée ne doit pas empêcher les autres.
+      const accepted: string[] = [];
+      for (const { address } of pending) {
+        try {
+          await place([...accepted, address]);
+          accepted.push(address);
+        } catch (reason) {
+          if (!(reason instanceof AddressUnavailableError)) throw reason;
+          refused.add(address);
+        }
+      }
+      // Un refus n'écrit rien : poser ce qui est accepté, retraits compris.
+      await place(accepted);
+    }
     await db.withTenant(owner.tenantId, async (tx) => {
-      for (const row of rows.filter(({ state }) => state === 'pending')) {
-        await table.setAddressState(tx, row.id, 'active');
+      for (const { id, address } of pending) {
+        if (refused.has(address)) await table.deletePending(tx, id);
+        else await table.activatePending(tx, id);
       }
     });
+    return refused;
   }
 
   const unavailable = (error: unknown) =>
@@ -119,43 +144,30 @@ export function createAddresses(deps: {
     /** Crée une adresse, ou reprend une adresse que l'utilisateur avait retirée. */
     async create(owner: Owner, raw: string, max: number): Promise<MailAddress> {
       if (!open.has(owner.tenantId.toLowerCase())) throw new AddressesClosedError();
-      const address = newAddress(raw, domains);
-      if (managed.has(address)) throw new AddressUnavailableError();
+      const { address, reserved } = newAddress(raw, domains);
       return queue.run(owner.userId, async () => {
-        const { row, before } = await db.withTenant(owner.tenantId, async (tx) => {
+        const row = await db.withTenant(owner.tenantId, async (tx) => {
           await table.lockAccount(tx, owner.userId);
           const rows = await table.listAddresses(tx, owner.userId);
           const mine = rows.find((candidate) => candidate.address === address);
-          if (mine !== undefined && mine.state !== 'retired') {
-            return { row: mine, before: mine.state };
-          }
+          if (mine !== undefined && mine.state !== 'retired') return mine;
+          // Avant tout refus : à la limite, la réponse ne dit rien de l'adresse demandée.
           if (rows.filter(({ state }) => state !== 'retired').length >= max) {
             throw new AddressLimitError();
           }
+          if (reserved || managed.has(address)) throw new AddressUnavailableError();
           if (mine !== undefined) {
             await table.setAddressState(tx, mine.id, 'pending');
-            return { row: mine, before: mine.state };
+            return mine;
           }
           if (rows.length >= max * KEPT_PER_ALLOWED) throw new AddressLimitError();
           const id = newId();
           if (!(await table.insertAddress(tx, { ...owner, id, address }))) {
             throw new AddressUnavailableError();
           }
-          return { row: { id }, before: null };
+          return { id };
         });
-        try {
-          await sync(owner);
-        } catch (error) {
-          if (error instanceof AddressUnavailableError) {
-            // Prise dans Stalwart sans être en base : la réservation ne vaut rien.
-            await db.withTenant(owner.tenantId, (tx) =>
-              before === null
-                ? table.deleteAddress(tx, row.id)
-                : table.setAddressState(tx, row.id, before),
-            );
-          }
-          throw error;
-        }
+        if ((await sync(owner)).has(address)) throw new AddressUnavailableError();
         return { id: row.id, address, state: 'active' };
       });
     },
@@ -166,8 +178,8 @@ export function createAddresses(deps: {
         const row = (await rowsOf(owner)).find((candidate) => candidate.id === id);
         if (row === undefined || managed.has(row.address)) throw new NotFoundError();
         if (row.state !== 'retired') {
-          const others = (await deps.inPlace(owner)).filter((address) => address !== row.address);
-          if (others.length === 0) throw new LastAddressError();
+          const placed = await deps.inPlace(owner);
+          if (placed.length === 1 && placed[0] === row.address) throw new LastAddressError();
           await db.withTenant(owner.tenantId, (tx) => table.setAddressState(tx, row.id, 'retired'));
         }
         await sync(owner);

@@ -141,7 +141,7 @@ describe('adresses lisibles', () => {
   });
 
   it('keeps an address created in the app from one deployment to the next (D-105)', async () => {
-    const created = { address: 'boutique@nouveau.test', userId: BOB, ...LIMITS };
+    const created = { address: 'boutique@nouveau.test', userId: BOB, live: true, ...LIMITS };
     // Deux déploiements : le premier la pose, le second vide puis repose chaque liste.
     for (let deployment = 0; deployment < 2; deployment++) {
       await apply(input(), [created]);

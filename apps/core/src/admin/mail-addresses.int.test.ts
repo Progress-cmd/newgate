@@ -145,8 +145,13 @@ describe('admin mail-addresses', () => {
     const kept = await run({});
     expect(kept.code, kept.err).toBe(0);
     expect(kept.out).toContain('"name":"boutique"');
-    expect(kept.out).toContain('"name":"en-cours"');
-    expect(kept.out).not.toContain('ancienne');
+    expect(kept.out).not.toMatch(/ancienne|en-cours/);
+    // L'adresse qu'instance.yaml donnait à Alice (essai précédent) lui reste réservée.
+    const { rows } = await mdb.env.superuser.query(
+      'select user_id, state from mail.addresses where address = $1',
+      ['alice@example.org'],
+    );
+    expect(rows).toEqual([{ user_id: aliceId, state: 'retired' }]);
     // Donnée à quelqu'un d'autre dans instance.yaml : arrêt, rien n'est écrit.
     const clash = await run({ bob: ['boutique@example.org'] });
     expect(clash.code).toBe(1);

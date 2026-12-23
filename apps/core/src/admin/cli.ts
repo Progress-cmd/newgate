@@ -19,6 +19,7 @@ import {
   loadMailConfig,
   mailAccountStatus,
   NotFoundError,
+  reserveManagedAddresses,
 } from '@newgate/module-mail';
 import { createTenancyModule, PLAN_IDS, type PlanId } from '@newgate/module-tenancy';
 import {
@@ -391,6 +392,14 @@ const commands: Record<
         listCreatedAddresses: (tenantId) => listCreatedAddresses(mailDb, parseTenantId(tenantId)),
       });
       const { ndjson, missing, skipped } = aliasPlan(input, users, created);
+      const holders = Object.entries(input.addresses).flatMap(([username, addresses]) => {
+        const user = users.get(username);
+        if (user?.tenantId === undefined) return [];
+        const { userId } = user;
+        const tenantId = parseTenantId(user.tenantId);
+        return addresses.map((address) => ({ tenantId, userId, address: address.toLowerCase() }));
+      });
+      await reserveManagedAddresses(mailDb, await listTenants(backup), holders);
       io.out(ndjson.trimEnd());
       for (const username of missing) {
         io.err(

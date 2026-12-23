@@ -340,9 +340,11 @@ Sans mail, on peut aussi couper les seuls aperçus sans changer de version : ret
 - Fermé par défaut. Pour l'ouvrir aux membres d'un tenant, ajouter son identifiant à `mail.openTo` d'`instance.yaml`, refaire le rendu, puis `sudo ./deploy.sh`. `admin create-tenant`, relancé avec les mêmes options, affiche cet identifiant. N'ouvrir qu'à des personnes de confiance : elles choisissent librement un nom sur le domaine, hors noms réservés (`postmaster`, `abuse`, `admin`…).
 - 10 adresses par personne (`mailMaxAddresses`). Elles valent tout de suite, sans déploiement ; `deploy.sh` les garde, avec celles d'`instance.yaml`.
 - Celles d'`instance.yaml` ne se retirent pas dans l'appli.
-- Si `instance.yaml` donne à quelqu'un une adresse déjà créée par une autre personne, `deploy.sh` s'arrête avant de toucher au mail et nomme l'adresse. La retirer d'`instance.yaml`, ou demander à la personne de la retirer dans l'appli.
+- Si `instance.yaml` donne à quelqu'un une adresse déjà créée par une autre personne, `deploy.sh` s'arrête avant de toucher au mail et nomme l'adresse. La retirer d'`instance.yaml`, ou demander à la personne de la retirer dans l'appli. Si c'est sa seule adresse, lui en donner d'abord une autre ; si son compte est suspendu, le rétablir d'abord.
 - Refermer (`openTo` vide) empêche d'en créer ; les adresses existantes restent.
-- Une adresse retirée ne reçoit plus, mais reste réservée à son ancien propriétaire. L'attribuer à quelqu'un d'autre passe par `instance.yaml`.
+- Une adresse retirée ne reçoit plus, mais reste réservée à son ancien propriétaire. L'attribuer à quelqu'un d'autre passe par `instance.yaml`. Il en va de même d'une adresse enlevée d'`instance.yaml` : elle reste à son dernier titulaire.
+- Un téléphone ou un logiciel de mail réglé avec une adresse comme identifiant cesse de se connecter quand elle est retirée : y mettre une autre adresse.
+- `deploy.sh` arrête `core` le temps de lire les adresses et d'appliquer le plan : l'appli est coupée quelques instants.
 
 ## Envoi de mail : plafonds et suspension (D-78)
 

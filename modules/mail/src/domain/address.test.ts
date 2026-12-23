@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { newAddress, RESERVED_NAMES } from './address.ts';
-import { AddressUnavailableError } from './errors.ts';
 
 const domains = ['example.org', 'ancien.example.org'];
 
@@ -11,7 +10,7 @@ describe('newAddress (D-105)', () => {
     ['a@ancien.example.org', 'a@ancien.example.org'],
     [`${'a'.repeat(64)}@example.org`, `${'a'.repeat(64)}@example.org`],
   ])('accepts %j', (raw, expected) => {
-    expect(newAddress(raw, domains)).toBe(expected);
+    expect(newAddress(raw, domains)).toEqual({ address: expected, reserved: false });
   });
 
   it.each([
@@ -35,12 +34,9 @@ describe('newAddress (D-105)', () => {
     expect(() => newAddress(raw, domains)).toThrow();
   });
 
-  it.each([...RESERVED_NAMES, 'Postmaster', 'ABUSE'])(
-    'answers « unavailable » for the reserved name %s, as for a taken address',
-    (name) => {
-      expect(() => newAddress(`${name}@example.org`, domains)).toThrow(AddressUnavailableError);
-    },
-  );
+  it.each([...RESERVED_NAMES, 'Postmaster', 'ABUSE'])('marks %s as reserved', (name) => {
+    expect(newAddress(`${name}@example.org`, domains).reserved).toBe(true);
+  });
 
   it('reserves every name a certificate authority may write to (CA/B Forum)', () => {
     for (const name of ['admin', 'administrator', 'webmaster', 'hostmaster', 'postmaster']) {

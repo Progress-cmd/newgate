@@ -142,7 +142,11 @@ describe('aliasPlan, addresses created in the app (D-105)', () => {
     ['alice', user(ALICE)],
     ['bob', user(BOB)],
   ]);
-  const created = (userId: string, address: string) => ({ ...user(userId), address });
+  const created = (userId: string, address: string, live = true) => ({
+    ...user(userId),
+    address,
+    live,
+  });
   const namesOf = (ndjson: string) =>
     Object.fromEntries(
       accountsSet(ops(ndjson)).map((op) => [
@@ -183,6 +187,18 @@ describe('aliasPlan, addresses created in the app (D-105)', () => {
     const { ndjson, skipped } = aliasPlan(input, users, [created(ALICE, 'alice@parti.example')]);
     expect(skipped).toEqual(['alice@parti.example']);
     expect(namesOf(ndjson)[ALICE]).toEqual(['alice', 'contact']);
+  });
+
+  it('empties the account of someone who has no address left, without a conflict', () => {
+    const DORA = '0190c3d2-0000-7000-8000-00000000d0a0';
+    const { ndjson } = aliasPlan(input, users, [
+      created(DORA, 'contact@example.org', false),
+      created(DORA, 'dora@parti.example'),
+    ]);
+    const mine = ops(ndjson).filter(
+      (op) => op.object === 'Account' && JSON.stringify(op).includes(DORA),
+    );
+    expect(mine.map(aliasesOf)).toEqual([{}, {}]);
   });
 });
 
@@ -280,13 +296,13 @@ describe('listCreatedMailAddresses', () => {
       listCreatedAddresses: (tenantId) =>
         Promise.resolve([
           tenantId === TENANT
-            ? { userId: ALICE, address: 'a@example.org', suspended: false }
-            : { userId: BOB, address: 'b@example.org', suspended: true },
+            ? { userId: ALICE, address: 'a@example.org', live: true, suspended: false }
+            : { userId: BOB, address: 'b@example.org', live: false, suspended: true },
         ]),
     });
     expect(list).toEqual([
-      { userId: ALICE, address: 'a@example.org', sendPerDay: 50, maxMessageMb: 10 },
-      { userId: BOB, address: 'b@example.org', sendPerDay: 0, maxMessageMb: 10 },
+      { userId: ALICE, address: 'a@example.org', live: true, sendPerDay: 50, maxMessageMb: 10 },
+      { userId: BOB, address: 'b@example.org', live: false, sendPerDay: 0, maxMessageMb: 10 },
     ]);
   });
 });
@@ -321,7 +337,7 @@ describe('resolveMailUsers', () => {
       mailAccountStatus: (_tenant, userId) => Promise.resolve(userId === ALICE ? 'active' : null),
     });
     expect([...resolved]).toEqual([
-      ['alice', { userId: ALICE, sendPerDay: 1000, maxMessageMb: 25 }],
+      ['alice', { userId: ALICE, tenantId: TENANT, sendPerDay: 1000, maxMessageMb: 25 }],
       ['bob', null],
       ['carol', null],
       ['dave', null],

@@ -10,6 +10,7 @@ import {
   listCreatedAddresses,
   type MailContext,
   NotFoundError,
+  reserveManagedAddresses,
 } from '../src/index.ts';
 import { MANAGED_ADDRESS, type MailFixture, OPEN_TENANT, startMailFixture } from './support.ts';
 
@@ -106,6 +107,23 @@ describe('créer une adresse', () => {
     expect(rows).toEqual([]);
   });
 
+  it('says the same of any address once the limit is reached', async () => {
+    const alice = f.user(OPEN_TENANT);
+    await f.mail.createAddress(alice, fresh(), 1);
+    for (const address of [fresh(), 'postmaster@un.test', MANAGED_ADDRESS]) {
+      await expect(f.mail.createAddress(alice, address, 1)).rejects.toBeInstanceOf(
+        AddressLimitError,
+      );
+    }
+  });
+
+  it('serves many people at once through the single service account', async () => {
+    const people = Array.from({ length: 12 }, () => f.user(OPEN_TENANT));
+    await Promise.all(people.map((ctx) => f.mail.ensureAccount(ctx)));
+    const created = await Promise.all(people.map((ctx) => f.mail.createAddress(ctx, fresh(), MAX)));
+    expect(created.map(({ state }) => state)).toEqual(Array(12).fill('active'));
+  });
+
   it('stops at the entitlement, even with simultaneous requests', async () => {
     const alice = f.user(OPEN_TENANT);
     const results = await Promise.allSettled(
@@ -187,6 +205,46 @@ describe('reprise après une panne', () => {
   });
 });
 
+describe('adresse tenue par un autre compte dans Stalwart seulement', () => {
+  /** Une adresse que Bob a dans Stalwart, sans ligne en base. */
+  async function held() {
+    const bob = f.user(OPEN_TENANT);
+    const { id, address } = await f.mail.createAddress(bob, fresh(), MAX);
+    await sql('delete from mail.addresses where id = $1', [id]);
+    return address;
+  }
+  const reserve = (ctx: MailContext, address: string) =>
+    sql('insert into mail.addresses (tenant_id, id, user_id, address) values ($1, $2, $3, $4)', [
+      ctx.tenantId,
+      newId(),
+      ctx.userId,
+      address,
+    ]);
+
+  it('frees a reservation left by a timeout, and does not block the other addresses', async () => {
+    const alice = f.user(OPEN_TENANT);
+    await f.mail.ensureAccount(alice);
+    const [first, second] = [await held(), await held()];
+    await reserve(alice, first);
+    await expect(f.mail.createAddress(alice, first, MAX)).rejects.toBeInstanceOf(
+      AddressUnavailableError,
+    );
+    await reserve(alice, second);
+    const created = await f.mail.createAddress(alice, fresh(), MAX);
+    expect(created.state).toBe('active');
+    expect(await items(alice)).toEqual([created]);
+  });
+
+  it('lets a person retire a reservation that never reached Stalwart', async () => {
+    const alice = f.user(OPEN_TENANT);
+    await f.mail.ensureAccount(alice);
+    await reserve(alice, fresh());
+    const { rows } = await sql('select id from mail.addresses where user_id = $1', [alice.userId]);
+    await f.mail.retireAddress(alice, (rows[0] as { id: string }).id);
+    expect(await items(alice)).toMatchObject([{ state: 'retired' }]);
+  });
+});
+
 describe('compte suspendu et déploiement', () => {
   it('refuses everything to a suspended account', async () => {
     const alice = f.user(OPEN_TENANT);
@@ -198,7 +256,30 @@ describe('compte suspendu et déploiement', () => {
     );
   });
 
-  it('gives the deployment the live addresses of one tenant only', async () => {
+  it('keeps an address of instance.yaml for its last holder once it leaves the file', async () => {
+    const db = f.mdb.open('mail');
+    const alice = f.user(OPEN_TENANT);
+    const bob = f.user(OPEN_TENANT);
+    const carol = f.user(OPEN_TENANT);
+    for (const ctx of [alice, bob, carol]) await f.mail.ensureAccount(ctx);
+    const address = fresh();
+    const hold = ({ tenantId, userId }: MailContext) =>
+      reserveManagedAddresses(db, [OPEN_TENANT], [{ tenantId, userId, address }]);
+    await hold(alice);
+    await hold(bob);
+    await hold(bob);
+    for (const other of [alice, carol]) {
+      await expect(f.mail.createAddress(other, address, MAX)).rejects.toBeInstanceOf(
+        AddressUnavailableError,
+      );
+    }
+    expect(await f.mail.createAddress(bob, address, MAX)).toMatchObject({ state: 'active' });
+    // Une adresse vivante de la même personne n'est pas retirée au passage.
+    await hold(bob);
+    expect(await items(bob)).toMatchObject([{ address, state: 'active' }]);
+  });
+
+  it('gives the deployment the addresses of one tenant only, and says which to place', async () => {
     const db = f.mdb.open('mail');
     const alice = f.user(OPEN_TENANT);
     const kept = await f.mail.createAddress(alice, fresh(), MAX);
@@ -206,7 +287,8 @@ describe('compte suspendu et déploiement', () => {
     await f.mail.retireAddress(alice, gone.id ?? '');
     const rows = await listCreatedAddresses(db, OPEN_TENANT);
     expect(rows.filter(({ userId }) => userId === alice.userId)).toEqual([
-      { userId: alice.userId, address: kept.address, suspended: false },
+      { userId: alice.userId, address: kept.address, live: true, suspended: false },
+      { userId: alice.userId, address: gone.address, live: false, suspended: false },
     ]);
     expect(await listCreatedAddresses(db, f.user().tenantId)).toEqual([]);
   });

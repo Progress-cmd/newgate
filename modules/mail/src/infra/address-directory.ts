@@ -63,7 +63,11 @@ export function createAddressDirectory(deps: {
         [`x:${object}/query`, { filter: { name } }, `${id}q`],
         [
           `x:${object}/get`,
-          { '#ids': { resultOf: `${id}q`, name: `x:${object}/query`, path: '/ids' } },
+          {
+            '#ids': { resultOf: `${id}q`, name: `x:${object}/query`, path: '/ids' },
+            // Jamais le compte entier : ni droits, ni secrets.
+            properties: object === 'Account' ? ['name', 'aliases'] : ['name'],
+          },
           `${id}g`,
         ],
       ] satisfies [string, Record<string, unknown>, string][];

@@ -6,6 +6,7 @@ export type { MailAddress, MailAddresses } from './application/addresses.ts';
 export {
   createMailModule,
   listCreatedAddresses,
+  reserveManagedAddresses,
   mailAccountStatus,
   APP_PASSWORD_PROFILES,
   type AppPasswordProfile,

@@ -17,15 +17,22 @@ export async function listAddresses(tx: TenantDb, userId: string): Promise<Addre
   return rows;
 }
 
-/** Adresses à poser pour tout le tenant, avec le seul compte déjà ouvert dans Stalwart. */
-export async function listLiveAddresses(
-  tx: TenantDb,
-): Promise<{ userId: string; address: string; suspended: boolean }[]> {
-  const { rows } = await tx.execute<{ userId: string; address: string; suspended: boolean }>(sql`
-    select a.user_id as "userId", a.address, c.status <> 'active' as suspended
+export type KeptAddress = {
+  userId: string;
+  address: string;
+  /** Faux : retirée ou pas encore posée ; le déploiement ne la pose pas. */
+  live: boolean;
+  suspended: boolean;
+};
+
+/** Adresses de tout le tenant, retirées comprises, pour les comptes déjà ouverts dans Stalwart. */
+export async function listKeptAddresses(tx: TenantDb): Promise<KeptAddress[]> {
+  const { rows } = await tx.execute<KeptAddress>(sql`
+    select a.user_id as "userId", a.address, a.state = 'active' as live,
+      c.status <> 'active' as suspended
     from mail.addresses a
     join mail.accounts c on c.tenant_id = a.tenant_id and c.user_id = a.user_id
-    where a.state <> 'retired' and c.stalwart_account_id is not null
+    where c.stalwart_account_id is not null
     order by a.created_at, a.id`);
   return rows;
 }
@@ -55,6 +62,18 @@ export async function setAddressState(
   await tx.execute(sql`update mail.addresses set state = ${state} where id = ${id}`);
 }
 
-export async function deleteAddress(tx: TenantDb, id: string): Promise<void> {
-  await tx.execute(sql`delete from mail.addresses where id = ${id}`);
+/** Sans effet si l'état a changé entre-temps. */
+export async function activatePending(tx: TenantDb, id: string): Promise<void> {
+  await tx.execute(sql`
+    update mail.addresses set state = 'active' where id = ${id} and state = 'pending'`);
+}
+
+export async function deletePending(tx: TenantDb, id: string): Promise<void> {
+  await tx.execute(sql`delete from mail.addresses where id = ${id} and state = 'pending'`);
+}
+
+/** Retire la réservation de cette adresse à toute autre personne du tenant que `keptBy`. */
+export async function releaseAddress(tx: TenantDb, address: string, keptBy: string): Promise<void> {
+  await tx.execute(sql`
+    delete from mail.addresses where address = ${address} and user_id <> ${keptBy}`);
 }

@@ -39,6 +39,7 @@ const inputSchema = z
 /** Utilisateur dont le compte mail existe, avec ses plafonds d'envoi (D-78). */
 export interface MailUser {
   userId: string;
+  tenantId?: string;
   /** Destinataires par jour ; 0 : aucun envoi (compte suspendu, ou droit d'usage nul). */
   sendPerDay: number;
   maxMessageMb: number;
@@ -47,6 +48,8 @@ export interface MailUser {
 /** Adresse créée dans l'appli (D-105), avec les plafonds de la personne à qui elle est. */
 export interface CreatedMailAddress extends MailUser {
   address: string;
+  /** Faux : retirée ou pas encore posée. Son compte est quand même remis à jour. */
+  live: boolean;
 }
 
 /** Tables de Stalwart lues par infra/stalwart/plan.ndjson.tmpl : nom du compte → plafond. */
@@ -78,7 +81,8 @@ export function parseMailAddressesInput(raw: unknown): MailAddressesInput {
  * valeur distincte ; Stalwart compte par compte authentifié, quelle que soit l'adresse utilisée.
  * `users` donne, pour chaque nom d'utilisateur, son compte et ses plafonds, ou `null`.
  * `created` : les adresses créées dans l'appli (D-105), posées après celles d'instance.yaml ; sans
- * elles, chaque déploiement les effacerait. Celle d'un domaine retiré est sautée et signalée.
+ * elles, chaque déploiement les effacerait. Une adresse retirée, ou en attente (`core` la posera),
+ * ne l'est pas. Celle d'un domaine retiré est sautée et signalée.
  */
 export function aliasPlan(
   input: MailAddressesInput,
@@ -112,7 +116,10 @@ export function aliasPlan(
     }
     add(user, addresses);
   }
-  for (const { address, ...user } of created) {
+  for (const { address, live, ...user } of created) {
+    // Même sans adresse à poser, le compte est vidé de celles qu'il n'a plus.
+    add(user, []);
+    if (!live) continue;
     const username = declared.get(address);
     if (username !== undefined && users.get(username)?.userId !== user.userId) {
       throw new AdminError(
@@ -238,6 +245,7 @@ export async function resolveMailUsers(
     const entitlements = await directory.tenancy.getEntitlements(tenantId);
     resolved.set(username, {
       userId: found.id,
+      tenantId,
       sendPerDay: status === 'active' ? entitlements.mailSendPerDay : 0,
       maxMessageMb: entitlements.mailMaxMessageMb,
     });
@@ -251,17 +259,18 @@ export async function listCreatedMailAddresses(source: {
   tenancy: MailUserDirectory['tenancy'];
   listCreatedAddresses(
     tenantId: string,
-  ): Promise<{ userId: string; address: string; suspended: boolean }[]>;
+  ): Promise<{ userId: string; address: string; live: boolean; suspended: boolean }[]>;
 }): Promise<CreatedMailAddress[]> {
   const all: CreatedMailAddress[] = [];
   for (const tenantId of await source.listTenants()) {
     const rows = await source.listCreatedAddresses(tenantId);
     if (rows.length === 0) continue;
     const entitlements = await source.tenancy.getEntitlements(tenantId);
-    for (const { userId, address, suspended } of rows) {
+    for (const { userId, address, live, suspended } of rows) {
       all.push({
         userId,
         address,
+        live,
         sendPerDay: suspended ? 0 : entitlements.mailSendPerDay,
         maxMessageMb: entitlements.mailMaxMessageMb,
       });

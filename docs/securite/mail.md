@@ -75,7 +75,7 @@ Les adresses sont en place (PR B), fermées tant que `mail.openTo` est vide. Les
 | E | Un utilisateur se donne l'adresse d'un autre | Un compte ordinaire ne modifie aucun compte, même avec la portée `full` ; un alias pris est refusé | Faits 40 et 41 |
 | E | Voir ou retirer l'adresse d'un autre, du même tenant ou non | RLS et utilisateur du jeton : 404, comme pour un identifiant inexistant | `app-passwords.int.test.ts` de `core` |
 | S | Prendre `postmaster`, `admin`… et obtenir un certificat du domaine | Noms réservés, seulement par `instance.yaml` | `address.test.ts` |
-| S | Reprendre l'adresse retirée d'un autre et recevoir ses réinitialisations de mot de passe | Elle reste réservée à son ancien titulaire | `addresses.int.test.ts` |
+| S | Reprendre l'adresse retirée d'un autre et recevoir ses réinitialisations de mot de passe | Elle reste réservée à son ancien titulaire ; de même pour une adresse sortie d'`instance.yaml`, notée à chaque déploiement | `addresses.int.test.ts` |
 | I | Deviner les adresses existantes en essayant d'en créer | Même réponse qu'elle soit prise, réservée ou gérée par le serveur ; 20 essais par heure | `app-passwords.int.test.ts` de `core` |
 | D | Un déploiement efface les adresses créées, ou en donne une à quelqu'un d'autre | `deploy.sh` réunit `instance.yaml` et la base ; un conflit l'arrête avant de toucher au mail | `mail-addresses.int.test.ts` ; `addresses.int.test.ts` de `tools/compat/mail` ; répétition de restauration |
 | I | Redirection cachée, posée avec un appareil volé | Impossible avec un mot de passe d'application ; dans l'appli, connexion récente, code envoyé à la destination, bandeau | Fait 42 ; reste à écrire (PR C) |
