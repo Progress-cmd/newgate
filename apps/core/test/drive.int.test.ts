@@ -229,6 +229,10 @@ function routes(f: Awaited<ReturnType<typeof aliceFixtures>>): Route[] {
     ['POST', `/drive/nodes/${f.file}/versions/${f.version}/restore`],
     ['POST', `/drive/nodes/${f.file}/release`, {}],
     ['POST', '/drive/archives', { nodeIds: [f.folder] }],
+    ['POST', '/drive/extractions', { nodeId: f.file }],
+    ['POST', '/drive/compressions', { nodeIds: [f.folder] }],
+    ['GET', '/drive/archive-jobs'],
+    ['DELETE', `/drive/archive-jobs/${newId()}`],
     ['GET', '/drive/search?q=a'],
     ['GET', '/drive/recent'],
     ['GET', '/drive/favorites'],
@@ -243,6 +247,9 @@ const targetsAlice = (url: string, f: Awaited<ReturnType<typeof aliceFixtures>>)
   url === '/drive/folders' ||
   url === '/drive/folders/ensure' ||
   url === '/drive/archives' ||
+  url === '/drive/extractions' ||
+  url === '/drive/compressions' ||
+  url.startsWith('/drive/archive-jobs/') ||
   url === '/drive/uploads';
 
 describe('drive routes: access', () => {
@@ -783,8 +790,84 @@ describe('drive routes: round trip', () => {
         '/api/v1/drive/downloads/{ticket}',
         '/api/v1/drive/archives',
         '/api/v1/drive/archives/{ticket}',
+        '/api/v1/drive/extractions',
+        '/api/v1/drive/compressions',
+        '/api/v1/drive/archive-jobs',
+        '/api/v1/drive/archive-jobs/{jobId}',
       ]),
     );
+  });
+});
+
+describe('drive routes: archives kept in the drive (D-113, D-114)', () => {
+  interface Job {
+    jobId: string;
+    state: string;
+    name: string;
+    resultId: string | null;
+  }
+  const finished = async (who: Who, jobId: string) => {
+    let job: Job | undefined;
+    await vi.waitFor(
+      async () => {
+        const { items } = (await ok(who, 'GET', '/drive/archive-jobs')) as { items: Job[] };
+        job = items.find((j) => j.jobId === jobId);
+        expect(job?.state).toMatch(/done|failed|cancelled/);
+      },
+      { timeout: 15_000, interval: 50 },
+    );
+    return job;
+  };
+
+  it('protects a file with a password that no answer and no log ever shows, then extracts it', async () => {
+    const who: Who = { sub: newId(), tenant: A, email: `${newId()}@acme.test` };
+    const root = await rootOf(who);
+    const file = await uploadVia(who, root, 'note.txt', Buffer.from('abc'));
+    const setStatus = (nodeId: string, status: string, reason: string | null) =>
+      mdb.env.superuser.query(
+        `update drive.blobs set scan_status = $2, scan_reason = $3
+          where blob_id = (select blob_id from drive.nodes where node_id = $1)`,
+        [nodeId, status, reason],
+      );
+    await setStatus(file.json.nodeId as string, 'clean', null);
+    const password = 'phrase-secrete-introuvable';
+    logLines.length = 0;
+    const started = await call(who, 'POST', '/drive/compressions', {
+      json: { nodeIds: [file.json.nodeId], password, timeZone: 'Europe/Paris' },
+    });
+    expect([started.res.statusCode, started.json]).toMatchObject([
+      202,
+      { kind: 'compress', name: 'note.txt.zip', parentId: root },
+    ]);
+    const job = await finished(who, started.json.jobId as string);
+    expect(job).toMatchObject({ state: 'done', name: 'note.txt.zip' });
+
+    await setStatus(job?.resultId ?? '', 'unscannable', 'encrypted');
+    const wrong = await ok(who, 'POST', '/drive/extractions', { nodeId: job?.resultId });
+    expect(await finished(who, wrong.jobId as string)).toMatchObject({
+      state: 'failed',
+      error: 'password-required',
+    });
+    const right = await ok(who, 'POST', '/drive/extractions', { nodeId: job?.resultId, password });
+    expect(await finished(who, right.jobId as string)).toMatchObject({
+      state: 'done',
+      // Le nom « note.txt » est celui de l'original.
+      name: 'note.txt (2)',
+    });
+    const cancel = await call(who, 'DELETE', `/drive/archive-jobs/${right.jobId as string}`);
+    expect(cancel.res.statusCode).toBe(204);
+    expect((await call(who, 'GET', '/drive/archive-jobs')).res.body).not.toContain(password);
+    expect(logLines.length).toBeGreaterThan(0);
+    expect(logLines.join('\n')).not.toContain(password);
+  });
+
+  it('refuses a short password without repeating it', async () => {
+    const f = await aliceFixtures();
+    const { res } = await call(alice, 'POST', '/drive/compressions', {
+      json: { nodeIds: [f.file], password: 'trop-court1' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.body).not.toContain('trop-court1');
   });
 });
 
@@ -874,6 +957,7 @@ describe('drive routes: limits (D-51)', () => {
           searchesPerMinute: 2,
           viewsPerMinute: 2,
           archivesPerMinute: 4,
+          archiveJobsPerMinute: 2,
           transfersGlobal: 3,
           transfersPerUser: 2,
         },
@@ -944,6 +1028,15 @@ describe('drive routes: limits (D-51)', () => {
     expect(refused.json.type).toBe('/problems/rate-limited');
     expect(refused.res.headers['retry-after']).toMatch(/^[1-9][0-9]*$/);
     expect((await session(fresh(), 1)).length).toBeGreaterThan(0);
+  });
+
+  it('limits extractions and compressions together per user', async () => {
+    const zoe = fresh();
+    const start = (url: string, json: object) => on(zoe, 'POST', url, json);
+    const nodeId = newId();
+    expect((await start('/drive/extractions', { nodeId })).res.statusCode).toBe(404);
+    expect((await start('/drive/compressions', { nodeIds: [nodeId] })).res.statusCode).toBe(404);
+    expect((await start('/drive/extractions', { nodeId })).res.statusCode).toBe(429);
   });
 
   it('limits download tickets and folder batches per user', async () => {

@@ -134,6 +134,8 @@ export interface DriveResources {
   maxUploadBytes: number;
   /** Origine de contenu (NEWGATE_CONTENT_URL) : avec elle, les aperçus. */
   contentUrl?: string;
+  /** Échec imprévu d'une compression ou d'une extraction, à journaliser (D-113). */
+  onJobError?: (error: unknown) => void;
   office?: {
     config: OfficeConfig;
     /** Dans les tests seulement : éditeur fictif et extension du validateur WOPI. */
@@ -179,6 +181,7 @@ export function composeModules(
       storage: drive.storage,
       maxUploadBytes: drive.maxUploadBytes,
       ...(drive.contentUrl === undefined ? {} : { contentUrl: drive.contentUrl }),
+      ...(drive.onJobError === undefined ? {} : { onJobError: drive.onJobError }),
     };
     if (drive.contentUrl !== undefined) modules.previewUrl = drive.contentUrl;
     modules.drive = createDriveModule(deps);

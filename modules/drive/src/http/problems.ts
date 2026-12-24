@@ -15,6 +15,7 @@ import {
   PreviewUnavailableError,
   QuotaExceededError,
   ScanBlockedError,
+  TooManyJobsError,
   TooManyUploadsError,
   UploadNotPendingError,
   UploadSizeMismatchError,
@@ -49,6 +50,9 @@ export function toProblem(error: unknown): unknown {
   }
   if (error instanceof TooManyUploadsError) {
     return problem(429, 'too-many-uploads', 'Trop de téléversements en cours');
+  }
+  if (error instanceof TooManyJobsError) {
+    return problem(429, 'too-many-archive-jobs', 'Trop de travaux en attente');
   }
   if (error instanceof FileInUseError) {
     return problem(409, 'file-in-use', 'Fichier ouvert dans l’éditeur');
