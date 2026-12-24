@@ -35,7 +35,7 @@ Demandé par Francis le 2026-12-24 : une longue liste, pour avancer sans l'atten
 - [x] 2.7 Essais manquants : la cellule ouverte et le vidage après restauration étaient déjà couverts ; ajoutés : fichier infecté puis libéré (par l'API), libération refusée à qui n'a pas déposé, `verify-storage` sans bucket
 - [ ] 2.8 Purge de la boîte `noreply@`, que personne ne lit : **décision** courte (que garder, combien de temps)
 - [ ] 2.9 Dépendances : versions et alertes de sécurité, une PR par famille : **seul** si rien ne change à l'usage. Aucune alerte ; correctifs montés (versions d'au moins 7 jours) ; restent les mineures, et TypeScript 7 à décider
-- [ ] 2.10 Durée de la CI : les parcours fixent la durée totale (16 min pour le plus long, dont 4 de préparation). Répartis en cinq morceaux au lieu de quatre, sans essai retiré ; gain à mesurer sur la PR
+- [ ] 2.10 Durée de la CI : les parcours fixent la durée totale (16 min pour le plus long, dont 4 de préparation). Répartis en cinq morceaux au lieu de quatre, sans essai retiré. Mesuré sur la PR #82 : le plus long passe de 16 min 27 à 12 min 19, mais la durée totale ne bouge pas (17 min), car des tâches ont attendu une machine libre jusqu'à 5 min, la CI de `main` tournant en même temps. À remesurer sur une PR seule
 
 ## 3. Finitions visibles
 
@@ -46,9 +46,7 @@ Une PR par appli, pour ne demander qu'un regard à chaque fois.
 - [ ] 3.3 Office : bandeau à 320 px, « Versions » grisé sans explication, un seul menu « Nouveau » : **captures**
 - [ ] 3.4 Contacts : échec de suppression affiché même après avoir quitté l'appli : **captures**
 - [ ] 3.5 Accessibilité : passage clavier et lecteur d'écran des quatre applis, défauts corrigés : **captures** si l'écran change
-- [ ] 3.6 Fichiers : compresser et extraire des ZIP sur place (demande de Francis, 2026-12-24) : **décision**, puis **captures**
-  - « Compresser » : un ZIP à côté des éléments choisis. Réutilise l'archive de D-104 (droits, statuts d'analyse), écrite dans le stockage et comptée dans le quota.
-  - « Extraire » : un nouveau dossier du nom de l'archive, jamais par-dessus l'existant. À border avant d'écrire : taille réelle comptée pendant la lecture et non celle annoncée (bombes), nombre d'éléments, quota, chemins (`..`, absolus, liens), noms non UTF-8, archives chiffrées refusées. Chaque fichier extrait repasse à l'antivirus, ce qui couvre aussi les contenus que `clamd` ignore dans un ZIP (R12).
+- [x] 3.6 Fichiers : compresser, protéger et extraire des ZIP sur place ([plan](2026-12-24-zip-sur-place.md), D-113 et D-114 acceptées) (demande de Francis, 2026-12-24) : **décision**, puis **captures**
 
 ## 4. Préparer les prochaines décisions
 

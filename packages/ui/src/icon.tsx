@@ -25,6 +25,7 @@ const PATHS = {
   list: 'M8 6h12 M8 12h12 M8 18h12 M4 6h.1 M4 12h.1 M4 18h.1',
   'list-numbered':
     'M10 6h10 M10 12h10 M10 18h10 M4 4.5l1.5-.5v4 M4 8h3 M4 14.5c.5-1.5 3-1 2.5.5L4 18h3',
+  lock: 'M6 11h12v9H6z M8 11V8a4 4 0 0 1 8 0v3',
   mail: 'M3 6h18v12H3z M3 7l9 7 9-7',
   menu: 'M4 6h16 M4 12h16 M4 18h16',
   more: 'M5 12h.1 M12 12h.1 M19 12h.1',

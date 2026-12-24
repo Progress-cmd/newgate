@@ -11,7 +11,7 @@ export { type CoreConfig, loadCoreConfig } from './config.ts';
 
 export interface RunningCore {
   url: string;
-  /** Arrête d'accepter des requêtes, termine celles en cours, puis ferme les bases. */
+  /** Arrête d'accepter des requêtes, termine celles en cours, abandonne les travaux, puis ferme les bases. */
   close(): Promise<void>;
 }
 
@@ -51,6 +51,11 @@ export async function startCore(
           storage,
           maxUploadBytes: config.drive.maxUploadBytes,
           ...(config.drive.contentUrl === undefined ? {} : { contentUrl: config.drive.contentUrl }),
+          // Le nom seul : le message d'une erreur peut citer un nom de fichier.
+          onJobError: (error) => {
+            const name = error instanceof Error ? error.name : 'inconnue';
+            logger.error({ erreur: name }, 'compression ou extraction interrompue par une erreur');
+          },
           ...(config.office === null
             ? {}
             : {
@@ -81,6 +86,7 @@ export async function startCore(
       url: `http://${config.http.host.includes(':') ? `[${config.http.host}]` : config.http.host}:${String(port)}`,
       async close() {
         await app.close();
+        await modules.drive?.closeArchiveJobs();
         await closeDatabases();
       },
     };

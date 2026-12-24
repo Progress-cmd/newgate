@@ -92,6 +92,26 @@
 | Chemin d'archive qui sort du dossier où on l'ouvre (`../`, `/etc`, `C:`) | Chaque nom repasse par `normalizeName` en construisant le chemin, quoi que contienne la base ; doublons au premier niveau suffixés, sans casse | `archive.test.ts` |
 | Injection dans l'en-tête `Content-Disposition` | Repli ASCII, `filename*` selon RFC 8187, jamais de CR ni de LF | `content-disposition.test.ts` |
 
+## Archives sur place (D-113, D-114)
+
+Compresser, protéger par mot de passe et extraire, en arrière-plan dans `core`. Règles complètes : `docs/plans/2026-12-24-zip-sur-place.md`.
+
+| Menace | Parade | Preuve |
+|---|---|---|
+| Bombe, recouvrement, `../`, chemin absolu, lien, archive tronquée ou fabriquée pour planter | Lecture dans un fil séparé, sans variable d'environnement et à mémoire bornée ; plan d'extraction calculé avant toute écriture ; octets sortis comptés, jamais crus sur parole. Un chemin ne devient que des noms de nœuds sous un dossier neuf | `zip-reader.test.ts`, `extraction.test.ts` ; `archive-jobs.int.test.ts` (« refuses what is not a ZIP… ») |
+| Faire passer un virus par un ZIP | Extraire : archive saine, ou illisible pour l'antivirus (`too_large`, `encrypted`) et déposée par la personne. Chaque fichier sorti est un contenu neuf, `pending`. Compresser : contenus sains seulement | `scan.test.ts` ; `archive-jobs.int.test.ts` (« refuses an archive the antivirus did not accept », « leaves out what is not clean ») |
+| Se servir de l'origine `protected` pour éviter la libération | Elle n'est posée que par la compression avec mot de passe, sur un contenu que `core` vient d'écrire ; elle suit le contenu, pas le fichier. Seul un verdict `encrypted` s'en sert : infecté, suspect ou hors limites restent bloqués | `scan.test.ts` ; `archive-jobs.int.test.ts` (« protects with a password ») |
+| Fuite du mot de passe | Corps de requête seulement. Ni base, ni réponse, ni journal ; oublié à la fin du travail. Une erreur imprévue est journalisée par son nom seul | `drive.int.test.ts` (« a password that no answer and no log ever shows ») |
+| Agir chez autrui, voir ou annuler ses travaux | 404 ; droits, compte et antivirus revérifiés sous le verrou de l'arbre juste avant de montrer le résultat | `drive.int.test.ts` (Bob et Carol) ; `archive-jobs.int.test.ts` (« is 404 for someone else », « shows nothing if … ») |
+| Quota dépassé, contenus orphelins | Espace réservé et clés S3 notées avant la première écriture. Échec, annulation ou arrêt : réservation rendue, contenus effacés, sauf ceux qu'un fichier utilise déjà | `archive-jobs.int.test.ts` (« refuses before writing », « leaves nothing behind », « stops its jobs ») |
+| Figer `core` par une archive de noms identiques ou très longs | Le premier nom libre se cherche en reprenant où la recherche précédente s'est arrêtée ; une « extension » de plus de 100 caractères compte dans le nom | `extraction.test.ts` (« names 10,000 files without freezing the server ») ; `names.test.ts` (« still ends… ») |
+| Remplir le disque par des échecs répétés | Contenus d'un travail raté effacés tout de suite, et non sous 48 h : aucune sauvegarde ne les connaît. Repli sur le worker si le stockage ne répond pas | `archive-jobs.int.test.ts` (« leaves nothing behind », « leaves to the worker… ») |
+| Remplir la mémoire de `core` par des travaux finis | Dix travaux finis par personne, une heure ; chemins laissés de côté réduits à leurs 300 derniers caractères | `archive-jobs.int.test.ts` (« keeps little in memory ») |
+| Mettre à la corbeille un original que l'archive n'a pas en entier | Comparé à ce qui a été écrit, contenu par contenu, sous le verrou de l'arbre ; au moindre écart, il reste | `archive-jobs.int.test.ts` (« keeps the original when… ») |
+| Travaux en masse | 20 par personne et par minute, 5 en attente, 1 à la fois ; 2 sur l'instance ; une heure au plus | `archive-jobs.int.test.ts` (« runs one job at a time ») ; `drive.int.test.ts` (« limits ») |
+
+**Ce que ça ne protège pas** : le serveur voit le mot de passe et le contenu pendant l'opération ; les noms des fichiers restent lisibles dans le ZIP ; l'original, ses versions et les sauvegardes gardent le contenu en clair jusqu'à leur effacement. Les trois sont dits à l'écran ou dans D-114. **Reste** : extraire, vider la corbeille et recommencer garde 48 h de contenus hors quota à chaque fois (point A8 d'[avant-ouverture.md](avant-ouverture.md)) ; deux personnes peuvent occuper les deux places de l'instance pendant une heure ; à traiter avec l'équité entre clients (liste C de `avant-ouverture.md`).
+
 ## Risque accepté : pas d'antivirus avant la 1.3
 
 Remplacé, à la mise en service de la 1.3, par `docs/securite/antivirus-visionneuse.md` : chaque contenu est analysé et porte un statut qui décide de son usage (D-88 à D-93). Les conditions ci-dessous restent vraies jusque-là.

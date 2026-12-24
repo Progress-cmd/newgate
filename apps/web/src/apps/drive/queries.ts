@@ -7,7 +7,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { useMemo } from 'react';
-import type { DriveListOptions, DriveNode, FileType } from '../../lib/api.ts';
+import type { ArchiveJob, DriveListOptions, DriveNode, FileType } from '../../lib/api.ts';
 import { useServices } from '../../lib/services.ts';
 
 export const driveKeys = {
@@ -103,6 +103,39 @@ export function useDriveUsage() {
 export function useDriveVersions(id: string) {
   const { api } = useServices();
   return useQuery({ queryKey: driveKeys.versions(id), queryFn: () => api.listDriveVersions(id) });
+}
+
+// Hors de `driveKeys.all` : suivi à son rythme, pas relu à chaque modification.
+const JOBS = ['drive-archive-jobs'] as const;
+/** Entre deux lectures de l'avancement. */
+const JOBS_EVERY_MS = 1500;
+export const isOpenJob = (job: ArchiveJob) => job.state === 'queued' || job.state === 'running';
+
+/** Compressions et extractions (D-113), suivies tant que l'une d'elles avance. */
+export function useArchiveJobs(): readonly ArchiveJob[] | undefined {
+  const { api } = useServices();
+  return useQuery({
+    queryKey: JOBS,
+    queryFn: () => api.listDriveArchiveJobs(),
+    refetchInterval: ({ state }) => (state.data?.some(isOpenJob) === true ? JOBS_EVERY_MS : false),
+  }).data;
+}
+
+/** Montre tout de suite un travail lancé, ou retire celui qu'on ferme, sans attendre la prochaine lecture. */
+export function useShowArchiveJob() {
+  const queryClient = useQueryClient();
+  const change = async (next: (jobs: ArchiveJob[]) => ArchiveJob[]) => {
+    // Une lecture partie avant ramènerait l'ancienne liste.
+    await queryClient.cancelQueries({ queryKey: JOBS });
+    queryClient.setQueryData<ArchiveJob[]>(JOBS, (jobs) => next(jobs ?? []));
+  };
+  return {
+    add: (job: ArchiveJob) => change((jobs) => [job, ...jobs.filter((j) => j.jobId !== job.jobId)]),
+    update: (job: ArchiveJob) =>
+      change((jobs) => jobs.map((j) => (j.jobId === job.jobId ? job : j))),
+    remove: (jobId: string) => change((jobs) => jobs.filter((j) => j.jobId !== jobId)),
+    reload: () => queryClient.invalidateQueries({ queryKey: JOBS }),
+  };
 }
 
 /** Relit tout le drive après une modification (liste, chemin, corbeille, quota). */

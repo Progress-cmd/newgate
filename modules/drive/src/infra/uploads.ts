@@ -134,6 +134,72 @@ export async function insertEditUpload(
             now() + ${EDIT_TTL})`);
 }
 
+/** Une liste envoyée en un seul paramètre, quel que soit son nombre de lignes. */
+const rowsOf = (rows: readonly object[]) => sql`${JSON.stringify(rows)}::jsonb`;
+
+/**
+ * Contenus qu'un travail va écrire (D-113), l'espace étant déjà réservé : clés connues avant l'écriture, rendues par
+ * l'expiration si `core` s'arrête en route. Comme ceux de l'éditeur, aucune route d'envoi ne les atteint.
+ */
+export async function insertJobUploads(
+  tx: TenantDb,
+  tenantId: TenantId,
+  userId: string,
+  parentId: string,
+  rows: readonly { blobId: string; name: string; nameKey: string; sizeBytes: number }[],
+): Promise<void> {
+  await tx.execute(sql`
+    insert into drive.uploads
+      (tenant_id, upload_id, user_id, parent_id, name, name_key, size_bytes, blob_id, status, edit,
+       expires_at)
+    select ${tenantId}, r."blobId", ${userId}, ${parentId}, r.name, r."nameKey", r."sizeBytes",
+           r."blobId", 'receiving', true, now() + ${EDIT_TTL}
+      from jsonb_to_recordset(${rowsOf(rows)})
+           as r("blobId" uuid, name text, "nameKey" text, "sizeBytes" bigint)`);
+}
+
+/** Retire les sessions d'un travail et rend leur réservation ; dit combien restaient. */
+export async function takeJobUploads(tx: TenantDb, blobIds: readonly string[]): Promise<number> {
+  const result = await tx.execute<{ sizeBytes: string }>(sql`
+    delete from drive.uploads
+     where upload_id in (select value::uuid from jsonb_array_elements_text(${JSON.stringify(blobIds)}::jsonb))
+    returning size_bytes::text as "sizeBytes"`);
+  if (result.rows.length > 0) {
+    await release(
+      tx,
+      result.rows.reduce((sum, r) => sum + Number(r.sizeBytes), 0),
+    );
+  }
+  return result.rows.length;
+}
+
+/**
+ * Parmi ces contenus, ceux qu'aucun fichier n'utilise : seuls à effacer après un échec. La validation finale a pu
+ * passer alors que la connexion tombait.
+ */
+export async function unregistered(tx: TenantDb, blobIds: readonly string[]): Promise<string[]> {
+  const result = await tx.execute<{ blobId: string }>(sql`
+    select value as "blobId" from jsonb_array_elements_text(${JSON.stringify(blobIds)}::jsonb)
+     where not exists (select from drive.blobs where blob_id = value::uuid)`);
+  return result.rows.map((r) => r.blobId);
+}
+
+/** Contenus écrits par un travail, en attente d'analyse ; leur taille compte dans l'espace utilisé. */
+export async function insertJobBlobs(
+  tx: TenantDb,
+  tenantId: TenantId,
+  blobs: readonly { blobId: string; sizeBytes: number; sha256: string }[],
+  by: { origin: BlobOrigin; userId: string },
+): Promise<void> {
+  await tx.execute(sql`
+    insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256, origin, created_by, scan_queued_at)
+    select ${tenantId}, r."blobId", r."sizeBytes", decode(r.sha256, 'hex'), ${by.origin},
+           ${by.userId}::uuid, now()
+      from jsonb_to_recordset(${rowsOf(blobs)}) as r("blobId" uuid, "sizeBytes" bigint, sha256 text)`);
+  await forget(tx, -blobs.reduce((sum, b) => sum + b.sizeBytes, 0));
+  for (const { blobId } of blobs) await announceStored(tx, blobId);
+}
+
 export async function findUpload(
   tx: TenantDb,
   uploadId: string,

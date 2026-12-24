@@ -27,7 +27,7 @@ import { FILE_TYPES, type FileType, fileTypeOf } from '../domain/file-type.ts';
 import { normalizeName, withCopySuffix } from '../domain/names.ts';
 import { type PreviewKind, previewKind } from '../domain/preview.ts';
 import { parseRange } from '../domain/range.ts';
-import type { BlobOrigin } from '../domain/scan.ts';
+import { type BlobOrigin, isOwnEncryption, type ScanState } from '../domain/scan.ts';
 import { searchWords } from '../domain/search.ts';
 import { canMove, MAX_DEPTH } from '../domain/tree.ts';
 import * as browse from '../infra/browse.ts';
@@ -39,7 +39,11 @@ import type { NodeKind, NodeRow } from '../infra/repository.ts';
 import type { ScanSummary } from '../infra/scans.ts';
 
 /** Analyse d'un contenu telle que l'acteur la voit : `mine` dit s'il en est le déposant (D-90). */
-export type ScanView = ScanSummary & { mine: boolean };
+export type ScanView = Omit<ScanSummary, 'reason'> & {
+  /** `protected` : chiffré par NewGate (D-114), donc ouvert à qui l'a créé, sans rien à libérer. */
+  reason: ScanSummary['reason'] | 'protected';
+  mine: boolean;
+};
 import { blobKey } from '../infra/s3/blob-storage.ts';
 import * as tickets from '../infra/tickets.ts';
 import * as uploads from '../infra/uploads.ts';
@@ -58,6 +62,7 @@ import {
   ticketHash,
   uuid,
 } from './access.ts';
+import { type ArchiveJobsApi, createArchiveJobs } from './archive-jobs.ts';
 import { type ArchiveApi, createArchives } from './archives.ts';
 import { isDepositor, requireScanAccess, scanRefusal } from './scan-access.ts';
 
@@ -117,7 +122,7 @@ export interface DriveListOptions {
   type?: FileType;
 }
 
-export interface DriveApi extends ArchiveApi {
+export interface DriveApi extends ArchiveApi, ArchiveJobsApi {
   /** Racine de l'utilisateur, créée avec sa relation `owner` à la première demande. */
   getRoot(tenantId: TenantId, actor: DriveActor): Promise<DriveNode>;
   getNode(tenantId: TenantId, actor: DriveActor, nodeId: string): Promise<DriveNodeWithPath>;
@@ -400,6 +405,13 @@ function decodePosition(sort: browse.Sort, cursor: string | undefined): browse.P
 
 const BY_NAME: browse.Sort = { key: 'name', desc: false };
 
+const scanView = (scan: ScanSummary & Pick<ScanState, 'origin'>, mine: boolean): ScanView => {
+  const { status, reason, signature, released } = scan;
+  return isOwnEncryption(scan)
+    ? { status, reason: 'protected', signature, released: true, mine }
+    : { status, reason, signature, released, mine };
+};
+
 const toNode = (
   r: NodeRow,
   scan: ScanView | null = null,
@@ -443,12 +455,11 @@ async function toNodes(
     const content = found.get(r.nodeId);
     const favorite = favorites.has(r.nodeId);
     if (content === undefined) return toNode(r, null, null, favorite);
-    const { status, reason, signature, released } = content.facts.scan;
     const mine = isDepositor(content.depositorId, r.ownerId, actorId);
     const kind = previews && r.trashedAt === null ? previewKind(content.facts) : null;
     return toNode(
       r,
-      { status, reason, signature, released, mine },
+      scanView(content.facts.scan, mine),
       kind === 'image' || kind === 'pdf' ? kind : null,
       favorite,
     );
@@ -612,8 +623,26 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
     };
   }
 
-  return {
+  /** Met à la corbeille ; `check` peut encore s'y opposer en levant, sous le verrou de l'arbre. */
+  async function trashIf(
+    id: TenantId,
+    actor: DriveActor,
+    nodeId: string,
+    check: (tx: TenantDb) => Promise<void>,
+  ): Promise<void> {
+    await mutate(id, [nodeId], async (tx) => {
+      const node = head(await authorize(tx, id, actor, nodeId, 'editor'));
+      if (node.kind === 'root') throw new NotFoundError();
+      // Vaut aussi pour un descendant que l'acteur ne verrait pas : seul le refus est dit.
+      if (await editing.subtreeInUse(tx, node.nodeId)) throw new FileInUseError();
+      await check(tx);
+      await repo.markTrashed(tx, node.nodeId);
+    });
+  }
+
+  const api: DriveApi = {
     ...createArchives(deps, access),
+    ...createArchiveJobs(deps, access, trashIf),
 
     getRoot,
 
@@ -772,15 +801,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
     },
 
     async trash(tenantId, actor, nodeId) {
-      const id = parseTenantId(tenantId);
-      const a = parseActor(actor);
-      await mutate(id, [nodeId], async (tx) => {
-        const node = head(await authorize(tx, id, a, nodeId, 'editor'));
-        if (node.kind === 'root') throw new NotFoundError();
-        // Vaut aussi pour un descendant que l'acteur ne verrait pas : seul le refus est dit.
-        if (await editing.subtreeInUse(tx, node.nodeId)) throw new FileInUseError();
-        await repo.markTrashed(tx, node.nodeId);
-      });
+      await trashIf(parseTenantId(tenantId), parseActor(actor), nodeId, () => Promise.resolve());
     },
 
     async listTrash(tenantId, actor, opts) {
@@ -962,7 +983,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         return rows.map(({ depositorId, ...r }) => ({
           ...r,
           at: r.at.toISOString(),
-          scan: { ...r.scan, mine: isDepositor(depositorId, node.ownerId, a.userId) },
+          scan: scanView(r.scan, isDepositor(depositorId, node.ownerId, a.userId)),
         }));
       });
     },
@@ -1170,6 +1191,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       });
     },
   };
+  return api;
 }
 
 const kindOf = (n: NodeRow): 'folder' | 'file' => (n.kind === 'file' ? 'file' : 'folder');

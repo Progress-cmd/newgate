@@ -34,6 +34,15 @@ export {
   type ArchiveSkipped,
 } from './application/archives.ts';
 export {
+  type ArchiveJob,
+  type ArchiveJobError,
+  type ArchiveJobsApi,
+  type ArchiveJobState,
+  MAX_OPEN_JOBS,
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+} from './application/archive-jobs.ts';
+export {
   createOfficeModule,
   createOfficeRevocation,
   EDIT_TOKEN_TTL_SECONDS,
@@ -79,6 +88,7 @@ export {
   RevocationIncompleteError,
   ScanBlockedError,
   StaleSessionError,
+  TooManyJobsError,
   TooManyUploadsError,
   UploadNotPendingError,
   UploadSizeMismatchError,

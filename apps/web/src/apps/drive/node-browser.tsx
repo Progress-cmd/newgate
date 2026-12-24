@@ -30,6 +30,7 @@ import { useServices } from '../../lib/services.ts';
 import { useMedia } from '../../lib/use-media.ts';
 import { usePreference } from '../../lib/use-preference.ts';
 import { useStable } from '../../lib/use-stable.ts';
+import { ProtectDialog } from './archive-dialogs.tsx';
 import { DetailsPanel, type PathStep } from './details-panel.tsx';
 import { useDrivePage } from './drive-context.ts';
 import { MoveDialog } from './move-dialog.tsx';
@@ -37,7 +38,7 @@ import { NameDialog } from '../../shell/name-dialog.tsx';
 import { type NodeActionId, openTarget, selectionActions } from './node-actions.ts';
 import { NodeGrid } from './node-grid.tsx';
 import { NodeList } from './node-list.tsx';
-import { type Listing, useRefreshDrive, useShowFavorites } from './queries.ts';
+import { type Listing, useRefreshDrive, useShowArchiveJob, useShowFavorites } from './queries.ts';
 import { InfectedDownloadDialog, ReleaseDialog } from './release-dialog.tsx';
 import { runBatch } from '../../lib/run-batch.ts';
 import { scanPresentation, useScanAnnouncements, useScanPolling } from './scan-status.tsx';
@@ -53,7 +54,7 @@ import { ViewerDialog } from './viewer-dialog.tsx';
 type DialogState =
   | { kind: 'rename' | 'versions' | 'release' | 'infected-download'; node: DriveNode }
   | { kind: 'viewer'; node: DriveNode; from: 'name' | 'menu' }
-  | { kind: 'move'; nodes: readonly DriveNode[] }
+  | { kind: 'move' | 'protect'; nodes: readonly DriveNode[] }
   | null;
 
 /** Menu ouvert : ses éléments, et la ligne d'où il vient. */
@@ -115,6 +116,7 @@ export function NodeBrowser({
   const navigate = useNavigate();
   const refresh = useRefreshDrive();
   const showFavorites = useShowFavorites();
+  const showJob = useShowArchiveJob();
   const page = useDrivePage();
   // Rien d'affiché, rien à viser : ni sélection, ni raccourci sur des lignes invisibles.
   const nodes = instead === undefined ? listing.nodes : NO_NODES;
@@ -245,6 +247,25 @@ export function NodeBrowser({
       );
     });
 
+  /** La suite se lit dans le panneau des archives. */
+  const extract = (node: DriveNode) =>
+    attempt(async () => {
+      const job = await api.startDriveExtraction(node.nodeId, undefined);
+      announce(t('drive.jobs.extract', { name: job.name }));
+      await showJob.add(job);
+    });
+  const compress = async (
+    targets: readonly DriveNode[],
+    options: { password?: string; trashOriginals?: boolean } = {},
+  ) => {
+    const job = await api.startDriveCompression({
+      nodeIds: targets.map((n) => n.nodeId),
+      ...options,
+    });
+    announce(t('drive.jobs.compress', { name: job.name }));
+    await showJob.add(job);
+  };
+
   /** Défait une action sur ce qui a réussi, dit le reste, et rend le focus au premier élément remis. */
   const undoWith =
     (done: readonly DriveNode[], revert: (node: DriveNode) => Promise<DriveNode>) => async () => {
@@ -364,13 +385,20 @@ export function NodeBrowser({
       case 'archive':
         void archive(targets);
         break;
+      case 'extract':
+        void extract(node);
+        break;
+      case 'compress':
+        void attempt(() => compress(targets));
+        break;
       case 'release':
       case 'versions':
       case 'rename':
         setDialog({ kind: action, node });
         break;
       case 'move':
-        setDialog({ kind: 'move', nodes: targets });
+      case 'protect':
+        setDialog({ kind: action, nodes: targets });
         break;
       case 'favorite':
       case 'unfavorite':
@@ -500,7 +528,13 @@ export function NodeBrowser({
   };
   const menuActions = menu === null ? [] : selectionActions(menu.nodes, can);
   const barActions = selectionActions(chosen, can)
-    .filter((a) => a.id !== 'open' && a.id !== 'versions')
+    // Un élément seul a son menu, juste à côté : la barre n'en garde que l'essentiel.
+    .filter(
+      ({ id }) =>
+        id !== 'open' &&
+        id !== 'versions' &&
+        (chosen.length > 1 || (id !== 'compress' && id !== 'protect')),
+    )
     .map(({ id, label, icon, unavailable }) => ({
       id,
       label: t(label),
@@ -810,6 +844,20 @@ export function NodeBrowser({
           returnFocusTo={() => actionsButton(dialog.node.nodeId)}
           onConfirm={() => void download(dialog.node)}
           onClose={() => {
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === 'protect' && (
+        <ProtectDialog
+          names={dialog.nodes.map((n) => n.name)}
+          returnFocusTo={() => actionsButton(dialog.nodes[0]?.nodeId ?? '') ?? heading.current}
+          onClose={() => {
+            setDialog(null);
+          }}
+          onSubmit={async (options) => {
+            await compress(dialog.nodes, options);
+            page.report(null);
             setDialog(null);
           }}
         />

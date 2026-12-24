@@ -14,6 +14,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { DOWNLOAD_SECURITY_HEADERS, type DriveActor } from '../application/access.ts';
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '../application/archive-jobs.ts';
 import { ARCHIVE_MAX_ENTRIES } from '../application/archives.ts';
 import { type DriveApi, MAX_CURSOR_LENGTH } from '../application/drive.ts';
 import type { OfficeApi } from '../application/office.ts';
@@ -32,7 +33,8 @@ import {
 
 const scan = z.object({
   status: z.enum(['pending', 'clean', 'infected', 'unscannable']),
-  reason: z.enum(['encrypted', 'bomb', 'limits', 'too_large']).nullable(),
+  /** `protected` : chiffré par NewGate (D-114). */
+  reason: z.enum(['encrypted', 'bomb', 'limits', 'too_large', 'protected']).nullable(),
   signature: z.string().nullable(),
   released: z.boolean(),
   /** L'acteur est le déposant de ce contenu (D-90) : il décide de ce que l'interface propose. */
@@ -103,6 +105,59 @@ const archiveLink = z.object({
   ),
   skippedCount: z.number().int(),
 });
+/** Compression ou extraction en arrière-plan (D-113). Le mot de passe n'y figure jamais. */
+const archiveJob = z.object({
+  jobId: z.uuid(),
+  kind: z.enum(['compress', 'extract']),
+  state: z.enum(['queued', 'running', 'done', 'failed', 'cancelled']),
+  sourceId: z.uuid().nullable(),
+  sourceName: z.string().nullable(),
+  name: z.string(),
+  parentId: z.uuid(),
+  resultId: z.uuid().nullable(),
+  doneBytes: z.number().int(),
+  totalBytes: z.number().int(),
+  skipped: z.array(
+    z.object({
+      path: z.string(),
+      reason: z.enum([
+        'scan-pending',
+        'file-infected',
+        'file-unscannable',
+        'gone',
+        'unreadable',
+        'too-large',
+        'link',
+        'method',
+        'name',
+        'depth',
+      ]),
+    }),
+  ),
+  skippedCount: z.number().int(),
+  originalsTrashed: z.boolean().nullable(),
+  error: z
+    .enum([
+      'not-found',
+      'broken-archive',
+      'unsafe-archive',
+      'password-required',
+      'wrong-password',
+      'archive-too-large',
+      'file-too-large',
+      'quota-exceeded',
+      'depth-limit',
+      'nothing-left',
+      'scan-pending',
+      'file-infected',
+      'file-unscannable',
+      'changed',
+      'timeout',
+      'failed',
+    ])
+    .nullable(),
+  createdAt: z.string(),
+});
 const uploadParams = z.object({ uploadId: z.uuid() });
 
 /** Limites des routes du drive (D-51). */
@@ -123,6 +178,10 @@ export interface DriveLimits {
   viewsPerMinute: number;
   /** Demandes d'archive ZIP par utilisateur et par minute : chacune parcourt tout ce qu'elle contiendra. */
   archivesPerMinute: number;
+  /** Extractions et compressions lancées, ensemble, par utilisateur et par minute (D-113). */
+  archiveJobsPerMinute: number;
+  /** Lectures de l'avancement de ces travaux, par utilisateur et par minute : l'interface le suit. */
+  jobListsPerMinute: number;
   /** Transferts de contenu simultanés sur l'instance (503 au-delà). */
   transfersGlobal: number;
   /** Transferts de contenu simultanés par utilisateur, ou par IP pour les tickets (429 au-delà). */
@@ -140,6 +199,8 @@ export const DEFAULT_DRIVE_LIMITS: DriveLimits = {
   searchesPerMinute: 60,
   viewsPerMinute: 120,
   archivesPerMinute: 20,
+  archiveJobsPerMinute: 20,
+  jobListsPerMinute: 120,
   transfersGlobal: 64,
   transfersPerUser: 8,
   minimumRate: { bytes: 64 * 1024, windowMs: 60_000 },
@@ -818,6 +879,117 @@ export function registerDriveRoutes(
       // Une archive est-elle déjà en cours ? Dit ici, où l'interface peut l'expliquer.
       acquireFrom(transfers, `${t}:${a.userId}`, 'archive')();
       return run(() => drive.issueArchive(t, a, request.body.nodeIds));
+    },
+  );
+
+  const archiveJobs = perUser('drive-archive-jobs', limits.archiveJobsPerMinute);
+
+  api.post(
+    '/drive/extractions',
+    {
+      preHandler: archiveJobs,
+      schema: {
+        tags,
+        operationId: 'startDriveExtraction',
+        summary: 'Extraire une archive ZIP dans un nouveau dossier, en arrière-plan',
+        body: z
+          .object({
+            nodeId: z.uuid(),
+            password: z.string().min(1).max(MAX_PASSWORD_LENGTH).optional(),
+          })
+          .strict(),
+        response: { 202: archiveJob },
+      },
+    },
+    async (request, reply) => {
+      const { t, a } = await who(request);
+      const { nodeId, ...opts } = request.body;
+      const job = await run(() => drive.startExtraction(t, a, nodeId, present(opts)));
+      return reply.code(202).send(job);
+    },
+  );
+
+  api.post(
+    '/drive/compressions',
+    {
+      preHandler: archiveJobs,
+      schema: {
+        tags,
+        operationId: 'startDriveCompression',
+        summary: 'Compresser des éléments en une archive ZIP, chiffrée ou non, en arrière-plan',
+        body: z
+          .object({
+            nodeIds: z.array(z.uuid()).min(1).max(ARCHIVE_MAX_ENTRIES),
+            password: z.string().min(MIN_PASSWORD_LENGTH).max(MAX_PASSWORD_LENGTH).optional(),
+            timeZone: z.string().max(64).optional(),
+            trashOriginals: z.boolean().optional(),
+          })
+          .strict(),
+        response: { 202: archiveJob },
+      },
+    },
+    async (request, reply) => {
+      const { t, a } = await who(request);
+      const job = await run(() => drive.startCompression(t, a, present(request.body)));
+      return reply.code(202).send(job);
+    },
+  );
+
+  api.get(
+    '/drive/archive-jobs',
+    {
+      preHandler: perUser('drive-job-lists', limits.jobListsPerMinute),
+      schema: {
+        tags,
+        operationId: 'listDriveArchiveJobs',
+        summary: 'Extractions et compressions de l’utilisateur, en cours ou finies depuis peu',
+        response: { 200: z.object({ items: z.array(archiveJob) }) },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      return { items: drive.listArchiveJobs(t, a) };
+    },
+  );
+
+  api.post(
+    '/drive/archive-jobs/:jobId/cancellation',
+    {
+      schema: {
+        tags,
+        operationId: 'cancelDriveArchiveJob',
+        summary: 'Annuler une extraction ou une compression ; répond où elle en est, finie ou non',
+        params: z.object({ jobId: z.uuid() }),
+        response: { 200: archiveJob },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      return run(() =>
+        Promise.resolve().then(() => drive.cancelArchiveJob(t, a, request.params.jobId)),
+      );
+    },
+  );
+
+  api.delete(
+    '/drive/archive-jobs/:jobId',
+    {
+      schema: {
+        tags,
+        operationId: 'dismissDriveArchiveJob',
+        summary:
+          'Retirer de la liste une extraction ou une compression finie ; en cours, l’annuler',
+        params: z.object({ jobId: z.uuid() }),
+        response: { 204: z.null() },
+      },
+    },
+    async (request, reply) => {
+      const { t, a } = await who(request);
+      await run(async () => {
+        drive.dismissArchiveJob(t, a, request.params.jobId);
+        await Promise.resolve();
+      });
+      return reply.code(204).send(null);
     },
   );
 

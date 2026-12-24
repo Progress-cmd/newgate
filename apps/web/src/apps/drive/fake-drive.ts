@@ -4,6 +4,7 @@ import { vi } from 'vitest';
 import {
   ApiError,
   type ApiClient,
+  type ArchiveJob,
   type DocumentKind,
   type DriveListOptions,
   type DriveNode,
@@ -61,6 +62,31 @@ export function fakeDrive(editor = false) {
   const photos = add('folder', root.nodeId, 'Photos');
   add('file', root.nodeId, 'rapport.pdf', 1_234_000);
   add('file', root.nodeId, 'notes.txt', 300);
+
+  /** Compressions et extractions, que les tests font avancer. */
+  const jobs: ArchiveJob[] = [];
+  const startJob = (patch: Partial<ArchiveJob>) => {
+    const job: ArchiveJob = {
+      jobId: newId(),
+      kind: 'extract',
+      state: 'running',
+      sourceId: null,
+      sourceName: null,
+      name: '',
+      parentId: root.nodeId,
+      resultId: null,
+      doneBytes: 0,
+      totalBytes: 0,
+      skipped: [],
+      skippedCount: 0,
+      originalsTrashed: null,
+      error: null,
+      createdAt: NOW,
+      ...patch,
+    };
+    jobs.unshift(job);
+    return { ...job };
+  };
 
   /** Vivant, et tous ses dossiers avec lui. */
   const live = (n: DriveNode): boolean => {
@@ -246,6 +272,32 @@ export function fakeDrive(editor = false) {
         skippedCount: 0,
       }),
     ),
+    startDriveExtraction: vi.fn<ApiClient['startDriveExtraction']>((nodeId) =>
+      Promise.resolve().then(() =>
+        startJob({
+          sourceId: nodeId,
+          sourceName: get(nodeId).name,
+          name: get(nodeId).name.replace(/\.zip$/i, ''),
+        }),
+      ),
+    ),
+    startDriveCompression: vi.fn<ApiClient['startDriveCompression']>(({ nodeIds }) =>
+      Promise.resolve().then(() =>
+        startJob({ kind: 'compress', name: `${get(nodeIds[0] ?? '').name}.zip` }),
+      ),
+    ),
+    listDriveArchiveJobs: vi.fn(() => Promise.resolve(jobs.map((j) => ({ ...j })))),
+    cancelDriveArchiveJob: vi.fn((jobId: string) => {
+      const job = jobs.find((j) => j.jobId === jobId);
+      if (job === undefined) return Promise.reject(new ApiError(404, '/problems/not-found'));
+      if (job.state === 'running') job.state = 'cancelled';
+      return Promise.resolve({ ...job });
+    }),
+    dismissDriveArchiveJob: vi.fn((jobId: string) => {
+      const i = jobs.findIndex((j) => j.jobId === jobId);
+      if (i >= 0) jobs.splice(i, 1);
+      return Promise.resolve();
+    }),
     issueDriveDownload: vi.fn(() =>
       Promise.resolve({ url: '/api/v1/drive/downloads/t.abc', expiresAt: NOW }),
     ),
@@ -256,7 +308,7 @@ export function fakeDrive(editor = false) {
     if (p !== undefined) add('file', p.parentId, p.name, p.sizeBytes);
     return Promise.resolve();
   });
-  return { api, send, root, photos, add, nodes };
+  return { api, send, root, photos, add, nodes, jobs, startJob };
 }
 
 /** Dernière annonce faite aux lecteurs d'écran. */

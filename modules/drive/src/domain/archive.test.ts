@@ -89,6 +89,10 @@ describe('archiveName', () => {
     expect(archiveName(['a', 'b'], 'Vacances')).toBe('Vacances.zip');
     expect(archiveName(['a', 'b'], null)).toBe('archive.zip');
   });
+
+  it('stays a valid name', () => {
+    expect(archiveName([`${'a'.repeat(250)}.pdf`], null)).toBe(`${'a'.repeat(250)}.zip`);
+  });
 });
 
 describe('freeName', () => {

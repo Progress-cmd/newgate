@@ -28,6 +28,7 @@ import { useStable } from '../../lib/use-stable.ts';
 import { usePageActions } from '../../shell/page-actions.tsx';
 import { HistorySearch } from '../../shell/history-search.tsx';
 import { ShellLayout } from '../../shell/shell-layout.tsx';
+import { ArchiveJobsPanel } from './archive-jobs.tsx';
 import { DrivePageContext, type DrivePageTools } from './drive-context.ts';
 import { DriveSections } from './drive-sidebar.tsx';
 import { FavoritesView, MAX_SEARCH_LENGTH, RecentView, SearchView } from './flat-views.tsx';
@@ -273,6 +274,7 @@ export function DrivePage({ user }: { user: AuthUser }) {
           <div className="flex flex-col gap-4">
             {!online && <Alert tone="info">{t('drive.offline')}</Alert>}
             {page.alerts}
+            <ArchiveJobsPanel />
             {place.kind === 'trash' ? (
               <TrashView />
             ) : place.kind === 'recent' ? (

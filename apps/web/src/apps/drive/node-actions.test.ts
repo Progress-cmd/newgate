@@ -36,6 +36,8 @@ describe('nodeActions', () => {
       'versions',
       'rename',
       'move',
+      'compress',
+      'protect',
       'favorite',
       'details',
       'trash',
@@ -48,6 +50,8 @@ describe('nodeActions', () => {
       'archive',
       'rename',
       'move',
+      'compress',
+      'protect',
       'favorite',
       'details',
       'trash',
@@ -75,6 +79,28 @@ describe('nodeActions', () => {
     expect(ids(node({ scan: scan({ ...blocked, mine: false }) }))).not.toContain('release');
   });
 
+  it('extracts a ZIP, compresses the rest', () => {
+    const zip = (patch: Partial<DriveNode> = {}) =>
+      node({ name: 'Photos.ZIP', preview: null, type: 'other', ...patch });
+    expect(ids(zip())).toContain('extract');
+    expect(ids(zip())).toContain('protect');
+    expect(ids(zip())).not.toContain('compress');
+    expect(ids(node())).not.toContain('extract');
+    const why = (id: string, patch: Parameters<typeof scan>[0]) =>
+      nodeActions(zip({ scan: scan(patch) }), CONTEXT).find((a) => a.id === id)?.unavailable;
+    const encrypted = { status: 'unscannable', reason: 'encrypted' } as const;
+    // Chiffrée ou trop grosse, la personne qui l'a déposée peut l'extraire : chaque fichier sera analysé.
+    expect(why('extract', encrypted)).toBeUndefined();
+    expect(why('extract', { ...encrypted, reason: 'too_large' })).toBeUndefined();
+    expect(why('extract', { ...encrypted, reason: 'protected', released: true })).toBeUndefined();
+    expect(why('extract', { ...encrypted, mine: false })).toBe('notScanned');
+    expect(why('extract', { ...encrypted, reason: 'bomb' })).toBe('notScanned');
+    expect(why('extract', { status: 'pending' })).toBe('waitForScan');
+    expect(why('extract', { status: 'infected' })).toBe('threat');
+    expect(why('protect', encrypted)).toBe('notScanned');
+    expect(why('protect', { status: 'pending' })).toBe('waitForScan');
+  });
+
   it('opens a document in the editor, a file in the viewer, a folder in place', () => {
     const doc = node({ name: 'a.docx', preview: null, type: 'document' });
     expect(openTarget(doc, CONTEXT)).toBe('editor');
@@ -96,6 +122,8 @@ describe('selectionActions', () => {
     expect(selectionActions([node(), other], CONTEXT).map((a) => a.id)).toEqual([
       'archive',
       'move',
+      'compress',
+      'protect',
       'favorite',
       'trash',
     ]);
@@ -103,7 +131,7 @@ describe('selectionActions', () => {
       selectionActions([node({ favorite: true }), { ...other, favorite: true }], CONTEXT).map(
         (a) => a.id,
       ),
-    ).toEqual(['archive', 'move', 'unfavorite', 'trash']);
+    ).toEqual(['archive', 'move', 'compress', 'protect', 'unfavorite', 'trash']);
     expect(selectionActions([], CONTEXT)).toEqual([]);
   });
 });

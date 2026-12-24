@@ -34,15 +34,56 @@ export function normalizeName(raw: string): { name: string; key: string } {
   return { name, key: name.toLowerCase() };
 }
 
-/**
- * Nom donné à un élément restauré dont le nom est pris : `rapport (2).pdf`, `Photos (2)`. La base est
- * raccourcie (par caractères entiers) pour rester sous 255 unités UTF-16.
- */
+/** `base` suivie de `tail`, la base raccourcie (par caractères entiers) pour rester sous 255 unités UTF-16. */
+export function shortened(base: string, tail: string): string {
+  const chars = Array.from(base);
+  let length = base.length + tail.length;
+  if (length <= MAX_UTF16_UNITS) return `${base}${tail}`;
+  // La coupe ne laisse ni point ni espace en suspens : « rapport..zip ».
+  while (length > MAX_UTF16_UNITS || chars.at(-1) === '.' || chars.at(-1) === ' ') {
+    const last = chars.pop();
+    if (last === undefined) break;
+    length -= last.length;
+  }
+  return `${chars.join('')}${tail}`;
+}
+
+/** Au-delà, ce qui suit le dernier point n'est pas une extension : le nom entier est raccourci. */
+const MAX_EXTENSION = 100;
+
+/** Nom donné à un élément restauré dont le nom est pris : `rapport (2).pdf`, `Photos (2)`. */
 export function withCopySuffix(name: string, n: number, kind: 'folder' | 'file'): string {
   const dot = kind === 'file' ? name.lastIndexOf('.') : -1;
-  const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
-  const tail = ` (${String(n)})${ext}`;
-  const chars = Array.from(base);
-  while (chars.join('').length + tail.length > MAX_UTF16_UNITS) chars.pop();
-  return `${chars.join('')}${tail}`;
+  const hasExtension = dot > 0 && name.length - dot <= MAX_EXTENSION;
+  const [base, ext] = hasExtension ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  return shortened(base, ` (${String(n)})${ext}`);
+}
+
+/**
+ * Premier nom suffixé libre, pour beaucoup de noms à la fois : chaque recherche reprend où la précédente s'est
+ * arrêtée. Repartir de `(2)` coûterait le carré du nombre de noms, et figerait `core` sur une archive piégée.
+ *
+ * `isTaken` ne doit jamais rendre libre un nom qui ne l'était pas ; `scope` : dossier où le nom est cherché.
+ */
+export function createSuffixer() {
+  const next = new Map<string, number>();
+  return (
+    name: string,
+    kind: 'folder' | 'file',
+    isTaken: (key: string) => boolean,
+    scope = '',
+  ): { name: string; key: string } => {
+    // Un nom long est d'autant plus raccourci que le nombre a de chiffres : des noms différents finissent par
+    // donner la même suite. Elle est donc reconnue à son premier nom, pour chaque nombre de chiffres.
+    for (let first = 2, end = 10; ; first = end, end *= 10) {
+      const series = `${scope}/${normalizeName(withCopySuffix(name, first, kind)).key}`;
+      for (let n = next.get(series) ?? first; n < end; n += 1) {
+        const free = normalizeName(withCopySuffix(name, n, kind));
+        if (isTaken(free.key)) continue;
+        next.set(series, n + 1);
+        return free;
+      }
+      next.set(series, end);
+    }
+  };
 }

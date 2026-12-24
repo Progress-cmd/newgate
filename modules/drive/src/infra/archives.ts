@@ -44,6 +44,17 @@ export async function subtrees(
   return found;
 }
 
+/** Contenu courant de chacun de ces éléments ; nul pour un dossier. */
+export async function currentContents(
+  tx: TenantDb,
+  ids: readonly string[],
+): Promise<{ nodeId: string; blobId: string | null }[]> {
+  const result = await tx.execute<{ nodeId: string; blobId: string | null }>(sql`
+    select node_id as "nodeId", blob_id as "blobId" from drive.nodes
+     where node_id = any(${uuids(ids)})`);
+  return result.rows;
+}
+
 /** Tickets expirés effacés à chaque émission : plus qu'il n'en naît. */
 const PURGE_BATCH = 100;
 

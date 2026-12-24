@@ -23,7 +23,7 @@ export class ZipSizeMismatchError extends Error {
  * Le format note l'heure d'une horloge, sans fuseau, et client-zip y met celle du serveur. Rend une date dont l'heure
  * locale est celle de ce fuseau ; heure universelle s'il est absent ou inconnu ici.
  */
-function wallClock(timeZone: string | undefined): (instant: Date) => Date {
+export function wallClock(timeZone: string | undefined): (instant: Date) => Date {
   const options = { dateStyle: 'short', timeStyle: 'medium' } as const;
   let format: Intl.DateTimeFormat;
   try {

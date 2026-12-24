@@ -138,7 +138,8 @@
     "text-too-long": "This text is too long, or its formatting too heavy. Shorten it, or attach it as a file.",
     "absence-over": "The last day has already passed. Choose a later date.",
     "invitation-not-applicable": "Your calendar changed, or this invitation is out of date. Read it again before choosing.",
-    "invitation-not-answerable": "NewGate cannot answer this invitation. Write to the organizer."
+    "invitation-not-answerable": "NewGate cannot answer this invitation. Write to the organizer.",
+    "too-many-archive-jobs": "Five archives are already waiting. Wait for one of them to finish."
   },
   "common": {
     "file": {
@@ -360,7 +361,10 @@
         "versionInfected": "This version contains a threat and cannot be restored.",
         "versionReleaseFirst": "This version could not be scanned. Release it first.",
         "versionUnscannable": "This version could not be scanned.",
-        "versionUploaderOnly": "Only the person who uploaded this version can restore it."
+        "versionUploaderOnly": "Only the person who uploaded this version can restore it.",
+        "waitForScan": "The antivirus is still scanning this file. Try again in a moment.",
+        "threat": "This file contains a threat.",
+        "notScanned": "The antivirus could not scan this file."
       },
       "releaseDialog": {
         "title": "Release this file for you?",
@@ -397,7 +401,8 @@
       "blockedUnscannable": "This file could not be scanned and cannot be opened.",
       "offlineWait": "Reconnect to continue.",
       "releaseAt": "Release for me the version from {{date}}",
-      "versionOf": "version from {{date}}"
+      "versionOf": "version from {{date}}",
+      "protected": "Protected with a password"
     },
     "viewer": {
       "open": "Preview",
@@ -431,7 +436,9 @@
         "pendingTitle": "Scanning",
         "pendingText": "The preview will appear once the scan is complete.",
         "infectedTitle": "Threat detected",
-        "releasedText": "A released file cannot be previewed or shared."
+        "releasedText": "A released file cannot be previewed or shared.",
+        "protectedTitle": "File protected with a password",
+        "protectedText": "Extract this archive, or download it, to read what it contains."
       }
     },
     "open": "Open",
@@ -532,6 +539,95 @@
       "moved_other": "{{count}} items moved to “{{to}}”.",
       "restored_one": "{{count}} item restored.",
       "restored_other": "{{count}} items restored."
+    },
+    "extract": "Extract here",
+    "compress": "Compress to ZIP",
+    "protect": {
+      "action": "Protect with a password…",
+      "title": "Protect with a password",
+      "introOne": "An encrypted ZIP archive of “{{name}}” will be created next to the original. It opens here, with 7-Zip, WinRAR or any other software that reads AES-encrypted ZIP files.",
+      "introMany_one": "An encrypted ZIP archive of this item will be created next to the original.",
+      "introMany_other": "An encrypted ZIP archive of these {{count}} items will be created next to the originals. It opens here, with 7-Zip, WinRAR or any other software that reads AES-encrypted ZIP files.",
+      "password": "Password",
+      "length": "At least 12 characters. A phrase of several words is easier to remember.",
+      "tooShort": "This password is too short: at least 12 characters.",
+      "repeat": "Confirm the password",
+      "different": "The two entries differ.",
+      "show": "Show the password",
+      "lost": "A lost password cannot be recovered: nobody will be able to open the archive again.",
+      "namesVisible": "The content is encrypted, but file names stay visible.",
+      "trash_one": "Then move the original to the trash.",
+      "trash_other": "Then move the originals to the trash.",
+      "submit": "Create the protected archive",
+      "original_one": "The original, its versions and backups stay readable until they are erased.",
+      "original_other": "The originals, their versions and backups stay readable until they are erased."
+    },
+    "jobs": {
+      "title": "ZIP archives",
+      "extract": "Extracting “{{name}}”",
+      "compress": "Creating “{{name}}”",
+      "queued": "Waiting",
+      "preparing": "Preparing…",
+      "cancelled": "Cancelled.",
+      "cancelling": "Cancelling…",
+      "lost": "“{{name}}”: this job has ended or was interrupted. Check the folder.",
+      "cancelNamed": "Cancel “{{name}}”",
+      "closeNamed": "Close “{{name}}”",
+      "openFolder": "Open the folder",
+      "openFolderNamed": "Open the folder “{{name}}”",
+      "done": {
+        "extract": "The folder “{{name}}” is ready.",
+        "compress": "“{{name}}” is ready."
+      },
+      "trashed": "The originals are in the trash.",
+      "originalsKept": "Not all the originals were moved to the trash: some are open, or have changed since.",
+      "nothing": {
+        "extract": "Nothing was extracted.",
+        "compress": "The archive was not created."
+      },
+      "skipped_one": "{{count}} file left out",
+      "skipped_other": "{{count}} files left out",
+      "skippedItem": "{{path}}: {{reason}}",
+      "more_one": "and {{count}} more",
+      "more_other": "and {{count}} more",
+      "reason": {
+        "scan-pending": "antivirus scan in progress",
+        "file-infected": "threat found by the antivirus",
+        "file-unscannable": "the antivirus could not scan it",
+        "gone": "deleted or moved in the meantime",
+        "unreadable": "content not found",
+        "too-large": "too large",
+        "link": "shortcut to another file",
+        "method": "unsupported compression or encryption",
+        "name": "name not allowed",
+        "depth": "too many nested folders"
+      },
+      "error": {
+        "not-found": "The file or its folder is no longer accessible.",
+        "broken-archive": "This file is not a readable ZIP, or it is damaged.",
+        "unsafe-archive": "This archive is a trap: it tries to write outside its folder, or repeats itself.",
+        "password-required": "This archive needs a password.",
+        "wrong-password": "This password does not open this archive.",
+        "archive-too-large": "This is too much for one archive: more than 10,000 items, or more than 20 GB.",
+        "file-too-large": "The archive would exceed the maximum size of a file.",
+        "quota-exceeded": "Your storage space is full.",
+        "depth-limit": "The folder tree is too deep (64 levels at most).",
+        "nothing-left": "None of the files could be included.",
+        "scan-pending": "The antivirus has not finished scanning it. Try again in a moment.",
+        "file-infected": "The antivirus found a threat in it.",
+        "file-unscannable": "The antivirus could not scan it.",
+        "changed": "A file changed in the meantime. Try again.",
+        "timeout": "It took too long: one hour at most.",
+        "failed": "Something went wrong. Try again."
+      },
+      "password": {
+        "title": "Protected archive",
+        "intro": "“{{name}}” is protected by a password. It is used for this extraction only and is not kept.",
+        "wrong": "This password does not open this archive.",
+        "submit": "Extract",
+        "enter": "Enter the password",
+        "needed": "“{{name}}” is protected by a password."
+      }
     }
   },
   "boot": {

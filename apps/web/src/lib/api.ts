@@ -17,7 +17,8 @@ export type Me = z.infer<typeof meSchema>;
 /** Contrats du drive (modules/drive/src/http/routes.ts). */
 const driveScanSchema = z.object({
   status: z.enum(['pending', 'clean', 'infected', 'unscannable']),
-  reason: z.enum(['encrypted', 'bomb', 'limits', 'too_large']).nullable(),
+  /** `protected` : chiffré par NewGate (D-114). */
+  reason: z.enum(['encrypted', 'bomb', 'limits', 'too_large', 'protected']).nullable(),
   signature: z.string().nullable(),
   released: z.boolean(),
   /** Le contenu a été déposé par cet utilisateur (D-90). */
@@ -127,6 +128,65 @@ const archiveSchema = z.object({
   skippedCount: z.number().int(),
 });
 export type ArchiveLink = z.infer<typeof archiveSchema>;
+
+/** Compression ou extraction en arrière-plan (D-113). */
+const archiveJobSchema = z.object({
+  jobId: z.string(),
+  kind: z.enum(['compress', 'extract']),
+  state: z.enum(['queued', 'running', 'done', 'failed', 'cancelled']),
+  /** Archive à extraire. */
+  sourceId: z.string().nullable(),
+  sourceName: z.string().nullable(),
+  /** Archive ou dossier à créer ; définitif une fois le travail fini. */
+  name: z.string(),
+  parentId: z.string(),
+  resultId: z.string().nullable(),
+  doneBytes: z.number(),
+  totalBytes: z.number(),
+  /** Laissés de côté, 100 au plus. */
+  skipped: z.array(
+    z.object({
+      path: z.string(),
+      reason: z.enum([
+        'scan-pending',
+        'file-infected',
+        'file-unscannable',
+        'gone',
+        'unreadable',
+        'too-large',
+        'link',
+        'method',
+        'name',
+        'depth',
+      ]),
+    }),
+  ),
+  skippedCount: z.number(),
+  /** Nul : pas demandé. */
+  originalsTrashed: z.boolean().nullable(),
+  error: z
+    .enum([
+      'not-found',
+      'broken-archive',
+      'unsafe-archive',
+      'password-required',
+      'wrong-password',
+      'archive-too-large',
+      'file-too-large',
+      'quota-exceeded',
+      'depth-limit',
+      'nothing-left',
+      'scan-pending',
+      'file-infected',
+      'file-unscannable',
+      'changed',
+      'timeout',
+      'failed',
+    ])
+    .nullable(),
+  createdAt: z.string(),
+});
+export type ArchiveJob = z.infer<typeof archiveJobSchema>;
 
 const previewSchema = z.object({
   kind: z.enum(['image', 'pdf']),
@@ -640,6 +700,19 @@ export interface ApiClient {
   ) => Promise<{ url: string; expiresAt: string }>;
   /** Ces éléments et tout ce qu'ils contiennent, en un fichier ZIP. */
   issueDriveArchive: (nodeIds: readonly string[]) => Promise<ArchiveLink>;
+  /** Extrait un ZIP dans un nouveau dossier à côté de lui, en arrière-plan. */
+  startDriveExtraction: (nodeId: string, password?: string) => Promise<ArchiveJob>;
+  /** Crée un ZIP à côté de ces éléments, en arrière-plan ; chiffré avec `password`. */
+  startDriveCompression: (input: {
+    nodeIds: readonly string[];
+    password?: string;
+    trashOriginals?: boolean;
+  }) => Promise<ArchiveJob>;
+  listDriveArchiveJobs: () => Promise<ArchiveJob[]>;
+  /** Demande l'arrêt d'un travail ; répond où il en est : il a pu finir entre-temps. */
+  cancelDriveArchiveJob: (jobId: string) => Promise<ArchiveJob>;
+  /** Retire de la liste un travail fini. */
+  dismissDriveArchiveJob: (jobId: string) => Promise<void>;
   listDriveVersions: (nodeId: string) => Promise<DriveVersion[]>;
   restoreDriveVersion: (nodeId: string, versionId: string) => Promise<DriveNode>;
   /** Adresse de la visionneuse pour le contenu courant : ticket de 10 minutes (D-94). */
@@ -943,6 +1016,33 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
       return { ...link, url: `${link.url}?timeZone=${encodeURIComponent(timeZone)}` };
     },
+    startDriveExtraction: (nodeId, password) =>
+      call(
+        {
+          method: 'POST',
+          path: '/drive/extractions',
+          body: { nodeId, ...(password === undefined ? {} : { password }) },
+        },
+        archiveJobSchema,
+      ),
+    startDriveCompression: (input) =>
+      call(
+        {
+          method: 'POST',
+          path: '/drive/compressions',
+          body: { ...input, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+        },
+        archiveJobSchema,
+      ),
+    listDriveArchiveJobs: async () =>
+      (await get('/drive/archive-jobs', z.object({ items: z.array(archiveJobSchema) }))).items,
+    cancelDriveArchiveJob: (jobId) =>
+      call(
+        { method: 'POST', path: `/drive/archive-jobs/${id(jobId)}/cancellation` },
+        archiveJobSchema,
+      ),
+    dismissDriveArchiveJob: (jobId) =>
+      call({ method: 'DELETE', path: `/drive/archive-jobs/${id(jobId)}` }, z.undefined()),
     listDriveVersions: async (nodeId) =>
       (
         await get(

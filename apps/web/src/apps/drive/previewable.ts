@@ -44,6 +44,7 @@ export type Refusal =
   | 'infected'
   | 'unscannable'
   | 'released'
+  | 'protected'
   | 'scan-too-large';
 
 /** Refus d'analyse du serveur (types RFC 9457 des 409) et statut qu'ils disent. */
@@ -63,6 +64,7 @@ function fromScan(scan: ScanInfo): Refusal | null {
       return scan.status;
     case 'unscannable':
       if (scan.reason === 'too_large') return 'scan-too-large';
+      if (scan.reason === 'protected') return 'protected';
       return scan.released ? 'released' : 'unscannable';
   }
 }

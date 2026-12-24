@@ -96,6 +96,7 @@ describe('refusalOf (maquettes, § 3.1)', () => {
     [scan({ status: 'unscannable', reason: 'encrypted' }), 'unscannable'],
     [scan({ status: 'unscannable', reason: 'bomb' }), 'unscannable'],
     [scan({ status: 'unscannable', reason: 'encrypted', released: true }), 'released'],
+    [scan({ status: 'unscannable', reason: 'protected', released: true }), 'protected'],
     [scan({ status: 'unscannable', reason: 'too_large' }), 'scan-too-large'],
   ])('reads the analysis status first (%o)', (info, kind) => {
     expect(refusalOf(info, null)).toEqual({ kind, scan: info });

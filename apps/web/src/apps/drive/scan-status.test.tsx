@@ -110,6 +110,22 @@ describe('scanPresentation', () => {
     expect(other.download).toEqual({ ok: false, reason: 'unscannable' });
   });
 
+  it('protected here: nothing to release, downloadable by who made it', () => {
+    const own = { status: 'unscannable', reason: 'protected', released: true } as const;
+    const p = scanPresentation(scan(own));
+    expect(p.mention).toEqual({
+      label: 'protected',
+      tone: 'neutral',
+      icon: 'lock',
+      released: null,
+    });
+    expect([p.download, p.canRelease, p.editor]).toEqual([{ ok: true }, false, false]);
+    expect(scanPresentation(scan({ ...own, mine: false })).download).toEqual({
+      ok: false,
+      reason: 'uploaderOnlyAlways',
+    });
+  });
+
   it('too_large: informative mention, depositor downloads without release, others are told', () => {
     const p = scanPresentation(scan({ status: 'unscannable', reason: 'too_large' }));
     expect(p.mention).toMatchObject({ label: 'tooLarge', tone: 'neutral', icon: 'minus' });
