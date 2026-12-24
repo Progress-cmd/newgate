@@ -72,7 +72,7 @@ D-100 : ces croquis valent accord de principe. La PR de l'écran reste ouverte j
 
 ## Prérequis, avant l'import réel
 
-- **Taille des boîtes** : 2 Go au plus pour Gmail, 100 Mo pour Outlook (Francis, 2026-12-24). Au-delà d'un seuil à mesurer, les messages passent de Postgres au stockage S3 (D-80). À décider **avant** d'importer, car changer après demande de tout déplacer.
+- **Taille des boîtes** : 2 Go au plus pour Gmail, 100 Mo pour Outlook (Francis, 2026-12-24). Au-delà d'un seuil à mesurer, les messages passent de Postgres au stockage S3 (D-80). Seuil fixé : 10 Gio de base `stalwart` (D-80), loin devant ces deux boîtes.
 - **Sauvegarde** : un gros import passe en entier dans les journaux de Postgres sauvegardés toutes les 15 minutes. Mesurer le débit et la place sur l'autre machine.
 - **Copie hors du domicile** : exigée par D-82 avant que cette boîte devienne la principale. L'import seul peut précéder ; la bascule, non.
 
@@ -108,7 +108,7 @@ Le webmail suppose aujourd'hui un seul dossier par message : il n'affiche que le
 - [x] Vider la Corbeille ou les Indésirables ne détruit plus un message rangé aussi ailleurs.
 - [x] Faits contre un vrai Stalwart (45 à 48) : `Email/import` dans plusieurs dossiers, avec date et état ; même résultat en IMAP ; quota et place prise ; aucune règle ni antispam ; débit par lots.
 - [x] Mesure avec 50 000 messages fabriqués : taille en base, durée, sauvegarde (`docs/notes/stalwart-1.2.md`).
-- [ ] Seuil de D-80, **proposé à Francis** : les messages restent dans Postgres tant que la base `stalwart` ne dépasse pas 10 Gio ; au-delà, S3. Ses deux boîtes y prendraient environ 2,5 Gio, et autour de 5 Gio de journaux avant compression, pour 30 000 messages.
+- [x] Seuil de D-80, accepté par Francis le 2026-12-24 : les messages restent dans Postgres tant que la base `stalwart` ne dépasse pas 10 Gio ; au-delà, S3. Ses deux boîtes y prendraient environ 2,5 Gio, et autour de 5 Gio de journaux avant compression, pour 30 000 messages.
 - [x] Modèle de menace (`docs/securite/mail.md`, « Import d'anciennes boîtes ») : message hostile importé, saturation du disque, faux en-tête d'authentification.
 
 ## PR B : import côté serveur
