@@ -33,6 +33,8 @@ import {
   ImportTooLargeError,
   MalformedImportError,
 } from '../application/import.ts';
+import { INVITATION_MAX_BYTES, InvitationNotApplicableError } from '../application/invitations.ts';
+import { ANSWERS, INVITATION_METHODS, INVITATION_STATES } from '../domain/invitation.ts';
 import {
   EndBeforeStartError,
   eventChanges,
@@ -40,12 +42,14 @@ import {
   FREQUENCIES,
   ReadOnlyRecurrenceError,
 } from '../domain/event.ts';
-import { InvalidTimeZoneError, NonexistentLocalTimeError } from '../domain/time.ts';
+import { InvalidTimeZoneError, NonexistentLocalTimeError, validTimeZone } from '../domain/time.ts';
 
 /** Écritures par utilisateur et par minute (D-51, contraintes globales du plan 2.1). */
 export const CALENDAR_WRITES_PER_MINUTE = 300;
 /** Imports par utilisateur et par heure (D-64). */
 export const CALENDAR_IMPORTS_PER_HOUR = 10;
+/** Invitations lues ou appliquées par utilisateur et par minute (D-110) : chacune passe par l'analyseur. */
+export const CALENDAR_INVITATIONS_PER_MINUTE = 120;
 
 function toProblem(error: unknown): unknown {
   const problem = (status: number, slug: string, title: string) =>
@@ -78,6 +82,9 @@ function toProblem(error: unknown): unknown {
   }
   if (error instanceof MalformedImportError) {
     return problem(422, 'malformed-file', 'Fichier illisible');
+  }
+  if (error instanceof InvitationNotApplicableError) {
+    return problem(409, 'invitation-not-applicable', 'Invitation sans effet possible');
   }
   if (error instanceof InvalidWindowError) {
     return problem(400, 'invalid-window', 'Période invalide (62 jours au plus)');
@@ -159,6 +166,32 @@ const importResult = z.object({
   created: z.number().int(),
   skipped: z.number().int(),
   failed: z.array(z.object({ uid: z.string().optional(), reason: z.string() })),
+});
+const answer = z.enum(ANSWERS);
+const invitationView = z.object({
+  method: z.enum(INVITATION_METHODS),
+  title: z.string(),
+  start: z.string().nullable(),
+  end: z.string().nullable(),
+  allDay: z.boolean(),
+  location: z.string().nullable(),
+  recurring: z.boolean(),
+  recurrence: eventView.shape.recurrence,
+  single: z.boolean().describe('Une seule date d’une série : ni ajout, ni réponse'),
+  mine: z.boolean(),
+  invitedAs: z.string().nullable(),
+  guest: z
+    .object({ name: z.string().nullable(), email: z.string(), answer: answer.nullable() })
+    .nullable(),
+  existing: z
+    .object({
+      eventId: z.string(),
+      calendarId: z.string(),
+      answer: answer.nullable(),
+      state: z.enum(INVITATION_STATES),
+    })
+    .nullable(),
+  conflict: z.object({ title: z.string(), start: z.string() }).nullable(),
 });
 const occurrencesQuery = z
   .object({
@@ -360,15 +393,87 @@ export function registerCalendarRoutes(
     },
   );
 
-  // Seule route de l'agenda à corps iCalendar : l'analyseur n'existe que dans ce contexte (415 ailleurs).
-  app.register((scope, _opts, done) => {
+  /** Seules routes à corps iCalendar : l'analyseur n'existe que dans leur contexte (415 ailleurs). */
+  const acceptIcs = (scope: AnyFastifyInstance, bodyLimit: number) => {
     scope.addContentTypeParser(
       'text/calendar',
-      { parseAs: 'buffer', bodyLimit: IMPORT_MAX_BYTES },
+      { parseAs: 'buffer', bodyLimit },
       (_request, body, next) => {
         next(null, body);
       },
     );
+  };
+  const icsOf = (request: FastifyRequest): Uint8Array => {
+    if (Buffer.isBuffer(request.body)) return new Uint8Array(request.body);
+    throw new ProblemError({
+      status: 415,
+      slug: 'unsupported-media-type',
+      title: 'Type de contenu non pris en charge',
+    });
+  };
+
+  app.register((scope, _opts, done) => {
+    acceptIcs(scope, INVITATION_MAX_BYTES);
+    const invitations = scope.withTypeProvider<ZodTypeProvider>();
+    const preHandler = userRateLimit(app, {
+      name: 'calendar-invitations',
+      perMinute: CALENDAR_INVITATIONS_PER_MINUTE,
+    });
+    invitations.post(
+      '/calendar/invitations/read',
+      {
+        preHandler,
+        bodyLimit: INVITATION_MAX_BYTES,
+        schema: {
+          tags,
+          operationId: 'readInvitation',
+          summary:
+            'Lire une invitation (text/calendar) et la comparer à l’agenda, sans rien écrire',
+          querystring: z.object({ timeZone: z.string().max(64) }).strict(),
+          response: { 200: z.object({ invitation: invitationView.nullable() }) },
+        },
+      },
+      async (request) => {
+        const ctx = await who(request);
+        const ics = icsOf(request);
+        return {
+          invitation: await run(() =>
+            calendar.readInvitation(ctx, ics, validTimeZone(request.query.timeZone)),
+          ),
+        };
+      },
+    );
+    invitations.post(
+      '/calendar/invitations/apply',
+      {
+        preHandler,
+        bodyLimit: INVITATION_MAX_BYTES,
+        schema: {
+          tags,
+          operationId: 'applyInvitation',
+          summary:
+            'Ajouter, mettre à jour ou retirer l’événement d’une invitation ; aucun message n’est envoyé',
+          querystring: z
+            .object({
+              answer: answer.optional().describe('Ma réponse ; absente : ajout sans réponse'),
+              calendarId: id.optional().describe('Agenda d’un nouvel événement'),
+            })
+            .strict(),
+          response: { 200: z.object({ eventId: z.string().nullable() }) },
+        },
+      },
+      async (request) => {
+        const ctx = await who(request);
+        const ics = icsOf(request);
+        const { answer: given = null, calendarId } = request.query;
+        return run(() => calendar.applyInvitation(ctx, ics, { answer: given, calendarId }));
+      },
+    );
+    done();
+  });
+
+  app.register((scope, _opts, done) => {
+    acceptIcs(scope, IMPORT_MAX_BYTES);
     scope.withTypeProvider<ZodTypeProvider>().post(
       '/calendar/imports',
       {
@@ -387,14 +492,7 @@ export function registerCalendarRoutes(
       },
       async (request) => {
         const ctx = await who(request);
-        if (!Buffer.isBuffer(request.body)) {
-          throw new ProblemError({
-            status: 415,
-            slug: 'unsupported-media-type',
-            title: 'Type de contenu non pris en charge',
-          });
-        }
-        const body = new Uint8Array(request.body);
+        const body = icsOf(request);
         return run(() => calendar.importIcs(ctx, body, request.query.calendarId));
       },
     );

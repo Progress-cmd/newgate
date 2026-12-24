@@ -166,6 +166,7 @@ export interface JmapPart {
   name?: string | null;
   type?: string | null;
   cid?: string | null;
+  charset?: string | null;
 }
 
 /** En-têtes Authentication-Results bruts, dans l'ordre du message (RFC 8621 §4.1.3). */
@@ -243,7 +244,7 @@ function asciiDomain(email: string): string {
   return email.slice(0, at) + (url === null ? domain : url.hostname);
 }
 
-const addresses = (list: Address[] | null | undefined): Address[] =>
+export const addresses = (list: Address[] | null | undefined): Address[] =>
   (list ?? []).slice(0, MAX_ADDRESSES).map(({ name, email }) => ({
     name: name === null ? null : visible(name),
     email: visible(asciiDomain(email)),

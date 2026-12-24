@@ -30,6 +30,8 @@ export {
   type ServedAttachment,
   type ServedHtml,
 } from './application/email.ts';
+export { type InvitationsApi, type ReceivedInvitation } from './application/invitations.ts';
+export { type InvitationAnswer } from './domain/invitation.ts';
 export {
   createEmailSignatures,
   MAX_SIGNATURE_LENGTH,
@@ -55,6 +57,7 @@ export {
   ImportSettlingError,
   InvalidBatchError,
   InvalidCursorError,
+  InvitationNotAnswerableError,
   MailboxLimitError,
   MailboxNameTakenError,
   MailboxNotEmptiableError,

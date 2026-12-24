@@ -19,6 +19,7 @@ import {
 import { LOCAL_DATE, LOCAL_DATE_TIME, localToUtc, validTimeZone } from '../domain/time.ts';
 import { createCalendarGateway } from '../infra/stalwart/calendar-jmap.ts';
 import { type CalendarImporter, createCalendarImporter } from './import.ts';
+import { type CalendarInvitations, createInvitations } from './invitations.ts';
 
 export const CALENDAR_MODULE = 'calendar';
 
@@ -67,7 +68,7 @@ export interface OccurrenceQuery {
   calendarIds?: readonly string[];
 }
 
-export interface CalendarApi extends CalendarImporter {
+export interface CalendarApi extends CalendarImporter, CalendarInvitations {
   listCalendars(ctx: MailContext): Promise<CalendarView[]>;
   createCalendar(ctx: MailContext, input: CalendarInput): Promise<CalendarView>;
   updateCalendar(
@@ -110,7 +111,10 @@ const startOf = (o: Occurrence) => asLocal(o.start);
 const endOf = (o: Occurrence) => asLocal(o.end);
 
 export function createCalendarModule(deps: {
-  mail: Pick<MailApi, 'jmap' | 'uploadBlob' | 'createCalendar' | 'updateCalendar'>;
+  mail: Pick<
+    MailApi,
+    'jmap' | 'uploadBlob' | 'createCalendar' | 'updateCalendar' | 'listIdentities'
+  >;
 }): CalendarApi {
   const gateway = createCalendarGateway(deps.mail);
   const importer = createCalendarImporter(deps);
@@ -141,7 +145,40 @@ export function createCalendarModule(deps: {
     return found;
   }
 
+  async function listOccurrences(
+    ctx: MailContext,
+    query: OccurrenceQuery,
+  ): Promise<{ items: Occurrence[]; truncated: boolean }> {
+    const w = window(query);
+    const found = await gateway.occurrences(ctx, w, MAX_OCCURRENCES);
+    const wanted = query.calendarIds === undefined ? null : new Set(query.calendarIds);
+    const items = found
+      .map((js) => toOccurrence(js, w.timeZone))
+      .filter((o) => wanted === null || wanted.has(o.calendarId))
+      // Contrôle de la fenêtre par core, quelle que soit la lecture de Stalwart.
+      .filter((o) => startOf(o) < w.before && (endOf(o) > w.after || startOf(o) >= w.after))
+      .sort((a, b) =>
+        startOf(a) === startOf(b)
+          ? a.title.localeCompare(b.title)
+          : startOf(a) < startOf(b)
+            ? -1
+            : 1,
+      );
+    return { items, truncated: found.length >= MAX_OCCURRENCES };
+  }
+
+  async function deleteEvent(ctx: MailContext, id: string): Promise<void> {
+    const js = await load(ctx, id);
+    assertWhole(js);
+    const result = await gateway.set(ctx, { destroy: [id] });
+    const refused = (result.notDestroyed as Record<string, { type: string }> | null)?.[id];
+    if (refused?.type === 'notFound') throw new NotFoundError();
+    if (refused !== undefined) throw new StalwartUnavailableError('suppression refusée');
+  }
+
   return {
+    ...createInvitations({ gateway, mail: deps.mail, listOccurrences, remove: deleteEvent }),
+
     listCalendars,
 
     async createCalendar(ctx, input) {
@@ -163,24 +200,7 @@ export function createCalendarModule(deps: {
 
     importIcs: (ctx, body, calendarId) => importer.importIcs(ctx, body, calendarId),
 
-    async listOccurrences(ctx, query) {
-      const w = window(query);
-      const found = await gateway.occurrences(ctx, w, MAX_OCCURRENCES);
-      const wanted = query.calendarIds === undefined ? null : new Set(query.calendarIds);
-      const items = found
-        .map((js) => toOccurrence(js, w.timeZone))
-        .filter((o) => wanted === null || wanted.has(o.calendarId))
-        // Contrôle de la fenêtre par core, quelle que soit la lecture de Stalwart.
-        .filter((o) => startOf(o) < w.before && (endOf(o) > w.after || startOf(o) >= w.after))
-        .sort((a, b) =>
-          startOf(a) === startOf(b)
-            ? a.title.localeCompare(b.title)
-            : startOf(a) < startOf(b)
-              ? -1
-              : 1,
-        );
-      return { items, truncated: found.length >= MAX_OCCURRENCES };
-    },
+    listOccurrences,
 
     getEvent,
 
@@ -216,13 +236,6 @@ export function createCalendarModule(deps: {
       return getEvent(ctx, id);
     },
 
-    async deleteEvent(ctx, id) {
-      const js = await load(ctx, id);
-      assertWhole(js);
-      const result = await gateway.set(ctx, { destroy: [id] });
-      const refused = (result.notDestroyed as Record<string, { type: string }> | null)?.[id];
-      if (refused?.type === 'notFound') throw new NotFoundError();
-      if (refused !== undefined) throw new StalwartUnavailableError('suppression refusée');
-    },
+    deleteEvent,
   };
 }

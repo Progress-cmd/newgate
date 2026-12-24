@@ -28,6 +28,7 @@ import {
   ImportSettlingError,
   InvalidBatchError,
   InvalidCursorError,
+  InvitationNotAnswerableError,
   MailboxLimitError,
   MailboxNameTakenError,
   MailboxNotEmptiableError,
@@ -70,6 +71,12 @@ const PROBLEMS: readonly (readonly [new (...args: never[]) => Error, number, str
   [ImportOpenError, 409, 'import-open', 'Un import est déjà ouvert'],
   [ImportClosedError, 409, 'import-closed', 'Cet import est terminé'],
   [ImportQuotaError, 409, 'import-quota-reached', 'Volume d’import atteint'],
+  [
+    InvitationNotAnswerableError,
+    409,
+    'invitation-not-answerable',
+    'Pas de réponse possible à cette invitation',
+  ],
   [ZodError, 400, 'bad-request', 'Requête invalide'],
 ];
 

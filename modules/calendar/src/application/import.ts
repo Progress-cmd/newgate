@@ -2,6 +2,7 @@
 // message de planification. Un UID déjà présent est ignoré, jamais écrasé ; aucune URL n'est suivie.
 import { createHash } from 'node:crypto';
 import { type MailApi, type MailContext, NotFoundError } from '@newgate/module-mail';
+import { canonical } from '../domain/invitation.ts';
 import { createCalendarGateway } from '../infra/stalwart/calendar-jmap.ts';
 
 /** Taille maximale d'un fichier importé (D-64). */
@@ -45,18 +46,6 @@ export interface CalendarImporter {
 }
 
 type Obj = Record<string, unknown>;
-
-/** JSON aux clés triées : même contenu, même texte. */
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  if (value !== null && typeof value === 'object') {
-    const entries = Object.entries(value as Obj)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
-  }
-  return JSON.stringify(value);
-}
 
 /** Raison d'un refus de Stalwart, sans son texte. */
 function reasonOf(error: { type?: unknown; properties?: unknown }): string {

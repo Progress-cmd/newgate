@@ -1,5 +1,6 @@
 // Routes de l'agenda de bout en bout (D-60, D-65) : problèmes RFC 9457, rejeu par uid, séries en
 // lecture seule, et isolation : Bob (autre tenant) et Carol (même tenant) reçoivent 404 partout.
+import { readFileSync } from 'node:fs';
 import { parseTenantId } from '@newgate/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type Groupware, startGroupware, type Who } from './groupware.ts';
@@ -280,5 +281,66 @@ describe('calendar import route', () => {
       expect((await send(fred, ics(vevent(`h${String(i)}`)))).status).toBe(200);
     }
     expect((await send(fred, ics(vevent('h10')))).status).toBe(429);
+  });
+});
+
+describe('invitation routes (D-110)', () => {
+  const invitation = readFileSync(
+    new URL('../../../tools/compat/invitations/google-request.ics', import.meta.url),
+    'utf8',
+  );
+  async function send(
+    who: Who | null,
+    route: string,
+    body: string | Buffer,
+    type = 'text/calendar',
+  ) {
+    const res = await g.app.inject({
+      method: 'POST',
+      url: `/api/v1/calendar/invitations/${route}`,
+      headers: {
+        ...(who === null ? {} : { authorization: `Bearer ${await g.token(who)}` }),
+        'content-type': type,
+      },
+      payload: body,
+    });
+    return { status: res.statusCode, json: JSON.parse(res.body) as Record<string, unknown> };
+  }
+  const READ = 'read?timeZone=Europe%2FParis';
+
+  it('reads without writing, then applies, for this account only', async () => {
+    const [gina, hugo] = ['gina', 'hugo'].map((n) =>
+      g.person(g.tenants.acme, `${n}@acme.test`),
+    ) as [Who, Who];
+    const first = await send(gina, READ, invitation);
+    expect(first).toMatchObject({
+      status: 200,
+      json: { invitation: { title: 'Réunion de chantier', existing: null } },
+    });
+    const applied = await send(gina, 'apply', invitation);
+    expect(applied.status).toBe(200);
+    expect((await send(gina, READ, invitation)).json).toMatchObject({
+      invitation: { existing: { eventId: applied.json.eventId, state: 'current' } },
+    });
+    expect((await send(hugo, READ, invitation)).json).toMatchObject({
+      invitation: { existing: null },
+    });
+    const forged = invitation.replaceAll('paul@example.org', 'pirate@example.org');
+    expect(await send(gina, 'apply?answer=declined', forged)).toMatchObject({
+      status: 409,
+      json: { type: '/problems/invitation-not-applicable' },
+    });
+  });
+
+  it('refuses what is not an invitation, too large, of another type or unauthenticated', async () => {
+    const ines = g.person(g.tenants.acme, 'ines@acme.test');
+    expect(await send(ines, READ, 'bonjour')).toEqual({ status: 200, json: { invitation: null } });
+    expect((await send(ines, 'apply', 'bonjour')).status).toBe(409);
+    expect((await send(ines, READ, Buffer.alloc(2 ** 20 + 1, 'a'))).status).toBe(413);
+    expect((await send(ines, READ, invitation, 'application/zip')).status).toBe(415);
+    expect((await send(ines, 'read?timeZone=Mars', invitation)).status).toBe(422);
+    expect((await send(ines, 'apply?answer=maybe', invitation)).status).toBe(400);
+    expect((await send(ines, 'apply?calendarId=zz', invitation)).status).toBe(404);
+    expect((await send(null, READ, invitation)).status).toBe(401);
   });
 });

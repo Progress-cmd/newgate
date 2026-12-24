@@ -32,7 +32,10 @@ export interface CalendarFixture {
   close(): Promise<void>;
 }
 
-export async function startCalendarFixture(): Promise<CalendarFixture> {
+export async function startCalendarFixture(
+  /** Adresses mail de chaque utilisateur, sans monter les écoutes mail. */
+  { identities = [] }: { identities?: readonly string[] } = {},
+): Promise<CalendarFixture> {
   const { privateKey } = await generateKeyPair('ES256', { extractable: true });
   const jwk = { ...(await exportJWK(privateKey)), kid: 'calendar-test' };
   const issuer: TestIssuer = await createTestIssuer({ privateKey: jwk });
@@ -58,7 +61,13 @@ export async function startCalendarFixture(): Promise<CalendarFixture> {
     stalwart,
     tokens,
     mail,
-    calendar: createCalendarModule({ mail }),
+    calendar: createCalendarModule({
+      mail: {
+        ...mail,
+        listIdentities: () =>
+          Promise.resolve(identities.map((email, i) => ({ id: String(i), email, name: '' }))),
+      },
+    }),
     user: (tenantId = tenant) => ({ tenantId, userId: newId() }),
     async close() {
       await Promise.all([mdb.close(), stalwart.stop()]);

@@ -44,6 +44,7 @@ import {
   SendLimitReachedError,
 } from '../domain/errors.ts';
 import { createConversations } from './conversations.ts';
+import { createInvitations, type InvitationsApi } from './invitations.ts';
 import {
   AUTH_RESULTS,
   isRaster,
@@ -141,7 +142,7 @@ export interface ServedAttachment {
   body: ReadableStream<Uint8Array>;
 }
 
-export interface EmailApi {
+export interface EmailApi extends InvitationsApi {
   listMailboxes(ctx: EmailContext): Promise<Mailbox[]>;
   /** Détruit le contenu de la Corbeille ou des Indésirables. */
   emptyMailbox(ctx: EmailContext, mailboxId: string): Promise<void>;
@@ -521,26 +522,8 @@ export function createEmailModule(deps: {
     }
   }
 
-  /** Enregistre un message neuf dans Brouillons ; rien ne reste s'il est trop lourd. */
-  async function write(
-    ctx: EmailContext,
-    input: DraftInput,
-    thread: ThreadHeaders,
-  ): Promise<string> {
-    const identities = await mail.listIdentities(ctx);
-    if (identities.length === 0) throw new MailNotAvailableError();
-    const identity =
-      input.identityId === undefined
-        ? identities[0]
-        : identities.find((i) => i.id === input.identityId);
-    if (identity === undefined) throw new ForbiddenSenderError();
-    // Sans mise en forme, le message part en texte simple.
-    const body =
-      input.html === undefined
-        ? { formatted: false, html: '', text: input.text }
-        : await compose(input.html);
-    const people = (list: DraftInput['to']) =>
-      list.map(({ name, email }) => ({ name: name ?? null, email }));
+  /** Pose un message neuf dans Brouillons ; rien ne reste s'il est trop lourd. */
+  async function store(ctx: EmailContext, email: Args): Promise<string> {
     const result = await gateway.call(
       ctx,
       [
@@ -551,28 +534,7 @@ export function createEmailModule(deps: {
               d: {
                 mailboxIds: { [await mailboxWith(ctx, 'drafts')]: true },
                 keywords: { $draft: true, $seen: true },
-                from: [{ name: ctx.displayName, email: identity.email }],
-                to: people(input.to),
-                cc: people(input.cc),
-                bcc: people(input.bcc),
-                subject: input.subject,
-                // Sans lui, Stalwart en écrit un au domaine technique des comptes.
-                messageId: [`${randomUUID()}@${domainOf(identity.email)}`],
-                ...(thread.inReplyTo.length === 0 ? {} : { inReplyTo: thread.inReplyTo }),
-                ...(thread.references.length === 0 ? {} : { references: thread.references }),
-                bodyValues: {
-                  text: { value: body.text },
-                  ...(body.formatted ? { html: { value: body.html } } : {}),
-                },
-                textBody: [{ partId: 'text', type: 'text/plain' }],
-                ...(body.formatted ? { htmlBody: [{ partId: 'html', type: 'text/html' }] } : {}),
-                attachments: input.attachments.map(({ blobId, name, type }) => ({
-                  blobId,
-                  name,
-                  // Une pièce n'est jamais une enveloppe MIME que Stalwart irait interpréter.
-                  type: /^(multipart|message)\//i.test(type) ? 'application/octet-stream' : type,
-                  disposition: 'attachment',
-                })),
+                ...email,
               },
             },
           },
@@ -595,6 +557,52 @@ export function createEmailModule(deps: {
       throw new MessageTooLargeError();
     }
     return created.id;
+  }
+
+  /** Enregistre un brouillon. */
+  async function write(
+    ctx: EmailContext,
+    input: DraftInput,
+    thread: ThreadHeaders,
+  ): Promise<string> {
+    const identities = await mail.listIdentities(ctx);
+    if (identities.length === 0) throw new MailNotAvailableError();
+    const identity =
+      input.identityId === undefined
+        ? identities[0]
+        : identities.find((i) => i.id === input.identityId);
+    if (identity === undefined) throw new ForbiddenSenderError();
+    // Sans mise en forme, le message part en texte simple.
+    const body =
+      input.html === undefined
+        ? { formatted: false, html: '', text: input.text }
+        : await compose(input.html);
+    const people = (list: DraftInput['to']) =>
+      list.map(({ name, email }) => ({ name: name ?? null, email }));
+    return store(ctx, {
+      from: [{ name: ctx.displayName, email: identity.email }],
+      to: people(input.to),
+      cc: people(input.cc),
+      bcc: people(input.bcc),
+      subject: input.subject,
+      // Sans lui, Stalwart en écrit un au domaine technique des comptes.
+      messageId: [`${randomUUID()}@${domainOf(identity.email)}`],
+      ...(thread.inReplyTo.length === 0 ? {} : { inReplyTo: thread.inReplyTo }),
+      ...(thread.references.length === 0 ? {} : { references: thread.references }),
+      bodyValues: {
+        text: { value: body.text },
+        ...(body.formatted ? { html: { value: body.html } } : {}),
+      },
+      textBody: [{ partId: 'text', type: 'text/plain' }],
+      ...(body.formatted ? { htmlBody: [{ partId: 'html', type: 'text/html' }] } : {}),
+      attachments: input.attachments.map(({ blobId, name, type }) => ({
+        blobId,
+        name,
+        // Une pièce n'est jamais une enveloppe MIME que Stalwart irait interpréter.
+        type: /^(multipart|message)\//i.test(type) ? 'application/octet-stream' : type,
+        disposition: 'attachment',
+      })),
+    });
   }
 
   /** Écrit le nouveau brouillon avant de détruire l'ancien : une panne ne perd rien. */
@@ -944,7 +952,20 @@ export function createEmailModule(deps: {
     };
   }
 
+  const invitations = createInvitations({
+    gateway,
+    mail,
+    readMailboxes,
+    store,
+    submit,
+    update,
+    destroy,
+    exclusively,
+  });
+
   return {
+    ...invitations,
+
     async listMailboxes(ctx) {
       return toMailboxes(await mailboxes(ctx), ctx.locale);
     },
