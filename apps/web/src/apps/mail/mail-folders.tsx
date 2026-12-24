@@ -19,6 +19,7 @@ import { useServices } from '../../lib/services.ts';
 import type { useDragToFolder } from '../../lib/use-drag-to-folder.ts';
 import { ConfirmDialog } from '../../shell/confirm-dialog.tsx';
 import { NameDialog } from '../../shell/name-dialog.tsx';
+import { AbsenceDialog } from './absence.tsx';
 import { folderTree } from './folders.ts';
 import { mailboxName, useMailboxes, useRefreshMail } from './queries.ts';
 
@@ -31,7 +32,8 @@ const ICONS: Record<NonNullable<Mailbox['role']>, IconName> = {
   trash: 'trash',
 };
 
-type Asked = { kind: 'new' } | { kind: 'rename' | 'delete'; box: Mailbox } | null;
+type Asked =
+  { kind: 'new' } | { kind: 'absence' } | { kind: 'rename' | 'delete'; box: Mailbox } | null;
 
 /** Dossiers du mail ; ceux de l'utilisateur se créent, se renomment et se suppriment ici. */
 export function MailFolders({
@@ -52,6 +54,7 @@ export function MailFolders({
   const [asked, setAsked] = useState<Asked>(null);
   const [error, setError] = useState<unknown>(null);
   const create = useRef<HTMLButtonElement>(null);
+  const absence = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const tree = folderTree(boxes.data ?? [], (box) => mailboxName(t, box));
   const close = () => {
@@ -186,6 +189,22 @@ export function MailFolders({
             {t(title)}
           </Link>
         ))}
+      {boxes.data !== undefined && (
+        <button
+          ref={absence}
+          type="button"
+          className="flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-muted hover:bg-surface"
+          onClick={() => {
+            setAsked({ kind: 'absence' });
+          }}
+        >
+          <Icon name="clock" />
+          {t('mail.absence.title')}
+        </button>
+      )}
+      {asked?.kind === 'absence' && (
+        <AbsenceDialog returnFocusTo={() => absence.current} onClose={close} />
+      )}
       {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
       {(asked?.kind === 'new' || asked?.kind === 'rename') && (
         <NameDialog

@@ -9,6 +9,8 @@ import {
   type ListedMessage,
   type Mailbox,
   type MailMessage,
+  type AbsenceRequest,
+  type MailAbsence,
   type MailRedirect,
   type MessageSummary,
   type OwnAddresses,
@@ -142,6 +144,14 @@ export function fakeMail(count = 5) {
     const item = addresses.items.find(({ redirect }) => redirect?.id === id);
     if (item?.redirect == null) throw new ApiError(404, '/problems/not-found');
     return { item, redirect: item.redirect };
+  };
+  const absence: MailAbsence = {
+    state: 'off',
+    firstDay: null,
+    lastDay: null,
+    subject: '',
+    text: '',
+    timeZone: null,
   };
   /** Signatures, par adresse. */
   const signatures = new Map<string, string>();
@@ -321,6 +331,17 @@ export function fakeMail(count = 5) {
         redirected(id).item.redirect = null;
       }),
     ),
+    getAbsence: vi.fn(() => later(() => ({ ...absence }))),
+    setAbsence: vi.fn((request: AbsenceRequest) =>
+      later(() => ({
+        ...Object.assign(absence, { state: 'active', ...request }),
+      })),
+    ),
+    stopAbsence: vi.fn(() =>
+      later(() => {
+        absence.state = 'off';
+      }),
+    ),
     listImports: vi.fn(() => later(() => structuredClone(imports))),
     startImport: vi.fn(() =>
       later(() => {
@@ -408,5 +429,5 @@ export function fakeMail(count = 5) {
       })),
     ),
   } satisfies Partial<ApiClient>;
-  return { api, messages, boxes, contacts, addresses, signatures, add, imports, received };
+  return { api, messages, boxes, contacts, addresses, absence, signatures, add, imports, received };
 }

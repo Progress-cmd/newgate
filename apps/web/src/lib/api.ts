@@ -329,6 +329,25 @@ export interface RedirectRequest {
   keepCopy: boolean;
 }
 
+/** Réponse d'absence (modules/mail/src/domain/absence.ts, D-109) ; jours `AAAA-MM-JJ`, compris. */
+const mailAbsenceSchema = z.object({
+  state: z.enum(['off', 'planned', 'active']),
+  firstDay: z.string().nullable(),
+  lastDay: z.string().nullable(),
+  subject: z.string(),
+  text: z.string(),
+  /** Fuseau où les jours ont été choisis ; null : jamais écrite. */
+  timeZone: z.string().nullable(),
+});
+export type MailAbsence = z.infer<typeof mailAbsenceSchema>;
+export interface AbsenceRequest {
+  firstDay: string;
+  lastDay: string | null;
+  timeZone: string;
+  subject: string;
+  text: string;
+}
+
 /** Contrats du webmail (modules/email/src/http/routes.ts). */
 const mailAddressSchema = z.object({ name: z.string().nullable(), email: z.string() });
 export type MailAddress = z.infer<typeof mailAddressSchema>;
@@ -632,6 +651,11 @@ export interface ApiClient {
   /** 409 `redirect-code` si le code est faux, expiré ou épuisé. */
   confirmRedirect: (id: string, code: string) => Promise<MailRedirect>;
   stopRedirect: (id: string) => Promise<void>;
+  getAbsence: () => Promise<MailAbsence>;
+  /** 400 `absence-over` si le dernier jour est passé, 409 `mail-not-available` sans adresse. */
+  setAbsence: (request: AbsenceRequest) => Promise<MailAbsence>;
+  /** Le texte est gardé pour la prochaine fois. */
+  stopAbsence: () => Promise<void>;
   listMailboxes: () => Promise<Mailbox[]>;
   /** Vide la Corbeille ou les Indésirables, définitivement. */
   emptyMailbox: (mailboxId: string) => Promise<void>;
@@ -975,6 +999,10 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       ),
     stopRedirect: (redirectId) =>
       call({ method: 'DELETE', path: `/mail/redirects/${id(redirectId)}` }, z.undefined()),
+    getAbsence: () => get('/mail/absence', mailAbsenceSchema),
+    setAbsence: (request) =>
+      call({ method: 'PUT', path: '/mail/absence', body: request }, mailAbsenceSchema),
+    stopAbsence: () => call({ method: 'DELETE', path: '/mail/absence' }, z.undefined()),
     listMailboxes: async () =>
       (await get('/email/mailboxes', z.object({ items: z.array(mailboxSchema) }))).items,
     emptyMailbox: (mailboxId) =>

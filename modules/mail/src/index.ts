@@ -19,6 +19,7 @@ export {
   type MailContext,
   type MailIdentity,
 } from './application/mail.ts';
+export type { Absence, AbsenceRequest } from './domain/absence.ts';
 export type { MailRedirect, RedirectRequest } from './application/redirects.ts';
 export { registerMailRoutes, type MailLimits } from './http/routes.ts';
 export {
@@ -30,6 +31,7 @@ export {
   type MethodCall,
 } from './domain/calls.ts';
 export {
+  AbsenceOverError,
   AccountConflictError,
   AccountDisabledError,
   AddressesClosedError,

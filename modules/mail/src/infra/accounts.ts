@@ -44,6 +44,22 @@ export async function setStalwartAccountId(
   return rows.length > 0;
 }
 
+/** Fuseau où les jours de la réponse d'absence ont été choisis. */
+export async function absenceTimeZoneOf(tx: TenantDb, userId: string): Promise<string | null> {
+  const { rows } = await tx.execute<{ timeZone: string | null }>(sql`
+    select absence_time_zone as "timeZone" from mail.accounts where user_id = ${userId}`);
+  return rows[0]?.timeZone ?? null;
+}
+
+export async function setAbsenceTimeZone(
+  tx: TenantDb,
+  userId: string,
+  timeZone: string,
+): Promise<void> {
+  await tx.execute(sql`
+    update mail.accounts set absence_time_zone = ${timeZone} where user_id = ${userId}`);
+}
+
 /** Change l'état du compte ; rend sa ligne, ou null s'il n'existe pas dans ce tenant. */
 export async function setAccountStatus(
   tx: TenantDb,

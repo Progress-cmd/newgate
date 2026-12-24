@@ -129,6 +129,14 @@ export class RedirectCodeError extends Error {
   }
 }
 
+/** Le dernier jour de l'absence est déjà passé : elle ne répondrait à personne. */
+export class AbsenceOverError extends Error {
+  override name = 'AbsenceOverError';
+  constructor() {
+    super('absence déjà terminée');
+  }
+}
+
 /** L'adresse a une redirection active : l'arrêter d'abord. */
 export class AddressRedirectedError extends Error {
   override name = 'AddressRedirectedError';

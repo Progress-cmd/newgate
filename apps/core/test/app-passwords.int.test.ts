@@ -75,6 +75,19 @@ beforeAll(async () => {
       mailDomains: ['un.test'],
     }),
   ]);
+  // Comme en production : `core` est exempté des limites par adresse (fait 13).
+  await stalwart.applyPlan(
+    ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']
+      .map((address) =>
+        JSON.stringify({
+          '@type': 'upsert',
+          object: 'AllowedIp',
+          matchOn: ['address'],
+          value: { docker: { address, reason: 'essais' } },
+        }),
+      )
+      .join('\n'),
+  );
   // Le tenant d'Alice existe avant la composition : `openTo` le nomme (D-105).
   const { tenancy } = composeModules(['tenancy'], (m) => mdb.open(m));
   if (tenancy === undefined) throw new Error('tenancy absent');
@@ -554,5 +567,57 @@ describe('redirects (D-105)', () => {
     const logs = logLines.join('\n');
     expect(logs).not.toMatch(/@un\.test/i);
     expect(logs).not.toContain(code);
+  });
+});
+
+describe('absence (D-109)', () => {
+  const PATH = '/mail/absence';
+  const absence = {
+    firstDay: '2020-01-01',
+    lastDay: null,
+    subject: 'Absente',
+    text: 'Je reviens bientôt.',
+    timeZone: 'Europe/Paris',
+  };
+  const set = (who: Who | null, json: object = {}) =>
+    call(who, 'PUT', PATH, { json: { ...absence, ...json } });
+  const read = async (who: Who) => (await call(who, 'GET', PATH)).json;
+
+  it('wants a token', async () => {
+    expect((await set(null)).res.statusCode).toBe(401);
+    expect((await call(null, 'GET', PATH)).res.statusCode).toBe(401);
+    expect((await call(null, 'DELETE', PATH)).res.statusCode).toBe(401);
+  });
+
+  it('turns on, shows, and turns off for its owner only', async () => {
+    const on = await set(alice);
+    expect(on.res.statusCode, on.res.body).toBe(200);
+    expect(on.json).toEqual({ state: 'active', ...absence });
+    for (const who of [dora, bob]) {
+      expect(await read(who)).toMatchObject({ state: 'off', text: '' });
+      expect((await call(who, 'DELETE', PATH)).res.statusCode).toBe(204);
+    }
+    expect(await read(alice)).toEqual({ state: 'active', ...absence });
+    expect((await call(alice, 'DELETE', PATH)).res.statusCode).toBe(204);
+    expect(await read(alice)).toEqual({ state: 'off', ...absence });
+  });
+
+  it('refuses what cannot work, and an account without an address', async () => {
+    const type = async (who: Who, json: object) => {
+      const { res, json: body } = await set(who, json);
+      return [res.statusCode, body.type];
+    };
+    expect(await type(alice, { lastDay: '2020-02-01' })).toEqual([400, '/problems/absence-over']);
+    for (const bad of [{ timeZone: 'Mars/Olympus' }, { text: 'é'.repeat(1001) }, { html: 'x' }]) {
+      expect((await type(alice, bad))[0], JSON.stringify(bad).slice(0, 40)).toBe(400);
+    }
+    expect(await type(bob, {})).toEqual([409, '/problems/mail-not-available']);
+  });
+
+  it('stops at the hourly limit', async () => {
+    const codes: number[] = [];
+    for (let n = 0; n < 21; n++) codes.push((await set(dora)).res.statusCode);
+    expect(codes).toEqual([...Array.from({ length: 20 }, () => 200), 429]);
+    expect((await call(dora, 'DELETE', PATH)).res.statusCode).toBe(204);
   });
 });

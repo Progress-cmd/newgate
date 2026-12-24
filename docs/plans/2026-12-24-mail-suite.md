@@ -82,16 +82,16 @@ Précisions prises en écrivant :
 
 ## PR C : réponse automatique d'absence
 
-Fichiers : `infra/stalwart/plan.ndjson.tmpl`, `packages/testing/src/stalwart-mail.ts`, `tools/devstack/stalwart.ts`, `modules/mail/src/{application/absence.ts,http/routes.ts}`, `apps/web/src/apps/mail/{absence-dialog.tsx,mail-layout.tsx}`.
+Fichiers : `infra/stalwart/plan.ndjson.tmpl`, `packages/testing/src/stalwart-mail.ts`, `modules/mail/src/{domain/absence.ts,infra/absence.ts,http/routes.ts}`, `apps/web/src/apps/mail/{absence.tsx,mail-folders.tsx}`.
 
-- [ ] Deux droits de plus dans le rôle `user` : lire et modifier la réponse d'absence. Ni création, ni suppression, ni script Sieve. Un mot de passe d'application ne peut toujours rien y faire : essai de contrat.
-- [ ] Une méthode dédiée du module `mail` ; la liste fermée des appels JMAP de `email` ne change pas.
-- [ ] Premier jour et dernier jour **compris**, dans le fuseau de la personne, changement d'heure testé. Dernier jour facultatif, conseillé à l'écran.
-- [ ] Objet et texte simple, 5 000 caractères au plus. Aperçu avant d'activer.
-- [ ] Bandeau dans Mail tant qu'elle est active, avec « Arrêter ».
-- [ ] Un compte suspendu ne répond plus. À établir : la réponse compte-t-elle dans le plafond d'envoi (D-78) ? Sinon, un débit par compte, comme pour les redirections (fait 44). Et après combien de jours une même personne reçoit-elle une nouvelle réponse ?
-- [ ] Avec une redirection active : les deux fonctionnent ensemble, testé.
-- [ ] Relecture, captures. Mise en service : le plan de Stalwart change, donc un déploiement avec `deploy.sh`.
+- [x] Deux droits de plus dans le rôle `user` : lire et modifier la réponse d'absence. Ni création, ni suppression, ni script Sieve. Un mot de passe d'application ne peut toujours rien y faire : essai de contrat.
+- [x] Une méthode dédiée du module `mail` ; la liste fermée des appels JMAP de `email` ne change pas.
+- [x] Premier jour et dernier jour **compris**, dans le fuseau de la personne, changement d'heure testé. Dernier jour facultatif, conseillé à l'écran.
+- [x] Objet et texte simple, 2 000 octets au plus (Stalwart refuse à partir de 2 048). Aperçu avant d'activer.
+- [x] Bandeau dans Mail tant qu'elle est active, avec « Arrêter ».
+- [x] Un compte suspendu ne répond plus. Établi (fait 56) : la réponse ne compte pas dans le plafond d'envoi, et seul un débit par domaine destinataire est possible. Une même personne reçoit une nouvelle réponse après 30 jours.
+- [x] Avec une redirection active : les deux fonctionnent ensemble, testé.
+- [x] Relecture, captures. Mise en service : le plan de Stalwart change, donc un déploiement avec `deploy.sh`.
 
 ## PR D : invitations reçues
 

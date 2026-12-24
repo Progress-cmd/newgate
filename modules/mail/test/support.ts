@@ -17,6 +17,7 @@ import {
   createMailModule,
   createTokenIssuer,
   MAIL_MIGRATIONS_DIR,
+  type JmapClient,
   type MailApi,
   type MailContext,
   type TokenIssuer,
@@ -31,7 +32,7 @@ export interface MailFixture {
   tokens: TokenIssuer;
   mail: MailApi;
   /** Le même module dans un autre processus : même base, même Stalwart, files séparées. */
-  createMail(): MailApi;
+  createMail(jmap?: (real: JmapClient) => JmapClient): MailApi;
   /** Un nouvel utilisateur dans le tenant donné (ou un nouveau tenant). */
   user(tenantId?: TenantId): MailContext;
   close(): Promise<void>;
@@ -80,11 +81,11 @@ export async function startMailFixture(
     privateKey: jwk,
   });
   const db = mdb.open('mail');
-  const createMail = () =>
+  const createMail = (wrap: (real: JmapClient) => JmapClient = (real) => real) =>
     createMailModule({
       db,
       tokens,
-      jmap: createJmapClient({ baseUrl: stalwart.baseUrl }),
+      jmap: wrap(createJmapClient({ baseUrl: stalwart.baseUrl })),
       calendars: createCalendarCollections({ baseUrl: stalwart.baseUrl }),
       accountDomain: stalwart.technicalDomain,
       davUrl: DAV_URL,
