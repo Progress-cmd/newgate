@@ -30,9 +30,12 @@ import {
   type WopiLimits,
 } from '@newgate/module-drive';
 import {
+  createEmailImports,
   createEmailModule,
+  EMAIL_MIGRATIONS_DIR,
   type EmailApi,
   type EmailConfig,
+  type ImportsApi,
   registerEmailContentRoutes,
   registerEmailRoutes,
 } from '@newgate/module-email';
@@ -78,8 +81,8 @@ export const CORE_MODULE_NAMES: readonly string[] = [
  */
 export const DEFAULT_CORE_MODULES: readonly string[] = ['tenancy', 'identity', 'authz', 'drive'];
 
-/** Modules sans table ni base (D-58, D-76) : ni URL de base, ni rôle, ni outbox. */
-export const MODULES_WITHOUT_DATABASE: readonly string[] = ['calendar', 'contacts', 'email'];
+/** Modules sans table ni base (D-58) : ni URL de base, ni rôle, ni outbox. */
+export const MODULES_WITHOUT_DATABASE: readonly string[] = ['calendar', 'contacts'];
 
 /** Migrations de chaque module, dans l'ordre des couches (admin migrate). */
 export const CORE_MIGRATIONS: readonly { module: string; migrationsDir: string }[] = [
@@ -88,6 +91,7 @@ export const CORE_MIGRATIONS: readonly { module: string; migrationsDir: string }
   { module: 'authz', migrationsDir: AUTHZ_MIGRATIONS_DIR },
   { module: 'drive', migrationsDir: DRIVE_MIGRATIONS_DIR },
   { module: 'mail', migrationsDir: MAIL_MIGRATIONS_DIR },
+  { module: 'email', migrationsDir: EMAIL_MIGRATIONS_DIR },
 ];
 
 /** Dépendances entre modules d'un même processus (API injectée, pas d'appel réseau). */
@@ -114,7 +118,7 @@ export interface CoreModules {
   mail?: MailApi;
   calendar?: CalendarApi;
   contacts?: ContactsApi;
-  email?: EmailApi & { config: EmailConfig };
+  email?: EmailApi & { config: EmailConfig; imports: ImportsApi };
   /** Bases ouvertes, à fermer à l'arrêt et à sonder pour /health/ready. */
   databases: readonly ModuleDatabase[];
   /** Autres dépendances sondées par /health/ready (bucket S3). */
@@ -232,6 +236,7 @@ export function composeModules(
           (await identity.getUser(tenantId, userId))?.status === 'active',
       }),
       config: email,
+      imports: createEmailImports({ db: open('email'), mail: api }),
     };
   }
   return modules;
@@ -302,6 +307,7 @@ export function registerModuleRoutes(
   ) {
     registerEmailRoutes(api, {
       email: modules.email,
+      imports: modules.email.imports,
       identity: modules.identity,
       tenancy: modules.tenancy,
     });

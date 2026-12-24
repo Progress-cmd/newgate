@@ -58,6 +58,7 @@ import {
   toSummary,
 } from '../domain/views.ts';
 import { type Args, createEmailGateway, refusal, succeeded } from '../infra/email-jmap.ts';
+import { createByteBudget } from '../infra/budget.ts';
 import { createGate } from '../infra/gate.ts';
 import { createSanitizer, MAX_HTML_BYTES, type SanitizeOptions } from '../infra/sanitize.ts';
 import { type ContentGrant, createTicketBox } from '../infra/tickets.ts';
@@ -71,6 +72,8 @@ const MAX_TEXT_BYTES = 2 ** 20;
 const SET_CHUNK = 500;
 /** Délai d'un envoi de pièce jointe, au débit du client. */
 const UPLOAD_TIMEOUT_MS = 5 * 60_000;
+/** Pièces jointes envoyées par personne et par heure. */
+const ATTACHMENT_BYTES_PER_HOUR = 500 * 2 ** 20;
 /** Enregistrement et envoi d'un message qui peut peser 50 Mio. */
 const WRITE_OPTIONS = { timeoutMs: 30_000 };
 /** Au-delà, un brouillon est récrit avant l'envoi : sa date est celle de son enregistrement. */
@@ -131,7 +134,8 @@ export interface EmailApi {
   listMailboxes(ctx: EmailContext): Promise<Mailbox[]>;
   /** Détruit le contenu de la Corbeille ou des Indésirables. */
   emptyMailbox(ctx: EmailContext, mailboxId: string): Promise<void>;
-  createMailbox(ctx: EmailContext, name: string): Promise<Mailbox>;
+  /** Crée un dossier, à la racine ou dans un autre ; un nom ne sert qu'une fois au même endroit. */
+  createMailbox(ctx: EmailContext, name: string, parentId?: string): Promise<Mailbox>;
   renameMailbox(ctx: EmailContext, mailboxId: string, name: string): Promise<void>;
   /** Supprime un dossier vide de l'utilisateur ; ne détruit jamais un message. */
   deleteMailbox(ctx: EmailContext, mailboxId: string): Promise<void>;
@@ -174,6 +178,8 @@ export interface EmailApi {
   uploadAttachment(
     ctx: EmailContext,
     body: ReadableStream<Uint8Array>,
+    /** Taille annoncée, comptée dans le volume de l'heure. */
+    size?: number,
   ): Promise<{ blobId: string }>;
   /** Version HTML d'un ticket, ou null : ticket périmé, message ou compte disparu. */
   openHtml(ticket: string): Promise<ServedHtml | null>;
@@ -287,8 +293,26 @@ function filing(boxes: readonly JmapMailbox[], wanted: readonly string[], from?:
   ]);
 }
 
-/** Refuse un nom que l'utilisateur voit déjà dans sa liste, à la casse près. */
-function freeName(boxes: readonly JmapMailbox[], locale: Locale, wanted: string): void {
+/** Dossiers l'un dans l'autre, au plus : la limite de Stalwart (`maxMailboxDepth`). */
+const MAX_DEPTH = 10;
+
+/** Niveau d'un dossier : 1 à la racine, 0 pour la racine elle-même. */
+function depthOf(boxes: readonly JmapMailbox[], id: string | null): number {
+  let depth = 0;
+  for (let at = id; at !== null && depth < MAX_DEPTH; depth++) {
+    at = boxes.find((box) => box.id === at)?.parentId ?? null;
+  }
+  return depth;
+}
+
+/** Refuse un nom que l'utilisateur voit déjà au même endroit de sa liste, à la casse près. */
+function freeName(
+  all: readonly JmapMailbox[],
+  locale: Locale,
+  wanted: string,
+  parentId: string | null,
+): void {
+  const boxes = all.filter((box) => (box.parentId ?? null) === parentId);
   const key = (name: string) => name.normalize('NFC').toLocaleLowerCase(locale);
   const taken = [
     ...boxes.map((box) => box.name ?? ''),
@@ -315,6 +339,7 @@ export function createEmailModule(deps: {
   const gateway = createEmailGateway(mail);
   const tickets = createTicketBox();
   const sanitizer = createSanitizer();
+  const budget = createByteBudget(ATTACHMENT_BYTES_PER_HOUR);
   const gate = createGate({ slots: OPEN_SLOTS, perUser: OPEN_PER_USER });
   /** Ouvre un message reçu, à son tour. */
   const opening = <T>(ctx: MailContext, task: () => Promise<T>) =>
@@ -836,11 +861,19 @@ export function createEmailModule(deps: {
       }
     },
 
-    async createMailbox(ctx, name) {
+    async createMailbox(ctx, name, parentId) {
       const wanted = name.trim();
-      freeName(await mailboxes(ctx), ctx.locale, wanted);
+      const parent = parentId ?? null;
+      const boxes = await mailboxes(ctx);
+      if (parent !== null && !boxes.some((box) => box.id === parent)) throw new NotFoundError();
+      if (depthOf(boxes, parent) >= MAX_DEPTH) throw new MailboxLimitError();
+      freeName(boxes, ctx.locale, wanted, parent);
       const result = await gateway.call(ctx, [
-        ['Mailbox/set', { create: { m: { name: wanted, isSubscribed: true } } }, 's'],
+        [
+          'Mailbox/set',
+          { create: { m: { name: wanted, parentId: parent, isSubscribed: true } } },
+          's',
+        ],
       ]);
       const args = succeeded(result('s'));
       const created = (args.created as Record<string, { id: string }> | null | undefined)?.m;
@@ -849,10 +882,10 @@ export function createEmailModule(deps: {
         if (type === 'overQuota') throw new MailboxLimitError();
         if (type === 'alreadyExists') throw new MailboxNameTakenError();
         // Conflit d'écriture : un autre onglet a pu créer ce dossier entre-temps.
-        freeName(await readMailboxes(ctx), ctx.locale, wanted);
+        freeName(await readMailboxes(ctx), ctx.locale, wanted, parent);
         throw new StalwartUnavailableError(`dossier refusé (${type})`);
       }
-      return { id: created.id, role: null, name: wanted, parentId: null, total: 0, unread: 0 };
+      return { id: created.id, role: null, name: wanted, parentId: parent, total: 0, unread: 0 };
     },
 
     async renameMailbox(ctx, mailboxId, name) {
@@ -863,6 +896,7 @@ export function createEmailModule(deps: {
         boxes.filter((other) => other.id !== box.id),
         ctx.locale,
         wanted,
+        box.parentId ?? null,
       );
       const result = await gateway.call(ctx, [
         ['Mailbox/set', { update: { [box.id]: { name: wanted } } }, 's'],
@@ -1093,9 +1127,10 @@ export function createEmailModule(deps: {
       return forwardOf(parent, identities, { ...opts, locale: ctx.locale });
     },
 
-    async uploadAttachment(ctx, body) {
+    async uploadAttachment(ctx, body, size = 0) {
       try {
         // Le type déclaré n'est donné qu'au brouillon : ici, des octets.
+        budget.take(`${ctx.tenantId}:${ctx.userId}`, size);
         return await mail.uploadBlob(
           ctx,
           'mail',

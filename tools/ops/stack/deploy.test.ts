@@ -108,9 +108,10 @@ function deploy(
     relayPassword?: string;
     /** Éditeur Office : modules de sécurité du noyau, contenu de la clé de preuve et de newgate-admin.env. */
     office?: { lsm?: string; proofKey?: string; adminEnv?: string };
-    /** Contenu de newgate-admin.env et de newgate-worker.env, et mémoire disponible (kB, /proc/meminfo). */
+    /** Contenu de newgate-admin.env, newgate-worker.env et newgate-core.env, et mémoire disponible (kB, /proc/meminfo). */
     adminEnv?: string;
     workerEnv?: string;
+    coreEnv?: string;
     memAvailableKb?: number;
   } = {},
 ) {
@@ -141,6 +142,7 @@ function deploy(
     opts.office?.adminEnv ?? opts.adminEnv ?? ADMIN_ENV,
   );
   writeFileSync(join(secrets, 'newgate-worker.env'), opts.workerEnv ?? WORKER_ENV);
+  writeFileSync(join(secrets, 'newgate-core.env'), opts.coreEnv ?? CORE_ENV);
   const meminfo = join(root, 'meminfo');
   writeFileSync(
     meminfo,
@@ -198,10 +200,16 @@ const ADMIN_ENV = [
   'NEWGATE_DATABASE_URL_DRIVE=postgres://ng_drive:x@newgate-postgres:5432/newgate',
   'NEWGATE_RELAY_DATABASE_URL_DRIVE=postgres://ngr_drive:x@newgate-postgres:5432/newgate',
   'NEWGATE_PG_WORKER_PASSWORD_DRIVE=x',
+  'NEWGATE_PG_PASSWORD_EMAIL=x',
+  'NEWGATE_PG_RELAY_PASSWORD_EMAIL=x',
   '',
 ].join('\n');
-const WORKER_ENV =
-  'NEWGATE_WORKER_DATABASE_URL_DRIVE=postgres://ngw_drive:x@newgate-postgres:5432/newgate\n';
+const CORE_ENV = 'NEWGATE_DATABASE_URL_EMAIL=postgres://ng_email:x@newgate-postgres:5432/newgate\n';
+const WORKER_ENV = [
+  'NEWGATE_RELAY_DATABASE_URL_EMAIL=postgres://ngr_email:x@newgate-postgres:5432/newgate',
+  'NEWGATE_WORKER_DATABASE_URL_DRIVE=postgres://ngw_drive:x@newgate-postgres:5432/newgate',
+  '',
+].join('\n');
 
 const MAIL = {
   domains: { primary: 'example.org', secondary: [] },
@@ -686,6 +694,15 @@ describe('deploy.sh antivirus (D-88, D-93)', () => {
       [
         { adminEnv: ADMIN_ENV.replace(/NEWGATE_RELAY_DATABASE_URL_DRIVE=.*\n/, '') },
         'NEWGATE_RELAY_DATABASE_URL_DRIVE',
+      ],
+      [
+        { adminEnv: ADMIN_ENV.replace(/NEWGATE_PG_PASSWORD_EMAIL=x\n/, '') },
+        'NEWGATE_PG_PASSWORD_EMAIL',
+      ],
+      [{ coreEnv: '' }, 'NEWGATE_DATABASE_URL_EMAIL'],
+      [
+        { workerEnv: WORKER_ENV.replace(/NEWGATE_RELAY_DATABASE_URL_EMAIL=.*\n/, '') },
+        'NEWGATE_RELAY_DATABASE_URL_EMAIL',
       ],
       [{ workerEnv: '' }, 'NEWGATE_WORKER_DATABASE_URL_DRIVE'],
       [{ workerEnv: 'NEWGATE_WORKER_DATABASE_URL_DRIVE=\n' }, 'NEWGATE_WORKER_DATABASE_URL_DRIVE'],

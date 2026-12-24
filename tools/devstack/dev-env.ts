@@ -73,8 +73,8 @@ const DEV_MODULES = [
   'contacts',
   'email',
 ] as const;
-/** Modules sans base (D-58, D-76) : pas d'URL de base à leur donner. */
-const WITHOUT_DATABASE: readonly string[] = ['calendar', 'contacts', 'email'];
+/** Modules sans base (D-58) : pas d'URL de base à leur donner. */
+const WITHOUT_DATABASE: readonly string[] = ['calendar', 'contacts'];
 
 /**
  * Environnement de core et du worker sur la pile de dev : une URL ng_<module> et ngr_<module> par module,

@@ -58,18 +58,19 @@
 
 ### Import d'anciennes boîtes (D-106)
 
-Le fichier vient de l'utilisateur, mais ses messages viennent de n'importe qui. Les lignes « PR B » et « PR C » sont des exigences, pas encore du code.
+Le fichier vient de l'utilisateur, mais ses messages viennent de n'importe qui. Les lignes « PR C » sont des exigences, pas encore du code.
 
 | | Menace | Parade | Preuve |
 |---|---|---|---|
-| S | Un message importé porte un en-tête `Authentication-Results` (celui de Gmail, ou un faux) que NewGate prendrait pour le sien : usurpation présentée comme vérifiée, ou fausse alerte | Un message importé est marqué comme tel, et son expéditeur n'est jamais dit vérifié | PR B |
+| S | Un message importé porte un en-tête `Authentication-Results` (celui de Gmail, ou un faux) que NewGate prendrait pour le sien : usurpation présentée comme vérifiée, ou fausse alerte | Un message importé est marqué comme tel, et son expéditeur n'est jamais dit vérifié : en-têtes de NewGate posés au-dessus des siens, seul le premier compte | `imports.int.test.ts` : « marks the sender as not verified » |
 | E | Script, pistage ou pièce piégée dans un message importé | Même chemin d'affichage que tout message (F5) : aucun dossier n'est de confiance | Tests de F5 |
 | T | Un import qui redirige, répond ou envoie | `Email/import` ne passe ni par les règles, ni par l'envoi | Fait 46 |
 | T | Un message rangé dans plusieurs dossiers détruit en vidant la Corbeille, ou sorti de tous ses dossiers par un déplacement | Il ne quitte que le dossier regardé ; vider ne détruit que ce qui n'est nulle part ailleurs | `email.int.test.ts` : « un message dans plusieurs dossiers » |
-| D | Disque rempli : la base, et plus encore ses journaux, copiés toutes les 5 minutes | Droit d'usage `mailImportMb`, un import à la fois par personne, débit borné, arrêt si la place manque | PR B ; mesures dans `docs/notes/stalwart-1.2.md` |
+| D | Disque rempli : la base, et plus encore ses journaux, copiés toutes les 5 minutes | Droit d'usage `mailImportMb`, un import et un lot à la fois par personne, 5 Gio par heure, 3 lots à la fois dans `core` et un débit minimal ; chaque message compte au moins 4 Kio, même celui qui n'est pas créé ; place libre à vérifier avant un gros import (PR D) | `imports.int.test.ts` : « stops at the volume allowed », « too much in an hour » ; mesures dans `docs/notes/stalwart-1.2.md` |
+| D | Un message importé puis perdu : purge de la Corbeille qui détruit aussi la copie rangée ailleurs, copie comptée « déjà là » alors qu'elle va être purgée, annulation qui détruit un message déplacé, ou panne au milieu d'un lot | Corbeille et Indésirables refusés avec un autre dossier, et ignorés parmi les messages déjà là ; destruction seulement si rien n'a changé depuis la lecture (`ifInState`) ; chaque message est noté avant d'être demandé à Stalwart, puis recherché après une panne | Fait 49 ; `imports.int.test.ts` |
 | D | Fichier fabriqué pour bloquer le navigateur (ligne sans fin, millions de libellés) | Lecture en flux, bornes par message, par en-tête et par nombre de dossiers | PR C |
-| I | Objets, adresses ou libellés dans les journaux ou l'outbox | Compteurs et identifiants seulement | PR B |
-| E | Import, bilan ou annulation d'un autre compte | RLS forcée ; Bob et Carol → 404 | PR B |
+| I | Objets, adresses ou libellés dans les journaux ou l'outbox | Compteurs et identifiants seulement ; en base, une empreinte et des identifiants | `apps/core/test/email.int.test.ts` ; `imports.int.test.ts` : « keeps no subject » |
+| E | Import, bilan ou annulation d'un autre compte | RLS forcée ; Bob et Carol → 404, avec le corps d'un import inconnu | `apps/core/test/email.int.test.ts` ; `imports.int.test.ts` |
 
 ## F2 : `core` → Stalwart (JMAP Mail)
 
@@ -170,7 +171,7 @@ Stalwart n'a pas de tenants : domaines, alias et ACL sont globaux. L'isolation r
 | Qui détient l'URL d'un contenu le lit pendant 5 minutes | Le navigateur n'envoie ni cookie ni jeton à l'origine de contenu ; l'URL ne sort pas de la page (`no-referrer`) | Permanent |
 | Origine de contenu sous le même domaine enregistrable que l'appli | Suffit avec la CSP `sandbox` et sans cookie | Ouverture du SaaS : domaine distinct (D-77) |
 | Un lien de message ouvre un onglet normal (`allow-popups-to-escape-sandbox`) | Sans cela, les sites ouverts ne marchent pas ; `noopener noreferrer` posé sur chaque lien | Permanent |
-| Pièces envoyées et jamais rattachées à un brouillon | Bornées par la taille du message et la limite de débit ; Stalwart refuse au-delà de 1 000 fichiers ou 50 Mo par heure et par compte, et les efface au bout d'une heure | Avant l'ouverture du SaaS |
+| Pièces envoyées et jamais rattachées à un brouillon | Bornées par la taille du message, la limite de débit et 500 Mio par heure et par personne dans `core` ; Stalwart les efface au bout d'une heure | Avant l'ouverture du SaaS |
 | Mémoire du fil d'assainissement | Bornée à 192 Mio, mais la borne de Node n'est pas étanche : une allocation très rapide peut arrêter tout le processus. 20 formes de messages hostiles essayées sous Node 24, 120 essais : `core` survit toujours | Processus séparé à étudier avant l'ouverture du SaaS |
 | Profondeur MIME et nombre de parties non plafonnés par Stalwart | Aucun réglage en 1.2.4 ; bornés par la taille du message et les limites internes de son analyseur | Montée de version de Stalwart |
 | DANE inactif si Stalwart démarre avant Unbound (redémarrage de l'hôte) | Stalwart ne juge DNSSEC qu'à son démarrage (fait 38) ; le TLS opportuniste et MTA-STS restent | Montée de version de Stalwart |
@@ -180,6 +181,9 @@ Stalwart n'a pas de tenants : domaines, alias et ACL sont globaux. L'isolation r
 | Enveloppes gardées dans les journaux de Stalwart | Nécessaires au diagnostic ; durée courte à fixer avec `juridique` | Revue `juridique` de la PR D |
 | Redirections retardées par un tiers | Plus de 100 messages non indésirables par heure vers une adresse redirigée retiennent toutes celles du compte ; au bout du délai de la file, un message retenu n'est pas redirigé, mais la copie ou la corbeille le garde | Ouverture du SaaS |
 | Plafond du compte de service épuisé par quelques personnes d'un tenant ouvert | Les demandes suivantes sont refusées, sans effet sur les avis ni sur les redirections en place | Ouverture du SaaS |
+| Un ancien message est compté « déjà là » si un message de même `Message-ID` est dans la boîte | Qui connaît cet identifiant peut envoyer un faux avant l'import. Le bilan compte ces messages ; rien n'est effacé et le fichier d'origine reste | Permanent |
+| Un message copié en IMAP par un autre logiciel garde l'`Authentication-Results` de son ancien serveur | L'import, lui, pose sa marque ; à traiter avant de conseiller une copie par IMAP | PR D de l'import |
+| Trois envois au débit minimal (512 kbit/s) occupent toutes les places de lecture | Les autres reçoivent un 503 et réessaient ; terminer ou annuler ne demande pas de place | Ouverture du SaaS : une borne par tenant |
 | La boîte de `noreply@` reçoit du courrier que personne ne lit | Une boîte par instance, sans lecteur ; purge à prévoir | Ouverture du SaaS |
 
 ## Points ouverts

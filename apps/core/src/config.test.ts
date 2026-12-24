@@ -286,6 +286,7 @@ describe('loadCoreConfig', () => {
     const env = {
       ...URLS,
       NEWGATE_DATABASE_URL_MAIL: 'postgres://ng_mail:p@db/newgate',
+      NEWGATE_DATABASE_URL_EMAIL: 'postgres://ng_email:p@db/newgate',
       NEWGATE_OIDC_ISSUER: ISSUER,
       NEWGATE_STALWART_JMAP_URL: 'http://newgate-stalwart:8080',
       NEWGATE_STALWART_ISSUER: 'http://newgate-stalwart-issuer:8080',

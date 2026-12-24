@@ -373,6 +373,77 @@ describe('secrets.sh with the office editor (D-85)', () => {
   });
 });
 
+describe('secrets.sh with the database of the email module (D-106)', () => {
+  const EMAIL = /^NEWGATE_[A-Z_]+_EMAIL=/;
+  const FILES = ['newgate-admin.env', 'newgate-core.env', 'newgate-worker.env'] as const;
+  const password = (url: string | undefined) => decodeURIComponent(new URL(url ?? '').password);
+  /** Une instance en service avant D-106 : le module n'avait ni rôle ni base. */
+  function legacy(files: readonly string[] = FILES) {
+    const dir = mkdtempSync(join(tmpdir(), 'ng-secrets-'));
+    expect(run(dir).status).toBe(0);
+    for (const name of files) {
+      const lines = readFileSync(join(dir, name), 'utf8').split('\n');
+      writeFileSync(join(dir, name), lines.filter((line) => !EMAIL.test(line)).join('\n'));
+    }
+    return dir;
+  }
+  function expectAgreement(dir: string) {
+    const [admin = {}, core = {}, worker = {}] = FILES.map((name) => envOf(join(dir, name)));
+    expect(admin.NEWGATE_PG_PASSWORD_EMAIL).toMatch(/^[A-Za-z0-9]{43}$/);
+    expect(admin.NEWGATE_PG_RELAY_PASSWORD_EMAIL).toMatch(/^[A-Za-z0-9]{43}$/);
+    expect(admin.NEWGATE_PG_RELAY_PASSWORD_EMAIL).not.toBe(admin.NEWGATE_PG_PASSWORD_EMAIL);
+    expect(new URL(core.NEWGATE_DATABASE_URL_EMAIL ?? '').username).toBe('ng_email');
+    expect(password(core.NEWGATE_DATABASE_URL_EMAIL)).toBe(admin.NEWGATE_PG_PASSWORD_EMAIL);
+    expect(new URL(worker.NEWGATE_RELAY_DATABASE_URL_EMAIL ?? '').username).toBe('ngr_email');
+    expect(password(worker.NEWGATE_RELAY_DATABASE_URL_EMAIL)).toBe(
+      admin.NEWGATE_PG_RELAY_PASSWORD_EMAIL,
+    );
+    expect(admin.NEWGATE_RELAY_DATABASE_URL_EMAIL).toBe(worker.NEWGATE_RELAY_DATABASE_URL_EMAIL);
+    return admin;
+  }
+
+  it('gives an existing instance the two roles, changes nothing else, then nothing at all', () => {
+    const dir = legacy();
+    const before = snapshot(dir);
+    const result = run(dir);
+    expect(result.status, result.stderr).toBe(0);
+    const admin = expectAgreement(dir);
+    const after = snapshot(dir);
+    for (const name of Object.keys(before)) {
+      const [was, is] = [before[name]?.text ?? '', after[name]?.text ?? ''];
+      expect(is.startsWith(was), name).toBe(true);
+      expect(
+        is
+          .slice(was.length)
+          .split('\n')
+          .filter((line) => line !== '' && !EMAIL.test(line)),
+      ).toEqual([]);
+      expect(after[name]?.mode, name).toBe(before[name]?.mode);
+    }
+    expect(result.stdout + result.stderr).not.toContain(admin.NEWGATE_PG_PASSWORD_EMAIL);
+    expect(result.stdout).toContain('NEWGATE_DATABASE_URL_EMAIL');
+    expect(run(dir).status).toBe(0);
+    expect(snapshot(dir)).toEqual(after);
+  });
+
+  it('finishes a completion cut after the administration file, with the same passwords', () => {
+    const dir = legacy(['newgate-core.env', 'newgate-worker.env']);
+    const before = snapshot(dir)['newgate-admin.env'];
+    expect(run(dir).status).toBe(0);
+    expectAgreement(dir);
+    expect(snapshot(dir)['newgate-admin.env']).toEqual(before);
+  });
+
+  it('refuses an address without its password, and writes nothing', () => {
+    const dir = legacy(['newgate-admin.env']);
+    const before = snapshot(dir);
+    const result = run(dir);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('NEWGATE_PG_PASSWORD_EMAIL');
+    expect(snapshot(dir)).toEqual(before);
+  });
+});
+
 describe('secrets.sh with the antivirus (D-88, D-89)', () => {
   const fresh = () => mkdtempSync(join(tmpdir(), 'ng-secrets-'));
   const WORKER_URL = /^NEWGATE_WORKER_DATABASE_URL_DRIVE=/m;

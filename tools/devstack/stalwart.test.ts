@@ -150,7 +150,7 @@ describe('devAppEnv', () => {
     );
     expect(env.NEWGATE_DATABASE_URL_CALENDAR).toBeUndefined();
     expect(env.NEWGATE_DATABASE_URL_CONTACTS).toBeUndefined();
-    expect(env.NEWGATE_DATABASE_URL_EMAIL).toBeUndefined();
+    expect(env.NEWGATE_DATABASE_URL_EMAIL).toMatch(/^postgres:\/\/ng_email:/);
     expect(env).toMatchObject({
       NEWGATE_STALWART_JMAP_URL: `http://${DEV_STALWART.httpBind}`,
       NEWGATE_STALWART_ISSUER: DEV_STALWART.issuerUrl,
@@ -200,10 +200,13 @@ describe('Caddyfile', () => {
     expect(content).toMatch(/handle \{\s*respond 404\s*\}/);
   });
 
-  it('accepts 50 MiB on the attachment upload only, 1 MiB on the rest of the API', () => {
+  it('accepts 50 MiB on the attachment upload and import batches only, 1 MiB on the rest of the API', () => {
     const app = site('newgate.localhost');
     expect(app).toMatch(
       /handle \/api\/v1\/email\/attachments \{\s*request_body \{\s*max_size 52428800/,
+    );
+    expect(app).toMatch(
+      /@importBatch path_regexp \^\/api\/v1\/email\/imports\/\[0-9a-f-\]\+\/messages\$\s*handle @importBatch \{\s*request_body \{\s*max_size 52428800/,
     );
     expect(app).toMatch(/handle \/api\/\* \{\s*request_body \{\s*max_size 1048576/);
   });

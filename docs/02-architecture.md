@@ -155,7 +155,7 @@ Couche 0  packages/platform                paquet technique (DB, config, logs, o
 | `pages` | Pages collaboratives natives (notes, wiki, BlockNote + Yjs) : métadonnées, instantanés, export. **Les documents Word/Excel/PowerPoint ne sont pas ici** : ils vivent dans `drive` et s'éditent via WOPI (D-28) |
 | `mail` | Adaptateur Stalwart, seul module à lui parler : comptes (`mail.accounts`), jetons dérivés, client JMAP interne, mots de passe d'application ; puis boîtes, domaines et règles anti-abus (2.2) (D-57) |
 | `calendar`, `contacts` | Agenda et contacts : correspondance JSCalendar et JSContact, routes REST, imports `.ics` et `.vcf` ; données dans Stalwart (JMAP pour l'interface, CalDAV et CardDAV pour les clients), invitations plus tard (D-57, D-58) |
-| `email` | Webmail (2.2, D-76, D-77) : façade REST sur JMAP Mail, `From` imposé à une identité du compte, assainissement HTML côté serveur et tickets de l'origine de contenu (`hosts.content`) ; aucune table |
+| `email` | Webmail (2.2, D-76, D-77) : façade REST sur JMAP Mail, `From` imposé à une identité du compte, assainissement HTML côté serveur et tickets de l'origine de contenu (`hosts.content`) ; import d'anciennes boîtes (D-106), dont il garde les empreintes (`email.imports`, `email.import_items`), jamais le contenu |
 | `chat` | Provisioning Matrix, salons liés aux équipes et réunions, Application Service |
 | `meet` | Salles LiveKit, jetons, enregistrements, transcription |
 | `search` | Index unifié, requêtes **filtrées par les droits** |

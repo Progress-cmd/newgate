@@ -2,6 +2,8 @@
 // Il ajoute son en-tête Authentication-Results au-dessus des autres sans retirer ceux qu'un
 // expéditeur aurait écrits : seul le premier fait foi.
 
+import { IMPORT_AUTHSERV } from './import-mark.ts';
+
 const domainOf = (email: string) => email.slice(email.lastIndexOf('@') + 1).toLowerCase();
 
 /** L'en-tête de Stalwart tient en quelques centaines d'octets. */
@@ -41,6 +43,8 @@ export function senderVerified(
 ): boolean | null {
   const own = headers?.[0];
   if (own === undefined) return null;
+  // Message importé (D-106) : notre marque, au-dessus de ce que d'autres serveurs ont écrit.
+  if (own.trimStart().startsWith(`${IMPORT_AUTHSERV};`)) return null;
   // Lu dans le fil principal : un en-tête démesuré vient d'un expéditeur, pas de Stalwart.
   if (own.length > MAX_HEADER) return false;
   const sender = from.length === 1 ? domainOf(from[0]?.email ?? '') : '';

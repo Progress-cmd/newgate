@@ -64,6 +64,8 @@ Les conteneurs partagent le réseau de l'hôte, pour joindre l'émetteur de test
 | 46 | Importer n'est pas recevoir | Vrai : ni règle de l'utilisateur, ni antispam (l'objet GTUBE reste dans la boîte de réception), et les octets sont inchangés | Aucune redirection ne peut partir d'un import |
 | 47 | Importer deux fois ne crée qu'un message | Faux : un deuxième message est créé. `Email/query` ne trouve rien par l'en-tête `Message-ID`, mais `Email/get` donne `messageId` | PR B : empreintes gardées par NewGate, et identifiants du compte lus au début de l'import |
 | 48 | Un lot en partie faux passe pour le reste | Vrai : les bons messages sont créés, les autres nommés dans `notCreated` (dossier inconnu, contenu absent ou vide) | Bilan de l'import |
+| 49 | La purge de la corbeille compte depuis la date du message | Faux : depuis son arrivée dans la Corbeille ou les Indésirables. Mais un message rangé **aussi** dans un autre dossier est détruit en entier | `core` refuse cette combinaison à l'import ; dans l'appli, la corbeille prend le message en entier |
+| 50 | L'identifiant JMAP d'un message ne change jamais | Faux : quand un message relie deux fils de discussion, un de ceux qui étaient là en change peu après, en tâche de fond, et l'ancien répond `notFound` | Un identifiant inconnu ne veut pas dire détruit : l'import retrouve le message par sa date et sa marque |
 
 ## Autres constats
 
@@ -87,7 +89,7 @@ Les conteneurs partagent le réseau de l'hôte, pour joindre l'émetteur de test
 
 Les faits 40 à 44 (`mail-world-addresses.int.test.ts`, établis le 2026-12-24) sont lancés par `pnpm test:mail`.
 
-Les faits 45 à 48 (`stalwart-import.int.test.ts`, établis le 2026-12-24) sont lancés par `pnpm test:stalwart`.
+Les faits 45 à 50 (`stalwart-import.int.test.ts`, établis le 2026-12-24) sont lancés par `pnpm test:stalwart`.
 
 ## Volume du mail (mesuré le 2026-12-24)
 
@@ -101,9 +103,9 @@ Messages fabriqués, texte aléatoire, Stalwart et Postgres dans des conteneurs 
 - La base prend environ 1,1 fois les octets reçus, plus 8 Kio par message. Les journaux : environ 1,7 fois, plus 60 Kio par message, avant compression par `wal-archive.sh`.
 - À 53 000 messages (base de 1,4 Gio) : une page de liste en 6 ms, une recherche en 1 s environ, un vidage complet de 2,1 Go en 27 s.
 - Le texte aléatoire gonfle l'index de recherche et se compresse mal : un vrai courrier devrait faire mieux.
-- **Envois bornés** : par défaut, 1 000 fichiers ou 50 Mo par heure et par compte (`Jmap.maxUploadCount`, `uploadQuota`, `uploadTtl`), puis 429. Importer 2 Go prendrait 40 heures : à relever dans le plan (PR B de l'import), `core` gardant ses propres bornes.
-- Autres bornes : 250 dossiers par compte, 100 par message, 10 niveaux (`Email.maxMailboxes`, `maxMailboxesPerEmail`, `maxMailboxDepth`).
-- **Corbeille** : Stalwart efface de lui-même ce qui y est depuis 30 jours (`DataRetention.expungeTrashAfter`, valeur d'origine). L'appli ne le dit pas.
+- **Envois bornés** : par défaut, 1 000 fichiers ou 50 Mo par heure et par compte (`Jmap.maxUploadCount`, `uploadQuota`, `uploadTtl`), puis 429. Importer 2 Go prendrait 40 heures : le plan les relève (1 000 000 fichiers, 6 Gio), et `core` pose les siennes par personne et par heure : 5 Gio pour l'import, 500 Mio pour les pièces jointes. Seul `core` atteint JMAP.
+- Autres bornes : 250 dossiers par compte, 100 par message, 10 niveaux (`Email.maxMailboxes`, `maxMailboxesPerEmail`, `maxMailboxDepth`). Un onzième niveau est refusé en `invalidProperties`, sans type propre : `core` compte lui-même.
+- **Corbeille et Indésirables** : Stalwart efface de lui-même ce qui y est depuis 30 jours (`DataRetention.expungeTrashAfter`, valeur d'origine), même un message rangé aussi ailleurs (fait 49). L'appli ne le dit pas.
 
 ## Autres constats (2.2, mail)
 

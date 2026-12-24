@@ -1,5 +1,6 @@
 // Montage des tests HTTP des modules qui parlent à Stalwart : Postgres (tenancy, identity, mail),
 // un vrai Stalwart qui fait confiance à la clé de core, et l'app core avec des jetons RS256 locaux.
+import { EMAIL_MIGRATIONS_DIR } from '@newgate/module-email';
 import { IDENTITY_MIGRATIONS_DIR } from '@newgate/module-identity';
 import { MAIL_MIGRATIONS_DIR } from '@newgate/module-mail';
 import { TENANCY_MIGRATIONS_DIR } from '@newgate/module-tenancy';
@@ -75,6 +76,7 @@ export async function startGroupware(enabled: readonly string[]): Promise<Groupw
         { module: 'tenancy', migrationsDir: TENANCY_MIGRATIONS_DIR },
         { module: 'identity', migrationsDir: IDENTITY_MIGRATIONS_DIR },
         { module: 'mail', migrationsDir: MAIL_MIGRATIONS_DIR },
+        { module: 'email', migrationsDir: EMAIL_MIGRATIONS_DIR },
       ],
     }),
     startStalwartTestServer({ issuer: stalwartIssuer }),
