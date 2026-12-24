@@ -10,6 +10,7 @@ import {
 } from '@newgate/platform';
 import { sql } from 'drizzle-orm';
 import { JPEG_SCAN_LIMIT, sniffMedia } from '../domain/media.ts';
+import { createLockFinder } from '../domain/protection.ts';
 import type { ScanReason } from '../domain/scan.ts';
 import { classify, type Verdict } from '../domain/verdict.ts';
 import { BLOB_RESCAN, BLOB_STORED, blobScanSchema } from '../events.ts';
@@ -69,7 +70,7 @@ type BlobRow = {
 /**
  * Flux de l'objet, vérifié au passage : à la fin, la taille et le SHA-256 calculés doivent égaler ceux de `blobs`,
  * sinon le flux échoue **avant** sa fermeture et le client clamd n'envoie jamais la fin d'INSTREAM. Garde aussi les
- * premiers octets (type, dimensions).
+ * premiers octets (type, dimensions), et reconnaît un document protégé par mot de passe (D-115).
  */
 function verified(
   source: ReadableStream<Uint8Array>,
@@ -77,10 +78,12 @@ function verified(
 ): {
   stream: ReadableStream<Uint8Array>;
   head: () => Uint8Array;
+  locked: () => boolean;
   /** Vrai si la taille ou l'empreinte lues diffèrent de `blobs`. */
   mismatch: () => boolean;
 } {
   let mismatched = false;
+  const finder = createLockFinder();
   const hash = createHash('sha256');
   const head = Buffer.alloc(Math.min(expected.size, JPEG_SCAN_LIMIT));
   let seen = 0;
@@ -92,6 +95,7 @@ function verified(
         throw new ScanFailedError('integrity');
       }
       hash.update(chunk);
+      finder.push(chunk);
       const at = seen - chunk.length;
       if (at < head.length) head.set(chunk.subarray(0, head.length - at), at);
       controller.enqueue(chunk);
@@ -106,6 +110,7 @@ function verified(
   return {
     mismatch: () => mismatched,
     stream: source.pipeThrough(check),
+    locked: finder.locked,
     head: () => head.subarray(0, Math.min(seen, head.length)),
   };
 }
@@ -142,6 +147,7 @@ export function createDriveScanHandlers(deps: {
     verdict: Verdict,
     engine: string,
     media: { type: string; pixels: number | null } | null,
+    locked: boolean | null,
   ): Promise<boolean> {
     const reason: ScanReason | null = verdict.status === 'unscannable' ? verdict.reason : null;
     const signature = verdict.status === 'clean' ? null : verdict.signature;
@@ -156,6 +162,7 @@ export function createDriveScanHandlers(deps: {
            set scan_status = ${verdict.status}, scan_reason = ${reason}, scan_signature = ${signature},
                scanned_at = now(), scan_engine = ${engine}, scanned_seq = ${seq},
                media_type = ${mediaType}, media_pixels = ${mediaPixels}::bigint,
+               locked = ${locked},
                released_at = null, released_by = null
          where blob_id = ${blobId}::uuid and scan_seq = ${seq}
            and (scanned_seq is null or scanned_seq < ${seq})
@@ -186,6 +193,7 @@ export function createDriveScanHandlers(deps: {
     let verdict: Verdict;
     let engine: string;
     let media: ReturnType<typeof sniffMedia> = null;
+    let locked: boolean | null = null;
     if (size > deps.maxBytes) {
       verdict = { status: 'unscannable', reason: 'too_large', signature: null };
       engine = 'none';
@@ -222,10 +230,11 @@ export function createDriveScanHandlers(deps: {
       verdict = classify(result);
       // Après le verdict : si clamd est devenu injoignable, l'événement est repris.
       engine = await scanner.version();
+      locked = checked.locked();
       if (verdict.status === 'clean') media = sniffMedia(checked.head());
     }
 
-    const written = await writeVerdict(tenant, blobId, seq, verdict, engine, media);
+    const written = await writeVerdict(tenant, blobId, seq, verdict, engine, media, locked);
     logger.info(
       {
         blobId,

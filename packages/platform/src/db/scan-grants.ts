@@ -36,6 +36,7 @@ export const SCAN_COLUMN_GRANTS: Readonly<
         'scanned_seq',
         'media_type',
         'media_pixels',
+        'locked',
         'released_at',
         'released_by',
       ],
