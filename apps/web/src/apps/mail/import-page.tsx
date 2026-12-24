@@ -320,6 +320,9 @@ export function ImportContent({ user }: { user: AuthUser }) {
                 {t('mail.import.ignored', { labels: stage.scan.ignored.join(', ') })}
               </p>
             )}
+            {stage.scan.sources.some(({ role }) => role === 'trash' || role === 'junk') && (
+              <p>{t('mail.import.purgedOnly')}</p>
+            )}
             {stage.scan.deleted > 0 && (
               <p className="text-sm text-muted">
                 {t('mail.import.deleted', { count: stage.scan.deleted })}

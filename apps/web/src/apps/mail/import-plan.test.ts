@@ -8,6 +8,7 @@ import {
   proposed,
   type Scan,
   scanFile,
+  stateOf,
   TooManyLabelsError,
 } from './import-plan.ts';
 import { mboxFile } from './mbox-fixture.ts';
@@ -31,6 +32,19 @@ describe('scanFile', () => {
     expect(found.messages).toBe(4);
     expect(found.ignored).toContain('Non lus');
     expect(found.ignored).toContain('Category promotions');
+  });
+
+  it('reads the states of a real French export, seen on 2026-12-24', async () => {
+    const found = await scan(
+      mboxFile('a.mbox', [
+        { labels: 'Messages archivés,Ouvert,Favoris,Clients/Acme' },
+        { labels: 'Messages archivés,Messages envoyés' },
+        { labels: 'Corbeille,Ouvert,Clients/Acme' },
+      ]),
+    );
+    expect(seen(found)).toEqual(['sent:1', 'Clients/Acme:1', 'trash:1']);
+    const labels = ['Messages archivés', 'Favoris'];
+    expect(stateOf({ labels, mozilla: null, receivedAt: null, subject: '' }).flagged).toBe(true);
   });
 
   it('keeps a message of the trash or of junk out of its other folders', async () => {
