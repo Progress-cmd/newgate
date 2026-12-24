@@ -151,6 +151,8 @@ async function createStalwartDatabase(postgres: TestPostgres): Promise<void> {
 /** Dernières lignes du journal (le flux de testcontainers suit le conteneur et ne finit pas). */
 function containerLogs(container: StartedTestContainer, tail = '80'): string {
   const result = spawnSync('docker', ['logs', '--tail', tail, container.getId()], {
+    // Synchrone : sans délai, un démon Docker muet bloquerait le processus, délais de vitest compris.
+    timeout: 30_000,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
   });
