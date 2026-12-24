@@ -1,6 +1,6 @@
 # Avant d'ouvrir : l'état des points bloquants
 
-Relevé du 2026-12-24, d'après les modèles de menace de ce dossier et le code de la branche. Chaque ligne renvoie au document qui fait foi. L'ordre proposé (D-112) attend l'accord de Francis.
+Relevé du 2026-12-24, d'après les modèles de menace de ce dossier et le code de la branche. Chaque ligne renvoie au document qui fait foi. L'ordre des travaux est celui de D-112.
 
 ## Trois ouvertures différentes
 
@@ -27,7 +27,7 @@ A et B sont indépendantes : on peut faire l'une sans l'autre. Le partage de fic
 |---|---|---|---|---|
 | A1 | **Couper un compte** partout (M3, G3) | Un compte désactivé dans Keycloak garde le mail, l'agenda et les contacts sur ses appareils. `admin mail-suspend` le fait à la main | Lier les deux : une seule commande, et un contrôle régulier qui rattrape un oubli. Changer de mot de passe propose de révoquer les mots de passe d'application | [mail.md](mail.md), [agenda-contacts.md](agenda-contacts.md) |
 | A2 | **Effacer un compte** (G3) | Une personne peut le demander (RGPD) ; rien ne le fait aujourd'hui | Commande d'administration : fichiers, mail, agenda, contacts, signatures, identité ; délai avant l'effacement des sauvegardes, écrit | [agenda-contacts.md](agenda-contacts.md) |
-| A3 | **Sauvegarde hors du site** (I2) | Un vol ou un incendie emporte tout | Tâche 4.5 ; réglé avec le VPS si D-111 est acceptée | [instance.md](instance.md) |
+| A3 | **Sauvegarde hors du site** (I2) | Un vol ou un incendie emporte tout | Tâche 4.5 ; réglé avec le VPS (D-111) | [instance.md](instance.md) |
 | A4 | **Disque chiffré** (I1) | Un disque volé se lit | À la maison : chiffrement du disque. Sur un VPS : décider ce qu'on accepte de l'hébergeur, et le dire à la personne | [instance.md](instance.md) |
 | A5 | **Journal d'audit** (D8, G8) | Savoir qui a supprimé, partagé, créé un mot de passe d'application ou libéré un fichier | Module `audit` : le plus gros morceau de la liste | [drive.md](drive.md) |
 | A6 | **PDF piégé** (C4 antivirus) | Il peut encore geler l'appli sur Firefox et sur mobile | Mesurer d'abord un domaine de contenu sur un autre site ; sinon décoder hors du fil principal | [antivirus-visionneuse.md](antivirus-visionneuse.md) |
@@ -57,7 +57,7 @@ A et B sont indépendantes : on peut faire l'une sans l'autre. Le partage de fic
 - **Mail** : domaine de contenu distinct (D-77), domaines vérifiés par client (D-74), assainissement dans un processus séparé.
 - **Obligations** : contrats, gestion des vulnérabilités (CRA), avec l'agent `juridique`.
 
-## Ordre proposé
+## Ordre des travaux
 
 1. **A1, A9, A8** : petits, et utiles dès aujourd'hui à Francis seul.
 2. **A3 et A4** avec le VPS.

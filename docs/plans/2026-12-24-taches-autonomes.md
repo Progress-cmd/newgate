@@ -46,6 +46,9 @@ Une PR par appli, pour ne demander qu'un regard à chaque fois.
 - [ ] 3.3 Office : bandeau à 320 px, « Versions » grisé sans explication, un seul menu « Nouveau » : **captures**
 - [ ] 3.4 Contacts : échec de suppression affiché même après avoir quitté l'appli : **captures**
 - [ ] 3.5 Accessibilité : passage clavier et lecteur d'écran des quatre applis, défauts corrigés : **captures** si l'écran change
+- [ ] 3.6 Fichiers : compresser et extraire des ZIP sur place (demande de Francis, 2026-12-24) : **décision**, puis **captures**
+  - « Compresser » : un ZIP à côté des éléments choisis. Réutilise l'archive de D-104 (droits, statuts d'analyse), écrite dans le stockage et comptée dans le quota.
+  - « Extraire » : un nouveau dossier du nom de l'archive, jamais par-dessus l'existant. À border avant d'écrire : taille réelle comptée pendant la lecture et non celle annoncée (bombes), nombre d'éléments, quota, chemins (`..`, absolus, liens), noms non UTF-8, archives chiffrées refusées. Chaque fichier extrait repasse à l'antivirus, ce qui couvre aussi les contenus que `clamd` ignore dans un ZIP (R12).
 
 ## 4. Préparer les prochaines décisions
 
@@ -57,12 +60,12 @@ Des documents seulement, prêts à valider. Aucun code avant l'accord.
 - [ ] 4.4 Relais d'envoi : comparaison, prix, données confiées, à relire après l'essai du VPS : **décision**
 - [ ] 4.5 Copie des sauvegardes hors du site : où, chiffrement, coût, essai de restauration : **décision**
 - [ ] 4.6 Notifications sur téléphone pour le mail et l'agenda : ce que permet le web, ce qui demande une appli : **décision**
-- [x] 4.7 Avant le premier utilisateur tiers : un seul état des points bloquants, avec leur ordre : [avant-ouverture.md](../securite/avant-ouverture.md), D-112 proposée
+- [x] 4.7 Avant le premier utilisateur tiers : un seul état des points bloquants, avec leur ordre : [avant-ouverture.md](../securite/avant-ouverture.md), D-112 acceptée
 
 ## 5. Le VPS, dès qu'il est commandé
 
 - [x] 5.1 Procédure de déménagement écrite d'avance : [demenager.md](../ops/demenager.md). La durée de coupure sera mesurée à la répétition
-- [ ] 5.2 Nouvelle décision à la place de D-81 et D-82 (ce qui est ouvert sur Internet, ce qui reste derrière Netbird) : **décision**, D-111 proposée
+- [x] 5.2 Nouvelle décision à la place de D-81 et D-82 (ce qui est ouvert sur Internet, ce qui reste derrière Netbird) : **décision**, D-111 acceptée
 - [ ] 5.3 Commande, double authentification chez OVH, accès SSH : **Francis**
 - [ ] 5.4 Premier jour : port 25, nom inverse, listes noires, processeur, disque ([critères](../ops/choisir-vps.md)) : **seul**, une fois l'accès donné
 - [ ] 5.5 Installation, restauration d'une copie, contrôles : **seul** jusqu'à la bascule
