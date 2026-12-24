@@ -59,11 +59,12 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Stalwart vide la Corbeille et les Indésirables après 30 jours, et détruit alors le message même s'il est rangé aussi ailleurs. Vu en lisant son code, puis confirmé par un essai : une corbeille n'est pas un dossier comme un autre.
 - Un identifiant d'objet rendu par un autre serveur n'est pas forcément stable : celui d'un message change quand deux fils fusionnent. « Introuvable » se vérifie avant de conclure « détruit ».
 - Mail : l'envoi direct depuis le sous-domaine d'essai n'arrivait plus en indésirables avec l'adresse habituelle de Francis, mais une adresse neuve du même domaine y tombe encore : un essai réussi ne vaut que pour l'expéditeur et le destinataire essayés.
+- Suite de Mail : plan en quatre PR, D-107 à D-110 acceptées par Francis, menaces écrites avant le code, faits 52 à 55 essayés sur un vrai Stalwart (`docs/plans/2026-12-24-mail-suite.md`). Liste des tâches à mener seul, à la demande de Francis : `docs/plans/2026-12-24-taches-autonomes.md`. Les deux parcours en échec notés au backlog sont expliqués et corrigés (#67 et #71) : ligne retirée.
 
 **Reste**
-- Recette de Francis sur son téléphone (version téléphone et fiche contact en service depuis le 2026-12-23, 65ae766).
+- Suite de Mail : PR A (mise en forme et signatures). Ensuite, suivre `docs/plans/2026-12-24-taches-autonomes.md`.
 - Indésirables : refaire dans quelques jours l'essai depuis une adresse neuve et l'envoi d'un code, avant de décider d'un relais.
-- Import des anciennes boîtes : plan et D-106 acceptés (`docs/plans/2026-12-24-import-mail.md`). PR A faite, ligne « Dossiers » (D-100) et seuil de 10 Gio (D-80) acceptés par Francis. PR B faite (serveur). Ensuite PR C : lecture du fichier dans le navigateur et écran, à montrer à Francis.
+- Import des anciennes boîtes : en service (4e0b9fd) ; Francis importera les siennes une fois sur le VPS.
 - CI : le job `check` de la #67 est resté bloqué jusqu'à sa limite de 30 minutes ; seuls les tests de `modules/mail` n'avaient pas fini. Pas reproduit en local (deux passages verts). Cause inconnue : si cela revient, borner la durée des tests par module pour savoir lequel bloque.
 - Ensuite, à cadrer avec Francis : relève d'autres boîtes, partage, autres espaces de fichiers.
 - Francis préfère compléter les applis avant la migration du mail (D-100) : maquette du cadre et de Fichiers et plan `docs/plans/2026-12-23-interface-fichiers.md` validés. Ensuite Mail, Agenda, Contacts.

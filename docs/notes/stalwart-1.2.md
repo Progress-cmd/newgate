@@ -2,7 +2,7 @@
 
 Version épinglée : Stalwart `v1.2.4` (`efe45e2`), CLI `v2.0.1` (`d499065`), image `newgate-stalwart` compilée sans `enterprise` (D-59). Établis le 2026-12-08 contre l'image locale.
 
-Ces faits sont des **tests de contrat** : `packages/testing/src/stalwart.int.test.ts` (faits 1 à 8), `stalwart-keys.int.test.ts` (faits 9 à 11, ajoutés en tâche 4) et `stalwart-mail.int.test.ts` (faits 15 à 25, tâche 2 du plan 2.2), lancés par `pnpm test:stalwart` et par le workflow `stalwart.yml` après chaque construction de l'image. À une montée de version, un test qui casse rouvre la décision liée.
+Ces faits sont des **tests de contrat** : `packages/testing/src/stalwart.int.test.ts` (faits 1 à 8), `stalwart-keys.int.test.ts` (faits 9 à 11, ajoutés en tâche 4) et `stalwart-mail.int.test.ts` (faits 15 à 25, tâche 2 du plan 2.2) et `stalwart-suite.int.test.ts` (faits 52 à 55), lancés par `pnpm test:stalwart` et par le workflow `stalwart.yml` après chaque construction de l'image. À une montée de version, un test qui casse rouvre la décision liée.
 
 Le serveur de test (`startStalwartTestServer`) reproduit la production :
 
@@ -67,6 +67,10 @@ Les conteneurs partagent le réseau de l'hôte, pour joindre l'émetteur de test
 | 49 | La purge de la corbeille compte depuis la date du message | Faux : depuis son arrivée dans la Corbeille ou les Indésirables. Mais un message rangé **aussi** dans un autre dossier est détruit en entier | `core` refuse cette combinaison à l'import ; dans l'appli, la corbeille prend le message en entier |
 | 50 | L'identifiant JMAP d'un message ne change jamais | Faux : quand un message relie deux fils de discussion, un de ceux qui étaient là en change peu après, en tâche de fond, et l'ancien répond `notFound` | Un identifiant inconnu ne veut pas dire détruit : l'import retrouve le message par sa date et sa marque |
 | 51 | Deux modifications d'un message au même instant passent l'une après l'autre | Faux : la seconde est refusée (`forbidden`, « Another process modified this message, please try again »), sans rien appliquer. 46 refus sur 400 dans un essai avec chevauchement | `core` recommence quelques fois ; avant de détruire, il relit où est le message |
+| 52 | La réponse d'absence (`VacationResponse`) ne répond qu'à des personnes, une fois | Vrai : elle part de l'adresse à qui l'on a écrit (alias compris), avec une enveloppe vide et `Auto-Submitted: auto-replied`. Rien pour une liste (`List-Id`), un robot (`Auto-Submitted`), une copie cachée, un indésirable ou hors des dates. Les droits de lire et de modifier suffisent. Un second message envoyé aussitôt ne reçoit rien ; la durée de cette mémoire n'est pas mesurée. Réenregistrer l'absence répond de nouveau à qui avait déjà eu une réponse. L'antispam ne regarde pas un envoi authentifié du même serveur : lui reçoit une réponse | D-109 |
+| 53 | `collapseThreads` rend une ligne par conversation du dossier | Vrai : le message le plus récent du dossier, le total et la pagination comptent les conversations. `Thread/get` rend les messages de tous les dossiers, **corbeille comprise**. Le même objet sans lien (`References`) reste une autre conversation | D-108 : l'appli écarte la corbeille et les indésirables |
+| 54 | Un brouillon avec texte et HTML devient un `multipart/alternative` | Vrai, le texte simple d'abord | D-107 |
+| 55 | Une réponse d'invitation peut porter sa méthode | Vrai par `type: "text/calendar; method=REPLY"`, dans un `multipart/alternative` ; `header:Content-Type` est refusé | D-110 |
 
 ## Autres constats
 

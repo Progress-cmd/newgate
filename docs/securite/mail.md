@@ -102,6 +102,27 @@ Adresses et redirections sont en place côté serveur, fermées tant que `mail.o
 | E | Règle qui survit à une suspension, un retrait ou une restauration : redirection invisible | Chaque lecture des adresses remet Stalwart en accord avec la base ; l'état du compte est relu après chaque écriture de règle, et tout est retiré s'il est suspendu | `redirects.int.test.ts` |
 | I | Adresse, destination ou code dans les journaux | Dans le corps des requêtes, jamais dans le chemin | `app-passwords.int.test.ts` |
 
+### Suite de Mail (D-107 à D-110)
+
+Écrit avant le code. La colonne « Preuve » est l'essai à écrire dans chaque PR.
+
+| | Menace | Parade | Preuve |
+|---|---|---|---|
+| T, E | HTML piégé collé dans l'éditeur ou envoyé droit à l'API : script dans la page de l'expéditeur, ou message piégé signé par notre domaine | Le schéma de l'éditeur ne garde que ce qu'il connaît ; `core` refait le tri dans le fil isolé (liste blanche, seul attribut `href`) ; l'affichage reste sur l'origine de contenu (D-77) | Corpus hostile de D-77 rejoué sur la rédaction |
+| T | Brouillon ou signature relus dans l'éditeur, donc dans l'origine de l'appli : le seul endroit où un HTML de message y entre | Même tri à la relecture ; l'éditeur construit le contenu par son schéma, jamais par `innerHTML` ; CSP inchangée | Brouillon hostile posé en IMAP, puis ouvert |
+| S | Texte simple et texte mis en forme différents, pour tromper un filtre ou un lecteur | Texte simple tiré du HTML par `core`, jamais reçu | `compose.test.ts` |
+| S | Lien dont le texte montre une autre adresse | L'expéditeur est l'utilisateur ; l'éditeur montre la vraie adresse du lien avant l'envoi | Parcours |
+| I | Signature d'une autre personne lue ou changée | RLS et utilisateur du jeton : 404 | Isolation, deux tenants et deux membres |
+| D | Conversation géante, ou fabriquée par `References` pour glisser un message dans un échange | 100 messages au plus, contenu chargé au dépliage ; chaque message garde son expéditeur et son avertissement d'authentification | Échange de 500 messages ; faux message dans un échange |
+| T | Action sur une conversation qui emporte un message jamais vu | L'action porte la liste des messages affichés | `email.int.test.ts` |
+| I | La réponse d'absence dit à un inconnu que l'adresse existe et que la personne est partie | Choix de la personne, dit à l'écran ; jamais aux indésirables ; texte sans citation du message reçu | Fait 52 |
+| D | Expéditeur usurpé : la réponse part chez une victime ; ou réponses en boucle | Pas de réponse à chaque message, enveloppe vide, `Auto-Submitted` ; débit par compte | Fait 52 ; durée et débit à établir |
+| E | Mot de passe d'application volé qui active une absence ou un script | Aucun droit JMAP ni Sieve pour ces mots de passe (D-75) | Essai de contrat |
+| S | Invitation d'un faux organisateur : l'expéditeur du message n'est pas l'organisateur | Les deux sont affichés s'ils diffèrent ; l'avertissement d'authentification reste visible ; la réponse montre son destinataire avant l'envoi | Corpus d'invitations |
+| T | Invitation qui reprend l'identifiant d'un événement existant pour le modifier ou l'effacer | Seul un événement venu d'une invitation du même organisateur peut changer, avec un clic et une version plus récente | `calendar.int.test.ts` |
+| I | Réponse envoyée sans le vouloir, qui confirme l'adresse à un spammeur | Rien sans clic ; aucune carte dans les indésirables | Parcours |
+| T, D | Fichier d'invitation piégé (texte, liens, répétition sans fin, taille) | Lu comme un import (D-64) : bornes, texte seulement, aucune adresse appelée ; un seul événement par invitation | Corpus de D-64 rejoué |
+
 ## F3 : clients IMAP et SMTP → Stalwart
 
 | | Menace | Parade | Preuve |
@@ -184,6 +205,7 @@ Stalwart n'a pas de tenants : domaines, alias et ACL sont globaux. L'isolation r
 | Un ancien message est compté « déjà là » si un message de même `Message-ID` est dans la boîte | Qui connaît cet identifiant peut envoyer un faux avant l'import. Le bilan compte ces messages ; rien n'est effacé et le fichier d'origine reste | Permanent |
 | Un message copié en IMAP par un autre logiciel garde l'`Authentication-Results` de son ancien serveur | L'import, lui, pose sa marque ; à traiter avant de conseiller une copie par IMAP | PR D de l'import |
 | Trois envois au débit minimal (512 kbit/s) occupent toutes les places de lecture | Les autres reçoivent un 503 et réessaient ; terminer ou annuler ne demande pas de place | Ouverture du SaaS : une borne par tenant |
+| Une réponse d'absence peut partir vers une adresse usurpée (D-109) | Pas une par message reçu, et sans citation ; Stalwart ne permet pas d'écarter `dmarc=fail` pour cette réponse | Montée de version de Stalwart |
 | La boîte de `noreply@` reçoit du courrier que personne ne lit | Une boîte par instance, sans lecteur ; purge à prévoir | Ouverture du SaaS |
 
 ## Points ouverts

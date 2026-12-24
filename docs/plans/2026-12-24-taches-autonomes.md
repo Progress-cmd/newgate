@@ -1,0 +1,75 @@
+# Tâches à mener seul
+
+Demandé par Francis le 2026-12-24 : une longue liste, pour avancer sans l'attendre. Ce fichier est la file de travail ; le journal garde le récit.
+
+## Règles
+
+- Dans l'ordre. Si une tâche attend Francis, passer à la suivante marquée « seul », puis revenir.
+- Deux PR ouvertes au plus. Tests d'abord, relecture indépendante à la fin des grandes PR.
+- **Seul** : je code, je fusionne quand la CI est verte, je préviens (D-97).
+- **Captures** : je code et j'ouvre la PR, Francis regarde les écrans, puis je fusionne (D-100).
+- **Décision** : j'écris la proposition, je ne code qu'après son accord.
+- **Francis** : lui seul peut le faire.
+- Jamais seul : une décision acceptée à changer, une mise en service sans accès prévu, un achat, le DNS, un envoi à de vraies personnes.
+- **Le VPS passe devant tout** dès qu'il est commandé (bloc 5).
+
+## 1. Finir Mail ([plan](2026-12-24-mail-suite.md))
+
+- [x] 1.1 Plan et D-107 à D-110 : acceptés le 2026-12-24
+- [ ] 1.2 PR A, mise en forme et signatures : **captures**
+- [ ] 1.3 PR B, conversations : **captures**
+- [ ] 1.4 PR C, réponse d'absence : **captures**
+- [ ] 1.5 PR D, invitations reçues : **captures**, puis recette de Francis
+- [ ] 1.6 Dire dans l'appli que la corbeille s'efface après 30 jours : **captures**, avec 1.2
+
+## 2. Fiabilité, sans rien changer à l'écran
+
+À prendre pendant qu'une PR du bloc 1 attend.
+
+- [ ] 2.1 `drive` : requêtes récursives lentes après un gros envoi (4,5 s pour 10 000 éléments) : **seul**
+- [ ] 2.2 `drive` : `emptyTrash` qui peut devenir quadratique, `sweepExpiredLeases`, `retry` et `discard` au-delà de 1 000, `query_timeout` des pools : **seul**
+- [ ] 2.3 Dates des archives ZIP dans le fuseau de l'utilisateur : **seul**
+- [ ] 2.4 Commande `core admin` pour lire `daily_stats` (l'usage réel des aperçus) : **seul**
+- [ ] 2.5 Office : découverte de Collabora en échec (500 pendant 60 s), places de transfert partagées (429), liste des formats en double : **seul**
+- [ ] 2.6 Essais instables : `editor-page.test.tsx` sous charge, `module-mail:test` resté bloqué une fois dans `check` : **seul**
+- [ ] 2.7 Essais manquants : fichier infecté puis libéré ; cellule ouverte, coupure, retour du réseau ; vidage après restauration : **seul**
+- [ ] 2.8 Purge de la boîte `noreply@`, que personne ne lit : **décision** courte (que garder, combien de temps)
+- [ ] 2.9 Dépendances : versions et alertes de sécurité, une PR par famille : **seul** si rien ne change à l'usage
+- [ ] 2.10 Durée de la CI : mesurer, puis couper ce qui se répète : **seul**
+
+## 3. Finitions visibles
+
+Une PR par appli, pour ne demander qu'un regard à chaque fois.
+
+- [ ] 3.1 Agenda : export `.ics` ; agendas masqués qui réapparaissent au rechargement : **captures**
+- [ ] 3.2 Fichiers : visionneuse qui revient à la page 1 après « Réessayer » ; statut d'analyse dans un onglet masqué ; second Échap : **captures**
+- [ ] 3.3 Office : bandeau à 320 px, « Versions » grisé sans explication, un seul menu « Nouveau » : **captures**
+- [ ] 3.4 Contacts : échec de suppression affiché même après avoir quitté l'appli : **captures**
+- [ ] 3.5 Accessibilité : passage clavier et lecteur d'écran des quatre applis, défauts corrigés : **captures** si l'écran change
+
+## 4. Préparer les prochaines décisions
+
+Des documents seulement, prêts à valider. Aucun code avant l'accord.
+
+- [ ] 4.1 Partage de fichiers entre membres (1.8) : modèle de menace, O6, règle pour les archives et fichiers Office (R12) : **décision**
+- [ ] 4.2 Relève continue de Gmail et d'Outlook : accès gardés, sortie Internet, déclaration chez Google et Microsoft : **décision**
+- [ ] 4.3 Inviter des gens depuis l'Agenda ; changer une seule date d'une série : **décision**
+- [ ] 4.4 Relais d'envoi : comparaison, prix, données confiées, à relire après l'essai du VPS : **décision**
+- [ ] 4.5 Copie des sauvegardes hors du site : où, chiffrement, coût, essai de restauration : **décision**
+- [ ] 4.6 Notifications sur téléphone pour le mail et l'agenda : ce que permet le web, ce qui demande une appli : **décision**
+- [ ] 4.7 Avant le premier utilisateur tiers : un seul état des points bloquants (M1, M3, O7, C2 à C4), avec leur ordre : **décision**
+
+## 5. Le VPS, dès qu'il est commandé
+
+- [ ] 5.1 Procédure de déménagement écrite d'avance : ordre, durée de coupure, retour arrière : **seul**, à écrire sans attendre la commande
+- [ ] 5.2 Nouvelle décision à la place de D-81 et D-82 (ce qui est ouvert sur Internet, ce qui reste derrière Netbird) : **décision**, même remarque
+- [ ] 5.3 Commande, double authentification chez OVH, accès SSH : **Francis**
+- [ ] 5.4 Premier jour : port 25, nom inverse, listes noires, processeur, disque ([critères](../ops/choisir-vps.md)) : **seul**, une fois l'accès donné
+- [ ] 5.5 Installation, restauration d'une copie, contrôles : **seul** jusqu'à la bascule
+- [ ] 5.6 Bascule du DNS : **Francis**
+- [ ] 5.7 Essais d'envoi, puis choix du relais (4.4) : avec Francis
+- [ ] 5.8 Import de ses boîtes Gmail et Outlook : **Francis**, avec le [guide](../ops/import-mail.md)
+
+## Ordre conseillé si Francis est absent longtemps
+
+5.1, 5.2, 2.1 à 2.7, 2.9, 2.10, puis 4.1 à 4.7. Tout cela avance sans écran à valider et sans décision déjà prise à changer.
