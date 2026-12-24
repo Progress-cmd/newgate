@@ -1,9 +1,9 @@
 // Statuts d'analyse dans Fichiers (D-90) : ce que dit et permet chaque état, la mention affichée,
 // l'interrogation bornée et les annonces aux lecteurs d'écran. L'interface ne présume jamais un statut :
 // elle montre celui que l'API rapporte, et le serveur refuse de toute façon ce qui n'est pas permis.
-import { StatusBadge, type StatusTone, useAnnounce } from '@newgate/ui';
+import { cx, StatusBadge, type StatusTone, useAnnounce } from '@newgate/ui';
 import type { TFunction } from 'i18next';
-import { useEffect, useEffectEvent, useRef } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DriveNode } from '../../lib/api.ts';
 import { ScanIcon, type ScanIconName } from './icons.tsx';
@@ -152,6 +152,30 @@ export function ScanMention({
       )}
       {!unnamed && note !== null && ` · ${note}`}
     </StatusBadge>
+  );
+}
+
+/**
+ * Mention d'une ligne de liste. Une ligne qui a attendu son verdict garde cette place, vide, tant qu'elle est
+ * affichée : sinon tout ce qui est dessous remonterait, parfois juste sous un clic.
+ */
+export function ScanLine({ scan, className }: { scan: ScanInfo | null; className: string }) {
+  const [waited, setWaited] = useState(false);
+  if (scan?.status === 'pending' && !waited) setWaited(true);
+  if (scanPresentation(scan).mention !== null) {
+    return (
+      <span data-scan-line="" className={className}>
+        <ScanMention scan={scan} />
+      </span>
+    );
+  }
+  if (!waited) return null;
+  return (
+    <span data-scan-line="" aria-hidden="true" className={cx(className, 'invisible')}>
+      <StatusBadge tone="neutral" icon={<ScanIcon name="hourglass" />}>
+        {'\u00a0'}
+      </StatusBadge>
+    </span>
   );
 }
 

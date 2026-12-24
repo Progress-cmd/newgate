@@ -6,7 +6,7 @@ import { TypeIcon } from './icons.tsx';
 import type { OpenTarget } from './node-actions.ts';
 import type { NodeViewProps } from './node-list.tsx';
 import { MenuButton, type NodeHandlers, NodeName, SelectBox, StarButton } from './node-parts.tsx';
-import { ScanMention, scanPresentation } from './scan-status.tsx';
+import { ScanLine } from './scan-status.tsx';
 
 /** Fichiers en cartes : les dossiers d'abord, puis les fichiers. */
 export function NodeGrid({
@@ -116,11 +116,7 @@ const NodeCard = memo(function NodeCard({
         <MenuButton node={node} open={menuOpen} onMenu={onMenu} />
       </div>
       {/* Sur sa propre ligne : à côté du menu, il ne reste pas la place d'un mot. */}
-      {scanPresentation(node.scan).mention !== null && (
-        <div className="px-2 pb-2 text-sm">
-          <ScanMention scan={node.scan} />
-        </div>
-      )}
+      <ScanLine scan={node.scan} className="block px-2 pb-2 text-sm" />
     </li>
   );
 });

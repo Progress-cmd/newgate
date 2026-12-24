@@ -1,5 +1,5 @@
 // Import d'un fichier (.ics, .vcf) : envoyé tel quel, bilan importés, déjà présents, refusés.
-import { Alert, Button, Dialog } from '@newgate/ui';
+import { Alert, Button, Dialog, FilePicker } from '@newgate/ui';
 import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ImportResult } from '../lib/api.ts';
@@ -42,8 +42,6 @@ export function ImportDialog({
   const [busy, setBusy] = useState(false);
   const [missingFile, setMissingFile] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
-  const fileId = useId();
-  const helpId = useId();
   const selectId = useId();
 
   const submit = async () => {
@@ -80,29 +78,21 @@ export function ImportDialog({
           if (!busy) void submit();
         }}
       >
-        <div className="flex flex-col gap-1">
-          <label htmlFor={fileId} className="font-medium">
-            {t(`${ns}.file`)}
-          </label>
-          <input
-            ref={fileInput}
-            id={fileId}
-            type="file"
-            accept={accept}
-            aria-invalid={missingFile ? true : undefined}
-            aria-describedby={helpId}
-            className="max-w-full text-sm"
-            onChange={(e) => {
-              setFile(e.target.files?.[0] ?? null);
-              setMissingFile(false);
-              setResult(null);
-              setError(null);
-            }}
-          />
-          <p id={helpId} className="text-sm text-muted">
-            {t(`${ns}.help`)}
-          </p>
-        </div>
+        <FilePicker
+          ref={fileInput}
+          label={t(`${ns}.file`)}
+          choose={t('common.file.choose')}
+          none={t('common.file.none')}
+          help={t(`${ns}.help`)}
+          accept={accept}
+          invalid={missingFile}
+          onPick={(picked) => {
+            setFile(picked);
+            setMissingFile(false);
+            setResult(null);
+            setError(null);
+          }}
+        />
         {targets.length > 1 && (
           <div className="flex flex-col gap-1">
             <label htmlFor={selectId} className="font-medium">

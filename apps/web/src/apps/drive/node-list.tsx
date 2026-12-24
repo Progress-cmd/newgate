@@ -6,7 +6,7 @@ import { formatBytes, formatDate } from '../../lib/format.ts';
 import { TypeIcon } from './icons.tsx';
 import type { OpenTarget } from './node-actions.ts';
 import { MenuButton, type NodeHandlers, NodeName, SelectBox, StarButton } from './node-parts.tsx';
-import { ScanMention, scanPresentation } from './scan-status.tsx';
+import { ScanLine } from './scan-status.tsx';
 import type { Sort, SortKey } from './sort.ts';
 
 export interface NodeViewProps extends NodeHandlers {
@@ -166,7 +166,6 @@ const NodeRow = memo(function NodeRow({
   trashAction: ((node: DriveNode) => ReactNode) | undefined;
 }) {
   const { t, i18n } = useTranslation();
-  const mention = scanPresentation(node.scan).mention;
   const trash = trashAction !== undefined;
   const at = trash ? (node.trashedAt ?? node.updatedAt) : node.updatedAt;
   const date = formatDate(at, i18n.language);
@@ -196,11 +195,7 @@ const NodeRow = memo(function NodeRow({
                 <VisuallyHidden>, {t('drive.favorite.on')}</VisuallyHidden>
               </span>
             )}
-            {mention !== null && (
-              <span className="mt-1 block">
-                <ScanMention scan={node.scan} />
-              </span>
-            )}
+            <ScanLine scan={node.scan} className="mt-1 block" />
             {where !== undefined && <span className="block text-sm text-muted">{where}</span>}
             {/* Colonnes masquées sur petit écran : la date et la taille passent sous le nom. */}
             <span className="block text-sm text-muted md:hidden">

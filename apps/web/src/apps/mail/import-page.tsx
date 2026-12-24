@@ -1,5 +1,5 @@
 // « Importer des messages » (D-106) : choisir un fichier .mbox, ranger ses libellés, envoyer, puis le bilan.
-import { Alert, Button, Icon, Progress, useAnnounce } from '@newgate/ui';
+import { Alert, Button, FilePicker, Icon, Progress, useAnnounce } from '@newgate/ui';
 import { useBlocker } from '@tanstack/react-router';
 import {
   Fragment,
@@ -85,7 +85,7 @@ export function ImportContent({ user }: { user: AuthUser }) {
   const step = useRef<HTMLHeadingElement>(null);
   const past = useRef<HTMLHeadingElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const [fileId, helpId, progressId] = [useId(), useId(), useId()];
+  const progressId = useId();
   const { kind } = stage;
   const running = kind === 'running';
   const open = imports.data?.find(({ state }) => state === 'running');
@@ -273,26 +273,17 @@ export function ImportContent({ user }: { user: AuthUser }) {
           <section className="flex flex-col gap-3">
             {open !== undefined && <Alert tone="info">{t('mail.import.resume')}</Alert>}
             {undoing && <Alert tone="info">{t('mail.import.undoing')}</Alert>}
-            <div className="flex flex-col gap-1">
-              <label htmlFor={fileId} className="font-medium">
-                {t('mail.import.file')}
-              </label>
-              <input
-                ref={picker}
-                id={fileId}
-                type="file"
-                disabled={closing !== null || undoing}
-                aria-describedby={helpId}
-                className="max-w-full py-2 text-sm"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file !== undefined) void read(file);
-                }}
-              />
-              <p id={helpId} className="text-sm text-muted">
-                {t('mail.import.fileHelp')}
-              </p>
-            </div>
+            <FilePicker
+              ref={picker}
+              label={t('mail.import.file')}
+              choose={t('common.file.choose')}
+              none={t('common.file.none')}
+              help={t('mail.import.fileHelp')}
+              disabled={closing !== null || undoing}
+              onPick={(file) => {
+                if (file !== null) void read(file);
+              }}
+            />
           </section>
         )}
 

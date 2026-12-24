@@ -10,6 +10,7 @@ export {
   type FileListProps,
   type FileListRow,
 } from './file-list.tsx';
+export { FilePicker, type FilePickerProps } from './file-picker.tsx';
 export { Icon, type IconName } from './icon.tsx';
 export { LiveRegionProvider, useAnnounce, useLiveRegion } from './live-region.tsx';
 export {
