@@ -148,45 +148,45 @@ const iso = (offset: number) => new Date(Date.now() + offset).toISOString().repl
 describe('fait 52 : réponse d’absence', () => {
   it('is refused without its permissions, then answers people only, once', async () => {
     const alice = await person();
+    const alias = `pro@${server.technicalDomain}`;
+    const configure = (permissions: Args) =>
+      server.applyPlan(
+        [
+          {
+            '@type': 'upsert',
+            object: 'Domain',
+            matchOn: ['name'],
+            value: { dom: { name: server.technicalDomain } },
+          },
+          {
+            '@type': 'upsert',
+            object: 'Account',
+            matchOn: ['name'],
+            value: {
+              a: {
+                '@type': 'User',
+                name: alice.userId,
+                aliases: { 0: { name: 'pro', domainId: '#dom', enable: true } },
+                permissions,
+              },
+            },
+          },
+        ]
+          .map((entry) => JSON.stringify(entry))
+          .join('\n'),
+      );
+    // Le rôle `user` donne ces deux permissions (D-109) : les retirer montre qu'elles commandent.
+    // Ni création, ni suppression à accorder : l'objet unique existe toujours.
+    await configure({
+      '@type': 'Merge',
+      disabledPermissions: { jmapVacationResponseGet: true, jmapVacationResponseUpdate: true },
+    });
     expect(await alice.call('VacationResponse/get', { ids: null })).toMatchObject([
       'error',
       { type: 'forbidden' },
       'c',
     ]);
-
-    const alias = `pro@${server.technicalDomain}`;
-    await server.applyPlan(
-      [
-        {
-          '@type': 'upsert',
-          object: 'Domain',
-          matchOn: ['name'],
-          value: { dom: { name: server.technicalDomain } },
-        },
-        {
-          '@type': 'upsert',
-          object: 'Account',
-          matchOn: ['name'],
-          value: {
-            a: {
-              '@type': 'User',
-              name: alice.userId,
-              aliases: { 0: { name: 'pro', domainId: '#dom', enable: true } },
-              permissions: {
-                '@type': 'Merge',
-                // Ni création, ni suppression : l'objet unique existe toujours.
-                enabledPermissions: {
-                  jmapVacationResponseGet: true,
-                  jmapVacationResponseUpdate: true,
-                },
-              },
-            },
-          },
-        },
-      ]
-        .map((entry) => JSON.stringify(entry))
-        .join('\n'),
-    );
+    await configure({ '@type': 'Inherit' });
     // Les règles antispam se chargent quelques secondes après le démarrage (fait 42).
     await new Promise((resolve) => setTimeout(resolve, SILENCE_MS));
 
