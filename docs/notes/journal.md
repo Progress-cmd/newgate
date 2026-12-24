@@ -47,7 +47,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 **Reste**
 - Recette de Francis sur son téléphone (version téléphone et fiche contact en service depuis le 2026-12-23, 65ae766).
 - Indésirables : refaire dans quelques jours l'essai depuis une adresse neuve et l'envoi d'un code, avant de décider d'un relais.
-- Import des anciennes boîtes : plan proposé dans la PR #60, avec D-106 ; rien ne commence avant son accord.
+- Import des anciennes boîtes : plan et D-106 acceptés (`docs/plans/2026-12-24-import-mail.md`). PR A en cours : un message dans plusieurs dossiers.
 - Ensuite, à cadrer avec Francis : relève d'autres boîtes, partage, autres espaces de fichiers.
 - Francis préfère compléter les applis avant la migration du mail (D-100) : maquette du cadre et de Fichiers et plan `docs/plans/2026-12-23-interface-fichiers.md` validés. Ensuite Mail, Agenda, Contacts.
 - Mail, plus tard : confirmer l'envoi direct sur plusieurs jours (Gmail et Outlook), copie des sauvegardes hors du site, puis domaine principal.
