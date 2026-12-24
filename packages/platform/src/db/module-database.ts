@@ -57,24 +57,43 @@ export class TransactionClosedError extends Error {
   }
 }
 
+const QUERY_TIMEOUT_MS = 5 * 60_000;
+
+/** Délai `query_timeout` de pg dépassé : pas de code, seulement ce message. */
+function isReadTimeout(error: unknown): boolean {
+  return error instanceof Error && error.message === 'Query read timeout';
+}
+
 type QueryArg = string | (pg.QueryConfig & { queryMode?: 'extended' });
 
 /**
  * Enveloppe la connexion passée au code métier :
  * - toute requête part en protocole étendu, qui refuse les requêtes multiples, même sans paramètre ;
  * - la référence devient inutilisable dès la fin de la transaction (pas de requête sur une connexion
- *   rendue au pool, donc potentiellement déjà réattribuée à un autre tenant).
+ *   rendue au pool, donc potentiellement déjà réattribuée à un autre tenant) ;
+ * - quand le serveur s'est tu, plus rien ne lui est envoyé : le `rollback` de drizzle attendrait encore autant.
  */
-function guard(client: pg.PoolClient): { proxy: pg.PoolClient; revoke: () => void } {
+function guard(client: pg.PoolClient): {
+  proxy: pg.PoolClient;
+  revoke: () => void;
+  isSilent: () => boolean;
+} {
   let open = true;
+  let silence: Error | undefined;
   const query = (arg: QueryArg, values?: unknown[]): Promise<pg.QueryResult> => {
     if (!open) return Promise.reject(new TransactionClosedError());
+    if (silence) return Promise.reject(silence);
     const config = typeof arg === 'string' ? { text: arg } : arg;
-    return client.query({
-      ...config,
-      ...(values === undefined ? {} : { values }),
-      queryMode: 'extended',
-    } as pg.QueryConfig);
+    return client
+      .query({
+        ...config,
+        ...(values === undefined ? {} : { values }),
+        queryMode: 'extended',
+      } as pg.QueryConfig)
+      .catch((error: unknown) => {
+        if (isReadTimeout(error)) silence = error as Error;
+        throw error;
+      });
   };
   const proxy = new Proxy(client, {
     get(target, prop) {
@@ -90,6 +109,7 @@ function guard(client: pg.PoolClient): { proxy: pg.PoolClient; revoke: () => voi
     revoke: () => {
       open = false;
     },
+    isSilent: () => silence !== undefined,
   };
 }
 
@@ -104,15 +124,24 @@ export function createModuleDatabase(opts: {
   logger?: Logger;
   /** Délai d'obtention d'une connexion (établissement ou attente du pool). Défaut : 5000 ms. */
   connectionTimeoutMillis?: number;
+  /**
+   * Durée maximale d'une requête, attente d'un verrou comprise. Défaut : 5 minutes, au-dessus de la plus longue
+   * attendue (vider une corbeille : environ 0,3 ms par élément). Une vue pose la sienne, plus courte.
+   */
+  queryTimeoutMillis?: number;
 }): ModuleDatabase {
   assertModuleName(opts.module);
   const logger = opts.logger ?? createLogger({ name: `db:${opts.module}` });
+  const queryTimeout = opts.queryTimeoutMillis ?? QUERY_TIMEOUT_MS;
   const pool = new pg.Pool({
     connectionString: opts.connectionString,
     max: opts.poolSize ?? 5,
     application_name: `newgate:${opts.module}`,
     // Sans délai, un serveur qui ne répond pas bloquerait l'appelant indéfiniment (pg : infini par défaut).
     connectionTimeoutMillis: opts.connectionTimeoutMillis ?? 5000,
+    // Postgres arrête lui-même la requête. Le délai de pg, un peu plus long, sert si le serveur ne répond plus.
+    statement_timeout: queryTimeout,
+    query_timeout: Math.ceil(queryTimeout * 1.1),
   });
   // Connexion inactive coupée (redémarrage, bascule, délai) : pg-pool la retire et émet 'error'.
   // Sans écouteur, l'événement ferait planter le processus entier.
@@ -125,7 +154,7 @@ export function createModuleDatabase(opts: {
       // Revalidation à l'exécution : le type TenantId ne protège pas des appels non typés.
       const tenant = parseTenantId(tenantId);
       const client = await pool.connect();
-      const { proxy, revoke } = guard(client);
+      const { proxy, revoke, isSilent } = guard(client);
       let broken = false;
       try {
         // Vraie transaction drizzle : un tx.transaction() imbriqué devient un point de sauvegarde
@@ -137,11 +166,14 @@ export function createModuleDatabase(opts: {
           return fn(tx);
         });
       } catch (error) {
-        try {
-          // Sans effet si drizzle a déjà annulé ; échoue si la connexion est inutilisable.
-          await client.query('rollback');
-        } catch {
-          broken = true;
+        if (isSilent()) broken = true;
+        else {
+          try {
+            // Sans effet si drizzle a déjà annulé ; échoue si la connexion est inutilisable.
+            await client.query('rollback');
+          } catch {
+            broken = true;
+          }
         }
         throw sanitize(error);
       } finally {
