@@ -236,6 +236,7 @@ describe('api client', () => {
       preview: null,
       type: null,
       favorite: false,
+      locked: false,
       scan: {
         status: 'unscannable',
         reason: 'encrypted',

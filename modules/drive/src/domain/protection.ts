@@ -16,6 +16,8 @@ const KINDS: ReadonlyMap<string, ProtectableKind> = new Map([
   ['pptx', 'office'],
 ]);
 
+export const PROTECTABLE_EXTENSIONS: readonly string[] = [...KINDS.keys()];
+
 /** D'après son nom ; le contenu, lui, est vérifié par le fil qui le lit. */
 export const protectableKind = (name: string): ProtectableKind | null =>
   KINDS.get(extensionOf(name)) ?? null;

@@ -15,6 +15,7 @@ const node = (patch: Partial<DriveNode> = {}): DriveNode => ({
   preview: 'image',
   type: 'image',
   favorite: false,
+  locked: false,
   ...patch,
 });
 const scan = (patch: Partial<NonNullable<DriveNode['scan']>>) => ({
@@ -99,6 +100,22 @@ describe('nodeActions', () => {
     expect(why('extract', { status: 'infected' })).toBe('threat');
     expect(why('protect', encrypted)).toBe('notScanned');
     expect(why('protect', { status: 'pending' })).toBe('waitForScan');
+  });
+
+  it('removes the password of a protected document, which the editor does not open', () => {
+    const doc = (patch: Partial<DriveNode> = {}) =>
+      node({ name: 'a.docx', preview: null, type: 'document', locked: true, ...patch });
+    expect(ids(doc())).toContain('unprotect');
+    expect(openTarget(doc(), CONTEXT)).toBe('viewer');
+    expect(ids(doc({ locked: false }))).not.toContain('unprotect');
+    expect(ids(doc({ name: 'a.doc' }))).not.toContain('unprotect');
+    const why = (patch: Parameters<typeof scan>[0]) =>
+      nodeActions(doc({ scan: scan(patch) }), CONTEXT).find((a) => a.id === 'unprotect')
+        ?.unavailable;
+    const encrypted = { status: 'unscannable', reason: 'encrypted' } as const;
+    expect(why(encrypted)).toBeUndefined();
+    expect(why({ ...encrypted, mine: false })).toBe('notScanned');
+    expect(why({ status: 'infected' })).toBe('threat');
   });
 
   it('opens a document in the editor, a file in the viewer, a folder in place', () => {

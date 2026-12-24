@@ -25,6 +25,7 @@ const node = (nodeId: string, over: Partial<DriveNode> = {}): DriveNode => ({
   preview: 'image',
   type: null,
   favorite: false,
+  locked: false,
   ...over,
 });
 

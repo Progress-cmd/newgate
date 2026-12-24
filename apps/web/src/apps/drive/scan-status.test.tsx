@@ -236,7 +236,7 @@ describe('announceTransitions', () => {
       '« a.pdf » : menace détectée. Le fichier est bloqué.',
     );
     expect(announceTransitions(f, [move('a.zip', 'unscannable', 'encrypted')])).toBe(
-      '« a.zip » : analyse impossible, archive protégée par mot de passe.',
+      '« a.zip » : analyse impossible, contenu protégé par mot de passe.',
     );
     expect(announceTransitions(t('en'), [move('a.pdf', 'clean')])).toBe(
       '“a.pdf”: scan finished, no threat found.',

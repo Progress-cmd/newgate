@@ -30,7 +30,7 @@ import { useServices } from '../../lib/services.ts';
 import { useMedia } from '../../lib/use-media.ts';
 import { usePreference } from '../../lib/use-preference.ts';
 import { useStable } from '../../lib/use-stable.ts';
-import { ProtectDialog } from './archive-dialogs.tsx';
+import { OpenPasswordDialog, ProtectDialog } from './archive-dialogs.tsx';
 import { DetailsPanel, type PathStep } from './details-panel.tsx';
 import { useDrivePage } from './drive-context.ts';
 import { MoveDialog } from './move-dialog.tsx';
@@ -38,6 +38,7 @@ import { NameDialog } from '../../shell/name-dialog.tsx';
 import { type NodeActionId, openTarget, selectionActions } from './node-actions.ts';
 import { NodeGrid } from './node-grid.tsx';
 import { NodeList } from './node-list.tsx';
+import { plainName, protectedName } from './protectable.ts';
 import { type Listing, useRefreshDrive, useShowArchiveJob, useShowFavorites } from './queries.ts';
 import { InfectedDownloadDialog, ReleaseDialog } from './release-dialog.tsx';
 import { runBatch } from '../../lib/run-batch.ts';
@@ -52,7 +53,7 @@ import { VersionsDialog } from './versions-dialog.tsx';
 import { ViewerDialog } from './viewer-dialog.tsx';
 
 type DialogState =
-  | { kind: 'rename' | 'versions' | 'release' | 'infected-download'; node: DriveNode }
+  | { kind: 'rename' | 'versions' | 'release' | 'infected-download' | 'unprotect'; node: DriveNode }
   | { kind: 'viewer'; node: DriveNode; from: 'name' | 'menu' }
   | { kind: 'move' | 'protect'; nodes: readonly DriveNode[] }
   | null;
@@ -266,6 +267,30 @@ export function NodeBrowser({
     await showJob.add(job);
   };
 
+  /** Le mot de passe dans une copie du document lui-même (D-115). */
+  const protectInside = async (
+    node: DriveNode,
+    { password, trashOriginals }: { password: string; trashOriginals?: boolean },
+  ) => {
+    const job = await api.startDriveProtection({
+      nodeId: node.nodeId,
+      name: protectedName(node.name, t('drive.protect.label')),
+      password,
+      ...(trashOriginals === true ? { trashOriginal: true } : {}),
+    });
+    announce(t('drive.jobs.protect', { name: job.name }));
+    await showJob.add(job);
+  };
+  const unprotect = async (node: DriveNode, password: string) => {
+    const job = await api.startDriveUnprotection({
+      nodeId: node.nodeId,
+      name: plainName(node.name, t('drive.protect.label'), t('drive.unprotect.label')),
+      password,
+    });
+    announce(t('drive.jobs.unprotect', { name: job.name }));
+    await showJob.add(job);
+  };
+
   /** Défait une action sur ce qui a réussi, dit le reste, et rend le focus au premier élément remis. */
   const undoWith =
     (done: readonly DriveNode[], revert: (node: DriveNode) => Promise<DriveNode>) => async () => {
@@ -394,6 +419,7 @@ export function NodeBrowser({
       case 'release':
       case 'versions':
       case 'rename':
+      case 'unprotect':
         setDialog({ kind: action, node });
         break;
       case 'move':
@@ -533,6 +559,7 @@ export function NodeBrowser({
       ({ id }) =>
         id !== 'open' &&
         id !== 'versions' &&
+        id !== 'unprotect' &&
         (chosen.length > 1 || (id !== 'compress' && id !== 'protect')),
     )
     .map(({ id, label, icon, unavailable }) => ({
@@ -850,13 +877,31 @@ export function NodeBrowser({
       )}
       {dialog?.kind === 'protect' && (
         <ProtectDialog
-          names={dialog.nodes.map((n) => n.name)}
+          nodes={dialog.nodes}
           returnFocusTo={() => actionsButton(dialog.nodes[0]?.nodeId ?? '') ?? heading.current}
           onClose={() => {
             setDialog(null);
           }}
-          onSubmit={async (options) => {
-            await compress(dialog.nodes, options);
+          onSubmit={async (inside, options) => {
+            await (inside === null
+              ? compress(dialog.nodes, options)
+              : protectInside(inside, options));
+            page.report(null);
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog?.kind === 'unprotect' && (
+        <OpenPasswordDialog
+          kind="document"
+          name={dialog.node.name}
+          refused={false}
+          returnFocusTo={() => actionsButton(dialog.node.nodeId) ?? heading.current}
+          onClose={() => {
+            setDialog(null);
+          }}
+          onSubmit={async (password) => {
+            await unprotect(dialog.node, password);
             page.report(null);
             setDialog(null);
           }}
