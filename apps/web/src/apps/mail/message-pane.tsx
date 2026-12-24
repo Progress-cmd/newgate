@@ -27,7 +27,7 @@ import { type MailView, SEARCH } from './place.ts';
 import { filed, shownIn } from './filing.ts';
 import { mailboxName, useMarkShown, useMessage, useRefreshCounts } from './queries.ts';
 import { Loading } from './screen.tsx';
-import type { Target } from './use-mail-actions.ts';
+import type { Group } from './groups.ts';
 import { useKeyHint } from './use-mail-keys.ts';
 
 /** Nom et adresse : l'adresse est toujours montrée, un nom se choisit librement. */
@@ -97,7 +97,15 @@ function Headers({
 }
 
 /** Corps : HTML assaini dans une iframe isolée (D-77), sinon le texte, affiché comme du texte. */
-function Body({ message, onError }: { message: MailMessage; onError: (error: unknown) => void }) {
+function Body({
+  message,
+  from,
+  onError,
+}: {
+  message: MailMessage;
+  from: string | undefined;
+  onError: (error: unknown) => void;
+}) {
   const { t } = useTranslation();
   const { api } = useServices();
   const contentUrl = useContentUrl();
@@ -141,67 +149,38 @@ function Body({ message, onError }: { message: MailMessage; onError: (error: unk
       ) : (
         <iframe
           ref={frame}
-          title={t('mail.message.content')}
+          title={
+            from === undefined
+              ? t('mail.message.content')
+              : t('mail.conversation.content', { name: from })
+          }
           src={withImages ?? plain}
           // Ni script ni origine : les liens s'ouvrent dans un onglet normal.
           sandbox="allow-popups allow-popups-to-escape-sandbox"
           referrerPolicy="no-referrer"
-          className="h-[70vh] w-full rounded-md border border-border bg-white"
+          className={cx(
+            'w-full rounded-md border border-border bg-white',
+            from === undefined ? 'h-[70vh]' : 'h-[50vh]',
+          )}
         />
       )}
     </>
   );
 }
 
-const ICON_BUTTON =
-  'grid size-10 shrink-0 place-items-center rounded-md border border-border hover:bg-surface aria-disabled:opacity-60 pointer-coarse:size-11';
-
-/** Le message ouvert, à côté de sa liste ou à sa place sur un petit écran. */
-export function MessagePane({
-  messageId,
-  folder,
-  folderName,
-  view,
-  boxes,
-  busy,
-  onRead,
-  onError,
-  onAction,
-  onMove,
-  onClose,
-}: {
-  messageId: string;
-  /** Dossier dans l'adresse de la page, ou la recherche. */
-  folder: string;
-  folderName: string;
-  view: MailView;
-  boxes: readonly Mailbox[];
-  busy: boolean;
-  /** Le message est lu : la page peut agir dessus. */
-  onRead: (target: Target) => void;
-  onError: (error: unknown) => void;
-  onAction: (id: string, targets: readonly Target[]) => void;
-  onMove: (target: Target, to: Mailbox) => void;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
+/** Un message non lu qui s'affiche devient lu. */
+export function useMarkRead(message: MailMessage | undefined) {
   const { api } = useServices();
   const refreshCounts = useRefreshCounts();
   const markShown = useMarkShown();
-  const hint = useKeyHint();
-  const query = useMessage(messageId);
-  const message = query.data;
-  /** Dossier réel : le message a pu bouger depuis (autre appareil, retour du navigateur). */
-  const seenFrom = folder === SEARCH ? undefined : folder;
-  const actual = message === undefined ? undefined : shownIn(message, seenFrom, boxes);
-  const inTrash = actual?.role === 'trash';
-
   const markRead = useEffectEvent(() => {
+    if (message === undefined) return;
+    const { id } = message;
     // Sans effet visible s'il échoue : le message reste non lu.
-    api.updateMessage(messageId, { seen: true }).then(
+    api.updateMessage(id, { seen: true }).then(
       () => {
         // La liste n'est pas relue : sous « Non lus », le message disparaîtrait pendant sa lecture.
-        markShown([messageId], { seen: true });
+        markShown([id], { seen: true });
         void refreshCounts();
       },
       () => undefined,
@@ -211,197 +190,324 @@ export function MessagePane({
   useEffect(() => {
     if (unread) markRead();
   }, [unread]);
+}
 
-  const tell = useEffectEvent((read: MailMessage) => {
-    onRead(read);
-  });
-  useEffect(() => {
-    if (message !== undefined) tell(message);
-  }, [message]);
+/** Avertissement, en-têtes, pièces jointes et corps d'un message. */
+export function MessageContent({
+  message,
+  boxes,
+  searched,
+  from,
+  onError,
+}: {
+  message: MailMessage;
+  boxes: readonly Mailbox[];
+  /** Vu dans une recherche : son dossier est dit. */
+  searched: boolean;
+  /** Parmi d'autres messages : son auteur, pour nommer un cadre moins haut. */
+  from?: string;
+  onError: (error: unknown) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {message.senderVerified === false && (
+        <Alert tone="error">
+          {message.from[0] === undefined
+            ? t('mail.message.unverifiedNoAddress')
+            : t('mail.message.unverified', { address: message.from[0].email })}
+        </Alert>
+      )}
+      <Headers message={message} boxes={boxes} searched={searched} />
+      <Attachments message={message} onError={onError} />
+      <Body message={message} from={from} onError={onError} />
+    </>
+  );
+}
 
+const ICON_BUTTON =
+  'grid size-10 shrink-0 place-items-center rounded-md border border-border hover:bg-surface aria-disabled:opacity-60 pointer-coarse:size-11';
+
+/** Ce que les deux volets, message et échange, reçoivent de la page. */
+export interface PaneProps {
+  messageId: string;
+  /** Dossier dans l'adresse de la page, ou la recherche. */
+  folder: string;
+  folderName: string;
+  view: MailView;
+  boxes: readonly Mailbox[];
+  busy: boolean;
+  /** Lu : la page peut agir dessus. */
+  onRead: (opened: Opened) => void;
+  onError: (error: unknown) => void;
+  onAction: (id: string, groups: readonly Group[]) => void;
+  onMove: (targets: Group, to: Mailbox) => void;
+  onClose: () => void;
+}
+
+/** Ce qui est ouvert, message ou échange. */
+export interface Opened {
+  id: string;
+  subject: string;
+  /** Message auquel les touches répondent. */
+  replyTo: string;
+  targets: Group;
+}
+
+/** Retour à la liste, sauf dans un nouvel onglet. */
+export function BackLink({
+  folder,
+  folderName,
+  view,
+  onClose,
+}: Pick<PaneProps, 'folder' | 'folderName' | 'view' | 'onClose'>) {
+  const { t } = useTranslation();
+  return (
+    <Link
+      to="/mail/$mailboxId"
+      params={{ mailboxId: folder }}
+      state={{ mailView: view }}
+      className="inline-flex min-h-11 items-center gap-2 self-start text-accent underline lg:min-h-6 lg:self-end lg:text-sm"
+      onClick={(e) => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+        e.preventDefault();
+        onClose();
+      }}
+    >
+      {folder === SEARCH
+        ? t('mail.message.backToResults')
+        : t('mail.message.back', { name: folderName })}
+    </Link>
+  );
+}
+
+/** Objet de ce qui est ouvert ; il prend le focus en arrivant. */
+export function PaneHeading({ subject }: { subject: string }) {
+  const { t } = useTranslation();
   const heading = useRef<HTMLHeadingElement>(null);
-  const loaded = message !== undefined;
   useEffect(() => {
-    if (loaded && !isWriting()) heading.current?.focus();
-  }, [loaded]);
+    if (!isWriting()) heading.current?.focus();
+  }, []);
+  return (
+    <h1
+      ref={heading}
+      tabIndex={-1}
+      className="min-w-0 text-xl font-semibold outline-none [overflow-wrap:anywhere]"
+    >
+      <bdi>{subject === '' ? t('mail.list.noSubject') : subject}</bdi>
+    </h1>
+  );
+}
 
+/** Répondre, ranger, suivre : la barre d'un message, ou celle d'un échange. */
+export function PaneToolbar({
+  label,
+  replyTo,
+  draft = false,
+  targets,
+  folder,
+  boxes,
+  busy,
+  onAction,
+  onMove,
+}: Pick<PaneProps, 'folder' | 'boxes' | 'busy' | 'onAction' | 'onMove'> & {
+  label: string;
+  /** Message auquel on répond, ou brouillon à reprendre. */
+  replyTo: string;
+  draft?: boolean;
+  /** Messages touchés ; aucun : on ne peut que répondre. */
+  targets: Group;
+}) {
+  const { t } = useTranslation();
+  const hint = useKeyHint();
+  /** Dossier réel : le message a pu bouger depuis (autre appareil, retour du navigateur). */
+  const seenFrom = folder === SEARCH ? undefined : folder;
+  const [newest] = targets;
+  const actual = newest === undefined ? undefined : shownIn(newest, seenFrom, boxes);
+  const followed = targets.some((m) => m.flagged);
   const act = (id: string) => () => {
-    if (message !== undefined && !busy) onAction(id, [message]);
+    if (!busy) onAction(id, [targets]);
   };
   const iconButton = (
     id: string,
     icon: IconName,
-    label: string,
+    text: string,
     props: ComponentProps<'button'> = {},
   ) => (
     <button
       type="button"
-      title={label}
+      title={text}
       aria-disabled={busy ? true : undefined}
       className={ICON_BUTTON}
       onClick={act(id)}
       {...props}
     >
       <Icon name={icon} filled={props['aria-pressed'] === true} />
-      <VisuallyHidden>{label}</VisuallyHidden>
+      <VisuallyHidden>{text}</VisuallyHidden>
     </button>
   );
   const replyAll = (className: string) => (
     <Link
       to="/mail/compose"
-      search={{ reply: messageId, all: true }}
+      search={{ reply: replyTo, all: true }}
       className={className}
       {...hint('replyAll', t('mail.actions.replyAll'))}
     >
       {t('mail.actions.replyAll')}
     </Link>
   );
+  return (
+    <div role="group" aria-label={label} className="@container flex flex-wrap gap-2 max-sm:gap-3">
+      {draft ? (
+        <Button asChild>
+          <Link to="/mail/compose" search={{ draft: replyTo }}>
+            {t('mail.actions.edit')}
+          </Link>
+        </Button>
+      ) : (
+        <>
+          {/* Seul sur sa ligne sur téléphone : les cinq icônes tiennent alors sur la suivante. */}
+          <Button asChild className="max-sm:w-full">
+            <Link
+              to="/mail/compose"
+              search={{ reply: replyTo }}
+              {...hint('reply', t('mail.actions.reply'))}
+            >
+              <Icon name="reply" size={18} />
+              {t('mail.actions.reply')}
+            </Link>
+          </Button>
+          <Button asChild variant="secondary" className="max-sm:hidden lg:max-2xl:hidden">
+            {replyAll('')}
+          </Button>
+          <Button asChild variant="secondary" className="max-sm:hidden lg:max-2xl:hidden">
+            <Link
+              to="/mail/compose"
+              search={{ forward: replyTo }}
+              {...hint('forward', t('mail.actions.forward'))}
+            >
+              {t('mail.actions.forward')}
+            </Link>
+          </Button>
+        </>
+      )}
+      {newest !== undefined && (
+        <>
+          {actual?.role !== 'archive' &&
+            !draft &&
+            iconButton(
+              'archive',
+              'archive',
+              t('mail.actions.archive'),
+              hint('archive', t('mail.actions.archive')),
+            )}
+          {iconButton(
+            'delete',
+            'trash',
+            t(actual?.role === 'trash' ? 'mail.actions.deleteForever' : 'mail.actions.delete'),
+          )}
+          <Menu>
+            <MenuTrigger title={t('mail.actions.move')} className={cx(ICON_BUTTON, 'px-0')}>
+              <Icon name="move" />
+              <VisuallyHidden>{t('mail.actions.move')}</VisuallyHidden>
+            </MenuTrigger>
+            <MenuContent align="start">
+              <MenuLabel>{t('mail.actions.moveTo')}</MenuLabel>
+              {folderTree(boxes, (b) => mailboxName(t, b))
+                .filter(
+                  ({ box: b }) =>
+                    b.role !== 'drafts' &&
+                    targets.some((m) => filed(m, b, seenFrom, boxes) !== null),
+                )
+                .map(({ box: b, path }) => (
+                  <MenuItem
+                    key={b.id}
+                    onSelect={() => {
+                      onMove(targets, b);
+                    }}
+                  >
+                    {path.join(' / ')}
+                  </MenuItem>
+                ))}
+            </MenuContent>
+          </Menu>
+          {iconButton('follow', 'star', t('mail.actions.follow'), {
+            'aria-pressed': followed,
+            ...hint('follow', t('mail.actions.follow')),
+            className: cx(ICON_BUTTON, followed && 'text-star'),
+          })}
+        </>
+      )}
+      {(!draft || newest !== undefined) && (
+        <Menu>
+          <MenuTrigger title={t('mail.actions.more')} className={cx(ICON_BUTTON, 'px-0')}>
+            <Icon name="more" />
+            <VisuallyHidden>{t('mail.actions.more')}</VisuallyHidden>
+          </MenuTrigger>
+          <MenuContent align="start">
+            {!draft && (
+              <>
+                <MenuItem asChild className="sm:max-lg:hidden 2xl:hidden">
+                  {replyAll('')}
+                </MenuItem>
+                <MenuItem asChild className="sm:max-lg:hidden 2xl:hidden">
+                  <Link to="/mail/compose" search={{ forward: replyTo }}>
+                    {t('mail.actions.forward')}
+                  </Link>
+                </MenuItem>
+              </>
+            )}
+            {newest !== undefined && (
+              <MenuItem onSelect={act('unread')}>{t('mail.actions.unread')}</MenuItem>
+            )}
+            {newest !== undefined && !draft && (
+              <MenuItem onSelect={act(actual?.role === 'junk' ? 'notJunk' : 'junk')}>
+                {t(actual?.role === 'junk' ? 'mail.actions.notJunk' : 'mail.actions.junk')}
+              </MenuItem>
+            )}
+          </MenuContent>
+        </Menu>
+      )}
+    </div>
+  );
+}
+
+/** Le message ouvert, à côté de sa liste ou à sa place sur un petit écran. */
+export function MessagePane(props: PaneProps) {
+  const { messageId, folder, boxes, onRead, onError } = props;
+  const { t } = useTranslation();
+  const query = useMessage(messageId);
+  const message = query.data;
+  useMarkRead(message);
+
+  const tell = useEffectEvent((read: MailMessage) => {
+    onRead({ id: messageId, subject: read.subject, replyTo: messageId, targets: [read] });
+  });
+  useEffect(() => {
+    if (message !== undefined) tell(message);
+  }, [message]);
 
   return (
     <div className="flex min-w-0 flex-col gap-4 max-sm:gap-5">
-      <Link
-        to="/mail/$mailboxId"
-        params={{ mailboxId: folder }}
-        state={{ mailView: view }}
-        className="inline-flex min-h-11 items-center gap-2 self-start text-accent underline lg:min-h-6 lg:self-end lg:text-sm"
-        onClick={(e) => {
-          if (e.ctrlKey || e.metaKey || e.shiftKey) return;
-          e.preventDefault();
-          onClose();
-        }}
-      >
-        {folder === SEARCH
-          ? t('mail.message.backToResults')
-          : t('mail.message.back', { name: folderName })}
-      </Link>
+      <BackLink {...props} />
       {query.isPending && <Loading queries={[query]} />}
       {query.isError && <Alert tone="error">{problemMessage(t, query.error)}</Alert>}
       {message !== undefined && (
         <>
-          <h1
-            ref={heading}
-            tabIndex={-1}
-            className="min-w-0 text-xl font-semibold outline-none [overflow-wrap:anywhere]"
-          >
-            <bdi>{message.subject === '' ? t('mail.list.noSubject') : message.subject}</bdi>
-          </h1>
-          <div
-            role="group"
-            aria-label={t('mail.message.actions')}
-            className="@container flex flex-wrap gap-2 max-sm:gap-3"
-          >
-            {message.draft ? (
-              <Button asChild>
-                <Link to="/mail/compose" search={{ draft: messageId }}>
-                  {t('mail.actions.edit')}
-                </Link>
-              </Button>
-            ) : (
-              <>
-                {/* Seul sur sa ligne sur téléphone : les cinq icônes tiennent alors sur la suivante. */}
-                <Button asChild className="max-sm:w-full">
-                  <Link
-                    to="/mail/compose"
-                    search={{ reply: messageId }}
-                    {...hint('reply', t('mail.actions.reply'))}
-                  >
-                    <Icon name="reply" size={18} />
-                    {t('mail.actions.reply')}
-                  </Link>
-                </Button>
-                <Button asChild variant="secondary" className="max-sm:hidden lg:max-2xl:hidden">
-                  {replyAll('')}
-                </Button>
-                <Button asChild variant="secondary" className="max-sm:hidden lg:max-2xl:hidden">
-                  <Link
-                    to="/mail/compose"
-                    search={{ forward: messageId }}
-                    {...hint('forward', t('mail.actions.forward'))}
-                  >
-                    {t('mail.actions.forward')}
-                  </Link>
-                </Button>
-              </>
-            )}
-            {actual?.role !== 'archive' &&
-              !message.draft &&
-              iconButton(
-                'archive',
-                'archive',
-                t('mail.actions.archive'),
-                hint('archive', t('mail.actions.archive')),
-              )}
-            {iconButton(
-              'delete',
-              'trash',
-              t(inTrash ? 'mail.actions.deleteForever' : 'mail.actions.delete'),
-            )}
-            <Menu>
-              <MenuTrigger title={t('mail.actions.move')} className={cx(ICON_BUTTON, 'px-0')}>
-                <Icon name="move" />
-                <VisuallyHidden>{t('mail.actions.move')}</VisuallyHidden>
-              </MenuTrigger>
-              <MenuContent align="start">
-                <MenuLabel>{t('mail.actions.moveTo')}</MenuLabel>
-                {folderTree(boxes, (b) => mailboxName(t, b))
-                  .filter(
-                    ({ box: b }) =>
-                      b.role !== 'drafts' && filed(message, b, seenFrom, boxes) !== null,
-                  )
-                  .map(({ box: b, path }) => (
-                    <MenuItem
-                      key={b.id}
-                      onSelect={() => {
-                        onMove(message, b);
-                      }}
-                    >
-                      {path.join(' / ')}
-                    </MenuItem>
-                  ))}
-              </MenuContent>
-            </Menu>
-            {iconButton('follow', 'star', t('mail.actions.follow'), {
-              'aria-pressed': message.flagged,
-              ...hint('follow', t('mail.actions.follow')),
-              className: cx(ICON_BUTTON, message.flagged && 'text-star'),
-            })}
-            <Menu>
-              <MenuTrigger title={t('mail.actions.more')} className={cx(ICON_BUTTON, 'px-0')}>
-                <Icon name="more" />
-                <VisuallyHidden>{t('mail.actions.more')}</VisuallyHidden>
-              </MenuTrigger>
-              <MenuContent align="start">
-                {!message.draft && (
-                  <>
-                    <MenuItem asChild className="sm:max-lg:hidden 2xl:hidden">
-                      {replyAll('')}
-                    </MenuItem>
-                    <MenuItem asChild className="sm:max-lg:hidden 2xl:hidden">
-                      <Link to="/mail/compose" search={{ forward: messageId }}>
-                        {t('mail.actions.forward')}
-                      </Link>
-                    </MenuItem>
-                  </>
-                )}
-                <MenuItem onSelect={act('unread')}>{t('mail.actions.unread')}</MenuItem>
-                {!message.draft && (
-                  <MenuItem onSelect={act(actual?.role === 'junk' ? 'notJunk' : 'junk')}>
-                    {t(actual?.role === 'junk' ? 'mail.actions.notJunk' : 'mail.actions.junk')}
-                  </MenuItem>
-                )}
-              </MenuContent>
-            </Menu>
-          </div>
-          {message.senderVerified === false && (
-            <Alert tone="error">
-              {message.from[0] === undefined
-                ? t('mail.message.unverifiedNoAddress')
-                : t('mail.message.unverified', { address: message.from[0].email })}
-            </Alert>
-          )}
-          <Headers message={message} boxes={boxes} searched={folder === SEARCH} />
-          <Attachments message={message} onError={onError} />
-          <Body message={message} onError={onError} />
+          <PaneHeading subject={message.subject} />
+          <PaneToolbar
+            {...props}
+            label={t('mail.message.actions')}
+            replyTo={messageId}
+            draft={message.draft}
+            targets={[message]}
+          />
+          <MessageContent
+            message={message}
+            boxes={boxes}
+            searched={folder === SEARCH}
+            onError={onError}
+          />
         </>
       )}
     </div>

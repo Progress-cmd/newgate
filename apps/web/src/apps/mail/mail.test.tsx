@@ -217,7 +217,7 @@ describe('mail: folders and list', () => {
     const row = await screen.findByRole('link', { name: /Sujet m1/ });
     expect(row.textContent).toContain('Non lu');
     expect(row.textContent).toContain('Bob Globex');
-    expect(api.listMessages).toHaveBeenCalledWith({ mailboxId: 'in' });
+    expect(api.listMessages).toHaveBeenCalledWith({ mailboxId: 'in', grouped: true });
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -235,7 +235,9 @@ describe('mail: folders and list', () => {
     await screen.findByRole('link', { name: /Sujet a/ });
     await user.click(button('Afficher plus de messages'));
     await screen.findByRole('link', { name: /Sujet b/ });
-    expect(api.listMessages).toHaveBeenLastCalledWith({ mailboxId: 'in', cursor: 'c1' });
+    expect(api.listMessages).toHaveBeenLastCalledWith({
+      ...{ mailboxId: 'in', grouped: true, cursor: 'c1' },
+    });
     expect(screen.queryByRole('button', { name: 'Afficher plus de messages' })).toBeNull();
   });
 

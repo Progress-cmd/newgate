@@ -6,6 +6,7 @@ import { runBatch } from '../../lib/run-batch.ts';
 import { useServices } from '../../lib/services.ts';
 import type { PageActions } from '../../shell/page-actions.tsx';
 import { filed } from './filing.ts';
+import type { Target } from './groups.ts';
 import {
   mailboxName,
   type MessageMarks,
@@ -13,16 +14,6 @@ import {
   useMovedShown,
   useRefreshMail,
 } from './queries.ts';
-
-/** Ce qu'il faut savoir d'un message pour agir dessus, et revenir en arrière. */
-export interface Target {
-  id: string;
-  mailboxIds: readonly string[];
-  subject: string;
-  seen: boolean;
-  flagged: boolean;
-  draft: boolean;
-}
 
 /** `folder` : dossier regardé, absent dans une recherche. */
 export function useMailActions(

@@ -7,6 +7,8 @@ const VALUES = {
   'drive.sort': ['name:asc', 'name:desc', 'modified:desc', 'modified:asc', 'size:desc', 'size:asc'],
   /** Panneau de détails, quand la fenêtre est assez large pour le garder à côté de la liste. */
   'drive.panel': ['open', 'closed'],
+  /** Une ligne par échange dans Mail (D-108). */
+  'mail.grouped': ['on', 'off'],
   /** Raccourcis d'une seule touche (WCAG 2.1.4 : on doit pouvoir les couper). */
   shortcuts: ['on', 'off'],
 } as const;

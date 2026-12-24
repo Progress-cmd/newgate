@@ -2,21 +2,44 @@ import { cx, Icon, VisuallyHidden } from '@newgate/ui';
 import { Link } from '@tanstack/react-router';
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { MailAddress, MessageSummary } from '../../lib/api.ts';
+import type { ListedMessage, MailAddress } from '../../lib/api.ts';
 import { initials } from '../../shell/account-menu.tsx';
 import type { MailView } from './place.ts';
+import { groupOf } from './groups.ts';
 
-const names = (list: readonly MailAddress[]) =>
+/** Prénom d'une personne « Prénom Nom », pour que tous ceux d'un échange tiennent ; sinon le nom entier. */
+const shortName = (name: string) => {
+  const first = /^([^\s@]{3,}) [^\s@]+$/u.exec(name)?.[1] ?? name;
+  return looksLikeMe(first) ? name : first;
+};
+
+/**
+ * Un nom qui se lirait « moi » : lettres seules, sans accent, et tout alphabet qui ressemble au nôtre. C'est le mot
+ * des messages envoyés d'ici ; un inconnu qui le prend montre son adresse.
+ */
+function looksLikeMe(name: string): boolean {
+  const letters = name.normalize('NFKD').replace(/\P{L}/gu, '').toLowerCase();
+  return (
+    letters === 'moi' ||
+    letters === 'me' ||
+    (letters.length <= 3 && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(letters))
+  );
+}
+
+/** Noms à montrer ; `me` : à la place des messages envoyés d'ici. */
+export const names = (list: readonly (MailAddress & { me?: boolean })[], me = '') =>
   list
-    .map(({ name, email }) => {
+    .map((person) => {
+      if (person.me === true) return me;
+      const { name, email } = person;
       if (name === null || name === '' || name === email) return email;
       // Un nom qui se fait passer pour une adresse : la vraie est montrée aussi.
-      return name.includes('@') ? `${name} <${email}>` : name;
+      return name.includes('@') || looksLikeMe(name) ? `${name} <${email}>` : name;
     })
     .join(', ');
 
 /** Heure pour un message du jour, sinon la date, sans l'année en cours. */
-function shortDate(iso: string, locale: string): string {
+export function shortDate(iso: string, locale: string): string {
   const date = new Date(iso);
   const now = new Date();
   return new Intl.DateTimeFormat(
@@ -48,7 +71,8 @@ export const MessageRow = memo(function MessageRow({
   onCheck,
   onFollow,
 }: RowHandlers & {
-  message: MessageSummary;
+  /** Un message, ou un échange par son dernier message. */
+  message: ListedMessage;
   /** Dossier dans l'adresse de la page, ou la recherche. */
   folder: string;
   view: MailView;
@@ -64,35 +88,58 @@ export const MessageRow = memo(function MessageRow({
   selecting: boolean;
 }) {
   const { t, i18n } = useTranslation();
-  const people = names(outgoing ? message.to : message.from);
-  const who = outgoing
-    ? people === ''
-      ? t('mail.list.noRecipient')
-      : t('mail.list.to', { names: people })
-    : people === ''
-      ? t('mail.list.noSender')
-      : people;
+  const { conversation } = message;
+  const group = groupOf(message);
+  const seen = group.every((m) => m.seen);
+  const flagged = group.some((m) => m.flagged);
+  const several = conversation !== undefined && conversation.count > 1;
+  const count = several ? `${String(conversation.count)}${conversation.more ? '+' : ''}` : null;
+  const people = several
+    ? names(
+        conversation.people.map((p) => ({
+          ...p,
+          name: p.name === null ? null : shortName(p.name),
+        })),
+        t('mail.list.me'),
+      )
+    : names(outgoing ? message.to : message.from);
+  const who = several
+    ? people
+    : outgoing
+      ? people === ''
+        ? t('mail.list.noRecipient')
+        : t('mail.list.to', { names: people })
+      : people === ''
+        ? t('mail.list.noSender')
+        : people;
   const [first] = outgoing ? message.to : message.from;
   const letters = initials(
     (first?.name ?? '') === '' ? (first?.email ?? '?') : (first?.name ?? ''),
   );
   const subject = message.subject === '' ? t('mail.list.noSubject') : message.subject;
-  const bold = !message.seen && 'font-semibold';
+  const bold = !seen && 'font-semibold';
   const content = (
     <>
       <span className="flex items-baseline justify-between gap-3">
         <bdi className={cx('min-w-0 truncate', bold)}>
-          {!message.seen && <VisuallyHidden>{t('mail.list.unread')} </VisuallyHidden>}
+          {!seen && <VisuallyHidden>{t('mail.list.unread')} </VisuallyHidden>}
           {who}
         </bdi>
+        {count !== null && (
+          <span className="-ms-2 me-auto shrink-0 text-sm text-muted">
+            <span aria-hidden="true">({count})</span>
+            <VisuallyHidden>
+              {' '}
+              {t('mail.list.messages', { count: conversation?.count ?? 0 })}{' '}
+            </VisuallyHidden>
+          </span>
+        )}
         <time dateTime={message.receivedAt} className="shrink-0 text-sm text-muted">
           {shortDate(message.receivedAt, i18n.language)}
         </time>
       </span>
       <span className="flex items-center gap-2">
-        {!message.seen && (
-          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent" />
-        )}
+        {!seen && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-accent" />}
         {message.answered && (
           <span className="text-muted">
             <Icon name="reply" size={16} />
@@ -100,7 +147,7 @@ export const MessageRow = memo(function MessageRow({
           </span>
         )}
         <bdi className={cx('min-w-0 truncate', bold)}>{subject}</bdi>
-        {message.hasAttachment && (
+        {(conversation?.hasAttachment ?? message.hasAttachment) && (
           <span className="ms-auto text-muted">
             <Icon name="paperclip" size={16} />
             <VisuallyHidden>{t('mail.list.attachment')}</VisuallyHidden>
@@ -150,7 +197,7 @@ export const MessageRow = memo(function MessageRow({
           {letters}
         </span>
       </span>
-      {message.draft ? (
+      {message.draft && !several ? (
         <Link to="/mail/compose" search={{ draft: message.id }} className={className}>
           {content}
         </Link>
@@ -168,17 +215,17 @@ export const MessageRow = memo(function MessageRow({
       )}
       <button
         type="button"
-        aria-pressed={message.flagged}
+        aria-pressed={flagged}
         aria-label={t('mail.list.follow', { subject })}
         className={cx(
           'grid size-9 shrink-0 place-items-center rounded-md pointer-coarse:size-11 hover:bg-bg',
-          message.flagged ? 'text-star' : 'text-muted',
+          flagged ? 'text-star' : 'text-muted',
         )}
         onClick={() => {
           onFollow(message.id);
         }}
       >
-        <Icon name="star" size={18} filled={message.flagged} />
+        <Icon name="star" size={18} filled={flagged} />
       </button>
     </li>
   );

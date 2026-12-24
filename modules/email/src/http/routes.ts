@@ -71,6 +71,21 @@ const summary = z.object({
   draft: z.boolean(),
   hasAttachment: z.boolean(),
 });
+const conversation = z.object({
+  id: z.string(),
+  count: z.number().int(),
+  more: z.boolean(),
+  people: z.array(address.extend({ me: z.boolean() })),
+  hasAttachment: z.boolean(),
+  members: z.array(
+    summary.pick({ id: true, mailboxIds: true, seen: true, flagged: true, draft: true }),
+  ),
+});
+const listed = summary.extend({
+  conversation: conversation
+    .optional()
+    .describe('Avec grouped : l’échange que la ligne représente, par son dernier message'),
+});
 const message = z.object({
   id: z.string(),
   mailboxId: z.string(),
@@ -280,21 +295,34 @@ export function registerEmailRoutes(
               .regex(/^\P{Cc}*$/u)
               .optional(),
             filter: z.enum(MESSAGE_FILTERS).optional(),
+            grouped: z
+              .literal('true')
+              .optional()
+              .describe(
+                'Une ligne par échange, pour un dossier entier ; ' +
+                  'la Corbeille, les Indésirables et les Brouillons restent par message',
+              ),
             cursor: z.string().max(128).optional(),
           })
           .strict()
-          .refine(({ mailbox, q }) => mailbox !== undefined || q !== undefined),
-        response: { 200: z.object({ items: z.array(summary), next: z.string().nullable() }) },
+          .refine(({ mailbox, q }) => mailbox !== undefined || q !== undefined)
+          .refine(
+            ({ grouped, mailbox, q, filter }) =>
+              grouped === undefined ||
+              (mailbox !== undefined && q === undefined && filter === undefined),
+          ),
+        response: { 200: z.object({ items: z.array(listed), next: z.string().nullable() }) },
       },
     },
     async (request) => {
-      const { mailbox: mailboxId, q, filter, cursor } = request.query;
+      const { mailbox: mailboxId, q, filter, cursor, grouped } = request.query;
       return run(request, (ctx) =>
         email.listMessages(ctx, {
           ...(mailboxId === undefined ? {} : { mailboxId }),
           ...(q === undefined ? {} : { q }),
           ...(filter === undefined ? {} : { filter }),
           ...(cursor === undefined ? {} : { cursor }),
+          grouped: grouped !== undefined,
         }),
       );
     },
@@ -312,6 +340,40 @@ export function registerEmailRoutes(
       },
     },
     async (request) => run(request, (ctx) => email.getMessage(ctx, request.params.id)),
+  );
+
+  api.get(
+    '/email/messages/:id/conversation',
+    {
+      schema: {
+        tags,
+        operationId: 'getConversation',
+        summary:
+          'Échange d’un message, du plus ancien au plus récent (100 au plus), sans la corbeille ni les indésirables',
+        params: z.object({ id }),
+        querystring: z
+          .object({
+            mailbox: id.optional().describe('Dossier regardé : ses messages sont tous rendus'),
+            before: id.optional().describe('Repère « older » : les messages d’avant'),
+          })
+          .strict(),
+        response: {
+          200: z.object({
+            items: z.array(
+              summary.extend({ sent: z.boolean(), senderVerified: z.boolean().nullable() }),
+            ),
+            older: z.string().nullable(),
+          }),
+        },
+      },
+    },
+    async (request) =>
+      run(request, (ctx) =>
+        email.getConversation(ctx, request.params.id, {
+          ...(request.query.mailbox === undefined ? {} : { mailboxId: request.query.mailbox }),
+          ...(request.query.before === undefined ? {} : { before: request.query.before }),
+        }),
+      ),
   );
 
   api.patch(

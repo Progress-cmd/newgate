@@ -373,8 +373,42 @@ export type MessageSummary = z.infer<typeof messageSummarySchema>;
 /** Ce que la liste garde. */
 export const MESSAGE_FILTERS = ['unread', 'flagged', 'attachment'] as const;
 export type MessageFilter = (typeof MESSAGE_FILTERS)[number];
+const conversationSchema = z.object({
+  id: z.string(),
+  count: z.number(),
+  /** Il a d'autres messages, plus anciens, que ceux comptés. */
+  more: z.boolean(),
+  /** `me` : un message envoyé d'ici, jamais un simple nom d'expéditeur. */
+  people: z.array(mailAddressSchema.extend({ me: z.boolean() })),
+  hasAttachment: z.boolean(),
+  /** Ses messages dans le dossier de la liste, du plus récent au plus ancien : les seuls touchés. */
+  members: z.array(
+    messageSummarySchema.pick({
+      id: true,
+      mailboxIds: true,
+      seen: true,
+      flagged: true,
+      draft: true,
+    }),
+  ),
+});
+export type Conversation = z.infer<typeof conversationSchema>;
+const listedMessageSchema = messageSummarySchema.extend({
+  /** La ligne représente un échange, par son dernier message (D-108). */
+  conversation: conversationSchema.optional(),
+});
+export type ListedMessage = z.infer<typeof listedMessageSchema>;
+const conversationPageSchema = z.object({
+  /** Du plus ancien au plus récent. */
+  items: z.array(
+    messageSummarySchema.extend({ sent: z.boolean(), senderVerified: z.boolean().nullable() }),
+  ),
+  older: z.string().nullable(),
+});
+export type ConversationPage = z.infer<typeof conversationPageSchema>;
+export type ConversationMessage = ConversationPage['items'][number];
 const messagePageSchema = z.object({
-  items: z.array(messageSummarySchema),
+  items: z.array(listedMessageSchema),
   next: z.string().nullable(),
 });
 export type MessagePage = z.infer<typeof messagePageSchema>;
@@ -619,8 +653,18 @@ export interface ApiClient {
     mailboxId?: string;
     q?: string;
     filter?: MessageFilter;
+    /** Une ligne par échange : un dossier entier, sans recherche ni filtre. */
+    grouped?: true;
     cursor?: string;
   }) => Promise<MessagePage>;
+  /**
+   * Échange d'un message, envois compris : les 100 derniers et lui, ou ceux d'avant `before`. `mailboxId` : dossier
+   * regardé, dont tous les messages de l'échange sont rendus.
+   */
+  getConversation: (
+    messageId: string,
+    options?: { mailboxId?: string; before?: string },
+  ) => Promise<ConversationPage>;
   getMessage: (messageId: string) => Promise<MailMessage>;
   updateMessage: (
     messageId: string,
@@ -978,13 +1022,23 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       ),
     deleteMailbox: (mailboxId) =>
       call({ method: 'DELETE', path: `/email/mailboxes/${id(mailboxId)}` }, z.undefined()),
-    listMessages: ({ mailboxId, q, filter, cursor }) => {
+    listMessages: ({ mailboxId, q, filter, grouped, cursor }) => {
       const params = new URLSearchParams();
       if (mailboxId !== undefined) params.set('mailbox', mailboxId);
       if (q !== undefined) params.set('q', q);
       if (filter !== undefined) params.set('filter', filter);
+      if (grouped === true) params.set('grouped', 'true');
       if (cursor !== undefined) params.set('cursor', cursor);
       return get(`/email/messages?${params.toString()}`, messagePageSchema);
+    },
+    getConversation: (messageId, { mailboxId, before } = {}) => {
+      const params = new URLSearchParams();
+      if (mailboxId !== undefined) params.set('mailbox', mailboxId);
+      if (before !== undefined) params.set('before', before);
+      return get(
+        `/email/messages/${id(messageId)}/conversation?${params.toString()}`,
+        conversationPageSchema,
+      );
     },
     getMessage: (messageId) => get(`/email/messages/${id(messageId)}`, messageSchema),
     updateMessage: (messageId, changes) =>

@@ -8,6 +8,9 @@ import {
 import type { TFunction } from 'i18next';
 import { useMemo } from 'react';
 import type {
+  ConversationMessage,
+  ConversationPage,
+  ListedMessage,
   Mailbox,
   MailMessage,
   MailSignature,
@@ -15,8 +18,10 @@ import type {
   MessagePage,
   MessageSummary,
 } from '../../lib/api.ts';
+import { ApiError } from '../../lib/api.ts';
 import { useServices } from '../../lib/services.ts';
 import { searchable } from './filing.ts';
+import { lineId } from './groups.ts';
 import { useStable } from '../../lib/use-stable.ts';
 
 /** Relève du courrier tant que la page est visible. */
@@ -27,6 +32,8 @@ export interface Listing {
   mailboxId?: string;
   q?: string;
   filter?: MessageFilter;
+  /** Une ligne par échange. */
+  grouped?: true;
 }
 
 const mailKeys = {
@@ -34,6 +41,8 @@ const mailKeys = {
   lists: ['mail', 'list'] as const,
   list: (wanted: Listing) => ['mail', 'list', wanted] as const,
   message: (id: string) => ['mail', 'message', id] as const,
+  conversations: ['mail', 'conversation'] as const,
+  conversation: (id: string, folder: string) => ['mail', 'conversation', id, folder] as const,
   identities: ['mail', 'identities'] as const,
   signatures: ['mail', 'signatures'] as const,
   addresses: ['mail', 'addresses'] as const,
@@ -49,7 +58,7 @@ export function useMailboxes() {
   });
 }
 
-/** Messages d'un dossier ou d'une recherche ; `items` les réunit, chacun une fois. */
+/** Lignes d'un dossier ou d'une recherche ; `items` les réunit, chacune une fois. */
 export function useMessageList(wanted: Listing, enabled: boolean) {
   const { api } = useServices();
   const list = useInfiniteQuery({
@@ -64,9 +73,9 @@ export function useMessageList(wanted: Listing, enabled: boolean) {
   const { data } = list;
   const items = useMemo(() => {
     // Une page peut rendre un message déjà vu, quand la liste a bougé entre-temps.
-    const all = new Map<string, MessageSummary>();
+    const all = new Map<string, ListedMessage>();
     for (const item of data?.pages.flatMap((page) => page.items) ?? []) {
-      if (!all.has(item.id)) all.set(item.id, item);
+      if (!all.has(lineId(item))) all.set(lineId(item), item);
     }
     return [...all.values()];
   }, [data]);
@@ -87,9 +96,30 @@ export function useMarkShown(): (ids: readonly string[], marks: MessageMarks) =>
             ...data,
             pages: data.pages.map((page) => ({
               ...page,
-              items: page.items.map((item) => (wanted.has(item.id) ? { ...item, ...marks } : item)),
+              items: page.items.map((item) => {
+                const own = wanted.has(item.id) ? { ...item, ...marks } : item;
+                const { conversation } = item;
+                if (conversation?.members.some((m) => wanted.has(m.id)) !== true) return own;
+                const members = conversation.members.map((m) =>
+                  wanted.has(m.id) ? { ...m, ...marks } : m,
+                );
+                return { ...own, conversation: { ...conversation, members } };
+              }),
             })),
           },
+    );
+    client.setQueriesData<InfiniteData<ConversationPage>>(
+      { queryKey: mailKeys.conversations },
+      (data) =>
+        data === undefined
+          ? undefined
+          : {
+              ...data,
+              pages: data.pages.map((page) => ({
+                ...page,
+                items: page.items.map((m) => (wanted.has(m.id) ? { ...m, ...marks } : m)),
+              })),
+            },
     );
     for (const id of ids) {
       client.setQueryData<MailMessage>(mailKeys.message(id), (message) =>
@@ -125,6 +155,18 @@ export function useMovedShown(): (
         pages: data.pages.map((page) => ({
           ...page,
           items: page.items.flatMap((m) => {
+            const { conversation } = m;
+            if (conversation !== undefined) {
+              // La ligne reste tant qu'un message de l'échange est encore dans le dossier.
+              const members = conversation.members.flatMap((one) => {
+                const to = moved.get(one.id);
+                if (to === undefined) return [one];
+                return stays(to) ? [{ ...one, mailboxIds: to }] : [];
+              });
+              return members.length === 0
+                ? []
+                : [{ ...m, conversation: { ...conversation, members } }];
+            }
             const mailboxIds = moved.get(m.id);
             if (mailboxIds === undefined) return [m];
             return stays(mailboxIds) ? [{ ...m, mailboxIds }] : [];
@@ -154,7 +196,37 @@ export function useMessage(id: string) {
     queryFn: () => api.getMessage(id),
     staleTime: Infinity,
     gcTime: 0,
+    // Un échange en déplie plusieurs à la fois : `core` peut demander d'attendre son tour.
+    retry: (count, error) => count < 3 && error instanceof ApiError && error.status === 429,
+    retryDelay: (_, error) => (error instanceof ApiError ? (error.retryAfter ?? 1) : 1) * 1000,
   });
+}
+
+/** Échange ouvert, du plus ancien au plus récent ; `fetchNextPage` rend les messages d'avant. */
+export function useConversation(id: string, folder: string) {
+  const { api } = useServices();
+  const conversation = useInfiniteQuery({
+    queryKey: mailKeys.conversation(id, folder),
+    queryFn: ({ pageParam }) =>
+      api.getConversation(id, {
+        mailboxId: folder,
+        ...(pageParam === undefined ? {} : { before: pageParam }),
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.older ?? undefined,
+    refetchInterval: REFRESH_MS,
+    // Relu à chaque ouverture : ce qui s'y déplie d'office dépend de ce qui n'est pas lu.
+    gcTime: 0,
+  });
+  const { data } = conversation;
+  const items = useMemo(() => {
+    const all = new Map<string, ConversationMessage>();
+    for (const page of data?.pages.toReversed() ?? []) {
+      for (const item of page.items) all.set(item.id, item);
+    }
+    return [...all.values()];
+  }, [data]);
+  return { conversation, items };
 }
 
 export function useIdentities() {
@@ -213,6 +285,7 @@ export function useRefreshMail(): () => Promise<boolean> {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: mailKeys.boxes }),
       queryClient.invalidateQueries({ queryKey: mailKeys.lists }),
+      queryClient.invalidateQueries({ queryKey: mailKeys.conversations }),
     ]);
     return queryClient
       .getQueryCache()

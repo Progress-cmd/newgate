@@ -11,7 +11,7 @@ const CORPUS = join(import.meta.dirname, '../../../tools/compat/mail/xss');
 /** CA de dev, exportée par `pnpm dev:infra`, et nom porté par le certificat de Stalwart. */
 const CA_FILE = join(import.meta.dirname, '../../../infra/compose/.local/caddy-root.crt');
 const MAIL_HOST = 'dav.newgate.localhost';
-const FRAME = 'iframe[title="Contenu du message"]';
+const FRAME = 'iframe[title^="Contenu du message"]';
 
 /** Crée un mot de passe d'application « Mail » par la page Synchronisation. */
 async function createMailPassword(page: Page, label: string): Promise<string> {
@@ -38,6 +38,9 @@ interface Deposited {
   subject: string;
   html: string;
   draft?: boolean;
+  from?: string;
+  /** Échange auquel il appartient. */
+  thread?: string;
 }
 
 /**
@@ -63,11 +66,13 @@ async function append(user: string, password: string, messages: Deposited[]): Pr
     await expectReply(/^\* OK.*\r\n/m);
     socket.write(`a0 LOGIN "${user}" "${password}"\r\n`);
     await expectReply(/^a0 OK.*\r\n/m);
-    for (const [n, { subject, html, draft = false }] of messages.entries()) {
+    for (const [n, message] of messages.entries()) {
+      const { subject, html, draft = false, from = 'Mallory <x@autre.test>', thread } = message;
       const raw = [
         'Authentication-Results: mx.newgate.localhost;',
         '\tdmarc=fail header.from=autre.test policy.dmarc=none',
-        'From: Mallory <x@autre.test>',
+        `From: ${from}`,
+        ...(thread === undefined ? [] : [`References: <${thread}@autre.test>`]),
         `To: <${user}>`,
         `Subject: ${subject}`,
         `Message-ID: <${randomUUID()}@autre.test>`,
@@ -239,6 +244,12 @@ test('alice writes to bob with a file, bob replies, alice reads the answer', asy
   // Sans mise en forme, la réponse est partie en texte simple.
   await expect(pane(page).getByText('Bien reçu.')).toBeVisible();
   await expect(page.locator(FRAME)).toHaveCount(0);
+  await expectUsableScreen(page);
+  // L'échange (D-108) : son propre envoi, replié, au-dessus ; il ne charge son cadre que déplié.
+  const lines = pane(page).getByRole('list', { name: 'Messages de la conversation' });
+  await expect(lines.locator('[data-message]')).toHaveCount(2);
+  await lines.getByRole('button', { name: /^moi/ }).click();
+  await expect(page.frameLocator(FRAME).locator('strong').first()).toHaveText('Bob');
   await expectUsableScreen(page);
   const url = page.url();
   await trashOpened(page);
@@ -471,6 +482,64 @@ test('alice sorts her mail: search, folder, batch, undo and keyboard', async ({ 
   await expect(page.getByRole('heading', { level: 1, name: 'Boîte de réception' })).toBeVisible();
   await openFolders();
   await expect(folders.getByRole('link', { name: folder })).toHaveCount(0);
+});
+
+test('alice reads an exchange, files it as a whole, and can go back to one row per message', async ({
+  page,
+}) => {
+  const subject = `Terrasse ${String(Date.now())}`;
+  const thread = randomUUID();
+  await login(page, ALICE);
+  await deposit(
+    page,
+    subject,
+    ['Paul Martin <paul@autre.test>', 'Léa <lea@autre.test>', 'Paul Martin <paul@autre.test>'].map(
+      (from, n) => ({ from, thread, subject, html: `<p>Réponse n° ${String(n + 1)}</p>` }),
+    ),
+  );
+  await page.goto('/mail');
+  const inbox = page.getByRole('list', { name: 'Messages de « Boîte de réception »' });
+  const rows = inbox.getByRole('link', { name: subject });
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Paul, Léa');
+  await expect(rows).toContainText('3 messages');
+  await expectUsableScreen(page);
+
+  // Tout est non lu, donc déplié ; replié, un message n'a plus de cadre.
+  await rows.click();
+  await expect(page.getByRole('heading', { level: 1, name: subject })).toBeVisible();
+  const lines = pane(page).getByRole('list', { name: 'Messages de la conversation' });
+  await expect(lines.locator('[data-message]')).toHaveCount(3);
+  await expect(page.locator(FRAME)).toHaveCount(3);
+  await expect(page.locator(FRAME).last().contentFrame().getByText('Réponse n° 3')).toBeVisible();
+  // Chacun garde son avertissement.
+  await expect(lines.getByRole('alert')).toHaveCount(3);
+  await lines
+    .getByRole('button', { name: /Paul Martin/ })
+    .first()
+    .click();
+  await expect(page.locator(FRAME)).toHaveCount(2);
+  await expectUsableScreen(page);
+
+  await pane(page).getByRole('button', { name: 'Archiver', exact: true }).click();
+  await expect(page.getByText('3 messages déplacés vers « Archives ».').first()).toBeVisible();
+  await expect(rows).toHaveCount(0);
+  await page.getByRole('button', { name: 'Annuler', exact: true }).click();
+  await expect(page.getByText('Action annulée.').first()).toBeVisible();
+
+  await page.goto('/mail');
+  await expect(rows).toHaveCount(1);
+  await page.getByRole('button', { name: 'Affichage de la liste' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Regrouper les conversations' }).click();
+  await expect(rows).toHaveCount(3);
+  await page.reload();
+  await expect(rows).toHaveCount(3);
+  await page.getByRole('button', { name: 'Affichage de la liste' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Regrouper les conversations' }).click();
+  await expect(rows).toHaveCount(1);
+  await page.getByRole('checkbox', { name: `Sélectionner « ${subject} »` }).check();
+  await page.keyboard.press('Delete');
+  await expect(page.getByText('3 messages mis à la corbeille.').first()).toBeVisible();
 });
 
 test('alice adds an address, writes from it, forwards it to bob, then stops and retires it', async ({

@@ -902,7 +902,13 @@
       "results": "Search results",
       "dragged_one": "{{count}} message",
       "dragged_other": "{{count}} messages",
-      "purged": "Messages in this folder are deleted for good after 30 days."
+      "purged": "Messages in this folder are deleted for good after 30 days.",
+      "me": "me",
+      "messages_one": "{{count}} message",
+      "messages_other": "{{count}} messages",
+      "view": "List display",
+      "grouped": "Group conversations",
+      "followed": "Followed"
     },
     "message": {
       "back": "Back to “{{name}}”",
@@ -1250,6 +1256,14 @@
       "linkApply": "Apply",
       "linkRemove": "Remove link",
       "cancel": "Cancel"
+    },
+    "conversation": {
+      "label": "Messages in the conversation",
+      "actions": "Conversation actions",
+      "older": "Show older messages",
+      "unverified": "Unverified sender",
+      "messageActions": "Reply to the message from {{name}} or forward it",
+      "content": "Content of the message from {{name}}"
     }
   }
 }

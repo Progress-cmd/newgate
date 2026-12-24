@@ -902,7 +902,13 @@
       "results": "Résultats de la recherche",
       "dragged_one": "{{count}} message",
       "dragged_other": "{{count}} messages",
-      "purged": "Les messages de ce dossier sont supprimés pour de bon après 30 jours."
+      "purged": "Les messages de ce dossier sont supprimés pour de bon après 30 jours.",
+      "me": "moi",
+      "messages_one": "{{count}} message",
+      "messages_other": "{{count}} messages",
+      "view": "Affichage de la liste",
+      "grouped": "Regrouper les conversations",
+      "followed": "Suivi"
     },
     "message": {
       "back": "Retour à « {{name}} »",
@@ -1250,6 +1256,14 @@
       "linkApply": "Appliquer",
       "linkRemove": "Retirer le lien",
       "cancel": "Annuler"
+    },
+    "conversation": {
+      "label": "Messages de la conversation",
+      "actions": "Actions sur la conversation",
+      "older": "Afficher les messages plus anciens",
+      "unverified": "Expéditeur non vérifié",
+      "messageActions": "Répondre au message de {{name}} ou le transférer",
+      "content": "Contenu du message de {{name}}"
     }
   }
 }
