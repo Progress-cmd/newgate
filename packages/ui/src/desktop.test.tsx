@@ -88,6 +88,24 @@ describe('PointMenu', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
+  it('stays open when the page itself changes height, then closes on a real scroll', async () => {
+    const user = userEvent.setup();
+    const height = vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(1300);
+    vi.stubGlobal('scrollY', 600);
+    render(<RowWithMenu onRename={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Actions' }));
+    // Des lignes perdent leur étiquette : la page raccourcit et le navigateur la remonte.
+    height.mockReturnValue(1100);
+    vi.stubGlobal('scrollY', 400);
+    fireEvent.scroll(window);
+    expect(screen.getByRole('menu')).toBeTruthy();
+    vi.stubGlobal('scrollY', 380);
+    fireEvent.scroll(window);
+    expect(screen.queryByRole('menu')).toBeNull();
+    vi.unstubAllGlobals();
+    height.mockRestore();
+  });
+
   it('is walked with the arrows once opened from the keyboard', async () => {
     const user = userEvent.setup();
     render(<RowWithMenu onRename={vi.fn()} />);

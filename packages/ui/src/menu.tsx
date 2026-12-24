@@ -176,7 +176,7 @@ const SCROLLED_AWAY_PX = 8;
 
 /**
  * Menu unique d'une longue liste, ouvert là où l'utilisateur le demande : un menu par ligne coûterait trop
- * cher. Il se ferme quand la page défile, sinon il resterait loin de sa ligne.
+ * cher. Il se ferme quand l'utilisateur fait défiler la page, sinon il resterait loin de sa ligne.
  */
 export function PointMenu({
   at,
@@ -192,8 +192,16 @@ export function PointMenu({
   useEffect(() => {
     if (!open) return;
     // Un défilement d'avant l'ouverture s'annonce parfois après elle : seul un vrai déplacement compte.
-    const { scrollX, scrollY } = window;
+    let { scrollX, scrollY } = window;
+    let height = document.documentElement.scrollHeight;
     const onScroll = () => {
+      // La page a changé de hauteur (la liste s'est relue) : c'est le navigateur qui l'a fait défiler, pas
+      // l'utilisateur. Fermer ici ôterait le menu sous son doigt.
+      if (document.documentElement.scrollHeight !== height) {
+        height = document.documentElement.scrollHeight;
+        ({ scrollX, scrollY } = window);
+        return;
+      }
       const moved = Math.hypot(window.scrollX - scrollX, window.scrollY - scrollY);
       if (moved > SCROLLED_AWAY_PX) close();
     };
