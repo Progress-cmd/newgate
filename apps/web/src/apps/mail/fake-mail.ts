@@ -6,7 +6,10 @@ import {
   type Contact,
   type Mailbox,
   type MailMessage,
+  type MailRedirect,
   type MessageSummary,
+  type OwnAddresses,
+  type RedirectRequest,
 } from '../../lib/api.ts';
 
 const without = <T extends object, K extends keyof T>(from: T, ...keys: K[]): Omit<T, K> => {
@@ -63,6 +66,17 @@ export function fakeMail(count = 5) {
     return answer();
   };
   const contacts: Contact[] = [];
+  const addresses: OwnAddresses = {
+    items: [{ id: null, address: ME.email, state: 'active', redirect: null }],
+    domains: ['newgate.localhost', 'asso.test'],
+  };
+  const redirected = (id: string) => {
+    const item = addresses.items.find(({ redirect }) => redirect?.id === id);
+    if (item?.redirect == null) throw new ApiError(404, '/problems/not-found');
+    return { item, redirect: item.redirect };
+  };
+  /** Code que reçoit toute destination. */
+  const CODE = '12345678';
 
   const api = {
     listMailboxes: vi.fn(() =>
@@ -136,6 +150,52 @@ export function fakeMail(count = 5) {
         else if (opts?.permanent === true) messages.delete(id);
       }),
     ),
+    listOwnAddresses: vi.fn(() => later(() => structuredClone(addresses))),
+    createOwnAddress: vi.fn((address: string) =>
+      later(() => {
+        const mine = addresses.items.find((item) => item.address === address);
+        if (mine !== undefined) mine.state = 'active';
+        else if (address.startsWith('admin@')) {
+          throw new ApiError(409, '/problems/address-unavailable');
+        } else
+          addresses.items.push({ id: `a-${address}`, address, state: 'active', redirect: null });
+      }),
+    ),
+    retireOwnAddress: vi.fn((id: string) =>
+      later(() => {
+        const item = addresses.items.find((candidate) => candidate.id === id);
+        if (item === undefined) throw new ApiError(404, '/problems/not-found');
+        if (item.redirect?.state === 'active') {
+          throw new ApiError(409, '/problems/address-redirected');
+        }
+        Object.assign(item, { state: 'retired', redirect: null });
+      }),
+    ),
+    requestRedirect: vi.fn(({ address, destination, keepCopy }: RedirectRequest) =>
+      later((): MailRedirect => {
+        const item = addresses.items.find((candidate) => candidate.address === address);
+        if (item === undefined) throw new ApiError(404, '/problems/not-found');
+        const same = item.redirect?.state === 'active' && item.redirect.destination === destination;
+        item.redirect =
+          same && item.redirect !== null
+            ? { ...item.redirect, keepCopy }
+            : { id: `r-${address}`, destination, keepCopy, state: 'pending' };
+        return { ...item.redirect };
+      }),
+    ),
+    confirmRedirect: vi.fn((id: string, code: string) =>
+      later((): MailRedirect => {
+        const { redirect } = redirected(id);
+        if (code !== CODE) throw new ApiError(409, '/problems/redirect-code');
+        redirect.state = 'active';
+        return { ...redirect };
+      }),
+    ),
+    stopRedirect: vi.fn((id: string) =>
+      later(() => {
+        redirected(id).item.redirect = null;
+      }),
+    ),
     listMailIdentities: vi.fn(() => later(() => [{ id: 'i1', ...ME }])),
     listContacts: vi.fn(({ query = '' }: { query?: string }) =>
       later(() => ({
@@ -146,5 +206,5 @@ export function fakeMail(count = 5) {
       })),
     ),
   } satisfies Partial<ApiClient>;
-  return { api, messages, boxes, contacts, add };
+  return { api, messages, boxes, contacts, addresses, add };
 }

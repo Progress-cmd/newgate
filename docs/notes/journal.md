@@ -28,6 +28,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - PR B des adresses : une personne crée et retire ses adresses dans l'appli (API seulement, l'écran vient en PR D), fermé tant que `mail.openTo` est vide. Une panne entre la base et Stalwart se répare au passage suivant. `deploy.sh` réunit les adresses d'`instance.yaml` et celles de l'appli ; un conflit l'arrête avant de toucher au mail. La relecture indépendante y a trouvé quatre défauts importants, corrigés avec un test : réservation refusée qui bloquait le compte, adresse créée pendant un déploiement et défaite par lui, adresse sortie d'`instance.yaml` que n'importe qui pouvait prendre, requêtes simultanées du compte de service non limitées.
 - PR C des redirections (API seulement) : la destination confirme par un code avant que rien ne parte, une règle manquante se repose seule, la suspension d'un compte arrête tout. Essai entre deux vrais serveurs : la signature de l'auteur reste valide (DMARC passe) et un refus tardif revient dans la boîte. Limite de débit trouvée côté Stalwart (fait 44) : elle retarde. La relecture indépendante y a trouvé six défauts importants : règle qui survivait à une suspension ou à un retrait, limite par destination qu'un tenant fermé pouvait épuiser, plafond atteint sans le dire, avis perdu après une panne (corrigés, avec un test pour chaque comportement sauf le plafond), et consigne de restauration absente (écrite).
 - PR #58 en service sur l'instance (b50a44d), contrôles au vert.
+- PR D des adresses : écran « Adresses et redirections » dans Mail, dialogue du code, bandeau tant qu'une redirection est active. Le formulaire revient rempli après une reconnexion, sans rien envoyer seul. La pile de dev ouvre la création d'adresses à Acme. Attend l'accord de Francis sur les captures (D-100).
 - La CI de `main` après #58 a échoué sur un essai de la visionneuse : la touche fermait le cadre qui l'avait reçue, et Playwright attendait un accusé sans fin. La trace montre l'appli au bon endroit ; l'essai a été corrigé.
 
 **Appris**
@@ -39,12 +40,14 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Deux actions qui se croisent sont la règle, pas l'exception : les actions sur les fichiers passent une par une, et un test qui répond aussitôt ne voit pas ces défauts. Retenir la réponse du faux serveur les montre.
 - Postgres : sans statistiques, un `in (select …)` sur les favoris prenait 10 s ; et la compilation JIT ajoutait 270 ms à une requête de 5 ms. Mesurer sur un gros arbre, avec et sans `analyze`, et avec une corbeille pleine : la relecture y a trouvé une recherche de plus de 60 s que ma mesure ne montrait pas.
 - Trois tests échouaient selon la vitesse de la machine ou le hasard : morceaux de flux de WebKit, certificat de Caddy pas encore prêt, ticket « altéré » qui redonnait les mêmes octets (180 000 tickets essayés : aucun ticket différent n'est accepté).
+- Un code à huit chiffres se lit à sa place dans le texte, pas à la première suite de huit chiffres : adresses d'essai et comptes techniques en contiennent aussi. Et une deuxième demande attend un code nouveau, sinon le test relit le premier.
 - Mail : l'envoi direct depuis le sous-domaine d'essai n'arrive plus en indésirables au dernier essai de Francis.
 
 **Reste**
 - Recette de Francis sur son téléphone (version téléphone et fiche contact en service depuis le 2026-12-23, 65ae766).
-- Mettre en service le téléchargement en ZIP (une migration : `0010_archives.sql`).
-- Ensuite, à cadrer avec Francis : adresses et redirections, import des anciennes boîtes, relève d'autres boîtes, partage, autres espaces de fichiers.
+- Adresses et redirections : accord de Francis sur les captures de la PR D, puis mise en service avec lui (MX du domaine technique, `mail.openTo`, recette).
+- Import des anciennes boîtes : plan proposé dans la PR #60, avec D-106 ; rien ne commence avant son accord.
+- Ensuite, à cadrer avec Francis : relève d'autres boîtes, partage, autres espaces de fichiers.
 - Francis préfère compléter les applis avant la migration du mail (D-100) : maquette du cadre et de Fichiers et plan `docs/plans/2026-12-23-interface-fichiers.md` validés. Ensuite Mail, Agenda, Contacts.
 - Mail, plus tard : confirmer l'envoi direct sur plusieurs jours (Gmail et Outlook), copie des sauvegardes hors du site, puis domaine principal.
 - Lire `daily_stats` (commande à écrire) pour l'indicateur de la 1.7.

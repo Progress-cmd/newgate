@@ -56,6 +56,13 @@ const KNOWN = [
   'mailbox-name-taken',
   'mailbox-not-empty',
   'mailbox-limit-reached',
+  'addresses-closed',
+  'address-unavailable',
+  'address-limit',
+  'address-redirected',
+  'last-address',
+  'redirect-code',
+  'redirect-destination',
 ] as const;
 
 export function problemMessage(t: TFunction, error: unknown): string {

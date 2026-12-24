@@ -10,7 +10,7 @@ import { listCreatedAddresses, mailAccountStatus } from '@newgate/module-mail';
 import { createTenancyModule } from '@newgate/module-tenancy';
 import { createModuleDatabase, parseTenantId } from '@newgate/platform';
 import pg from 'pg';
-import { dev, modulePasswords, postgresUrl } from './dev-env.ts';
+import { dev, devAppEnv, modulePasswords, postgresUrl } from './dev-env.ts';
 import { closeDevAgent } from './http.ts';
 import { keycloakAdmin } from './keycloak-admin.ts';
 import { applyPlanAndStart, DEV_MAIL, DEV_STALWART } from './stalwart.ts';
@@ -69,7 +69,12 @@ try {
     listCreatedAddresses: (tenantId) => listCreatedAddresses(mailDb, parseTenantId(tenantId)),
   });
   const { ndjson, missing } = aliasPlan(
-    { technicalDomain: DEV_STALWART.technicalDomain, domains: [DEV_MAIL.domain], addresses },
+    {
+      technicalDomain: DEV_STALWART.technicalDomain,
+      domains: [DEV_MAIL.domain],
+      addresses,
+      serviceMail: devAppEnv().NEWGATE_MAIL_OPEN_TO !== '',
+    },
     users,
     created,
   );
