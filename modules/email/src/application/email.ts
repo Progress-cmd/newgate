@@ -43,6 +43,7 @@ import {
   RecipientsRefusedError,
   SendLimitReachedError,
 } from '../domain/errors.ts';
+import type { EmailContext } from './context.ts';
 import { createConversations } from './conversations.ts';
 import { createInvitations, type InvitationsApi } from './invitations.ts';
 import {
@@ -99,15 +100,6 @@ const TEXT_ONLY_MS = 5 * 60_000;
 const MAX_TEXT_ONLY = 1_000;
 /** Messages d'un fil relus pour retrouver celui auquel on répond. */
 const MAX_THREAD = 200;
-
-/** Utilisateur authentifié, et ce que la façade doit savoir de lui. */
-export interface EmailContext extends MailContext {
-  /** Nom affiché dans `From`. */
-  displayName: string;
-  locale: Locale;
-  /** Droit d'usage `mailMaxMessageMb`, en octets. */
-  maxMessageBytes: number;
-}
 
 export interface RefusedRecipient {
   email: string;

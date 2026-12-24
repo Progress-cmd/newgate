@@ -26,7 +26,7 @@ import {
   mailboxesOf,
 } from '../domain/views.ts';
 import { type Args, type EmailGateway, succeeded } from '../infra/email-jmap.ts';
-import type { EmailContext } from './email.ts';
+import type { EmailContext } from './context.ts';
 
 /** Fichier d'invitation lu au plus ; au-delà, il reste une pièce jointe. */
 const MAX_FILE_BYTES = 2 ** 20;

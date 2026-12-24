@@ -14,7 +14,7 @@ import { parseTenantId } from '@newgate/platform';
 import { ProblemError, requireAuth } from '@newgate/platform/http';
 import type { FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
-import type { EmailContext } from '../application/email.ts';
+import type { EmailContext } from '../application/context.ts';
 import type { ImportContext } from '../application/imports.ts';
 import {
   BusyError,

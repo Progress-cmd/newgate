@@ -23,13 +23,13 @@ export {
   createEmailModule,
   EMAIL_MODULE,
   type EmailApi,
-  type EmailContext,
   type MessageView,
   PAGE_SIZE,
   type RefusedRecipient,
   type ServedAttachment,
   type ServedHtml,
 } from './application/email.ts';
+export { type EmailContext } from './application/context.ts';
 export { type InvitationsApi, type ReceivedInvitation } from './application/invitations.ts';
 export { type InvitationAnswer } from './domain/invitation.ts';
 export {
