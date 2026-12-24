@@ -465,7 +465,7 @@ describe('redirects (D-105)', () => {
               ],
             ],
           );
-          found = /\b\d{8}\b/.exec(JSON.stringify(answer?.methodResponses))?.[0];
+          found = / : (\d{8})\b/.exec(JSON.stringify(answer?.methodResponses))?.[1];
           return found;
         },
         { timeout: 20_000, interval: 300 },
