@@ -102,7 +102,7 @@ Adresses et redirections sont en place côté serveur, fermées tant que `mail.o
 | E | Règle qui survit à une suspension, un retrait ou une restauration : redirection invisible | Chaque lecture des adresses remet Stalwart en accord avec la base ; l'état du compte est relu après chaque écriture de règle, et tout est retiré s'il est suspendu | `redirects.int.test.ts` |
 | I | Adresse, destination ou code dans les journaux | Dans le corps des requêtes, jamais dans le chemin | `app-passwords.int.test.ts` |
 
-### Suite de Mail (D-107 à D-110, proposées)
+### Suite de Mail (D-107 à D-110)
 
 Écrit avant le code. La colonne « Preuve » est l'essai à écrire dans chaque PR.
 
@@ -205,7 +205,7 @@ Stalwart n'a pas de tenants : domaines, alias et ACL sont globaux. L'isolation r
 | Un ancien message est compté « déjà là » si un message de même `Message-ID` est dans la boîte | Qui connaît cet identifiant peut envoyer un faux avant l'import. Le bilan compte ces messages ; rien n'est effacé et le fichier d'origine reste | Permanent |
 | Un message copié en IMAP par un autre logiciel garde l'`Authentication-Results` de son ancien serveur | L'import, lui, pose sa marque ; à traiter avant de conseiller une copie par IMAP | PR D de l'import |
 | Trois envois au débit minimal (512 kbit/s) occupent toutes les places de lecture | Les autres reçoivent un 503 et réessaient ; terminer ou annuler ne demande pas de place | Ouverture du SaaS : une borne par tenant |
-| Une réponse d'absence peut partir vers une adresse usurpée (D-109, proposée) | Pas une par message reçu, et sans citation ; Stalwart ne permet pas d'écarter `dmarc=fail` pour cette réponse | Montée de version de Stalwart |
+| Une réponse d'absence peut partir vers une adresse usurpée (D-109) | Pas une par message reçu, et sans citation ; Stalwart ne permet pas d'écarter `dmarc=fail` pour cette réponse | Montée de version de Stalwart |
 | La boîte de `noreply@` reçoit du courrier que personne ne lit | Une boîte par instance, sans lecteur ; purge à prévoir | Ouverture du SaaS |
 
 ## Points ouverts

@@ -58,10 +58,10 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Stalwart vide la Corbeille et les Indésirables après 30 jours, et détruit alors le message même s'il est rangé aussi ailleurs. Vu en lisant son code, puis confirmé par un essai : une corbeille n'est pas un dossier comme un autre.
 - Un identifiant d'objet rendu par un autre serveur n'est pas forcément stable : celui d'un message change quand deux fils fusionnent. « Introuvable » se vérifie avant de conclure « détruit ».
 - Mail : l'envoi direct depuis le sous-domaine d'essai n'arrivait plus en indésirables avec l'adresse habituelle de Francis, mais une adresse neuve du même domaine y tombe encore : un essai réussi ne vaut que pour l'expéditeur et le destinataire essayés.
-- Suite de Mail : plan en quatre PR, D-107 à D-110 proposées, menaces écrites avant le code, faits 52 à 55 essayés sur un vrai Stalwart (`docs/plans/2026-12-24-mail-suite.md`). Liste des tâches à mener seul, à la demande de Francis : `docs/plans/2026-12-24-taches-autonomes.md`. Les deux parcours en échec notés au backlog sont expliqués et corrigés (#67 et #71) : ligne retirée.
+- Suite de Mail : plan en quatre PR, D-107 à D-110 acceptées par Francis, menaces écrites avant le code, faits 52 à 55 essayés sur un vrai Stalwart (`docs/plans/2026-12-24-mail-suite.md`). Liste des tâches à mener seul, à la demande de Francis : `docs/plans/2026-12-24-taches-autonomes.md`. Les deux parcours en échec notés au backlog sont expliqués et corrigés (#67 et #71) : ligne retirée.
 
 **Reste**
-- Validation du plan de la suite de Mail et de D-107 à D-110 par Francis, puis PR A. Ensuite, suivre `docs/plans/2026-12-24-taches-autonomes.md`.
+- Suite de Mail : PR A (mise en forme et signatures). Ensuite, suivre `docs/plans/2026-12-24-taches-autonomes.md`.
 - Indésirables : refaire dans quelques jours l'essai depuis une adresse neuve et l'envoi d'un code, avant de décider d'un relais.
 - Import des anciennes boîtes : en service (4e0b9fd) ; Francis importera les siennes une fois sur le VPS.
 - CI : le job `check` de la #67 est resté bloqué jusqu'à sa limite de 30 minutes ; seuls les tests de `modules/mail` n'avaient pas fini. Pas reproduit en local (deux passages verts). Cause inconnue : si cela revient, borner la durée des tests par module pour savoir lequel bloque.

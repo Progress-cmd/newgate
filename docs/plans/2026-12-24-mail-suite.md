@@ -2,7 +2,7 @@
 
 > **Pour les agents** : exécuter tâche par tâche avec `superpowers:executing-plans`. Les étapes se cochent (`- [ ]`).
 
-**État** : ordre accepté par Francis le 2026-12-24. Plan et décisions D-107 à D-110 **proposés**, à valider avant le code.
+**État** : plan et décisions D-107 à D-110 acceptés par Francis le 2026-12-24.
 
 **Objectif** : écrire et suivre son courrier dans NewGate sans regretter Gmail ou Outlook.
 
@@ -108,7 +108,7 @@ Fichiers : `modules/email/src/{domain/invitation.ts,application/invitations.ts,h
 
 ## Ce qu'il faut de Francis
 
-1. Son accord sur D-107 à D-110.
+1. ~~Son accord sur D-107 à D-110~~ (donné le 2026-12-24).
 2. Un regard sur les captures de chaque PR.
 3. Une invitation envoyée depuis Google Agenda et une depuis Outlook, pour la recette de la PR D.
 4. Lancer les mises en service (la PR C change le plan de Stalwart).

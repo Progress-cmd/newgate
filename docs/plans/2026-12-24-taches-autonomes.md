@@ -15,7 +15,7 @@ Demandé par Francis le 2026-12-24 : une longue liste, pour avancer sans l'atten
 
 ## 1. Finir Mail ([plan](2026-12-24-mail-suite.md))
 
-- [ ] 1.1 Plan et D-107 à D-110 : **décision**
+- [x] 1.1 Plan et D-107 à D-110 : acceptés le 2026-12-24
 - [ ] 1.2 PR A, mise en forme et signatures : **captures**
 - [ ] 1.3 PR B, conversations : **captures**
 - [ ] 1.4 PR C, réponse d'absence : **captures**
