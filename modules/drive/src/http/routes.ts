@@ -33,7 +33,8 @@ import {
 
 const scan = z.object({
   status: z.enum(['pending', 'clean', 'infected', 'unscannable']),
-  reason: z.enum(['encrypted', 'bomb', 'limits', 'too_large']).nullable(),
+  /** `protected` : chiffré par NewGate (D-114). */
+  reason: z.enum(['encrypted', 'bomb', 'limits', 'too_large', 'protected']).nullable(),
   signature: z.string().nullable(),
   released: z.boolean(),
   /** L'acteur est le déposant de ce contenu (D-90) : il décide de ce que l'interface propose. */
@@ -110,6 +111,7 @@ const archiveJob = z.object({
   kind: z.enum(['compress', 'extract']),
   state: z.enum(['queued', 'running', 'done', 'failed', 'cancelled']),
   sourceId: z.uuid().nullable(),
+  sourceName: z.string().nullable(),
   name: z.string(),
   parentId: z.uuid(),
   resultId: z.uuid().nullable(),

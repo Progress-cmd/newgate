@@ -401,7 +401,8 @@
       "blockedUnscannable": "Ce fichier n'a pas pu être analysé et ne peut pas être ouvert.",
       "offlineWait": "Reconnectez-vous pour continuer.",
       "releaseAt": "Libérer pour moi la version du {{date}}",
-      "versionOf": "version du {{date}}"
+      "versionOf": "version du {{date}}",
+      "protected": "Protégé par mot de passe"
     },
     "viewer": {
       "open": "Aperçu",
@@ -435,7 +436,9 @@
         "pendingTitle": "Analyse en cours",
         "pendingText": "L'aperçu s'affichera quand l'analyse sera terminée.",
         "infectedTitle": "Menace détectée",
-        "releasedText": "Un fichier libéré ne s'affiche pas et ne se partage pas."
+        "releasedText": "Un fichier libéré ne s'affiche pas et ne se partage pas.",
+        "protectedTitle": "Fichier protégé par mot de passe",
+        "protectedText": "Extrayez cette archive, ou téléchargez-la, pour lire ce qu'elle contient."
       }
     },
     "open": "Ouvrir",

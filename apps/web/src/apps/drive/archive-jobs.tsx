@@ -39,6 +39,8 @@ export function ArchiveJobsPanel() {
   const [asking, setAsking] = useState<ArchiveJob | null>(null);
   const states = useRef(new Map<string, ArchiveJob['state']>());
 
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+
   const dismiss = useEffectEvent((job: ArchiveJob) => void close(job));
   const ended = useEffectEvent((job: ArchiveJob) => {
     if (job.state === 'cancelled') return;
@@ -50,10 +52,6 @@ export function ArchiveJobsPanel() {
     announce(outcome(t, job));
     if (job.state === 'done') {
       void refresh();
-      if (!hasRemarks(job))
-        setTimeout(() => {
-          dismiss(job);
-        }, SUCCESS_MS);
     }
   });
   useEffect(() => {
@@ -63,8 +61,25 @@ export function ArchiveJobsPanel() {
       states.current.set(job.jobId, job.state);
       const wasOpen = before === 'queued' || before === 'running';
       if (wasOpen && !isOpenJob(job)) ended(job);
+      // Aussi pour un succès d'avant cette page : il a été vu, il s'en va.
+      if (job.state === 'done' && before !== 'done' && !hasRemarks(job)) {
+        timers.current.add(
+          setTimeout(() => {
+            dismiss(job);
+          }, SUCCESS_MS),
+        );
+      }
     }
   }, [jobs]);
+
+  useEffect(() => {
+    const all = timers.current;
+    const known = states.current;
+    return () => {
+      for (const timer of all) clearTimeout(timer);
+      known.clear();
+    };
+  }, []);
 
   async function close(job: ArchiveJob): Promise<void> {
     if (isOpenJob(job)) announce(t('drive.jobs.cancelled'));
@@ -102,7 +117,7 @@ export function ArchiveJobsPanel() {
       {asking !== null && (
         <ArchivePasswordDialog
           key={asking.jobId}
-          name={asking.name}
+          name={asking.sourceName ?? asking.name}
           refused={asking.error === 'wrong-password'}
           returnFocusTo={() => document.querySelector<HTMLElement>('h1')}
           onClose={() => {
@@ -149,7 +164,7 @@ function JobRow({
           {open
             ? t(`drive.jobs.${job.kind}`, { name: job.name })
             : needsPassword(job)
-              ? t('drive.jobs.password.needed', { name: job.name })
+              ? t('drive.jobs.password.needed', { name: job.sourceName ?? job.name })
               : outcome(t, job)}
         </p>
         {open && (

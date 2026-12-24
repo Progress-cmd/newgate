@@ -71,6 +71,7 @@ export function fakeDrive(editor = false) {
       kind: 'extract',
       state: 'running',
       sourceId: null,
+      sourceName: null,
       name: '',
       parentId: root.nodeId,
       resultId: null,
@@ -273,7 +274,11 @@ export function fakeDrive(editor = false) {
     ),
     startDriveExtraction: vi.fn<ApiClient['startDriveExtraction']>((nodeId) =>
       Promise.resolve().then(() =>
-        startJob({ sourceId: nodeId, name: get(nodeId).name.replace(/\.zip$/i, '') }),
+        startJob({
+          sourceId: nodeId,
+          sourceName: get(nodeId).name,
+          name: get(nodeId).name.replace(/\.zip$/i, ''),
+        }),
       ),
     ),
     startDriveCompression: vi.fn<ApiClient['startDriveCompression']>(({ nodeIds }) =>
@@ -297,7 +302,7 @@ export function fakeDrive(editor = false) {
     if (p !== undefined) add('file', p.parentId, p.name, p.sizeBytes);
     return Promise.resolve();
   });
-  return { api, send, root, photos, add, nodes, jobs };
+  return { api, send, root, photos, add, nodes, jobs, startJob };
 }
 
 /** Dernière annonce faite aux lecteurs d'écran. */

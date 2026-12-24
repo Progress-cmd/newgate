@@ -12,7 +12,14 @@ import { ScanIcon, type ScanIconName } from './icons.tsx';
 export type ScanInfo = NonNullable<DriveNode['scan']>;
 
 export type MentionLabel =
-  'pending' | 'infected' | 'infectedNoSignature' | 'encrypted' | 'bomb' | 'limits' | 'tooLarge';
+  | 'pending'
+  | 'infected'
+  | 'infectedNoSignature'
+  | 'encrypted'
+  | 'bomb'
+  | 'limits'
+  | 'tooLarge'
+  | 'protected';
 
 /** Pourquoi un téléchargement est indisponible (clé de `drive.scan.reason.*`) : toujours dit, jamais générique. */
 export type DownloadReason =
@@ -93,6 +100,15 @@ export function scanPresentation(scan: ScanInfo | null): ScanPresentation {
           confirmDownload: false,
         };
       }
+      if (scan.reason === 'protected') {
+        return {
+          mention: { label: 'protected', tone: 'neutral', icon: 'lock', released: null },
+          download: depositorOnly('uploaderOnlyAlways'),
+          editor: false,
+          canRelease: false,
+          confirmDownload: false,
+        };
+      }
       const label: MentionLabel =
         scan.reason === 'bomb' ? 'bomb' : scan.reason === 'limits' ? 'limits' : 'encrypted';
       const download: Availability<DownloadReason> =
@@ -124,7 +140,7 @@ export function extractable(scan: ScanInfo | null): Availability<ArchiveReason> 
   const own =
     scan?.status === 'unscannable' &&
     scan.mine &&
-    (scan.reason === 'encrypted' || scan.reason === 'too_large');
+    (scan.reason === 'encrypted' || scan.reason === 'too_large' || scan.reason === 'protected');
   return own ? { ok: true } : archivable(scan);
 }
 
@@ -285,8 +301,9 @@ export function useScanAnnouncements(
       const arrived =
         before?.get(key) === 'pending' &&
         scan.status !== 'pending' &&
-        // « Trop volumineux » est dit d'emblée, jamais attendu.
-        !(scan.status === 'unscannable' && scan.reason === 'too_large');
+        // « Trop volumineux » et « Protégé » sont dits d'emblée, jamais attendus.
+        scan.reason !== 'too_large' &&
+        scan.reason !== 'protected';
       if (arrived) moves.push({ name, to: scan });
     }
     seen.current = now;

@@ -79,6 +79,7 @@ export interface ArchiveJob {
   state: ArchiveJobState;
   /** Archive à extraire ; nul pour une compression. */
   sourceId: string | null;
+  sourceName: string | null;
   /** Nom de l'archive ou du dossier créé ; définitif une fois le travail fini. */
   name: string;
   /** Dossier où le résultat apparaît. */
@@ -229,7 +230,10 @@ export function createArchiveJobs(
 
   function enqueue(
     owner: string,
-    about: Pick<ArchiveJob, 'kind' | 'sourceId' | 'name' | 'parentId' | 'originalsTrashed'>,
+    about: Pick<
+      ArchiveJob,
+      'kind' | 'sourceId' | 'sourceName' | 'name' | 'parentId' | 'originalsTrashed'
+    >,
     run: Running['run'],
   ): ArchiveJob {
     forgetOld();
@@ -574,6 +578,7 @@ export function createArchiveJobs(
         {
           kind: 'extract',
           sourceId: nodeId,
+          sourceName: node.name,
           name: name === '' ? 'Archive' : name,
           parentId,
           originalsTrashed: null,
@@ -598,6 +603,7 @@ export function createArchiveJobs(
         {
           kind: 'compress',
           sourceId: null,
+          sourceName: null,
           ...about,
           originalsTrashed: input.trashOriginals === true ? false : null,
         },

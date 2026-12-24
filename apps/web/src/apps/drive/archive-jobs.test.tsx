@@ -47,6 +47,26 @@ describe('archives in the drive', () => {
     );
   });
 
+  it('lets an old success leave the screen by itself, not a failure', async () => {
+    const { api, jobs } = openDrive('/drive', false, {
+      fill: (d) => {
+        d.startJob({ state: 'done', name: 'Ancien', resultId: d.photos.nodeId });
+        d.startJob({ state: 'failed', name: 'Raté', error: 'failed' });
+      },
+    });
+    expect(await screen.findByText('Le dossier « Ancien » est prêt.')).toBeInstanceOf(HTMLElement);
+    await waitFor(
+      () => {
+        expect(screen.queryByText('Le dossier « Ancien » est prêt.')).toBeNull();
+      },
+      { timeout: 10_000 },
+    );
+    expect(api.dismissDriveArchiveJob).toHaveBeenCalledTimes(1);
+    expect(jobs.map((j) => j.name)).toEqual(['Raté']);
+    // Rien n'est annoncé, ni demandé, pour ce qui était déjà fini.
+    expect(live()).toBe('');
+  }, 15_000);
+
   it('cancels a job', async () => {
     const user = userEvent.setup();
     const { api, jobs } = withZip();
@@ -69,6 +89,7 @@ describe('archives in the drive', () => {
     update(jobs, { state: 'failed', error: 'password-required' });
     const dialog = await screen.findByRole('dialog', { name: 'Archive protégée' }, SOON);
     expect(within(dialog).queryByRole('alert')).toBeNull();
+    expect(dialog.textContent).toContain('« Vacances.zip » est protégée');
     await user.type(within(dialog).getByLabelText('Mot de passe'), 'faux');
     await user.click(within(dialog).getByRole('button', { name: 'Extraire' }));
     expect(api.startDriveExtraction).toHaveBeenLastCalledWith(expect.any(String), 'faux');

@@ -110,6 +110,7 @@ describe('extract', () => {
       kind: 'extract',
       name: 'Mes photos',
       sourceId: zip.nodeId,
+      sourceName: 'Mes photos.zip',
       originalsTrashed: null,
     });
     const job = await finished(t, actor, started.jobId);
@@ -373,7 +374,9 @@ describe('compress', () => {
       reason: 'encrypted',
     });
     const zip = await f.drive.getNode(t, actor, zipId);
-    expect(zip).toMatchObject({ parentId: folder.nodeId, scan: { released: true, mine: true } });
+    const seen = { status: 'unscannable', reason: 'protected', released: true, mine: true };
+    expect(zip).toMatchObject({ parentId: folder.nodeId, scan: seen });
+    expect(await f.drive.listVersions(t, actor, zipId)).toMatchObject([{ scan: seen }]);
     const bytes = await read(t, actor, zipId);
     expect(bytes.includes('secret')).toBe(false);
     // L'original reste.

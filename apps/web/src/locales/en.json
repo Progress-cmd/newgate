@@ -401,7 +401,8 @@
       "blockedUnscannable": "This file could not be scanned and cannot be opened.",
       "offlineWait": "Reconnect to continue.",
       "releaseAt": "Release for me the version from {{date}}",
-      "versionOf": "version from {{date}}"
+      "versionOf": "version from {{date}}",
+      "protected": "Protected with a password"
     },
     "viewer": {
       "open": "Preview",
@@ -435,7 +436,9 @@
         "pendingTitle": "Scanning",
         "pendingText": "The preview will appear once the scan is complete.",
         "infectedTitle": "Threat detected",
-        "releasedText": "A released file cannot be previewed or shared."
+        "releasedText": "A released file cannot be previewed or shared.",
+        "protectedTitle": "File protected with a password",
+        "protectedText": "Extract this archive, or download it, to read what it contains."
       }
     },
     "open": "Open",

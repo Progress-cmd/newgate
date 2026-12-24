@@ -92,6 +92,7 @@ describe('nodeActions', () => {
     // Chiffrée ou trop grosse, la personne qui l'a déposée peut l'extraire : chaque fichier sera analysé.
     expect(why('extract', encrypted)).toBeUndefined();
     expect(why('extract', { ...encrypted, reason: 'too_large' })).toBeUndefined();
+    expect(why('extract', { ...encrypted, reason: 'protected', released: true })).toBeUndefined();
     expect(why('extract', { ...encrypted, mine: false })).toBe('notScanned');
     expect(why('extract', { ...encrypted, reason: 'bomb' })).toBe('notScanned');
     expect(why('extract', { status: 'pending' })).toBe('waitForScan');

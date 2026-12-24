@@ -40,6 +40,7 @@ const TITLES: Record<Refusal, string> = {
   unscannable: 'unavailableTitle',
   released: 'unavailableTitle',
   'scan-too-large': 'unavailableTitle',
+  protected: 'protectedTitle',
 };
 
 /** Ce qu'a donné la demande d'aperçu du fichier affiché. */
@@ -527,6 +528,7 @@ export function ViewerDialog({
         {refusal.kind === 'disabled' && <p>{t('drive.viewer.refusal.disabledText')}</p>}
         {refusal.kind === 'pending' && <p>{t('drive.viewer.refusal.pendingText')}</p>}
         {refusal.kind === 'released' && <p>{t('drive.viewer.refusal.releasedText')}</p>}
+        {refusal.kind === 'protected' && <p>{t('drive.viewer.refusal.protectedText')}</p>}
         {refusal.kind === 'infected' && <ScanMention scan={refusal.scan} signatureOnly />}
         {['unscannable', 'scan-too-large'].includes(refusal.kind) && (
           <ScanMention scan={refusal.scan} />

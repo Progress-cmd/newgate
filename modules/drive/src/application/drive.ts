@@ -27,7 +27,7 @@ import { FILE_TYPES, type FileType, fileTypeOf } from '../domain/file-type.ts';
 import { normalizeName, withCopySuffix } from '../domain/names.ts';
 import { type PreviewKind, previewKind } from '../domain/preview.ts';
 import { parseRange } from '../domain/range.ts';
-import { type BlobOrigin, isOwnEncryption } from '../domain/scan.ts';
+import { type BlobOrigin, isOwnEncryption, type ScanState } from '../domain/scan.ts';
 import { searchWords } from '../domain/search.ts';
 import { canMove, MAX_DEPTH } from '../domain/tree.ts';
 import * as browse from '../infra/browse.ts';
@@ -39,7 +39,11 @@ import type { NodeKind, NodeRow } from '../infra/repository.ts';
 import type { ScanSummary } from '../infra/scans.ts';
 
 /** Analyse d'un contenu telle que l'acteur la voit : `mine` dit s'il en est le déposant (D-90). */
-export type ScanView = ScanSummary & { mine: boolean };
+export type ScanView = Omit<ScanSummary, 'reason'> & {
+  /** `protected` : chiffré par NewGate (D-114), donc ouvert à qui l'a créé, sans rien à libérer. */
+  reason: ScanSummary['reason'] | 'protected';
+  mine: boolean;
+};
 import { blobKey } from '../infra/s3/blob-storage.ts';
 import * as tickets from '../infra/tickets.ts';
 import * as uploads from '../infra/uploads.ts';
@@ -401,6 +405,13 @@ function decodePosition(sort: browse.Sort, cursor: string | undefined): browse.P
 
 const BY_NAME: browse.Sort = { key: 'name', desc: false };
 
+const scanView = (scan: ScanSummary & Pick<ScanState, 'origin'>, mine: boolean): ScanView => {
+  const { status, reason, signature, released } = scan;
+  return isOwnEncryption(scan)
+    ? { status, reason: 'protected', signature, released: true, mine }
+    : { status, reason, signature, released, mine };
+};
+
 const toNode = (
   r: NodeRow,
   scan: ScanView | null = null,
@@ -444,14 +455,11 @@ async function toNodes(
     const content = found.get(r.nodeId);
     const favorite = favorites.has(r.nodeId);
     if (content === undefined) return toNode(r, null, null, favorite);
-    const { status, reason, signature } = content.facts.scan;
-    // Une archive protégée ici s'ouvre à qui l'a créée, sans rien à libérer (D-114).
-    const released = content.facts.scan.released || isOwnEncryption(content.facts.scan);
     const mine = isDepositor(content.depositorId, r.ownerId, actorId);
     const kind = previews && r.trashedAt === null ? previewKind(content.facts) : null;
     return toNode(
       r,
-      { status, reason, signature, released, mine },
+      scanView(content.facts.scan, mine),
       kind === 'image' || kind === 'pdf' ? kind : null,
       favorite,
     );
@@ -966,7 +974,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         return rows.map(({ depositorId, ...r }) => ({
           ...r,
           at: r.at.toISOString(),
-          scan: { ...r.scan, mine: isDepositor(depositorId, node.ownerId, a.userId) },
+          scan: scanView(r.scan, isDepositor(depositorId, node.ownerId, a.userId)),
         }));
       });
     },

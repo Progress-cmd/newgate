@@ -29,7 +29,7 @@ export function TypeIcon({
   return <Icon name={name} size={size} className={color} />;
 }
 
-export type ScanIconName = 'hourglass' | 'triangle' | 'unknown' | 'minus' | 'released';
+export type ScanIconName = 'hourglass' | 'triangle' | 'unknown' | 'minus' | 'released' | 'lock';
 
 /**
  * Forme de chaque état d'analyse, distincte en monochrome (une couleur ne porte jamais seule l'information).
@@ -74,6 +74,12 @@ export function ScanIcon({ name }: { name: ScanIconName }) {
         <svg {...common} data-scan-icon="minus">
           <circle cx="8" cy="8" r="6" />
           <path d="M5 8h6" />
+        </svg>
+      );
+    case 'lock':
+      return (
+        <svg {...common} data-scan-icon="lock">
+          <path d="M3.5 7.5h9v6h-9z M5.5 7.5v-2a2.5 2.5 0 0 1 5 0v2" />
         </svg>
       );
     case 'released':

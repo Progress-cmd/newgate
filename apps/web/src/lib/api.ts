@@ -17,7 +17,8 @@ export type Me = z.infer<typeof meSchema>;
 /** Contrats du drive (modules/drive/src/http/routes.ts). */
 const driveScanSchema = z.object({
   status: z.enum(['pending', 'clean', 'infected', 'unscannable']),
-  reason: z.enum(['encrypted', 'bomb', 'limits', 'too_large']).nullable(),
+  /** `protected` : chiffré par NewGate (D-114). */
+  reason: z.enum(['encrypted', 'bomb', 'limits', 'too_large', 'protected']).nullable(),
   signature: z.string().nullable(),
   released: z.boolean(),
   /** Le contenu a été déposé par cet utilisateur (D-90). */
@@ -135,6 +136,7 @@ const archiveJobSchema = z.object({
   state: z.enum(['queued', 'running', 'done', 'failed', 'cancelled']),
   /** Archive à extraire. */
   sourceId: z.string().nullable(),
+  sourceName: z.string().nullable(),
   /** Archive ou dossier à créer ; définitif une fois le travail fini. */
   name: z.string(),
   parentId: z.string(),
