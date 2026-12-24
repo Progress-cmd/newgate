@@ -1,4 +1,4 @@
-// admin drive scan-status | health (D-91, D-93) : état de l'analyse et santé de l'instance. Lu avec le rôle de
+// admin drive scan-status | drive usage | health (D-91, D-93) : état de l'analyse, usage et santé de l'instance. Lu avec le rôle de
 // sauvegarde (lecture seule, tous tenants), comme verify-storage. Aucune sortie ne cite un nom de fichier, un
 // contenu ou un message d'erreur : des identifiants, des nombres et des raisons de liste fermée seulement.
 import { createOutboxRelay, loadConfig } from '@newgate/platform';
@@ -71,6 +71,53 @@ export async function driveScanStatus(
     const waiting = await waitingScans(backup);
     if (waiting > 0) io.err(waitingLine(waiting));
     return waiting > 0 ? 1 : 0;
+  } finally {
+    await backup.end();
+  }
+}
+
+/**
+ * `drive usage` : aperçus et téléchargements émis par jour UTC, tous tenants (indicateur de la visionneuse, D-56). Les
+ * téléchargements ne sont pas comptés par format : la part de la visionneuse est donc un minimum.
+ */
+export async function driveUsage(
+  env: Record<string, string | undefined>,
+  io: Io,
+  days: number,
+): Promise<number> {
+  const c = loadConfig(z.object({ NEWGATE_PG_BACKUP_URL: pgUrl }), env);
+  const backup = new pg.Pool({ connectionString: c.NEWGATE_PG_BACKUP_URL, max: 1 });
+  try {
+    const { rows } = await backup.query<{
+      day: string;
+      previewsImage: number;
+      previewsPdf: number;
+      downloads: number;
+    }>(
+      `select day::text, sum(previews_image)::int as "previewsImage", sum(previews_pdf)::int as "previewsPdf",
+              sum(downloads)::int as downloads
+         from drive.daily_stats where day > (now() at time zone 'utc')::date - $1::int
+        group by day order by day`,
+      [days],
+    );
+    let [images, pdfs, downloads, viewerDays] = [0, 0, 0, 0];
+    for (const row of rows) {
+      io.out(JSON.stringify(row));
+      images += row.previewsImage;
+      pdfs += row.previewsPdf;
+      downloads += row.downloads;
+      if (row.previewsImage + row.previewsPdf > 0) viewerDays += 1;
+    }
+    const previews = images + pdfs;
+    const total = previews + downloads;
+    io.out(
+      total === 0
+        ? `${String(days)} jours : aucune consultation`
+        : `${String(days)} jours : ${String(previews)} aperçus (${String(images)} images, ${String(pdfs)} PDF) ` +
+            `sur ${String(viewerDays)} jours, ${String(downloads)} téléchargements tous formats ; ` +
+            `visionneuse : au moins ${String(Math.floor((100 * previews) / total))} % des consultations`,
+    );
+    return 0;
   } finally {
     await backup.end();
   }

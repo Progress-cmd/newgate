@@ -18,7 +18,7 @@ import {
 } from '@newgate/platform';
 import pg from 'pg';
 import { z } from 'zod';
-import { driveScanStatus } from './drive-health.ts';
+import { driveScanStatus, driveUsage } from './drive-health.ts';
 import { AdminError, UsageError } from './errors.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -27,6 +27,7 @@ const pgUrl = z.string().regex(/^postgres(ql)?:\/\/[^/]+\/[^/]+$/);
 
 export const DRIVE_USAGE = `drive scan-backfill ; publie l'analyse des contenus existants, tenant par tenant (D-93)
   drive scan-status [--check] ; nombres par statut, identifiants des infected et unscannable ; --check : code 1 si une analyse attend plus de 10 min
+  drive usage [--days <n>] ; aperçus et téléchargements par jour, tous tenants, 28 jours par défaut
   drive release --tenant <uuid> --blob <uuid> --reason <${RELEASE_REASONS.join('|')}> --confirm
   drive rescan --tenant <uuid> (--blob <uuid> | --status <${STATUSES.join('|')}>) ; tout nouveau verdict efface la libération : à refaire après un rescan`;
 
@@ -46,15 +47,22 @@ function parse(args: readonly string[]) {
         status: { type: 'string' },
         confirm: { type: 'boolean' },
         check: { type: 'boolean' },
+        days: { type: 'string' },
       },
       strict: true,
       allowPositionals: false,
     }).values;
   } catch {
     throw new UsageError(
-      'options attendues : --tenant, --blob, --reason, --status, --confirm, --check',
+      'options attendues : --tenant, --blob, --reason, --status, --confirm, --check, --days',
     );
   }
+}
+
+function usageDays(value = '28'): number {
+  const days = /^\d{1,3}$/.test(value) ? Number(value) : 0;
+  if (days < 1 || days > 366) throw new UsageError('--days attendu entre 1 et 366');
+  return days;
 }
 
 const releaseMessages = {
@@ -137,20 +145,27 @@ export async function runDriveScan(
     action !== 'release' &&
     action !== 'rescan' &&
     action !== 'scan-backfill' &&
-    action !== 'scan-status'
+    action !== 'scan-status' &&
+    action !== 'usage'
   ) {
-    throw new UsageError('drive scan-backfill|scan-status|release|rescan attendu');
+    throw new UsageError('drive scan-backfill|scan-status|usage|release|rescan attendu');
   }
   const o = parse(args);
-  if (action === 'scan-backfill' || action === 'scan-status') {
-    const allowed: readonly string[] = action === 'scan-status' ? ['check'] : [];
+  if (action === 'scan-backfill' || action === 'scan-status' || action === 'usage') {
+    const allowed: readonly string[] = {
+      'scan-status': ['check'],
+      usage: ['days'],
+      'scan-backfill': [],
+    }[action];
     const unexpected = Object.keys(o).filter((name) => !allowed.includes(name));
     if (unexpected.length > 0) throw new UsageError(`options inattendues pour drive ${action}`);
+    if (action === 'usage') return driveUsage(env, io, usageDays(o.days));
     return action === 'scan-backfill'
       ? scanBackfill(env, io)
       : driveScanStatus(env, io, o.check === true);
   }
   if (o.check !== undefined) throw new UsageError('--check n’existe que pour scan-status');
+  if (o.days !== undefined) throw new UsageError('--days n’existe que pour usage');
   if (o.tenant === undefined || !UUID.test(o.tenant))
     throw new UsageError('--tenant <uuid> attendu');
   const tenant = parseTenantId(o.tenant);
