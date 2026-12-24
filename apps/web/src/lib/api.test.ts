@@ -193,7 +193,12 @@ describe('api client', () => {
         'n2',
       ]);
     const fetch = answer('/api/v1/drive/archives/t.abc');
-    expect((await ask(fetch)).url).toBe('/api/v1/drive/archives/t.abc');
+    // L'archive note l'heure sans fuseau : celui de la personne part avec la demande.
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+      timeZone: 'America/New_York',
+    } as Intl.ResolvedDateTimeFormatOptions);
+    expect((await ask(fetch)).url).toBe('/api/v1/drive/archives/t.abc?timeZone=America%2FNew_York');
+    vi.restoreAllMocks();
     const [url, init] = fetch.mock.calls[0] ?? [];
     expect([url, init?.method, init?.body]).toEqual([
       '/api/v1/drive/archives',

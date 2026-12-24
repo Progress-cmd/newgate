@@ -874,6 +874,8 @@ export function registerDriveRoutes(
         summary: 'Télécharger une archive ZIP par ticket (sans jeton), en entier',
         security: [],
         params: z.object({ ticket: z.string().max(128) }),
+        // Fuseau des dates dans l'archive ; inconnu du serveur, il est ignoré.
+        querystring: z.object({ timeZone: z.string().max(64).optional() }),
       },
     },
     async (request, reply) => {
@@ -886,6 +888,7 @@ export function registerDriveRoutes(
       try {
         const res = await run(() =>
           drive.openArchive(request.params.ticket, {
+            ...(request.query.timeZone === undefined ? {} : { timeZone: request.query.timeZone }),
             admit: (userKey) => {
               const archive = acquireFrom(transfers, userKey, 'archive');
               release();

@@ -28,7 +28,7 @@ Demandé par Francis le 2026-12-24 : une longue liste, pour avancer sans l'atten
 
 - [x] 2.1 `drive` : requêtes récursives lentes après un gros envoi. Mesuré : seule celle des archives l'était, déjà corrigée ; un test garde les autres hors du piège
 - [x] 2.2 `drive` : `sweepExpiredLeases`, `retry` et `discard` étaient déjà corrigés, `emptyTrash` est mesuré linéaire. Fait : une requête de module s'arrête au bout de 5 minutes, et un serveur muet ne garde plus la connexion
-- [ ] 2.3 Dates des archives ZIP dans le fuseau de l'utilisateur : **seul**
+- [x] 2.3 Dates des archives ZIP dans le fuseau de l'utilisateur
 - [ ] 2.4 Commande `core admin` pour lire `daily_stats` (l'usage réel des aperçus) : **seul**
 - [ ] 2.5 Office : découverte de Collabora en échec (500 pendant 60 s), places de transfert partagées (429), liste des formats en double : **seul**
 - [ ] 2.6 Essais instables : `editor-page.test.tsx` sous charge, `module-mail:test` resté bloqué une fois dans `check` : **seul**

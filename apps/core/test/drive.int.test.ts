@@ -683,6 +683,14 @@ describe('drive routes: round trip', () => {
     expect(res.rawPayload.subarray(0, 4).toString('latin1')).toBe('PK\u0003\u0004');
     expect(res.rawPayload.includes('a.txt')).toBe(true);
     expect((await app.inject({ method: 'HEAD', url: issued.url })).statusCode).toBe(404);
+    // Heure du premier élément, au format MS-DOS : celle du fuseau demandé.
+    const hourIn = async (timeZone: string) => {
+      const zip = await app.inject({
+        url: `${issued.url}?timeZone=${encodeURIComponent(timeZone)}`,
+      });
+      return zip.rawPayload.readUInt16LE(10) >> 11;
+    };
+    expect(((await hourIn('Asia/Tokyo')) - (await hourIn('Mars/Olympus')) + 24) % 24).toBe(9);
     const missing = await app.inject({ url: `/api/v1/drive/archives/${A}.${'A'.repeat(43)}` });
     expect([missing.statusCode, missing.headers['x-content-type-options']]).toEqual([
       404,

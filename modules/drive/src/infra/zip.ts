@@ -20,13 +20,31 @@ export class ZipSizeMismatchError extends Error {
 }
 
 /**
+ * Le format note l'heure d'une horloge, sans fuseau, et client-zip y met celle du serveur. Rend une date dont l'heure
+ * locale est celle de ce fuseau ; heure universelle s'il est absent ou inconnu ici.
+ */
+function wallClock(timeZone: string | undefined): (instant: Date) => Date {
+  const options = { dateStyle: 'short', timeStyle: 'medium' } as const;
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat('sv-SE', { ...options, timeZone: timeZone ?? 'UTC' });
+  } catch {
+    format = new Intl.DateTimeFormat('sv-SE', { ...options, timeZone: 'UTC' });
+  }
+  // Suédois : « 2026-07-14 22:00:00 ». Sans « Z », lu comme une heure locale.
+  return (instant) => new Date(format.format(instant).replace(' ', 'T'));
+}
+
+/**
  * L'archive de ces éléments, lus un par un au rythme du lecteur. Toute erreur (source, taille) fait échouer le
  * flux : une archive incomplète ne se termine jamais normalement. `inputs` reçoit le signal du départ du lecteur : à
- * lui de s'arrêter s'il travaille longtemps sans rien produire.
+ * lui de s'arrêter s'il travaille longtemps sans rien produire. `timeZone` : fuseau des dates (nom IANA).
  */
 export function zipStream(
   inputs: (left: AbortSignal) => AsyncIterable<ZipInput>,
+  timeZone?: string,
 ): ReadableStream<Uint8Array> {
+  const clock = wallClock(timeZone);
   const left = new AbortController();
   let current: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
@@ -57,9 +75,10 @@ export function zipStream(
         await body?.cancel();
         return;
       }
+      const lastModified = clock(modifiedAt);
       yield body === undefined
-        ? { name: path, lastModified: modifiedAt }
-        : { name: path, lastModified: modifiedAt, input: exact(body, size), size };
+        ? { name: path, lastModified }
+        : { name: path, lastModified, input: exact(body, size), size };
     }
   }
 
