@@ -87,12 +87,21 @@ describe('proof guard', () => {
     expect(discovery.reads).toBe(1);
   });
 
+  it('accepts requests again soon after a failed reading: the editor was only restarting', async () => {
+    const discovery = fakeDiscovery(null);
+    const guard = createProofGuard({ discovery });
+    expect(await guard.accepts(request(first.privateKey))).toBe(false);
+    discovery.published = keysOf(first);
+    vi.advanceTimersByTime(5_000);
+    expect(await guard.accepts(request(first.privateKey))).toBe(true);
+  });
+
   it.each([
-    ['readable', keysOf(first)],
-    ['unreadable', null],
+    ['a readable', keysOf(first), 60_000],
+    ['an unreadable', null, 5_000],
   ])(
-    'reads a %s discovery once a minute, whatever the number of false proofs',
-    async (_n, keys) => {
+    'reads %s discovery once per delay, whatever the number of false proofs',
+    async (_n, keys, delay) => {
       const onUnreadable = vi.fn();
       const discovery = fakeDiscovery(keys);
       const guard = createProofGuard({ discovery, onUnreadable });
@@ -101,7 +110,7 @@ describe('proof guard', () => {
       }
       expect(discovery.reads).toBe(1);
       expect(onUnreadable).toHaveBeenCalledTimes(keys === null ? 1 : 0);
-      vi.advanceTimersByTime(59_000);
+      vi.advanceTimersByTime(delay - 1_000);
       await guard.accepts(request(second.privateKey));
       expect(discovery.reads).toBe(1);
       vi.advanceTimersByTime(1_000);

@@ -30,7 +30,7 @@ Demandé par Francis le 2026-12-24 : une longue liste, pour avancer sans l'atten
 - [x] 2.2 `drive` : `sweepExpiredLeases`, `retry` et `discard` étaient déjà corrigés, `emptyTrash` est mesuré linéaire. Fait : une requête de module s'arrête au bout de 5 minutes, et un serveur muet ne garde plus la connexion
 - [x] 2.3 Dates des archives ZIP dans le fuseau de l'utilisateur
 - [x] 2.4 Commande `admin drive usage` : lit `daily_stats` (l'usage réel des aperçus)
-- [ ] 2.5 Office : découverte de Collabora en échec (500 pendant 60 s), places de transfert partagées (429), liste des formats en double : **seul**
+- [x] 2.5 Office : après une découverte en échec, nouvel essai au bout de 5 s et non 60 ; places de transfert propres à l'éditeur ; un test garde égales les deux listes de formats
 - [ ] 2.6 Essais instables : `editor-page.test.tsx` sous charge, `module-mail:test` resté bloqué une fois dans `check` : **seul**
 - [ ] 2.7 Essais manquants : fichier infecté puis libéré ; cellule ouverte, coupure, retour du réseau ; vidage après restauration : **seul**
 - [ ] 2.8 Purge de la boîte `noreply@`, que personne ne lit : **décision** courte (que garder, combien de temps)

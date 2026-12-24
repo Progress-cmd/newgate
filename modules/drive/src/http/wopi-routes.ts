@@ -157,7 +157,7 @@ export function registerWopiRoutes(
 
   async function getFile(request: FastifyRequest, reply: FastifyReply) {
     const s = sessionOf(request);
-    const release = acquireTransfer(transfers, `${s.tenantId}:${s.userId}`);
+    const release = acquireTransfer(transfers, `${s.tenantId}:${s.userId}`, 'editor');
     reply.raw.once('close', release);
     if (reply.raw.destroyed) release();
     try {
@@ -258,7 +258,7 @@ export function registerWopiRoutes(
     if (length === undefined) throw refuse(411, 'length-required', 'Longueur exigée');
     const size = Number(length);
     if (size > MAX_EDITABLE_BYTES) throw refuse(413, 'file-too-large', 'Fichier trop gros');
-    const release = acquireTransfer(transfers, `${s.tenantId}:${s.userId}`);
+    const release = acquireTransfer(transfers, `${s.tenantId}:${s.userId}`, 'editor');
     const received = receive(request, reply);
     try {
       return await run(s, async () => {

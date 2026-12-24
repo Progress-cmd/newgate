@@ -41,6 +41,21 @@ describe('transfer gate', () => {
   });
 });
 
+describe('editor transfers', () => {
+  it('are not refused because the same user is uploading, and have their own limit', () => {
+    const gate = createTransferGate({ global: 5, perUser: 2 });
+    gate.acquire('alice');
+    gate.acquire('alice');
+    expect(gate.acquire('alice')).toBe('user-busy');
+    expect(typeof gate.acquire('alice', 'editor')).toBe('function');
+    expect(typeof gate.acquire('alice', 'editor')).toBe('function');
+    expect(gate.acquire('alice', 'editor')).toBe('user-busy');
+    // Dans le total de l'instance, comme les autres.
+    gate.acquire('bob');
+    expect(gate.acquire('carol', 'editor')).toBe('busy');
+  });
+});
+
 describe('archive transfers', () => {
   it('admit one archive at a time per user, apart from their other transfers', () => {
     const gate = createTransferGate({ global: 3, perUser: 8 });

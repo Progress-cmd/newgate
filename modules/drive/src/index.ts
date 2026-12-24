@@ -54,7 +54,7 @@ export {
   type ReleaseReason,
   type RescanTarget,
 } from './application/scan-admin.ts';
-export { type EditableFormats, MAX_EDITABLE_BYTES } from './domain/office.ts';
+export { EDITABLE_FORMATS, type EditableFormats, MAX_EDITABLE_BYTES } from './domain/office.ts';
 export { type DocumentKind } from './office/templates.ts';
 export {
   createOfficeDiscovery,
