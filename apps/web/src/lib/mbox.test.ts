@@ -43,6 +43,40 @@ describe('readMbox', () => {
     expect(await all(file(body))).toHaveLength(1);
   });
 
+  it('splits without a blank line when headers follow, whatever the chunks', async () => {
+    const joined = `${FROM}\nSubject: un\n\nBonjour\n${FROM}\nSubject: deux\n\nSalut\n${FROM}\npas un en-tête\n`;
+    for (const chunk of [1, 3, 64, 1e9]) {
+      const entries = await all(file(joined, chunk));
+      expect(entries.map((e) => text(e.raw))).toEqual([
+        'Subject: un\r\n\r\nBonjour\r\n',
+        `Subject: deux\r\n\r\nSalut\r\n${FROM}\r\npas un en-tête\r\n`,
+      ]);
+      expect(entries.at(-1)?.end).toBe(new TextEncoder().encode(joined).length);
+    }
+  });
+
+  it('reads hostile envelopes and dates quickly', async () => {
+    const start = performance.now();
+    expect(parseMailDate('jan 1 '.repeat(42_000))).toBeNull();
+    const line = `From x ${'1:11 '.repeat(12_000)}\n`;
+    await all(file(`${FROM}\n\n${`\n${line}`.repeat(5)}`));
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it('refuses a date the time zone moves out of range', () => {
+    expect(parseMailDate('Thu, 31 Dec 2099 23:30:00 -0500')).toBeNull();
+  });
+
+  it('believes the marks of Thunderbird only without Gmail labels, and reads quoted labels', async () => {
+    const [entry] = await all(
+      file(`${FROM}\nX-Gmail-Labels: Inbox,\n "A, B"\nX-Mozilla-Status: 0009\n\na\n`),
+    );
+    expect(entry && describeMessage(entry)).toMatchObject({
+      labels: ['Inbox', 'A, B'],
+      mozilla: null,
+    });
+  });
+
   it('keeps a message cut short at the end of the file, and ignores what comes before the first', async () => {
     const entries = await all(file(`bruit\n${FROM}\nSubject: coup`));
     expect(entries.map((e) => text(e.raw))).toEqual(['Subject: coup']);

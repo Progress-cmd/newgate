@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api.ts';
 import { fakeMail } from './fake-mail.ts';
 import type { Destination } from './import-plan.ts';
-import { cancelImport, type RunOptions, type RunProgress, runImport } from './import-run.ts';
+import { closeImport, type RunOptions, type RunProgress, runImport } from './import-run.ts';
 import { type FixtureMessage, mboxFile } from './mbox-fixture.ts';
 
 const slept = () => vi.fn(() => Promise.resolve());
@@ -33,6 +33,7 @@ async function start(
     });
   return { mail, progress, sleep, run };
 }
+const INBOX_LABEL = { labels: 'Inbox' };
 const INBOX = { 'role:inbox': { box: 'inbox' } };
 const many = (count: number) =>
   Array.from({ length: count }, (): FixtureMessage => ({ labels: 'Inbox' }));
@@ -53,9 +54,10 @@ describe('runImport', () => {
         'role:drafts': { box: 'drafts' },
       },
     );
-    const { view, tooLarge } = await run();
+    const { view, aside, twins } = await run();
+    expect(twins).toBe(0);
     expect(view).toMatchObject({ state: 'done', imported: 3 });
-    expect(tooLarge.count).toBe(0);
+    expect(aside.tooLarge.count).toBe(0);
     const idOf = (name: string) => mail.boxes.find((box) => box.name === name)?.id;
     expect(mail.boxes.find(({ name }) => name === 'Globex')?.parentId).toBe(idOf('Clients'));
     expect(mail.api.createMailbox).toHaveBeenCalledTimes(3);
@@ -79,7 +81,7 @@ describe('runImport', () => {
   it('cuts batches at 200 messages, and names those too large', async () => {
     const big = { labels: 'Inbox', subject: 'Énorme', body: 'x'.repeat(9000) };
     const { mail, run } = await start([...many(201), big], INBOX, { maxBytes: 5000 });
-    expect((await run()).tooLarge).toEqual({ count: 1, subjects: ['Énorme'] });
+    expect((await run()).aside.tooLarge).toEqual({ count: 1, subjects: ['Énorme'] });
     expect(mail.api.importMessages).toHaveBeenCalledTimes(2);
     expect(mail.received).toHaveLength(201);
   });
@@ -98,10 +100,13 @@ describe('runImport', () => {
   });
 
   it('gives up on a server that keeps failing', async () => {
-    const { mail, run } = await start(many(1), INBOX);
+    const { mail, run, sleep } = await start(many(1), INBOX);
     mail.api.importMessages.mockRejectedValue(new ApiError(500, 'about:blank'));
     await expect(run()).rejects.toMatchObject({ status: 500 });
-    expect(mail.api.importMessages).toHaveBeenCalledTimes(5);
+    expect(mail.api.importMessages).toHaveBeenCalledTimes(8);
+    expect(sleep.mock.calls.map(([ms]: unknown[]) => ms)).toEqual(
+      [5, 10, 20, 40, 60, 60, 60].map((s) => s * 1000),
+    );
   });
 
   it.each([
@@ -124,9 +129,57 @@ describe('runImport', () => {
       if (batch.size > 3000) throw new ApiError(413, '/problems/message-too-large');
       return receive?.(id, batch);
     });
-    const { view, tooLarge } = await run();
+    const { view, aside } = await run();
     expect(view.imported).toBe(2);
-    expect(tooLarge.subjects).toEqual(['Lourd']);
+    expect(aside.tooLarge.subjects).toEqual(['Lourd']);
+  });
+
+  it('goes on past a message the connection never lets through, and one the server cannot read', async () => {
+    const { mail, run } = await start(
+      [...many(1), { ...INBOX_LABEL, subject: 'Lent' }, { ...INBOX_LABEL, subject: 'Illisible' }],
+      INBOX,
+    );
+    const receive = mail.api.importMessages.getMockImplementation();
+    mail.api.importMessages.mockImplementation(async (id, batch) => {
+      const text = new TextDecoder().decode(await batch.arrayBuffer());
+      if (text.includes('Lent')) throw new ApiError(408, '/problems/upload-too-slow');
+      if (text.includes('Illisible')) throw new ApiError(400, '/problems/invalid-batch');
+      return receive?.(id, batch);
+    });
+    const { view, aside } = await run();
+    expect(view.imported).toBe(1);
+    expect(aside.tooSlow).toEqual({ count: 1, subjects: ['Lent'] });
+    expect(aside.unreadable).toEqual({ count: 1, subjects: ['Illisible'] });
+  });
+
+  it('waits as long as a relay is down', async () => {
+    const { mail, run } = await start(many(1), INBOX);
+    for (let i = 0; i < 30; i++) {
+      mail.api.importMessages.mockRejectedValueOnce(new ApiError(502, 'about:blank'));
+    }
+    expect((await run()).view.imported).toBe(1);
+  });
+
+  it('files under a standard folder whatever its language, and accents written either way', async () => {
+    const mail = fakeMail(0);
+    const inbox = mail.boxes.find(({ role }) => role === 'inbox');
+    if (inbox !== undefined) inbox.name = 'Boîte de réception';
+    const { run } = await start(
+      [{ labels: 'Inbox/Foo' }],
+      { 'label:Inbox/Foo': { create: ['Inbox', 'Foo'] } },
+      {},
+      mail,
+    );
+    await run();
+    expect(mail.boxes.find(({ name }) => name === 'Foo')?.parentId).toBe('inbox');
+  });
+
+  it('counts copies the server keeps once', async () => {
+    const { mail, run } = await start(many(2), INBOX);
+    mail.api.finishImport.mockResolvedValueOnce({
+      ...{ id: 'i1', state: 'done', createdAt: '', imported: 1, existing: 0, refused: 0, kept: 0 },
+    });
+    expect((await run()).twins).toBe(1);
   });
 
   it('makes again a folder deleted meanwhile, but stops for one the person had chosen', async () => {
@@ -182,20 +235,24 @@ describe('runImport', () => {
   });
 });
 
-describe('cancelImport', () => {
+describe('closeImport', () => {
   const { signal } = new AbortController();
   it('asks again until everything is taken back, a busy server included', async () => {
     const { api } = fakeMail(0);
     await api.startImport();
     api.cancelImport.mockRejectedValueOnce(new ApiError(429, '/problems/rate-limited', 7));
     const sleep = slept();
-    expect((await cancelImport(api, 'i1', signal, sleep)).state).toBe('cancelled');
+    expect((await closeImport(() => api.cancelImport('i1'), signal, sleep)).state).toBe(
+      'cancelled',
+    );
     expect(api.cancelImport).toHaveBeenCalledTimes(3);
     expect(sleep).toHaveBeenCalledWith(7000, signal);
   });
 
   it('reports a refusal at once', async () => {
     const { api } = fakeMail(0);
-    await expect(cancelImport(api, 'x', signal, slept())).rejects.toMatchObject({ status: 404 });
+    await expect(closeImport(() => api.cancelImport('x'), signal, slept())).rejects.toMatchObject({
+      status: 404,
+    });
   });
 });

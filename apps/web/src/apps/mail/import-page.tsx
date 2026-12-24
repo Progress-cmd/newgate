@@ -1,9 +1,19 @@
 // « Importer des messages » (D-106) : choisir un fichier .mbox, ranger ses libellés, envoyer, puis le bilan.
 import { Alert, Button, Icon, Progress, useAnnounce } from '@newgate/ui';
 import { useBlocker } from '@tanstack/react-router';
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import {
+  Fragment,
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
-import { ApiError, type ImportView } from '../../lib/api.ts';
+import { ApiError, type ImportView, type Mailbox } from '../../lib/api.ts';
 import type { AuthUser } from '../../lib/auth.ts';
 import { formatDate } from '../../lib/format.ts';
 import { problemMessage } from '../../lib/problems.ts';
@@ -22,13 +32,15 @@ import {
   type Source,
   TooManyLabelsError,
 } from './import-plan.ts';
-import { cancelImport, runImport, type RunProgress, type RunReport } from './import-run.ts';
+import { closeImport, runImport, type RunProgress, type RunReport } from './import-run.ts';
 import { MailLayout } from './mail-layout.tsx';
 import { mailboxName, useImports, useMailboxes, useRefreshMail } from './queries.ts';
 import { focusIsLost, Loading, PageHeading } from './screen.tsx';
 
 /** Plus gros message accepté par le serveur ; l'offre peut être plus stricte, il le dit alors. */
 const MAX_MESSAGE_BYTES = 49_000_000;
+
+const ASIDE = ['tooLarge', 'tooSlow', 'unreadable'] as const;
 
 type Stage =
   | { kind: 'choose' }
@@ -81,7 +93,7 @@ export function ImportContent({ user }: { user: AuthUser }) {
 
   // Chaque étape remplace la précédente : son titre reprend le focus.
   useEffect(() => {
-    if (kind !== 'choose' && focusIsLost()) step.current?.focus();
+    if (focusIsLost()) (kind === 'choose' ? picker : step).current?.focus();
   }, [kind]);
   // Page quittée : tout s'arrête, et l'import reste à continuer.
   useEffect(
@@ -101,8 +113,9 @@ export function ImportContent({ user }: { user: AuthUser }) {
     };
   }, [running]);
   useBlocker({
-    shouldBlockFn: async () => {
-      if (!running) return false;
+    shouldBlockFn: async ({ next }) => {
+      // Le lien de cette page ne fait rien quitter.
+      if (!running || next.pathname === '/mail/import') return false;
       const leave = await new Promise<boolean>((answer) => {
         setLeaving(() => answer);
       });
@@ -112,17 +125,38 @@ export function ImportContent({ user }: { user: AuthUser }) {
     enableBeforeUnload: false,
   });
 
+  const known = useMemo(() => boxes.data ?? [], [boxes.data]);
+  const options = useMemo(
+    () =>
+      folderTree(known, (box) => mailboxName(t, box)).map(({ box, path }) => (
+        <option key={box.id} value={box.id}>
+          {path.join(' / ')}
+        </option>
+      )),
+    [known, t],
+  );
+  const choose = useCallback((key: string, destination: Destination | null) => {
+    setPlan((before) => {
+      const next = new Map(before);
+      if (destination === null) next.delete(key);
+      else next.set(key, destination);
+      return next;
+    });
+  }, []);
+
   const message = (caught: unknown) =>
     caught === 'empty'
       ? t('mail.import.noMessages')
-      : caught instanceof TooManyLabelsError
-        ? t('mail.import.tooManyLabels', { count: MAX_SOURCES })
-        : caught instanceof ApiError
-          ? caught.type === '/problems/not-found'
-            ? t('mail.import.folderGone')
-            : problemMessage(t, caught)
-          : // Le navigateur ne lit plus le fichier : déplacé, modifié ou débranché.
-            t('mail.import.unreadable');
+      : typeof caught === 'number'
+        ? t('mail.import.allTooLarge', { count: caught })
+        : caught instanceof TooManyLabelsError
+          ? t('mail.import.tooManyLabels', { count: MAX_SOURCES })
+          : caught instanceof ApiError
+            ? caught.type === '/problems/not-found'
+              ? t('mail.import.folderGone')
+              : problemMessage(t, caught)
+            : // Le navigateur ne lit plus le fichier : déplacé, modifié ou débranché.
+              t('mail.import.unreadable');
 
   const begin = () => {
     work.current?.abort();
@@ -152,9 +186,10 @@ export function ImportContent({ user }: { user: AuthUser }) {
           setStage({ kind: 'reading', file, part });
         },
       });
+      if (signal.aborted) return;
       if (scan.messages === 0) {
         setStage({ kind: 'choose' });
-        setError('empty');
+        setError(scan.tooLarge > 0 ? scan.tooLarge : 'empty');
         return;
       }
       setPlan(firstPlan(scan, boxes.data ?? []));
@@ -183,8 +218,10 @@ export function ImportContent({ user }: { user: AuthUser }) {
           if (!signal.aborted) setStage({ kind: 'running', file, scan, progress });
         },
       });
-      setStage({ kind: 'report', report });
-      announce(t('mail.import.finished'));
+      if (!signal.aborted) {
+        setStage({ kind: 'report', report });
+        announce(t('mail.import.finished'));
+      }
     } catch (caught) {
       if (!signal.aborted) {
         setStage({ kind: 'plan', file, scan });
@@ -201,8 +238,10 @@ export function ImportContent({ user }: { user: AuthUser }) {
     // Quitter la page n'interrompt pas la demande en cours, seulement les suivantes.
     const signal = begin();
     try {
-      if (how === 'finish') await api.finishImport(view.id);
-      else await cancelImport(api, view.id, signal);
+      await closeImport(
+        () => (how === 'finish' ? api.finishImport(view.id) : api.cancelImport(view.id)),
+        signal,
+      );
       announce(t(`mail.import.${how === 'finish' ? 'finished' : 'cancelled'}`));
       if (kind === 'report') setStage({ kind: 'choose' });
     } catch (caught) {
@@ -275,6 +314,17 @@ export function ImportContent({ user }: { user: AuthUser }) {
             {title(t('mail.import.found', { count: stage.scan.messages }))}
             <p className="text-muted [overflow-wrap:anywhere]">{stage.file.name}</p>
             <p>{t('mail.import.planHelp')}</p>
+            {open !== undefined && <Alert tone="info">{t('mail.import.resumePlan')}</Alert>}
+            {stage.scan.ignored.length > 0 && (
+              <p className="text-sm text-muted [overflow-wrap:anywhere]">
+                {t('mail.import.ignored', { labels: stage.scan.ignored.join(', ') })}
+              </p>
+            )}
+            {stage.scan.deleted > 0 && (
+              <p className="text-sm text-muted">
+                {t('mail.import.deleted', { count: stage.scan.deleted })}
+              </p>
+            )}
             {stage.scan.tooLarge > 0 && (
               <Alert tone="info">
                 {t('mail.import.tooLargeFound', { count: stage.scan.tooLarge })}
@@ -286,22 +336,21 @@ export function ImportContent({ user }: { user: AuthUser }) {
                   key={source.key}
                   source={source}
                   chosen={plan.get(source.key)}
-                  onChoose={(destination) => {
-                    setPlan((before) => {
-                      const next = new Map(before);
-                      if (destination === null) next.delete(source.key);
-                      else next.set(source.key, destination);
-                      return next;
-                    });
-                  }}
+                  boxes={known}
+                  options={options}
+                  onChoose={choose}
                 />
               ))}
             </ul>
+            {plan.size === 0 && <p>{t('mail.import.nothingChosen')}</p>}
             <div className="flex flex-wrap gap-2">
-              <Button disabled={plan.size === 0} onClick={() => void send(stage.file, stage.scan)}>
+              <Button
+                disabled={plan.size === 0 || closing !== null}
+                onClick={() => void send(stage.file, stage.scan)}
+              >
                 {t(open === undefined ? 'mail.import.start' : 'mail.import.continue')}
               </Button>
-              <Button variant="secondary" onClick={restart}>
+              <Button variant="secondary" disabled={closing !== null} onClick={restart}>
                 {t('mail.import.otherFile')}
               </Button>
             </div>
@@ -347,18 +396,23 @@ export function ImportContent({ user }: { user: AuthUser }) {
             {title(t('mail.import.finished'))}
             <Counts view={stage.report.view} />
             {stage.report.view.existing > 0 && <p>{t('mail.import.existingHelp')}</p>}
-            {stage.report.tooLarge.count > 0 && (
-              <>
-                <p>{t('mail.import.tooLarge', { count: stage.report.tooLarge.count })}</p>
+            {stage.report.twins > 0 && (
+              <p>{t('mail.import.twins', { count: stage.report.twins })}</p>
+            )}
+            {ASIDE.filter((reason) => stage.report.aside[reason].count > 0).map((reason) => (
+              <Fragment key={reason}>
+                <p>
+                  {t(`mail.import.aside.${reason}`, { count: stage.report.aside[reason].count })}
+                </p>
                 <ul className="list-disc ps-6">
-                  {stage.report.tooLarge.subjects.map((subject, i) => (
+                  {stage.report.aside[reason].subjects.map((subject, i) => (
                     <li key={i} className="[overflow-wrap:anywhere]">
                       <bdi>{subject === '' ? t('mail.import.noSubject') : subject}</bdi>
                     </li>
                   ))}
                 </ul>
-              </>
-            )}
+              </Fragment>
+            ))}
             <Button className="self-start" onClick={restart}>
               {t('mail.import.another')}
             </Button>
@@ -473,18 +527,22 @@ function Counts({ view }: { view: ImportView }): ReactNode {
   );
 }
 
-/** Un libellé du fichier : importé ou non, et où. */
-function SourceRow({
+/** Un libellé du fichier : importé ou non, et où. Mémorisé : il peut y en avoir 250, sur autant de dossiers. */
+const SourceRow = memo(function SourceRow({
   source,
   chosen,
+  boxes,
+  options,
   onChoose,
 }: {
   source: Source;
   chosen: Destination | undefined;
-  onChoose: (destination: Destination | null) => void;
+  boxes: readonly Mailbox[];
+  /** Dossiers existants, à choisir. */
+  options: ReactNode;
+  onChoose: (key: string, destination: Destination | null) => void;
 }) {
   const { t } = useTranslation();
-  const boxes = useMailboxes().data ?? [];
   const [boxId, selectId] = [useId(), useId()];
   const name = source.label === '' ? t('mail.import.noLabel') : source.label;
   const suggestion = proposed(source, boxes);
@@ -506,7 +564,7 @@ function SourceRow({
             className="size-5 shrink-0 accent-accent"
             checked={chosen !== undefined}
             onChange={(e) => {
-              onChoose(e.target.checked ? suggestion : null);
+              onChoose(source.key, e.target.checked ? suggestion : null);
             }}
           />
           <span className="min-w-0 [overflow-wrap:anywhere]">
@@ -526,6 +584,7 @@ function SourceRow({
               onChange={(e) => {
                 const { value } = e.target;
                 onChoose(
+                  source.key,
                   value === '' ? { create: create ?? pathOf(source.label) } : { box: value },
                 );
               }}
@@ -542,11 +601,7 @@ function SourceRow({
                   })}
                 </option>
               )}
-              {folderTree(boxes, (box) => mailboxName(t, box)).map(({ box, path }) => (
-                <option key={box.id} value={box.id}>
-                  {path.join(' / ')}
-                </option>
-              ))}
+              {options}
             </select>
           </div>
         )}
@@ -554,4 +609,4 @@ function SourceRow({
       {purged && <p className="text-sm">{t('mail.import.purged')}</p>}
     </li>
   );
-}
+});

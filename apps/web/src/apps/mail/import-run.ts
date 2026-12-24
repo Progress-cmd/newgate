@@ -2,18 +2,22 @@
 // ce qu'il a déjà rangé.
 import { type ApiClient, ApiError, type ImportView, type Mailbox } from '../../lib/api.ts';
 import { describeMessage, readMbox } from '../../lib/mbox.ts';
-import { type Destination, type Plan, sourcesOf, stateOf } from './import-plan.ts';
+import { childOf, type Destination, type Plan, sourcesOf, stateOf } from './import-plan.ts';
 
 /** Messages par lot au plus (limite du serveur), et taille visée : assez petit pour une connexion lente. */
 const BATCH_MESSAGES = 200;
 const BATCH_BYTES = 4 * 2 ** 20;
 /** Essais d'une demande que le serveur rate sans dire quand revenir. */
-const MAX_FAILURES = 5;
+const MAX_FAILURES = 8;
+const RETRY_S = 5;
+const MAX_RETRY_S = 60;
 /** Coupures de suite avant de réduire un lot : un serveur qui refuse un envoi trop lent coupe la connexion. */
 const MAX_CUTS = 3;
+/** Essais d'un message seul que la connexion n'arrive pas à passer. */
+const MAX_SLOW = 3;
 /** Dossiers d'un même message au plus (limite du serveur). */
 const MAX_FOLDERS = 100;
-/** Messages trop gros nommés dans le bilan. */
+/** Messages laissés de côté nommés dans le bilan, par raison. */
 const NAMED = 50;
 
 type ImportApi = Pick<
@@ -30,9 +34,14 @@ export interface RunProgress {
   waiting: 'network' | 'server' | null;
 }
 
+/** Pourquoi un message n'est pas parti : trop gros, connexion trop lente pour lui, ou illisible. */
+export type AsideReason = 'tooLarge' | 'tooSlow' | 'unreadable';
+
 export interface RunReport {
   view: ImportView;
-  tooLarge: { count: number; subjects: string[] };
+  aside: Record<AsideReason, { count: number; subjects: string[] }>;
+  /** Copies identiques d'un même message, que le serveur ne compte qu'une fois. */
+  twins: number;
 }
 
 export interface RunOptions {
@@ -49,6 +58,10 @@ export interface RunOptions {
   whenResumed: () => Promise<void>;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
+
+/** Attente quand le serveur n'en donne pas : de plus en plus longue s'il échoue de suite. */
+const pauseAfter = (failures: number) =>
+  Math.min(MAX_RETRY_S, RETRY_S * 2 ** Math.max(0, failures - 1));
 
 const sleepFor = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
@@ -69,8 +82,6 @@ export async function ensureFolders(
   destinations: Iterable<Destination>,
 ): Promise<(destination: Destination) => string> {
   let boxes: Mailbox[] = await api.listMailboxes();
-  const childOf = (parent: string | null, name: string) =>
-    boxes.find((box) => box.parentId === parent && box.name.toLowerCase() === name.toLowerCase());
   const ids = new Map<string, string>();
   for (const destination of destinations) {
     if ('box' in destination) {
@@ -81,7 +92,7 @@ export async function ensureFolders(
     }
     let parent: string | null = null;
     for (const name of destination.create) {
-      let box = childOf(parent, name);
+      let box = childOf(boxes, parent, name);
       if (box === undefined) {
         try {
           box = await api.createMailbox(name, parent ?? undefined);
@@ -92,7 +103,7 @@ export async function ensureFolders(
             throw error;
           }
           boxes = await api.listMailboxes();
-          box = childOf(parent, name);
+          box = childOf(boxes, parent, name);
           if (box === undefined) throw error;
         }
       }
@@ -158,14 +169,14 @@ export async function runImport(options: RunOptions): Promise<RunReport> {
       } catch (error) {
         if (!(error instanceof ApiError)) throw error;
         const offline = error.status === 0;
-        const busy = error.status === 429 || error.status === 503;
+        const busy = [429, 502, 503, 504].includes(error.status);
         if (!offline && !busy && error.status < 500) throw error;
         if (!offline && !busy && (failures += 1) >= MAX_FAILURES) throw error;
         cuts = offline ? cuts + 1 : 0;
         if (cuts >= maxCuts) throw error;
         waiting = offline ? 'network' : 'server';
         report();
-        await sleep((error.retryAfter ?? 5) * 1000, signal);
+        await sleep((error.retryAfter ?? pauseAfter(failures)) * 1000, signal);
       }
     }
   }
@@ -177,10 +188,14 @@ export async function runImport(options: RunOptions): Promise<RunReport> {
     boxes.filter(({ role }) => role === 'trash' || role === 'junk').map(({ id }) => id),
   );
   const drafts = boxes.find(({ role }) => role === 'drafts')?.id;
-  const tooLarge = { count: 0, subjects: [] as string[] };
-  const setAside = (subject: string) => {
-    tooLarge.count += 1;
-    if (tooLarge.subjects.length < NAMED) tooLarge.subjects.push(subject);
+  const aside: RunReport['aside'] = {
+    tooLarge: { count: 0, subjects: [] },
+    tooSlow: { count: 0, subjects: [] },
+    unreadable: { count: 0, subjects: [] },
+  };
+  const setAside = (reason: AsideReason, subject: string) => {
+    aside[reason].count += 1;
+    if (aside[reason].subjects.length < NAMED) aside[reason].subjects.push(subject);
   };
 
   const address = ({ raw, receivedAt, seen, flagged, answered, targets }: Item): Addressed => {
@@ -192,15 +207,12 @@ export async function runImport(options: RunOptions): Promise<RunReport> {
     return { raw, receivedAt, mailboxIds, seen, flagged, answered, draft };
   };
 
-  async function send(items: readonly Item[], refiled = false): Promise<void> {
+  async function send(items: readonly Item[], refiled = false, slow = 0): Promise<void> {
     const [first] = items;
     if (first === undefined) return;
     const alone = items.length === 1;
     try {
-      await insist(
-        () => api.importMessages(importId, encodeBatch(items.map(address))),
-        alone ? Infinity : MAX_CUTS,
-      );
+      await insist(() => api.importMessages(importId, encodeBatch(items.map(address))), MAX_CUTS);
       done += items.length;
       report();
     } catch (error) {
@@ -210,12 +222,17 @@ export async function runImport(options: RunOptions): Promise<RunReport> {
         idOf = await insist(() => ensureFolders(api, used));
         return send(items, true);
       }
-      if (error.status === 413 && alone) {
-        setAside(first.subject);
+      if (![0, 400, 408, 413].includes(error.status)) throw error;
+      // Connexion perdue : attendre son retour avant de juger que l'envoi était trop lent.
+      if (error.status === 0) await insist(() => api.listMailboxes());
+      if (alone) {
+        if (error.status === 413) setAside('tooLarge', first.subject);
+        else if (error.status === 400) setAside('unreadable', first.subject);
+        else if (slow + 1 >= MAX_SLOW) setAside('tooSlow', first.subject);
+        else return send(items, refiled, slow + 1);
         return;
       }
-      // Lot trop lourd pour l'offre ou pour la connexion : deux plus petits.
-      if (alone || ![0, 408, 413].includes(error.status)) throw error;
+      // Lot trop lourd pour l'offre ou la connexion, ou qui porte un message refusé : deux plus petits.
       const half = Math.ceil(items.length / 2);
       await send(items.slice(0, half), refiled);
       await send(items.slice(half), refiled);
@@ -236,14 +253,13 @@ export async function runImport(options: RunOptions): Promise<RunReport> {
   let size = 0;
   /** Fin du dernier message lu, en part du fichier. */
   let sent = 0;
-  for await (const entry of readMbox(file, { maxBytes: options.maxBytes })) {
-    signal.throwIfAborted();
+  for await (const entry of readMbox(file, { maxBytes: options.maxBytes, signal })) {
     const facts = describeMessage(entry);
     if (facts.mozilla?.expunged === true || entry.size === 0) continue;
     const targets = sourcesOf(facts, file.name).flatMap(({ key }) => plan.get(key) ?? []);
     if (targets.length === 0) continue;
     if (!entry.complete) {
-      setAside(facts.subject);
+      setAside('tooLarge', facts.subject);
       continue;
     }
     if (batch.length === BATCH_MESSAGES || (batch.length > 0 && size + entry.size > BATCH_BYTES)) {
@@ -266,26 +282,29 @@ export async function runImport(options: RunOptions): Promise<RunReport> {
   await flush(batch);
   part = 1;
   report();
-  return { view: await insist(() => api.finishImport(importId)), tooLarge };
+  const view = await insist(() => api.finishImport(importId));
+  // Après une reprise, les comptes du serveur portent aussi sur les envois d'avant.
+  const twins = options.resumed ? 0 : done - view.imported - view.existing - view.refused;
+  return { view, aside, twins: Math.max(0, twins) };
 }
 
-/** Annule un import : le serveur retire ses messages par étapes, et rend la main entre deux. */
-export async function cancelImport(
-  api: Pick<ApiClient, 'cancelImport'>,
-  importId: string,
+/** Clôt un import, ou l'annule : le serveur retire ses messages par étapes, et rend la main entre deux. */
+export async function closeImport(
+  ask: () => Promise<ImportView>,
   signal: AbortSignal,
   sleep = sleepFor,
 ): Promise<ImportView> {
   for (let failures = 0; ;) {
     signal.throwIfAborted();
     try {
-      const view = await api.cancelImport(importId);
+      const view = await ask();
       if (view.state !== 'cancelling') return view;
       failures = 0;
     } catch (error) {
+      // 429 et 503 : un lot envoyé juste avant se termine.
       const passing = error instanceof ApiError && [0, 429, 502, 503, 504].includes(error.status);
       if (!passing || (failures += 1) >= MAX_FAILURES) throw error;
-      await sleep((error.retryAfter ?? 5) * 1000, signal);
+      await sleep((error.retryAfter ?? RETRY_S) * 1000, signal);
     }
   }
 }

@@ -1170,8 +1170,6 @@
         "refused_other": "{{count}} refused"
       },
       "existingHelp": "A message “already here” is not copied a second time. If it comes from another folder of the old mailbox, it stays only in the first one.",
-      "tooLarge_one": "{{count}} message was too large and was not imported:",
-      "tooLarge_other": "{{count}} messages were too large and were not imported. The first ones:",
       "noSubject": "(no subject)",
       "another": "Import another file",
       "past": "Previous imports",
@@ -1190,15 +1188,32 @@
       "cancelAgain": "Resume the cancellation",
       "cancelTitle": "Cancel this import?",
       "cancelConfirm": "Remove the messages",
-      "cancelText_one": "The imported message will be removed from NewGate.",
-      "cancelText_other": "The {{count}} imported messages will be removed from NewGate.",
+      "cancelText_one": "The imported message will be removed from NewGate. The folders created stay.",
+      "cancelText_other": "The {{count}} imported messages will be removed from NewGate. The folders created stay.",
       "leaveTitle": "Leave during the import?",
       "leaveText": "The import will stop. You can continue it later with the same file.",
       "leave": "Leave",
       "noMessages": "No message in this file. Choose an .mbox file; a Google export must be extracted first.",
       "unreadable": "This file can no longer be read. Check that it is still in place, then choose it again.",
       "tooManyLabels": "This file contains more than {{count}} labels. Export your messages in several files.",
-      "folderGone": "A chosen folder no longer exists. Choose another one, then continue."
+      "folderGone": "A chosen folder no longer exists. Choose another one, then continue.",
+      "allTooLarge_one": "The only message in this file is over the accepted size. Nothing can be imported.",
+      "allTooLarge_other": "The {{count}} messages in this file are over the accepted size. Nothing can be imported.",
+      "deleted_one": "{{count}} message deleted in Thunderbird is still in the file: it will not be imported.",
+      "deleted_other": "{{count}} messages deleted in Thunderbird are still in the file: they will not be imported.",
+      "twins_one": "{{count}} copy identical to another message in the file was not kept.",
+      "twins_other": "{{count}} copies identical to other messages in the file were not kept.",
+      "ignored": "These labels describe a Gmail state or category and do not become folders: {{labels}}.",
+      "resumePlan": "An import is not finished. Messages already received keep their folder, even if you change the choices below. If this is not the same file, finish the previous import first, in the list further down.",
+      "nothingChosen": "Select at least one label to import.",
+      "aside": {
+        "tooSlow_one": "{{count}} message could not get through on this connection. Try again later with the same file:",
+        "tooSlow_other": "{{count}} messages could not get through on this connection. Try again later with the same file. The first ones:",
+        "unreadable_one": "{{count}} message could not be read by the server and was not imported:",
+        "unreadable_other": "{{count}} messages could not be read by the server and were not imported. The first ones:",
+        "tooLarge_one": "{{count}} message was too large and was not imported:",
+        "tooLarge_other": "{{count}} messages were too large and were not imported. The first ones:"
+      }
     }
   }
 }

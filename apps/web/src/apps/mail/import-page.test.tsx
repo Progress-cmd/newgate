@@ -171,7 +171,7 @@ describe('import', () => {
     const { user, mail } = open(running);
     await press(user, /^Annuler cet import/);
     const dialog = within(await screen.findByRole('dialog', { name: t.cancelTitle }));
-    expect(dialog.getByText('Les 2 messages importés seront retirés de NewGate.')).toBeTruthy();
+    expect(dialog.getByText(t.cancelText_other.replace('{{count}}', '2'))).toBeTruthy();
     await user.click(dialog.getByRole('button', { name: t.cancelConfirm }));
     expect(await screen.findByText(t.state.cancelled)).toBeTruthy();
     expect(mail.api.cancelImport).toHaveBeenCalledTimes(2);
@@ -190,7 +190,32 @@ describe('import', () => {
     await choose(user, [{ ...INBOX, subject: 'Vidéo' }]);
     await press(user, t.start);
     expect(await screen.findByText('Vidéo')).toBeTruthy();
-    expect(screen.getByText(t.tooLarge_one.replace('{{count}}', '1'))).toBeTruthy();
+    expect(screen.getByText(t.aside.tooLarge_one.replace('{{count}}', '1'))).toBeTruthy();
+  });
+
+  it('drops a reading that was cancelled, even when it ends well', async () => {
+    const { user } = open();
+    const picker = await screen.findByLabelText<HTMLInputElement>(t.file);
+    let end: () => void = () => undefined;
+    const slow = new File([''], 'archive.zip');
+    Object.assign(slow, {
+      stream: () =>
+        new ReadableStream({
+          start: (controller) => {
+            end = () => {
+              controller.close();
+            };
+          },
+        }),
+    });
+    await user.upload(picker, slow);
+    await press(user, fr.common.dialog.cancel);
+    await choose(user, [INBOX]);
+    await screen.findByRole('heading', { name: '1 message trouvé' });
+    end();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByRole('heading', { name: '1 message trouvé' })).toBeTruthy();
+    expect(screen.queryByText(t.noMessages)).toBeNull();
   });
 
   it('has the same keys in both languages', () => {

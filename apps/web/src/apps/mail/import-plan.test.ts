@@ -29,6 +29,8 @@ describe('scanFile', () => {
     );
     expect(seen(found)).toEqual(['inbox:2', 'sent:1', 'archive:1', 'Factures:1']);
     expect(found.messages).toBe(4);
+    expect(found.ignored).toContain('Non lus');
+    expect(found.ignored).toContain('Category promotions');
   });
 
   it('keeps a message of the trash or of junk out of its other folders', async () => {
@@ -51,9 +53,21 @@ describe('scanFile', () => {
       ]),
       4000,
     );
-    expect(seen(found)).toEqual(['sent:1']);
-    expect(found.tooLarge).toBe(1);
+    expect(seen(found)).toEqual(['sent:2']);
+    expect(found).toMatchObject({ messages: 1, tooLarge: 1, deleted: 1 });
     expect(seen(await scan(mboxFile('Voisins.mbox', [{}])))).toEqual(['Voisins:1']);
+  });
+
+  it('stops when asked, even in a file without any message', async () => {
+    const stop = new AbortController();
+    const reading = scanFile(new File(['x\n'.repeat(500_000)], 'archive.zip'), {
+      maxBytes: 100,
+      signal: stop.signal,
+      onProgress: () => {
+        stop.abort();
+      },
+    });
+    await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
   });
 
   it('refuses a file made of endless labels, and stops when asked', async () => {
@@ -74,6 +88,8 @@ describe('destinations', () => {
   it('cleans names into a path the server accepts', () => {
     expect(pathOf(' Projets / 2026\u202E\n/')).toEqual(['Projets', '2026']);
     expect(pathOf('/')).toEqual(['Import']);
+    // Mêmes règles que `mailboxName` de `modules/email/src/http/routes.ts`.
+    expect(pathOf('a\\b')).toEqual(['a-b']);
     expect(pathOf(Array(15).fill('a').join('/'))).toHaveLength(10);
     expect(pathOf('é'.repeat(5000))[0]).toHaveLength(100);
     expect(new TextEncoder().encode(pathOf('漢'.repeat(100))[0]).length).toBeLessThanOrEqual(255);
@@ -90,9 +106,18 @@ describe('destinations', () => {
     });
     expect(proposed(source('Sent', 'sent'), boxes)).toEqual({ box: 'sent' });
     expect(proposed(source('projets/2026'), boxes)).toEqual({ box: 'y' });
+    expect(proposed(source('Inbox/Clients'), boxes)).toEqual({ create: ['Inbox', 'Clients'] });
+    boxes.push({ id: 'c', role: null, name: 'Été', parentId: 'inbox', total: 0, unread: 0 });
+    expect(proposed(source('INBOX/E\u0301te\u0301'), boxes)).toEqual({ box: 'c' });
     expect(proposed(source('Projets/2027'), boxes)).toEqual({ create: ['Projets', '2027'] });
     const plan = firstPlan(
-      { messages: 2, tooLarge: 0, sources: [source('A'), source('Trash', 'trash')] },
+      {
+        messages: 2,
+        tooLarge: 0,
+        deleted: 0,
+        ignored: [],
+        sources: [source('A'), source('Trash', 'trash')],
+      },
       boxes,
     );
     expect([...plan.keys()]).toEqual(['A']);

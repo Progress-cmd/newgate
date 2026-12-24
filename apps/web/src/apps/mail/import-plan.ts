@@ -1,7 +1,6 @@
 // Où ranger les messages d'un fichier importé (D-106) : libellés de Gmail, dossiers de NewGate, état lu ou suivi.
 import type { Mailbox } from '../../lib/api.ts';
 import { describeMessage, MAX_HEADER_BYTES, type MessageFacts, readMbox } from '../../lib/mbox.ts';
-import { folderTree } from './folders.ts';
 
 type Role = NonNullable<Mailbox['role']>;
 
@@ -24,8 +23,12 @@ export interface Scan {
   sources: Source[];
   /** Messages à ranger, chacun compté une fois. */
   messages: number;
-  /** Messages plus gros que la limite. */
+  /** Messages plus gros que la limite ; comptés aussi dans leurs libellés, pas dans `messages`. */
   tooLarge: number;
+  /** Messages supprimés de Thunderbird, encore dans le fichier. */
+  deleted: number;
+  /** Libellés pris pour un état de Gmail, donc sans dossier. */
+  ignored: string[];
 }
 
 /** Dossier d'arrivée : un dossier existant, ou un chemin à créer. */
@@ -62,7 +65,7 @@ const STATES = [
   'archived',
   'archives',
 ];
-const isState = (label: string) => {
+export const isState = (label: string) => {
   const name = plain(label);
   return STATES.includes(name) || /^categor(y|ie)\b/.test(name);
 };
@@ -127,17 +130,28 @@ export async function scanFile(
   const sources = new Map<string, Source>();
   let messages = 0;
   let tooLarge = 0;
+  let deleted = 0;
+  const ignored = new Set<string>();
   // Les en-têtes suffisent ; la taille entière est comptée quand même.
-  for await (const entry of readMbox(file, { maxBytes: MAX_HEADER_BYTES })) {
-    opts.signal.throwIfAborted();
-    opts.onProgress(entry.end / Math.max(1, file.size));
+  const entries = readMbox(file, {
+    maxBytes: MAX_HEADER_BYTES,
+    signal: opts.signal,
+    onRead: (read) => {
+      opts.onProgress(read / Math.max(1, file.size));
+    },
+  });
+  for await (const entry of entries) {
     const facts = describeMessage(entry);
-    if (facts.mozilla?.expunged === true || entry.size === 0) continue;
-    if (entry.size > opts.maxBytes) {
-      tooLarge += 1;
+    if (entry.size === 0) continue;
+    if (facts.mozilla?.expunged === true) {
+      deleted += 1;
       continue;
     }
-    messages += 1;
+    if (entry.size > opts.maxBytes) tooLarge += 1;
+    else messages += 1;
+    for (const label of facts.labels ?? []) {
+      if (ignored.size < MAX_SOURCES && isState(label)) ignored.add(label);
+    }
     for (const source of sourcesOf(facts, file.name)) {
       const known = sources.get(source.key);
       if (known !== undefined) known.count += 1;
@@ -149,6 +163,8 @@ export async function scanFile(
   return {
     messages,
     tooLarge,
+    deleted,
+    ignored: [...ignored].sort(order.compare),
     sources: [...sources.values()].sort(
       (a, b) =>
         ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role) || order.compare(a.label, b.label),
@@ -167,6 +183,9 @@ export function pathOf(label: string): string[] {
       let name = part
         .slice(0, 1000)
         .replace(/[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, '')
+        // Refusée par le serveur.
+        .replaceAll('\\', '-')
+        .normalize('NFC')
         .trim();
       // Par caractère entier : jamais un demi-emoji.
       while (name.length > 100 || bytes(name) > 255) name = name.replace(/.$/su, '');
@@ -176,8 +195,22 @@ export function pathOf(label: string): string[] {
   return parts.length === 0 ? ['Import'] : parts.slice(0, MAX_DEPTH);
 }
 
-const samePath = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && a.every((name, i) => name.toLowerCase() === b[i]?.toLowerCase());
+/**
+ * Dossier de ce nom dans un autre. À la racine, un nom de dossier standard désigne ce dossier, dans toutes les
+ * langues : « Inbox/Clients » va sous la boîte de réception.
+ */
+export function childOf(
+  boxes: readonly Mailbox[],
+  parent: string | null,
+  name: string,
+): Mailbox | undefined {
+  const role = parent === null ? roleOf(name) : null;
+  const same = (text: string) => text.normalize('NFC').toLowerCase();
+  return (
+    (role === null ? undefined : boxes.find((box) => box.role === role)) ??
+    boxes.find((box) => box.parentId === parent && same(box.name) === same(name))
+  );
+}
 
 /** Arrivée proposée : le dossier standard, celui du même chemin, sinon un dossier à créer. */
 export function proposed(source: Source, boxes: readonly Mailbox[]): Destination {
@@ -186,8 +219,12 @@ export function proposed(source: Source, boxes: readonly Mailbox[]): Destination
     if (own !== undefined) return { box: own.id };
   }
   const path = pathOf(source.label);
-  const existing = folderTree(boxes).find((folder) => samePath(folder.path, path));
-  return existing === undefined ? { create: path } : { box: existing.box.id };
+  let parent: Mailbox | undefined;
+  for (const name of path) {
+    parent = childOf(boxes, parent?.id ?? null, name);
+    if (parent === undefined) return { create: path };
+  }
+  return parent === undefined ? { create: path } : { box: parent.id };
 }
 
 /** Spam et corbeille ne sont importés que si on le demande. */

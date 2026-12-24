@@ -24,8 +24,17 @@ const MAX_PENDING = 64 * 1024;
 const startsWithFrom = (bytes: Uint8Array, at: number) =>
   FROM.every((byte, i) => bytes[at + i] === byte);
 
+/** Enveloppe et date au plus : au-delà, les expressions qui les lisent prendraient des secondes. */
+const MAX_ENVELOPE = 1000;
+const MAX_DATE = 200;
+
 /** Une phrase peut commencer par « From » : une enveloppe porte aussi une heure et une année. */
-const isEnvelope = (line: string) => /^From \S.*\d{1,2}:\d{2}(?::\d{2})?\b.*\b\d{4}\s*$/.test(line);
+const isEnvelope = (line: string) =>
+  line.length <= MAX_ENVELOPE && /^From \S.*\d{1,2}:\d{2}(?::\d{2})?\b.*\b\d{4}\s*$/.test(line);
+
+/** Début d'un en-tête : un nom, puis deux points. */
+const isHeader = (bytes: Uint8Array) =>
+  /^[!-9;-~]{1,100}:/.test(new TextDecoder().decode(bytes.subarray(0, 128)));
 
 /** Tampon qui grandit, jusqu'à une limite ; au-delà il compte sans garder. */
 function createSink(limit: number) {
@@ -65,7 +74,12 @@ const CRLF = new Uint8Array([CR, LF]);
 /** Messages d'un fichier, un par un. `maxBytes` : ce qui est gardé de chacun. */
 export async function* readMbox(
   file: Pick<Blob, 'stream'>,
-  opts: { maxBytes?: number } = {},
+  opts: {
+    maxBytes?: number;
+    signal?: AbortSignal;
+    /** Octets du fichier déjà lus. */
+    onRead?: (bytes: number) => void;
+  } = {},
 ): AsyncGenerator<MboxEntry> {
   const maxBytes = opts.maxBytes ?? Infinity;
   const reader = (file.stream() as ReadableStream<Uint8Array>).getReader();
@@ -77,19 +91,48 @@ export async function* readMbox(
   let blankBefore = true as boolean;
   let current: { envelope: string; sink: ReturnType<typeof createSink> } | null = null;
 
+  /** Enveloppe sans ligne vide devant elle : la ligne suivante dira si un message commence. */
+  let held: { envelope: string; bytes: Uint8Array; at: number } | null = null as typeof held;
+
   /** La ligne vide qui sépare deux messages, ou clôt le fichier, n'est pas au message. */
   const finish = (end: number, cut: number): MboxEntry[] =>
     current === null ? [] : [{ envelope: current.envelope, ...current.sink.take(cut), end }];
 
   /** Range une ligne, fin comprise ; rend le message qu'elle termine. */
   function line(bytes: Uint8Array, at: number, ended: boolean): MboxEntry[] {
+    if (held === null) return store(bytes, at, ended);
+    return [...settle(bytes), ...store(bytes, at, ended)];
+  }
+
+  /** Tranche l'enveloppe en attente : un message commence, ou c'était du texte. */
+  function settle(next: Uint8Array | null): MboxEntry[] {
+    if (held === null) return [];
+    const { envelope, bytes, at } = held;
+    held = null;
+    if (next === null || !isHeader(next)) {
+      current?.sink.push(bytes);
+      current?.sink.push(CRLF);
+      return [];
+    }
+    const done = finish(at, 0);
+    current = { envelope, sink: createSink(maxBytes) };
+    return done;
+  }
+
+  function store(bytes: Uint8Array, at: number, ended: boolean): MboxEntry[] {
     let end = bytes.length;
     if (ended) end -= bytes[end - 2] === CR ? 2 : 1;
     if (lineStart) {
       const skip = at === 0 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
-      if ((blankBefore || current === null) && startsWithFrom(bytes, skip)) {
+      if (startsWithFrom(bytes, skip)) {
         const envelope = new TextDecoder().decode(bytes.subarray(skip, end));
         if (isEnvelope(envelope)) {
+          if (!blankBefore && current !== null) {
+            if (!ended) return keep(bytes, end, ended);
+            // Des boîtes anciennes, ou mises bout à bout, n'ont pas de ligne vide entre deux messages.
+            held = { envelope, bytes: bytes.slice(0, end), at };
+            return [];
+          }
           const done = finish(at, blankBefore ? 2 : 0);
           current = { envelope, sink: createSink(maxBytes) };
           blankBefore = false;
@@ -98,6 +141,10 @@ export async function* readMbox(
       }
       blankBefore = ended && end === 0;
     } else blankBefore = false;
+    return keep(bytes, end, ended);
+  }
+
+  function keep(bytes: Uint8Array, end: number, ended: boolean): MboxEntry[] {
     if (current === null) return [];
     let from = 0;
     if (lineStart && bytes[0] === GT) {
@@ -112,8 +159,10 @@ export async function* readMbox(
 
   try {
     for (;;) {
+      opts.signal?.throwIfAborted();
       const { done, value } = await reader.read();
       if (done) break;
+      opts.onRead?.(position + pending.length + value.length);
       let bytes = value;
       if (pending.length > 0) {
         bytes = new Uint8Array(pending.length + value.length);
@@ -140,6 +189,7 @@ export async function* readMbox(
       position += start;
     }
     if (pending.length > 0) yield* line(pending, position, false);
+    yield* settle(null);
     yield* finish(position + pending.length, blankBefore ? 2 : 0);
   } finally {
     await reader.cancel().catch(() => undefined);
@@ -208,7 +258,7 @@ function decodeWords(value: string): string {
 
 /** Liste séparée par des virgules, dont un élément entre guillemets peut en contenir. */
 function splitLabels(value: string): string[] {
-  return [...value.matchAll(/"((?:[^"\\]|\\.)*)"|[^,]+/g)]
+  return [...value.matchAll(/\s*"((?:[^"\\]|\\.)*)"|[^,]+/g)]
     .map(([whole, quoted]) =>
       (quoted === undefined ? whole : quoted.replace(/\\(.)/g, '$1')).trim(),
     )
@@ -231,19 +281,19 @@ const ZONES: Record<string, number> = {
  * Date d'une enveloppe ou d'un en-tête, au format de JMAP. `Date.parse` ne lit pas ces formes de la même
  * façon dans tous les navigateurs.
  */
-export function parseMailDate(value: string): string | null {
+export function parseMailDate(written: string): string | null {
+  const value = written.slice(0, MAX_DATE);
   const time = /\b(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(value);
   const dayFirst = /\b(\d{1,2})[ -]+([a-z]{3})[a-z]*[ -]+(\d{4}|\d{2})\b/i.exec(value);
   const monthFirst = /\b([a-z]{3}) +(\d{1,2}) .*\b(\d{4})\b/i.exec(value);
-  const [day, name, written] =
+  const [day, name, digits] =
     dayFirst !== null
       ? [dayFirst[1], dayFirst[2], dayFirst[3]]
       : [monthFirst?.[2], monthFirst?.[1], monthFirst?.[3]];
-  if (time === null || day === undefined || name === undefined || written === undefined)
-    return null;
+  if (time === null || day === undefined || name === undefined || digits === undefined) return null;
   const month = MONTHS.indexOf(name.toLowerCase());
-  const short = Number(written);
-  const year = written.length === 4 ? short : short + (short < 70 ? 2000 : 1900);
+  const short = Number(digits);
+  const year = digits.length === 4 ? short : short + (short < 70 ? 2000 : 1900);
   const [hours, minutes, seconds] = [Number(time[1]), Number(time[2]), Number(time[3] ?? 0)];
   if (month === -1 || year < 1970 || year > 2099 || hours > 23 || minutes > 59 || seconds > 60) {
     return null;
@@ -258,13 +308,16 @@ export function parseMailDate(value: string): string | null {
       ? (ZONES[zone] ?? 0) * 60
       : (offset[1] === '-' ? -1 : 1) * (Number(offset[2]) * 60 + Number(offset[3]));
   const utc = new Date(local.getTime() - shift * 60_000);
-  return utc.getTime() < 0 ? null : `${utc.toISOString().slice(0, 19)}Z`;
+  // L'année peut changer avec le fuseau.
+  return utc.getTime() < 0 || utc.getUTCFullYear() > 2099
+    ? null
+    : `${utc.toISOString().slice(0, 19)}Z`;
 }
 
 export interface MessageFacts {
   /** Libellés de Gmail ; `null` si le fichier n'en porte pas. */
   labels: string[] | null;
-  /** État gardé par Thunderbird ; `expunged` : supprimé, mais encore dans le fichier. */
+  /** État gardé par Thunderbird, `null` dans un export de Gmail ; `expunged` : supprimé, mais encore dans le fichier. */
   mozilla: { seen: boolean; answered: boolean; flagged: boolean; expunged: boolean } | null;
   /** Date de réception, à la seconde. */
   receivedAt: string | null;
@@ -282,14 +335,16 @@ export function describeMessage(entry: MboxEntry): MessageFacts {
   const envelope = entry.envelope.startsWith('From - ') ? null : parseMailDate(entry.envelope);
   return {
     labels: labels === undefined ? null : splitLabels(decodeWords(labels)),
-    mozilla: Number.isNaN(status)
-      ? null
-      : {
-          seen: (status & 1) !== 0,
-          answered: (status & 2) !== 0,
-          flagged: (status & 4) !== 0,
-          expunged: (status & 8) !== 0,
-        },
+    // Dans un export de Gmail, cet en-tête vient de l'expéditeur ou d'un ancien logiciel : il ne dit rien.
+    mozilla:
+      Number.isNaN(status) || labels !== undefined
+        ? null
+        : {
+            seen: (status & 1) !== 0,
+            answered: (status & 2) !== 0,
+            flagged: (status & 4) !== 0,
+            expunged: (status & 8) !== 0,
+          },
     receivedAt:
       envelope ??
       (received === undefined

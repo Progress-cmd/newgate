@@ -1170,8 +1170,6 @@
         "refused_other": "{{count}} refusés"
       },
       "existingHelp": "Un message « déjà là » n'est pas copié une deuxième fois. S'il vient d'un autre dossier de l'ancienne boîte, il reste seulement dans le premier.",
-      "tooLarge_one": "{{count}} message trop volumineux n'a pas été importé :",
-      "tooLarge_other": "{{count}} messages trop volumineux n'ont pas été importés. Les premiers :",
       "noSubject": "(sans objet)",
       "another": "Importer un autre fichier",
       "past": "Imports précédents",
@@ -1190,15 +1188,32 @@
       "cancelAgain": "Reprendre l'annulation",
       "cancelTitle": "Annuler cet import ?",
       "cancelConfirm": "Retirer les messages",
-      "cancelText_one": "Le message importé sera retiré de NewGate.",
-      "cancelText_other": "Les {{count}} messages importés seront retirés de NewGate.",
+      "cancelText_one": "Le message importé sera retiré de NewGate. Les dossiers créés restent.",
+      "cancelText_other": "Les {{count}} messages importés seront retirés de NewGate. Les dossiers créés restent.",
       "leaveTitle": "Quitter pendant l'import ?",
       "leaveText": "L'import s'arrêtera. Vous pourrez le continuer plus tard avec le même fichier.",
       "leave": "Quitter",
       "noMessages": "Aucun message dans ce fichier. Choisissez un fichier .mbox ; un export de Google doit d'abord être décompressé.",
       "unreadable": "Ce fichier n'est plus lisible. Vérifiez qu'il est toujours à sa place, puis choisissez-le de nouveau.",
       "tooManyLabels": "Ce fichier contient plus de {{count}} libellés. Exportez vos messages en plusieurs fichiers.",
-      "folderGone": "Un dossier choisi n'existe plus. Choisissez-en un autre, puis continuez."
+      "folderGone": "Un dossier choisi n'existe plus. Choisissez-en un autre, puis continuez.",
+      "allTooLarge_one": "Le seul message de ce fichier dépasse la taille acceptée. Rien ne peut être importé.",
+      "allTooLarge_other": "Les {{count}} messages de ce fichier dépassent la taille acceptée. Rien ne peut être importé.",
+      "deleted_one": "{{count}} message supprimé dans Thunderbird est encore dans le fichier : il ne sera pas importé.",
+      "deleted_other": "{{count}} messages supprimés dans Thunderbird sont encore dans le fichier : ils ne seront pas importés.",
+      "twins_one": "{{count}} copie identique à un autre message du fichier n'a pas été gardée.",
+      "twins_other": "{{count}} copies identiques à d'autres messages du fichier n'ont pas été gardées.",
+      "ignored": "Ces libellés décrivent un état ou une catégorie de Gmail et ne deviennent pas des dossiers : {{labels}}.",
+      "resumePlan": "Un import n'est pas terminé. Les messages déjà reçus gardent leur dossier, même si vous changez les choix ci-dessous. Si ce fichier n'est pas le même, terminez d'abord l'import précédent, dans la liste plus bas.",
+      "nothingChosen": "Cochez au moins un libellé pour importer.",
+      "aside": {
+        "tooSlow_one": "{{count}} message n'a pas pu passer avec cette connexion. Réessayez plus tard avec le même fichier :",
+        "tooSlow_other": "{{count}} messages n'ont pas pu passer avec cette connexion. Réessayez plus tard avec le même fichier. Les premiers :",
+        "unreadable_one": "{{count}} message n'a pas pu être lu par le serveur et n'a pas été importé :",
+        "unreadable_other": "{{count}} messages n'ont pas pu être lus par le serveur et n'ont pas été importés. Les premiers :",
+        "tooLarge_one": "{{count}} message trop volumineux n'a pas été importé :",
+        "tooLarge_other": "{{count}} messages trop volumineux n'ont pas été importés. Les premiers :"
+      }
     }
   }
 }
