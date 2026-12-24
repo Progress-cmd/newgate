@@ -338,10 +338,22 @@ const mailboxSchema = z.object({
   /** Rôle standard, dont le nom est traduit par l'interface ; null : dossier de l'utilisateur. */
   role: z.enum(MAILBOX_ROLES).nullable(),
   name: z.string(),
+  /** Dossier qui le contient ; null à la racine. */
+  parentId: z.string().nullable(),
   total: z.number(),
   unread: z.number(),
 });
 export type Mailbox = z.infer<typeof mailboxSchema>;
+const importViewSchema = z.object({
+  id: z.string(),
+  state: z.enum(['running', 'done', 'cancelling', 'cancelled']),
+  createdAt: z.string(),
+  imported: z.number(),
+  existing: z.number(),
+  refused: z.number(),
+  kept: z.number(),
+});
+export type ImportView = z.infer<typeof importViewSchema>;
 const messageSummarySchema = z.object({
   id: z.string(),
   /** Tous ses dossiers. */
@@ -576,7 +588,16 @@ export interface ApiClient {
   listMailboxes: () => Promise<Mailbox[]>;
   /** Vide la Corbeille ou les Indésirables, définitivement. */
   emptyMailbox: (mailboxId: string) => Promise<void>;
-  createMailbox: (name: string) => Promise<Mailbox>;
+  createMailbox: (name: string, parentId?: string) => Promise<Mailbox>;
+  /** Imports de l'utilisateur, le plus récent d'abord (D-106). */
+  listImports: () => Promise<ImportView[]>;
+  startImport: () => Promise<ImportView>;
+  importMessages: (importId: string, batch: Blob) => Promise<unknown>;
+  /** Parmi ces empreintes, celles que cet import a déjà traitées. */
+  knownImportMessages: (importId: string, fingerprints: string[]) => Promise<string[]>;
+  finishImport: (importId: string) => Promise<ImportView>;
+  /** À rappeler tant que l'état rendu est `cancelling`. */
+  cancelImport: (importId: string) => Promise<ImportView>;
   renameMailbox: (mailboxId: string, name: string) => Promise<void>;
   /** Refusé (409 `mailbox-not-empty`) tant qu'il contient quelque chose. */
   deleteMailbox: (mailboxId: string) => Promise<void>;
@@ -897,8 +918,42 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       (await get('/email/mailboxes', z.object({ items: z.array(mailboxSchema) }))).items,
     emptyMailbox: (mailboxId) =>
       call({ method: 'DELETE', path: `/email/mailboxes/${id(mailboxId)}/messages` }, z.undefined()),
-    createMailbox: (name) =>
-      call({ method: 'POST', path: '/email/mailboxes', body: { name } }, mailboxSchema),
+    createMailbox: (name, parentId) =>
+      call(
+        {
+          method: 'POST',
+          path: '/email/mailboxes',
+          body: { name, ...(parentId === undefined ? {} : { parentId }) },
+        },
+        mailboxSchema,
+      ),
+    listImports: async () =>
+      (await get('/email/imports', z.object({ items: z.array(importViewSchema) }))).items,
+    startImport: () => call({ method: 'POST', path: '/email/imports' }, importViewSchema),
+    importMessages: (importId, batch) =>
+      call(
+        {
+          method: 'POST',
+          path: `/email/imports/${id(importId)}/messages`,
+          raw: { body: batch, type: 'application/octet-stream' },
+        },
+        z.unknown(),
+      ),
+    knownImportMessages: async (importId, fingerprints) =>
+      (
+        await call(
+          {
+            method: 'POST',
+            path: `/email/imports/${id(importId)}/known`,
+            body: { fingerprints },
+          },
+          z.object({ known: z.array(z.string()) }),
+        )
+      ).known,
+    finishImport: (importId) =>
+      call({ method: 'POST', path: `/email/imports/${id(importId)}/finish` }, importViewSchema),
+    cancelImport: (importId) =>
+      call({ method: 'POST', path: `/email/imports/${id(importId)}/cancel` }, importViewSchema),
     renameMailbox: (mailboxId, name) =>
       call(
         { method: 'PATCH', path: `/email/mailboxes/${id(mailboxId)}`, body: { name } },

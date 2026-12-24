@@ -77,7 +77,7 @@ export async function* readMbox(
   let blankBefore = true;
   let current: { envelope: string; sink: ReturnType<typeof createSink> } | null = null;
 
-  /** La ligne vide qui précède l'enveloppe suivante n'est pas au message. */
+  /** La ligne vide qui sépare deux messages, ou clôt le fichier, n'est pas au message. */
   const finish = (end: number, cut: number): MboxEntry[] =>
     current === null ? [] : [{ envelope: current.envelope, ...current.sink.take(cut), end }];
 
@@ -140,7 +140,7 @@ export async function* readMbox(
       position += start;
     }
     if (pending.length > 0) yield* line(pending, position, false);
-    yield* finish(position + pending.length, 0);
+    yield* finish(position + pending.length, blankBefore ? 2 : 0);
   } finally {
     await reader.cancel().catch(() => undefined);
   }
