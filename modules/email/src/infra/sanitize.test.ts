@@ -97,6 +97,13 @@ describe('what a message keeps', () => {
     expect(document.body.textContent).not.toContain('T\n');
   });
 
+  it('cuts a long word only when it does not fit, never the columns of a table', async () => {
+    // `anywhere` réduirait la largeur minimale d'une cellule à une lettre.
+    const html = await clean('<table><tr><th>Statut</th><td>Tâche</td></tr></table>');
+    expect(html).toContain('overflow-wrap:break-word');
+    expect(html).not.toContain('overflow-wrap:anywhere');
+  });
+
   it('keeps the stylesheet of an Outlook message, hidden in a comment', async () => {
     const html = await clean(
       `<html xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta name=Generator content="Microsoft Word 15"><style><!--
