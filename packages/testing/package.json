@@ -14,14 +14,14 @@
     "test:mail": "vitest run --config vitest.mail.config.ts"
   },
   "dependencies": {
-    "@testcontainers/postgresql": "12.2.2",
-    "jose": "6.3.0",
+    "@testcontainers/postgresql": "12.2.3",
+    "jose": "6.3.1",
     "pg": "8.23.1",
-    "testcontainers": "12.2.2"
+    "testcontainers": "12.2.3"
   },
   "devDependencies": {
     "@newgate/config": "workspace:*",
-    "@types/node": "24.19.4",
+    "@types/node": "24.19.5",
     "@types/pg": "8.23.1",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
