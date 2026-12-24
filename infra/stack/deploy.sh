@@ -77,6 +77,8 @@ for entry in "newgate-admin.env NEWGATE_DATABASE_URL_DRIVE" \
   "newgate-admin.env NEWGATE_PG_WORKER_PASSWORD_DRIVE" \
   "newgate-admin.env NEWGATE_PG_PASSWORD_EMAIL" \
   "newgate-admin.env NEWGATE_PG_RELAY_PASSWORD_EMAIL" \
+  "newgate-core.env NEWGATE_DATABASE_URL_EMAIL" \
+  "newgate-worker.env NEWGATE_RELAY_DATABASE_URL_EMAIL" \
   "newgate-worker.env NEWGATE_WORKER_DATABASE_URL_DRIVE"; do
   # shellcheck disable=SC2086
   set -- $entry

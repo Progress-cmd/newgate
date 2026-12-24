@@ -9,36 +9,41 @@ import {
 } from '@newgate/module-mail';
 import { type ModuleDatabase, newId } from '@newgate/platform';
 import {
+  BusyError,
   ImportClosedError,
   ImportOpenError,
   ImportQuotaError,
+  ImportsBusyError,
   ImportSettlingError,
   InvalidBatchError,
   MessageTooLargeError,
 } from '../domain/errors.ts';
 import {
   type BatchItem,
+  type ByteReader,
   createByteReader,
   type ImportOutcome,
   type ImportState,
   jmapDate,
   MAX_IMPORT_MESSAGE_BYTES,
-  messageIdOf,
+  messageIdsOf,
+  type MinimumRate,
   readBatchHeader,
 } from '../domain/import.ts';
 import { IMPORT_HEADER, importMark, readImportMark } from '../domain/import-mark.ts';
 import { type JmapEmail, type JmapMailbox, mailboxesOf } from '../domain/views.ts';
 import { createByteBudget } from '../infra/budget.ts';
 import { type Args, createEmailGateway, refusal, succeeded } from '../infra/email-jmap.ts';
-import { createGate } from '../infra/gate.ts';
 import * as table from '../infra/imports.ts';
 
 /** Octets importés par personne et par heure : la moitié d'un disque lent, bien plus qu'une boîte. */
 export const IMPORT_BYTES_PER_HOUR = 5 * 2 ** 30;
 /** Lots traités à la fois dans core : chacun tient un message entier (49 Mo) en mémoire. */
 const SLOTS = 3;
-/** Délai de lecture d'un lot : une connexion lente ne garde pas sa place sans fin. */
-const READ_TIMEOUT_MS = 5 * 60_000;
+/** Une connexion lente ne garde pas sa place sans fin : 512 kbit/s au moins, après 15 s. */
+const MINIMUM_RATE: MinimumRate = { graceMs: 15_000, bytesPerSecond: 64 * 1024 };
+/** Ce que compte au moins un message, créé ou non : une ligne en base, et 8 Kio dans Stalwart. */
+const MIN_ITEM_BYTES = 4096;
 const WRITE_OPTIONS = { timeoutMs: 30_000 };
 /** Après un échec, Stalwart peut encore finir : attendre avant de conclure qu'un message manque. */
 const SETTLE_MS = 60_000;
@@ -97,14 +102,20 @@ export interface ImportsApi {
 export const fingerprintOf = (raw: Uint8Array): string =>
   createHash('sha256').update(raw).digest('hex');
 
+/** `Message-ID` présents ; `purged` : seulement dans la Corbeille ou les Indésirables, que Stalwart vide. */
+interface Present {
+  lasting: Set<string>;
+  purged: Set<string>;
+}
+
 const digest = (id: string) => createHash('sha256').update(id).digest('base64url').slice(0, 22);
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   new Set(a).size === new Set(b).size && a.every((value) => b.includes(value));
-function chunks<T>(items: readonly T[], size: number): T[][] {
-  return Array.from({ length: Math.ceil(items.length / size) }, (_, i) =>
-    items.slice(i * size, (i + 1) * size),
-  );
-}
+/** Dans la Corbeille ou les Indésirables, et nulle part ailleurs. */
+const isPurged = (email: JmapEmail, purged: ReadonlySet<string>) =>
+  mailboxesOf(email).every((id) => purged.has(id));
+const keyOfItem = (item: { importId: string; fingerprint: string }) =>
+  `${item.importId} ${item.fingerprint}`;
 
 export function createEmailImports(deps: {
   db: Pick<ModuleDatabase, 'withTenant'>;
@@ -112,19 +123,41 @@ export function createEmailImports(deps: {
   settleMs?: number;
   cancelStepMs?: number;
   bytesPerHour?: number;
+  minimumRate?: MinimumRate;
 }): ImportsApi {
   const { db, mail } = deps;
   const settleMs = deps.settleMs ?? SETTLE_MS;
   const cancelStepMs = deps.cancelStepMs ?? CANCEL_STEP_MS;
   const gateway = createEmailGateway(mail);
-  const gate = createGate({ slots: SLOTS, perUser: 1 });
+  const rate = deps.minimumRate ?? MINIMUM_RATE;
+  const busy = new Set<string>();
+  let reading = 0;
   const budget = createByteBudget(deps.bytesPerHour ?? IMPORT_BYTES_PER_HOUR);
   /** Identifiants (`Message-ID`) des messages que cet import n'a pas créés. */
-  const known = new Map<string, { ids: Set<string>; readAt: number }>();
+  const known = new Map<string, Present & { readAt: number }>();
 
   const keyOf = (ctx: MailContext) => `${ctx.tenantId}:${ctx.userId}`;
-  /** Une seule écriture à la fois par personne : un lot renvoyé trop tôt attend son tour ailleurs. */
-  const exclusively = <T>(ctx: MailContext, task: () => Promise<T>) => gate.run(keyOf(ctx), task);
+  /** Une seule écriture à la fois par personne ; BusyError pour un lot renvoyé trop tôt. */
+  async function exclusively<T>(ctx: MailContext, task: () => Promise<T>): Promise<T> {
+    const key = keyOf(ctx);
+    if (busy.has(key)) throw new BusyError();
+    busy.add(key);
+    try {
+      return await task();
+    } finally {
+      busy.delete(key);
+    }
+  }
+  /** Une place de lecture, ou ImportsBusyError : personne n'attend derrière un envoi lent. */
+  async function inSlot<T>(task: () => Promise<T>): Promise<T> {
+    if (reading >= SLOTS) throw new ImportsBusyError();
+    reading += 1;
+    try {
+      return await task();
+    } finally {
+      reading -= 1;
+    }
+  }
   const within = <T>(ctx: MailContext, fn: Parameters<typeof db.withTenant<T>>[1]) =>
     db.withTenant(ctx.tenantId, fn);
 
@@ -138,12 +171,12 @@ export function createEmailImports(deps: {
     if ((await find(ctx, id)).state !== 'running') throw new ImportClosedError();
   }
 
-  /** Marque et `Message-ID` de messages, relus par moitiés tant que la réponse est trop grosse. */
+  /** Marque, dossiers et `Message-ID` de messages, relus par moitiés tant que la réponse est trop grosse. */
   async function readIds(ctx: MailContext, ids: readonly string[]): Promise<JmapEmail[]> {
     if (ids.length === 0) return [];
     try {
       const result = await gateway.call(ctx, [
-        ['Email/get', { ids, properties: ['id', 'messageId', IMPORT_HEADER] }, 'g'],
+        ['Email/get', { ids, properties: ['id', 'messageId', 'mailboxIds', IMPORT_HEADER] }, 'g'],
       ]);
       return succeeded(result('g')).list as JmapEmail[];
     } catch (error) {
@@ -180,26 +213,70 @@ export function createEmailImports(deps: {
   }
 
   /** Messages déjà là, hors ceux de cet import : lus une fois, puis complétés par ce qui arrive. */
-  async function present(ctx: MailContext, importId: string): Promise<Set<string>> {
+  async function present(
+    ctx: MailContext,
+    importId: string,
+    purged: ReadonlySet<string>,
+  ): Promise<Present> {
     const entry = known.get(importId);
     const now = Date.now();
-    if (entry !== undefined && now - entry.readAt < REFRESH_MS) return entry.ids;
-    const ids = entry?.ids ?? new Set<string>();
+    if (entry !== undefined && now - entry.readAt < REFRESH_MS) return entry;
+    const found: Present = entry ?? { lasting: new Set(), purged: new Set() };
     const filter =
       entry === undefined ? {} : { after: jmapDate(new Date(entry.readAt - CLOCK_MARGIN_MS)) };
     for await (const page of pages(ctx, filter)) {
       for (const email of await readIds(ctx, page)) {
-        const [id] = email.messageId ?? [];
-        if (id === undefined || readImportMark(email[IMPORT_HEADER])?.importId === importId) {
-          continue;
-        }
-        ids.add(digest(id));
+        if (readImportMark(email[IMPORT_HEADER])?.importId === importId) continue;
+        const set = isPurged(email, purged) ? found.purged : found.lasting;
+        for (const id of email.messageId ?? []) set.add(digest(id));
       }
     }
     const [oldest] = known.keys();
     if (oldest !== undefined && known.size >= MAX_KNOWN) known.delete(oldest);
-    known.set(importId, { ids, readAt: now });
-    return ids;
+    known.set(importId, { ...found, readAt: now });
+    return found;
+  }
+
+  /** Messages retrouvés par leur date et leur marque, sans leur identifiant. */
+  async function findMarked(
+    ctx: MailContext,
+    items: readonly { importId: string; fingerprint: string; receivedAt: string }[],
+  ): Promise<Map<string, JmapEmail>> {
+    const wanted = new Set(items.map(keyOfItem));
+    const found = new Map<string, JmapEmail>();
+    for (const date of new Set(items.map((item) => item.receivedAt))) {
+      const next = jmapDate(new Date(Date.parse(date) + 1000));
+      for await (const page of pages(ctx, { after: date, before: next })) {
+        for (const email of await readIds(ctx, page)) {
+          const mark = readImportMark(email[IMPORT_HEADER]);
+          if (mark !== null && wanted.has(keyOfItem(mark))) found.set(keyOfItem(mark), email);
+        }
+      }
+    }
+    return found;
+  }
+
+  /**
+   * Où sont ces messages. Un identifiant inconnu ne veut pas dire détruit : Stalwart le change quand deux
+   * fils de discussion n'en font plus qu'un (fait 50). `state` date d'avant toute recherche.
+   */
+  async function locate(ctx: MailContext, items: readonly table.CreatedItem[]) {
+    const result = await gateway.call(ctx, [
+      [
+        'Email/get',
+        { ids: items.map((item) => item.emailId), properties: ['id', 'mailboxIds'] },
+        'g',
+      ],
+    ]);
+    const { list, state } = succeeded(result('g')) as { list: JmapEmail[]; state: string };
+    const byId = new Map(list.map((email) => [email.id, email]));
+    const lost = await findMarked(
+      ctx,
+      items.filter((item) => !byId.has(item.emailId)),
+    );
+    const emailOf = (item: table.CreatedItem): JmapEmail | undefined =>
+      byId.get(item.emailId) ?? lost.get(keyOfItem(item));
+    return { emailOf, state };
   }
 
   /**
@@ -211,52 +288,48 @@ export function createEmailImports(deps: {
       const pending = await within(ctx, (tx) => table.pendingItems(tx, importId, settleMs));
       if (pending.length === 0) return;
       if (pending.some((item) => item.settling)) throw new ImportSettlingError();
-      const wanted = new Set(pending.map((item) => item.fingerprint));
-      const found = new Map<string, string>();
-      const dates = [...new Set(pending.map((item) => item.receivedAt))];
-      for (const date of dates) {
-        const next = jmapDate(new Date(Date.parse(date) + 1000));
-        for await (const page of pages(ctx, { after: date, before: next })) {
-          for (const email of await readIds(ctx, page)) {
-            const mark = readImportMark(email[IMPORT_HEADER]);
-            if (mark?.importId === importId && wanted.has(mark.fingerprint)) {
-              found.set(mark.fingerprint, email.id);
-            }
-          }
-        }
-      }
+      const found = await findMarked(
+        ctx,
+        pending.map((item) => ({ ...item, importId })),
+      );
+      const emailOf = ({ fingerprint }: { fingerprint: string }) =>
+        found.get(keyOfItem({ importId, fingerprint }));
       await within(ctx, async (tx) => {
         await table.markImported(
           tx,
           importId,
-          [...found].map(([fingerprint, emailId]) => ({ fingerprint, emailId })),
+          pending.flatMap((item) => {
+            const email = emailOf(item);
+            return email === undefined
+              ? []
+              : [{ fingerprint: item.fingerprint, emailId: email.id }];
+          }),
         );
         await table.dropItems(
           tx,
           importId,
-          [...wanted].filter((fingerprint) => !found.has(fingerprint)),
+          pending.filter((item) => emailOf(item) === undefined).map((item) => item.fingerprint),
         );
       });
     }
   }
 
-  /** Empreintes d'un autre import dont le message est toujours dans la boîte. */
+  /** Vrai si un autre import a créé ce message et qu'il est toujours là. */
   async function stillThere(
     ctx: MailContext,
     importId: string,
-    fingerprints: readonly string[],
-  ): Promise<Set<string>> {
+    fingerprint: string,
+    counts: (email: JmapEmail) => boolean,
+  ): Promise<boolean> {
     const before = await within(ctx, (tx) =>
-      table.importedBefore(tx, ctx.userId, importId, fingerprints),
+      table.importedBefore(tx, ctx.userId, importId, [fingerprint]),
     );
-    const alive = new Set<string>();
-    for (const part of chunks(before, CHUNK)) {
-      const result = await gateway.call(ctx, [
-        ['Email/get', { ids: part.map((item) => item.emailId), properties: ['id'] }, 'g'],
-      ]);
-      for (const { id } of succeeded(result('g')).list as JmapEmail[]) alive.add(id);
-    }
-    return new Set(before.filter((b) => alive.has(b.emailId)).map((b) => b.fingerprint));
+    if (before.length === 0) return false;
+    const { emailOf } = await locate(ctx, before);
+    return before.some((item) => {
+      const email = emailOf(item);
+      return email !== undefined && counts(email);
+    });
   }
 
   async function readItem(
@@ -264,20 +337,31 @@ export function createEmailImports(deps: {
     importId: string,
     item: BatchItem,
     raw: Uint8Array,
-    here: ReadonlySet<string>,
+    account: { here: Present; purged: ReadonlySet<string>; volume: { left: number } },
   ) {
     const fingerprint = fingerprintOf(raw);
-    const messageId = messageIdOf(raw);
     const row = { ...item, fingerprint };
     const settled = await within(ctx, (tx) => table.settledItems(tx, importId, [fingerprint]));
     if (settled.has(fingerprint)) return { row, blobId: null, isNew: false };
-    if (
-      (messageId !== null && here.has(digest(messageId))) ||
-      (await stillThere(ctx, importId, [fingerprint])).size > 0
-    ) {
-      return { row, blobId: null, isNew: true };
-    }
-    budget.take(keyOf(ctx), raw.byteLength);
+    const { here, purged, volume } = account;
+    // Une copie dans la Corbeille ne vaut que pour un message qui y va aussi.
+    const toPurged = item.mailboxIds.some((id) => purged.has(id));
+    const present = messageIdsOf(raw)
+      .map(digest)
+      .some((id) => here.lasting.has(id) || (toPurged && here.purged.has(id)));
+    const existing =
+      present ||
+      (await stillThere(
+        ctx,
+        importId,
+        fingerprint,
+        (email) => toPurged || !isPurged(email, purged),
+      ));
+    const cost = existing ? MIN_ITEM_BYTES : Math.max(raw.byteLength, MIN_ITEM_BYTES);
+    if (cost > volume.left) throw new ImportQuotaError();
+    budget.take(keyOf(ctx), cost);
+    volume.left -= cost;
+    if (existing) return { row, blobId: null, isNew: true };
     const mark = new TextEncoder().encode(importMark(importId, fingerprint));
     const { blobId } = await mail.uploadBlob(
       ctx,
@@ -299,6 +383,7 @@ export function createEmailImports(deps: {
   type Ready = Awaited<ReturnType<typeof readItem>>;
 
   async function create(ctx: MailContext, importId: string, ready: readonly Ready[]) {
+    const fingerprints = ready.map(({ row }) => row.fingerprint);
     const result = await gateway.call(
       ctx,
       [
@@ -329,9 +414,17 @@ export function createEmailImports(deps: {
     );
     const args = succeeded(result('i'));
     const created = (args.created ?? {}) as Record<string, { id: string }>;
-    const all = ready.map(({ row }) => row.fingerprint);
-    const missing = all.filter((fingerprint) => created[fingerprint] === undefined);
+    const missing = fingerprints.filter((fingerprint) => created[fingerprint] === undefined);
     const full = missing.filter((f) => refusal(args, 'notCreated', f)?.type === 'overQuota');
+    // Un dossier supprimé entre-temps ne met pas le message en cause.
+    const lost = await checkMailboxes(
+      ctx,
+      ready.filter(({ row }) => missing.includes(row.fingerprint)).map(({ row }) => row),
+    ).then(
+      () => null,
+      (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
+    );
+    const comeBack = lost === null ? full : missing;
     await within(ctx, async (tx) => {
       await table.markImported(
         tx,
@@ -341,11 +434,12 @@ export function createEmailImports(deps: {
       await table.markRefused(
         tx,
         importId,
-        missing.filter((fingerprint) => !full.includes(fingerprint)),
+        missing.filter((fingerprint) => !comeBack.includes(fingerprint)),
       );
-      // Boîte pleine : ce n'est pas le message qui est en cause, il pourra revenir.
-      await table.dropItems(tx, importId, full);
+      // Boîte pleine ou dossier disparu : ces messages pourront revenir.
+      await table.dropItems(tx, importId, comeBack);
     });
+    if (lost !== null) throw lost;
     if (full.length > 0) throw new ImportQuotaError();
   }
 
@@ -354,7 +448,11 @@ export function createEmailImports(deps: {
    * détruit après 30 jours tout message de la Corbeille ou des Indésirables, même rangé aussi ailleurs
    * (fait 49) : ces dossiers-là ne se partagent pas.
    */
-  async function checkMailboxes(ctx: MailContext, items: readonly BatchItem[]): Promise<void> {
+  async function checkMailboxes(
+    ctx: MailContext,
+    items: readonly BatchItem[],
+  ): Promise<ReadonlySet<string>> {
+    if (items.length === 0) return new Set();
     const result = await gateway.call(ctx, [
       ['Mailbox/get', { ids: null, properties: ['id', 'role'] }, 'm'],
     ]);
@@ -369,37 +467,34 @@ export function createEmailImports(deps: {
     const shared = ({ mailboxIds }: BatchItem) =>
       new Set(mailboxIds).size > 1 && mailboxIds.some((id) => purged.has(id));
     if (items.some(shared)) throw new InvalidBatchError();
+    return purged;
   }
 
   /** Une étape de l'annulation ; vrai s'il ne reste rien à reprendre. */
   async function takeBack(ctx: MailContext, importId: string): Promise<boolean> {
-    const items = await within(ctx, (tx) => table.addedItems(tx, importId, CHUNK));
+    const items = await within(ctx, (tx) => table.addedItems(tx, ctx.userId, importId, CHUNK));
     if (items.length === 0) return true;
-    const result = await gateway.call(ctx, [
-      [
-        'Email/get',
-        { ids: items.map((item) => item.emailId), properties: ['id', 'mailboxIds'] },
-        'g',
-      ],
-    ]);
-    const now = new Map(
-      (succeeded(result('g')).list as JmapEmail[]).map((email) => [email.id, mailboxesOf(email)]),
-    );
+    const { emailOf, state } = await locate(ctx, items);
     const moved = items.filter((item) => {
-      const boxes = now.get(item.emailId);
-      return boxes !== undefined && !sameSet(boxes, item.mailboxIds);
+      const email = emailOf(item);
+      return email !== undefined && (item.claimed || !sameSet(mailboxesOf(email), item.mailboxIds));
     });
     const gone = items.filter((item) => !moved.includes(item));
-    const present = gone.filter((item) => now.has(item.emailId)).map((item) => item.emailId);
+    const present = gone.flatMap((item) => emailOf(item)?.id ?? []);
     if (present.length > 0) {
-      const destroyed = succeeded(
-        (await gateway.call(ctx, [['Email/set', { destroy: present }, 'd']], WRITE_OPTIONS))('d'),
-      );
+      // `ifInState` : un message déplacé depuis la lecture n'est pas détruit, l'étape recommence.
+      const destroyed = (
+        await gateway.call(
+          ctx,
+          [['Email/set', { destroy: present, ifInState: state }, 'd']],
+          WRITE_OPTIONS,
+        )
+      )('d');
+      if (destroyed.error === 'stateMismatch') return false;
+      succeeded(destroyed);
       for (const id of present) {
-        const refused = refusal(destroyed, 'notDestroyed', id);
-        if (refused !== undefined && refused.type !== 'notFound') {
-          throw new ImportSettlingError();
-        }
+        // `notFound` compris : l'identifiant a pu changer, l'étape suivante le dira.
+        if (refusal(destroyed, 'notDestroyed', id) !== undefined) throw new ImportSettlingError();
       }
     }
     await within(ctx, async (tx) => {
@@ -415,6 +510,56 @@ export function createEmailImports(deps: {
       );
     });
     return items.length < CHUNK;
+  }
+
+  async function readBatch(
+    ctx: ImportContext,
+    id: string,
+    reader: ByteReader,
+  ): Promise<ImportOutcome[]> {
+    const items = await readBatchHeader(reader);
+    const limit = Math.min(ctx.maxMessageBytes, MAX_IMPORT_MESSAGE_BYTES);
+    if (items.some((item) => item.size > limit)) throw new MessageTooLargeError();
+    const purged = await checkMailboxes(ctx, items);
+    await reconcile(ctx, id);
+    const here = await present(ctx, id, purged);
+    // Contrôlé avant chaque dépôt dans Stalwart. Une seule écriture à la fois par personne : rien ne le dépasse.
+    const used = await within(ctx, (tx) => table.importedBytes(tx, ctx.userId, MIN_ITEM_BYTES));
+    const account = { here, purged, volume: { left: ctx.maxImportBytes - used } };
+    const order: string[] = [];
+    const ready = new Map<string, Ready>();
+    for (const item of items) {
+      const raw = await reader.read(item.size);
+      const twin = ready.get(fingerprintOf(raw));
+      if (twin === undefined) {
+        const entry = await readItem(ctx, id, item, raw, account);
+        ready.set(entry.row.fingerprint, entry);
+        order.push(entry.row.fingerprint);
+      } else {
+        // Deux copies identiques dans un lot : un seul message, rangé dans les dossiers des deux.
+        const all = [...new Set([...twin.row.mailboxIds, ...item.mailboxIds])];
+        const lasting = all.filter((box) => !purged.has(box));
+        twin.row.mailboxIds = lasting.length > 0 ? lasting : all.slice(0, 1);
+        order.push(twin.row.fingerprint);
+      }
+    }
+    await reader.end();
+    const fresh = [...ready.values()].filter((entry) => entry.isNew);
+    const toCreate = fresh.filter((entry) => entry.blobId !== null);
+    const owner = { tenantId: ctx.tenantId, importId: id };
+    await within(ctx, async (tx) => {
+      const rows = (entries: readonly Ready[]) => entries.map(({ row }) => row);
+      await table.addItems(tx, owner, rows(toCreate), 'pending');
+      const known = fresh.filter((entry) => entry.blobId === null);
+      await table.addItems(tx, owner, rows(known), 'existing');
+    });
+    if (toCreate.length > 0) await create(ctx, id, toCreate);
+    const settled = await within(ctx, (tx) => table.settledItems(tx, id, order));
+    return order.map((fingerprint) => {
+      const outcome = settled.get(fingerprint);
+      if (outcome === undefined) throw new InvalidBatchError();
+      return outcome;
+    });
   }
 
   return {
@@ -438,59 +583,14 @@ export function createEmailImports(deps: {
     async importBatch(ctx, id, body) {
       return exclusively(ctx, async () => {
         await running(ctx, id);
-        const reader = createByteReader(body);
-        const slow = setTimeout(() => void reader.cancel(), READ_TIMEOUT_MS);
-        try {
-          const items = await readBatchHeader(reader);
-          const limit = Math.min(ctx.maxMessageBytes, MAX_IMPORT_MESSAGE_BYTES);
-          if (items.some((item) => item.size > limit)) throw new MessageTooLargeError();
-          await checkMailboxes(ctx, items);
-          await reconcile(ctx, id);
-          const here = await present(ctx, id);
-          const order: string[] = [];
-          const ready = new Map<string, Ready>();
-          for (const item of items) {
-            const entry = await readItem(ctx, id, item, await reader.read(item.size), here);
-            order.push(entry.row.fingerprint);
-            // Deux copies identiques dans un lot : un seul message.
-            if (!ready.has(entry.row.fingerprint)) ready.set(entry.row.fingerprint, entry);
+        return inSlot(async () => {
+          const reader = createByteReader(body, rate);
+          try {
+            return await readBatch(ctx, id, reader);
+          } finally {
+            reader.release();
           }
-          await reader.end();
-          const fresh = [...ready.values()].filter((entry) => entry.isNew);
-          const toCreate = fresh.filter((entry) => entry.blobId !== null);
-          const owner = { tenantId: ctx.tenantId, importId: id };
-          await within(ctx, async (tx) => {
-            const added = toCreate.reduce((sum, { row }) => sum + row.size, 0);
-            if (
-              added > 0 &&
-              (await table.importedBytes(tx, ctx.userId)) + added > ctx.maxImportBytes
-            ) {
-              throw new ImportQuotaError();
-            }
-            await table.addItems(
-              tx,
-              owner,
-              toCreate.map(({ row }) => row),
-              'pending',
-            );
-            await table.addItems(
-              tx,
-              owner,
-              fresh.filter((entry) => entry.blobId === null).map(({ row }) => row),
-              'existing',
-            );
-          });
-          if (toCreate.length > 0) await create(ctx, id, toCreate);
-          const settled = await within(ctx, (tx) => table.settledItems(tx, id, order));
-          return order.map((fingerprint) => {
-            const outcome = settled.get(fingerprint);
-            if (outcome === undefined) throw new InvalidBatchError();
-            return outcome;
-          });
-        } finally {
-          clearTimeout(slow);
-          await reader.cancel();
-        }
+        });
       });
     },
 

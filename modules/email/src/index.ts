@@ -36,6 +36,7 @@ export {
   ImportClosedError,
   ImportOpenError,
   ImportQuotaError,
+  ImportsBusyError,
   ImportSettlingError,
   InvalidBatchError,
   InvalidCursorError,
@@ -50,6 +51,7 @@ export {
   RecipientsRefusedError,
   SendLimitReachedError,
   UploadBudgetError,
+  UploadTooSlowError,
 } from './domain/errors.ts';
 export { redactContentTicket, registerEmailContentRoutes } from './http/content-routes.ts';
 export { type EmailConfig, loadEmailConfig } from './config.ts';

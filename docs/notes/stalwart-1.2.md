@@ -65,6 +65,7 @@ Les conteneurs partagent le réseau de l'hôte, pour joindre l'émetteur de test
 | 47 | Importer deux fois ne crée qu'un message | Faux : un deuxième message est créé. `Email/query` ne trouve rien par l'en-tête `Message-ID`, mais `Email/get` donne `messageId` | PR B : empreintes gardées par NewGate, et identifiants du compte lus au début de l'import |
 | 48 | Un lot en partie faux passe pour le reste | Vrai : les bons messages sont créés, les autres nommés dans `notCreated` (dossier inconnu, contenu absent ou vide) | Bilan de l'import |
 | 49 | La purge de la corbeille compte depuis la date du message | Faux : depuis son arrivée dans la Corbeille ou les Indésirables. Mais un message rangé **aussi** dans un autre dossier est détruit en entier | `core` refuse cette combinaison à l'import ; dans l'appli, la corbeille prend le message en entier |
+| 50 | L'identifiant JMAP d'un message ne change jamais | Faux : quand un message relie deux fils de discussion, un de ceux qui étaient là en change peu après, en tâche de fond, et l'ancien répond `notFound` | Un identifiant inconnu ne veut pas dire détruit : l'import retrouve le message par sa date et sa marque |
 
 ## Autres constats
 
@@ -88,7 +89,7 @@ Les conteneurs partagent le réseau de l'hôte, pour joindre l'émetteur de test
 
 Les faits 40 à 44 (`mail-world-addresses.int.test.ts`, établis le 2026-12-24) sont lancés par `pnpm test:mail`.
 
-Les faits 45 à 49 (`stalwart-import.int.test.ts`, établis le 2026-12-24) sont lancés par `pnpm test:stalwart`.
+Les faits 45 à 50 (`stalwart-import.int.test.ts`, établis le 2026-12-24) sont lancés par `pnpm test:stalwart`.
 
 ## Volume du mail (mesuré le 2026-12-24)
 

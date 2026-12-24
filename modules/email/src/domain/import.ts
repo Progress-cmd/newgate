@@ -2,7 +2,7 @@
 // d'un message. Le fichier `.mbox` est lu par le navigateur ; ici n'arrivent que des messages bruts.
 import { z } from 'zod';
 import { messageId as jmapId } from './compose.ts';
-import { InvalidBatchError } from './errors.ts';
+import { InvalidBatchError, UploadTooSlowError } from './errors.ts';
 
 export const IMPORT_STATES = ['running', 'done', 'cancelling', 'cancelled'] as const;
 export type ImportState = (typeof IMPORT_STATES)[number];
@@ -49,14 +49,48 @@ export type BatchItem = z.infer<typeof item>;
 /** Date au format de JMAP, à la seconde. */
 export const jmapDate = (date: Date): string => `${date.toISOString().slice(0, 19)}Z`;
 
-/** Lit exactement le nombre d'octets demandé dans un flux. */
-export function createByteReader(body: ReadableStream<Uint8Array>) {
+/** Débit minimal d'un envoi : ce qui est lu achète du temps d'attente, en plus d'un délai de départ. */
+export interface MinimumRate {
+  graceMs: number;
+  bytesPerSecond: number;
+}
+
+/**
+ * Lit exactement le nombre d'octets demandé dans un flux. Seule l'attente de l'expéditeur compte contre le
+ * débit minimal, pas le temps que `core` passe à ranger. Le flux n'est pas fermé : c'est à l'appelant.
+ */
+export function createByteReader(body: ReadableStream<Uint8Array>, rate?: MinimumRate) {
   const reader = body.getReader();
   let rest: Uint8Array = new Uint8Array();
+  let received = 0;
+  let waited = 0;
+  const next = async () => {
+    const chunk = reader.read();
+    if (rate === undefined) return chunk;
+    const allowed = rate.graceMs + (received / rate.bytesPerSecond) * 1000 - waited;
+    const started = Date.now();
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => {
+          chunk.catch(() => undefined); // abandonné : le flux sera libéré
+          reject(new UploadTooSlowError());
+        },
+        Math.max(0, allowed),
+      );
+    });
+    try {
+      return await Promise.race([chunk, late]);
+    } finally {
+      clearTimeout(timer);
+      waited += Date.now() - started;
+    }
+  };
   const pull = async (): Promise<boolean> => {
-    const { done, value } = await reader.read();
+    const { done, value } = await next();
     if (done) return false;
     rest = value;
+    received += value.byteLength;
     return true;
   };
   return {
@@ -77,7 +111,9 @@ export function createByteReader(body: ReadableStream<Uint8Array>) {
       while (rest.byteLength === 0) if (!(await pull())) return;
       throw new InvalidBatchError();
     },
-    cancel: () => reader.cancel().catch(() => undefined),
+    release: () => {
+      reader.releaseLock();
+    },
   };
 }
 export type ByteReader = ReturnType<typeof createByteReader>;
@@ -102,12 +138,17 @@ export async function readBatchHeader(reader: ByteReader): Promise<BatchItem[]> 
   return parsed.data.messages;
 }
 
-/** En-têtes lus au plus pour y chercher l'identifiant. */
+/** En-têtes lus au plus pour y chercher les identifiants. */
 const MAX_HEADERS = 256 * 1024;
 
-/** `Message-ID` d'un message brut, sans chevrons ; null s'il n'en a pas. */
-export function messageIdOf(raw: Uint8Array): string | null {
+/**
+ * `Message-ID` d'un message brut, sans chevrons. Tous s'il en a plusieurs, et même écrits sans chevrons :
+ * Stalwart les lit ainsi.
+ */
+export function messageIdsOf(raw: Uint8Array): string[] {
   const text = Buffer.from(raw.buffer, raw.byteOffset, Math.min(raw.byteLength, MAX_HEADERS));
   const headers = text.toString('latin1').split(/\r?\n\r?\n/, 1)[0] ?? '';
-  return /^message-id:\s*<([^<>\s]{1,998})>/im.exec(headers)?.[1] ?? null;
+  return [...headers.matchAll(/^message-id:(?:[ \t]|\r?\n[ \t])*<?([^<>\s]{1,998})/gim)].flatMap(
+    (match) => match[1] ?? [],
+  );
 }

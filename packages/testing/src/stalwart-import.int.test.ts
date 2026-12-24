@@ -11,7 +11,7 @@ import { createTestIssuer, type TestIssuer } from './stalwart-issuer.ts';
 import { JMAP_CAPABILITY, MAIL_SCOPE, openMailAccount } from './stalwart-mail.ts';
 
 /*
- * Faits 45 à 49 de Stalwart 1.2.4 (docs/notes/stalwart-1.2.md), base de l'import d'anciennes boîtes
+ * Faits 45 à 50 de Stalwart 1.2.4 (docs/notes/stalwart-1.2.md), base de l'import d'anciennes boîtes
  * (D-106). Une montée de version qui en casse un rouvre la décision.
  */
 
@@ -267,4 +267,42 @@ describe('fait 49 : la purge de la corbeille', () => {
     await server.applyPlan(plan(retention(1_000), purge(me.accountId)));
     await expect.poll(left, WAIT).toEqual([idOf(args, 'safe')]);
   }, 120_000);
+});
+
+describe('fait 50 : deux fils qui n’en font plus qu’un', () => {
+  it('changes the identifier of a message already there', async () => {
+    const me = await reader();
+    const inbox = await me.inbox();
+    const thread = async (id: string, to?: string) =>
+      me.put({
+        m: {
+          blobId: await me.upload(
+            [
+              'From: Paul <paul@autre.test>',
+              `Subject: ${to === undefined ? '' : 'Re: '}sujet`,
+              `Message-ID: <${id}@fil.test>`,
+              ...(to === undefined
+                ? []
+                : [`In-Reply-To: <${to}@fil.test>`, `References: <${to}@fil.test>`]),
+              '',
+              'Bonjour.',
+              '',
+            ].join('\r\n'),
+          ),
+          mailboxIds: inside(inbox),
+        },
+      });
+    const ids = async () => (await me.get(null)).map((email) => String(email.id));
+    await thread('a');
+    await thread('c', 'b');
+    const before = await ids();
+    await thread('b', 'a');
+    // En tâche de fond, un instant après l'arrivée du message.
+    await expect
+      .poll(async () => {
+        const after = await ids();
+        return [after.length, before.filter((id) => !after.includes(id)).length];
+      }, WAIT)
+      .toEqual([3, 1]);
+  });
 });

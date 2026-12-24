@@ -23,6 +23,7 @@ import {
   ImportClosedError,
   ImportOpenError,
   ImportQuotaError,
+  ImportsBusyError,
   ImportSettlingError,
   InvalidBatchError,
   InvalidCursorError,
@@ -37,6 +38,7 @@ import {
   RecipientsRefusedError,
   SendLimitReachedError,
   UploadBudgetError,
+  UploadTooSlowError,
 } from '../domain/errors.ts';
 import type { Locale } from '../domain/views.ts';
 
@@ -67,7 +69,11 @@ const PROBLEMS: readonly (readonly [new (...args: never[]) => Error, number, str
 ];
 
 function toProblem(error: unknown): unknown {
-  if (error instanceof StalwartUnavailableError || error instanceof StalwartResponseTooLargeError) {
+  if (
+    error instanceof StalwartUnavailableError ||
+    error instanceof StalwartResponseTooLargeError ||
+    error instanceof ImportsBusyError
+  ) {
     return new ProblemError({
       status: 503,
       slug: 'unavailable',
@@ -82,6 +88,15 @@ function toProblem(error: unknown): unknown {
       slug: settling ? 'import-settling' : 'upload-limit-reached',
       title: settling ? 'Lot précédent encore incertain' : 'Trop d’envois dans l’heure',
       headers: { 'retry-after': settling ? '60' : '600' },
+    });
+  }
+  if (error instanceof UploadTooSlowError) {
+    // Le reste n'arrivera peut-être jamais : la connexion n'est pas gardée.
+    return new ProblemError({
+      status: 408,
+      slug: 'upload-too-slow',
+      title: 'Envoi trop lent',
+      headers: { connection: 'close' },
     });
   }
   const found = PROBLEMS.find(([type]) => error instanceof type);

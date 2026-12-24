@@ -129,6 +129,8 @@ Fichiers : `apps/web/src/lib/mbox.ts`, `apps/web/src/apps/mail/import-page.tsx`,
 
 - [ ] Lecture en flux d'un `.mbox` de plusieurs Gio sans remplir la mémoire ; lignes `>From `, fins de ligne, fichier coupé, en-tête `X-Gmail-Labels` encodé et replié.
 - [ ] Corbeille et Indésirables de Gmail : ces messages gardent leurs libellés dans l'export. Ne les ranger que dans la Corbeille ou les Indésirables, ou ne pas les importer (au choix de l'utilisateur) ; dire à l'écran qu'ils y seront effacés 30 jours après l'import.
+- [ ] Réessais : 503 (places prises, lot incertain), 429 et 408. Un lot refusé pour un dossier disparu se renvoie ailleurs.
+- [ ] Un même message dans deux fichiers (Thunderbird, un par dossier) : la deuxième copie est comptée « déjà là » et ne rejoint pas le deuxième dossier. À dire dans le bilan, ou à corriger.
 - [ ] Les trois étapes, pause, reprise après fermeture de l'onglet, bilan, annulation. Relecture indépendante, puis captures pour Francis.
 
 ## PR D : procédure Outlook et recette

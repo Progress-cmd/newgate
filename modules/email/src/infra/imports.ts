@@ -76,13 +76,17 @@ export async function moveImport(
   return rows.length > 0;
 }
 
-/** Octets que cette personne a importés et gardés. */
-export async function importedBytes(tx: TenantDb, userId: string): Promise<number> {
+/**
+ * Volume que cette personne a pris. Chaque message compte au moins `floor` octets, même celui qui n'a pas été
+ * créé : chacun coûte une ligne ici, et ces lignes restent après une annulation.
+ */
+export async function importedBytes(tx: TenantDb, userId: string, floor: number): Promise<number> {
   const { rows } = await tx.execute<{ bytes: string }>(sql`
-    select coalesce(sum(i.size), 0)::text as bytes
+    select coalesce(sum(case when i.state in ('existing', 'refused') then ${floor}::bigint
+      else greatest(i.size, ${floor}) end), 0)::text as bytes
     from email.import_items i
     join email.imports m on m.tenant_id = i.tenant_id and m.id = i.import_id
-    where m.user_id = ${userId} and i.state in ('pending', 'imported', 'kept')`);
+    where m.user_id = ${userId}`);
   return Number(rows[0]?.bytes ?? 0);
 }
 
@@ -112,16 +116,25 @@ export async function settledItems(
   return new Map(rows.map((row) => [row.fingerprint, row.state]));
 }
 
+/** De quoi retrouver un message créé : son identifiant, sinon sa date et sa marque. */
+export type CreatedItem = {
+  importId: string;
+  fingerprint: string;
+  emailId: string;
+  receivedAt: string;
+};
+
 /** Messages déjà créés par un autre import de la même personne. */
 export async function importedBefore(
   tx: TenantDb,
   userId: string,
   importId: string,
   fingerprints: readonly string[],
-): Promise<{ fingerprint: string; emailId: string }[]> {
+): Promise<CreatedItem[]> {
   if (fingerprints.length === 0) return [];
-  const { rows } = await tx.execute<{ fingerprint: string; emailId: string }>(sql`
-    select ${HEX} as fingerprint, i.email_id as "emailId" from email.import_items i
+  const { rows } = await tx.execute<CreatedItem>(sql`
+    select ${HEX} as fingerprint, i.email_id as "emailId", i.import_id as "importId",
+      ${iso('i.received_at')} as "receivedAt" from email.import_items i
     join email.imports m on m.tenant_id = i.tenant_id and m.id = i.import_id
     where m.user_id = ${userId} and i.import_id <> ${importId} and i.state in ('imported', 'kept')
       and i.fingerprint in (${hashes(fingerprints)})`);
@@ -210,16 +223,24 @@ export async function dropItems(
     where i.import_id = ${importId} and i.fingerprint in (${hashes(fingerprints)})`);
 }
 
-export type AddedItem = { fingerprint: string; emailId: string; mailboxIds: string[] };
+/** `claimed` : un autre import, plus récent, l'a compté comme déjà là. */
+export type AddedItem = CreatedItem & { mailboxIds: string[]; claimed: boolean };
 
 /** Messages créés par cet import, pas encore repris par l'annulation. */
 export async function addedItems(
   tx: TenantDb,
+  userId: string,
   importId: string,
   limit: number,
 ): Promise<AddedItem[]> {
   const { rows } = await tx.execute<AddedItem>(sql`
-    select ${HEX} as fingerprint, i.email_id as "emailId", i.mailbox_ids as "mailboxIds"
+    select ${HEX} as fingerprint, i.email_id as "emailId", i.mailbox_ids as "mailboxIds",
+      i.import_id as "importId", ${iso('i.received_at')} as "receivedAt",
+      exists (
+        select 1 from email.import_items o
+        join email.imports m on m.tenant_id = o.tenant_id and m.id = o.import_id
+        where o.tenant_id = i.tenant_id and o.fingerprint = i.fingerprint and o.state = 'existing'
+          and o.import_id <> i.import_id and m.user_id = ${userId} and m.state <> 'cancelled') as claimed
     from email.import_items i where i.import_id = ${importId} and i.state = 'imported'
     order by i.fingerprint limit ${limit}`);
   return rows;

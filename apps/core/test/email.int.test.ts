@@ -443,6 +443,35 @@ describe('import of an old mailbox (D-106)', () => {
     expect((await answer(batch([message('c')], inbox)))[0]).toBe(200);
   });
 
+  it('tells a real client why its batch is refused, even while it is still sending', async () => {
+    const url = await g.app.listen({ port: 0, host: '127.0.0.1' });
+    const big = batch([message('gros', 'x'.repeat(12 * 2 ** 20))], await mailboxId(carol, 'inbox'));
+    const post = async (id: string, body: Buffer) => {
+      const response = await fetch(`${url}/api/v1/email/imports/${id}/messages`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${await g.token(carol)}`,
+          'content-type': 'application/octet-stream',
+        },
+        body: new Uint8Array(body),
+      });
+      return [response.status, ((await response.json()) as { type: string }).type];
+    };
+    for (let i = 0; i < 3; i++) {
+      expect(await post(randomUUID(), big)).toEqual([404, '/problems/not-found']);
+    }
+    const { id } = (await g.call(carol, 'POST', '/email/imports')).json as { id: string };
+    const elsewhere = batch([message('gros', 'x'.repeat(12 * 2 ** 20))], 'zzzz');
+    for (let i = 0; i < 3; i++) {
+      expect(await post(id, elsewhere)).toEqual([404, '/problems/not-found']);
+      expect(await post(id, Buffer.concat([Buffer.from([255, 255, 255, 255]), big]))).toEqual([
+        400,
+        '/problems/invalid-batch',
+      ]);
+    }
+    await g.call(carol, 'POST', `/email/imports/${id}/finish`);
+  });
+
   it('answers 404 to Bob and Carol, with the body of an unknown import, and 401 to nobody', async () => {
     const id = (await g.call(alice, 'POST', '/email/imports')).json.id as string;
     const body = (json: Record<string, unknown>) => ({ ...json, instance: null, requestId: null });
@@ -463,7 +492,8 @@ describe('import of an old mailbox (D-106)', () => {
         expect([real.status, unknown.status]).toEqual([404, 404]);
         expect(body(real.json)).toEqual(body(unknown.json));
       }
-      expect((await g.call(who, 'GET', '/email/imports')).json.items).toEqual([]);
+      const own = (await g.call(who, 'GET', '/email/imports')).json.items as { id: string }[];
+      expect(own.map((item) => item.id)).not.toContain(id);
     }
     expect((await send(null, id, Buffer.alloc(4))).status).toBe(401);
     expect((await g.call(null, 'GET', '/email/imports')).status).toBe(401);

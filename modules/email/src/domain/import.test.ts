@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createByteReader, MAX_BATCH_BYTES, messageIdOf, readBatchHeader } from './import.ts';
+import { createByteReader, MAX_BATCH_BYTES, messageIdsOf, readBatchHeader } from './import.ts';
 import { importMark, readImportMark } from './import-mark.ts';
 import { InvalidBatchError } from './errors.ts';
 import { AUTH_RESULTS, type JmapEmail, toMessage } from './views.ts';
@@ -107,11 +107,14 @@ describe('marque d’un message importé', () => {
   });
 });
 
-describe('messageIdOf', () => {
+describe('messageIdsOf', () => {
   it('finds the identifier in the headers, folded or not, never in the body', () => {
-    expect(messageIdOf(bytes('From: a\r\nMessage-ID: <x@y.test>\r\n\r\ncorps'))).toBe('x@y.test');
-    expect(messageIdOf(bytes('From: a\nmessage-id:\n <x@y.test>\n\ncorps'))).toBe('x@y.test');
-    expect(messageIdOf(bytes('From: a\r\n\r\nMessage-ID: <x@y.test>\r\n'))).toBeNull();
-    expect(messageIdOf(bytes('Message-ID: rien\r\n\r\n'))).toBeNull();
+    expect(messageIdsOf(bytes('From: a\r\nMessage-ID: <x@y.test>\r\n\r\ncorps'))).toEqual([
+      'x@y.test',
+    ]);
+    expect(messageIdsOf(bytes('From: a\nmessage-id:\n <x@y.test>\n\ncorps'))).toEqual(['x@y.test']);
+    expect(messageIdsOf(bytes('From: a\r\n\r\nMessage-ID: <x@y.test>\r\n'))).toEqual([]);
+    expect(messageIdsOf(bytes('Message-ID:\r\nFrom: a\r\n\r\n'))).toEqual([]);
+    expect(messageIdsOf(bytes('Message-ID: nu\r\nMessage-ID: <b>\r\n\r\n'))).toEqual(['nu', 'b']);
   });
 });

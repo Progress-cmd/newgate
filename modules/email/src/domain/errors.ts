@@ -158,3 +158,19 @@ export class UploadBudgetError extends Error {
     this.name = 'UploadBudgetError';
   }
 }
+
+/** Toutes les places de lecture d'un lot sont prises : à réessayer tout de suite après. */
+export class ImportsBusyError extends Error {
+  constructor() {
+    super('Trop d’imports à la fois');
+    this.name = 'ImportsBusyError';
+  }
+}
+
+/** Le lot arrive plus lentement que le débit minimal. */
+export class UploadTooSlowError extends Error {
+  constructor() {
+    super('Envoi trop lent');
+    this.name = 'UploadTooSlowError';
+  }
+}

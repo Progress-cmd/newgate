@@ -15,9 +15,11 @@ import {
   ImportOpenError,
   type ImportsApi,
   ImportQuotaError,
+  ImportsBusyError,
   ImportSettlingError,
   InvalidBatchError,
   MessageTooLargeError,
+  UploadTooSlowError,
   UploadBudgetError,
 } from '../src/index.ts';
 import { CONTENT, type EmailFixture, startEmailFixture } from './support.ts';
@@ -99,7 +101,7 @@ const inside = async (ctx: Person, mailboxId: string) =>
   (await email.listMessages(ctx, { mailboxId })).items;
 
 /** Message reçu, tel que le renvoi automatique le pose. */
-async function receive(ctx: Person, message: string) {
+async function receive(ctx: Person, message: string, role = 'inbox') {
   const { blobId } = await f.mail.uploadBlob(
     ctx,
     'mail',
@@ -114,7 +116,7 @@ async function receive(ctx: Person, message: string) {
     [
       [
         'Email/import',
-        { emails: { a: { blobId, mailboxIds: { [await box(ctx, 'inbox')]: true } } } },
+        { emails: { a: { blobId, mailboxIds: { [await box(ctx, role)]: true } } } },
         'i',
       ],
     ],
@@ -232,23 +234,122 @@ describe('import', () => {
     expect((await inside(alice, inbox)).map((m) => m.subject)).toEqual(['déjà là']);
   });
 
-  it('takes the good messages of a batch and counts the unreadable ones', async () => {
+  it('takes the good messages of a batch and counts the refused ones, for good', async () => {
     const alice = person();
     const inbox = await box(alice, 'inbox');
+    const bad = raw('mauvais');
+    const print = fingerprintOf(Buffer.from(bad));
+    // Stalwart accepte jusqu'à un message vide : un contenu introuvable tient lieu de message illisible.
+    const mail: MailApi = {
+      ...f.mail,
+      jmap(ctx, scope, using, calls, opts) {
+        const copy = structuredClone(calls) as [string, Record<string, unknown>, string][];
+        const emails = copy[0]?.[1].emails as Record<string, { blobId: string }> | undefined;
+        const target = emails?.[print];
+        if (target !== undefined) target.blobId = 'zzzzzz';
+        return f.mail.jmap(ctx, scope, using, copy, opts);
+      },
+    };
+    const picky = createEmailImports({ db: f.db, mail });
+    const { id } = await picky.startImport(alice);
+    const entries = [bad, raw('bon'), '\r\n'].map((message) => ({
+      raw: message,
+      mailboxIds: [inbox],
+    }));
+    for (let i = 0; i < 2; i++) {
+      expect(await picky.importBatch(alice, id, batch(entries))).toEqual([
+        'refused',
+        'imported',
+        'imported',
+      ]);
+    }
+    expect(await picky.finishImport(alice, id)).toMatchObject({ imported: 2, refused: 1 });
+    expect(await inside(alice, inbox)).toHaveLength(2);
+  });
+});
+
+describe('déjà là', () => {
+  it.each(['trash', 'junk'] as const)(
+    'does not count a message that is only in %s: it would be purged',
+    async (role) => {
+      const alice = person();
+      const inbox = await box(alice, 'inbox');
+      const purged = await box(alice, role);
+      const message = ['Message-ID: <jete@autre.test>'];
+      await receive(alice, raw('jeté', ['X-R: 1', ...message]), role);
+      const { id } = await imports.startImport(alice);
+      const send = (extra: string, mailboxId: string) =>
+        imports.importBatch(
+          alice,
+          id,
+          batch([{ raw: raw('jeté', [extra, ...message]), mailboxIds: [mailboxId] }]),
+        );
+      expect(await send('X-V: 1', purged)).toEqual(['existing']);
+      expect(await send('X-V: 2', inbox)).toEqual(['imported']);
+      expect(await inside(alice, inbox)).toHaveLength(1);
+
+      // Même chose pour un message d'un import précédent, reconnu à son empreinte.
+      await imports.finishImport(alice, id);
+      const [item] = await inside(alice, inbox);
+      await email.updateMessage(alice, item?.id ?? '', { mailboxId: purged });
+      const again = await imports.startImport(alice);
+      expect(
+        await imports.importBatch(
+          alice,
+          again.id,
+          batch([{ raw: raw('jeté', ['X-V: 2', ...message]), mailboxIds: [inbox] }]),
+        ),
+      ).toEqual(['imported']);
+    },
+  );
+
+  it('recognises a message by any of its Message-ID, with or without brackets', async () => {
+    const alice = person();
+    const inbox = await box(alice, 'inbox');
+    const twice = ['Message-ID: <a1@autre.test>', 'Message-ID: <a2@autre.test>'];
+    const bare = ['Message-ID: nu@autre.test'];
+    await receive(alice, raw('double', ['X-R: 1', ...twice]));
+    await receive(alice, raw('nu', ['X-R: 1', ...bare]));
     const { id } = await imports.startImport(alice);
-    const outcomes = await imports.importBatch(
+    const entries = [raw('double', twice), raw('nu', bare)].map((message) => ({
+      raw: message,
+      mailboxIds: [inbox],
+    }));
+    expect(await imports.importBatch(alice, id, batch(entries))).toEqual(['existing', 'existing']);
+  });
+
+  it('files twins of one batch in both folders', async () => {
+    const alice = person();
+    const [inbox, archive] = [await box(alice, 'inbox'), await box(alice, 'archive')];
+    const { id } = await imports.startImport(alice);
+    const twin = raw('jumeau');
+    await imports.importBatch(
       alice,
       id,
       batch([
-        { raw: '\r\n', mailboxIds: [inbox] },
-        { raw: raw('bon'), mailboxIds: [inbox] },
+        { raw: twin, mailboxIds: [inbox] },
+        { raw: twin, mailboxIds: [archive] },
       ]),
     );
-    expect(outcomes[1]).toBe('imported');
-    expect((await imports.getImport(alice, id)).imported).toBeGreaterThanOrEqual(1);
-    expect((await inside(alice, inbox)).map((m) => m.subject)).toContain('bon');
+    expect(await inside(alice, inbox)).toHaveLength(1);
+    expect(await inside(alice, archive)).toHaveLength(1);
   });
 });
+
+/** A, puis C qui répond à B, puis B : les deux fils n'en font plus qu'un, et C change d'identifiant. */
+const threads = () => {
+  const reply = (id: string, to: string) => [
+    ...(id === 'c' ? [] : [`Message-ID: <${id}@fil.test>`]),
+    `In-Reply-To: <${to}@fil.test>`,
+    `References: <${to}@fil.test>`,
+  ];
+  return {
+    a: raw('sujet', ['Message-ID: <a@fil.test>']),
+    b: raw('Re: sujet', reply('b', 'a')),
+    // Sans Message-ID : seule son empreinte le fait reconnaître.
+    c: raw('Re: sujet', reply('c', 'b')).replace(/Message-ID:.*\r\n/, ''),
+  };
+};
 
 describe('panne', () => {
   /** Mail dont l'import aboutit dans Stalwart, mais dont la réponse se perd. */
@@ -332,7 +433,157 @@ describe('annulation', () => {
   }, 120_000);
 });
 
+describe('fils fusionnés', () => {
+  it('still finds its messages: nothing left by the cancellation, nothing created twice', async () => {
+    const alice = person();
+    const inbox = await box(alice, 'inbox');
+    const { a, b, c } = threads();
+    const entry = (message: string) => batch([{ raw: message, mailboxIds: [inbox] }]);
+    const first = await imports.startImport(alice);
+    await imports.importBatch(alice, first.id, entry(a));
+    await imports.importBatch(alice, first.id, entry(c));
+    await imports.finishImport(alice, first.id);
+    const before = (await inside(alice, inbox)).map((m) => m.id).toSorted();
+    await receive(alice, b);
+    // Le fait qui rend ce test utile (fait 50) : un des deux identifiants n'existe plus.
+    await expect
+      .poll(
+        async () => {
+          const after = (await inside(alice, inbox)).map((m) => m.id);
+          return before.filter((id) => !after.includes(id)).length;
+        },
+        { timeout: 20_000, interval: 300 },
+      )
+      .toBe(1);
+
+    const second = await imports.startImport(alice);
+    expect(await imports.importBatch(alice, second.id, entry(c))).toEqual(['existing']);
+    await imports.cancelImport(alice, second.id);
+    expect(await imports.cancelImport(alice, first.id)).toMatchObject({
+      state: 'cancelled',
+      imported: 0,
+      kept: 0,
+    });
+    const left = await inside(alice, inbox);
+    expect(left).toHaveLength(1);
+    // Celui qui n'était pas de l'import : reçu aujourd'hui, pas en 2015.
+    expect(left[0]?.receivedAt).not.toBe(DATE);
+  });
+
+  it('keeps what a later import counted as already there', async () => {
+    const alice = person();
+    const inbox = await box(alice, 'inbox');
+    const entry = () => batch([{ raw: twin, mailboxIds: [inbox] }]);
+    const twin = raw('partagé');
+    const first = await imports.startImport(alice);
+    await imports.importBatch(alice, first.id, entry());
+    await imports.finishImport(alice, first.id);
+    const second = await imports.startImport(alice);
+    expect(await imports.importBatch(alice, second.id, entry())).toEqual(['existing']);
+    await imports.finishImport(alice, second.id);
+    expect(await imports.cancelImport(alice, first.id)).toMatchObject({ kept: 1 });
+    expect(await inside(alice, inbox)).toHaveLength(1);
+  });
+
+  it('keeps a message moved while the cancellation is running', async () => {
+    const alice = person();
+    const [inbox, archive] = [await box(alice, 'inbox'), await box(alice, 'archive')];
+    let moved = false;
+    const mail: MailApi = {
+      ...f.mail,
+      async jmap(ctx, scope, using, calls, opts) {
+        const [call] = calls as [string, { destroy?: string[] }, string][];
+        const target = call?.[1].destroy?.[0];
+        if (target !== undefined && !moved) {
+          moved = true;
+          await email.updateMessage(alice, target, { mailboxId: archive });
+        }
+        return f.mail.jmap(ctx, scope, using, calls, opts);
+      },
+    };
+    const racing = createEmailImports({ db: f.db, mail });
+    const { id } = await racing.startImport(alice);
+    await racing.importBatch(alice, id, batch([{ raw: raw('course'), mailboxIds: [inbox] }]));
+    expect(await racing.cancelImport(alice, id)).toMatchObject({ state: 'cancelled', kept: 1 });
+    expect(moved).toBe(true);
+    expect(await inside(alice, archive)).toHaveLength(1);
+  });
+});
+
 describe('bornes', () => {
+  it('counts every message, even one it does not create', async () => {
+    const alice = person({ maxImportBytes: 10 * 4096 });
+    const inbox = await box(alice, 'inbox');
+    await receive(alice, raw('là', ['Message-ID: <la@autre.test>']));
+    const { id } = await imports.startImport(alice);
+    const tiny = (n: number) =>
+      batch(
+        Array.from({ length: 8 }, (_, i) => ({
+          raw: `Message-ID: <la@autre.test>\r\n\r\n${String(n)}-${String(i)}`,
+          mailboxIds: [inbox],
+        })),
+      );
+    expect(await imports.importBatch(alice, id, tiny(0))).toEqual(Array(8).fill('existing'));
+    await expect(imports.importBatch(alice, id, tiny(1))).rejects.toBeInstanceOf(ImportQuotaError);
+    const hourly = createEmailImports({ db: f.db, mail: f.mail, bytesPerHour: 8 * 4096 - 1 });
+    const rich = { ...alice, maxImportBytes: 100 * MIB };
+    await expect(hourly.importBatch(rich, id, tiny(2))).rejects.toBeInstanceOf(UploadBudgetError);
+  });
+
+  it('forgets a message refused because its folder has just gone, so that it can come back', async () => {
+    const alice = person();
+    const folder = await email.createMailbox(alice, 'Bientôt parti');
+    let gone = false;
+    const mail: MailApi = {
+      ...f.mail,
+      async jmap(ctx, scope, using, calls, opts) {
+        if (!gone && JSON.stringify(calls).startsWith('[["Email/import"')) {
+          gone = true;
+          await email.deleteMailbox(alice, folder.id);
+        }
+        return f.mail.jmap(ctx, scope, using, calls, opts);
+      },
+    };
+    const racing = createEmailImports({ db: f.db, mail });
+    const { id } = await racing.startImport(alice);
+    const message = raw('sain');
+    await expect(
+      racing.importBatch(alice, id, batch([{ raw: message, mailboxIds: [folder.id] }])),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    const inbox = await box(alice, 'inbox');
+    expect(
+      await racing.importBatch(alice, id, batch([{ raw: message, mailboxIds: [inbox] }])),
+    ).toEqual(['imported']);
+  });
+
+  it('is not held up by slow senders: they are cut, and ending an import needs no slot', async () => {
+    const strict = createEmailImports({
+      db: f.db,
+      mail: f.mail,
+      minimumRate: { graceMs: 1_500, bytesPerSecond: 1_000 },
+    });
+    const silent = () => new ReadableStream<Uint8Array>();
+    const slow = await Promise.all(
+      Array.from({ length: 3 }, async () => {
+        const who = person();
+        return { who, id: (await strict.startImport(who)).id };
+      }),
+    );
+    const alice = person();
+    const { id } = await strict.startImport(alice);
+    const cut = Promise.allSettled(slow.map((s) => strict.importBatch(s.who, s.id, silent())));
+    const entry = { raw: raw('pressé'), mailboxIds: [await box(alice, 'inbox')] };
+    await expect(strict.importBatch(alice, id, batch([entry]))).rejects.toBeInstanceOf(
+      ImportsBusyError,
+    );
+    expect(await strict.finishImport(alice, id)).toMatchObject({ state: 'done' });
+    for (const result of await cut) {
+      expect(result).toMatchObject({ reason: expect.any(UploadTooSlowError) as unknown });
+    }
+    const { id: next } = await strict.startImport(alice);
+    expect(await strict.importBatch(alice, next, batch([entry]))).toEqual(['imported']);
+  });
+
   it('opens one import at a time', async () => {
     const alice = person();
     const [one, two] = await Promise.allSettled([
