@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { rememberReauth, takeResumedPassword, takeReturnPath } from './reauth.ts';
+import {
+  rememberReauth,
+  takeResumedPassword,
+  takeResumedRedirect,
+  takeReturnPath,
+} from './reauth.ts';
 import { memoryStorage } from '../test-support.tsx';
 
 describe('reauthentication round trip', () => {
@@ -28,6 +33,18 @@ describe('reauthentication round trip', () => {
     );
     takeReturnPath(storage);
     expect(takeResumedPassword(storage, 10 * 60_000 + 1)).toBeNull();
+  });
+
+  it('gives a redirect back to its own page only, once', () => {
+    const storage = memoryStorage();
+    const redirect = { address: 'a@un.test', destination: 'b@deux.test', keepCopy: false };
+    rememberReauth(storage, { returnTo: '/mail/addresses', redirect }, 1_000);
+    expect(takeResumedRedirect(storage, 2_000)).toBeNull();
+    rememberReauth(storage, { returnTo: '/mail/addresses', redirect }, 1_000);
+    expect(takeReturnPath(storage)).toBe('/mail/addresses');
+    expect(takeResumedPassword(storage, 2_000)).toBeNull();
+    expect(takeResumedRedirect(storage, 2_000)).toEqual(redirect);
+    expect(takeResumedRedirect(storage, 2_000)).toBeNull();
   });
 
   it('resumes nothing without the return from the sign-in page', () => {

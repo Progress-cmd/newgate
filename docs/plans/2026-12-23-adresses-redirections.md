@@ -135,8 +135,8 @@ Fichiers : `modules/mail/src/migrations/` (table `redirects`), `modules/mail/src
 
 Fichiers : `apps/web/src/apps/mail/{addresses-page.tsx,redirect-dialog.tsx}`, `apps/web/src/apps/mail/mail-folders.tsx`, traductions, `apps/web/e2e/mail.e2e.ts`.
 
-- [ ] Écran, bandeau, erreurs près du champ ; clavier, 320 px, clair et sombre, français et anglais (WCAG 2.2 AA).
-- [ ] Parcours complet : créer, écrire depuis la nouvelle adresse, rediriger, confirmer, arrêter, retirer.
+- [x] Écran, bandeau, erreurs près du champ ; clavier, 320 px, clair et sombre, français et anglais (WCAG 2.2 AA).
+- [x] Parcours complet : créer, écrire depuis la nouvelle adresse, rediriger, confirmer, arrêter, retirer.
 - [ ] Captures à Francis.
 
 ## Mise en service et recette (Francis)

@@ -157,6 +157,21 @@ export function MailFolders({
           {t('mail.folder.new')}
         </button>
       )}
+      {boxes.data !== undefined && (
+        <Link
+          to="/mail/addresses"
+          aria-current={pathname === '/mail/addresses' ? 'page' : undefined}
+          className={cx(
+            'flex min-h-11 items-center gap-3 rounded-md px-3 py-2',
+            pathname === '/mail/addresses'
+              ? 'bg-tint font-semibold text-accent'
+              : 'text-muted hover:bg-surface',
+          )}
+        >
+          <Icon name="forward" />
+          {t('mail.addresses.title')}
+        </Link>
+      )}
       {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
       {(asked?.kind === 'new' || asked?.kind === 'rename') && (
         <NameDialog

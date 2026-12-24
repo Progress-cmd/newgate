@@ -19,6 +19,7 @@ import { HistorySearch } from '../../shell/history-search.tsx';
 import { usePageActions } from '../../shell/page-actions.tsx';
 import { type BarAction, SelectionBar } from '../../shell/selection-bar.tsx';
 import { MailLayout } from './mail-layout.tsx';
+import { RedirectBanner } from './redirect-banner.tsx';
 import { MessagePane } from './message-pane.tsx';
 import { MessageRow } from './message-rows.tsx';
 import { MoveDialog } from './move-dialog.tsx';
@@ -478,6 +479,10 @@ export function MailPage({ user }: { user: AuthUser }) {
         />
       }
     >
+      {/* Au téléphone, le message ouvert garde toute la place. */}
+      <div className={cx(opened !== undefined && 'max-lg:hidden')}>
+        <RedirectBanner />
+      </div>
       <div className="lg:grid lg:grid-cols-[minmax(17rem,2fr)_minmax(0,3fr)] lg:gap-6">
         <section
           aria-label={name}

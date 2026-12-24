@@ -1,9 +1,10 @@
 // pnpm db:seed : tenants de démonstration (idempotent). Pour chaque organisation Keycloak de la pile de dev,
 // crée le tenant s'il n'existe pas et écrit son identifiant dans l'attribut newgate_tenant_id des membres (D-30).
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createS3BlobStorage } from '@newgate/module-drive';
 import { createTenancyModule, type PlanId } from '@newgate/module-tenancy';
 import { createModuleDatabase, DatabaseQueryError, parseTenantId } from '@newgate/platform';
-import { dev, modulePasswords, postgresUrl } from './dev-env.ts';
+import { dev, LOCAL_DIR, MAIL_OPEN_TO_FILE, modulePasswords, postgresUrl } from './dev-env.ts';
 import { closeDevAgent } from './http.ts';
 import { keycloakAdmin } from './keycloak-admin.ts';
 
@@ -11,6 +12,8 @@ const DEV_TENANTS: readonly { org: string; name: string; planId: PlanId }[] = [
   { org: 'acme', name: 'Acme', planId: 'business' },
   { org: 'globex', name: 'Globex', planId: 'pro' },
 ];
+/** Ses membres peuvent créer des adresses et des redirections (D-105), lu par dev-env.ts. */
+const MAIL_OPEN_ORG = 'acme';
 const ATTRIBUTE = 'newgate_tenant_id';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -92,6 +95,10 @@ try {
         method: 'PUT',
         body: { ...user, attributes: { ...user.attributes, [ATTRIBUTE]: [tenantId] } },
       });
+    }
+    if (t.org === MAIL_OPEN_ORG) {
+      mkdirSync(LOCAL_DIR, { recursive: true });
+      writeFileSync(MAIL_OPEN_TO_FILE, `${tenantId}\n`);
     }
     console.log(
       `✓ ${t.org} : tenant ${tenantId} (${created ? 'créé' : 'existant'}), ${String(users.length)} membre(s)`,

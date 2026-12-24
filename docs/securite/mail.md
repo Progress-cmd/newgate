@@ -66,7 +66,7 @@
 
 ### Adresses et redirections (D-105)
 
-Adresses et redirections sont en place côté serveur, fermées tant que `mail.openTo` est vide. Le bandeau qui signale une redirection active vient avec l'écran (PR D).
+Adresses et redirections sont en place côté serveur, fermées tant que `mail.openTo` est vide. Un bandeau signale toute redirection active à chaque ouverture de Mail.
 
 | | Menace | Parade | Preuve |
 |---|---|---|---|
@@ -78,7 +78,7 @@ Adresses et redirections sont en place côté serveur, fermées tant que `mail.o
 | S | Reprendre l'adresse retirée d'un autre et recevoir ses réinitialisations de mot de passe | Elle reste réservée à son ancien titulaire ; de même pour une adresse sortie d'`instance.yaml`, notée à chaque déploiement | `addresses.int.test.ts` |
 | I | Deviner les adresses existantes en essayant d'en créer | Même réponse qu'elle soit prise, réservée ou gérée par le serveur ; 20 essais par heure | `app-passwords.int.test.ts` de `core` |
 | D | Un déploiement efface les adresses créées, ou en donne une à quelqu'un d'autre | `deploy.sh` réunit `instance.yaml` et la base ; un conflit l'arrête avant de toucher au mail | `mail-addresses.int.test.ts` ; `addresses.int.test.ts` de `tools/compat/mail` ; répétition de restauration |
-| I | Redirection cachée, posée avec un appareil volé | Impossible avec un mot de passe d'application ; dans l'appli, connexion récente, code envoyé à la destination par le compte de service (la personne ne le voit donc jamais dans ses envois), avis posé dans la boîte sans passer par l'envoi, repris s'il a manqué ; bandeau à écrire (PR D) | Fait 42 ; `redirects.int.test.ts` |
+| I | Redirection cachée, posée avec un appareil volé | Impossible avec un mot de passe d'application ; dans l'appli, connexion récente, code envoyé à la destination par le compte de service (la personne ne le voit donc jamais dans ses envois), avis posé dans la boîte sans passer par l'envoi, repris s'il a manqué ; bandeau dans Mail tant qu'elle est active | Fait 42 ; `redirects.int.test.ts`, `addresses-page.test.tsx` |
 | S | Message qui usurpe notre domaine, « blanchi » par la redirection : il repartirait de notre serveur | Condition `dmarc=fail` dans chaque règle : il reste ici | Fait 43 ; `exchange.int.test.ts`, avec la règle même du module |
 | D | Redirection en boucle, ou envoi massif par redirection | Stalwart arrête les boucles ; le plafond d'envoi ne compte pas les redirections, un débit de 100 par heure et par compte les retient sans les perdre | Fait 44 |
 | D | Destination qui refuse : message perdu sans avis | Copie gardée d'office ; sinon le message va à la corbeille. Un refus tardif revient à l'adresse technique, jamais redirigée | Fait 43 ; `redirects.int.test.ts`, `exchange.int.test.ts` |
