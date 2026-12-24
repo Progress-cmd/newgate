@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { decodeJwt, decodeProtectedHeader, exportJWK, generateKeyPair, jwtVerify } from 'jose';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { createTokenIssuer, type TokenIssuer } from './token-issuer.ts';
+import { ADDRESS_SERVICE_ID, createTokenIssuer, type TokenIssuer } from './token-issuer.ts';
 
 const ISSUER = 'http://127.0.0.1:18091';
 const DOMAIN = 'dav.example.test';
@@ -75,6 +75,17 @@ describe('createTokenIssuer', () => {
     `${randomUUID().toUpperCase()}@${DOMAIN}`,
   ])('refuses the account name %j (T17)', async (sub) => {
     await expect(issuer.sign(sub, ['calendars'])).rejects.toThrow();
+  });
+
+  it('signs the full scope for the addresses account only, 60 seconds (D-105)', async () => {
+    const payload = decodeJwt(await issuer.signAddressService());
+    expect(payload.sub).toBe(`${ADDRESS_SERVICE_ID}@${DOMAIN}`);
+    expect(payload.scope).toBe('urn:stalwart:oauth:scope:full');
+    expect((payload.exp ?? 0) - (payload.iat ?? 0)).toBe(60);
+  });
+
+  it('refuses the addresses account as an ordinary one', async () => {
+    await expect(issuer.sign(`${ADDRESS_SERVICE_ID}@${DOMAIN}`, ['mail'])).rejects.toThrow();
   });
 
   it('refuses a key that is not a private P-256 key with a kid', async () => {

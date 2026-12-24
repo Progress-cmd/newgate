@@ -23,6 +23,10 @@ import {
 import {
   AccountConflictError,
   AccountDisabledError,
+  AddressesClosedError,
+  AddressLimitError,
+  AddressUnavailableError,
+  LastAddressError,
   AppPasswordLimitError,
   MailNotAvailableError,
   NotFoundError,
@@ -34,12 +38,15 @@ import {
 export interface MailLimits {
   /** Créations par utilisateur et par heure. */
   appPasswordsPerHour: number;
+  /** Créations d'adresse par utilisateur et par heure (D-105), refus compris. */
+  addressesPerHour: number;
   /** Âge maximal de la connexion (`auth_time`) pour créer un mot de passe, en secondes (T11). */
   reauthenticationSeconds: number;
 }
 
 export const DEFAULT_MAIL_LIMITS: MailLimits = {
   appPasswordsPerHour: 10,
+  addressesPerHour: 20,
   reauthenticationSeconds: 600,
 };
 
@@ -64,6 +71,18 @@ function toProblem(error: unknown): unknown {
   if (error instanceof MailNotAvailableError) {
     return problem(409, 'mail-not-available', 'Aucune adresse mail pour ce compte');
   }
+  if (error instanceof AddressesClosedError) {
+    return problem(403, 'addresses-closed', 'Création d’adresses fermée');
+  }
+  if (error instanceof AddressUnavailableError) {
+    return problem(409, 'address-unavailable', 'Adresse indisponible');
+  }
+  if (error instanceof AddressLimitError) {
+    return problem(409, 'address-limit', 'Nombre maximal d’adresses atteint');
+  }
+  if (error instanceof LastAddressError) {
+    return problem(409, 'last-address', 'Dernière adresse du compte');
+  }
   if (error instanceof ZodError) return problem(400, 'bad-request', 'Requête invalide');
   return error;
 }
@@ -80,6 +99,11 @@ const mailSettings = z.object({
   smtp: z.object({ host: z.string(), port: z.literal(465) }),
   username: z.string(),
 });
+const mailAddress = z.object({
+  id: z.uuid().nullable(),
+  address: z.string(),
+  state: z.enum(['pending', 'active', 'retired']),
+});
 const davSettings = z.object({ server: z.string(), username: z.string() });
 
 export function registerMailRoutes(
@@ -87,7 +111,7 @@ export function registerMailRoutes(
   deps: {
     mail: MailApi;
     identity: Pick<IdentityApi, 'ensureUser'>;
-    tenancy: Pick<TenancyApi, 'getTenant'>;
+    tenancy: Pick<TenancyApi, 'getTenant' | 'getEntitlements'>;
     limits?: Partial<MailLimits>;
   },
 ): void {
@@ -95,6 +119,7 @@ export function registerMailRoutes(
   const limits = { ...DEFAULT_MAIL_LIMITS, ...deps.limits };
   const api = app.withTypeProvider<ZodTypeProvider>();
   const tags = ['app-passwords'];
+  const addressTags = ['mail-addresses'];
 
   async function who(request: FastifyRequest): Promise<MailContext> {
     const tenantId = parseTenantId(requireAuth(request).tenantId);
@@ -220,6 +245,63 @@ export function registerMailRoutes(
     async (request) => {
       const ctx = await who(request);
       return { settings: await run(() => mail.getMailSettings(ctx)) };
+    },
+  );
+
+  api.get(
+    '/mail/addresses',
+    {
+      schema: {
+        tags: addressTags,
+        operationId: 'listMailAddresses',
+        summary: 'Adresses de l’utilisateur ; `id` nul pour celles que le serveur attribue',
+        response: { 200: z.object({ items: z.array(mailAddress), domains: z.array(z.string()) }) },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return run(() => mail.listAddresses(ctx));
+    },
+  );
+
+  api.post(
+    '/mail/addresses',
+    {
+      preHandler: [
+        userRateLimit(app, { name: 'mail-addresses-create', perHour: limits.addressesPerHour }),
+      ],
+      schema: {
+        tags: addressTags,
+        operationId: 'createMailAddress',
+        summary: 'Créer une adresse, ou reprendre une adresse retirée',
+        body: z.object({ address: z.string().max(320) }).strict(),
+        response: { 201: mailAddress },
+      },
+    },
+    async (request, reply) => {
+      const ctx = await who(request);
+      const { mailMaxAddresses } = await deps.tenancy.getEntitlements(parseTenantId(ctx.tenantId));
+      const created = await run(() =>
+        mail.createAddress(ctx, request.body.address, mailMaxAddresses),
+      );
+      return reply.status(201).send(created);
+    },
+  );
+
+  api.delete(
+    '/mail/addresses/:id',
+    {
+      schema: {
+        tags: addressTags,
+        operationId: 'retireMailAddress',
+        summary: 'Retirer une adresse : elle ne reçoit plus, et reste réservée à l’utilisateur',
+        params: z.object({ id: z.uuid() }),
+      },
+    },
+    async (request, reply) => {
+      const ctx = await who(request);
+      await run(() => mail.retireAddress(ctx, request.params.id));
+      return reply.status(204).send();
     },
   );
 }

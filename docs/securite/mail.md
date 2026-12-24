@@ -66,13 +66,18 @@
 
 ### Adresses et redirections (D-105)
 
-Seuls les droits sont posés dans Stalwart ; aucune route de `core` ne s'en sert encore. Les parades marquées « à écrire » sont exigées par les PR B et C.
+Les adresses sont en place (PR B), fermées tant que `mail.openTo` est vide. Les parades marquées « à écrire » concernent les redirections et sont exigées par la PR C.
 
 | | Menace | Parade | Preuve |
 |---|---|---|---|
 | E | Compte de service des adresses détourné : lire le mail d'autrui, créer un compte ou un domaine, poser un mot de passe | Refusé par Stalwart : le compte n'a que le rôle `user`, plus lire et modifier un compte | Fait 41 |
-| D, E | Le même compte bloque quelqu'un en changeant son rôle, ou lui donne ses propres droits | Stalwart le permet : `core` n'envoie que des alias ; jeton `full` de 60 s signé pour ce seul compte | À écrire (PR B) |
+| D, E | Le même compte bloque quelqu'un en changeant son rôle, ou lui donne ses propres droits | Stalwart le permet : `core` n'envoie que des alias ; jeton `full` de 60 s signé pour ce seul compte | `address-directory.test.ts` : seul `aliases` est envoyé ; `token-issuer.test.ts` : aucun jeton ordinaire pour ce compte |
 | E | Un utilisateur se donne l'adresse d'un autre | Un compte ordinaire ne modifie aucun compte, même avec la portée `full` ; un alias pris est refusé | Faits 40 et 41 |
+| E | Voir ou retirer l'adresse d'un autre, du même tenant ou non | RLS et utilisateur du jeton : 404, comme pour un identifiant inexistant | `app-passwords.int.test.ts` de `core` |
+| S | Prendre `postmaster`, `admin`… et obtenir un certificat du domaine | Noms réservés, seulement par `instance.yaml` | `address.test.ts` |
+| S | Reprendre l'adresse retirée d'un autre et recevoir ses réinitialisations de mot de passe | Elle reste réservée à son ancien titulaire ; de même pour une adresse sortie d'`instance.yaml`, notée à chaque déploiement | `addresses.int.test.ts` |
+| I | Deviner les adresses existantes en essayant d'en créer | Même réponse qu'elle soit prise, réservée ou gérée par le serveur ; 20 essais par heure | `app-passwords.int.test.ts` de `core` |
+| D | Un déploiement efface les adresses créées, ou en donne une à quelqu'un d'autre | `deploy.sh` réunit `instance.yaml` et la base ; un conflit l'arrête avant de toucher au mail | `mail-addresses.int.test.ts` ; `addresses.int.test.ts` de `tools/compat/mail` ; répétition de restauration |
 | I | Redirection cachée, posée avec un appareil volé | Impossible avec un mot de passe d'application ; dans l'appli, connexion récente, code envoyé à la destination, bandeau | Fait 42 ; reste à écrire (PR C) |
 | S | Message qui usurpe notre domaine, « blanchi » par la redirection : il repartirait de notre serveur | Condition `dmarc=fail` dans chaque règle : il reste ici | Fait 43 |
 | D | Redirection en boucle, ou envoi massif par redirection | Stalwart arrête les boucles ; le plafond d'envoi **ne compte pas** les redirections (fait 44) | Limite à écrire (PR C) |
@@ -131,7 +136,7 @@ Tous les dossiers sont non fiables, Brouillons et Envoyés compris : un `APPEND`
 ## Isolation multi-tenant : synthèse
 
 Stalwart n'a pas de tenants : domaines, alias et ACL sont globaux. L'isolation repose sur :
-1. des adresses attribuées seulement par le plan (mode récupération), uniques sur l'instance, jamais par `core` ni par l'utilisateur (D-74 ; D-105 l'ouvrira par un compte de service, unicité tenue par Stalwart) ;
+1. des adresses uniques sur l'instance, posées par le plan (mode récupération, D-74) ou, pour les tenants de `mail.openTo`, par le compte de service des adresses (D-105) ; unicité tenue par la base et par Stalwart ;
 2. `Identity` limitée aux adresses du compte, `From` imposé par `core`, enveloppe contrôlée par Stalwart ;
 3. ni ACL IMAP, ni `shareWith`, ni espace partagé ;
 4. la garde JMAP de `mail` (liste fermée, références refusées) ;

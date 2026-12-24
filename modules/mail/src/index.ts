@@ -2,8 +2,11 @@
 // informations DAV (D-57 à D-63, D-68, D-69). Seul module à parler à Stalwart.
 import { join } from 'node:path';
 
+export type { MailAddress, MailAddresses } from './application/addresses.ts';
 export {
   createMailModule,
+  listCreatedAddresses,
+  reserveManagedAddresses,
   mailAccountStatus,
   APP_PASSWORD_PROFILES,
   type AppPasswordProfile,
@@ -28,6 +31,10 @@ export {
 export {
   AccountConflictError,
   AccountDisabledError,
+  AddressesClosedError,
+  AddressLimitError,
+  AddressUnavailableError,
+  LastAddressError,
   AppPasswordLimitError,
   BlobTooLargeError,
   DuplicateCalendarError,

@@ -48,6 +48,11 @@ export async function startMailClientsFixture(): Promise<
   return { ...fixture, stalwart: ports.server };
 }
 
+/** Tenant dont les membres peuvent créer des adresses (`mail.openTo`, D-105). */
+export const OPEN_TENANT = parseTenantId(newId());
+/** Adresse d'`instance.yaml`, pas encore posée. */
+export const MANAGED_ADDRESS = 'attribuee@un.test';
+
 export async function startMailFixture(
   start: (issuer: TestIssuer) => Promise<StalwartTestServer> = (issuer) =>
     startStalwartTestServer({ issuer }),
@@ -76,6 +81,8 @@ export async function startMailFixture(
     accountDomain: stalwart.technicalDomain,
     davUrl: DAV_URL,
     mailDomains: ['deux.test', 'un.test'],
+    addressesOpenTo: [OPEN_TENANT],
+    managedAddresses: [MANAGED_ADDRESS],
   });
   return {
     mdb,

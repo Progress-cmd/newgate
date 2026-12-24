@@ -1473,6 +1473,14 @@ folderTest(
 
 // --- Clavier, accessibilité, petit écran ---
 
+/**
+ * Touche tapée dans la page du cadre, et qui la fait disparaître. Chromium peut alors ne jamais
+ * accuser réception, et `press` attendrait sans fin : c'est l'effet, vérifié ensuite, qui fait foi.
+ */
+function pressAway(page: Page, key: string): void {
+  void page.keyboard.press(key).catch(() => undefined);
+}
+
 folderTest(
   'keyboard: arrows move between files, Escape closes and gives the focus back',
   async ({ page, folder }) => {
@@ -1498,13 +1506,13 @@ folderTest(
 
     // Les mêmes touches, focus dans la page du cadre : elle les transmet à l'appli.
     await frameOf(page, 'a.pdf').locator('#container').focus();
-    await page.keyboard.press('ArrowRight');
+    pressAway(page, 'ArrowRight');
     await shown(frameOf(page, 'b.png'), 'Image affichée');
     await frameOf(page, 'b.png').locator('#container').focus();
-    await page.keyboard.press('ArrowLeft');
+    pressAway(page, 'ArrowLeft');
     await shown(frameOf(page, 'a.pdf'), 'PDF affiché, 12 pages');
     await frameOf(page, 'a.pdf').locator('#container').focus();
-    await page.keyboard.press('Escape');
+    pressAway(page, 'Escape');
     await expect(viewer(page, 'a.pdf')).toBeHidden();
     await expect(trigger).toBeFocused();
   },

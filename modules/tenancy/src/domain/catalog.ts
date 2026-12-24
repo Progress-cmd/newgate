@@ -17,6 +17,8 @@ export interface Entitlements {
   mailSendPerDay: number;
   /** Taille maximale d'un message envoyé, encodé, en Mio (D-78). */
   mailMaxMessageMb: number;
+  /** Adresses qu'une personne peut créer elle-même (D-105). */
+  mailMaxAddresses: number;
   customDomain: boolean;
   ssoSaml: boolean;
   meetMaxParticipants: number;
@@ -34,6 +36,7 @@ export const PLANS: Readonly<Record<PlanId, Readonly<Entitlements>>> = {
     maxMembers: 1,
     mailSendPerDay: 50,
     mailMaxMessageMb: 10,
+    mailMaxAddresses: 10,
     customDomain: false,
     ssoSaml: false,
     meetMaxParticipants: 4,
@@ -46,6 +49,7 @@ export const PLANS: Readonly<Record<PlanId, Readonly<Entitlements>>> = {
     maxMembers: 50,
     mailSendPerDay: 1000,
     mailMaxMessageMb: 25,
+    mailMaxAddresses: 10,
     customDomain: true,
     ssoSaml: false,
     meetMaxParticipants: 50,
@@ -58,6 +62,7 @@ export const PLANS: Readonly<Record<PlanId, Readonly<Entitlements>>> = {
     maxMembers: 1000,
     mailSendPerDay: 5000,
     mailMaxMessageMb: MAIL_MAX_MESSAGE_MB,
+    mailMaxAddresses: 10,
     customDomain: true,
     ssoSaml: true,
     meetMaxParticipants: 100,

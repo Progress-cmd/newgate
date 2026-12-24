@@ -1,7 +1,11 @@
 // Adresses lisibles (D-74) de bout en bout : plan d'`admin mail-addresses` appliqué à un vrai
 // Stalwart, livraison et connexion IMAP par alias, zones DNS et autoconfiguration.
 import { randomUUID } from 'node:crypto';
-import { aliasPlan, type MailAddressesInput } from '@newgate/core/admin/mail-addresses';
+import {
+  aliasPlan,
+  type CreatedMailAddress,
+  type MailAddressesInput,
+} from '@newgate/core/admin/mail-addresses';
 import { type DomainZone, mailDns } from '@newgate/core/admin/mail-dns';
 import {
   imapCommand,
@@ -29,13 +33,16 @@ const input = (over: Partial<MailAddressesInput> = {}): MailAddressesInput => ({
   ...over,
 });
 
-const apply = async (value: MailAddressesInput) => {
+const LIMITS = { sendPerDay: 50, maxMessageMb: 10 };
+
+const apply = async (value: MailAddressesInput, created: CreatedMailAddress[] = []) => {
   const { ndjson, missing } = aliasPlan(
     value,
     new Map([
-      ['alice', { userId: ALICE, sendPerDay: 50, maxMessageMb: 10 }],
-      ['bob', { userId: BOB, sendPerDay: 50, maxMessageMb: 10 }],
+      ['alice', { userId: ALICE, ...LIMITS }],
+      ['bob', { userId: BOB, ...LIMITS }],
     ]),
+    created,
   );
   expect(missing).toEqual([]);
   await world.newgate.applyPlan(ndjson);
@@ -131,6 +138,19 @@ describe('adresses lisibles', () => {
     expect(await received(BOB, subject)).toBe(true);
     const alice = await world.newgate.account(ALICE);
     expect((await alice.rawMessages()).some((m) => m.includes(subject))).toBe(false);
+  });
+
+  it('keeps an address created in the app from one deployment to the next (D-105)', async () => {
+    const created = { address: 'boutique@nouveau.test', userId: BOB, live: true, ...LIMITS };
+    // Deux déploiements : le premier la pose, le second vide puis repose chaque liste.
+    for (let deployment = 0; deployment < 2; deployment++) {
+      await apply(input(), [created]);
+      const { code, subject } = await drop(created.address);
+      expect(code).toBe(250);
+      expect(await received(BOB, subject)).toBe(true);
+    }
+    await apply(input());
+    expect((await drop(created.address)).code).toBe(550);
   });
 
   it('gives the DNS records to publish from the zones of Stalwart', async () => {

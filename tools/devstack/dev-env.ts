@@ -56,6 +56,8 @@ export function modulePasswords(module: string): {
 /** Émetteur OIDC du realm de développement (valeur exacte du claim `iss`). */
 export const REALM_ISSUER = publicUrl('auth', '/realms/newgate');
 
+const MAIL_OPEN_TO = env('NEWGATE_MAIL_OPEN_TO', '');
+
 /** Modules activés en dev, dans l'ordre des couches (même liste que modules.ts, sans importer les modules). */
 const DEV_MODULES = [
   'tenancy',
@@ -92,6 +94,8 @@ export function devAppEnv(): Record<string, string> {
     NEWGATE_STALWART_ACCOUNT_DOMAIN: 'dav.newgate.localhost',
     NEWGATE_DAV_URL: publicUrl('dav', '/').replace(/\/$/, ''),
     NEWGATE_MAIL_DOMAINS: 'newgate.localhost',
+    // Création d'adresses (D-105) : l'identifiant du tenant de dev change avec la base, à donner au lancement.
+    NEWGATE_MAIL_OPEN_TO: MAIL_OPEN_TO,
     // Messages affichés depuis leur propre origine (D-77).
     NEWGATE_APP_URL: publicUrl('', ''),
     NEWGATE_CONTENT_URL: publicUrl('content', ''),

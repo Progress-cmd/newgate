@@ -2,7 +2,7 @@
 
 > **Pour les agents** : exécuter tâche par tâche avec `superpowers:executing-plans`. Les étapes se cochent (`- [ ]`).
 
-**État** : accepté par Francis le 2026-12-23, avec D-105 et l'exception à D-61 (portée `full` du compte de service). PR A faite ; le point rouvert par le fait 43 est tranché (voir « Résultat des essais »).
+**État** : accepté par Francis le 2026-12-23, avec D-105 et l'exception à D-61 (portée `full` du compte de service). PR A et B faites ; le point rouvert par le fait 43 est tranché (voir « Résultat des essais »).
 
 **Objectif** : depuis l'appli Mail, créer et retirer ses adresses, et faire suivre ce qui arrive sur l'une d'elles vers une autre boîte, sans toucher au serveur.
 
@@ -117,10 +117,10 @@ Fichiers : `packages/testing/src/mail-world-addresses.int.test.ts`, `packages/te
 
 Fichiers : `modules/mail/src/migrations/` (table `addresses`), `modules/mail/src/{domain/address.ts,application/addresses.ts,infra/token-issuer.ts,domain/calls.ts,http/routes.ts}`, `modules/tenancy` (droit d'usage), `apps/core/src/admin/mail-addresses.ts`, `tools/ops/instance.ts`, `tools/ops/stack/mail-addresses.ts`.
 
-- [ ] Table `mail.addresses` : `tenant_id`, `user_id`, adresse unique sur l'instance, état (`pending`, `active`, `retired`), RLS forcée.
-- [ ] `GET`, `POST` et `DELETE /api/v1/mail/addresses`. L'adresse est réservée en base, puis posée dans Stalwart ; après une panne entre les deux, le nouvel essai reprend sans doublon.
-- [ ] `admin mail-addresses` réunit `instance.yaml` et la base. Essai : une adresse créée dans l'appli survit à un déploiement et à une restauration ; un conflit entre les deux arrête le déploiement avec un message clair.
-- [ ] Isolation, noms réservés, adresse retirée non reprenable par autrui.
+- [x] Table `mail.addresses` : `tenant_id`, `user_id`, adresse unique sur l'instance, état (`pending`, `active`, `retired`), RLS forcée.
+- [x] `GET`, `POST` et `DELETE /api/v1/mail/addresses`. L'adresse est réservée en base, puis posée dans Stalwart ; après une panne entre les deux, le nouvel essai reprend sans doublon.
+- [x] `admin mail-addresses` réunit `instance.yaml` et la base. Essai : une adresse créée dans l'appli survit à un déploiement et à une restauration ; un conflit entre les deux arrête le déploiement avec un message clair.
+- [x] Isolation, noms réservés, adresse retirée non reprenable par autrui.
 
 ## PR C : redirections
 

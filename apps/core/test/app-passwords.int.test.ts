@@ -1,4 +1,5 @@
-// Mots de passe d'application (D-62, D-68 ; T10, T11, T14 de docs/securite/agenda-contacts.md) :
+// Mots de passe d'application (D-62, D-68 ; T10, T11, T14 de docs/securite/agenda-contacts.md) et
+// adresses créées par l'utilisateur (D-105, docs/securite/mail.md) :
 // routes de core de bout en bout, contre un vrai Stalwart qui fait confiance à la clé de core.
 import { IDENTITY_MIGRATIONS_DIR } from '@newgate/module-identity';
 import { MAIL_MIGRATIONS_DIR } from '@newgate/module-mail';
@@ -74,6 +75,13 @@ beforeAll(async () => {
       mailDomains: ['un.test'],
     }),
   ]);
+  // Le tenant d'Alice existe avant la composition : `openTo` le nomme (D-105).
+  const { tenancy } = composeModules(['tenancy'], (m) => mdb.open(m));
+  if (tenancy === undefined) throw new Error('tenancy absent');
+  const A = (await tenancy.createTenant({ kind: 'organization', name: 'Acme', planId: 'business' }))
+    .tenantId;
+  const B = (await tenancy.createTenant({ kind: 'organization', name: 'Globex', planId: 'pro' }))
+    .tenantId;
   modules = composeModules(['tenancy', 'identity', 'mail'], (m) => mdb.open(m), undefined, {
     jmapUrl: stalwart.baseUrl,
     issuerUrl: stalwartIssuer.url,
@@ -81,13 +89,9 @@ beforeAll(async () => {
     accountDomain: stalwart.technicalDomain,
     davUrl: DAV_URL,
     mailDomains: ['un.test'],
+    addressesOpenTo: [A],
+    managedAddresses: ['direction@un.test'],
   });
-  const tenancy = modules.tenancy;
-  if (tenancy === undefined) throw new Error('tenancy absent');
-  const A = (await tenancy.createTenant({ kind: 'organization', name: 'Acme', planId: 'business' }))
-    .tenantId;
-  const B = (await tenancy.createTenant({ kind: 'organization', name: 'Globex', planId: 'pro' }))
-    .tenantId;
   alice.tenant = A;
   dora.tenant = A;
   bob.tenant = B;
@@ -331,5 +335,85 @@ describe('app passwords', () => {
     expect(eleventh.res.statusCode).toBe(429);
     expect(eleventh.json.type).toBe('/problems/rate-limited');
     for (const id of ids) await call(eve, 'DELETE', `/app-passwords/${id}`);
+  });
+});
+
+describe('mail addresses (D-105)', () => {
+  const add = (who: Who, address: string) =>
+    call(who, 'POST', '/mail/addresses', { json: { address } });
+  const list = async (who: Who) =>
+    (await call(who, 'GET', '/mail/addresses')).json as {
+      items: { id: string | null; address: string; state: string }[];
+      domains: string[];
+    };
+
+  it('creates, lists and retires an address, which never reaches the logs', async () => {
+    const { res, json } = await add(alice, 'Alice@un.test');
+    expect(res.statusCode, res.body).toBe(201);
+    expect(json).toMatchObject({ address: 'alice@un.test', state: 'active' });
+    const second = await add(alice, 'boutique@un.test');
+    expect(second.res.statusCode).toBe(201);
+    expect(await list(alice)).toEqual({ items: [json, second.json], domains: ['un.test'] });
+    const id = String(second.json.id);
+    expect((await call(alice, 'DELETE', `/mail/addresses/${id}`)).res.statusCode).toBe(204);
+    expect((await list(alice)).items).toContainEqual({
+      id,
+      address: 'boutique@un.test',
+      state: 'retired',
+    });
+    expect(logLines.join('\n')).not.toMatch(/@un\.test/i);
+  });
+
+  it('says why an address is refused, the same way whoever holds it', async () => {
+    const problems = async (who: Who, address: string) => {
+      const { res, json } = await add(who, address);
+      return [res.statusCode, json.type];
+    };
+    // Prise par une collègue, attribuée par instance.yaml, ou réservée au service : même réponse.
+    for (const address of ['alice@un.test', 'direction@un.test', 'postmaster@un.test']) {
+      expect(await problems(dora, address), address).toEqual([
+        409,
+        '/problems/address-unavailable',
+      ]);
+    }
+    expect((await problems(dora, 'pas une adresse'))[0]).toBe(400);
+    expect((await problems(dora, 'dora@ailleurs.test'))[0]).toBe(400);
+  });
+
+  it('keeps the last address of an account', async () => {
+    const [only] = (await list(alice)).items;
+    const { res, json } = await call(alice, 'DELETE', `/mail/addresses/${String(only?.id)}`);
+    expect([res.statusCode, json.type]).toEqual([409, '/problems/last-address']);
+  });
+
+  it('is closed to a tenant that openTo does not name', async () => {
+    const { res, json } = await add(bob, 'bob@un.test');
+    expect([res.statusCode, json.type]).toEqual([403, '/problems/addresses-closed']);
+    expect(await list(bob)).toEqual({ items: [], domains: [] });
+  });
+
+  it('hides the addresses of others, in the tenant and outside, and wants a token', async () => {
+    const [only] = (await list(alice)).items;
+    for (const who of [dora, bob]) {
+      expect(JSON.stringify(await list(who))).not.toContain('alice');
+      const { res } = await call(who, 'DELETE', `/mail/addresses/${String(only?.id)}`);
+      expect(res.statusCode).toBe(404);
+    }
+    expect((await call(null, 'GET', '/mail/addresses')).res.statusCode).toBe(401);
+    expect((await call(null, 'POST', '/mail/addresses', { json: {} })).res.statusCode).toBe(401);
+    expect((await call(null, 'DELETE', `/mail/addresses/${newId()}`)).res.statusCode).toBe(401);
+    expect((await list(alice)).items).toContainEqual(only);
+  });
+
+  it('stops at the entitlement of the plan, then at the hourly limit', async () => {
+    const types: unknown[] = [];
+    for (let n = 0; n < 21; n++) {
+      const { res, json } = await add(dora, `dora${String(n)}@un.test`);
+      types.push(res.statusCode === 201 ? 201 : json.type);
+      if (res.statusCode === 429) break;
+    }
+    expect(types.filter((type) => type === 201)).toHaveLength(10);
+    expect(types[10]).toBe('/problems/address-limit');
+    expect(types.at(-1)).toBe('/problems/rate-limited');
   });
 });
