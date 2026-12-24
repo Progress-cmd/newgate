@@ -640,6 +640,51 @@ test('alice adds an address, writes from it, forwards it to bob, then stops and 
   await expect(page.getByRole('button', { name: `Reprendre ${address}` })).toBeVisible();
 });
 
+test('bob is away: alice gets his answer, then he stops it', async ({ page, browser }, info) => {
+  // Deux comptes et une réponse livrée.
+  test.setTimeout(120_000);
+  const subject = `Absent ${info.project.name} ${String(Date.now())}`;
+  const bobContext = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    locale: 'fr-FR',
+    viewport: page.viewportSize(),
+  });
+  const bob = await bobContext.newPage();
+  await login(bob, BOB);
+  await openApp(bob, 'Mail');
+  await expect(bob.getByRole('heading', { level: 1, name: 'Boîte de réception' })).toBeVisible();
+  const banner = bob.getByText(/Votre réponse d'absence est active/);
+  const stop = bob.getByRole('button', { name: "Arrêter la réponse d'absence" });
+
+  const folders = bob.getByRole('button', { name: 'Dossiers', exact: true });
+  if (await folders.isVisible()) await folders.click();
+  await bob.getByRole('button', { name: "Réponse d'absence" }).click();
+  const dialog = bob.getByRole('dialog', { name: "Réponse d'absence" });
+  await dialog.getByLabel('Objet').fill(subject);
+  await dialog.getByLabel('Texte').fill('De retour lundi.\nBob');
+  await expectUsableScreen(bob);
+  await dialog.getByRole('button', { name: "Voir l'aperçu" }).click();
+  await expect(dialog.getByText('De retour lundi.')).toBeVisible();
+  await expectUsableScreen(bob);
+  // « Enregistrer » si un passage interrompu l'a laissée active.
+  await dialog.getByRole('button', { name: /^(Activer|Enregistrer)$/ }).click();
+  await expect(dialog).toHaveCount(0);
+  await bob.goto('/mail');
+  await expect(banner).toBeVisible();
+  await expectUsableScreen(bob);
+
+  await login(page, ALICE);
+  await sendMail(page, { to: 'bob@newgate.localhost', subject: `Question ${subject}` });
+  await awaitMessage(page, subject);
+  await expect(pane(page).getByText('De retour lundi.')).toBeVisible();
+  await expect(pane(page).getByText('<bob@newgate.localhost>')).toBeVisible();
+  await trashOpened(page);
+
+  await stop.click();
+  await expect(banner).toHaveCount(0);
+  await bobContext.close();
+});
+
 test('alice imports a file, finds a message in its folder, then cancels the import', async ({
   page,
 }, info) => {

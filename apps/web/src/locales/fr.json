@@ -135,7 +135,8 @@
     "import-quota-reached": "La limite de votre offre pour les messages importés est atteinte. Les messages déjà importés restent en place.",
     "invalid-batch": "Le serveur n'a pas pu lire ces messages. Rien n'est perdu : ceux déjà importés restent en place.",
     "signature-too-long": "Cette signature est trop longue : 10 lignes et 5 000 caractères au plus.",
-    "text-too-long": "Ce texte est trop long, ou sa mise en forme trop lourde. Raccourcissez-le, ou joignez-le en fichier."
+    "text-too-long": "Ce texte est trop long, ou sa mise en forme trop lourde. Raccourcissez-le, ou joignez-le en fichier.",
+    "absence-over": "Le dernier jour est déjà passé. Choisissez une date à venir."
   },
   "common": {
     "file": {
@@ -1264,6 +1265,32 @@
       "unverified": "Expéditeur non vérifié",
       "messageActions": "Répondre au message de {{name}} ou le transférer",
       "content": "Contenu du message de {{name}}"
+    },
+    "absence": {
+      "title": "Réponse d'absence",
+      "strangers": "Toute personne qui vous écrit la reçoit, même inconnue, une fois tous les 30 jours. Les listes de diffusion, les robots et les indésirables ne reçoivent rien.",
+      "firstDay": "Premier jour",
+      "lastDay": "Dernier jour",
+      "lastDayHelp": "Conseillé : sans date, la réponse continue jusqu'à ce que vous l'arrêtiez.",
+      "subject": "Objet",
+      "defaultSubject": "Réponse automatique",
+      "text": "Texte",
+      "tooLong": "Ce texte est trop long : 2 000 caractères au plus, une lettre accentuée compte pour deux.",
+      "again": "Si vous la modifiez, les personnes qui l'ont déjà reçue la recevront de nouveau.",
+      "preview": "Voir l'aperçu",
+      "previewTitle": "Aperçu",
+      "from": "À partir du {{first}}, jusqu'à ce que vous l'arrêtiez.",
+      "fromTo": "Du {{first}} au {{last}} inclus.",
+      "back": "Modifier",
+      "activate": "Activer",
+      "save": "Enregistrer",
+      "stop": "Arrêter",
+      "stopNamed": "Arrêter la réponse d'absence",
+      "activated": "Réponse d'absence activée",
+      "saved": "Réponse d'absence modifiée",
+      "stopped": "Réponse d'absence arrêtée",
+      "bannerUntil": "Votre réponse d'absence est active jusqu'au {{day}} inclus.",
+      "bannerOpen": "Votre réponse d'absence est active, sans date de fin."
     }
   }
 }

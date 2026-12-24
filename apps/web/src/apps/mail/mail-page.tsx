@@ -39,6 +39,7 @@ import { HistorySearch } from '../../shell/history-search.tsx';
 import { usePageActions } from '../../shell/page-actions.tsx';
 import { type BarAction, SelectionBar } from '../../shell/selection-bar.tsx';
 import { MailLayout } from './mail-layout.tsx';
+import { AbsenceBanner } from './absence.tsx';
 import { RedirectBanner } from './redirect-banner.tsx';
 import { ConversationPane } from './conversation-pane.tsx';
 import { MessagePane, type Opened, type PaneProps } from './message-pane.tsx';
@@ -573,7 +574,8 @@ export function MailPage({ user }: { user: AuthUser }) {
       }
     >
       {/* Au téléphone, le message ouvert garde toute la place. */}
-      <div className={cx(opened !== undefined && 'max-lg:hidden')}>
+      <div className={cx('flex flex-col gap-2', opened !== undefined && 'max-lg:hidden')}>
+        <AbsenceBanner />
         <RedirectBanner />
       </div>
       <div className="lg:grid lg:grid-cols-[minmax(17rem,2fr)_minmax(0,3fr)] lg:gap-6">

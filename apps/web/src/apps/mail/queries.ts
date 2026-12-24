@@ -13,6 +13,7 @@ import type {
   ListedMessage,
   Mailbox,
   MailMessage,
+  MailAbsence,
   MailSignature,
   MessageFilter,
   MessagePage,
@@ -46,6 +47,7 @@ const mailKeys = {
   identities: ['mail', 'identities'] as const,
   signatures: ['mail', 'signatures'] as const,
   addresses: ['mail', 'addresses'] as const,
+  absence: ['mail', 'absence'] as const,
   imports: ['mail', 'imports'] as const,
 };
 
@@ -257,6 +259,27 @@ export function useOwnAddresses() {
     queryKey: mailKeys.addresses,
     queryFn: () => api.listOwnAddresses(),
     staleTime: 5 * 60_000,
+  });
+}
+
+/** Réponse d'absence, en jours du fuseau de l'appareil. */
+export function useAbsence() {
+  const { api } = useServices();
+  return useQuery({
+    queryKey: mailKeys.absence,
+    queryFn: () => api.getAbsence(Intl.DateTimeFormat().resolvedOptions().timeZone),
+    // Elle commence et finit toute seule, à minuit.
+    refetchInterval: 5 * 60_000,
+  });
+}
+
+/** Montre la réponse telle qu'elle vient d'être écrite. */
+export function useAbsenceShown(): (absence: MailAbsence) => void {
+  const client = useQueryClient();
+  return useStable((absence: MailAbsence) => {
+    // Une lecture partie avant l'écriture ne doit pas la recouvrir.
+    void client.cancelQueries({ queryKey: mailKeys.absence });
+    client.setQueryData<MailAbsence>(mailKeys.absence, absence);
   });
 }
 
