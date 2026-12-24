@@ -77,6 +77,7 @@ export function createSanitizer(
   opts: { timeoutMs?: number; /** Pour les tests. */ onWorker?: (worker: Worker) => void } = {},
 ): Sanitizer {
   const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS;
+  const composeTimeoutMs = opts.timeoutMs ?? COMPOSE_TIMEOUT_MS;
   let worker: Promise<Worker> | null = null;
   let idle: NodeJS.Timeout | undefined;
   let queue = Promise.resolve();
@@ -115,7 +116,7 @@ export function createSanitizer(
     try {
       worker ??= start();
       const current = await worker;
-      const answer = once(current, 'compose' in request ? COMPOSE_TIMEOUT_MS : timeoutMs);
+      const answer = once(current, 'compose' in request ? composeTimeoutMs : timeoutMs);
       current.postMessage(request);
       const result = await answer;
       if (result !== STOPPED) return result;
