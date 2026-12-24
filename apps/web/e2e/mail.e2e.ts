@@ -5,17 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { connect } from 'node:tls';
 import type { Page } from '@playwright/test';
-import {
-  ALICE,
-  APP,
-  BOB,
-  expect,
-  expectUsableScreen,
-  login,
-  openApp,
-  openSection,
-  test,
-} from './fixtures.ts';
+import { ALICE, APP, BOB, expect, expectUsableScreen, login, openApp, test } from './fixtures.ts';
 
 const CORPUS = join(import.meta.dirname, '../../../tools/compat/mail/xss');
 /** CA de dev, exportée par `pnpm dev:infra`, et nom porté par le certificat de Stalwart. */
@@ -421,7 +411,10 @@ test('alice adds an address, writes from it, forwards it to bob, then stops and 
 
   await login(page, ALICE);
   await openApp(page, 'Mail');
-  await openSection(page, 'Adresses et redirections', 'Dossiers');
+  await expect(page.getByRole('heading', { level: 1, name: 'Boîte de réception' })).toBeVisible();
+  const folders = page.getByRole('button', { name: 'Dossiers', exact: true });
+  if (await folders.isVisible()) await folders.click();
+  await page.getByRole('link', { name: 'Adresses et redirections' }).click();
   await openAddresses();
   // Reste d'un passage interrompu.
   if (await page.getByRole('button', { name: `Retirer ${address}` }).isVisible()) await retire();
@@ -451,7 +444,8 @@ test('alice adds an address, writes from it, forwards it to bob, then stops and 
 
   await awaitMessage(bob, 'NewGate : confirmer une redirection');
   await expect(pane(bob).getByText(`${address} demande à faire suivre`)).toBeVisible();
-  const code = /\b\d{8}\b/.exec(await pane(bob).innerText())?.[0] ?? '';
+  await expect(pane(bob).getByText('<noreply@newgate.localhost>')).toBeVisible();
+  const code = / : (\d{8})\b/.exec(await pane(bob).innerText())?.[1] ?? '';
   expect(code).toMatch(/^\d{8}$/);
   // Le code suivant ne doit pas être cherché dans ce message-ci.
   await trashOpened(bob);
