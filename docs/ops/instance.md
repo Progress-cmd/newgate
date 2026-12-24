@@ -354,6 +354,8 @@ Sans mail, on peut aussi couper les seuls aperçus sans changer de version : ret
 - Plafonds par utilisateur, tirés des droits d'usage du tenant : `mailSendPerDay` (destinataires par jour) et `mailMaxMessageMb`. `deploy.sh` les pose avec les adresses. Un changement d'offre ou de dérogation vaut donc **au déploiement suivant** ; d'ici là, un compte ouvert depuis le dernier déploiement a les plafonds les plus bas.
 - Couper un compte tout de suite (envoi abusif, mot de passe volé), depuis `/srv/stacks/newgate` : `sudo docker compose exec core node apps/core/src/main.ts admin mail-suspend --tenant <uuid> --user <uuid>`. Les journaux de Stalwart nomment le compte `<uuid de l'utilisateur>@<domaine technique>` ; `admin create-tenant`, relancé avec les mêmes options, affiche l'identifiant du tenant.
 - L'utilisateur perd mail, agenda et contacts (web et clients), et tous ses mots de passe d'application ; il reçoit toujours. Les messages déjà en file partent.
+- La réponse d'absence du compte s'arrête aussi. `mail-resume` ne la remet pas, contrairement aux redirections : la personne la réactive, son texte est gardé.
+- Les réponses d'absence ne comptent pas dans `mailSendPerDay`. Au-delà de 100 par heure vers un même domaine, pour tout le serveur, les suivantes attendent dans la file de Stalwart. Cette limite vaut aussi pour les avis de non-remise redirigés.
 - Rétablir : même commande avec `mail-resume`. Si un déploiement a eu lieu pendant la suspension, relancer `sudo ./deploy.sh`, sinon l'envoi reste refusé. L'utilisateur recrée ses mots de passe d'application.
 
 ## Mise à jour et retour arrière

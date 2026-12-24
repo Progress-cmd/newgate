@@ -1,8 +1,10 @@
-// Réponse d'absence dans Stalwart (`VacationResponse`, faits 52 et 56), avec le jeton de l'utilisateur.
+// Réponse d'absence dans Stalwart (`VacationResponse`, faits 52, 56 et 57), avec le jeton de l'utilisateur.
 // Seul ce fichier l'écrit : la garde JMAP publique du module ne connaît pas ces méthodes.
 import { type StoredAbsence, storedAbsence } from '../domain/absence.ts';
 import { CAPABILITIES } from '../domain/calls.ts';
 import { StalwartUnavailableError } from '../domain/errors.ts';
+import { decodeSubject, encodeSubject } from '../domain/encoded-subject.ts';
+import { retryConflict, throwIfConflict } from './conflict.ts';
 import type { JmapClient } from './jmap-client.ts';
 import type { TokenIssuer } from './token-issuer.ts';
 
@@ -39,14 +41,15 @@ export async function readAbsence(deps: Deps, account: Account): Promise<StoredA
   const read = storedAbsence.array().length(1).safeParse(list);
   const [stored] = read.data ?? [];
   if (stored === undefined) throw new StalwartUnavailableError('absence illisible');
-  return stored;
+  return { ...stored, subject: stored.subject == null ? null : decodeSubject(stored.subject) };
 }
 
 async function update(deps: Deps, account: Account, changes: Record<string, unknown>) {
-  const { updated } = await call(deps, account, 'VacationResponse/set', {
+  const { updated, notUpdated } = await call(deps, account, 'VacationResponse/set', {
     update: { singleton: changes },
   });
-  if (updated === null || typeof updated !== 'object' || !('singleton' in updated)) {
+  throwIfConflict(notUpdated);
+  if (updated == null || typeof updated !== 'object' || !('singleton' in updated)) {
     throw new StalwartUnavailableError('absence refusée');
   }
 }
@@ -56,7 +59,7 @@ const sameInstant = (a: string | null | undefined, b: string | null) =>
   (a == null ? null : Date.parse(a)) === (b === null ? null : Date.parse(b));
 
 /** Rien n'est écrit si rien ne change : réenregistrée, une absence répond de nouveau à tous (fait 52). */
-export async function writeAbsence(
+async function write(
   deps: Deps,
   account: Account,
   wanted: { from: Date; to: Date | null; subject: string; text: string },
@@ -76,14 +79,18 @@ export async function writeAbsence(
     isEnabled: true,
     fromDate,
     toDate,
-    subject: wanted.subject,
+    subject: encodeSubject(wanted.subject),
     textBody: wanted.text,
     htmlBody: null,
   });
 }
 
+export const writeAbsence = (...args: Parameters<typeof write>): Promise<void> =>
+  retryConflict(() => write(...args));
+
 /** Arrête la réponse et garde son texte pour la prochaine fois. */
-export async function stopAbsence(deps: Deps, account: Account): Promise<void> {
-  const { isEnabled } = await readAbsence(deps, account);
-  if (isEnabled) await update(deps, account, { isEnabled: false });
-}
+export const stopAbsence = (deps: Deps, account: Account): Promise<void> =>
+  retryConflict(async () => {
+    const { isEnabled } = await readAbsence(deps, account);
+    if (isEnabled) await update(deps, account, { isEnabled: false });
+  });

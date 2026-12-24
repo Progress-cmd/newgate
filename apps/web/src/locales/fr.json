@@ -1268,14 +1268,13 @@
     },
     "absence": {
       "title": "Réponse d'absence",
-      "strangers": "Toute personne qui vous écrit la reçoit, même inconnue, une fois tous les 30 jours. Les listes de diffusion, les robots et les indésirables ne reçoivent rien.",
+      "strangers": "Toute personne qui vous écrit la reçoit, même inconnue. En général, une même personne ne la reçoit qu'une fois tous les 30 jours. Les listes de diffusion, les robots et les indésirables ne reçoivent rien.",
       "firstDay": "Premier jour",
       "lastDay": "Dernier jour",
       "lastDayHelp": "Conseillé : sans date, la réponse continue jusqu'à ce que vous l'arrêtiez.",
       "subject": "Objet",
       "defaultSubject": "Réponse automatique",
       "text": "Texte",
-      "tooLong": "Ce texte est trop long : 2 000 caractères au plus, une lettre accentuée compte pour deux.",
       "again": "Si vous la modifiez, les personnes qui l'ont déjà reçue la recevront de nouveau.",
       "preview": "Voir l'aperçu",
       "previewTitle": "Aperçu",
@@ -1290,7 +1289,11 @@
       "saved": "Réponse d'absence modifiée",
       "stopped": "Réponse d'absence arrêtée",
       "bannerUntil": "Votre réponse d'absence est active jusqu'au {{day}} inclus.",
-      "bannerOpen": "Votre réponse d'absence est active, sans date de fin."
+      "bannerOpen": "Votre réponse d'absence est active, sans date de fin.",
+      "tooLong_one": "Ce texte est trop long : retirez encore {{count}} caractère.",
+      "tooLong_other": "Ce texte est trop long : retirez environ {{count}} caractères.",
+      "zone": "Jours à l'heure de {{zone}}, comme lorsque vous les avez choisis.",
+      "bannerPlanned": "Votre réponse d'absence commencera le {{day}}."
     }
   }
 }

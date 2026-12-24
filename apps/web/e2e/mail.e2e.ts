@@ -658,7 +658,7 @@ test('bob is away: alice gets his answer, then he stops it', async ({ page, brow
 
   const folders = bob.getByRole('button', { name: 'Dossiers', exact: true });
   if (await folders.isVisible()) await folders.click();
-  await bob.getByRole('button', { name: "Réponse d'absence" }).click();
+  await bob.getByRole('button', { name: "Réponse d'absence", exact: true }).click();
   const dialog = bob.getByRole('dialog', { name: "Réponse d'absence" });
   await dialog.getByLabel('Objet').fill(subject);
   await dialog.getByLabel('Texte').fill('De retour lundi.\nBob');

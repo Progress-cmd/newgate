@@ -13,8 +13,9 @@ const FIELD = 'min-w-0 rounded-md border border-border bg-bg px-3 py-2 text-text
 const TEXT_BYTES = 2000;
 
 const viewerZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-/** Aujourd'hui, `AAAA-MM-JJ`, chez la personne. */
-const today = () => new Intl.DateTimeFormat('sv-SE').format(new Date());
+/** Aujourd'hui, `AAAA-MM-JJ`, dans ce fuseau. */
+const todayIn = (timeZone: string) =>
+  new Intl.DateTimeFormat('sv-SE', { timeZone }).format(new Date());
 
 function useDayName(): (day: string) => string {
   const { i18n } = useTranslation();
@@ -43,15 +44,17 @@ export function AbsenceBanner() {
   const stop = useStop();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  if (absence?.state !== 'active') return null;
+  if (absence === undefined || absence.state === 'off') return null;
   return (
     <div className="flex flex-col gap-2 rounded-md border border-border bg-surface px-4 py-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Icon name="clock" size={18} />
         <p className="min-w-0 flex-1 basis-56">
-          {absence.lastDay === null
-            ? t('mail.absence.bannerOpen')
-            : t('mail.absence.bannerUntil', { day: dayName(absence.lastDay) })}
+          {absence.state === 'planned' && absence.firstDay !== null
+            ? t('mail.absence.bannerPlanned', { day: dayName(absence.firstDay) })
+            : absence.lastDay === null
+              ? t('mail.absence.bannerOpen')
+              : t('mail.absence.bannerUntil', { day: dayName(absence.lastDay) })}
         </p>
         <Button
           variant="secondary"
@@ -62,6 +65,10 @@ export function AbsenceBanner() {
             setBusy(true);
             setError(null);
             void stop(absence)
+              .then(() => {
+                // Le bandeau s'en va avec le bouton qui avait le focus.
+                document.querySelector<HTMLElement>('main h1')?.focus();
+              })
               .catch(setError)
               .finally(() => {
                 setBusy(false);
@@ -86,6 +93,10 @@ export function AbsenceDialog({
   const { t } = useTranslation();
   const absence = useAbsence();
   const [busy, setBusy] = useState(false);
+  // Une copie d'avant l'ouverture écraserait ce qu'un autre appareil vient d'écrire ; une fois le
+  // formulaire montré, aucune relecture ne doit toucher à la saisie.
+  const [start, setStart] = useState<MailAbsence | null>(null);
+  if (start === null && absence.isFetchedAfterMount && absence.isSuccess) setStart(absence.data);
   return (
     <Dialog
       open
@@ -94,7 +105,7 @@ export function AbsenceDialog({
       returnFocusTo={returnFocusTo}
       onClose={onClose}
     >
-      {absence.data === undefined ? (
+      {start === null ? (
         <>
           {absence.isError ? (
             <Alert tone="error">{problemMessage(t, absence.error)}</Alert>
@@ -106,7 +117,7 @@ export function AbsenceDialog({
           </Button>
         </>
       ) : (
-        <AbsenceForm current={absence.data} busy={busy} onBusy={setBusy} onClose={onClose} />
+        <AbsenceForm current={start} busy={busy} onBusy={setBusy} onClose={onClose} />
       )}
     </Dialog>
   );
@@ -130,9 +141,12 @@ function AbsenceForm({
   const stop = useStop();
   const dayName = useDayName();
   const on = current.state !== 'off';
+  // Une absence en place garde son fuseau : à l'étranger, ses jours ne bougent pas.
+  const timeZone = (on ? current.timeZone : null) ?? viewerZone();
+  const today = todayIn(timeZone);
   const [fields, setFields] = useState(() => ({
     // Les dates d'une absence finie ne servent plus ; son texte, si.
-    firstDay: (on ? current.firstDay : null) ?? today(),
+    firstDay: (on ? current.firstDay : null) ?? today,
     lastDay: (on ? current.lastDay : null) ?? '',
     subject: current.subject === '' ? t('mail.absence.defaultSubject') : current.subject,
     text: current.text,
@@ -143,16 +157,14 @@ function AbsenceForm({
   const text = useRef<HTMLTextAreaElement>(null);
   const preview = useRef<HTMLHeadingElement>(null);
   const id = useId();
-  const tooLong = new TextEncoder().encode(fields.text.trim()).length > TEXT_BYTES;
+  const excess = new TextEncoder().encode(fields.text.trim()).length - TEXT_BYTES;
+  const tooLong = excess > 0;
   const set = (change: Partial<typeof fields>) => {
     setFields((all) => ({ ...all, ...change }));
   };
-  // Le formulaire peut arriver après l'ouverture du dialogue.
+  // À l'arrivée du formulaire, puis à chaque passage entre lui et l'aperçu.
   useEffect(() => {
-    first.current?.focus();
-  }, []);
-  useEffect(() => {
-    if (reading) preview.current?.focus();
+    (reading ? preview : first).current?.focus();
   }, [reading]);
 
   const run = async (action: () => Promise<void>) => {
@@ -202,16 +214,19 @@ function AbsenceForm({
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                show(
-                  await api.setAbsence({
-                    firstDay: fields.firstDay,
-                    lastDay: fields.lastDay === '' ? null : fields.lastDay,
-                    timeZone: viewerZone(),
-                    subject: fields.subject.trim(),
-                    text: fields.text.trim(),
-                  }),
+                const saved = await api.setAbsence({
+                  firstDay: fields.firstDay,
+                  lastDay: fields.lastDay === '' ? null : fields.lastDay,
+                  timeZone,
+                  subject: fields.subject.trim(),
+                  text: fields.text.trim(),
+                });
+                show(saved);
+                announce(
+                  saved.state === 'planned'
+                    ? t('mail.absence.bannerPlanned', { day: dayName(fields.firstDay) })
+                    : t(`mail.absence.${on ? 'saved' : 'activated'}`),
                 );
-                announce(t(`mail.absence.${on ? 'saved' : 'activated'}`));
               })
             }
           >
@@ -259,7 +274,7 @@ function AbsenceForm({
           <input
             id={`${id}-last`}
             type="date"
-            min={fields.firstDay > today() ? fields.firstDay : today()}
+            min={fields.firstDay > today ? fields.firstDay : today}
             value={fields.lastDay}
             aria-describedby={`${id}-last-help`}
             className={FIELD}
@@ -272,6 +287,9 @@ function AbsenceForm({
           </p>
         </div>
       </div>
+      {timeZone !== viewerZone() && (
+        <p className="text-sm text-muted">{t('mail.absence.zone', { zone: timeZone })}</p>
+      )}
       <div className="flex flex-col gap-1">
         <label htmlFor={`${id}-subject`} className="font-medium">
           {t('mail.absence.subject')}
@@ -280,7 +298,7 @@ function AbsenceForm({
           id={`${id}-subject`}
           required
           pattern=".*\S.*"
-          maxLength={150}
+          maxLength={100}
           value={fields.subject}
           className={FIELD}
           onChange={(e) => {
@@ -307,7 +325,7 @@ function AbsenceForm({
         />
         {tooLong && (
           <div id={`${id}-long`}>
-            <Alert tone="error">{t('mail.absence.tooLong')}</Alert>
+            <Alert tone="error">{t('mail.absence.tooLong', { count: excess })}</Alert>
           </div>
         )}
       </div>

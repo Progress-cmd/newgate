@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { CAPABILITIES } from '../domain/calls.ts';
 import { StalwartUnavailableError } from '../domain/errors.ts';
+import { retryConflict, throwIfConflict } from './conflict.ts';
 import type { JmapClient } from './jmap-client.ts';
 import type { TokenIssuer } from './token-issuer.ts';
 
@@ -65,7 +66,7 @@ export function mailRule(rule: RedirectRule, trash: string | undefined): Record<
 }
 
 /** Amène les règles du compte à la liste voulue, et n'écrit rien si elles y sont déjà. */
-export async function applyRedirectRules(
+async function applyRules(
   deps: { jmap: Pick<JmapClient, 'call'>; tokens: Pick<TokenIssuer, 'sign'> },
   account: { accountName: string; accountId: string },
   wanted: readonly RedirectRule[],
@@ -109,12 +110,15 @@ export async function applyRedirectRules(
     [...missing.values()].map((rule, index) => [`r${String(index)}`, mailRule(rule, trash)]),
   );
   const [answer] = await call([['x:MailRule/set', { create, destroy }]]);
+  throwIfConflict(answer?.notCreated, answer?.notDestroyed);
   const created = Object.keys(answer?.created ?? {}).length;
   const destroyed = ((answer?.destroyed ?? []) as unknown[]).length;
   if (created !== missing.size || destroyed !== destroy.length) {
     throw new StalwartUnavailableError('règles de redirection refusées');
   }
 }
+export const applyRedirectRules = (...args: Parameters<typeof applyRules>): Promise<void> =>
+  retryConflict(() => applyRules(...args));
 
 /**
  * Avis écrit par NewGate dans la boîte de réception : posé, pas envoyé. Il ne dépend donc ni du plafond

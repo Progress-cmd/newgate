@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 /** Stalwart refuse à partir de 2 048 octets (fait 56). */
 export const ABSENCE_TEXT_BYTES = 2000;
-export const ABSENCE_SUBJECT_LENGTH = 150;
+export const ABSENCE_SUBJECT_LENGTH = 100;
 
 const HOUR_MS = 3_600_000;
 const formatters = new Map<string, Intl.DateTimeFormat>();
@@ -52,20 +52,21 @@ export function startOfDay(day: string, timeZone: string): Date {
 const nextDay = (day: string) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + 24 * HOUR_MS).toISOString().slice(0, 10);
 
-export const absenceTimeZone = z.string().max(64).refine(knownTimeZone);
+const timeZoneName = z.string().max(64).refine(knownTimeZone);
+/** Une année mal tapée donnerait une borne que Stalwart ignore sans le dire. */
+const plausibleDay = z.iso.date().refine((day) => day >= '2000-01-01' && day < '2100-01-01');
 
 export const absenceRequest = z
   .object({
-    firstDay: z.iso.date(),
+    firstDay: plausibleDay,
     /** Compris ; null : jusqu'à ce que la personne l'arrête. */
-    lastDay: z.iso.date().nullable(),
-    timeZone: absenceTimeZone,
+    lastDay: plausibleDay.nullable(),
+    timeZone: timeZoneName,
     subject: z
       .string()
-      .trim()
-      .min(1)
-      .max(ABSENCE_SUBJECT_LENGTH)
-      .regex(/^[^\p{Cc}]+$/u),
+      .max(ABSENCE_SUBJECT_LENGTH * 2)
+      .transform((subject) => subject.replace(/[\p{Cc}\s]+/gu, ' ').trim())
+      .refine((subject) => subject !== '' && subject.length <= ABSENCE_SUBJECT_LENGTH),
     text: z
       .string()
       .max(ABSENCE_TEXT_BYTES * 2)
@@ -104,15 +105,17 @@ export const absenceSchema = z.object({
   lastDay: z.string().nullable(),
   subject: z.string(),
   text: z.string(),
+  /** Fuseau où les jours ont été choisis ; null : jamais écrite. */
+  timeZone: z.string().nullable(),
 });
 export type Absence = z.infer<typeof absenceSchema>;
 
-export function absenceView(stored: StoredAbsence, timeZone: string, now: Date): Absence {
+export function absenceView(stored: StoredAbsence, timeZone: string | null, now: Date): Absence {
   const [from, to] = [stored.fromDate, stored.toDate].map((date) =>
     date == null ? null : Date.parse(date),
   );
   const day = (instant: number | null | undefined) =>
-    instant == null ? null : localDay(instant, timeZone);
+    instant == null ? null : localDay(instant, timeZone ?? 'UTC');
   const over = to != null && now.getTime() >= to + 1000;
   const early = from != null && now.getTime() < from;
   return {
@@ -121,5 +124,6 @@ export function absenceView(stored: StoredAbsence, timeZone: string, now: Date):
     lastDay: day(to),
     subject: stored.subject ?? '',
     text: stored.textBody ?? '',
+    timeZone,
   };
 }

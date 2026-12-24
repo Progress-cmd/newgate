@@ -151,6 +151,7 @@ export function fakeMail(count = 5) {
     lastDay: null,
     subject: '',
     text: '',
+    timeZone: null,
   };
   /** Signatures, par adresse. */
   const signatures = new Map<string, string>();
@@ -331,9 +332,9 @@ export function fakeMail(count = 5) {
       }),
     ),
     getAbsence: vi.fn(() => later(() => ({ ...absence }))),
-    setAbsence: vi.fn(({ firstDay, lastDay, subject, text }: AbsenceRequest) =>
+    setAbsence: vi.fn((request: AbsenceRequest) =>
       later(() => ({
-        ...Object.assign(absence, { state: 'active', firstDay, lastDay, subject, text }),
+        ...Object.assign(absence, { state: 'active', ...request }),
       })),
     ),
     stopAbsence: vi.fn(() =>

@@ -1268,14 +1268,13 @@
     },
     "absence": {
       "title": "Out-of-office reply",
-      "strangers": "Anyone who writes to you gets it, even strangers, once every 30 days. Mailing lists, automated senders and junk mail get nothing.",
+      "strangers": "Anyone who writes to you gets it, even strangers. The same person usually gets it only once every 30 days. Mailing lists, automated senders and junk mail get nothing.",
       "firstDay": "First day",
       "lastDay": "Last day",
       "lastDayHelp": "Recommended: without a date, the reply goes on until you stop it.",
       "subject": "Subject",
       "defaultSubject": "Automatic reply",
       "text": "Text",
-      "tooLong": "This text is too long: 2,000 characters at most, and an accented letter counts as two.",
       "again": "If you change it, people who already got it will get it again.",
       "preview": "Preview",
       "previewTitle": "Preview",
@@ -1290,7 +1289,11 @@
       "saved": "Out-of-office reply changed",
       "stopped": "Out-of-office reply stopped",
       "bannerUntil": "Your out-of-office reply is on until {{day}} inclusive.",
-      "bannerOpen": "Your out-of-office reply is on, with no end date."
+      "bannerOpen": "Your out-of-office reply is on, with no end date.",
+      "tooLong_one": "This text is too long: remove {{count}} more character.",
+      "tooLong_other": "This text is too long: remove about {{count}} characters.",
+      "zone": "Days in {{zone}} time, as when you chose them.",
+      "bannerPlanned": "Your out-of-office reply will start on {{day}}."
     }
   }
 }

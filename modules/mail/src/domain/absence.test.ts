@@ -56,8 +56,13 @@ describe('absenceRequest', () => {
     expect(ok({ firstDay: '2026-02-30' })).toBe(false);
     expect(ok({ timeZone: 'Europe/Nulle-Part' })).toBe(false);
     expect(ok({ subject: '  ' })).toBe(false);
-    expect(ok({ subject: 'a\r\nBcc: x@y.test' })).toBe(false);
-    expect(ok({ subject: 'x'.repeat(151) })).toBe(false);
+    expect(absenceRequest.parse({ ...base, subject: 'a\r\nBcc:\tx@y.test ' }).subject).toBe(
+      'a Bcc: x@y.test',
+    );
+    expect(ok({ subject: 'x'.repeat(101) })).toBe(false);
+    // Une année mal tapée : la borne serait ignorée par Stalwart.
+    expect(ok({ firstDay: '0026-08-03' })).toBe(false);
+    expect(ok({ lastDay: '2206-08-03' })).toBe(false);
     expect(ok({ text: ' \n ' })).toBe(false);
   });
 
@@ -87,6 +92,7 @@ describe('absenceView', () => {
       lastDay: base.lastDay,
       subject: base.subject,
       text: base.text,
+      timeZone: PARIS,
     });
     expect(at('2026-08-02T21:59:59Z').state).toBe('planned');
     expect(at('2026-08-14T21:59:59Z').state).toBe('active');
@@ -100,12 +106,13 @@ describe('absenceView', () => {
 
   it('reads an answer never written', () => {
     const empty = { isEnabled: false, fromDate: null, toDate: null, subject: null, textBody: null };
-    expect(absenceView(empty, PARIS, new Date())).toEqual({
+    expect(absenceView(empty, null, new Date())).toEqual({
       state: 'off',
       firstDay: null,
       lastDay: null,
       subject: '',
       text: '',
+      timeZone: null,
     });
   });
 });

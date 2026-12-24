@@ -82,7 +82,7 @@ Précisions prises en écrivant :
 
 ## PR C : réponse automatique d'absence
 
-Fichiers : `infra/stalwart/plan.ndjson.tmpl`, `packages/testing/src/stalwart-mail.ts`, `tools/devstack/stalwart.ts`, `modules/mail/src/{domain/absence.ts,infra/absence.ts,http/routes.ts}`, `apps/web/src/apps/mail/{absence.tsx,mail-folders.tsx}`.
+Fichiers : `infra/stalwart/plan.ndjson.tmpl`, `packages/testing/src/stalwart-mail.ts`, `modules/mail/src/{domain/absence.ts,infra/absence.ts,http/routes.ts}`, `apps/web/src/apps/mail/{absence.tsx,mail-folders.tsx}`.
 
 - [x] Deux droits de plus dans le rôle `user` : lire et modifier la réponse d'absence. Ni création, ni suppression, ni script Sieve. Un mot de passe d'application ne peut toujours rien y faire : essai de contrat.
 - [x] Une méthode dédiée du module `mail` ; la liste fermée des appels JMAP de `email` ne change pas.

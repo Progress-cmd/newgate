@@ -336,6 +336,8 @@ const mailAbsenceSchema = z.object({
   lastDay: z.string().nullable(),
   subject: z.string(),
   text: z.string(),
+  /** Fuseau où les jours ont été choisis ; null : jamais écrite. */
+  timeZone: z.string().nullable(),
 });
 export type MailAbsence = z.infer<typeof mailAbsenceSchema>;
 export interface AbsenceRequest {
@@ -649,7 +651,7 @@ export interface ApiClient {
   /** 409 `redirect-code` si le code est faux, expiré ou épuisé. */
   confirmRedirect: (id: string, code: string) => Promise<MailRedirect>;
   stopRedirect: (id: string) => Promise<void>;
-  getAbsence: (timeZone: string) => Promise<MailAbsence>;
+  getAbsence: () => Promise<MailAbsence>;
   /** 400 `absence-over` si le dernier jour est passé, 409 `mail-not-available` sans adresse. */
   setAbsence: (request: AbsenceRequest) => Promise<MailAbsence>;
   /** Le texte est gardé pour la prochaine fois. */
@@ -997,8 +999,7 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       ),
     stopRedirect: (redirectId) =>
       call({ method: 'DELETE', path: `/mail/redirects/${id(redirectId)}` }, z.undefined()),
-    getAbsence: (timeZone) =>
-      get(`/mail/absence?${new URLSearchParams({ timeZone }).toString()}`, mailAbsenceSchema),
+    getAbsence: () => get('/mail/absence', mailAbsenceSchema),
     setAbsence: (request) =>
       call({ method: 'PUT', path: '/mail/absence', body: request }, mailAbsenceSchema),
     stopAbsence: () => call({ method: 'DELETE', path: '/mail/absence' }, z.undefined()),

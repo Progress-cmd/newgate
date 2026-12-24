@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { aliasPlan } from '@newgate/core/admin/mail-addresses';
 import {
   type MailWorld,
+  plainAuth,
   smtpCommand,
   smtpData,
   smtpReply,
@@ -139,6 +140,12 @@ describe('droits', () => {
 
   it('gives nothing to an app password', async () => {
     const { password, address } = await world.newgate.account(absente);
+    // Le mot de passe est bon : il ouvre l'envoi, et rien d'ici.
+    const smtp = await WireClient.tls(world.newgate.submissionPort);
+    await smtpReply(smtp);
+    await smtpCommand(smtp, 'EHLO client.test');
+    expect((await smtpCommand(smtp, `AUTH PLAIN ${plainAuth(address, password)}`)).code).toBe(235);
+    smtp.close();
     const basic = `Basic ${Buffer.from(`${address}:${password}`).toString('base64')}`;
     const got = await call(basic, 'VacationResponse/set', absence('Volé.'));
     expect(got.status === 200 ? got.name : 'refused').toMatch(/^(error|refused)$/);

@@ -262,12 +262,12 @@ export function useOwnAddresses() {
   });
 }
 
-/** Réponse d'absence, en jours du fuseau de l'appareil. */
+/** Réponse d'absence, en jours du fuseau où ils ont été choisis. */
 export function useAbsence() {
   const { api } = useServices();
   return useQuery({
     queryKey: mailKeys.absence,
-    queryFn: () => api.getAbsence(Intl.DateTimeFormat().resolvedOptions().timeZone),
+    queryFn: () => api.getAbsence(),
     // Elle commence et finit toute seule, à minuit.
     refetchInterval: 5 * 60_000,
   });

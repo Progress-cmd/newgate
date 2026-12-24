@@ -1,5 +1,5 @@
 // Réponse d'absence (D-109) : écrire, relire, activer, voir qu'elle est active, arrêter.
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api.ts';
@@ -91,6 +91,7 @@ describe('absence', () => {
       expect(screen.queryByText(/réponse d'absence est active/)).toBeNull();
     });
     expect(mail.api.stopAbsence).toHaveBeenCalledOnce();
+    expect(document.activeElement?.tagName).toBe('H1');
     await press(user, t.title);
     const form = await dialog();
     expect((await form.findByLabelText<HTMLInputElement>(t.text)).value).toBe('Je reviens lundi.');
@@ -114,16 +115,60 @@ describe('absence', () => {
   it('changes a planned one, and warns that a changed one answers again', async () => {
     const { user } = open(away({ state: 'planned', firstDay: day(2) }));
     await press(user, t.title);
+    expect(screen.getByText(/réponse d'absence commencera le/)).toBeTruthy();
     const form = await dialog();
     expect(await form.findByText(t.again)).toBeTruthy();
     expect(form.getByLabelText<HTMLInputElement>(t.firstDay).value).toBe(day(2));
     await user.click(form.getByRole('button', { name: t.preview }));
     expect(form.getByRole('button', { name: t.save })).toBeTruthy();
     await user.click(form.getByRole('button', { name: t.back }));
+    expect(document.activeElement).toBe(form.getByLabelText(t.firstDay));
     await user.click(form.getByRole('button', { name: t.stop }));
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();
     });
+  });
+
+  it('keeps the days and the zone chosen at home when read abroad', async () => {
+    const home = timeZone === 'Asia/Tokyo' ? 'Europe/Paris' : 'Asia/Tokyo';
+    const { user, mail } = open(away({ timeZone: home }));
+    await press(user, t.title);
+    const form = await dialog();
+    expect(await form.findByText(t.zone.replace('{{zone}}', home))).toBeTruthy();
+    await user.click(form.getByRole('button', { name: t.preview }));
+    await user.click(form.getByRole('button', { name: t.save }));
+    expect(mail.api.setAbsence).toHaveBeenCalledWith(
+      expect.objectContaining({ firstDay: day(-1), lastDay: day(5), timeZone: home }),
+    );
+  });
+
+  it('waits for what another device has just written', async () => {
+    const { user, mail } = open(away({ text: 'Ancien texte.' }));
+    await screen.findByText(/réponse d'absence est active/);
+    mail.absence.text = 'Écrit sur le téléphone.';
+    await press(user, t.title);
+    const form = await dialog();
+    expect((await form.findByLabelText<HTMLInputElement>(t.text)).value).toBe(
+      'Écrit sur le téléphone.',
+    );
+  });
+
+  it('keeps what is being typed when a later reading fails', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { mail } = open(away());
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      await press(user, t.title);
+      const form = await dialog();
+      await user.type(await form.findByLabelText(t.text), ' Merci.');
+      vi.mocked(mail.api.getAbsence).mockRejectedValue(new ApiError(503, '/problems/unavailable'));
+      const before = vi.mocked(mail.api.getAbsence).mock.calls.length;
+      await act(() => vi.advanceTimersByTimeAsync(6 * 60_000));
+      expect(vi.mocked(mail.api.getAbsence).mock.calls.length).toBeGreaterThan(before);
+      expect(form.getByLabelText<HTMLInputElement>(t.text).value).toBe('Je reviens lundi. Merci.');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('refuses a text too long before the preview, counted in bytes', async () => {
@@ -131,7 +176,7 @@ describe('absence', () => {
     await press(user, t.title);
     const form = await dialog();
     const text = await form.findByLabelText(t.text);
-    expect(form.getByText(/trop long/)).toBeTruthy();
+    expect(form.getByText(/retirez environ 6 caractères/)).toBeTruthy();
     expect(text.getAttribute('aria-invalid')).toBe('true');
     await user.click(form.getByRole('button', { name: t.preview }));
     expect(form.queryByRole('button', { name: t.activate })).toBeNull();

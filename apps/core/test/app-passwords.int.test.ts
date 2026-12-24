@@ -572,20 +572,20 @@ describe('redirects (D-105)', () => {
 
 describe('absence (D-109)', () => {
   const PATH = '/mail/absence';
-  const ZONE = '?timeZone=Europe%2FParis';
   const absence = {
     firstDay: '2020-01-01',
     lastDay: null,
     subject: 'Absente',
     text: 'Je reviens bientôt.',
+    timeZone: 'Europe/Paris',
   };
   const set = (who: Who | null, json: object = {}) =>
-    call(who, 'PUT', PATH, { json: { ...absence, timeZone: 'Europe/Paris', ...json } });
-  const read = async (who: Who) => (await call(who, 'GET', `${PATH}${ZONE}`)).json;
+    call(who, 'PUT', PATH, { json: { ...absence, ...json } });
+  const read = async (who: Who) => (await call(who, 'GET', PATH)).json;
 
   it('wants a token', async () => {
     expect((await set(null)).res.statusCode).toBe(401);
-    expect((await call(null, 'GET', `${PATH}${ZONE}`)).res.statusCode).toBe(401);
+    expect((await call(null, 'GET', PATH)).res.statusCode).toBe(401);
     expect((await call(null, 'DELETE', PATH)).res.statusCode).toBe(401);
   });
 
@@ -611,7 +611,6 @@ describe('absence (D-109)', () => {
     for (const bad of [{ timeZone: 'Mars/Olympus' }, { text: 'é'.repeat(1001) }, { html: 'x' }]) {
       expect((await type(alice, bad))[0], JSON.stringify(bad).slice(0, 40)).toBe(400);
     }
-    expect((await call(alice, 'GET', PATH)).res.statusCode).toBe(400);
     expect(await type(bob, {})).toEqual([409, '/problems/mail-not-available']);
   });
 

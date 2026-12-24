@@ -22,7 +22,7 @@ import {
   type MailApi,
   type MailContext,
 } from '../application/mail.ts';
-import { absenceRequest, absenceSchema, absenceTimeZone } from '../domain/absence.ts';
+import { absenceRequest, absenceSchema } from '../domain/absence.ts';
 import {
   AbsenceOverError,
   AccountConflictError,
@@ -426,14 +426,13 @@ export function registerMailRoutes(
       schema: {
         tags: absenceTags,
         operationId: 'getMailAbsence',
-        summary: 'Réponse d’absence, en jours du fuseau demandé',
-        querystring: z.object({ timeZone: absenceTimeZone }).strict(),
+        summary: 'Réponse d’absence, en jours du fuseau où ils ont été choisis',
         response: { 200: absenceSchema },
       },
     },
     async (request) => {
       const ctx = await who(request);
-      return run(() => mail.getAbsence(ctx, request.query.timeZone));
+      return run(() => mail.getAbsence(ctx));
     },
   );
 
