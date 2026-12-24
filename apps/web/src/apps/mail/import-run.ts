@@ -183,12 +183,13 @@ export async function runImport(options: RunOptions): Promise<RunReport> {
     if (tooLarge.subjects.length < NAMED) tooLarge.subjects.push(subject);
   };
 
-  const address = ({ subject: _subject, targets, ...item }: Item): Addressed => {
+  const address = ({ raw, receivedAt, seen, flagged, answered, targets }: Item): Addressed => {
     const all = [...new Set(targets.map(idOf))];
     // Corbeille et Indésirables ne se partagent pas : le serveur le refuserait.
     const lasting = all.filter((id) => !purged.has(id)).slice(0, MAX_FOLDERS);
     const mailboxIds = lasting.length > 0 ? lasting : all.slice(0, 1);
-    return { ...item, mailboxIds, draft: drafts !== undefined && mailboxIds.includes(drafts) };
+    const draft = drafts !== undefined && mailboxIds.includes(drafts);
+    return { raw, receivedAt, mailboxIds, seen, flagged, answered, draft };
   };
 
   async function send(items: readonly Item[], refiled = false): Promise<void> {

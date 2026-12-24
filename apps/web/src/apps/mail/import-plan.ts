@@ -164,14 +164,13 @@ export function pathOf(label: string): string[] {
   const parts = label
     .split('/')
     .map((part) => {
-      const chars = [
-        ...part
-          .slice(0, 1000)
-          .replace(/[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, '')
-          .trim(),
-      ];
-      while (chars.join('').length > 100 || bytes(chars.join('')) > 255) chars.pop();
-      return chars.join('').trim();
+      let name = part
+        .slice(0, 1000)
+        .replace(/[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, '')
+        .trim();
+      // Par caractère entier : jamais un demi-emoji.
+      while (name.length > 100 || bytes(name) > 255) name = name.replace(/.$/su, '');
+      return name.trim();
     })
     .filter((part) => part !== '');
   return parts.length === 0 ? ['Import'] : parts.slice(0, MAX_DEPTH);

@@ -16,7 +16,13 @@ export function Progress({ labelledBy, value, max = 1, className }: ProgressProp
       aria-labelledby={labelledBy}
       max={max}
       {...(value === undefined ? {} : { value })}
-      className={cx('h-2 w-full accent-accent', className)}
+      className={cx(
+        'h-2 w-full accent-accent',
+        // Le fond natif, gris foncé, passe pour une barre pleine ; sans valeur, l'animation native reste.
+        value !== undefined &&
+          'appearance-none overflow-hidden rounded-full bg-border [&::-moz-progress-bar]:bg-accent [&::-webkit-progress-bar]:bg-border [&::-webkit-progress-value]:bg-accent',
+        className,
+      )}
     />
   );
 }

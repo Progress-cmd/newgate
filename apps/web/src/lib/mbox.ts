@@ -74,7 +74,7 @@ export async function* readMbox(
   let position = 0;
   /** Vrai si `pending` commence une ligne, et non la suite d'une ligne trop longue. */
   let lineStart = true;
-  let blankBefore = true;
+  let blankBefore = true as boolean;
   let current: { envelope: string; sink: ReturnType<typeof createSink> } | null = null;
 
   /** La ligne vide qui sépare deux messages, ou clôt le fichier, n'est pas au message. */
