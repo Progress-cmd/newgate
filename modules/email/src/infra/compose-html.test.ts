@@ -4,7 +4,8 @@ import { JSDOM } from 'jsdom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type ComposedBody, createSanitizer } from './sanitize.ts';
 
-const sanitizer = createSanitizer();
+// Délai plus long qu'en service : ici se jugent le contenu et les tailles, sur une machine de CI chargée.
+const sanitizer = createSanitizer({ timeoutMs: 60_000 });
 afterAll(() => sanitizer.close());
 
 async function compose(html: string): Promise<ComposedBody> {
