@@ -244,6 +244,7 @@ La sonde n'est appelée que si **tous** les contrôles passent : événements en
 | Commande | Rôle |
 |---|---|
 | `docker compose run --rm admin drive scan-status` | nombres par statut, identifiants (jamais de nom) des `infected` et `unscannable` ; `--check` : code 1 si une analyse attend plus de 10 min |
+| `docker compose run --rm admin drive usage` | aperçus et téléchargements par jour sur 28 jours (`--days <n>`), et part des consultations faites dans la visionneuse |
 | `docker compose run --rm admin drive rescan --tenant <uuid> (--blob <uuid> \| --status <statut>)` | nouvelle analyse, sans changer le statut avant le nouveau verdict (faux positif corrigé par de nouvelles signatures) ; tout nouveau verdict efface une libération : à refaire |
 | `docker compose run --rm admin drive release --tenant <uuid> --blob <uuid> --reason <false-positive\|owner-request\|test> --confirm` | libère un `infected` ou un `unscannable` (sauf `too_large`) : seul chemin pour un `infected` |
 | `docker compose run --rm admin events failed list [--module drive]` | file des échecs de l'outbox : un événement y entre à la 10e tentative, soit environ 4 h après le premier échec (reprise espacée : 1, 2, 4… 60 min) |

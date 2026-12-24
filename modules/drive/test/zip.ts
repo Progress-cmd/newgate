@@ -7,6 +7,8 @@ export interface ZipEntry {
   data: Buffer;
   /** Date de modification, au format MS-DOS (0x0021 : 1er janvier 1980). */
   dosDate: number;
+  /** Heure de modification, au format MS-DOS : heures, minutes, secondes par deux. */
+  dosTime: number;
 }
 
 const EOCD_SIGNATURE = 0x06054b50;
@@ -39,6 +41,7 @@ export function readZip(archive: Uint8Array): ZipEntry[] {
       name,
       data: method === 0 ? raw : inflateRawSync(raw),
       dosDate: zip.readUInt16LE(at + 14),
+      dosTime: zip.readUInt16LE(at + 12),
     });
     at += 46 + nameLength + extraLength + commentLength;
   }

@@ -48,6 +48,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - PR C de la suite de Mail (D-109) : réponse d'absence, avec premier et dernier jours compris, aperçu avant d'activer et bandeau tant qu'elle est active. Appris (fait 56) : elle échappe au plafond d'envoi et ne peut pas être limitée par compte. Une suspension l'arrête donc, et le plan de Stalwart limite les réponses par domaine destinataire. La relecture indépendante y a trouvé quatre défauts importants, corrigés : deux écritures qui se gênaient pendant une suspension, jours décalés quand on relit l'absence depuis un autre fuseau, « une fois tous les 30 jours » faux après un changement de redirection, objet accentué envoyé sans encodage (fait 57). Le prochain déploiement change le plan de Stalwart.
 - PR D de la suite de Mail (D-110) : invitations reçues. Une carte dans le message, réponse à l'organisateur, événement tenu à jour dans l'agenda ; rien sans un clic. Parcours complet entre deux comptes. La relecture indépendante y a trouvé quatre défauts importants, corrigés avec un test chacun : un fuseau horaire piégé glissait un second événement dans la réponse signée par la personne, deux lecteurs du même fichier pouvaient voir deux organisateurs, un billet sans organisateur passait pour « un autre événement » juste après son ajout, une retouche faite sur le téléphone empêchait de refuser ou de retirer. Les huit mineurs sont traités ; l'un reste une limite écrite : une invitation annulée puis retirée peut être acceptée de nouveau.
 - Tâches seules 2.1 et 2.2 : un test garde les grands arbres de Fichiers rapides même sans statistiques, et une requête de module s'arrête au bout de 5 minutes (un serveur muet ne garde plus la connexion).
+- Tâche seule 2.3 : dans une archive ZIP, les fichiers portent l'heure lue à l'écran et non plus l'heure universelle.
+- Tâches seules 2.4 et 2.5 : `admin drive usage` lit l'usage réel de la visionneuse ; des envois en cours ne font plus refuser un enregistrement de l'éditeur, et un redémarrage de Collabora ne le bloque plus une minute.
 - Après la fusion de la PR C (réponse d'absence), la tâche `build` de l'image Stalwart échouait : le contrôle du fait 52 attendait un refus que le rôle `user` ne donne plus. Il retire maintenant les permissions lui-même. À retenir : changer les permissions mail demande `pnpm test:stalwart`, et `build` (workflow `stalwart`), non obligatoire, doit être verte avant la fusion, sinon l'image n'est pas publiée.
 - Cadre des applis : avec beaucoup de dossiers, la barre des applis remontait sur le titre en bas de page. Les textes réservés aux lecteurs d'écran sortaient de la zone qui défile et allongeaient la page. Vu sur les captures ; les parcours contrôlent maintenant la hauteur de chaque page.
 
@@ -79,7 +81,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Ensuite, à cadrer avec Francis : relève d'autres boîtes, partage, autres espaces de fichiers.
 - Francis préfère compléter les applis avant la migration du mail (D-100) : maquette du cadre et de Fichiers et plan `docs/plans/2026-12-23-interface-fichiers.md` validés. Ensuite Mail, Agenda, Contacts.
 - Mail, plus tard : confirmer l'envoi direct sur plusieurs jours (Gmail et Outlook), copie des sauvegardes hors du site, puis domaine principal.
-- Lire `daily_stats` (commande à écrire) pour l'indicateur de la 1.7.
+- Lire l'indicateur de la 1.7 sur l'instance, après la prochaine mise en service : `admin drive usage`.
 
 ## 2026-12-23 — Session 31 : visionneuse d'images et de PDF (PR E)
 

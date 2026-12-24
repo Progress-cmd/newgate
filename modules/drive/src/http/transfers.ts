@@ -8,9 +8,10 @@ export type Release = () => void;
 
 /**
  * `preview` : les requêtes de la visionneuse, au plafond par utilisateur à part (D-95). `archive` : une archive ZIP,
- * qui peut durer des heures ; une seule à la fois, sans gêner les autres transferts de l'utilisateur.
+ * qui peut durer des heures ; une seule à la fois, sans gêner les autres transferts de l'utilisateur. `editor` : ce que
+ * lit et enregistre l'éditeur Office ; des envois en cours ne doivent pas faire refuser un enregistrement.
  */
-export type TransferKind = 'transfer' | 'preview' | 'archive';
+export type TransferKind = 'transfer' | 'preview' | 'archive' | 'editor';
 
 /** Requêtes d'aperçu simultanées par utilisateur : un PDF mal construit en ouvre jusqu'à 11 (D-95). */
 export const PREVIEW_MAX_CONCURRENT_PER_USER = 16;
@@ -34,6 +35,7 @@ export function createTransferGate(limits: {
       users: new Map<string, number>(),
     },
     archive: { limit: 1, users: new Map<string, number>() },
+    editor: { limit: limits.perUser, users: new Map<string, number>() },
   };
   return {
     acquire(userKey, kind = 'transfer') {

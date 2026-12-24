@@ -68,11 +68,11 @@ export interface ArchiveApi {
   /**
    * Retrait d'un ticket d'archive, sans jeton. null s'il ne donne pas (ou plus) accès (404 identique). `admit` prend la
    * place de transfert ; s'il lève, la requête n'est pas décomptée du ticket. Le corps échoue (jamais de fin normale)
-   * si le stockage casse ou si le compte est désactivé en route.
+   * si le stockage casse ou si le compte est désactivé en route. `timeZone` : fuseau des dates écrites dans l'archive.
    */
   openArchive(
     ticket: string,
-    opts?: { admit?: (userKey: string) => void },
+    opts?: { admit?: (userKey: string) => void; timeZone?: string },
   ): Promise<{ headers: Record<string, string>; body: ReadableStream<Uint8Array> } | null>;
 }
 
@@ -297,7 +297,7 @@ export function createArchives(
           'accept-ranges': 'none',
           'content-disposition': contentDisposition(found.name),
         },
-        body: zipStream((left) => contents(id, found.actor, found.entries, left)),
+        body: zipStream((left) => contents(id, found.actor, found.entries, left), opts.timeZone),
       };
     },
   };

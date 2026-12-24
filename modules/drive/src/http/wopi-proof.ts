@@ -2,8 +2,10 @@
 import type { OfficeDiscovery } from '../infra/office/discovery.ts';
 import { type ProofInput, type ProofKeys, verifyProof } from '../infra/office/proof.ts';
 
-/** Une relecture de la découverte au plus par minute, pour tout le processus, réussie ou non. */
+/** Une relecture de la découverte au plus par minute, pour tout le processus. */
 const REREAD_MS = 60_000;
+/** Après un échec : l'éditeur redémarre peut-être, et toutes ses demandes sont refusées en attendant. */
+const RETRY_MS = 5_000;
 
 export interface ProofGuard {
   accepts(input: Omit<ProofInput, 'now'>): Promise<boolean>;
@@ -14,7 +16,7 @@ export function createProofGuard(deps: {
   onUnreadable?: (error: unknown) => void;
 }): ProofGuard {
   const { discovery } = deps;
-  let lastRead = -Infinity;
+  let nextRead = -Infinity;
   let reading: Promise<ProofKeys | null> | null = null;
 
   async function read(): Promise<ProofKeys | null> {
@@ -26,15 +28,17 @@ export function createProofGuard(deps: {
     }
   }
 
-  /** Clés relues, ou null si la minute en cours a déjà eu sa relecture. */
+  /** Clés relues, ou null si la dernière relecture est trop récente. */
   function reread(): Promise<ProofKeys | null> {
     // Les demandes arrivées pendant une relecture l'attendent.
     if (reading !== null) return reading;
     // Horloge monotone : un recul de l'heure ne bloque pas la relecture.
-    if (performance.now() - lastRead < REREAD_MS) return Promise.resolve(null);
-    lastRead = performance.now();
-    reading = read().finally(() => {
+    const startedAt = performance.now();
+    if (startedAt < nextRead) return Promise.resolve(null);
+    reading = read().then((keys) => {
+      nextRead = startedAt + (keys === null ? RETRY_MS : REREAD_MS);
       reading = null;
+      return keys;
     });
     return reading;
   }

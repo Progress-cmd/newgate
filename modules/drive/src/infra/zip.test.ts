@@ -57,6 +57,21 @@ describe('zipStream', () => {
     expect(archive.readUInt16LE(6) & 0x0800).toBe(0x0800);
   });
 
+  it.each([
+    ['Europe/Paris', '2026-12-31T23:30:10Z', [2027, 1, 1], [0, 30, 10]],
+    ['Europe/Paris', '2026-07-14T22:00:00Z', [2026, 7, 15], [0, 0, 0]],
+    ['America/New_York', '2026-01-01T03:04:06Z', [2025, 12, 31], [22, 4, 6]],
+    // Inconnu ici (navigateur plus récent) : l'archive part quand même, à l'heure universelle.
+    ['Mars/Olympus', '2026-07-14T22:00:00Z', [2026, 7, 14], [22, 0, 0]],
+    ['', '2026-07-14T22:00:00Z', [2026, 7, 14], [22, 0, 0]],
+  ])('writes the time read on a clock in %s', async (timeZone, instant, date, time) => {
+    const input = { path: 'a.txt', modifiedAt: new Date(instant), ...text('a') };
+    const [entry] = readZip(await bytesOf(zipStream(list(input), timeZone)));
+    const { dosDate = 0, dosTime = 0 } = entry ?? {};
+    expect([(dosDate >> 9) + 1980, (dosDate >> 5) & 15, dosDate & 31]).toEqual(date);
+    expect([dosTime >> 11, (dosTime >> 5) & 63, (dosTime & 31) * 2]).toEqual(time);
+  });
+
   it('opens with an ordinary tool, beyond 4 GiB', async () => {
     const gib = 2 ** 30;
     const size = 4 * gib + 5;

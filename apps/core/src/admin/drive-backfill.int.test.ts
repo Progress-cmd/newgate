@@ -336,6 +336,54 @@ describe('admin drive scan-status', () => {
   });
 });
 
+describe('admin drive usage', () => {
+  const usage = async (...args: string[]) => admin(['drive', 'usage', ...args]);
+  const count = (t: string, daysAgo: number, counts: number[]) =>
+    q(
+      `insert into drive.daily_stats (tenant_id, day, downloads, previews_image, previews_pdf)
+       values ($1, (now() at time zone 'utc')::date - $2::int, $3, $4, $5)`,
+      [t, daysAgo, ...counts],
+    );
+
+  it('additionne les tenants par jour, sur la période demandée', async () => {
+    const empty = await usage();
+    expect([empty.code, empty.out]).toEqual([0, ['28 jours : aucune consultation']]);
+
+    const [a, b] = [await tenant(), await tenant()];
+    await count(a, 0, [1, 2, 3]);
+    await count(b, 0, [1, 1, 0]);
+    await count(a, 6, [0, 0, 2]);
+    await count(a, 7, [3, 0, 0]);
+    await count(a, 28, [100, 0, 0]);
+
+    const week = await usage('--days', '7');
+    const days = week.out.slice(0, -1).map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(days.map((d) => [d.previewsImage, d.previewsPdf, d.downloads])).toEqual([
+      [0, 2, 0],
+      [3, 3, 2],
+    ]);
+    expect(days[1]?.day).toBe(new Date().toISOString().slice(0, 10));
+    expect(week.out.at(-1)).toBe(
+      '7 jours : 8 aperçus (3 images, 5 PDF) sur 2 jours, 2 téléchargements tous formats ; ' +
+        'visionneuse : au moins 80 % des consultations',
+    );
+    expect((await usage()).out.at(-1)).toContain('5 téléchargements tous formats');
+    expect(week.all).not.toContain(a);
+  });
+
+  it.each([['0'], ['367'], ['7.5'], ['abc'], ['']])('refuse --days %s', async (days) => {
+    expect((await usage('--days', days)).code).toBe(1);
+  });
+
+  it('ne prend que --days, et --days ne vaut que pour elle', async () => {
+    expect((await usage('--check')).code).toBe(1);
+    expect((await admin(['drive', 'scan-status', '--days', '7'])).code).toBe(1);
+    const id = newId();
+    const rescan = ['drive', 'rescan', '--tenant', id, '--blob', id, '--days', '7'];
+    expect((await admin(rescan)).all).toContain('--days');
+  });
+});
+
 describe('admin health', () => {
   const clear = async () => {
     await q(`delete from drive.outbox`);

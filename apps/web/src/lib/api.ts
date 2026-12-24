@@ -933,8 +933,16 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         downloadSchema,
       );
     },
-    issueDriveArchive: (nodeIds) =>
-      call({ method: 'POST', path: '/drive/archives', body: { nodeIds } }, archiveSchema),
+    issueDriveArchive: async (nodeIds) => {
+      const link = await call(
+        { method: 'POST', path: '/drive/archives', body: { nodeIds } },
+        archiveSchema,
+      );
+      if (link.url === null) return link;
+      // Une archive note l'heure de ses fichiers sans fuseau : celle que la personne lit à l'écran.
+      const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+      return { ...link, url: `${link.url}?timeZone=${encodeURIComponent(timeZone)}` };
+    },
     listDriveVersions: async (nodeId) =>
       (
         await get(
