@@ -42,6 +42,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Choix d'un fichier (imports de Mail, de l'agenda et des contacts) : le champ du navigateur s'affichait sans aspect de bouton et dans la langue du navigateur (vu par Francis). Un composant `FilePicker` le remplace dans les trois écrans.
 - Fichiers : à l'arrivée d'un verdict, l'étiquette « Analyse en cours » disparaissait, les lignes remontaient et un clic sur « … » tombait à côté. La ligne garde maintenant sa hauteur tant qu'elle est affichée. C'était l'échec de `drive.e2e.ts` sur WebKit.
 - Mail sortant : nouvel essai de Francis vers une adresse neuve, encore en indésirables. L'envoi reste en pause ; à reprendre avec le VPS (nom inverse, réputation de l'adresse IP, relais ou non).
+- Critères de choix du VPS : `docs/ops/choisir-vps.md` (éliminatoires, taille d'après les mesures de l'instance, essai du premier jour, points à décider avant de déménager).
 
 **Appris**
 - La signature d'essai GTUBE ne compte que dans l'objet d'un message, pas dans son corps ; et les règles antispam de Stalwart se chargent environ 2 s après son démarrage.
