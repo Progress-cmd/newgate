@@ -55,6 +55,8 @@ export const MAIL_PERMISSIONS = [
   'jmapEmailSubmissionQuery',
   'jmapEmailSubmissionQueryChanges',
   'jmapEmailSubmissionCreate',
+  'jmapVacationResponseGet',
+  'jmapVacationResponseUpdate',
   'imapAuthenticate',
   'imapAppend',
   'imapCapability',

@@ -22,7 +22,9 @@ import {
   type MailApi,
   type MailContext,
 } from '../application/mail.ts';
+import { absenceRequest, absenceSchema, absenceTimeZone } from '../domain/absence.ts';
 import {
+  AbsenceOverError,
   AccountConflictError,
   AccountDisabledError,
   AddressesClosedError,
@@ -49,6 +51,8 @@ export interface MailLimits {
   redirectsPerHour: number;
   /** Codes envoyés par heure à une même destination, par tenant. */
   codesPerDestinationPerHour: number;
+  /** Absences écrites par utilisateur et par heure : changée, elle répond de nouveau à tous (fait 52). */
+  absencesPerHour: number;
   /** Âge maximal de la connexion (`auth_time`) pour créer un mot de passe, en secondes (T11). */
   reauthenticationSeconds: number;
 }
@@ -58,6 +62,7 @@ export const DEFAULT_MAIL_LIMITS: MailLimits = {
   addressesPerHour: 20,
   redirectsPerHour: 10,
   codesPerDestinationPerHour: 5,
+  absencesPerHour: 20,
   reauthenticationSeconds: 600,
 };
 
@@ -102,6 +107,9 @@ function toProblem(error: unknown): unknown {
   }
   if (error instanceof RedirectDestinationError) {
     return problem(400, 'redirect-destination', 'Destination refusée');
+  }
+  if (error instanceof AbsenceOverError) {
+    return problem(400, 'absence-over', 'Absence déjà terminée');
   }
   if (error instanceof ZodError) return problem(400, 'bad-request', 'Requête invalide');
   return error;
@@ -406,6 +414,59 @@ export function registerMailRoutes(
     async (request, reply) => {
       const ctx = await who(request);
       await run(() => mail.stopRedirect(ctx, request.params.id));
+      return reply.status(204).send();
+    },
+  );
+
+  const absenceTags = ['mail-absence'];
+
+  api.get(
+    '/mail/absence',
+    {
+      schema: {
+        tags: absenceTags,
+        operationId: 'getMailAbsence',
+        summary: 'Réponse d’absence, en jours du fuseau demandé',
+        querystring: z.object({ timeZone: absenceTimeZone }).strict(),
+        response: { 200: absenceSchema },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return run(() => mail.getAbsence(ctx, request.query.timeZone));
+    },
+  );
+
+  api.put(
+    '/mail/absence',
+    {
+      preHandler: [userRateLimit(app, { name: 'mail-absence', perHour: limits.absencesPerHour })],
+      schema: {
+        tags: absenceTags,
+        operationId: 'setMailAbsence',
+        summary: 'Activer la réponse d’absence ; premier et dernier jours compris',
+        body: absenceRequest,
+        response: { 200: absenceSchema },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return run(() => mail.setAbsence(ctx, request.body));
+    },
+  );
+
+  api.delete(
+    '/mail/absence',
+    {
+      schema: {
+        tags: absenceTags,
+        operationId: 'stopMailAbsence',
+        summary: 'Arrêter la réponse d’absence ; son texte est gardé',
+      },
+    },
+    async (request, reply) => {
+      const ctx = await who(request);
+      await run(() => mail.stopAbsence(ctx));
       return reply.status(204).send();
     },
   );

@@ -10,6 +10,16 @@ import {
 import { z } from 'zod';
 import { CAPABILITIES, guardCalls, type MailScope, PRIMARY_CAPABILITY } from '../domain/calls.ts';
 import {
+  type Absence,
+  type AbsenceRequest,
+  absenceRequest,
+  absenceTimeZone,
+  absenceView,
+  windowOf,
+} from '../domain/absence.ts';
+import { readAbsence, stopAbsence, writeAbsence } from '../infra/absence.ts';
+import {
+  AbsenceOverError,
   AccountConflictError,
   AccountDisabledError,
   AppPasswordLimitError,
@@ -110,6 +120,14 @@ export interface MailApi {
   /** RedirectCodeError si le code est faux, expiré (30 min) ou épuisé (5 essais). */
   confirmRedirect(ctx: MailContext, id: string, code: string): Promise<MailRedirect>;
   stopRedirect(ctx: MailContext, id: string): Promise<void>;
+  /** Réponse d'absence (D-109), en jours de `timeZone` ; le texte reste après l'arrêt. */
+  getAbsence(ctx: MailContext, timeZone: string): Promise<Absence>;
+  /**
+   * Écrit et active la réponse. MailNotAvailableError sans adresse lisible, AbsenceOverError si le
+   * dernier jour est passé.
+   */
+  setAbsence(ctx: MailContext, request: AbsenceRequest): Promise<Absence>;
+  stopAbsence(ctx: MailContext): Promise<void>;
   /**
    * Crée une adresse, dans la limite de `max` (droit d'usage `mailMaxAddresses`).
    * AddressesClosedError, AddressLimitError, ou AddressUnavailableError sans dire pourquoi.
@@ -477,6 +495,8 @@ export function createMailModule(deps: {
     accountDomain: deps.accountDomain,
     openTo: deps.addressesOpenTo ?? [],
   });
+  const silence = (account: { accountName: string; accountId: string }) =>
+    perAccount.run(account.accountName, () => stopAbsence({ jmap, tokens }, account));
   /** Compte ouvert et non suspendu, exigé avant toute lecture ou écriture d'adresse. */
   async function owner(raw: MailContext) {
     await ensureAccount(raw);
@@ -504,6 +524,42 @@ export function createMailModule(deps: {
       const ctx = await owner(raw);
       await addresses.retire(ctx, id, (address) => redirects.beforeRetire(ctx, address));
     },
+
+    async getAbsence(raw, timeZone) {
+      const account = await ensureAccount(raw);
+      const stored = await perAccount.run(account.accountName, () =>
+        readAbsence({ jmap, tokens }, account),
+      );
+      return absenceView(stored, absenceTimeZone.parse(timeZone), new Date());
+    },
+
+    async setAbsence(raw, input) {
+      const { subject, text, ...days } = absenceRequest.parse(input);
+      const { from, to } = windowOf(days);
+      if (to !== null && to.getTime() < Date.now()) throw new AbsenceOverError();
+      const account = await ensureAccount(raw);
+      if ((await listIdentities(raw)).length === 0) throw new MailNotAvailableError();
+      await perAccount.run(account.accountName, () =>
+        writeAbsence({ jmap, tokens }, account, { from, to, subject, text }),
+      );
+      // `admin mail-suspend` tourne dans un autre processus : suspendu entre-temps, elle s'arrête.
+      try {
+        await ensureAccount(raw);
+      } catch (error) {
+        if (error instanceof AccountDisabledError) await silence(account);
+        throw error;
+      }
+      const { firstDay, lastDay } = days;
+      return {
+        state: from.getTime() > Date.now() ? 'planned' : 'active',
+        firstDay,
+        lastDay,
+        subject,
+        text,
+      };
+    },
+
+    stopAbsence: async (raw) => silence(await ensureAccount(raw)),
 
     async jmap(ctx, scope, using, methodCalls, opts) {
       const { accountName, accountId } = await ensureAccount(ctx);
@@ -651,10 +707,9 @@ export function createMailModule(deps: {
       if (stalwartAccountId === null) return;
       // Plus rien ne sort d'un compte suspendu, redirections comprises (D-105).
       // Leur échec n'empêche pas de couper les mots de passe ; il se dit à la fin.
-      const rules = await applyRules({ accountName, accountId: stalwartAccountId }, []).then(
-        () => null,
-        (error: unknown) => ({ error }),
-      );
+      // La réponse d'absence échappe au plafond d'envoi (fait 56) : elle s'arrête aussi.
+      const account = { accountName, accountId: stalwartAccountId };
+      const cuts = await Promise.allSettled([applyRules(account, []), silence(account)]);
       // Deuxième tour : une création déjà en cours au moment de la suspension a pu aboutir.
       for (let pass = 1; pass <= 3; pass++) {
         const response = await securityCall(
@@ -668,7 +723,7 @@ export function createMailModule(deps: {
           .parse(response.list)
           .map(({ id }) => id);
         if (ids.length === 0) {
-          if (rules !== null) throw rules.error;
+          for (const cut of cuts) if (cut.status === 'rejected') throw cut.reason;
           return;
         }
         await securityCall(
