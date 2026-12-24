@@ -41,6 +41,37 @@ export interface MessageSummary {
   hasAttachment: boolean;
 }
 
+/** Message d'un échange vu depuis un dossier : ce qu'il faut pour agir dessus, et revenir en arrière. */
+export type ConversationMember = Pick<
+  MessageSummary,
+  'id' | 'mailboxIds' | 'seen' | 'flagged' | 'draft'
+>;
+
+/** L'échange d'une ligne de la liste (D-108). */
+export interface Conversation {
+  id: string;
+  /** Messages montrés à l'ouverture, envois compris. */
+  count: number;
+  /** Un échange très long n'est lu que par son bout : il a plus de messages que `count`. */
+  more: boolean;
+  /** Qui y écrit, du premier au dernier venu ; `me` : un message envoyé d'ici, jamais un simple nom. */
+  people: (Address & { me: boolean })[];
+  hasAttachment: boolean;
+  /** Ses messages dans le dossier de la liste, du plus récent au plus ancien : les seuls touchés. */
+  members: ConversationMember[];
+}
+
+/** Ligne d'une liste ; `conversation` : la ligne représente un échange, par son dernier message. */
+export interface ListedMessage extends MessageSummary {
+  conversation?: Conversation;
+}
+
+/** Message dans un échange ouvert, avant d'être déplié. */
+export interface ConversationMessage extends MessageSummary {
+  sent: boolean;
+  senderVerified: boolean | null;
+}
+
 /** Ce que la liste garde. */
 export const MESSAGE_FILTERS = ['unread', 'flagged', 'attachment'] as const;
 export type MessageFilter = (typeof MESSAGE_FILTERS)[number];
@@ -144,6 +175,7 @@ export interface JmapEmail {
   [AUTH_RESULTS]?: string[] | null;
   [IMPORT_HEADER]?: string[] | null;
   id: string;
+  threadId?: string;
   mailboxIds?: Record<string, boolean>;
   keywords?: Record<string, boolean>;
   from?: Address[] | null;
@@ -237,6 +269,74 @@ export function toSummary(email: JmapEmail): MessageSummary {
     hasAttachment: email.hasAttachment === true,
   };
 }
+
+/** Personnes d'un échange nommées dans une ligne. */
+const MAX_PEOPLE = 10;
+
+/** Un message dans un échange : parti d'ici, d'après son dossier et non d'après son nom d'expéditeur. */
+export const isSent = (email: JmapEmail, boxes: readonly JmapMailbox[]): boolean =>
+  boxes.some((box) => box.role === 'sent' && email.mailboxIds?.[box.id] === true);
+
+/**
+ * Montré dans un échange : tout ce qui est dans le dossier regardé ; ailleurs, ni la corbeille, ni les
+ * indésirables, ni un brouillon.
+ */
+export function inConversation(
+  email: JmapEmail,
+  boxes: readonly JmapMailbox[],
+  mailboxId?: string,
+): boolean {
+  if (mailboxId !== undefined && email.mailboxIds?.[mailboxId] === true) return true;
+  if (email.keywords?.$draft === true) return false;
+  const hidden = new Set(
+    boxes.flatMap(({ id, role }) => (role === 'trash' || role === 'junk' ? [id] : [])),
+  );
+  return mailboxesOf(email).some((id) => !hidden.has(id));
+}
+
+/** `emails` : messages montrés de l'échange, du plus ancien au plus récent. */
+export function toConversation(
+  id: string,
+  emails: readonly JmapEmail[],
+  more: boolean,
+  boxes: readonly JmapMailbox[],
+  mailboxId: string,
+): Conversation {
+  const people = new Map<string, Address & { me: boolean }>();
+  for (const email of emails) {
+    const me = isSent(email, boxes);
+    for (const from of addresses(email.from?.slice(0, 1))) {
+      const key = `${String(me)} ${from.email.toLowerCase()}`;
+      if (!people.has(key)) people.set(key, { ...from, me });
+    }
+  }
+  return {
+    id,
+    count: emails.length,
+    more,
+    people: [...people.values()].slice(0, MAX_PEOPLE),
+    hasAttachment: emails.some((email) => email.hasAttachment === true),
+    members: emails
+      .filter((email) => email.mailboxIds?.[mailboxId] === true)
+      .map((email) => ({
+        id: email.id,
+        mailboxIds: mailboxesOf(email),
+        seen: email.keywords?.$seen === true,
+        flagged: email.keywords?.$flagged === true,
+        draft: email.keywords?.$draft === true,
+      }))
+      .reverse(),
+  };
+}
+
+export const toConversationMessage = (
+  email: JmapEmail,
+  boxes: readonly JmapMailbox[],
+): ConversationMessage => ({
+  ...toSummary(email),
+  sent: isSent(email, boxes),
+  senderVerified: senderVerified(email[AUTH_RESULTS], addresses(email.from)),
+});
 
 export const hasHtml = (email: JmapEmail): boolean =>
   (email.htmlBody ?? []).some((part) => part.type?.toLowerCase() === 'text/html');

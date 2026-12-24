@@ -24,6 +24,9 @@ export interface Target {
   draft: boolean;
 }
 
+/** Un message, ou les messages d'un échange dans le dossier regardé, du plus récent au plus ancien. */
+export type Group = readonly Target[];
+
 /** `folder` : dossier regardé, absent dans une recherche. */
 export function useMailActions(
   page: PageActions,

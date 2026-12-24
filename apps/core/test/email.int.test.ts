@@ -237,6 +237,55 @@ describe('email routes', () => {
     ]);
   });
 
+  it('lists a folder by exchange, and reads one', async () => {
+    const subject = `échange ${randomUUID()}`;
+    const draft = await g.call(alice, 'POST', '/email/drafts', {
+      json: { to: [{ email: 'bob@un.test' }], subject, text: 'Bonjour' },
+    });
+    await g.call(alice, 'POST', `/email/drafts/${draft.json.id as string}/send`);
+    const { id } = await waitFor(bob, subject);
+    const answer = await g.call(bob, 'POST', '/email/drafts', {
+      json: {
+        ...{ to: [{ email: 'alice@un.test' }], subject: `Re: ${subject}` },
+        ...{ text: 'Bien reçu', inReplyTo: id },
+      },
+    });
+    await g.call(bob, 'POST', `/email/drafts/${answer.json.id as string}/send`);
+
+    const inbox = await mailboxId(bob, 'inbox');
+    const { json } = await g.call(bob, 'GET', `/email/messages?mailbox=${inbox}&grouped=true`);
+    const row = (json.items as { id: string }[]).find((m) => m.id === id);
+    expect(row).toMatchObject({
+      conversation: {
+        ...{ count: 2, more: false, members: [{ id }] },
+        people: [
+          { email: 'alice@un.test', me: false },
+          { email: 'bob@un.test', me: true },
+        ],
+      },
+    });
+    const read = await g.call(bob, 'GET', `/email/messages/${id}/conversation`);
+    expect(read.json).toMatchObject({
+      items: [
+        { id, sent: false },
+        { sent: true, subject: `Re: ${subject}` },
+      ],
+      older: null,
+    });
+    // Une recherche et un filtre rendent des messages.
+    for (const query of [
+      `?mailbox=${inbox}&grouped=true&filter=unread`,
+      `?mailbox=${inbox}&grouped=true&q=x`,
+      '?grouped=true&q=x',
+      `?mailbox=${inbox}&grouped=oui`,
+    ]) {
+      expect((await g.call(bob, 'GET', `/email/messages${query}`)).status, query).toBe(400);
+    }
+    expect(
+      (await g.call(bob, 'GET', `/email/messages/${id}/conversation?before=..%2F..`)).status,
+    ).toBe(400);
+  });
+
   it('limits the searches of a user, not the reading of a folder', async () => {
     const inbox = await mailboxId(carol, 'inbox');
     const statuses = new Set<number>();
@@ -299,9 +348,11 @@ describe('email routes', () => {
     for (const who of [bob, carol]) {
       const attempts: [Parameters<typeof g.call>[1], (id: string) => string, unknown?][] = [
         ['GET', (x) => `/email/messages/${x}`],
+        ['GET', (x) => `/email/messages/${x}/conversation`],
         ['PATCH', (x) => `/email/messages/${x}`, { seen: true }],
         ['DELETE', (x) => `/email/messages/${x}`],
         ['GET', (x) => `/email/messages?mailbox=${x}`],
+        ['GET', (x) => `/email/messages?mailbox=${x}&grouped=true`],
         ['PATCH', (x) => `/email/mailboxes/${x}`, { name: 'Pris' }],
         ['DELETE', (x) => `/email/mailboxes/${x}`],
         ['PUT', (x) => `/email/drafts/${x}`, {}],

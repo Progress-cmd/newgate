@@ -4,7 +4,9 @@ import {
   type ApiClient,
   ApiError,
   type Contact,
+  type ConversationPage,
   type ImportView,
+  type ListedMessage,
   type Mailbox,
   type MailMessage,
   type MailRedirect,
@@ -21,6 +23,8 @@ const without = <T extends object, K extends keyof T>(from: T, ...keys: K[]): Om
 
 export interface FakeMessage extends MessageSummary {
   text: string;
+  /** Échange du message ; absent : il est seul. */
+  thread?: string;
 }
 
 /** Description d'un message dans un lot d'import. */
@@ -72,6 +76,50 @@ export function fakeMail(count = 5) {
     const message = messages.get(id);
     if (message === undefined) throw new ApiError(404, '/problems/not-found');
     return message;
+  };
+  const oldestFirst = (list: FakeMessage[]) =>
+    list.sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
+  const isSent = (m: FakeMessage) => m.mailboxIds.includes('sent');
+  /** Messages montrés de l'échange, comme le fait core. */
+  const exchange = (of: FakeMessage, folder?: string) =>
+    oldestFirst(
+      [...messages.values()].filter(
+        (m) =>
+          (m === of || (of.thread !== undefined && m.thread === of.thread)) &&
+          (m === of ||
+            m.mailboxIds.includes(folder ?? '') ||
+            (!m.draft && m.mailboxIds.some((id) => id !== 'trash' && id !== 'junk'))),
+      ),
+    );
+  const grouping = (list: FakeMessage[], folder: string): ListedMessage[] => {
+    const seen = new Set<string>();
+    return list.flatMap((m) => {
+      const id = m.thread ?? m.id;
+      if (seen.has(id)) return [];
+      seen.add(id);
+      const all = exchange(m, folder);
+      const people = new Map(
+        all.map((one) => [
+          `${one.from[0]?.email ?? ''} ${String(isSent(one))}`,
+          { name: null, email: '', ...one.from[0], me: isSent(one) },
+        ]),
+      );
+      return [
+        {
+          ...without(m, 'text', 'thread'),
+          conversation: {
+            ...{ id: `t-${id}`, count: all.length, more: false, people: [...people.values()] },
+            hasAttachment: all.some((one) => one.hasAttachment),
+            members: all
+              .filter((one) => one.mailboxIds.includes(folder))
+              .map(({ id: member, mailboxIds, seen: read, flagged, draft }) => ({
+                ...{ id: member, mailboxIds: [...mailboxIds], seen: read, flagged, draft },
+              }))
+              .reverse(),
+          },
+        },
+      ];
+    });
   };
   const own = (id: string) => {
     const box = boxes.find((b) => b.id === id);
@@ -148,28 +196,48 @@ export function fakeMail(count = 5) {
         boxes.splice(boxes.indexOf(box), 1);
       }),
     ),
-    listMessages: vi.fn(({ mailboxId, q, filter }: Parameters<ApiClient['listMessages']>[0]) =>
-      later(() => ({
-        items: [...messages.values()]
-          .filter((m) =>
-            mailboxId === undefined
-              ? m.mailboxIds.some((id) => id !== 'trash' && id !== 'junk')
-              : m.mailboxIds.includes(mailboxId),
-          )
-          .filter((m) => q === undefined || `${m.subject} ${m.text}`.includes(q))
-          .filter((m) => filter !== 'unread' || !m.seen)
-          .filter((m) => filter !== 'flagged' || m.flagged)
-          .filter((m) => filter !== 'attachment' || m.hasAttachment)
-          .map((message) => without(message, 'text'))
-          .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt)),
-        next: null as string | null,
-      })),
+    listMessages: vi.fn(
+      ({ mailboxId, q, filter, grouped }: Parameters<ApiClient['listMessages']>[0]) =>
+        later(() => {
+          const list = [...messages.values()]
+            .filter((m) =>
+              mailboxId === undefined
+                ? m.mailboxIds.some((id) => id !== 'trash' && id !== 'junk')
+                : m.mailboxIds.includes(mailboxId),
+            )
+            .filter((m) => q === undefined || `${m.subject} ${m.text}`.includes(q))
+            .filter((m) => filter !== 'unread' || !m.seen)
+            .filter((m) => filter !== 'flagged' || m.flagged)
+            .filter((m) => filter !== 'attachment' || m.hasAttachment)
+            .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
+          const items: ListedMessage[] =
+            grouped === true &&
+            mailboxId !== undefined &&
+            !['trash', 'junk', 'drafts'].includes(mailboxId)
+              ? grouping(list, mailboxId)
+              : list.map((message) => without(message, 'text', 'thread'));
+          return { items, next: null as string | null };
+        }),
+    ),
+    getConversation: vi.fn((id: string, before?: string) =>
+      later((): ConversationPage => {
+        const all = exchange(found(id));
+        const end = before === undefined ? all.length : all.findIndex((m) => m.id === before);
+        const start = Math.max(0, end - 100);
+        return {
+          items: all.slice(start, end).map((m) => ({
+            ...without(m, 'text', 'thread'),
+            ...{ sent: isSent(m), senderVerified: !m.from.some((f) => f.email.includes('faux')) },
+          })),
+          older: start > 0 ? (all[start]?.id ?? null) : null,
+        };
+      }),
     ),
     getMessage: vi.fn((id: string) =>
       later((): MailMessage => {
         const message = found(id);
         return {
-          ...without(message, 'receivedAt', 'preview', 'hasAttachment'),
+          ...without(message, 'receivedAt', 'preview', 'hasAttachment', 'thread'),
           ...{ senderVerified: true, cc: [], bcc: [], date: message.receivedAt, attachments: [] },
           ...{ textTruncated: false, hasHtml: false, html: null },
         };

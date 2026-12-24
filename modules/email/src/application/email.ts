@@ -43,6 +43,7 @@ import {
   RecipientsRefusedError,
   SendLimitReachedError,
 } from '../domain/errors.ts';
+import { createConversations } from './conversations.ts';
 import {
   AUTH_RESULTS,
   isRaster,
@@ -54,7 +55,8 @@ import {
   type Message,
   type MessageFilter,
   type MessagePart,
-  type MessageSummary,
+  type ConversationMessage,
+  type ListedMessage,
   toMailboxes,
   mailboxesOf,
   toMessage,
@@ -151,8 +153,24 @@ export interface EmailApi {
   /** Messages d'un dossier, ou de tous sauf la Corbeille et les Indésirables. */
   listMessages(
     ctx: EmailContext,
-    q: { mailboxId?: string; cursor?: string; q?: string; filter?: MessageFilter },
-  ): Promise<{ items: MessageSummary[]; next: string | null }>;
+    q: {
+      mailboxId?: string;
+      cursor?: string;
+      q?: string;
+      filter?: MessageFilter;
+      /** Une ligne par échange (D-108) : un dossier entier, sauf Corbeille, Indésirables et Brouillons. */
+      grouped?: boolean;
+    },
+  ): Promise<{ items: ListedMessage[]; next: string | null }>;
+  /**
+   * Échange d'un message, du plus ancien au plus récent, envois compris, sans la corbeille ni les
+   * indésirables : les derniers, ou ceux d'avant `before`. `older` : repère de la suite.
+   */
+  getConversation(
+    ctx: EmailContext,
+    id: string,
+    before?: string,
+  ): Promise<{ items: ConversationMessage[]; older: string | null }>;
   getMessage(ctx: EmailContext, id: string): Promise<MessageView>;
   updateMessage(
     ctx: EmailContext,
@@ -240,10 +258,25 @@ const MESSAGE_PROPERTIES = [
 /** Ce qu'il faut pour ranger un message ou servir ses pièces, sans lire son corps. */
 const LIGHT_PROPERTIES = ['id', 'mailboxIds', 'attachments'];
 
+/** Dossiers toujours listés message par message : on y agit sur chacun, et l'échange les écarte. */
+const UNGROUPED: readonly string[] = ['trash', 'junk', 'drafts'];
+
 /** Ce que l'on liste ; un curseur ne vaut que pour la liste qui l'a rendu. */
-const listKey = (wanted: { mailboxId?: string; q?: string; filter?: MessageFilter }) =>
+const listKey = (wanted: {
+  mailboxId?: string;
+  q?: string;
+  filter?: MessageFilter;
+  grouped: boolean;
+}) =>
   createHash('sha256')
-    .update(JSON.stringify([wanted.mailboxId ?? null, wanted.q ?? null, wanted.filter ?? null]))
+    .update(
+      JSON.stringify([
+        wanted.mailboxId ?? null,
+        wanted.q ?? null,
+        wanted.filter ?? null,
+        ...(wanted.grouped ? ['grouped'] : []),
+      ]),
+    )
     .digest('base64url')
     .slice(0, 8);
 
@@ -430,11 +463,13 @@ export function createEmailModule(deps: {
   }
 
   /** Résumés lus par moitiés tant que la réponse est trop volumineuse. */
-  async function summaries(ctx: MailContext, ids: readonly string[]): Promise<JmapEmail[]> {
+  async function summaries(
+    ctx: MailContext,
+    ids: readonly string[],
+    properties: readonly string[] = SUMMARY_PROPERTIES,
+  ): Promise<JmapEmail[]> {
     try {
-      const result = await gateway.call(ctx, [
-        ['Email/get', { ids, properties: SUMMARY_PROPERTIES }, 'g'],
-      ]);
+      const result = await gateway.call(ctx, [['Email/get', { ids, properties }, 'g']]);
       // Réduits tout de suite : seules les vues courtes restent en mémoire.
       return (succeeded(result('g')).list as JmapEmail[]).map((email) => ({
         ...email,
@@ -444,10 +479,15 @@ export function createEmailModule(deps: {
     } catch (error) {
       if (!(error instanceof StalwartResponseTooLargeError) || ids.length < 2) throw error;
       const half = Math.ceil(ids.length / 2);
-      const first = await summaries(ctx, ids.slice(0, half));
-      return [...first, ...(await summaries(ctx, ids.slice(half)))];
+      const first = await summaries(ctx, ids.slice(0, half), properties);
+      return [...first, ...(await summaries(ctx, ids.slice(half), properties))];
     }
   }
+
+  const conversations = createConversations(gateway, {
+    light: summaries,
+    summaries: (ctx, ids) => summaries(ctx, ids, [...SUMMARY_PROPERTIES, AUTH_RESULTS]),
+  });
 
   async function loadDraft(ctx: MailContext, id: string): Promise<JmapEmail> {
     const email = await load(ctx, id);
@@ -1000,8 +1040,9 @@ export function createEmailModule(deps: {
         .catch(() => undefined);
     },
 
-    async listMessages(ctx, { mailboxId, cursor, q, filter }) {
+    async listMessages(ctx, { mailboxId, cursor, q, filter, grouped = false }) {
       const key = listKey({
+        grouped,
         ...(mailboxId === undefined ? {} : { mailboxId }),
         ...(q === undefined ? {} : { q }),
         ...(filter === undefined ? {} : { filter }),
@@ -1010,10 +1051,18 @@ export function createEmailModule(deps: {
       if (mailboxId !== undefined && !messageId.safeParse(mailboxId).success) {
         throw new NotFoundError();
       }
+      const boxes = mailboxId === undefined || grouped ? await readMailboxes(ctx) : [];
+      const role = boxes.find((box) => box.id === mailboxId)?.role ?? '';
+      const collapsed =
+        grouped &&
+        mailboxId !== undefined &&
+        q === undefined &&
+        filter === undefined &&
+        !UNGROUPED.includes(role);
       const conditions: Args[] = [
         mailboxId === undefined
           ? {
-              inMailboxOtherThan: (await readMailboxes(ctx))
+              inMailboxOtherThan: boxes
                 .filter((box) => box.role === 'trash' || box.role === 'junk')
                 .map((box) => box.id),
             }
@@ -1021,6 +1070,7 @@ export function createEmailModule(deps: {
         ...(q === undefined ? [] : [{ text: q }]),
         ...(filter === undefined ? [] : [FILTERS[filter]]),
       ];
+      const properties = collapsed ? [...SUMMARY_PROPERTIES, 'threadId'] : SUMMARY_PROPERTIES;
       const page = (start: Args, opts = { summaries: true }, more: readonly Args[] = []) => {
         const all = [...conditions, ...more];
         return gateway.call(ctx, [
@@ -1036,6 +1086,7 @@ export function createEmailModule(deps: {
               sort: [{ property: 'receivedAt', isAscending: false }],
               // Un de plus : il y a une suite. Compter le tout ferait parcourir la boîte entière.
               limit: pageSize + 1,
+              ...(collapsed ? { collapseThreads: true } : {}),
               ...start,
             },
             'q',
@@ -1046,7 +1097,7 @@ export function createEmailModule(deps: {
                   'Email/get',
                   {
                     '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
-                    properties: SUMMARY_PROPERTIES,
+                    properties,
                   },
                   'g',
                 ],
@@ -1074,21 +1125,44 @@ export function createEmailModule(deps: {
       const query = succeeded(listed('q')) as { ids: string[] };
       const emails =
         result === null
-          ? await opening(ctx, () => summaries(ctx, query.ids))
+          ? await opening(ctx, () => summaries(ctx, query.ids, properties))
           : (succeeded(result('g')).list as JmapEmail[]);
       const byId = new Map(emails.map((email) => [email.id, email]));
       const shown = query.ids.slice(0, pageSize);
+      const exchanges =
+        collapsed
+          ? await conversations.of(
+              ctx,
+              shown.flatMap((id) => byId.get(id) ?? []),
+              { boxes, mailboxId },
+            )
+          : undefined;
       const items = shown.flatMap((id) => {
         const email = byId.get(id);
         if (email === undefined) return [];
         const summary = toSummary(email);
-        return [mailboxId === undefined ? summary : { ...summary, mailboxId }];
+        const conversation = exchanges?.get(email.threadId ?? '');
+        return [
+          {
+            ...summary,
+            ...(mailboxId === undefined ? {} : { mailboxId }),
+            ...(conversation === undefined ? {} : { conversation }),
+          },
+        ];
       });
       const last = shown.map((id) => byId.get(id)).findLast((email) => email !== undefined);
       return {
         items,
         next: last !== undefined && query.ids.length > pageSize ? encodeCursor(last, key) : null,
       };
+    },
+
+    async getConversation(ctx, id, before) {
+      const wanted = [id, ...(before === undefined ? [] : [before])];
+      if (!wanted.every((one) => messageId.safeParse(one).success)) throw new NotFoundError();
+      return opening(ctx, async () =>
+        conversations.read(ctx, id, await readMailboxes(ctx), before),
+      );
     },
 
     async getMessage(ctx, id) {

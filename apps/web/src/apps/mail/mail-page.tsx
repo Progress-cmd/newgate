@@ -1,8 +1,27 @@
 // Page de l'appli Mail : la liste d'un dossier ou d'une recherche, et le message ouvert. Côte à côte dès 1024 px,
 // un écran à la fois en dessous. Elle reste en place d'un dossier ou d'un message à l'autre.
-import { Alert, Button, cx, Icon, useAnnounce, VisuallyHidden } from '@newgate/ui';
+import {
+  Alert,
+  Button,
+  cx,
+  Icon,
+  Menu,
+  MenuCheckboxItem,
+  MenuContent,
+  MenuTrigger,
+  useAnnounce,
+  VisuallyHidden,
+} from '@newgate/ui';
 import { useLocation, useNavigate, useRouter } from '@tanstack/react-router';
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ComponentProps,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { type Mailbox, MESSAGE_FILTERS } from '../../lib/api.ts';
 import type { AuthUser } from '../../lib/auth.ts';
@@ -11,6 +30,7 @@ import { useServices } from '../../lib/services.ts';
 import { isWriting } from '../../lib/is-typing.ts';
 import { useDragToFolder } from '../../lib/use-drag-to-folder.ts';
 import { useListKeys } from '../../lib/use-list-keys.ts';
+import { usePreference } from '../../lib/use-preference.ts';
 import { useMedia } from '../../lib/use-media.ts';
 import { useSelection } from '../../lib/use-selection.ts';
 import { useStable } from '../../lib/use-stable.ts';
@@ -20,19 +40,49 @@ import { usePageActions } from '../../shell/page-actions.tsx';
 import { type BarAction, SelectionBar } from '../../shell/selection-bar.tsx';
 import { MailLayout } from './mail-layout.tsx';
 import { RedirectBanner } from './redirect-banner.tsx';
-import { MessagePane } from './message-pane.tsx';
+import { ConversationPane } from './conversation-pane.tsx';
+import { MessagePane, type Opened, type PaneProps } from './message-pane.tsx';
 import { MessageRow } from './message-rows.tsx';
 import { MoveDialog } from './move-dialog.tsx';
 import { type MailView, placeOf, SEARCH, viewOf } from './place.ts';
 import { filed, shownIn } from './filing.ts';
-import { mailboxName, useMailboxes, useMessageList, useRefreshMail } from './queries.ts';
+import {
+  groupOf,
+  lineId,
+  mailboxName,
+  useMailboxes,
+  useMessageList,
+  useRefreshMail,
+} from './queries.ts';
 import { Loading, Notice, PageHeading } from './screen.tsx';
-import { type Target, useMailActions } from './use-mail-actions.ts';
+import { type Group, type Target, useMailActions } from './use-mail-actions.ts';
 import { useMailKeys } from './use-mail-keys.ts';
+
+/** L'étoile d'un échange : l'un de ses messages est suivi. */
+const isFollowed = (group: Group) => group.some((m) => m.flagged);
 
 const MAX_SEARCH_LENGTH = 200;
 /** Assez large pour la liste et le message côte à côte. */
 const WIDE = '(width >= 64rem)';
+
+/**
+ * Un message, ou son échange. Le choix se fait à l'ouverture : un message arrivé pendant la lecture ne change pas ce
+ * qu'on lit. `exchange` absent : on ne sait pas encore.
+ */
+function OpenedPane({
+  exchange,
+  waiting,
+  ...props
+}: PaneProps & {
+  exchange: boolean | undefined;
+  /** Ce qu'on attend pour savoir. */
+  waiting: ComponentProps<typeof Loading>['queries'];
+}) {
+  const [chosen, setChosen] = useState(exchange);
+  if (chosen === undefined && exchange !== undefined) setChosen(exchange);
+  if (chosen === undefined) return <Loading queries={waiting} />;
+  return chosen ? <ConversationPane {...props} /> : <MessagePane {...props} />;
+}
 
 export function MailPage({ user }: { user: AuthUser }) {
   const { t } = useTranslation();
@@ -57,11 +107,15 @@ export function MailPage({ user }: { user: AuthUser }) {
       );
   const current = place.search ? undefined : (place.mailboxId ?? box?.id);
   const folder = place.search ? SEARCH : (current ?? '');
+  const [grouping, setGrouping] = usePreference('mail.grouped');
+  /** La recherche et les filtres rendent des messages ; core, ceux de la Corbeille un par un aussi. */
+  const grouped = grouping === 'on' && !place.search && filter === null;
   const { list, items } = useMessageList(
     {
       ...(current === undefined ? {} : { mailboxId: current }),
       ...(place.search ? { q } : {}),
       ...(filter === null ? {} : { filter }),
+      ...(grouped ? { grouped: true } : {}),
     },
     place.search ? q !== '' : current !== undefined,
   );
@@ -70,12 +124,28 @@ export function MailPage({ user }: { user: AuthUser }) {
   const page = usePageActions(folder);
   const actions = useMailActions(page, all, current);
   const refresh = useRefreshMail();
-  const [dialog, setDialog] = useState<{ kind: 'move' | 'destroy'; targets: Target[] } | null>(
-    null,
-  );
+  const [dialog, setDialog] = useState<{ kind: 'move' | 'destroy'; targets: Group } | null>(null);
   const [emptying, setEmptying] = useState(false);
 
   const opened = place.messageId;
+  /** Rang de la ligne d'un message, seul ou dans son échange. */
+  const lineOf = (id: string | undefined) =>
+    id === undefined
+      ? -1
+      : items.findIndex((item) => item.id === id || groupOf(item).some((m) => m.id === id));
+  const openedLine = items[lineOf(opened)];
+  const exchange = !grouped
+    ? false
+    : openedLine !== undefined
+      ? (openedLine.conversation?.count ?? 1) > 1
+      : list.isPending
+        ? undefined
+        : list.isSuccess;
+  /** Ce qui est ouvert, donné par son volet une fois lu. */
+  const [lastOpened, setLastOpened] = useState<Opened | null>(null);
+  const shownOpened = lastOpened?.id === opened ? lastOpened : null;
+  const holdsOpened = (group: Group) =>
+    group.some((m) => m.id === opened || shownOpened?.targets.some(({ id }) => id === m.id));
   /** Le message ouvert cache la liste : ce qui y est coché ne se voit plus, aucune touche ne le vise. */
   const alone = !wide && opened !== undefined;
   const fromList = (state as { mailFromList?: unknown } | null)?.mailFromList === true;
@@ -91,10 +161,13 @@ export function MailPage({ user }: { user: AuthUser }) {
 
   /** Rang du message ouvert : il peut quitter la liste (lu, sous « Non lus »), pas sa place. */
   const rank = useRef(-1);
-  useEffect(() => {
-    const at = opened === undefined ? -1 : ids.indexOf(opened);
+  const keepRank = useEffectEvent(() => {
+    const at = lineOf(opened);
     if (opened === undefined || at !== -1) rank.current = at;
-  }, [opened, ids]);
+  });
+  useEffect(() => {
+    keepRank();
+  }, [opened, items]);
 
   const show = (id: string | null) => {
     if (id === null && fromList) {
@@ -117,7 +190,7 @@ export function MailPage({ user }: { user: AuthUser }) {
   };
   /** Message voisin de celui qui est ouvert, sans les brouillons ni ceux qui s'en vont. */
   const neighbour = (step: 1 | -1, without: ReadonlySet<string> = new Set()): string | null => {
-    const gone = opened === undefined || !ids.includes(opened);
+    const gone = openedLine === undefined;
     // Le message ouvert a quitté la liste : le suivant a pris son rang.
     for (
       let i = rank.current + (gone && step === 1 ? 0 : step);
@@ -125,25 +198,31 @@ export function MailPage({ user }: { user: AuthUser }) {
       i += step
     ) {
       const item = items[i];
-      if (item !== undefined && !item.draft && !without.has(item.id)) return item.id;
+      if (item === undefined) continue;
+      // Un brouillon seul s'ouvre dans la rédaction.
+      const draft = item.draft && (item.conversation?.count ?? 1) === 1;
+      if (!draft && !groupOf(item).every((m) => without.has(m.id))) return item.id;
     }
     return null;
   };
   /** Des messages s'en vont : à côté de la liste, le suivant s'ouvre à la place du message ouvert. */
   const leaving = (targets: readonly Target[]) => {
     const without = new Set(targets.map((m) => m.id));
-    if (opened === undefined || !without.has(opened)) return;
+    const whole = openedLine !== undefined && groupOf(openedLine).every((m) => without.has(m.id));
+    if (opened === undefined || (!whole && !without.has(opened))) return;
     show(wide ? (neighbour(1, without) ?? neighbour(-1, without)) : null);
   };
 
   // Fermé : le focus revient à sa ligne, qui rentre aussi dans l'écran.
   const listed = useRef<HTMLUListElement>(null);
   const before = useRef(opened);
+  /** Le dernier message d'un échange a pu changer depuis l'ouverture. */
+  const lineBefore = useEffectEvent((id: string) => items[lineOf(id)]?.id ?? id);
   useLayoutEffect(() => {
     const closed = before.current;
     before.current = opened;
     if (opened !== undefined || closed === undefined || isWriting()) return;
-    const row = listed.current?.querySelector<HTMLElement>(`[data-node="${closed}"] a`);
+    const row = listed.current?.querySelector<HTMLElement>(`[data-node="${lineBefore(closed)}"] a`);
     (row ?? document.querySelector<HTMLElement>('h1'))?.focus();
   }, [opened]);
 
@@ -163,14 +242,14 @@ export function MailPage({ user }: { user: AuthUser }) {
     const gone = new Set(targets.map((m) => m.id));
     vacated.current = Math.max(
       0,
-      items.findIndex((m) => gone.has(m.id)),
+      items.findIndex((item) => groupOf(item).some((m) => gone.has(m.id))),
     );
   };
 
   // --- Agir
 
-  const targetsOf = (wanted: ReadonlySet<string>): Target[] =>
-    items.filter((m) => wanted.has(m.id));
+  const groupsOf = (wanted: ReadonlySet<string>): Group[] =>
+    items.filter((item) => wanted.has(item.id)).map(groupOf);
   /** On peut ranger là l'un de ces messages ; un brouillon ne se fait pas en déplaçant. */
   const receives = (to: Mailbox, targets: readonly Target[]) =>
     to.role !== 'drafts' && targets.some((m) => filed(m, to, current, all) !== null);
@@ -190,7 +269,9 @@ export function MailPage({ user }: { user: AuthUser }) {
       setDialog({ kind: 'destroy', targets: [...targets] });
     } else if (trash !== undefined) move(targets, trash);
   };
-  const run = (id: string, targets: readonly Target[]) => {
+  /** Lu et rangé : tout l'échange. Non lu et suivi : son dernier message, que l'on retrouve ainsi. */
+  const run = (id: string, groups: readonly Group[]) => {
+    const targets = groups.flat();
     const to = (role: 'archive' | 'junk' | 'inbox') => {
       const target = actions.withRole(role);
       // Un brouillon n'est ni à archiver, ni indésirable.
@@ -215,29 +296,37 @@ export function MailPage({ user }: { user: AuthUser }) {
         remove(targets);
         break;
       case 'move':
-        setDialog({ kind: 'move', targets: [...targets] });
+        setDialog({ kind: 'move', targets });
         break;
       case 'read':
         void actions.read(targets, true);
         break;
       case 'unread':
         // Le garder ouvert le marquerait lu de nouveau.
-        if (targets.some((m) => m.id === opened)) show(null);
+        if (groups.some(holdsOpened)) show(null);
         // Son marquage « lu », à l'ouverture, peut ne pas avoir encore répondu.
         void actions.read(
-          targets.map((m) => (m.id === opened ? { ...m, seen: true } : m)),
+          groups.flatMap((group) =>
+            group.slice(0, 1).map((m) => (holdsOpened(group) ? { ...m, seen: true } : m)),
+          ),
           false,
         );
         break;
       case 'follow':
-        void actions.follow(targets, !targets.every((m) => m.flagged));
+        if (groups.every(isFollowed)) void actions.follow(targets, false);
+        else {
+          void actions.follow(
+            groups.filter((group) => !isFollowed(group)).flatMap((group) => group.slice(0, 1)),
+            true,
+          );
+        }
         break;
     }
   };
 
-  const chosen = targetsOf(selection.selected);
+  const chosen = groupsOf(selection.selected);
   const role = box?.role ?? null;
-  const allRead = chosen.every((m) => m.seen);
+  const allRead = chosen.flat().every((m) => m.seen);
   const barActions: BarAction[] = [
     ...(role === 'archive' || role === 'drafts'
       ? []
@@ -253,7 +342,7 @@ export function MailPage({ user }: { user: AuthUser }) {
       : { id: 'read', label: t('mail.actions.read'), icon: 'mail-open' },
     {
       id: 'follow',
-      label: t(chosen.every((m) => m.flagged) ? 'mail.actions.unfollow' : 'mail.actions.follow'),
+      label: t(chosen.every(isFollowed) ? 'mail.actions.unfollow' : 'mail.actions.follow'),
       icon: 'star',
     },
     ...(role === 'junk'
@@ -268,20 +357,18 @@ export function MailPage({ user }: { user: AuthUser }) {
     else selection.toggle(id);
   });
   const onFollow = useStable((id: string) => {
-    run('follow', targetsOf(new Set([id])));
+    run('follow', groupsOf(new Set([id])));
   });
   const { selected } = selection;
   useEffect(() => {
     if (selected.size > 0) announce(t('common.selection.count', { count: selected.size }));
   }, [selected, announce, t]);
 
-  /** Message ouvert, donné par son volet une fois lu. */
-  const [openedTarget, setOpenedTarget] = useState<Target | null>(null);
-  const underHand = (): readonly Target[] =>
+  const underHand = (): readonly Group[] =>
     chosen.length > 0 && !alone
       ? chosen
-      : openedTarget !== null && openedTarget.id === opened
-        ? [openedTarget]
+      : shownOpened !== null && shownOpened.targets.length > 0
+        ? [shownOpened.targets]
         : [];
   const awaited = useRef<string | null>(null);
   const openAwaited = useEffectEvent(() => {
@@ -318,7 +405,7 @@ export function MailPage({ user }: { user: AuthUser }) {
       else if (opened !== undefined) show(null);
     },
     onDelete: () => {
-      remove(underHand());
+      remove(underHand().flat());
     },
   });
   const compose = (search: { reply?: string; all?: true; forward?: string }) => {
@@ -326,6 +413,7 @@ export function MailPage({ user }: { user: AuthUser }) {
       void navigate({ to: '/mail/compose', search: {} });
     } else if (opened !== undefined) void navigate({ to: '/mail/compose', search });
   };
+  const replyTo = shownOpened?.replyTo ?? opened ?? '';
   useMailKeys({
     next: () => {
       step(1);
@@ -349,19 +437,19 @@ export function MailPage({ user }: { user: AuthUser }) {
       ? {}
       : {
           reply: () => {
-            compose({ reply: opened });
+            compose({ reply: replyTo });
           },
           replyAll: () => {
-            compose({ reply: opened, all: true });
+            compose({ reply: replyTo, all: true });
           },
           forward: () => {
-            compose({ forward: opened });
+            compose({ forward: replyTo });
           },
         }),
   });
 
   const drag = useDragToFolder<Target>({
-    grab: (id) => targetsOf(selected.has(id) ? selected : new Set([id])),
+    grab: (id) => groupsOf(selected.has(id) ? selected : new Set([id])).flat(),
     accepts: (targets, id) => {
       const to = all.find((b) => b.id === id);
       return to !== undefined && receives(to, targets);
@@ -397,7 +485,7 @@ export function MailPage({ user }: { user: AuthUser }) {
     const count = items.length;
     firstAdded.current = count;
     const { data, isError } = await list.fetchNextPage();
-    const now = new Set(data?.pages.flatMap((p) => p.items.map((m) => m.id))).size;
+    const now = new Set(data?.pages.flatMap((p) => p.items.map(lineId))).size;
     if (isError || now <= count) {
       firstAdded.current = null;
       return;
@@ -450,10 +538,10 @@ export function MailPage({ user }: { user: AuthUser }) {
       user={user}
       reading={opened !== undefined}
       title={
-        openedTarget !== null && openedTarget.id === opened
-          ? openedTarget.subject === ''
+        shownOpened !== null
+          ? shownOpened.subject === ''
             ? t('mail.list.noSubject')
-            : openedTarget.subject
+            : shownOpened.subject
           : place.search
             ? t('mail.search.title')
             : name
@@ -516,6 +604,25 @@ export function MailPage({ user }: { user: AuthUser }) {
                   {t(role === 'trash' ? 'mail.list.emptyTrash' : 'mail.list.emptyJunk')}
                 </Button>
               )}
+              <Menu>
+                <MenuTrigger
+                  title={t('mail.list.view')}
+                  className="grid size-10 place-items-center rounded-md px-0 text-muted hover:bg-surface pointer-coarse:size-11"
+                >
+                  <Icon name="list" />
+                  <VisuallyHidden>{t('mail.list.view')}</VisuallyHidden>
+                </MenuTrigger>
+                <MenuContent align="end">
+                  <MenuCheckboxItem
+                    checked={grouping === 'on'}
+                    onCheckedChange={(on) => {
+                      setGrouping(on ? 'on' : 'off');
+                    }}
+                  >
+                    {t('mail.list.grouped')}
+                  </MenuCheckboxItem>
+                </MenuContent>
+              </Menu>
               <button
                 type="button"
                 title={t('mail.refresh')}
@@ -607,12 +714,12 @@ export function MailPage({ user }: { user: AuthUser }) {
               >
                 {items.map((message) => (
                   <MessageRow
-                    key={message.id}
+                    key={lineId(message)}
                     message={message}
                     folder={folder}
                     view={view}
                     outgoing={message.draft || role === 'sent' || role === 'drafts'}
-                    opened={message.id === opened}
+                    opened={message === openedLine}
                     replace={opened !== undefined}
                     fromList={opened === undefined || fromList}
                     checked={selected.has(message.id)}
@@ -640,23 +747,23 @@ export function MailPage({ user }: { user: AuthUser }) {
           {opened === undefined ? (
             <p className="py-10 text-center text-muted">{t('mail.message.none')}</p>
           ) : (
-            <MessagePane
+            <OpenedPane
               key={opened}
+              exchange={exchange}
+              waiting={[boxes, list]}
               messageId={opened}
               folder={folder}
               folderName={name}
               view={view}
               boxes={all}
               busy={page.busy}
-              onRead={setOpenedTarget}
+              onRead={setLastOpened}
               onError={page.report}
               onAction={run}
               onClose={() => {
                 show(null);
               }}
-              onMove={(target, to) => {
-                move([target], to);
-              }}
+              onMove={move}
             />
           )}
         </section>
