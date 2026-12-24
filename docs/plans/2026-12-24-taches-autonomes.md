@@ -46,7 +46,7 @@ Une PR par appli, pour ne demander qu'un regard à chaque fois.
 - [ ] 3.3 Office : bandeau à 320 px, « Versions » grisé sans explication, un seul menu « Nouveau » : **captures**
 - [ ] 3.4 Contacts : échec de suppression affiché même après avoir quitté l'appli : **captures**
 - [ ] 3.5 Accessibilité : passage clavier et lecteur d'écran des quatre applis, défauts corrigés : **captures** si l'écran change
-- [ ] 3.6 Fichiers : compresser et extraire des ZIP sur place ([plan](2026-12-24-zip-sur-place.md), D-113 proposée) (demande de Francis, 2026-12-24) : **décision**, puis **captures**
+- [ ] 3.6 Fichiers : compresser et extraire des ZIP sur place ([plan](2026-12-24-zip-sur-place.md), D-113 acceptée, D-114 proposée) (demande de Francis, 2026-12-24) : **décision**, puis **captures**
 
 ## 4. Préparer les prochaines décisions
 
