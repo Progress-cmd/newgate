@@ -104,6 +104,7 @@ function Card({
   const asksCalendar =
     view.existing === null && several && (choices === 'answer' || choices === 'add');
   const repeat = repeatLabel(view);
+  const status = statusOf(read);
 
   // Le bouton choisi a pu disparaître : le focus reste dans la carte.
   const acted = useRef(false);
@@ -201,9 +202,13 @@ function Card({
         </p>
       )}
 
-      {statusOf(read).map((line) => (
-        <p key={line}>{line}</p>
-      ))}
+      {status.length > 0 && (
+        <p>
+          {status.map((line) => (
+            <span key={line}>{line} </span>
+          ))}
+        </p>
+      )}
 
       {error !== null && (
         <Alert tone="error">
@@ -286,7 +291,10 @@ function Card({
 
       {choices === 'answer' && (
         <p className="text-sm text-muted">
-          {t('mail.invitation.willSend', { organizer: organizer?.email, address: answerAs })}
+          {t(read.answer === null ? 'mail.invitation.willSend' : 'mail.invitation.willSendAgain', {
+            organizer: organizer?.email,
+            address: answerAs,
+          })}
         </p>
       )}
       {choices === 'add' && view.method === 'request' && (

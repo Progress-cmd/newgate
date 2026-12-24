@@ -1312,6 +1312,7 @@
       "decline": "Refuser",
       "answers": "Répondre à l'invitation",
       "willSend": "Une réponse partira à {{organizer}}, depuis {{address}}.",
+      "willSendAgain": "Un autre choix enverra une nouvelle réponse à {{organizer}}, depuis {{address}}.",
       "notInvited": "Aucune réponse ne partira : cette invitation n'est pas adressée à l'une de vos adresses.",
       "noOrganizer": "Aucune réponse ne partira : l'invitation n'a pas d'organisateur à qui répondre.",
       "calendar": "Agenda",

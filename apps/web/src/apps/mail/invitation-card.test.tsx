@@ -105,6 +105,12 @@ describe('invitation card', () => {
     await user.click(button(c, t.decline));
     expect(await c.findByText(t.answered.declined)).toBeTruthy();
     expect(c.queryByText(t.held)).toBeNull();
+    // La réponse est partie : seul un autre choix en enverra une.
+    expect(
+      c.getByText(
+        'Un autre choix enverra une nouvelle réponse à paul@example.org, depuis alice@newgate.localhost.',
+      ),
+    ).toBeTruthy();
   });
 
   it('offers to send the answer again when only the answer failed', async () => {

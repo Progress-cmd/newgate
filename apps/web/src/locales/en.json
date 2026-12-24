@@ -1312,6 +1312,7 @@
       "decline": "Decline",
       "answers": "Answer the invitation",
       "willSend": "An answer will go to {{organizer}}, from {{address}}.",
+      "willSendAgain": "Another choice will send a new answer to {{organizer}}, from {{address}}.",
       "notInvited": "No answer will be sent: this invitation is not addressed to any of your addresses.",
       "noOrganizer": "No answer will be sent: the invitation has no organizer to answer.",
       "calendar": "Calendar",
