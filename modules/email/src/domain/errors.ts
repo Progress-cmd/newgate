@@ -198,3 +198,11 @@ export class UploadTooSlowError extends Error {
     this.name = 'UploadTooSlowError';
   }
 }
+
+/** Pas une invitation à laquelle ce compte peut répondre (D-110). */
+export class InvitationNotAnswerableError extends Error {
+  constructor() {
+    super('Pas de réponse possible à cette invitation');
+    this.name = 'InvitationNotAnswerableError';
+  }
+}

@@ -136,7 +136,9 @@
     "invalid-batch": "Le serveur n'a pas pu lire ces messages. Rien n'est perdu : ceux déjà importés restent en place.",
     "signature-too-long": "Cette signature est trop longue : 10 lignes et 5 000 caractères au plus.",
     "text-too-long": "Ce texte est trop long, ou sa mise en forme trop lourde. Raccourcissez-le, ou joignez-le en fichier.",
-    "absence-over": "Le dernier jour est déjà passé. Choisissez une date à venir."
+    "absence-over": "Le dernier jour est déjà passé. Choisissez une date à venir.",
+    "invitation-not-applicable": "Votre agenda a changé, ou cette invitation n'est plus à jour. Relisez-la avant de choisir.",
+    "invitation-not-answerable": "NewGate ne peut pas répondre à cette invitation. Écrivez à l'organisateur."
   },
   "common": {
     "file": {
@@ -1294,6 +1296,58 @@
       "tooLong_other": "Ce texte est trop long : retirez environ {{count}} caractères.",
       "zone": "Jours à l'heure de {{zone}}, comme lorsque vous les avez choisis.",
       "bannerPlanned": "Votre réponse d'absence commencera le {{day}}."
+    },
+    "invitation": {
+      "reading": "Lecture de l'invitation…",
+      "unreadable": "L'invitation n'a pas pu être lue.",
+      "retry": "Réessayer",
+      "untitled": "Événement sans titre",
+      "recurring": "Se répète",
+      "until": "{{rule}}, jusqu'au {{date}}",
+      "organizer": "Organisé par",
+      "sender": "Ce message vient de {{address}}, pas de l'organisateur.",
+      "conflict": "Déjà pris : « {{title}} », {{time}}",
+      "accept": "Accepter",
+      "maybe": "Peut-être",
+      "decline": "Refuser",
+      "answers": "Répondre à l'invitation",
+      "willSend": "Une réponse partira à {{organizer}}, depuis {{address}}.",
+      "willSendAgain": "Un autre choix enverra une nouvelle réponse à {{organizer}}, depuis {{address}}.",
+      "ambiguous": "Ce fichier ne nomme pas clairement son organisateur. Par prudence, NewGate ne propose rien.",
+      "edited": "Votre agenda en a une version différente, que ce message ne remplacera pas.",
+      "guestSender": "Ce message vient de {{address}}, pas de cette personne.",
+      "maybeSent": "On ne sait pas si la réponse est partie. Votre agenda, lui, est à jour.",
+      "added": "Votre agenda est à jour.",
+      "removed": "Retiré de votre agenda.",
+      "notInvited": "Aucune réponse ne partira : cette invitation n'est pas adressée à l'une de vos adresses.",
+      "noOrganizer": "Aucune réponse ne partira : l'invitation n'a pas d'organisateur à qui répondre.",
+      "calendar": "Agenda",
+      "add": "Ajouter à l'agenda",
+      "update": "Mettre à jour l'agenda",
+      "remove": "Retirer de l'agenda",
+      "held": "Dans votre agenda.",
+      "heldUnanswered": "Dans votre agenda. Aucune réponse n'est partie depuis ce message.",
+      "updated": "L'organisateur a changé l'événement. Votre agenda garde l'ancienne version tant que vous n'avez rien choisi.",
+      "outdated": "Une version plus récente est déjà dans votre agenda.",
+      "other": "Votre agenda a déjà un autre événement sous le même identifiant. Rien n'y sera changé.",
+      "mine": "Vous organisez cet événement.",
+      "single": "Cette invitation ne porte que sur une date d'une série. NewGate ne sait pas encore changer une seule date : écrivez à l'organisateur pour lui répondre.",
+      "cancelled": "L'organisateur a annulé cet événement. Il est encore dans votre agenda.",
+      "cancelledAbsent": "L'organisateur a annulé cet événement. Il n'est pas dans votre agenda.",
+      "notSent": "La réponse n'est pas partie. Votre agenda, lui, est à jour.",
+      "sendAgain": "Renvoyer la réponse",
+      "file": "invitation.ics",
+      "answered": {
+        "accepted": "Vous avez accepté.",
+        "tentative": "Vous avez répondu « peut-être ».",
+        "declined": "Vous avez refusé."
+      },
+      "guest": {
+        "accepted": "{{name}} a accepté cette invitation.",
+        "tentative": "{{name}} a répondu « peut-être » à cette invitation.",
+        "declined": "{{name}} a refusé cette invitation.",
+        "none": "{{name}} a répondu à cette invitation."
+      }
     }
   }
 }

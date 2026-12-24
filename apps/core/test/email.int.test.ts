@@ -1,6 +1,7 @@
 // Routes du webmail de bout en bout (D-76) : codes d'erreur, isolation (Bob, autre tenant, et Carol,
 // même tenant, reçoivent 404) et rien d'un message dans les journaux.
 import { randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { parseTenantId } from '@newgate/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { APP_URL, CONTENT_URL, type Groupware, startGroupware, type Who } from './groupware.ts';
@@ -284,6 +285,60 @@ describe('email routes', () => {
     expect(
       (await g.call(bob, 'GET', `/email/messages/${id}/conversation?before=..%2F..`)).status,
     ).toBe(400);
+  });
+
+  it('reads an invitation and answers it for its own account only, and logs nothing of it (D-110)', async () => {
+    const title = 'marqueur-reunion-41ab';
+    const ics = readFileSync(
+      new URL('../../../tools/compat/invitations/google-request.ics', import.meta.url),
+      'utf8',
+    )
+      .replaceAll('alice@un.test', 'bob@un.test')
+      .replaceAll('paul@example.org', 'alice@un.test')
+      .replace('Réunion de chantier', title);
+    const send = async (subject: string, files: Uint8Array[]) => {
+      const attachments = await Promise.all(
+        files.map(async (file) => ({
+          blobId: (await upload(alice, file)).json.blobId,
+          name: 'invite.ics',
+          type: 'text/calendar',
+        })),
+      );
+      const json = { to: [{ email: 'bob@un.test' }], subject, text: 'x', attachments };
+      const draft = await g.call(alice, 'POST', '/email/drafts', { json });
+      await g.call(alice, 'POST', `/email/drafts/${draft.json.id as string}/send`);
+      return (await waitFor(bob, subject)).id;
+    };
+    const id = await send('invitation', [Buffer.from(ics)]);
+    const url = `/email/messages/${id}/invitation`;
+    expect((await g.call(bob, 'GET', url)).json).toEqual({
+      invitation: {
+        ics,
+        organizer: { name: 'Paul Martin', email: 'alice@un.test' },
+        answerAs: 'bob@un.test',
+        answer: null,
+      },
+    });
+    const answer = (who: Who, json: unknown, to = url) =>
+      g.call(who, 'POST', `${to}/answer`, { json });
+    expect((await answer(bob, { answer: 'maybe' })).status).toBe(400);
+    expect((await answer(bob, { answer: 'accepted', to: 'x@un.test' })).status).toBe(400);
+    expect((await g.call(carol, 'GET', url)).status).toBe(404);
+    expect((await answer(carol, { answer: 'accepted' })).status).toBe(404);
+    expect((await answer(bob, { answer: 'accepted' })).status).toBe(204);
+    expect((await g.call(bob, 'GET', url)).json).toMatchObject({
+      invitation: { answer: 'accepted' },
+    });
+    await waitFor(alice, `Accepté : ${title}`);
+
+    const plain = `/email/messages/${await send('sans invitation', [])}/invitation`;
+    expect((await g.call(bob, 'GET', plain)).json).toEqual({ invitation: null });
+    const refused = await answer(bob, { answer: 'accepted' }, plain);
+    expect([refused.status, refused.json.type]).toEqual([
+      409,
+      '/problems/invitation-not-answerable',
+    ]);
+    expect(g.logLines.join('')).not.toContain(title);
   });
 
   it('limits the searches of a user, not the reading of a folder', async () => {

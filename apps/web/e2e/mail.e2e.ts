@@ -41,7 +41,11 @@ interface Deposited {
   from?: string;
   /** Échange auquel il appartient. */
   thread?: string;
+  /** Invitation que porte le message. */
+  ics?: string;
 }
+
+const base64 = (text: string) => Buffer.from(text).toString('base64').replace(/.{76}/g, '$&\r\n');
 
 /**
  * Dépose des messages par IMAP, tels quels : en développement, le port SMTP d'entrée exige une
@@ -67,7 +71,24 @@ async function append(user: string, password: string, messages: Deposited[]): Pr
     socket.write(`a0 LOGIN "${user}" "${password}"\r\n`);
     await expectReply(/^a0 OK.*\r\n/m);
     for (const [n, message] of messages.entries()) {
-      const { subject, html, draft = false, from = 'Mallory <x@autre.test>', thread } = message;
+      const {
+        subject,
+        html,
+        draft = false,
+        from = 'Mallory <x@autre.test>',
+        thread,
+        ics,
+      } = message;
+      const parts = [
+        { type: 'text/html; charset=utf-8', content: html },
+        ...(ics === undefined
+          ? []
+          : [{ type: 'text/calendar; charset=utf-8; method=REQUEST', content: ics }]),
+      ].map(({ type, content }) =>
+        [`Content-Type: ${type}`, 'Content-Transfer-Encoding: base64', '', base64(content)].join(
+          '\r\n',
+        ),
+      );
       const raw = [
         'Authentication-Results: mx.newgate.localhost;',
         '\tdmarc=fail header.from=autre.test policy.dmarc=none',
@@ -78,10 +99,10 @@ async function append(user: string, password: string, messages: Deposited[]): Pr
         `Message-ID: <${randomUUID()}@autre.test>`,
         `Date: ${new Date().toUTCString()}`,
         'MIME-Version: 1.0',
-        'Content-Type: text/html; charset=utf-8',
-        'Content-Transfer-Encoding: base64',
+        'Content-Type: multipart/alternative; boundary=parts',
         '',
-        Buffer.from(html).toString('base64').replace(/.{76}/g, '$&\r\n'),
+        ...parts.map((part) => `--parts\r\n${part}`),
+        '--parts--',
         '',
       ].join('\r\n');
       const tag = `a${String(n + 1)}`;
@@ -99,11 +120,16 @@ async function append(user: string, password: string, messages: Deposited[]): Pr
 /** Le message ouvert : seul à l'écran sur mobile, à côté de la liste sur ordinateur. */
 const pane = (page: Page) => page.getByRole('region', { name: 'Message ouvert' });
 
-/** Dépose des messages dans la boîte d'Alice, avec un mot de passe d'application le temps de le faire. */
-async function deposit(page: Page, label: string, messages: Deposited[]): Promise<void> {
+/** Dépose des messages dans la boîte de la personne connectée, avec un mot de passe d'application le temps de le faire. */
+async function deposit(
+  page: Page,
+  label: string,
+  messages: Deposited[],
+  to = 'alice@newgate.localhost',
+): Promise<void> {
   const password = await createMailPassword(page, label);
   try {
-    await append('alice@newgate.localhost', password, messages);
+    await append(to, password, messages);
   } finally {
     await revokePassword(page, label);
   }
@@ -683,6 +709,99 @@ test('bob is away: alice gets his answer, then he stops it', async ({ page, brow
   await stop.click();
   await expect(banner).toHaveCount(0);
   await bobContext.close();
+});
+
+test.describe('in Paris', () => {
+  // L'invitation est à 14 h à Paris ; la CI est à l'heure universelle.
+  test.use({ timezoneId: 'Europe/Paris' });
+
+  test('bob accepts an invitation, finds it in his calendar, then changes his mind; alice reads both answers', async ({
+    page,
+    browser,
+  }, info) => {
+    test.setTimeout(180_000);
+    const title = `Chantier ${info.project.name} ${String(Date.now())}`;
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'PRODID:-//Google Inc//Google Calendar 70.9054//EN',
+      'VERSION:2.0',
+      'METHOD:REQUEST',
+      'BEGIN:VEVENT',
+      // Mardi 9 février 2027, 14 h à Paris.
+      'DTSTART:20270209T130000Z',
+      'DTEND:20270209T140000Z',
+      'DTSTAMP:20270104T091500Z',
+      'ORGANIZER;CN=Alice Acme:mailto:alice@newgate.localhost',
+      `UID:${randomUUID()}@autre.test`,
+      'ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE;CN=Bob:mailto:bob@newgate.localhost',
+      'LOCATION:Mairie\\, salle 2',
+      'SEQUENCE:0',
+      `SUMMARY:${title}`,
+      'END:VEVENT',
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n');
+
+    // Bob est l'invité : les parcours d'Alice approchent déjà sa limite de 10 mots de passe par heure.
+    await login(page, BOB);
+    await deposit(
+      page,
+      `Invitation ${title}`,
+      [{ subject: `Invitation : ${title}`, html: '<p>Venez</p>', ics }],
+      'bob@newgate.localhost',
+    );
+    await openMessage(page, `Invitation : ${title}`);
+    const card = page.getByRole('region', { name: title, exact: true });
+    await expect(card.getByText('mardi 9 février 2027')).toBeVisible();
+    await expect(card.getByText('Mairie, salle 2')).toBeVisible();
+    // L'expéditeur du message n'est pas l'organisateur.
+    await expect(card.getByText(/Ce message vient de x@autre\.test/)).toBeVisible();
+    await expect(card.getByText(/Une réponse partira à alice@newgate\.localhost/)).toBeVisible();
+    await expectUsableScreen(page);
+    await card.getByRole('button', { name: 'Accepter' }).click();
+    await expect(card.getByText('Vous avez accepté.')).toBeVisible();
+    await expect(card.getByText('Dans votre agenda.')).toBeVisible();
+    await expectUsableScreen(page);
+
+    const chip = page.getByRole('button', { name: new RegExp(title) });
+    await page.goto('/calendar?view=day&date=2027-02-09');
+    await expect(chip).toContainText('14:00 – 15:00');
+
+    // La réponse gardée sur le message, puis l'autre.
+    await openMessage(page, `Invitation : ${title}`);
+    await expect(card.getByRole('button', { name: 'Accepter' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await card.getByRole('button', { name: 'Refuser' }).click();
+    await expect(card.getByText('Vous avez refusé.')).toBeVisible();
+    await trashOpened(page);
+    await page.goto('/calendar?view=day&date=2027-02-09');
+    await expect(page.getByRole('button', { name: 'Nouvel événement' })).toBeVisible();
+    await expect(page.getByRole('status')).toHaveCount(0);
+    await expect(chip).toHaveCount(0);
+
+    const aliceContext = await browser.newContext({
+      ignoreHTTPSErrors: true,
+      locale: 'fr-FR',
+      viewport: page.viewportSize(),
+    });
+    const alice = await aliceContext.newPage();
+    await login(alice, ALICE);
+    for (const [subject, words] of [
+      [
+        `Accepté : ${title}`,
+        /Bob Globex \(bob@newgate\.localhost\).? a accepté cette invitation\./,
+      ],
+      [`Refusé : ${title}`, /Bob Globex \(bob@newgate\.localhost\).? a refusé cette invitation\./],
+    ] as const) {
+      await awaitMessage(alice, subject);
+      await expect(alice.getByRole('region', { name: title, exact: true })).toContainText(words);
+      await expectUsableScreen(alice);
+      await trashOpened(alice);
+    }
+    await aliceContext.close();
+  });
 });
 
 test('alice imports a file, finds a message in its folder, then cancels the import', async ({

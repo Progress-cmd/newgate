@@ -190,7 +190,10 @@ export function periodLabel(
 }
 
 /** Quand a lieu l'occurrence, en clair (jours inclus pour une journée entière). */
-export function whenLabel(occurrence: Occurrence, locale: string): string {
+export function whenLabel(
+  occurrence: Pick<Occurrence, 'start' | 'end' | 'allDay'>,
+  locale: string,
+): string {
   const span = spanOf(occurrence);
   if (occurrence.allDay) {
     const first = span.start.toPlainDate();

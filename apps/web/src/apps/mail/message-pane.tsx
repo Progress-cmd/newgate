@@ -13,7 +13,15 @@ import {
   VisuallyHidden,
 } from '@newgate/ui';
 import { Link } from '@tanstack/react-router';
-import { type ComponentProps, useEffect, useEffectEvent, useRef, useState } from 'react';
+import {
+  type ComponentProps,
+  lazy,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MailAddress, Mailbox, MailMessage } from '../../lib/api.ts';
 import { formatDate } from '../../lib/format.ts';
@@ -21,7 +29,7 @@ import { isWriting } from '../../lib/is-typing.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { folderTree } from './folders.ts';
-import { Attachments } from './attachments.tsx';
+import { Attachments, isInvitation } from './attachments.tsx';
 import { useContentUrl } from './content-url.ts';
 import { type MailView, SEARCH } from './place.ts';
 import { filed, shownIn } from './filing.ts';
@@ -29,6 +37,11 @@ import { mailboxName, useMarkShown, useMessage, useRefreshCounts } from './queri
 import { Loading } from './screen.tsx';
 import type { Group } from './groups.ts';
 import { useKeyHint } from './use-mail-keys.ts';
+
+/** À part : elle apporte les calculs de dates de l'agenda, inutiles aux autres messages. */
+const InvitationCard = lazy(async () => ({
+  default: (await import('./invitation-card.tsx')).InvitationCard,
+}));
 
 /** Nom et adresse : l'adresse est toujours montrée, un nom se choisit librement. */
 function People({ list }: { list: readonly MailAddress[] }) {
@@ -219,6 +232,11 @@ export function MessageContent({
         </Alert>
       )}
       <Headers message={message} boxes={boxes} searched={searched} />
+      {!message.draft && message.attachments.some(isInvitation) && (
+        <Suspense>
+          <InvitationCard message={message} />
+        </Suspense>
+      )}
       <Attachments message={message} onError={onError} />
       <Body message={message} from={from} onError={onError} />
     </>

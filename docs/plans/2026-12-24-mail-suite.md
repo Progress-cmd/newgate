@@ -106,15 +106,16 @@ Fichiers : `modules/email/src/{domain/invitation.ts,application/invitations.ts,h
     [ Accepter ]  [ Peut-être ]  [ Refuser ]   Une réponse partira à Paul Martin.
 ```
 
-- [ ] Carte lue dans la partie `text/calendar` : titre, dates dans le fuseau du lecteur, lieu, organisateur, répétition, autre événement au même moment. Du texte seulement.
-- [ ] Rien ne part et rien n'entre dans l'agenda sans un clic.
-- [ ] Accepter ou « Peut-être » : événement ajouté à l'agenda choisi, réponse envoyée à l'organisateur depuis l'adresse invitée. Refuser : réponse seule. Changer d'avis est possible.
-- [ ] Mise à jour et annulation : proposées, jamais appliquées seules. Elles ne touchent qu'un événement venu d'une invitation du même organisateur, et jamais avec une version plus ancienne.
-- [ ] Réponse d'un invité à un événement créé ailleurs : affichée, sans action.
-- [ ] Une seule date d'une série (`RECURRENCE-ID`) : affichée, avec l'explication ; ni ajout ni réponse (D-103).
-- [ ] Aucune de mes adresses n'est invitée (message transféré) : ajout possible, sans réponse.
-- [ ] Corpus : invitations Google Agenda, Outlook, Apple, sans donnée personnelle. Essai réel de Francis avec Google Agenda et Outlook.
-- [ ] Relecture, captures.
+- [x] Carte lue dans la partie `text/calendar` : titre, dates dans le fuseau du lecteur, lieu, organisateur, répétition, autre événement au même moment. Du texte seulement.
+- [x] Rien ne part et rien n'entre dans l'agenda sans un clic.
+- [x] Accepter ou « Peut-être » : événement ajouté à l'agenda choisi, réponse envoyée à l'organisateur depuis l'adresse invitée. Refuser : réponse seule, et retrait de l'événement s'il était dans l'agenda. Changer d'avis est possible.
+- [x] Mise à jour et annulation : proposées, jamais appliquées seules. Elles ne touchent qu'un événement venu d'une invitation du même organisateur, et jamais avec une version plus ancienne.
+- [x] Réponse d'un invité à un événement créé ailleurs : affichée, sans action.
+- [x] Une seule date d'une série (`RECURRENCE-ID`) : affichée, avec l'explication ; ni ajout ni réponse (D-103).
+- [x] Aucune de mes adresses n'est invitée (message transféré) : ajout possible, sans réponse.
+- [x] Corpus : invitations Google Agenda, Outlook, Apple, sans donnée personnelle.
+- [ ] Essai réel de Francis avec Google Agenda et Outlook (`docs/compat/agenda-contacts.md`).
+- [x] Relecture, captures (accord de Francis le 2026-12-24).
 
 **Laissé de côté** : inviter des gens depuis l'Agenda. Cela demande sa propre décision, car modifier un événement enverrait alors du courrier.
 

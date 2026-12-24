@@ -15,7 +15,7 @@ const MAX_QUOTE_LENGTH = 200_000;
 
 // Ni espace, ni contrôle, ni ponctuation de liste d'adresses (RFC 5322 §3.4).
 const ATOM = String.raw`[^\s\p{C}@"<>(),:;\\\[\]]`;
-const EMAIL = new RegExp(`^${ATOM}{1,64}@${ATOM}{1,255}$`, 'u');
+export const EMAIL = new RegExp(`^${ATOM}{1,64}@${ATOM}{1,255}$`, 'u');
 const ONE_LINE = /^[^\p{Cc}\p{Zl}\p{Zp}]*$/u;
 
 /** Identifiant de message JMAP, tel qu'il peut figurer dans une URL. */

@@ -26,6 +26,32 @@ Points relevés par ce client :
 - Stalwart renvoie `/.well-known/caldav` vers `/dav/cal`, **sans barre finale**. La liste blanche du proxy accepte donc aussi `/dav/cal`, `/dav/card` et `/dav/pal` exactement. Sinon, la découverte échoue (404) chez tout client qui suit la redirection.
 - Ce qui est créé par l'API (JMAP) porte un nom de ressource sans extension (`…/default/sU8yi9N0Nv`). Les RFC 4791 et 6352 laissent ce nom libre, et DAVx⁵ comme Thunderbird ne regardent pas l'extension. En revanche, `tsdav` filtre par défaut sur `.ics` : le test lui passe un `urlFilter` neutre.
 
+## Invitations reçues par mail (D-110)
+
+Corpus `tools/compat/invitations`, aux formats de Google Agenda, d'Outlook et d'Apple Calendrier, sans donnée personnelle. Tests : `modules/email/test/invitations.int.test.ts` (lecture et réponse), `modules/calendar/test/invitations.int.test.ts` (agenda), `mail.e2e.ts` (parcours entier, réponses reçues par l'organisateur).
+
+| Cas | Ce que fait NewGate |
+|---|---|
+| Invitation simple, série, journée entière | Carte avec date dans le fuseau du lecteur, lieu, organisateur, répétition |
+| Accepter, « Peut-être » | Événement ajouté, réponse `METHOD:REPLY` à l'organisateur, depuis l'adresse invitée |
+| Refuser | Réponse envoyée ; l'événement quitte l'agenda s'il y était |
+| Mise à jour, annulation | Proposée, appliquée sur un clic ; mes alertes et mon agenda sont gardés |
+| Événement modifié depuis, ici ou ailleurs | Gardé tel quel ; répondre n'y change que la réponse |
+| Fichier sans organisateur (billet, réservation) | Ajout possible ; une autre version n'est pas appliquée |
+| Réponse d'un invité | Affichée, sans action |
+| Une seule date d'une série | Affichée, sans action (D-103) |
+| Plus de 20 participants | 20 sont gardés, dont l'organisateur et la personne : c'est la limite de Stalwart (fait 58) |
+| Alertes posées par l'organisateur | Retirées |
+
+À essayer par Francis après la mise en service :
+
+| Essai | Google Agenda | Outlook |
+|---|---|---|
+| La carte s'affiche, à la bonne heure | | |
+| Accepter : l'organisateur voit « accepté » dans son agenda | | |
+| L'organisateur change l'heure : la mise à jour est proposée | | |
+| L'organisateur annule : le retrait est proposé | | |
+
 ## Clients réels (recette manuelle)
 
 À remplir à la main. Pour Thunderbird, on peut le faire en local contre la pile de dev, une fois sa CA importée (`infra/compose/.local/caddy-root.crt`). Pour DAVx⁵, la recette se fait sur le téléphone de Francis, après la mise en service de l'instance (tâche 14).

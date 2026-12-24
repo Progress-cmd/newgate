@@ -4,7 +4,8 @@ import { type MailApi, StalwartUnavailableError } from '@newgate/module-mail';
 import { newId, parseTenantId } from '@newgate/platform';
 import { describe, expect, it } from 'vitest';
 import { ForbiddenSenderError, RecipientsRefusedError, SendLimitReachedError } from '../index.ts';
-import { createEmailModule, type EmailContext } from './email.ts';
+import type { EmailContext } from './context.ts';
+import { createEmailModule } from './email.ts';
 
 const ctx: EmailContext = {
   tenantId: parseTenantId(newId()),

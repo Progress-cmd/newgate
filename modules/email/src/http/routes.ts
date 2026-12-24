@@ -11,6 +11,7 @@ import type { EmailApi } from '../application/email.ts';
 import type { ImportsApi } from '../application/imports.ts';
 import type { SignaturesApi } from '../application/signatures.ts';
 import { draftInput, messageId as id } from '../domain/compose.ts';
+import { ANSWERS } from '../domain/invitation.ts';
 import { MessageTooLargeError } from '../domain/errors.ts';
 import { MAILBOX_ROLES, MESSAGE_FILTERS } from '../domain/views.ts';
 import { emailRunner } from './context.ts';
@@ -374,6 +375,53 @@ export function registerEmailRoutes(
           ...(request.query.before === undefined ? {} : { before: request.query.before }),
         }),
       ),
+  );
+
+  api.get(
+    '/email/messages/:id/invitation',
+    {
+      schema: {
+        tags,
+        operationId: 'getInvitation',
+        summary: 'Invitation portée par un message, ou null (jamais dans les Indésirables)',
+        params: z.object({ id }),
+        response: {
+          200: z.object({
+            invitation: z
+              .object({
+                ics: z.string().describe('Fichier à faire lire par l’agenda'),
+                organizer: address.nullable(),
+                answerAs: z.string().nullable().describe('Adresse invitée ; null : pas de réponse'),
+                answer: z.enum(ANSWERS).nullable().describe('Dernière réponse envoyée'),
+              })
+              .nullable(),
+          }),
+        },
+      },
+    },
+    async (request) => ({
+      invitation: await run(request, (ctx) => email.getInvitation(ctx, request.params.id)),
+    }),
+  );
+
+  api.post(
+    '/email/messages/:id/invitation/answer',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'answerInvitation',
+        summary: 'Répondre à l’organisateur ; la même réponse ne part pas deux fois de suite',
+        params: z.object({ id }),
+        body: z.object({ answer: z.enum(ANSWERS) }).strict(),
+      },
+    },
+    async (request, reply) => {
+      await run(request, (ctx) =>
+        email.answerInvitation(ctx, request.params.id, request.body.answer),
+      );
+      return reply.status(204).send();
+    },
   );
 
   api.patch(
