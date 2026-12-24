@@ -14,10 +14,13 @@ export type ScanInfo = NonNullable<DriveNode['scan']>;
 export type MentionLabel =
   'pending' | 'infected' | 'infectedNoSignature' | 'encrypted' | 'bomb' | 'limits' | 'tooLarge';
 
-/** Pourquoi une action est indisponible (clé de `drive.scan.reason.*`) : toujours dite, jamais générique. */
-export type UnavailableReason =
+/** Pourquoi un téléchargement est indisponible (clé de `drive.scan.reason.*`) : toujours dit, jamais générique. */
+export type DownloadReason =
   'uploaderOnly' | 'uploaderOnlyAlways' | 'infected' | 'releaseFirst' | 'unscannable';
-export type Availability = { ok: true } | { ok: false; reason: UnavailableReason };
+/** Pourquoi un fichier ne se compresse ni ne s'extrait (mêmes clés). */
+export type ArchiveReason = 'waitForScan' | 'threat' | 'notScanned';
+export type UnavailableReason = DownloadReason | ArchiveReason;
+export type Availability<R = UnavailableReason> = { ok: true } | { ok: false; reason: R };
 
 export interface Mention {
   label: MentionLabel;
@@ -30,7 +33,7 @@ export interface Mention {
 
 export interface ScanPresentation {
   mention: Mention | null;
-  download: Availability;
+  download: Availability<DownloadReason>;
   /** Le nom ouvre l'éditeur. Un contenu en cours d'analyse l'attend (l'éditeur patiente) ; le serveur tranche. */
   editor: boolean;
   /** « Libérer pour moi » est proposé (absent, jamais désactivé, sinon). */
@@ -50,7 +53,7 @@ const OPEN: ScanPresentation = {
 /** Reflète `scanAccess` (modules/drive/src/domain/scan.ts) : le serveur reste seul juge. */
 export function scanPresentation(scan: ScanInfo | null): ScanPresentation {
   if (scan === null) return OPEN;
-  const depositorOnly = (reason: UnavailableReason): Availability =>
+  const depositorOnly = (reason: DownloadReason): Availability<DownloadReason> =>
     scan.mine ? { ok: true } : { ok: false, reason };
   switch (scan.status) {
     case 'clean':
@@ -92,7 +95,7 @@ export function scanPresentation(scan: ScanInfo | null): ScanPresentation {
       }
       const label: MentionLabel =
         scan.reason === 'bomb' ? 'bomb' : scan.reason === 'limits' ? 'limits' : 'encrypted';
-      const download: Availability =
+      const download: Availability<DownloadReason> =
         scan.released && scan.mine
           ? { ok: true }
           : { ok: false, reason: scan.mine ? 'releaseFirst' : 'unscannable' };
@@ -107,6 +110,22 @@ export function scanPresentation(scan: ScanInfo | null): ScanPresentation {
       };
     }
   }
+}
+
+/** Entre-t-il dans une archive gardée dans Fichiers ? Un contenu sain seulement (D-113). */
+export function archivable(scan: ScanInfo | null): Availability<ArchiveReason> {
+  if (scan === null || scan.status === 'clean') return { ok: true };
+  if (scan.status === 'pending') return { ok: false, reason: 'waitForScan' };
+  return { ok: false, reason: scan.status === 'infected' ? 'threat' : 'notScanned' };
+}
+
+/** Une archive chiffrée ou trop grosse s'extrait aussi, par qui l'a déposée : chaque fichier sera analysé. */
+export function extractable(scan: ScanInfo | null): Availability<ArchiveReason> {
+  const own =
+    scan?.status === 'unscannable' &&
+    scan.mine &&
+    (scan.reason === 'encrypted' || scan.reason === 'too_large');
+  return own ? { ok: true } : archivable(scan);
 }
 
 /** Mention d'un état : texte toujours visible, signature en texte brut isolé de la direction du texte. */

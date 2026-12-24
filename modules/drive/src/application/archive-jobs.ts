@@ -77,6 +77,8 @@ export interface ArchiveJob {
   jobId: string;
   kind: 'compress' | 'extract';
   state: ArchiveJobState;
+  /** Archive à extraire ; nul pour une compression. */
+  sourceId: string | null;
   /** Nom de l'archive ou du dossier créé ; définitif une fois le travail fini. */
   name: string;
   /** Dossier où le résultat apparaît. */
@@ -88,7 +90,8 @@ export interface ArchiveJob {
   /** Laissés de côté, 100 au plus. */
   skipped: { path: string; reason: Missing | SkipReason }[];
   skippedCount: number;
-  originalsTrashed: boolean;
+  /** Les originaux sont tous à la corbeille ; nul si ce n'était pas demandé. */
+  originalsTrashed: boolean | null;
   error: ArchiveJobError | null;
   createdAt: string;
 }
@@ -120,7 +123,7 @@ export interface ArchiveJobsApi {
   ): Promise<ArchiveJob>;
   /** Travaux de l'acteur, du plus récent au plus ancien. */
   listArchiveJobs(tenantId: TenantId, actor: DriveActor): ArchiveJob[];
-  /** Arrête un travail ; sans effet s'il est fini. `NotFoundError` s'il n'est pas à l'acteur. */
+  /** Arrête un travail ; fini, le retire de la liste. `NotFoundError` s'il n'est pas à l'acteur. */
   cancelArchiveJob(tenantId: TenantId, actor: DriveActor, jobId: string): void;
   /** Arrête tous les travaux et attend que l'espace soit rendu : avant de fermer la base. */
   closeArchiveJobs(): Promise<void>;
@@ -226,7 +229,7 @@ export function createArchiveJobs(
 
   function enqueue(
     owner: string,
-    about: Pick<ArchiveJob, 'kind' | 'name' | 'parentId'>,
+    about: Pick<ArchiveJob, 'kind' | 'sourceId' | 'name' | 'parentId' | 'originalsTrashed'>,
     run: Running['run'],
   ): ArchiveJob {
     forgetOld();
@@ -242,7 +245,6 @@ export function createArchiveJobs(
       totalBytes: 0,
       skipped: [],
       skippedCount: 0,
-      originalsTrashed: false,
       error: null,
       createdAt: new Date().toISOString(),
     };
@@ -569,7 +571,13 @@ export function createArchiveJobs(
       const name = node.name.replace(/\.zip$/i, '').replace(/[. ]+$/, '');
       return enqueue(
         ownerKey(id, a),
-        { kind: 'extract', name: name === '' ? 'Archive' : name, parentId },
+        {
+          kind: 'extract',
+          sourceId: nodeId,
+          name: name === '' ? 'Archive' : name,
+          parentId,
+          originalsTrashed: null,
+        },
         (r) => extract(r, id, a, nodeId, password),
       );
     },
@@ -585,8 +593,15 @@ export function createArchiveJobs(
         await target(tx, id, a, parentId);
         return { name: planned.name, parentId };
       });
-      return enqueue(ownerKey(id, a), { kind: 'compress', ...about }, (r) =>
-        compress(r, id, a, input),
+      return enqueue(
+        ownerKey(id, a),
+        {
+          kind: 'compress',
+          sourceId: null,
+          ...about,
+          originalsTrashed: input.trashOriginals === true ? false : null,
+        },
+        (r) => compress(r, id, a, input),
       );
     },
 
@@ -603,7 +618,8 @@ export function createArchiveJobs(
       const owner = ownerKey(parseTenantId(tenantId), parseActor(actor));
       const found = jobs.find((r) => r.owner === owner && r.job.jobId === jobId);
       if (found === undefined) throw new NotFoundError();
-      stopJob(found);
+      if (isOpen(found)) stopJob(found);
+      else jobs.splice(jobs.indexOf(found), 1);
     },
 
     async closeArchiveJobs() {

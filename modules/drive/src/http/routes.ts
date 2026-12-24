@@ -109,6 +109,7 @@ const archiveJob = z.object({
   jobId: z.uuid(),
   kind: z.enum(['compress', 'extract']),
   state: z.enum(['queued', 'running', 'done', 'failed', 'cancelled']),
+  sourceId: z.uuid().nullable(),
   name: z.string(),
   parentId: z.uuid(),
   resultId: z.uuid().nullable(),
@@ -132,7 +133,7 @@ const archiveJob = z.object({
     }),
   ),
   skippedCount: z.number().int(),
-  originalsTrashed: z.boolean(),
+  originalsTrashed: z.boolean().nullable(),
   error: z
     .enum([
       'not-found',
@@ -954,7 +955,7 @@ export function registerDriveRoutes(
       schema: {
         tags,
         operationId: 'cancelDriveArchiveJob',
-        summary: 'Annuler une extraction ou une compression ; sans effet si elle est finie',
+        summary: 'Annuler une extraction ou une compression ; finie, la retirer de la liste',
         params: z.object({ jobId: z.uuid() }),
         response: { 204: z.null() },
       },

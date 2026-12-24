@@ -11,7 +11,7 @@ import { InfectedDownloadDialog, ReleaseDialog } from './release-dialog.tsx';
 import {
   ScanMention,
   scanPresentation,
-  type UnavailableReason,
+  type DownloadReason,
   useScanAnnouncements,
   useScanPolling,
 } from './scan-status.tsx';
@@ -244,7 +244,7 @@ export function VersionList({
 }
 
 /** Pourquoi on ne restaure pas cette version (même règle que le téléchargement : D-90). */
-const RESTORE_REASON: Record<UnavailableReason, string> = {
+const RESTORE_REASON: Record<DownloadReason, string> = {
   uploaderOnly: 'versionPending',
   uploaderOnlyAlways: 'versionUploaderOnly',
   infected: 'versionInfected',

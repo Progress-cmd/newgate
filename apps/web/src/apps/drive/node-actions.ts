@@ -3,12 +3,21 @@
 import type { IconName } from '@newgate/ui';
 import type { DriveNode } from '../../lib/api.ts';
 import { isEditable } from './editable.ts';
-import { scanPresentation, type UnavailableReason } from './scan-status.tsx';
+import {
+  archivable,
+  extractable,
+  type Availability,
+  scanPresentation,
+  type UnavailableReason,
+} from './scan-status.tsx';
 
 export type NodeActionId =
   | 'open'
   | 'download'
   | 'archive'
+  | 'extract'
+  | 'compress'
+  | 'protect'
   | 'release'
   | 'versions'
   | 'rename'
@@ -56,7 +65,14 @@ const ARCHIVE: NodeAction = {
   label: 'drive.archive.action',
   icon: 'download',
 };
+/** Un ZIP gardé dans Fichiers, chiffré ou non (D-113, D-114). */
+const COMPRESS: NodeAction = { id: 'compress', label: 'drive.compress', icon: 'archive' };
+const PROTECT: NodeAction = { id: 'protect', label: 'drive.protect.action', icon: 'lock' };
+const isZip = (node: DriveNode) => node.kind === 'file' && /\.zip$/i.test(node.name);
 const TRASH: NodeAction = { id: 'trash', label: 'drive.trash', icon: 'trash' };
+
+const blocked = (available: Availability) =>
+  available.ok ? {} : { unavailable: available.reason };
 
 export function nodeActions(node: DriveNode, context: NodeActionContext): NodeAction[] {
   const actions: NodeAction[] = [];
@@ -76,11 +92,24 @@ export function nodeActions(node: DriveNode, context: NodeActionContext): NodeAc
       ...(download.ok ? {} : { unavailable: download.reason }),
     });
     if (canRelease) actions.push({ id: 'release', label: 'drive.scan.release', icon: 'shield' });
+    if (isZip(node)) {
+      actions.push({
+        id: 'extract',
+        label: 'drive.extract',
+        icon: 'folder',
+        ...blocked(extractable(node.scan)),
+      });
+    }
     actions.push({ id: 'versions', label: 'drive.versions.open', icon: 'clock' });
   } else actions.push(ARCHIVE);
   actions.push(
     { id: 'rename', label: 'drive.rename', icon: 'pen' },
     MOVE,
+    // Un ZIP l'est déjà ; le protéger garde son sens.
+    ...(isZip(node) ? [PROTECT] : [COMPRESS, PROTECT]).map((a) => ({
+      ...a,
+      ...blocked(archivable(node.scan)),
+    })),
     favorite(node.favorite),
     { id: 'details', label: 'drive.details.open', icon: 'info' },
     TRASH,
@@ -96,5 +125,5 @@ export function selectionActions(
   const [first] = nodes;
   if (first === undefined) return [];
   if (nodes.length === 1) return nodeActions(first, context);
-  return [ARCHIVE, MOVE, favorite(nodes.every((n) => n.favorite)), TRASH];
+  return [ARCHIVE, MOVE, COMPRESS, PROTECT, favorite(nodes.every((n) => n.favorite)), TRASH];
 }

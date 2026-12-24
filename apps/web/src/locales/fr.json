@@ -138,7 +138,8 @@
     "text-too-long": "Ce texte est trop long, ou sa mise en forme trop lourde. Raccourcissez-le, ou joignez-le en fichier.",
     "absence-over": "Le dernier jour est déjà passé. Choisissez une date à venir.",
     "invitation-not-applicable": "Votre agenda a changé, ou cette invitation n'est plus à jour. Relisez-la avant de choisir.",
-    "invitation-not-answerable": "NewGate ne peut pas répondre à cette invitation. Écrivez à l'organisateur."
+    "invitation-not-answerable": "NewGate ne peut pas répondre à cette invitation. Écrivez à l'organisateur.",
+    "too-many-archive-jobs": "Cinq archives sont déjà en attente. Attendez que l'une d'elles finisse."
   },
   "common": {
     "file": {
@@ -360,7 +361,10 @@
         "versionInfected": "Cette version contient une menace et ne peut pas être restaurée.",
         "versionReleaseFirst": "Cette version n'a pas pu être analysée. Libérez-la d'abord.",
         "versionUnscannable": "Cette version n'a pas pu être analysée.",
-        "versionUploaderOnly": "Seule la personne qui a déposé cette version peut la restaurer."
+        "versionUploaderOnly": "Seule la personne qui a déposé cette version peut la restaurer.",
+        "waitForScan": "L'antivirus analyse encore ce fichier. Réessayez dans un instant.",
+        "threat": "Ce fichier contient une menace.",
+        "notScanned": "L'antivirus n'a pas pu analyser ce fichier."
       },
       "releaseDialog": {
         "title": "Libérer ce fichier pour vous ?",
@@ -532,6 +536,90 @@
       "moved_other": "{{count}} éléments déplacés dans « {{to}} ».",
       "restored_one": "{{count}} élément restauré.",
       "restored_other": "{{count}} éléments restaurés."
+    },
+    "extract": "Extraire ici",
+    "compress": "Compresser en ZIP",
+    "protect": {
+      "action": "Protéger par mot de passe…",
+      "title": "Protéger par mot de passe",
+      "introOne": "Une archive ZIP chiffrée de « {{name}} » sera créée à côté de l'original. On l'ouvre ici, avec 7-Zip, WinRAR ou un autre logiciel qui lit les ZIP chiffrés en AES.",
+      "introMany_one": "Une archive ZIP chiffrée de cet élément sera créée à côté de l'original.",
+      "introMany_other": "Une archive ZIP chiffrée de ces {{count}} éléments sera créée à côté des originaux. On l'ouvre ici, avec 7-Zip, WinRAR ou un autre logiciel qui lit les ZIP chiffrés en AES.",
+      "password": "Mot de passe",
+      "length": "12 caractères au moins. Une phrase de plusieurs mots se retient mieux.",
+      "tooShort": "Ce mot de passe est trop court : 12 caractères au moins.",
+      "repeat": "Confirmer le mot de passe",
+      "different": "Les deux saisies diffèrent.",
+      "show": "Afficher le mot de passe",
+      "lost": "Un mot de passe perdu ne se retrouve pas : personne ne pourra rouvrir l'archive.",
+      "namesVisible": "Le contenu est chiffré, mais les noms des fichiers restent visibles.",
+      "trash_one": "Mettre l'original à la corbeille ensuite. Il y reste lisible tant qu'elle n'est pas vidée.",
+      "trash_other": "Mettre les originaux à la corbeille ensuite. Ils y restent lisibles tant qu'elle n'est pas vidée.",
+      "submit": "Créer l'archive protégée"
+    },
+    "jobs": {
+      "title": "Archives ZIP",
+      "extract": "Extraction de « {{name}} »",
+      "compress": "Création de « {{name}} »",
+      "queued": "En attente",
+      "preparing": "Préparation…",
+      "cancelled": "Annulé.",
+      "cancelNamed": "Annuler « {{name}} »",
+      "closeNamed": "Fermer « {{name}} »",
+      "openFolder": "Ouvrir le dossier",
+      "openFolderNamed": "Ouvrir le dossier « {{name}} »",
+      "done": {
+        "extract": "Le dossier « {{name}} » est prêt.",
+        "compress": "« {{name}} » est prêt."
+      },
+      "trashed": "Les originaux sont à la corbeille.",
+      "originalsKept": "Les originaux n'ont pas tous été mis à la corbeille.",
+      "nothing": {
+        "extract": "Rien n'a été extrait.",
+        "compress": "L'archive n'a pas été créée."
+      },
+      "skipped_one": "{{count}} fichier laissé de côté",
+      "skipped_other": "{{count}} fichiers laissés de côté",
+      "skippedItem": "{{path}} : {{reason}}",
+      "more_one": "et {{count}} autre",
+      "more_other": "et {{count}} autres",
+      "reason": {
+        "scan-pending": "analyse antivirus en cours",
+        "file-infected": "menace trouvée par l'antivirus",
+        "file-unscannable": "analyse antivirus impossible",
+        "gone": "supprimé ou déplacé entre-temps",
+        "unreadable": "contenu introuvable",
+        "too-large": "trop gros",
+        "link": "raccourci vers un autre fichier",
+        "method": "format de compression ou de chiffrement non pris en charge",
+        "name": "nom refusé",
+        "depth": "trop de dossiers imbriqués"
+      },
+      "error": {
+        "not-found": "Le fichier ou son dossier n'est plus accessible.",
+        "broken-archive": "Ce fichier n'est pas un ZIP lisible, ou il est abîmé.",
+        "unsafe-archive": "Cette archive est piégée : elle essaie d'écrire en dehors de son dossier, ou se recopie elle-même.",
+        "password-required": "Cette archive demande un mot de passe.",
+        "wrong-password": "Ce mot de passe n'ouvre pas cette archive.",
+        "archive-too-large": "C'est trop pour une seule archive : plus de 10 000 éléments, ou plus de 20 Go.",
+        "file-too-large": "L'archive dépasserait la taille maximale d'un fichier.",
+        "quota-exceeded": "Votre espace de stockage est plein.",
+        "depth-limit": "L'arborescence est trop profonde (64 niveaux au plus).",
+        "nothing-left": "Aucun des fichiers ne pouvait être repris.",
+        "scan-pending": "L'antivirus n'a pas fini de l'analyser. Réessayez dans un instant.",
+        "file-infected": "L'antivirus y a trouvé une menace.",
+        "file-unscannable": "L'antivirus n'a pas pu l'analyser.",
+        "timeout": "C'était trop long : une heure au plus.",
+        "failed": "Une erreur est survenue. Réessayez."
+      },
+      "password": {
+        "title": "Archive protégée",
+        "intro": "« {{name}} » est protégée par un mot de passe. Il sert à cette extraction, et n'est pas gardé.",
+        "wrong": "Ce mot de passe n'ouvre pas cette archive.",
+        "submit": "Extraire",
+        "enter": "Saisir le mot de passe",
+        "needed": "« {{name}} » est protégée par un mot de passe."
+      }
     }
   },
   "boot": {

@@ -1,0 +1,203 @@
+// Extraire, compresser et protéger dans Fichiers (D-113, D-114).
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { ApiError, type ArchiveJob } from '../../lib/api.ts';
+import { axeViolations } from '../../test-support.tsx';
+import { live, openDrive, rowActions } from './fake-drive.ts';
+
+const PASSWORD = 'une phrase assez longue';
+const withZip = () =>
+  openDrive('/drive', false, {
+    fill: (d) => {
+      d.add('file', d.root.nodeId, 'Vacances.zip', 900);
+    },
+  });
+const choose = async (user: ReturnType<typeof userEvent.setup>, name: string, action: string) => {
+  await user.click(await rowActions(name));
+  await user.click(await screen.findByRole('menuitem', { name: action }));
+};
+const update = (jobs: ArchiveJob[], patch: Partial<ArchiveJob>) => {
+  const [job] = jobs;
+  if (job === undefined) throw new Error('aucun travail');
+  Object.assign(job, patch);
+};
+const panel = () => screen.findByRole('region', { name: 'Archives ZIP' });
+const SOON = { timeout: 4000 };
+
+describe('archives in the drive', () => {
+  it('extracts a ZIP, shows its progress, then what it created', async () => {
+    const user = userEvent.setup();
+    const { api, jobs, add, root } = withZip();
+    await choose(user, 'Vacances.zip', 'Extraire ici');
+    expect(api.startDriveExtraction).toHaveBeenCalledWith(expect.any(String), undefined);
+    expect(await screen.findByText('Extraction de « Vacances »')).toBeInstanceOf(HTMLElement);
+    update(jobs, { doneBytes: 450, totalBytes: 900 });
+    await within(await panel()).findByText(/50\s%/, {}, SOON);
+    expect(await axeViolations()).toEqual([]);
+    const folder = add('folder', root.nodeId, 'Vacances (2)');
+    update(jobs, { state: 'done', name: folder.name, resultId: folder.nodeId });
+    await waitFor(() => {
+      expect(live()).toBe('Le dossier « Vacances (2) » est prêt.');
+    }, SOON);
+    expect(await rowActions('Vacances (2)')).toBeInstanceOf(HTMLElement);
+    await user.click(screen.getByRole('link', { name: 'Ouvrir le dossier « Vacances (2) »' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Vacances (2)' })).toBeInstanceOf(
+      HTMLElement,
+    );
+  });
+
+  it('cancels a job', async () => {
+    const user = userEvent.setup();
+    const { api, jobs } = withZip();
+    await choose(user, 'Vacances.zip', 'Extraire ici');
+    const id = jobs[0]?.jobId;
+    await user.click(await screen.findByRole('button', { name: 'Annuler « Vacances »' }));
+    expect(api.dismissDriveArchiveJob).toHaveBeenCalledWith(id);
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: 'Archives ZIP' })).toBeNull();
+    });
+    await waitFor(() => {
+      expect(live()).toBe('Annulé.');
+    });
+  });
+
+  it('asks for the password of an encrypted ZIP, again if it is wrong', async () => {
+    const user = userEvent.setup();
+    const { api, jobs } = withZip();
+    await choose(user, 'Vacances.zip', 'Extraire ici');
+    update(jobs, { state: 'failed', error: 'password-required' });
+    const dialog = await screen.findByRole('dialog', { name: 'Archive protégée' }, SOON);
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    await user.type(within(dialog).getByLabelText('Mot de passe'), 'faux');
+    await user.click(within(dialog).getByRole('button', { name: 'Extraire' }));
+    expect(api.startDriveExtraction).toHaveBeenLastCalledWith(expect.any(String), 'faux');
+    expect(jobs).toHaveLength(1);
+    update(jobs, { state: 'failed', error: 'wrong-password' });
+    const again = await screen.findByRole('dialog', { name: 'Archive protégée' }, SOON);
+    expect((await within(again).findByRole('alert')).textContent).toContain(
+      "Ce mot de passe n'ouvre pas cette archive.",
+    );
+    expect(within(again).getByLabelText<HTMLInputElement>('Mot de passe').value).toBe('');
+    expect(await axeViolations()).toEqual([]);
+    // Fermé, il peut se rouvrir depuis la ligne.
+    await user.click(within(again).getByRole('button', { name: 'Annuler' }));
+    await user.click(screen.getByRole('button', { name: 'Saisir le mot de passe' }));
+    expect(await screen.findByRole('dialog', { name: 'Archive protégée' })).toBeInstanceOf(
+      HTMLElement,
+    );
+  });
+
+  it('says why a job failed, until it is closed', async () => {
+    const user = userEvent.setup();
+    const { jobs } = withZip();
+    await choose(user, 'Vacances.zip', 'Extraire ici');
+    update(jobs, { state: 'failed', error: 'quota-exceeded' });
+    expect(
+      await screen.findByText(
+        "Rien n'a été extrait. Votre espace de stockage est plein.",
+        {},
+        SOON,
+      ),
+    ).toBeInstanceOf(HTMLElement);
+    await user.click(screen.getByRole('button', { name: 'Fermer « Vacances »' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: 'Archives ZIP' })).toBeNull();
+    });
+    expect(jobs).toEqual([]);
+  });
+
+  it('compresses several items, and names what was left out', async () => {
+    const user = userEvent.setup();
+    const { api, jobs, photos } = openDrive();
+    await user.click(await screen.findByRole('checkbox', { name: /Photos/ }));
+    await user.click(screen.getByRole('checkbox', { name: /notes\.txt/ }));
+    const bar = screen.getByRole('group', { name: 'Actions sur la sélection' });
+    await user.click(within(bar).getByRole('button', { name: 'Compresser en ZIP' }));
+    expect(api.startDriveCompression).toHaveBeenCalledWith({
+      nodeIds: expect.arrayContaining([photos.nodeId]) as unknown,
+    });
+    update(jobs, {
+      state: 'done',
+      name: 'Mes fichiers.zip',
+      skippedCount: 5,
+      skipped: [
+        { path: 'Photos/a.jpg', reason: 'file-infected' },
+        { path: 'b', reason: 'scan-pending' },
+        { path: 'c', reason: 'gone' },
+        { path: 'd', reason: 'gone' },
+      ],
+    });
+    const list = await screen.findByRole('list', { name: '5 fichiers laissés de côté' }, SOON);
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual([
+      "Photos/a.jpg : menace trouvée par l'antivirus",
+      'b : analyse antivirus en cours',
+      'c : supprimé ou déplacé entre-temps',
+      'et 2 autres',
+    ]);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it('protects a file: the password twice, what it means, and the original to the trash on demand', async () => {
+    const user = userEvent.setup();
+    const { api } = openDrive();
+    await choose(user, 'notes.txt', 'Protéger par mot de passe…');
+    const dialog = await screen.findByRole('dialog', { name: 'Protéger par mot de passe' });
+    const field = within(dialog).getByLabelText('Mot de passe');
+    const repeat = within(dialog).getByLabelText('Confirmer le mot de passe');
+    const submit = within(dialog).getByRole('button', { name: "Créer l'archive protégée" });
+    expect(document.activeElement).toBe(field);
+    expect(field.getAttribute('type')).toBe('password');
+    expect(await axeViolations()).toEqual([]);
+    await user.type(field, 'court');
+    await user.click(submit);
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(within(dialog).getByRole('alert').textContent).toContain('12 caractères au moins');
+    await user.clear(field);
+    await user.type(field, PASSWORD);
+    await user.type(repeat, 'autre chose');
+    await user.click(submit);
+    expect(within(dialog).getByRole('alert').textContent).toContain('Les deux saisies diffèrent.');
+    expect(document.activeElement).toBe(repeat);
+    expect(api.startDriveCompression).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Afficher le mot de passe' }));
+    expect(field.getAttribute('type')).toBe('text');
+    await user.clear(repeat);
+    await user.type(repeat, PASSWORD);
+    await user.click(
+      within(dialog).getByRole('checkbox', { name: /Mettre l'original à la corbeille/ }),
+    );
+    await user.click(submit);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(api.startDriveCompression).toHaveBeenCalledWith({
+      nodeIds: [expect.any(String)],
+      password: PASSWORD,
+      trashOriginals: true,
+    });
+    expect(await screen.findByText('Création de « notes.txt.zip »')).toBeInstanceOf(HTMLElement);
+    // Il ne reste nulle part dans la page.
+    expect(document.body.innerHTML).not.toContain(PASSWORD);
+  });
+
+  it('keeps the dialog open when the server refuses', async () => {
+    const user = userEvent.setup();
+    const { api } = openDrive();
+    await choose(user, 'notes.txt', 'Protéger par mot de passe…');
+    const dialog = await screen.findByRole('dialog');
+    vi.mocked(api.startDriveCompression).mockRejectedValueOnce(
+      new ApiError(429, '/problems/too-many-archive-jobs'),
+    );
+    await user.type(within(dialog).getByLabelText('Mot de passe'), PASSWORD);
+    await user.type(within(dialog).getByLabelText('Confirmer le mot de passe'), PASSWORD);
+    await user.click(within(dialog).getByRole('button', { name: "Créer l'archive protégée" }));
+    expect((await within(dialog).findByRole('alert')).textContent).toContain(
+      "Cinq archives sont déjà en attente. Attendez que l'une d'elles finisse.",
+    );
+  });
+});

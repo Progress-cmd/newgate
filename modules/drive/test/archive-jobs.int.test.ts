@@ -106,7 +106,12 @@ describe('extract', () => {
     const { t, actor, root, zip } = await setup({ 'été/a.txt': 'un', 'été/vide/': '', b: 'deux' });
     const before = await usage(t);
     const started = await f.drive.startExtraction(t, actor, zip.nodeId, {});
-    expect(started).toMatchObject({ kind: 'extract', name: 'Mes photos' });
+    expect(started).toMatchObject({
+      kind: 'extract',
+      name: 'Mes photos',
+      sourceId: zip.nodeId,
+      originalsTrashed: null,
+    });
     const job = await finished(t, actor, started.jobId);
     expect(job).toMatchObject({ state: 'done', error: null, skippedCount: 0, doneBytes: 6 });
     const all = await tree(t, actor, root);
@@ -130,6 +135,10 @@ describe('extract', () => {
     expect(rows[0]?.n).toBe(1);
     expect(await usage(t)).toMatchObject({ usedBytes: before.usedBytes + 6, reservedBytes: 0 });
     expect(await leftovers(t)).toBe(0);
+    // Fini, il se retire de la liste ; ce qu'il a créé reste.
+    f.drive.cancelArchiveJob(t, actor, job.jobId);
+    expect(f.drive.listArchiveJobs(t, actor)).toEqual([]);
+    expect((await tree(t, actor, root)).size).toBe(6);
   });
 
   it('never writes over anything: the folder is suffixed', async () => {
