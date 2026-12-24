@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
 import pg from 'pg';
-import { createServer, type AddressInfo } from 'node:net';
+import { type AddressInfo, connect, createServer, type Socket } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { migrateModule } from './migrate.ts';
 import {
@@ -298,6 +298,78 @@ describe('createModuleDatabase.withTenant', () => {
       await new Promise((r) => setTimeout(r, 300));
       expect(await bodies(m, A)).toContain('before');
     } finally {
+      await m.close();
+    }
+  });
+});
+
+describe('createModuleDatabase: queries that never end', () => {
+  const url = () => env.db.urlFor('ng_alpha', PASSWORD);
+
+  it('stops a query that takes too long, and gives its connection back', async () => {
+    const m = createModuleDatabase({
+      module: 'alpha',
+      connectionString: url(),
+      poolSize: 1,
+      queryTimeoutMillis: 300,
+    });
+    try {
+      const started = Date.now();
+      const error: unknown = await m
+        .withTenant(A, (tx) => tx.execute(sql`select pg_sleep(20)`))
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(DatabaseQueryError);
+      expect((error as DatabaseQueryError).sqlState).toBe('57014');
+      expect(Date.now() - started).toBeLessThan(3000);
+      await insertNote(m, A, 'after a slow query');
+    } finally {
+      await m.close();
+    }
+  });
+
+  it('gives up on a server that stops answering, without waiting again to roll back', async () => {
+    // Relais vers la base, qui se tait au milieu d'une transaction.
+    let silent = false;
+    const sockets = new Set<Socket>();
+    const target = new URL(url());
+    const relay = createServer((client) => {
+      const server = connect(Number(target.port), target.hostname);
+      for (const [from, to] of [
+        [client, server],
+        [server, client],
+      ] as const) {
+        sockets.add(from);
+        from.on('data', (data) => {
+          if (!silent) to.write(data);
+        });
+        from.on('error', () => to.destroy());
+        from.on('close', () => to.destroy());
+      }
+    });
+    await new Promise<void>((resolve) => relay.listen(0, '127.0.0.1', resolve));
+    const through = new URL(target);
+    through.hostname = '127.0.0.1';
+    through.port = String((relay.address() as AddressInfo).port);
+    const m = createModuleDatabase({
+      module: 'alpha',
+      connectionString: through.href,
+      poolSize: 1,
+      queryTimeoutMillis: 1000,
+    });
+    try {
+      const started = Date.now();
+      await expect(
+        m.withTenant(A, async (tx) => {
+          silent = true;
+          await tx.execute(sql`select 1`);
+        }),
+      ).rejects.toBeInstanceOf(DatabaseQueryError);
+      expect(Date.now() - started).toBeLessThan(1900);
+      silent = false;
+      await insertNote(m, A, 'after a silence');
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      relay.close();
       await m.close();
     }
   });

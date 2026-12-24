@@ -19,15 +19,15 @@ Demandé par Francis le 2026-12-24 : une longue liste, pour avancer sans l'atten
 - [x] 1.2 PR A, mise en forme et signatures : **captures**
 - [x] 1.3 PR B, conversations : **captures**
 - [x] 1.4 PR C, réponse d'absence : **captures**
-- [ ] 1.5 PR D, invitations reçues : **captures**, puis recette de Francis
+- [x] 1.5 PR D, invitations reçues : fusionnée (#79) ; mise en service et recette de Francis à faire
 - [x] 1.6 Dire dans l'appli que la corbeille s'efface après 30 jours : **captures**, avec 1.2
 
 ## 2. Fiabilité, sans rien changer à l'écran
 
 À prendre pendant qu'une PR du bloc 1 attend.
 
-- [ ] 2.1 `drive` : requêtes récursives lentes après un gros envoi (4,5 s pour 10 000 éléments) : **seul**
-- [ ] 2.2 `drive` : `emptyTrash` qui peut devenir quadratique, `sweepExpiredLeases`, `retry` et `discard` au-delà de 1 000, `query_timeout` des pools : **seul**
+- [x] 2.1 `drive` : requêtes récursives lentes après un gros envoi. Mesuré : seule celle des archives l'était, déjà corrigée ; un test garde les autres hors du piège
+- [x] 2.2 `drive` : `sweepExpiredLeases`, `retry` et `discard` étaient déjà corrigés, `emptyTrash` est mesuré linéaire. Fait : une requête de module s'arrête au bout de 5 minutes, et un serveur muet ne garde plus la connexion
 - [ ] 2.3 Dates des archives ZIP dans le fuseau de l'utilisateur : **seul**
 - [ ] 2.4 Commande `core admin` pour lire `daily_stats` (l'usage réel des aperçus) : **seul**
 - [ ] 2.5 Office : découverte de Collabora en échec (500 pendant 60 s), places de transfert partagées (429), liste des formats en double : **seul**
