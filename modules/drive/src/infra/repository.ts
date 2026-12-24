@@ -246,6 +246,34 @@ export async function insertFile(
   return inserted;
 }
 
+/** Nouveaux nœuds d'un même arbre, en une instruction : un dossier peut y précéder ou suivre son contenu. */
+export async function insertNodes(
+  tx: TenantDb,
+  tenantId: TenantId,
+  within: Pick<NodeRow, 'ownerId' | 'rootId'>,
+  authorId: string,
+  nodes: readonly {
+    nodeId: string;
+    parentId: string;
+    name: string;
+    nameKey: string;
+    /** Nul : un dossier. */
+    blobId: string | null;
+    sizeBytes: number;
+  }[],
+): Promise<void> {
+  await tx.execute(sql`
+    insert into drive.nodes
+      (tenant_id, node_id, kind, owner_id, root_id, parent_id, name, name_key, blob_id, size_bytes,
+       content_author_id)
+    select ${tenantId}, r."nodeId", case when r."blobId" is null then 'folder' else 'file' end,
+           ${within.ownerId}, ${within.rootId}, r."parentId", r.name, r."nameKey", r."blobId",
+           r."sizeBytes", case when r."blobId" is not null then ${authorId}::uuid end
+      from jsonb_to_recordset(${JSON.stringify(nodes)}::jsonb)
+           as r("nodeId" uuid, "parentId" uuid, name text, "nameKey" text, "blobId" uuid,
+                "sizeBytes" bigint)`);
+}
+
 /**
  * Supprime les éléments à la corbeille de l'arbre et tous leurs descendants, leurs versions et
  * contenus, et les sessions qui les visaient. Rend ce qu'il faut pour le quota et l'effacement S3.

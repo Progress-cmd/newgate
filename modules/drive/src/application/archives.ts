@@ -76,7 +76,8 @@ export interface ArchiveApi {
   ): Promise<{ headers: Record<string, string>; body: ReadableStream<Uint8Array> } | null>;
 }
 
-type Missing = ScanRefusal | 'gone' | 'unreadable' | 'too-large';
+/** Pourquoi un fichier choisi n'entre pas dans l'archive. */
+export type Missing = ScanRefusal | 'gone' | 'unreadable' | 'too-large';
 
 const NOTE_NAME = 'Fichiers absents - Missing files.txt';
 const WHY: Record<Missing, string> = {
@@ -100,10 +101,11 @@ function note(missing: readonly { path: string; reason: Missing }[]): Buffer {
 
 const idsSchema = z.array(z.string()).min(1).max(ARCHIVE_MAX_ENTRIES);
 
-export function createArchives(
-  { db, identity, storage }: DriveDeps,
+/** Ce qui entre dans une archive, téléchargée (D-104) ou gardée dans Fichiers (D-113). */
+export function createArchiveReader(
+  { db, identity }: Pick<DriveDeps, 'db' | 'identity'>,
   { authorize }: Pick<ReturnType<typeof createDriveAccess>, 'authorize'>,
-): ArchiveApi {
+) {
   /** Ce que contiendra l'archive, si l'acteur peut lire chacun des éléments choisis. */
   async function plan(tx: TenantDb, id: TenantId, actor: DriveActor, nodeIds: readonly string[]) {
     const wanted = [...new Set(nodeIds)];
@@ -145,15 +147,17 @@ export function createArchives(
       })),
     );
     const names = selected.map((n) => found.get(n)?.name ?? '');
-    return { selected, entries, name: archiveName(names, from) };
+    // Le dossier d'où tout vient, s'il n'y en a qu'un.
+    const parentId = inside.size === 1 ? ([...inside.keys()][0] ?? null) : null;
+    return { selected, entries, name: archiveName(names, from), parentId };
   }
-  type Entry = Awaited<ReturnType<typeof plan>>['entries'][number];
 
   /** Le contenu courant de ce fichier s'il peut être servi maintenant, sinon pourquoi. */
   async function current(
     id: TenantId,
     actor: DriveActor,
     nodeId: string,
+    use: 'archive' | 'compress' = 'archive',
   ): Promise<{ blobId: string; sizeBytes: number } | Missing> {
     try {
       return await db.withTenant(id, async (tx) => {
@@ -165,7 +169,7 @@ export function createArchives(
           tx,
           { blobId, fileOwnerId: node.ownerId },
           actor.userId,
-          'archive',
+          use,
         );
         if (refused !== null) return refused.refusal;
         return (await tickets.fileContent(tx, nodeId, blobId)) ?? 'gone';
@@ -175,6 +179,17 @@ export function createArchives(
       throw error;
     }
   }
+
+  return { plan, current };
+}
+
+export function createArchives(
+  deps: DriveDeps,
+  access: Pick<ReturnType<typeof createDriveAccess>, 'authorize'>,
+): ArchiveApi {
+  const { db, identity, storage } = deps;
+  const { plan, current } = createArchiveReader(deps, access);
+  type Entry = Awaited<ReturnType<typeof plan>>['entries'][number];
 
   async function* contents(
     id: TenantId,

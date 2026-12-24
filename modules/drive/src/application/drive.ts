@@ -27,7 +27,7 @@ import { FILE_TYPES, type FileType, fileTypeOf } from '../domain/file-type.ts';
 import { normalizeName, withCopySuffix } from '../domain/names.ts';
 import { type PreviewKind, previewKind } from '../domain/preview.ts';
 import { parseRange } from '../domain/range.ts';
-import type { BlobOrigin } from '../domain/scan.ts';
+import { type BlobOrigin, isOwnEncryption } from '../domain/scan.ts';
 import { searchWords } from '../domain/search.ts';
 import { canMove, MAX_DEPTH } from '../domain/tree.ts';
 import * as browse from '../infra/browse.ts';
@@ -58,6 +58,7 @@ import {
   ticketHash,
   uuid,
 } from './access.ts';
+import { type ArchiveJobsApi, createArchiveJobs } from './archive-jobs.ts';
 import { type ArchiveApi, createArchives } from './archives.ts';
 import { isDepositor, requireScanAccess, scanRefusal } from './scan-access.ts';
 
@@ -117,7 +118,7 @@ export interface DriveListOptions {
   type?: FileType;
 }
 
-export interface DriveApi extends ArchiveApi {
+export interface DriveApi extends ArchiveApi, ArchiveJobsApi {
   /** Racine de l'utilisateur, créée avec sa relation `owner` à la première demande. */
   getRoot(tenantId: TenantId, actor: DriveActor): Promise<DriveNode>;
   getNode(tenantId: TenantId, actor: DriveActor, nodeId: string): Promise<DriveNodeWithPath>;
@@ -443,7 +444,9 @@ async function toNodes(
     const content = found.get(r.nodeId);
     const favorite = favorites.has(r.nodeId);
     if (content === undefined) return toNode(r, null, null, favorite);
-    const { status, reason, signature, released } = content.facts.scan;
+    const { status, reason, signature } = content.facts.scan;
+    // Une archive protégée ici s'ouvre à qui l'a créée, sans rien à libérer (D-114).
+    const released = content.facts.scan.released || isOwnEncryption(content.facts.scan);
     const mine = isDepositor(content.depositorId, r.ownerId, actorId);
     const kind = previews && r.trashedAt === null ? previewKind(content.facts) : null;
     return toNode(
@@ -612,8 +615,9 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
     };
   }
 
-  return {
+  const api: DriveApi = {
     ...createArchives(deps, access),
+    ...createArchiveJobs(deps, access, (t, a, nodeId) => api.trash(t, a, nodeId)),
 
     getRoot,
 
@@ -1170,6 +1174,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       });
     },
   };
+  return api;
 }
 
 const kindOf = (n: NodeRow): 'folder' | 'file' => (n.kind === 'file' ? 'file' : 'folder');

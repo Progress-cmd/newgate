@@ -24,11 +24,15 @@ export class BlobNotFoundError extends Error {
 }
 
 export interface BlobStorage {
-  /** Écrit le flux sous `key`. Il doit faire exactement `size` octets, sinon rien n'est gardé. */
+  /**
+   * Écrit le flux sous `key`. Il doit faire exactement `size` octets, ou `size` au plus avec `atMost`, sinon rien
+   * n'est gardé.
+   */
   put(
     key: string,
     body: ReadableStream<Uint8Array>,
     size: number,
+    opts?: { atMost?: boolean },
   ): Promise<{ sha256: Buffer; bytes: number }>;
   /** Lit l'objet, ou la plage `start`–`end` (bornes comprises). BlobNotFoundError s'il n'existe pas. */
   get(
@@ -116,7 +120,7 @@ export function createS3BlobStorage(config: S3BlobStorageConfig): S3BlobStorage 
   }
 
   return {
-    async put(key, body, size) {
+    async put(key, body, size, opts = {}) {
       const hash = createHash('sha256');
       let bytes = 0;
       // Compte et hache au passage ; coupe dès que le flux dépasse la taille annoncée.
@@ -143,7 +147,7 @@ export function createS3BlobStorage(config: S3BlobStorageConfig): S3BlobStorage 
         await Promise.allSettled([remove(key), abortUploads(key)]);
         throw bytes > size ? new UploadSizeMismatchError() : error;
       }
-      if (bytes !== size) {
+      if (bytes !== size && opts.atMost !== true) {
         await remove(key);
         throw new UploadSizeMismatchError();
       }

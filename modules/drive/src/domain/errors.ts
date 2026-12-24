@@ -193,3 +193,19 @@ export class ArchiveTooLargeError extends Error {
     this.name = 'ArchiveTooLargeError';
   }
 }
+
+/** Trop de compressions et d'extractions en attente pour cette personne. */
+export class TooManyJobsError extends Error {
+  constructor() {
+    super('Trop de travaux en attente');
+    this.name = 'TooManyJobsError';
+  }
+}
+
+/** Aucun des éléments d'une archive ne peut être repris. */
+export class NothingLeftError extends Error {
+  constructor() {
+    super('Rien à reprendre');
+    this.name = 'NothingLeftError';
+  }
+}

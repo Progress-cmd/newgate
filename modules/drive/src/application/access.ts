@@ -40,6 +40,8 @@ export interface DriveDeps {
   maxUploadBytes: number;
   /** Origine de contenu (NEWGATE_CONTENT_URL), sans barre finale ; absente : pas d'aperçu (D-94). */
   contentUrl?: string;
+  /** Échec imprévu d'une compression ou d'une extraction : elle se fait hors de toute requête. */
+  onJobError?: (error: unknown) => void;
 }
 
 export const uuid = z.uuid();
