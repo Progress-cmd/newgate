@@ -1,6 +1,6 @@
 # Choisir un VPS pour une instance
 
-> Critères pour passer d'une machine à domicile (D-81, D-82) à un VPS, comme prévu par D-72. Mesures prises le 2026-12-24 sur une instance d'une personne, avec mail, Office et antivirus. Les offres et les prix changent : rien n'est dit ici d'un hébergeur en particulier.
+> Critères pour passer d'une machine à domicile (D-81, D-82) à un VPS, comme prévu par D-72. Mesures prises le 2026-12-24 sur une instance d'une personne, avec mail, Office et antivirus. Les offres et les prix changent : ceux de la section 6 sont datés, à revérifier avant de commander.
 
 ## 1. Éliminatoires
 
@@ -63,8 +63,22 @@ Le choix du VPS ne règle pas ces points. Ils demandent une nouvelle décision, 
 - **Domaine de mail.** Le nom d'essai d'abord ; le domaine principal seulement après un envoi concluant et une restauration réussie sur le VPS (`docs/ops/restauration.md`).
 - **Bascule.** Baisser la durée des enregistrements DNS (TTL) la veille, et garder l'ancienne machine prête quelques semaines.
 
-## 6. Comparaison
+## 6. Comparaison au 2026-12-24
 
-| Offre | Prix par mois | Mémoire, vCPU, disque | Port 25 | PTR | IP fixe si agrandie | Sans engagement | Adresse propre (section 4) |
-|---|---|---|---|---|---|---|---|
-| | | | | | | | |
+Prix lus dans le catalogue public d'OVHcloud et sur les sites de netcup et de Hetzner. Aucune offre n'a été essayée.
+
+| Offre | Prix par mois | Mémoire, vCPU, disque | Port 25 sortant | PTR | Sans engagement |
+|---|---|---|---|---|---|
+| OVHcloud VPS-2 2027 | 10,19 € TTC | 8 Go, 4, 75 Go NVMe | Documentation contradictoire, voir plus bas | Oui | Oui |
+| **OVHcloud VPS-3 2027** | **14,69 € TTC** | 12 Go, 6, 100 Go NVMe | Idem | Oui | Oui |
+| OVHcloud VPS-4 2027 | 28,19 € TTC | 24 Go, 8, 200 Go NVMe | Idem | Oui | Oui |
+| netcup VPS 1000 G12.5 | 16,68 € (TVA allemande) | 8 Go, 4, 128 Go SSD | Fermé, le client l'ouvre lui-même | Oui | Prix sur 12 mois ; au mois possible, plus cher |
+| netcup VPS 2000 G12.5 | 30,96 € (TVA allemande) | 16 Go, 8, 256 Go SSD | Idem | Oui | Idem |
+| Hetzner CPX32 | 30,49 à 35,99 € HT | 8 Go, 4, 160 Go NVMe | Fermé ; demande après un mois et une facture payée, au cas par cas | À vérifier | Oui, à l'heure |
+
+**OVHcloud, à savoir :**
+
+- **Port 25.** La documentation française dit qu'il est bloqué par défaut sur les VPS et s'ouvre sur demande au support ; la version anglaise, de même date, dit qu'il ne l'est pas. À tester dès la livraison.
+- **Pas de « Local Zone »** (Marseille, Bruxelles, Amsterdam, Madrid…) : le port 25 y est fermé sans recours. Prendre Gravelines, Roubaix ou Strasbourg.
+- **Listes noires.** Toute la plage d'OVHcloud est parfois inscrite chez UCEPROTECT (niveau 3), et des clients signalent des refus de Microsoft. OVHcloud ne paie pas pour en sortir.
+- **Options** : disque supplémentaire à 5,17 € TTC par mois pour 100 Go, 10,32 € pour 200 Go.
