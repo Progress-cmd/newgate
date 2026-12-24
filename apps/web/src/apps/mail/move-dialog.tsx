@@ -1,6 +1,7 @@
 import { Button, Dialog, Icon } from '@newgate/ui';
 import { useTranslation } from 'react-i18next';
 import type { Mailbox } from '../../lib/api.ts';
+import { folderTree } from './folders.ts';
 import { mailboxName } from './queries.ts';
 
 /** Choix du dossier où ranger des messages : l'équivalent au clavier du glisser. */
@@ -20,7 +21,7 @@ export function MoveDialog({
     <Dialog open title={t('mail.actions.moveMany', { count })} onClose={onClose}>
       <div className="flex flex-col gap-4">
         <ul aria-label={t('mail.folders')} className="flex max-h-[50vh] flex-col overflow-y-auto">
-          {boxes.map((box) => (
+          {folderTree(boxes, (box) => mailboxName(t, box)).map(({ box, path }) => (
             <li key={box.id}>
               <button
                 type="button"
@@ -30,7 +31,7 @@ export function MoveDialog({
                 }}
               >
                 <Icon name="folder" />
-                <span className="min-w-0 [overflow-wrap:anywhere]">{mailboxName(t, box)}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{path.join(' / ')}</span>
               </button>
             </li>
           ))}

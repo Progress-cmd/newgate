@@ -129,7 +129,11 @@
     "address-redirected": "Cette adresse est redirigée. Arrêtez d'abord la redirection.",
     "last-address": "Vous ne pouvez pas retirer votre dernière adresse.",
     "redirect-code": "Ce code est faux ou expiré. Après 5 essais, il faut en demander un nouveau.",
-    "redirect-destination": "Cette adresse ne peut pas recevoir la redirection. Vérifiez-la ; ce ne peut pas être l'une des vôtres."
+    "redirect-destination": "Cette adresse ne peut pas recevoir la redirection. Vérifiez-la ; ce ne peut pas être l'une des vôtres.",
+    "import-open": "Un import ou une annulation est déjà en cours. Attendez sa fin, ou reprenez-le.",
+    "import-closed": "Cet import est terminé ou annulé. Relancez-en un avec le même fichier : ce qui est déjà là ne sera pas doublé.",
+    "import-quota-reached": "La limite de votre offre pour les messages importés est atteinte. Les messages déjà importés restent en place.",
+    "invalid-batch": "Le serveur n'a pas pu lire ces messages. Rien n'est perdu : ceux déjà importés restent en place."
   },
   "common": {
     "selection": {
@@ -1119,6 +1123,81 @@
         "manage": "Gérer",
         "later": "Plus tard"
       }
+    },
+    "import": {
+      "title": "Importer des messages",
+      "intro": "Copiez ici les messages d'une autre boîte, depuis un fichier .mbox : l'export de Gmail (Google Takeout) ou un dossier de Thunderbird. Rien n'est effacé ni modifié dans l'ancienne boîte.",
+      "file": "Fichier à importer",
+      "fileHelp": "Un export de Google arrive dans une archive : décompressez-la d'abord, puis choisissez le fichier .mbox. Il est lu sur cet appareil ; rien n'est envoyé avant votre accord.",
+      "resume": "Un import n'est pas terminé. Choisissez le même fichier pour le continuer : les messages déjà reçus ne seront pas renvoyés.",
+      "undoing": "Une annulation n'est pas terminée. Reprenez-la dans la liste ci-dessous avant un nouvel import.",
+      "reading": "Lecture du fichier",
+      "found_one": "{{count}} message trouvé",
+      "found_other": "{{count}} messages trouvés",
+      "planHelp": "Choisissez ce qui est importé, et dans quel dossier. Un message qui porte plusieurs libellés est rangé dans chacun de ces dossiers, sans être copié.",
+      "tooLargeFound_one": "{{count}} message dépasse la taille acceptée et ne sera pas importé.",
+      "tooLargeFound_other": "{{count}} messages dépassent la taille acceptée et ne seront pas importés.",
+      "messages_one": "{{count}} message",
+      "messages_other": "{{count}} messages",
+      "noLabel": "Sans libellé",
+      "into": "Dossier où ranger « {{name}} »",
+      "create": "Nouveau dossier : {{name}}",
+      "chooseFolder": "Choisissez un dossier",
+      "purged": "Ces messages seront effacés 30 jours après l'import, comme tout ce que contient ce dossier.",
+      "start": "Importer",
+      "continue": "Continuer l'import",
+      "otherFile": "Choisir un autre fichier",
+      "running": "Import en cours",
+      "paused": "Import en pause",
+      "done_one": "{{count}} message traité",
+      "done_other": "{{count}} messages traités",
+      "waiting": {
+        "network": "Connexion perdue. L'import reprendra tout seul.",
+        "server": "Le serveur demande de patienter. L'import reprendra tout seul."
+      },
+      "keepOpen": "Gardez cet onglet ouvert et l'appareil allumé. Si l'import est interrompu, vous pourrez le continuer avec le même fichier.",
+      "pause": "Mettre en pause",
+      "unpause": "Reprendre",
+      "stop": "Arrêter",
+      "finished": "Import terminé",
+      "cancelled": "Import annulé",
+      "count": {
+        "imported_one": "{{count}} importé",
+        "imported_other": "{{count}} importés",
+        "existing_one": "{{count}} déjà là",
+        "existing_other": "{{count}} déjà là",
+        "refused_one": "{{count}} refusé",
+        "refused_other": "{{count}} refusés"
+      },
+      "existingHelp": "Un message « déjà là » n'est pas copié une deuxième fois. S'il vient d'un autre dossier de l'ancienne boîte, il reste seulement dans le premier.",
+      "tooLarge_one": "{{count}} message trop volumineux n'a pas été importé :",
+      "tooLarge_other": "{{count}} messages trop volumineux n'ont pas été importés. Les premiers :",
+      "noSubject": "(sans objet)",
+      "another": "Importer un autre fichier",
+      "past": "Imports précédents",
+      "state": {
+        "running": "Pas terminé",
+        "done": "Terminé",
+        "cancelling": "Annulation en cours",
+        "cancelled": "Annulé"
+      },
+      "kept_one": "{{count}} message gardé, car vous l'avez déplacé depuis.",
+      "kept_other": "{{count}} messages gardés, car vous les avez déplacés depuis.",
+      "finish": "Terminer",
+      "finishNamed": "Terminer l'import du {{date}}",
+      "cancel": "Annuler cet import",
+      "cancelNamed": "Annuler cet import, du {{date}}",
+      "cancelAgain": "Reprendre l'annulation",
+      "cancelTitle": "Annuler cet import ?",
+      "cancelText_one": "Le message importé sera retiré de NewGate.",
+      "cancelText_other": "Les {{count}} messages importés seront retirés de NewGate.",
+      "leaveTitle": "Quitter pendant l'import ?",
+      "leaveText": "L'import s'arrêtera. Vous pourrez le continuer plus tard avec le même fichier.",
+      "leave": "Quitter",
+      "noMessages": "Aucun message dans ce fichier. Choisissez un fichier .mbox ; un export de Google doit d'abord être décompressé.",
+      "unreadable": "Ce fichier n'est plus lisible. Vérifiez qu'il est toujours à sa place, puis choisissez-le de nouveau.",
+      "tooManyLabels": "Ce fichier contient plus de {{count}} libellés. Exportez vos messages en plusieurs fichiers.",
+      "folderGone": "Un dossier choisi n'existe plus. Choisissez-en un autre, puis continuez."
     }
   }
 }

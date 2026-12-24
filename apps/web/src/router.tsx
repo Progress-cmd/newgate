@@ -75,6 +75,11 @@ const routeTree = rootRoute.addChildren([
     path: '/mail/addresses',
     component: lazyRouteComponent(() => import('./apps/mail/pages.tsx'), 'AddressesPage'),
   }),
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/mail/import',
+    component: lazyRouteComponent(() => import('./apps/mail/pages.tsx'), 'ImportPage'),
+  }),
   contactsRoute.addChildren([
     createRoute({ getParentRoute: () => contactsRoute, path: '/' }),
     createRoute({ getParentRoute: () => contactsRoute, path: '/$contactId' }),

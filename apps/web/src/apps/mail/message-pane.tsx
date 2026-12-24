@@ -20,6 +20,7 @@ import { formatDate } from '../../lib/format.ts';
 import { isWriting } from '../../lib/is-typing.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
+import { folderTree } from './folders.ts';
 import { Attachments } from './attachments.tsx';
 import { useContentUrl } from './content-url.ts';
 import { type MailView, SEARCH } from './place.ts';
@@ -342,16 +343,19 @@ export function MessagePane({
               </MenuTrigger>
               <MenuContent align="start">
                 <MenuLabel>{t('mail.actions.moveTo')}</MenuLabel>
-                {boxes
-                  .filter((b) => b.role !== 'drafts' && filed(message, b, seenFrom, boxes) !== null)
-                  .map((b) => (
+                {folderTree(boxes, (b) => mailboxName(t, b))
+                  .filter(
+                    ({ box: b }) =>
+                      b.role !== 'drafts' && filed(message, b, seenFrom, boxes) !== null,
+                  )
+                  .map(({ box: b, path }) => (
                     <MenuItem
                       key={b.id}
                       onSelect={() => {
                         onMove(message, b);
                       }}
                     >
-                      {mailboxName(t, b)}
+                      {path.join(' / ')}
                     </MenuItem>
                   ))}
               </MenuContent>

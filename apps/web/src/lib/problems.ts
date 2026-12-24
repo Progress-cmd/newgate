@@ -63,6 +63,10 @@ const KNOWN = [
   'last-address',
   'redirect-code',
   'redirect-destination',
+  'import-open',
+  'import-closed',
+  'import-quota-reached',
+  'invalid-batch',
 ] as const;
 
 export function problemMessage(t: TFunction, error: unknown): string {
