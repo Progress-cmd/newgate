@@ -133,7 +133,8 @@
     "import-open": "Un import ou une annulation est déjà en cours. Attendez sa fin, ou reprenez-le.",
     "import-closed": "Cet import est terminé ou annulé. Relancez-en un avec le même fichier : ce qui est déjà là ne sera pas doublé.",
     "import-quota-reached": "La limite de votre offre pour les messages importés est atteinte. Les messages déjà importés restent en place.",
-    "invalid-batch": "Le serveur n'a pas pu lire ces messages. Rien n'est perdu : ceux déjà importés restent en place."
+    "invalid-batch": "Le serveur n'a pas pu lire ces messages. Rien n'est perdu : ceux déjà importés restent en place.",
+    "signature-too-long": "Cette signature est trop longue : 10 lignes et 5 000 caractères au plus."
   },
   "common": {
     "file": {
@@ -986,7 +987,7 @@
       "invalid": "Adresse incorrecte : {{list}}",
       "noRecipient": "Ajoutez au moins un destinataire.",
       "noAddress": "Votre compte n'a pas encore d'adresse mail. Contactez votre administrateur.",
-      "convertsHtml": "Ce brouillon a été mis en forme dans une autre application : l'enregistrer ici ne garde que le texte.",
+      "convertsHtml": "Ce brouillon a été mis en forme dans une autre application : l'enregistrer ici simplifie sa mise en forme.",
       "sent": "Message envoyé",
       "partlySent": "Message envoyé, sauf à ces destinataires :",
       "refused": {
@@ -1126,6 +1127,16 @@
         "bannerMore_other": "{{count}} autres redirections sont actives.",
         "manage": "Gérer",
         "later": "Plus tard"
+      },
+      "signature": {
+        "action": "Signature",
+        "named": "Signature de {{address}}",
+        "title": "Signature de {{address}}",
+        "help": "Ajoutée à vos nouveaux messages, réponses et transferts : vous pouvez la modifier avant d'envoyer. 10 lignes au plus. Vide, elle est retirée.",
+        "text": "Texte de la signature",
+        "save": "Enregistrer",
+        "saved": "Signature de {{address}} enregistrée",
+        "removed": "Signature de {{address}} retirée"
       }
     },
     "import": {
@@ -1219,6 +1230,23 @@
         "tooLarge_one": "{{count}} message trop volumineux n'a pas été importé :",
         "tooLarge_other": "{{count}} messages trop volumineux n'ont pas été importés. Les premiers :"
       }
+    },
+    "editor": {
+      "toolbar": "Mise en forme",
+      "bold": "Gras",
+      "italic": "Italique",
+      "underline": "Souligné",
+      "strike": "Barré",
+      "bulletList": "Liste à puces",
+      "orderedList": "Liste numérotée",
+      "quote": "Citation",
+      "link": "Lien",
+      "clear": "Retirer la mise en forme",
+      "linkAddress": "Adresse du lien",
+      "linkInvalid": "Cette adresse n'est pas celle d'un site ou d'une boîte mail.",
+      "linkApply": "Appliquer",
+      "linkRemove": "Retirer le lien",
+      "cancel": "Annuler"
     }
   }
 }

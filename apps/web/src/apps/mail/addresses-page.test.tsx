@@ -1,5 +1,5 @@
 // « Adresses et redirections » (D-105) : créer, retirer, rediriger, confirmer, arrêter.
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api.ts';
@@ -175,5 +175,55 @@ describe('redirects', () => {
     open('/mail', withShop('pending'));
     await screen.findByRole('list', { name: /^Messages/ });
     expect(screen.queryByText(/est redirigée/)).toBeNull();
+  });
+});
+
+describe('signature of an address', () => {
+  const field = (address: string) =>
+    screen.findByRole('textbox', { name: t.signature.text }).then((found) => {
+      expect(screen.getByRole('dialog', { name: `Signature de ${address}` })).toBeTruthy();
+      return found;
+    });
+
+  it('is written with its formatting, then shown again', async () => {
+    const { user, mail } = open(undefined, withShop());
+    await press(user, `Signature de ${SHOP}`);
+    const text = await field(SHOP);
+    expect(await axeViolations()).toEqual([]);
+    await press(user, fr.mail.editor.bold);
+    act(() => {
+      text.focus();
+    });
+    await user.keyboard('Les achats');
+    await waitFor(() => {
+      expect(text.textContent).toBe('Les achats');
+    });
+    await press(user, t.signature.save);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(mail.signatures.get(SHOP)).toBe('<div><strong>Les achats</strong></div>');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe(`Signature de ${SHOP}`);
+    await press(user, `Signature de ${SHOP}`);
+    expect((await field(SHOP)).querySelector('strong')?.textContent).toBe('Les achats');
+  });
+
+  it('stays open with its text when it is refused', async () => {
+    const lines = Array.from({ length: 11 }, (_, i) => `<div>L${String(i)}</div>`).join('');
+    const { user, mail } = open(undefined, ({ signatures }) => signatures.set(MINE, lines));
+    await press(user, `Signature de ${MINE}`);
+    await field(MINE);
+    await press(user, t.signature.save);
+    expect(await screen.findByText(fr.problems['signature-too-long'])).toBeTruthy();
+    expect((await field(MINE)).textContent).toContain('L10');
+    expect(mail.signatures.get(MINE)).toBe(lines);
+  });
+
+  it('is not offered for a retired address', async () => {
+    open(undefined, ({ addresses }) => {
+      addresses.items.push({ id: 'a2', address: SHOP, state: 'retired', redirect: null });
+    });
+    const retired = await row(SHOP);
+    expect(retired.queryByRole('button', { name: `Signature de ${SHOP}` })).toBeNull();
   });
 });

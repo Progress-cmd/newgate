@@ -2,12 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError, type MailDraft, type MailMessage, type SentResult } from '../../lib/api.ts';
 import { createDraftSaver } from './draft-saver.ts';
 
-const draft = (text: string, blobs: string[] = []): MailDraft => ({
+const draft = (html: string, blobs: string[] = []): MailDraft => ({
   to: [],
   cc: [],
   bcc: [],
   subject: '',
-  text,
+  html,
   attachments: blobs.map((blobId) => ({ blobId, name: 'a', type: 'text/plain', size: 1 })),
 });
 
@@ -40,7 +40,7 @@ describe('draft saver', () => {
     await Promise.all([saver.save(draft('a')), saver.save(draft('ab'))]);
     expect(await saver.save(draft('abc'))).toBe('d3');
     expect(api.createDraft).toHaveBeenCalledExactlyOnceWith({ ...draft('a'), inReplyTo: 'm1' });
-    expect(api.updateDraft.mock.calls.map(([id, d]) => [id, d.text])).toEqual([
+    expect(api.updateDraft.mock.calls.map(([id, d]) => [id, d.html])).toEqual([
       ['d1', 'ab'],
       ['d2', 'abc'],
     ]);

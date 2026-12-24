@@ -427,8 +427,21 @@ const preparedDraftSchema = z.object({
   attachments: z.array(mailAttachmentSchema),
   inReplyTo: z.string().optional(),
 });
-/** Contenu d'un brouillon, en texte brut (D-76). */
-export type MailDraft = z.infer<typeof preparedDraftSchema>;
+/** Réponse ou transfert prérempli, en texte brut. */
+export type PreparedDraft = z.infer<typeof preparedDraftSchema>;
+const savedDraftSchema = preparedDraftSchema.extend({
+  from: z.string().nullable(),
+  html: z.string().nullable(),
+  /** Écrit ailleurs avec une mise en forme plus riche. */
+  simplified: z.boolean(),
+});
+/** Brouillon à reprendre dans l'éditeur (D-107). */
+export type SavedDraft = z.infer<typeof savedDraftSchema>;
+/** Contenu d'un brouillon à enregistrer : core en tire lui-même le texte brut. */
+export type MailDraft = Omit<PreparedDraft, 'text'> & { html: string };
+const signatureSchema = z.object({ email: z.string(), html: z.string().nullable() });
+/** Signature d'une adresse ; null : aucune. */
+export type MailSignature = z.infer<typeof signatureSchema>;
 const sentSchema = z.object({
   refused: z.array(z.object({ email: z.string(), reason: z.enum(['unknown', 'limit']) })),
 });
@@ -625,11 +638,15 @@ export interface ApiClient {
   /** Met à la corbeille ; `permanent` détruit un message qui y est déjà. */
   deleteMessage: (messageId: string, opts?: { permanent: boolean }) => Promise<void>;
   listMailIdentities: () => Promise<MailIdentity[]>;
+  listSignatures: () => Promise<MailSignature[]>;
+  /** Un contenu vide retire la signature. */
+  saveSignature: (signature: { email: string; html: string }) => Promise<MailSignature>;
   prepareReply: (
     messageId: string,
     options: { all: boolean; timeZone: string },
-  ) => Promise<MailDraft>;
-  prepareForward: (messageId: string, options: { timeZone: string }) => Promise<MailDraft>;
+  ) => Promise<PreparedDraft>;
+  prepareForward: (messageId: string, options: { timeZone: string }) => Promise<PreparedDraft>;
+  getDraft: (draftId: string) => Promise<SavedDraft>;
   createDraft: (draft: MailDraft) => Promise<MailMessage>;
   /** Le brouillon enregistré reçoit un nouvel identifiant. */
   updateDraft: (draftId: string, draft: MailDraft) => Promise<MailMessage>;
@@ -985,6 +1002,10 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       ),
     listMailIdentities: async () =>
       (await get('/email/identities', z.object({ items: z.array(mailIdentitySchema) }))).items,
+    listSignatures: async () =>
+      (await get('/email/signatures', z.object({ items: z.array(signatureSchema) }))).items,
+    saveSignature: (body) =>
+      call({ method: 'PUT', path: '/email/signatures', body }, signatureSchema),
     prepareReply: (messageId, body) =>
       call(
         { method: 'POST', path: `/email/messages/${id(messageId)}/reply`, body },
@@ -995,6 +1016,7 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         { method: 'POST', path: `/email/messages/${id(messageId)}/forward`, body },
         preparedDraftSchema,
       ),
+    getDraft: (draftId) => get(`/email/drafts/${id(draftId)}`, savedDraftSchema),
     createDraft: (body) => call({ method: 'POST', path: '/email/drafts', body }, messageSchema),
     updateDraft: (draftId, body) =>
       call({ method: 'PUT', path: `/email/drafts/${id(draftId)}`, body }, messageSchema),
