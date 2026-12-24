@@ -1205,6 +1205,7 @@
       "twins_other": "{{count}} copies identical to other messages in the file were not kept.",
       "ignored": "These labels describe a Gmail state or category and do not become folders: {{labels}}.",
       "resumePlan": "An import is not finished. Messages already received keep their folder, even if you change the choices below. If this is not the same file, finish the previous import first, in the list further down.",
+      "purgedOnly": "A message from the trash or junk is counted only there, even if it also has another label.",
       "nothingChosen": "Select at least one label to import.",
       "aside": {
         "tooSlow_one": "{{count}} message could not get through on this connection. Try again later with the same file:",

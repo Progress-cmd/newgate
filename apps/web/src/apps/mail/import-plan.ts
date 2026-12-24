@@ -52,7 +52,7 @@ const roleOf = (label: string): Role | null =>
   null;
 
 const UNREAD = ['unread', 'non lu', 'non lus'];
-const FLAGGED = ['starred', 'suivi', 'suivis', 'messages suivis'];
+const FLAGGED = ['starred', 'favoris', 'suivi', 'suivis', 'messages suivis'];
 /** Libellés de Gmail qui disent un état ou une catégorie, pas un classement. */
 const STATES = [
   ...UNREAD,
@@ -64,6 +64,7 @@ const STATES = [
   'importants',
   'archived',
   'archives',
+  'messages archives',
 ];
 export const isState = (label: string) => {
   const name = plain(label);

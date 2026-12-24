@@ -18,7 +18,7 @@ Vérifié le 2026-12-24 dans les pages d'aide de Google et de Microsoft.
 | IMAP | Oui ; un message à plusieurs libellés apparaît dans plusieurs dossiers, donc plusieurs fois | Oui, à activer ; connexion moderne (OAuth2) obligatoire, pas de simple mot de passe |
 | Classement | Libellés : un message peut en avoir plusieurs | Dossiers : un message est dans un seul |
 
-À confirmer sur un vrai export : la langue des libellés système (« Boîte de réception » ou « Inbox »), la date de réception dans la ligne `From `, la découpe des grosses archives.
+Constaté sur un vrai export (2026-12-24) : les libellés système suivent la langue du compte (« Messages archivés », « Ouvert », « Favoris ») ; la ligne `From ` porte la date de réception ; un message de la corbeille garde ses autres libellés. Reste à voir : la découpe des grosses archives.
 
 ## Approches comparées
 
@@ -135,10 +135,11 @@ Fichiers : `apps/web/src/lib/mbox.ts`, `apps/web/src/apps/mail/import-page.tsx`,
 
 ## PR D : procédure Outlook et recette
 
-- [ ] `docs/ops/import-mail.md` : renvoi automatique depuis Gmail et Outlook.com ; Takeout pas à pas ; Outlook par Thunderbird, dossier par dossier, avec contrôle des comptes de messages.
+- [x] `docs/ops/import-mail.md` : renvoi automatique depuis Gmail et Outlook.com ; Takeout pas à pas ; Outlook par Thunderbird, dossier par dossier, avec contrôle des comptes de messages.
 - [ ] Avant l'import complet : place libre sur le serveur (environ 5 fois la taille de l'export, journaux compris), et sauvegarde récente.
-- [ ] Un message copié par Thunderbird en IMAP, sans passer par l'import, garde l'`Authentication-Results` de Gmail : ne croire que le nom de notre serveur, ou passer aussi par un `.mbox`.
-- [ ] Essai réel avec un petit libellé et un petit dossier, puis import complet par Francis.
+- [x] Un message copié par Thunderbird en IMAP, sans passer par l'import, garde l'`Authentication-Results` de Gmail : ne croire que le nom de notre serveur, ou passer aussi par un `.mbox`. Choisi : le `.mbox`, par « Dossiers locaux » (guide, partie 3).
+- [x] Essai réel avec un petit libellé de Gmail (135 messages, comptes exacts).
+- [ ] Essai réel avec un petit dossier d'Outlook, puis import complet par Francis.
 
 ## Ce qu'il faut de Francis
 

@@ -1205,6 +1205,7 @@
       "twins_other": "{{count}} copies identiques à d'autres messages du fichier n'ont pas été gardées.",
       "ignored": "Ces libellés décrivent un état ou une catégorie de Gmail et ne deviennent pas des dossiers : {{labels}}.",
       "resumePlan": "Un import n'est pas terminé. Les messages déjà reçus gardent leur dossier, même si vous changez les choix ci-dessous. Si ce fichier n'est pas le même, terminez d'abord l'import précédent, dans la liste plus bas.",
+      "purgedOnly": "Un message de la corbeille ou des indésirables n'est compté que là, même s'il porte aussi un autre libellé.",
       "nothingChosen": "Cochez au moins un libellé pour importer.",
       "aside": {
         "tooSlow_one": "{{count}} message n'a pas pu passer avec cette connexion. Réessayez plus tard avec le même fichier :",
