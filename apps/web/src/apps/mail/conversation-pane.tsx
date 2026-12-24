@@ -106,7 +106,7 @@ function ConversationLine({
             </bdi>
             {message.senderVerified === false && (
               <span className="shrink-0 text-danger" title={t('mail.conversation.unverified')}>
-                <Icon name="shield" size={16} />
+                <Icon name="info" size={16} />
                 <VisuallyHidden> {t('mail.conversation.unverified')} </VisuallyHidden>
               </span>
             )}

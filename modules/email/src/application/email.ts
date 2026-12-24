@@ -1129,14 +1129,13 @@ export function createEmailModule(deps: {
           : (succeeded(result('g')).list as JmapEmail[]);
       const byId = new Map(emails.map((email) => [email.id, email]));
       const shown = query.ids.slice(0, pageSize);
-      const exchanges =
-        collapsed
-          ? await conversations.of(
-              ctx,
-              shown.flatMap((id) => byId.get(id) ?? []),
-              { boxes, mailboxId },
-            )
-          : undefined;
+      const exchanges = collapsed
+        ? await conversations.of(
+            ctx,
+            shown.flatMap((id) => byId.get(id) ?? []),
+            { boxes, mailboxId },
+          )
+        : undefined;
       const items = shown.flatMap((id) => {
         const email = byId.get(id);
         if (email === undefined) return [];

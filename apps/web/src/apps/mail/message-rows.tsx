@@ -7,6 +7,9 @@ import { initials } from '../../shell/account-menu.tsx';
 import type { MailView } from './place.ts';
 import { groupOf } from './queries.ts';
 
+/** Prénom d'une personne « Prénom Nom », pour que tous ceux d'un échange tiennent ; sinon le nom entier. */
+const shortName = (name: string) => /^([^\s@]{3,}) [^\s@]+$/u.exec(name)?.[1] ?? name;
+
 /** Noms à montrer ; `me` : à la place des messages envoyés d'ici. */
 export const names = (list: readonly (MailAddress & { me?: boolean })[], me = '') =>
   list
@@ -76,7 +79,13 @@ export const MessageRow = memo(function MessageRow({
   const several = conversation !== undefined && conversation.count > 1;
   const count = several ? `${String(conversation.count)}${conversation.more ? '+' : ''}` : null;
   const people = several
-    ? names(conversation.people, t('mail.list.me'))
+    ? names(
+        conversation.people.map((p) => ({
+          ...p,
+          name: p.name === null ? null : shortName(p.name),
+        })),
+        t('mail.list.me'),
+      )
     : names(outgoing ? message.to : message.from);
   const who = several
     ? people

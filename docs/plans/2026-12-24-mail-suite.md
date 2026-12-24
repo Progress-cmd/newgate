@@ -60,14 +60,24 @@ Fichiers : `modules/email/src/{domain/views.ts,application/email.ts,http/routes.
     La mairie                Votre demande n° 12          hier
 ```
 
-- [ ] Liste : une ligne par échange du dossier, avec les personnes, le nombre de messages, la date du dernier. Non lue si un message l'est.
-- [ ] Ouverture : messages du plus ancien au plus récent, envois compris, sans la corbeille ni les indésirables. Le dernier et les non lus sont dépliés, les autres tiennent sur une ligne. 100 messages au plus, avec un lien vers les plus anciens.
-- [ ] Un message replié ne charge ni son contenu, ni son cadre isolé.
-- [ ] Archiver, déplacer, supprimer, marquer : sur les messages de l'échange **présents dans le dossier affiché**. Les envois ne bougent pas. Annulation comprise.
-- [ ] Un échange a changé entre l'affichage et l'action : seuls les messages montrés sont touchés, un message arrivé entre-temps reste.
-- [ ] La recherche et les filtres rendent des messages, pas des échanges.
-- [ ] Réglage « Regrouper les conversations », activé d'office, mémorisé dans le navigateur (D-101). Désactivé : liste d'aujourd'hui, à l'identique.
-- [ ] Mesure sur 20 000 messages avant fusion. Relecture, captures.
+- [x] Liste : une ligne par échange du dossier, avec les personnes, le nombre de messages, la date du dernier. Non lue si un message l'est.
+- [x] Ouverture : messages du plus ancien au plus récent, envois compris, sans la corbeille ni les indésirables. Le dernier et les non lus sont dépliés, les autres tiennent sur une ligne. 100 messages au plus, avec un lien vers les plus anciens.
+- [x] Un message replié ne charge ni son contenu, ni son cadre isolé.
+- [x] Archiver, déplacer, supprimer, marquer : sur les messages de l'échange **présents dans le dossier affiché**. Les envois ne bougent pas. Annulation comprise.
+- [x] Un échange a changé entre l'affichage et l'action : seuls les messages montrés sont touchés, un message arrivé entre-temps reste.
+- [x] La recherche et les filtres rendent des messages, pas des échanges.
+- [x] Réglage « Regrouper les conversations », activé d'office, mémorisé dans le navigateur (D-101). Désactivé : liste d'aujourd'hui, à l'identique.
+- [x] Mesure sur 20 000 messages avant fusion. Relecture, captures.
+
+Précisions prises en écrivant :
+
+- « Non lu » et « suivre » ne touchent que le dernier message de l'échange dans le dossier : le rouvrir ne redéplie pas tout, et le filtre « Suivis » rend une seule ligne. « Lu » et « ne plus suivre » les touchent tous.
+- Corbeille, Indésirables et Brouillons restent message par message : on y agit sur chacun, et un échange les écarte.
+- Cinq messages non lus dépliés d'office au plus, en plus du dernier ; les autres restent repliés et non lus.
+- Un message arrivé pendant la lecture s'ajoute replié.
+- Au-delà de 100 messages, la ligne ne connaît que les 100 derniers : une action laisse les plus anciens, qui reviennent en ligne.
+- « moi » se décide au dossier Envoyés, jamais au nom d'expéditeur, qui se falsifie.
+- Mesure sur 20 000 messages (5 000 échanges, poste de développement) : page de 50 lignes en 16 ms groupée contre 4 ms par message ; 42ᵉ page en 13 ms ; lecture d'un échange en 9 ms.
 
 ## PR C : réponse automatique d'absence
 

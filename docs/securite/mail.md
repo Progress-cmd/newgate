@@ -113,8 +113,8 @@ Adresses et redirections sont en place côté serveur, fermées tant que `mail.o
 | S | Texte simple et texte mis en forme différents, pour tromper un filtre ou un lecteur | Texte simple tiré du HTML par `core`, jamais reçu | `compose-html.test.ts` |
 | S | Lien dont le texte montre une autre adresse | L'expéditeur est l'utilisateur ; l'éditeur montre la vraie adresse du lien avant l'envoi | `rich-text.test.tsx` |
 | I | Signature d'une autre personne lue ou changée | RLS et utilisateur du jeton : 404 | `isolation.int.test.ts`, `signatures.int.test.ts` |
-| D | Conversation géante, ou fabriquée par `References` pour glisser un message dans un échange | 100 messages au plus, contenu chargé au dépliage ; chaque message garde son expéditeur et son avertissement d'authentification | Échange de 500 messages ; faux message dans un échange |
-| T | Action sur une conversation qui emporte un message jamais vu | L'action porte la liste des messages affichés | `email.int.test.ts` |
+| D | Conversation géante, ou fabriquée par `References` pour glisser un message dans un échange | 100 messages au plus, contenu chargé au dépliage ; chaque message garde son expéditeur et son avertissement d'authentification | `conversations.int.test.ts` : échange de 500 messages, faux message dans un échange, faux « moi » |
+| T | Action sur une conversation qui emporte un message jamais vu | L'action porte la liste des messages affichés | `conversations.int.test.ts`, `conversations.test.tsx` |
 | I | La réponse d'absence dit à un inconnu que l'adresse existe et que la personne est partie | Choix de la personne, dit à l'écran ; jamais aux indésirables ; texte sans citation du message reçu | Fait 52 |
 | D | Expéditeur usurpé : la réponse part chez une victime ; ou réponses en boucle | Pas de réponse à chaque message, enveloppe vide, `Auto-Submitted` ; débit par compte | Fait 52 ; durée et débit à établir |
 | E | Mot de passe d'application volé qui active une absence ou un script | Aucun droit JMAP ni Sieve pour ces mots de passe (D-75) | Essai de contrat |

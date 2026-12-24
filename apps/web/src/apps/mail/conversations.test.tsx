@@ -22,8 +22,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const LEA = { name: 'Léa', email: 'lea@autre.test' };
-const PAUL = { name: 'Paul', email: 'paul@autre.test' };
+const LEA = { name: 'Léa Durand', email: 'lea@autre.test' };
+const PAUL = { name: 'Paul Martin', email: 'paul@autre.test' };
 const ME = { name: 'Alice Acme', email: 'alice@newgate.localhost' };
 const day = (n: number) => `2026-11-${String(n).padStart(2, '0')}T10:00:00Z`;
 
@@ -68,6 +68,24 @@ describe('mail: one row per exchange', () => {
     // Un message seul se présente comme avant.
     expect((await row(/Sujet m1/)).textContent).toMatch(/^Bob Globex/);
     expect(await axeViolations()).toEqual([]);
+  });
+
+  it('shortens the names of people only, never an address nor a name that looks like one', async () => {
+    const mail = fakeMail(0);
+    const from = (name: string | null, email = 'x@autre.test') => [{ name, email }];
+    const all = [
+      from('La mairie', 'mairie@autre.test'),
+      from('Service des eaux', 'eaux@autre.test'),
+      from(null, 'seul@autre.test'),
+      from('chef@acme.test Paul', 'faux@autre.test'),
+    ];
+    all.forEach((who, i) => {
+      mail.add({ id: `n${String(i)}`, thread: 'n', from: who, receivedAt: day(i + 1) });
+    });
+    open('/mail', mail);
+    expect((await row(/Sujet n3/)).textContent).toContain(
+      'La mairie, Service des eaux, seul@autre.test, chef@acme.test Paul <faux@autre.test>',
+    );
   });
 
   it('goes back to one row per message with the setting, kept in the browser', async () => {
