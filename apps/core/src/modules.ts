@@ -241,7 +241,11 @@ export function composeModules(
       ...webmail,
       config: email,
       imports: createEmailImports({ db, mail: api }),
-      signatures: createEmailSignatures({ db, mail: api, compose: webmail.compose }),
+      signatures: createEmailSignatures({
+        db,
+        mail: api,
+        compose: (html) => webmail.compose(html),
+      }),
     };
   }
   return modules;

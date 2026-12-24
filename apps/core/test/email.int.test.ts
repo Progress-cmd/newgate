@@ -144,8 +144,10 @@ describe('email routes', () => {
       200,
       { email: 'alice@un.test', html: '<div>Zèbre <strong>signé</strong></div>' },
     ]);
-    expect((await g.call(bob, 'GET', '/email/signatures')).json).toMatchObject({
-      items: expect.not.arrayContaining([expect.objectContaining({ email: 'alice@un.test' })]),
+    expect((await g.call(bob, 'GET', '/email/signatures')).json).not.toMatchObject({
+      items: expect.arrayContaining([
+        expect.objectContaining({ email: 'alice@un.test' }),
+      ]) as unknown,
     });
     const kept = await g.call(alice, 'POST', '/email/drafts', { json: { html: '<b>Zèbre</b>' } });
     const again = await g.call(alice, 'GET', `/email/drafts/${kept.json.id as string}`);

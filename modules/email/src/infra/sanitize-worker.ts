@@ -380,7 +380,7 @@ function compose({ compose: html }: ComposeRequest): ComposedBody | null {
       ALLOW_ARIA_ATTR: false,
       RETURN_DOM: true,
     }) as unknown as HTMLElement;
-    let simplified = purify.removed.some((entry) =>
+    const simplified = purify.removed.some((entry) =>
       'element' in entry
         ? !SILENT_TAGS.has(entry.element.nodeName.toLowerCase())
         : VISIBLE_ATTRIBUTES.has(entry.attribute?.name.toLowerCase() ?? ''),

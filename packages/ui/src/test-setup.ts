@@ -39,3 +39,11 @@ if (typeof HTMLDialogElement !== 'undefined' && !('showModal' in HTMLDialogEleme
     },
   });
 }
+
+// jsdom ne sait pas où est une sélection de texte : l'éditeur le lit pour la garder à l'écran.
+if (typeof Range !== 'undefined' && !('getClientRects' in Range.prototype)) {
+  Object.assign(Range.prototype, {
+    getClientRects: () => [],
+    getBoundingClientRect: () => new DOMRect(),
+  });
+}

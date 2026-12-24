@@ -900,7 +900,8 @@
       "answered": "Answered",
       "results": "Search results",
       "dragged_one": "{{count}} message",
-      "dragged_other": "{{count}} messages"
+      "dragged_other": "{{count}} messages",
+      "purged": "Messages in this folder are deleted for good after 30 days."
     },
     "message": {
       "back": "Back to “{{name}}”",

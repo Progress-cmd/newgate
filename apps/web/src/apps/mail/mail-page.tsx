@@ -529,6 +529,9 @@ export function MailPage({ user }: { user: AuthUser }) {
             </div>
           </div>
           {place.search && <p className="text-sm text-muted">{t('mail.search.scope')}</p>}
+          {(role === 'trash' || role === 'junk') && (
+            <p className="text-sm text-muted">{t('mail.list.purged')}</p>
+          )}
           <Notice key={`notice ${folder}`} />
           {page.alerts}
           <div role="group" aria-label={t('mail.filter.label')} className="flex flex-wrap gap-2">

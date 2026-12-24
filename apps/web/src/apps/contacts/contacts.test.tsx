@@ -81,6 +81,7 @@ function fakeContacts(books = [{ id: 'ab1', name: 'Contacts', isDefault: true }]
       );
       return Promise.resolve();
     }),
+    listSignatures: () => Promise.resolve([]),
     listMailIdentities: vi.fn(() =>
       Promise.resolve([{ id: 'i1', name: 'Alice', email: 'alice@example.org' }]),
     ),

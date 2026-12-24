@@ -110,7 +110,7 @@ Messages fabriqués, texte aléatoire, Stalwart et Postgres dans des conteneurs 
 - Le texte aléatoire gonfle l'index de recherche et se compresse mal : un vrai courrier devrait faire mieux.
 - **Envois bornés** : par défaut, 1 000 fichiers ou 50 Mo par heure et par compte (`Jmap.maxUploadCount`, `uploadQuota`, `uploadTtl`), puis 429. Importer 2 Go prendrait 40 heures : le plan les relève (1 000 000 fichiers, 6 Gio), et `core` pose les siennes par personne et par heure : 5 Gio pour l'import, 500 Mio pour les pièces jointes. Seul `core` atteint JMAP.
 - Autres bornes : 250 dossiers par compte, 100 par message, 10 niveaux (`Email.maxMailboxes`, `maxMailboxesPerEmail`, `maxMailboxDepth`). Un onzième niveau est refusé en `invalidProperties`, sans type propre : `core` compte lui-même.
-- **Corbeille et Indésirables** : Stalwart efface de lui-même ce qui y est depuis 30 jours (`DataRetention.expungeTrashAfter`, valeur d'origine), même un message rangé aussi ailleurs (fait 49). L'appli ne le dit pas.
+- **Corbeille et Indésirables** : Stalwart efface de lui-même ce qui y est depuis 30 jours (`DataRetention.expungeTrashAfter`, valeur d'origine), même un message rangé aussi ailleurs (fait 49). L'appli le dit en tête de ces deux dossiers.
 
 ## Autres constats (2.2, mail)
 

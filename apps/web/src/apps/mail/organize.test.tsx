@@ -47,6 +47,19 @@ const folders = () => within(screen.getByRole('navigation', { name: t.folders })
 const where = (mail: ReturnType<typeof fakeMail>, ...ids: string[]) =>
   ids.map((id) => mail.messages.get(id)?.mailboxIds.join('+'));
 
+describe('mail: folders that empty themselves', () => {
+  it('says so in the trash and the junk, nowhere else', async () => {
+    const { user } = open('/mail');
+    await title('Boîte de réception');
+    expect(screen.queryByText(t.list.purged)).toBeNull();
+    for (const name of [t.roles.trash, t.roles.junk]) {
+      await user.click(folders().getByRole('link', { name }));
+      await title(name);
+      expect(screen.getByText(t.list.purged)).toBeTruthy();
+    }
+  });
+});
+
 describe('mail: two panes', () => {
   it('keeps the list and its selection beside the opened message, and marks its row', async () => {
     const { user } = open();
