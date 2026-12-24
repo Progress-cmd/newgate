@@ -1,0 +1,41 @@
+# Mot de passe dans le fichier lui-même
+
+**Demande de Francis, 2026-12-24.** Décision : D-115. Suite de `docs/plans/2026-12-24-zip-sur-place.md`, dont elle reprend les travaux en arrière-plan.
+
+## Ce que fait l'appli
+
+- **Protéger** un PDF, un docx, un xlsx ou un pptx : « Dans le fichier » ou « Dans un ZIP ». Tout autre type, une sélection ou un fichier de plus de 25 Mio : ZIP seulement, et l'écran dit pourquoi.
+- **Retirer le mot de passe** : sur un fichier reconnu comme protégé. Un mauvais mot de passe est redemandé.
+- Le résultat est toujours un nouveau fichier à côté, jamais un remplacement : les versions garderaient sinon le contenu en clair sous un fichier dit protégé.
+
+## Mesures (2026-12-25, processus Node seul)
+
+| Taille | Office : durée, mémoire | PDF : durée, mémoire |
+| ------ | ----------------------- | -------------------- |
+| 1 Mo   | 0,7 s, 85 Mio           | 0,2 s, 105 Mio       |
+| 25 Mo  | 0,9 s, 206 Mio          | 2,2 s, 277 Mio       |
+| 100 Mo | 1,5 s, 588 Mio          | 8 s, 505 Mio         |
+
+`core` a 512 Mio en service : d'où 25 Mio, et un seul à la fois.
+
+## Sécurité
+
+| Menace                                                                 | Règle                                                                                                                         |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Fichier fait pour planter ou bloquer la bibliothèque                   | Fil séparé, sans variable d'environnement, mémoire bornée, 2 minutes au plus ; il ne reçoit que les octets et le mot de passe |
+| Petit fichier au contenu énorme                                        | Taille bornée à l'entrée et à la sortie ; tas du fil borné                                                                    |
+| Nombre de tours de dérivation démesuré dans un document Office hostile | Le fil est arrêté au bout de 2 minutes ; le reste de `core` continue                                                          |
+| Faire passer un virus par un fichier protégé                           | « Retirer » crée un contenu neuf, `pending`, analysé. « Protéger » exige un contenu sain                                      |
+| Fuite du mot de passe                                                  | Comme D-114 : corps de requête et mémoire seulement                                                                           |
+| Croire protégé ce qui ne l'est pas                                     | Le résultat est relu avant d'être rangé : il doit refuser de s'ouvrir sans mot de passe, et s'ouvrir avec                     |
+| Agir chez autrui                                                       | Règles des travaux ZIP : 404, droits revérifiés sous le verrou                                                                |
+
+## Étapes
+
+| #   | Étape                                            | Preuve                                                                                          | État |
+| --- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------- | ---- |
+| 1   | Chiffrer et déchiffrer dans un fil séparé        | Aller-retour ; `pdfinfo` et LibreOffice ouvrent le résultat ; fichiers abîmés, signés, hostiles |      |
+| 2   | Reconnaître un fichier protégé pendant l'analyse | Vrai clamd, migration `0012`                                                                    |      |
+| 3   | Travaux `protect` et `unprotect`, routes         | Droits, quota, antivirus, corbeille                                                             |      |
+| 4   | Interface                                        | Captures validées par Francis                                                                   |      |
+| 5   | Relecture indépendante, grille de compatibilité  | `docs/compat/archives.md`                                                                       |      |
