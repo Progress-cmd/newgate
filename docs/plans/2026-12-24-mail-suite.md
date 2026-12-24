@@ -115,7 +115,7 @@ Fichiers : `modules/email/src/{domain/invitation.ts,application/invitations.ts,h
 - [x] Aucune de mes adresses n'est invitée (message transféré) : ajout possible, sans réponse.
 - [x] Corpus : invitations Google Agenda, Outlook, Apple, sans donnée personnelle.
 - [ ] Essai réel de Francis avec Google Agenda et Outlook (`docs/compat/agenda-contacts.md`).
-- [ ] Relecture, captures.
+- [x] Relecture, captures (accord de Francis le 2026-12-24).
 
 **Laissé de côté** : inviter des gens depuis l'Agenda. Cela demande sa propre décision, car modifier un événement enverrait alors du courrier.
 
