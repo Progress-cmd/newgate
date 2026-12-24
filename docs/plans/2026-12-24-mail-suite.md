@@ -91,7 +91,7 @@ Fichiers : `infra/stalwart/plan.ndjson.tmpl`, `packages/testing/src/stalwart-mai
 - [x] Bandeau dans Mail tant qu'elle est active, avec « Arrêter ».
 - [x] Un compte suspendu ne répond plus. Établi (fait 56) : la réponse ne compte pas dans le plafond d'envoi, et seul un débit par domaine destinataire est possible. Une même personne reçoit une nouvelle réponse après 30 jours.
 - [x] Avec une redirection active : les deux fonctionnent ensemble, testé.
-- [ ] Relecture, captures. Mise en service : le plan de Stalwart change, donc un déploiement avec `deploy.sh`.
+- [x] Relecture, captures. Mise en service : le plan de Stalwart change, donc un déploiement avec `deploy.sh`.
 
 ## PR D : invitations reçues
 
