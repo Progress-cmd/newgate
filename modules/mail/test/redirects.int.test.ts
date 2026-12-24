@@ -92,7 +92,8 @@ async function codeFor(to: Person, from: string): Promise<string> {
       const found = (await mailOf(to.ctx)).findLast(
         ({ subject, text }) => subject.startsWith('NewGate') && text.includes(from),
       );
-      code = /\b\d{8}\b/.exec(found?.text ?? '')?.[0];
+      // Après « : » : l'adresse d'essai, tirée au hasard, peut elle aussi compter huit chiffres.
+      code = / : (\d{8})\b/.exec(found?.text ?? '')?.[1];
       return code;
     }, WAIT)
     .toBeDefined();
@@ -237,7 +238,7 @@ describe('demander et confirmer', () => {
         WAIT,
       )
       .toBe(2);
-    const codes = (await mailOf(bob.ctx)).map(({ text }) => /\b\d{8}\b/.exec(text)?.[0] ?? '');
+    const codes = (await mailOf(bob.ctx)).map(({ text }) => / : (\d{8})\b/.exec(text)?.[1] ?? '');
     const latest = codes.find((code) => code !== old) ?? '';
     await sql("update mail.redirects set code_expires_at = now() - interval '1 s' where id = $1", [
       second.id,
