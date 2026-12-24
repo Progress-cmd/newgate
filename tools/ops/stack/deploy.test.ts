@@ -198,6 +198,8 @@ const ADMIN_ENV = [
   'NEWGATE_DATABASE_URL_DRIVE=postgres://ng_drive:x@newgate-postgres:5432/newgate',
   'NEWGATE_RELAY_DATABASE_URL_DRIVE=postgres://ngr_drive:x@newgate-postgres:5432/newgate',
   'NEWGATE_PG_WORKER_PASSWORD_DRIVE=x',
+  'NEWGATE_PG_PASSWORD_EMAIL=x',
+  'NEWGATE_PG_RELAY_PASSWORD_EMAIL=x',
   '',
 ].join('\n');
 const WORKER_ENV =
@@ -686,6 +688,10 @@ describe('deploy.sh antivirus (D-88, D-93)', () => {
       [
         { adminEnv: ADMIN_ENV.replace(/NEWGATE_RELAY_DATABASE_URL_DRIVE=.*\n/, '') },
         'NEWGATE_RELAY_DATABASE_URL_DRIVE',
+      ],
+      [
+        { adminEnv: ADMIN_ENV.replace(/NEWGATE_PG_PASSWORD_EMAIL=x\n/, '') },
+        'NEWGATE_PG_PASSWORD_EMAIL',
       ],
       [{ workerEnv: '' }, 'NEWGATE_WORKER_DATABASE_URL_DRIVE'],
       [{ workerEnv: 'NEWGATE_WORKER_DATABASE_URL_DRIVE=\n' }, 'NEWGATE_WORKER_DATABASE_URL_DRIVE'],

@@ -2,45 +2,18 @@
 // identifiant d'un autre compte donne 404, comme un identifiant inconnu.
 import { Readable } from 'node:stream';
 import type {} from '@fastify/swagger'; // champs OpenAPI des schémas de route (tags, summary…)
-import { type IdentityApi, resolveAccount } from '@newgate/module-identity';
-import {
-  AccountConflictError,
-  AccountDisabledError,
-  MailNotAvailableError,
-  NotFoundError,
-  StalwartResponseTooLargeError,
-  StalwartUnavailableError,
-} from '@newgate/module-mail';
+import type { IdentityApi } from '@newgate/module-identity';
 import type { TenancyApi } from '@newgate/module-tenancy';
-import { parseTenantId } from '@newgate/platform';
-import {
-  type AnyFastifyInstance,
-  ProblemError,
-  requireAuth,
-  userRateLimit,
-} from '@newgate/platform/http';
-import type { FastifyRequest } from 'fastify';
+import { type AnyFastifyInstance, ProblemError, userRateLimit } from '@newgate/platform/http';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
-import { z, ZodError } from 'zod';
-import type { EmailApi, EmailContext } from '../application/email.ts';
+import { z } from 'zod';
+import type { EmailApi } from '../application/email.ts';
+import type { ImportsApi } from '../application/imports.ts';
 import { draftInput, messageId as id } from '../domain/compose.ts';
-import {
-  BusyError,
-  DraftBusyError,
-  ForbiddenSenderError,
-  InvalidCursorError,
-  MailboxLimitError,
-  MailboxNameTakenError,
-  MailboxNotEmptiableError,
-  MailboxNotEmptyError,
-  MailboxProtectedError,
-  MessageTooLargeError,
-  NoRecipientError,
-  NotDraftError,
-  RecipientsRefusedError,
-  SendLimitReachedError,
-} from '../domain/errors.ts';
-import { type Locale, MAILBOX_ROLES, MESSAGE_FILTERS } from '../domain/views.ts';
+import { MessageTooLargeError } from '../domain/errors.ts';
+import { MAILBOX_ROLES, MESSAGE_FILTERS } from '../domain/views.ts';
+import { emailRunner } from './context.ts';
+import { registerImportRoutes } from './import-routes.ts';
 
 /** Écritures par utilisateur et par minute (D-51, contraintes globales du plan 2.2). */
 export const EMAIL_WRITES_PER_MINUTE = 300;
@@ -48,43 +21,6 @@ export const EMAIL_WRITES_PER_MINUTE = 300;
 export const EMAIL_SEARCHES_PER_MINUTE = 120;
 /** Corps JSON d'un brouillon : texte d'un million de caractères au plus, échappé. */
 const DRAFT_BODY_LIMIT = 4 * 2 ** 20;
-
-const PROBLEMS: readonly (readonly [new (...args: never[]) => Error, number, string, string])[] = [
-  [NotFoundError, 404, 'not-found', 'Ressource introuvable'],
-  [InvalidCursorError, 400, 'invalid-cursor', 'Curseur invalide'],
-  [ForbiddenSenderError, 403, 'forbidden-sender', 'Adresse d’expédition refusée'],
-  [SendLimitReachedError, 429, 'send-limit-reached', 'Plafond d’envoi du jour atteint'],
-  [MessageTooLargeError, 413, 'message-too-large', 'Message trop volumineux'],
-  [BusyError, 429, 'rate-limited', 'Trop de messages demandés à la fois'],
-  [NoRecipientError, 422, 'no-recipient', 'Aucun destinataire'],
-  [RecipientsRefusedError, 422, 'recipients-refused', 'Aucun destinataire accepté'],
-  [MailboxNotEmptiableError, 409, 'mailbox-not-emptiable', 'Ce dossier ne se vide pas'],
-  [MailboxProtectedError, 409, 'mailbox-protected', 'Dossier standard'],
-  [MailboxNameTakenError, 409, 'mailbox-name-taken', 'Un dossier porte déjà ce nom'],
-  [MailboxLimitError, 409, 'mailbox-limit-reached', 'Nombre maximal de dossiers atteint'],
-  [MailboxNotEmptyError, 409, 'mailbox-not-empty', 'Ce dossier n’est pas vide'],
-  [NotDraftError, 409, 'draft-already-sent', 'Ce message n’est plus un brouillon'],
-  [DraftBusyError, 409, 'draft-busy', 'Brouillon déjà en cours d’enregistrement ou d’envoi'],
-  [MailNotAvailableError, 409, 'mail-not-available', 'Aucune adresse mail pour ce compte'],
-  [AccountDisabledError, 403, 'account-disabled', 'Mail désactivé pour ce compte'],
-  [AccountConflictError, 403, 'account-disabled', 'Mail désactivé pour ce compte'],
-  [ZodError, 400, 'bad-request', 'Requête invalide'],
-];
-
-function toProblem(error: unknown): unknown {
-  if (error instanceof StalwartUnavailableError || error instanceof StalwartResponseTooLargeError) {
-    return new ProblemError({
-      status: 503,
-      slug: 'unavailable',
-      title: 'Service momentanément indisponible',
-      headers: { 'retry-after': '5' },
-    });
-  }
-  const found = PROBLEMS.find(([type]) => error instanceof type);
-  if (found === undefined) return error;
-  const [, status, slug, title] = found;
-  return new ProblemError({ status, slug, title });
-}
 
 const address = z.object({ name: z.string().nullable(), email: z.string() });
 const attachment = z.object({
@@ -181,16 +117,11 @@ const timeZone = z
   })
   .default('UTC');
 
-/** Première langue de l'interface citée par `Accept-Language`, sinon le français. */
-function localeOf(request: FastifyRequest): Locale {
-  const header = request.headers['accept-language'] ?? '';
-  return /(?:^|,)\s*(fr|en)\b/i.exec(header)?.[1]?.toLowerCase() === 'en' ? 'en' : 'fr';
-}
-
 export function registerEmailRoutes(
   app: AnyFastifyInstance,
   deps: {
     email: EmailApi;
+    imports: ImportsApi;
     identity: Pick<IdentityApi, 'ensureUser'>;
     tenancy: Pick<TenancyApi, 'getTenant' | 'getEntitlements'>;
   },
@@ -204,27 +135,8 @@ export function registerEmailRoutes(
     perMinute: EMAIL_SEARCHES_PER_MINUTE,
   });
 
-  async function who(request: FastifyRequest): Promise<EmailContext> {
-    const tenantId = parseTenantId(requireAuth(request).tenantId);
-    const { user } = await resolveAccount(request, deps);
-    const { mailMaxMessageMb } = await deps.tenancy.getEntitlements(tenantId);
-    return {
-      tenantId,
-      userId: user.userId,
-      displayName: user.displayName,
-      locale: localeOf(request),
-      maxMessageBytes: mailMaxMessageMb * 2 ** 20,
-    };
-  }
-
-  async function run<R>(request: FastifyRequest, fn: (ctx: EmailContext) => Promise<R>) {
-    const ctx = await who(request);
-    try {
-      return await fn(ctx);
-    } catch (error) {
-      throw toProblem(error);
-    }
-  }
+  const run = emailRunner(deps);
+  registerImportRoutes(app, { imports: deps.imports, run });
 
   api.get(
     '/email/mailboxes',
@@ -247,14 +159,23 @@ export function registerEmailRoutes(
         tags,
         operationId: 'createMailbox',
         summary: 'Créer un dossier',
-        body: z.object({ name: mailboxName }).strict(),
+        body: z
+          .object({
+            name: mailboxName,
+            parentId: id.optional().describe('Dossier qui le contient'),
+          })
+          .strict(),
         response: { 201: mailbox },
       },
     },
     async (request, reply) =>
       reply
         .status(201)
-        .send(await run(request, (ctx) => email.createMailbox(ctx, request.body.name))),
+        .send(
+          await run(request, (ctx) =>
+            email.createMailbox(ctx, request.body.name, request.body.parentId),
+          ),
+        ),
   );
 
   api.patch(
@@ -561,10 +482,14 @@ export function registerEmailRoutes(
           });
         }
         const uploaded = await run(request, (ctx) => {
-          if (Number(request.headers['content-length'] ?? 0) > ctx.maxMessageBytes) {
-            throw new MessageTooLargeError();
-          }
-          return email.uploadAttachment(ctx, Readable.toWeb(body) as ReadableStream<Uint8Array>);
+          // Sans taille annoncée, le plus gros message possible est compté.
+          const size = Number(request.headers['content-length'] ?? ctx.maxMessageBytes);
+          if (size > ctx.maxMessageBytes) throw new MessageTooLargeError();
+          return email.uploadAttachment(
+            ctx,
+            Readable.toWeb(body) as ReadableStream<Uint8Array>,
+            size,
+          );
         });
         return reply.status(201).send(uploaded);
       },

@@ -9,7 +9,7 @@ import {
   type MailApi,
   type MailContext,
 } from '@newgate/module-mail';
-import { newId, parseTenantId, type TenantId } from '@newgate/platform';
+import { type ModuleDatabase, newId, parseTenantId, type TenantId } from '@newgate/platform';
 import { startModuleTestDatabase, type ModuleTestDatabase } from '@newgate/platform/testing';
 import {
   createTestIssuer,
@@ -18,11 +18,14 @@ import {
   type StalwartMailPorts,
   type StalwartTestServer,
 } from '@newgate/testing';
+import { EMAIL_MIGRATIONS_DIR } from '../src/index.ts';
 import { exportJWK, generateKeyPair } from 'jose';
 
 export interface EmailFixture {
   stalwart: StalwartTestServer & StalwartMailPorts;
   mail: MailApi;
+  /** Base du module email (imports). */
+  db: ModuleDatabase;
   user(tenantId?: TenantId): MailContext;
   /** Ouvre les comptes et leur donne ces adresses (`un.test`). */
   addresses(entries: readonly (readonly [MailContext, readonly string[]])[]): Promise<void>;
@@ -59,7 +62,10 @@ export async function startEmailFixture(): Promise<EmailFixture> {
   const [mdb, stalwart]: [ModuleTestDatabase, StalwartTestServer & StalwartMailPorts] =
     await Promise.all([
       startModuleTestDatabase({
-        modules: [{ module: 'mail', migrationsDir: MAIL_MIGRATIONS_DIR }],
+        modules: [
+          { module: 'mail', migrationsDir: MAIL_MIGRATIONS_DIR },
+          { module: 'email', migrationsDir: EMAIL_MIGRATIONS_DIR },
+        ],
       }),
       startStalwartTestServer({
         issuer,
@@ -84,6 +90,7 @@ export async function startEmailFixture(): Promise<EmailFixture> {
   return {
     stalwart,
     mail,
+    db: mdb.open('email'),
     user: (tenantId) => ({ tenantId: tenantId ?? parseTenantId(newId()), userId: newId() }),
     async addresses(entries) {
       for (const [ctx] of entries) await mail.ensureAccount(ctx);

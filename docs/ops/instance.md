@@ -358,6 +358,8 @@ Sans mail, on peut aussi couper les seuls aperçus sans changer de version : ret
 
 README de la stack : nouveau rendu pour le nouveau commit, sauvegarde juste avant, `sudo ./deploy.sh`. Les migrations ne reviennent pas en arrière : après une migration, le retour arrière passe par la restauration.
 
+**Première mise à jour avec l'import d'anciennes boîtes** (D-106) : le module `email` reçoit ses premières tables, donc ses mots de passe de base. Lancer `sudo ./secrets.sh` avant `sudo ./deploy.sh` : il ajoute ce qui manque sans changer le reste. Sans lui, `deploy.sh` s'arrête avant de toucher à quoi que ce soit et nomme les clés absentes.
+
 **Première mise à jour avec les étiquettes `newgate.config-sha256`** (arrivées avec la visionneuse) : `deploy.sh` recrée une fois `clamd`, `freshclam` et Stalwart, et avec le mail `unbound` et **Postgres** (coupure de quelques dizaines de secondes de toute l'application).
 
 **Première mise à jour après la phase 2.3** : les journaux Docker de chaque service sont désormais bornés (`json-file`, 3 fichiers de 10 Mo). Ce changement touche tous les services : le premier `deploy.sh` après cette version **recrée tous les conteneurs**, Postgres, Keycloak et Stalwart compris, et non les seuls dont l'image change. Coupure de quelques minutes à prévoir, documents fermés avant (section 7) ; les anciens journaux des conteneurs disparaissent avec eux.

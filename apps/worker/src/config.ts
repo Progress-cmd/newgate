@@ -19,10 +19,11 @@ export const WORKER_MODULE_NAMES: readonly string[] = [
   'authz',
   'drive',
   'mail',
+  'email',
 ];
 
 /** Modules sans table ni outbox (D-58) : admis dans NEWGATE_MODULES, que core et le worker partagent, puis ignorés. */
-export const MODULES_WITHOUT_OUTBOX: readonly string[] = ['calendar', 'contacts', 'email'];
+export const MODULES_WITHOUT_OUTBOX: readonly string[] = ['calendar', 'contacts'];
 
 /**
  * L'analyse des contenus est exigée au démarrage quand `drive` est activé (D-88, D-89) : toute stack rendue donne

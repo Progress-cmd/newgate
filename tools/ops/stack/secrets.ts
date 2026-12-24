@@ -3,9 +3,14 @@
 // ce module ne décrit que les fichiers et leurs clés, et rend le script qui tire les valeurs.
 import type { Instance } from '../instance.ts';
 
-export const MODULES = ['tenancy', 'identity', 'authz', 'drive', 'mail'] as const;
+export const MODULES = ['tenancy', 'identity', 'authz', 'drive', 'mail', 'email'] as const;
 /** Modules qui ont un rôle d'analyse `ngw_<module>` (D-89) : le drive seul. */
 export const SCAN_MODULES = ['drive'] as const;
+/**
+ * Modules qui ont reçu leur base après la première mise en service (D-106) : secrets.sh donne leurs deux rôles
+ * aux instances déjà en service.
+ */
+const LATER_MODULES = ['email'] as const;
 const upper = (m: string) => m.toUpperCase();
 const S3 = ['NEWGATE_S3_ACCESS_KEY_ID', 'NEWGATE_S3_SECRET_ACCESS_KEY'];
 
@@ -98,6 +103,7 @@ function completeExisting(office: boolean): string {
 complete() (
   ADMIN="$DIR/newgate-admin.env"
   WORKER="$DIR/newgate-worker.env"
+  CORE="$DIR/newgate-core.env"
 ${
   office
     ? `  KEY="$DIR/${OFFICE_PROOF_KEY_FILE}"
@@ -108,7 +114,7 @@ ${
 `
     : ''
 }  TMP=$(mktemp -d "$DIR/.newgate-complete.XXXXXX")
-  trap 'rm -f "$TMP/admin.env" "$TMP/extra.env" "$TMP/worker.env" "$TMP/key.pem"; rmdir "$TMP"' EXIT
+  trap 'rm -f "$TMP/admin.env" "$TMP/extra.env" "$TMP/worker.env" "$TMP/more.env" "$TMP/key.pem"; rmdir "$TMP"' EXIT
   trap 'exit 1' HUP INT TERM
 
   # Lignes à ajouter au fichier d'admin : une par URL manquante, mot de passe repris de ce même fichier.
@@ -116,9 +122,30 @@ ${
   # même rôle relais que le worker.
   EXTRA="$TMP/extra.env"
   : >"$EXTRA"
+  value() { sed -n "s/^$1=//p" "$ADMIN" "$EXTRA" | head -n 1; }
+  # Mot de passe neuf d'un module venu plus tard. Une adresse sans lui est refusée : en tirer un autre ferait
+  # deux valeurs qui ne s'accordent pas.
+  draw() { # clé du mot de passe, fichier et clé de l'adresse qui le porte
+    [ -z "$(value "$1")" ] || return 0
+    if grep -q "^$3=." "$2"; then
+      echo "secrets.sh : $3 existe dans $2, mais pas $1 dans $ADMIN ; rien n'est écrit" >&2
+      exit 1
+    fi
+    echo "$1=$(rand)" >>"$EXTRA"
+    ADDED="$ADDED $1"
+  }
+  # Adresse d'un module venu plus tard, tirée du fichier d'administration déjà complet.
+  derive() { # fichier, clé, rôle, clé du mot de passe
+    if grep -q "^$2=." "$1"; then return 0; fi
+    cp -p "$1" "$TMP/more.env"
+    [ -z "$(tail -c 1 "$TMP/more.env")" ] || echo >>"$TMP/more.env"
+    echo "$2=postgres://$3:$(value "$4")@${internalHost('postgres')}:5432/newgate" >>"$TMP/more.env"
+    mv "$TMP/more.env" "$1"
+    echo "secrets.sh : $2 ajoutée à $1"
+  }
   need() { # clé, rôle, clé du mot de passe
     if ! grep -q "^$1=." "$ADMIN"; then
-      PW=$(sed -n "s/^$3=//p" "$ADMIN")
+      PW=$(value "$3")
       case "$PW" in
         '' | *[!A-Za-z0-9]*)
           echo "secrets.sh : $3 absente ou de forme inattendue dans $ADMIN" >&2
@@ -130,6 +157,10 @@ ${
     fi
   }
   ADDED=
+${LATER_MODULES.map(
+  (m) => `  draw NEWGATE_PG_PASSWORD_${upper(m)} "$CORE" NEWGATE_DATABASE_URL_${upper(m)}
+  draw NEWGATE_PG_RELAY_PASSWORD_${upper(m)} "$WORKER" NEWGATE_RELAY_DATABASE_URL_${upper(m)}`,
+).join('\n')}
   need NEWGATE_DATABASE_URL_DRIVE ng_drive NEWGATE_PG_PASSWORD_DRIVE
 ${MODULES.map((m) => `  need NEWGATE_RELAY_DATABASE_URL_${upper(m)} ngr_${m} NEWGATE_PG_RELAY_PASSWORD_${upper(m)}`).join('\n')}
 
@@ -179,6 +210,10 @@ ${SCAN_MODULES.map(
     mv "$TMP/worker.env" "$WORKER"
     echo "secrets.sh : $ADDED_WORKER ajoutée à $WORKER"
   fi
+${LATER_MODULES.map(
+  (m) => `  derive "$CORE" NEWGATE_DATABASE_URL_${upper(m)} ng_${m} NEWGATE_PG_PASSWORD_${upper(m)}
+  derive "$WORKER" NEWGATE_RELAY_DATABASE_URL_${upper(m)} ngr_${m} NEWGATE_PG_RELAY_PASSWORD_${upper(m)}`,
+).join('\n')}
 ${
   office
     ? `

@@ -1,6 +1,7 @@
 // Vues du webmail rendues par la façade (D-76) et lecture des objets JMAP Mail de Stalwart. Tout ce
 // qui vient d'un message (noms, sujet, types) est écrit par l'expéditeur : jamais de confiance.
 
+import type { IMPORT_HEADER } from './import-mark.ts';
 import { senderVerified } from './sender-check.ts';
 
 export type Locale = 'fr' | 'en';
@@ -141,6 +142,7 @@ export const AUTH_RESULTS = 'header:Authentication-Results:asRaw:all';
 
 export interface JmapEmail {
   [AUTH_RESULTS]?: string[] | null;
+  [IMPORT_HEADER]?: string[] | null;
   id: string;
   mailboxIds?: Record<string, boolean>;
   keywords?: Record<string, boolean>;

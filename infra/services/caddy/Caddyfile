@@ -75,6 +75,15 @@ newgate.localhost {
 		reverse_proxy 127.0.0.1:3000
 	}
 
+	# Lot d'import d'une ancienne boîte (D-106) : un message entier et son en-tête ; core lit les tailles annoncées.
+	@importBatch path_regexp ^/api/v1/email/imports/[0-9a-f-]+/messages$
+	handle @importBatch {
+		request_body {
+			max_size 52428800
+		}
+		reverse_proxy 127.0.0.1:3000
+	}
+
 	handle /api/* {
 		request_body {
 			max_size 1048576

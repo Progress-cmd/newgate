@@ -115,24 +115,27 @@ Le webmail suppose aujourd'hui un seul dossier par message : il n'affiche que le
 
 Fichiers : `modules/email/src/{migrations/,domain/import.ts,application/imports.ts,http/routes.ts}`, `modules/tenancy` (droit d'usage).
 
-- [ ] Plan Stalwart : relever `Jmap.maxUploadCount` et `uploadQuota` (50 Mo par heure d'origine), avec des bornes équivalentes dans `core`.
-- [ ] Un message importé est marqué, et son expéditeur n'est jamais dit vérifié.
-- [ ] Corbeille importée : établir si la purge des 30 jours compte depuis la date du message ; le dire à l'écran.
-- [ ] Tables `email.imports` et `email.import_items` (empreinte, identifiant du message), RLS forcée.
-- [ ] Créer un import, envoyer un lot, lire l'avancement, terminer, annuler. Un lot renvoyé deux fois ne crée aucun doublon, même après une panne entre Stalwart et la base.
-- [ ] Un message déjà arrivé par le renvoi automatique (même `Message-ID`) n'est pas créé une deuxième fois ; il est compté dans le bilan. Annuler l'import ne le retire pas.
-- [ ] Bornes : taille d'un message, d'un lot, nombre de dossiers et profondeur, débit ; isolation.
+- [x] Plan Stalwart : relever `Jmap.maxUploadCount` et `uploadQuota` (50 Mo par heure d'origine), avec des bornes équivalentes dans `core`.
+- [x] Un message importé est marqué, et son expéditeur n'est jamais dit vérifié.
+- [x] Corbeille importée : la purge des 30 jours compte depuis l'arrivée dans la corbeille, pas depuis la date du message (fait 49). Elle détruit aussi un message rangé en plus ailleurs : `core` refuse à l'import la Corbeille ou les Indésirables avec un autre dossier.
+- [x] Tables `email.imports` et `email.import_items` (empreinte, identifiant du message), RLS forcée.
+- [x] Créer un import, envoyer un lot, lire l'avancement, terminer, annuler. Un lot renvoyé deux fois ne crée aucun doublon, même après une panne entre Stalwart et la base.
+- [x] Un message déjà arrivé par le renvoi automatique (même `Message-ID`) n'est pas créé une deuxième fois ; il est compté dans le bilan. Annuler l'import ne le retire pas.
+- [x] Bornes : taille d'un message, d'un lot, nombre de dossiers et profondeur, débit ; isolation.
 
 ## PR C : lecture du fichier et écran
 
 Fichiers : `apps/web/src/lib/mbox.ts`, `apps/web/src/apps/mail/import-page.tsx`, traductions, `apps/web/e2e/mail.e2e.ts`.
 
 - [ ] Lecture en flux d'un `.mbox` de plusieurs Gio sans remplir la mémoire ; lignes `>From `, fins de ligne, fichier coupé, en-tête `X-Gmail-Labels` encodé et replié.
+- [ ] Corbeille et Indésirables de Gmail : ces messages gardent leurs libellés dans l'export. Ne les ranger que dans la Corbeille ou les Indésirables, ou ne pas les importer (au choix de l'utilisateur) ; dire à l'écran qu'ils y seront effacés 30 jours après l'import.
 - [ ] Les trois étapes, pause, reprise après fermeture de l'onglet, bilan, annulation. Relecture indépendante, puis captures pour Francis.
 
 ## PR D : procédure Outlook et recette
 
 - [ ] `docs/ops/import-mail.md` : renvoi automatique depuis Gmail et Outlook.com ; Takeout pas à pas ; Outlook par Thunderbird, dossier par dossier, avec contrôle des comptes de messages.
+- [ ] Avant l'import complet : place libre sur le serveur (environ 5 fois la taille de l'export, journaux compris), et sauvegarde récente.
+- [ ] Un message copié par Thunderbird en IMAP, sans passer par l'import, garde l'`Authentication-Results` de Gmail : ne croire que le nom de notre serveur, ou passer aussi par un `.mbox`.
 - [ ] Essai réel avec un petit libellé et un petit dossier, puis import complet par Francis.
 
 ## Ce qu'il faut de Francis

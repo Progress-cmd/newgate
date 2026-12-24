@@ -34,6 +34,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - La CI de `main` après #58 a échoué sur un essai de la visionneuse : la touche fermait le cadre qui l'avait reçue, et Playwright attendait un accusé sans fin. La trace montre l'appli au bon endroit ; l'essai a été corrigé.
 - Fichiers : le menu d'une ligne se fermait sous le doigt quand les verdicts de l'antivirus arrivaient. Les étiquettes « Analyse en cours » disparaissent, la page raccourcit, le navigateur la remonte, et le menu prenait cela pour un défilement de l'utilisateur. C'était l'échec inexpliqué du parcours iPhone, vu deux fois : un vrai défaut, pas un test instable.
 - Mail : dans un message en tableau, une colonne étroite s'affichait une lettre par ligne (vu par Francis sur un avis de GitHub). Un mot n'est plus coupé que s'il ne tient pas.
+- PR B de l'import (API seulement, l'écran vient en PR C) : lots de messages bruts, reprise sans doublon même après une panne, messages déjà arrivés par le renvoi reconnus, annulation, bornes. Le module `email` a ses premières tables : `sudo ./secrets.sh` avant le prochain déploiement. Fait 49.
 
 **Appris**
 - La signature d'essai GTUBE ne compte que dans l'objet d'un message, pas dans son corps ; et les règles antispam de Stalwart se chargent environ 2 s après son démarrage.
@@ -47,12 +48,13 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Un code à huit chiffres se lit à sa place dans le texte, pas à la première suite de huit chiffres : adresses d'essai et comptes techniques en contiennent aussi. Et une deuxième demande attend un code nouveau, sinon le test relit le premier.
 - Arrêter des conteneurs pendant un parcours peut le faire échouer : le réseau de la machine change, et Chromium coupe ses requêtes (`ERR_NETWORK_CHANGED`). Ne rien lancer d'autre avec Docker à ce moment-là.
 - Stalwart borne les envois de fichiers à 50 Mo par heure et par compte : vu en mesurant, pas en lisant la documentation.
+- Stalwart vide la Corbeille et les Indésirables après 30 jours, et détruit alors le message même s'il est rangé aussi ailleurs. Vu en lisant son code, puis confirmé par un essai : une corbeille n'est pas un dossier comme un autre.
 - Mail : l'envoi direct depuis le sous-domaine d'essai n'arrivait plus en indésirables avec l'adresse habituelle de Francis, mais une adresse neuve du même domaine y tombe encore : un essai réussi ne vaut que pour l'expéditeur et le destinataire essayés.
 
 **Reste**
 - Recette de Francis sur son téléphone (version téléphone et fiche contact en service depuis le 2026-12-23, 65ae766).
 - Indésirables : refaire dans quelques jours l'essai depuis une adresse neuve et l'envoi d'un code, avant de décider d'un relais.
-- Import des anciennes boîtes : plan et D-106 acceptés (`docs/plans/2026-12-24-import-mail.md`). PR A faite, ligne « Dossiers » (D-100) et seuil de 10 Gio (D-80) acceptés par Francis. Ensuite PR B : l'import côté serveur.
+- Import des anciennes boîtes : plan et D-106 acceptés (`docs/plans/2026-12-24-import-mail.md`). PR A faite, ligne « Dossiers » (D-100) et seuil de 10 Gio (D-80) acceptés par Francis. PR B faite (serveur). Ensuite PR C : lecture du fichier dans le navigateur et écran, à montrer à Francis.
 - Ensuite, à cadrer avec Francis : relève d'autres boîtes, partage, autres espaces de fichiers.
 - Francis préfère compléter les applis avant la migration du mail (D-100) : maquette du cadre et de Fichiers et plan `docs/plans/2026-12-23-interface-fichiers.md` validés. Ensuite Mail, Agenda, Contacts.
 - Mail, plus tard : confirmer l'envoi direct sur plusieurs jours (Gmail et Outlook), copie des sauvegardes hors du site, puis domaine principal.

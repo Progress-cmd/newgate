@@ -11,7 +11,7 @@ import { createTestIssuer, type TestIssuer } from './stalwart-issuer.ts';
 import { JMAP_CAPABILITY, MAIL_SCOPE, openMailAccount } from './stalwart-mail.ts';
 
 /*
- * Faits 45 à 48 de Stalwart 1.2.4 (docs/notes/stalwart-1.2.md), base de l'import d'anciennes boîtes
+ * Faits 45 à 49 de Stalwart 1.2.4 (docs/notes/stalwart-1.2.md), base de l'import d'anciennes boîtes
  * (D-106). Une montée de version qui en casse un rouvre la décision.
  */
 
@@ -81,7 +81,7 @@ async function reader() {
     });
     return args.list as Record<string, unknown>[];
   };
-  return { ...account, call, upload, folder, inbox, put, get };
+  return { ...account, accountId, call, upload, folder, inbox, put, get };
 }
 
 const raw = (subject: string, extra: string[] = []) =>
@@ -219,4 +219,52 @@ describe('fait 48 : bornes d’un lot', () => {
     expect(idOf(args, 'good')).toBeDefined();
     expect(Object.keys(args.notCreated as object).sort()).toEqual(['blob', 'empty', 'folder']);
   });
+});
+
+describe('fait 49 : la purge de la corbeille', () => {
+  // Celle de tous les comptes (`purgeAccounts`) est étalée au hasard sur cinq minutes.
+  const purge = (accountId: string) => ({
+    '@type': 'create',
+    object: 'Task',
+    value: { purge: { '@type': 'AccountMaintenance', maintenanceType: 'purge', accountId } },
+  });
+  const retention = (expungeTrashAfter: number) => ({
+    '@type': 'update',
+    object: 'DataRetention',
+    value: { expungeTrashAfter },
+  });
+  const plan = (...lines: unknown[]) => lines.map((line) => JSON.stringify(line)).join('\n');
+
+  it('counts from the arrival in the trash, and destroys a message filed elsewhere too', async () => {
+    const me = await reader();
+    const work = await me.folder('Travail');
+    const role = async (name: string) => {
+      const [, args] = await me.call('Mailbox/query', { filter: { role: name } });
+      return (args.ids as string[])[0] ?? '';
+    };
+    const [trash, junk] = [await role('trash'), await role('junk')];
+    const old = async (subject: string, ...boxes: string[]) => ({
+      blobId: await me.upload(raw(subject)),
+      mailboxIds: inside(...boxes),
+      receivedAt: '2015-03-03T08:30:05Z',
+    });
+    const [, args] = await me.put({
+      alone: await old('corbeille', trash),
+      both: await old('corbeille et travail', trash, work),
+      junk: await old('indésirable et travail', junk, work),
+      safe: await old('travail', work),
+    });
+    const left = async () => (await me.get(null)).map((email) => email.id).sort();
+    const all = ['alone', 'both', 'junk', 'safe'].map((key) => idOf(args, key)).sort();
+    expect(await left()).toEqual(all);
+
+    // Un mois de garde : un message de 2015 arrivé à l'instant reste.
+    await server.applyPlan(plan(purge(me.accountId)));
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    expect(await left()).toEqual(all);
+
+    // Une seconde de garde : la même tâche efface les trois, « Travail » ou pas.
+    await server.applyPlan(plan(retention(1_000), purge(me.accountId)));
+    await expect.poll(left, WAIT).toEqual([idOf(args, 'safe')]);
+  }, 120_000);
 });

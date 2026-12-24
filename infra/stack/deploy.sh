@@ -69,11 +69,14 @@ grep -q "^$KEY=." "$ENV_DIR/newgate-keycloak.env" ||
   fail "$KEY absente ou vide dans $ENV_DIR/newgate-keycloak.env (lancer ./secrets.sh)"
 
 # L'antivirus est de toute instance (D-88) : rôle d'analyse, accès de admin au drive (rattrapage D-93, santé D-91).
+# Le module email a sa base depuis D-106 : ses deux rôles.
 # Tout ce qui manque est dit d'un coup ; secrets.sh complète une instance en service sans rien changer d'autre.
 ABSENT_KEYS=
 for entry in "newgate-admin.env NEWGATE_DATABASE_URL_DRIVE" \
   "newgate-admin.env NEWGATE_RELAY_DATABASE_URL_DRIVE" \
   "newgate-admin.env NEWGATE_PG_WORKER_PASSWORD_DRIVE" \
+  "newgate-admin.env NEWGATE_PG_PASSWORD_EMAIL" \
+  "newgate-admin.env NEWGATE_PG_RELAY_PASSWORD_EMAIL" \
   "newgate-worker.env NEWGATE_WORKER_DATABASE_URL_DRIVE"; do
   # shellcheck disable=SC2086
   set -- $entry

@@ -110,3 +110,51 @@ export class MailboxLimitError extends Error {
     this.name = 'MailboxLimitError';
   }
 }
+
+/** Lot d'import mal formé, coupé, ou au-delà des bornes. */
+export class InvalidBatchError extends Error {
+  constructor() {
+    super('Lot d’import invalide');
+    this.name = 'InvalidBatchError';
+  }
+}
+
+/** Un import de cette personne est déjà ouvert. */
+export class ImportOpenError extends Error {
+  constructor() {
+    super('Un import est déjà ouvert');
+    this.name = 'ImportOpenError';
+  }
+}
+
+/** Import terminé ou annulé : il ne reçoit plus rien. */
+export class ImportClosedError extends Error {
+  constructor() {
+    super('Import terminé');
+    this.name = 'ImportClosedError';
+  }
+}
+
+/** Un lot vient d'échouer sans que l'on sache s'il est passé : à relancer un peu plus tard. */
+export class ImportSettlingError extends Error {
+  constructor() {
+    super('Lot précédent encore incertain');
+    this.name = 'ImportSettlingError';
+  }
+}
+
+/** Droit d'usage `mailImportMb` atteint. */
+export class ImportQuotaError extends Error {
+  constructor() {
+    super('Volume d’import atteint');
+    this.name = 'ImportQuotaError';
+  }
+}
+
+/** Trop d'octets envoyés dans l'heure par cette personne. */
+export class UploadBudgetError extends Error {
+  constructor() {
+    super('Trop d’envois dans l’heure');
+    this.name = 'UploadBudgetError';
+  }
+}

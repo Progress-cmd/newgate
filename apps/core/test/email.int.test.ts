@@ -1,6 +1,6 @@
 // Routes du webmail de bout en bout (D-76) : codes d'erreur, isolation (Bob, autre tenant, et Carol,
 // même tenant, reçoivent 404) et rien d'un message dans les journaux.
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { parseTenantId } from '@newgate/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { APP_URL, CONTENT_URL, type Groupware, startGroupware, type Who } from './groupware.ts';
@@ -309,6 +309,165 @@ describe('email routes', () => {
       expect((await g.call(bob, 'GET', url)).status).toBeGreaterThanOrEqual(400);
     }
     expect((await g.call(alice, 'GET', `/email/messages/${id}`)).json.subject).toBe('privé');
+  });
+});
+
+describe('import of an old mailbox (D-106)', () => {
+  const message = (subject: string, body = 'Bonjour.') =>
+    [
+      'From: Paul <paul@autre.test>',
+      `Subject: ${subject}`,
+      `Message-ID: <${randomUUID()}@autre.test>`,
+      'Date: Tue, 03 Mar 2015 09:30:00 +0100',
+      '',
+      body,
+      '',
+    ].join('\r\n');
+
+  function batch(messages: readonly string[], mailboxId: string): Buffer {
+    const header = Buffer.from(
+      JSON.stringify({
+        messages: messages.map((raw) => ({
+          size: Buffer.byteLength(raw),
+          receivedAt: '2015-03-03T08:30:00Z',
+          mailboxIds: [mailboxId],
+          seen: true,
+        })),
+      }),
+    );
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(header.byteLength);
+    return Buffer.concat([length, header, ...messages.map((raw) => Buffer.from(raw))]);
+  }
+
+  async function send(who: Who | null, id: string, payload: Buffer, type?: string) {
+    const res = await g.app.inject({
+      method: 'POST',
+      url: `/api/v1/email/imports/${id}/messages`,
+      headers: {
+        ...(who === null ? {} : { authorization: `Bearer ${await g.token(who)}` }),
+        'content-type': type ?? 'application/octet-stream',
+      },
+      payload,
+    });
+    return { status: res.statusCode, json: JSON.parse(res.body) as Record<string, unknown> };
+  }
+
+  it('imports into nested folders, resumes without duplicates, cancels, and logs nothing of it', async () => {
+    const made = await g.call(alice, 'POST', '/email/mailboxes', {
+      json: { name: 'marqueur-parent-1a' },
+    });
+    const child = await g.call(alice, 'POST', '/email/mailboxes', {
+      json: { name: 'marqueur-enfant-2b', parentId: made.json.id },
+    });
+    expect([child.status, child.json.parentId]).toEqual([201, made.json.id]);
+    const folder = child.json.id as string;
+
+    const opened = await g.call(alice, 'POST', '/email/imports');
+    expect(opened.status, opened.body).toBe(201);
+    const id = opened.json.id as string;
+    const again = await g.call(alice, 'POST', '/email/imports');
+    expect([again.status, again.json.type]).toEqual([409, '/problems/import-open']);
+
+    const messages = [message('marqueur-import-3c', 'marqueur-texte-4d'), message('autre')];
+    const sent = await send(alice, id, batch(messages, folder));
+    expect([sent.status, sent.json]).toEqual([200, { outcomes: ['imported', 'imported'] }]);
+    expect((await send(alice, id, batch(messages, folder))).status).toBe(200);
+    const list = async () =>
+      (await g.call(alice, 'GET', `/email/messages?mailbox=${folder}`)).json.items as Item[];
+    expect(await list()).toHaveLength(2);
+    expect((await g.call(alice, 'GET', `/email/imports/${id}`)).json).toMatchObject({
+      state: 'running',
+      imported: 2,
+    });
+    const known = await g.call(alice, 'POST', `/email/imports/${id}/known`, {
+      json: { fingerprints: ['0'.repeat(64)] },
+    });
+    expect([known.status, known.json]).toEqual([200, { known: [] }]);
+
+    expect((await g.call(alice, 'POST', `/email/imports/${id}/finish`)).json.state).toBe('done');
+    const late = await send(alice, id, batch([message('tard')], folder));
+    expect([late.status, late.json.type]).toEqual([409, '/problems/import-closed']);
+
+    let state: unknown;
+    for (let i = 0; i < 10 && state !== 'cancelled'; i++) {
+      const step = await g.call(alice, 'POST', `/email/imports/${id}/cancel`);
+      expect(step.status, step.body).toBe(200);
+      state = step.json.state;
+    }
+    expect(state).toBe('cancelled');
+    expect(await list()).toHaveLength(0);
+    expect(
+      ((await g.call(alice, 'GET', '/email/imports')).json.items as { id: string }[]).map(
+        (item) => item.id,
+      ),
+    ).toEqual([id]);
+
+    const logs = g.logLines.join('\n');
+    for (const secret of ['marqueur-', 'paul@autre.test', 'autre.test']) {
+      expect(logs).not.toContain(secret);
+    }
+  });
+
+  it('refuses a batch that is malformed, too large, or beyond the plan', async () => {
+    const tenant = await g.modules.tenancy?.createTenant({
+      kind: 'organization',
+      name: 'Import',
+      planId: 'pro',
+    });
+    await g.modules.tenancy?.setEntitlementOverrides(parseTenantId(tenant?.tenantId ?? ''), {
+      mailImportMb: 1,
+      mailMaxMessageMb: 2,
+    });
+    const eve = g.person(tenant?.tenantId ?? '', 'eve@import.test');
+    const inbox = await mailboxId(eve, 'inbox');
+    const id = (await g.call(eve, 'POST', '/email/imports')).json.id as string;
+    const answer = async (payload: Buffer, type?: string) => {
+      const { status, json } = await send(eve, id, payload, type);
+      return [status, json.type];
+    };
+    expect(await answer(Buffer.from([0, 0]))).toEqual([400, '/problems/invalid-batch']);
+    expect(await answer(Buffer.concat([batch([message('a')], inbox), Buffer.from('x')]))).toEqual([
+      400,
+      '/problems/invalid-batch',
+    ]);
+    expect((await answer(batch([message('a')], inbox), 'message/rfc822'))[0]).toBe(415);
+    expect(await answer(batch([message('a', 'x'.repeat(2 * 2 ** 20))], inbox))).toEqual([
+      413,
+      '/problems/message-too-large',
+    ]);
+    expect(await answer(batch([message('b', 'x'.repeat(2 ** 20))], inbox))).toEqual([
+      409,
+      '/problems/import-quota-reached',
+    ]);
+    expect((await answer(batch([message('c')], inbox)))[0]).toBe(200);
+  });
+
+  it('answers 404 to Bob and Carol, with the body of an unknown import, and 401 to nobody', async () => {
+    const id = (await g.call(alice, 'POST', '/email/imports')).json.id as string;
+    const body = (json: Record<string, unknown>) => ({ ...json, instance: null, requestId: null });
+    for (const who of [bob, carol]) {
+      const lot = batch([message('volé')], await mailboxId(who, 'inbox'));
+      const calls: ((
+        target: string,
+      ) => Promise<{ status: number; json: Record<string, unknown> }>)[] = [
+        (x) => g.call(who, 'GET', `/email/imports/${x}`),
+        (x) => g.call(who, 'POST', `/email/imports/${x}/known`, { json: { fingerprints: [] } }),
+        (x) => g.call(who, 'POST', `/email/imports/${x}/finish`),
+        (x) => g.call(who, 'POST', `/email/imports/${x}/cancel`),
+        (x) => send(who, x, lot),
+      ];
+      for (const call of calls) {
+        const real = await call(id);
+        const unknown = await call(randomUUID());
+        expect([real.status, unknown.status]).toEqual([404, 404]);
+        expect(body(real.json)).toEqual(body(unknown.json));
+      }
+      expect((await g.call(who, 'GET', '/email/imports')).json.items).toEqual([]);
+    }
+    expect((await send(null, id, Buffer.alloc(4))).status).toBe(401);
+    expect((await g.call(null, 'GET', '/email/imports')).status).toBe(401);
+    expect((await g.call(alice, 'GET', `/email/imports/${id}`)).json.state).toBe('running');
   });
 });
 

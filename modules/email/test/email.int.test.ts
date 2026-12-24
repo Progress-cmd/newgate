@@ -193,6 +193,27 @@ describe('dossiers de l’utilisateur', () => {
     await email.renameMailbox(owner, id, 'VOYAGES');
   });
 
+  it('creates a folder inside another, whose name is only taken there', async () => {
+    const owner = context('Rangée');
+    const work = await email.createMailbox(owner, 'Travail');
+    const bills = await email.createMailbox(owner, 'Factures', work.id);
+    expect(bills).toMatchObject({ name: 'Factures', parentId: work.id });
+    await expect(email.createMailbox(owner, 'factures', work.id)).rejects.toBeInstanceOf(
+      MailboxNameTakenError,
+    );
+    const root = await email.createMailbox(owner, 'Factures');
+    expect(root.parentId).toBeNull();
+    // « Envoyés » n'est réservé qu'à la racine.
+    await email.createMailbox(owner, 'Envoyés', work.id);
+    await expect(email.createMailbox(owner, 'x', 'zzzzzz')).rejects.toBeInstanceOf(NotFoundError);
+    // Dix niveaux, « Travail » compris.
+    let deep = work;
+    for (let i = 0; i < 9; i++) deep = await email.createMailbox(owner, 'n', deep.id);
+    await expect(email.createMailbox(owner, 'n', deep.id)).rejects.toBeInstanceOf(
+      MailboxLimitError,
+    );
+  });
+
   it('never deletes a standard folder, nor one that still holds messages or folders', async () => {
     const owner = context('Prudente');
     const inbox = await box(owner, 'inbox');
