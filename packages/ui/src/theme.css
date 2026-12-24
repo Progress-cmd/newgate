@@ -108,3 +108,33 @@
     }
   }
 }
+
+/* Éditeur de texte mis en forme : ce que Tiptap injecterait, que la CSP refuse. */
+@layer components {
+  .ng-rich-text {
+    position: relative;
+    white-space: break-spaces;
+    overflow-wrap: anywhere;
+    font-variant-ligatures: none;
+  }
+  .ng-rich-text ul {
+    list-style: disc;
+    padding-inline-start: 1.5rem;
+  }
+  .ng-rich-text ol {
+    list-style: decimal;
+    padding-inline-start: 1.75rem;
+  }
+  .ng-rich-text blockquote {
+    border-inline-start: 3px solid var(--ng-color-border);
+    padding-inline-start: 0.75rem;
+    color: var(--ng-color-text-muted);
+  }
+  .ng-rich-text a {
+    color: var(--ng-color-accent);
+    text-decoration: underline;
+  }
+  .ng-rich-text .ProseMirror-gapcursor {
+    display: none;
+  }
+}
