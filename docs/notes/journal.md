@@ -33,6 +33,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Plan d'import et D-106 acceptés (PR #60). PR A de l'import : un message rangé dans plusieurs dossiers ne quitte que celui d'où on le déplace, l'annulation les rend tous, et le message les affiche. Trouvé au passage : vider la corbeille détruisait un message rangé aussi ailleurs ; corrigé. Faits 45 à 48 et mesure de volume.
 - La CI de `main` après #58 a échoué sur un essai de la visionneuse : la touche fermait le cadre qui l'avait reçue, et Playwright attendait un accusé sans fin. La trace montre l'appli au bon endroit ; l'essai a été corrigé.
 - Fichiers : le menu d'une ligne se fermait sous le doigt quand les verdicts de l'antivirus arrivaient. Les étiquettes « Analyse en cours » disparaissent, la page raccourcit, le navigateur la remonte, et le menu prenait cela pour un défilement de l'utilisateur. C'était l'échec inexpliqué du parcours iPhone, vu deux fois : un vrai défaut, pas un test instable.
+- Mail : dans un message en tableau, une colonne étroite s'affichait une lettre par ligne (vu par Francis sur un avis de GitHub). Un mot n'est plus coupé que s'il ne tient pas.
 
 **Appris**
 - La signature d'essai GTUBE ne compte que dans l'objet d'un message, pas dans son corps ; et les règles antispam de Stalwart se chargent environ 2 s après son démarrage.

@@ -189,7 +189,7 @@ function textOf(root: Element): string {
 }
 
 const BASE_STYLE =
-  'body{margin:12px;font-family:system-ui,sans-serif;font-size:15px;line-height:1.5;color:#1a1a1a;overflow-wrap:anywhere}html{background:#fff}img{max-width:100%;height:auto}';
+  'body{margin:12px;font-family:system-ui,sans-serif;font-size:15px;line-height:1.5;color:#1a1a1a;overflow-wrap:break-word}html{background:#fff}img{max-width:100%;height:auto}';
 
 function sanitize({ html, cids, remoteImages }: SanitizeRequest): SanitizeResult {
   const images = new Map(cids);
