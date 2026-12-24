@@ -137,9 +137,11 @@ Fichiers : `apps/web/src/apps/mail/{addresses-page.tsx,redirect-dialog.tsx}`, `a
 
 - [x] Écran, bandeau, erreurs près du champ ; clavier, 320 px, clair et sombre, français et anglais (WCAG 2.2 AA).
 - [x] Parcours complet : créer, écrire depuis la nouvelle adresse, rediriger, confirmer, arrêter, retirer.
-- [ ] Captures à Francis.
+- [x] Captures à Francis (accord du 2026-12-24).
 
 ## Mise en service et recette (Francis)
+
+Fait le 2026-12-24 (c0658aa). Recette réussie ; la réponse depuis une adresse neuve et le code de confirmation sont arrivés en indésirables.
 
 1. Ajouter `mail.openTo` à `instance.yaml` et changer le MX du domaine technique dans le DNS.
 2. Lancer le script de mise à jour avec `sudo`.
