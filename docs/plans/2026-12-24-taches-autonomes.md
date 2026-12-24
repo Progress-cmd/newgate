@@ -61,8 +61,8 @@ Des documents seulement, prêts à valider. Aucun code avant l'accord.
 
 ## 5. Le VPS, dès qu'il est commandé
 
-- [ ] 5.1 Procédure de déménagement écrite d'avance : ordre, durée de coupure, retour arrière : **seul**, à écrire sans attendre la commande
-- [ ] 5.2 Nouvelle décision à la place de D-81 et D-82 (ce qui est ouvert sur Internet, ce qui reste derrière Netbird) : **décision**, même remarque
+- [x] 5.1 Procédure de déménagement écrite d'avance : [demenager.md](../ops/demenager.md). La durée de coupure sera mesurée à la répétition
+- [ ] 5.2 Nouvelle décision à la place de D-81 et D-82 (ce qui est ouvert sur Internet, ce qui reste derrière Netbird) : **décision**, D-111 proposée
 - [ ] 5.3 Commande, double authentification chez OVH, accès SSH : **Francis**
 - [ ] 5.4 Premier jour : port 25, nom inverse, listes noires, processeur, disque ([critères](../ops/choisir-vps.md)) : **seul**, une fois l'accès donné
 - [ ] 5.5 Installation, restauration d'une copie, contrôles : **seul** jusqu'à la bascule

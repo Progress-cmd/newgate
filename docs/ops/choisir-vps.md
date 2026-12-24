@@ -56,7 +56,7 @@ Un VPS ne garantit pas la boîte de réception. Si l'étape 7 échoue avec SPF, 
 
 ## 5. À décider avant de déménager
 
-Le choix du VPS ne règle pas ces points. Ils demandent une nouvelle décision, qui remplacera D-81 et D-82.
+Le choix du VPS ne règle pas ces points. D-111, proposée, y répond ; acceptée, elle remplacera D-81 et D-82. Le déménagement lui-même : [demenager.md](demenager.md).
 
 - **Accès public ou privé.** Ouvrir l'appli à Internet la rend joignable sans VPN et permet Outlook mobile, mais l'expose. Autre choix : garder le VPN et n'ouvrir que le port 25, comme aujourd'hui.
 - **Sauvegardes.** Elles doivent quitter le VPS et l'hébergeur. L'ordinateur à domicile peut devenir la copie hors site, chiffrée.
