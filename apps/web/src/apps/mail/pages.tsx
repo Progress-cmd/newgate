@@ -3,12 +3,17 @@ import { useLocation, useNavigate, useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
 import type { MailAddress } from '../../lib/api.ts';
 import { RequireSession } from '../../shell/require-session.tsx';
+import { AddressesContent } from './addresses-page.tsx';
 import { Composer } from './composer.tsx';
 import { MailPage } from './mail-page.tsx';
 import type { ComposeSearch } from './search.ts';
 
 export function MailBrowserPage() {
   return <RequireSession>{(user) => <MailPage user={user} />}</RequireSession>;
+}
+
+export function AddressesPage() {
+  return <RequireSession>{(user) => <AddressesContent user={user} />}</RequireSession>;
 }
 
 /** Destinataire laissé par Contacts dans l'état de l'historique. */

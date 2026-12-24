@@ -6,6 +6,7 @@ const MAIL_ENV = {
   NEWGATE_DATABASE_URL_TENANCY: 'postgres://ng_tenancy:dev-x@127.0.0.1:1/newgate',
   NEWGATE_DATABASE_URL_IDENTITY: 'postgres://ng_identity:dev-x@127.0.0.1:1/newgate',
   NEWGATE_DATABASE_URL_MAIL: 'postgres://ng_mail:dev-x@127.0.0.1:1/newgate',
+  NEWGATE_PG_BACKUP_URL: 'postgres://newgate_backup:dev-x@127.0.0.1:1/newgate',
   NEWGATE_KEYCLOAK_URL: 'http://127.0.0.1:1',
   NEWGATE_KEYCLOAK_ADMIN_CLIENT_SECRET: 'dev-admin-client-secret',
 };

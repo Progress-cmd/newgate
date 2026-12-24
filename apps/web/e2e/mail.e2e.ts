@@ -126,8 +126,31 @@ async function openMessage(page: Page, subject: string): Promise<void> {
     await expect(page.getByRole('status')).toHaveCount(0);
     if (await link.first().isVisible()) break;
   }
-  await link.first().click();
+  // Bornée : `awaitMessage` recommence tant que le message n'est pas arrivé.
+  await link.first().click({ timeout: 10_000 });
   await expect(page.getByRole('heading', { level: 1, name: subject })).toBeVisible();
+}
+
+/** Ouvre un message qui passe par la file d'envoi de Stalwart : il peut arriver un peu après. */
+async function awaitMessage(page: Page, subject: string): Promise<void> {
+  await expect(() => openMessage(page, subject)).toPass({ timeout: 60_000 });
+}
+
+/** Écrit et envoie un message court ; `from` choisit l'adresse d'expédition. */
+async function sendMail(
+  page: Page,
+  { from, to, subject }: { from?: string; to: string; subject: string },
+): Promise<void> {
+  await page.goto('/mail');
+  await page.getByRole('link', { name: 'Nouveau message' }).click();
+  if (from !== undefined) {
+    await page.getByLabel('De', { exact: true }).selectOption({ label: from });
+  }
+  await page.getByLabel('À', { exact: true }).fill(to);
+  await page.getByLabel('Objet').fill(subject);
+  await page.getByLabel('Message', { exact: true }).fill(`Texte de ${subject}`);
+  await page.getByRole('button', { name: 'Envoyer' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Boîte de réception' })).toBeVisible();
 }
 
 test('alice writes to bob with a file, bob replies, alice reads the answer', async ({
@@ -360,4 +383,93 @@ test('alice sorts her mail: search, folder, batch, undo and keyboard', async ({ 
   await expect(page.getByRole('heading', { level: 1, name: 'Boîte de réception' })).toBeVisible();
   await openFolders();
   await expect(folders.getByRole('link', { name: folder })).toHaveCount(0);
+});
+
+test('alice adds an address, writes from it, forwards it to bob, then stops and retires it', async ({
+  page,
+  browser,
+}, info) => {
+  // Deux comptes et trois messages livrés.
+  test.setTimeout(180_000);
+  // Un nom par projet, repris à chaque passage : le nombre d'adresses gardées par personne est limité.
+  const address = `e2e-${info.project.name}@newgate.localhost`;
+  const stamp = `${info.project.name} ${String(Date.now())}`;
+  const row = page.locator(`[data-address="${address}"]`);
+  const dialog = page.getByRole('dialog');
+  const openAddresses = async () => {
+    await page.goto('/mail/addresses');
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Adresses et redirections' }),
+    ).toBeVisible();
+    await expect(page.locator('[data-address="alice@newgate.localhost"]')).toBeVisible();
+  };
+  const retire = async () => {
+    await page.getByRole('button', { name: `Retirer ${address}` }).click();
+    await dialog.getByRole('button', { name: 'Retirer' }).click();
+    await expect(row).toContainText('Retirée');
+  };
+
+  await login(page, ALICE);
+  await openApp(page, 'Mail');
+  await expect(page.getByRole('heading', { level: 1, name: 'Boîte de réception' })).toBeVisible();
+  const folders = page.getByRole('button', { name: 'Dossiers', exact: true });
+  if (await folders.isVisible()) await folders.click();
+  await page.getByRole('link', { name: 'Adresses et redirections' }).click();
+  await openAddresses();
+  // Reste d'un passage interrompu.
+  if (await page.getByRole('button', { name: `Retirer ${address}` }).isVisible()) await retire();
+  await expectUsableScreen(page);
+
+  await page.getByRole('button', { name: 'Ajouter une adresse' }).click();
+  await expectUsableScreen(page);
+  await dialog.getByLabel("Nom de l'adresse").fill(address.split('@')[0] ?? '');
+  await dialog.getByRole('button', { name: 'Ajouter', exact: true }).click();
+  await expect(row).toContainText('Aucune redirection');
+
+  const written = `Depuis ma nouvelle adresse ${stamp}`;
+  await sendMail(page, { from: address, to: 'bob@newgate.localhost', subject: written });
+  const bobContext = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'fr-FR' });
+  const bob = await bobContext.newPage();
+  await login(bob, BOB);
+  await awaitMessage(bob, written);
+  await expect(pane(bob).getByText(`<${address}>`)).toBeVisible();
+
+  await openAddresses();
+  await page.getByRole('button', { name: `Rediriger ${address}` }).click();
+  await dialog.getByLabel('Vers quelle adresse ?').fill('bob@newgate.localhost');
+  await expectUsableScreen(page);
+  await dialog.getByRole('button', { name: 'Envoyer le code' }).click();
+  await expect(dialog.getByLabel('Code reçu')).toBeVisible();
+  await expect(row).toContainText('En attente du code');
+
+  await awaitMessage(bob, 'NewGate : confirmer une redirection');
+  await expect(pane(bob).getByText(`${address} demande à faire suivre`)).toBeVisible();
+  await expect(pane(bob).getByText('<noreply@newgate.localhost>')).toBeVisible();
+  const code = / : (\d{8})\b/.exec(await pane(bob).innerText())?.[1] ?? '';
+  expect(code).toMatch(/^\d{8}$/);
+  // Le code suivant ne doit pas être cherché dans ce message-ci.
+  await trashOpened(bob);
+
+  await dialog.getByLabel('Code reçu').fill(code);
+  await dialog.getByRole('button', { name: 'Confirmer' }).click();
+  await expect(row).toContainText('Redirigée vers bob@newgate.localhost');
+  await expectUsableScreen(page);
+  await page.goto('/mail');
+  await expect(
+    page.getByText(`${address} est redirigée vers bob@newgate.localhost.`),
+  ).toBeVisible();
+  await expectUsableScreen(page);
+
+  const forwarded = `À faire suivre ${stamp}`;
+  await sendMail(page, { to: address, subject: forwarded });
+  await awaitMessage(bob, forwarded);
+  await expect(pane(bob).getByText('<alice@newgate.localhost>')).toBeVisible();
+  await bobContext.close();
+
+  await openAddresses();
+  await page.getByRole('button', { name: `Arrêter la redirection de ${address}` }).click();
+  await dialog.getByRole('button', { name: 'Arrêter' }).click();
+  await expect(row).toContainText('Aucune redirection');
+  await retire();
+  await expect(page.getByRole('button', { name: `Reprendre ${address}` })).toBeVisible();
 });

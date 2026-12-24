@@ -2,8 +2,11 @@
 // informations DAV (D-57 à D-63, D-68, D-69). Seul module à parler à Stalwart.
 import { join } from 'node:path';
 
+export type { MailAddress, MailAddresses } from './application/addresses.ts';
 export {
   createMailModule,
+  listCreatedAddresses,
+  reserveManagedAddresses,
   mailAccountStatus,
   APP_PASSWORD_PROFILES,
   type AppPasswordProfile,
@@ -16,6 +19,7 @@ export {
   type MailContext,
   type MailIdentity,
 } from './application/mail.ts';
+export type { MailRedirect, RedirectRequest } from './application/redirects.ts';
 export { registerMailRoutes, type MailLimits } from './http/routes.ts';
 export {
   CAPABILITIES,
@@ -28,15 +32,23 @@ export {
 export {
   AccountConflictError,
   AccountDisabledError,
+  AddressesClosedError,
+  AddressLimitError,
+  AddressRedirectedError,
+  AddressUnavailableError,
+  LastAddressError,
   AppPasswordLimitError,
   BlobTooLargeError,
   DuplicateCalendarError,
   ForbiddenCallError,
   MailNotAvailableError,
   NotFoundError,
+  RedirectCodeError,
+  RedirectDestinationError,
   StalwartResponseTooLargeError,
   StalwartUnavailableError,
 } from './domain/errors.ts';
+export { mailRule } from './infra/redirect-rules.ts';
 export { ACCOUNT_PROVISIONED, type AccountProvisioned } from './events.ts';
 export { loadMailConfig, type MailConfig } from './config.ts';
 export {
@@ -53,6 +65,7 @@ export {
   MAX_RESPONSE_BYTES,
 } from './infra/jmap-client.ts';
 export {
+  ADDRESS_SERVICE_ID,
   createTokenIssuer,
   STALWART_AUDIENCE,
   TOKEN_TTL_SECONDS,

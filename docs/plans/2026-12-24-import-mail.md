@@ -2,7 +2,7 @@
 
 > **Pour les agents** : exécuter tâche par tâche avec `superpowers:executing-plans`. Les étapes se cochent (`- [ ]`).
 
-**État** : proposé à Francis le 2026-12-24. Aucun code avant son accord, sur le plan comme sur D-106.
+**État** : plan et D-106 acceptés par Francis le 2026-12-24.
 
 **Demande** (2026-12-23) : reprendre le mail de Gmail et d'Outlook. Il y en a beaucoup, et il est trié : le tri doit survivre.
 
@@ -30,7 +30,7 @@ Vérifié le 2026-12-24 dans les pages d'aide de Google et de Microsoft.
 
 L'import d'un `.mbox` sert aussi aux boîtes exportées par Thunderbird et par beaucoup d'autres logiciels.
 
-## Décision proposée : D-106 (complète D-64 et D-76)
+## Décision D-106 (complète D-64 et D-76)
 
 1. **Le navigateur lit le fichier** et envoie les messages par petits lots. Le `.mbox` entier n'est jamais envoyé ni gardé sur le serveur, et `core` n'analyse pas ce format.
 2. **Route d'import** dans le module `email` : un message brut, ses dossiers, sa date, son état. Elle n'envoie jamais rien vers l'extérieur et ne passe ni par les règles de redirection, ni par l'antispam.
@@ -72,9 +72,22 @@ D-100 : ces croquis valent accord de principe. La PR de l'écran reste ouverte j
 
 ## Prérequis, avant l'import réel
 
-- **Taille des boîtes** : au-delà d'un seuil à mesurer, les messages passent de Postgres au stockage S3 (D-80). À décider **avant** d'importer, car changer après demande de tout déplacer.
+- **Taille des boîtes** : 2 Go au plus pour Gmail, 100 Mo pour Outlook (Francis, 2026-12-24). Au-delà d'un seuil à mesurer, les messages passent de Postgres au stockage S3 (D-80). À décider **avant** d'importer, car changer après demande de tout déplacer.
 - **Sauvegarde** : un gros import passe en entier dans les journaux de Postgres sauvegardés toutes les 15 minutes. Mesurer le débit et la place sur l'autre machine.
 - **Copie hors du domicile** : exigée par D-82 avant que cette boîte devienne la principale. L'import seul peut précéder ; la bascule, non.
+
+## Recevoir aussi les nouveaux messages : renvoi automatique
+
+Demande de Francis du 2026-12-24 : tout avoir au même endroit. L'import reprend l'ancien mail, une seule fois. Pour le nouveau, Gmail et Outlook.com savent renvoyer eux-mêmes ce qu'ils reçoivent vers une adresse NewGate. C'est un réglage chez eux : aucun code, aucun accès donné à NewGate.
+
+- Gmail envoie un message de confirmation à l'adresse NewGate, puis renvoie tout sauf les indésirables. Outlook.com demande la validation en deux étapes du compte.
+- **Garder une copie dans l'ancienne boîte**, au moins tant que la copie des sauvegardes hors du domicile n'existe pas (D-82).
+- Une adresse NewGate par ancienne boîte montre d'où vient chaque message.
+- Ne jamais rediriger cette adresse NewGate vers la boîte qui lui renvoie son mail : ce serait une boucle.
+- Limites : les indésirables restent dans l'ancienne boîte ; lire ou effacer ici ne change rien là-bas ; répondre part de l'adresse NewGate, pas de l'adresse Gmail ou Outlook.
+- Allumer le renvoi **avant** l'export : un message reçu entre les deux serait absent partout. Ceux reçus deux fois ont le même `Message-ID` : l'import doit les reconnaître (PR B).
+
+La relève continue (NewGate va chercher le mail) lèverait une partie de ces limites. Elle garde sa propre décision à prendre.
 
 ## Hors périmètre
 
@@ -102,6 +115,7 @@ Fichiers : `modules/email/src/{migrations/,domain/import.ts,application/imports.
 
 - [ ] Tables `email.imports` et `email.import_items` (empreinte, identifiant du message), RLS forcée.
 - [ ] Créer un import, envoyer un lot, lire l'avancement, terminer, annuler. Un lot renvoyé deux fois ne crée aucun doublon, même après une panne entre Stalwart et la base.
+- [ ] Un message déjà arrivé par le renvoi automatique (même `Message-ID`) n'est pas créé une deuxième fois ; il est compté dans le bilan. Annuler l'import ne le retire pas.
 - [ ] Bornes : taille d'un message, d'un lot, nombre de dossiers et profondeur, débit ; isolation.
 
 ## PR C : lecture du fichier et écran
@@ -113,13 +127,11 @@ Fichiers : `apps/web/src/lib/mbox.ts`, `apps/web/src/apps/mail/import-page.tsx`,
 
 ## PR D : procédure Outlook et recette
 
-- [ ] `docs/ops/import-mail.md` : Takeout pas à pas ; Outlook par Thunderbird, dossier par dossier, avec contrôle des comptes de messages.
+- [ ] `docs/ops/import-mail.md` : renvoi automatique depuis Gmail et Outlook.com ; Takeout pas à pas ; Outlook par Thunderbird, dossier par dossier, avec contrôle des comptes de messages.
 - [ ] Essai réel avec un petit libellé et un petit dossier, puis import complet par Francis.
 
 ## Ce qu'il faut de Francis
 
-1. Son accord sur ce plan et sur D-106.
-2. La taille de chaque boîte et le nombre de libellés ou de dossiers.
-3. Un petit export Takeout (un seul libellé sans rien de sensible), rangé dans `infra/compose/.local/recette/`, que Git ignore.
+1. Un petit export Takeout (un seul libellé sans rien de sensible), rangé dans `infra/compose/.local/recette/`, que Git ignore.
 
-Sources : [Takeout](https://support.google.com/accounts/answer/3024190), [libellés en IMAP](https://developers.google.com/workspace/gmail/imap/imap-extensions), [export d'Outlook.com](https://support.microsoft.com/en-US/Outlook/export-your-outlook-com-mailbox), [IMAP d'Outlook.com](https://support.microsoft.com/en-us/office/pop-imap-and-smtp-settings-for-outlook-com-d088b986-291d-42b8-9564-9c414e2aa040).
+Sources : [renvoi de Gmail](https://support.google.com/mail/answer/10957), [renvoi d'Outlook.com](https://support.microsoft.com/en-us/outlook/turn-on-or-off-automatic-forwarding-in-outlook-com), [Takeout](https://support.google.com/accounts/answer/3024190), [libellés en IMAP](https://developers.google.com/workspace/gmail/imap/imap-extensions), [export d'Outlook.com](https://support.microsoft.com/en-US/Outlook/export-your-outlook-com-mailbox), [IMAP d'Outlook.com](https://support.microsoft.com/en-us/office/pop-imap-and-smtp-settings-for-outlook-com-d088b986-291d-42b8-9564-9c414e2aa040).

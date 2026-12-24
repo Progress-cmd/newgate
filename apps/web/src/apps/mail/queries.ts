@@ -33,6 +33,7 @@ const mailKeys = {
   list: (wanted: Listing) => ['mail', 'list', wanted] as const,
   message: (id: string) => ['mail', 'message', id] as const,
   identities: ['mail', 'identities'] as const,
+  addresses: ['mail', 'addresses'] as const,
 };
 
 export function useMailboxes() {
@@ -149,6 +150,27 @@ export function useMessage(id: string) {
 export function useIdentities() {
   const { api } = useServices();
   return useQuery({ queryKey: mailKeys.identities, queryFn: () => api.listMailIdentities() });
+}
+
+/** Adresses de l'utilisateur et leurs redirections. */
+export function useOwnAddresses() {
+  const { api } = useServices();
+  return useQuery({
+    queryKey: mailKeys.addresses,
+    queryFn: () => api.listOwnAddresses(),
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** Relit les adresses, et celles d'où l'on écrit. */
+export function useRefreshAddresses(): () => Promise<void> {
+  const client = useQueryClient();
+  return useStable(async () => {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: mailKeys.addresses }),
+      client.invalidateQueries({ queryKey: mailKeys.identities }),
+    ]);
+  });
 }
 
 /** Relit les dossiers et les listes après un changement ; rend faux si ce qu'on voit n'est pas à jour. */

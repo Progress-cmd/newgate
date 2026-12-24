@@ -206,6 +206,8 @@ export function composeModules(
       accountDomain: mail.accountDomain,
       davUrl: mail.davUrl,
       mailDomains: mail.mailDomains,
+      addressesOpenTo: mail.addressesOpenTo,
+      managedAddresses: mail.managedAddresses,
     });
   }
   if (enabled.includes('calendar')) {

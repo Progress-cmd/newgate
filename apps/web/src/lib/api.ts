@@ -299,6 +299,36 @@ export const mailSettingsSchema = z.object({
 });
 export type MailSettings = z.infer<typeof mailSettingsSchema>;
 
+/** Adresses et redirections de l'utilisateur (modules/mail/src/http/routes.ts, D-105). */
+const mailRedirectSchema = z.object({
+  id: z.string(),
+  destination: z.string(),
+  /** Faux : ce qui est redirigé est classé à la corbeille. */
+  keepCopy: z.boolean(),
+  /** `pending` : la destination n'a pas encore confirmé, rien n'est redirigé. */
+  state: z.enum(['pending', 'active']),
+});
+export type MailRedirect = z.infer<typeof mailRedirectSchema>;
+const ownAddressBase = z.object({
+  /** Null pour une adresse attribuée par le serveur : elle ne se retire pas ici. */
+  id: z.string().nullable(),
+  address: z.string(),
+  state: z.enum(['pending', 'active', 'retired']),
+});
+const ownAddressSchema = ownAddressBase.extend({ redirect: mailRedirectSchema.nullable() });
+export type OwnAddress = z.infer<typeof ownAddressSchema>;
+const ownAddressesSchema = z.object({
+  items: z.array(ownAddressSchema),
+  /** Domaines où créer une adresse ; vide quand la création est fermée. */
+  domains: z.array(z.string()),
+});
+export type OwnAddresses = z.infer<typeof ownAddressesSchema>;
+export interface RedirectRequest {
+  address: string;
+  destination: string;
+  keepCopy: boolean;
+}
+
 /** Contrats du webmail (modules/email/src/http/routes.ts). */
 const mailAddressSchema = z.object({ name: z.string().nullable(), email: z.string() });
 export type MailAddress = z.infer<typeof mailAddressSchema>;
@@ -532,6 +562,15 @@ export interface ApiClient {
   getDavSettings: () => Promise<DavSettings>;
   /** Réglages IMAP et SMTP, ou null pour un utilisateur sans adresse mail. */
   getMailSettings: () => Promise<MailSettings | null>;
+  listOwnAddresses: () => Promise<OwnAddresses>;
+  /** Crée une adresse, ou reprend une adresse retirée. */
+  createOwnAddress: (address: string) => Promise<void>;
+  retireOwnAddress: (id: string) => Promise<void>;
+  /** Un code part vers la destination ; 401 `reauthentication-required` sans connexion récente. */
+  requestRedirect: (request: RedirectRequest) => Promise<MailRedirect>;
+  /** 409 `redirect-code` si le code est faux, expiré ou épuisé. */
+  confirmRedirect: (id: string, code: string) => Promise<MailRedirect>;
+  stopRedirect: (id: string) => Promise<void>;
   listMailboxes: () => Promise<Mailbox[]>;
   /** Vide la Corbeille ou les Indésirables, définitivement. */
   emptyMailbox: (mailboxId: string) => Promise<void>;
@@ -829,6 +868,21 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
           z.object({ settings: mailSettingsSchema.nullable() }),
         )
       ).settings,
+    listOwnAddresses: () => get('/mail/addresses', ownAddressesSchema),
+    createOwnAddress: async (address) => {
+      await call({ method: 'POST', path: '/mail/addresses', body: { address } }, ownAddressBase);
+    },
+    retireOwnAddress: (addressId) =>
+      call({ method: 'DELETE', path: `/mail/addresses/${id(addressId)}` }, z.undefined()),
+    requestRedirect: (request) =>
+      call({ method: 'PUT', path: '/mail/redirects', body: request }, mailRedirectSchema),
+    confirmRedirect: (redirectId, code) =>
+      call(
+        { method: 'POST', path: `/mail/redirects/${id(redirectId)}/confirm`, body: { code } },
+        mailRedirectSchema,
+      ),
+    stopRedirect: (redirectId) =>
+      call({ method: 'DELETE', path: `/mail/redirects/${id(redirectId)}` }, z.undefined()),
     listMailboxes: async () =>
       (await get('/email/mailboxes', z.object({ items: z.array(mailboxSchema) }))).items,
     emptyMailbox: (mailboxId) =>

@@ -1,11 +1,12 @@
 import { Button, Dialog } from '@newgate/ui';
 import { useTranslation } from 'react-i18next';
 
-/** Confirmation d'une suppression ; le focus commence sur « Annuler ». */
+/** Question avant d'agir, une suppression le plus souvent ; le focus commence sur « Annuler ». */
 export function ConfirmDialog({
   title,
   text,
   action,
+  tone = 'danger',
   onConfirm,
   onClose,
   returnFocusTo,
@@ -13,6 +14,8 @@ export function ConfirmDialog({
   title: string;
   text: string;
   action: string;
+  /** `primary` quand l'action ne détruit rien. */
+  tone?: 'danger' | 'primary';
   onConfirm: () => void;
   onClose: () => void;
   /** Quand l'élément d'origine a disparu (une entrée de menu, par exemple). */
@@ -31,7 +34,7 @@ export function ConfirmDialog({
         <Button variant="secondary" data-autofocus="" onClick={onClose}>
           {t('common.dialog.cancel')}
         </Button>
-        <Button variant="danger" onClick={onConfirm}>
+        <Button variant={tone} onClick={onConfirm}>
           {action}
         </Button>
       </div>

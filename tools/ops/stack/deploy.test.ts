@@ -367,6 +367,8 @@ describe('deploy.sh', () => {
     const order = [
       'docker compose run --rm admin migrate',
       KEYCLOAK_UP,
+      // Une adresse créée pendant la lecture serait défaite par le plan (D-105).
+      'docker compose stop core',
       MAIL_ADDRESSES,
       'docker compose stop stalwart',
       PLAN_APPLY,
@@ -484,6 +486,7 @@ describe('deploy.sh', () => {
     const r = deploy({ FAKE_FAIL: 'admin mail-addresses' }, { mail: true });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('mail-addresses');
+    expect(r.calls).toContain('docker compose start core');
     expect(r.calls).not.toContain('docker compose stop stalwart');
   });
 

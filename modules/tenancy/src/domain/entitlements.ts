@@ -16,6 +16,7 @@ export const entitlementsSchema = z.object({
   maxMembers: count,
   mailSendPerDay: count,
   mailMaxMessageMb: count.max(MAIL_MAX_MESSAGE_MB),
+  mailMaxAddresses: count,
   customDomain: z.boolean(),
   ssoSaml: z.boolean(),
   meetMaxParticipants: count,

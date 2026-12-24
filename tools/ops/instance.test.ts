@@ -345,6 +345,7 @@ describe('instance configuration', () => {
           francis: ['francis@example.org', 'contact@example.org', 'francis@ancien.example.org'],
           camille: ['camille@example.org'],
         },
+        openTo: [],
         outbound: { mode: 'direct' },
       });
       expect(parseInstance(valid()).mail).toBeUndefined();
@@ -355,6 +356,7 @@ describe('instance configuration', () => {
       expect(instance.mail).toEqual({
         domains: { primary: 'example.org', secondary: [] },
         addresses: {},
+        openTo: [],
         outbound: { mode: 'direct' },
       });
     });

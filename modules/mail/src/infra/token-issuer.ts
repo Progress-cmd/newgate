@@ -19,7 +19,18 @@ const SCOPE_NAMES: Readonly<Record<MailScope, string>> = {
 /** Seule combinaison de plusieurs portées : créer un mot de passe d'application (D-68, D-75). */
 const APP_PASSWORD_SCOPES = ['calendars', 'contacts', 'mail', 'security'];
 
+/**
+ * Compte de service des adresses (D-105), créé par infra/stalwart/plan.ndjson.tmpl. Il lit et modifie
+ * les comptes : seul `address-directory.ts` s'en sert, et n'écrit que des alias.
+ */
+export const ADDRESS_SERVICE_ID = '00000000-0000-4000-8000-000000000105';
+const FULL_SCOPE = 'urn:stalwart:oauth:scope:full';
+
 export interface TokenIssuer {
+  /** Seule exception à « jamais la portée full » (D-61) : le compte de service des adresses. */
+  signAddressService(): Promise<string>;
+  /** Le même compte, pour écrire un message : portée `mail` seule. */
+  signServiceMail(): Promise<string>;
   /** `sub` est un nom de compte `<uuid>@<domaine technique>` ; une portée, ou les quatre de D-75. */
   sign(accountName: string, scopes: readonly MailScope[]): Promise<string>;
 }
@@ -44,26 +55,31 @@ export function createTokenIssuer(opts: {
   let key: ReturnType<typeof importJWK> | undefined;
   const accountPattern = new RegExp(`^${UUID}@${escape(opts.accountDomain)}$`);
 
+  async function issue(accountName: string, scope: string): Promise<string> {
+    const now = Math.floor(Date.now() / 1000);
+    return new SignJWT({ scope, client_id: STALWART_CLIENT_ID })
+      .setProtectedHeader({ alg: 'ES256', typ: 'at+jwt', kid })
+      .setIssuer(opts.issuerUrl)
+      .setSubject(accountName)
+      .setAudience(STALWART_AUDIENCE)
+      .setIssuedAt(now)
+      .setExpirationTime(now + TOKEN_TTL_SECONDS)
+      .setJti(randomUUID())
+      .sign(await (key ??= importJWK(jwk, 'ES256')));
+  }
+
   return {
     async sign(accountName, scopes) {
-      if (!accountPattern.test(accountName)) throw new Error('nom de compte invalide');
+      if (!accountPattern.test(accountName) || accountName.startsWith(ADDRESS_SERVICE_ID)) {
+        throw new Error('nom de compte invalide');
+      }
       const sorted = [...scopes].sort();
       const single = sorted.length === 1 && Object.hasOwn(SCOPE_NAMES, sorted[0] ?? '');
       const appPassword = sorted.join(' ') === APP_PASSWORD_SCOPES.join(' ');
       if (!single && !appPassword) throw new Error('combinaison de portées refusée');
-      const now = Math.floor(Date.now() / 1000);
-      return new SignJWT({
-        scope: sorted.map((s) => SCOPE_NAMES[s]).join(' '),
-        client_id: STALWART_CLIENT_ID,
-      })
-        .setProtectedHeader({ alg: 'ES256', typ: 'at+jwt', kid })
-        .setIssuer(opts.issuerUrl)
-        .setSubject(accountName)
-        .setAudience(STALWART_AUDIENCE)
-        .setIssuedAt(now)
-        .setExpirationTime(now + TOKEN_TTL_SECONDS)
-        .setJti(randomUUID())
-        .sign(await (key ??= importJWK(jwk, 'ES256')));
+      return issue(accountName, sorted.map((s) => SCOPE_NAMES[s]).join(' '));
     },
+    signAddressService: () => issue(`${ADDRESS_SERVICE_ID}@${opts.accountDomain}`, FULL_SCOPE),
+    signServiceMail: () => issue(`${ADDRESS_SERVICE_ID}@${opts.accountDomain}`, SCOPE_NAMES.mail),
   };
 }

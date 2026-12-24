@@ -64,6 +64,28 @@
 | E | Partage d'une boîte (`Mailbox/set shareWith`, `SETACL`) | Permissions ACL retirées du rôle `user` ; garde | Tâche 7 : `SETACL` → `NO` ; `shareWith` refusé |
 | I | Téléchargement d'une pièce d'un autre compte | `downloadBlob` sur le compte du jeton seulement | `isolation.int.test.ts` |
 
+### Adresses et redirections (D-105)
+
+Adresses et redirections sont en place côté serveur, fermées tant que `mail.openTo` est vide. Un bandeau signale toute redirection active à chaque ouverture de Mail.
+
+| | Menace | Parade | Preuve |
+|---|---|---|---|
+| E | Compte de service des adresses détourné : lire le mail d'autrui, créer un compte ou un domaine, poser un mot de passe | Refusé par Stalwart : le compte n'a que le rôle `user`, plus lire et modifier un compte | Fait 41 |
+| D, E | Le même compte bloque quelqu'un en changeant son rôle, ou lui donne ses propres droits | Stalwart le permet : `core` n'envoie que des alias ; jeton `full` de 60 s signé pour ce seul compte | `address-directory.test.ts` : seul `aliases` est envoyé ; `token-issuer.test.ts` : aucun jeton ordinaire pour ce compte |
+| E | Un utilisateur se donne l'adresse d'un autre | Un compte ordinaire ne modifie aucun compte, même avec la portée `full` ; un alias pris est refusé | Faits 40 et 41 |
+| E | Voir ou retirer l'adresse d'un autre, du même tenant ou non | RLS et utilisateur du jeton : 404, comme pour un identifiant inexistant | `app-passwords.int.test.ts` de `core` |
+| S | Prendre `postmaster`, `admin`… et obtenir un certificat du domaine | Noms réservés, seulement par `instance.yaml` | `address.test.ts` |
+| S | Reprendre l'adresse retirée d'un autre et recevoir ses réinitialisations de mot de passe | Elle reste réservée à son ancien titulaire ; de même pour une adresse sortie d'`instance.yaml`, notée à chaque déploiement | `addresses.int.test.ts` |
+| I | Deviner les adresses existantes en essayant d'en créer | Même réponse qu'elle soit prise, réservée ou gérée par le serveur ; 20 essais par heure | `app-passwords.int.test.ts` de `core` |
+| D | Un déploiement efface les adresses créées, ou en donne une à quelqu'un d'autre | `deploy.sh` réunit `instance.yaml` et la base ; un conflit l'arrête avant de toucher au mail | `mail-addresses.int.test.ts` ; `addresses.int.test.ts` de `tools/compat/mail` ; répétition de restauration |
+| I | Redirection cachée, posée avec un appareil volé | Impossible avec un mot de passe d'application ; dans l'appli, connexion récente, code envoyé à la destination par le compte de service (la personne ne le voit donc jamais dans ses envois), avis posé dans la boîte sans passer par l'envoi, repris s'il a manqué ; bandeau dans Mail tant qu'elle est active | Fait 42 ; `redirects.int.test.ts`, `addresses-page.test.tsx` |
+| S | Message qui usurpe notre domaine, « blanchi » par la redirection : il repartirait de notre serveur | Condition `dmarc=fail` dans chaque règle : il reste ici | Fait 43 ; `exchange.int.test.ts`, avec la règle même du module |
+| D | Redirection en boucle, ou envoi massif par redirection | Stalwart arrête les boucles ; le plafond d'envoi ne compte pas les redirections, un débit de 100 par heure et par compte les retient sans les perdre | Fait 44 |
+| D | Destination qui refuse : message perdu sans avis | Copie gardée d'office ; sinon le message va à la corbeille. Un refus tardif revient à l'adresse technique, jamais redirigée | Fait 43 ; `redirects.int.test.ts`, `exchange.int.test.ts` |
+| S | Code deviné, rejoué, ou envoyé en masse à un inconnu | 8 chiffres, 30 minutes, 5 essais, empreinte liée à la redirection ; 10 demandes par heure et par personne, 5 codes par heure, par destination et par tenant (compté seulement quand un code part) ; compte de service plafonné à 500 envois par jour, et un refus de Stalwart se dit | `app-passwords.int.test.ts` |
+| E | Règle qui survit à une suspension, un retrait ou une restauration : redirection invisible | Chaque lecture des adresses remet Stalwart en accord avec la base ; l'état du compte est relu après chaque écriture de règle, et tout est retiré s'il est suspendu | `redirects.int.test.ts` |
+| I | Adresse, destination ou code dans les journaux | Dans le corps des requêtes, jamais dans le chemin | `app-passwords.int.test.ts` |
+
 ## F3 : clients IMAP et SMTP → Stalwart
 
 | | Menace | Parade | Preuve |
@@ -117,7 +139,7 @@ Tous les dossiers sont non fiables, Brouillons et Envoyés compris : un `APPEND`
 ## Isolation multi-tenant : synthèse
 
 Stalwart n'a pas de tenants : domaines, alias et ACL sont globaux. L'isolation repose sur :
-1. des adresses attribuées seulement par le plan (mode récupération), uniques sur l'instance, jamais par `core` ni par l'utilisateur (D-74) ;
+1. des adresses uniques sur l'instance, posées par le plan (mode récupération, D-74) ou, pour les tenants de `mail.openTo`, par le compte de service des adresses (D-105) ; unicité tenue par la base et par Stalwart ;
 2. `Identity` limitée aux adresses du compte, `From` imposé par `core`, enveloppe contrôlée par Stalwart ;
 3. ni ACL IMAP, ni `shareWith`, ni espace partagé ;
 4. la garde JMAP de `mail` (liste fermée, références refusées) ;
@@ -141,6 +163,9 @@ Stalwart n'a pas de tenants : domaines, alias et ACL sont globaux. L'isolation r
 | Adresse publique du domicile visible dans le DNS et les en-têtes | Conséquence de l'hébergement à domicile (D-82) ; seul le port 25 y répond | Permanent |
 | Un message en file au moment de la sauvegarde peut partir deux fois après une restauration | Mieux qu'un message perdu | Permanent |
 | Enveloppes gardées dans les journaux de Stalwart | Nécessaires au diagnostic ; durée courte à fixer avec `juridique` | Revue `juridique` de la PR D |
+| Redirections retardées par un tiers | Plus de 100 messages non indésirables par heure vers une adresse redirigée retiennent toutes celles du compte ; au bout du délai de la file, un message retenu n'est pas redirigé, mais la copie ou la corbeille le garde | Ouverture du SaaS |
+| Plafond du compte de service épuisé par quelques personnes d'un tenant ouvert | Les demandes suivantes sont refusées, sans effet sur les avis ni sur les redirections en place | Ouverture du SaaS |
+| La boîte de `noreply@` reçoit du courrier que personne ne lit | Une boîte par instance, sans lecteur ; purge à prévoir | Ouverture du SaaS |
 
 ## Points ouverts
 

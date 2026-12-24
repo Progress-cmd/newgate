@@ -1473,6 +1473,14 @@ folderTest(
 
 // --- Clavier, accessibilité, petit écran ---
 
+/**
+ * Touche tapée dans la page du cadre, et qui la fait disparaître. Chromium peut alors ne jamais
+ * accuser réception, et `press` attendrait sans fin : c'est l'effet, vérifié ensuite, qui fait foi.
+ */
+function pressAway(page: Page, key: string): void {
+  void page.keyboard.press(key).catch(() => undefined);
+}
+
 folderTest(
   'keyboard: arrows move between files, Escape closes and gives the focus back',
   async ({ page, folder }) => {
@@ -1498,13 +1506,13 @@ folderTest(
 
     // Les mêmes touches, focus dans la page du cadre : elle les transmet à l'appli.
     await frameOf(page, 'a.pdf').locator('#container').focus();
-    await page.keyboard.press('ArrowRight');
+    pressAway(page, 'ArrowRight');
     await shown(frameOf(page, 'b.png'), 'Image affichée');
     await frameOf(page, 'b.png').locator('#container').focus();
-    await page.keyboard.press('ArrowLeft');
+    pressAway(page, 'ArrowLeft');
     await shown(frameOf(page, 'a.pdf'), 'PDF affiché, 12 pages');
     await frameOf(page, 'a.pdf').locator('#container').focus();
-    await page.keyboard.press('Escape');
+    pressAway(page, 'Escape');
     await expect(viewer(page, 'a.pdf')).toBeHidden();
     await expect(trigger).toBeFocused();
   },
@@ -1566,6 +1574,39 @@ folderTest(
         }
       }
     }
+    await close(page, long);
+  },
+);
+
+folderTest(
+  'on a phone, a long name keeps one line and leaves the screen to the document',
+  async ({ page, folder }) => {
+    const long = '26-27_Association_Dossier de demande de bourse au mérite.pdf';
+    await folder(
+      [file(long, corpus.twelvePagesPdf()), file('a.pdf', corpus.twelvePagesPdf())],
+      [long, 'a.pdf'],
+    );
+    await page.setViewportSize({ width: 390, height: 800 });
+    const frame = await open(page, long);
+    await shown(frame, 'PDF affiché, 12 pages');
+    const dialog = viewer(page, long);
+    const middle = async (target: Locator) => {
+      const box = await target.boundingBox();
+      if (box === null) throw new Error('élément sans boîte');
+      return box.y + box.height / 2;
+    };
+    const title = await dialog.getByRole('heading', { name: long }).boundingBox();
+    expect(title?.height ?? 99, 'nom sur une ligne').toBeLessThan(32);
+    const shut = dialog.getByRole('button', { name: 'Fermer' });
+    const position = await middle(dialog.getByText('1 sur 2', { exact: true }));
+    expect(Math.abs(position - (await middle(shut))), 'position et boutons').toBeLessThan(4);
+    const zoom = await middle(frame.getByRole('button', { name: 'Taille réelle' }));
+    const field = await middle(frame.getByRole('textbox', { name: 'Page' }));
+    expect(Math.abs(zoom - field), 'barre du PDF sur une ligne').toBeLessThan(4);
+    const content = await frame.locator('#container').boundingBox();
+    expect(content?.y ?? 999, 'début du document').toBeLessThan(170);
+    await noViewerOverflow(page, 'nom long à 390 px');
+    await noHorizontalScroll(await frameHandle(page, long), 'page à 390 px');
     await close(page, long);
   },
 );

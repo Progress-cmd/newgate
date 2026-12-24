@@ -335,6 +335,18 @@ Revenir avant la visionneuse retire aussi `ScanImageFuzzyHash no` de `clamd.conf
 
 Sans mail, on peut aussi couper les seuls aperçus sans changer de version : retirer `hosts.content` d'`instance.yaml`, refaire le rendu depuis une copie de travail placée sur le commit déployé, puis `sudo ./deploy.sh`.
 
+## Adresses créées dans l'appli (D-105)
+
+- Fermé par défaut. Pour l'ouvrir aux membres d'un tenant, ajouter son identifiant à `mail.openTo` d'`instance.yaml`, refaire le rendu, puis `sudo ./deploy.sh`. `admin create-tenant`, relancé avec les mêmes options, affiche cet identifiant. N'ouvrir qu'à des personnes de confiance : elles choisissent librement un nom sur le domaine, hors noms réservés (`postmaster`, `abuse`, `admin`…).
+- 10 adresses par personne (`mailMaxAddresses`). Elles valent tout de suite, sans déploiement ; `deploy.sh` les garde, avec celles d'`instance.yaml`.
+- Celles d'`instance.yaml` ne se retirent pas dans l'appli.
+- Si `instance.yaml` donne à quelqu'un une adresse déjà créée par une autre personne, `deploy.sh` s'arrête avant de toucher au mail et nomme l'adresse. La retirer d'`instance.yaml`, ou demander à la personne de la retirer dans l'appli. Si c'est sa seule adresse, lui en donner d'abord une autre ; si son compte est suspendu, le rétablir d'abord.
+- Refermer (`openTo` vide) empêche d'en créer ; les adresses existantes restent. Il en va de même des redirections : aucune nouvelle, celles en place continuent et peuvent être arrêtées.
+- **Redirections** : même ouverture. Avant d'ouvrir, publier dans le DNS le MX du domaine technique que donne `dns-records.txt` (il remplace le MX nul) : sans lui, un avis de non-remise d'un message redirigé ne revient pas. Les codes de confirmation partent de `noreply@<premier domaine>`, posée par `deploy.sh`. `admin mail-suspend` arrête aussi les redirections du compte, la reprise les remet. Au-delà de 100 messages redirigés par heure et par compte, les suivants attendent dans la file de Stalwart.
+- Une adresse retirée ne reçoit plus, mais reste réservée à son ancien propriétaire. L'attribuer à quelqu'un d'autre passe par `instance.yaml`. Il en va de même d'une adresse enlevée d'`instance.yaml` : elle reste à son dernier titulaire.
+- Un téléphone ou un logiciel de mail réglé avec une adresse comme identifiant cesse de se connecter quand elle est retirée : y mettre une autre adresse.
+- `deploy.sh` arrête `core` le temps de lire les adresses et d'appliquer le plan : l'appli est coupée quelques instants.
+
 ## Envoi de mail : plafonds et suspension (D-78)
 
 - Plafonds par utilisateur, tirés des droits d'usage du tenant : `mailSendPerDay` (destinataires par jour) et `mailMaxMessageMb`. `deploy.sh` les pose avec les adresses. Un changement d'offre ou de dérogation vaut donc **au déploiement suivant** ; d'ici là, un compte ouvert depuis le dernier déploiement a les plafonds les plus bas.

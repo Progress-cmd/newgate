@@ -222,8 +222,13 @@ if [ "$MAIL" = yes ]; then
   # compte de chaque nom d'utilisateur ; un utilisateur jamais connecté est signalé, sans échec.
   # shellcheck disable=SC2086
   docker compose up -d $WAIT keycloak || unhealthy
-  docker compose run --rm -T admin mail-addresses <mail-addresses.json >"$ALIASES" ||
+  # core arrêté pendant la lecture : une adresse créée ou retirée dans l'appli entre elle et l'arrêt
+  # de Stalwart serait défaite par le plan (D-105). Il redémarre avec la stack.
+  docker compose stop core || fail "arrêt de core en échec"
+  if ! docker compose run --rm -T admin mail-addresses <mail-addresses.json >"$ALIASES"; then
+    docker compose start core || :
     fail "admin mail-addresses en échec : plan Stalwart non appliqué"
+  fi
 fi
 
 step "plan Stalwart (D-66)"

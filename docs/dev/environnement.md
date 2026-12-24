@@ -20,7 +20,7 @@ La pile locale fait tourner les services tiers de NewGate (base de données, cac
 | `pnpm dev:infra:down` | Arrête la pile, Stalwart et Collabora compris. Les données sont conservées (volumes Docker). |
 | `pnpm db:migrate` | Provisionne et migre les modules du socle (`tenancy`, `identity`, `authz`) en `newgate_owner`. Idempotent ; lancé par `pnpm dev:infra`. |
 | `pnpm db:bootstrap` | Prépare la base `newgate` (rôles `newgate_owner` et `newgate_backup`, durcissement). Idempotent. |
-| `pnpm db:seed` | Crée le tenant de chaque organisation de démonstration et écrit son identifiant dans l'attribut `newgate_tenant_id` de ses membres. Idempotent. |
+| `pnpm db:seed` | Crée le tenant de chaque organisation de démonstration et écrit son identifiant dans l'attribut `newgate_tenant_id` de ses membres. Ouvre la création d'adresses à Acme (`infra/compose/.local/mail-open-to`, lu par `pnpm dev:core` au démarrage). Idempotent. |
 | `pnpm dev:core` | Lance l'API (`apps/core`) sur `http://127.0.0.1:3000`, rechargée à chaque modification. |
 | `pnpm dev:worker` | Lance le worker (`apps/worker`), qui lit l'outbox de chaque module. |
 | `pnpm dev:web` | Lance l'interface web (`apps/web`, Vite) sur `127.0.0.1:5173`, servie par Caddy sur `https://newgate.localhost`, avec rechargement à chaud. |

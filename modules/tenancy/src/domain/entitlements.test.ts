@@ -77,3 +77,12 @@ describe('mailMaxMessageMb (D-78)', () => {
     expect(entitlementOverridesSchema.safeParse({ mailMaxMessageMb: 51 }).success).toBe(false);
   });
 });
+
+describe('mailMaxAddresses (D-105)', () => {
+  it('is 10 for every plan, and can be overridden', () => {
+    expect(Object.values(PLANS).map((plan) => plan.mailMaxAddresses)).toEqual([10, 10, 10]);
+    expect(entitlementOverridesSchema.parse({ mailMaxAddresses: 0 })).toEqual({
+      mailMaxAddresses: 0,
+    });
+  });
+});

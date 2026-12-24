@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
+import { ADDRESS_SERVICE_ID } from '@newgate/module-mail';
 import { PLANS } from '@newgate/module-tenancy';
 import { describe, expect, it } from 'vitest';
 import {
   aliasPlan,
+  listCreatedMailAddresses,
   parseMailAddressesInput,
   resolveMailUsers,
   type MailAddressesInput,
@@ -52,7 +54,7 @@ describe('aliasPlan', () => {
       ]),
     );
     const accounts = ops(ndjson).filter((l) => l.object === 'Account');
-    expect(accounts.map((op) => Object.keys(aliasesOf(op)).length)).toEqual([0, 0, 2, 1]);
+    expect(accounts.map((op) => Object.keys(aliasesOf(op)).length)).toEqual([0, 0, 0, 2, 1, 0]);
   });
 
   it('declares each mail domain, then sets the aliases of each known account', () => {
@@ -136,6 +138,83 @@ describe('aliasPlan', () => {
   });
 });
 
+describe('aliasPlan, addresses created in the app (D-105)', () => {
+  const users = new Map([
+    ['alice', user(ALICE)],
+    ['bob', user(BOB)],
+  ]);
+  const created = (userId: string, address: string, live = true) => ({
+    ...user(userId),
+    address,
+    live,
+  });
+  const namesOf = (ndjson: string) =>
+    Object.fromEntries(
+      accountsSet(ops(ndjson)).map((op) => [
+        (Object.values(op.value)[0] as { name: string }).name,
+        Object.values(aliasesOf(op)).map((alias) => (alias as { name: string }).name),
+      ]),
+    );
+
+  it('keeps them, after those of instance.yaml, and gives their owner the limits of the plan', () => {
+    const CAROL = '0190c3d2-0000-7000-8000-00000000ca01';
+    const { ndjson } = aliasPlan(input, users, [
+      created(ALICE, 'boutique@example.org'),
+      { ...created(CAROL, 'carol@example.org'), sendPerDay: 7 },
+    ]);
+    expect(namesOf(ndjson)).toEqual({
+      [ALICE]: ['alice', 'contact', 'boutique'],
+      [BOB]: ['bob'],
+      [CAROL]: ['carol'],
+    });
+    expect(ndjson).toContain(`"key":"${CAROL}@newgate-dav.example.org","value":"7"`);
+    expect(ndjson).toContain('"rate":{"count":7,');
+  });
+
+  it('declares an address once when instance.yaml now gives it to the same person', () => {
+    const { ndjson } = aliasPlan(input, users, [created(ALICE, 'contact@example.org')]);
+    expect(namesOf(ndjson)[ALICE]).toEqual(['alice', 'contact']);
+  });
+
+  it('stops when instance.yaml gives someone an address that another person created', () => {
+    for (const known of [users, new Map([['bob', user(BOB)]])]) {
+      expect(() => aliasPlan(input, known, [created(BOB, 'contact@example.org')])).toThrow(
+        /contact@example\.org.*alice/,
+      );
+    }
+  });
+
+  it('skips and reports an address on a domain that the instance no longer has', () => {
+    const { ndjson, skipped } = aliasPlan(input, users, [created(ALICE, 'alice@parti.example')]);
+    expect(skipped).toEqual(['alice@parti.example']);
+    expect(namesOf(ndjson)[ALICE]).toEqual(['alice', 'contact']);
+  });
+
+  it('gives NewGate a sender only where addresses are open, and takes it back once closed', () => {
+    const closed = ops(aliasPlan(input, users).ndjson).filter(
+      (op) => op.object === 'Account' && JSON.stringify(op).includes(ADDRESS_SERVICE_ID),
+    );
+    expect(closed.map(aliasesOf)).toEqual([{}, {}]);
+    const open = { ...input, serviceMail: true };
+    expect(namesOf(aliasPlan(open, users).ndjson)[ADDRESS_SERVICE_ID]).toEqual(['noreply']);
+    expect(aliasPlan(open, users).ndjson).toContain('"rate":{"count":500,');
+    const taken = { ...open, addresses: { alice: ['noreply@example.org'] } };
+    expect(namesOf(aliasPlan(taken, users).ndjson)).toEqual({ [ALICE]: ['noreply'] });
+  });
+
+  it('empties the account of someone who has no address left, without a conflict', () => {
+    const DORA = '0190c3d2-0000-7000-8000-00000000d0a0';
+    const { ndjson } = aliasPlan(input, users, [
+      created(DORA, 'contact@example.org', false),
+      created(DORA, 'dora@parti.example'),
+    ]);
+    const mine = ops(ndjson).filter(
+      (op) => op.object === 'Account' && JSON.stringify(op).includes(DORA),
+    );
+    expect(mine.map(aliasesOf)).toEqual([{}, {}]);
+  });
+});
+
 describe('aliasPlan, send limits (D-78)', () => {
   const limits = (ndjson: string) =>
     ops(ndjson)
@@ -215,6 +294,32 @@ describe('parseMailAddressesInput', () => {
   });
 });
 
+describe('listCreatedMailAddresses', () => {
+  it('reads every tenant, with its limits, and keeps a suspended account from sending', async () => {
+    const other = '0190c3d2-0000-7000-8000-0000000000bb';
+    const list = await listCreatedMailAddresses({
+      listTenants: () => Promise.resolve([TENANT, other]),
+      tenancy: {
+        getEntitlements: (tenantId) =>
+          Promise.resolve({
+            mailSendPerDay: tenantId === TENANT ? 50 : 1000,
+            mailMaxMessageMb: 10,
+          }),
+      },
+      listCreatedAddresses: (tenantId) =>
+        Promise.resolve([
+          tenantId === TENANT
+            ? { userId: ALICE, address: 'a@example.org', live: true, suspended: false }
+            : { userId: BOB, address: 'b@example.org', live: false, suspended: true },
+        ]),
+    });
+    expect(list).toEqual([
+      { userId: ALICE, address: 'a@example.org', live: true, sendPerDay: 50, maxMessageMb: 10 },
+      { userId: BOB, address: 'b@example.org', live: false, sendPerDay: 0, maxMessageMb: 10 },
+    ]);
+  });
+});
+
 describe('resolveMailUsers', () => {
   const keycloak = {
     findUserByUsername: (username: string) =>
@@ -245,7 +350,7 @@ describe('resolveMailUsers', () => {
       mailAccountStatus: (_tenant, userId) => Promise.resolve(userId === ALICE ? 'active' : null),
     });
     expect([...resolved]).toEqual([
-      ['alice', { userId: ALICE, sendPerDay: 1000, maxMessageMb: 25 }],
+      ['alice', { userId: ALICE, tenantId: TENANT, sendPerDay: 1000, maxMessageMb: 25 }],
       ['bob', null],
       ['carol', null],
       ['dave', null],

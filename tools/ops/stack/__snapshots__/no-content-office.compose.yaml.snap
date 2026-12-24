@@ -707,7 +707,7 @@ services:
       retries: 6
       start_period: 30s
     labels:
-      newgate.config-sha256: 53a781b9209b45d1ed15b866fef2f9f9a57eb806486184d59bbeeb6e0a53dbc3
+      newgate.config-sha256: c0166922b415c754152f766448273e8cde32e0d320a017abb152e506e160c84e
   admin:
     image: ghcr.io/example/newgate-core:sha-0123456789abcdef0123456789abcdef01234567@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # figé le 2026-12-23, cosign vérifié
     container_name: newgate-admin

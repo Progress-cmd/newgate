@@ -14,6 +14,8 @@ export const CA_FILE = join(LOCAL_DIR, 'caddy-root.crt');
 export const DEV_TLS_DIR = join(LOCAL_DIR, 'stalwart-tls');
 /** Clé privée des jetons dérivés pour Stalwart (D-69), créée par pnpm dev:infra, hors Git. */
 export const STALWART_SIGNING_KEY_FILE = join(LOCAL_DIR, 'stalwart-issuer', 'signing-key.json');
+/** Identifiant du tenant Acme, écrit par pnpm db:seed : ses membres créent des adresses (D-105). */
+export const MAIL_OPEN_TO_FILE = join(LOCAL_DIR, 'mail-open-to');
 
 export const dev = {
   httpsPort: env('NEWGATE_HTTPS_PORT', '443'),
@@ -56,6 +58,10 @@ export function modulePasswords(module: string): {
 /** Émetteur OIDC du realm de développement (valeur exacte du claim `iss`). */
 export const REALM_ISSUER = publicUrl('auth', '/realms/newgate');
 
+/** Vide avant le premier pnpm db:seed : création d'adresses fermée. */
+const mailOpenTo = (): string =>
+  existsSync(MAIL_OPEN_TO_FILE) ? readFileSync(MAIL_OPEN_TO_FILE, 'utf8').trim() : '';
+
 /** Modules activés en dev, dans l'ordre des couches (même liste que modules.ts, sans importer les modules). */
 const DEV_MODULES = [
   'tenancy',
@@ -92,6 +98,8 @@ export function devAppEnv(): Record<string, string> {
     NEWGATE_STALWART_ACCOUNT_DOMAIN: 'dav.newgate.localhost',
     NEWGATE_DAV_URL: publicUrl('dav', '/').replace(/\/$/, ''),
     NEWGATE_MAIL_DOMAINS: 'newgate.localhost',
+    // Création d'adresses (D-105) : ouverte à Acme, fermée à Globex.
+    NEWGATE_MAIL_OPEN_TO: mailOpenTo(),
     // Messages affichés depuis leur propre origine (D-77).
     NEWGATE_APP_URL: publicUrl('', ''),
     NEWGATE_CONTENT_URL: publicUrl('content', ''),

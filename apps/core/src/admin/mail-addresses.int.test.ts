@@ -6,6 +6,7 @@ import { MAIL_MIGRATIONS_DIR } from '@newgate/module-mail';
 import { createTenancyModule, TENANCY_MIGRATIONS_DIR } from '@newgate/module-tenancy';
 import { newId, parseTenantId, type TenantId } from '@newgate/platform';
 import {
+  BACKUP_PASSWORD,
   modulePassword,
   type ModuleTestDatabase,
   startModuleTestDatabase,
@@ -72,6 +73,7 @@ beforeAll(async () => {
     NEWGATE_DATABASE_URL_TENANCY: mdb.env.db.urlFor('ng_tenancy', modulePassword('tenancy')),
     NEWGATE_DATABASE_URL_IDENTITY: mdb.env.db.urlFor('ng_identity', modulePassword('identity')),
     NEWGATE_DATABASE_URL_MAIL: mdb.env.db.urlFor('ng_mail', modulePassword('mail')),
+    NEWGATE_PG_BACKUP_URL: mdb.env.db.urlFor('newgate_backup', BACKUP_PASSWORD),
     NEWGATE_KEYCLOAK_URL: `http://127.0.0.1:${String((keycloak.address() as AddressInfo).port)}`,
     NEWGATE_KEYCLOAK_ADMIN_CLIENT_SECRET: 'dev-admin-client-secret',
   };
@@ -109,6 +111,52 @@ describe('admin mail-addresses', () => {
     // Plafonds de l'offre du tenant (D-78).
     expect(out.join('\n')).toContain('"rate":{"count":1000,');
     expect(err.map((line) => line.split(' ')[0])).toEqual(['bob', 'inconnu']);
+  });
+
+  it('adds the addresses created in the app, not the retired ones (D-105)', async () => {
+    for (const [name, state] of [
+      ['boutique@example.org', 'active'],
+      ['en-cours@example.org', 'pending'],
+      ['ancienne@example.org', 'retired'],
+    ]) {
+      await mdb.env.superuser.query(
+        'insert into mail.addresses (tenant_id, id, user_id, address, state) values ($1, $2, $3, $4, $5)',
+        [tenantId, newId(), aliceId, name, state],
+      );
+    }
+    const run = async (addresses: Record<string, string[]>) => {
+      const out: string[] = [];
+      const err: string[] = [];
+      const code = await runAdmin(['mail-addresses'], env, {
+        out: (line) => out.push(line),
+        err: (line) => err.push(line),
+        stdin: () =>
+          Promise.resolve(
+            JSON.stringify({
+              technicalDomain: 'dav.example.org',
+              domains: ['example.org'],
+              addresses,
+            }),
+          ),
+      });
+      return { code, out: out.join('\n'), err: err.join('\n') };
+    };
+    // Sans aucune adresse dans instance.yaml pour elle, Alice garde les siennes.
+    const kept = await run({});
+    expect(kept.code, kept.err).toBe(0);
+    expect(kept.out).toContain('"name":"boutique"');
+    expect(kept.out).not.toMatch(/ancienne|en-cours/);
+    // L'adresse qu'instance.yaml donnait à Alice (essai précédent) lui reste réservée.
+    const { rows } = await mdb.env.superuser.query(
+      'select user_id, state from mail.addresses where address = $1',
+      ['alice@example.org'],
+    );
+    expect(rows).toEqual([{ user_id: aliceId, state: 'retired' }]);
+    // Donnée à quelqu'un d'autre dans instance.yaml : arrêt, rien n'est écrit.
+    const clash = await run({ bob: ['boutique@example.org'] });
+    expect(clash.code).toBe(1);
+    expect(clash.out).toBe('');
+    expect(clash.err).toContain('boutique@example.org');
   });
 });
 
