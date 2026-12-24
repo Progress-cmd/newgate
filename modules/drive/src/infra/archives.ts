@@ -16,7 +16,8 @@ export const nodesByIds = (tx: TenantDb, ids: readonly string[]): Promise<NodeRo
  * il ne coûte pas plus cher sur un arbre immense.
  *
  * Un niveau par requête (64 au plus) plutôt qu'une requête récursive : juste après un gros envoi, avant que Postgres
- * ait relu ses statistiques, celle-ci compare chaque élément à tous les autres (4,5 s pour 10 000, au lieu de 35 ms).
+ * ait relu ses statistiques, `trashed_at is null` lui fait choisir l'index partiel des noms, qu'il croit vide, et il
+ * compare chaque élément à tous les autres (4,5 s pour 10 000 dossiers, au lieu de 35 ms).
  */
 export async function subtrees(
   tx: TenantDb,

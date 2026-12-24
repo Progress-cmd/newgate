@@ -26,7 +26,7 @@ Demandé par Francis le 2026-12-24 : une longue liste, pour avancer sans l'atten
 
 À prendre pendant qu'une PR du bloc 1 attend.
 
-- [ ] 2.1 `drive` : requêtes récursives lentes après un gros envoi (4,5 s pour 10 000 éléments) : **seul**
+- [x] 2.1 `drive` : requêtes récursives lentes après un gros envoi. Mesuré : seule celle des archives l'était, déjà corrigée ; un test garde les autres hors du piège
 - [ ] 2.2 `drive` : `emptyTrash` qui peut devenir quadratique, `sweepExpiredLeases`, `retry` et `discard` au-delà de 1 000, `query_timeout` des pools : **seul**
 - [ ] 2.3 Dates des archives ZIP dans le fuseau de l'utilisateur : **seul**
 - [ ] 2.4 Commande `core admin` pour lire `daily_stats` (l'usage réel des aperçus) : **seul**

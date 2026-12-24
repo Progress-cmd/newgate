@@ -1,0 +1,82 @@
+// Juste après un gros envoi, Postgres n'a pas encore de statistiques sur l'arbre. Une requête récursive qui filtre
+// `trashed_at is null` choisit alors l'index partiel des noms, qu'il croit vide, et compare chaque élément à tous les
+// autres : 3 à 6 s pour 10 000 dossiers, au lieu de 50 ms (mesuré). Ces requêtes n'ont pas ce filtre ; qu'elles le restent.
+import { AUTHZ_MIGRATIONS_DIR } from '@newgate/module-authz';
+import { newId, parseTenantId, type TenantDb } from '@newgate/platform';
+import { type ModuleTestDatabase, startModuleTestDatabase } from '@newgate/platform/testing';
+import { sql } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DRIVE_MIGRATIONS_DIR } from '../src/index.ts';
+import { recent, search } from '../src/infra/browse.ts';
+import {
+  chain,
+  insertRoot,
+  markTrashed,
+  placeNode,
+  subtreeHeight,
+} from '../src/infra/repository.ts';
+
+const FOLDERS = 10_000;
+/** Bien au-dessus de la durée normale (moins de 0,6 s), bien en dessous du défaut. */
+const TIMEOUT_MS = 2_000;
+const t = parseTenantId(newId());
+const [root, otherRoot, top] = [newId(), newId(), newId()];
+
+let mdb: ModuleTestDatabase;
+beforeAll(async () => {
+  mdb = await startModuleTestDatabase({
+    modules: [
+      { module: 'authz', migrationsDir: AUTHZ_MIGRATIONS_DIR },
+      { module: 'drive', migrationsDir: DRIVE_MIGRATIONS_DIR },
+    ],
+  });
+  // Sans quoi les statistiques pourraient arriver au milieu du test.
+  await mdb.env.superuser.query('alter table drive.nodes set (autovacuum_enabled = false)');
+  const owner = newId();
+  await mdb.open('drive').withTenant(t, async (tx) => {
+    await insertRoot(tx, t, root, owner);
+    await insertRoot(tx, t, otherRoot, newId());
+    const folders = (parent: string, rows: ReturnType<typeof sql>) => sql`
+      insert into drive.nodes
+        (tenant_id, node_id, kind, owner_id, root_id, parent_id, name, name_key)
+      select ${t}, id, 'folder', ${owner}, ${root}, ${parent}, name, name from (${rows}) as r (id, name)`;
+    await tx.execute(folders(root, sql`select ${top}::uuid, 'plein'`));
+    await tx.execute(
+      folders(
+        top,
+        sql`select gen_random_uuid(), 'd' || i from generate_series(1, ${FOLDERS}::int) i`,
+      ),
+    );
+  });
+});
+afterAll(async () => {
+  await mdb.close();
+});
+
+const bounded = <T>(run: (tx: TenantDb) => Promise<T>): Promise<T> =>
+  mdb.open('drive').withTenant(t, async (tx) => {
+    await tx.execute(sql.raw(`set local statement_timeout = ${String(TIMEOUT_MS)}`));
+    return run(tx);
+  });
+
+describe('a large tree without statistics', () => {
+  it('is measured and moved', async () => {
+    expect(await bounded((tx) => subtreeHeight(tx, top))).toBe(2);
+    const move = (to: string) =>
+      bounded(async (tx) => {
+        const [parent] = await chain(tx, to);
+        if (parent === undefined) throw new Error('racine absente');
+        return placeNode(tx, top, { parent, name: 'plein', nameKey: 'plein' });
+      });
+    expect((await move(otherRoot)).rootId).toBe(otherRoot);
+    expect((await move(root)).rootId).toBe(root);
+  });
+
+  it('is hidden once in the trash', async () => {
+    const page = { after: null, limit: 5 };
+    expect(await bounded((tx) => search(tx, root, ['d1'], page))).toHaveLength(5);
+    await bounded((tx) => markTrashed(tx, top));
+    expect(await bounded((tx) => search(tx, root, ['d1'], page))).toEqual([]);
+    expect(await bounded((tx) => recent(tx, root, 5))).toEqual([]);
+  });
+});
