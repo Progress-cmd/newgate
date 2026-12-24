@@ -23,6 +23,7 @@ import { useServices } from '../../lib/services.ts';
 import { Attachments } from './attachments.tsx';
 import { useContentUrl } from './content-url.ts';
 import { type MailView, SEARCH } from './place.ts';
+import { filed, shownIn } from './filing.ts';
 import { mailboxName, useMarkShown, useMessage, useRefreshCounts } from './queries.ts';
 import { Loading } from './screen.tsx';
 import type { Target } from './use-mail-actions.ts';
@@ -44,8 +45,18 @@ function People({ list }: { list: readonly MailAddress[] }) {
   );
 }
 
-function Headers({ message }: { message: MailMessage }) {
+function Headers({
+  message,
+  boxes,
+  searched,
+}: {
+  message: MailMessage;
+  boxes: readonly Mailbox[];
+  searched: boolean;
+}) {
   const { t, i18n } = useTranslation();
+  // Un seul dossier, d'où il est ouvert : le titre de la liste le dit déjà.
+  const own = boxes.filter((box) => message.mailboxIds.includes(box.id));
   const rows = [
     ['from', message.from],
     ['to', message.to],
@@ -66,6 +77,20 @@ function Headers({ message }: { message: MailMessage }) {
       <dd>
         <time dateTime={message.date}>{formatDate(message.date, i18n.language)}</time>
       </dd>
+      {(searched || own.length > 1) && own.length > 0 && (
+        <>
+          <dt className="text-muted">{t('mail.message.folders', { count: own.length })}</dt>
+          <dd>
+            <ul className="flex flex-wrap gap-x-4">
+              {own.map((box) => (
+                <li key={box.id} className="min-w-0 [overflow-wrap:anywhere]">
+                  <bdi>{mailboxName(t, box)}</bdi>
+                </li>
+              ))}
+            </ul>
+          </dd>
+        </>
+      )}
     </dl>
   );
 }
@@ -166,7 +191,8 @@ export function MessagePane({
   const query = useMessage(messageId);
   const message = query.data;
   /** Dossier réel : le message a pu bouger depuis (autre appareil, retour du navigateur). */
-  const actual = boxes.find((b) => b.id === message?.mailboxId);
+  const seenFrom = folder === SEARCH ? undefined : folder;
+  const actual = message === undefined ? undefined : shownIn(message, seenFrom, boxes);
   const inTrash = actual?.role === 'trash';
 
   const markRead = useEffectEvent(() => {
@@ -317,7 +343,7 @@ export function MessagePane({
               <MenuContent align="start">
                 <MenuLabel>{t('mail.actions.moveTo')}</MenuLabel>
                 {boxes
-                  .filter((b) => b.id !== actual?.id && b.role !== 'drafts')
+                  .filter((b) => b.role !== 'drafts' && filed(message, b, seenFrom, boxes) !== null)
                   .map((b) => (
                     <MenuItem
                       key={b.id}
@@ -369,7 +395,7 @@ export function MessagePane({
                 : t('mail.message.unverified', { address: message.from[0].email })}
             </Alert>
           )}
-          <Headers message={message} />
+          <Headers message={message} boxes={boxes} searched={folder === SEARCH} />
           <Attachments message={message} onError={onError} />
           <Body message={message} onError={onError} />
         </>

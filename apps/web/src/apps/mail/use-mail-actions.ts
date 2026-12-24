@@ -5,6 +5,7 @@ import type { Mailbox } from '../../lib/api.ts';
 import { runBatch } from '../../lib/run-batch.ts';
 import { useServices } from '../../lib/services.ts';
 import type { PageActions } from '../../shell/page-actions.tsx';
+import { filed } from './filing.ts';
 import {
   mailboxName,
   type MessageMarks,
@@ -16,14 +17,19 @@ import {
 /** Ce qu'il faut savoir d'un message pour agir dessus, et revenir en arrière. */
 export interface Target {
   id: string;
-  mailboxId: string;
+  mailboxIds: readonly string[];
   subject: string;
   seen: boolean;
   flagged: boolean;
   draft: boolean;
 }
 
-export function useMailActions(page: PageActions, boxes: readonly Mailbox[]) {
+/** `folder` : dossier regardé, absent dans une recherche. */
+export function useMailActions(
+  page: PageActions,
+  boxes: readonly Mailbox[],
+  folder: string | undefined,
+) {
   const { t } = useTranslation();
   const { api } = useServices();
   const refresh = useRefreshMail();
@@ -52,21 +58,26 @@ export function useMailActions(page: PageActions, boxes: readonly Mailbox[]) {
 
   // Rien à faire : rien ne part, et l'annulation de l'action précédente reste.
   const move = async (targets: readonly Target[], to: Mailbox) => {
-    const moving = targets.filter((target) => target.mailboxId !== to.id);
+    const plans = new Map(
+      targets.flatMap((m) => {
+        const plan = filed(m, to, folder, boxes);
+        return plan === null ? [] : [[m.id, plan] as const];
+      }),
+    );
+    const moving = targets.filter((m) => plans.has(m.id));
     if (moving.length === 0) return;
     await page.exclusive(async () => {
-      movedShown(
-        moving.map((m) => m.id),
-        to,
+      movedShown(new Map([...plans].map(([id, plan]) => [id, plan.mailboxIds])), boxes);
+      const done = await each(moving, (m) =>
+        api.updateMessage(m.id, plans.get(m.id)?.changes ?? {}),
       );
-      const done = await each(moving, (m) => api.updateMessage(m.id, { mailboxId: to.id }));
       void refresh();
       if (done.length === 0) return;
       page.notify(
         to.role === 'trash'
           ? t('mail.done.deleted', { count: done.length })
           : t('mail.done.moved', { count: done.length, name: mailboxName(t, to) }),
-        undoing(done, (m) => api.updateMessage(m.id, { mailboxId: m.mailboxId })),
+        undoing(done, (m) => api.updateMessage(m.id, { mailboxIds: [...m.mailboxIds] })),
       );
     });
   };

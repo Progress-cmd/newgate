@@ -15,6 +15,7 @@ import type {
   MessageSummary,
 } from '../../lib/api.ts';
 import { useServices } from '../../lib/services.ts';
+import { searchable } from './filing.ts';
 import { useStable } from '../../lib/use-stable.ts';
 
 /** Relève du courrier tant que la page est visible. */
@@ -96,13 +97,15 @@ export function useMarkShown(): (ids: readonly string[], marks: MessageMarks) =>
 }
 
 /**
- * Montre tout de suite des messages dans leur nouveau dossier : ils quittent la liste de l'ancien, et les résultats
- * d'une recherche quand elle n'y cherche pas. La relecture qui suit fait foi.
+ * Montre tout de suite des messages dans leurs nouveaux dossiers : ils quittent la liste de l'ancien, et les
+ * résultats d'une recherche quand elle n'y cherche pas. La relecture qui suit fait foi.
  */
-export function useMovedShown(): (ids: readonly string[], to: Mailbox) => void {
+export function useMovedShown(): (
+  moved: ReadonlyMap<string, string[]>,
+  boxes: readonly Mailbox[],
+) => void {
   const client = useQueryClient();
-  return useStable((ids: readonly string[], to: Mailbox) => {
-    const moved = new Set(ids);
+  return useStable((moved: ReadonlyMap<string, string[]>, boxes: readonly Mailbox[]) => {
     // Une relecture partie avant le déplacement les ferait revenir.
     void client.cancelQueries({ queryKey: mailKeys.lists });
     for (const [key, data] of client.getQueriesData<InfiniteData<MessagePage>>({
@@ -110,21 +113,25 @@ export function useMovedShown(): (ids: readonly string[], to: Mailbox) => void {
     })) {
       if (data === undefined) continue;
       const { mailboxId } = key[2] as Listing;
-      const stays =
-        mailboxId === undefined ? to.role !== 'trash' && to.role !== 'junk' : mailboxId === to.id;
+      const stays = (mailboxIds: readonly string[]) =>
+        mailboxId === undefined
+          ? searchable({ mailboxIds }, boxes)
+          : mailboxIds.includes(mailboxId);
       client.setQueryData<InfiniteData<MessagePage>>(key, {
         ...data,
         pages: data.pages.map((page) => ({
           ...page,
-          items: stays
-            ? page.items.map((m) => (moved.has(m.id) ? { ...m, mailboxId: to.id } : m))
-            : page.items.filter((m) => !moved.has(m.id)),
+          items: page.items.flatMap((m) => {
+            const mailboxIds = moved.get(m.id);
+            if (mailboxIds === undefined) return [m];
+            return stays(mailboxIds) ? [{ ...m, mailboxIds }] : [];
+          }),
         })),
       });
     }
-    for (const id of ids) {
+    for (const [id, mailboxIds] of moved) {
       client.setQueryData<MailMessage>(mailKeys.message(id), (message) =>
-        message === undefined ? undefined : { ...message, mailboxId: to.id },
+        message === undefined ? undefined : { ...message, mailboxIds },
       );
     }
   });

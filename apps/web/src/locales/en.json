@@ -901,6 +901,8 @@
       "cc": "Cc",
       "bcc": "Bcc",
       "date": "Date",
+      "folders_one": "Folder",
+      "folders_other": "Folders",
       "noOne": "(none)",
       "unverified": "The sender of this message could not be verified. It may not come from {{address}}: do not open links or attachments if in doubt.",
       "imagesBlocked": "Remote images are blocked: showing them may tell the sender that you have read this message.",

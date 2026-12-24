@@ -32,7 +32,7 @@ export function fakeMail(count = 5) {
   const messages = new Map<string, FakeMessage>();
   const add = (over: Partial<FakeMessage> & { id: string }) => {
     messages.set(over.id, {
-      mailboxId: 'inbox',
+      mailboxIds: ['inbox'],
       from: [{ name: 'Bob Globex', email: 'bob@autre.test' }],
       to: [ME],
       subject: `Sujet ${over.id}`,
@@ -82,7 +82,7 @@ export function fakeMail(count = 5) {
     listMailboxes: vi.fn(() =>
       later(() =>
         boxes.map((box) => {
-          const inside = [...messages.values()].filter((m) => m.mailboxId === box.id);
+          const inside = [...messages.values()].filter((m) => m.mailboxIds.includes(box.id));
           return { ...box, total: inside.length, unread: inside.filter((m) => !m.seen).length };
         }),
       ),
@@ -105,7 +105,7 @@ export function fakeMail(count = 5) {
     deleteMailbox: vi.fn((id: string) =>
       later(() => {
         const box = own(id);
-        if ([...messages.values()].some((m) => m.mailboxId === id)) {
+        if ([...messages.values()].some((m) => m.mailboxIds.includes(id))) {
           throw new ApiError(409, '/problems/mailbox-not-empty');
         }
         boxes.splice(boxes.indexOf(box), 1);
@@ -116,8 +116,8 @@ export function fakeMail(count = 5) {
         items: [...messages.values()]
           .filter((m) =>
             mailboxId === undefined
-              ? m.mailboxId !== 'trash' && m.mailboxId !== 'junk'
-              : m.mailboxId === mailboxId,
+              ? m.mailboxIds.some((id) => id !== 'trash' && id !== 'junk')
+              : m.mailboxIds.includes(mailboxId),
           )
           .filter((m) => q === undefined || `${m.subject} ${m.text}`.includes(q))
           .filter((m) => filter !== 'unread' || !m.seen)
@@ -140,13 +140,22 @@ export function fakeMail(count = 5) {
     ),
     updateMessage: vi.fn((id: string, changes: Parameters<ApiClient['updateMessage']>[1]) =>
       later(() => {
-        Object.assign(found(id), changes);
+        const { mailboxId, from, mailboxIds, ...marks } = changes;
+        const message = found(id);
+        const whole = from === undefined || mailboxId === 'trash' || mailboxId === 'junk';
+        const kept = message.mailboxIds.filter(
+          (box) => !whole && ![from, mailboxId, 'trash', 'junk'].includes(box),
+        );
+        Object.assign(message, marks, {
+          ...(mailboxId === undefined ? {} : { mailboxIds: [...kept, mailboxId] }),
+          ...(mailboxIds === undefined ? {} : { mailboxIds }),
+        });
       }),
     ),
     deleteMessage: vi.fn((id: string, opts?: { permanent?: boolean }) =>
       later(() => {
         const message = found(id);
-        if (message.mailboxId !== 'trash') message.mailboxId = 'trash';
+        if (!message.mailboxIds.includes('trash')) message.mailboxIds = ['trash'];
         else if (opts?.permanent === true) messages.delete(id);
       }),
     ),

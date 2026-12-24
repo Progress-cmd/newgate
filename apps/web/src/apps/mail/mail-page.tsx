@@ -24,6 +24,7 @@ import { MessagePane } from './message-pane.tsx';
 import { MessageRow } from './message-rows.tsx';
 import { MoveDialog } from './move-dialog.tsx';
 import { type MailView, placeOf, SEARCH, viewOf } from './place.ts';
+import { filed, shownIn } from './filing.ts';
 import { mailboxName, useMailboxes, useMessageList, useRefreshMail } from './queries.ts';
 import { Loading, Notice, PageHeading } from './screen.tsx';
 import { type Target, useMailActions } from './use-mail-actions.ts';
@@ -67,7 +68,7 @@ export function MailPage({ user }: { user: AuthUser }) {
   const ids = useMemo(() => items.map((m) => m.id), [items]);
   const selection = useSelection(ids);
   const page = usePageActions(folder);
-  const actions = useMailActions(page, all);
+  const actions = useMailActions(page, all, current);
   const refresh = useRefreshMail();
   const [dialog, setDialog] = useState<{ kind: 'move' | 'destroy'; targets: Target[] } | null>(
     null,
@@ -170,8 +171,11 @@ export function MailPage({ user }: { user: AuthUser }) {
 
   const targetsOf = (wanted: ReadonlySet<string>): Target[] =>
     items.filter((m) => wanted.has(m.id));
+  /** On peut ranger là l'un de ces messages ; un brouillon ne se fait pas en déplaçant. */
+  const receives = (to: Mailbox, targets: readonly Target[]) =>
+    to.role !== 'drafts' && targets.some((m) => filed(m, to, current, all) !== null);
   const move = (wanted: readonly Target[], to: Mailbox) => {
-    const targets = wanted.filter((m) => m.mailboxId !== to.id);
+    const targets = wanted.filter((m) => filed(m, to, current, all) !== null);
     if (page.busy || targets.length === 0) return;
     leaving(targets);
     vacate(targets);
@@ -182,7 +186,7 @@ export function MailPage({ user }: { user: AuthUser }) {
     if (page.busy || targets.length === 0) return;
     // Selon où sont vraiment les messages : l'un d'eux a pu bouger depuis un autre appareil.
     const trash = actions.withRole('trash');
-    if (targets.every((m) => m.mailboxId === trash?.id)) {
+    if (targets.every((m) => shownIn(m, current, all)?.role === 'trash')) {
       setDialog({ kind: 'destroy', targets: [...targets] });
     } else if (trash !== undefined) move(targets, trash);
   };
@@ -358,8 +362,10 @@ export function MailPage({ user }: { user: AuthUser }) {
 
   const drag = useDragToFolder<Target>({
     grab: (id) => targetsOf(selected.has(id) ? selected : new Set([id])),
-    accepts: (targets, id) =>
-      all.find((b) => b.id === id)?.role !== 'drafts' && targets.some((m) => m.mailboxId !== id),
+    accepts: (targets, id) => {
+      const to = all.find((b) => b.id === id);
+      return to !== undefined && receives(to, targets);
+    },
     label: (count) => t('mail.list.dragged', { count }),
     onMove: (targets, id) => {
       const to = all.find((b) => b.id === id);
@@ -656,9 +662,7 @@ export function MailPage({ user }: { user: AuthUser }) {
       {dialog?.kind === 'move' && (
         <MoveDialog
           count={dialog.targets.length}
-          boxes={all.filter(
-            (b) => b.role !== 'drafts' && dialog.targets.some((m) => m.mailboxId !== b.id),
-          )}
+          boxes={all.filter((b) => receives(b, dialog.targets))}
           onChoose={(to) => {
             setDialog(null);
             move(dialog.targets, to);

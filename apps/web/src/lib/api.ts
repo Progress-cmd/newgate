@@ -344,7 +344,8 @@ const mailboxSchema = z.object({
 export type Mailbox = z.infer<typeof mailboxSchema>;
 const messageSummarySchema = z.object({
   id: z.string(),
-  mailboxId: z.string(),
+  /** Tous ses dossiers. */
+  mailboxIds: z.array(z.string()),
   from: z.array(mailAddressSchema),
   to: z.array(mailAddressSchema),
   subject: z.string(),
@@ -374,7 +375,8 @@ const mailAttachmentSchema = z.object({
 export type MailAttachment = z.infer<typeof mailAttachmentSchema>;
 const messageSchema = z.object({
   id: z.string(),
-  mailboxId: z.string(),
+  /** Tous ses dossiers. */
+  mailboxIds: z.array(z.string()),
   from: z.array(mailAddressSchema),
   /** false : l'adresse affichée n'est pas authentifiée ; null : message de la même instance. */
   senderVerified: z.boolean().nullable(),
@@ -588,7 +590,15 @@ export interface ApiClient {
   getMessage: (messageId: string) => Promise<MailMessage>;
   updateMessage: (
     messageId: string,
-    changes: { seen?: boolean; flagged?: boolean; mailboxId?: string },
+    changes: {
+      seen?: boolean;
+      flagged?: boolean;
+      /** Range ici ; il quitte `from` seul, ou tous ses dossiers si `from` est absent. */
+      mailboxId?: string;
+      from?: string;
+      /** Liste exacte de ses dossiers. */
+      mailboxIds?: string[];
+    },
   ) => Promise<void>;
   /** Vers la Corbeille ; définitif depuis la Corbeille. */
   /** Met à la corbeille ; `permanent` détruit un message qui y est déjà. */
