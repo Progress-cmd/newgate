@@ -266,6 +266,28 @@ describe('dossiers de l’utilisateur', () => {
     expect((await email.getMessage(owner, message)).mailboxIds).toEqual([other]);
   });
 
+  it('files a message being marked as read at the same moment, and keeps both changes', async () => {
+    const owner = context('Rapide');
+    const archive = (await box(owner, 'archive')).id;
+    // Plusieurs messages : le chevauchement des deux écritures n'est pas assuré à chaque fois.
+    for (let round = 0; round < 40; round += 1) {
+      const raw = rawMessage([`Subject: ${String(round)}`, 'From: x@autre.test']);
+      const id = await append(owner, 'inbox', raw);
+      await Promise.all([
+        email.updateMessage(owner, id, { seen: true }),
+        email.updateMessage(owner, id, { mailboxId: archive, flagged: true }),
+        email.updateMessage(owner, id, { mailboxId: archive }),
+        email.updateMessage(owner, id, { mailboxId: archive }),
+      ]);
+      const { mailboxIds, seen, flagged } = await email.getMessage(owner, id);
+      expect({ mailboxIds, seen, flagged }).toEqual({
+        mailboxIds: [archive],
+        seen: true,
+        flagged: true,
+      });
+    }
+  });
+
   it('creates one folder out of two simultaneous requests, and says so to the other', async () => {
     const owner = context('Pressée');
     await email.listMailboxes(owner);

@@ -66,6 +66,7 @@ Les conteneurs partagent le réseau de l'hôte, pour joindre l'émetteur de test
 | 48 | Un lot en partie faux passe pour le reste | Vrai : les bons messages sont créés, les autres nommés dans `notCreated` (dossier inconnu, contenu absent ou vide) | Bilan de l'import |
 | 49 | La purge de la corbeille compte depuis la date du message | Faux : depuis son arrivée dans la Corbeille ou les Indésirables. Mais un message rangé **aussi** dans un autre dossier est détruit en entier | `core` refuse cette combinaison à l'import ; dans l'appli, la corbeille prend le message en entier |
 | 50 | L'identifiant JMAP d'un message ne change jamais | Faux : quand un message relie deux fils de discussion, un de ceux qui étaient là en change peu après, en tâche de fond, et l'ancien répond `notFound` | Un identifiant inconnu ne veut pas dire détruit : l'import retrouve le message par sa date et sa marque |
+| 51 | Deux modifications d'un message au même instant passent l'une après l'autre | Faux : la seconde est refusée (`forbidden`, « Another process modified this message, please try again »), sans rien appliquer. 46 refus sur 400 dans un essai avec chevauchement | `core` recommence quelques fois ; avant de détruire, il relit où est le message |
 
 ## Autres constats
 
