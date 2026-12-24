@@ -209,3 +209,11 @@ export class NothingLeftError extends Error {
     this.name = 'NothingLeftError';
   }
 }
+
+/** Un contenu a changé pendant qu'un travail le lisait, ou depuis (D-113). */
+export class ContentChangedError extends Error {
+  constructor() {
+    super('Le contenu a changé pendant le travail');
+    this.name = 'ContentChangedError';
+  }
+}

@@ -287,6 +287,12 @@ export function fakeDrive(editor = false) {
       ),
     ),
     listDriveArchiveJobs: vi.fn(() => Promise.resolve(jobs.map((j) => ({ ...j })))),
+    cancelDriveArchiveJob: vi.fn((jobId: string) => {
+      const job = jobs.find((j) => j.jobId === jobId);
+      if (job === undefined) return Promise.reject(new ApiError(404, '/problems/not-found'));
+      if (job.state === 'running') job.state = 'cancelled';
+      return Promise.resolve({ ...job });
+    }),
     dismissDriveArchiveJob: vi.fn((jobId: string) => {
       const i = jobs.findIndex((j) => j.jobId === jobId);
       if (i >= 0) jobs.splice(i, 1);

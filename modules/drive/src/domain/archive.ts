@@ -1,6 +1,6 @@
 // Contenu d'une archive ZIP : chemins, dans l'ordre où ils sont écrits. Pur : sans I/O.
 import { ArchiveTooLargeError } from './errors.ts';
-import { normalizeName, withCopySuffix } from './names.ts';
+import { createSuffixer, normalizeName, shortened } from './names.ts';
 
 /**
  * Octets de l'ensemble des chemins au plus : le format les répète en fin d'archive, ils restent donc en mémoire
@@ -28,13 +28,8 @@ export function freeName(
 ): string {
   const taken = new Set<string>();
   for (const path of paths) taken.add(normalizeName(path.split('/', 1)[0] ?? '').key);
-  return untaken(name, taken, kind);
-}
-
-function untaken(name: string, taken: ReadonlySet<string>, kind: 'folder' | 'file'): string {
-  let free = name;
-  for (let n = 2; taken.has(normalizeName(free).key); n += 1) free = withCopySuffix(name, n, kind);
-  return free;
+  if (!taken.has(normalizeName(name).key)) return name;
+  return createSuffixer()(name, kind, (key) => taken.has(key)).name;
 }
 
 /**
@@ -70,9 +65,12 @@ export function archiveEntries<N extends ArchiveNode>(
   };
   const taken = new Set(top.map((n) => normalizeName(n.name).key));
   const written = new Set<string>();
+  const suffixed = createSuffixer();
   for (const node of top) {
     const { key } = normalizeName(node.name);
-    const name = written.has(key) ? untaken(node.name, taken, node.kind) : node.name;
+    const name = written.has(key)
+      ? suffixed(node.name, node.kind, (k) => taken.has(k)).name
+      : node.name;
     written.add(key);
     taken.add(normalizeName(name).key);
     write(node, name);
@@ -83,5 +81,5 @@ export function archiveEntries<N extends ArchiveNode>(
 /** Nom du fichier : celui du seul élément, sinon du dossier d'où ils viennent tous, sinon un nom neutre. */
 export function archiveName(names: readonly string[], from: string | null): string {
   const [only] = names;
-  return `${names.length === 1 && only !== undefined ? only : (from ?? 'archive')}.zip`;
+  return shortened(names.length === 1 && only !== undefined ? only : (from ?? 'archive'), '.zip');
 }

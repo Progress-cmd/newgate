@@ -569,6 +569,8 @@
       "queued": "En attente",
       "preparing": "Préparation…",
       "cancelled": "Annulé.",
+      "cancelling": "Annulation…",
+      "lost": "« {{name}} » : ce travail est terminé ou a été interrompu. Vérifiez le dossier.",
       "cancelNamed": "Annuler « {{name}} »",
       "closeNamed": "Fermer « {{name}} »",
       "openFolder": "Ouvrir le dossier",
@@ -578,7 +580,7 @@
         "compress": "« {{name}} » est prêt."
       },
       "trashed": "Les originaux sont à la corbeille.",
-      "originalsKept": "Les originaux n'ont pas tous été mis à la corbeille.",
+      "originalsKept": "Les originaux n'ont pas tous été mis à la corbeille : certains sont ouverts, ou ont changé depuis.",
       "nothing": {
         "extract": "Rien n'a été extrait.",
         "compress": "L'archive n'a pas été créée."
@@ -614,6 +616,7 @@
         "scan-pending": "L'antivirus n'a pas fini de l'analyser. Réessayez dans un instant.",
         "file-infected": "L'antivirus y a trouvé une menace.",
         "file-unscannable": "L'antivirus n'a pas pu l'analyser.",
+        "changed": "Un fichier a changé pendant le travail. Réessayez.",
         "timeout": "C'était trop long : une heure au plus.",
         "failed": "Une erreur est survenue. Réessayez."
       },

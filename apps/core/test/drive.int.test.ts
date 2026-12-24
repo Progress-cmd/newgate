@@ -232,6 +232,7 @@ function routes(f: Awaited<ReturnType<typeof aliceFixtures>>): Route[] {
     ['POST', '/drive/extractions', { nodeId: f.file }],
     ['POST', '/drive/compressions', { nodeIds: [f.folder] }],
     ['GET', '/drive/archive-jobs'],
+    ['POST', `/drive/archive-jobs/${newId()}/cancellation`],
     ['DELETE', `/drive/archive-jobs/${newId()}`],
     ['GET', '/drive/search?q=a'],
     ['GET', '/drive/recent'],
@@ -794,6 +795,7 @@ describe('drive routes: round trip', () => {
         '/api/v1/drive/compressions',
         '/api/v1/drive/archive-jobs',
         '/api/v1/drive/archive-jobs/{jobId}',
+        '/api/v1/drive/archive-jobs/{jobId}/cancellation',
       ]),
     );
   });
@@ -854,8 +856,9 @@ describe('drive routes: archives kept in the drive (D-113, D-114)', () => {
       // Le nom « note.txt » est celui de l'original.
       name: 'note.txt (2)',
     });
-    const cancel = await call(who, 'DELETE', `/drive/archive-jobs/${right.jobId as string}`);
-    expect(cancel.res.statusCode).toBe(204);
+    const url = `/drive/archive-jobs/${right.jobId as string}`;
+    expect(await ok(who, 'POST', `${url}/cancellation`)).toMatchObject({ state: 'done' });
+    expect((await call(who, 'DELETE', url)).res.statusCode).toBe(204);
     expect((await call(who, 'GET', '/drive/archive-jobs')).res.body).not.toContain(password);
     expect(logLines.length).toBeGreaterThan(0);
     expect(logLines.join('\n')).not.toContain(password);

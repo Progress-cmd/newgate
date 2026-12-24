@@ -67,19 +67,71 @@ describe('archives in the drive', () => {
     expect(live()).toBe('');
   }, 15_000);
 
+  it('keeps a success on screen while it holds the focus', async () => {
+    const { api } = openDrive('/drive', false, {
+      fill: (d) => {
+        d.startJob({ state: 'done', name: 'Ancien', resultId: d.photos.nodeId });
+      },
+    });
+    const link = await screen.findByRole('link', { name: 'Ouvrir le dossier « Ancien »' });
+    link.focus();
+    await new Promise((resolve) => setTimeout(resolve, 8500));
+    expect(document.activeElement).toBe(link);
+    expect(api.dismissDriveArchiveJob).not.toHaveBeenCalled();
+  }, 15_000);
+
   it('cancels a job', async () => {
     const user = userEvent.setup();
     const { api, jobs } = withZip();
     await choose(user, 'Vacances.zip', 'Extraire ici');
     const id = jobs[0]?.jobId;
     await user.click(await screen.findByRole('button', { name: 'Annuler « Vacances »' }));
-    expect(api.dismissDriveArchiveJob).toHaveBeenCalledWith(id);
+    expect(api.cancelDriveArchiveJob).toHaveBeenCalledWith(id);
     await waitFor(() => {
       expect(screen.queryByRole('region', { name: 'Archives ZIP' })).toBeNull();
     });
     await waitFor(() => {
       expect(live()).toBe('Annulé.');
     });
+  });
+
+  it('shows that it is stopping, then what really happened if it was too late', async () => {
+    const user = userEvent.setup();
+    const { api, jobs, add, root } = withZip();
+    await choose(user, 'Vacances.zip', 'Extraire ici');
+    vi.mocked(api.cancelDriveArchiveJob).mockImplementationOnce(() => {
+      const [job] = jobs;
+      return job === undefined ? Promise.reject(new Error('aucun')) : Promise.resolve({ ...job });
+    });
+    await user.click(await screen.findByRole('button', { name: 'Annuler « Vacances »' }));
+    expect(await screen.findByText('Annulation…')).toBeInstanceOf(HTMLElement);
+    expect(screen.queryByRole('button', { name: 'Annuler « Vacances »' })).toBeNull();
+    expect(live()).not.toBe('Annulé.');
+    const folder = add('folder', root.nodeId, 'Vacances (2)');
+    update(jobs, { state: 'done', name: folder.name, resultId: folder.nodeId });
+    await waitFor(() => {
+      expect(live()).toBe('Le dossier « Vacances (2) » est prêt.');
+    }, SOON);
+    expect(await rowActions('Vacances (2)')).toBeInstanceOf(HTMLElement);
+  });
+
+  it('says so when a job disappears, and reads the folder again', async () => {
+    const user = userEvent.setup();
+    const { jobs, add, root } = withZip();
+    await choose(user, 'Vacances.zip', 'Extraire ici');
+    await screen.findByText('Extraction de « Vacances »');
+    // Serveur redémarré, ou travail fini et fermé dans un autre onglet.
+    add('folder', root.nodeId, 'Vacances (2)');
+    jobs.length = 0;
+    const lost = '« Vacances » : ce travail est terminé ou a été interrompu. Vérifiez le dossier.';
+    expect(await screen.findByText(lost, { selector: 'li *' }, SOON)).toBeInstanceOf(HTMLElement);
+    await waitFor(() => {
+      expect(live()).toBe(lost);
+    });
+    expect(await rowActions('Vacances (2)')).toBeInstanceOf(HTMLElement);
+    expect(await axeViolations()).toEqual([]);
+    await user.click(screen.getByRole('button', { name: 'Fermer « Vacances »' }));
+    expect(screen.queryByRole('region', { name: 'Archives ZIP' })).toBeNull();
   });
 
   it('asks for the password of an encrypted ZIP, again if it is wrong', async () => {

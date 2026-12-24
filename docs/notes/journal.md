@@ -8,6 +8,9 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 **Fait**
 - Compresser, protéger par mot de passe (ZIP AES-256) et extraire, depuis Fichiers (D-113, D-114). Travaux en arrière-plan dans `core`, avec avancement et annulation ; tout ou rien. Plan et mesures : `docs/plans/2026-12-24-zip-sur-place.md` ; menaces : `docs/securite/drive.md` ; outils à essayer : `docs/compat/archives.md`.
+- La relecture indépendante y a trouvé un défaut bloquant et quatre importants, corrigés avec un test chacun : un ZIP de 3 Mo aux noms identiques figeait `core` plusieurs minutes, un échec laissait ses contenus 48 h hors quota, les travaux finis pouvaient remplir la mémoire, un original modifié pendant le travail partait à la corbeille, un travail disparu ne disait rien. Les six mineurs aussi.
+- Trouvé en corrigeant, présent depuis la 1.1 : un fichier dont l'« extension » dépasse 250 caractères, restauré alors que son nom est pris, figeait `core` pour de bon. Il faut être connecté pour le provoquer ; corrigé ici, donc encore en service jusqu'au prochain déploiement.
+- Suite de Mail en service sur l'instance (fd93ecb, 2026-12-24), contrôles au vert.
 
 **Appris**
 - Une table des travaux, prévue au plan, n'aurait rien apporté : le mot de passe n'étant écrit nulle part, un arrêt abandonne le travail de toute façon. Les réservations d'espace existantes suffisent à tout rendre.
@@ -16,7 +19,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 **Reste**
 - Chiffrement du fichier lui-même, sans ZIP (demande de Francis) : décision D-115 à proposer.
-- Essais de Francis avec Windows, macOS et les téléphones.
+- Essais de Francis : ZIP avec Windows, macOS et les téléphones ; suite de Mail (signature, conversations, absence, invitations).
+- Prochain déploiement : PR #80 à #82 et celle-ci.
 
 ## 2026-12-23 — Session 32 : visionneuse en service, CI plus courte
 

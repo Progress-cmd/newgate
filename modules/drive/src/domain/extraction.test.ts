@@ -122,6 +122,26 @@ describe('planExtraction', () => {
     ]);
   });
 
+  // Ces noms allongeaient la recherche du premier nom libre jusqu'à figer `core` plusieurs minutes.
+  it.each([
+    ['the same long name', () => 'x'.repeat(250)],
+    [
+      'long names that only differ by an end cut off',
+      (i: number) => {
+        const end = String(Math.floor(i / 2)).padStart(6, '0');
+        return `${'x'.repeat(249)}${end}`;
+      },
+    ],
+    ['short names', () => 'x'],
+  ])('names 10,000 files without freezing the server: %s', (_, name) => {
+    const count = 10_000;
+    const entries = Array.from({ length: count }, (__, i) => entry(name(i)));
+    const start = performance.now();
+    const { files } = plan(entries, { maxEntries: count, maxBytes: 1e9 });
+    expect(performance.now() - start).toBeLessThan(3_000);
+    expect(new Set(files.map((f) => f.key)).size).toBe(count);
+  });
+
   it('refuses too many entries, implied folders included, and too many bytes', () => {
     expect(() => plan([entry('a'), entry('b')], { maxEntries: 1 })).toThrow(ArchiveTooLargeError);
     expect(() => plan([entry('a/b/c'), entry('d')], { maxEntries: 3 })).toThrow(

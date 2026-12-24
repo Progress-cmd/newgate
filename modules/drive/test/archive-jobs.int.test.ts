@@ -1,4 +1,5 @@
 // Compresser, extraire et protéger dans Fichiers (D-113, D-114) : droits, antivirus, quota, tout ou rien.
+import { randomBytes } from 'node:crypto';
 import { newId, type TenantId } from '@newgate/platform';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -10,6 +11,7 @@ import {
   ScanBlockedError,
   TooManyJobsError,
 } from '../src/index.ts';
+import { BlobNotFoundError } from '../src/infra/s3/blob-storage.ts';
 import { compressZip } from '../src/infra/zip-writer.ts';
 import {
   blobIdOf,
@@ -85,6 +87,22 @@ const setup = async (files: Record<string, string>, password?: string) => {
   return { t, actor, root, zip };
 };
 const usage = (t: TenantId) => f.drive.getUsage(t);
+/** Contenus dont l'effacement attend le worker, 48 h. */
+const discarded = async (t: TenantId) => {
+  const { rows } = await f.mdb.env.superuser.query<{ n: number }>(
+    `select coalesce(sum(jsonb_array_length(payload->'blobIds')), 0)::int as n
+       from drive.outbox where type = 'drive.blobs.discarded' and tenant_id = $1`,
+    [t],
+  );
+  return rows[0]?.n;
+};
+/** Ce fichier prend le contenu d'un autre, comme après un enregistrement. */
+const giveContent = (t: TenantId, from: string, to: string) =>
+  f.mdb.env.superuser.query(
+    `update drive.nodes n set blob_id = o.blob_id, size_bytes = o.size_bytes
+       from drive.nodes o where n.tenant_id = $1 and n.node_id = $3 and o.node_id = $2`,
+    [t, from, to],
+  );
 const leftovers = async (t: TenantId) => {
   const { rows } = await f.mdb.env.superuser.query<{ n: number }>(
     'select count(*)::int as n from drive.uploads where tenant_id = $1',
@@ -93,9 +111,9 @@ const leftovers = async (t: TenantId) => {
   return rows[0]?.n;
 };
 /** Le stockage réel, dont l'écriture passe d'abord par `before`. */
-const slowPut = (before: () => Promise<void>): DriveApi => {
+const slowPut = (before: (key: string) => Promise<void>): DriveApi => {
   const put: BlobStorage['put'] = async (...args) => {
-    await before();
+    await before(args[0]);
     return f.storage.put(...args);
   };
   return f.makeDrive(1024 * MIB, undefined, { ...f.storage, put });
@@ -137,7 +155,9 @@ describe('extract', () => {
     expect(await usage(t)).toMatchObject({ usedBytes: before.usedBytes + 6, reservedBytes: 0 });
     expect(await leftovers(t)).toBe(0);
     // Fini, il se retire de la liste ; ce qu'il a créé reste.
-    f.drive.cancelArchiveJob(t, actor, job.jobId);
+    // L'annuler trop tard ne le retire pas, et dit ce qu'il en est.
+    expect(f.drive.cancelArchiveJob(t, actor, job.jobId)).toMatchObject({ state: 'done' });
+    f.drive.dismissArchiveJob(t, actor, job.jobId);
     expect(f.drive.listArchiveJobs(t, actor)).toEqual([]);
     expect((await tree(t, actor, root)).size).toBe(6);
   });
@@ -235,10 +255,10 @@ describe('extract', () => {
 
   it('leaves nothing behind when it is cancelled half way', async () => {
     const { t, actor, root, zip } = await setup({ a: 'un', b: 'deux', c: 'trois' });
-    let writes = 0;
-    const drive = slowPut(async () => {
-      writes += 1;
-      if (writes === 2) {
+    const keys: string[] = [];
+    const drive = slowPut(async (key) => {
+      keys.push(key);
+      if (keys.length === 2) {
         const job = drive.listArchiveJobs(t, actor)[0];
         drive.cancelArchiveJob(t, actor, job?.jobId ?? '');
       }
@@ -252,12 +272,83 @@ describe('extract', () => {
     expect((await tree(t, actor, root)).size).toBe(1);
     expect((await usage(t)).reservedBytes).toBe(0);
     expect(await leftovers(t)).toBe(0);
-    const { rows } = await f.mdb.env.superuser.query<{ n: number }>(
-      `select coalesce(sum(jsonb_array_length(payload->'blobIds')), 0)::int as n
-         from drive.outbox where type = 'drive.blobs.discarded' and tenant_id = $1`,
-      [t],
-    );
-    expect(rows[0]?.n).toBe(3);
+    // Effacé tout de suite : en attendre 48 h laisserait remplir le disque hors quota.
+    expect(await discarded(t)).toBe(0);
+    expect(keys.length).toBeGreaterThan(0);
+    for (const key of keys) {
+      await expect(f.storage.get(key)).rejects.toBeInstanceOf(BlobNotFoundError);
+    }
+  });
+
+  it('leaves to the worker what the storage does not erase', async () => {
+    const { t, actor, zip } = await setup({ a: 'un', b: 'deux' });
+    const drive = f.makeDrive(1024 * MIB, undefined, {
+      ...f.storage,
+      put: () => Promise.reject(new Error('panne')),
+      delete: () => Promise.reject(new Error('panne')),
+    });
+    const { jobId } = await drive.startExtraction(t, actor, zip.nodeId, {});
+    expect(await finished(t, actor, jobId, drive)).toMatchObject({ error: 'failed' });
+    expect(await discarded(t)).toBe(1);
+    expect((await usage(t)).reservedBytes).toBe(0);
+  });
+
+  it('keeps little in memory: shortened paths, ten finished jobs', async () => {
+    const { t, actor, zip } = await setup({ [`${'d'.repeat(5_000)}/fin.txt`]: 'x', b: 'y' });
+    let last: ArchiveJob | undefined;
+    for (let i = 0; i < 12; i += 1) {
+      const { jobId } = await f.drive.startExtraction(t, actor, zip.nodeId, {});
+      last = await finished(t, actor, jobId);
+    }
+    expect(last).toMatchObject({ state: 'done', skippedCount: 1 });
+    expect(last?.skipped[0]?.path).toHaveLength(300);
+    expect(last?.skipped[0]?.path).toMatch(/^….*\/fin\.txt$/);
+    const kept = f.drive.listArchiveJobs(t, actor);
+    expect(kept).toHaveLength(10);
+    expect(kept[0]?.jobId).toBe(last?.jobId);
+  });
+
+  it('gives its folder a plain name when the one of the archive is refused', async () => {
+    const { t, actor, root } = await f.tenant();
+    const zip = await uploadClean(f, t, actor, root, 'COM1 .zip', await zipOf({ a: 'x' }));
+    const { jobId } = await f.drive.startExtraction(t, actor, zip.nodeId, {});
+    expect(await finished(t, actor, jobId)).toMatchObject({ state: 'done', name: 'Archive' });
+  });
+
+  it('says so when its folder is deleted for good while the archive is read', async () => {
+    const { t, actor, root } = await f.tenant();
+    const folder = await f.drive.createFolder(t, actor, root, 'Dossier');
+    const zip = await uploadClean(f, t, actor, folder.nodeId, 'a.zip', await zipOf({ a: 'x' }));
+    let first = true;
+    const drive = f.makeDrive(1024 * MIB, undefined, {
+      ...f.storage,
+      get: async (...args) => {
+        if (first) {
+          first = false;
+          await f.drive.trash(t, actor, folder.nodeId);
+          await f.drive.emptyTrash(t, actor);
+        }
+        return f.storage.get(...args);
+      },
+    });
+    const { jobId } = await drive.startExtraction(t, actor, zip.nodeId, {});
+    expect(await finished(t, actor, jobId, drive)).toMatchObject({ error: 'not-found' });
+  });
+
+  it('never goes below 64 levels, even if its folder moves down meanwhile', async () => {
+    const { t, actor, root } = await f.tenant();
+    const folder = await f.drive.createFolder(t, actor, root, 'Dossier');
+    const deep = Array.from({ length: 58 }, () => 'd').join('/');
+    const bottom = (await f.drive.ensureFolders(t, actor, root, [deep]))[deep] ?? '';
+    const content = await zipOf({ 'a/b/c/d/e/f.txt': 'x', g: 'y' });
+    const zip = await uploadClean(f, t, actor, folder.nodeId, 'a.zip', content);
+    let moved = false;
+    const drive = slowPut(async () => {
+      if (!moved) await f.drive.updateNode(t, actor, folder.nodeId, { parentId: bottom });
+      moved = true;
+    });
+    const { jobId } = await drive.startExtraction(t, actor, zip.nodeId, {});
+    expect(await finished(t, actor, jobId, drive)).toMatchObject({ error: 'depth-limit' });
   });
 
   it.each([
@@ -400,6 +491,87 @@ describe('compress', () => {
     const names = [...(await tree(t, actor, root)).keys()];
     expect(names).toContain('Projet/a.txt.zip');
     expect(names).not.toContain('Projet/a.txt');
+  });
+
+  it.each([
+    [
+      'a file is added to the folder',
+      async (p: Awaited<ReturnType<typeof project>>) => {
+        await uploadFile(f.drive, p.t, p.actor, p.folder.nodeId, 'nouveau.txt', Buffer.from('n'));
+      },
+    ],
+    [
+      'a content already read is replaced',
+      async (p: Awaited<ReturnType<typeof project>>) => {
+        const other = await uploadClean(f, p.t, p.actor, p.root, 'autre.txt', Buffer.from('v2'));
+        await giveContent(p.t, other.nodeId, p.a.nodeId);
+      },
+    ],
+  ])('keeps the original when %s meanwhile', async (_, change) => {
+    const p = await project();
+    // Une fois l'archive écrite : rien de ce qui change alors n'y est.
+    const put: BlobStorage['put'] = async (...args) => {
+      const stored = await f.storage.put(...args);
+      await change(p);
+      return stored;
+    };
+    const drive = f.makeDrive(1024 * MIB, undefined, { ...f.storage, put });
+    const { jobId } = await drive.startCompression(p.t, p.actor, {
+      nodeIds: [p.folder.nodeId],
+      trashOriginals: true,
+    });
+    expect(await finished(p.t, p.actor, jobId, drive)).toMatchObject({
+      state: 'done',
+      originalsTrashed: false,
+    });
+    expect((await tree(p.t, p.actor, p.root)).has('Projet/')).toBe(true);
+  });
+
+  it('stops moving the originals to the trash once cancelled', async () => {
+    const { t, actor, root } = await f.tenant();
+    const nodeIds: string[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      const name = `${String(i)}.txt`;
+      nodeIds.push((await uploadClean(f, t, actor, root, name, Buffer.from('x'))).nodeId);
+    }
+    const { jobId } = await f.drive.startCompression(t, actor, { nodeIds, trashOriginals: true });
+    await vi.waitFor(
+      () => {
+        expect(f.drive.listArchiveJobs(t, actor)[0]?.resultId).not.toBeNull();
+      },
+      { timeout: 10_000, interval: 1 },
+    );
+    f.drive.cancelArchiveJob(t, actor, jobId);
+    // L'archive existe : le travail a réussi, et dit que des originaux restent.
+    expect(await finished(t, actor, jobId)).toMatchObject({
+      state: 'done',
+      originalsTrashed: false,
+    });
+    expect((await tree(t, actor, root)).size).toBeGreaterThan(1);
+  });
+
+  it('leaves nothing behind when it is cancelled', async () => {
+    const { t, actor, root, folder } = await project();
+    const drive = slowPut(() => {
+      const job = drive.listArchiveJobs(t, actor)[0];
+      drive.cancelArchiveJob(t, actor, job?.jobId ?? '');
+      return Promise.resolve();
+    });
+    const { jobId } = await drive.startCompression(t, actor, { nodeIds: [folder.nodeId] });
+    expect(await finished(t, actor, jobId, drive)).toMatchObject({ state: 'cancelled' });
+    expect((await usage(t)).reservedBytes).toBe(0);
+    expect(await leftovers(t)).toBe(0);
+    expect([...(await tree(t, actor, root)).keys()]).not.toContain('Projet.zip');
+  });
+
+  it('says that a content grew meanwhile, not that it is too large', async () => {
+    const { t, actor, root, b } = await project();
+    const other = await uploadClean(f, t, actor, root, 'gros.bin', randomBytes(50_000));
+    const drive = slowPut(async () => {
+      await giveContent(t, other.nodeId, b.nodeId);
+    });
+    const { jobId } = await drive.startCompression(t, actor, { nodeIds: [b.nodeId] });
+    expect(await finished(t, actor, jobId, drive)).toMatchObject({ error: 'changed' });
   });
 
   it('is 404 as a whole when one element belongs to someone else', async () => {

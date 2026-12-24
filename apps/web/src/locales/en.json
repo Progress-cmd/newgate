@@ -569,6 +569,8 @@
       "queued": "Waiting",
       "preparing": "Preparing…",
       "cancelled": "Cancelled.",
+      "cancelling": "Cancelling…",
+      "lost": "“{{name}}”: this job has ended or was interrupted. Check the folder.",
       "cancelNamed": "Cancel “{{name}}”",
       "closeNamed": "Close “{{name}}”",
       "openFolder": "Open the folder",
@@ -578,7 +580,7 @@
         "compress": "“{{name}}” is ready."
       },
       "trashed": "The originals are in the trash.",
-      "originalsKept": "Not all the originals were moved to the trash.",
+      "originalsKept": "Not all the originals were moved to the trash: some are open, or have changed since.",
       "nothing": {
         "extract": "Nothing was extracted.",
         "compress": "The archive was not created."
@@ -614,6 +616,7 @@
         "scan-pending": "The antivirus has not finished scanning it. Try again in a moment.",
         "file-infected": "The antivirus found a threat in it.",
         "file-unscannable": "The antivirus could not scan it.",
+        "changed": "A file changed in the meantime. Try again.",
         "timeout": "It took too long: one hour at most.",
         "failed": "Something went wrong. Try again."
       },

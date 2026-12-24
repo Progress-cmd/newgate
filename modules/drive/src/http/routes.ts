@@ -151,6 +151,7 @@ const archiveJob = z.object({
       'scan-pending',
       'file-infected',
       'file-unscannable',
+      'changed',
       'timeout',
       'failed',
     ])
@@ -951,13 +952,33 @@ export function registerDriveRoutes(
     },
   );
 
+  api.post(
+    '/drive/archive-jobs/:jobId/cancellation',
+    {
+      schema: {
+        tags,
+        operationId: 'cancelDriveArchiveJob',
+        summary: 'Annuler une extraction ou une compression ; répond où elle en est, finie ou non',
+        params: z.object({ jobId: z.uuid() }),
+        response: { 200: archiveJob },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      return run(() =>
+        Promise.resolve().then(() => drive.cancelArchiveJob(t, a, request.params.jobId)),
+      );
+    },
+  );
+
   api.delete(
     '/drive/archive-jobs/:jobId',
     {
       schema: {
         tags,
-        operationId: 'cancelDriveArchiveJob',
-        summary: 'Annuler une extraction ou une compression ; finie, la retirer de la liste',
+        operationId: 'dismissDriveArchiveJob',
+        summary:
+          'Retirer de la liste une extraction ou une compression finie ; en cours, l’annuler',
         params: z.object({ jobId: z.uuid() }),
         response: { 204: z.null() },
       },
@@ -965,7 +986,7 @@ export function registerDriveRoutes(
     async (request, reply) => {
       const { t, a } = await who(request);
       await run(async () => {
-        drive.cancelArchiveJob(t, a, request.params.jobId);
+        drive.dismissArchiveJob(t, a, request.params.jobId);
         await Promise.resolve();
       });
       return reply.code(204).send(null);

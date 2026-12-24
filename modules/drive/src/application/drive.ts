@@ -623,9 +623,26 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
     };
   }
 
+  /** Met à la corbeille ; `check` peut encore s'y opposer en levant, sous le verrou de l'arbre. */
+  async function trashIf(
+    id: TenantId,
+    actor: DriveActor,
+    nodeId: string,
+    check: (tx: TenantDb) => Promise<void>,
+  ): Promise<void> {
+    await mutate(id, [nodeId], async (tx) => {
+      const node = head(await authorize(tx, id, actor, nodeId, 'editor'));
+      if (node.kind === 'root') throw new NotFoundError();
+      // Vaut aussi pour un descendant que l'acteur ne verrait pas : seul le refus est dit.
+      if (await editing.subtreeInUse(tx, node.nodeId)) throw new FileInUseError();
+      await check(tx);
+      await repo.markTrashed(tx, node.nodeId);
+    });
+  }
+
   const api: DriveApi = {
     ...createArchives(deps, access),
-    ...createArchiveJobs(deps, access, (t, a, nodeId) => api.trash(t, a, nodeId)),
+    ...createArchiveJobs(deps, access, trashIf),
 
     getRoot,
 
@@ -784,15 +801,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
     },
 
     async trash(tenantId, actor, nodeId) {
-      const id = parseTenantId(tenantId);
-      const a = parseActor(actor);
-      await mutate(id, [nodeId], async (tx) => {
-        const node = head(await authorize(tx, id, a, nodeId, 'editor'));
-        if (node.kind === 'root') throw new NotFoundError();
-        // Vaut aussi pour un descendant que l'acteur ne verrait pas : seul le refus est dit.
-        if (await editing.subtreeInUse(tx, node.nodeId)) throw new FileInUseError();
-        await repo.markTrashed(tx, node.nodeId);
-      });
+      await trashIf(parseTenantId(tenantId), parseActor(actor), nodeId, () => Promise.resolve());
     },
 
     async listTrash(tenantId, actor, opts) {

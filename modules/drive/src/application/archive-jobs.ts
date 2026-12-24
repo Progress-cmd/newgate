@@ -5,6 +5,7 @@ import { newId, parseTenantId, type TenantDb, type TenantId } from '@newgate/pla
 import { z } from 'zod';
 import {
   ArchiveTooLargeError,
+  ContentChangedError,
   DepthLimitError,
   FileTooLargeError,
   NotFoundError,
@@ -15,8 +16,9 @@ import {
   UploadSizeMismatchError,
 } from '../domain/errors.ts';
 import { planExtraction, type SkipReason, UnsafeArchiveError } from '../domain/extraction.ts';
-import { normalizeName, withCopySuffix } from '../domain/names.ts';
+import { InvalidNameError, normalizeName, withCopySuffix } from '../domain/names.ts';
 import { MAX_DEPTH } from '../domain/tree.ts';
+import { currentContents, subtrees } from '../infra/archives.ts';
 import * as repo from '../infra/repository.ts';
 import type { NodeRow } from '../infra/repository.ts';
 import { blobKey, BlobNotFoundError } from '../infra/s3/blob-storage.ts';
@@ -49,7 +51,13 @@ export const MAX_OPEN_JOBS = 5;
 const MAX_JOB_MS = 3_600_000;
 /** Un travail fini reste visible ce temps, pour qui avait fermé l'appli. */
 const KEEP_MS = 3_600_000;
+/** Travaux finis gardés par personne : ils tiennent en mémoire. */
+const MAX_FINISHED = 10;
 const MAX_NAMED = 100;
+/** Fin d'un chemin laissé de côté, montrée et gardée ; le format permet 65 535 octets. */
+const MAX_SHOWN_PATH = 300;
+/** Effacements simultanés après un échec. */
+const ERASING = 8;
 /** Un compte désactivé arrête son travail au plus tard après ce nombre de fichiers. */
 const CHECK_EVERY = 50;
 export const MIN_PASSWORD_LENGTH = 12;
@@ -70,6 +78,7 @@ export type ArchiveJobError =
   | 'scan-pending'
   | 'file-infected'
   | 'file-unscannable'
+  | 'changed'
   | 'timeout'
   | 'failed';
 
@@ -88,7 +97,7 @@ export interface ArchiveJob {
   resultId: string | null;
   doneBytes: number;
   totalBytes: number;
-  /** Laissés de côté, 100 au plus. */
+  /** Laissés de côté, 100 au plus ; un long chemin n'est donné que par sa fin. */
   skipped: { path: string; reason: Missing | SkipReason }[];
   skippedCount: number;
   /** Les originaux sont tous à la corbeille ; nul si ce n'était pas demandé. */
@@ -124,8 +133,13 @@ export interface ArchiveJobsApi {
   ): Promise<ArchiveJob>;
   /** Travaux de l'acteur, du plus récent au plus ancien. */
   listArchiveJobs(tenantId: TenantId, actor: DriveActor): ArchiveJob[];
-  /** Arrête un travail ; fini, le retire de la liste. `NotFoundError` s'il n'est pas à l'acteur. */
-  cancelArchiveJob(tenantId: TenantId, actor: DriveActor, jobId: string): void;
+  /**
+   * Arrête un travail, et dit où il en est : il a pu finir entre-temps, et reste alors ce qu'il est.
+   * `NotFoundError` s'il n'est pas à l'acteur.
+   */
+  cancelArchiveJob(tenantId: TenantId, actor: DriveActor, jobId: string): ArchiveJob;
+  /** Retire un travail fini de la liste ; en cours, l'arrête. `NotFoundError` s'il n'est pas à l'acteur. */
+  dismissArchiveJob(tenantId: TenantId, actor: DriveActor, jobId: string): void;
   /** Arrête tous les travaux et attend que l'espace soit rendu : avant de fermer la base. */
   closeArchiveJobs(): Promise<void>;
 }
@@ -154,9 +168,27 @@ function errorOf(error: unknown): ArchiveJobError {
   if (error instanceof QuotaExceededError) return 'quota-exceeded';
   if (error instanceof DepthLimitError) return 'depth-limit';
   if (error instanceof NothingLeftError) return 'nothing-left';
+  if (error instanceof ContentChangedError) return 'changed';
   if (error instanceof ScanBlockedError) return error.refusal;
   if (error instanceof NotFoundError || error instanceof BlobNotFoundError) return 'not-found';
   return 'failed';
+}
+
+/** La fin d'un chemin, qui porte le nom du fichier. Recopiée : une tranche garderait tout le chemin en mémoire. */
+function shownPath(path: string): string {
+  if (path.length <= MAX_SHOWN_PATH) return path;
+  const end = path.slice(1 - MAX_SHOWN_PATH).replace(/^[\udc00-\udfff]/, '');
+  return Buffer.from(`…${end}`).toString();
+}
+
+/** Nom du dossier créé : celui de l'archive sans `.zip`, ou un nom neutre si ce qui reste est refusé. */
+function folderName(archive: string): string {
+  try {
+    return normalizeName(archive.replace(/\.zip$/i, '').replace(/[. ]+$/, '')).name;
+  } catch (error) {
+    if (!(error instanceof InvalidNameError)) throw error;
+    return 'Archive';
+  }
 }
 
 interface Running {
@@ -170,7 +202,13 @@ interface Running {
 export function createArchiveJobs(
   deps: DriveDeps,
   access: ReturnType<typeof createDriveAccess>,
-  trash: (tenantId: TenantId, actor: DriveActor, nodeId: string) => Promise<void>,
+  /** Met à la corbeille, sauf si `check` lève : appelé sous le verrou de l'arbre. */
+  trash: (
+    tenantId: TenantId,
+    actor: DriveActor,
+    nodeId: string,
+    check: (tx: TenantDb) => Promise<void>,
+  ) => Promise<void>,
 ): ArchiveJobsApi {
   const { db, identity, storage } = deps;
   const { limits, authorize, mutate } = access;
@@ -183,6 +221,13 @@ export function createArchiveJobs(
   // --- File d'attente ---
 
   const isOpen = (r: Running) => r.finishedAt === null;
+  /** Fini : le mot de passe, qui ne vit que dans `run`, disparaît, et les plus anciens de la personne avec. */
+  function finish(r: Running): void {
+    r.finishedAt = Date.now();
+    r.run = () => Promise.resolve();
+    const finished = jobs.filter((j) => j.owner === r.owner && !isOpen(j));
+    for (const old of finished.slice(0, -MAX_FINISHED)) jobs.splice(jobs.indexOf(old), 1);
+  }
   const forgetOld = () => {
     for (let i = jobs.length - 1; i >= 0; i -= 1) {
       const at = jobs[i]?.finishedAt ?? null;
@@ -222,9 +267,7 @@ export function createArchiveJobs(
       }
     } finally {
       clearTimeout(timer);
-      r.finishedAt = Date.now();
-      // Le mot de passe ne vit que dans cette fermeture.
-      r.run = () => Promise.resolve();
+      finish(r);
     }
   }
 
@@ -259,7 +302,9 @@ export function createArchiveJobs(
 
   function skip(job: ArchiveJob, path: string, reason: Missing | SkipReason): void {
     job.skippedCount += 1;
-    if (job.skipped.length < MAX_NAMED) job.skipped.push({ path, reason });
+    if (job.skipped.length < MAX_NAMED) {
+      job.skipped.push({ path: shownPath(path), reason });
+    }
   }
 
   // --- Droits, espace, création ---
@@ -304,32 +349,54 @@ export function createArchiveJobs(
   }
 
   /**
+   * Efface des contenus qu'aucun fichier n'a jamais eus : tout de suite, le délai de D-92 ne protégeant que ce qu'une
+   * sauvegarde peut connaître. Attendre laisserait des échecs répétés remplir le disque hors quota.
+   */
+  async function erase(id: TenantId, blobIds: readonly string[]): Promise<void> {
+    const left = [...blobIds];
+    const failed: string[] = [];
+    const worker = async () => {
+      for (let blobId = left.pop(); blobId !== undefined; blobId = left.pop()) {
+        const key = blobKey(id, blobId);
+        const done = await Promise.allSettled([storage.delete(key), storage.abortUploads(key)]);
+        if (done.some((d) => d.status === 'rejected')) failed.push(blobId);
+      }
+    };
+    await Promise.all(Array.from({ length: ERASING }, worker));
+    if (failed.length > 0) await db.withTenant(id, (tx) => discardLater(tx, failed));
+  }
+
+  /**
    * Réserve l'espace de ces contenus, les fait écrire, puis crée leurs nœuds. Au moindre échec, l'espace est rendu et
-   * les contenus écrits sont effacés.
+   * les contenus écrits sont effacés. `work` annonce chaque contenu avant de l'écrire.
    */
   async function reserving(
     id: TenantId,
     actor: DriveActor,
     parentId: string,
     contents: readonly Reserved[],
-    work: () => Promise<void>,
+    work: (writing: (blobId: string) => void) => Promise<void>,
   ): Promise<void> {
     const { limit } = await limits(id);
     const blobIds = contents.map((c) => c.blobId);
-    await db.withTenant(id, async (tx) => {
+    // Sous le verrou de l'arbre : le dossier peut avoir été effacé depuis le lancement.
+    await mutate(id, [parentId], async (tx) => {
+      await target(tx, id, actor, parentId);
       await discardLater(tx, await uploads.releaseExpired(tx));
       await uploads.ensureUsage(tx, id);
       const total = contents.reduce((sum, c) => sum + c.sizeBytes, 0);
       if (!(await uploads.reserve(tx, total, limit))) throw new QuotaExceededError();
       await uploads.insertJobUploads(tx, id, actor.userId, parentId, contents);
     });
+    const started: string[] = [];
     try {
-      await work();
+      await work((blobId) => started.push(blobId));
     } catch (error) {
-      await db.withTenant(id, async (tx) => {
+      const orphans = await db.withTenant(id, async (tx) => {
         await uploads.takeJobUploads(tx, blobIds);
-        await discardLater(tx, await uploads.unregistered(tx, blobIds));
+        return uploads.unregistered(tx, started);
       });
+      await erase(id, orphans);
       throw error;
     }
   }
@@ -395,13 +462,18 @@ export function createArchiveJobs(
       for (const { path, reason } of planned.skipped) skip(job, path, reason);
       if (planned.files.length === 0 && planned.folders.length === 0) throw new NothingLeftError();
       job.totalBytes = planned.totalBytes;
+      const height = [...planned.folders, ...planned.files].reduce(
+        (max, { path }) => Math.max(max, path.split('/').length),
+        0,
+      );
       const files = planned.files.map((file) => ({ ...file, nameKey: file.key, blobId: newId() }));
 
-      await reserving(id, actor, source.parentId, files, async () => {
+      await reserving(id, actor, source.parentId, files, async (writing) => {
         const written: { blobId: string; sizeBytes: number; sha256: string }[] = [];
         for (const [i, file] of files.entries()) {
           signal.throwIfAborted();
           if (i > 0 && i % CHECK_EVERY === 0) await requireActive(id, actor);
+          writing(file.blobId);
           const { sha256, bytes } = await storage.put(
             blobKey(id, file.blobId),
             counted(job, zip.read(file.entry)),
@@ -414,7 +486,9 @@ export function createArchiveJobs(
         await mutate(id, [source.parentId], async (tx) => {
           // Tout est revérifié sous le verrou : droits, corbeille, antivirus.
           await extractable(tx, id, actor, nodeId);
-          const { parent } = await target(tx, id, actor, source.parentId);
+          const { parent, depth } = await target(tx, id, actor, source.parentId);
+          // Le dossier a pu être déplacé plus bas depuis le début.
+          if (depth + 1 + height > MAX_DEPTH) throw new DepthLimitError();
           await commit(tx, id, actor, written, 'upload');
           const top = await untakenName(tx, parent, job.name, 'folder');
           const folder = await repo.insertFolder(tx, id, {
@@ -473,12 +547,15 @@ export function createArchiveJobs(
     const overhead = entries.reduce((sum, e) => sum + 400 + 2 * Buffer.byteLength(e.path), 1_000);
     const bound = Math.min(Math.ceil(job.totalBytes * 1.001) + overhead, maxFile);
     let included = 0;
+    /** Ce que l'archive contient vraiment : contenu écrit de chaque fichier, nul pour un dossier. */
+    const inArchive = new Map<string, string | null>();
 
     async function* contents(left: AbortSignal): AsyncGenerator<ZipInput> {
       let bytes = 0;
       for (const { nodeId, kind, path, updatedAt, sizeBytes } of entries) {
         if (left.aborted) return;
         if (kind === 'folder') {
+          inArchive.set(nodeId, null);
           yield { path, modifiedAt: updatedAt };
           continue;
         }
@@ -501,6 +578,7 @@ export function createArchiveJobs(
           continue;
         }
         included += 1;
+        inArchive.set(nodeId, content.blobId);
         bytes += content.sizeBytes;
         yield { path, modifiedAt: updatedAt, body: counted(job, body), size: content.sizeBytes };
       }
@@ -509,18 +587,20 @@ export function createArchiveJobs(
     const { name, key: nameKey } = normalizeName(job.name);
     const blobId = newId();
     const reserved = [{ blobId, name, nameKey, sizeBytes: bound }];
-    await reserving(id, actor, job.parentId, reserved, async () => {
+    await reserving(id, actor, job.parentId, reserved, async (writing) => {
       const zip = compressZip(contents, {
         signal,
         ...(input.password === undefined ? {} : { password: input.password }),
         ...(input.timeZone === undefined ? {} : { timeZone: input.timeZone }),
       });
+      writing(blobId);
       let stored;
       try {
         stored = await storage.put(blobKey(id, blobId), zip, bound, { atMost: true });
       } catch (error) {
-        if (error instanceof UploadSizeMismatchError) throw new FileTooLargeError(maxFile);
-        throw error;
+        if (!(error instanceof UploadSizeMismatchError)) throw error;
+        // `bound` compte large : l'archive ne le dépasse que si un fichier a grossi depuis.
+        throw bound < maxFile ? new ContentChangedError() : new FileTooLargeError(maxFile);
       }
       if (files.length > 0 && included === 0) throw new NothingLeftError();
       signal.throwIfAborted();
@@ -552,10 +632,20 @@ export function createArchiveJobs(
 
     if (input.trashOriginals !== true || job.skippedCount > 0) return;
     // L'archive existe : un original ouvert ou déplacé entre-temps reste où il est, sans faire échouer le travail.
+    // De même s'il contient quelque chose que l'archive n'a pas.
+    const unchanged = (nodeId: string) => async (tx: TenantDb) => {
+      const nodes = await subtrees(tx, [nodeId], ARCHIVE_MAX_ENTRIES + 1);
+      const now = await currentContents(
+        tx,
+        nodes.map((n) => n.nodeId),
+      );
+      if (now.some((n) => inArchive.get(n.nodeId) !== n.blobId)) throw new ContentChangedError();
+    };
     let trashed = 0;
     for (const nodeId of selected) {
+      if (signal.aborted) break;
       try {
-        await trash(id, actor, nodeId);
+        await trash(id, actor, nodeId, unchanged(nodeId));
         trashed += 1;
       } catch (error) {
         if (errorOf(error) === 'failed') deps.onJobError?.(error);
@@ -572,14 +662,13 @@ export function createArchiveJobs(
       const a = parseActor(actor);
       const { password } = extractionSchema.parse(opts);
       const { node, parentId } = await db.withTenant(id, (tx) => extractable(tx, id, a, nodeId));
-      const name = node.name.replace(/\.zip$/i, '').replace(/[. ]+$/, '');
       return enqueue(
         ownerKey(id, a),
         {
           kind: 'extract',
           sourceId: nodeId,
           sourceName: node.name,
-          name: name === '' ? 'Archive' : name,
+          name: folderName(node.name),
           parentId,
           originalsTrashed: null,
         },
@@ -621,9 +710,13 @@ export function createArchiveJobs(
     },
 
     cancelArchiveJob(tenantId, actor, jobId) {
-      const owner = ownerKey(parseTenantId(tenantId), parseActor(actor));
-      const found = jobs.find((r) => r.owner === owner && r.job.jobId === jobId);
-      if (found === undefined) throw new NotFoundError();
+      const found = jobOf(tenantId, actor, jobId);
+      stopJob(found);
+      return structuredClone(found.job);
+    },
+
+    dismissArchiveJob(tenantId, actor, jobId) {
+      const found = jobOf(tenantId, actor, jobId);
       if (isOpen(found)) stopJob(found);
       else jobs.splice(jobs.indexOf(found), 1);
     },
@@ -635,12 +728,18 @@ export function createArchiveJobs(
     },
   };
 
+  function jobOf(tenantId: TenantId, actor: DriveActor, jobId: string): Running {
+    const owner = ownerKey(parseTenantId(tenantId), parseActor(actor));
+    const found = jobs.find((r) => r.owner === owner && r.job.jobId === jobId);
+    if (found === undefined) throw new NotFoundError();
+    return found;
+  }
+
   function stopJob(r: Running): void {
     if (r.finishedAt !== null) return;
     if (r.job.state === 'queued') {
       r.job.state = 'cancelled';
-      r.finishedAt = Date.now();
-      r.run = () => Promise.resolve();
+      finish(r);
     }
     r.stop.abort();
   }

@@ -179,6 +179,7 @@ const archiveJobSchema = z.object({
       'scan-pending',
       'file-infected',
       'file-unscannable',
+      'changed',
       'timeout',
       'failed',
     ])
@@ -708,7 +709,9 @@ export interface ApiClient {
     trashOriginals?: boolean;
   }) => Promise<ArchiveJob>;
   listDriveArchiveJobs: () => Promise<ArchiveJob[]>;
-  /** Annule un travail en cours, ou retire de la liste un travail fini. */
+  /** Demande l'arrêt d'un travail ; répond où il en est : il a pu finir entre-temps. */
+  cancelDriveArchiveJob: (jobId: string) => Promise<ArchiveJob>;
+  /** Retire de la liste un travail fini. */
   dismissDriveArchiveJob: (jobId: string) => Promise<void>;
   listDriveVersions: (nodeId: string) => Promise<DriveVersion[]>;
   restoreDriveVersion: (nodeId: string, versionId: string) => Promise<DriveNode>;
@@ -1033,6 +1036,11 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       ),
     listDriveArchiveJobs: async () =>
       (await get('/drive/archive-jobs', z.object({ items: z.array(archiveJobSchema) }))).items,
+    cancelDriveArchiveJob: (jobId) =>
+      call(
+        { method: 'POST', path: `/drive/archive-jobs/${id(jobId)}/cancellation` },
+        archiveJobSchema,
+      ),
     dismissDriveArchiveJob: (jobId) =>
       call({ method: 'DELETE', path: `/drive/archive-jobs/${id(jobId)}` }, z.undefined()),
     listDriveVersions: async (nodeId) =>

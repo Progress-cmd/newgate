@@ -1,7 +1,7 @@
 // Ce qui sortira d'une archive ZIP, décidé d'après sa seule table des matières (D-113). Pur : sans I/O.
 // Rien ici n'est cru sur parole : les tailles annoncées servent à refuser tôt, et sont recomptées à la lecture.
 import { ArchiveTooLargeError } from './errors.ts';
-import { InvalidNameError, normalizeName, withCopySuffix } from './names.ts';
+import { createSuffixer, InvalidNameError, normalizeName } from './names.ts';
 
 /** Une ligne de la table des matières. */
 export interface ListedEntry {
@@ -104,7 +104,7 @@ export function planExtraction(
     (e) => e.segments[0] === root && (e.segments.length > 1 || e.kind === 'folder'),
   );
 
-  const folders = new Map<string, PlannedFolder>();
+  const folders = new Map<string, PlannedFolder & { id: string }>();
   const files: PlannedFile[] = [];
   const skipped: ExtractionPlan['skipped'] = [];
   const taken = new Set<string>();
@@ -113,24 +113,35 @@ export function planExtraction(
     if (folders.size + files.length > limits.maxEntries) throw new ArchiveTooLargeError();
   };
 
-  /** Clé d'unicité d'un nom dans un dossier : les noms ne contiennent jamais `/`. */
-  const inside = (parentKey: string, key: string) => `${parentKey}/${key}`;
+  const suffixed = createSuffixer();
+
+  /**
+   * Clé d'unicité d'un nom dans un dossier : les noms ne contiennent jamais `/`. Le dossier y est désigné par un
+   * numéro, pas par son chemin, que 64 niveaux rendraient long à comparer.
+   */
+  const inside = (parent: string, key: string) => `${parent}/${key}`;
   const joined = (parent: string | null, name: string) =>
     parent === null ? name : `${parent}/${name}`;
 
-  /** Crée au besoin les dossiers de ce chemin ; rend la clé et le chemin du dernier. */
+  /** Crée au besoin les dossiers de ce chemin ; rend le numéro et le chemin du dernier. */
   function folderAt(names: readonly { name: string; key: string }[]) {
-    let at = { key: '', path: null as string | null };
+    let at = { id: '', path: null as string | null };
     for (const { name, key } of names) {
-      const full = inside(at.key, key);
+      const full = inside(at.id, key);
       let folder = folders.get(full);
       if (folder === undefined) {
-        folder = { path: joined(at.path, name), name, key, parent: at.path };
+        folder = {
+          id: String(folders.size),
+          path: joined(at.path, name),
+          name,
+          key,
+          parent: at.path,
+        };
         folders.set(full, folder);
         taken.add(full);
         count();
       }
-      at = { key: full, path: folder.path };
+      at = { id: folder.id, path: folder.path };
     }
     return at;
   }
@@ -160,11 +171,9 @@ export function planExtraction(
     const last = names.at(-1);
     if (e.kind !== 'file' || last === undefined) continue;
     const parent = folderAt(names.slice(0, -1));
-    let free = last;
-    for (let n = 2; taken.has(inside(parent.key, free.key)); n += 1) {
-      free = normalizeName(withCopySuffix(last.name, n, 'file'));
-    }
-    taken.add(inside(parent.key, free.key));
+    const isTaken = (key: string) => taken.has(inside(parent.id, key));
+    const free = isTaken(last.key) ? suffixed(last.name, 'file', isTaken, parent.id) : last;
+    taken.add(inside(parent.id, free.key));
     totalBytes += e.sizeBytes;
     if (totalBytes > limits.maxBytes) throw new ArchiveTooLargeError();
     files.push({
@@ -177,5 +186,15 @@ export function planExtraction(
     });
     count();
   }
-  return { folders: [...folders.values()], files, skipped, totalBytes };
+  return {
+    folders: [...folders.values()].map(({ path, name, key, parent }) => ({
+      path,
+      name,
+      key,
+      parent,
+    })),
+    files,
+    skipped,
+    totalBytes,
+  };
 }

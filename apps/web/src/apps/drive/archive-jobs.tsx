@@ -37,13 +37,30 @@ export function ArchiveJobsPanel() {
   const show = useShowArchiveJob();
   const jobs = useArchiveJobs();
   const [asking, setAsking] = useState<ArchiveJob | null>(null);
-  const states = useRef(new Map<string, ArchiveJob['state']>());
+  /** Arrêt demandé, pas encore confirmé. */
+  const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set());
+  /** Partis de la liste sans que cette page ait vu leur fin. */
+  const [lost, setLost] = useState<readonly ArchiveJob[]>([]);
+  const states = useRef(new Map<string, ArchiveJob>());
 
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
 
-  const dismiss = useEffectEvent((job: ArchiveJob) => void close(job));
+  const dismissLater = useEffectEvent((job: ArchiveJob) => {
+    const timer = setTimeout(() => {
+      timers.current.delete(timer);
+      // Jamais sous le focus ou le pointeur de quelqu'un.
+      const row = document.getElementById(rowId(job));
+      if (row?.matches(':hover') === true || row?.contains(document.activeElement) === true) {
+        dismissLater(job);
+      } else void close(job);
+    }, SUCCESS_MS);
+    timers.current.add(timer);
+  });
   const ended = useEffectEvent((job: ArchiveJob) => {
-    if (job.state === 'cancelled') return;
+    if (job.state === 'cancelled') {
+      announce(t('drive.jobs.cancelled'));
+      return;
+    }
     if (needsPassword(job)) {
       // Demandé dans la foulée, sauf si un autre dialogue est ouvert : la ligne le propose alors.
       if (document.querySelector('dialog[open]') === null) setAsking(job);
@@ -54,21 +71,26 @@ export function ArchiveJobsPanel() {
       void refresh();
     }
   });
+  // `core` a redémarré, ou un autre onglet l'a fermé une fois fini : on ne sait pas lequel des deux.
+  const vanished = useEffectEvent((job: ArchiveJob) => {
+    setLost((all) => [job, ...all]);
+    announce(t('drive.jobs.lost', { name: job.name }));
+    void refresh();
+  });
   useEffect(() => {
     if (jobs === undefined) return;
+    const listed = new Set(jobs.map((job) => job.jobId));
+    for (const [jobId, job] of states.current) {
+      if (listed.has(jobId)) continue;
+      states.current.delete(jobId);
+      if (isOpenJob(job)) vanished(job);
+    }
     for (const job of jobs) {
       const before = states.current.get(job.jobId);
-      states.current.set(job.jobId, job.state);
-      const wasOpen = before === 'queued' || before === 'running';
-      if (wasOpen && !isOpenJob(job)) ended(job);
+      states.current.set(job.jobId, job);
+      if (before !== undefined && isOpenJob(before) && !isOpenJob(job)) ended(job);
       // Aussi pour un succès d'avant cette page : il a été vu, il s'en va.
-      if (job.state === 'done' && before !== 'done' && !hasRemarks(job)) {
-        timers.current.add(
-          setTimeout(() => {
-            dismiss(job);
-          }, SUCCESS_MS),
-        );
-      }
+      if (job.state === 'done' && before?.state !== 'done' && !hasRemarks(job)) dismissLater(job);
     }
   }, [jobs]);
 
@@ -81,8 +103,18 @@ export function ArchiveJobsPanel() {
     };
   }, []);
 
+  async function cancel(job: ArchiveJob): Promise<void> {
+    setStopping((ids) => new Set(ids).add(job.jobId));
+    try {
+      // La fin se lit dans la liste : le travail a pu réussir juste avant.
+      await show.update(await api.cancelDriveArchiveJob(job.jobId));
+    } catch {
+      setStopping((ids) => new Set([...ids].filter((id) => id !== job.jobId)));
+    }
+    await show.reload();
+  }
+
   async function close(job: ArchiveJob): Promise<void> {
-    if (isOpenJob(job)) announce(t('drive.jobs.cancelled'));
     await show.remove(job.jobId);
     try {
       await api.dismissDriveArchiveJob(job.jobId);
@@ -93,18 +125,38 @@ export function ArchiveJobsPanel() {
   }
 
   const shown = (jobs ?? []).filter((job) => job.state !== 'cancelled');
+  const focusTitle = () => document.querySelector<HTMLElement>('h1')?.focus();
   return (
     <>
-      {shown.length > 0 && (
+      {shown.length + lost.length > 0 && (
         <section aria-label={t('drive.jobs.title')}>
           <ul className="flex flex-col gap-2">
+            {lost.map((job) => (
+              <li key={job.jobId} className={ROW}>
+                <p className="min-w-0 flex-1 py-2 [overflow-wrap:anywhere]">
+                  {t('drive.jobs.lost', { name: job.name })}
+                </p>
+                <CloseButton
+                  name={job.name}
+                  onClick={() => {
+                    setLost((all) => all.filter((j) => j !== job));
+                    focusTitle();
+                  }}
+                />
+              </li>
+            ))}
             {shown.map((job) => (
               <JobRow
                 key={job.jobId}
                 job={job}
+                stopping={stopping.has(job.jobId)}
+                onCancel={() => {
+                  void cancel(job);
+                  focusTitle();
+                }}
                 onClose={() => {
                   void close(job);
-                  document.querySelector<HTMLElement>('h1')?.focus();
+                  focusTitle();
                 }}
                 onPassword={() => {
                   setAsking(job);
@@ -136,12 +188,33 @@ export function ArchiveJobsPanel() {
   );
 }
 
+const ROW = 'flex items-start gap-2 rounded-md border border-border bg-surface py-2 ps-4 pe-2';
+const rowId = (job: ArchiveJob) => `archive-job-${job.jobId}`;
+
+function CloseButton({ name, onClick }: { name: string; onClick: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <button
+      type="button"
+      className="grid size-10 shrink-0 place-items-center rounded-md text-muted hover:bg-bg pointer-coarse:size-11"
+      onClick={onClick}
+    >
+      <Icon name="close" />
+      <VisuallyHidden>{t('drive.jobs.closeNamed', { name })}</VisuallyHidden>
+    </button>
+  );
+}
+
 function JobRow({
   job,
+  stopping,
+  onCancel,
   onClose,
   onPassword,
 }: {
   job: ArchiveJob;
+  stopping: boolean;
+  onCancel: () => void;
   onClose: () => void;
   onPassword: () => void;
 }) {
@@ -151,7 +224,7 @@ function JobRow({
   const share = Math.min(job.doneBytes / Math.max(job.totalBytes, 1), 1);
   const more = job.skippedCount - Math.min(job.skipped.length, NAMED);
   return (
-    <li className="flex items-start gap-2 rounded-md border border-border bg-surface py-2 ps-4 pe-2">
+    <li id={rowId(job)} className={ROW}>
       <div className="flex min-w-0 flex-1 flex-col gap-2 py-2">
         <p
           id={id}
@@ -174,11 +247,13 @@ function JobRow({
               {...(job.state === 'running' && job.totalBytes > 0 ? { value: share } : {})}
             />
             <span className="text-sm text-muted">
-              {job.state === 'queued'
-                ? t('drive.jobs.queued')
-                : job.totalBytes === 0
-                  ? t('drive.jobs.preparing')
-                  : formatPercent(share, i18n.language)}
+              {stopping
+                ? t('drive.jobs.cancelling')
+                : job.state === 'queued'
+                  ? t('drive.jobs.queued')
+                  : job.totalBytes === 0
+                    ? t('drive.jobs.preparing')
+                    : formatPercent(share, i18n.language)}
             </span>
           </>
         )}
@@ -188,8 +263,9 @@ function JobRow({
               {t('drive.jobs.skipped', { count: job.skippedCount })}
             </p>
             <ul aria-labelledby={`${id}-skipped`} className="text-muted [overflow-wrap:anywhere]">
-              {job.skipped.slice(0, NAMED).map(({ path, reason }) => (
-                <li key={path}>
+              {job.skipped.slice(0, NAMED).map(({ path, reason }, i) => (
+                // Deux longs chemins peuvent avoir la même fin : la liste, elle, ne change plus.
+                <li key={i}>
                   {t('drive.jobs.skippedItem', { path, reason: t(`drive.jobs.reason.${reason}`) })}
                 </li>
               ))}
@@ -216,23 +292,18 @@ function JobRow({
           </Link>
         )}
       </div>
-      {open ? (
-        <Button
-          variant="secondary"
-          aria-label={t('drive.jobs.cancelNamed', { name: job.name })}
-          onClick={onClose}
-        >
-          {t('common.dialog.cancel')}
-        </Button>
+      {!open ? (
+        <CloseButton name={job.name} onClick={onClose} />
       ) : (
-        <button
-          type="button"
-          className="grid size-10 shrink-0 place-items-center rounded-md text-muted hover:bg-bg pointer-coarse:size-11"
-          onClick={onClose}
-        >
-          <Icon name="close" />
-          <VisuallyHidden>{t('drive.jobs.closeNamed', { name: job.name })}</VisuallyHidden>
-        </button>
+        !stopping && (
+          <Button
+            variant="secondary"
+            aria-label={t('drive.jobs.cancelNamed', { name: job.name })}
+            onClick={onCancel}
+          >
+            {t('common.dialog.cancel')}
+          </Button>
+        )
       )}
     </li>
   );

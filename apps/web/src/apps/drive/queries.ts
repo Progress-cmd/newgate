@@ -131,6 +131,8 @@ export function useShowArchiveJob() {
   };
   return {
     add: (job: ArchiveJob) => change((jobs) => [job, ...jobs.filter((j) => j.jobId !== job.jobId)]),
+    update: (job: ArchiveJob) =>
+      change((jobs) => jobs.map((j) => (j.jobId === job.jobId ? job : j))),
     remove: (jobId: string) => change((jobs) => jobs.filter((j) => j.jobId !== jobId)),
     reload: () => queryClient.invalidateQueries({ queryKey: JOBS }),
   };
