@@ -58,7 +58,7 @@
 
 ### Import d'anciennes boîtes (D-106)
 
-Le fichier vient de l'utilisateur, mais ses messages viennent de n'importe qui. Les lignes « PR C » sont des exigences, pas encore du code.
+Le fichier vient de l'utilisateur, mais ses messages viennent de n'importe qui.
 
 | | Menace | Parade | Preuve |
 |---|---|---|---|
@@ -68,7 +68,7 @@ Le fichier vient de l'utilisateur, mais ses messages viennent de n'importe qui. 
 | T | Un message rangé dans plusieurs dossiers détruit en vidant la Corbeille, ou sorti de tous ses dossiers par un déplacement | Il ne quitte que le dossier regardé ; vider ne détruit que ce qui n'est nulle part ailleurs | `email.int.test.ts` : « un message dans plusieurs dossiers » |
 | D | Disque rempli : la base, et plus encore ses journaux, copiés toutes les 5 minutes | Droit d'usage `mailImportMb`, un import et un lot à la fois par personne, 5 Gio par heure, 3 lots à la fois dans `core` et un débit minimal ; chaque message compte au moins 4 Kio, même celui qui n'est pas créé ; place libre à vérifier avant un gros import (PR D) | `imports.int.test.ts` : « stops at the volume allowed », « too much in an hour » ; mesures dans `docs/notes/stalwart-1.2.md` |
 | D | Un message importé puis perdu : purge de la Corbeille qui détruit aussi la copie rangée ailleurs, copie comptée « déjà là » alors qu'elle va être purgée, annulation qui détruit un message déplacé, ou panne au milieu d'un lot | Corbeille et Indésirables refusés avec un autre dossier, et ignorés parmi les messages déjà là ; destruction seulement si rien n'a changé depuis la lecture (`ifInState`) ; chaque message est noté avant d'être demandé à Stalwart, puis recherché après une panne | Fait 49 ; `imports.int.test.ts` |
-| D | Fichier fabriqué pour bloquer le navigateur (ligne sans fin, millions de libellés) | Lecture en flux, bornes par message, par en-tête et par nombre de dossiers | PR C |
+| D | Fichier fabriqué pour bloquer le navigateur (ligne sans fin, millions de libellés) | Lecture en flux, bornes par message (49 Mo), par en-tête (256 Kio) et par nombre de libellés (250) | `mbox.test.ts` ; `import-plan.test.ts` : « endless labels » |
 | I | Objets, adresses ou libellés dans les journaux ou l'outbox | Compteurs et identifiants seulement ; en base, une empreinte et des identifiants | `apps/core/test/email.int.test.ts` ; `imports.int.test.ts` : « keeps no subject » |
 | E | Import, bilan ou annulation d'un autre compte | RLS forcée ; Bob et Carol → 404, avec le corps d'un import inconnu | `apps/core/test/email.int.test.ts` ; `imports.int.test.ts` |
 

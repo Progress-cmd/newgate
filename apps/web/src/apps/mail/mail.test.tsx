@@ -21,6 +21,7 @@ const box = (id: string, role: Mailbox['role'], name = '', unread = 0): Mailbox 
   id,
   role,
   name,
+  parentId: null,
   total: 3,
   unread,
 });

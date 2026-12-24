@@ -4,6 +4,7 @@ import {
   type ApiClient,
   ApiError,
   type Contact,
+  type ImportView,
   type Mailbox,
   type MailMessage,
   type MailRedirect,
@@ -22,13 +23,31 @@ export interface FakeMessage extends MessageSummary {
   text: string;
 }
 
+/** Description d'un message dans un lot d'import. */
+export interface BatchMessage {
+  size: number;
+  receivedAt: string;
+  mailboxIds: string[];
+  seen: boolean;
+  flagged: boolean;
+  answered: boolean;
+  draft: boolean;
+}
+
 const ME = { name: 'Alice Acme', email: 'alice@newgate.localhost' };
 
 export function fakeMail(count = 5) {
   const boxes: Mailbox[] = (['inbox', 'drafts', 'sent', 'archive', 'junk', 'trash'] as const).map(
-    (role) => ({ id: role, role, name: role, total: 0, unread: 0 }),
+    (role) => ({
+      id: role,
+      role,
+      name: role,
+      parentId: null,
+      total: 0,
+      unread: 0,
+    }),
   );
-  boxes.push({ id: 'pro', role: null, name: 'Projets', total: 0, unread: 0 });
+  boxes.push({ id: 'pro', role: null, name: 'Projets', parentId: null, total: 0, unread: 0 });
   const messages = new Map<string, FakeMessage>();
   const add = (over: Partial<FakeMessage> & { id: string }) => {
     messages.set(over.id, {
@@ -75,6 +94,15 @@ export function fakeMail(count = 5) {
     if (item?.redirect == null) throw new ApiError(404, '/problems/not-found');
     return { item, redirect: item.redirect };
   };
+  const imports: ImportView[] = [];
+  /** Messages reçus par les imports, dans l'ordre, avec leur texte brut. */
+  const received: (BatchMessage & { importId: string; raw: string })[] = [];
+  const importOf = (id: string) => {
+    const found = imports.find((item) => item.id === id);
+    if (found === undefined) throw new ApiError(404, '/problems/not-found');
+    return found;
+  };
+  const prints = new Set<string>();
   /** Code que reçoit toute destination. */
   const CODE = '12345678';
 
@@ -87,12 +115,19 @@ export function fakeMail(count = 5) {
         }),
       ),
     ),
-    createMailbox: vi.fn((name: string) =>
+    createMailbox: vi.fn((name: string, parentId?: string) =>
       later(() => {
-        if (boxes.some((b) => b.name === name)) {
+        if (boxes.some((b) => b.name === name && b.parentId === (parentId ?? null))) {
           throw new ApiError(409, '/problems/mailbox-name-taken');
         }
-        const box = { id: `n${String(boxes.length)}`, role: null, name, total: 0, unread: 0 };
+        const box: Mailbox = {
+          id: `n${String(boxes.length)}`,
+          role: null,
+          name,
+          parentId: parentId ?? null,
+          total: 0,
+          unread: 0,
+        };
         boxes.push(box);
         return box;
       }),
@@ -205,6 +240,64 @@ export function fakeMail(count = 5) {
         redirected(id).item.redirect = null;
       }),
     ),
+    listImports: vi.fn(() => later(() => structuredClone(imports))),
+    startImport: vi.fn(() =>
+      later(() => {
+        if (imports.some(({ state }) => state === 'running' || state === 'cancelling')) {
+          throw new ApiError(409, '/problems/import-open');
+        }
+        const view: ImportView = {
+          ...{ id: `i${String(imports.length + 1)}`, state: 'running' },
+          ...{ createdAt: '2026-12-24T09:00:00Z', imported: 0, existing: 0, refused: 0, kept: 0 },
+        };
+        imports.unshift(view);
+        return { ...view };
+      }),
+    ),
+    importMessages: vi.fn(async (importId: string, batch: Blob): Promise<unknown> => {
+      const view = importOf(importId);
+      const bytes = new Uint8Array(await new Response(batch).arrayBuffer());
+      const start = 4 + new DataView(bytes.buffer).getUint32(0);
+      const header = JSON.parse(new TextDecoder().decode(bytes.subarray(4, start))) as {
+        messages: BatchMessage[];
+      };
+      for (const { mailboxIds } of header.messages) {
+        if (!mailboxIds.every((id) => boxes.some((box) => box.id === id))) {
+          throw new ApiError(404, '/problems/not-found');
+        }
+      }
+      let at = start;
+      for (const message of header.messages) {
+        const raw = bytes.slice(at, at + message.size);
+        at += message.size;
+        const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', raw));
+        const print = Array.from(hash, (b) => b.toString(16).padStart(2, '0')).join('');
+        if (prints.has(print)) view.existing += 1;
+        else {
+          prints.add(print);
+          view.imported += 1;
+          received.push({ ...message, importId, raw: new TextDecoder().decode(raw) });
+        }
+      }
+      return {};
+    }),
+    knownImportMessages: vi.fn((_importId: string, asked: string[]) =>
+      later(() => asked.filter((print) => prints.has(print))),
+    ),
+    finishImport: vi.fn((id: string) =>
+      later(() => {
+        const view = importOf(id);
+        view.state = 'done';
+        return { ...view };
+      }),
+    ),
+    cancelImport: vi.fn((id: string) =>
+      later(() => {
+        const view = importOf(id);
+        view.state = view.state === 'cancelling' ? 'cancelled' : 'cancelling';
+        return { ...view };
+      }),
+    ),
     listMailIdentities: vi.fn(() => later(() => [{ id: 'i1', ...ME }])),
     listContacts: vi.fn(({ query = '' }: { query?: string }) =>
       later(() => ({
@@ -215,5 +308,5 @@ export function fakeMail(count = 5) {
       })),
     ),
   } satisfies Partial<ApiClient>;
-  return { api, messages, boxes, contacts, addresses, add };
+  return { api, messages, boxes, contacts, addresses, add, imports, received };
 }

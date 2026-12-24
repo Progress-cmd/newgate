@@ -473,3 +473,96 @@ test('alice adds an address, writes from it, forwards it to bob, then stops and 
   await retire();
   await expect(page.getByRole('button', { name: `Reprendre ${address}` })).toBeVisible();
 });
+
+test('alice imports a file, finds a message in its folder, then cancels the import', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const stamp = `${info.project.name}-${String(Date.now())}`;
+  const mail = (n: number, labels: string, body: string) =>
+    [
+      `From ${String(n)}@xxx Thu Dec 24 09:0${String(n)}:00 +0000 2020`,
+      `X-Gmail-Labels: ${labels}`,
+      'From: Bob Globex <bob@autre.test>',
+      'To: Alice Acme <alice@newgate.localhost>',
+      `Subject: Import ${String(n)} ${stamp}`,
+      `Message-ID: <${randomUUID()}@autre.test>`,
+      'Date: Thu, 24 Dec 2020 09:00:00 +0000',
+      '',
+      body,
+      '',
+      '',
+    ].join('\n');
+  // 3 Mo : le corps passe par tous les relais, au-delà des limites des requêtes ordinaires.
+  const heavy = `${'Une ligne de texte ordinaire.'.repeat(2)}\n`.repeat(50_000);
+  const file = {
+    name: 'Tous les messages.mbox',
+    mimeType: 'application/mbox',
+    buffer: Buffer.from(
+      mail(1, `Archived,e2e-${stamp}/Clients`, 'Bonjour') +
+        mail(2, `Unread,e2e-${stamp}/Clients`, heavy) +
+        mail(3, 'Spam', 'Rien'),
+    ),
+  };
+  const heading = (name: string | RegExp) => page.getByRole('heading', { name });
+
+  await login(page, ALICE);
+  await page.goto('/mail/import');
+  await expect(heading('Importer des messages')).toBeVisible();
+  // Reste d'un passage interrompu : un seul import est ouvert à la fois.
+  await expect(page.getByLabel('Fichier à importer')).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  for (const name of [/^Terminer l'import/, /^Reprendre l'annulation/]) {
+    const left = page.getByRole('button', { name });
+    if (await left.first().isVisible()) {
+      await left.first().click();
+      await expect(left).toHaveCount(0, { timeout: 60_000 });
+    }
+  }
+  await expectUsableScreen(page);
+
+  await page.getByLabel('Fichier à importer').setInputFiles(file);
+  await expect(heading('3 messages trouvés')).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: /^Spam/ })).not.toBeChecked();
+  await page.getByRole('checkbox', { name: /^Spam/ }).check();
+  await expect(page.getByText(/effacés 30 jours après l'import/)).toBeVisible();
+  await expectUsableScreen(page);
+  await page.getByRole('checkbox', { name: /^Spam/ }).uncheck();
+  await page.getByRole('button', { name: 'Importer', exact: true }).click();
+  await expect(heading('Import terminé')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('2 importés').first()).toBeVisible();
+  await expectUsableScreen(page);
+
+  const openFolders = async () => {
+    const toggle = page.getByRole('button', { name: 'Dossiers', exact: true });
+    if (await toggle.isVisible()) await toggle.click();
+  };
+  const nav = page.getByRole('navigation', { name: 'Dossiers' });
+  await openFolders();
+  await nav.getByRole('link', { name: new RegExp(`^e2e-${stamp} / Clients`) }).click();
+  await page.getByRole('link', { name: `Import 1 ${stamp}` }).click();
+  await expect(
+    pane(page)
+      .getByText(/24 déc(embre|\.) 2020/)
+      .first(),
+  ).toBeVisible();
+
+  await page.goto('/mail/import');
+  await page
+    .getByRole('button', { name: /^Annuler cet import/ })
+    .first()
+    .click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Retirer les messages' }).click();
+  await expect(page.getByText('Annulé', { exact: true }).first()).toBeVisible({ timeout: 60_000 });
+
+  // Les dossiers créés sont vides : ils se suppriment, le plus profond d'abord.
+  for (const name of [`e2e-${stamp} / Clients`, `e2e-${stamp}`]) {
+    await page.goto('/mail');
+    await expect(heading('Boîte de réception')).toBeVisible();
+    await openFolders();
+    await nav.getByRole('button', { name: `Actions pour « ${name} »` }).click();
+    await page.getByRole('menuitem', { name: 'Supprimer le dossier' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Supprimer le dossier' }).click();
+    await expect(nav.getByRole('button', { name: `Actions pour « ${name} »` })).toHaveCount(0);
+  }
+});

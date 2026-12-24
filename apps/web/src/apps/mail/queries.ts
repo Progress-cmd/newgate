@@ -35,6 +35,7 @@ const mailKeys = {
   message: (id: string) => ['mail', 'message', id] as const,
   identities: ['mail', 'identities'] as const,
   addresses: ['mail', 'addresses'] as const,
+  imports: ['mail', 'imports'] as const,
 };
 
 export function useMailboxes() {
@@ -167,6 +168,12 @@ export function useOwnAddresses() {
     queryFn: () => api.listOwnAddresses(),
     staleTime: 5 * 60_000,
   });
+}
+
+/** Imports de messages, le plus récent d'abord. */
+export function useImports() {
+  const { api } = useServices();
+  return useQuery({ queryKey: mailKeys.imports, queryFn: () => api.listImports() });
 }
 
 /** Relit les adresses, et celles d'où l'on écrit. */

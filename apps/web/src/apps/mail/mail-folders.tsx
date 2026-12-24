@@ -19,6 +19,7 @@ import { useServices } from '../../lib/services.ts';
 import type { useDragToFolder } from '../../lib/use-drag-to-folder.ts';
 import { ConfirmDialog } from '../../shell/confirm-dialog.tsx';
 import { NameDialog } from '../../shell/name-dialog.tsx';
+import { folderTree } from './folders.ts';
 import { mailboxName, useMailboxes, useRefreshMail } from './queries.ts';
 
 const ICONS: Record<NonNullable<Mailbox['role']>, IconName> = {
@@ -52,6 +53,7 @@ export function MailFolders({
   const [error, setError] = useState<unknown>(null);
   const create = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const tree = folderTree(boxes.data ?? [], (box) => mailboxName(t, box));
   const close = () => {
     setAsked(null);
   };
@@ -76,8 +78,9 @@ export function MailFolders({
     <div className="flex flex-col gap-2">
       <nav aria-label={t('mail.folders')} {...drag?.handlers}>
         <ul ref={list} className="flex flex-col gap-1">
-          {boxes.data?.map((box) => {
-            const name = mailboxName(t, box);
+          {tree.map(({ box, depth, path }) => {
+            const own = path.at(-1);
+            const name = path.join(' / ');
             const here = box.id === current;
             return (
               <li
@@ -97,12 +100,18 @@ export function MailFolders({
                     here ? (pathname.split('/').length > 3 ? 'true' : 'page') : undefined
                   }
                   aria-label={
-                    box.unread > 0 ? t('mail.folderUnread', { name, count: box.unread }) : undefined
+                    box.unread > 0
+                      ? t('mail.folderUnread', { name, count: box.unread })
+                      : depth > 0
+                        ? name
+                        : undefined
                   }
                   className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-md px-3 py-2"
+                  // Au-delà de quatre niveaux, le nom n'aurait plus de place.
+                  style={{ paddingInlineStart: `${String(0.75 + Math.min(depth, 4))}rem` }}
                 >
                   <Icon name={box.role === null ? 'folder' : ICONS[box.role]} />
-                  <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{name}</span>
+                  <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{own}</span>
                   {box.unread > 0 && <span className="text-sm font-semibold">{box.unread}</span>}
                 </Link>
                 {box.role === null && (
@@ -157,21 +166,26 @@ export function MailFolders({
           {t('mail.folder.new')}
         </button>
       )}
-      {boxes.data !== undefined && (
-        <Link
-          to="/mail/addresses"
-          aria-current={pathname === '/mail/addresses' ? 'page' : undefined}
-          className={cx(
-            'flex min-h-11 items-center gap-3 rounded-md px-3 py-2',
-            pathname === '/mail/addresses'
-              ? 'bg-tint font-semibold text-accent'
-              : 'text-muted hover:bg-surface',
-          )}
-        >
-          <Icon name="forward" />
-          {t('mail.addresses.title')}
-        </Link>
-      )}
+      {boxes.data !== undefined &&
+        (
+          [
+            ['/mail/addresses', 'forward', 'mail.addresses.title'],
+            ['/mail/import', 'upload', 'mail.import.title'],
+          ] as const
+        ).map(([to, icon, title]) => (
+          <Link
+            key={to}
+            to={to}
+            aria-current={pathname === to ? 'page' : undefined}
+            className={cx(
+              'flex min-h-11 items-center gap-3 rounded-md px-3 py-2',
+              pathname === to ? 'bg-tint font-semibold text-accent' : 'text-muted hover:bg-surface',
+            )}
+          >
+            <Icon name={icon} />
+            {t(title)}
+          </Link>
+        ))}
       {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
       {(asked?.kind === 'new' || asked?.kind === 'rename') && (
         <NameDialog
