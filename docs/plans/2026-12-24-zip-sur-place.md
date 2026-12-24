@@ -64,6 +64,6 @@
 1. **Fait.** Lecture sûre d'un ZIP (fil séparé), mots de passe compris, avec un jeu d'archives piégées : bombe, recouvrement, `../`, liens, chiffrée, tronquée, ZIP64, noms en CP850, vraies archives de Windows, macOS et Linux.
 2. Table des travaux : file, avancement, annulation, reprise après un arrêt, espace réservé puis rendu.
 3. Extraire : droits, antivirus, création en une fois.
-4. Compresser, puis protéger par mot de passe (si D-114 est acceptée).
+4. Compresser, puis protéger par mot de passe.
 5. Écrans (ordinateur et téléphone), FR et EN, clavier et lecteur d'écran. **Captures à valider par Francis.**
 6. Mesures : temps et mémoire pour 1 Gio et pour 10 000 petits fichiers ; relecture indépendante avant la fusion.

@@ -3,6 +3,7 @@
 import { parentPort } from 'node:worker_threads';
 import * as zipjs from '@zip.js/zip.js';
 import type { ListedEntry } from '../domain/extraction.ts';
+import { Inbox } from './inbox.ts';
 import type { FromWorker, ToWorker, ZipFailure } from './zip-reader.ts';
 
 const port = parentPort;
@@ -13,25 +14,6 @@ const say = (message: FromWorker) => {
 
 zipjs.configure({ useWebWorkers: false });
 
-/** File d'attente d'un seul lecteur. */
-class Inbox<T> {
-  #items: T[] = [];
-  #wake: (() => void) | null = null;
-
-  put(item: T): void {
-    this.#items.push(item);
-    this.#wake?.();
-  }
-  async next(): Promise<T> {
-    for (;;) {
-      const item = this.#items.shift();
-      if (item !== undefined) return item;
-      await new Promise<void>((resolve) => {
-        this.#wake = resolve;
-      });
-    }
-  }
-}
 // Deux files : la bibliothèque lit d'avance, un morceau peut donc être demandé avant que des octets arrivent.
 const bytesInbox = new Inbox<Uint8Array>();
 const orders = new Inbox<Exclude<ToWorker, { type: 'bytes' }>>();

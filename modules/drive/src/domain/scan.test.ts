@@ -139,7 +139,15 @@ describe('scanAccess : édition d’un contenu en attente selon l’origine (D-9
 
 describe('scanAccess : refus par défaut', () => {
   it('un statut hors liste est refusé, quel que soit l’usage', () => {
-    for (const use of ['download', 'archive', 'edit', 'preview', 'share'] as const) {
+    for (const use of [
+      'download',
+      'archive',
+      'edit',
+      'preview',
+      'share',
+      'compress',
+      'extract',
+    ] as const) {
       const forced = { ...stateOf('clean', null, true, 'editor'), status: 'trusted' as ScanStatus };
       expect(scanAccess(forced, use, true)).toEqual({ ok: false, refusal: 'scan-pending' });
     }
@@ -164,5 +172,49 @@ describe('scanAccess: archive', () => {
         ]);
       }
     }
+  });
+});
+
+describe('scanAccess : ZIP dans Fichiers (D-113, D-114)', () => {
+  const states = TABLE.filter(([, , , use]) => use === 'download');
+
+  it('compress : un contenu sain seulement, même libéré ou de son déposant', () => {
+    for (const [status, reason, released] of states) {
+      for (const mine of [true, false]) {
+        expect(scanAccess(stateOf(status, reason, released, 'upload'), 'compress', mine)).toEqual(
+          verdict(status, status === 'clean'),
+        );
+      }
+    }
+  });
+
+  it('extract : sain, ou trop gros ou chiffré pour l’antivirus, et alors par son déposant seul', () => {
+    for (const [status, reason, released] of states) {
+      for (const mine of [true, false]) {
+        const unread = mine && (reason === 'too_large' || reason === 'encrypted');
+        expect(scanAccess(stateOf(status, reason, released, 'upload'), 'extract', mine)).toEqual(
+          verdict(status, status === 'clean' || unread),
+        );
+      }
+    }
+  });
+
+  it('protected : le ZIP chiffré par NewGate se télécharge sans libération, par son déposant seul', () => {
+    for (const mine of [true, false]) {
+      const state = stateOf('unscannable', 'encrypted', false, 'protected');
+      expect(scanAccess(state, 'download', mine)).toEqual(verdict('unscannable', mine));
+      expect(scanAccess(state, 'share', mine)).toEqual(verdict('unscannable', false));
+      expect(scanAccess(state, 'preview', mine)).toEqual(verdict('unscannable', false));
+    }
+  });
+
+  it('protected : toute autre raison, ou une infection, garde sa règle', () => {
+    for (const reason of ['bomb', 'limits'] as const) {
+      const state = stateOf('unscannable', reason, false, 'protected');
+      expect(scanAccess(state, 'download', true).ok).toBe(false);
+    }
+    expect(scanAccess(stateOf('infected', null, false, 'protected'), 'download', true).ok).toBe(
+      false,
+    );
   });
 });

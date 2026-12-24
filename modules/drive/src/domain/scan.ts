@@ -2,7 +2,8 @@
 
 export type ScanStatus = 'pending' | 'clean' | 'infected' | 'unscannable';
 export type ScanReason = 'encrypted' | 'bomb' | 'limits' | 'too_large';
-export type BlobOrigin = 'upload' | 'editor' | 'template';
+/** `protected` : archive chiffrée faite par NewGate à partir de contenus sains (D-114). */
+export type BlobOrigin = 'upload' | 'editor' | 'template' | 'protected';
 
 export interface ScanState {
   status: ScanStatus;
@@ -12,8 +13,12 @@ export interface ScanState {
   origin: BlobOrigin;
 }
 
-/** `archive` : le contenu part dans une archive ZIP, parmi d'autres. */
-export type ContentUse = 'download' | 'archive' | 'edit' | 'preview' | 'share';
+/**
+ * `archive` : le contenu part dans une archive ZIP téléchargée, parmi d'autres. `compress` : il entre dans un ZIP
+ * gardé dans Fichiers. `extract` : il est ouvert pour en sortir des fichiers, analysés chacun à leur tour (D-113).
+ */
+export type ContentUse =
+  'download' | 'archive' | 'edit' | 'preview' | 'share' | 'compress' | 'extract';
 export type ScanRefusal = 'scan-pending' | 'file-infected' | 'file-unscannable';
 
 const REFUSAL: Record<Exclude<ScanStatus, 'clean'>, ScanRefusal> = {
@@ -21,6 +26,10 @@ const REFUSAL: Record<Exclude<ScanStatus, 'clean'>, ScanRefusal> = {
   infected: 'file-infected',
   unscannable: 'file-unscannable',
 };
+
+/** Chiffré par NewGate : illisible pour l'antivirus par construction, et fait de contenus sains (D-114). */
+export const isOwnEncryption = (scan: Pick<ScanState, 'status' | 'reason' | 'origin'>): boolean =>
+  scan.status === 'unscannable' && scan.reason === 'encrypted' && scan.origin === 'protected';
 
 /**
  * Seule fonction qui décide de ce qu'on peut faire d'un contenu d'après son analyse (D-90) : tout chemin qui sert
@@ -37,6 +46,8 @@ const REFUSAL: Record<Exclude<ScanStatus, 'clean'>, ScanRefusal> = {
  *   l'a pas libéré, puis téléchargement par lui seul.
  * - `infected` : rien, sauf libération par l'administration, puis téléchargement par le déposant seul.
  * - `archive` suit `download`, sauf pour un `infected` libéré : il se télécharge seul, où l'interface avertit.
+ * - `compress` : `clean` seulement, sinon un contenu refusé ressortirait dans un ZIP d'apparence saine.
+ * - `extract` : aussi ce que l'antivirus n'a pas pu lire en entier (`too_large`, `encrypted`), par le déposant.
  * Un contenu libéré n'a jamais d'aperçu, d'édition ni de partage.
  */
 export function scanAccess(
@@ -57,8 +68,12 @@ export function scanAccess(
       if (use === 'edit') return granted(scan.origin === 'editor' || scan.origin === 'template');
       return granted(false);
     case 'unscannable':
+      if (use === 'extract') {
+        const unread = scan.reason === 'too_large' || scan.reason === 'encrypted';
+        return granted(unread && actorIsDepositor);
+      }
       if (!carried) return granted(false);
-      if (scan.reason === 'too_large') return granted(actorIsDepositor);
+      if (scan.reason === 'too_large' || isOwnEncryption(scan)) return granted(actorIsDepositor);
       return granted(scan.released && actorIsDepositor);
     case 'infected':
       return granted(use === 'download' && scan.released && actorIsDepositor);
