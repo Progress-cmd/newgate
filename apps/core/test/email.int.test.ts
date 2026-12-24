@@ -134,6 +134,25 @@ describe('email routes', () => {
     const forward = await g.call(bob, 'POST', `/email/messages/${received}/forward`, { json: {} });
     expect(forward.json).toMatchObject({ attachments: [{ name: MARK.name }] });
 
+    const saved = await g.call(alice, 'PUT', '/email/signatures', {
+      json: {
+        email: 'alice@un.test',
+        html: `<div>Zèbre <strong>signé</strong></div><script>x</script>`,
+      },
+    });
+    expect([saved.status, saved.json]).toEqual([
+      200,
+      { email: 'alice@un.test', html: '<div>Zèbre <strong>signé</strong></div>' },
+    ]);
+    expect((await g.call(bob, 'GET', '/email/signatures')).json).not.toMatchObject({
+      items: expect.arrayContaining([
+        expect.objectContaining({ email: 'alice@un.test' }),
+      ]) as unknown,
+    });
+    const kept = await g.call(alice, 'POST', '/email/drafts', { json: { html: '<b>Zèbre</b>' } });
+    const again = await g.call(alice, 'GET', `/email/drafts/${kept.json.id as string}`);
+    expect(again.json).toMatchObject({ html: '<b>Zèbre</b>', from: 'alice@un.test' });
+
     // Le texte cherché et le nom d'un dossier non plus ne sont pas journalisés.
     const [word = ''] = MARK.subject.split(' ');
     const found = await g.call(bob, 'GET', `/email/messages?q=${encodeURIComponent(word)}`);

@@ -33,15 +33,18 @@ async function revokePassword(page: Page, label: string): Promise<void> {
   await expect(page.getByRole('button', { name: `Révoquer ${label}` })).toHaveCount(0);
 }
 
+/** Message à déposer ; `draft` : dans les Brouillons, comme écrit par un autre logiciel. */
+interface Deposited {
+  subject: string;
+  html: string;
+  draft?: boolean;
+}
+
 /**
  * Dépose des messages par IMAP, tels quels : en développement, le port SMTP d'entrée exige une
  * authentification, et l'en-tête de contrôle d'un vrai relais entrant est donc écrit ici.
  */
-async function append(
-  user: string,
-  password: string,
-  messages: { subject: string; html: string }[],
-): Promise<void> {
+async function append(user: string, password: string, messages: Deposited[]): Promise<void> {
   const ca = await readFile(CA_FILE);
   const socket = connect({ host: '127.0.0.1', port: 993, servername: MAIL_HOST, ca });
   socket.setEncoding('utf8');
@@ -60,7 +63,7 @@ async function append(
     await expectReply(/^\* OK.*\r\n/m);
     socket.write(`a0 LOGIN "${user}" "${password}"\r\n`);
     await expectReply(/^a0 OK.*\r\n/m);
-    for (const [n, { subject, html }] of messages.entries()) {
+    for (const [n, { subject, html, draft = false }] of messages.entries()) {
       const raw = [
         'Authentication-Results: mx.newgate.localhost;',
         '\tdmarc=fail header.from=autre.test policy.dmarc=none',
@@ -77,7 +80,8 @@ async function append(
         '',
       ].join('\r\n');
       const tag = `a${String(n + 1)}`;
-      socket.write(`${tag} APPEND INBOX {${String(Buffer.byteLength(raw))}}\r\n`);
+      const target = draft ? 'Drafts (\\Draft \\Seen)' : 'INBOX';
+      socket.write(`${tag} APPEND ${target} {${String(Buffer.byteLength(raw))}}\r\n`);
       await expectReply(/^\+.*\r\n/m);
       socket.write(`${raw}\r\n`);
       await expectReply(new RegExp(`^${tag} OK.*\\r\\n`, 'm'));
@@ -91,11 +95,7 @@ async function append(
 const pane = (page: Page) => page.getByRole('region', { name: 'Message ouvert' });
 
 /** Dépose des messages dans la boîte d'Alice, avec un mot de passe d'application le temps de le faire. */
-async function deposit(
-  page: Page,
-  label: string,
-  messages: { subject: string; html: string }[],
-): Promise<void> {
+async function deposit(page: Page, label: string, messages: Deposited[]): Promise<void> {
   const password = await createMailPassword(page, label);
   try {
     await append('alice@newgate.localhost', password, messages);
@@ -136,6 +136,9 @@ async function awaitMessage(page: Page, subject: string): Promise<void> {
   await expect(() => openMessage(page, subject)).toPass({ timeout: 60_000 });
 }
 
+/** Texte d'un message en cours d'écriture. */
+const field = (page: Page) => page.getByRole('textbox', { name: 'Message', exact: true });
+
 /** Écrit et envoie un message court ; `from` choisit l'adresse d'expédition. */
 async function sendMail(
   page: Page,
@@ -148,7 +151,8 @@ async function sendMail(
   }
   await page.getByLabel('À', { exact: true }).fill(to);
   await page.getByLabel('Objet').fill(subject);
-  await page.getByLabel('Message', { exact: true }).fill(`Texte de ${subject}`);
+  // Au début, sans toucher à la signature.
+  await field(page).pressSequentially(`Texte de ${subject}`);
   await page.getByRole('button', { name: 'Envoyer' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Boîte de réception' })).toBeVisible();
 }
@@ -174,7 +178,20 @@ test('alice writes to bob with a file, bob replies, alice reads the answer', asy
   await page.getByRole('link', { name: 'Nouveau message' }).click();
   await page.getByLabel('À', { exact: true }).fill('Bob <bob@newgate.localhost>');
   await page.getByLabel('Objet').fill(subject);
-  await page.getByLabel('Message', { exact: true }).fill('Bonjour Bob,\nvoici le plan.');
+  // Un mot en gras, puis une liste, à la barre d'outils et au clavier.
+  const bold = page.getByRole('button', { name: 'Gras' });
+  await field(page).pressSequentially('Bonjour ');
+  await bold.click();
+  await expect(bold).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.type('Bob');
+  await bold.click();
+  await page.keyboard.type(', voici le plan.');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Liste à puces' }).click();
+  await page.keyboard.type('le matin');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('le soir');
+  await expect(field(page).getByRole('listitem')).toHaveCount(2);
   await page
     .getByLabel('Joindre des fichiers')
     .setInputFiles({ name: 'plan été.txt', mimeType: 'text/plain', buffer: file });
@@ -184,6 +201,8 @@ test('alice writes to bob with a file, bob replies, alice reads the answer', asy
   // L'adresse de la page suit le brouillon : un rechargement le retrouve.
   await page.reload();
   await expect(page.getByLabel('Objet')).toHaveValue(subject);
+  await expect(field(page).locator('strong').first()).toHaveText('Bob');
+  await expect(field(page).getByRole('listitem')).toHaveText(['le matin', 'le soir']);
   await expect(page.getByRole('list', { name: 'Pièces jointes' })).toContainText('plan été.txt');
   await page.getByRole('button', { name: 'Envoyer' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Boîte de réception' })).toBeVisible();
@@ -193,7 +212,9 @@ test('alice writes to bob with a file, bob replies, alice reads the answer', asy
   await login(bob, BOB);
   await openMessage(bob, subject);
   await expect(pane(bob).getByText('<alice@newgate.localhost>')).toBeVisible();
-  await expect(pane(bob).getByText('voici le plan.')).toBeVisible();
+  const read = bob.frameLocator(FRAME);
+  await expect(read.locator('strong').first()).toHaveText('Bob');
+  await expect(read.getByRole('listitem')).toHaveText(['le matin', 'le soir']);
   const downloading = bob.waitForEvent('download');
   await bob.getByRole('button', { name: 'Télécharger plan été.txt' }).click();
   const download = await downloading;
@@ -205,15 +226,19 @@ test('alice writes to bob with a file, bob replies, alice reads the answer', asy
   expect(await readFile(await download.path())).toEqual(file);
 
   await bob.getByRole('link', { name: 'Répondre', exact: true }).click();
-  const text = bob.getByLabel('Message', { exact: true });
-  await expect(text).toHaveValue(/Alice Acme a écrit :\n> Bonjour Bob,/);
-  await text.pressSequentially('Bien reçu.');
+  await expect(field(bob)).toContainText('Alice Acme a écrit :');
+  // Citée en texte : rien de la mise en forme reçue n'est repris.
+  await expect(field(bob).locator('blockquote')).toContainText('Bonjour Bob, voici le plan.');
+  await expect(field(bob).locator('blockquote strong')).toHaveCount(0);
+  await field(bob).pressSequentially('Bien reçu.');
   await bob.getByRole('button', { name: 'Envoyer' }).click();
   await expect(bob.getByRole('heading', { level: 1, name: 'Boîte de réception' })).toBeVisible();
   await bobContext.close();
 
   await openMessage(page, `Re: ${subject}`);
+  // Sans mise en forme, la réponse est partie en texte simple.
   await expect(pane(page).getByText('Bien reçu.')).toBeVisible();
+  await expect(page.locator(FRAME)).toHaveCount(0);
   await expectUsableScreen(page);
   const url = page.url();
   await trashOpened(page);
@@ -266,6 +291,64 @@ test('hostile messages run nothing, contact nobody and cannot reach the app', as
     );
     if (n === 0) await expectUsableScreen(page);
     await trashOpened(page);
+  }
+  expect(strangers).toEqual([]);
+  expect(dialogs).toBe(0);
+});
+
+test('hostile drafts written elsewhere run nothing in the editor', async ({ page }, info) => {
+  const files = ['dompurify.json', 'newgate.json'].map((name) =>
+    readFile(join(CORPUS, name), 'utf8'),
+  );
+  const vectors = (await Promise.all(files)).flatMap((raw) => JSON.parse(raw) as string[]);
+  const marker = `Brouillon ${info.project.name} ${String(Date.now())}`;
+  const strangers: string[] = [];
+  let dialogs = 0;
+  page.on('request', (request) => {
+    const { protocol, hostname } = new URL(request.url());
+    if (protocol === 'data:' || protocol === 'blob:') return;
+    if (!/(^|\.)newgate\.localhost$/.test(hostname)) strangers.push(request.url());
+  });
+  page.on('dialog', (dialog) => {
+    dialogs += 1;
+    void dialog.dismiss();
+  });
+  await login(page, ALICE);
+  const groups = [0, 1, 2, 3].map((n) => vectors.filter((_, i) => i % 4 === n));
+  await deposit(
+    page,
+    marker,
+    groups.map((group, n) => ({
+      subject: `${marker} n${String(n)}`,
+      html: `<p>Début ${String(n)}</p>${group.map((v) => `<div>${v}</div>`).join('\n')}`,
+      draft: true,
+    })),
+  );
+  for (const n of groups.keys()) {
+    await page.goto('/mail');
+    const toggle = page.getByRole('button', { name: 'Dossiers', exact: true });
+    await expect(page.getByRole('link', { name: 'Nouveau message' })).toBeVisible();
+    if (await toggle.isVisible()) await toggle.click();
+    await page
+      .getByRole('navigation', { name: 'Dossiers' })
+      .getByRole('link', { name: /^Brouillons/ })
+      .click();
+    await page.getByRole('link', { name: `${marker} n${String(n)}` }).click();
+    await expect(field(page)).toContainText(`Début ${String(n)}`);
+    // Dans l'origine de l'appli : seul ce que l'éditeur sait écrire y entre.
+    const foreign = await field(page).evaluate((root) =>
+      [...root.querySelectorAll('*')].flatMap((element) => {
+        const known = /^(DIV|BR|STRONG|EM|U|S|A|UL|OL|LI|BLOCKQUOTE)$/.test(element.tagName);
+        const href = element.getAttribute('href');
+        const safe = href === null || /^(https?:\/\/|mailto:)/i.test(href);
+        return known && safe ? [] : [element.outerHTML.slice(0, 200)];
+      }),
+    );
+    expect(foreign).toEqual([]);
+    await page.waitForLoadState('networkidle');
+    await page.getByRole('button', { name: 'Supprimer le brouillon' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Supprimer le brouillon' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Boîte de réception' })).toBeVisible();
   }
   expect(strangers).toEqual([]);
   expect(dialogs).toBe(0);
@@ -379,6 +462,11 @@ test('alice sorts her mail: search, folder, batch, undo and keyboard', async ({ 
   await page.keyboard.press('Delete');
   await expect(page.getByText('2 messages mis à la corbeille.').first()).toBeVisible();
   await expect(page.getByText('Aucun message dans ce dossier.')).toBeVisible();
+  // Page courte, barre latérale plus haute que l'écran : elle défile seule.
+  const size = page.viewportSize() ?? { width: 1280, height: 720 };
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await expectUsableScreen(page);
+  await page.setViewportSize(size);
   await deleteFolder();
   await expect(page.getByRole('heading', { level: 1, name: 'Boîte de réception' })).toBeVisible();
   await openFolders();
@@ -426,6 +514,14 @@ test('alice adds an address, writes from it, forwards it to bob, then stops and 
   await dialog.getByRole('button', { name: 'Ajouter', exact: true }).click();
   await expect(row).toContainText('Aucune redirection');
 
+  // Sa signature, mise en forme, part avec le message.
+  await page.getByRole('button', { name: `Signature de ${address}` }).click();
+  const signature = dialog.getByRole('textbox', { name: 'Texte de la signature' });
+  await signature.fill('Les essais');
+  await expectUsableScreen(page);
+  await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(dialog).toHaveCount(0);
+
   const written = `Depuis ma nouvelle adresse ${stamp}`;
   await sendMail(page, { from: address, to: 'bob@newgate.localhost', subject: written });
   const bobContext = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'fr-FR' });
@@ -433,6 +529,7 @@ test('alice adds an address, writes from it, forwards it to bob, then stops and 
   await login(bob, BOB);
   await awaitMessage(bob, written);
   await expect(pane(bob).getByText(`<${address}>`)).toBeVisible();
+  await expect(pane(bob).getByText('Les essais')).toBeVisible();
 
   await openAddresses();
   await page.getByRole('button', { name: `Rediriger ${address}` }).click();

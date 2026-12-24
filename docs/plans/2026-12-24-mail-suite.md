@@ -38,15 +38,16 @@ Extensions prises une à une, versions figées. Aucune extension payante de Tipt
 
 Fichiers : `modules/email/src/{domain/compose.ts,domain/signature.ts,infra/sanitize-worker.ts,application/email.ts,http/routes.ts,migrations/0002_signatures.sql}`, `packages/ui/src/rich-text.tsx`, `apps/web/src/apps/mail/{composer.tsx,signature-dialog.tsx}`.
 
-- [ ] Assainissement propre à la rédaction : `p`, `br`, `strong`, `em`, `u`, `s`, `a`, `ul`, `ol`, `li`, `blockquote`. Un seul attribut, `href` (`http`, `https`, `mailto`). Ni style, ni classe, ni image. Le même filtre sert à l'enregistrement et à la relecture d'un brouillon.
-- [ ] Texte simple tiré du texte mis en forme par `core`, jamais reçu à part : les deux versions disent la même chose.
-- [ ] Un message sans mise en forme part en texte simple, comme aujourd'hui.
-- [ ] Brouillon : enregistrement, reprise, conflit, comme aujourd'hui. Un brouillon écrit ailleurs avec une mise en forme plus riche prévient avant de la simplifier.
-- [ ] Réponse et transfert : le message d'origine est cité en texte, dans une citation.
-- [ ] Éditeur : barre d'outils au clavier (`role="toolbar"`), raccourcis usuels, bouton « Retirer la mise en forme », téléphone à 320 px. Collage depuis Word et Google Docs.
-- [ ] Table `email.signatures` (tenant, utilisateur, adresse), RLS forcée et tests d'isolation. 10 lignes et 5 000 caractères au plus.
-- [ ] Signature : visible et modifiable dans le message, au-dessus de la citation, précédée de `-- `. Changer d'adresse change la signature si elle n'a pas été retouchée.
-- [ ] Parcours : écrire en gras avec une liste, envoyer, relire dans les deux boîtes ; lecture par `mailauth` et `nodemailer` dans la tâche `mail`. Relecture, captures.
+- [x] Assainissement propre à la rédaction : `p`, `br`, `strong`, `em`, `u`, `s`, `a`, `ul`, `ol`, `li`, `blockquote`. Un seul attribut, `href` (`http`, `https`, `mailto`). Ni style, ni classe, ni image. Le même filtre sert à l'enregistrement et à la relecture d'un brouillon.
+- [x] Texte simple tiré du texte mis en forme par `core`, jamais reçu à part : les deux versions disent la même chose.
+- [x] Un message sans mise en forme part en texte simple, comme aujourd'hui.
+- [x] Brouillon : enregistrement, reprise, conflit, comme aujourd'hui. Un brouillon écrit ailleurs avec une mise en forme plus riche prévient avant de la simplifier.
+- [x] Réponse et transfert : le message d'origine est cité en texte, dans une citation.
+- [x] Éditeur : barre d'outils au clavier (`role="toolbar"`), raccourcis usuels, bouton « Retirer la mise en forme », téléphone à 320 px. Collage depuis Word et Google Docs.
+- [x] Table `email.signatures` (tenant, utilisateur, adresse), RLS forcée et tests d'isolation. 10 lignes et 5 000 caractères au plus.
+- [x] Signature : visible et modifiable dans le message, au-dessus de la citation, précédée de `-- `. Changer d'adresse change la signature si elle n'a pas été retouchée.
+- [x] La corbeille et les Indésirables disent que leurs messages sont supprimés après 30 jours (tâche 1.6).
+- [x] Parcours : écrire en gras avec une liste, envoyer, relire dans les deux boîtes ; brouillon hostile déposé en IMAP, puis ouvert. Relecture faite, captures envoyées à Francis. La forme `multipart/alternative` est tenue par l'essai de contrat du fait 55 : `mailauth` et `nodemailer` n'auraient relu que leur propre message.
 
 **Laissé de côté** : images dans le texte et logo de signature, couleurs, polices, tableaux, transfert avec la mise en forme d'origine. La signature n'est pas ajoutée aux messages écrits dans Thunderbird ou Gmail.
 

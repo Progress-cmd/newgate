@@ -136,6 +136,7 @@ export function AppFrame({
                   onClick={dismiss}
                 />
               )}
+              {/* `relative` : un texte masqué, en position absolue, reste dans la zone qui défile. */}
               {/* Conteneur : il ferme la barre pour ses liens, son clavier et la sortie du focus. */}
               {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
               <div
@@ -146,7 +147,7 @@ export function AppFrame({
                 data-drawer={open ? 'open' : undefined}
                 tabIndex={-1}
                 className={cx(
-                  'flex flex-1 flex-col overflow-y-auto outline-none lg:p-1.5 max-lg:fixed max-lg:inset-y-0 max-lg:start-0 max-lg:z-50 max-lg:w-72 max-lg:max-w-[85vw] max-lg:bg-bg max-lg:p-3 max-lg:shadow-lg',
+                  'flex flex-1 flex-col overflow-y-auto outline-none lg:relative lg:p-1.5 max-lg:fixed max-lg:inset-y-0 max-lg:start-0 max-lg:z-50 max-lg:w-72 max-lg:max-w-[85vw] max-lg:bg-bg max-lg:p-3 max-lg:shadow-lg',
                   !open && 'max-lg:hidden',
                 )}
                 onKeyDown={(event) => {

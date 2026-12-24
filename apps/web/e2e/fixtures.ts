@@ -113,6 +113,14 @@ export async function expectUsableScreen(page: Page): Promise<void> {
       { message: 'défilement horizontal', timeout: 2_000 },
     )
     .toBeLessThanOrEqual(0);
+  // Rien ne sort du cadre par le bas : un texte masqué échappé d'une zone qui défile allonge la page à vide.
+  const beyond = await page.evaluate(() => {
+    const frame = document.querySelector('#root > *');
+    if (frame === null) return 0;
+    const bottom = frame.getBoundingClientRect().bottom + window.scrollY;
+    return Math.round(document.documentElement.scrollHeight - Math.max(bottom, window.innerHeight));
+  });
+  expect(beyond, 'page plus longue que son cadre').toBeLessThanOrEqual(1);
   // Une page défilée glisse sous la barre du haut : axe prendrait un lien à demi couvert pour trop petit.
   // Un menu ouvert, lui, se fermerait avec le défilement.
   await page.evaluate(() => {

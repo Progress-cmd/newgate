@@ -27,6 +27,13 @@ if (typeof Element !== 'undefined') {
   for (const [name, impl] of Object.entries(missing)) {
     if (!(name in Element.prototype)) Object.assign(Element.prototype, { [name]: impl });
   }
+  // Ni la place d'une sélection de texte, que l'éditeur lit pour la garder à l'écran.
+  if (!('getClientRects' in Range.prototype)) {
+    Object.assign(Range.prototype, {
+      getClientRects: () => [],
+      getBoundingClientRect: () => new DOMRect(),
+    });
+  }
   // jsdom n'implémente pas les méthodes modales de <dialog> : version minimale.
   if (!('showModal' in HTMLDialogElement.prototype)) {
     Object.assign(HTMLDialogElement.prototype, {

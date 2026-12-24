@@ -10,6 +10,7 @@ import { useMemo } from 'react';
 import type {
   Mailbox,
   MailMessage,
+  MailSignature,
   MessageFilter,
   MessagePage,
   MessageSummary,
@@ -34,6 +35,7 @@ const mailKeys = {
   list: (wanted: Listing) => ['mail', 'list', wanted] as const,
   message: (id: string) => ['mail', 'message', id] as const,
   identities: ['mail', 'identities'] as const,
+  signatures: ['mail', 'signatures'] as const,
   addresses: ['mail', 'addresses'] as const,
   imports: ['mail', 'imports'] as const,
 };
@@ -160,6 +162,22 @@ export function useIdentities() {
   return useQuery({ queryKey: mailKeys.identities, queryFn: () => api.listMailIdentities() });
 }
 
+/** Signature de chaque adresse d'où l'on écrit. */
+export function useSignatures() {
+  const { api } = useServices();
+  return useQuery({ queryKey: mailKeys.signatures, queryFn: () => api.listSignatures() });
+}
+
+/** Montre une signature enregistrée sans tout relire. */
+export function useSignatureShown(): (saved: MailSignature) => void {
+  const client = useQueryClient();
+  return useStable((saved: MailSignature) => {
+    client.setQueryData<MailSignature[]>(mailKeys.signatures, (all) =>
+      all?.map((item) => (item.email === saved.email ? saved : item)),
+    );
+  });
+}
+
 /** Adresses de l'utilisateur et leurs redirections. */
 export function useOwnAddresses() {
   const { api } = useServices();
@@ -183,6 +201,7 @@ export function useRefreshAddresses(): () => Promise<void> {
     await Promise.all([
       client.invalidateQueries({ queryKey: mailKeys.addresses }),
       client.invalidateQueries({ queryKey: mailKeys.identities }),
+      client.invalidateQueries({ queryKey: mailKeys.signatures }),
     ]);
   });
 }

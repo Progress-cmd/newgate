@@ -1,4 +1,5 @@
 import { Alert, Button, Spinner, useAnnounce } from '@newgate/ui';
+import type { RichTextHandle } from '@newgate/ui/rich-text';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useBlocker, useNavigate } from '@tanstack/react-router';
 import {
@@ -19,6 +20,8 @@ import {
   type MailAttachment,
   type MailDraft,
   type MailIdentity,
+  type MailSignature,
+  type PreparedDraft,
   type SentResult,
 } from '../../lib/api.ts';
 import type { AuthUser } from '../../lib/auth.ts';
@@ -28,10 +31,12 @@ import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { useMe } from '../../shell/shell-layout.tsx';
 import { formatAddresses, parseAddresses } from './addresses.ts';
+import { signatureBlock, startingBody, textToHtml } from './body-html.ts';
 import { ConfirmDialog } from '../../shell/confirm-dialog.tsx';
 import { createDraftSaver } from './draft-saver.ts';
+import { type Editor, editorLabels, loadEditor } from './editor.ts';
 import { MailLayout } from './mail-layout.tsx';
-import { useIdentities, useRefreshMail } from './queries.ts';
+import { useIdentities, useRefreshMail, useSignatures } from './queries.ts';
 import { RecipientField } from './recipient-field.tsx';
 import { focusIsLost, Loading, PageHeading, useLeaveNotice } from './screen.tsx';
 import type { ComposeSearch } from './search.ts';
@@ -46,31 +51,31 @@ const LEAVE_SAVE_MS = 5_000;
 const FIELDS = ['to', 'cc', 'bcc'] as const;
 type FieldName = (typeof FIELDS)[number];
 
-const EMPTY: MailDraft = { to: [], cc: [], bcc: [], subject: '', text: '', attachments: [] };
+const EMPTY: PreparedDraft = { to: [], cc: [], bcc: [], subject: '', text: '', attachments: [] };
 
 interface Loaded {
-  draft: MailDraft;
+  draft: PreparedDraft;
+  /** Brouillon repris : son texte, à montrer tel quel. */
+  html?: string;
   /** Adresse d'expédition d'un brouillon repris. */
-  from?: string | undefined;
-  hasHtml: boolean;
+  from?: string | null;
+  simplified?: boolean;
 }
 
 async function load(api: ApiClient, search: ComposeSearch, to?: MailAddress): Promise<Loaded> {
   const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
   if (search.draft !== undefined) {
-    const { from, to, cc, bcc, subject, text, attachments, hasHtml } = await api.getMessage(
-      search.draft,
-    );
-    return { draft: { to, cc, bcc, subject, text, attachments }, from: from[0]?.email, hasHtml };
+    const { from, html, simplified, ...draft } = await api.getDraft(search.draft);
+    return { draft, from, simplified, html: html ?? textToHtml(draft.text) };
   }
   if (search.reply !== undefined) {
     const all = search.all === true;
-    return { draft: await api.prepareReply(search.reply, { all, timeZone }), hasHtml: false };
+    return { draft: await api.prepareReply(search.reply, { all, timeZone }) };
   }
   if (search.forward !== undefined) {
-    return { draft: await api.prepareForward(search.forward, { timeZone }), hasHtml: false };
+    return { draft: await api.prepareForward(search.forward, { timeZone }) };
   }
-  return { draft: to === undefined ? EMPTY : { ...EMPTY, to: [to] }, hasHtml: false };
+  return { draft: to === undefined ? EMPTY : { ...EMPTY, to: [to] } };
 }
 
 /** Accord de la rédaction en cours avant de la quitter. */
@@ -112,12 +117,17 @@ export function Composer({
   const { t } = useTranslation();
   const { api } = useServices();
   const identities = useIdentities();
+  const signatures = useSignatures();
   // Figé au montage : l'URL change ensuite avec chaque version du brouillon.
   const [source] = useState(initial);
   const [recipient] = useState(to);
   const loaded = useQuery({
     queryKey: ['mail', 'compose', source, recipient],
-    queryFn: () => load(api, source, recipient),
+    queryFn: async () => {
+      // L'éditeur arrive avec le contenu : le focus le trouve en place.
+      const [content, Editor] = await Promise.all([load(api, source, recipient), loadEditor()]);
+      return { ...content, Editor };
+    },
     staleTime: Infinity,
     gcTime: 0,
   });
@@ -130,7 +140,10 @@ export function Composer({
           ? 'mail.compose.forwardTitle'
           : 'mail.compose.title',
   );
+  const queries = [loaded, identities, signatures];
   const error = loaded.error ?? identities.error;
+  // Sans ses signatures, on écrit quand même.
+  const known = signatures.data ?? (signatures.isError ? [] : undefined);
   const guard = useRef<LeaveGuard>(null);
   const startNew = async () => {
     if ((await guard.current?.mayLeave()) ?? true) onNew();
@@ -142,15 +155,19 @@ export function Composer({
         {title}
       </PageHeading>
       {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
-      {(loaded.isPending || identities.isPending) && <Loading queries={[loaded, identities]} />}
+      {queries.some(({ isPending }) => isPending) && <Loading queries={queries} />}
+      {signatures.isError && signatures.data === undefined && (
+        <Alert tone="info">{t('mail.compose.noSignatures')}</Alert>
+      )}
       {identities.data?.length === 0 && <Alert tone="info">{t('mail.compose.noAddress')}</Alert>}
-      {loaded.data !== undefined && identities.data?.[0] !== undefined && (
+      {loaded.data !== undefined && identities.data?.[0] !== undefined && known !== undefined && (
         <ComposeForm
           guard={guard}
           user={user}
           loaded={loaded.data}
           source={source}
           identities={identities.data}
+          signatures={known}
           onDraftSaved={onDraftSaved}
         />
       )}
@@ -164,13 +181,15 @@ function ComposeForm({
   loaded,
   source,
   identities,
+  signatures,
   onDraftSaved,
 }: {
   guard: Ref<LeaveGuard>;
   user: AuthUser;
-  loaded: Loaded;
+  loaded: Loaded & { Editor: Editor };
   source: ComposeSearch;
   identities: readonly MailIdentity[];
+  signatures: readonly MailSignature[];
   onDraftSaved: (draftId: string) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -190,12 +209,21 @@ function ComposeForm({
     bcc: formatAddresses(loaded.draft.bcc),
   }));
   const [subject, setSubject] = useState(loaded.draft.subject);
-  const [text, setText] = useState(loaded.draft.text);
   const [identityId, setIdentityId] = useState(
     () =>
       identities.find((i) => i.id === loaded.draft.identityId || i.email === loaded.from)?.id ??
       identities[0]?.id,
   );
+  const signatureOf = (identity: string | undefined) => {
+    const email = identities.find((i) => i.id === identity)?.email;
+    return signatureBlock(signatures.find((s) => s.email === email)?.html ?? null);
+  };
+  /** Signature posée par l'écran : elle suit l'adresse tant que personne n'y touche. */
+  const signed = useRef(signatureOf(identityId));
+  const [start] = useState(
+    () => loaded.html ?? startingBody(loaded.draft.text, signatureOf(identityId)),
+  );
+  const [html, setHtml] = useState(start);
   const [attachments, setAttachments] = useState<Attached[]>(() =>
     loaded.draft.attachments.map(({ blobId, name, type, size }, key) => ({
       ...{ key, blobId, name, type: mimeType(type), size },
@@ -209,7 +237,7 @@ function ComposeForm({
     cc: parseAddresses(recipients.cc).valid,
     bcc: parseAddresses(recipients.bcc).valid,
     subject,
-    text,
+    html,
     attachments: attachments.map(({ blobId, name, type, size }) => ({ blobId, name, type, size })),
   };
   const content = JSON.stringify(draft);
@@ -243,7 +271,7 @@ function ComposeForm({
   const outcome = useRef<Promise<boolean> | null>(null);
   /** Réponse attendue à « Quitter sans enregistrer ? ». */
   const [asking, setAsking] = useState<{ answer: (leave: boolean) => void } | null>(null);
-  const textarea = useRef<HTMLTextAreaElement>(null);
+  const editor = useRef<RichTextHandle>(null);
   const filesInput = useRef<HTMLInputElement>(null);
   const attachButton = useRef<HTMLButtonElement>(null);
 
@@ -357,9 +385,14 @@ function ComposeForm({
       if (source.draft === undefined && focusIsLost()) document.getElementById(firstField)?.focus();
       return;
     }
-    textarea.current?.focus();
-    textarea.current?.setSelectionRange(0, 0);
+    editor.current?.focus();
   }, [source, firstField]);
+
+  const writeFrom = (identity: string) => {
+    setIdentityId(identity);
+    const next = signatureOf(identity);
+    if (editor.current?.swapBlock(signed.current, next) === true) signed.current = next;
+  };
 
   const problemOf = (field: FieldName): string | null => {
     const { invalid } = parseAddresses(recipients[field]);
@@ -485,7 +518,7 @@ function ComposeForm({
         if (!sending && uploads === 0) void send();
       }}
     >
-      {loaded.hasHtml && <Alert tone="info">{t('mail.compose.convertsHtml')}</Alert>}
+      {loaded.simplified === true && <Alert tone="info">{t('mail.compose.convertsHtml')}</Alert>}
       {identities.length > 1 && (
         <div className="flex flex-col gap-1">
           <label htmlFor={id('from')} className="font-medium">
@@ -497,7 +530,7 @@ function ComposeForm({
             disabled={sending}
             className={input}
             onChange={(e) => {
-              setIdentityId(e.target.value);
+              writeFrom(e.target.value);
             }}
           >
             {identities.map((identity) => (
@@ -566,20 +599,16 @@ function ComposeForm({
         />
       </div>
       <div className="flex flex-col gap-1">
-        <label htmlFor={id('text')} className="font-medium">
+        <span id={id('text')} className="font-medium">
           {t('mail.compose.text')}
-        </label>
-        <textarea
-          ref={textarea}
-          id={id('text')}
-          value={text}
-          rows={14}
-          maxLength={1_000_000}
+        </span>
+        <loaded.Editor
+          ref={editor}
+          initialHtml={start}
+          labels={editorLabels(t)}
+          labelledBy={id('text')}
           readOnly={sending}
-          className={input}
-          onChange={(e) => {
-            setText(e.target.value);
-          }}
+          onChange={setHtml}
         />
       </div>
       <div className="flex flex-col gap-2">

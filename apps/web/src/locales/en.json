@@ -133,7 +133,9 @@
     "import-open": "An import or a cancellation is already in progress. Wait for it to end, or resume it.",
     "import-closed": "This import is finished or cancelled. Start another with the same file: what is already here will not be duplicated.",
     "import-quota-reached": "You have reached your plan's limit for imported messages. Messages already imported stay in place.",
-    "invalid-batch": "The server could not read these messages. Nothing is lost: those already imported stay in place."
+    "invalid-batch": "The server could not read these messages. Nothing is lost: those already imported stay in place.",
+    "signature-too-long": "This signature is too long: 10 lines and 5,000 characters at most.",
+    "text-too-long": "This text is too long, or its formatting too heavy. Shorten it, or attach it as a file."
   },
   "common": {
     "file": {
@@ -899,7 +901,8 @@
       "answered": "Answered",
       "results": "Search results",
       "dragged_one": "{{count}} message",
-      "dragged_other": "{{count}} messages"
+      "dragged_other": "{{count}} messages",
+      "purged": "Messages in this folder are deleted for good after 30 days."
     },
     "message": {
       "back": "Back to “{{name}}”",
@@ -986,7 +989,7 @@
       "invalid": "Invalid address: {{list}}",
       "noRecipient": "Add at least one recipient.",
       "noAddress": "Your account does not have an email address yet. Contact your administrator.",
-      "convertsHtml": "This draft was formatted in another application: saving it here keeps only the text.",
+      "convertsHtml": "This draft was formatted in another application: saving it here simplifies its formatting.",
       "sent": "Message sent",
       "partlySent": "Message sent, except to these recipients:",
       "refused": {
@@ -998,7 +1001,8 @@
       "savedExceptInvalid": "Invalid addresses are not saved",
       "suggestions": "Suggested contacts",
       "suggested_one": "{{count}} suggested contact",
-      "suggested_other": "{{count}} suggested contacts"
+      "suggested_other": "{{count}} suggested contacts",
+      "noSignatures": "Your signatures could not be read: this message has none."
     },
     "announce": {
       "emptied": "Folder emptied",
@@ -1126,6 +1130,16 @@
         "bannerMore_other": "{{count}} other addresses are forwarded.",
         "manage": "Manage",
         "later": "Later"
+      },
+      "signature": {
+        "action": "Signature",
+        "named": "Signature of {{address}}",
+        "title": "Signature of {{address}}",
+        "help": "Added to your new messages, replies and forwards: you can change it before sending. 10 lines at most. Left empty, it is removed.",
+        "text": "Signature text",
+        "save": "Save",
+        "saved": "Signature of {{address}} saved",
+        "removed": "Signature of {{address}} removed"
       }
     },
     "import": {
@@ -1219,6 +1233,23 @@
         "tooLarge_one": "{{count}} message was too large and was not imported:",
         "tooLarge_other": "{{count}} messages were too large and were not imported. The first ones:"
       }
+    },
+    "editor": {
+      "toolbar": "Formatting",
+      "bold": "Bold",
+      "italic": "Italic",
+      "underline": "Underline",
+      "strike": "Strikethrough",
+      "bulletList": "Bulleted list",
+      "orderedList": "Numbered list",
+      "quote": "Quote",
+      "link": "Link",
+      "clear": "Clear formatting",
+      "linkAddress": "Link address",
+      "linkInvalid": "This is not the address of a website or a mailbox.",
+      "linkApply": "Apply",
+      "linkRemove": "Remove link",
+      "cancel": "Cancel"
     }
   }
 }

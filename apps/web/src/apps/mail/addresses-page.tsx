@@ -13,10 +13,11 @@ import { MailLayout } from './mail-layout.tsx';
 import { useOwnAddresses, useRefreshAddresses } from './queries.ts';
 import { RedirectCodeDialog, RedirectDialog } from './redirect-dialog.tsx';
 import { Loading, PageHeading } from './screen.tsx';
+import { SignatureDialog } from './signature-dialog.tsx';
 
 type Asked =
   | { kind: 'add' }
-  | { kind: 'retire' | 'stop'; item: OwnAddress }
+  | { kind: 'retire' | 'stop' | 'signature'; item: OwnAddress }
   | { kind: 'redirect'; item: OwnAddress; initial?: RedirectRequest }
   | { kind: 'code'; address: string; redirect: MailRedirect }
   | null;
@@ -150,6 +151,12 @@ export function AddressesContent({ user }: { user: AuthUser }) {
               )}
             </p>
             <div className="flex flex-wrap gap-2">
+              <RowButton
+                label={t('mail.addresses.signature.action')}
+                name={named('signature.named')}
+                busy={busy}
+                onClick={ask({ kind: 'signature', item })}
+              />
               {redirect === null && open && (
                 <RowButton
                   label={t('mail.addresses.redirect.start')}
@@ -295,6 +302,19 @@ export function AddressesContent({ user }: { user: AuthUser }) {
               () => api.stopRedirect(redirect?.id ?? ''),
               t('mail.addresses.redirect.stopped'),
               address,
+            );
+          }}
+        />
+      )}
+      {asked?.kind === 'signature' && (
+        <SignatureDialog
+          address={asked.item.address}
+          onClose={close}
+          onSaved={({ html }) => {
+            const { address } = asked.item;
+            close();
+            announce(
+              t(`mail.addresses.signature.${html === null ? 'removed' : 'saved'}`, { address }),
             );
           }}
         />

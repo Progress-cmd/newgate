@@ -94,6 +94,8 @@ export function fakeMail(count = 5) {
     if (item?.redirect == null) throw new ApiError(404, '/problems/not-found');
     return { item, redirect: item.redirect };
   };
+  /** Signatures, par adresse. */
+  const signatures = new Map<string, string>();
   const imports: ImportView[] = [];
   /** Messages reçus par les imports, dans l'ordre, avec leur texte brut. */
   const received: (BatchMessage & { importId: string; raw: string })[] = [];
@@ -299,6 +301,25 @@ export function fakeMail(count = 5) {
       }),
     ),
     listMailIdentities: vi.fn(() => later(() => [{ id: 'i1', ...ME }])),
+    listSignatures: vi.fn(() =>
+      later(() =>
+        addresses.items
+          .filter(({ state }) => state === 'active')
+          .map(({ address }) => ({ email: address, html: signatures.get(address) ?? null })),
+      ),
+    ),
+    saveSignature: vi.fn(({ email, html }: { email: string; html: string }) =>
+      later(() => {
+        if (html.split('</div>').length > 11) {
+          throw new ApiError(422, '/problems/signature-too-long');
+        }
+        // Comme core : un contenu sans texte retire la signature.
+        const empty = html.replace(/<[^>]*>/g, '').trim() === '';
+        if (empty) signatures.delete(email);
+        else signatures.set(email, html);
+        return { email, html: empty ? null : html };
+      }),
+    ),
     listContacts: vi.fn(({ query = '' }: { query?: string }) =>
       later(() => ({
         items: contacts.filter((c) =>
@@ -308,5 +329,5 @@ export function fakeMail(count = 5) {
       })),
     ),
   } satisfies Partial<ApiClient>;
-  return { api, messages, boxes, contacts, addresses, add, imports, received };
+  return { api, messages, boxes, contacts, addresses, signatures, add, imports, received };
 }

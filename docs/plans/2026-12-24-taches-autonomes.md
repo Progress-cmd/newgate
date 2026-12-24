@@ -20,7 +20,7 @@ Demandé par Francis le 2026-12-24 : une longue liste, pour avancer sans l'atten
 - [ ] 1.3 PR B, conversations : **captures**
 - [ ] 1.4 PR C, réponse d'absence : **captures**
 - [ ] 1.5 PR D, invitations reçues : **captures**, puis recette de Francis
-- [ ] 1.6 Dire dans l'appli que la corbeille s'efface après 30 jours : **captures**, avec 1.2
+- [x] 1.6 Dire dans l'appli que la corbeille s'efface après 30 jours : **captures**, avec 1.2
 
 ## 2. Fiabilité, sans rien changer à l'écran
 

@@ -16,6 +16,7 @@ import {
   MessageTooLargeError,
   NoRecipientError,
   NotDraftError,
+  TextTooLongError,
   RecipientsRefusedError,
 } from '../src/index.ts';
 import { CAPABILITIES, MailNotAvailableError, NotFoundError } from '@newgate/module-mail';
@@ -701,6 +702,76 @@ describe('brouillons', () => {
     await expect(email.updateDraft(alice, first.id, draft({}))).rejects.toBeInstanceOf(
       NotFoundError,
     );
+  });
+
+  it('keeps the formatting of a draft, and sends the same words as plain text', async () => {
+    const subject = unique('en forme');
+    const html = '<div>Un <strong>gras</strong></div><ul><li><div>un</div></li></ul>';
+    const saved = await email.createDraft(
+      alice,
+      draft({ to: to('bob@un.test'), subject, html: `${html}<img src=x onerror=alert(1)>` }),
+    );
+    expect(saved).toMatchObject({ hasHtml: true, text: 'Un gras\n- un' });
+    expect(await email.getDraft(alice, saved.id)).toMatchObject({
+      ...{ from: 'alice@un.test', subject, html, text: 'Un gras\n- un', simplified: false },
+    });
+    await email.sendDraft(alice, saved.id);
+    expect(await received(bob, 'inbox', subject)).toMatchObject({
+      hasHtml: true,
+      text: 'Un gras\n- un',
+    });
+  });
+
+  it('sends plain text when nothing is formatted', async () => {
+    const saved = await email.createDraft(
+      alice,
+      draft({ html: '<div>Bonjour</div><div></div><blockquote><div>cité</div></blockquote>' }),
+    );
+    expect(saved).toMatchObject({ hasHtml: false, text: 'Bonjour\n\n> cité' });
+    expect(await email.getDraft(alice, saved.id)).toMatchObject({ html: null, simplified: false });
+  });
+
+  it('refuses a text and a formatted text that could disagree', async () => {
+    await expect(
+      email.createDraft(alice, draft({ text: 'oui', html: '<div>non</div>' })),
+    ).rejects.toThrow();
+  });
+
+  it('dates an old formatted draft of its own at sending, and leaves a richer one as it is', async () => {
+    const old = (subject: string, body: string) =>
+      append(
+        alice,
+        'drafts',
+        rawMessage(
+          [
+            `Subject: ${subject}`,
+            'From: alice@un.test',
+            'To: bob@un.test',
+            'Date: Tue, 03 Mar 2026 09:30:00 +0100',
+            'Content-Type: text/html; charset=utf-8',
+          ],
+          body,
+        ),
+        { $draft: true },
+      );
+    const mine = unique('à moi');
+    await email.sendDraft(alice, await old(mine, '<div><strong>a</strong></div>'));
+    const fresh = await received(bob, 'inbox', mine);
+    expect(Date.parse(fresh.date)).toBeGreaterThan(Date.now() - 60_000);
+    expect(fresh.hasHtml).toBe(true);
+
+    const rich = unique('riche');
+    const id = await old(rich, '<h1>Titre</h1><p style="color:red">rouge</p>');
+    expect(await email.getDraft(alice, id)).toMatchObject({ simplified: true });
+    await email.sendDraft(alice, id);
+    expect((await received(bob, 'inbox', rich)).date).toContain('2026-03-03');
+
+    // Illisible ici et sans texte simple : refusé, car un éditeur vide remplacerait tout à la première frappe.
+    const heavy = unique('lourd');
+    const deep = await old(heavy, `${'<blockquote>'.repeat(200)}précieux`);
+    await expect(email.getDraft(alice, deep)).rejects.toBeInstanceOf(TextTooLongError);
+    await email.sendDraft(alice, deep);
+    expect((await received(bob, 'inbox', heavy)).hasHtml).toBe(true);
   });
 
   it('never rewrites or sends a message that is not a draft', async () => {

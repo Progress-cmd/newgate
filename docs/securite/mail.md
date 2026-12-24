@@ -108,11 +108,11 @@ Adresses et redirections sont en place côté serveur, fermées tant que `mail.o
 
 | | Menace | Parade | Preuve |
 |---|---|---|---|
-| T, E | HTML piégé collé dans l'éditeur ou envoyé droit à l'API : script dans la page de l'expéditeur, ou message piégé signé par notre domaine | Le schéma de l'éditeur ne garde que ce qu'il connaît ; `core` refait le tri dans le fil isolé (liste blanche, seul attribut `href`) ; l'affichage reste sur l'origine de contenu (D-77) | Corpus hostile de D-77 rejoué sur la rédaction |
-| T | Brouillon ou signature relus dans l'éditeur, donc dans l'origine de l'appli : le seul endroit où un HTML de message y entre | Même tri à la relecture ; l'éditeur construit le contenu par son schéma, jamais par `innerHTML` ; CSP inchangée | Brouillon hostile posé en IMAP, puis ouvert |
-| S | Texte simple et texte mis en forme différents, pour tromper un filtre ou un lecteur | Texte simple tiré du HTML par `core`, jamais reçu | `compose.test.ts` |
-| S | Lien dont le texte montre une autre adresse | L'expéditeur est l'utilisateur ; l'éditeur montre la vraie adresse du lien avant l'envoi | Parcours |
-| I | Signature d'une autre personne lue ou changée | RLS et utilisateur du jeton : 404 | Isolation, deux tenants et deux membres |
+| T, E | HTML piégé collé dans l'éditeur ou envoyé droit à l'API : script dans la page de l'expéditeur, ou message piégé signé par notre domaine | Le schéma de l'éditeur ne garde que ce qu'il connaît ; `core` refait le tri dans le fil isolé (liste blanche, seul attribut `href`) ; l'affichage reste sur l'origine de contenu (D-77) | `compose-html.test.ts` : corpus hostile de D-77 rejoué sur la rédaction |
+| T | Brouillon ou signature relus dans l'éditeur, donc dans l'origine de l'appli : le seul endroit où un HTML de message y entre | Même tri à la relecture ; l'éditeur construit le contenu par son schéma, jamais par `innerHTML` ; CSP inchangée | `mail.e2e.ts` : brouillons hostiles déposés en IMAP, puis ouverts : ni script, ni balise inconnue, ni requête vers l'extérieur |
+| S | Texte simple et texte mis en forme différents, pour tromper un filtre ou un lecteur | Texte simple tiré du HTML par `core`, jamais reçu | `compose-html.test.ts` |
+| S | Lien dont le texte montre une autre adresse | L'expéditeur est l'utilisateur ; l'éditeur montre la vraie adresse du lien avant l'envoi | `rich-text.test.tsx` |
+| I | Signature d'une autre personne lue ou changée | RLS et utilisateur du jeton : 404 | `isolation.int.test.ts`, `signatures.int.test.ts` |
 | D | Conversation géante, ou fabriquée par `References` pour glisser un message dans un échange | 100 messages au plus, contenu chargé au dépliage ; chaque message garde son expéditeur et son avertissement d'authentification | Échange de 500 messages ; faux message dans un échange |
 | T | Action sur une conversation qui emporte un message jamais vu | L'action porte la liste des messages affichés | `email.int.test.ts` |
 | I | La réponse d'absence dit à un inconnu que l'adresse existe et que la personne est partie | Choix de la personne, dit à l'écran ; jamais aux indésirables ; texte sans citation du message reçu | Fait 52 |

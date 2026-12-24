@@ -43,8 +43,11 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Fichiers : à l'arrivée d'un verdict, l'étiquette « Analyse en cours » disparaissait, les lignes remontaient et un clic sur « … » tombait à côté. La ligne garde maintenant sa hauteur tant qu'elle est affichée. C'était l'échec de `drive.e2e.ts` sur WebKit.
 - Mail sortant : nouvel essai de Francis vers une adresse neuve, encore en indésirables. L'envoi reste en pause ; à reprendre avec le VPS (nom inverse, réputation de l'adresse IP, relais ou non).
 - Critères de choix du VPS : `docs/ops/choisir-vps.md` (éliminatoires, taille d'après les mesures de l'instance, essai du premier jour, points à décider avant de déménager).
+- PR A de la suite de Mail (D-107) : écrire en gras, en liste, avec des liens et des citations (Tiptap, dans `@newgate/ui/rich-text`), et une signature par adresse, réglée dans « Adresses et redirections ». `core` refait le tri du texte reçu et en tire lui-même la version simple ; un message sans mise en forme part toujours en texte simple. La signature suit l'adresse choisie tant qu'on n'y a pas touché. Un brouillon mis en forme ailleurs prévient avant d'être simplifié. La corbeille et les Indésirables disent qu'ils se vident après 30 jours. La relecture indépendante y a trouvé cinq défauts importants, corrigés avec un test chacun : liste commencée à 24 et envoyée à partir de 1, long message refusé comme une panne passagère, brouillon illisible ouvert vide, gras porté par un style perdu sans le dire, signature qui ne suivait plus l'adresse après une reprise. Huit des neuf mineurs aussi ; les listes imbriquées au doigt sont au backlog.
+- Cadre des applis : avec beaucoup de dossiers, la barre des applis remontait sur le titre en bas de page. Les textes réservés aux lecteurs d'écran sortaient de la zone qui défile et allongeaient la page. Vu sur les captures ; les parcours contrôlent maintenant la hauteur de chaque page.
 
 **Appris**
+- jsdom ne sait pas où est une sélection de texte (`Range.getClientRects`) : sans remplaçant, l'éditeur lève des erreurs après le test, sans rapport visible avec lui.
 - La signature d'essai GTUBE ne compte que dans l'objet d'un message, pas dans son corps ; et les règles antispam de Stalwart se chargent environ 2 s après son démarrage.
 - Une requête récursive de Postgres peut devenir quadratique juste après un gros envoi, faute de statistiques à jour : 4,5 s pour 10 000 éléments, 56 ms en lisant un niveau de dossiers à la fois.
 - `sr-only` est en position absolue : dans un bouton qui coupe son texte, il s'échappe et élargit la page si le bouton n'est pas `relative`. Les parcours ne le voyaient pas, faute d'événement au titre long.
@@ -62,7 +65,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Suite de Mail : plan en quatre PR, D-107 à D-110 acceptées par Francis, menaces écrites avant le code, faits 52 à 55 essayés sur un vrai Stalwart (`docs/plans/2026-12-24-mail-suite.md`). Liste des tâches à mener seul, à la demande de Francis : `docs/plans/2026-12-24-taches-autonomes.md`. Les deux parcours en échec notés au backlog sont expliqués et corrigés (#67 et #71) : ligne retirée.
 
 **Reste**
-- Suite de Mail : PR A (mise en forme et signatures). Ensuite, suivre `docs/plans/2026-12-24-taches-autonomes.md`.
+- Suite de Mail : PR A, captures à montrer à Francis avant la fusion. Au déploiement, la migration `0002_signatures.sql` du module `email`. Ensuite, suivre `docs/plans/2026-12-24-taches-autonomes.md`.
 - Indésirables : refaire dans quelques jours l'essai depuis une adresse neuve et l'envoi d'un code, avant de décider d'un relais.
 - Import des anciennes boîtes : en service (4e0b9fd) ; Francis importera les siennes une fois sur le VPS.
 - CI : le job `check` de la #67 est resté bloqué jusqu'à sa limite de 30 minutes ; seuls les tests de `modules/mail` n'avaient pas fini. Pas reproduit en local (deux passages verts). Cause inconnue : si cela revient, borner la durée des tests par module pour savoir lequel bloque.

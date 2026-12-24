@@ -1,5 +1,6 @@
 // API publique du module email (couche 5) : webmail sur Stalwart, par le module mail (D-76).
-// Stalwart est la source de vérité des messages ; seules tables : l'avancement des imports (D-106).
+// Stalwart est la source de vérité des messages ; seules tables : l'avancement des imports (D-106) et
+// les signatures (D-107).
 import { join } from 'node:path';
 
 /** Dossier des migrations SQL du module (provisioning et migration : outils et tests). */
@@ -29,8 +30,22 @@ export {
   type ServedAttachment,
   type ServedHtml,
 } from './application/email.ts';
-export { draftInput, type DraftInput, type PreparedDraft } from './domain/compose.ts';
 export {
+  createEmailSignatures,
+  MAX_SIGNATURE_LENGTH,
+  MAX_SIGNATURE_LINES,
+  type Signature,
+  type SignaturesApi,
+} from './application/signatures.ts';
+export {
+  draftInput,
+  type DraftInput,
+  type PreparedDraft,
+  type SavedDraft,
+} from './domain/compose.ts';
+export {
+  ComposeFailedError,
+  TextTooLongError,
   DraftBusyError,
   ForbiddenSenderError,
   ImportClosedError,
@@ -50,6 +65,7 @@ export {
   NotDraftError,
   RecipientsRefusedError,
   SendLimitReachedError,
+  SignatureTooLongError,
   UploadBudgetError,
   UploadTooSlowError,
 } from './domain/errors.ts';

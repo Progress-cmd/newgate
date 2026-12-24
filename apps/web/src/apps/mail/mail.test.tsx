@@ -1,5 +1,5 @@
 import { onlineManager } from '@tanstack/react-query';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -9,6 +9,8 @@ import {
   type MailDraft,
   type MailMessage,
   type MessageSummary,
+  type PreparedDraft,
+  type SavedDraft,
   type SentResult,
 } from '../../lib/api.ts';
 import { axeViolations, CONFIG, renderApp } from '../../test-support.tsx';
@@ -76,7 +78,7 @@ const message = (over: Partial<MailMessage> = {}): MailMessage => ({
 const asMessage = (id: string, draft: MailDraft) =>
   message({
     ...{ id, draft: true, mailboxIds: ['dr'], from: [ALICE], subject: draft.subject },
-    ...{ to: draft.to, cc: draft.cc, bcc: draft.bcc, text: draft.text },
+    ...{ to: draft.to, cc: draft.cc, bcc: draft.bcc, text: draft.html },
     attachments: draft.attachments.map((a) => ({
       ...a,
       inline: false,
@@ -85,7 +87,7 @@ const asMessage = (id: string, draft: MailDraft) =>
     })),
   });
 
-const PREPARED: MailDraft = {
+const PREPARED: PreparedDraft = {
   identityId: 'i1',
   to: [BOB],
   cc: [],
@@ -95,6 +97,14 @@ const PREPARED: MailDraft = {
   attachments: [],
   inReplyTo: 'm1',
 };
+
+const savedDraft = (over: Partial<SavedDraft> = {}): SavedDraft => ({
+  ...PREPARED,
+  from: ALICE.email,
+  html: null,
+  simplified: false,
+  ...over,
+});
 
 function openMail(path: string, over: Partial<ApiClient> = {}) {
   const saves: MailDraft[] = [];
@@ -118,6 +128,10 @@ function openMail(path: string, over: Partial<ApiClient> = {}) {
     listMailIdentities: vi.fn(() =>
       Promise.resolve([{ id: 'i1', email: ALICE.email, name: ALICE.name }]),
     ),
+    listSignatures: vi.fn(() =>
+      Promise.resolve([{ email: ALICE.email, html: null as string | null }]),
+    ),
+    getDraft: vi.fn(() => Promise.resolve(savedDraft())),
     prepareReply: vi.fn(() => Promise.resolve(PREPARED)),
     prepareForward: vi.fn(() =>
       Promise.resolve({
@@ -137,11 +151,40 @@ function openMail(path: string, over: Partial<ApiClient> = {}) {
   return { api, saves, view };
 }
 
+/** Trois adresses, dont deux signées. */
+const SIGNED = {
+  listMailIdentities: () =>
+    Promise.resolve([
+      { id: 'i1', ...ALICE },
+      { id: 'i2', email: 'achats@asso.test', name: 'Achats' },
+      { id: 'i3', email: 'rien@asso.test', name: 'Rien' },
+    ]),
+  listSignatures: () =>
+    Promise.resolve([
+      { email: ALICE.email, html: '<div>Alice Acme</div>' },
+      { email: 'achats@asso.test', html: '<div><strong>Les achats</strong></div>' },
+      { email: 'rien@asso.test', html: null },
+    ]),
+} satisfies Partial<ApiClient>;
+
 const heading = (name: string) => screen.findByRole('heading', { level: 1, name });
 /** Formulaire de rédaction chargé, sous ce titre. */
 async function form(name: string) {
   await heading(name);
   await screen.findByLabelText('Message');
+}
+const editor = () => screen.getByRole('textbox', { name: 'Message' });
+/** Lignes de premier niveau du texte en cours. */
+const written = () => [...editor().children].map((line) => line.textContent);
+/** Écrit au début du texte : l'éditeur ne reçoit les touches qu'une fois le focus posé. */
+async function write(user: ReturnType<typeof userEvent.setup>, text: string) {
+  act(() => {
+    editor().focus();
+  });
+  await user.keyboard(text);
+  await waitFor(() => {
+    expect(editor().textContent).toContain(text);
+  });
 }
 /** Le message ouvert, à côté de la liste. */
 const pane = () => within(screen.getByRole('region', { name: 'Message ouvert' }));
@@ -423,11 +466,11 @@ describe('mail: leaving the composer', () => {
     const user = userEvent.setup();
     const { api } = openMail('/mail/compose');
     await form('Nouveau message');
-    await user.type(screen.getByLabelText('Message'), 'Bonjour');
+    await write(user, 'Bonjour');
     await user.click(folder('Archives'));
     await heading('Archives');
     expect(api.createDraft).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ text: 'Bonjour' }),
+      expect.objectContaining({ html: '<div>Bonjour</div>' }),
     );
     expect(api.updateDraft).not.toHaveBeenCalled();
   });
@@ -436,17 +479,17 @@ describe('mail: leaving the composer', () => {
     const user = userEvent.setup();
     openMail('/mail/compose', { createDraft: vi.fn(down) });
     await form('Nouveau message');
-    await user.type(screen.getByLabelText('Message'), 'Long texte');
+    await write(user, 'Long texte');
     await user.click(folder('Archives'));
     expect(await axeViolations()).toEqual([]);
     await user.click(within(await dialog()).getByRole('button', { name: 'Annuler' }));
-    expect(screen.getByLabelText<HTMLTextAreaElement>('Message').value).toBe('Long texte');
+    expect(written()).toEqual(['Long texte']);
     expect(screen.getByText(/momentanément indisponible/)).toBeTruthy();
 
     // Même garde pour « Nouveau message », qui ne change pas forcément d'adresse.
     await user.click(screen.getByRole('link', { name: 'Nouveau message' }));
     await user.click(within(await dialog()).getByRole('button', { name: 'Annuler' }));
-    expect(screen.getByLabelText<HTMLTextAreaElement>('Message').value).toBe('Long texte');
+    expect(written()).toEqual(['Long texte']);
 
     await user.click(folder('Archives'));
     await user.click(
@@ -481,7 +524,7 @@ describe('mail: leaving the composer', () => {
     window.dispatchEvent(unload);
     expect(unload.defaultPrevented).toBe(true);
     // Ce qui serait écrit maintenant ne partirait pas.
-    expect(screen.getByLabelText<HTMLTextAreaElement>('Message').readOnly).toBe(true);
+    expect(editor().getAttribute('aria-readonly')).toBe('true');
     await user.click(folder('Archives'));
     expect(screen.getByLabelText('Message')).toBeTruthy();
     arrive({ refused: [] });
@@ -536,14 +579,14 @@ describe('mail: writing', () => {
     await form('Nouveau message');
     await user.type(screen.getByLabelText('À'), 'Bob <bob@autre.test>');
     await user.type(screen.getByLabelText('Objet'), 'Été à Orléans');
-    await user.type(screen.getByLabelText('Message'), 'Bonjour');
+    await write(user, 'Bonjour');
     expect(await axeViolations()).toEqual([]);
     await screen.findByText('Brouillon enregistré');
     expect(saves).toHaveLength(1);
     expect(saves[0]).toMatchObject({
       to: [{ name: 'Bob', email: 'bob@autre.test' }],
       subject: 'Été à Orléans',
-      text: 'Bonjour',
+      html: '<div>Bonjour</div>',
     });
     await user.click(button('Envoyer'));
     await heading('Boîte de réception');
@@ -594,10 +637,11 @@ describe('mail: writing', () => {
       all: true,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
-    const text = screen.getByLabelText<HTMLTextAreaElement>('Message');
-    expect(text.value).toBe(PREPARED.text);
-    expect(document.activeElement).toBe(text);
-    expect(text.selectionStart).toBe(0);
+    expect(written()).toEqual(['', '', 'Le 12 décembre, Bob a écrit :', 'Bonjour']);
+    expect(within(editor()).getByText('Bonjour').closest('blockquote')).toBeTruthy();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(editor());
+    });
     // Rien n'est enregistré tant que rien n'est écrit.
     expect(saves).toHaveLength(0);
     await user.click(button('Envoyer'));
@@ -671,20 +715,20 @@ describe('mail: writing', () => {
 
   it('resumes a draft, saves what is left when leaving, and deletes it on demand', async () => {
     const user = userEvent.setup();
-    const saved = asMessage('d7', { ...PREPARED, subject: 'Suite', text: 'Début' });
-    const getMessage = vi.fn(() => Promise.resolve(saved));
-    const first = openMail('/mail/compose?draft=d7', { getMessage });
+    const saved = savedDraft({ subject: 'Suite', html: '<div><strong>Début</strong></div>' });
+    const getDraft = vi.fn(() => Promise.resolve(saved));
+    const first = openMail('/mail/compose?draft=d7', { getDraft });
     await form('Brouillon');
-    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Début et fin' } });
+    await write(user, 'Au ');
     first.view.unmount();
     await waitFor(() => {
       expect(first.api.updateDraft).toHaveBeenCalledWith(
         'd7',
-        expect.objectContaining({ text: 'Début et fin' }),
+        expect.objectContaining({ html: '<div><strong>Au Début</strong></div>' }),
       );
     });
 
-    const { api } = openMail('/mail/compose?draft=d7', { getMessage });
+    const { api } = openMail('/mail/compose?draft=d7', { getDraft });
     await form('Brouillon');
     await user.click(button('Supprimer le brouillon'));
     await user.click(
@@ -693,6 +737,89 @@ describe('mail: writing', () => {
     await heading('Boîte de réception');
     expect(api.deleteMessage).toHaveBeenCalledWith('d7');
     expect(api.updateDraft).not.toHaveBeenCalled();
+  });
+
+  it('says that a draft formatted elsewhere will be simplified, a plain one not', async () => {
+    const getDraft = vi.fn(() => Promise.resolve(savedDraft({ html: null, text: 'Un\nDeux' })));
+    const { view } = openMail('/mail/compose?draft=d7', { getDraft });
+    await form('Brouillon');
+    expect(written()).toEqual(['Un', 'Deux']);
+    expect(screen.queryByText(/simplifie sa mise en forme/)).toBeNull();
+    view.unmount();
+    openMail('/mail/compose?draft=d8', {
+      getDraft: vi.fn(() =>
+        Promise.resolve(savedDraft({ html: '<div>A</div>', simplified: true })),
+      ),
+    });
+    await form('Brouillon');
+    expect(screen.getByText(/simplifie sa mise en forme/)).toBeTruthy();
+  });
+
+  it('puts the signature of the address, and changes it with the address', async () => {
+    const user = userEvent.setup();
+    openMail('/mail/compose', SIGNED);
+    await form('Nouveau message');
+    expect(written()).toEqual(['', '', '-- ', 'Alice Acme']);
+    await user.selectOptions(screen.getByLabelText('De'), 'achats@asso.test');
+    expect(written()).toEqual(['', '', '-- ', 'Les achats']);
+    // Sans signature, elle s'en va ; elle revient avec l'adresse.
+    await user.selectOptions(screen.getByLabelText('De'), 'rien@asso.test');
+    expect(written()).toEqual(['', '']);
+    await user.selectOptions(screen.getByLabelText('De'), ALICE.email);
+    expect(written()).toEqual(['', '', '-- ', 'Alice Acme']);
+  });
+
+  it('changes the signature of a resumed draft, even after writing just above it', async () => {
+    const user = userEvent.setup();
+    const html = '<div></div><div>-- </div><div>Alice Acme</div>';
+    openMail('/mail/compose?draft=d7', {
+      ...SIGNED,
+      getDraft: vi.fn(() => Promise.resolve(savedDraft({ html }))),
+    });
+    await form('Brouillon');
+    await write(user, 'Bonjour');
+    await user.selectOptions(screen.getByLabelText('De'), 'achats@asso.test');
+    expect(written()).toEqual(['Bonjour', '-- ', 'Les achats']);
+  });
+
+  it('lets write without a signature when they cannot be read, and says so', async () => {
+    openMail('/mail/compose', {
+      listSignatures: vi.fn(() => Promise.reject(new ApiError(503, '/problems/unavailable'))),
+    });
+    await form('Nouveau message');
+    expect(screen.getByText(/signatures n'ont pas pu être lues/)).toBeTruthy();
+    expect(written()).toEqual(['']);
+  });
+
+  it('keeps nothing of a new message that holds only the signature', async () => {
+    const user = userEvent.setup();
+    const { saves } = openMail('/mail/compose', SIGNED);
+    await form('Nouveau message');
+    await user.click(screen.getByRole('link', { name: 'Archives' }));
+    await heading('Archives');
+    expect(saves).toEqual([]);
+  });
+
+  it('leaves alone a signature changed by hand, and a resumed draft as it was', async () => {
+    const user = userEvent.setup();
+    const html = '<div>Texte</div><div>-- </div><div>Alice, à la main</div>';
+    openMail('/mail/compose?draft=d7', {
+      ...SIGNED,
+      getDraft: vi.fn(() => Promise.resolve(savedDraft({ html }))),
+    });
+    await form('Brouillon');
+    expect(written()).toEqual(['Texte', '-- ', 'Alice, à la main']);
+    await user.selectOptions(screen.getByLabelText('De'), 'achats@asso.test');
+    expect(written()).toEqual(['Texte', '-- ', 'Alice, à la main']);
+  });
+
+  it('signs a reply above the quote', async () => {
+    openMail('/mail/compose?reply=m1', SIGNED);
+    await form('Répondre');
+    expect(written()).toEqual([
+      ...['', '', '-- ', 'Alice Acme', ''],
+      ...['Le 12 décembre, Bob a écrit :', 'Bonjour'],
+    ]);
   });
 
   it('explains that the account has no address yet', async () => {
@@ -716,14 +843,16 @@ describe('mail: writing', () => {
     const user = userEvent.setup();
     const { api } = openMail('/mail/compose');
     await form('Nouveau message');
-    await user.type(screen.getByLabelText('Message'), 'Ancien');
+    await write(user, 'Ancien');
     await user.click(screen.getByRole('link', { name: 'Nouveau message' }));
     await waitFor(() => {
-      expect(screen.getByLabelText<HTMLTextAreaElement>('Message').value).toBe('');
+      expect(written()).toEqual(['']);
     });
     // L'ancien texte n'est pas perdu : il part dans les brouillons.
     await waitFor(() => {
-      expect(api.createDraft).toHaveBeenCalledWith(expect.objectContaining({ text: 'Ancien' }));
+      expect(api.createDraft).toHaveBeenCalledWith(
+        expect.objectContaining({ html: '<div>Ancien</div>' }),
+      );
     });
   });
 

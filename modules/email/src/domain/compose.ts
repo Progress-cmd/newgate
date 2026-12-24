@@ -1,4 +1,4 @@
-// Rédaction (D-76) : brouillon en texte brut, réponse et transfert préremplis. Aucune valeur reçue
+// Rédaction (D-76, D-107) : brouillon en texte simple ou mis en forme, réponse et transfert préremplis. Aucune valeur reçue
 // (d'un message ou de l'appelant) ne doit pouvoir ajouter un en-tête ni un destinataire.
 import { z } from 'zod';
 import type { Address, Attachment, Locale } from './views.ts';
@@ -7,6 +7,8 @@ import type { Address, Attachment, Locale } from './views.ts';
 export const MAX_RECIPIENTS = 100;
 export const MAX_ATTACHMENTS = 100;
 export const MAX_TEXT_LENGTH = 1_000_000;
+/** Large : c'est le tri qui dit « trop long », avec une erreur que l'appli sait expliquer. */
+const MAX_HTML_LENGTH = 4 * 2 ** 20;
 /** Références gardées : la première (racine du fil) et les dernières. */
 const MAX_REFERENCES = 50;
 const MAX_QUOTE_LENGTH = 200_000;
@@ -37,6 +39,8 @@ export const draftInput = z
     bcc: recipients,
     subject: z.string().max(900).regex(ONE_LINE).default(''),
     text: z.string().max(MAX_TEXT_LENGTH).default(''),
+    /** Contenu de l'éditeur, à la place de `text` : core le trie et en tire le texte simple. */
+    html: z.string().max(MAX_HTML_LENGTH).optional(),
     attachments: z
       .array(
         z
@@ -56,7 +60,8 @@ export const draftInput = z
     /** Message auquel ce brouillon répond : core en tire `In-Reply-To` et `References`. */
     inReplyTo: messageId.optional(),
   })
-  .strict();
+  .strict()
+  .refine(({ html, text }) => html === undefined || text === '', { path: ['html'] });
 export type DraftInput = z.infer<typeof draftInput>;
 
 export interface ThreadHeaders {
@@ -85,11 +90,21 @@ export interface PrefillOptions {
 }
 
 /** Brouillon prérempli, pas encore enregistré. */
-export type PreparedDraft = Omit<DraftInput, 'to' | 'cc' | 'bcc' | 'attachments'> & {
+export type PreparedDraft = Omit<DraftInput, 'to' | 'cc' | 'bcc' | 'attachments' | 'html'> & {
   to: Address[];
   cc: Address[];
   bcc: Address[];
   attachments: Attachment[];
+};
+
+/** Brouillon enregistré, tel que l'éditeur le reprend. */
+export type SavedDraft = PreparedDraft & {
+  /** Adresse d'expédition écrite dans le brouillon. */
+  from: string | null;
+  /** Texte mis en forme ; null si le brouillon n'en a pas. */
+  html: string | null;
+  /** Écrit ailleurs avec une mise en forme que l'éditeur ne garde pas. */
+  simplified: boolean;
 };
 
 const key = (email: string) => email.toLowerCase();
