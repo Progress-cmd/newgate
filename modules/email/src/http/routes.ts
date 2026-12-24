@@ -107,8 +107,8 @@ const mailbox = z.object({
   total: z.number().int(),
   unread: z.number().int(),
 });
-/** Dossiers d'un même message, au plus : autant qu'un compte peut en avoir, à peu près. */
-const MAX_MESSAGE_MAILBOXES = 500;
+/** Dossiers d'un même message, au plus : la limite de Stalwart (`maxMailboxesPerEmail`). */
+const MAX_MESSAGE_MAILBOXES = 100;
 
 /** Nom de dossier : ni commande, ni séparateur, ni caractère qui inverse la lecture (IMAP le montre aussi). */
 const mailboxName = z

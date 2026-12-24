@@ -103,16 +103,21 @@ Fichiers `.pst`, connexion directe à Gmail ou Outlook, relève continue, bascul
 
 Le webmail suppose aujourd'hui un seul dossier par message : il n'affiche que le premier, et un déplacement retire le message de **tous** ses dossiers. À corriger d'abord, sinon ranger un message importé déferait son tri.
 
-- [ ] Déplacer un message depuis un dossier ne change que ce dossier ; la corbeille prend le message en entier et l'annulation rend tous ses dossiers.
-- [ ] Le message affiche tous ses dossiers.
-- [ ] Faits contre un vrai Stalwart : `Email/import` dans plusieurs dossiers, avec date et état ; même résultat en IMAP ; quota et place prise ; aucune règle ni antispam ; débit par lots.
-- [ ] Mesure avec 50 000 messages fabriqués : taille en base, durée, sauvegarde. Proposer le seuil de D-80.
-- [ ] Modèle de menace : message hostile importé, saturation du disque, faux en-tête d'authentification.
+- [x] Déplacer un message depuis un dossier ne change que ce dossier ; la corbeille prend le message en entier et l'annulation rend tous ses dossiers.
+- [x] Le message affiche tous ses dossiers, s'il en a plusieurs ou s'il vient d'une recherche.
+- [x] Vider la Corbeille ou les Indésirables ne détruit plus un message rangé aussi ailleurs.
+- [x] Faits contre un vrai Stalwart (45 à 48) : `Email/import` dans plusieurs dossiers, avec date et état ; même résultat en IMAP ; quota et place prise ; aucune règle ni antispam ; débit par lots.
+- [x] Mesure avec 50 000 messages fabriqués : taille en base, durée, sauvegarde (`docs/notes/stalwart-1.2.md`).
+- [ ] Seuil de D-80, **proposé à Francis** : les messages restent dans Postgres tant que la base `stalwart` ne dépasse pas 10 Gio ; au-delà, S3. Ses deux boîtes y prendraient environ 2,5 Gio, et autour de 5 Gio de journaux avant compression, pour 30 000 messages.
+- [x] Modèle de menace (`docs/securite/mail.md`, « Import d'anciennes boîtes ») : message hostile importé, saturation du disque, faux en-tête d'authentification.
 
 ## PR B : import côté serveur
 
 Fichiers : `modules/email/src/{migrations/,domain/import.ts,application/imports.ts,http/routes.ts}`, `modules/tenancy` (droit d'usage).
 
+- [ ] Plan Stalwart : relever `Jmap.maxUploadCount` et `uploadQuota` (50 Mo par heure d'origine), avec des bornes équivalentes dans `core`.
+- [ ] Un message importé est marqué, et son expéditeur n'est jamais dit vérifié.
+- [ ] Corbeille importée : établir si la purge des 30 jours compte depuis la date du message ; le dire à l'écran.
 - [ ] Tables `email.imports` et `email.import_items` (empreinte, identifiant du message), RLS forcée.
 - [ ] Créer un import, envoyer un lot, lire l'avancement, terminer, annuler. Un lot renvoyé deux fois ne crée aucun doublon, même après une panne entre Stalwart et la base.
 - [ ] Un message déjà arrivé par le renvoi automatique (même `Message-ID`) n'est pas créé une deuxième fois ; il est compté dans le bilan. Annuler l'import ne le retire pas.
