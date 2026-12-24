@@ -141,7 +141,9 @@ export function Composer({
           : 'mail.compose.title',
   );
   const queries = [loaded, identities, signatures];
-  const error = loaded.error ?? identities.error ?? signatures.error;
+  const error = loaded.error ?? identities.error;
+  // Sans ses signatures, on écrit quand même.
+  const known = signatures.data ?? (signatures.isError ? [] : undefined);
   const guard = useRef<LeaveGuard>(null);
   const startNew = async () => {
     if ((await guard.current?.mayLeave()) ?? true) onNew();
@@ -154,15 +156,18 @@ export function Composer({
       </PageHeading>
       {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
       {queries.some(({ isPending }) => isPending) && <Loading queries={queries} />}
+      {signatures.isError && signatures.data === undefined && (
+        <Alert tone="info">{t('mail.compose.noSignatures')}</Alert>
+      )}
       {identities.data?.length === 0 && <Alert tone="info">{t('mail.compose.noAddress')}</Alert>}
-      {loaded.data !== undefined && identities.data?.[0] !== undefined && signatures.data && (
+      {loaded.data !== undefined && identities.data?.[0] !== undefined && known !== undefined && (
         <ComposeForm
           guard={guard}
           user={user}
           loaded={loaded.data}
           source={source}
           identities={identities.data}
-          signatures={signatures.data}
+          signatures={known}
           onDraftSaved={onDraftSaved}
         />
       )}

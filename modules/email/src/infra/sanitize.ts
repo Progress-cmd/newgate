@@ -6,6 +6,8 @@ import { Worker } from 'node:worker_threads';
 export const MAX_HTML_BYTES = 2 * 2 ** 20;
 /** Temps accordé à un message. */
 const TIMEOUT_MS = 2_000;
+/** Temps accordé à un texte rédigé : l'enregistrer compte plus que de répondre vite. */
+const COMPOSE_TIMEOUT_MS = 8_000;
 /** Démarrage du worker (chargement de jsdom), compté à part. */
 const STARTUP_TIMEOUT_MS = 15_000;
 /** Tas du worker : jsdom en occupe déjà une quarantaine de Mio au repos. */
@@ -46,13 +48,16 @@ export interface ComposedBody {
   simplified: boolean;
 }
 
-/** Longueur d'un corps rédigé, en HTML comme en texte. */
+/** Longueur du texte simple d'un corps rédigé ; son HTML : `MAX_HTML_BYTES`. */
 export const MAX_COMPOSED_LENGTH = 1_000_000;
 
 export interface Sanitizer {
   sanitize(html: string, opts: SanitizeOptions): Promise<SanitizeResult>;
-  /** Contenu de l'éditeur ; null s'il est trop grand, trop imbriqué, ou si le worker n'a pas pu. */
-  compose(html: string): Promise<ComposedBody | null>;
+  /**
+   * Contenu de l'éditeur. `too-large` : trop long, trop imbriqué ou trop lourd, réessayer ne sert à rien ;
+   * `unavailable` : trop de demandes à la fois.
+   */
+  compose(html: string): Promise<ComposedBody | 'too-large' | 'unavailable'>;
   close(): Promise<void>;
 }
 
@@ -104,19 +109,19 @@ export function createSanitizer(
     await current?.then((w) => w.terminate()).catch(() => undefined);
   }
 
-  /** Réponse du worker, ou null s'il n'a pas pu. */
+  /** Réponse du worker ; STOPPED s'il a cédé sur ce contenu, null s'il n'a pas pu le prendre. */
   async function process(request: SanitizeRequest | ComposeRequest): Promise<unknown> {
     clearTimeout(idle);
     try {
       worker ??= start();
       const current = await worker;
-      const answer = once(current, timeoutMs);
+      const answer = once(current, 'compose' in request ? COMPOSE_TIMEOUT_MS : timeoutMs);
       current.postMessage(request);
       const result = await answer;
       if (result !== STOPPED) return result;
       // Temps dépassé, mémoire épuisée ou erreur : ce worker n'est plus sûr.
       await discard();
-      return null;
+      return STOPPED;
     } catch {
       await discard();
       return null;
@@ -128,7 +133,7 @@ export function createSanitizer(
 
   /** À son tour : un message à la fois, la mémoire de core reste bornée. */
   async function ask(html: string, request: SanitizeRequest | ComposeRequest): Promise<unknown> {
-    if (html.length > MAX_HTML_BYTES || Buffer.byteLength(html) > MAX_HTML_BYTES) return null;
+    if (html.length > MAX_HTML_BYTES || Buffer.byteLength(html) > MAX_HTML_BYTES) return STOPPED;
     if (waiting >= MAX_QUEUE) return null;
     waiting += 1;
     const result = queue.then(() => process(request));
@@ -143,10 +148,12 @@ export function createSanitizer(
   return {
     async sanitize(html, { cids, remoteImages }) {
       const result = await ask(html, { html, cids: [...cids], remoteImages });
-      return (result as SanitizeResult | null) ?? TEXT_ONLY;
+      return result === null || result === STOPPED ? TEXT_ONLY : (result as SanitizeResult);
     },
     async compose(html) {
-      return (await ask(html, { compose: html })) as ComposedBody | null;
+      const result = await ask(html, { compose: html });
+      if (result === STOPPED) return 'too-large';
+      return result === null ? 'unavailable' : (result as ComposedBody | 'too-large');
     },
     async close() {
       clearTimeout(idle);

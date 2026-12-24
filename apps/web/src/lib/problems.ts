@@ -68,6 +68,7 @@ const KNOWN = [
   'import-quota-reached',
   'invalid-batch',
   'signature-too-long',
+  'text-too-long',
 ] as const;
 
 export function problemMessage(t: TFunction, error: unknown): string {

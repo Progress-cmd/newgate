@@ -201,7 +201,7 @@ test('alice writes to bob with a file, bob replies, alice reads the answer', asy
   // L'adresse de la page suit le brouillon : un rechargement le retrouve.
   await page.reload();
   await expect(page.getByLabel('Objet')).toHaveValue(subject);
-  await expect(field(page).locator('strong')).toHaveText('Bob');
+  await expect(field(page).locator('strong').first()).toHaveText('Bob');
   await expect(field(page).getByRole('listitem')).toHaveText(['le matin', 'le soir']);
   await expect(page.getByRole('list', { name: 'Pièces jointes' })).toContainText('plan été.txt');
   await page.getByRole('button', { name: 'Envoyer' }).click();
@@ -213,7 +213,7 @@ test('alice writes to bob with a file, bob replies, alice reads the answer', asy
   await openMessage(bob, subject);
   await expect(pane(bob).getByText('<alice@newgate.localhost>')).toBeVisible();
   const read = bob.frameLocator(FRAME);
-  await expect(read.locator('strong')).toHaveText('Bob');
+  await expect(read.locator('strong').first()).toHaveText('Bob');
   await expect(read.getByRole('listitem')).toHaveText(['le matin', 'le soir']);
   const downloading = bob.waitForEvent('download');
   await bob.getByRole('button', { name: 'Télécharger plan été.txt' }).click();
@@ -236,7 +236,9 @@ test('alice writes to bob with a file, bob replies, alice reads the answer', asy
   await bobContext.close();
 
   await openMessage(page, `Re: ${subject}`);
-  await expect(page.frameLocator(FRAME).getByText('Bien reçu.')).toBeVisible();
+  // Sans mise en forme, la réponse est partie en texte simple.
+  await expect(pane(page).getByText('Bien reçu.')).toBeVisible();
+  await expect(page.locator(FRAME)).toHaveCount(0);
   await expectUsableScreen(page);
   const url = page.url();
   await trashOpened(page);
@@ -460,6 +462,11 @@ test('alice sorts her mail: search, folder, batch, undo and keyboard', async ({ 
   await page.keyboard.press('Delete');
   await expect(page.getByText('2 messages mis à la corbeille.').first()).toBeVisible();
   await expect(page.getByText('Aucun message dans ce dossier.')).toBeVisible();
+  // Page courte, barre latérale plus haute que l'écran : elle défile seule.
+  const size = page.viewportSize() ?? { width: 1280, height: 720 };
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await expectUsableScreen(page);
+  await page.setViewportSize(size);
   await deleteFolder();
   await expect(page.getByRole('heading', { level: 1, name: 'Boîte de réception' })).toBeVisible();
   await openFolders();

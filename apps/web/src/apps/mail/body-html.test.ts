@@ -9,6 +9,10 @@ describe('text to HTML', () => {
     expect(textToHtml('')).toBe('<div></div>');
   });
 
+  it('gives a tab the room it had', () => {
+    expect(textToHtml('a\tb')).toBe('<div>a    b</div>');
+  });
+
   it('turns quoted lines into quotes, nested as they were', () => {
     expect(textToHtml('Bob a écrit :\n> Oui\n>\n> > Alors ?\n>> Dis\n> Non\nfin')).toBe(
       '<div>Bob a écrit :</div><blockquote><div>Oui</div><div></div>' +

@@ -119,6 +119,14 @@ describe('RichText', () => {
   });
 });
 
+describe('content written elsewhere', () => {
+  it('has no line for the layout of its source, and keeps its own line breaks', () => {
+    open('<ul>\n  <li>\n    <p>x</p>\n  </li>\n</ul><div>a<strong><br></strong>b</div>');
+    expect(field().querySelectorAll('li > *')).toHaveLength(1);
+    expect(field().querySelectorAll('br:not(.ProseMirror-trailingBreak)')).toHaveLength(1);
+  });
+});
+
 describe('swapBlock', () => {
   const swap = (handle: RichTextHandle, from: string | null, to: string | null) => {
     let changed = false;
@@ -133,13 +141,29 @@ describe('swapBlock', () => {
       '<div></div><div></div><div>Bob a écrit :</div><blockquote><div>x</div></blockquote>',
     );
     expect(swap(handle(), null, '<div>-- </div><div>Alice</div>')).toBe(true);
-    expect(lines()).toEqual(['', '', '-- ', 'Alice', 'Bob a écrit :', 'x']);
+    expect(lines()).toEqual(['', '', '-- ', 'Alice', '', 'Bob a écrit :', 'x']);
+    // Retirée puis remise, au même endroit.
+    swap(handle(), '<div>-- </div><div>Alice</div>', null);
+    swap(handle(), null, '<div>-- </div><div>Alice</div>');
+    expect(lines()).toEqual(['', '', '-- ', 'Alice', '', 'Bob a écrit :', 'x']);
   });
 
   it('adds at the end of a new message', () => {
     const { handle } = open('<div>a</div>');
     swap(handle(), null, '<div>b</div>');
+    expect(lines()).toEqual(['a', '', 'b']);
+  });
+
+  it('knows its lines again after a save as plain text, which loses the link marks', () => {
+    const { handle } = open('<div>a</div><div>Voir https://asso.test</div>');
+    const signed = '<div>Voir <a href="https://asso.test">https://asso.test</a></div>';
+    expect(swap(handle(), signed, '<div>b</div>')).toBe(true);
     expect(lines()).toEqual(['a', 'b']);
+    // Un lien qui montre autre chose que son adresse, lui, compte.
+    const { handle: other } = open('<div>ici</div>');
+    expect(swap(other(), '<div><a href="https://asso.test">ici</a></div>', '<div>b</div>')).toBe(
+      false,
+    );
   });
 
   it('replaces the lines as long as nobody touched them', () => {

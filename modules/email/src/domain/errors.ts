@@ -175,6 +175,14 @@ export class ComposeFailedError extends Error {
   }
 }
 
+/** Texte trop long, ou à la mise en forme trop lourde : réessayer ne sert à rien. */
+export class TextTooLongError extends Error {
+  constructor() {
+    super('Texte trop long');
+    this.name = 'TextTooLongError';
+  }
+}
+
 /** Toutes les places de lecture d'un lot sont prises : à réessayer tout de suite après. */
 export class ImportsBusyError extends Error {
   constructor() {

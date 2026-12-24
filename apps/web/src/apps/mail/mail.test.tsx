@@ -764,9 +764,31 @@ describe('mail: writing', () => {
     expect(written()).toEqual(['', '', '-- ', 'Les achats']);
     // Sans signature, elle s'en va ; elle revient avec l'adresse.
     await user.selectOptions(screen.getByLabelText('De'), 'rien@asso.test');
-    expect(written()).toEqual(['']);
+    expect(written()).toEqual(['', '']);
     await user.selectOptions(screen.getByLabelText('De'), ALICE.email);
     expect(written()).toEqual(['', '', '-- ', 'Alice Acme']);
+  });
+
+  it('changes the signature of a resumed draft, even after writing just above it', async () => {
+    const user = userEvent.setup();
+    const html = '<div></div><div>-- </div><div>Alice Acme</div>';
+    openMail('/mail/compose?draft=d7', {
+      ...SIGNED,
+      getDraft: vi.fn(() => Promise.resolve(savedDraft({ html }))),
+    });
+    await form('Brouillon');
+    await write(user, 'Bonjour');
+    await user.selectOptions(screen.getByLabelText('De'), 'achats@asso.test');
+    expect(written()).toEqual(['Bonjour', '-- ', 'Les achats']);
+  });
+
+  it('lets write without a signature when they cannot be read, and says so', async () => {
+    openMail('/mail/compose', {
+      listSignatures: vi.fn(() => Promise.reject(new ApiError(503, '/problems/unavailable'))),
+    });
+    await form('Nouveau message');
+    expect(screen.getByText(/signatures n'ont pas pu être lues/)).toBeTruthy();
+    expect(written()).toEqual(['']);
   });
 
   it('keeps nothing of a new message that holds only the signature', async () => {

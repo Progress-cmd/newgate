@@ -121,6 +121,7 @@ function SignatureForm({
           labels={editorLabels(t)}
           labelledBy={textId}
           readOnly={busy}
+          short
           onChange={setHtml}
         />
         <p className="text-sm text-muted">{t('mail.addresses.signature.help')}</p>

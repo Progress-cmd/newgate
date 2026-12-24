@@ -56,7 +56,7 @@ export const RICH_TEXT_EXTENSIONS: Extensions = [
   }),
 ];
 
-const BLOCKS = new Set(['BODY', 'BLOCKQUOTE', 'UL', 'OL']);
+const BLOCKS = new Set(['BODY', 'BLOCKQUOTE', 'UL', 'OL', 'LI']);
 
 /**
  * HTML d'un message, tel que l'éditeur doit le lire : les blancs de mise en page n'y sont pas du texte,
@@ -74,8 +74,8 @@ export function readable(html: string): string {
     }
   }
   for (const node of layout) node.parentNode?.removeChild(node);
-  for (const lineBreak of body.querySelectorAll('br:only-child')) {
-    if (lineBreak.parentNode?.childNodes.length === 1 && lineBreak.parentNode !== body) {
+  for (const lineBreak of body.querySelectorAll(':is(div, p, li) > br:only-child')) {
+    if (lineBreak.parentNode?.childNodes.length === 1) {
       lineBreak.remove();
     }
   }

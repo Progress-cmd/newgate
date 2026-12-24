@@ -33,7 +33,7 @@ const api = (addresses = ['Moi@un.test', 'pro@un.test']) =>
     },
     compose: async (html) => {
       const body = await sanitizer.compose(html);
-      if (body === null) throw new Error('refus');
+      if (typeof body === 'string') throw new Error(body);
       return body;
     },
   });

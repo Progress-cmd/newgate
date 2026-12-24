@@ -134,7 +134,8 @@
     "import-closed": "This import is finished or cancelled. Start another with the same file: what is already here will not be duplicated.",
     "import-quota-reached": "You have reached your plan's limit for imported messages. Messages already imported stay in place.",
     "invalid-batch": "The server could not read these messages. Nothing is lost: those already imported stay in place.",
-    "signature-too-long": "This signature is too long: 10 lines and 5,000 characters at most."
+    "signature-too-long": "This signature is too long: 10 lines and 5,000 characters at most.",
+    "text-too-long": "This text is too long, or its formatting too heavy. Shorten it, or attach it as a file."
   },
   "common": {
     "file": {
@@ -1000,7 +1001,8 @@
       "savedExceptInvalid": "Invalid addresses are not saved",
       "suggestions": "Suggested contacts",
       "suggested_one": "{{count}} suggested contact",
-      "suggested_other": "{{count}} suggested contacts"
+      "suggested_other": "{{count}} suggested contacts",
+      "noSignatures": "Your signatures could not be read: this message has none."
     },
     "announce": {
       "emptied": "Folder emptied",

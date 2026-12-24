@@ -45,6 +45,7 @@ export {
 } from './domain/compose.ts';
 export {
   ComposeFailedError,
+  TextTooLongError,
   DraftBusyError,
   ForbiddenSenderError,
   ImportClosedError,

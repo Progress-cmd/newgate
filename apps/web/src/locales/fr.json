@@ -134,7 +134,8 @@
     "import-closed": "Cet import est terminé ou annulé. Relancez-en un avec le même fichier : ce qui est déjà là ne sera pas doublé.",
     "import-quota-reached": "La limite de votre offre pour les messages importés est atteinte. Les messages déjà importés restent en place.",
     "invalid-batch": "Le serveur n'a pas pu lire ces messages. Rien n'est perdu : ceux déjà importés restent en place.",
-    "signature-too-long": "Cette signature est trop longue : 10 lignes et 5 000 caractères au plus."
+    "signature-too-long": "Cette signature est trop longue : 10 lignes et 5 000 caractères au plus.",
+    "text-too-long": "Ce texte est trop long, ou sa mise en forme trop lourde. Raccourcissez-le, ou joignez-le en fichier."
   },
   "common": {
     "file": {
@@ -1000,7 +1001,8 @@
       "savedExceptInvalid": "Les adresses incorrectes ne sont pas enregistrées",
       "suggestions": "Contacts proposés",
       "suggested_one": "{{count}} contact proposé",
-      "suggested_other": "{{count}} contacts proposés"
+      "suggested_other": "{{count}} contacts proposés",
+      "noSignatures": "Vos signatures n'ont pas pu être lues : ce message part sans."
     },
     "announce": {
       "emptied": "Dossier vidé",

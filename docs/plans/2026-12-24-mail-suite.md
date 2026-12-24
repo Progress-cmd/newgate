@@ -47,7 +47,7 @@ Fichiers : `modules/email/src/{domain/compose.ts,domain/signature.ts,infra/sanit
 - [x] Table `email.signatures` (tenant, utilisateur, adresse), RLS forcée et tests d'isolation. 10 lignes et 5 000 caractères au plus.
 - [x] Signature : visible et modifiable dans le message, au-dessus de la citation, précédée de `-- `. Changer d'adresse change la signature si elle n'a pas été retouchée.
 - [x] La corbeille et les Indésirables disent que leurs messages sont supprimés après 30 jours (tâche 1.6).
-- [ ] Parcours : écrire en gras avec une liste, envoyer, relire dans les deux boîtes ; brouillon hostile déposé en IMAP, puis ouvert. Relecture, captures. La forme `multipart/alternative` est tenue par l'essai de contrat du fait 55 : `mailauth` et `nodemailer` n'auraient relu que leur propre message.
+- [x] Parcours : écrire en gras avec une liste, envoyer, relire dans les deux boîtes ; brouillon hostile déposé en IMAP, puis ouvert. Relecture faite, captures envoyées à Francis. La forme `multipart/alternative` est tenue par l'essai de contrat du fait 55 : `mailauth` et `nodemailer` n'auraient relu que leur propre message.
 
 **Laissé de côté** : images dans le texte et logo de signature, couleurs, polices, tableaux, transfert avec la mise en forme d'origine. La signature n'est pas ajoutée aux messages écrits dans Thunderbird ou Gmail.
 

@@ -16,6 +16,7 @@ import {
   MessageTooLargeError,
   NoRecipientError,
   NotDraftError,
+  TextTooLongError,
   RecipientsRefusedError,
 } from '../src/index.ts';
 import { CAPABILITIES, MailNotAvailableError, NotFoundError } from '@newgate/module-mail';
@@ -764,6 +765,13 @@ describe('brouillons', () => {
     expect(await email.getDraft(alice, id)).toMatchObject({ simplified: true });
     await email.sendDraft(alice, id);
     expect((await received(bob, 'inbox', rich)).date).toContain('2026-03-03');
+
+    // Illisible ici et sans texte simple : refusé, car un éditeur vide remplacerait tout à la première frappe.
+    const heavy = unique('lourd');
+    const deep = await old(heavy, `${'<blockquote>'.repeat(200)}précieux`);
+    await expect(email.getDraft(alice, deep)).rejects.toBeInstanceOf(TextTooLongError);
+    await email.sendDraft(alice, deep);
+    expect((await received(bob, 'inbox', heavy)).hasHtml).toBe(true);
   });
 
   it('never rewrites or sends a message that is not a draft', async () => {

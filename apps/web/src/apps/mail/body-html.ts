@@ -22,19 +22,20 @@ export function textToHtml(text: string): string {
       level += 1;
     }
     goTo(level);
-    html += `<div>${escaped(rest)}</div>`;
+    // Une tabulation serait réduite à une espace : elle garde sa place.
+    html += `<div>${escaped(rest.replaceAll('\t', '    '))}</div>`;
   }
   goTo(0);
   return html;
 }
 
-/** Lignes ajoutées à un message pour cette signature, sous une ligne vide ; null : rien. */
+/** Lignes d'une signature dans un message ; null : aucune. */
 export const signatureBlock = (html: string | null): string | null =>
-  html === null ? null : `<div></div><div>-- </div>${html}`;
+  html === null ? null : `<div>-- </div>${html}`;
 
 /** Texte de départ d'un message : la place d'écrire, la signature, puis la citation. */
 export function startingBody(text: string, signature: string | null): string {
   if (signature === null) return textToHtml(text);
   const quoted = text.replace(/^\n+/, '');
-  return `<div></div>${signature}${quoted === '' ? '' : `<div></div>${textToHtml(quoted)}`}`;
+  return `<div></div><div></div>${signature}${quoted === '' ? '' : `<div></div>${textToHtml(quoted)}`}`;
 }

@@ -9,7 +9,7 @@ afterAll(() => sanitizer.close());
 
 async function compose(html: string): Promise<ComposedBody> {
   const body = await sanitizer.compose(html);
-  if (body === null) throw new Error('refus inattendu');
+  if (typeof body === 'string') throw new Error(`refus inattendu : ${body}`);
   return body;
 }
 
@@ -59,24 +59,66 @@ describe('compose', () => {
   it.each(['dompurify.json', 'newgate.json'])('lets nothing through from %s', async (file) => {
     for (const vector of vectors(file)) {
       const body = await sanitizer.compose(vector);
-      if (body === null) continue;
+      if (typeof body === 'string') continue;
       const { document } = new JSDOM(body.html).window;
       for (const element of document.body.querySelectorAll('*')) {
         expect(ALLOWED, vector).toContain(element.localName);
         for (const { name, value } of element.attributes) {
-          expect(`${element.localName}@${name}`, vector).toBe('a@href');
-          expect(value, vector).toMatch(/^(https?:\/\/|mailto:)/);
+          const safe = { 'a@href': /^(https?:\/\/|mailto:)/, 'ol@start': /^\d{1,9}$/ };
+          expect(Object.keys(safe), vector).toContain(`${element.localName}@${name}`);
+          expect(value, vector).toMatch(name === 'href' ? safe['a@href'] : safe['ol@start']);
         }
       }
     }
   });
 
-  it('answers null for a content nested too deep or too large', async () => {
-    expect(await sanitizer.compose('<blockquote>'.repeat(200) + 'x')).toBeNull();
-    expect(await sanitizer.compose('x'.repeat(2 * 2 ** 20 + 1))).toBeNull();
+  it('says that a content is nested too deep or too large', async () => {
+    expect(await sanitizer.compose('<blockquote>'.repeat(200) + 'x')).toBe('too-large');
+    expect(await sanitizer.compose('x'.repeat(2 * 2 ** 20 + 1))).toBe('too-large');
     // Peu de HTML, beaucoup de texte : chaque ligne reprend toutes ses marques de citation.
     const quoted = '<blockquote>'.repeat(90) + '<br>'.repeat(200_000);
-    expect(await sanitizer.compose(quoted)).toBeNull();
+    expect(await sanitizer.compose(quoted)).toBe('too-large');
+  });
+
+  it('accepts a long forwarded text, whose tags weigh more than its lines', async () => {
+    const html = `<blockquote>${'<div>&lt;a&gt;12345&lt;/a&gt;</div>'.repeat(35_000)}</blockquote>`;
+    expect(html.length).toBeGreaterThan(1_000_000);
+    expect((await compose(html)).text.split('\n')).toHaveLength(35_000);
+  });
+
+  it('keeps the first number of a list, and nothing else in its place', async () => {
+    const list = (start: string) => `<ol start="${start}"><li>a</li><li>b</li></ol>`;
+    expect(await compose(list('24'))).toMatchObject({ html: list('24'), text: '24. a\n25. b' });
+    for (const start of ['-3', '1e9', 'x', '99999999999']) {
+      expect(await compose(list(start))).toMatchObject({
+        html: '<ol><li>a</li><li>b</li></ol>',
+        text: '1. a\n2. b',
+      });
+    }
+    expect((await compose('<div start="4">a</div>')).html).toBe('<div>a</div>');
+  });
+
+  it('says that a formatting carried by a style is lost', async () => {
+    expect(await compose('<div><span style="font-weight:bold">URGENT</span></div>')).toMatchObject({
+      ...{ html: '<div>URGENT</div>', simplified: true },
+    });
+    expect((await compose('<div><span>calme</span></div>')).simplified).toBe(false);
+  });
+
+  it('keeps apart the texts of blocks it does not know', async () => {
+    const { text, simplified } = await compose(
+      '<h1>Titre</h1><h2>Sous</h2><table><tr><td>Nom</td><td>Prix</td></tr><tr><td>A</td><td>10</td></tr></table><pre>x\ny</pre>',
+    );
+    expect(text).toBe('Titre\nSous\nNom Prix \nA 10 \nx\ny');
+    expect(simplified).toBe(true);
+  });
+
+  it('keeps aligned spaces visible for the recipient, and plain in the text', async () => {
+    const { html, text } = await compose('<div><b>a</b>   b</div><div>  c</div><div>d e</div>');
+    expect(html).toBe('<div><b>a</b>&nbsp;&nbsp; b</div><div>&nbsp; c</div><div>d e</div>');
+    expect(text).toBe('a   b\n  c\nd e');
+    // Enregistrer de nouveau ne change plus rien.
+    expect(await compose(html)).toMatchObject({ html, text });
   });
 });
 
@@ -90,6 +132,16 @@ describe('plain text of a formatted message', () => {
 
   it('keeps the space that ends the signature mark', async () => {
     expect(await text('<div>-- </div><div>Alice</div>')).toBe('-- \nAlice');
+  });
+
+  it('says everything the formatted text says, even a text lost in a list', async () => {
+    expect(await text('<ul>IBAN<b>x</b><li>a</li></ul>')).toBe('IBANx\n- a');
+  });
+
+  it('reads no line in the layout of the source', async () => {
+    expect(await text('<p>a</p>\n  <p>b</p>\n')).toBe('a\nb');
+    expect(await text('<ul>\n  <li>\n    <p>x</p>\n  </li>\n</ul>')).toBe('- x');
+    expect(await text('<div>un\n    deux</div>')).toBe('un deux');
   });
 
   it('marks lists and quotes, one inside another', async () => {

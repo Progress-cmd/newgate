@@ -39,6 +39,7 @@ import {
   RecipientsRefusedError,
   SendLimitReachedError,
   SignatureTooLongError,
+  TextTooLongError,
   UploadBudgetError,
   UploadTooSlowError,
 } from '../domain/errors.ts';
@@ -51,6 +52,7 @@ const PROBLEMS: readonly (readonly [new (...args: never[]) => Error, number, str
   [SendLimitReachedError, 429, 'send-limit-reached', 'Plafond d’envoi du jour atteint'],
   [MessageTooLargeError, 413, 'message-too-large', 'Message trop volumineux'],
   [BusyError, 429, 'rate-limited', 'Trop de messages demandés à la fois'],
+  [TextTooLongError, 413, 'text-too-long', 'Texte trop long'],
   [SignatureTooLongError, 422, 'signature-too-long', 'Signature trop longue'],
   [NoRecipientError, 422, 'no-recipient', 'Aucun destinataire'],
   [RecipientsRefusedError, 422, 'recipients-refused', 'Aucun destinataire accepté'],

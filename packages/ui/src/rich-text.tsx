@@ -42,7 +42,7 @@ export interface RichTextHandle {
   focus: () => void;
   /**
    * Remplace ces lignes, si elles y sont encore telles quelles ; sans lignes à remplacer, ajoute les
-   * nouvelles avant le message cité, ou à la fin. Faux si rien n'a changé.
+   * nouvelles avant le message cité, ou à la fin, sous une ligne vide. Faux si rien n'a changé.
    */
   swapBlock: (oldHtml: string | null, newHtml: string | null) => boolean;
 }
@@ -54,6 +54,8 @@ export interface RichTextProps {
   /** Identifiant du libellé visible du champ. */
   labelledBy: string;
   readOnly?: boolean;
+  /** Pour quelques lignes : l'éditeur part moins haut, et grandit avec le texte. */
+  short?: boolean;
   onChange: (html: string) => void;
   ref?: Ref<RichTextHandle>;
   className?: string;
@@ -94,20 +96,56 @@ function quoteIndex(blocks: readonly DocNode[]): number {
   return introduced && before !== undefined ? quote - 1 : quote;
 }
 
+/** Ligne telle qu'on la lit : un lien qui montre sa propre adresse n'est que son texte. */
+function shape(node: DocNode): string {
+  if (!node.isTextblock) {
+    return `${node.type.name}(${[...node.children].map((child) => shape(child)).join()})`;
+  }
+  const runs: { marks: string; text: string }[] = [];
+  for (const child of node.children) {
+    const text = child.text ?? child.type.name;
+    const bare = (value: string) => value.replace(/^mailto:/i, '').replace(/\/$/, '');
+    const marks = child.marks
+      .filter(({ type, attrs }) => type.name !== 'link' || bare(String(attrs.href)) !== bare(text))
+      .map((mark) => JSON.stringify(mark))
+      .join();
+    const last = runs.at(-1);
+    if (last?.marks === marks) last.text += text;
+    else runs.push({ marks, text });
+  }
+  return JSON.stringify(runs);
+}
+
 function swapBlock(editor: Editor, oldHtml: string | null, newHtml: string | null): boolean {
-  const { doc, tr } = editor.state;
+  const { doc, tr, schema } = editor.state;
   const blocks = [...doc.children];
   const next = newHtml === null ? [] : blocksOf(editor, newHtml);
-  const old = oldHtml === null ? [] : blocksOf(editor, oldHtml);
-  let index = quoteIndex(blocks);
+  const old = oldHtml === null ? [] : blocksOf(editor, oldHtml).map(shape);
+  if (old.length + next.length === 0) return false;
+  let index: number;
   if (old.length > 0) {
     // La première : la nôtre est au-dessus de la citation, qui peut contenir la même.
-    index = blocks.findIndex((_, i) => old.every((line, k) => blocks[i + k]?.eq(line) === true));
+    const shapes = blocks.map(shape);
+    index = shapes.findIndex((_, i) => old.every((line, k) => shapes[i + k] === line));
     if (index === -1) return false;
+  } else {
+    // Une ligne pour écrire et une vide au-dessus, une vide avant la citation : seulement ce qui manque.
+    const isEmpty = (i: number) => blocks[i]?.isTextblock === true && blocks[i].childCount === 0;
+    const line = () => schema.nodes.paragraph?.create();
+    index = quoteIndex(blocks);
+    const quoted = index < blocks.length;
+    if (quoted && isEmpty(index - 1) && index > 1) index -= 1;
+    else if (quoted) next.push(...[line()].filter((node) => node !== undefined));
+    const above = index === 0 ? 2 : index >= 2 && isEmpty(index - 1) ? 0 : 1;
+    for (let i = 0; i < above; i++) {
+      const node = line();
+      if (node !== undefined) next.unshift(node);
+    }
   }
-  if (old.length + next.length === 0) return false;
   const at = blocks.slice(0, index).reduce((size, block) => size + block.nodeSize, 0);
-  const end = at + old.reduce((size, block) => size + block.nodeSize, 0);
+  const end = blocks
+    .slice(index, index + old.length)
+    .reduce((position, block) => position + block.nodeSize, at);
   // Un document garde toujours une ligne.
   if (next.length === 0 && old.length === blocks.length) return false;
   editor.view.dispatch(next.length === 0 ? tr.delete(at, end) : tr.replaceWith(at, end, next));
@@ -133,6 +171,7 @@ export function RichText({
   labels,
   labelledBy,
   readOnly = false,
+  short = false,
   onChange,
   ref,
   className,
@@ -154,7 +193,7 @@ export function RichText({
     'aria-readonly': String(readOnly),
     // Lecture seule : toujours atteignable au clavier, pour relire ce qui part.
     tabindex: '0',
-    class: 'ng-rich-text min-h-72 px-3 py-2 text-text',
+    class: cx('ng-rich-text px-3 py-2 text-text', short ? 'min-h-32' : 'min-h-72'),
   }));
 
   // Avant la peinture : le focus demandé par l'écran trouve l'éditeur en place.
@@ -380,7 +419,7 @@ function Toolbar({
       role="toolbar"
       aria-label={label}
       tabIndex={-1}
-      className="flex flex-wrap gap-0.5 border-b border-border p-1"
+      className="flex flex-wrap gap-0.5 border-b border-border p-1 max-sm:gap-0"
       onKeyDown={move}
     >
       {tools.map((tool, index) => (
@@ -393,7 +432,7 @@ function Toolbar({
           aria-disabled={disabled || undefined}
           tabIndex={index === current ? 0 : -1}
           className={cx(
-            'inline-flex size-10 items-center justify-center rounded-md text-text hover:bg-surface',
+            'inline-flex h-10 w-10 items-center max-sm:w-9.5 justify-center rounded-md text-text hover:bg-surface',
             'aria-disabled:cursor-not-allowed aria-disabled:opacity-60',
             tool.on === true && 'bg-tint text-accent',
           )}

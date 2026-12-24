@@ -7,6 +7,8 @@ import type { Address, Attachment, Locale } from './views.ts';
 export const MAX_RECIPIENTS = 100;
 export const MAX_ATTACHMENTS = 100;
 export const MAX_TEXT_LENGTH = 1_000_000;
+/** Large : c'est le tri qui dit « trop long », avec une erreur que l'appli sait expliquer. */
+const MAX_HTML_LENGTH = 4 * 2 ** 20;
 /** Références gardées : la première (racine du fil) et les dernières. */
 const MAX_REFERENCES = 50;
 const MAX_QUOTE_LENGTH = 200_000;
@@ -38,7 +40,7 @@ export const draftInput = z
     subject: z.string().max(900).regex(ONE_LINE).default(''),
     text: z.string().max(MAX_TEXT_LENGTH).default(''),
     /** Contenu de l'éditeur, à la place de `text` : core le trie et en tire le texte simple. */
-    html: z.string().max(MAX_TEXT_LENGTH).optional(),
+    html: z.string().max(MAX_HTML_LENGTH).optional(),
     attachments: z
       .array(
         z
