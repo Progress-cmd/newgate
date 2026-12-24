@@ -31,7 +31,9 @@ describe('archives in the drive', () => {
     const { api, jobs, add, root } = withZip();
     await choose(user, 'Vacances.zip', 'Extraire ici');
     expect(api.startDriveExtraction).toHaveBeenCalledWith(expect.any(String), undefined);
-    expect(await screen.findByText('Extraction de « Vacances »')).toBeInstanceOf(HTMLElement);
+    expect(
+      await screen.findByText('Extraction de « Vacances »', { selector: 'li *' }),
+    ).toBeInstanceOf(HTMLElement);
     update(jobs, { doneBytes: 450, totalBytes: 900 });
     await within(await panel()).findByText(/50\s%/, {}, SOON);
     expect(await axeViolations()).toEqual([]);
@@ -119,7 +121,7 @@ describe('archives in the drive', () => {
     const user = userEvent.setup();
     const { jobs, add, root } = withZip();
     await choose(user, 'Vacances.zip', 'Extraire ici');
-    await screen.findByText('Extraction de « Vacances »');
+    await screen.findByText('Extraction de « Vacances »', { selector: 'li *' });
     // Serveur redémarré, ou travail fini et fermé dans un autre onglet.
     add('folder', root.nodeId, 'Vacances (2)');
     jobs.length = 0;
