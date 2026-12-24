@@ -198,6 +198,36 @@ export const calendarEventSchema = z.object({
   fixedDates: z.boolean(),
 });
 export type CalendarEvent = z.infer<typeof calendarEventSchema>;
+const ANSWERS = ['accepted', 'tentative', 'declined'] as const;
+export type InvitationAnswer = (typeof ANSWERS)[number];
+/** Invitation reçue, comparée à l'agenda (D-110) ; dates comme celles d'une occurrence. */
+const invitationViewSchema = z.object({
+  method: z.enum(['request', 'cancel', 'reply', 'publish']),
+  title: z.string(),
+  start: z.string().nullable(),
+  end: z.string().nullable(),
+  allDay: z.boolean(),
+  location: z.string().nullable(),
+  recurring: z.boolean(),
+  recurrence: calendarEventSchema.shape.recurrence,
+  /** Une seule date d'une série. */
+  single: z.boolean(),
+  mine: z.boolean(),
+  invitedAs: z.string().nullable(),
+  guest: z
+    .object({ name: z.string().nullable(), email: z.string(), answer: z.enum(ANSWERS).nullable() })
+    .nullable(),
+  existing: z
+    .object({
+      eventId: z.string(),
+      calendarId: z.string(),
+      answer: z.enum(ANSWERS).nullable(),
+      state: z.enum(['current', 'newer', 'outdated', 'other']),
+    })
+    .nullable(),
+  conflict: z.object({ title: z.string(), start: z.string() }).nullable(),
+});
+export type InvitationView = z.infer<typeof invitationViewSchema>;
 export interface EventTiming {
   start: string;
   end: string;
@@ -351,6 +381,16 @@ export interface AbsenceRequest {
 /** Contrats du webmail (modules/email/src/http/routes.ts). */
 const mailAddressSchema = z.object({ name: z.string().nullable(), email: z.string() });
 export type MailAddress = z.infer<typeof mailAddressSchema>;
+const receivedInvitationSchema = z.object({
+  /** Fichier à faire lire par l'agenda, jamais lu par l'interface. */
+  ics: z.string(),
+  organizer: mailAddressSchema.nullable(),
+  /** Mon adresse invitée ; nulle si l'on ne peut pas répondre. */
+  answerAs: z.string().nullable(),
+  /** Dernière réponse partie d'ici. */
+  answer: z.enum(ANSWERS).nullable(),
+});
+export type ReceivedInvitation = z.infer<typeof receivedInvitationSchema>;
 export const MAILBOX_ROLES = ['inbox', 'drafts', 'sent', 'archive', 'junk', 'trash'] as const;
 const mailboxSchema = z.object({
   id: z.string(),
@@ -620,6 +660,13 @@ export interface ApiClient {
   createEvent: (input: NewEvent) => Promise<CalendarEvent>;
   updateEvent: (eventId: string, changes: EventChanges) => Promise<CalendarEvent>;
   deleteEvent: (eventId: string) => Promise<void>;
+  /** Lit une invitation et la compare à l'agenda, sans rien écrire ; null si ce n'en est pas une. */
+  readInvitation: (file: Blob, timeZone: string) => Promise<InvitationView | null>;
+  /** Ajoute, met à jour ou retire l'événement ; aucun message ne part. 409 `invitation-not-applicable`. */
+  applyInvitation: (
+    file: Blob,
+    options: { answer?: InvitationAnswer; calendarId?: string },
+  ) => Promise<void>;
   /** Corps envoyé tel quel (`text/calendar`), jamais lu par l'interface. */
   importCalendar: (file: Blob, calendarId?: string) => Promise<ImportResult>;
   listAddressBooks: () => Promise<AddressBook[]>;
@@ -690,6 +737,10 @@ export interface ApiClient {
     options?: { mailboxId?: string; before?: string },
   ) => Promise<ConversationPage>;
   getMessage: (messageId: string) => Promise<MailMessage>;
+  /** Invitation portée par un message ; null s'il n'en a pas, ou s'il est dans les Indésirables. */
+  getInvitation: (messageId: string) => Promise<ReceivedInvitation | null>;
+  /** Répond à l'organisateur ; la même réponse ne part pas deux fois de suite. */
+  answerInvitation: (messageId: string, answer: InvitationAnswer) => Promise<void>;
   updateMessage: (
     messageId: string,
     changes: {
@@ -1113,6 +1164,44 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         },
         z.object({ blobId: z.string() }),
       ),
+    getInvitation: async (messageId) =>
+      (
+        await get(
+          `/email/messages/${id(messageId)}/invitation`,
+          z.object({ invitation: receivedInvitationSchema.nullable() }),
+        )
+      ).invitation,
+    answerInvitation: (messageId, answer) =>
+      call(
+        {
+          method: 'POST',
+          path: `/email/messages/${id(messageId)}/invitation/answer`,
+          body: { answer },
+        },
+        z.undefined(),
+      ),
+    readInvitation: async (file, timeZone) =>
+      (
+        await call(
+          {
+            method: 'POST',
+            path: `/calendar/invitations/read?${new URLSearchParams({ timeZone }).toString()}`,
+            raw: { type: 'text/calendar', body: file },
+          },
+          z.object({ invitation: invitationViewSchema.nullable() }),
+        )
+      ).invitation,
+    applyInvitation: async (file, options) => {
+      const query = new URLSearchParams(options).toString();
+      await call(
+        {
+          method: 'POST',
+          path: `/calendar/invitations/apply${query === '' ? '' : `?${query}`}`,
+          raw: { type: 'text/calendar', body: file },
+        },
+        z.object({ eventId: z.string().nullable() }),
+      );
+    },
     importCalendar: (file, calendarId) =>
       call(
         {

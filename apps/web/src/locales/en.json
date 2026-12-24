@@ -136,7 +136,9 @@
     "invalid-batch": "The server could not read these messages. Nothing is lost: those already imported stay in place.",
     "signature-too-long": "This signature is too long: 10 lines and 5,000 characters at most.",
     "text-too-long": "This text is too long, or its formatting too heavy. Shorten it, or attach it as a file.",
-    "absence-over": "The last day has already passed. Choose a later date."
+    "absence-over": "The last day has already passed. Choose a later date.",
+    "invitation-not-applicable": "Your calendar changed, or this invitation is out of date. Read it again before choosing.",
+    "invitation-not-answerable": "NewGate cannot answer this invitation. Write to the organizer."
   },
   "common": {
     "file": {
@@ -1294,6 +1296,51 @@
       "tooLong_other": "This text is too long: remove about {{count}} characters.",
       "zone": "Days in {{zone}} time, as when you chose them.",
       "bannerPlanned": "Your out-of-office reply will start on {{day}}."
+    },
+    "invitation": {
+      "reading": "Reading the invitation…",
+      "unreadable": "The invitation could not be read.",
+      "retry": "Try again",
+      "untitled": "Untitled event",
+      "recurring": "Repeats",
+      "until": "{{rule}}, until {{date}}",
+      "organizer": "Organized by",
+      "sender": "This message comes from {{address}}, not from the organizer.",
+      "conflict": "Already booked: “{{title}}”, {{time}}",
+      "accept": "Accept",
+      "maybe": "Maybe",
+      "decline": "Decline",
+      "answers": "Answer the invitation",
+      "willSend": "An answer will go to {{organizer}}, from {{address}}.",
+      "notInvited": "No answer will be sent: this invitation is not addressed to any of your addresses.",
+      "noOrganizer": "No answer will be sent: the invitation has no organizer to answer.",
+      "calendar": "Calendar",
+      "add": "Add to calendar",
+      "update": "Update the calendar",
+      "remove": "Remove from calendar",
+      "held": "In your calendar.",
+      "heldUnanswered": "In your calendar. No answer has been sent from this message.",
+      "updated": "The organizer changed the event. Your calendar keeps the previous version until you choose.",
+      "outdated": "A more recent version is already in your calendar.",
+      "other": "Your calendar already has another event under the same identifier. Nothing will change there.",
+      "mine": "You organize this event.",
+      "single": "This invitation is about a single date of a series. NewGate cannot change a single date yet: write to the organizer to answer.",
+      "cancelled": "The organizer cancelled this event. It is still in your calendar.",
+      "cancelledAbsent": "The organizer cancelled this event. It is not in your calendar.",
+      "notSent": "The answer was not sent. Your calendar is up to date.",
+      "sendAgain": "Send the answer again",
+      "file": "invitation.ics",
+      "answered": {
+        "accepted": "You accepted.",
+        "tentative": "You answered “maybe”.",
+        "declined": "You declined."
+      },
+      "guest": {
+        "accepted": "{{name}} accepted this invitation.",
+        "tentative": "{{name}} answered “maybe” to this invitation.",
+        "declined": "{{name}} declined this invitation.",
+        "none": "{{name}} answered this invitation."
+      }
     }
   }
 }

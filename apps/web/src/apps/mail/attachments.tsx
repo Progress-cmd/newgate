@@ -8,6 +8,10 @@ import { useContentUrl } from './content-url.ts';
 
 type Part = MailMessage['attachments'][number];
 
+/** Fichier que l'agenda sait lire comme une invitation (D-110). */
+export const isInvitation = (part: Part) =>
+  ['text/calendar', 'application/ics'].includes(part.type.toLowerCase());
+
 /** Pièces jointes d'un message reçu : téléchargement, et aperçu des images. */
 export function Attachments({
   message,
@@ -21,7 +25,10 @@ export function Attachments({
   const contentUrl = useContentUrl();
   const headingId = useId();
   const [preview, setPreview] = useState<{ name: string; url: string } | null>(null);
-  const nameOf = (part: Part) => (part.name === '' ? t('mail.message.attachment') : part.name);
+  const nameOf = (part: Part) => {
+    if (part.name !== '') return part.name;
+    return t(isInvitation(part) ? 'mail.invitation.file' : 'mail.message.attachment');
+  };
   if (message.attachments.length === 0) return null;
 
   /** Adresse fraîche d'une pièce : celles reçues à l'ouverture expirent en 5 minutes. */

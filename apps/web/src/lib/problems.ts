@@ -63,6 +63,8 @@ const KNOWN = [
   'last-address',
   'redirect-code',
   'absence-over',
+  'invitation-not-applicable',
+  'invitation-not-answerable',
   'redirect-destination',
   'import-open',
   'import-closed',

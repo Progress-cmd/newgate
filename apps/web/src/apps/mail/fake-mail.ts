@@ -3,9 +3,12 @@ import { vi } from 'vitest';
 import {
   type ApiClient,
   ApiError,
+  type CalendarInfo,
   type Contact,
   type ConversationPage,
   type ImportView,
+  type InvitationAnswer,
+  type InvitationView,
   type ListedMessage,
   type Mailbox,
   type MailMessage,
@@ -14,6 +17,7 @@ import {
   type MailRedirect,
   type MessageSummary,
   type OwnAddresses,
+  type ReceivedInvitation,
   type RedirectRequest,
 } from '../../lib/api.ts';
 
@@ -27,6 +31,8 @@ export interface FakeMessage extends MessageSummary {
   text: string;
   /** Échange du message ; absent : il est seul. */
   thread?: string;
+  /** Invitation portée par le message : ce qu'en lit le mail, puis l'agenda. */
+  invitation?: { file: ReceivedInvitation; view: InvitationView | null };
 }
 
 /** Description d'un message dans un lot d'import. */
@@ -109,7 +115,7 @@ export function fakeMail(count = 5) {
       );
       return [
         {
-          ...without(m, 'text', 'thread'),
+          ...without(m, 'text', 'thread', 'invitation'),
           conversation: {
             ...{ id: `t-${id}`, count: all.length, more: false, people: [...people.values()] },
             hasAttachment: all.some((one) => one.hasAttachment),
@@ -167,7 +173,51 @@ export function fakeMail(count = 5) {
   /** Code que reçoit toute destination. */
   const CODE = '12345678';
 
+  const calendars: CalendarInfo[] = [{ id: 'c1', name: 'Agenda', color: null, isDefault: true }];
+  const invited = (match: (m: FakeMessage) => boolean) => {
+    const invitation = [...messages.values()].find(match)?.invitation;
+    if (invitation === undefined) throw new ApiError(404, '/problems/not-found');
+    return invitation;
+  };
+  const textOf = async (file: Blob) => {
+    // Le Blob de jsdom n'a pas de text(), et Response ne le reconnaît pas.
+    const ics = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        resolve(reader.result);
+      };
+      reader.onerror = () => {
+        reject(new Error('blob'));
+      };
+      reader.readAsText(file);
+    });
+    return invited((m) => m.invitation?.file.ics === ics);
+  };
+
   const api = {
+    getInvitation: vi.fn((id: string) =>
+      later(() => structuredClone(found(id).invitation?.file ?? null)),
+    ),
+    answerInvitation: vi.fn((id: string, answer: InvitationAnswer) =>
+      later(() => {
+        invited((m) => m.id === id).file.answer = answer;
+      }),
+    ),
+    readInvitation: vi.fn<ApiClient['readInvitation']>(async (file) =>
+      structuredClone((await textOf(file)).view),
+    ),
+    applyInvitation: vi.fn(
+      async (file: Blob, options: Parameters<ApiClient['applyInvitation']>[1]) => {
+        const { view } = await textOf(file);
+        if (view === null) throw new ApiError(409, '/problems/invitation-not-applicable');
+        const { answer, calendarId = 'c1' } = options;
+        const gone = view.method === 'cancel' || answer === 'declined';
+        view.existing = gone
+          ? null
+          : { eventId: 'e1', calendarId, answer: answer ?? null, state: 'current' };
+      },
+    ),
+    listCalendars: vi.fn(() => later(() => structuredClone(calendars))),
     listMailboxes: vi.fn(() =>
       later(() =>
         boxes.map((box) => {
@@ -226,7 +276,7 @@ export function fakeMail(count = 5) {
             mailboxId !== undefined &&
             !['trash', 'junk', 'drafts'].includes(mailboxId)
               ? grouping(list, mailboxId)
-              : list.map((message) => without(message, 'text', 'thread'));
+              : list.map((message) => without(message, 'text', 'thread', 'invitation'));
           return { items, next: null as string | null };
         }),
     ),
@@ -241,7 +291,7 @@ export function fakeMail(count = 5) {
           if (before === undefined && !page.some((m) => m.id === id)) page.unshift(found(id));
           return {
             items: page.map((m) => ({
-              ...without(m, 'text', 'thread'),
+              ...without(m, 'text', 'thread', 'invitation'),
               ...{ sent: isSent(m), senderVerified: verified(m) },
             })),
             older: start > 0 ? (all[start]?.id ?? null) : null,
@@ -252,13 +302,21 @@ export function fakeMail(count = 5) {
       later((): MailMessage => {
         const message = found(id);
         return {
-          ...without(message, 'receivedAt', 'preview', 'hasAttachment', 'thread'),
+          ...without(message, 'receivedAt', 'preview', 'hasAttachment', 'thread', 'invitation'),
           ...{
             senderVerified: verified(message),
             cc: [],
             bcc: [],
             date: message.receivedAt,
-            attachments: [],
+            attachments:
+              message.invitation === undefined
+                ? []
+                : [
+                    {
+                      ...{ blobId: 'b1', name: '', type: 'text/calendar', size: 1_200 },
+                      ...{ inline: false, url: '', previewUrl: null },
+                    },
+                  ],
           },
           ...{ textTruncated: false, hasHtml: false, html: null },
         };
@@ -429,5 +487,17 @@ export function fakeMail(count = 5) {
       })),
     ),
   } satisfies Partial<ApiClient>;
-  return { api, messages, boxes, contacts, addresses, absence, signatures, add, imports, received };
+  return {
+    api,
+    messages,
+    boxes,
+    calendars,
+    contacts,
+    addresses,
+    absence,
+    signatures,
+    add,
+    imports,
+    received,
+  };
 }

@@ -42,6 +42,7 @@ const mailKeys = {
   lists: ['mail', 'list'] as const,
   list: (wanted: Listing) => ['mail', 'list', wanted] as const,
   message: (id: string) => ['mail', 'message', id] as const,
+  invitation: (id: string) => ['mail', 'invitation', id] as const,
   conversations: ['mail', 'conversation'] as const,
   conversation: (id: string, folder: string) => ['mail', 'conversation', id, folder] as const,
   identities: ['mail', 'identities'] as const,
@@ -259,6 +260,25 @@ export function useOwnAddresses() {
     queryKey: mailKeys.addresses,
     queryFn: () => api.listOwnAddresses(),
     staleTime: 5 * 60_000,
+  });
+}
+
+/** Invitation d'un message : ce que le mail en dit, puis ce que l'agenda y lit ; null s'il n'y en a pas. */
+export function useInvitation(messageId: string, timeZone: string) {
+  const { api } = useServices();
+  return useQuery({
+    queryKey: mailKeys.invitation(messageId),
+    queryFn: async () => {
+      const received = await api.getInvitation(messageId);
+      if (received === null) return null;
+      const file = new Blob([received.ics]);
+      const view = await api.readInvitation(file, timeZone);
+      return view === null ? null : { ...received, file, view };
+    },
+    staleTime: Infinity,
+    // L'agenda change ailleurs : relue à chaque ouverture.
+    gcTime: 0,
+    retry: false,
   });
 }
 
