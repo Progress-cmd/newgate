@@ -552,7 +552,7 @@ test('alice imports a file, finds a message in its folder, then cancels the impo
     .getByRole('button', { name: /^Annuler cet import/ })
     .first()
     .click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Annuler cet import' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Retirer les messages' }).click();
   await expect(page.getByText('Annulé', { exact: true }).first()).toBeVisible({ timeout: 60_000 });
 
   // Les dossiers créés sont vides : ils se suppriment, le plus profond d'abord.

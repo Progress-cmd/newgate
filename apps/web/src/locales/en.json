@@ -1189,6 +1189,7 @@
       "cancelNamed": "Cancel this import, of {{date}}",
       "cancelAgain": "Resume the cancellation",
       "cancelTitle": "Cancel this import?",
+      "cancelConfirm": "Remove the messages",
       "cancelText_one": "The imported message will be removed from NewGate.",
       "cancelText_other": "The {{count}} imported messages will be removed from NewGate.",
       "leaveTitle": "Leave during the import?",

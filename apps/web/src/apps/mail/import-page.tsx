@@ -437,7 +437,7 @@ export function ImportContent({ user }: { user: AuthUser }) {
         <ConfirmDialog
           title={t('mail.import.cancelTitle')}
           text={t('mail.import.cancelText', { count: asked.imported })}
-          action={t('mail.import.cancel')}
+          action={t('mail.import.cancelConfirm')}
           returnFocusTo={() => document.querySelector(`[data-cancel="${CSS.escape(asked.id)}"]`)}
           onClose={() => {
             setAsked(null);

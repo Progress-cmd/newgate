@@ -172,7 +172,7 @@ describe('import', () => {
     await press(user, /^Annuler cet import/);
     const dialog = within(await screen.findByRole('dialog', { name: t.cancelTitle }));
     expect(dialog.getByText('Les 2 messages importés seront retirés de NewGate.')).toBeTruthy();
-    await user.click(dialog.getByRole('button', { name: t.cancel }));
+    await user.click(dialog.getByRole('button', { name: t.cancelConfirm }));
     expect(await screen.findByText(t.state.cancelled)).toBeTruthy();
     expect(mail.api.cancelImport).toHaveBeenCalledTimes(2);
     expect(await axeViolations()).toEqual([]);
