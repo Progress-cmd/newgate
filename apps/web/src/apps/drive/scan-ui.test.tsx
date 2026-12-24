@@ -134,6 +134,34 @@ describe('mentions', () => {
     );
   });
 
+  it.each(['liste', 'grille'])(
+    'keeps the height of a row whose verdict arrives (%s)',
+    async (view) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const waiting = file('attente.txt', scan({ status: 'pending' }));
+      const quiet = file('sain.txt', scan());
+      const { set } = open([waiting, quiet]);
+      if (view === 'grille') {
+        await user.click(await screen.findByRole('button', { name: fr.drive.view.grid }));
+      }
+      const line = (node: DriveNode) =>
+        document.querySelector(`[data-node="${node.nodeId}"] [data-scan-line]`);
+      await waitFor(() => {
+        expect(line(waiting)?.textContent).toBe(fr.drive.scan.pending);
+      });
+      expect(line(quiet)).toBeNull();
+      set([{ ...waiting, scan: scan() }, quiet]);
+      // La ligne reste, vide et muette : ce qui est dessous ne remonte pas sous le pointeur.
+      await act(() => vi.advanceTimersByTimeAsync(3_100));
+      await waitFor(() => {
+        expect(screen.queryByText(fr.drive.scan.pending)).toBeNull();
+      });
+      expect(line(waiting)?.getAttribute('aria-hidden')).toBe('true');
+      expect(line(quiet)).toBeNull();
+    },
+  );
+
   it('shows a signature as plain text, never as markup', async () => {
     open([file('x.txt', scan({ status: 'infected', signature: '<img src=x onerror=alert(1)>' }))]);
     const r = await row('x.txt');

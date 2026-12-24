@@ -9,6 +9,7 @@ import {
   Dialog,
   DropZone,
   FileList,
+  FilePicker,
   LiveRegionProvider,
   Menu,
   MenuContent,
@@ -474,5 +475,52 @@ describe('LiveRegion', () => {
     render(<Announcer message="x" />);
     fireEvent.click(screen.getByRole('button', { name: 'Annoncer' }));
     expect(document.querySelector('[aria-live]')).toBeNull();
+  });
+});
+
+describe('FilePicker', () => {
+  const picker = (props: Partial<Parameters<typeof FilePicker>[0]> = {}) => (
+    <FilePicker
+      label="Fichier à importer"
+      choose="Choisir un fichier"
+      none="Aucun fichier choisi"
+      help="Un fichier .mbox."
+      onPick={vi.fn()}
+      {...props}
+    />
+  );
+
+  it('says in the words of the page what the browser would say in its own', async () => {
+    const onPick = vi.fn();
+    const { container } = render(picker({ onPick }));
+    const input = screen.getByLabelText('Fichier à importer');
+    expect(screen.queryByText('Aucun fichier choisi')).not.toBeNull();
+    const help = document.getElementById(input.getAttribute('aria-describedby') ?? '');
+    expect(help?.textContent).toBe('Un fichier .mbox.');
+    const file = new File(['x'], 'archive.mbox');
+    await userEvent.upload(input, file);
+    expect(onPick).toHaveBeenCalledWith(file);
+    expect(screen.queryByText('archive.mbox')).not.toBeNull();
+    expect(screen.queryByText('Aucun fichier choisi')).toBeNull();
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it('opens the file window from its button, and is reached with the keyboard', async () => {
+    render(picker());
+    const input = screen.getByLabelText('Fichier à importer');
+    const opened = vi.fn();
+    input.addEventListener('click', opened);
+    await userEvent.click(screen.getByText('Choisir un fichier'));
+    expect(opened).toHaveBeenCalledOnce();
+    (document.activeElement as HTMLElement).blur();
+    await userEvent.tab();
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('can be disabled or marked invalid', () => {
+    render(picker({ disabled: true, invalid: true }));
+    const input = screen.getByLabelText<HTMLInputElement>('Fichier à importer');
+    expect(input.disabled).toBe(true);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
   });
 });

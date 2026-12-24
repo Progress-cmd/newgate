@@ -136,6 +136,10 @@
     "invalid-batch": "The server could not read these messages. Nothing is lost: those already imported stay in place."
   },
   "common": {
+    "file": {
+      "choose": "Choose a file",
+      "none": "No file chosen"
+    },
     "selection": {
       "toolbar": "Selection actions",
       "count_one": "{{count}} selected",
