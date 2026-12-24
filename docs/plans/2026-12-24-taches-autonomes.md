@@ -57,7 +57,7 @@ Des documents seulement, prêts à valider. Aucun code avant l'accord.
 - [ ] 4.4 Relais d'envoi : comparaison, prix, données confiées, à relire après l'essai du VPS : **décision**
 - [ ] 4.5 Copie des sauvegardes hors du site : où, chiffrement, coût, essai de restauration : **décision**
 - [ ] 4.6 Notifications sur téléphone pour le mail et l'agenda : ce que permet le web, ce qui demande une appli : **décision**
-- [ ] 4.7 Avant le premier utilisateur tiers : un seul état des points bloquants (M1, M3, O7, C2 à C4), avec leur ordre : **décision**
+- [x] 4.7 Avant le premier utilisateur tiers : un seul état des points bloquants, avec leur ordre : [avant-ouverture.md](../securite/avant-ouverture.md), D-112 proposée
 
 ## 5. Le VPS, dès qu'il est commandé
 

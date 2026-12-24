@@ -52,6 +52,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Tâches seules 2.4 et 2.5 : `admin drive usage` lit l'usage réel de la visionneuse ; des envois en cours ne font plus refuser un enregistrement de l'éditeur, et un redémarrage de Collabora ne le bloque plus une minute.
 - Tâches seules 2.6, 2.7 et 2.9 (en partie) : garde de durée sur les essais du mail, essais de libération par l'API, correctifs des dépendances. Aucune alerte de sécurité.
 - Déménagement vers un VPS : procédure écrite (`docs/ops/demenager.md`, à éprouver par une répétition) et D-111 proposée.
+- Points bloquants avant un proche, avant Internet et avant le SaaS réunis dans `docs/securite/avant-ouverture.md`, D-112 proposée.
 - Après la fusion de la PR C (réponse d'absence), la tâche `build` de l'image Stalwart échouait : le contrôle du fait 52 attendait un refus que le rôle `user` ne donne plus. Il retire maintenant les permissions lui-même. À retenir : changer les permissions mail demande `pnpm test:stalwart`, et `build` (workflow `stalwart`), non obligatoire, doit être verte avant la fusion, sinon l'image n'est pas publiée.
 - Cadre des applis : avec beaucoup de dossiers, la barre des applis remontait sur le titre en bas de page. Les textes réservés aux lecteurs d'écran sortaient de la zone qui défile et allongeaient la page. Vu sur les captures ; les parcours contrôlent maintenant la hauteur de chaque page.
 
