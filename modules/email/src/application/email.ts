@@ -58,6 +58,7 @@ import {
   toSummary,
 } from '../domain/views.ts';
 import { type Args, createEmailGateway, refusal, succeeded } from '../infra/email-jmap.ts';
+import { ConflictError, refusedError, settled } from '../infra/conflict.ts';
 import { createByteBudget } from '../infra/budget.ts';
 import { createGate } from '../infra/gate.ts';
 import { createSanitizer, MAX_HTML_BYTES, type SanitizeOptions } from '../infra/sanitize.ts';
@@ -441,10 +442,12 @@ export function createEmailModule(deps: {
   }
 
   async function update(ctx: MailContext, id: string, patch: Args): Promise<void> {
-    const result = await gateway.call(ctx, [['Email/set', { update: { [id]: patch } }, 'u']]);
-    const refused = refusal(succeeded(result('u')), 'notUpdated', id);
-    if (refused?.type === 'notFound') throw new NotFoundError();
-    if (refused !== undefined) throw new StalwartUnavailableError(`refus ${refused.type}`);
+    await settled(async () => {
+      const result = await gateway.call(ctx, [['Email/set', { update: { [id]: patch } }, 'u']]);
+      const refused = refusal(succeeded(result('u')), 'notUpdated', id);
+      if (refused?.type === 'notFound') throw new NotFoundError();
+      if (refused !== undefined) throw refusedError(refused);
+    });
   }
 
   async function destroy(ctx: MailContext, ids: string[]): Promise<Args> {
@@ -539,10 +542,25 @@ export function createEmailModule(deps: {
     thread: ThreadHeaders,
   ): Promise<string> {
     const id = await write(ctx, input, thread);
-    if (refusal(await destroy(ctx, [old.id]), 'notDestroyed', old.id) !== undefined) {
-      // L'ancien a disparu entre-temps (autre onglet, autre client) : pas de doublon.
-      await destroy(ctx, [id]);
-      throw new NotFoundError();
+    try {
+      await settled(async (again) => {
+        // Envoyé ou rangé par un autre client pendant le conflit : ce n'est plus un brouillon à remplacer.
+        if (again) await loadDraft(ctx, old.id);
+        const refused = refusal(await destroy(ctx, [old.id]), 'notDestroyed', old.id);
+        if (refused === undefined) return;
+        throw refused.type === 'forbidden' ? new ConflictError() : new NotFoundError();
+      });
+    } catch (error) {
+      // L'ancien a disparu (autre onglet, autre client) ou reste en place : pas de doublon. Après
+      // une panne, on ne sait pas s'il est encore là : le nouveau est gardé.
+      if (
+        error instanceof NotFoundError ||
+        error instanceof NotDraftError ||
+        error instanceof ConflictError
+      ) {
+        await destroy(ctx, [id]);
+      }
+      throw error;
     }
     return id;
   }
@@ -797,7 +815,7 @@ export function createEmailModule(deps: {
   /** Range dans la boîte de réception ce qui reste d'un dossier disparu. */
   async function rescueFrom(ctx: MailContext, gone: string, inbox: string) {
     const { shared, alone } = await inside(ctx, gone);
-    await detach(ctx, gone, shared);
+    await settled(() => detach(ctx, gone, shared));
     for (const id of alone) await update(ctx, id, { mailboxIds: { [inbox]: true } });
   }
 
@@ -811,9 +829,7 @@ export function createEmailModule(deps: {
     const args = succeeded(result('u'));
     for (const id of ids) {
       const refused = refusal(args, 'notUpdated', id);
-      if (refused !== undefined && refused.type !== 'notFound') {
-        throw new StalwartUnavailableError(`refus ${refused.type}`);
-      }
+      if (refused !== undefined && refused.type !== 'notFound') throw refusedError(refused);
     }
   }
 
@@ -847,18 +863,23 @@ export function createEmailModule(deps: {
       const box = (await readMailboxes(ctx)).find((m) => m.id === mailboxId);
       if (box === undefined) throw new NotFoundError();
       if (box.role !== 'trash' && box.role !== 'junk') throw new MailboxNotEmptiableError();
-      for (;;) {
+      // Un tour arrêté par un conflit est refait, le contenu du dossier relu : un
+      // message ressorti entre-temps n'est pas détruit.
+      const round = async (): Promise<boolean> => {
         const { shared, alone } = await inside(ctx, box.id);
-        if (shared.length + alone.length === 0) return;
+        if (shared.length + alone.length === 0) return false;
         // Rangé aussi ailleurs : il y reste, il ne quitte que ce dossier.
         await detach(ctx, box.id, shared);
-        if (alone.length === 0) continue;
-        const destroyed = (await destroy(ctx, alone)).destroyed as string[] | null | undefined;
+        if (alone.length === 0) return true;
+        const args = await destroy(ctx, alone);
+        if (((args.destroyed as string[] | null | undefined) ?? []).length > 0) return true;
         // Rien ne part : ne pas tourner sans fin.
-        if ((destroyed ?? []).length === 0) {
-          throw new StalwartUnavailableError('dossier non vidé');
+        if (alone.some((id) => refusal(args, 'notDestroyed', id)?.type === 'forbidden')) {
+          throw new ConflictError();
         }
-      }
+        throw new StalwartUnavailableError('dossier non vidé');
+      };
+      while (await settled(round));
     },
 
     async createMailbox(ctx, name, parentId) {
@@ -1035,22 +1056,24 @@ export function createEmailModule(deps: {
     },
 
     async deleteMessage(ctx, id, { permanent = false } = {}) {
-      const email = await load(ctx, id, { light: true });
-      const trash = await mailboxWith(ctx, 'trash');
-      const elsewhere = mailboxesOf(email).some((box) => box !== trash);
-      if (elsewhere && permanent && email.mailboxIds?.[trash] === true) {
-        // Aussi dans un autre dossier (copie IMAP) : il y reste, on ne détruit que ce qui n'est qu'ici.
-        await update(ctx, email.id, { [`mailboxIds/${trash}`]: null });
-        return;
-      }
-      if (elsewhere) {
-        await update(ctx, email.id, { mailboxIds: { [trash]: true } });
-        return;
-      }
-      // Demande répétée : le message est déjà là où on le voulait.
-      if (!permanent) return;
-      const refused = refusal(await destroy(ctx, [email.id]), 'notDestroyed', email.id);
-      if (refused !== undefined) throw new NotFoundError();
+      // Relu à chaque essai : un message ressorti de la corbeille entre-temps n'est pas détruit.
+      const filed = await settled(async () => {
+        const email = await load(ctx, id, { light: true });
+        const trash = await mailboxWith(ctx, 'trash');
+        const elsewhere = mailboxesOf(email).some((box) => box !== trash);
+        if (elsewhere && permanent && email.mailboxIds?.[trash] === true) {
+          // Aussi dans un autre dossier (copie IMAP) : il y reste, on ne détruit que ce qui n'est qu'ici.
+          return { [`mailboxIds/${trash}`]: null };
+        }
+        if (elsewhere) return { mailboxIds: { [trash]: true } };
+        // Demande répétée : le message est déjà là où on le voulait.
+        if (!permanent) return undefined;
+        const refused = refusal(await destroy(ctx, [email.id]), 'notDestroyed', email.id);
+        if (refused?.type === 'notFound') throw new NotFoundError();
+        if (refused !== undefined) throw refusedError(refused);
+        return undefined;
+      });
+      if (filed !== undefined) await update(ctx, id, filed);
     },
 
     async listIdentities(ctx) {
