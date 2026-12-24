@@ -1,4 +1,4 @@
-// Compresser, protéger et extraire dans Fichiers (D-113, D-114) : des travaux en arrière-plan, dans la mémoire de
+// Compresser, protéger et extraire dans Fichiers (D-113 à D-115) : des travaux en arrière-plan, dans la mémoire de
 // `core`. Rien n'apparaît avant la fin, et tout apparaît d'un coup. Un arrêt de `core` les abandonne : l'espace
 // réservé et les contenus déjà écrits sont rendus par l'expiration de leurs sessions (`insertJobUploads`).
 import { newId, parseTenantId, type TenantDb, type TenantId } from '@newgate/platform';
@@ -10,6 +10,7 @@ import {
   FileTooLargeError,
   NotFoundError,
   NothingLeftError,
+  NotProtectableError,
   QuotaExceededError,
   ScanBlockedError,
   TooManyJobsError,
@@ -17,8 +18,20 @@ import {
 } from '../domain/errors.ts';
 import { planExtraction, type SkipReason, UnsafeArchiveError } from '../domain/extraction.ts';
 import { InvalidNameError, normalizeName, withCopySuffix } from '../domain/names.ts';
+import { extensionOf } from '../domain/office.ts';
+import {
+  MAX_DOCUMENT_PASSWORD_BYTES,
+  MAX_PROTECTABLE_BYTES,
+  protectableKind,
+} from '../domain/protection.ts';
 import { MAX_DEPTH } from '../domain/tree.ts';
 import { currentContents, subtrees } from '../infra/archives.ts';
+import {
+  type CipherFailure,
+  type CipherOrder,
+  DocumentCipherError,
+  runCipher,
+} from '../infra/document-cipher.ts';
 import * as repo from '../infra/repository.ts';
 import type { NodeRow } from '../infra/repository.ts';
 import { blobKey, BlobNotFoundError } from '../infra/s3/blob-storage.ts';
@@ -79,21 +92,22 @@ export type ArchiveJobError =
   | 'file-infected'
   | 'file-unscannable'
   | 'changed'
+  | CipherFailure
   | 'timeout'
   | 'failed';
 
 export interface ArchiveJob {
   jobId: string;
-  kind: 'compress' | 'extract';
+  kind: 'compress' | 'extract' | CipherOrder['action'];
   state: ArchiveJobState;
-  /** Archive à extraire ; nul pour une compression. */
+  /** Archive à extraire, ou document dont le mot de passe change ; nul pour une compression. */
   sourceId: string | null;
   sourceName: string | null;
-  /** Nom de l'archive ou du dossier créé ; définitif une fois le travail fini. */
+  /** Nom de l'archive, du dossier ou du document créé ; définitif une fois le travail fini. */
   name: string;
   /** Dossier où le résultat apparaît. */
   parentId: string;
-  /** Archive ou dossier créé ; nul tant que le travail n'est pas fini. */
+  /** Archive, dossier ou document créé ; nul tant que le travail n'est pas fini. */
   resultId: string | null;
   doneBytes: number;
   totalBytes: number;
@@ -131,6 +145,24 @@ export interface ArchiveJobsApi {
       trashOriginals?: boolean;
     },
   ): Promise<ArchiveJob>;
+  /**
+   * Crée à côté de ce PDF ou document Office une copie qui demande `password` à l'ouverture (D-115), nommée `name`,
+   * de même extension. 404 et refus de l'antivirus comme pour une archive ; `NotProtectableError` pour un autre format,
+   * `FileTooLargeError` au-delà de `MAX_PROTECTABLE_BYTES`. `trashOriginal` met ensuite l'original à la corbeille.
+   */
+  startProtection(
+    tenantId: TenantId,
+    actor: DriveActor,
+    nodeId: string,
+    input: { password: string; name: string; trashOriginal?: boolean },
+  ): Promise<ArchiveJob>;
+  /** L'inverse : une copie sans mot de passe, analysée comme tout envoi. Mêmes refus. */
+  startUnprotection(
+    tenantId: TenantId,
+    actor: DriveActor,
+    nodeId: string,
+    input: { password: string; name: string },
+  ): Promise<ArchiveJob>;
   /** Travaux de l'acteur, du plus récent au plus ancien. */
   listArchiveJobs(tenantId: TenantId, actor: DriveActor): ArchiveJob[];
   /**
@@ -156,12 +188,27 @@ const compressionSchema = z
   })
   .strict();
 
+/** Un PDF ignorerait la suite sans le dire. */
+export const fitsDocument = (password: string) =>
+  Buffer.byteLength(password) <= MAX_DOCUMENT_PASSWORD_BYTES;
+const protectionSchema = z
+  .object({
+    password: z.string().min(MIN_PASSWORD_LENGTH).refine(fitsDocument),
+    name: z.string(),
+    trashOriginal: z.boolean().optional(),
+  })
+  .strict();
+const unprotectionSchema = z
+  .object({ password: z.string().min(1).max(MAX_PASSWORD_LENGTH), name: z.string() })
+  .strict();
+
 class JobTimeoutError extends Error {}
 
 function errorOf(error: unknown): ArchiveJobError {
   if (error instanceof JobTimeoutError) return 'timeout';
   if (error instanceof ZipReadError)
     return error.reason === 'broken' ? 'broken-archive' : error.reason;
+  if (error instanceof DocumentCipherError) return error.reason;
   if (error instanceof UnsafeArchiveError) return 'unsafe-archive';
   if (error instanceof ArchiveTooLargeError) return 'archive-too-large';
   if (error instanceof FileTooLargeError) return 'file-too-large';
@@ -239,7 +286,12 @@ export function createArchiveJobs(
     const running = jobs.filter((r) => r.job.state === 'running');
     if (closed || running.length >= MAX_RUNNING) return;
     const busy = new Set(running.map((r) => r.owner));
-    const chosen = jobs.find((r) => r.job.state === 'queued' && !busy.has(r.owner));
+    // Un document est traité en mémoire, d'un seul tenant : un seul à la fois sur l'instance.
+    const inMemory = (r: Running) => r.job.kind === 'protect' || r.job.kind === 'unprotect';
+    const full = running.some(inMemory);
+    const chosen = jobs.find(
+      (r) => r.job.state === 'queued' && !busy.has(r.owner) && !(full && inMemory(r)),
+    );
     if (chosen === undefined) return;
     chosen.job.state = 'running';
     const done = execute(chosen).finally(() => {
@@ -322,14 +374,20 @@ export function createArchiveJobs(
     return { parent, depth: chain.length };
   }
 
-  /** L'archive, si l'acteur peut la lire, l'extraire (antivirus) et écrire à côté. */
-  async function extractable(tx: TenantDb, id: TenantId, actor: DriveActor, nodeId: string) {
+  /** Le fichier, si l'acteur peut le lire, en faire cet usage (antivirus) et écrire à côté. */
+  async function usable(
+    tx: TenantDb,
+    id: TenantId,
+    actor: DriveActor,
+    nodeId: string,
+    use: 'compress' | 'extract',
+  ) {
     const node = head(await authorize(tx, id, actor, nodeId, 'viewer'));
     if (node.kind !== 'file' || node.parentId === null) throw new NotFoundError();
     const { depth } = await target(tx, id, actor, node.parentId);
     const blobId = await tickets.currentBlob(tx, nodeId);
     if (blobId === null) throw new NotFoundError();
-    await requireScanAccess(tx, { blobId, fileOwnerId: node.ownerId }, actor.userId, 'extract');
+    await requireScanAccess(tx, { blobId, fileOwnerId: node.ownerId }, actor.userId, use);
     return { node, parentId: node.parentId, depth, blobId, sizeBytes: node.sizeBytes };
   }
 
@@ -439,7 +497,7 @@ export function createArchiveJobs(
   ): Promise<void> {
     const { signal } = stop;
     await requireActive(id, actor);
-    const source = await db.withTenant(id, (tx) => extractable(tx, id, actor, nodeId));
+    const source = await db.withTenant(id, (tx) => usable(tx, id, actor, nodeId, 'extract'));
     const { maxFile } = await limits(id);
     const key = blobKey(id, source.blobId);
     const zip = await openZip(
@@ -485,7 +543,7 @@ export function createArchiveJobs(
         await requireActive(id, actor);
         await mutate(id, [source.parentId], async (tx) => {
           // Tout est revérifié sous le verrou : droits, corbeille, antivirus.
-          await extractable(tx, id, actor, nodeId);
+          await usable(tx, id, actor, nodeId, 'extract');
           const { parent, depth } = await target(tx, id, actor, source.parentId);
           // Le dossier a pu être déplacé plus bas depuis le début.
           if (depth + 1 + height > MAX_DEPTH) throw new DepthLimitError();
@@ -654,6 +712,133 @@ export function createArchiveJobs(
     job.originalsTrashed = trashed === selected.length;
   }
 
+  // --- Mot de passe d'un document ---
+
+  type Action = CipherOrder['action'];
+  /** Une protection part d'un contenu sain ; le retrait, d'un contenu que l'antivirus n'a pas pu lire. */
+  const scanUse = (action: Action) => (action === 'protect' ? 'compress' : 'extract');
+
+  /** Le document, s'il porte un mot de passe à lui et tient en mémoire. */
+  async function cipherable(
+    tx: TenantDb,
+    id: TenantId,
+    actor: DriveActor,
+    nodeId: string,
+    action: Action,
+  ) {
+    const source = await usable(tx, id, actor, nodeId, scanUse(action));
+    const kind = protectableKind(source.node.name);
+    if (kind === null) throw new NotProtectableError();
+    if (source.sizeBytes > MAX_PROTECTABLE_BYTES)
+      throw new FileTooLargeError(MAX_PROTECTABLE_BYTES);
+    return { ...source, kind };
+  }
+
+  async function changePassword(
+    { job, stop }: Running,
+    id: TenantId,
+    actor: DriveActor,
+    nodeId: string,
+    {
+      action,
+      password,
+      trashOriginal,
+    }: Pick<CipherOrder, 'action' | 'password'> & {
+      trashOriginal: boolean;
+    },
+  ): Promise<void> {
+    const { signal } = stop;
+    await requireActive(id, actor);
+    const source = await db.withTenant(id, (tx) => cipherable(tx, id, actor, nodeId, action));
+    const { maxFile } = await limits(id);
+    job.totalBytes = source.sizeBytes;
+    const { body } = await storage.get(blobKey(id, source.blobId));
+    const original = new Uint8Array(await new Response(counted(job, body)).arrayBuffer());
+    const bytes = await runCipher(
+      { action, kind: source.kind, bytes: original, password },
+      { signal },
+    );
+    if (bytes.length > maxFile) throw new FileTooLargeError(maxFile);
+
+    const { name, key: nameKey } = normalizeName(job.name);
+    const blobId = newId();
+    const reserved = [{ blobId, name, nameKey, sizeBytes: bytes.length }];
+    await reserving(id, actor, source.parentId, reserved, async (writing) => {
+      signal.throwIfAborted();
+      writing(blobId);
+      const { sha256 } = await storage.put(
+        blobKey(id, blobId),
+        new Blob([new Uint8Array(bytes)]).stream(),
+        bytes.length,
+      );
+      signal.throwIfAborted();
+      await requireActive(id, actor);
+      await mutate(id, [source.parentId], async (tx) => {
+        // Tout est revérifié sous le verrou : droits, corbeille, antivirus. Le contenu, lui, a pu changer : la copie
+        // reste celle de ce qui a été lu.
+        await usable(tx, id, actor, nodeId, scanUse(action));
+        const { parent } = await target(tx, id, actor, source.parentId);
+        const content = { blobId, sizeBytes: bytes.length, sha256: sha256.toString('hex') };
+        await commit(tx, id, actor, [content], action === 'protect' ? 'protected' : 'upload');
+        const free = await untakenName(tx, parent, name, 'file');
+        const file = await repo.insertFile(tx, id, {
+          nodeId: newId(),
+          parent,
+          name: free.name,
+          nameKey: free.key,
+          blobId,
+          sizeBytes: bytes.length,
+          authorId: actor.userId,
+        });
+        job.name = file.name;
+        job.resultId = file.nodeId;
+      });
+    });
+
+    if (!trashOriginal || signal.aborted) return;
+    try {
+      await trash(id, actor, nodeId, async (tx) => {
+        if ((await tickets.currentBlob(tx, nodeId)) !== source.blobId) {
+          throw new ContentChangedError();
+        }
+      });
+      job.originalsTrashed = true;
+    } catch (error) {
+      if (errorOf(error) === 'failed') deps.onJobError?.(error);
+    }
+  }
+
+  async function startCipher(
+    tenantId: TenantId,
+    actor: DriveActor,
+    nodeId: string,
+    action: Action,
+    input: { password: string; name: string; trashOriginal?: boolean | undefined },
+  ): Promise<ArchiveJob> {
+    const id = parseTenantId(tenantId);
+    const a = parseActor(actor);
+    const { name } = normalizeName(input.name);
+    const { node, parentId } = await db.withTenant(id, (tx) =>
+      cipherable(tx, id, a, nodeId, action),
+    );
+    // Une autre extension mentirait sur le format.
+    if (extensionOf(name) !== extensionOf(node.name)) throw new InvalidNameError('character');
+    const trashOriginal = input.trashOriginal === true;
+    const { password } = input;
+    return enqueue(
+      ownerKey(id, a),
+      {
+        kind: action,
+        sourceId: nodeId,
+        sourceName: node.name,
+        name,
+        parentId,
+        originalsTrashed: trashOriginal ? false : null,
+      },
+      (r) => changePassword(r, id, a, nodeId, { action, password, trashOriginal }),
+    );
+  }
+
   const ownerKey = (id: TenantId, actor: DriveActor) => `${id}:${actor.userId}`;
 
   return {
@@ -661,7 +846,9 @@ export function createArchiveJobs(
       const id = parseTenantId(tenantId);
       const a = parseActor(actor);
       const { password } = extractionSchema.parse(opts);
-      const { node, parentId } = await db.withTenant(id, (tx) => extractable(tx, id, a, nodeId));
+      const { node, parentId } = await db.withTenant(id, (tx) =>
+        usable(tx, id, a, nodeId, 'extract'),
+      );
       return enqueue(
         ownerKey(id, a),
         {
@@ -698,6 +885,14 @@ export function createArchiveJobs(
         },
         (r) => compress(r, id, a, input),
       );
+    },
+
+    async startProtection(tenantId, actor, nodeId, input) {
+      return startCipher(tenantId, actor, nodeId, 'protect', protectionSchema.parse(input));
+    },
+
+    async startUnprotection(tenantId, actor, nodeId, input) {
+      return startCipher(tenantId, actor, nodeId, 'unprotect', unprotectionSchema.parse(input));
     },
 
     listArchiveJobs(tenantId, actor) {

@@ -14,7 +14,11 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { DOWNLOAD_SECURITY_HEADERS, type DriveActor } from '../application/access.ts';
-import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '../application/archive-jobs.ts';
+import {
+  fitsDocument,
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+} from '../application/archive-jobs.ts';
 import { ARCHIVE_MAX_ENTRIES } from '../application/archives.ts';
 import { type DriveApi, MAX_CURSOR_LENGTH } from '../application/drive.ts';
 import type { OfficeApi } from '../application/office.ts';
@@ -106,10 +110,10 @@ const archiveLink = z.object({
   ),
   skippedCount: z.number().int(),
 });
-/** Compression ou extraction en arrière-plan (D-113). Le mot de passe n'y figure jamais. */
+/** Compression, extraction ou mot de passe d'un document, en arrière-plan (D-113, D-115). Le mot de passe n'y figure jamais. */
 const archiveJob = z.object({
   jobId: z.uuid(),
-  kind: z.enum(['compress', 'extract']),
+  kind: z.enum(['compress', 'extract', 'protect', 'unprotect']),
   state: z.enum(['queued', 'running', 'done', 'failed', 'cancelled']),
   sourceId: z.uuid().nullable(),
   sourceName: z.string().nullable(),
@@ -153,6 +157,10 @@ const archiveJob = z.object({
       'file-infected',
       'file-unscannable',
       'changed',
+      'broken-document',
+      'signed-document',
+      'already-protected',
+      'not-protected',
       'timeout',
       'failed',
     ])
@@ -179,7 +187,7 @@ export interface DriveLimits {
   viewsPerMinute: number;
   /** Demandes d'archive ZIP par utilisateur et par minute : chacune parcourt tout ce qu'elle contiendra. */
   archivesPerMinute: number;
-  /** Extractions et compressions lancées, ensemble, par utilisateur et par minute (D-113). */
+  /** Extractions, compressions et mots de passe de documents lancés, ensemble, par utilisateur et par minute (D-113). */
   archiveJobsPerMinute: number;
   /** Lectures de l'avancement de ces travaux, par utilisateur et par minute : l'interface le suit. */
   jobListsPerMinute: number;
@@ -936,6 +944,63 @@ export function registerDriveRoutes(
     },
   );
 
+  api.post(
+    '/drive/protections',
+    {
+      preHandler: archiveJobs,
+      schema: {
+        tags,
+        operationId: 'startDriveProtection',
+        summary:
+          'Créer une copie d’un PDF ou d’un document Office qui demande un mot de passe à l’ouverture, en arrière-plan',
+        body: z
+          .object({
+            nodeId: z.uuid(),
+            /** Nom de la copie, de même extension. */
+            name: z.string(),
+            /** 127 octets au plus : un PDF ignorerait la suite. */
+            password: z.string().min(MIN_PASSWORD_LENGTH).refine(fitsDocument),
+            trashOriginal: z.boolean().optional(),
+          })
+          .strict(),
+        response: { 202: archiveJob },
+      },
+    },
+    async (request, reply) => {
+      const { t, a } = await who(request);
+      const { nodeId, ...input } = request.body;
+      const job = await run(() => drive.startProtection(t, a, nodeId, present(input)));
+      return reply.code(202).send(job);
+    },
+  );
+
+  api.post(
+    '/drive/unprotections',
+    {
+      preHandler: archiveJobs,
+      schema: {
+        tags,
+        operationId: 'startDriveUnprotection',
+        summary:
+          'Créer une copie sans mot de passe d’un PDF ou d’un document Office protégé, en arrière-plan',
+        body: z
+          .object({
+            nodeId: z.uuid(),
+            name: z.string(),
+            password: z.string().min(1).max(MAX_PASSWORD_LENGTH),
+          })
+          .strict(),
+        response: { 202: archiveJob },
+      },
+    },
+    async (request, reply) => {
+      const { t, a } = await who(request);
+      const { nodeId, ...input } = request.body;
+      const job = await run(() => drive.startUnprotection(t, a, nodeId, input));
+      return reply.code(202).send(job);
+    },
+  );
+
   api.get(
     '/drive/archive-jobs',
     {
@@ -943,7 +1008,8 @@ export function registerDriveRoutes(
       schema: {
         tags,
         operationId: 'listDriveArchiveJobs',
-        summary: 'Extractions et compressions de l’utilisateur, en cours ou finies depuis peu',
+        summary:
+          'Travaux de l’utilisateur (compression, extraction, mot de passe), en cours ou finis depuis peu',
         response: { 200: z.object({ items: z.array(archiveJob) }) },
       },
     },
@@ -959,7 +1025,7 @@ export function registerDriveRoutes(
       schema: {
         tags,
         operationId: 'cancelDriveArchiveJob',
-        summary: 'Annuler une extraction ou une compression ; répond où elle en est, finie ou non',
+        summary: 'Annuler un de ces travaux ; répond où il en est, fini ou non',
         params: z.object({ jobId: z.uuid() }),
         response: { 200: archiveJob },
       },
@@ -978,8 +1044,7 @@ export function registerDriveRoutes(
       schema: {
         tags,
         operationId: 'dismissDriveArchiveJob',
-        summary:
-          'Retirer de la liste une extraction ou une compression finie ; en cours, l’annuler',
+        summary: 'Retirer de la liste un travail fini ; en cours, l’annuler',
         params: z.object({ jobId: z.uuid() }),
         response: { 204: z.null() },
       },

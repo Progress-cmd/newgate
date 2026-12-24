@@ -11,6 +11,7 @@ import {
   NameTakenError,
   NotEditableError,
   NotFoundError,
+  NotProtectableError,
   NotReleasableError,
   PreviewUnavailableError,
   QuotaExceededError,
@@ -59,6 +60,9 @@ export function toProblem(error: unknown): unknown {
   }
   if (error instanceof NotEditableError) {
     return problem(422, 'not-editable', 'Fichier non modifiable dans l’éditeur');
+  }
+  if (error instanceof NotProtectableError) {
+    return problem(422, 'not-protectable', 'Format sans mot de passe');
   }
   if (error instanceof ScanBlockedError) {
     switch (error.refusal) {

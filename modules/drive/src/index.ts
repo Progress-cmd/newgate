@@ -82,6 +82,7 @@ export {
   NameTakenError,
   NotEditableError,
   NotFoundError,
+  NotProtectableError,
   NotReleasableError,
   PreviewUnavailableError,
   QuotaExceededError,

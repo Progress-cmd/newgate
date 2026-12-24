@@ -38,7 +38,10 @@ function hasEncryptEntry(bytes: Buffer): boolean {
 }
 
 /** Reconnaît au passage, morceau par morceau, un PDF ou un document Office protégé par mot de passe. */
-export function createLockFinder(): { push(chunk: Uint8Array): void; locked(): boolean } {
+export function createLockFinder(): {
+  push: (chunk: Uint8Array) => void;
+  locked: () => boolean;
+} {
   let head: Buffer = Buffer.alloc(0);
   let tail: Buffer = Buffer.alloc(0);
   let pdf = false;
