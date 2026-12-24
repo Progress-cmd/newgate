@@ -238,6 +238,11 @@ describe('dossiers de l’utilisateur', () => {
     });
     await racing.deleteMailbox(owner, id);
     expect((await email.getMessage(owner, message)).mailboxId).toBe((await box(owner, 'inbox')).id);
+    // Rangé aussi ailleurs : il y reste, sans revenir dans la boîte de réception.
+    const other = (await box(owner, 'archive')).id;
+    await email.updateMessage(owner, message, { mailboxIds: [id, other] });
+    await racing.deleteMailbox(owner, id);
+    expect((await email.getMessage(owner, message)).mailboxIds).toEqual([other]);
   });
 
   it('creates one folder out of two simultaneous requests, and says so to the other', async () => {
@@ -487,6 +492,87 @@ describe('liste', () => {
     await expect(email.updateMessage(reader, id, { mailboxId: 'zz' })).rejects.toBeInstanceOf(
       NotFoundError,
     );
+  });
+
+  describe('un message dans plusieurs dossiers (D-106)', () => {
+    /** Message rangé dans la boîte de réception et dans deux dossiers, comme après un import. */
+    async function filed(name: string) {
+      const reader = context(name);
+      const ids = {
+        inbox: (await box(reader, 'inbox')).id,
+        archive: (await box(reader, 'archive')).id,
+        junk: (await box(reader, 'junk')).id,
+        trash: (await box(reader, 'trash')).id,
+        work: (await email.createMailbox(reader, 'Travail')).id,
+        bills: (await email.createMailbox(reader, 'Factures')).id,
+      };
+      const id = await append(reader, 'inbox', rawMessage(['Subject: s', 'From: x@autre.test']));
+      const put = (...boxes: string[]) =>
+        jmap(reader, 'Email/set', {
+          update: { [id]: { mailboxIds: Object.fromEntries(boxes.map((b) => [b, true])) } },
+        });
+      await put(ids.inbox, ids.work, ids.bills);
+      const where = async () => (await email.getMessage(reader, id)).mailboxIds.toSorted();
+      return { reader, id, ids, put, where };
+    }
+
+    it('lists every folder of a message', async () => {
+      const { reader, id, ids, where } = await filed('Classée');
+      const all = [ids.inbox, ids.work, ids.bills].toSorted();
+      expect(await where()).toEqual(all);
+      const { items } = await email.listMessages(reader, { mailboxId: ids.work });
+      expect(items).toMatchObject([{ id, mailboxId: ids.work }]);
+      expect(items[0]?.mailboxIds.toSorted()).toEqual(all);
+    });
+
+    it('moves it out of one folder only, and puts it back exactly', async () => {
+      const { reader, id, ids, where } = await filed('Déplacée');
+      await email.updateMessage(reader, id, { mailboxId: ids.archive, from: ids.inbox });
+      expect(await where()).toEqual([ids.archive, ids.work, ids.bills].toSorted());
+      // Déjà parti de là, sur un autre appareil : rien d'autre ne bouge.
+      await email.updateMessage(reader, id, { mailboxId: ids.archive, from: ids.inbox });
+      expect(await where()).toEqual([ids.archive, ids.work, ids.bills].toSorted());
+      await email.updateMessage(reader, id, { mailboxIds: [ids.inbox, ids.work, ids.bills] });
+      expect(await where()).toEqual([ids.inbox, ids.work, ids.bills].toSorted());
+    });
+
+    it('takes the whole message to the trash or junk, and out of them', async () => {
+      const { reader, id, ids, put, where } = await filed('Jetée');
+      await email.updateMessage(reader, id, { mailboxId: ids.trash, from: ids.work });
+      expect(await where()).toEqual([ids.trash]);
+      await put(ids.inbox, ids.work);
+      await email.updateMessage(reader, id, { mailboxId: ids.junk, from: ids.inbox });
+      expect(await where()).toEqual([ids.junk]);
+      // Rangé d'ici pendant qu'un autre appareil le jetait : il ne reste pas aussi à la corbeille.
+      await put(ids.trash);
+      await email.updateMessage(reader, id, { mailboxId: ids.archive, from: ids.inbox });
+      expect(await where()).toEqual([ids.archive]);
+    });
+
+    it('refuses an unknown folder, and never leaves a message without one', async () => {
+      const { reader, id, ids, where } = await filed('Refusée');
+      const before = await where();
+      for (const changes of [
+        { mailboxIds: [ids.work, 'zz'] },
+        { mailboxIds: [] },
+        { mailboxId: 'zz', from: ids.inbox },
+      ]) {
+        await expect(email.updateMessage(reader, id, changes)).rejects.toBeInstanceOf(
+          NotFoundError,
+        );
+      }
+      expect(await where()).toEqual(before);
+    });
+
+    it('empties the trash without destroying what is also filed elsewhere', async () => {
+      const { reader, id, ids, put, where } = await filed('Vidée');
+      await put(ids.trash, ids.work);
+      const gone = await append(reader, 'trash', rawMessage(['Subject: t', 'From: x@autre.test']));
+      await email.emptyMailbox(reader, ids.trash);
+      expect(await list(reader, 'trash')).toEqual([]);
+      expect(await where()).toEqual([ids.work]);
+      await expect(email.getMessage(reader, gone)).rejects.toBeInstanceOf(NotFoundError);
+    });
   });
 
   it('deletes towards the trash, then for good; empties the trash and junk only', async () => {
