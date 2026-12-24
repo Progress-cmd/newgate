@@ -27,7 +27,7 @@ import { type MailView, SEARCH } from './place.ts';
 import { filed, shownIn } from './filing.ts';
 import { mailboxName, useMarkShown, useMessage, useRefreshCounts } from './queries.ts';
 import { Loading } from './screen.tsx';
-import type { Group } from './use-mail-actions.ts';
+import type { Group } from './groups.ts';
 import { useKeyHint } from './use-mail-keys.ts';
 
 /** Nom et adresse : l'adresse est toujours montrée, un nom se choisit librement. */
@@ -99,11 +99,11 @@ function Headers({
 /** Corps : HTML assaini dans une iframe isolée (D-77), sinon le texte, affiché comme du texte. */
 function Body({
   message,
-  short,
+  from,
   onError,
 }: {
   message: MailMessage;
-  short: boolean;
+  from: string | undefined;
   onError: (error: unknown) => void;
 }) {
   const { t } = useTranslation();
@@ -149,14 +149,18 @@ function Body({
       ) : (
         <iframe
           ref={frame}
-          title={t('mail.message.content')}
+          title={
+            from === undefined
+              ? t('mail.message.content')
+              : t('mail.conversation.content', { name: from })
+          }
           src={withImages ?? plain}
           // Ni script ni origine : les liens s'ouvrent dans un onglet normal.
           sandbox="allow-popups allow-popups-to-escape-sandbox"
           referrerPolicy="no-referrer"
           className={cx(
             'w-full rounded-md border border-border bg-white',
-            short ? 'h-[50vh]' : 'h-[70vh]',
+            from === undefined ? 'h-[70vh]' : 'h-[50vh]',
           )}
         />
       )}
@@ -193,15 +197,15 @@ export function MessageContent({
   message,
   boxes,
   searched,
-  short = false,
+  from,
   onError,
 }: {
   message: MailMessage;
   boxes: readonly Mailbox[];
   /** Vu dans une recherche : son dossier est dit. */
   searched: boolean;
-  /** Parmi d'autres messages : un cadre moins haut. */
-  short?: boolean;
+  /** Parmi d'autres messages : son auteur, pour nommer un cadre moins haut. */
+  from?: string;
   onError: (error: unknown) => void;
 }) {
   const { t } = useTranslation();
@@ -216,7 +220,7 @@ export function MessageContent({
       )}
       <Headers message={message} boxes={boxes} searched={searched} />
       <Attachments message={message} onError={onError} />
-      <Body message={message} short={short} onError={onError} />
+      <Body message={message} from={from} onError={onError} />
     </>
   );
 }

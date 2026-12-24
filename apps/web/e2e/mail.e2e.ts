@@ -11,7 +11,7 @@ const CORPUS = join(import.meta.dirname, '../../../tools/compat/mail/xss');
 /** CA de dev, exportée par `pnpm dev:infra`, et nom porté par le certificat de Stalwart. */
 const CA_FILE = join(import.meta.dirname, '../../../infra/compose/.local/caddy-root.crt');
 const MAIL_HOST = 'dav.newgate.localhost';
-const FRAME = 'iframe[title="Contenu du message"]';
+const FRAME = 'iframe[title^="Contenu du message"]';
 
 /** Crée un mot de passe d'application « Mail » par la page Synchronisation. */
 async function createMailPassword(page: Page, label: string): Promise<string> {
@@ -511,7 +511,7 @@ test('alice reads an exchange, files it as a whole, and can go back to one row p
   const lines = pane(page).getByRole('list', { name: 'Messages de la conversation' });
   await expect(lines.locator('[data-message]')).toHaveCount(3);
   await expect(page.locator(FRAME)).toHaveCount(3);
-  await expect(page.frameLocator(FRAME).last().getByText('Réponse n° 3')).toBeVisible();
+  await expect(page.locator(FRAME).last().contentFrame().getByText('Réponse n° 3')).toBeVisible();
   // Chacun garde son avertissement.
   await expect(lines.getByRole('alert')).toHaveCount(3);
   await lines

@@ -267,7 +267,11 @@ describe('lecture d’un échange', () => {
     const seen: string[] = [];
     let before: string | null | undefined;
     do {
-      const page = await email.getConversation(ctx, ids.at(-1) ?? '', before ?? undefined);
+      const page = await email.getConversation(
+        ctx,
+        ids.at(-1) ?? '',
+        before == null ? {} : { before },
+      );
       expect(page.items.length).toBeLessThanOrEqual(100);
       seen.unshift(...page.items.map((m) => m.id));
       before = page.older;
@@ -288,9 +292,39 @@ describe('lecture d’un échange', () => {
     const oldestFirst = ids.toReversed();
     const { items, older } = await email.getConversation(ctx, ids[0] ?? '');
     expect(items.map((m) => m.id)).toEqual(oldestFirst.slice(50));
-    const rest = await email.getConversation(ctx, ids[0] ?? '', older ?? '');
+    const rest = await email.getConversation(ctx, ids[0] ?? '', { before: older ?? '' });
     expect(rest.items.map((m) => m.id)).toEqual(oldestFirst.slice(0, 50));
   });
+
+  it('shows every message an action of the folder would take, and always the one asked for', async () => {
+    const ctx = reader('Complet');
+    const [inbox, archive, trash] = await Promise.all(
+      ['inbox', 'archive', 'trash'].map((role) => boxId(ctx, role)),
+    );
+    const thread = subject('complet');
+    // Un vieux message reçu, 120 archivés ensuite, et un brouillon rangé dans la boîte de réception.
+    const ids = await post(ctx, [
+      { n: 0, thread, boxes: [inbox ?? ''] },
+      ...Array.from({ length: 120 }, (_, i) => ({ n: i + 1, thread, boxes: [archive ?? ''] })),
+      { n: 121, thread, boxes: [inbox ?? ''], keywords: { $draft: true, $seen: true } },
+    ]);
+    const [row] = (await email.listMessages(ctx, { mailboxId: inbox ?? '', grouped: true })).items;
+    const asked = { mailboxId: inbox ?? '' };
+    const read = await email.getConversation(ctx, ids[0] ?? '', asked);
+    const shown = read.items.map((m) => m.id);
+    expect([shown[0], shown.at(-1)]).toEqual([ids[0], ids.at(-1)]);
+    expect(row?.conversation?.members.map((m) => m.id)).toEqual([ids.at(-1)]);
+    expect(read.older).not.toBeNull();
+
+    // Presque tout à la corbeille : la page n'est jamais vide.
+    const other = subject('jeté');
+    const [kept] = await post(ctx, [
+      { n: 0, thread: other, boxes: [inbox ?? ''] },
+      ...Array.from({ length: 520 }, (_, i) => ({ n: i + 1, thread: other, boxes: [trash ?? ''] })),
+    ]);
+    const few = await email.getConversation(ctx, kept ?? '', asked);
+    expect(few.items.map((m) => m.id)).toEqual([kept]);
+  }, 60_000);
 
   it('reads nothing of someone else, nor an unknown message', async () => {
     const [ctx, other] = [reader('Une'), reader('Autre')];

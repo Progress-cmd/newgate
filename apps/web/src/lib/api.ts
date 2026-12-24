@@ -657,8 +657,14 @@ export interface ApiClient {
     grouped?: true;
     cursor?: string;
   }) => Promise<MessagePage>;
-  /** Échange d'un message, envois compris : les 100 derniers, ou ceux d'avant `before`. */
-  getConversation: (messageId: string, before?: string) => Promise<ConversationPage>;
+  /**
+   * Échange d'un message, envois compris : les 100 derniers et lui, ou ceux d'avant `before`. `mailboxId` : dossier
+   * regardé, dont tous les messages de l'échange sont rendus.
+   */
+  getConversation: (
+    messageId: string,
+    options?: { mailboxId?: string; before?: string },
+  ) => Promise<ConversationPage>;
   getMessage: (messageId: string) => Promise<MailMessage>;
   updateMessage: (
     messageId: string,
@@ -1025,11 +1031,15 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       if (cursor !== undefined) params.set('cursor', cursor);
       return get(`/email/messages?${params.toString()}`, messagePageSchema);
     },
-    getConversation: (messageId, before) =>
-      get(
-        `/email/messages/${id(messageId)}/conversation${before === undefined ? '' : `?before=${id(before)}`}`,
+    getConversation: (messageId, { mailboxId, before } = {}) => {
+      const params = new URLSearchParams();
+      if (mailboxId !== undefined) params.set('mailbox', mailboxId);
+      if (before !== undefined) params.set('before', before);
+      return get(
+        `/email/messages/${id(messageId)}/conversation?${params.toString()}`,
         conversationPageSchema,
-      ),
+      );
+    },
     getMessage: (messageId) => get(`/email/messages/${id(messageId)}`, messageSchema),
     updateMessage: (messageId, changes) =>
       call(

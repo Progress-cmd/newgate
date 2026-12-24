@@ -907,7 +907,8 @@
       "messages_one": "{{count}} message",
       "messages_other": "{{count}} messages",
       "view": "Affichage de la liste",
-      "grouped": "Regrouper les conversations"
+      "grouped": "Regrouper les conversations",
+      "followed": "Suivi"
     },
     "message": {
       "back": "Retour à « {{name}} »",
@@ -1261,7 +1262,8 @@
       "actions": "Actions sur la conversation",
       "older": "Afficher les messages plus anciens",
       "unverified": "Expéditeur non vérifié",
-      "messageActions": "Répondre à ce message ou le transférer"
+      "messageActions": "Répondre au message de {{name}} ou le transférer",
+      "content": "Contenu du message de {{name}}"
     }
   }
 }

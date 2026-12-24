@@ -5,10 +5,26 @@ import { useTranslation } from 'react-i18next';
 import type { ListedMessage, MailAddress } from '../../lib/api.ts';
 import { initials } from '../../shell/account-menu.tsx';
 import type { MailView } from './place.ts';
-import { groupOf } from './queries.ts';
+import { groupOf } from './groups.ts';
 
 /** Prénom d'une personne « Prénom Nom », pour que tous ceux d'un échange tiennent ; sinon le nom entier. */
-const shortName = (name: string) => /^([^\s@]{3,}) [^\s@]+$/u.exec(name)?.[1] ?? name;
+const shortName = (name: string) => {
+  const first = /^([^\s@]{3,}) [^\s@]+$/u.exec(name)?.[1] ?? name;
+  return looksLikeMe(first) ? name : first;
+};
+
+/**
+ * Un nom qui se lirait « moi » : lettres seules, sans accent, et tout alphabet qui ressemble au nôtre. C'est le mot
+ * des messages envoyés d'ici ; un inconnu qui le prend montre son adresse.
+ */
+function looksLikeMe(name: string): boolean {
+  const letters = name.normalize('NFKD').replace(/\P{L}/gu, '').toLowerCase();
+  return (
+    letters === 'moi' ||
+    letters === 'me' ||
+    (letters.length <= 3 && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(letters))
+  );
+}
 
 /** Noms à montrer ; `me` : à la place des messages envoyés d'ici. */
 export const names = (list: readonly (MailAddress & { me?: boolean })[], me = '') =>
@@ -18,7 +34,7 @@ export const names = (list: readonly (MailAddress & { me?: boolean })[], me = ''
       const { name, email } = person;
       if (name === null || name === '' || name === email) return email;
       // Un nom qui se fait passer pour une adresse : la vraie est montrée aussi.
-      return name.includes('@') ? `${name} <${email}>` : name;
+      return name.includes('@') || looksLikeMe(name) ? `${name} <${email}>` : name;
     })
     .join(', ');
 

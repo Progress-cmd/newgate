@@ -46,16 +46,10 @@ import { MessageRow } from './message-rows.tsx';
 import { MoveDialog } from './move-dialog.tsx';
 import { type MailView, placeOf, SEARCH, viewOf } from './place.ts';
 import { filed, shownIn } from './filing.ts';
-import {
-  groupOf,
-  lineId,
-  mailboxName,
-  useMailboxes,
-  useMessageList,
-  useRefreshMail,
-} from './queries.ts';
+import { type Group, groupOf, lineId, type Target } from './groups.ts';
+import { mailboxName, useMailboxes, useMessageList, useRefreshMail } from './queries.ts';
 import { Loading, Notice, PageHeading } from './screen.tsx';
-import { type Group, type Target, useMailActions } from './use-mail-actions.ts';
+import { useMailActions } from './use-mail-actions.ts';
 import { useMailKeys } from './use-mail-keys.ts';
 
 /** L'étoile d'un échange : l'un de ses messages est suivi. */
@@ -134,13 +128,18 @@ export function MailPage({ user }: { user: AuthUser }) {
       ? -1
       : items.findIndex((item) => item.id === id || groupOf(item).some((m) => m.id === id));
   const openedLine = items[lineOf(opened)];
+  /** On y agit message par message, et un échange les écarte. Dossiers pas encore lus : on ne sait pas. */
+  const apart =
+    boxes.data === undefined && !boxes.isError
+      ? undefined
+      : box === undefined || ['trash', 'junk', 'drafts'].includes(box.role ?? '');
   const exchange = !grouped
     ? false
     : openedLine !== undefined
       ? (openedLine.conversation?.count ?? 1) > 1
-      : list.isPending
+      : list.isPending || apart === undefined
         ? undefined
-        : list.isSuccess;
+        : list.isSuccess && !apart;
   /** Ce qui est ouvert, donné par son volet une fois lu. */
   const [lastOpened, setLastOpened] = useState<Opened | null>(null);
   const shownOpened = lastOpened?.id === opened ? lastOpened : null;

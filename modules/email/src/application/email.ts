@@ -164,12 +164,12 @@ export interface EmailApi {
   ): Promise<{ items: ListedMessage[]; next: string | null }>;
   /**
    * Échange d'un message, du plus ancien au plus récent, envois compris, sans la corbeille ni les
-   * indésirables : les derniers, ou ceux d'avant `before`. `older` : repère de la suite.
+   * indésirables : les derniers et lui, ou ceux d'avant `before`. `mailboxId` : dossier regardé, montré en entier. `older` : repère de la suite.
    */
   getConversation(
     ctx: EmailContext,
     id: string,
-    before?: string,
+    q?: { mailboxId?: string; before?: string },
   ): Promise<{ items: ConversationMessage[]; older: string | null }>;
   getMessage(ctx: EmailContext, id: string): Promise<MessageView>;
   updateMessage(
@@ -1156,12 +1156,10 @@ export function createEmailModule(deps: {
       };
     },
 
-    async getConversation(ctx, id, before) {
-      const wanted = [id, ...(before === undefined ? [] : [before])];
+    async getConversation(ctx, id, q = {}) {
+      const wanted = [id, q.before ?? id, q.mailboxId ?? id];
       if (!wanted.every((one) => messageId.safeParse(one).success)) throw new NotFoundError();
-      return opening(ctx, async () =>
-        conversations.read(ctx, id, await readMailboxes(ctx), before),
-      );
+      return opening(ctx, async () => conversations.read(ctx, id, await readMailboxes(ctx), q));
     },
 
     async getMessage(ctx, id) {

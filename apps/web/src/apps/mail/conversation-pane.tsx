@@ -9,6 +9,7 @@ import {
   MenuContent,
   MenuItem,
   MenuTrigger,
+  useAnnounce,
   VisuallyHidden,
 } from '@newgate/ui';
 import { Link } from '@tanstack/react-router';
@@ -37,10 +38,12 @@ const LINES_ABOVE = 5;
 /** Contenu d'un message déplié, lu à ce moment-là. */
 function Unfolded({
   id,
+  from,
   boxes,
   onError,
 }: {
   id: string;
+  from: string;
   boxes: readonly Mailbox[];
   onError: (error: unknown) => void;
 }) {
@@ -56,7 +59,7 @@ function Unfolded({
           message={query.data}
           boxes={boxes}
           searched={false}
-          short
+          from={from}
           onError={onError}
         />
       )}
@@ -116,6 +119,7 @@ function ConversationLine({
             {message.flagged && (
               <span className="shrink-0 text-star">
                 <Icon name="star" size={16} filled />
+                <VisuallyHidden>{t('mail.list.followed')}</VisuallyHidden>
               </span>
             )}
             {message.hasAttachment && (
@@ -129,14 +133,25 @@ function ConversationLine({
             </time>
           </button>
         </h2>
-        {open && (
+        {open && message.draft && (
+          <Link
+            to="/mail/compose"
+            search={{ draft: message.id }}
+            className="shrink-0 px-2 py-2 text-sm text-accent underline"
+          >
+            {t('mail.actions.edit')}
+          </Link>
+        )}
+        {open && !message.draft && (
           <Menu>
             <MenuTrigger
-              title={t('mail.conversation.messageActions')}
+              title={t('mail.conversation.messageActions', { name: who })}
               className="grid size-10 shrink-0 place-items-center rounded-md px-0 pointer-coarse:size-11"
             >
               <Icon name="more" />
-              <VisuallyHidden>{t('mail.conversation.messageActions')}</VisuallyHidden>
+              <VisuallyHidden>
+                {t('mail.conversation.messageActions', { name: who })}
+              </VisuallyHidden>
             </MenuTrigger>
             <MenuContent align="end">
               <MenuItem asChild>
@@ -160,7 +175,7 @@ function ConversationLine({
       </div>
       {open && (
         <div id={panel} className="flex min-w-0 flex-col gap-4 px-3 pt-1 pb-4">
-          <Unfolded id={message.id} boxes={boxes} onError={onError} />
+          <Unfolded id={message.id} from={who} boxes={boxes} onError={onError} />
         </div>
       )}
     </li>
@@ -176,19 +191,25 @@ function firstUnfolded(items: readonly ConversationMessage[]): ReadonlySet<strin
 export function ConversationPane(props: PaneProps) {
   const { messageId, folder, boxes, onRead, onError } = props;
   const { t } = useTranslation();
-  const { conversation, items } = useConversation(messageId);
+  const announce = useAnnounce();
+  const { conversation, items } = useConversation(messageId, folder);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string> | null>(null);
   // Une seule fois : un message arrivé pendant la lecture reste replié, et non lu.
-  if (unfolded === null && items.length > 0) setUnfolded(firstUnfolded(items));
+  // De même, un message ouvert seul le reste : l'échange qui se forme se voit dans la liste.
+  const [alone, setAlone] = useState(false);
+  if (unfolded === null && items.length > 0) {
+    setUnfolded(firstUnfolded(items));
+    setAlone(items.length === 1 && !conversation.hasNextPage);
+  }
 
   /** Les messages montrés qui sont dans le dossier regardé : les seuls qu'une action touche. */
   const targets = useMemo(
     () => items.filter((m) => m.mailboxIds.includes(folder)).reverse(),
     [items, folder],
   );
-  const last = items.at(-1);
+  /** On répond au dernier message ; un brouillon rangé là se reprend sur sa ligne. */
+  const last = items.findLast((m) => !m.draft) ?? items.at(-1);
   const subject = targets[0]?.subject ?? last?.subject ?? '';
-  const alone = items.length === 1 && !conversation.hasNextPage;
 
   const tell = useEffectEvent(() => {
     if (last !== undefined && !alone) onRead({ id: messageId, subject, replyTo: last.id, targets });
@@ -207,8 +228,22 @@ export function ConversationPane(props: PaneProps) {
     if (ready) scroll();
   }, [ready]);
 
+  // Le bouton part avec la dernière page : le focus va au plus ancien des messages ajoutés.
+  const awaited = useRef<number | null>(null);
+  useEffect(() => {
+    if (awaited.current === null || items.length <= awaited.current) return;
+    announce(t('mail.announce.more', { count: items.length - awaited.current }));
+    awaited.current = null;
+    lines.current?.querySelector('button')?.focus();
+  }, [items.length, announce, t]);
+  const older = async () => {
+    awaited.current = items.length;
+    const { isError } = await conversation.fetchNextPage();
+    if (isError) awaited.current = null;
+  };
+
   // Un message seul se lit comme d'habitude.
-  if (alone && last?.id === messageId) return <MessagePane {...props} />;
+  if (alone) return <MessagePane {...props} />;
   return (
     <div className="flex min-w-0 flex-col gap-4 max-sm:gap-5">
       <BackLink {...props} />
@@ -221,6 +256,7 @@ export function ConversationPane(props: PaneProps) {
             {...props}
             label={t('mail.conversation.actions')}
             replyTo={last.id}
+            draft={last.draft}
             targets={targets}
           />
           {conversation.hasNextPage && (
@@ -229,7 +265,7 @@ export function ConversationPane(props: PaneProps) {
               className="self-start"
               aria-disabled={conversation.isFetchingNextPage ? true : undefined}
               onClick={() => {
-                if (!conversation.isFetchingNextPage) void conversation.fetchNextPage();
+                if (!conversation.isFetchingNextPage) void older();
               }}
             >
               {t('mail.conversation.older')}

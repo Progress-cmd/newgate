@@ -907,7 +907,8 @@
       "messages_one": "{{count}} message",
       "messages_other": "{{count}} messages",
       "view": "List display",
-      "grouped": "Group conversations"
+      "grouped": "Group conversations",
+      "followed": "Followed"
     },
     "message": {
       "back": "Back to “{{name}}”",
@@ -1261,7 +1262,8 @@
       "actions": "Conversation actions",
       "older": "Show older messages",
       "unverified": "Unverified sender",
-      "messageActions": "Reply to this message or forward it"
+      "messageActions": "Reply to the message from {{name}} or forward it",
+      "content": "Content of the message from {{name}}"
     }
   }
 }

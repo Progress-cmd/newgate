@@ -76,8 +76,9 @@ Précisions prises en écrivant :
 - Cinq messages non lus dépliés d'office au plus, en plus du dernier ; les autres restent repliés et non lus.
 - Un message arrivé pendant la lecture s'ajoute replié.
 - Au-delà de 100 messages, la ligne ne connaît que les 100 derniers : une action laisse les plus anciens, qui reviennent en ligne.
-- « moi » se décide au dossier Envoyés, jamais au nom d'expéditeur, qui se falsifie.
-- Mesure sur 20 000 messages (5 000 échanges, poste de développement) : page de 50 lignes en 16 ms groupée contre 4 ms par message ; 42ᵉ page en 13 ms ; lecture d'un échange en 9 ms.
+- « moi » se décide au dossier Envoyés, jamais au nom d'expéditeur, qui se falsifie ; un inconnu qui se nomme « moi » montre son adresse.
+- Un brouillon rangé dans le dossier regardé se voit dans l'échange, puisqu'une action le prendrait ; il se reprend sur sa ligne.
+- Mesure sur 20 000 messages (5 000 échanges, poste de développement) : page de 50 lignes en 16 ms groupée contre 4 ms par message ; 42ᵉ page en 13 ms ; lecture d'un échange en 9 ms. Pire cas, 50 échanges de 100 messages sur une page : 88 ms.
 
 ## PR C : réponse automatique d'absence
 

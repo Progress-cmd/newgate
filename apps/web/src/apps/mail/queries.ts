@@ -18,9 +18,10 @@ import type {
   MessagePage,
   MessageSummary,
 } from '../../lib/api.ts';
+import { ApiError } from '../../lib/api.ts';
 import { useServices } from '../../lib/services.ts';
 import { searchable } from './filing.ts';
-import type { Group } from './use-mail-actions.ts';
+import { lineId } from './groups.ts';
 import { useStable } from '../../lib/use-stable.ts';
 
 /** Relève du courrier tant que la page est visible. */
@@ -41,7 +42,7 @@ const mailKeys = {
   list: (wanted: Listing) => ['mail', 'list', wanted] as const,
   message: (id: string) => ['mail', 'message', id] as const,
   conversations: ['mail', 'conversation'] as const,
-  conversation: (id: string) => ['mail', 'conversation', id] as const,
+  conversation: (id: string, folder: string) => ['mail', 'conversation', id, folder] as const,
   identities: ['mail', 'identities'] as const,
   signatures: ['mail', 'signatures'] as const,
   addresses: ['mail', 'addresses'] as const,
@@ -56,15 +57,6 @@ export function useMailboxes() {
     refetchInterval: REFRESH_MS,
   });
 }
-
-/** Ce qu'une ligne représente : un échange, ou un message. */
-export const lineId = (item: ListedMessage): string => item.conversation?.id ?? item.id;
-
-/** Messages d'une ligne, avec de quoi agir dessus : ceux de l'échange dans ce dossier, ou lui seul. */
-export const groupOf = (item: ListedMessage): Group =>
-  item.conversation === undefined
-    ? [item]
-    : item.conversation.members.map((member) => ({ ...member, subject: item.subject }));
 
 /** Lignes d'un dossier ou d'une recherche ; `items` les réunit, chacune une fois. */
 export function useMessageList(wanted: Listing, enabled: boolean) {
@@ -204,15 +196,22 @@ export function useMessage(id: string) {
     queryFn: () => api.getMessage(id),
     staleTime: Infinity,
     gcTime: 0,
+    // Un échange en déplie plusieurs à la fois : `core` peut demander d'attendre son tour.
+    retry: (count, error) => count < 3 && error instanceof ApiError && error.status === 429,
+    retryDelay: (_, error) => (error instanceof ApiError ? (error.retryAfter ?? 1) : 1) * 1000,
   });
 }
 
 /** Échange ouvert, du plus ancien au plus récent ; `fetchNextPage` rend les messages d'avant. */
-export function useConversation(id: string) {
+export function useConversation(id: string, folder: string) {
   const { api } = useServices();
   const conversation = useInfiniteQuery({
-    queryKey: mailKeys.conversation(id),
-    queryFn: ({ pageParam }) => api.getConversation(id, pageParam),
+    queryKey: mailKeys.conversation(id, folder),
+    queryFn: ({ pageParam }) =>
+      api.getConversation(id, {
+        mailboxId: folder,
+        ...(pageParam === undefined ? {} : { before: pageParam }),
+      }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.older ?? undefined,
     refetchInterval: REFRESH_MS,

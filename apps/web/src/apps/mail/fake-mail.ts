@@ -80,6 +80,7 @@ export function fakeMail(count = 5) {
   const oldestFirst = (list: FakeMessage[]) =>
     list.sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
   const isSent = (m: FakeMessage) => m.mailboxIds.includes('sent');
+  const verified = (m: FakeMessage) => !m.from.some((f) => f.email.includes('faux'));
   /** Messages montrés de l'échange, comme le fait core. */
   const exchange = (of: FakeMessage, folder?: string) =>
     oldestFirst(
@@ -219,26 +220,36 @@ export function fakeMail(count = 5) {
           return { items, next: null as string | null };
         }),
     ),
-    getConversation: vi.fn((id: string, before?: string) =>
-      later((): ConversationPage => {
-        const all = exchange(found(id));
-        const end = before === undefined ? all.length : all.findIndex((m) => m.id === before);
-        const start = Math.max(0, end - 100);
-        return {
-          items: all.slice(start, end).map((m) => ({
-            ...without(m, 'text', 'thread'),
-            ...{ sent: isSent(m), senderVerified: !m.from.some((f) => f.email.includes('faux')) },
-          })),
-          older: start > 0 ? (all[start]?.id ?? null) : null,
-        };
-      }),
+    getConversation: vi.fn(
+      (id: string, { mailboxId, before }: Parameters<ApiClient['getConversation']>[1] = {}) =>
+        later((): ConversationPage => {
+          const all = exchange(found(id), mailboxId);
+          const end = before === undefined ? all.length : all.findIndex((m) => m.id === before);
+          const start = Math.max(0, end - 100);
+          const page = all.slice(start, end);
+          // Le message demandé, toujours.
+          if (before === undefined && !page.some((m) => m.id === id)) page.unshift(found(id));
+          return {
+            items: page.map((m) => ({
+              ...without(m, 'text', 'thread'),
+              ...{ sent: isSent(m), senderVerified: verified(m) },
+            })),
+            older: start > 0 ? (all[start]?.id ?? null) : null,
+          };
+        }),
     ),
     getMessage: vi.fn((id: string) =>
       later((): MailMessage => {
         const message = found(id);
         return {
           ...without(message, 'receivedAt', 'preview', 'hasAttachment', 'thread'),
-          ...{ senderVerified: true, cc: [], bcc: [], date: message.receivedAt, attachments: [] },
+          ...{
+            senderVerified: verified(message),
+            cc: [],
+            bcc: [],
+            date: message.receivedAt,
+            attachments: [],
+          },
           ...{ textTruncated: false, hasHtml: false, html: null },
         };
       }),

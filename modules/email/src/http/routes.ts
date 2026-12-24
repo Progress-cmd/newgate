@@ -352,7 +352,10 @@ export function registerEmailRoutes(
           'Échange d’un message, du plus ancien au plus récent (100 au plus), sans la corbeille ni les indésirables',
         params: z.object({ id }),
         querystring: z
-          .object({ before: id.optional().describe('Repère « older » : les messages d’avant') })
+          .object({
+            mailbox: id.optional().describe('Dossier regardé : ses messages sont tous rendus'),
+            before: id.optional().describe('Repère « older » : les messages d’avant'),
+          })
           .strict(),
         response: {
           200: z.object({
@@ -365,7 +368,12 @@ export function registerEmailRoutes(
       },
     },
     async (request) =>
-      run(request, (ctx) => email.getConversation(ctx, request.params.id, request.query.before)),
+      run(request, (ctx) =>
+        email.getConversation(ctx, request.params.id, {
+          ...(request.query.mailbox === undefined ? {} : { mailboxId: request.query.mailbox }),
+          ...(request.query.before === undefined ? {} : { before: request.query.before }),
+        }),
+      ),
   );
 
   api.patch(

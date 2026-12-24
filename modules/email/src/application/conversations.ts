@@ -77,12 +77,15 @@ export function createConversations(
       );
     },
 
-    /** Une page de l'échange d'un message : la fin, ou ce qui précède `before`. */
+    /**
+     * Une page de l'échange d'un message : la fin et lui, ou ce qui précède `before`. `mailboxId` : dossier
+     * regardé, dont tout est montré, puisqu'une action le toucherait.
+     */
     async read(
       ctx: MailContext,
       id: string,
       boxes: readonly JmapMailbox[],
-      before?: string,
+      { mailboxId, before }: { mailboxId?: string; before?: string },
     ): Promise<{ items: ConversationMessage[]; older: string | null }> {
       const result = await gateway.call(ctx, [
         ['Email/get', { ids: [id], properties: ['threadId'] }, 'e'],
@@ -102,8 +105,15 @@ export function createConversations(
         // Ce qui manque seulement : la page ne dépasse jamais sa borne.
         const start = Math.max(0, end - (MAX_MESSAGES - shown.length));
         const page = await read.summaries(ctx, thread.emailIds.slice(start, end));
-        shown = [...page.filter((m) => m.id === id || inConversation(m, boxes)), ...shown];
+        shown = [
+          ...page.filter((m) => m.id === id || inConversation(m, boxes, mailboxId)),
+          ...shown,
+        ];
         end = start;
+      }
+      // Trop ancien pour la première page : il est montré quand même, c'est lui qu'on a ouvert.
+      if (before === undefined && !shown.some((m) => m.id === id)) {
+        shown = [...(await read.summaries(ctx, [id])), ...shown];
       }
       return {
         items: oldestFirst(shown).map((email) => toConversationMessage(email, boxes)),

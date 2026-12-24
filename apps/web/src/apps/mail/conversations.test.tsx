@@ -194,6 +194,8 @@ describe('mail: an opened exchange', () => {
       expect(await lines()).toHaveLength(130);
     });
     expect(pane().queryByRole('button', { name: t.conversation.older })).toBeNull();
+    // Le bouton a disparu : le focus va au premier message ajouté.
+    expect(document.activeElement).toBe((await lines())[0]);
   });
 
   it('answers the last message, or the one chosen', async () => {
@@ -206,10 +208,116 @@ describe('mail: an opened exchange', () => {
     );
     await user.click((await lines())[0] as HTMLElement);
     await pane().findByText('Texte de a1');
-    const [menu] = pane().getAllByRole('button', { name: t.conversation.messageActions });
-    await user.click(menu as HTMLElement);
+    await user.click(
+      pane().getByRole('button', { name: 'Répondre au message de Paul Martin ou le transférer' }),
+    );
     const reply = await screen.findByRole('menuitem', { name: t.actions.reply });
     expect(reply.getAttribute('href')).toBe('/mail/compose?reply=a1');
+  });
+});
+
+describe('mail: what the review found', () => {
+  it('never shows as « me » a stranger who takes that name', async () => {
+    const mail = fakeMail(0);
+    // Le dernier « о » est cyrillique.
+    const strangers = ['moi', 'moi Dupont', ' Moi.', 'm\u043Ei', 'me'];
+    strangers.forEach((name, i) => {
+      const from = [{ name, email: `pirate${String(i)}@evil.test` }];
+      mail.add({ id: `p${String(i)}`, thread: 'p', from, receivedAt: day(i + 1) });
+    });
+    const { user } = open('/mail', mail);
+    const link = await row(/Sujet p4/);
+    expect(link.textContent).toContain('moi <pirate0@evil.test>, moi Dupont, ');
+    for (const n of [2, 3, 4]) expect(link.textContent).toContain(`<pirate${String(n)}@evil.test>`);
+    await user.click(link);
+    await pane().findByText('Texte de p4');
+    expect((await lines())[0]?.textContent).toContain('<pirate0@evil.test>');
+  });
+
+  it.each(['trash', 'junk', 'drafts'])(
+    'opens a message of %s alone, even when the loaded list does not hold it',
+    async (folder) => {
+      const mail = terrasse();
+      mail.add({
+        ...{ id: 'x1', thread: 'terrasse', mailboxIds: [folder], receivedAt: day(1) },
+        draft: folder === 'drafts',
+      });
+      const real = mail.api.listMessages.getMockImplementation();
+      mail.api.listMessages.mockImplementation(async (options) => {
+        const page = await real?.(options);
+        return { items: page?.items.filter((m) => m.id !== 'x1') ?? [], next: null };
+      });
+      open(`/mail/${folder}/x1`, mail);
+      await screen.findByRole('region', { name: t.message.pane });
+      expect(await pane().findByText('Texte de x1')).toBeTruthy();
+      expect(mail.api.getConversation).not.toHaveBeenCalled();
+      expect(mail.messages.get('a4')?.seen).toBe(false);
+    },
+  );
+
+  it('keeps reading a lone message when an answer arrives, without taking the focus', async () => {
+    const mail = terrasse();
+    const real = mail.api.listMessages.getMockImplementation();
+    mail.api.listMessages.mockImplementation(async (options) => {
+      const page = await real?.(options);
+      return { items: page?.items.filter((m) => m.id !== 'm2') ?? [], next: null };
+    });
+    Object.assign(mail.messages.get('m2') ?? {}, { thread: 'seul' });
+    const { user } = open('/mail/inbox/m2', mail);
+    await screen.findByRole('region', { name: t.message.pane });
+    const text = await pane().findByText('Texte de m2');
+    mail.add({ id: 'm3', thread: 'seul', receivedAt: day(20) });
+    const refresh = screen.getByRole('button', { name: t.refresh });
+    await user.click(refresh);
+    await waitFor(() => {
+      expect(mail.api.getConversation.mock.calls.length).toBeGreaterThan(1);
+    });
+    await row(/Sujet m3/);
+    expect(text.isConnected).toBe(true);
+    expect(document.activeElement).toBe(refresh);
+  });
+
+  it('adds folded, and unread, a message that arrives while reading', async () => {
+    const { mail, user } = open();
+    await user.click(await row(/Terrasse/));
+    await pane().findByText('Texte de a4');
+    mail.add({ id: 'a5', thread: 'terrasse', receivedAt: day(14), seen: false });
+    await user.click(screen.getByRole('button', { name: t.refresh }));
+    await waitFor(async () => {
+      expect(await lines()).toHaveLength(4);
+    });
+    expect((await lines()).at(-1)?.getAttribute('aria-expanded')).toBe('false');
+    expect(mail.messages.get('a5')?.seen).toBe(false);
+  });
+
+  it('shows a draft filed in the folder, since an action would take it', async () => {
+    const mail = terrasse();
+    mail.add({ id: 'a4d', thread: 'terrasse', draft: true, receivedAt: day(15) });
+    const { user } = open('/mail', mail);
+    const link = await row(/Sujet a4d/);
+    expect(link.textContent).toContain('4 messages');
+    await user.click(link);
+    await pane().findByText('Texte de a4d');
+    expect(await lines()).toHaveLength(4);
+    // On répond au dernier message, pas au brouillon, qui se reprend.
+    const actions = within(pane().getByRole('group', { name: t.conversation.actions }));
+    expect(actions.getByRole('link', { name: t.actions.reply }).getAttribute('href')).toBe(
+      '/mail/compose?reply=a4',
+    );
+    expect(pane().getByRole('link', { name: t.actions.edit }).getAttribute('href')).toBe(
+      '/mail/compose?draft=a4d',
+    );
+  });
+
+  it('warns inside an unfolded message, and says which one is followed', async () => {
+    const mail = terrasse();
+    const from = [{ name: 'Paul', email: 'paul@faux.test' }];
+    mail.add({ id: 'a5', thread: 'terrasse', from, receivedAt: day(14), flagged: true });
+    const { user } = open('/mail', mail);
+    await user.click(await row(/Sujet a5/));
+    const alert = await pane().findByRole('alert');
+    expect(alert.textContent).toContain('paul@faux.test');
+    expect((await lines()).at(-1)?.textContent).toContain(t.list.followed);
   });
 });
 
