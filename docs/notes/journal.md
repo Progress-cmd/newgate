@@ -4,6 +4,20 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-24 — Session 33 : ZIP sur place dans Fichiers
+
+**Fait**
+- Compresser, protéger par mot de passe (ZIP AES-256) et extraire, depuis Fichiers (D-113, D-114). Travaux en arrière-plan dans `core`, avec avancement et annulation ; tout ou rien. Plan et mesures : `docs/plans/2026-12-24-zip-sur-place.md` ; menaces : `docs/securite/drive.md` ; outils à essayer : `docs/compat/archives.md`.
+
+**Appris**
+- Une table des travaux, prévue au plan, n'aurait rien apporté : le mot de passe n'étant écrit nulle part, un arrêt abandonne le travail de toute façon. Les réservations d'espace existantes suffisent à tout rendre.
+- ClamAV classe nos ZIP en AES comme `encrypted`, donc sans signature à ajouter.
+- Un nettoyage après échec ne doit pas supposer que rien n'a été validé : si la connexion tombe juste après la validation, il effacerait des contenus en service. Il n'efface que ce qu'aucun fichier n'utilise.
+
+**Reste**
+- Chiffrement du fichier lui-même, sans ZIP (demande de Francis) : décision D-115 à proposer.
+- Essais de Francis avec Windows, macOS et les téléphones.
+
 ## 2026-12-23 — Session 32 : visionneuse en service, CI plus courte
 
 **Fait**

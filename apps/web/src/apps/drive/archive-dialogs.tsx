@@ -199,6 +199,7 @@ export function ProtectDialog({
         <ul className="list-disc ps-5 text-sm text-muted">
           <li className="font-medium text-text">{t('drive.protect.lost')}</li>
           <li>{t('drive.protect.namesVisible')}</li>
+          <li>{t('drive.protect.original', { count: names.length })}</li>
         </ul>
         <Checkbox checked={trashOriginals} onChange={setTrashOriginals}>
           {t('drive.protect.trash', { count: names.length })}

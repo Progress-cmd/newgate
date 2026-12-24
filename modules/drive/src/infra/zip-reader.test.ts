@@ -261,6 +261,20 @@ describe('openZip, with real tools', () => {
     await zip.close();
   });
 
+  it.each([
+    ['7-Zip, AES-256', '7z', ['a', '-tzip', '-mem=AES256', '-pjuste']],
+    ['7-Zip, ZipCrypto', '7z', ['a', '-tzip', '-mem=ZipCrypto', '-pjuste']],
+    ['Info-ZIP, ZipCrypto', 'zip', ['-q', '-P', 'juste']],
+  ])('reads an encrypted archive of %s', async (_, tool, args) => {
+    execFileSync(tool, [...args, 'a.zip', 'été.txt'], { cwd: dir, stdio: 'ignore' });
+    const bytes = await readFile(join(dir, 'a.zip'));
+    await expect(openZip(sourceOf(bytes))).rejects.toMatchObject({ reason: 'password-required' });
+    const zip = await openZip(sourceOf(bytes), { password: 'juste' });
+    expect(zip.entries.map((e) => e.path)).toEqual(['été.txt']);
+    expect(await textOf(zip.read(0))).toBe('soleil');
+    await zip.close();
+  });
+
   it('reads a ZIP64 archive written as a stream by Python', async () => {
     const script = `
 import zipfile

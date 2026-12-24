@@ -556,9 +556,11 @@
       "show": "Show the password",
       "lost": "A lost password cannot be recovered: nobody will be able to open the archive again.",
       "namesVisible": "The content is encrypted, but file names stay visible.",
-      "trash_one": "Then move the original to the trash. It stays readable there until the trash is emptied.",
-      "trash_other": "Then move the originals to the trash. They stay readable there until the trash is emptied.",
-      "submit": "Create the protected archive"
+      "trash_one": "Then move the original to the trash.",
+      "trash_other": "Then move the originals to the trash.",
+      "submit": "Create the protected archive",
+      "original_one": "The original, its versions and backups stay readable until they are erased.",
+      "original_other": "The originals, their versions and backups stay readable until they are erased."
     },
     "jobs": {
       "title": "ZIP archives",

@@ -556,9 +556,11 @@
       "show": "Afficher le mot de passe",
       "lost": "Un mot de passe perdu ne se retrouve pas : personne ne pourra rouvrir l'archive.",
       "namesVisible": "Le contenu est chiffré, mais les noms des fichiers restent visibles.",
-      "trash_one": "Mettre l'original à la corbeille ensuite. Il y reste lisible tant qu'elle n'est pas vidée.",
-      "trash_other": "Mettre les originaux à la corbeille ensuite. Ils y restent lisibles tant qu'elle n'est pas vidée.",
-      "submit": "Créer l'archive protégée"
+      "trash_one": "Mettre l'original à la corbeille ensuite.",
+      "trash_other": "Mettre les originaux à la corbeille ensuite.",
+      "submit": "Créer l'archive protégée",
+      "original_one": "L'original, ses versions et les sauvegardes restent lisibles jusqu'à leur effacement.",
+      "original_other": "Les originaux, leurs versions et les sauvegardes restent lisibles jusqu'à leur effacement."
     },
     "jobs": {
       "title": "Archives ZIP",

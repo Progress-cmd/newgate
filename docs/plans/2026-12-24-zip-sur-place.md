@@ -5,7 +5,7 @@
 ## Ce que fait l'appli
 
 **Compresser** (un ou plusieurs éléments choisis, là où l'on peut écrire) :
-- Un ZIP apparaît dans le même dossier : `Photos.zip` pour un seul élément, `Archive.zip` pour plusieurs, avec `(2)` si le nom est pris.
+- Un ZIP apparaît dans le même dossier : `Photos.zip` pour un seul élément, le nom du dossier pour plusieurs, avec `(2)` si le nom est pris.
 - Les contenus sont vraiment compressés, sauf ceux qui le sont déjà (photos, vidéos, docx, zip).
 - Seuls les fichiers déclarés sains entrent. Les autres sont laissés de côté et nommés.
 
@@ -54,16 +54,27 @@
 
 ## Technique
 
-- Module `drive`. Table `drive.archive_jobs` (tenant, RLS forcée) : type, état, source, dossier d'arrivée, octets et éléments faits, bilan borné à 100 noms, bail. Exécution dans `core`, qui a déjà le stockage et les droits ; le worker garde son rôle limité à l'analyse (D-89).
-- `POST /api/v1/drive/compressions`, `POST /api/v1/drive/extractions` → `202` et le travail ; `GET /api/v1/drive/archive-jobs` ; `DELETE /api/v1/drive/archive-jobs/{id}` pour annuler.
+- Module `drive`, exécution dans `core`, qui a déjà le stockage et les droits ; le worker garde son rôle limité à l'analyse (D-89). **Les travaux vivent en mémoire de `core`**, et non dans une table comme prévu d'abord : un arrêt les abandonne de toute façon (le mot de passe n'est écrit nulle part), une table n'aurait donc servi qu'à les afficher. L'espace réservé et les clés S3, eux, sont en base avant toute écriture (`drive.uploads`, `insertJobUploads`) : l'expiration de 2 h rend tout après un arrêt brutal. **Limite** : avec plusieurs `core`, chacun ne verrait que ses travaux ; à reprendre ce jour-là.
+- `POST /api/v1/drive/compressions`, `POST /api/v1/drive/extractions` → `202` et le travail ; `GET /api/v1/drive/archive-jobs` ; `DELETE /api/v1/drive/archive-jobs/{id}` pour annuler, ou retirer de la liste un travail fini (sinon une heure).
 - Lecture par morceaux dans S3 (`Range`), sans fichier temporaire. Les nœuds sont créés dans une seule transaction, à la fin.
 - `@zip.js/zip.js` 2.27.0 (BSD-3-Clause, sans dépendance, version figée) pour lire, écrire et chiffrer. `yauzl` et `yazl`, prévus d'abord, ne chiffrent pas. Une faille de `yauzl` corrigée depuis (CVE-2026-31988, un ZIP piégé arrêtait le processus) montre l'utilité du fil séparé. `client-zip` reste pour le téléchargement.
 
 ## Étapes, une PR
 
 1. **Fait.** Lecture sûre d'un ZIP (fil séparé), mots de passe compris, avec un jeu d'archives piégées : bombe, recouvrement, `../`, liens, chiffrée, tronquée, ZIP64, noms en CP850, vraies archives de Windows, macOS et Linux.
-2. Table des travaux : file, avancement, annulation, reprise après un arrêt, espace réservé puis rendu.
-3. Extraire : droits, antivirus, création en une fois.
-4. Compresser, puis protéger par mot de passe.
-5. Écrans (ordinateur et téléphone), FR et EN, clavier et lecteur d'écran. **Captures à valider par Francis.**
-6. Mesures : temps et mémoire pour 1 Gio et pour 10 000 petits fichiers ; relecture indépendante avant la fusion.
+2. **Fait.** Travaux : file, avancement, annulation, espace réservé puis rendu.
+3. **Fait.** Extraire : droits, antivirus, création en une fois.
+4. **Fait.** Compresser, puis protéger par mot de passe.
+5. **Fait.** Écrans (ordinateur et téléphone), FR et EN, clavier et lecteur d'écran. Captures à valider par Francis.
+6. **Fait.** Mesures ci-dessous ; relecture indépendante avant la fusion.
+
+## Mesures (2026-12-24, poste de développement, SeaweedFS local)
+
+| Cas | Extraire | Protéger (AES-256) | Mémoire en plus | Plus long blocage de `core` |
+|---|---|---|---|---|
+| 1 fichier de 1 Gio, incompressible | 36 s | 48 s | 45 Mo | 18 ms |
+| 9 900 fichiers de 2 Ko dans 50 dossiers | 94 s | 106 s | 160 Mo | 74 ms |
+
+Les petits fichiers sont écrits un par un dans S3 (environ 9 ms chacun). Le dossier et ses 9 900 fichiers apparaissent en une transaction de 3 s, pendant laquelle les autres modifications de cette personne attendent.
+
+ClamAV classe bien nos ZIP chiffrés en AES comme `encrypted` (parcours `archives.e2e.ts`), et 7-Zip les ouvre.
