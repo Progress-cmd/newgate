@@ -60,6 +60,10 @@ Les conteneurs partagent le réseau de l'hôte, pour joindre l'émetteur de test
 | 42 | Une `MailRule` redirige une seule adresse | Vrai, avec ou sans copie, et la condition `SpamScore` à 50 % garde les indésirables ici. Un mot de passe d'application ne peut pas en créer. Les règles antispam se chargent environ 2 s après le démarrage : un indésirable reçu avant est redirigé | Point 4 de D-105 confirmé |
 | 43 | Enveloppe, avis de non-remise, usurpation et boucles d'une redirection | L'expéditeur d'enveloppe est l'adresse technique, le `From` est intact. Une boucle entre deux comptes s'arrête. Un avis envoyé **plus tard** à l'adresse technique arrive bien et n'est pas redirigé. **Mais si la destination refuse tout de suite, Stalwart n'envoie aucun avis** (`redirect` part sans demande d'avis, et `MailRule` ne permet pas de la régler) : sans copie, le message est perdu en silence. Un message qui usurpe notre domaine d'organisation serait redirigé : la condition `dmarc=fail` sur `Authentication-Results` le garde ici | Usurpation : condition obligatoire dans chaque règle. Perte silencieuse : sans copie, `keepCopy` et `moveTo` vers la corbeille gardent le message (essayé) |
 | 44 | Les redirections comptent dans le plafond d'envoi (D-78) | Faux : 55 messages redirigés d'affilée avec un plafond de 50 | `MtaOutboundThrottle` par expéditeur d'enveloppe, 100 par heure, pour les seules adresses techniques (celles des redirections). Sur 105 messages, 100 partent et 5 attendent ; un autre compte n'est pas gêné, ni les envois du webmail |
+| 45 | `Email/import` range un message dans plusieurs dossiers sans le copier | Vrai : un seul message, avec sa date de réception, lu et suivi. IMAP le montre dans chaque dossier, avec la même date et le même état | D-106 : libellés Gmail → dossiers |
+| 46 | Importer n'est pas recevoir | Vrai : ni règle de l'utilisateur, ni antispam (l'objet GTUBE reste dans la boîte de réception), et les octets sont inchangés | Aucune redirection ne peut partir d'un import |
+| 47 | Importer deux fois ne crée qu'un message | Faux : un deuxième message est créé. `Email/query` ne trouve rien par l'en-tête `Message-ID`, mais `Email/get` donne `messageId` | PR B : empreintes gardées par NewGate, et identifiants du compte lus au début de l'import |
+| 48 | Un lot en partie faux passe pour le reste | Vrai : les bons messages sont créés, les autres nommés dans `notCreated` (dossier inconnu, contenu absent ou vide) | Bilan de l'import |
 
 ## Autres constats
 
@@ -82,6 +86,24 @@ Les conteneurs partagent le réseau de l'hôte, pour joindre l'émetteur de test
 - **Tâches planifiées** : Stalwart programme d'office des tâches dont `backup` et `trainSpamClassifier`. À examiner en tâche 13 : la sauvegarde reste celle de `pg_dumpall` (D-52).
 
 Les faits 40 à 44 (`mail-world-addresses.int.test.ts`, établis le 2026-12-24) sont lancés par `pnpm test:mail`.
+
+Les faits 45 à 48 (`stalwart-import.int.test.ts`, établis le 2026-12-24) sont lancés par `pnpm test:stalwart`.
+
+## Volume du mail (mesuré le 2026-12-24)
+
+Messages fabriqués, texte aléatoire, Stalwart et Postgres dans des conteneurs limités à 2 processeurs et 1 Gio chacun, quatre envois à la fois.
+
+| Lot | Reçu | Durée | Base | Journaux de Postgres (WAL) |
+|---|---|---|---|---|
+| 50 000 messages de 6 Kio | 303 Mio | 119 s | + 720 Mio | 2 944 Mio |
+| 1 000 messages avec une pièce de 400 Ko | 524 Mio | 22 s | + 574 Mio | 952 Mio |
+
+- La base prend environ 1,1 fois les octets reçus, plus 8 Kio par message. Les journaux : environ 1,7 fois, plus 60 Kio par message, avant compression par `wal-archive.sh`.
+- À 53 000 messages (base de 1,4 Gio) : une page de liste en 6 ms, une recherche en 1 s environ, un vidage complet de 2,1 Go en 27 s.
+- Le texte aléatoire gonfle l'index de recherche et se compresse mal : un vrai courrier devrait faire mieux.
+- **Envois bornés** : par défaut, 1 000 fichiers ou 50 Mo par heure et par compte (`Jmap.maxUploadCount`, `uploadQuota`, `uploadTtl`), puis 429. Importer 2 Go prendrait 40 heures : à relever dans le plan (PR B de l'import), `core` gardant ses propres bornes.
+- Autres bornes : 250 dossiers par compte, 100 par message, 10 niveaux (`Email.maxMailboxes`, `maxMailboxesPerEmail`, `maxMailboxDepth`).
+- **Corbeille** : Stalwart efface de lui-même ce qui y est depuis 30 jours (`DataRetention.expungeTrashAfter`, valeur d'origine). L'appli ne le dit pas.
 
 ## Autres constats (2.2, mail)
 

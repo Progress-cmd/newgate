@@ -901,6 +901,8 @@
       "cc": "Cc",
       "bcc": "Cci",
       "date": "Date",
+      "folders_one": "Dossier",
+      "folders_other": "Dossiers",
       "noOne": "(aucun)",
       "unverified": "L'expéditeur de ce message n'a pas pu être vérifié. Il ne vient peut-être pas de {{address}} : n'ouvrez ni lien ni pièce jointe si vous avez un doute.",
       "imagesBlocked": "Les images distantes sont bloquées : les afficher peut indiquer à l'expéditeur que vous avez lu ce message.",

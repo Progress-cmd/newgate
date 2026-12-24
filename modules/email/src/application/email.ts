@@ -53,6 +53,7 @@ import {
   type MessagePart,
   type MessageSummary,
   toMailboxes,
+  mailboxesOf,
   toMessage,
   toSummary,
 } from '../domain/views.ts';
@@ -146,7 +147,12 @@ export interface EmailApi {
     changes: {
       seen?: boolean | undefined;
       flagged?: boolean | undefined;
+      /** Range dans ce dossier. */
       mailboxId?: string | undefined;
+      /** Seul dossier quitté ; absent : tous. La Corbeille et les Indésirables prennent tout. */
+      from?: string | undefined;
+      /** Liste exacte des dossiers, pour revenir en arrière. */
+      mailboxIds?: string[] | undefined;
     },
   ): Promise<void>;
   /** Vers la Corbeille ; définitif depuis la Corbeille. */
@@ -259,6 +265,26 @@ function ownMailbox(boxes: readonly JmapMailbox[], id: string): JmapMailbox {
   if (box === undefined) throw new NotFoundError();
   if (box.role != null) throw new MailboxProtectedError();
   return box;
+}
+
+/** La Corbeille et les Indésirables prennent le message entier : il ne reste visible nulle part. */
+const takesAll = (box: JmapMailbox | undefined) => box?.role === 'trash' || box?.role === 'junk';
+
+/**
+ * Modification qui range un message dans ces dossiers. Avec `from`, il ne quitte que celui-là (D-106) : ce qu'un
+ * autre appareil a rangé entre-temps est gardé. Il sort toujours de la Corbeille et des Indésirables.
+ */
+function filing(boxes: readonly JmapMailbox[], wanted: readonly string[], from?: string): Args {
+  const targets = wanted.map((id) => boxes.find((box) => box.id === id));
+  if (targets.length === 0 || targets.includes(undefined)) throw new NotFoundError();
+  if (from === undefined || targets.some(takesAll)) {
+    return { mailboxIds: Object.fromEntries(wanted.map((id) => [id, true])) };
+  }
+  const left = boxes.filter((box) => box.id === from || takesAll(box));
+  return Object.fromEntries<true | null>([
+    ...left.map((box): [string, null] => [`mailboxIds/${box.id}`, null]),
+    ...wanted.map((id): [string, true] => [`mailboxIds/${id}`, true]),
+  ]);
 }
 
 /** Refuse un nom que l'utilisateur voit déjà dans sa liste, à la casse près. */
@@ -745,11 +771,46 @@ export function createEmailModule(deps: {
 
   /** Range dans la boîte de réception ce qui reste d'un dossier disparu. */
   async function rescueFrom(ctx: MailContext, gone: string, inbox: string) {
-    const left = await gateway.call(ctx, [
-      ['Email/query', { filter: { inMailbox: gone }, limit: SET_CHUNK }, 'q'],
+    const { shared, alone } = await inside(ctx, gone);
+    await detach(ctx, gone, shared);
+    for (const id of alone) await update(ctx, id, { mailboxIds: { [inbox]: true } });
+  }
+
+  /** Retire d'un dossier des messages rangés aussi ailleurs ; ceux qui ont disparu entre-temps sont passés. */
+  async function detach(ctx: MailContext, box: string, ids: readonly string[]) {
+    if (ids.length === 0) return;
+    const patch = { [`mailboxIds/${box}`]: null };
+    const result = await gateway.call(ctx, [
+      ['Email/set', { update: Object.fromEntries(ids.map((id) => [id, patch])) }, 'u'],
     ]);
-    const ids = succeeded(left('q')).ids as string[];
-    for (const id of ids) await update(ctx, id, { mailboxIds: { [inbox]: true } });
+    const args = succeeded(result('u'));
+    for (const id of ids) {
+      const refused = refusal(args, 'notUpdated', id);
+      if (refused !== undefined && refused.type !== 'notFound') {
+        throw new StalwartUnavailableError(`refus ${refused.type}`);
+      }
+    }
+  }
+
+  /** Premiers messages d'un dossier : ceux rangés aussi ailleurs, et ceux qui ne sont que là. */
+  async function inside(ctx: MailContext, box: string) {
+    const result = await gateway.call(ctx, [
+      ['Email/query', { filter: { inMailbox: box }, limit: SET_CHUNK }, 'q'],
+      [
+        'Email/get',
+        {
+          '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
+          properties: ['id', 'mailboxIds'],
+        },
+        'g',
+      ],
+    ]);
+    const emails = succeeded(result('g')).list as JmapEmail[];
+    const elsewhere = (email: JmapEmail) => mailboxesOf(email).some((id) => id !== box);
+    return {
+      shared: emails.filter(elsewhere).map(({ id }) => id),
+      alone: emails.filter((email) => !elsewhere(email)).map(({ id }) => id),
+    };
   }
 
   return {
@@ -762,12 +823,12 @@ export function createEmailModule(deps: {
       if (box === undefined) throw new NotFoundError();
       if (box.role !== 'trash' && box.role !== 'junk') throw new MailboxNotEmptiableError();
       for (;;) {
-        const result = await gateway.call(ctx, [
-          ['Email/query', { filter: { inMailbox: box.id }, limit: SET_CHUNK }, 'q'],
-        ]);
-        const ids = succeeded(result('q')).ids as string[];
-        if (ids.length === 0) return;
-        const destroyed = (await destroy(ctx, ids)).destroyed as string[] | null | undefined;
+        const { shared, alone } = await inside(ctx, box.id);
+        if (shared.length + alone.length === 0) return;
+        // Rangé aussi ailleurs : il y reste, il ne quitte que ce dossier.
+        await detach(ctx, box.id, shared);
+        if (alone.length === 0) continue;
+        const destroyed = (await destroy(ctx, alone)).destroyed as string[] | null | undefined;
         // Rien ne part : ne pas tourner sans fin.
         if ((destroyed ?? []).length === 0) {
           throw new StalwartUnavailableError('dossier non vidé');
@@ -929,25 +990,20 @@ export function createEmailModule(deps: {
       return opening(ctx, async () => view(ctx, await load(ctx, id)));
     },
 
-    async updateMessage(ctx, id, { seen, flagged, mailboxId }) {
+    async updateMessage(ctx, id, { seen, flagged, mailboxId, from, mailboxIds }) {
       if (!messageId.safeParse(id).success) throw new NotFoundError();
-      if (
-        mailboxId !== undefined &&
-        !(await readMailboxes(ctx)).some((box) => box.id === mailboxId)
-      ) {
-        throw new NotFoundError();
-      }
+      const wanted = mailboxIds ?? (mailboxId === undefined ? undefined : [mailboxId]);
       await update(ctx, id, {
         ...(seen === undefined ? {} : { 'keywords/$seen': seen ? true : null }),
         ...(flagged === undefined ? {} : { 'keywords/$flagged': flagged ? true : null }),
-        ...(mailboxId === undefined ? {} : { mailboxIds: { [mailboxId]: true } }),
+        ...(wanted === undefined ? {} : filing(await readMailboxes(ctx), wanted, from)),
       });
     },
 
     async deleteMessage(ctx, id, { permanent = false } = {}) {
       const email = await load(ctx, id, { light: true });
       const trash = await mailboxWith(ctx, 'trash');
-      const elsewhere = Object.keys(email.mailboxIds ?? {}).some((box) => box !== trash);
+      const elsewhere = mailboxesOf(email).some((box) => box !== trash);
       if (elsewhere && permanent && email.mailboxIds?.[trash] === true) {
         // Aussi dans un autre dossier (copie IMAP) : il y reste, on ne détruit que ce qui n'est qu'ici.
         await update(ctx, email.id, { [`mailboxIds/${trash}`]: null });

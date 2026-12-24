@@ -30,6 +30,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - PR #58 en service sur l'instance (b50a44d), contrôles au vert.
 - PR D des adresses : écran « Adresses et redirections » dans Mail, dialogue du code, bandeau tant qu'une redirection est active. Le formulaire revient rempli après une reconnexion, sans rien envoyer seul. La pile de dev ouvre la création d'adresses à Acme. Fusionnée après l'accord de Francis sur les captures (D-100).
 - Adresses et redirections en service sur l'instance (c0658aa, 2026-12-24) : MX du domaine technique publié, création ouverte à l'organisation de Francis. Sa recette est réussie : créer, recevoir, répondre, rediriger, arrêter. Deux envois sont arrivés en indésirables : la réponse depuis l'adresse neuve et le code de confirmation. Les serveurs d'en face les ont acceptés.
+- Plan d'import et D-106 acceptés (PR #60). PR A de l'import : un message rangé dans plusieurs dossiers ne quitte que celui d'où on le déplace, l'annulation les rend tous, et le message les affiche. Trouvé au passage : vider la corbeille détruisait un message rangé aussi ailleurs ; corrigé. Faits 45 à 48 et mesure de volume.
 - La CI de `main` après #58 a échoué sur un essai de la visionneuse : la touche fermait le cadre qui l'avait reçue, et Playwright attendait un accusé sans fin. La trace montre l'appli au bon endroit ; l'essai a été corrigé.
 
 **Appris**
@@ -42,12 +43,14 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Postgres : sans statistiques, un `in (select …)` sur les favoris prenait 10 s ; et la compilation JIT ajoutait 270 ms à une requête de 5 ms. Mesurer sur un gros arbre, avec et sans `analyze`, et avec une corbeille pleine : la relecture y a trouvé une recherche de plus de 60 s que ma mesure ne montrait pas.
 - Trois tests échouaient selon la vitesse de la machine ou le hasard : morceaux de flux de WebKit, certificat de Caddy pas encore prêt, ticket « altéré » qui redonnait les mêmes octets (180 000 tickets essayés : aucun ticket différent n'est accepté).
 - Un code à huit chiffres se lit à sa place dans le texte, pas à la première suite de huit chiffres : adresses d'essai et comptes techniques en contiennent aussi. Et une deuxième demande attend un code nouveau, sinon le test relit le premier.
+- Arrêter des conteneurs pendant un parcours peut le faire échouer : le réseau de la machine change, et Chromium coupe ses requêtes (`ERR_NETWORK_CHANGED`). Ne rien lancer d'autre avec Docker à ce moment-là.
+- Stalwart borne les envois de fichiers à 50 Mo par heure et par compte : vu en mesurant, pas en lisant la documentation.
 - Mail : l'envoi direct depuis le sous-domaine d'essai n'arrivait plus en indésirables avec l'adresse habituelle de Francis, mais une adresse neuve du même domaine y tombe encore : un essai réussi ne vaut que pour l'expéditeur et le destinataire essayés.
 
 **Reste**
 - Recette de Francis sur son téléphone (version téléphone et fiche contact en service depuis le 2026-12-23, 65ae766).
 - Indésirables : refaire dans quelques jours l'essai depuis une adresse neuve et l'envoi d'un code, avant de décider d'un relais.
-- Import des anciennes boîtes : plan et D-106 acceptés (`docs/plans/2026-12-24-import-mail.md`). PR A en cours : un message dans plusieurs dossiers.
+- Import des anciennes boîtes : plan et D-106 acceptés (`docs/plans/2026-12-24-import-mail.md`). PR A faite, ligne « Dossiers » (D-100) et seuil de 10 Gio (D-80) acceptés par Francis. Ensuite PR B : l'import côté serveur.
 - Ensuite, à cadrer avec Francis : relève d'autres boîtes, partage, autres espaces de fichiers.
 - Francis préfère compléter les applis avant la migration du mail (D-100) : maquette du cadre et de Fichiers et plan `docs/plans/2026-12-23-interface-fichiers.md` validés. Ensuite Mail, Agenda, Contacts.
 - Mail, plus tard : confirmer l'envoi direct sur plusieurs jours (Gmail et Outlook), copie des sauvegardes hors du site, puis domaine principal.

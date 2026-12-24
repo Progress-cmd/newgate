@@ -107,6 +107,9 @@ const mailbox = z.object({
   total: z.number().int(),
   unread: z.number().int(),
 });
+/** Dossiers d'un même message, au plus : la limite de Stalwart (`maxMailboxesPerEmail`). */
+const MAX_MESSAGE_MAILBOXES = 100;
+
 /** Nom de dossier : ni commande, ni séparateur, ni caractère qui inverse la lecture (IMAP le montre aussi). */
 const mailboxName = z
   .string()
@@ -119,6 +122,7 @@ const mailboxName = z
 const summary = z.object({
   id: z.string(),
   mailboxId: z.string(),
+  mailboxIds: z.array(z.string()),
   from: z.array(address),
   to: z.array(address),
   subject: z.string(),
@@ -133,6 +137,7 @@ const summary = z.object({
 const message = z.object({
   id: z.string(),
   mailboxId: z.string(),
+  mailboxIds: z.array(z.string()),
   from: z.array(address),
   senderVerified: z.boolean().nullable(),
   replyTo: z.array(address),
@@ -392,10 +397,26 @@ export function registerEmailRoutes(
           .object({
             seen: z.boolean().optional(),
             flagged: z.boolean().optional(),
-            mailboxId: id.optional(),
+            mailboxId: id.optional().describe('Dossier où ranger le message'),
+            from: id
+              .optional()
+              .describe(
+                'Avec mailboxId : seul dossier quitté ; absent, le message les quitte tous. ' +
+                  'La Corbeille et les Indésirables prennent toujours le message entier',
+              ),
+            mailboxIds: z
+              .array(id)
+              .min(1)
+              .max(MAX_MESSAGE_MAILBOXES)
+              .optional()
+              .describe('Liste exacte de ses dossiers, à la place de mailboxId'),
           })
           .strict()
-          .refine((changes) => Object.keys(changes).length > 0),
+          .refine((changes) => Object.keys(changes).length > 0)
+          .refine(({ from, mailboxId }) => from === undefined || mailboxId !== undefined)
+          .refine(
+            ({ mailboxId, mailboxIds }) => mailboxId === undefined || mailboxIds === undefined,
+          ),
       },
     },
     async (request, reply) => {

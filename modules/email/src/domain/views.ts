@@ -22,7 +22,10 @@ export interface Mailbox {
 
 export interface MessageSummary {
   id: string;
+  /** Dossier où on le voit ; l'un des siens quand on ne regarde pas un dossier. */
   mailboxId: string;
+  /** Tous ses dossiers (D-106). */
+  mailboxIds: string[];
   from: Address[];
   to: Address[];
   subject: string;
@@ -64,7 +67,10 @@ export const isRaster = (type: string): boolean => RASTER_TYPES.includes(type.to
 
 export interface Message {
   id: string;
+  /** Dossier où on le voit ; l'un des siens quand on ne regarde pas un dossier. */
   mailboxId: string;
+  /** Tous ses dossiers (D-106). */
+  mailboxIds: string[];
   from: Address[];
   /** Domaine de l'expéditeur authentifié ; null pour un message venu de la même instance. */
   senderVerified: boolean | null;
@@ -209,12 +215,14 @@ const addresses = (list: Address[] | null | undefined): Address[] =>
     email: visible(asciiDomain(email)),
   }));
 
-const mailboxOf = (email: JmapEmail) => Object.keys(email.mailboxIds ?? {})[0] ?? '';
+export const mailboxesOf = (email: JmapEmail): string[] =>
+  Object.entries(email.mailboxIds ?? {}).flatMap(([id, inside]) => (inside ? [id] : []));
 
 export function toSummary(email: JmapEmail): MessageSummary {
   return {
     id: email.id,
-    mailboxId: mailboxOf(email),
+    mailboxId: mailboxesOf(email)[0] ?? '',
+    mailboxIds: mailboxesOf(email),
     from: addresses(email.from),
     to: addresses(email.to?.slice(0, SUMMARY_ADDRESSES)),
     subject: visible(email.subject ?? '').slice(0, 1_000),
@@ -237,7 +245,8 @@ export function toMessage(email: JmapEmail): Message {
     .map((part) => email.bodyValues?.[part.partId ?? '']);
   return {
     id: email.id,
-    mailboxId: mailboxOf(email),
+    mailboxId: mailboxesOf(email)[0] ?? '',
+    mailboxIds: mailboxesOf(email),
     from: addresses(email.from),
     senderVerified: senderVerified(email[AUTH_RESULTS], addresses(email.from)),
     replyTo: addresses(email.replyTo),

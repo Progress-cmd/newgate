@@ -36,7 +36,7 @@ const BOXES = [
 
 const summary = (id: string, over: Partial<MessageSummary> = {}): MessageSummary => ({
   id,
-  mailboxId: 'in',
+  mailboxIds: ['in'],
   flagged: false,
   answered: false,
   from: [BOB],
@@ -52,7 +52,7 @@ const summary = (id: string, over: Partial<MessageSummary> = {}): MessageSummary
 
 const message = (over: Partial<MailMessage> = {}): MailMessage => ({
   id: 'm1',
-  mailboxId: 'in',
+  mailboxIds: ['in'],
   flagged: false,
   answered: false,
   from: [BOB],
@@ -74,7 +74,7 @@ const message = (over: Partial<MailMessage> = {}): MailMessage => ({
 
 const asMessage = (id: string, draft: MailDraft) =>
   message({
-    ...{ id, draft: true, mailboxId: 'dr', from: [ALICE], subject: draft.subject },
+    ...{ id, draft: true, mailboxIds: ['dr'], from: [ALICE], subject: draft.subject },
     ...{ to: draft.to, cc: draft.cc, bcc: draft.bcc, text: draft.text },
     attachments: draft.attachments.map((a) => ({
       ...a,
@@ -349,7 +349,7 @@ describe('mail: reading', () => {
     await user.click(button('Déplacer'));
     await user.click(await screen.findByRole('menuitem', { name: 'Projets' }));
     await heading('Boîte de réception');
-    expect(first.api.updateMessage).toHaveBeenLastCalledWith('m1', { mailboxId: 'pr' });
+    expect(first.api.updateMessage).toHaveBeenLastCalledWith('m1', { mailboxId: 'pr', from: 'in' });
     first.view.unmount();
 
     for (const [name, expected] of [
@@ -375,7 +375,7 @@ describe('mail: reading', () => {
 
   it('asks before deleting for good from the trash, and puts junk back in the inbox', async () => {
     const user = userEvent.setup();
-    const getMessage = vi.fn(() => Promise.resolve(message({ mailboxId: 'tr' })));
+    const getMessage = vi.fn(() => Promise.resolve(message({ mailboxIds: ['tr'] })));
     const trash = openMail('/mail/tr/m1', { getMessage });
     await heading('Réunion d’été');
     await user.click(button('Supprimer définitivement'));
@@ -388,13 +388,13 @@ describe('mail: reading', () => {
     trash.view.unmount();
 
     const junk = openMail('/mail/ju/m1', {
-      getMessage: vi.fn(() => Promise.resolve(message({ mailboxId: 'ju' }))),
+      getMessage: vi.fn(() => Promise.resolve(message({ mailboxIds: ['ju'] }))),
     });
     await heading('Réunion d’été');
     await user.click(button("Plus d'actions"));
     await user.click(await screen.findByRole('menuitem', { name: 'Marquer comme légitime' }));
     await heading('Indésirables');
-    expect(junk.api.updateMessage).toHaveBeenLastCalledWith('m1', { mailboxId: 'in' });
+    expect(junk.api.updateMessage).toHaveBeenLastCalledWith('m1', { mailboxId: 'in', from: 'ju' });
   });
 });
 
@@ -402,7 +402,7 @@ describe('mail: a message that moved elsewhere', () => {
   it('asks before destroying it when it is already in the trash, whatever the address says', async () => {
     const user = userEvent.setup();
     const { api } = openMail('/mail/in/m1', {
-      getMessage: vi.fn(() => Promise.resolve(message({ mailboxId: 'tr' }))),
+      getMessage: vi.fn(() => Promise.resolve(message({ mailboxIds: ['tr'] }))),
     });
     await heading('Réunion d’été');
     expect(screen.queryByRole('button', { name: 'Supprimer' })).toBeNull();

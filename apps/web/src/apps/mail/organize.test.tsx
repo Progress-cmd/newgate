@@ -45,7 +45,7 @@ const bar = () => within(screen.getByRole('group', { name: fr.common.selection.t
 const box = (id: string) => screen.getByRole('checkbox', { name: `Sélectionner « Sujet ${id} »` });
 const folders = () => within(screen.getByRole('navigation', { name: t.folders }));
 const where = (mail: ReturnType<typeof fakeMail>, ...ids: string[]) =>
-  ids.map((id) => mail.messages.get(id)?.mailboxId);
+  ids.map((id) => mail.messages.get(id)?.mailboxIds.join('+'));
 
 describe('mail: two panes', () => {
   it('keeps the list and its selection beside the opened message, and marks its row', async () => {
@@ -89,8 +89,8 @@ describe('mail: two panes', () => {
 describe('mail: search', () => {
   it('searches everywhere, never in the address, and comes back to the folder', async () => {
     const mail = fakeMail();
-    mail.add({ id: 'z1', mailboxId: 'archive', text: 'ardoise' });
-    mail.add({ id: 'z2', mailboxId: 'trash', text: 'ardoise' });
+    mail.add({ id: 'z1', mailboxIds: ['archive'], text: 'ardoise' });
+    mail.add({ id: 'z2', mailboxIds: ['trash'], text: 'ardoise' });
     const { user } = open('/mail/pro', mail);
     await title('Projets');
     const field = screen.getByRole('searchbox', { name: t.search.label });
@@ -154,7 +154,7 @@ describe('mail: acting on several messages', () => {
 
   it('puts each search result back in its own folder', async () => {
     const mail = fakeMail(1);
-    mail.add({ id: 'z1', mailboxId: 'pro' });
+    mail.add({ id: 'z1', mailboxIds: ['pro'] });
     const { user } = open('/mail', mail);
     await user.type(await screen.findByRole('searchbox'), 'Sujet');
     await title('Résultats pour « Sujet »');
@@ -167,6 +167,36 @@ describe('mail: acting on several messages', () => {
     await user.click(await screen.findByRole('button', { name: fr.common.undo.action }));
     await waitFor(() => {
       expect(where(mail, 'm1', 'z1')).toEqual(['inbox', 'pro']);
+    });
+  });
+
+  it('takes a message out of the folder looked at only, and says where else it is', async () => {
+    const mail = fakeMail(1);
+    mail.add({ id: 'z1', mailboxIds: ['inbox', 'pro'] });
+    const { user } = open('/mail/inbox/z1', mail);
+    await title('Sujet z1');
+    const pane = within(screen.getByRole('region', { name: t.message.pane }));
+    expect(pane.getByText('Dossiers').nextElementSibling?.textContent).toBe(
+      'Boîte de réceptionProjets',
+    );
+    expect(await axeViolations()).toEqual([]);
+    await user.keyboard('e');
+    await waitFor(() => {
+      expect(where(mail, 'z1')).toEqual(['pro+archive']);
+    });
+    await user.click(await screen.findByRole('button', { name: fr.common.undo.action }));
+    await waitFor(() => {
+      expect(where(mail, 'z1')).toEqual(['inbox+pro']);
+    });
+    // La Corbeille le prend en entier, et l'annulation rend tous ses dossiers.
+    await user.click(await screen.findByRole('checkbox', { name: 'Sélectionner « Sujet z1 »' }));
+    await user.click(bar().getByRole('button', { name: t.actions.delete }));
+    await waitFor(() => {
+      expect(where(mail, 'z1')).toEqual(['trash']);
+    });
+    await user.click(await screen.findByRole('button', { name: fr.common.undo.action }));
+    await waitFor(() => {
+      expect(where(mail, 'z1')).toEqual(['inbox+pro']);
     });
   });
 
@@ -215,7 +245,7 @@ describe('mail: acting on several messages', () => {
 
   it('destroys from the trash only once confirmed, without undo', async () => {
     const mail = fakeMail();
-    for (const id of ['m1', 'm2']) mail.add({ id, mailboxId: 'trash' });
+    for (const id of ['m1', 'm2']) mail.add({ id, mailboxIds: ['trash'] });
     const { user } = open('/mail/trash', mail);
     await row('m1');
     await user.keyboard('{Control>}a{/Control}');
@@ -362,7 +392,7 @@ describe('mail: folders of the user', () => {
 
   it('keeps a folder that still holds messages and says why', async () => {
     const mail = fakeMail(1);
-    mail.add({ id: 'p1', mailboxId: 'pro' });
+    mail.add({ id: 'p1', mailboxIds: ['pro'] });
     const { user } = open('/mail', mail);
     await row('m1');
     await user.click(screen.getByRole('button', { name: 'Actions pour « Projets »' }));
@@ -572,8 +602,8 @@ describe('mail: focus and target of the keys', () => {
 
   it('leaves alone an archived message or a draft found by a search', async () => {
     const mail = fakeMail(1);
-    mail.add({ id: 'z1', mailboxId: 'archive' });
-    mail.add({ id: 'z2', mailboxId: 'drafts', draft: true });
+    mail.add({ id: 'z1', mailboxIds: ['archive'] });
+    mail.add({ id: 'z2', mailboxIds: ['drafts'], draft: true });
     const { user } = open('/mail', mail);
     await user.type(await screen.findByRole('searchbox'), 'Sujet');
     await title('Résultats pour « Sujet »');
