@@ -85,15 +85,18 @@ async function mailOf(ctx: MailContext) {
   }));
 }
 
-async function codeFor(to: Person, from: string): Promise<string> {
+/** Codes reçus pour cette adresse. Après « : » : l'adresse d'essai peut elle aussi compter huit chiffres. */
+const codesOf = async (to: Person, from: string): Promise<string[]> =>
+  (await mailOf(to.ctx))
+    .filter(({ subject, text }) => subject.startsWith('NewGate') && text.includes(from))
+    .flatMap(({ text }) => / : (\d{8})\b/.exec(text)?.[1] ?? []);
+
+/** Attend un code qui n'est pas dans `seen` : celui d'une demande précédente ne vaut plus rien. */
+async function codeFor(to: Person, from: string, seen: readonly string[] = []): Promise<string> {
   let code: string | undefined;
   await expect
     .poll(async () => {
-      const found = (await mailOf(to.ctx)).findLast(
-        ({ subject, text }) => subject.startsWith('NewGate') && text.includes(from),
-      );
-      // Après « : » : l'adresse d'essai, tirée au hasard, peut elle aussi compter huit chiffres.
-      code = / : (\d{8})\b/.exec(found?.text ?? '')?.[1];
+      code = (await codesOf(to, from)).find((found) => !seen.includes(found));
       return code;
     }, WAIT)
     .toBeDefined();
@@ -101,12 +104,13 @@ async function codeFor(to: Person, from: string): Promise<string> {
 }
 
 async function redirected(from: Person, to: Person, keepCopy = true) {
+  const seen = await codesOf(to, from.address);
   const { id } = await f.mail.requestRedirect(from.ctx, {
     address: from.address,
     destination: to.address,
     keepCopy,
   });
-  return f.mail.confirmRedirect(from.ctx, id, await codeFor(to, from.address));
+  return f.mail.confirmRedirect(from.ctx, id, await codeFor(to, from.address, seen));
 }
 
 async function drop(to: string, subject: string) {
@@ -232,14 +236,7 @@ describe('demander et confirmer', () => {
     await expect(f.mail.confirmRedirect(alice.ctx, second.id, old)).rejects.toBeInstanceOf(
       RedirectCodeError,
     );
-    await expect
-      .poll(
-        async () => (await mailOf(bob.ctx)).filter((m) => m.text.includes(alice.address)).length,
-        WAIT,
-      )
-      .toBe(2);
-    const codes = (await mailOf(bob.ctx)).map(({ text }) => / : (\d{8})\b/.exec(text)?.[1] ?? '');
-    const latest = codes.find((code) => code !== old) ?? '';
+    const latest = await codeFor(bob, alice.address, [old]);
     await sql("update mail.redirects set code_expires_at = now() - interval '1 s' where id = $1", [
       second.id,
     ]);
@@ -297,6 +294,8 @@ describe('une redirection en place', () => {
       destination: carol.address,
       keepCopy: true,
     });
+    // Arrivé avant la demande suivante, il n'est pas pris pour le sien.
+    await codeFor(carol, alice.address);
     await drop(alice.address, 'changée');
     await expect.poll(() => foldersOf(alice, 'changée'), WAIT).toEqual([['inbox']]);
     const { id } = await redirected(alice, carol);
