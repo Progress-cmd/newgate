@@ -84,6 +84,12 @@ describe('createTokenIssuer', () => {
     expect((payload.exp ?? 0) - (payload.iat ?? 0)).toBe(60);
   });
 
+  it('writes the messages of NewGate with the mail scope only', async () => {
+    const payload = decodeJwt(await issuer.signServiceMail());
+    expect(payload.sub).toBe(`${ADDRESS_SERVICE_ID}@${DOMAIN}`);
+    expect(payload.scope).toBe('urn:ietf:params:oauth:scope:mail');
+  });
+
   it('refuses the addresses account as an ordinary one', async () => {
     await expect(issuer.sign(`${ADDRESS_SERVICE_ID}@${DOMAIN}`, ['mail'])).rejects.toThrow();
   });

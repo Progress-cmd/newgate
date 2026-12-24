@@ -134,6 +134,19 @@ describe('rate limit by a key of the caller', () => {
     expect(Number(refused.headers['retry-after'])).toBeGreaterThan(0);
     expect(refused.json()).toMatchObject({ type: '/problems/rate-limited' });
   });
+
+  it('counts over an hour when asked to', async () => {
+    const target = await build([], 100);
+    const limit = keyedRateLimit(target, { name: 'hourly', perHour: 1 });
+    target.get('/h', async (request) => {
+      await limit(request, 'a');
+      return {};
+    });
+    expect((await get(target, '/h')).statusCode).toBe(200);
+    const refused = await get(target, '/h');
+    expect(refused.statusCode).toBe(429);
+    expect(Number(refused.headers['retry-after'])).toBeGreaterThan(60);
+  });
 });
 
 describe('per-user hourly rate limit', () => {

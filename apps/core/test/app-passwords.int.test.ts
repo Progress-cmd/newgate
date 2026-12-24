@@ -4,7 +4,7 @@
 import { IDENTITY_MIGRATIONS_DIR } from '@newgate/module-identity';
 import { MAIL_MIGRATIONS_DIR } from '@newgate/module-mail';
 import { TENANCY_MIGRATIONS_DIR } from '@newgate/module-tenancy';
-import { createLogger, newId } from '@newgate/platform';
+import { createLogger, newId, parseTenantId } from '@newgate/platform';
 import { createTokenVerifier } from '@newgate/platform/http';
 import { startModuleTestDatabase, type ModuleTestDatabase } from '@newgate/platform/testing';
 import {
@@ -124,7 +124,7 @@ async function token(who: Who, authAge: number | null = 60): Promise<string> {
 
 async function call(
   who: Who | null,
-  method: 'GET' | 'POST' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   url: string,
   opts: { json?: unknown; authAge?: number | null } = {},
 ) {
@@ -353,13 +353,17 @@ describe('mail addresses (D-105)', () => {
     expect(json).toMatchObject({ address: 'alice@un.test', state: 'active' });
     const second = await add(alice, 'boutique@un.test');
     expect(second.res.statusCode).toBe(201);
-    expect(await list(alice)).toEqual({ items: [json, second.json], domains: ['un.test'] });
+    expect(await list(alice)).toEqual({
+      items: [json, second.json].map((item) => ({ ...item, redirect: null })),
+      domains: ['un.test'],
+    });
     const id = String(second.json.id);
     expect((await call(alice, 'DELETE', `/mail/addresses/${id}`)).res.statusCode).toBe(204);
     expect((await list(alice)).items).toContainEqual({
       id,
       address: 'boutique@un.test',
       state: 'retired',
+      redirect: null,
     });
     expect(logLines.join('\n')).not.toMatch(/@un\.test/i);
   });
@@ -415,5 +419,140 @@ describe('mail addresses (D-105)', () => {
     expect(types.filter((type) => type === 201)).toHaveLength(10);
     expect(types[10]).toBe('/problems/address-limit');
     expect(types.at(-1)).toBe('/problems/rate-limited');
+  });
+});
+
+describe('redirects (D-105)', () => {
+  const FROM = 'alice@un.test';
+  const TO = 'dora0@un.test';
+  const ask = (who: Who | null, json: object = {}, authAge?: number) =>
+    call(who, 'PUT', '/mail/redirects', {
+      json: { address: FROM, destination: TO, ...json },
+      ...(authAge === undefined ? {} : { authAge }),
+    });
+  const confirm = (who: Who | null, id: string, code: string) =>
+    call(who, 'POST', `/mail/redirects/${id}/confirm`, { json: { code } });
+  const stop = (who: Who | null, id: string) => call(who, 'DELETE', `/mail/redirects/${id}`);
+  const outcome = ({ res, json }: Awaited<ReturnType<typeof call>>) => [res.statusCode, json.type];
+  let id = '';
+  let code = '';
+
+  /** Le code, lu dans la boîte de la destination. */
+  async function readCode(): Promise<string> {
+    const { rows } = await mdb.env.superuser.query<{ user_id: string }>(
+      'SELECT user_id FROM mail.addresses WHERE address = $1',
+      [TO],
+    );
+    const ctx = { tenantId: parseTenantId(dora.tenant), userId: rows[0]?.user_id ?? '' };
+    let found: string | undefined;
+    await expect
+      .poll(
+        async () => {
+          const answer = await modules.mail?.jmap(
+            ctx,
+            'mail',
+            ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'],
+            [
+              ['Email/query', {}, 'q'],
+              [
+                'Email/get',
+                {
+                  '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
+                  properties: ['bodyValues'],
+                  fetchTextBodyValues: true,
+                },
+                'g',
+              ],
+            ],
+          );
+          found = / : (\d{8})\b/.exec(JSON.stringify(answer?.methodResponses))?.[1];
+          return found;
+        },
+        { timeout: 20_000, interval: 300 },
+      )
+      .toBeDefined();
+    return found ?? '';
+  }
+
+  it('wants a token, and a recent sign-in to ask', async () => {
+    expect((await ask(null)).res.statusCode).toBe(401);
+    expect((await confirm(null, newId(), '12345678')).res.statusCode).toBe(401);
+    expect((await stop(null, newId())).res.statusCode).toBe(401);
+    expect(outcome(await ask(alice, {}, 3600))).toEqual([
+      401,
+      '/problems/reauthentication-required',
+    ]);
+  });
+
+  it('refuses the address of another, a closed tenant and a destination that would loop', async () => {
+    expect((await ask(alice, { address: TO, destination: 'x@un.test' })).res.statusCode).toBe(404);
+    expect(outcome(await ask(bob))).toEqual([403, '/problems/addresses-closed']);
+    expect(outcome(await ask(alice, { destination: FROM }))).toEqual([
+      400,
+      '/problems/redirect-destination',
+    ]);
+  });
+
+  it('asks, and tells no one else: neither the code nor the redirect', async () => {
+    const asked = await ask(alice);
+    expect(asked.res.statusCode, asked.res.body).toBe(200);
+    expect(asked.json).toEqual({
+      id: asked.json.id,
+      destination: TO,
+      keepCopy: true,
+      state: 'pending',
+    });
+    id = String(asked.json.id);
+    code = await readCode();
+    expect(asked.res.body).not.toContain(code);
+    for (const who of [dora, bob]) {
+      expect((await confirm(who, id, code)).res.statusCode).toBe(404);
+      expect((await stop(who, id)).res.statusCode).toBe(404);
+    }
+  });
+
+  it('refuses a wrong code, accepts the right one, then keeps the address in place', async () => {
+    const wrong = code === '00000000' ? '00000001' : '00000000';
+    expect(outcome(await confirm(alice, id, wrong))).toEqual([409, '/problems/redirect-code']);
+    expect((await confirm(alice, id, '123')).res.statusCode).toBe(400);
+    const active = await confirm(alice, id, code);
+    expect(active.res.statusCode, active.res.body).toBe(200);
+    expect(active.json).toMatchObject({ id, state: 'active' });
+
+    // Une deuxième adresse : le refus vient de la redirection, pas de la dernière adresse.
+    await call(alice, 'POST', '/mail/addresses', { json: { address: 'boutique@un.test' } });
+    const { json } = await call(alice, 'GET', '/mail/addresses');
+    const mine = (json.items as { id: string; address: string }[]).find((a) => a.address === FROM);
+    expect(outcome(await call(alice, 'DELETE', `/mail/addresses/${String(mine?.id)}`))).toEqual([
+      409,
+      '/problems/address-redirected',
+    ]);
+    expect((await stop(alice, id)).res.statusCode).toBe(204);
+    expect((await stop(alice, id)).res.statusCode).toBe(404);
+  });
+
+  it('limits the codes sent to one destination, then the requests of one person', async () => {
+    const types: unknown[] = [];
+    // Une seule demande déjà comptée : ni celle de bob (tenant fermé), ni les refus.
+    for (let n = 0; n < 5; n++) {
+      const { res, json } = await ask(alice);
+      types.push(res.statusCode === 200 ? 200 : json.type);
+    }
+    expect(types).toEqual([200, 200, 200, 200, '/problems/rate-limited']);
+    // Une autre destination reste ouverte, jusqu'à la limite de la personne.
+    const others: number[] = [];
+    for (let n = 0; n < 11; n++) {
+      others.push(
+        (await ask(alice, { destination: `dora${String(n + 1)}@un.test` })).res.statusCode,
+      );
+    }
+    expect(others[0]).toBe(200);
+    expect(others.at(-1)).toBe(429);
+  });
+
+  it('writes no address, destination or code to the logs', () => {
+    const logs = logLines.join('\n');
+    expect(logs).not.toMatch(/@un\.test/i);
+    expect(logs).not.toContain(code);
   });
 });

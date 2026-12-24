@@ -1,11 +1,13 @@
 // Routes HTTP des mots de passe d'application (D-62, D-68), montées sous /api/v1 par apps/core.
 // Le secret n'est rendu qu'à la création, jamais mis en cache ni journalisé (T14).
+import { createHash } from 'node:crypto';
 import type {} from '@fastify/swagger'; // champs OpenAPI des schémas de route (tags, summary…)
 import { type IdentityApi, resolveAccount } from '@newgate/module-identity';
 import type { TenancyApi } from '@newgate/module-tenancy';
 import { parseTenantId } from '@newgate/platform';
 import {
   type AnyFastifyInstance,
+  keyedRateLimit,
   ProblemError,
   requireAuth,
   userRateLimit,
@@ -27,6 +29,9 @@ import {
   AddressLimitError,
   AddressUnavailableError,
   LastAddressError,
+  AddressRedirectedError,
+  RedirectCodeError,
+  RedirectDestinationError,
   AppPasswordLimitError,
   MailNotAvailableError,
   NotFoundError,
@@ -40,6 +45,10 @@ export interface MailLimits {
   appPasswordsPerHour: number;
   /** Créations d'adresse par utilisateur et par heure (D-105), refus compris. */
   addressesPerHour: number;
+  /** Demandes de redirection par utilisateur et par heure : chacune peut envoyer un code. */
+  redirectsPerHour: number;
+  /** Codes envoyés par heure à une même destination, par tenant. */
+  codesPerDestinationPerHour: number;
   /** Âge maximal de la connexion (`auth_time`) pour créer un mot de passe, en secondes (T11). */
   reauthenticationSeconds: number;
 }
@@ -47,6 +56,8 @@ export interface MailLimits {
 export const DEFAULT_MAIL_LIMITS: MailLimits = {
   appPasswordsPerHour: 10,
   addressesPerHour: 20,
+  redirectsPerHour: 10,
+  codesPerDestinationPerHour: 5,
   reauthenticationSeconds: 600,
 };
 
@@ -83,6 +94,15 @@ function toProblem(error: unknown): unknown {
   if (error instanceof LastAddressError) {
     return problem(409, 'last-address', 'Dernière adresse du compte');
   }
+  if (error instanceof AddressRedirectedError) {
+    return problem(409, 'address-redirected', 'Adresse redirigée');
+  }
+  if (error instanceof RedirectCodeError) {
+    return problem(409, 'redirect-code', 'Code refusé');
+  }
+  if (error instanceof RedirectDestinationError) {
+    return problem(400, 'redirect-destination', 'Destination refusée');
+  }
   if (error instanceof ZodError) return problem(400, 'bad-request', 'Requête invalide');
   return error;
 }
@@ -98,6 +118,12 @@ const mailSettings = z.object({
   imap: z.object({ host: z.string(), port: z.literal(993) }),
   smtp: z.object({ host: z.string(), port: z.literal(465) }),
   username: z.string(),
+});
+const mailRedirect = z.object({
+  id: z.uuid(),
+  destination: z.string(),
+  keepCopy: z.boolean(),
+  state: z.enum(['pending', 'active']),
 });
 const mailAddress = z.object({
   id: z.uuid().nullable(),
@@ -255,7 +281,12 @@ export function registerMailRoutes(
         tags: addressTags,
         operationId: 'listMailAddresses',
         summary: 'Adresses de l’utilisateur ; `id` nul pour celles que le serveur attribue',
-        response: { 200: z.object({ items: z.array(mailAddress), domains: z.array(z.string()) }) },
+        response: {
+          200: z.object({
+            items: z.array(mailAddress.extend({ redirect: mailRedirect.nullable() })),
+            domains: z.array(z.string()),
+          }),
+        },
       },
     },
     async (request) => {
@@ -301,6 +332,80 @@ export function registerMailRoutes(
     async (request, reply) => {
       const ctx = await who(request);
       await run(() => mail.retireAddress(ctx, request.params.id));
+      return reply.status(204).send();
+    },
+  );
+
+  const perDestination = keyedRateLimit(app, {
+    name: 'mail-redirect-destination',
+    perHour: limits.codesPerDestinationPerHour,
+  });
+
+  // L'adresse et la destination sont dans le corps : le chemin d'une requête va au journal.
+  api.put(
+    '/mail/redirects',
+    {
+      preHandler: [
+        recentSignIn,
+        userRateLimit(app, { name: 'mail-redirects', perHour: limits.redirectsPerHour }),
+      ],
+      schema: {
+        tags: addressTags,
+        operationId: 'requestMailRedirect',
+        summary: 'Faire suivre une adresse ; un code part vers la destination, qui doit confirmer',
+        body: z
+          .object({
+            address: z.string().max(320),
+            destination: z.string().max(320),
+            keepCopy: z.boolean().default(true),
+          })
+          .strict(),
+        response: { 200: mailRedirect },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      // Compté quand un code part, et par tenant : personne ne prend la part d'un autre.
+      const allowCode = (destination: string) => {
+        const box = destination.replace(/\+[^@]*@/, '@');
+        const key = createHash('sha256').update(`${ctx.tenantId}:${box}`).digest('base64');
+        return perDestination(request, key);
+      };
+      return run(() => mail.requestRedirect(ctx, request.body, allowCode));
+    },
+  );
+
+  api.post(
+    '/mail/redirects/:id/confirm',
+    {
+      schema: {
+        tags: addressTags,
+        operationId: 'confirmMailRedirect',
+        summary: 'Confirmer une redirection avec le code reçu par la destination',
+        params: z.object({ id: z.uuid() }),
+        body: z.object({ code: z.string().regex(/^\d{8}$/) }).strict(),
+        response: { 200: mailRedirect },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return run(() => mail.confirmRedirect(ctx, request.params.id, request.body.code));
+    },
+  );
+
+  api.delete(
+    '/mail/redirects/:id',
+    {
+      schema: {
+        tags: addressTags,
+        operationId: 'stopMailRedirect',
+        summary: 'Arrêter une redirection, ou annuler une demande en attente',
+        params: z.object({ id: z.uuid() }),
+      },
+    },
+    async (request, reply) => {
+      const ctx = await who(request);
+      await run(() => mail.stopRedirect(ctx, request.params.id));
       return reply.status(204).send();
     },
   );

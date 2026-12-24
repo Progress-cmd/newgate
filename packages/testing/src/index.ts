@@ -42,6 +42,8 @@ export {
   MAIL_PERMISSIONS,
   openMailAccount,
   type MailAccount,
+  JMAP_CAPABILITY,
+  MAIL_SCOPE,
 } from './stalwart-mail.ts';
 export {
   imapCommand,

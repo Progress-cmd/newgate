@@ -290,6 +290,16 @@ describe('renderStalwartPlan with mail (D-74, D-75, D-78)', () => {
         rate: { count: 50, period: 86_400_000 },
       },
     ]);
+    // Redirections (D-105) : au-delà, un message attend, il n'est pas perdu (fait 44).
+    expect(bodies(plan, 'MtaOutboundThrottle')).toEqual([
+      {
+        enable: true,
+        description: 'NewGate : débit des redirections par compte (D-105)',
+        key: { sender: true },
+        match: { match: {}, else: "matches('^[0-9a-f-]{36}@', sender)" },
+        rate: { count: 100, period: 3_600_000 },
+      },
+    ]);
     expect(expression('MtaStageMail', 'isSenderAllowed')).toEqual({
       match: {
         0: {

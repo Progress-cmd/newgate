@@ -30,6 +30,8 @@ export interface MailFixture {
   issuerServer: TestIssuer;
   tokens: TokenIssuer;
   mail: MailApi;
+  /** Le même module dans un autre processus : même base, même Stalwart, files séparées. */
+  createMail(): MailApi;
   /** Un nouvel utilisateur dans le tenant donné (ou un nouveau tenant). */
   user(tenantId?: TenantId): MailContext;
   close(): Promise<void>;
@@ -41,7 +43,11 @@ export async function startMailClientsFixture(): Promise<
 > {
   const ports: { server?: StalwartTestServer & StalwartMailPorts } = {};
   const fixture = await startMailFixture(async (issuer) => {
-    ports.server = await startStalwartTestServer({ issuer, mail: true, mailDomains: ['un.test'] });
+    ports.server = await startStalwartTestServer({
+      issuer,
+      mail: true,
+      mailDomains: ['un.test', 'deux.test'],
+    });
     return ports.server;
   }, MAIL_TEST_ISSUER_URL);
   if (ports.server === undefined) throw new Error('Stalwart absent');
@@ -73,23 +79,26 @@ export async function startMailFixture(
     accountDomain: stalwart.technicalDomain,
     privateKey: jwk,
   });
-  const mail = createMailModule({
-    db: mdb.open('mail'),
-    tokens,
-    jmap: createJmapClient({ baseUrl: stalwart.baseUrl }),
-    calendars: createCalendarCollections({ baseUrl: stalwart.baseUrl }),
-    accountDomain: stalwart.technicalDomain,
-    davUrl: DAV_URL,
-    mailDomains: ['deux.test', 'un.test'],
-    addressesOpenTo: [OPEN_TENANT],
-    managedAddresses: [MANAGED_ADDRESS],
-  });
+  const db = mdb.open('mail');
+  const createMail = () =>
+    createMailModule({
+      db,
+      tokens,
+      jmap: createJmapClient({ baseUrl: stalwart.baseUrl }),
+      calendars: createCalendarCollections({ baseUrl: stalwart.baseUrl }),
+      accountDomain: stalwart.technicalDomain,
+      davUrl: DAV_URL,
+      mailDomains: ['deux.test', 'un.test'],
+      addressesOpenTo: [OPEN_TENANT],
+      managedAddresses: [MANAGED_ADDRESS],
+    });
   return {
     mdb,
     stalwart,
     issuerServer,
     tokens,
-    mail,
+    mail: createMail(),
+    createMail,
     user: (tenantId) => ({ tenantId: tenantId ?? parseTenantId(newId()), userId: newId() }),
     async close() {
       await Promise.all([mdb.close(), stalwart.stop()]);

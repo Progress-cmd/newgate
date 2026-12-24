@@ -4,6 +4,7 @@
 // des alias et des plafonds d'envoi (D-78) sur la sortie standard. S'y ajoutent les adresses créées
 // dans l'appli (D-105), lues en base. core ne crée jamais de domaine ni de plafond lui-même : un
 // changement d'offre vaut donc au déploiement suivant.
+import { ADDRESS_SERVICE_ID } from '@newgate/module-mail';
 import { z } from 'zod';
 import { AdminError } from './errors.ts';
 import { ATTRIBUTE } from './tenant.ts';
@@ -19,6 +20,8 @@ export interface MailAddressesInput {
   domains: string[];
   /** Adresses par nom d'utilisateur Keycloak. */
   addresses: Record<string, string[]>;
+  /** `mail.openTo` n'est pas vide : `core` écrit des messages (code d'une redirection, D-105). */
+  serviceMail?: boolean | undefined;
 }
 
 const inputSchema = z
@@ -27,6 +30,7 @@ const inputSchema = z
     mailHost: z.string().regex(HOST).optional(),
     domains: z.array(z.string().regex(HOST)).min(1),
     addresses: z.record(z.string().min(1), z.array(z.string().regex(EMAIL))),
+    serviceMail: z.boolean().optional(),
   })
   .refine(
     (input) =>
@@ -51,6 +55,13 @@ export interface CreatedMailAddress extends MailUser {
   /** Faux : retirée ou pas encore posée. Son compte est quand même remis à jour. */
   live: boolean;
 }
+
+/** Plafond des messages écrits par `core`, pour toute l'instance : il borne un abus des codes. */
+const SERVICE_ACCOUNT: MailUser = {
+  userId: ADDRESS_SERVICE_ID,
+  sendPerDay: 500,
+  maxMessageMb: 1,
+};
 
 /** Tables de Stalwart lues par infra/stalwart/plan.ndjson.tmpl : nom du compte → plafond. */
 const SEND_LIMITS = 'newgate-send';
@@ -129,6 +140,10 @@ export function aliasPlan(
     if (input.domains.includes(domainOf(address))) add(user, [address]);
     else skipped.push(address);
   }
+  const noreply = `noreply@${input.domains[0] ?? ''}`;
+  // Donnée à quelqu'un dans instance.yaml : le compte de service écrit de son adresse technique. Fermé,
+  // il est vidé : sinon il garderait une adresse que plus personne ne pourrait recevoir.
+  add(SERVICE_ACCOUNT, input.serviceMail === true && !declared.has(noreply) ? [noreply] : []);
   const known = [...accounts.values()].map(({ user, addresses }) => {
     const sorted = addresses
       .map((address) => ({ address, rank: input.domains.indexOf(domainOf(address)) }))
@@ -156,7 +171,9 @@ export function aliasPlan(
   lines.push(...known.map((account, index) => upsert(index, account)));
   lines.push(
     ...sendLimitPlan(
-      [...accounts.values()].map(({ user }) => user),
+      [...accounts.values()]
+        .map(({ user }) => user)
+        .filter((user) => input.serviceMail === true || user !== SERVICE_ACCOUNT),
       input.technicalDomain,
     ),
   );

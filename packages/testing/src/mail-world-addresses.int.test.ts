@@ -414,25 +414,28 @@ describe('fait 43 : enveloppe, avis de non-remise, usurpation et boucles', () =>
 });
 
 describe('fait 44 : redirections et plafond d’envoi', () => {
-  it('does not count forwarded messages against the daily limit (50 by default)', async () => {
+  it('ignores the daily limit (50 by default) but delays what exceeds 100 forwards an hour', async () => {
     const alice = await member();
     const there = await external();
     await redirect(alice.userId, alice.address, there.address, false);
     // Stalwart n'accepte que dix messages par connexion.
-    for (let sent = 0; sent < 55; sent += 5) {
-      const codes = await inbound(alice.address, Array<string>(5).fill('série'));
-      expect(codes).toEqual(Array<number>(5).fill(250));
-    }
-    // Compté au journal : relire 55 messages en boucle dépasserait la limite de l'autre serveur.
-    await expect
-      .poll(
-        () =>
-          world.newgate
-            .logs()
-            .split('\n')
-            .filter((l) => l.includes('delivery.delivered') && l.includes(there.address)).length,
-        WAIT,
-      )
-      .toBe(55);
+    const batches = await Promise.all(
+      Array.from({ length: 21 }, () => inbound(alice.address, Array<string>(5).fill('série'))),
+    );
+    expect(batches.flat()).toEqual(Array<number>(105).fill(250));
+    // Compté au journal : relire ces messages en boucle dépasserait la limite de l'autre serveur.
+    const count = (event: string, word: string) =>
+      world.newgate
+        .logs()
+        .split('\n')
+        .filter((l) => l.includes(event) && l.includes(word)).length;
+    await expect.poll(() => count('delivery.delivered', there.address), WAIT).toBe(100);
+    await expect.poll(() => count('delivery.rate-limit-exceeded', ''), WAIT).toBe(5);
+
+    // La limite est par compte, et ne touche pas ce que la personne écrit elle-même.
+    const bob = await member();
+    await redirect(bob.userId, bob.address, there.address, false);
+    await inbound(bob.address, ['autre compte']);
+    await expect.poll(() => count('delivery.delivered', there.address), WAIT).toBe(101);
   });
 });

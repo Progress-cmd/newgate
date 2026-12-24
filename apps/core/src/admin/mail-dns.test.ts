@@ -109,11 +109,11 @@ describe('mailDns', () => {
     expect(text).toMatch(/^; PTR .* mx\.example\.org\.$/m);
   });
 
-  it('gives the technical domain a null MX (RFC 7505) and the SPF of its bounces', () => {
+  it('gives the technical domain a real MX, for the bounces of forwarded messages (D-105), and its SPF', () => {
     const { text } = mailDns(input, zones);
-    expect(text).toContain('dav.example.org. IN MX 0 .');
+    expect(text).toContain('dav.example.org. IN MX 10 mx.example.org.');
     expect(text).toContain('dav.example.org. IN TXT "v=spf1 a:mx.example.org -all"');
-    expect(text).not.toContain('dav.example.org. IN MX 10');
+    expect(text).not.toContain('dav.example.org. IN MX 0');
   });
 
   it('reports a domain whose DKIM keys are not created yet, or that Stalwart does not know', () => {

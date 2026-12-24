@@ -66,6 +66,7 @@ describe('mail-addresses.json (D-74)', () => {
         }),
       );
     expect(coreEnv(open([tenant.toUpperCase()])).NEWGATE_MAIL_OPEN_TO).toBe(tenant);
+    expect(JSON.parse(renderMailAddresses(open([tenant])))).toMatchObject({ serviceMail: true });
     expect(() => open(['acme'])).toThrow(/identifiant de tenant attendu/);
   });
 });

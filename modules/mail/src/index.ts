@@ -19,6 +19,7 @@ export {
   type MailContext,
   type MailIdentity,
 } from './application/mail.ts';
+export type { MailRedirect, RedirectRequest } from './application/redirects.ts';
 export { registerMailRoutes, type MailLimits } from './http/routes.ts';
 export {
   CAPABILITIES,
@@ -33,6 +34,7 @@ export {
   AccountDisabledError,
   AddressesClosedError,
   AddressLimitError,
+  AddressRedirectedError,
   AddressUnavailableError,
   LastAddressError,
   AppPasswordLimitError,
@@ -41,9 +43,12 @@ export {
   ForbiddenCallError,
   MailNotAvailableError,
   NotFoundError,
+  RedirectCodeError,
+  RedirectDestinationError,
   StalwartResponseTooLargeError,
   StalwartUnavailableError,
 } from './domain/errors.ts';
+export { mailRule } from './infra/redirect-rules.ts';
 export { ACCOUNT_PROVISIONED, type AccountProvisioned } from './events.ts';
 export { loadMailConfig, type MailConfig } from './config.ts';
 export {
@@ -60,6 +65,7 @@ export {
   MAX_RESPONSE_BYTES,
 } from './infra/jmap-client.ts';
 export {
+  ADDRESS_SERVICE_ID,
   createTokenIssuer,
   STALWART_AUDIENCE,
   TOKEN_TTL_SECONDS,
