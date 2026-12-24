@@ -281,9 +281,9 @@ function filing(boxes: readonly JmapMailbox[], wanted: readonly string[], from?:
     return { mailboxIds: Object.fromEntries(wanted.map((id) => [id, true])) };
   }
   const left = boxes.filter((box) => box.id === from || takesAll(box));
-  return Object.fromEntries([
-    ...left.map((box) => [`mailboxIds/${box.id}`, null]),
-    ...wanted.map((id) => [`mailboxIds/${id}`, true]),
+  return Object.fromEntries<true | null>([
+    ...left.map((box): [string, null] => [`mailboxIds/${box.id}`, null]),
+    ...wanted.map((id): [string, true] => [`mailboxIds/${id}`, true]),
   ]);
 }
 

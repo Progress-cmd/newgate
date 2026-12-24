@@ -565,7 +565,7 @@ describe('liste', () => {
     });
 
     it('empties the trash without destroying what is also filed elsewhere', async () => {
-      const { reader, id, ids, put, where } = await filed('Vidée');
+      const { reader, ids, put, where } = await filed('Vidée');
       await put(ids.trash, ids.work);
       const gone = await append(reader, 'trash', rawMessage(['Subject: t', 'From: x@autre.test']));
       await email.emptyMailbox(reader, ids.trash);
