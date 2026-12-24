@@ -34,8 +34,25 @@ export type SanitizeResult =
     }
   | { textOnly: true };
 
+/** Corps d'un message écrit dans NewGate (D-107). */
+export interface ComposedBody {
+  /** Fragment réduit à ce que l'éditeur sait produire. */
+  html: string;
+  /** Le même contenu en texte simple. */
+  text: string;
+  /** Faux : le texte simple dit déjà tout. */
+  formatted: boolean;
+  /** Une mise en forme visible a été perdue. */
+  simplified: boolean;
+}
+
+/** Longueur d'un corps rédigé, en HTML comme en texte. */
+export const MAX_COMPOSED_LENGTH = 1_000_000;
+
 export interface Sanitizer {
   sanitize(html: string, opts: SanitizeOptions): Promise<SanitizeResult>;
+  /** Contenu de l'éditeur ; null s'il est trop grand, trop imbriqué, ou si le worker n'a pas pu. */
+  compose(html: string): Promise<ComposedBody | null>;
   close(): Promise<void>;
 }
 
@@ -43,6 +60,10 @@ export interface SanitizeRequest {
   html: string;
   cids: [string, string][];
   remoteImages: boolean;
+}
+
+export interface ComposeRequest {
+  compose: string;
 }
 
 const TEXT_ONLY = { textOnly: true } as const;
@@ -83,42 +104,49 @@ export function createSanitizer(
     await current?.then((w) => w.terminate()).catch(() => undefined);
   }
 
-  async function process(request: SanitizeRequest): Promise<SanitizeResult> {
+  /** Réponse du worker, ou null s'il n'a pas pu. */
+  async function process(request: SanitizeRequest | ComposeRequest): Promise<unknown> {
     clearTimeout(idle);
     try {
       worker ??= start();
       const current = await worker;
       const answer = once(current, timeoutMs);
       current.postMessage(request);
-      const result = (await answer) as SanitizeResult | null;
-      if (result !== null) return result;
+      const result = await answer;
+      if (result !== STOPPED) return result;
       // Temps dépassé, mémoire épuisée ou erreur : ce worker n'est plus sûr.
       await discard();
-      return TEXT_ONLY;
+      return null;
     } catch {
       await discard();
-      return TEXT_ONLY;
+      return null;
     } finally {
       idle = setTimeout(() => void discard(), IDLE_MS);
       idle.unref();
     }
   }
 
+  /** À son tour : un message à la fois, la mémoire de core reste bornée. */
+  async function ask(html: string, request: SanitizeRequest | ComposeRequest): Promise<unknown> {
+    if (html.length > MAX_HTML_BYTES || Buffer.byteLength(html) > MAX_HTML_BYTES) return null;
+    if (waiting >= MAX_QUEUE) return null;
+    waiting += 1;
+    const result = queue.then(() => process(request));
+    queue = result.then(() => undefined);
+    try {
+      return await result;
+    } finally {
+      waiting -= 1;
+    }
+  }
+
   return {
     async sanitize(html, { cids, remoteImages }) {
-      if (html.length > MAX_HTML_BYTES || Buffer.byteLength(html) > MAX_HTML_BYTES) {
-        return TEXT_ONLY;
-      }
-      if (waiting >= MAX_QUEUE) return TEXT_ONLY;
-      waiting += 1;
-      // Un message à la fois : la mémoire de core reste bornée.
-      const result = queue.then(() => process({ html, cids: [...cids], remoteImages }));
-      queue = result.then(() => undefined);
-      try {
-        return await result;
-      } finally {
-        waiting -= 1;
-      }
+      const result = await ask(html, { html, cids: [...cids], remoteImages });
+      return (result as SanitizeResult | null) ?? TEXT_ONLY;
+    },
+    async compose(html) {
+      return (await ask(html, { compose: html })) as ComposedBody | null;
     },
     async close() {
       clearTimeout(idle);
@@ -129,7 +157,10 @@ export function createSanitizer(
   };
 }
 
-/** Prochain message du worker, ou null s'il s'arrête, échoue ou dépasse le délai. */
+/** Le worker s'est arrêté, a échoué ou a dépassé le délai. */
+const STOPPED = Symbol('worker arrêté');
+
+/** Prochain message du worker, ou STOPPED. */
 function once(worker: Worker, timeoutMs: number): Promise<unknown> {
   return new Promise((resolve) => {
     const settle = (value: unknown) => {
@@ -140,7 +171,7 @@ function once(worker: Worker, timeoutMs: number): Promise<unknown> {
       resolve(value);
     };
     const fail = () => {
-      settle(null);
+      settle(STOPPED);
     };
     const timer = setTimeout(fail, timeoutMs);
     worker.once('message', settle);

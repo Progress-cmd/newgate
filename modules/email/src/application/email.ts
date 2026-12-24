@@ -22,10 +22,12 @@ import {
   type ParentMessage,
   type PreparedDraft,
   replyOf,
+  type SavedDraft,
   type ThreadHeaders,
   threadOf,
 } from '../domain/compose.ts';
 import {
+  ComposeFailedError,
   DraftBusyError,
   ForbiddenSenderError,
   InvalidCursorError,
@@ -61,7 +63,12 @@ import { type Args, createEmailGateway, refusal, succeeded } from '../infra/emai
 import { ConflictError, refusedError, settled } from '../infra/conflict.ts';
 import { createByteBudget } from '../infra/budget.ts';
 import { createGate } from '../infra/gate.ts';
-import { createSanitizer, MAX_HTML_BYTES, type SanitizeOptions } from '../infra/sanitize.ts';
+import {
+  type ComposedBody,
+  createSanitizer,
+  MAX_HTML_BYTES,
+  type SanitizeOptions,
+} from '../infra/sanitize.ts';
 import { type ContentGrant, createTicketBox } from '../infra/tickets.ts';
 
 export const EMAIL_MODULE = 'email';
@@ -168,6 +175,10 @@ export interface EmailApi {
   /** Remplace un brouillon : le nouveau message a un autre identifiant (D-76). */
   updateDraft(ctx: EmailContext, id: string, input: DraftInput): Promise<MessageView>;
   /** Envoie un brouillon, rangé ensuite dans Envoyés ; rend les destinataires refusés. */
+  /** Brouillon à reprendre dans l'éditeur, avec sa mise en forme (D-107). */
+  getDraft(ctx: EmailContext, id: string): Promise<SavedDraft>;
+  /** Contenu de l'éditeur, trié ; lève ComposeFailedError. */
+  compose(html: string): Promise<ComposedBody>;
   sendDraft(ctx: EmailContext, id: string): Promise<{ refused: RefusedRecipient[] }>;
   /** Brouillon de réponse prérempli, pas encore enregistré. */
   prepareReply(
@@ -480,6 +491,11 @@ export function createEmailModule(deps: {
         ? identities[0]
         : identities.find((i) => i.id === input.identityId);
     if (identity === undefined) throw new ForbiddenSenderError();
+    // Sans mise en forme, le message part en texte simple.
+    const body =
+      input.html === undefined
+        ? { formatted: false, html: '', text: input.text }
+        : await compose(input.html);
     const people = (list: DraftInput['to']) =>
       list.map(({ name, email }) => ({ name: name ?? null, email }));
     const result = await gateway.call(
@@ -501,8 +517,12 @@ export function createEmailModule(deps: {
                 messageId: [`${randomUUID()}@${domainOf(identity.email)}`],
                 ...(thread.inReplyTo.length === 0 ? {} : { inReplyTo: thread.inReplyTo }),
                 ...(thread.references.length === 0 ? {} : { references: thread.references }),
-                bodyValues: { text: { value: input.text } },
+                bodyValues: {
+                  text: { value: body.text },
+                  ...(body.formatted ? { html: { value: body.html } } : {}),
+                },
                 textBody: [{ partId: 'text', type: 'text/plain' }],
+                ...(body.formatted ? { htmlBody: [{ partId: 'html', type: 'text/html' }] } : {}),
                 attachments: input.attachments.map(({ blobId, name, type }) => ({
                   blobId,
                   name,
@@ -637,6 +657,25 @@ export function createEmailModule(deps: {
     return message.hasHtml || message.textTruncated
       ? { message: { ...message, text: email.preview ?? '', textTruncated: true }, html }
       : { message, html };
+  }
+
+  async function compose(html: string): Promise<ComposedBody> {
+    const body = await sanitizer.compose(html);
+    if (body === null) throw new ComposeFailedError();
+    return body;
+  }
+
+  /** Corps d'un brouillon tel que l'éditeur sait le reprendre. */
+  async function editable(
+    ctx: MailContext,
+    { id, text, hasHtml }: Message,
+  ): Promise<Pick<SavedDraft, 'text' | 'html' | 'simplified'>> {
+    if (!hasHtml) return { text, html: null, simplified: false };
+    const raw = await rawHtml(ctx, id);
+    const body = raw === null ? null : await sanitizer.compose(raw);
+    // Trop grand pour l'éditeur : son texte simple.
+    if (body === null) return { text, html: null, simplified: true };
+    return { text: body.text, html: body.html, simplified: body.simplified };
   }
 
   async function view(ctx: MailContext, email: JmapEmail): Promise<MessageView> {
@@ -1099,6 +1138,21 @@ export function createEmailModule(deps: {
       });
     },
 
+    compose,
+
+    async getDraft(ctx, id) {
+      return opening(ctx, async () => {
+        const message = toMessage(await loadDraft(ctx, id));
+        const { from, to, cc, bcc, subject, attachments } = message;
+        const parts = attachments.map(({ blobId, name, type, size }) => ({
+          ...{ blobId, name, type, size },
+        }));
+        const body = await editable(ctx, message);
+        const head = { from: from[0]?.email ?? null, to, cc, bcc, subject, attachments: parts };
+        return { ...head, ...body };
+      });
+    },
+
     async sendDraft(ctx, id) {
       return exclusively(ctx, id, async () => {
         const draft = await loadDraft(ctx, id);
@@ -1120,10 +1174,12 @@ export function createEmailModule(deps: {
         let emailId = draft.id;
         const stale = Date.now() - Date.parse(message.date) > STALE_DRAFT_MS;
         // Un brouillon d'un autre client (HTML, adresse inhabituelle) part tel qu'il est.
-        if (stale && !message.hasHtml && !message.textTruncated) {
-          const { to, cc, bcc, subject, text, attachments } = message;
+        const own = stale && !message.textTruncated ? await editable(ctx, message) : null;
+        if (own?.simplified === false) {
+          const { to, cc, bcc, subject, attachments } = message;
+          const body = own.html === null ? { text: own.text } : { html: own.html };
           const input = draftInput.safeParse({
-            ...{ identityId: identity.id, to, cc, bcc, subject, text, attachments },
+            ...{ identityId: identity.id, to, cc, bcc, subject, attachments, ...body },
           });
           if (input.success) emailId = await replace(ctx, draft, input.data, ownThread(draft));
         }

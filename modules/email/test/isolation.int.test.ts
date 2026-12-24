@@ -70,6 +70,7 @@ it('gives nothing of Alice to Bob nor to Carol', async () => {
       (id) => email.sendDraft(ctx, id),
       (id) => email.prepareReply(ctx, id, { all: true, timeZone: 'UTC' }),
       (id) => email.prepareForward(ctx, id, { timeZone: 'UTC' }),
+      (id) => email.getDraft(ctx, id),
       (id) => email.createDraft(ctx, { ...empty, inReplyTo: id }),
     ];
     for (const attempt of attempts) {

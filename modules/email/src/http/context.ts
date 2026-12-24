@@ -18,6 +18,7 @@ import type { EmailContext } from '../application/email.ts';
 import type { ImportContext } from '../application/imports.ts';
 import {
   BusyError,
+  ComposeFailedError,
   DraftBusyError,
   ForbiddenSenderError,
   ImportClosedError,
@@ -37,6 +38,7 @@ import {
   NotDraftError,
   RecipientsRefusedError,
   SendLimitReachedError,
+  SignatureTooLongError,
   UploadBudgetError,
   UploadTooSlowError,
 } from '../domain/errors.ts';
@@ -49,6 +51,7 @@ const PROBLEMS: readonly (readonly [new (...args: never[]) => Error, number, str
   [SendLimitReachedError, 429, 'send-limit-reached', 'Plafond d’envoi du jour atteint'],
   [MessageTooLargeError, 413, 'message-too-large', 'Message trop volumineux'],
   [BusyError, 429, 'rate-limited', 'Trop de messages demandés à la fois'],
+  [SignatureTooLongError, 422, 'signature-too-long', 'Signature trop longue'],
   [NoRecipientError, 422, 'no-recipient', 'Aucun destinataire'],
   [RecipientsRefusedError, 422, 'recipients-refused', 'Aucun destinataire accepté'],
   [MailboxNotEmptiableError, 409, 'mailbox-not-emptiable', 'Ce dossier ne se vide pas'],
@@ -72,7 +75,8 @@ function toProblem(error: unknown): unknown {
   if (
     error instanceof StalwartUnavailableError ||
     error instanceof StalwartResponseTooLargeError ||
-    error instanceof ImportsBusyError
+    error instanceof ImportsBusyError ||
+    error instanceof ComposeFailedError
   ) {
     return new ProblemError({
       status: 503,

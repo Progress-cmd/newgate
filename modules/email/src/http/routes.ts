@@ -9,6 +9,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { EmailApi } from '../application/email.ts';
 import type { ImportsApi } from '../application/imports.ts';
+import type { SignaturesApi } from '../application/signatures.ts';
 import { draftInput, messageId as id } from '../domain/compose.ts';
 import { MessageTooLargeError } from '../domain/errors.ts';
 import { MAILBOX_ROLES, MESSAGE_FILTERS } from '../domain/views.ts';
@@ -104,6 +105,13 @@ const prepared = z.object({
   inReplyTo: z.string().optional(),
 });
 
+const savedDraft = prepared.extend({
+  from: z.string().nullable(),
+  html: z.string().nullable().describe('Texte mis en forme, réduit à ce que garde l’éditeur'),
+  simplified: z.boolean().describe('Écrit ailleurs avec une mise en forme plus riche'),
+});
+const signature = z.object({ email: z.string(), html: z.string().nullable() });
+
 /** Fuseau connu d'Intl, pour la date citée dans une réponse. */
 const timeZone = z
   .string()
@@ -122,11 +130,12 @@ export function registerEmailRoutes(
   deps: {
     email: EmailApi;
     imports: ImportsApi;
+    signatures: SignaturesApi;
     identity: Pick<IdentityApi, 'ensureUser'>;
     tenancy: Pick<TenancyApi, 'getTenant' | 'getEntitlements'>;
   },
 ): void {
-  const { email } = deps;
+  const { email, signatures } = deps;
   const api = app.withTypeProvider<ZodTypeProvider>();
   const tags = ['email'];
   const writes = userRateLimit(app, { name: 'email-writes', perMinute: EMAIL_WRITES_PER_MINUTE });
@@ -416,6 +425,51 @@ export function registerEmailRoutes(
       const created = await run(request, (ctx) => email.createDraft(ctx, request.body));
       return reply.status(201).send(created);
     },
+  );
+
+  api.get(
+    '/email/drafts/:id',
+    {
+      schema: {
+        tags,
+        operationId: 'getDraft',
+        summary: 'Brouillon à reprendre dans l’éditeur',
+        params: z.object({ id }),
+        response: { 200: savedDraft },
+      },
+    },
+    async (request) => run(request, (ctx) => email.getDraft(ctx, request.params.id)),
+  );
+
+  api.get(
+    '/email/signatures',
+    {
+      schema: {
+        tags,
+        operationId: 'listSignatures',
+        summary: 'Signature de chaque adresse',
+        response: { 200: z.object({ items: z.array(signature) }) },
+      },
+    },
+    async (request) => ({ items: await run(request, (ctx) => signatures.list(ctx)) }),
+  );
+
+  api.put(
+    '/email/signatures',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'saveSignature',
+        // L'adresse est dans le corps : les chemins vont dans les journaux.
+        summary: 'Remplacer la signature d’une adresse ; un contenu vide la retire',
+        body: z
+          .object({ email: z.string().min(3).max(320), html: z.string().max(100_000) })
+          .strict(),
+        response: { 200: signature },
+      },
+    },
+    async (request) => run(request, (ctx) => signatures.save(ctx, request.body)),
   );
 
   api.put(

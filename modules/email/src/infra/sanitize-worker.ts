@@ -5,7 +5,13 @@ import { parentPort } from 'node:worker_threads';
 import * as csstree from 'css-tree';
 import createDOMPurify from 'dompurify';
 import { JSDOM } from 'jsdom';
-import type { SanitizeRequest, SanitizeResult } from './sanitize.ts';
+import {
+  type ComposedBody,
+  type ComposeRequest,
+  MAX_COMPOSED_LENGTH,
+  type SanitizeRequest,
+  type SanitizeResult,
+} from './sanitize.ts';
 
 /** Profondeur d'imbrication au-delà de laquelle le message n'est pas rendu. */
 const MAX_DEPTH = 500;
@@ -124,7 +130,7 @@ function cidOf(value: string): string | null {
   }
 }
 
-function tooDeep(root: Element): boolean {
+function tooDeep(root: Element, limit = MAX_DEPTH): boolean {
   // Sans récursion : la profondeur est justement ce qui n'est pas sûr.
   let depth = 0;
   let node: Element | null = root;
@@ -132,7 +138,7 @@ function tooDeep(root: Element): boolean {
     if (node.firstElementChild !== null) {
       node = node.firstElementChild;
       depth += 1;
-      if (depth > MAX_DEPTH) return true;
+      if (depth > limit) return true;
       continue;
     }
     while (node !== null && node !== root && node.nextElementSibling === null) {
@@ -274,12 +280,139 @@ function sanitize({ html, cids, remoteImages }: SanitizeRequest): SanitizeResult
   }
 }
 
-parentPort?.on('message', (request: SanitizeRequest) => {
-  let result: SanitizeResult;
+/** Rédaction (D-107) : ce que l'éditeur sait produire, et ses équivalents d'autres logiciels. */
+const COMPOSE_TAGS = [
+  ...['a', 'b', 'blockquote', 'br', 'del', 'div', 'em', 'i', 'li', 'ol', 'p', 's', 'strike'],
+  ...['strong', 'u', 'ul'],
+];
+const COMPOSE_MAX_DEPTH = 100;
+/** Mise en forme qu'un texte simple ne sait pas dire. */
+const FORMATTING = 'b,del,em,i,ol,s,strike,strong,u,ul';
+/** Ce dont la perte ne change rien à la lecture. */
+const SILENT_TAGS = new Set(['html', 'head', 'body', 'meta', 'title', 'span', '#comment']);
+const VISIBLE_ATTRIBUTES = new Set([
+  ...['align', 'background', 'bgcolor', 'color', 'face', 'size', 'style'],
+]);
+
+/** Lien dont le texte est déjà l'adresse. */
+function namesItself(link: Element): boolean {
+  const bare = (value: string) =>
+    value
+      .trim()
+      .replace(/^mailto:/i, '')
+      .replace(/\/$/, '');
+  return bare(link.textContent) === bare(link.getAttribute('href') ?? '');
+}
+
+/** Texte simple, ligne par ligne ; lève au-delà de la longueur permise. */
+function linesOf(root: Element): string[] {
+  const lines: string[] = [];
+  let current: string | null = null;
+  const flush = () => {
+    if (current !== null) lines.push(current);
+    current = null;
+  };
+  const nested = (element: Element, prefix: (line: string, index: number) => string) => {
+    flush();
+    const inner = linesOf(element).map(prefix);
+    if (inner.reduce((sum, line) => sum + line.length + 1, 0) > MAX_COMPOSED_LENGTH) {
+      throw new RangeError('texte trop long');
+    }
+    for (const line of inner) lines.push(line);
+  };
+  const visit = (node: Node) => {
+    if (node.nodeType === 3) {
+      const text = (node.nodeValue ?? '').replace(/[\t\n\f\r]+/g, ' ');
+      if (text !== '') current = (current ?? '') + text;
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const element = node as Element;
+    switch (element.localName) {
+      case 'br':
+        lines.push(current ?? '');
+        current = null;
+        return;
+      case 'blockquote':
+        nested(element, (line) => (line === '' || line.startsWith('>') ? `>${line}` : `> ${line}`));
+        return;
+      case 'ul':
+      case 'ol': {
+        let number = 0;
+        for (const item of element.children) {
+          number += 1;
+          const mark = element.localName === 'ol' ? `${String(number)}. ` : '- ';
+          nested(item, (line, i) => (i === 0 ? mark : line === '' ? '' : '  ') + line);
+        }
+        return;
+      }
+      case 'div':
+      case 'p':
+      case 'li':
+        flush();
+        for (const child of element.childNodes) visit(child);
+        flush();
+        return;
+      default:
+        for (const child of element.childNodes) visit(child);
+        if (element.localName === 'a' && element.hasAttribute('href') && !namesItself(element)) {
+          const href = (element.getAttribute('href') ?? '').replace(/^mailto:/i, '');
+          current = `${current ?? ''} (${href})`;
+        }
+    }
+  };
+  for (const child of root.childNodes) visit(child);
+  flush();
+  return lines;
+}
+
+function compose({ compose: html }: ComposeRequest): ComposedBody | null {
+  const { window } = new JSDOM('');
   try {
-    result = sanitize(request);
+    const parsed = new window.DOMParser().parseFromString(html, 'text/html');
+    if (tooDeep(parsed.documentElement, COMPOSE_MAX_DEPTH)) return null;
+    const purify = createDOMPurify(window);
+    const root = purify.sanitize(html, {
+      ALLOWED_TAGS: COMPOSE_TAGS,
+      ALLOWED_ATTR: ['href'],
+      FORBID_CONTENTS,
+      ALLOW_DATA_ATTR: false,
+      ALLOW_ARIA_ATTR: false,
+      RETURN_DOM: true,
+    }) as unknown as HTMLElement;
+    let simplified = purify.removed.some((entry) =>
+      'element' in entry
+        ? !SILENT_TAGS.has(entry.element.nodeName.toLowerCase())
+        : VISIBLE_ATTRIBUTES.has(entry.attribute?.name.toLowerCase() ?? ''),
+    );
+    for (const element of root.querySelectorAll('[href]')) {
+      const link = element.localName === 'a' ? safeLink(element.getAttribute('href') ?? '') : null;
+      if (link === null) element.removeAttribute('href');
+      else element.setAttribute('href', link);
+    }
+    for (const link of root.querySelectorAll('a:not([href])')) link.replaceWith(...link.childNodes);
+    // Une ligne vide n'a de hauteur, chez le destinataire, qu'avec un retour.
+    for (const line of root.querySelectorAll('div,p,li')) {
+      if (!line.hasChildNodes()) line.append(root.ownerDocument.createElement('br'));
+    }
+    const text = linesOf(root).join('\n');
+    const clean = root.innerHTML;
+    if (text.length > MAX_COMPOSED_LENGTH || clean.length > MAX_COMPOSED_LENGTH) return null;
+    const formatted =
+      root.querySelector(FORMATTING) !== null ||
+      [...root.querySelectorAll('a')].some((link) => !namesItself(link));
+    return { html: clean, text, formatted, simplified };
+  } finally {
+    window.close();
+  }
+}
+
+parentPort?.on('message', (request: SanitizeRequest | ComposeRequest) => {
+  let result: SanitizeResult | ComposedBody | null;
+  try {
+    result = 'compose' in request ? compose(request) : sanitize(request);
   } catch {
-    result = { textOnly: true };
+    result = 'compose' in request ? null : { textOnly: true };
   }
   parentPort?.postMessage(result);
 });

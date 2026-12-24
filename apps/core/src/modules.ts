@@ -32,12 +32,14 @@ import {
 import {
   createEmailImports,
   createEmailModule,
+  createEmailSignatures,
   EMAIL_MIGRATIONS_DIR,
   type EmailApi,
   type EmailConfig,
   type ImportsApi,
   registerEmailContentRoutes,
   registerEmailRoutes,
+  type SignaturesApi,
 } from '@newgate/module-email';
 import {
   createIdentityModule,
@@ -118,7 +120,7 @@ export interface CoreModules {
   mail?: MailApi;
   calendar?: CalendarApi;
   contacts?: ContactsApi;
-  email?: EmailApi & { config: EmailConfig; imports: ImportsApi };
+  email?: EmailApi & { config: EmailConfig; imports: ImportsApi; signatures: SignaturesApi };
   /** Bases ouvertes, à fermer à l'arrêt et à sonder pour /health/ready. */
   databases: readonly ModuleDatabase[];
   /** Autres dépendances sondées par /health/ready (bucket S3). */
@@ -228,15 +230,18 @@ export function composeModules(
       throw new Error('email requiert identity et mail');
     }
     if (email === undefined) throw new Error('email requiert une origine de contenu');
+    const webmail = createEmailModule({
+      mail: api,
+      contentUrl: email.contentUrl,
+      isActive: async ({ tenantId, userId }) =>
+        (await identity.getUser(tenantId, userId))?.status === 'active',
+    });
+    const db = open('email');
     modules.email = {
-      ...createEmailModule({
-        mail: api,
-        contentUrl: email.contentUrl,
-        isActive: async ({ tenantId, userId }) =>
-          (await identity.getUser(tenantId, userId))?.status === 'active',
-      }),
+      ...webmail,
       config: email,
-      imports: createEmailImports({ db: open('email'), mail: api }),
+      imports: createEmailImports({ db, mail: api }),
+      signatures: createEmailSignatures({ db, mail: api, compose: webmail.compose }),
     };
   }
   return modules;
@@ -308,6 +313,7 @@ export function registerModuleRoutes(
     registerEmailRoutes(api, {
       email: modules.email,
       imports: modules.email.imports,
+      signatures: modules.email.signatures,
       identity: modules.identity,
       tenancy: modules.tenancy,
     });

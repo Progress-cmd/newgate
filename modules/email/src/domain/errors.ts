@@ -159,6 +159,22 @@ export class UploadBudgetError extends Error {
   }
 }
 
+/** Signature de plus de 10 lignes ou de 5 000 caractères. */
+export class SignatureTooLongError extends Error {
+  constructor() {
+    super('Signature trop longue');
+    this.name = 'SignatureTooLongError';
+  }
+}
+
+/** Le texte mis en forme n'a pas pu être trié à temps : à réessayer. */
+export class ComposeFailedError extends Error {
+  constructor() {
+    super('Texte mis en forme non traité');
+    this.name = 'ComposeFailedError';
+  }
+}
+
 /** Toutes les places de lecture d'un lot sont prises : à réessayer tout de suite après. */
 export class ImportsBusyError extends Error {
   constructor() {
