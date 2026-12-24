@@ -6,6 +6,8 @@ Notations : `<domaine>` (domaine personnel), `<app>` = `newgate.<domaine>`, `<au
 
 ## 1. Préparer le serveur
 
+Pas encore de serveur : `docs/ops/choisir-vps.md` donne les critères d'un VPS.
+
 1. **Hôte.** `free -h` : il faut la mémoire au repos de la stack (environ 1,35 Go dont 40 à 70 Mio pour Stalwart, mesurée par la répétition en CI, résumé de la tâche `restore`) plus 800 Mo de marge. Avec l'antivirus (section 8), ajouter la mémoire de `clamd` (plafond de 1 536 Mio, 941 Mio mesurés au repos avec les vraies signatures) : `deploy.sh` refuse de démarrer sous ce plafond plus 512 Mio disponibles. Un Pi 5 de 4 Go ne suffit pas avec le reste du serveur. Hôte arm64 : faire d'abord les images multi-architecture (D-54).
 2. **Traefik** (stack `traefik` du serveur), puis commit dans `/srv/stacks` :
    - version 3.3 ou plus récente (`docker exec traefik traefik version`) : le routeur de l'API coupe son journal d'accès par `observability.accessLogs`, parce que l'URL d'un téléchargement porte un ticket (D-46), et ce réglage par routeur date de la 3.3.0 (la répétition utilise la 3.8.1) ;
