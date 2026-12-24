@@ -36,6 +36,8 @@ Corpus `tools/compat/invitations`, aux formats de Google Agenda, d'Outlook et d'
 | Accepter, « Peut-être » | Événement ajouté, réponse `METHOD:REPLY` à l'organisateur, depuis l'adresse invitée |
 | Refuser | Réponse envoyée ; l'événement quitte l'agenda s'il y était |
 | Mise à jour, annulation | Proposée, appliquée sur un clic ; mes alertes et mon agenda sont gardés |
+| Événement modifié depuis, ici ou ailleurs | Gardé tel quel ; répondre n'y change que la réponse |
+| Fichier sans organisateur (billet, réservation) | Ajout possible ; une autre version n'est pas appliquée |
 | Réponse d'un invité | Affichée, sans action |
 | Une seule date d'une série | Affichée, sans action (D-103) |
 | Plus de 20 participants | 20 sont gardés, dont l'organisateur et la personne : c'est la limite de Stalwart (fait 58) |

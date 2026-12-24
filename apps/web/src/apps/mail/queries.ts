@@ -42,6 +42,7 @@ const mailKeys = {
   lists: ['mail', 'list'] as const,
   list: (wanted: Listing) => ['mail', 'list', wanted] as const,
   message: (id: string) => ['mail', 'message', id] as const,
+  invitations: ['mail', 'invitation'] as const,
   invitation: (id: string) => ['mail', 'invitation', id] as const,
   conversations: ['mail', 'conversation'] as const,
   conversation: (id: string, folder: string) => ['mail', 'conversation', id, folder] as const,
@@ -280,6 +281,12 @@ export function useInvitation(messageId: string, timeZone: string) {
     gcTime: 0,
     retry: false,
   });
+}
+
+/** Relit toutes les invitations affichées. */
+export function useRefreshInvitations(): () => Promise<void> {
+  const client = useQueryClient();
+  return () => client.invalidateQueries({ queryKey: mailKeys.invitations });
 }
 
 /** Réponse d'absence, en jours du fuseau où ils ont été choisis. */

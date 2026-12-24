@@ -12,10 +12,10 @@ export const ANSWERS = ['accepted', 'tentative', 'declined'] as const;
 export type InvitationAnswer = (typeof ANSWERS)[number];
 
 /**
- * L'invitation, à côté de l'événement de l'agenda : la même version, une plus récente, une plus ancienne, ou
- * un événement qui ne vient pas de cet organisateur.
+ * L'invitation, à côté de l'événement de l'agenda : la même version, une plus récente, une plus ancienne, le
+ * même numéro de version mais un événement modifié ici ou ailleurs, ou un événement d'un autre organisateur.
  */
-export const INVITATION_STATES = ['current', 'newer', 'outdated', 'other'] as const;
+export const INVITATION_STATES = ['current', 'newer', 'outdated', 'edited', 'other'] as const;
 export type InvitationState = (typeof INVITATION_STATES)[number];
 
 interface Participant {
@@ -65,8 +65,9 @@ export function toInvitation(parsed: readonly Obj[]): Invitation | null {
   if (event['@type'] !== 'Event' || typeof event.uid !== 'string') return null;
   const method = INVITATION_METHODS.find((m) => m === (event.method ?? 'publish'));
   if (method === undefined) return null;
-  // Une réponse peut ne rien dire de l'événement ; les autres le décrivent.
-  if (method !== 'reply' && typeof event.start !== 'string') return null;
+  // Une réponse ou une annulation peut ne rien dire de l'événement ; les autres le décrivent.
+  const described = method === 'request' || method === 'publish';
+  if (described && typeof event.start !== 'string') return null;
   // Deux organisateurs : Stalwart garde le dernier, un autre logiciel lirait le premier.
   if (participantsOf(event).filter(([, p]) => p.roles?.owner === true).length > 1) return null;
   return {
@@ -186,6 +187,8 @@ function peopleOf(
   me: string | null,
   answer: InvitationAnswer | null,
 ): Obj | null {
+  // Sans organisateur, Stalwart désignerait le titulaire du compte.
+  if (organizer === null) return null;
   const rank = (p: Participant) => {
     const address = mailAddress(p.calendarAddress);
     return address === null ? 3 : address === organizer ? 0 : address === me?.toLowerCase() ? 1 : 2;
@@ -232,16 +235,34 @@ const contentOf = (js: JsEvent) =>
   ]);
 
 export function stateOf(invitation: Invitation, stored: JsEvent): InvitationState {
-  const { event, organizer } = invitation;
-  if (organizer === null || mailAddress(stored.organizerCalendarAddress) !== organizer) {
-    return 'other';
-  }
+  const { method, event, organizer } = invitation;
+  const same = () => contentOf(event) === contentOf(stored);
+  if (mailAddress(stored.organizerCalendarAddress) !== organizer) return 'other';
+  // Sans organisateur (billet, réservation), rien ne prouve d'où viendrait une autre version.
+  if (organizer === null) return method === 'publish' && same() ? 'current' : 'other';
   const sequence = (js: JsEvent) => (typeof js.sequence === 'number' ? js.sequence : 0);
   const ahead = sequence(event) - sequence(stored);
   if (ahead !== 0) return ahead > 0 ? 'newer' : 'outdated';
   // Un autre client a pu redater l'événement sans le changer.
-  if (contentOf(event) === contentOf(stored)) return 'current';
+  if (same()) return 'current';
   const stamp = (js: JsEvent) => Date.parse(typeof js.updated === 'string' ? js.updated : '') || 0;
-  const later = stamp(event) - stamp(stored);
-  return later === 0 ? 'current' : later > 0 ? 'newer' : 'outdated';
+  // Pas plus récent, mais différent : retouché par la personne, ou version à peine plus ancienne. La date ne
+  // permet pas de le savoir : l'événement gardé ne doit donc pas être remplacé.
+  return stamp(event) > stamp(stored) ? 'newer' : 'edited';
+}
+
+/** Les participants gardés, où seule ma réponse change ; null si je n'y suis pas. */
+export function answeredPeople(
+  stored: JsEvent,
+  mine: readonly string[],
+  answer: InvitationAnswer,
+): Obj | null {
+  const me = invitedAs(stored, mine)?.toLowerCase();
+  if (me === undefined) return null;
+  return Object.fromEntries(
+    participantsOf(stored).map(([key, p]) => [
+      key,
+      mailAddress(p.calendarAddress) === me ? { ...p, participationStatus: answer } : p,
+    ]),
+  );
 }

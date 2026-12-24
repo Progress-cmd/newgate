@@ -179,6 +179,7 @@ const invitationView = z.object({
   recurrence: eventView.shape.recurrence,
   single: z.boolean().describe('Une seule date d’une série : ni ajout, ni réponse'),
   mine: z.boolean(),
+  organizer: z.string().nullable(),
   invitedAs: z.string().nullable(),
   guest: z
     .object({ name: z.string().nullable(), email: z.string(), answer: answer.nullable() })

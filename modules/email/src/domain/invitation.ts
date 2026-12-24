@@ -10,10 +10,30 @@ export type InvitationAnswer = (typeof ANSWERS)[number];
 /** Titre cité dans la réponse, au plus. */
 export const MAX_TITLE = 500;
 const MAX_NAME = 200;
-/** Fuseaux recopiés dans la réponse, au plus : au-delà, ses dates restent sans eux. */
+const MAX_UID = 1_000;
+/** Fuseau écrit dans la réponse, au plus : au-delà, ses dates restent sans lui. */
 const MAX_ZONE_LENGTH = 20_000;
-/** Lignes d'événement recopiées telles quelles dans la réponse. */
-const ECHOED = ['SEQUENCE', 'DTSTART', 'DTEND', 'DURATION'] as const;
+/** Lignes d'événement reprises dans la réponse, si leur valeur a la forme attendue. */
+const DATE_TIME = /^\d{8}(T\d{6}Z?)?$/;
+const ECHOED = {
+  SEQUENCE: /^\d{1,9}$/,
+  DTSTART: DATE_TIME,
+  DTEND: DATE_TIME,
+  DURATION: /^[+-]?P[\dWDTHMS]{1,30}$/,
+};
+/** Lignes de fuseau reprises de même. */
+const ZONE_LINES: Record<string, RegExp> = {
+  DTSTART: /^\d{8}T\d{6}$/,
+  TZOFFSETFROM: /^[+-]\d{4}(\d{2})?$/,
+  TZOFFSETTO: /^[+-]\d{4}(\d{2})?$/,
+  RRULE: /^[A-Z\d=;,+-]{1,300}$/,
+  RDATE: /^[\dTZ,]{1,2000}$/,
+};
+/** Noms dont dépend le sens du fichier : écrits de travers, un autre lecteur pourrait les comprendre. */
+const CRITICAL = new Set([
+  ...['BEGIN', 'END', 'METHOD', 'UID', 'SEQUENCE', 'DTSTART', 'RECURRENCE-ID'],
+  ...['ORGANIZER', 'ATTENDEE'],
+]);
 
 export interface InvitationFile {
   method: string;
@@ -23,15 +43,13 @@ export interface InvitationFile {
   title: string;
   /** Une seule date d'une série. */
   single: boolean;
-  /** Lignes recopiées dans la réponse. */
   uid: string;
-  organizerLine: string;
+  /** Lignes de la réponse, refaites d'après celles du fichier. */
   echoed: string[];
   zones: string[];
 }
 
 interface Line {
-  raw: string;
   name: string;
   params: string[];
   value: string;
@@ -50,7 +68,7 @@ function parseLine(raw: string): Line | null {
       from = i + 1;
       if (c === ':') {
         const [name = '', ...params] = head;
-        return { raw, name: name.toUpperCase(), params, value: raw.slice(from) };
+        return { name: name.toUpperCase(), params, value: raw.slice(from) };
       }
     }
   }
@@ -78,38 +96,62 @@ function mailto(line: Line): string | null {
 const unescape = (text: string) =>
   text.replace(/\\(.)/gs, (_, c: string) => (c === 'n' || c === 'N' ? ' ' : c));
 
-/** Lit un fichier d'invitation ; null s'il ne porte pas un seul événement. */
+/** Valeur de paramètre, entre guillemets s'il le faut ; null si elle ne peut pas être écrite. */
+function quoted(value: string): string | null {
+  if (value === '' || value.length > MAX_NAME || /["\p{Cc}]/u.test(value)) return null;
+  return /[;:,]/.test(value) ? `"${value}"` : value;
+}
+
+/** Une ligne de l'événement, refaite sans les paramètres inconnus. */
+function echo(line: Line | undefined, form: RegExp): string | null {
+  if (line === undefined || !form.test(line.value)) return null;
+  const zone = param(line, 'TZID');
+  const id = zone === null ? null : quoted(zone);
+  if (zone !== null && id === null) return null;
+  const day = /^\d{8}$/.test(line.value) ? ';VALUE=DATE' : '';
+  return `${line.name}${id === null ? day : `;TZID=${id}`}:${line.value}`;
+}
+
+const isRule = (component: string | undefined) =>
+  component === 'STANDARD' || component === 'DAYLIGHT';
+
+/** Lit un fichier d'invitation ; null s'il ne porte pas un seul événement, ou se lit de deux façons. */
 export function readInvitationFile(ics: string): InvitationFile | null {
   const events: Line[][] = [];
   const zones = new Map<string, string[]>();
   let method = '';
   const path: string[] = [];
   let zone: { id: string; lines: string[] } | null = null;
-  const unfolded = ics.replace(/\r\n?/g, '\n').replace(/\n[ \t]/g, '');
+  // Un retour chariot isolé finit une ligne pour les uns, pas pour les autres.
+  if (/\r(?!\n)/.test(ics)) return null;
+  const unfolded = ics.replaceAll('\r\n', '\n').replace(/\n[ \t]/g, '');
   for (const raw of unfolded.split('\n')) {
     const line = parseLine(raw);
     if (line === null) continue;
     const { name, value } = line;
+    if (!CRITICAL.has(name) && CRITICAL.has(name.replace(/[^A-Z\d-]/g, ''))) return null;
     const component = value.trim().toUpperCase();
+    const top = path[0] === 'VCALENDAR' ? path[1] : undefined;
     if (name === 'BEGIN') {
       path.push(component);
       if (path.length === 2 && component === 'VEVENT') events.push([]);
       if (path.length === 2 && component === 'VTIMEZONE') zone = { id: '', lines: [] };
-    }
-    if (zone !== null) {
-      zone.lines.push(raw);
-      if (path.length === 2 && name === 'TZID') zone.id = value;
-    }
-    if (name === 'END') {
-      if (path.length === 2 && zone !== null) {
+      if (path.length === 3 && isRule(component)) zone?.lines.push(`BEGIN:${component}`);
+    } else if (name === 'END') {
+      if (path.pop() !== component) return null;
+      if (path.length === 2 && isRule(component)) zone?.lines.push(`END:${component}`);
+      if (path.length === 1 && zone !== null) {
         zones.set(zone.id, zone.lines);
         zone = null;
       }
-      path.pop();
     } else if (path.length === 1 && path[0] === 'VCALENDAR' && name === 'METHOD') {
       method = component;
-    } else if (path.length === 2 && path[1] === 'VEVENT' && name !== 'BEGIN') {
+    } else if (path.length === 2 && top === 'VEVENT') {
       events.at(-1)?.push(line);
+    } else if (path.length === 2 && zone !== null && name === 'TZID') {
+      zone.id = value;
+    } else if (path.length === 3 && isRule(path[2]) && ZONE_LINES[name]?.test(value) === true) {
+      zone?.lines.push(`${name}:${value}`);
     }
   }
 
@@ -118,17 +160,23 @@ export function readInvitationFile(ics: string): InvitationFile | null {
   const event = whole[0] ?? events[0];
   if (event === undefined || whole.length > 1) return null;
   const all = (name: string) => event.filter((l) => l.name === name);
-  const uid = all('UID')[0]?.raw;
+  const uid = all('UID')[0]?.value;
   const uids = new Set(events.map((e) => e.find((l) => l.name === 'UID')?.value));
   if (uid === undefined || uids.size > 1) return null;
+  if (uid.length > MAX_UID || /\p{Cc}/u.test(uid)) return null;
 
   const organizers = all('ORGANIZER');
   const [first] = organizers;
   const email = first === undefined || organizers.length > 1 ? null : mailto(first);
   const name = first === undefined ? '' : oneLine(param(first, 'CN') ?? '').slice(0, MAX_NAME);
-  const echoed = ECHOED.flatMap((one) => all(one).slice(0, 1));
-  const used = new Set(echoed.flatMap((line) => param(line, 'TZID') ?? []));
-  const copied = [...used].flatMap((id) => zones.get(id) ?? []);
+  const echoed = Object.entries(ECHOED).flatMap(([one, form]) => echo(all(one)[0], form) ?? []);
+  const dates = [...all('DTSTART').slice(0, 1), ...all('DTEND').slice(0, 1)];
+  const used = new Set(dates.flatMap((line) => param(line, 'TZID') ?? []));
+  const copied = [...used].flatMap((id) => {
+    const lines = quoted(id) === null ? undefined : zones.get(id);
+    if (lines === undefined || lines.length === 0) return [];
+    return ['BEGIN:VTIMEZONE', `TZID:${id}`, ...lines, 'END:VTIMEZONE'];
+  });
   return {
     method,
     organizer: email === null ? null : { name: name === '' ? null : name, email },
@@ -136,8 +184,7 @@ export function readInvitationFile(ics: string): InvitationFile | null {
     title: oneLine(unescape(all('SUMMARY')[0]?.value ?? '')).slice(0, MAX_TITLE),
     single: whole.length === 0,
     uid,
-    organizerLine: first?.raw ?? '',
-    echoed: echoed.map((line) => line.raw),
+    echoed,
     zones: copied.join('').length > MAX_ZONE_LENGTH ? [] : copied,
   };
 }
@@ -164,11 +211,12 @@ const escape = (text: string) => text.replace(/[\\;,]/g, (c) => `\\${c}`);
 
 /** Fichier de la réponse d'un invité : lui seul y figure. */
 export function replyFile(
-  file: InvitationFile,
+  file: InvitationFile & { organizer: Address },
   { as, name, answer, now }: { as: string; name: string; answer: InvitationAnswer; now: Date },
 ): string {
   const stamp = now.toISOString().replace(/[-:]|\.\d+/g, '');
-  const cn = oneLine(name.replaceAll('"', '')).slice(0, MAX_NAME);
+  const cn = (text: string) => `CN="${oneLine(text.replaceAll('"', '')).slice(0, MAX_NAME)}"`;
+  const { name: host, email } = file.organizer;
   return [
     'BEGIN:VCALENDAR',
     'PRODID:-//NewGate//NewGate//FR',
@@ -176,10 +224,10 @@ export function replyFile(
     'METHOD:REPLY',
     ...file.zones,
     'BEGIN:VEVENT',
-    file.uid,
+    `UID:${file.uid}`,
     `DTSTAMP:${stamp}`,
-    file.organizerLine,
-    `ATTENDEE;PARTSTAT=${answer.toUpperCase()};CN="${cn}":mailto:${as}`,
+    `ORGANIZER${host === null ? '' : `;${cn(host)}`}:mailto:${email}`,
+    `ATTENDEE;PARTSTAT=${answer.toUpperCase()};${cn(name)}:mailto:${as}`,
     ...file.echoed,
     `SUMMARY:${escape(file.title)}`,
     'END:VEVENT',

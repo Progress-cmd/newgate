@@ -15,6 +15,7 @@ import {
   toOccurrence,
 } from '../domain/event.ts';
 import {
+  answeredPeople,
   answerOf,
   eventOf,
   guestOf,
@@ -58,6 +59,8 @@ export interface InvitationView {
   single: boolean;
   /** J'en suis l'organisateur. */
   mine: boolean;
+  /** Organisateur tel que l'agenda le lit, en minuscules : à comparer à celui que lit le mail. */
+  organizer: string | null;
   invitedAs: string | null;
   /** L'invité qui répond. */
   guest: { name: string | null; email: string; answer: InvitationAnswer | null } | null;
@@ -171,6 +174,7 @@ export function createInvitations(deps: {
         recurrence: single ? null : own.recurrence,
         single,
         mine: isMine(invitation, mine),
+        organizer: invitation.organizer,
         invitedAs: method === 'request' ? invitedAs(event, mine) : null,
         guest,
         existing:
@@ -210,7 +214,13 @@ export function createInvitations(deps: {
         return { eventId: null };
       }
 
-      const wanted = eventOf(invitation, invitedAs(event, mine), answer);
+      let wanted: Record<string, unknown> = eventOf(invitation, invitedAs(event, mine), answer);
+      if (state === 'edited' && stored !== undefined) {
+        // Répondre ne défait pas ce que la personne a changé.
+        const participants = answer === null ? null : answeredPeople(stored, mine, answer);
+        if (participants === null) throw new InvitationNotApplicableError();
+        wanted = { participants };
+      }
       if (stored !== undefined) {
         const result = await gateway.set(ctx, { update: { [stored.id]: wanted } });
         const refused = (result.notUpdated as Record<string, { type: string }> | null)?.[stored.id];

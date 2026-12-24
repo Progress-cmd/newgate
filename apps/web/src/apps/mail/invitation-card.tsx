@@ -3,13 +3,18 @@
 import { Alert, Button, Icon, Spinner, useAnnounce } from '@newgate/ui';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { InvitationAnswer, InvitationView, MailMessage } from '../../lib/api.ts';
+import {
+  ApiError,
+  type InvitationAnswer,
+  type InvitationView,
+  type MailMessage,
+} from '../../lib/api.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { fullDate, spanOf, timeOfDay, viewerTimeZone, whenLabel } from '../calendar/dates.ts';
 import { useCalendars, useRefreshCalendar } from '../calendar/queries.ts';
 import { Temporal } from '../calendar/temporal.ts';
-import { useInvitation } from './queries.ts';
+import { useInvitation, useRefreshInvitations } from './queries.ts';
 
 const ANSWERS = [
   ['accepted', 'accept'],
@@ -19,14 +24,22 @@ const ANSWERS = [
 
 type Read = NonNullable<ReturnType<typeof useInvitation>['data']>;
 
+/** Le mail et l'agenda ne lisent pas le même organisateur : l'un des deux serait trompé. */
+const ambiguous = ({ view, organizer }: Read) =>
+  view.method !== 'reply' && (organizer?.email.toLowerCase() ?? null) !== view.organizer;
+
+/** Texte de l'expéditeur dans une phrase : son sens d'écriture ne déborde pas. */
+const isolated = (text: string) => `\u2068${text}\u2069`;
+
 /** Ce que l'on peut faire de l'invitation : répondre, ajouter seulement, retirer, ou rien. */
-function choicesOf({ view, answerAs }: Read): 'answer' | 'add' | 'remove' | 'none' {
+function choicesOf(read: Read): 'answer' | 'add' | 'remove' | 'none' {
+  const { view, answerAs } = read;
   const { method, mine, single, existing } = view;
   const blocked = existing?.state === 'other' || existing?.state === 'outdated';
-  if (method === 'reply' || mine || single || blocked) return 'none';
+  if (method === 'reply' || mine || single || blocked || ambiguous(read)) return 'none';
   if (method === 'cancel') return existing === null ? 'none' : 'remove';
   if (method === 'request' && answerAs !== null) return 'answer';
-  return existing?.state === 'current' ? 'none' : 'add';
+  return existing === null || existing.state === 'newer' ? 'add' : 'none';
 }
 
 function useRepeatLabel() {
@@ -48,9 +61,10 @@ function useStatus() {
     const { view, answer } = read;
     const { method, existing, guest } = view;
     if (guest !== null) {
-      const name = guest.name ?? guest.email;
+      const name = isolated(guest.name === null ? guest.email : `${guest.name} (${guest.email})`);
       return [t(`mail.invitation.guest.${guest.answer ?? 'none'}`, { name })];
     }
+    if (ambiguous(read)) return [t('mail.invitation.ambiguous')];
     if (view.mine) return [t('mail.invitation.mine')];
     if (view.single) return [t('mail.invitation.single')];
     if (existing?.state === 'other') return [t('mail.invitation.other')];
@@ -63,6 +77,7 @@ function useStatus() {
     if (existing?.state === 'newer') return [t('mail.invitation.updated')];
     const said = answer === null ? [] : [t(`mail.invitation.answered.${answer}`)];
     if (existing === null) return said;
+    if (existing.state === 'edited') return [...said, t('mail.invitation.edited')];
     const silent = answer === null && choicesOf(read) === 'answer';
     return [...said, t(silent ? 'mail.invitation.heldUnanswered' : 'mail.invitation.held')];
   };
@@ -75,7 +90,7 @@ function Card({
 }: {
   message: MailMessage;
   read: Read;
-  /** Relit l'invitation et l'agenda. */
+  /** Relit les invitations affichées : un échange peut en montrer plusieurs du même événement. */
   onChanged: () => Promise<unknown>;
 }) {
   const { t, i18n } = useTranslation();
@@ -98,11 +113,15 @@ function Card({
   const title = view.title === '' ? t('mail.invitation.untitled') : view.title;
   const choices = choicesOf(read);
   const sender = message.from[0]?.email;
+  /** De qui ce message devrait venir. */
+  const author = view.guest?.email ?? organizer?.email;
   const several = (calendars.data ?? []).length > 1;
   const chosen =
     calendarId ?? calendars.data?.find((c) => c.isDefault)?.id ?? calendars.data?.[0]?.id ?? '';
   const asksCalendar =
     view.existing === null && several && (choices === 'answer' || choices === 'add');
+  // Sans réponse du serveur, le message a pu partir.
+  const unsure = !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
   const repeat = repeatLabel(view);
   const status = statusOf(read);
 
@@ -142,6 +161,8 @@ function Card({
       ...(asksCalendar && answer !== 'declined' ? { calendarId: chosen } : {}),
     });
     await refreshCalendar();
+    if (answer !== undefined) return;
+    announce(t(choices === 'remove' ? 'mail.invitation.removed' : 'mail.invitation.added'));
   };
 
   return (
@@ -179,11 +200,14 @@ function Card({
               <bdi>{`<${organizer.email}>`}</bdi>
             </p>
           )}
-          {organizer !== null &&
-            view.method !== 'reply' &&
+          {author !== undefined &&
             sender !== undefined &&
-            sender.toLowerCase() !== organizer.email.toLowerCase() && (
-              <p className="font-medium">{t('mail.invitation.sender', { address: sender })}</p>
+            sender.toLowerCase() !== author.toLowerCase() && (
+              <p className="font-medium">
+                {t(view.guest === null ? 'mail.invitation.sender' : 'mail.invitation.guestSender', {
+                  address: sender,
+                })}
+              </p>
             )}
         </div>
       </div>
@@ -193,7 +217,7 @@ function Card({
           <Icon name="clock" size={18} className="mt-0.5 shrink-0" />
           <span>
             {t('mail.invitation.conflict', {
-              title: view.conflict.title,
+              title: isolated(view.conflict.title),
               time: timeOfDay(i18n.language).format(
                 spanOf({ start: view.conflict.start, end: view.conflict.start }).start,
               ),
@@ -214,7 +238,8 @@ function Card({
         <Alert tone="error">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="min-w-0 flex-1 basis-60">
-              {unsent !== null && `${t('mail.invitation.notSent')} `}
+              {unsent !== null &&
+                `${t(unsure ? 'mail.invitation.maybeSent' : 'mail.invitation.notSent')} `}
               {problemMessage(t, error)}
             </p>
             {unsent !== null && (
@@ -312,6 +337,7 @@ function Card({
 export function InvitationCard({ message }: { message: MailMessage }) {
   const { t } = useTranslation();
   const query = useInvitation(message.id, viewerTimeZone());
+  const refresh = useRefreshInvitations();
   if (query.isPending) return <Spinner label={t('mail.invitation.reading')} />;
   if (query.data === undefined) {
     return (
@@ -328,5 +354,5 @@ export function InvitationCard({ message }: { message: MailMessage }) {
     );
   }
   if (query.data === null) return null;
-  return <Card message={message} read={query.data} onChanged={() => query.refetch()} />;
+  return <Card message={message} read={query.data} onChanged={refresh} />;
 }

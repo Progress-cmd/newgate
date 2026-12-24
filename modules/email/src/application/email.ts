@@ -952,6 +952,7 @@ export function createEmailModule(deps: {
     submit,
     update,
     destroy,
+    opening,
     exclusively,
   });
 

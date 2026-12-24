@@ -65,6 +65,7 @@ describe('readInvitation', () => {
       recurrence: null,
       single: false,
       mine: false,
+      organizer: 'paul@example.org',
       invitedAs: 'alice@un.test',
       guest: null,
       existing: null,
@@ -232,18 +233,77 @@ describe('applyInvitation', () => {
     expect(await january(ctx)).toHaveLength(1);
   });
 
-  it('still lets change one’s mind after another client touched the event', async () => {
+  it('still answers and cancels after the event was edited elsewhere, without undoing the edit', async () => {
     const ctx = f.user();
     const { eventId } = await apply(ctx, corpus());
     const using = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:calendars'];
-    await f.mail.jmap(ctx, 'calendars', using, [
-      [
-        'CalendarEvent/set',
-        { update: { [eventId ?? '']: { updated: '2027-06-01T00:00:00Z' } } },
-        's',
-      ],
-    ]);
+    const edit = (changes: object) =>
+      f.mail.jmap(ctx, 'calendars', using, [
+        ['CalendarEvent/set', { update: { [eventId ?? '']: changes } }, 's'],
+      ]);
+    // Redaté sans être changé : la même version.
+    await edit({ updated: '2027-06-01T00:00:00Z' });
     expect((await read(ctx, corpus()))?.existing?.state).toBe('current');
+
+    await edit({ title: 'Chantier, avec les plans', updated: '2027-06-02T00:00:00Z' });
+    expect((await read(ctx, corpus()))?.existing).toMatchObject({
+      state: 'edited',
+      answer: 'accepted',
+    });
+    expect((await apply(ctx, corpus(), 'tentative')).eventId).toBe(eventId);
+    expect(await january(ctx)).toEqual([
+      expect.objectContaining({ title: 'Chantier, avec les plans' }),
+    ]);
+    expect((await read(ctx, corpus()))?.existing?.answer).toBe('tentative');
+    // Sans réponse à noter, il n'y a rien à faire.
+    await expect(apply(ctx, corpus(), null)).rejects.toBeInstanceOf(InvitationNotApplicableError);
+
+    // Annulée sans changer de numéro de version, comme le font certains agendas.
+    expect((await read(ctx, cancel(corpus())))?.existing?.state).toBe('edited');
+    await apply(ctx, cancel(corpus()), null);
+    expect(await january(ctx)).toEqual([]);
+  });
+
+  it('knows again an event without an organizer, and makes nobody its organizer', async () => {
+    const ctx = f.user();
+    const ticket = corpus()
+      .replace('METHOD:REQUEST', 'METHOD:PUBLISH')
+      .replace(/ORGANIZER.*\r\n/, '');
+    expect(await read(ctx, ticket)).toMatchObject({ organizer: null, existing: null });
+    const { eventId } = await apply(ctx, ticket, null);
+    const event = await stored(ctx, eventId ?? '');
+    expect(event.organizerCalendarAddress ?? null).toBeNull();
+    expect(event).not.toHaveProperty('participants');
+    expect((await read(ctx, ticket))?.existing?.state).toBe('current');
+    // Rien ne prouve d'où vient une autre version, ni une annulation.
+    const other = ticket.replace('Réunion de chantier', 'Autre chose');
+    for (const ics of [other, cancel(ticket).replace('METHOD:PUBLISH', 'METHOD:CANCEL')]) {
+      expect((await read(ctx, ics))?.existing?.state).toBe('other');
+      await expect(apply(ctx, ics, null)).rejects.toBeInstanceOf(InvitationNotApplicableError);
+    }
+    expect(await january(ctx)).toHaveLength(1);
+  });
+
+  it('answers quickly about a series without an end', async () => {
+    const ctx = f.user();
+    const endless = corpus().replace('SEQUENCE:0', 'RRULE:FREQ=SECONDLY\r\nSEQUENCE:0');
+    const started = performance.now();
+    await read(ctx, endless);
+    expect(performance.now() - started).toBeLessThan(5_000);
+    const daily = corpus().replace('SEQUENCE:0', 'RRULE:FREQ=DAILY\r\nSEQUENCE:0');
+    expect(await read(ctx, daily)).toMatchObject({
+      recurring: true,
+      recurrence: { frequency: 'daily', until: null },
+    });
+  });
+
+  it('removes an event cancelled by a file that gives no date', async () => {
+    const ctx = f.user();
+    await apply(ctx, corpus());
+    const bare = next(cancel(corpus())).replace(/DT(START|END).*\r\n/g, '');
+    expect(await read(ctx, bare)).toMatchObject({ method: 'cancel', start: null });
+    await apply(ctx, bare, null);
+    expect(await january(ctx)).toEqual([]);
   });
 
   it('removes a cancelled event on a click, and nothing when it was never there', async () => {

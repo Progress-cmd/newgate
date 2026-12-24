@@ -776,8 +776,11 @@ test('alice accepts an invitation, finds it in her calendar, then changes her mi
   const bob = await bobContext.newPage();
   await login(bob, BOB);
   for (const [subject, words] of [
-    [`Accepté : ${title}`, 'Alice Acme a accepté cette invitation.'],
-    [`Refusé : ${title}`, 'Alice Acme a refusé cette invitation.'],
+    [
+      `Accepté : ${title}`,
+      /Alice Acme \(alice@newgate\.localhost\).? a accepté cette invitation\./,
+    ],
+    [`Refusé : ${title}`, /Alice Acme \(alice@newgate\.localhost\).? a refusé cette invitation\./],
   ] as const) {
     await awaitMessage(bob, subject);
     await expect(bob.getByRole('region', { name: title, exact: true })).toContainText(words);

@@ -41,6 +41,7 @@ const VIEW: InvitationView = {
   recurrence: null,
   single: false,
   mine: false,
+  organizer: 'paul@example.org',
   invitedAs: 'alice@newgate.localhost',
   guest: null,
   existing: null,
@@ -129,6 +130,78 @@ describe('invitation card', () => {
     expect(mail.api.answerInvitation).toHaveBeenCalledTimes(2);
   });
 
+  it('does not claim that an answer was not sent when nobody knows', async () => {
+    const { user } = open({}, ({ api }) => {
+      api.answerInvitation.mockRejectedValueOnce(new ApiError(503, '/problems/unavailable'));
+    });
+    const c = await card();
+    await user.click(button(c, t.accept));
+    const alert = await c.findByRole('alert');
+    expect(alert.textContent).toContain(t.maybeSent);
+    expect(alert.textContent).not.toContain(t.notSent);
+    expect(button(c, t.sendAgain)).toBeTruthy();
+  });
+
+  it('keeps the event edited elsewhere, and still lets answer or remove', async () => {
+    open({ view: { existing: { ...HELD, state: 'edited' } } });
+    const c = await card();
+    expect(c.getByText(t.edited)).toBeTruthy();
+    expect(buttons(c)).toEqual([t.accept, t.maybe, t.decline]);
+  });
+
+  it('offers no update of an edited event without an answer, but its removal', async () => {
+    open({
+      file: { answerAs: null },
+      view: { invitedAs: null, existing: { ...HELD, state: 'edited' } },
+    });
+    const c = await card();
+    expect(c.getByText(t.edited)).toBeTruthy();
+    expect(buttons(c)).toEqual([]);
+  });
+
+  it('removes an edited event that was cancelled', async () => {
+    open({ view: { method: 'cancel', existing: { ...HELD, state: 'edited' } } });
+    expect(buttons(await card())).toEqual([t.remove]);
+  });
+
+  it('warns when the answer of a guest comes from someone else', async () => {
+    open({
+      view: {
+        method: 'reply',
+        guest: { name: 'Zoé', email: 'zoe@example.org', answer: 'declined' },
+      },
+    });
+    expect(
+      (await card()).getByText('Ce message vient de paul@example.org, pas de cette personne.'),
+    ).toBeTruthy();
+  });
+
+  it('reads the other invitations of the exchange again after an action', async () => {
+    const first = 'Première version';
+    const { mail, user } = open(
+      { view: { method: 'cancel', existing: { ...HELD, state: 'newer' } } },
+      ({ messages }) => {
+        const [m1, m2] = [messages.get('m1'), messages.get('m2')];
+        if (m1 === undefined || m2 === undefined) throw new Error('m1');
+        Object.assign(m1, { thread: 'x', seen: false });
+        Object.assign(m2, { thread: 'x', seen: false });
+        m2.invitation = {
+          file: { ...FILE, ics: 'autre' },
+          view: { ...VIEW, title: first, existing: { ...HELD } },
+        };
+      },
+    );
+    const other = await card(first);
+    expect(other.getByText(t.heldUnanswered)).toBeTruthy();
+    const invitation = mail.messages.get('m2')?.invitation;
+    if (invitation?.view == null) throw new Error('m2');
+    invitation.view.existing = null;
+    await user.click(button(await card(), t.remove));
+    await waitFor(() => {
+      expect(other.queryByText(t.heldUnanswered)).toBeNull();
+    });
+  });
+
   it('sends no answer when the calendar refused, and reads the invitation again', async () => {
     const { mail, user } = open({}, ({ api }) => {
       api.applyInvitation.mockRejectedValueOnce(
@@ -202,6 +275,7 @@ describe('invitation card', () => {
     expect(mail.api.applyInvitation).not.toHaveBeenCalled();
     await user.click(button(c, t.remove));
     expect(await c.findByText(t.cancelledAbsent)).toBeTruthy();
+    expect(await screen.findByText(t.removed)).toBeTruthy();
     expect(mail.api.answerInvitation).not.toHaveBeenCalled();
   });
 
@@ -217,12 +291,17 @@ describe('invitation card', () => {
     ['mine', { mine: true }, t.mine],
     ['a single date', { single: true }, t.single],
     ['an older version', { existing: { ...HELD, state: 'outdated' } }, t.outdated],
+    [
+      'an organizer that the two readers name differently',
+      { organizer: 'x@example.org' },
+      t.ambiguous,
+    ],
     ['another event', { existing: { ...HELD, state: 'other' } }, t.other],
     ['a cancellation of nothing', { method: 'cancel' }, t.cancelledAbsent],
     [
       'the answer of a guest',
       { method: 'reply', guest: { name: 'Zoé', email: 'zoe@example.org', answer: 'declined' } },
-      'Zoé a refusé cette invitation.',
+      '\u2068Zoé (zoe@example.org)\u2069 a refusé cette invitation.',
     ],
   ])('explains %s without any button', async (_, view, text) => {
     open({ view });

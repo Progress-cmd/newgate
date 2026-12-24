@@ -332,6 +332,12 @@ describe('invitation routes (D-110)', () => {
     });
   });
 
+  it('allows 120 readings per minute and per user, then 429', async () => {
+    const jean = g.person(g.tenants.acme, 'jean@acme.test');
+    for (let i = 0; i < 120; i += 1) await send(jean, READ, 'bonjour');
+    expect((await send(jean, READ, 'bonjour')).status).toBe(429);
+  });
+
   it('refuses what is not an invitation, too large, of another type or unauthenticated', async () => {
     const ines = g.person(g.tenants.acme, 'ines@acme.test');
     expect(await send(ines, READ, 'bonjour')).toEqual({ status: 200, json: { invitation: null } });

@@ -213,6 +213,8 @@ const invitationViewSchema = z.object({
   /** Une seule date d'une série. */
   single: z.boolean(),
   mine: z.boolean(),
+  /** Organisateur lu par l'agenda, en minuscules. */
+  organizer: z.string().nullable(),
   invitedAs: z.string().nullable(),
   guest: z
     .object({ name: z.string().nullable(), email: z.string(), answer: z.enum(ANSWERS).nullable() })
@@ -222,7 +224,7 @@ const invitationViewSchema = z.object({
       eventId: z.string(),
       calendarId: z.string(),
       answer: z.enum(ANSWERS).nullable(),
-      state: z.enum(['current', 'newer', 'outdated', 'other']),
+      state: z.enum(['current', 'newer', 'outdated', 'edited', 'other']),
     })
     .nullable(),
   conflict: z.object({ title: z.string(), start: z.string() }).nullable(),

@@ -83,6 +83,8 @@ export function createInvitations(deps: {
   submit: (ctx: EmailContext, emailId: string, identityId: string) => Promise<unknown>;
   update: (ctx: MailContext, id: string, patch: Args) => Promise<void>;
   destroy: (ctx: MailContext, ids: string[]) => Promise<unknown>;
+  /** Ouvre un message à son tour : une place à la fois ou presque par personne. */
+  opening: <T>(ctx: MailContext, task: () => Promise<T>) => Promise<T>;
   exclusively: <T>(ctx: MailContext, id: string, task: () => Promise<T>) => Promise<T>;
 }): InvitationsApi {
   const { gateway, mail } = deps;
@@ -123,7 +125,7 @@ export function createInvitations(deps: {
 
   return {
     async getInvitation(ctx, id) {
-      const found = await read(ctx, id);
+      const found = await deps.opening(ctx, () => read(ctx, id));
       if (found === null) return null;
       const { email, ics, file, identity } = found;
       return {
@@ -137,7 +139,10 @@ export function createInvitations(deps: {
     async answerInvitation(ctx, id, answer) {
       await deps.exclusively(ctx, id, async () => {
         const found = await read(ctx, id);
-        if (found?.identity === undefined) throw new InvitationNotAnswerableError();
+        const organizer = found?.file.organizer ?? null;
+        if (found?.identity === undefined || organizer === null) {
+          throw new InvitationNotAnswerableError();
+        }
         const { email, file, identity } = found;
         if (answerOf(email) === answer) return;
         const { subject, text } = replyWords(answer, ctx.locale, ctx.displayName, file.title);
@@ -149,19 +154,22 @@ export function createInvitations(deps: {
         const domain = identity.email.slice(identity.email.lastIndexOf('@') + 1);
         const reply = await deps.store(ctx, {
           from: [{ name: ctx.displayName, email: identity.email }],
-          to: [file.organizer],
+          to: [organizer],
           subject,
           messageId: [`${randomUUID()}@${domain}`],
           ...(thread.inReplyTo.length === 0 ? {} : thread),
           bodyValues: {
             text: { value: text },
             file: {
-              value: replyFile(file, {
-                as: identity.email,
-                name: ctx.displayName,
-                answer,
-                now: new Date(),
-              }),
+              value: replyFile(
+                { ...file, organizer },
+                {
+                  as: identity.email,
+                  name: ctx.displayName,
+                  answer,
+                  now: new Date(),
+                },
+              ),
             },
           },
           // La méthode dans le type, à côté du texte : c'est là que les agendas la cherchent (fait 55).
