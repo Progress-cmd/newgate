@@ -32,10 +32,10 @@ Demandé par Francis le 2026-12-24 : une longue liste, pour avancer sans l'atten
 - [x] 2.4 Commande `admin drive usage` : lit `daily_stats` (l'usage réel des aperçus)
 - [x] 2.5 Office : après une découverte en échec, nouvel essai au bout de 5 s et non 60 ; places de transfert propres à l'éditeur ; un test garde égales les deux listes de formats
 - [x] 2.6 Essais instables : `editor-page.test.tsx` passe avec 20 % d'un processeur (délais allongés depuis) ; le blocage unique de `module-mail:test` n'est pas expliqué, mais il échouerait maintenant en 12 minutes en disant où
-- [ ] 2.7 Essais manquants : fichier infecté puis libéré ; cellule ouverte, coupure, retour du réseau ; vidage après restauration : **seul**
+- [x] 2.7 Essais manquants : la cellule ouverte et le vidage après restauration étaient déjà couverts ; ajoutés : fichier infecté puis libéré (par l'API), libération refusée à qui n'a pas déposé, `verify-storage` sans bucket
 - [ ] 2.8 Purge de la boîte `noreply@`, que personne ne lit : **décision** courte (que garder, combien de temps)
-- [ ] 2.9 Dépendances : versions et alertes de sécurité, une PR par famille : **seul** si rien ne change à l'usage
-- [ ] 2.10 Durée de la CI : mesurer, puis couper ce qui se répète : **seul**
+- [ ] 2.9 Dépendances : versions et alertes de sécurité, une PR par famille : **seul** si rien ne change à l'usage. Aucune alerte ; correctifs montés (versions d'au moins 7 jours) ; restent les mineures, et TypeScript 7 à décider
+- [ ] 2.10 Durée de la CI : les parcours fixent la durée totale (16 min pour le plus long, dont 4 de préparation). Répartis en cinq morceaux au lieu de quatre, sans essai retiré ; gain à mesurer sur la PR
 
 ## 3. Finitions visibles
 
@@ -46,6 +46,9 @@ Une PR par appli, pour ne demander qu'un regard à chaque fois.
 - [ ] 3.3 Office : bandeau à 320 px, « Versions » grisé sans explication, un seul menu « Nouveau » : **captures**
 - [ ] 3.4 Contacts : échec de suppression affiché même après avoir quitté l'appli : **captures**
 - [ ] 3.5 Accessibilité : passage clavier et lecteur d'écran des quatre applis, défauts corrigés : **captures** si l'écran change
+- [ ] 3.6 Fichiers : compresser et extraire des ZIP sur place (demande de Francis, 2026-12-24) : **décision**, puis **captures**
+  - « Compresser » : un ZIP à côté des éléments choisis. Réutilise l'archive de D-104 (droits, statuts d'analyse), écrite dans le stockage et comptée dans le quota.
+  - « Extraire » : un nouveau dossier du nom de l'archive, jamais par-dessus l'existant. À border avant d'écrire : taille réelle comptée pendant la lecture et non celle annoncée (bombes), nombre d'éléments, quota, chemins (`..`, absolus, liens), noms non UTF-8, archives chiffrées refusées. Chaque fichier extrait repasse à l'antivirus, ce qui couvre aussi les contenus que `clamd` ignore dans un ZIP (R12).
 
 ## 4. Préparer les prochaines décisions
 
@@ -57,12 +60,12 @@ Des documents seulement, prêts à valider. Aucun code avant l'accord.
 - [ ] 4.4 Relais d'envoi : comparaison, prix, données confiées, à relire après l'essai du VPS : **décision**
 - [ ] 4.5 Copie des sauvegardes hors du site : où, chiffrement, coût, essai de restauration : **décision**
 - [ ] 4.6 Notifications sur téléphone pour le mail et l'agenda : ce que permet le web, ce qui demande une appli : **décision**
-- [ ] 4.7 Avant le premier utilisateur tiers : un seul état des points bloquants (M1, M3, O7, C2 à C4), avec leur ordre : **décision**
+- [x] 4.7 Avant le premier utilisateur tiers : un seul état des points bloquants, avec leur ordre : [avant-ouverture.md](../securite/avant-ouverture.md), D-112 acceptée
 
 ## 5. Le VPS, dès qu'il est commandé
 
-- [ ] 5.1 Procédure de déménagement écrite d'avance : ordre, durée de coupure, retour arrière : **seul**, à écrire sans attendre la commande
-- [ ] 5.2 Nouvelle décision à la place de D-81 et D-82 (ce qui est ouvert sur Internet, ce qui reste derrière Netbird) : **décision**, même remarque
+- [x] 5.1 Procédure de déménagement écrite d'avance : [demenager.md](../ops/demenager.md). La durée de coupure sera mesurée à la répétition
+- [x] 5.2 Nouvelle décision à la place de D-81 et D-82 (ce qui est ouvert sur Internet, ce qui reste derrière Netbird) : **décision**, D-111 acceptée
 - [ ] 5.3 Commande, double authentification chez OVH, accès SSH : **Francis**
 - [ ] 5.4 Premier jour : port 25, nom inverse, listes noires, processeur, disque ([critères](../ops/choisir-vps.md)) : **seul**, une fois l'accès donné
 - [ ] 5.5 Installation, restauration d'une copie, contrôles : **seul** jusqu'à la bascule

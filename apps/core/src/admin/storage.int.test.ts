@@ -80,4 +80,14 @@ describe('admin verify-storage', () => {
     const onlyT2 = await verifyStorage({ backup, storage }, { tenantId: T2 });
     expect(onlyT2).toEqual({ checked: 1, issues: [{ tenantId: T2, blobId: c, problem: 'size' }] });
   });
+
+  it('fails when the bucket is missing, instead of reporting every content as lost', async () => {
+    await stored(T1, 'delta');
+    const elsewhere = createS3BlobStorage({ ...s3, bucket: 'absent' });
+    try {
+      await expect(verifyStorage({ backup, storage: elsewhere }, {})).rejects.toThrow();
+    } finally {
+      elsewhere.close();
+    }
+  });
 });

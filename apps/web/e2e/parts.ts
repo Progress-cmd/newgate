@@ -5,10 +5,11 @@
 export type Parts = Readonly<Record<string, readonly string[]>>;
 
 export const E2E_PARTS = {
-  chromium: ['chromium', 'paris', 'new-york', 'reflow-320'],
-  firefox: ['firefox', 'mobile-chrome-viewer'],
-  webkit: ['webkit', 'reflow-320-viewer'],
-  iphone: ['mobile-safari', 'mobile-chrome'],
+  chromium: ['chromium', 'paris', 'new-york', 'mobile-chrome'],
+  firefox: ['firefox', 'reflow-320'],
+  webkit: ['webkit'],
+  iphone: ['mobile-safari'],
+  'phone-viewer': ['mobile-chrome-viewer', 'reflow-320-viewer'],
 } as const satisfies Parts;
 
 export const OFFICE_PARTS = {

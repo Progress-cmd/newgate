@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [chromium, firefox, webkit, iphone]
+        part: [chromium, firefox, webkit, iphone, phone-viewer]
     runs-on: ubuntu-24.04
     # Une douzaine de minutes d'habitude ; les paquets des navigateurs (222 Mo) en ont pris plus de 25 un jour de miroir lent.
     timeout-minutes: 60

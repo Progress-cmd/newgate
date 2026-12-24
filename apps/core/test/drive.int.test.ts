@@ -1,7 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { PassThrough, Readable } from 'node:stream';
 import { AUTHZ_MIGRATIONS_DIR } from '@newgate/module-authz';
-import { blobKey, createS3BlobStorage, DRIVE_MIGRATIONS_DIR } from '@newgate/module-drive';
+import {
+  blobKey,
+  createDriveScanAdmin,
+  createS3BlobStorage,
+  DRIVE_MIGRATIONS_DIR,
+} from '@newgate/module-drive';
 import { IDENTITY_MIGRATIONS_DIR } from '@newgate/module-identity';
 import { TENANCY_MIGRATIONS_DIR } from '@newgate/module-tenancy';
 import { newId, parseTenantId } from '@newgate/platform';
@@ -495,6 +500,54 @@ describe('drive routes: analysis status (D-90)', () => {
           problem(await call(alice, 'POST', `/drive/nodes/${file.nodeId}/release`, { json: {} })),
         ).toEqual([409, '/problems/not-releasable', undefined]);
       }
+    });
+
+    /** Donne à `who` ce rôle sur un fichier : le partage n'a pas encore de route. */
+    async function share(nodeId: string, who: Who, relation: 'viewer' | 'editor') {
+      const { user } = (await ok(who, 'GET', '/me')) as { user: { id: string } };
+      await modules.authz?.writeRelations(parseTenantId(who.tenant), [
+        {
+          object: { type: 'drive_node', id: nodeId },
+          relation,
+          subject: { type: 'user', id: user.id },
+        },
+      ]);
+    }
+
+    it('leaves the release to the depositor: someone who can only read or edit gets a 404', async () => {
+      for (const relation of ['viewer', 'editor'] as const) {
+        const file = await withVerdict(['unscannable', 'encrypted', null]);
+        await share(file.nodeId, carol, relation);
+        expect((await call(carol, 'GET', `/drive/nodes/${file.nodeId}`)).res.statusCode).toBe(200);
+        const refused = await call(carol, 'POST', `/drive/nodes/${file.nodeId}/release`);
+        expect(problem(refused)).toEqual([404, '/problems/not-found', undefined]);
+        expect((await ok(alice, 'GET', `/drive/nodes/${file.nodeId}`)).scan).toMatchObject({
+          released: false,
+        });
+      }
+    });
+
+    it('gives an infected file released by the administration to its depositor only, and alone', async () => {
+      const file = await withVerdict(INFECTED);
+      await share(file.nodeId, carol, 'viewer');
+      const download = (who: Who) => call(who, 'POST', `/drive/nodes/${file.nodeId}/download`);
+      expect(problem(await download(alice))[1]).toBe('/problems/file-infected');
+
+      const admin = createDriveScanAdmin({ db: mdb.open('drive') });
+      expect(await admin.release(parseTenantId(alice.tenant), file.blobId)).toBe('released');
+      // Toujours annoncé infecté : l'appli avertit avant de le télécharger.
+      expect((await ok(alice, 'GET', `/drive/nodes/${file.nodeId}`)).scan).toMatchObject({
+        status: 'infected',
+        released: true,
+        mine: true,
+      });
+      const issued = await download(alice);
+      expect(issued.res.statusCode).toBe(200);
+      const content = await app.inject({ url: issued.json.url as string });
+      expect([content.statusCode, content.body]).toEqual([200, 'contenu']);
+      expect(problem(await download(carol))).toEqual([409, '/problems/file-infected', undefined]);
+      const archive = await ok(alice, 'POST', '/drive/archives', { nodeIds: [file.nodeId] });
+      expect(archive).toMatchObject({ url: null, skippedCount: 1 });
     });
 
     it('answers the 404 of an unknown id for another file, version or user', async () => {

@@ -21,7 +21,7 @@
     "@newgate/config": "workspace:*",
     "@newgate/module-identity": "workspace:*",
     "@newgate/module-tenancy": "workspace:*",
-    "@types/node": "24.19.4",
+    "@types/node": "24.19.5",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   }
