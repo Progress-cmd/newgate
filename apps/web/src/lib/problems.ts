@@ -29,6 +29,8 @@ const KNOWN = [
   'archive-in-progress',
   'too-many-archive-jobs',
   'quota-exceeded',
+  'daily-upload-limit',
+  'too-many-items',
   'upload-size-mismatch',
   'upload-not-pending',
   'too-many-uploads',

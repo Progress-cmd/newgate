@@ -74,6 +74,10 @@ async function file(
       select ${A}, ${nodeId}, 'file', owner_id, root_id, node_id, ${name}, ${key}, ${blobId}, ${size},
              ${at}::timestamptz
         from drive.nodes where node_id = ${parentId}`);
+    await tx.execute(sql`
+      insert into drive.usage (tenant_id, used_bytes, node_count) values (${A}, ${size}, 1)
+      on conflict (tenant_id) do update
+        set used_bytes = usage.used_bytes + ${size}, node_count = usage.node_count + 1`);
   });
   return nodeId;
 }

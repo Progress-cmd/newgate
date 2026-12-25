@@ -3,6 +3,7 @@ import { ProblemError } from '@newgate/platform/http';
 import { ZodError } from 'zod';
 import {
   ArchiveTooLargeError,
+  DailyVolumeError,
   DepthLimitError,
   FavoriteLimitError,
   FileInUseError,
@@ -17,6 +18,7 @@ import {
   QuotaExceededError,
   ScanBlockedError,
   TooManyJobsError,
+  TooManyNodesError,
   TooManyUploadsError,
   UploadNotPendingError,
   UploadSizeMismatchError,
@@ -42,6 +44,12 @@ export function toProblem(error: unknown): unknown {
     return problem(413, 'archive-too-large', 'Archive trop grosse');
   if (error instanceof QuotaExceededError) {
     return problem(507, 'quota-exceeded', 'Espace de stockage insuffisant');
+  }
+  if (error instanceof DailyVolumeError) {
+    return problem(429, 'daily-upload-limit', 'Volume envoyé en 24 heures atteint');
+  }
+  if (error instanceof TooManyNodesError) {
+    return problem(507, 'too-many-items', "Nombre maximal d'éléments atteint");
   }
   if (error instanceof UploadSizeMismatchError) {
     return problem(400, 'upload-size-mismatch', 'Taille reçue différente de la taille annoncée');

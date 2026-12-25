@@ -10,6 +10,7 @@ import {
   createDriveHandlers,
   createOfficeModule,
   createOfficeRevocation,
+  DailyVolumeError,
   type DriveActor,
   EDIT_TOKEN_TTL_SECONDS,
   FileInUseError,
@@ -681,6 +682,17 @@ describe('saving', () => {
     expect(await save(s, 'L', Buffer.alloc(0), lax)).toMatchObject({ ok: true });
     expect((await f.drive.getNode(t, actor, nodeId)).sizeBytes).toBe(0);
     expect(await save(s, 'L', Buffer.from('autre'), lax)).toMatchObject({ ok: true });
+    await expectClean(t);
+  });
+
+  it('counts every save in the daily volume of the person (D-119)', async () => {
+    const { t, actor, root } = await f.tenant({ uploadGbPerDay: 1000 / 2 ** 30 });
+    const file = await uploadClean(f, t, actor, root, 'a.docx', docx(400));
+    const s = await openSession(t, actor, file.nodeId);
+    await office.lock(s, 'L');
+    expect(await save(s, 'L', docx(400))).toMatchObject({ ok: true });
+    await expect(save(s, 'L', docx(400))).rejects.toBeInstanceOf(DailyVolumeError);
+    expect(await save(s, 'L', docx(200))).toMatchObject({ ok: true });
     await expectClean(t);
   });
 

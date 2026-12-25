@@ -72,6 +72,7 @@ export {
 } from './infra/office/discovery.ts';
 export { FILE_TYPES, type FileType, fileTypeOf } from './domain/file-type.ts';
 export {
+  DailyVolumeError,
   ArchiveTooLargeError,
   DepthLimitError,
   FavoriteLimitError,
@@ -90,6 +91,7 @@ export {
   ScanBlockedError,
   StaleSessionError,
   TooManyJobsError,
+  TooManyNodesError,
   TooManyUploadsError,
   UploadNotPendingError,
   UploadSizeMismatchError,

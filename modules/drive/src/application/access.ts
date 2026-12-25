@@ -13,8 +13,14 @@ import {
 } from '@newgate/platform';
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { NameTakenError, NotFoundError } from '../domain/errors.ts';
-import { effectiveMaxFileBytes, quotaLimitBytes } from '../domain/quota.ts';
+import {
+  DailyVolumeError,
+  NameTakenError,
+  NotFoundError,
+  QuotaExceededError,
+  TooManyNodesError,
+} from '../domain/errors.ts';
+import { dailyLimitBytes, effectiveMaxFileBytes, quotaLimitBytes } from '../domain/quota.ts';
 import { MAX_DEPTH } from '../domain/tree.ts';
 import { BLOBS_DISCARDED, DISCARD_BATCH, DISCARD_DELAY_SECONDS, DRIVE_MODULE } from '../events.ts';
 import * as repo from '../infra/repository.ts';
@@ -114,12 +120,58 @@ export const head = (c: readonly NodeRow[]): NodeRow => {
   return n;
 };
 
+/** Ce que l'offre du tenant permet. */
+export interface Limits {
+  limit: number;
+  maxFile: number;
+  daily: number;
+  maxNodes: number;
+}
+
 export function createDriveAccess(deps: DriveDeps) {
   const { db, authz, tenancy, storage, maxUploadBytes } = deps;
 
-  async function limits(tenantId: TenantId): Promise<{ limit: number; maxFile: number }> {
+  async function limits(tenantId: TenantId): Promise<Limits> {
     const e = await tenancy.getEntitlements(tenantId);
-    return { limit: quotaLimitBytes(e), maxFile: effectiveMaxFileBytes(e, maxUploadBytes) };
+    return {
+      limit: quotaLimitBytes(e),
+      maxFile: effectiveMaxFileBytes(e, maxUploadBytes),
+      daily: dailyLimitBytes(e),
+      maxNodes: e.maxNodes,
+    };
+  }
+
+  /**
+   * Réserve l'espace d'un contenu à écrire, dans le quota du tenant et le volume de 24 h de la personne (D-119). La
+   * place des éléments à créer n'est que vérifiée, pour refuser avant le transfert : `countNodes` la prend.
+   */
+  async function claimSpace(
+    tx: TenantDb,
+    tenantId: TenantId,
+    userId: string,
+    want: { bytes: number; nodes: number },
+    { limit, daily, maxNodes }: Limits,
+  ): Promise<void> {
+    await uploads.ensureUsage(tx, tenantId);
+    if (!(await uploads.reserve(tx, want.bytes, limit))) throw new QuotaExceededError();
+    if (want.bytes > 0 && (await uploads.sentLately(tx, userId)) + want.bytes > daily) {
+      throw new DailyVolumeError();
+    }
+    if (want.nodes > 0 && !(await uploads.hasRoomFor(tx, want.nodes, maxNodes))) {
+      throw new TooManyNodesError();
+    }
+  }
+
+  /** Compte `n` éléments avant de les créer, dans la même transaction. */
+  async function countNodes(
+    tx: TenantDb,
+    tenantId: TenantId,
+    n: number,
+    { maxNodes }: Limits,
+  ): Promise<void> {
+    if (n > 0 && !(await uploads.addNodes(tx, tenantId, n, maxNodes))) {
+      throw new TooManyNodesError();
+    }
   }
 
   /**
@@ -202,5 +254,5 @@ export function createDriveAccess(deps: DriveDeps) {
     }
   }
 
-  return { limits, abandon, may, authorize, mutate };
+  return { limits, claimSpace, countNodes, abandon, may, authorize, mutate };
 }

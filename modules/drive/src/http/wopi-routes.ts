@@ -9,6 +9,7 @@ import { type AnyFastifyInstance, keyedRateLimit, ProblemError } from '@newgate/
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { LockResult, OfficeApi, OfficeSession } from '../application/office.ts';
 import {
+  DailyVolumeError,
   FileTooLargeError,
   NotFoundError,
   QuotaExceededError,
@@ -108,7 +109,11 @@ export function registerWopiRoutes(
     try {
       return await fn();
     } catch (error) {
-      if (error instanceof QuotaExceededError || error instanceof FileTooLargeError) {
+      if (
+        error instanceof QuotaExceededError ||
+        error instanceof DailyVolumeError ||
+        error instanceof FileTooLargeError
+      ) {
         throw refuse(413, 'file-too-large', 'Fichier trop gros ou espace insuffisant');
       }
       // Le verrou est le bon, mais le contenu vient d'une autre session. Pas 409, réservé par WOPI à un

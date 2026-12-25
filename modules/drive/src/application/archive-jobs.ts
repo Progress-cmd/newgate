@@ -6,6 +6,7 @@ import { z } from 'zod';
 import {
   ArchiveTooLargeError,
   ContentChangedError,
+  DailyVolumeError,
   DepthLimitError,
   FileTooLargeError,
   NotFoundError,
@@ -14,6 +15,7 @@ import {
   QuotaExceededError,
   ScanBlockedError,
   TooManyJobsError,
+  TooManyNodesError,
   UploadSizeMismatchError,
 } from '../domain/errors.ts';
 import { planExtraction, type SkipReason, UnsafeArchiveError } from '../domain/extraction.ts';
@@ -47,6 +49,7 @@ import {
   type DriveActor,
   type DriveDeps,
   head,
+  type Limits,
   parseActor,
 } from './access.ts';
 import {
@@ -87,6 +90,8 @@ export type ArchiveJobError =
   | 'archive-too-large'
   | 'file-too-large'
   | 'quota-exceeded'
+  | 'daily-upload-limit'
+  | 'too-many-items'
   | 'depth-limit'
   | 'nothing-left'
   | 'scan-pending'
@@ -219,6 +224,8 @@ function errorOf(error: unknown): ArchiveJobError {
   if (error instanceof ArchiveTooLargeError) return 'archive-too-large';
   if (error instanceof FileTooLargeError) return 'file-too-large';
   if (error instanceof QuotaExceededError) return 'quota-exceeded';
+  if (error instanceof DailyVolumeError) return 'daily-upload-limit';
+  if (error instanceof TooManyNodesError) return 'too-many-items';
   if (error instanceof DepthLimitError) return 'depth-limit';
   if (error instanceof NothingLeftError) return 'nothing-left';
   if (error instanceof ContentChangedError) return 'changed';
@@ -264,7 +271,7 @@ export function createArchiveJobs(
   ) => Promise<void>,
 ): ArchiveJobsApi {
   const { db, identity, storage } = deps;
-  const { limits, authorize, mutate } = access;
+  const { limits, claimSpace, countNodes, authorize, mutate } = access;
   const { plan, current } = createArchiveReader(deps, access);
 
   const jobs: Running[] = [];
@@ -431,7 +438,7 @@ export function createArchiveJobs(
   }
 
   /**
-   * Réserve l'espace de ces contenus, les fait écrire, puis crée leurs nœuds. Au moindre échec, l'espace est rendu et
+   * Réserve l'espace de ces contenus, vérifie la place de `nodes` éléments, les fait écrire, puis crée leurs nœuds. Au moindre échec, l'espace est rendu et
    * les contenus écrits sont effacés. `work` annonce chaque contenu avant de l'écrire.
    */
   async function reserving(
@@ -439,22 +446,22 @@ export function createArchiveJobs(
     actor: DriveActor,
     parentId: string,
     contents: readonly Reserved[],
-    work: (writing: (blobId: string) => void) => Promise<void>,
+    nodes: number,
+    work: (writing: (blobId: string) => void, bounds: Limits) => Promise<void>,
   ): Promise<void> {
-    const { limit } = await limits(id);
+    const bounds = await limits(id);
     const blobIds = contents.map((c) => c.blobId);
     // Sous le verrou de l'arbre : le dossier peut avoir été effacé depuis le lancement.
     await mutate(id, [parentId], async (tx) => {
       await target(tx, id, actor, parentId);
       await discardLater(tx, await uploads.releaseExpired(tx));
-      await uploads.ensureUsage(tx, id);
-      const total = contents.reduce((sum, c) => sum + c.sizeBytes, 0);
-      if (!(await uploads.reserve(tx, total, limit))) throw new QuotaExceededError();
+      const bytes = contents.reduce((sum, c) => sum + c.sizeBytes, 0);
+      await claimSpace(tx, id, actor.userId, { bytes, nodes }, bounds);
       await uploads.insertJobUploads(tx, id, actor.userId, parentId, contents);
     });
     const started: string[] = [];
     try {
-      await work((blobId) => started.push(blobId));
+      await work((blobId) => started.push(blobId), bounds);
     } catch (error) {
       const orphans = await db.withTenant(id, async (tx) => {
         await uploads.takeJobUploads(tx, blobIds);
@@ -532,7 +539,9 @@ export function createArchiveJobs(
       );
       const files = planned.files.map((file) => ({ ...file, nameKey: file.key, blobId: newId() }));
 
-      await reserving(id, actor, source.parentId, files, async (writing) => {
+      // Avec le dossier qui les contient.
+      const nodes = 1 + planned.folders.length + files.length;
+      await reserving(id, actor, source.parentId, files, nodes, async (writing, bounds) => {
         const written: { blobId: string; sizeBytes: number; sha256: string }[] = [];
         for (const [i, file] of files.entries()) {
           signal.throwIfAborted();
@@ -554,6 +563,7 @@ export function createArchiveJobs(
           // Le dossier a pu être déplacé plus bas depuis le début.
           if (depth + 1 + height > MAX_DEPTH) throw new DepthLimitError();
           await commit(tx, id, actor, written, 'upload');
+          await countNodes(tx, id, nodes, bounds);
           const top = await untakenName(tx, parent, job.name, 'folder');
           const folder = await repo.insertFolder(tx, id, {
             nodeId: newId(),
@@ -651,7 +661,7 @@ export function createArchiveJobs(
     const { name, key: nameKey } = normalizeName(job.name);
     const blobId = newId();
     const reserved = [{ blobId, name, nameKey, sizeBytes: bound }];
-    await reserving(id, actor, job.parentId, reserved, async (writing) => {
+    await reserving(id, actor, job.parentId, reserved, 1, async (writing, bounds) => {
       const zip = compressZip(contents, {
         signal,
         ...(input.password === undefined ? {} : { password: input.password }),
@@ -679,6 +689,7 @@ export function createArchiveJobs(
           [content],
           input.password === undefined ? 'upload' : 'protected',
         );
+        await countNodes(tx, id, 1, bounds);
         const free = await untakenName(tx, parent, name, 'file');
         const file = await repo.insertFile(tx, id, {
           nodeId: newId(),
@@ -769,7 +780,7 @@ export function createArchiveJobs(
     const { name, key: nameKey } = normalizeName(job.name);
     const blobId = newId();
     const reserved = [{ blobId, name, nameKey, sizeBytes: bytes.length }];
-    await reserving(id, actor, source.parentId, reserved, async (writing) => {
+    await reserving(id, actor, source.parentId, reserved, 1, async (writing, bounds) => {
       signal.throwIfAborted();
       writing(blobId);
       const { sha256 } = await storage.put(
@@ -786,6 +797,7 @@ export function createArchiveJobs(
         const { parent } = await target(tx, id, actor, source.parentId);
         const content = { blobId, sizeBytes: bytes.length, sha256: sha256.toString('hex') };
         await commit(tx, id, actor, [content], action === 'protect' ? 'protected' : 'upload');
+        await countNodes(tx, id, 1, bounds);
         const free = await untakenName(tx, parent, name, 'file');
         const file = await repo.insertFile(tx, id, {
           nodeId: newId(),

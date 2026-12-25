@@ -13,6 +13,8 @@ const count = z.number().int().nonnegative();
 export const entitlementsSchema = z.object({
   storageGb: count,
   maxFileSizeMb: count,
+  uploadGbPerDay: count,
+  maxNodes: count,
   maxMembers: count,
   mailSendPerDay: count,
   mailMaxMessageMb: count.max(MAIL_MAX_MESSAGE_MB),

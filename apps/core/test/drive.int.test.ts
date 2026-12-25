@@ -660,6 +660,33 @@ describe('drive routes: problems', () => {
     expect([res.statusCode, json.type]).toEqual([507, '/problems/quota-exceeded']);
   });
 
+  it('answers 429 past the daily volume and 507 past the number of items (D-119)', async () => {
+    const tenancy = modules.tenancy;
+    if (tenancy === undefined) throw new Error('tenancy absent');
+    const small = (await tenancy.createTenant({ kind: 'personal', name: 'Borné', planId: 'free' }))
+      .tenantId;
+    const dan: Who = { sub: newId(), tenant: small, email: 'dan@perso.test' };
+    const root = await rootOf(dan);
+    for (const [limits, path, body, expected] of [
+      [
+        { uploadGbPerDay: 0 },
+        '/drive/uploads',
+        { parentId: root, name: 'a.bin', sizeBytes: 1 },
+        [429, '/problems/daily-upload-limit'],
+      ],
+      [
+        { maxNodes: 0 },
+        '/drive/folders',
+        { parentId: root, name: 'a' },
+        [507, '/problems/too-many-items'],
+      ],
+    ] as const) {
+      await tenancy.setEntitlementOverrides(parseTenantId(small), limits);
+      const { res, json } = await call(dan, 'POST', path, { json: body });
+      expect([res.statusCode, json.type]).toEqual(expected);
+    }
+  });
+
   it('accepts octet-stream only on the content route, and requires Content-Length there', async () => {
     const root = await rootOf(alice);
     const { res } = await call(alice, 'POST', '/drive/folders', {

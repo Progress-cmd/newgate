@@ -53,6 +53,71 @@ export async function reserve(tx: TenantDb, size: number, limit: number): Promis
   return result.rows.length === 1;
 }
 
+/**
+ * Octets que cette personne a envoyés en 24 h, à l'heure près, transferts en cours compris. À lire après `reserve`,
+ * dont le verrou sur la ligne du tenant met les envois simultanés l'un derrière l'autre.
+ */
+export async function sentLately(tx: TenantDb, userId: string): Promise<number> {
+  const result = await tx.execute<{ bytes: string }>(sql`
+    select ((select coalesce(sum(bytes), 0) from drive.sent_volumes
+              where user_id = ${userId}::uuid and hour > now() - interval '24 hours')
+          + (select coalesce(sum(size_bytes), 0) from drive.uploads
+              where user_id = ${userId}::uuid))::text as bytes`);
+  return Number(result.rows[0]?.bytes ?? 0);
+}
+
+/** Inscrit un volume enregistré. Le verrou d'abord, comme `sentLately` : jamais deux ordres différents. */
+async function recordSent(
+  tx: TenantDb,
+  tenantId: TenantId,
+  userId: string,
+  bytes: number,
+): Promise<void> {
+  if (bytes === 0) return;
+  await tx.execute(sql`select 1 from drive.usage for update`);
+  await tx.execute(sql`delete from drive.sent_volumes where hour <= now() - interval '24 hours'`);
+  await tx.execute(sql`
+    insert into drive.sent_volumes (tenant_id, user_id, hour, bytes)
+    values (${tenantId}, ${userId}, date_trunc('hour', now()), ${bytes})
+    on conflict (tenant_id, user_id, hour) do update set bytes = sent_volumes.bytes + excluded.bytes`);
+}
+
+/** Éléments du tenant, corbeille comprise ; les racines, une par personne, ne comptent pas. */
+const NODE_COUNT = sql.raw(
+  `coalesce(node_count, (select count(*) from drive.nodes where kind <> 'root'))`,
+);
+
+/** Vrai s'il reste de la place pour `n` éléments de plus ; ne réserve rien. */
+export async function hasRoomFor(tx: TenantDb, n: number, limit: number): Promise<boolean> {
+  const result = await tx.execute(
+    sql`select 1 from drive.usage where ${NODE_COUNT} + ${n} <= ${limit}`,
+  );
+  return result.rows.length === 1;
+}
+
+/** Compte `n` éléments si le tenant y a droit, en une instruction ; à appeler **avant** de les créer. */
+export async function addNodes(
+  tx: TenantDb,
+  tenantId: TenantId,
+  n: number,
+  limit: number,
+): Promise<boolean> {
+  await ensureUsage(tx, tenantId);
+  const result = await tx.execute(sql`
+    update drive.usage set node_count = ${NODE_COUNT} + ${n}
+     where ${NODE_COUNT} + ${n} <= ${limit}
+    returning 1`);
+  return result.rows.length === 1;
+}
+
+/** Retire des éléments effacés. Pas encore compté : reste nul. */
+export async function removeNodes(tx: TenantDb, n: number): Promise<void> {
+  if (n === 0) return;
+  await tx.execute(
+    sql`update drive.usage set node_count = greatest(0, node_count - ${n}) where node_count is not null`,
+  );
+}
+
 /** Rend une réservation ; `commit` la convertit en espace utilisé. */
 export async function release(tx: TenantDb, size: number, commit = false): Promise<void> {
   await tx.execute(sql`
@@ -196,7 +261,9 @@ export async function insertJobBlobs(
     select ${tenantId}, r."blobId", r."sizeBytes", decode(r.sha256, 'hex'), ${by.origin},
            ${by.userId}::uuid, now()
       from jsonb_to_recordset(${rowsOf(blobs)}) as r("blobId" uuid, "sizeBytes" bigint, sha256 text)`);
-  await forget(tx, -blobs.reduce((sum, b) => sum + b.sizeBytes, 0));
+  const total = blobs.reduce((sum, b) => sum + b.sizeBytes, 0);
+  await forget(tx, -total);
+  await recordSent(tx, tenantId, by.userId, total);
   for (const { blobId } of blobs) await announceStored(tx, blobId);
 }
 
@@ -264,5 +331,6 @@ export async function insertBlob(
     insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256, origin, created_by, scan_queued_at)
     values (${tenantId}, ${blob.blobId}, ${blob.sizeBytes}, ${blob.sha256}, ${blob.origin},
             ${blob.createdBy}::uuid, now())`);
+  if (blob.createdBy !== null) await recordSent(tx, tenantId, blob.createdBy, blob.sizeBytes);
   await announceStored(tx, blob.blobId);
 }
