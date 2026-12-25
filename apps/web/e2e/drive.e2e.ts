@@ -280,6 +280,8 @@ test('alice finds, sorts and organizes her files', async ({ page }, info) => {
     const move = page.getByRole('dialog', { name: 'Déplacer 3 éléments' });
     await move.getByRole('button', { name: 'Ouvrir Archives' }).click();
     await move.getByRole('button', { name: 'Déplacer dans « Archives »' }).click();
+    // La liste change avant que le dialogue se ferme, et il a son propre « Annuler ».
+    await expect(move).toBeHidden();
   } else {
     await row(c).dragTo(row('Archives'));
   }
