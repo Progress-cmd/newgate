@@ -878,6 +878,18 @@ describe('deploy.sh and account.sh (D-119)', () => {
     expect(calls.indexOf('account install')).toBeGreaterThan(calls.indexOf(SCAN_BACKFILL));
   });
 
+  it('installs the daily measure of the mailboxes, with mail only', () => {
+    const { calls, status, stderr } = deploy({}, { mail: true });
+    expect(status, stderr).toBe(0);
+    expect(calls.filter((c) => c.endsWith('install-space'))).toEqual(['mail-host install-space']);
+    expect(calls.indexOf('mail-host install-space')).toBeGreaterThan(
+      calls.indexOf('mail-host cert'),
+    );
+    expect(deploy().calls).not.toContain('mail-host install-space');
+    const rehearsed = deploy({ NEWGATE_FIREWALL_SKIP: '1' }, { mail: true });
+    expect(rehearsed.calls).not.toContain('mail-host install-space');
+  });
+
   it('takes the same lock', () => {
     const { deploy: script, account } = loadTemplates();
     expect(script).toMatch(/^exec 8<\.$/m);

@@ -303,7 +303,7 @@ describe('Traefik routers for DAV (D-63, D-70)', () => {
       'traefik.http.services.newgate-dav.loadbalancer.server.port': '8080',
     });
     expect(labels('stalwart')['traefik.http.routers.newgate-dav.middlewares']).toBe(
-      'newgate-dav-hsts@docker,newgate-dav-rate@docker,newgate-dav-limit@docker',
+      'newgate-dav-hsts@docker,newgate-dav-rate@docker,newgate-dav-inflight@docker,newgate-dav-limit@docker',
     );
   });
 
@@ -320,6 +320,12 @@ describe('Traefik routers for DAV (D-63, D-70)', () => {
       'traefik.http.middlewares.newgate-dav-rate.ratelimit.burst': '600',
       // IPv6 : un abonné a tout un /64, il compte pour une seule adresse.
       'traefik.http.middlewares.newgate-dav-rate.ratelimit.sourcecriterion.ipstrategy.ipv6subnet':
+        '64',
+      // Traefik oublie le seau après 2 s sans demande : des salves passeraient sans ce plafond.
+      'traefik.http.middlewares.newgate-dav-inflight.inflightreq.amount': '32',
+      'traefik.http.middlewares.newgate-dav-inflight.inflightreq.sourcecriterion.ipstrategy.depth':
+        '0',
+      'traefik.http.middlewares.newgate-dav-inflight.inflightreq.sourcecriterion.ipstrategy.ipv6subnet':
         '64',
     });
   });

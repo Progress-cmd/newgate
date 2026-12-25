@@ -20,7 +20,7 @@ sudo ./mail-host.sh install
 
 - **Pare-feu de sortie** (`mail-firewall.nft`, table `inet newgate_mail`) : Stalwart ne sort que pour livrer le courrier, Unbound que pour interroger le DNS ; par ce réseau, ni l'un ni l'autre n'atteint l'hôte, le réseau local, le VPN ou les autres stacks. Stalwart a aussi des réseaux internes (base, Traefik), d'où il voit l'hôte : c'est le pare-feu de l'hôte qui doit refuser les connexions entrantes par défaut (`sudo ufw status` : `deny (incoming)`). `newgate-mail-firewall.service` le recharge avant Docker au démarrage. `deploy.sh` ne démarre rien sans lui.
 - **Certificat** : copié de `{{acmeFile}}` (Traefik) vers `{{secretsDir}}/newgate-stalwart-tls/`, lisible par Stalwart seul. `newgate-mail-maintain.timer` compare deux fois par jour ; un certificat renouvelé redémarre Stalwart (quelques secondes, les clients se reconnectent).
-- **Surveillance** : `systemctl --failed` montre un certificat absent, non servi ou à moins de 10 jours de sa fin, ou une boîte trop pleine (`mail.spaceAlertGb`). `journalctl -u newgate-mail-maintain` dit pourquoi.
+- **Surveillance** : `systemctl --failed` montre un certificat absent, non servi ou à moins de 10 jours de sa fin, et une boîte au-delà de `mail.spaceAlertGb` (`newgate-mail-space`, chaque matin). `journalctl -u newgate-mail-maintain` dit pourquoi.
 
 Après un redémarrage de l'hôte, Docker ne respecte pas l'ordre entre Unbound et Stalwart. Si Stalwart démarre le premier, il livre le courrier sans vérifier DANE jusqu'à son prochain démarrage : `sudo docker compose restart stalwart`.
 

@@ -356,6 +356,9 @@ docker compose run --rm admin drive scan-backfill ||
 if [ "${NEWGATE_FIREWALL_SKIP:-}" != 1 ]; then
   step "rattrapage des comptes coupés dans Keycloak (D-119)"
   ./account.sh install || fail "minuterie des comptes non posée (la stack est démarrée)"
+  if [ "$MAIL" = yes ]; then
+    ./mail-host.sh install-space || fail "minuterie de la place des boîtes non posée (la stack est démarrée)"
+  fi
 fi
 
 if [ "$MAIL" = yes ]; then

@@ -2664,12 +2664,18 @@ function removeFirewall(): void {
   if (!withFirewall) return;
   const units = [
     'newgate-mail-maintain.timer',
+    'newgate-mail-space.timer',
     'newgate-mail-firewall.service',
     'newgate-scan-health.timer',
     'newgate-scan-firewall.service',
   ];
   run('sudo', ['systemctl', 'disable', '--now', ...units], { allowFail: true, capture: true });
-  for (const unit of [...units, 'newgate-mail-maintain.service', 'newgate-scan-health.service']) {
+  for (const unit of [
+    ...units,
+    'newgate-mail-maintain.service',
+    'newgate-mail-space.service',
+    'newgate-scan-health.service',
+  ]) {
     run('sudo', ['rm', '-f', `/etc/systemd/system/${unit}`], { allowFail: true, capture: true });
   }
   run('sudo', ['systemctl', 'daemon-reload'], { allowFail: true, capture: true });

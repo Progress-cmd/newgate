@@ -386,8 +386,8 @@ sudo ./account.sh enable <nom>
 ## Place des boîtes (D-119)
 
 - Qui prend combien (messages, agendas et contacts), depuis `/srv/stacks/newgate` : `sudo docker compose exec core node apps/core/src/main.ts admin mail-space`.
-- Deux fois par jour, `newgate-mail-maintain` échoue si une boîte dépasse `mail.spaceAlertGb` d'`instance.yaml` (20 Go par défaut) : `systemctl --failed` le montre, et le journal ne nomme personne. Rien n'est refusé. Faire de la place, ou relever le seuil et déployer : tant que l'unité reste en échec, un problème de certificat ne se verrait que dans son journal.
-- Un appareil qui dépasse 600 requêtes par minute sur l'agenda et les contacts reçoit 429 et réessaie plus tard. La limite est par adresse : une famille derrière la même box la partage.
+- Avec le mail, chaque matin, `newgate-mail-space` échoue si une boîte dépasse `mail.spaceAlertGb` d'`instance.yaml` (20 Go par défaut) : `systemctl --failed` le montre, et le journal ne nomme personne. Rien n'est refusé. Faire de la place, ou relever le seuil et déployer. Sans section `mail`, pas d'alerte : lancer la commande de temps en temps.
+- Agenda et contacts depuis un appareil : 10 requêtes par seconde en continu, 600 d'avance, 32 à la fois, par adresse (une famille derrière la même box les partage). Au-delà, 429. Un premier envoi de plusieurs milliers de fiches peut donc s'arrêter en route ; la reprise par DAVx⁵, Thunderbird et iOS n'est pas encore essayée.
 
 ## Mise à jour et retour arrière
 

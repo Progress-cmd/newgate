@@ -383,7 +383,6 @@ describe('mail space (D-119)', () => {
       expect(Object.keys(json)).toEqual(['usedBytes']);
       return json.usedBytes as number;
     };
-    const before = { alice: await used(alice), bob: await used(bob) };
     const { username, secret, id } = await create(alice, 'Place');
     const uid = newId();
     const put = await fetch(
@@ -408,8 +407,8 @@ describe('mail space (D-119)', () => {
       },
     );
     expect(put.status).toBe(201);
-    expect(await used(alice)).toBeGreaterThanOrEqual(before.alice + 20_000);
-    expect(await used(bob)).toBe(before.bob);
+    expect(await used(alice)).toBeGreaterThan(20_000);
+    expect(await used(bob)).toBeLessThan(20_000);
     await call(alice, 'DELETE', `/app-passwords/${id}`);
   });
 

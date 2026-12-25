@@ -21,6 +21,7 @@ import {
   mailAccountStatus,
   NotFoundError,
   reserveManagedAddresses,
+  StalwartUnavailableError,
 } from '@newgate/module-mail';
 import { createTenancyModule, PLAN_IDS, type PlanId } from '@newgate/module-tenancy';
 import {
@@ -516,7 +517,15 @@ const commands: Record<
         privateKey: config.privateKey,
       }),
     });
-    return mailSpace(await directory.spaces(), alertGb, io);
+    // `core` peut occuper les places simultanées du compte de service : une lecture refusée se retente.
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return mailSpace(await directory.spaces(), alertGb, io);
+      } catch (error) {
+        if (!(error instanceof StalwartUnavailableError) || attempt === 3) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+      }
+    }
   },
 
   async 'mail-addresses'(args, env, io) {

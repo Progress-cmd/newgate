@@ -4,9 +4,11 @@
 #   sudo ./mail-host.sh firewall   charge mail-firewall.nft
 #   sudo ./mail-host.sh export     certificat de Traefik vers le dossier de Stalwart, sans y toucher (deploy.sh)
 #   sudo ./mail-host.sh cert       certificat de Traefik vers Stalwart, redémarré s'il a changé
-#   sudo ./mail-host.sh maintain   firewall, cert, puis alerte de place (minuterie)
+#   sudo ./mail-host.sh maintain   firewall puis cert (minuterie)
+#   sudo ./mail-host.sh space      alerte si une boîte dépasse le seuil (minuterie)
+#   sudo ./mail-host.sh install-space   pose cette minuterie (deploy.sh)
 #   sudo ./mail-host.sh check      règles chargées et gardées au redémarrage (deploy.sh)
-# Un certificat absent, non servi ou proche de sa fin, une boîte trop pleine sont des échecs : systemctl --failed le montre.
+# Échec, montré par systemctl --failed : certificat absent, non servi ou proche de sa fin ; boîte trop pleine.
 set -eu
 umask 077
 cd "$(dirname "$0")"
@@ -105,14 +107,51 @@ cert() {
 
 # Le journal ne nomme personne : la commande sans seuil, lancée à la main, dit de qui il s'agit.
 space() {
+  # deploy.sh prend le même verrou : il recrée core et arrête Stalwart un moment.
+  exec 9<.
+  flock -w "${NEWGATE_LOCK_WAIT:-300}" 9 || {
+    echo "mail-host.sh : déploiement en cours ; place mesurée au prochain passage"
+    exit 0
+  }
+  id=$(docker compose ps -aq core) || fail "place des boîtes non mesurée : docker compose en échec"
   # Avant le premier déploiement, core n'existe pas encore.
-  [ -n "$(docker compose ps -q core)" ] || return 0
+  [ -n "$id" ] || return 0
   code=0
   docker compose exec -T core node apps/core/src/main.ts admin mail-space \
     --alert-gb "$SPACE_ALERT_GB" || code=$?
   [ "$code" != 2 ] ||
     fail "boîte trop pleine : sudo docker compose exec core node apps/core/src/main.ts admin mail-space"
-  [ "$code" = 0 ] || fail "place des boîtes non mesurée"
+  [ "$code" = 0 ] || fail "place des boîtes non mesurée (core arrêté, ou deploy.sh à lancer)"
+}
+
+# À part du certificat : une boîte trop pleine ne cache pas une panne de l'autre.
+install_space() {
+  cat >"$UNITS/newgate-mail-space.service" <<EOF
+[Unit]
+Description=NewGate : place prise par les boîtes
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+ExecStart=$STACK/mail-host.sh space
+EOF
+  cat >"$UNITS/newgate-mail-space.timer" <<EOF
+[Unit]
+Description=NewGate : place prise par les boîtes, une fois par jour
+
+[Timer]
+OnCalendar=*-*-* 05:40
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+  chmod 644 "$UNITS/newgate-mail-space.service" "$UNITS/newgate-mail-space.timer"
+  systemctl daemon-reload
+  systemctl enable --now newgate-mail-space.timer
 }
 
 check() {
@@ -175,8 +214,9 @@ case "${1:-}" in
   maintain)
     firewall
     cert
-    space
     ;;
+  space) space ;;
+  install-space) install_space ;;
   check) check ;;
-  *) fail "commande attendue : install, firewall, export, cert, maintain ou check" ;;
+  *) fail "commande attendue : install, firewall, export, cert, maintain, space, install-space ou check" ;;
 esac
