@@ -120,11 +120,19 @@ export async function putLock(
            refused = excluded.refused, expires_at = excluded.expires_at`);
 }
 
-/** Un enregistrement a été refusé sous ce verrou. Sans effet s'il n'est plus en place. */
-export async function markLockRefused(tx: TenantDb, nodeId: string, lockId: string): Promise<void> {
+/** Un enregistrement a été refusé sous ce verrou. Sans effet s'il n'est plus en place, ou si un contenu a été écrit
+ * depuis le numéro d'ordre `order`. */
+export async function markLockRefused(
+  tx: TenantDb,
+  nodeId: string,
+  lockId: string,
+  order: string,
+): Promise<void> {
   await tx.execute(sql`
     update drive.edit_locks set refused = true
-     where node_id = ${nodeId}::uuid and lock_id = ${lockId}`);
+     where node_id = ${nodeId}::uuid and lock_id = ${lockId}
+       and exists (select 1 from drive.nodes n
+                    where n.node_id = ${nodeId}::uuid and coalesce(n.save_seq, 0) <= ${order}::bigint)`);
 }
 
 /** Un contenu a été écrit sous ce verrou. Ne prolonge pas sa durée. */

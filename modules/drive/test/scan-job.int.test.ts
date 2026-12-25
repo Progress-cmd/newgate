@@ -345,6 +345,30 @@ describe('verdicts avec le vrai clamd', () => {
     }
   });
 
+  it('relit une archive accrochée à la fin d’un autre contenu, par parties', async () => {
+    const zip = craftZip([{ content: Buffer.from('bonjour') }]);
+    const d = await deposit(Buffer.concat([Buffer.from('MZ'), randomBytes(300_000), zip]));
+    await handlerOf().run(d.t, d.blobId, 1);
+    expect(await stateOf(d.t, d.blobId)).toMatchObject({
+      scan_status: 'clean',
+      read_through: true,
+    });
+  });
+
+  it('un worker qui ne connaît pas la seconde lecture peut encore écrire son verdict', async () => {
+    const d = await deposit(craftZip([{ content: Buffer.from('bonjour') }]));
+    await handlerOf().run(d.t, d.blobId, 1);
+    expect((await stateOf(d.t, d.blobId)).read_through).toBe(true);
+    await scanDb.withTenant(d.t, (tx) =>
+      tx.execute(sql`update drive.blobs set scan_status = 'infected', scan_signature = 'Essai'
+                      where blob_id = ${d.blobId}::uuid`),
+    );
+    expect(await stateOf(d.t, d.blobId)).toMatchObject({
+      scan_status: 'infected',
+      read_through: false,
+    });
+  });
+
   it('une panne pendant la seconde lecture n’est pas un verdict', async () => {
     const d = await deposit(craftZip([{ content: Buffer.from('bonjour') }]));
     let reads = 0;

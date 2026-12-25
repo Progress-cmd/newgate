@@ -1,5 +1,5 @@
 // Archives ZIP faites à la main, y compris de travers, pour éprouver l'antivirus et la seconde lecture (D-122).
-import { crc32, deflateRawSync } from 'node:zlib';
+import { crc32, deflateRawSync, gzipSync } from 'node:zlib';
 
 export interface CraftedEntry {
   name?: string;
@@ -10,7 +10,15 @@ export interface CraftedEntry {
   flags?: number;
   /** Champs de l'en-tête local ou de la table, s'ils mentent. */
   local?: { method?: number; flags?: number; size?: number; packed?: number; extra?: Uint8Array };
-  central?: { method?: number; flags?: number; size?: number; packed?: number; crc?: number };
+  central?: {
+    method?: number;
+    flags?: number;
+    size?: number;
+    packed?: number;
+    crc?: number;
+    extra?: Uint8Array;
+    at?: number;
+  };
   /** Descripteur placé après les données : 32 bits, ou 64 bits. */
   descriptor?: 32 | 64;
 }
@@ -21,6 +29,10 @@ export interface CraftedZip {
   gap?: Uint8Array;
   comment?: Uint8Array;
   trailing?: Uint8Array;
+  /** Bloc placé avant la fin de la table. */
+  beforeEnd?: Uint8Array;
+  /** Taille annoncée de la table. */
+  tableBytes?: number;
   /** Place annoncée de la table. */
   tableAt?: number;
   /** Nombre d'entrées annoncé. */
@@ -76,8 +88,10 @@ export function craftZip(entries: readonly CraftedEntry[], how: CraftedZip = {})
     central.writeUInt32LE(e.central?.packed ?? data.length, 20);
     central.writeUInt32LE(e.central?.size ?? e.content.length, 24);
     central.writeUInt16LE(name.length, 28);
-    central.writeUInt32LE(at, 42);
-    table.push(central, name);
+    const more = e.central?.extra ?? Buffer.alloc(0);
+    central.writeUInt16LE(more.length, 30);
+    central.writeUInt32LE(e.central?.at ?? at, 42);
+    table.push(central, name, more);
     const all = [local, name, extra, data, tail];
     parts.push(...all);
     at += all.reduce((n, p) => n + p.length, 0);
@@ -94,12 +108,10 @@ export function craftZip(entries: readonly CraftedEntry[], how: CraftedZip = {})
   end.writeUInt32LE(0x06054b50, 0);
   end.writeUInt16LE(how.count ?? entries.length, 8);
   end.writeUInt16LE(how.count ?? entries.length, 10);
-  end.writeUInt32LE(
-    table.reduce((n, p) => n + p.length, 0),
-    12,
-  );
+  end.writeUInt32LE(how.tableBytes ?? table.reduce((n, p) => n + p.length, 0), 12);
   end.writeUInt32LE(how.tableAt ?? at, 16);
   end.writeUInt16LE(comment.length, 20);
+  parts.push(how.beforeEnd ?? Buffer.alloc(0));
   return Buffer.concat([...parts, end, comment, how.trailing ?? Buffer.alloc(0)]);
 }
 
@@ -111,6 +123,39 @@ export function zip64Extra(size: number, packed: number): Buffer {
   extra.writeBigUInt64LE(BigInt(size), 4);
   extra.writeBigUInt64LE(BigInt(packed), 12);
   return extra;
+}
+
+/** Extension zip64 d'une ligne de table : les seules valeurs renvoyées, dans l'ordre. */
+export function zip64Values(...values: number[]): Buffer {
+  const extra = Buffer.alloc(4 + 8 * values.length);
+  extra.writeUInt16LE(1, 0);
+  extra.writeUInt16LE(8 * values.length, 2);
+  values.forEach((value, i) => extra.writeBigUInt64LE(BigInt(value), 4 + 8 * i));
+  return extra;
+}
+
+/** Bloc zip64 de fin de table et son repère. */
+export function zip64End(count: number, tableBytes: number, tableAt: number): Buffer {
+  const block = Buffer.alloc(76);
+  block.writeUInt32LE(0x06064b50, 0);
+  block.writeBigUInt64LE(44n, 4);
+  block.writeUInt16LE(45, 12);
+  block.writeUInt16LE(45, 14);
+  block.writeBigUInt64LE(BigInt(count), 24);
+  block.writeBigUInt64LE(BigInt(count), 32);
+  block.writeBigUInt64LE(BigInt(tableBytes), 40);
+  block.writeBigUInt64LE(BigInt(tableAt), 48);
+  block.writeUInt32LE(0x07064b50, 56);
+  block.writeBigUInt64LE(BigInt(tableAt + tableBytes), 64);
+  block.writeUInt32LE(1, 72);
+  return block;
+}
+
+/** Premier bloc d'un tar, réduit à ce qui le fait reconnaître. */
+function tarHead(): Buffer {
+  const head = Buffer.alloc(512);
+  head.write('ustar', 257);
+  return head;
 }
 
 /**
@@ -130,6 +175,12 @@ export function blindSpots(witness: Uint8Array, limit: number): Record<string, B
       },
     },
   ]);
+  const packed = deflateRawSync(witness).length;
+  const late = { content: witness, descriptor: 32 as const };
+  // En-tête local, nom, données, descripteur ; puis une ligne de table.
+  const lateTableAt = 30 + 5 + packed + 16;
+  const lineBytes = 46 + 5;
+  const harmless = { content: Buffer.from('rien') };
   const oversized = craftZip([{ content: big }]);
   return {
     'membre trop gros': oversized,
@@ -151,6 +202,50 @@ export function blindSpots(witness: Uint8Array, limit: number): Record<string, B
         data: Buffer.concat([deflateRawSync(Buffer.from('rien')), deflateRawSync(witness)]),
       },
     ]),
+    'tailles de la table en zip64': craftZip([
+      {
+        ...late,
+        central: {
+          size: 0xffffffff,
+          packed: 0xffffffff,
+          extra: zip64Values(witness.length, packed),
+        },
+      },
+    ]),
+    'position dans la table en zip64': craftZip([
+      { ...late, central: { at: 0xffffffff, extra: zip64Values(0) } },
+    ]),
+    'position de la table en zip64': craftZip([late], {
+      tableAt: 0xffffffff,
+      beforeEnd: zip64End(1, lineBytes, lateTableAt),
+    }),
+    'archive dans le commentaire': craftZip([harmless], { comment: wide }),
+    'fin zip64 mensongère': craftZip([harmless], { beforeEnd: zip64End(7, 7, 7) }),
+    'taille de table fausse': craftZip([harmless], { tableBytes: 7 }),
+    'octet après une archive accrochée': Buffer.concat([
+      Buffer.from('bonjour bonjour\n'),
+      wide,
+      Buffer.from('x'),
+    ]),
+    'tailles tardives derrière un programme': Buffer.concat([
+      Buffer.from('MZ'),
+      Buffer.alloc(100),
+      craftZip([late]),
+    ]),
+    'archive ordinaire derrière un gzip': Buffer.concat([
+      gzipSync(Buffer.from('a')),
+      craftZip([{ content: witness }]),
+    ]),
+    'archive ordinaire derrière un tar': Buffer.concat([
+      tarHead(),
+      Buffer.alloc(1024),
+      craftZip([{ content: witness }]),
+    ]),
+    'archive ordinaire derrière un mp3': Buffer.concat([
+      Buffer.from('ID3\u0003\0\0\0\0\0\0'),
+      craftZip([{ content: witness }]),
+    ]),
+    'faux programme': Buffer.concat([Buffer.from('MZ'), Buffer.alloc(100), wide]),
     'sans fin de table': craftZip([{ content: witness }], { without: 'end' }),
     'sans table': craftZip([{ content: witness }], { without: 'table' }),
     'suivie d’une autre archive': Buffer.concat([

@@ -31,6 +31,18 @@ const STORE = 0;
 const DEFLATE = 8;
 const MAX_ENTRIES = 10_000;
 const MAX_NESTING = 8;
+/** Signatures de fin d'archive relues dans un même contenu. */
+const MAX_ENDS = 64;
+
+const signed = (signature: number): Buffer => {
+  const bytes = Buffer.alloc(4);
+  bytes.writeUInt32LE(signature);
+  return bytes;
+};
+const CENTRAL_MARK = signed(CENTRAL);
+const DESCRIPTOR_MARK = signed(DESCRIPTOR);
+const END_MARK = signed(END);
+const LOCATOR64_MARK = signed(LOCATOR64);
 
 /** Ce qui empêche de dire que tout a été lu. */
 class NotReadError extends Error {
@@ -43,27 +55,63 @@ class NotReadError extends Error {
 }
 
 /** Le contenu commence comme un ZIP. */
-export function looksLikeArchive(head: Uint8Array): boolean {
+function looksLikeArchive(head: Uint8Array): boolean {
   if (head.length < 4) return false;
   const signature = Buffer.from(head.buffer, head.byteOffset, 4).readUInt32LE(0);
   return [LOCAL, CENTRAL, DESCRIPTOR, END, END64].includes(signature);
 }
 
-/** Fin d'un contenu où peut se trouver la fin d'une archive : son dernier bloc et le plus long commentaire. */
-export const TAIL_BYTES = END_BYTES + 0xffff;
+/**
+ * Contenus derrière lesquels l'antivirus trouve une archive : programme Windows, document OLE, PDF. Il ne la cherche
+ * pas derrière tous (gzip, tar, MP3), sans le dire : seuls ceux éprouvés sont admis.
+ */
+function carriesArchives(head: Uint8Array): boolean {
+  const starts = Buffer.from(head).toString('latin1');
+  return (
+    starts.startsWith('MZ') ||
+    starts.startsWith('%PDF-') ||
+    starts.startsWith('\u00d0\u00cf\u0011\u00e0\u00a1\u00b1\u001a\u00e1')
+  );
+}
 
 /**
- * Vrai si une archive est accrochée à la fin d'un autre contenu : des logiciels l'ouvrent quand même. Un programme
- * Windows (`MZ`, installateur) n'est pas concerné : l'antivirus juge le programme.
+ * Fin d'un contenu où des logiciels cherchent la fin d'une archive : son dernier bloc, le plus long commentaire, et
+ * autant d'octets étrangers derrière.
  */
-export function archiveAtEnd(head: Uint8Array, tail: Buffer): boolean {
-  if (head[0] === 0x4d && head[1] === 0x5a) return false;
-  const signature = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
-  for (let at = tail.indexOf(signature); at >= 0; at = tail.indexOf(signature, at + 1)) {
-    if (at + END_BYTES > tail.length) return false;
-    if (at + END_BYTES + tail.readUInt16LE(at + 20) === tail.length) return true;
+const TAIL_BYTES = END_BYTES + 2 * 0xffff;
+
+interface ArchiveEnd {
+  /** Place de la table dans le contenu, d'après sa taille annoncée. */
+  table: number;
+  /** Premier octet de l'archive, si les positions annoncées partent d'elle. */
+  start: number;
+  /** Juste après le commentaire. */
+  end: number;
+  /** Des entrées ou une table la rendent plausible, sans regarder à la place annoncée. */
+  plausible: boolean;
+}
+
+/** Les fins d'archive d'un contenu qui n'est pas un ZIP. `tail` : ses derniers octets, à partir de `from`. */
+function archiveEnds(tail: Buffer, from: number): ArchiveEnd[] {
+  const ends: ArchiveEnd[] = [];
+  const firstLine = tail.indexOf(CENTRAL_MARK);
+  for (let at = tail.indexOf(END_MARK); at >= 0; at = tail.indexOf(END_MARK, at + 1)) {
+    if (at + END_BYTES > tail.length) break;
+    // Fin en zip64 : l'antivirus et les logiciels ne la cherchent pas au même endroit.
+    if (at >= 20 && tail.readUInt32LE(at - 20) === LOCATOR64) throw new NotReadError();
+    const count = tail.readUInt16LE(at + 10);
+    const table = from + at - tail.readUInt32LE(at + 12);
+    ends.push({
+      table,
+      start: table - tail.readUInt32LE(at + 16),
+      end: from + at + END_BYTES + tail.readUInt16LE(at + 20),
+      plausible:
+        (firstLine >= 0 && firstLine < at) ||
+        (tail.readUInt32LE(at + 4) === 0 && count > 0 && tail.readUInt16LE(at + 8) === count),
+    });
+    if (ends.length > MAX_ENDS) throw new NotReadError();
   }
-  return false;
+  return ends;
 }
 
 /** Octets lus dans l'ordre, avec retour en arrière sur le dernier morceau. */
@@ -133,6 +181,39 @@ async function* stored(bytes: Bytes, length: number): AsyncGenerator<Buffer> {
   }
 }
 
+/**
+ * Contenu rangé tel quel dont les tailles ne viennent qu'après lui (documents protégés de LibreOffice) : il s'arrête au
+ * premier descripteur qui annonce exactement ce qui a été lu. L'empreinte et la table le confirment ensuite.
+ */
+async function* untilDescriptor(bytes: Bytes, wide: boolean): AsyncGenerator<Buffer> {
+  const length = 8 + (wide ? 16 : 8);
+  let held: Buffer = Buffer.alloc(0);
+  let passed = 0;
+  const tells = (at: number): boolean => {
+    const [packed, size] = wide
+      ? [held.readBigUInt64LE(at + 8), held.readBigUInt64LE(at + 16)]
+      : [held.readUInt32LE(at + 8), held.readUInt32LE(at + 12)];
+    return Number(packed) === passed + at && Number(size) === passed + at;
+  };
+  for (;;) {
+    const part = await bytes.some();
+    if (part === null) throw new NotReadError();
+    held = Buffer.concat([held, part]);
+    let at = held.indexOf(DESCRIPTOR_MARK);
+    while (at >= 0 && at + length <= held.length && !tells(at)) {
+      at = held.indexOf(DESCRIPTOR_MARK, at + 1);
+    }
+    const found = at >= 0 && at + length <= held.length;
+    const sure = at >= 0 ? at : Math.max(0, held.length - DESCRIPTOR_MARK.length + 1);
+    const ready = held.subarray(0, sure);
+    held = held.subarray(sure);
+    passed += sure;
+    if (found) bytes.back(held);
+    if (ready.length > 0) yield ready;
+    if (found) return;
+  }
+}
+
 /** Décompresse un flux deflate, et rend à `bytes` ce qui le suit. */
 async function* inflated(bytes: Bytes): AsyncGenerator<Buffer> {
   const engine = createInflateRaw();
@@ -181,6 +262,8 @@ async function* inflated(bytes: Bytes): AsyncGenerator<Buffer> {
   try {
     for await (const part of engine) yield part as Buffer;
     await feeding;
+    // La source peut tomber après la fin du flux compressé : ce qui suit manquerait, et passerait pour un verdict.
+    if (source.error !== null) throw source.error;
     bytes.back(unread());
   } catch (error) {
     await feeding;
@@ -210,20 +293,6 @@ function zip64Field(extra: Buffer): Buffer | null {
   return null;
 }
 
-/** Remplace, dans l'ordre, les valeurs renvoyées à l'extension zip64. */
-function widened(values: readonly number[], extra: Buffer): number[] {
-  const field = zip64Field(extra);
-  let at = 0;
-  return values.map((value) => {
-    if (value !== IN_ZIP64) return value;
-    if (field === null || at + 8 > field.length) throw new NotReadError();
-    const wide = field.readBigUInt64LE(at);
-    at += 8;
-    if (wide > BigInt(Number.MAX_SAFE_INTEGER)) throw new NotReadError();
-    return Number(wide);
-  });
-}
-
 class Reader {
   readonly #limits: ReadThroughLimits;
   #total = 0;
@@ -241,25 +310,41 @@ class Reader {
       bytes.back(start);
       if (looksLikeArchive(start)) {
         if (depth > MAX_NESTING) throw new NotReadError();
-        await this.#archive(bytes, depth);
+        await this.archive(bytes, depth);
       } else await this.#other(bytes);
     } finally {
       await bytes.close();
     }
   }
 
-  /** Autre contenu : seul un ZIP accroché à sa fin compte. */
+  /** Autre contenu, dans une archive : un ZIP accroché à sa fin ne peut pas être relu, il faudrait revenir en arrière. */
   async #other(bytes: Bytes): Promise<void> {
-    const head = await bytes.upTo(2);
-    let tail: Buffer = head;
+    const parts: Buffer[] = [];
+    let kept = 0;
     for (let part = await bytes.some(); part !== null; part = await bytes.some()) {
-      tail = Buffer.concat([tail, part]);
-      if (tail.length > 4 * TAIL_BYTES) tail = tail.subarray(-TAIL_BYTES);
+      parts.push(part);
+      kept += part.length;
+      for (let first = parts[0]; first !== undefined && kept - first.length >= TAIL_BYTES;) {
+        kept -= first.length;
+        parts.shift();
+        first = parts[0];
+      }
     }
-    if (archiveAtEnd(head, tail)) throw new NotReadError();
+    const from = bytes.position - kept;
+    const tail = Buffer.concat(parts);
+    const hung = archiveEnds(tail, from).some(({ table, plausible }) => {
+      if (plausible) return true;
+      if (table < 0) return false;
+      return table < from || tail.indexOf(CENTRAL_MARK, table - from) === table - from;
+    });
+    if (hung) throw new NotReadError();
   }
 
-  async #archive(bytes: Bytes, depth: number): Promise<void> {
+  /**
+   * Une archive, de son premier octet à son dernier : rien avant, rien après, rien entre. `hung` : accrochée derrière
+   * un autre contenu, où l'antivirus ne lit que les entrées dont l'en-tête donne la taille.
+   */
+  async archive(bytes: Bytes, depth: number, hung = false): Promise<void> {
     const found = new Map<number, Entry>();
     let signature: number;
     for (;;) {
@@ -268,7 +353,7 @@ class Reader {
       if (signature !== LOCAL) break;
       this.#entries += 1;
       if (this.#entries > MAX_ENTRIES) throw new NotReadError();
-      found.set(at, await this.#entry(bytes, depth));
+      found.set(at, await this.#entry(bytes, depth, hung));
     }
     const count = found.size;
     const tableAt = bytes.position - 4;
@@ -277,28 +362,27 @@ class Reader {
     }
     // Une entrée absente de la table ne serait vue que de certains logiciels.
     if (found.size > 0) throw new NotReadError();
-    const extended = signature === END64;
-    if (extended) {
-      const length = Number((await bytes.exactly(8)).readBigUInt64LE(0));
-      if (length > 1024) throw new NotReadError();
-      await bytes.exactly(length);
-      if ((await bytes.exactly(4)).readUInt32LE(0) !== LOCATOR64) throw new NotReadError();
-      await bytes.exactly(16);
-      signature = (await bytes.exactly(4)).readUInt32LE(0);
-    }
+    // Une fin en zip64 renvoie à un autre endroit, que tous les logiciels ne lisent pas : jamais admise.
     if (signature !== END) throw new NotReadError();
+    const tableBytes = bytes.position - 4 - tableAt;
     const end = await bytes.exactly(END_BYTES - 4);
-    const told = end.readUInt16LE(6);
-    const place = end.readUInt32LE(12);
-    // Une valeur ne peut se renvoyer à l'extension que si elle est là.
-    if (told !== count && !(extended && told === 0xffff)) throw new NotReadError();
-    if (place !== tableAt && !(extended && place === IN_ZIP64)) throw new NotReadError();
-    await bytes.exactly(end.readUInt16LE(16));
+    const comment = await bytes.exactly(end.readUInt16LE(16));
+    if (
+      end.readUInt32LE(0) !== 0 ||
+      end.readUInt16LE(4) !== count ||
+      end.readUInt16LE(6) !== count ||
+      end.readUInt32LE(8) !== tableBytes ||
+      end.readUInt32LE(12) !== tableAt ||
+      // Une seconde fin, que d'autres logiciels prendraient pour la vraie.
+      Buffer.concat([end, comment]).includes(END_MARK)
+    ) {
+      throw new NotReadError();
+    }
     if ((await bytes.some()) !== null) throw new NotReadError();
   }
 
   /** Une entrée, après sa signature : en-tête, contenu relu et vérifié, descripteur. */
-  async #entry(bytes: Bytes, depth: number): Promise<Entry> {
+  async #entry(bytes: Bytes, depth: number, hung: boolean): Promise<Entry> {
     const head = await bytes.exactly(LOCAL_BYTES - 4);
     const flags = head.readUInt16LE(2);
     const method = head.readUInt16LE(4);
@@ -308,13 +392,18 @@ class Reader {
     if ((flags & ~KNOWN_FLAGS) !== 0) throw new NotReadError();
     if (method !== STORE && method !== DEFLATE) throw new NotReadError();
     const late = (flags & LATE_SIZES) !== 0;
+    if (late && hung) throw new NotReadError();
     const packed = head.readUInt32LE(14);
     const size = head.readUInt32LE(18);
     // Tailles renvoyées à l'extension zip64 : l'antivirus saute l'entrée, sauf si un descripteur les redit.
     if (!late && (packed === IN_ZIP64 || size === IN_ZIP64)) throw new NotReadError();
 
     const start = bytes.position;
-    const data = method === STORE ? stored(bytes, packed) : inflated(bytes);
+    const wide = zip64Field(extra) !== null;
+    let data: AsyncGenerator<Buffer>;
+    if (method === DEFLATE) data = inflated(bytes);
+    else if (late && packed === 0) data = untilDescriptor(bytes, wide);
+    else data = stored(bytes, packed);
     let crc = 0;
     let read = 0;
     const checked = async function* (this: Reader): AsyncGenerator<Buffer> {
@@ -334,7 +423,6 @@ class Reader {
     let told = { packed, size, crc: head.readUInt32LE(10) };
     if (late) {
       // Signature facultative, empreinte, puis les deux tailles sur 32 ou 64 bits.
-      const wide = zip64Field(extra) !== null;
       let after = await bytes.exactly(4);
       if (after.readUInt32LE(0) === DESCRIPTOR) after = await bytes.exactly(4);
       const sizes = await bytes.exactly(wide ? 16 : 8);
@@ -354,13 +442,16 @@ class Reader {
 /** Une ligne de la table, après sa signature : elle décrit une entrée lue, exactement, et une seule fois. */
 async function matchTableLine(bytes: Bytes, found: Map<number, Entry>): Promise<void> {
   const line = await bytes.exactly(CENTRAL_BYTES - 4);
-  const [nameLength, extraLength, commentLength] = [24, 26, 28].map((at) => line.readUInt16LE(at));
-  const rest = await bytes.exactly((nameLength ?? 0) + (extraLength ?? 0) + (commentLength ?? 0));
-  const extra = rest.subarray(nameLength, (nameLength ?? 0) + (extraLength ?? 0));
-  const [size, packed, at = -1] = widened(
-    [line.readUInt32LE(20), line.readUInt32LE(16), line.readUInt32LE(38)],
-    extra,
-  );
+  const lengths = [24, 26, 28].map((at) => line.readUInt16LE(at));
+  const rest = await bytes.exactly(lengths.reduce((sum, length) => sum + length, 0));
+  // Une fin d'archive cachée dans une ligne, que d'autres logiciels trouveraient avant la vraie.
+  const whole = Buffer.concat([line, rest]);
+  if (whole.includes(LOCATOR64_MARK) || whole.includes(END_MARK)) throw new NotReadError();
+  const packed = line.readUInt32LE(16);
+  const size = line.readUInt32LE(20);
+  const at = line.readUInt32LE(38);
+  // Valeurs renvoyées à l'extension zip64 : l'antivirus saute l'entrée.
+  if ([packed, size, at].includes(IN_ZIP64)) throw new NotReadError();
   const entry = found.get(at);
   if (
     entry?.method !== line.readUInt16LE(6) ||
@@ -374,16 +465,63 @@ async function matchTableLine(bytes: Bytes, found: Map<number, Entry>): Promise<
   found.delete(at);
 }
 
+/** Un contenu à relire, dans l'ordre et par morceaux. */
+export interface Readable {
+  /** Ses premiers octets (huit suffisent). */
+  head: Uint8Array;
+  size: number;
+  /** Ses octets de `start` à `end` compris. */
+  open(range: { start: number; end: number }): Promise<AsyncIterable<Uint8Array>>;
+}
+
+async function readRange(source: Readable, start: number, length: number): Promise<Buffer> {
+  const bytes = new Bytes(await source.open({ start, end: start + length - 1 }));
+  try {
+    const read = await bytes.upTo(length);
+    // Un contenu plus court qu'annoncé est une panne, pas un verdict.
+    if (read.length !== length) throw new Error('contenu rendu incomplet');
+    return read;
+  } finally {
+    await bytes.close();
+  }
+}
+
+/** Relit les archives accrochées à la fin d'un contenu qui n'en est pas une. */
+async function readHung(source: Readable, reader: Reader): Promise<void> {
+  const from = Math.max(0, source.size - TAIL_BYTES);
+  const tail = await readRange(source, from, source.size - from);
+  for (const { table, start, end, plausible } of archiveEnds(tail, from)) {
+    const there =
+      table >= 0 &&
+      table + 4 <= source.size &&
+      (await readRange(source, table, 4)).equals(CENTRAL_MARK);
+    if (!there && !plausible) continue;
+    // `start` nul : positions comptées depuis le début du contenu, qui n'est pas celui de l'archive.
+    if (!there || !carriesArchives(source.head) || start <= 0 || end > source.size)
+      throw new NotReadError();
+    const bytes = new Bytes(await source.open({ start, end: end - 1 }));
+    try {
+      await reader.archive(bytes, 0, true);
+    } finally {
+      await bytes.close();
+    }
+  }
+}
+
 /**
- * Lit tout le contenu. Null : rien n'a échappé (ou ce n'est pas un ZIP). Sinon, la raison pour laquelle « sain » ne
+ * Relit un contenu. Null : rien n'a échappé (ou il ne porte pas de ZIP). Sinon, la raison pour laquelle « sain » ne
  * peut pas se dire. Une panne de la source est levée telle quelle.
  */
-export async function readThrough(
-  source: AsyncIterable<Uint8Array>,
+export async function readAgain(
+  source: Readable,
   limits: ReadThroughLimits,
 ): Promise<ScanReason | null> {
+  if (source.size === 0) return null;
   try {
-    await new Reader(limits).content(source, 0);
+    const reader = new Reader(limits);
+    if (looksLikeArchive(source.head)) {
+      await reader.content(await source.open({ start: 0, end: source.size - 1 }), 0);
+    } else await readHung(source, reader);
     return null;
   } catch (error) {
     if (error instanceof NotReadError) return error.reason;

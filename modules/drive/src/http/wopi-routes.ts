@@ -256,11 +256,15 @@ export function registerWopiRoutes(
   /** Contenu écrit : la réponse ne relit pas la base, dont une panne ferait croire à un échec. */
   async function putFile(request: FastifyRequest, reply: FastifyReply) {
     const s = sessionOf(request);
+    // Au mieux : la réponse à l'éditeur ne dépend pas de la note d'un refus, ni du numéro qu'elle demande.
+    const order = office.startSave(s).catch(() => null);
     try {
       return await store(s, request, reply);
     } catch (error) {
-      // Au mieux : la réponse à l'éditeur ne dépend pas de cette note.
-      await office.noteRefusal(s, header(request, 'x-wopi-lock')).catch(() => undefined);
+      const at = await order;
+      if (at !== null) {
+        await office.noteRefusal(s, header(request, 'x-wopi-lock'), at).catch(() => undefined);
+      }
       throw error;
     }
   }

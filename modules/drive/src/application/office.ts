@@ -145,8 +145,13 @@ export interface OfficeApi {
     size: number,
     signal?: AbortSignal,
   ): Promise<SaveResult>;
-  /** Note sur le verrou que `core` a refusé un enregistrement, pour qui ouvrira le document (O6). */
-  noteRefusal(s: OfficeSession, lockId: string): Promise<void>;
+  /**
+   * Note sur le verrou que `core` a refusé un enregistrement, pour qui ouvrira le document (O6). `order` : numéro pris à
+   * son arrivée ; un contenu écrit depuis rend ce refus sans objet.
+   */
+  noteRefusal(s: OfficeSession, lockId: string, order: string): Promise<void>;
+  /** Numéro d'ordre d'un enregistrement qui arrive, pour `noteRefusal`. */
+  startSave(s: OfficeSession): Promise<string>;
 }
 
 export interface OfficeRevocation {
@@ -373,18 +378,20 @@ export function createOfficeModule(
           'edit',
         );
         await editing.deleteExpired(tx);
+        const canWrite = await may(id, a, 'editor', c);
         const expiresAt = await editing.insertToken(tx, id, {
           hash: sha256(accessToken),
           userId: a.userId,
           nodeId: node.nodeId,
-          canWrite: await may(id, a, 'editor', c),
+          canWrite,
           ttlSeconds: EDIT_TOKEN_TTL_SECONDS,
         });
         return {
           nodeId: node.nodeId,
           expiresAt,
           lockedUntil: await editing.liveLockEnd(tx, node.nodeId),
-          refused: (await editing.liveLock(tx, node.nodeId))?.refused ?? false,
+          // Qui ne peut que lire n'a rien à enregistrer.
+          refused: canWrite && ((await editing.liveLock(tx, node.nodeId))?.refused ?? false),
         };
       });
       const source = encodeURIComponent(`${wopiUrl}/wopi/files/${opened.nodeId}`);
@@ -489,9 +496,14 @@ export function createOfficeModule(
       });
     },
 
-    async noteRefusal(s, lockId) {
+    async startSave(s) {
+      return db.withTenant(parseTenantId(s.tenantId), (tx) => versions.nextSaveSeq(tx));
+    },
+
+    async noteRefusal(s, lockId, order) {
+      if (!s.canWrite) return;
       await db.withTenant(parseTenantId(s.tenantId), (tx) =>
-        editing.markLockRefused(tx, s.nodeId, lockId),
+        editing.markLockRefused(tx, s.nodeId, lockId, order),
       );
     },
 

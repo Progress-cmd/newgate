@@ -254,7 +254,7 @@ describe('opening an editing session', () => {
     await office.lock(s, 'L');
     expect(await told()).toBeUndefined();
     await expect(save(s, 'L', Buffer.from('{\\rtf1 texte}'))).rejects.toThrow();
-    await office.noteRefusal(s, 'L');
+    await office.noteRefusal(s, 'L', await office.startSave(s));
     expect(await told()).toBe(true);
     // Le verrou se prolonge et change de nom sans oublier le refus.
     await office.refreshLock(s, 'L');
@@ -262,10 +262,16 @@ describe('opening an editing session', () => {
     expect(await told()).toBe(true);
     await save(s, 'L2', docx());
     expect(await told()).toBeUndefined();
-    // Refus venu de plus haut (taille, débit) : seul le porteur du verrou le note.
-    await office.noteRefusal(s, 'autre');
+    // Seul le porteur du verrou le note, et jamais une session de lecture.
+    await office.noteRefusal(s, 'autre', await office.startSave(s));
+    await office.noteRefusal({ ...s, canWrite: false }, 'L2', await office.startSave(s));
     expect(await told()).toBeUndefined();
-    await office.noteRefusal(s, 'L2');
+    // Un envoi lent, refusé après un envoi plus récent réussi, ne dit rien du texte actuel.
+    const slow = await office.startSave(s);
+    await save(s, 'L2', docx());
+    await office.noteRefusal(s, 'L2', slow);
+    expect(await told()).toBeUndefined();
+    await office.noteRefusal(s, 'L2', await office.startSave(s));
     expect(await told()).toBe(true);
     // Un verrou expiré ne retient plus aucun texte.
     await expireLock(nodeId);

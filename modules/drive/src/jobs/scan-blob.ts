@@ -15,7 +15,7 @@ import type { ScanReason } from '../domain/scan.ts';
 import { classify, type Verdict } from '../domain/verdict.ts';
 import { BLOB_RESCAN, BLOB_STORED, blobScanSchema } from '../events.ts';
 import type { Scanner } from '../infra/clamav/clamd.ts';
-import { archiveAtEnd, looksLikeArchive, readThrough, TAIL_BYTES } from '../infra/zip-check.ts';
+import { readAgain } from '../infra/zip-check.ts';
 import { BlobNotFoundError, blobKey, type BlobStorage } from '../infra/s3/blob-storage.ts';
 
 /** Voie du worker, de même forme que `Lane` de `@newgate/worker` (le module ne dépend pas de l'appli). */
@@ -195,24 +195,25 @@ export function createDriveScanHandlers(deps: {
     head: Uint8Array,
     signal: AbortSignal,
   ): Promise<ScanReason | null> {
-    let checked: ReturnType<typeof verified> | null = null;
+    /** Les flux lus en entier, donc comparés à l'empreinte. */
+    const whole: ReturnType<typeof verified>[] = [];
     try {
-      if (!looksLikeArchive(head)) {
-        // Le début dit le type ; la fin seule dit si un ZIP y est accroché.
-        if (blob.size === 0) return null;
-        const range = { start: Math.max(0, blob.size - TAIL_BYTES), end: blob.size - 1 };
-        const { body } = await storage.get(key, range);
-        const tail = await new Response(body).arrayBuffer();
-        return archiveAtEnd(head, Buffer.from(tail)) ? 'limits' : null;
-      }
-      const { body } = await storage.get(key);
-      checked = verified(body, blob);
-      return await readThrough(checked.stream.pipeThrough(new TransformStream(), { signal }), {
-        maxEntryBytes: CLAMD_MAX_FILE_BYTES,
-        maxTotalBytes: CLAMD_MAX_SCAN_BYTES,
-      });
+      return await readAgain(
+        {
+          head,
+          size: blob.size,
+          open: async (range) => {
+            const all = range.start === 0 && range.end === blob.size - 1;
+            const { body } = await storage.get(key, all ? undefined : range);
+            const checked = all ? verified(body, blob) : null;
+            if (checked !== null) whole.push(checked);
+            return (checked?.stream ?? body).pipeThrough(new TransformStream(), { signal });
+          },
+        },
+        { maxEntryBytes: CLAMD_MAX_FILE_BYTES, maxTotalBytes: CLAMD_MAX_SCAN_BYTES },
+      );
     } catch {
-      if (checked?.mismatch() === true) {
+      if (whole.some((checked) => checked.mismatch())) {
         integrityAlert(blob.blobId);
         throw new ScanFailedError('integrity');
       }

@@ -17,6 +17,10 @@ begin
           or (tg_op = 'UPDATE' and new.read_through is distinct from old.read_through)) then
     raise exception 'seul le gestionnaire d''analyse écrit un verdict' using errcode = '42501';
   end if;
+  -- Un worker d'avant cette colonne (retour arrière) change le statut sans la connaître.
+  if new.scan_status <> 'clean' then
+    new.read_through := false;
+  end if;
   return new;
 end;
 $guard$;
