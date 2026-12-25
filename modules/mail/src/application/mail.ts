@@ -139,6 +139,8 @@ export interface MailApi {
    * AddressRedirectedError si elle est redirigée.
    */
   retireAddress(ctx: MailContext, id: string): Promise<void>;
+  /** Octets pris par les messages, agendas et contacts de l'utilisateur (D-119). */
+  getSpace(ctx: MailContext): Promise<{ usedBytes: number }>;
   /** Mots de passe d'application de l'utilisateur, sans leur secret. */
   listAppPasswords(ctx: MailContext): Promise<AppPassword[]>;
   /**
@@ -462,9 +464,10 @@ export function createMailModule(deps: {
     call: (...args) => perAccount.run(ADDRESS_SERVICE_ID, () => jmap.call(...args)),
     session: (...args) => perAccount.run(ADDRESS_SERVICE_ID, () => jmap.session(...args)),
   };
+  const directory = createAddressDirectory({ jmap: serviceJmap, tokens });
   const addresses = createAddresses({
     db,
-    directory: createAddressDirectory({ jmap: serviceJmap, tokens }),
+    directory,
     inPlace: async (owner) => (await listIdentities(owner)).map(({ email }) => email),
     domains,
     openTo: deps.addressesOpenTo ?? [],
@@ -539,6 +542,8 @@ export function createMailModule(deps: {
       const ctx = await owner(raw);
       await addresses.retire(ctx, id, (address) => redirects.beforeRetire(ctx, address));
     },
+
+    getSpace: async (raw) => ({ usedBytes: await directory.space((await owner(raw)).userId) }),
 
     async getAbsence(raw) {
       const account = await ensureAccount(raw);

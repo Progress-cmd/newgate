@@ -346,6 +346,7 @@ describe('instance configuration', () => {
           camille: ['camille@example.org'],
         },
         openTo: [],
+        spaceAlertGb: 20,
         outbound: { mode: 'direct' },
       });
       expect(parseInstance(valid()).mail).toBeUndefined();
@@ -357,6 +358,7 @@ describe('instance configuration', () => {
         domains: { primary: 'example.org', secondary: [] },
         addresses: {},
         openTo: [],
+        spaceAlertGb: 20,
         outbound: { mode: 'direct' },
       });
     });

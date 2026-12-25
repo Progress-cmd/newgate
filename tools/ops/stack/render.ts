@@ -824,7 +824,8 @@ function mailFiles(
       .replaceAll('__NEWGATE_ACME_FILE__', instance.traefik.acmeFile ?? '')
       .replaceAll('__NEWGATE_MAIL_TLS_DIR__', `${instance.paths.secretsDir}/${MAIL_TLS_DIR}`)
       .replaceAll('__NEWGATE_CORE_IMAGE__', newgateImage(instance, release, 'core'))
-      .replaceAll('__NEWGATE_MAIL_CERT_HOSTS__', hosts),
+      .replaceAll('__NEWGATE_MAIL_CERT_HOSTS__', hosts)
+      .replaceAll('__NEWGATE_MAIL_SPACE_ALERT_GB__', String(instance.mail?.spaceAlertGb ?? '')),
   };
 }
 

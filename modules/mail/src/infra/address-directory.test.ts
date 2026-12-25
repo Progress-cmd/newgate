@@ -7,6 +7,8 @@ const userId = randomUUID();
 
 type Call = [string, Record<string, unknown>, string];
 
+type Answer = (args: Record<string, unknown>) => unknown;
+
 /** Stalwart simulé : un compte, un alias posé par le serveur, un domaine. */
 function setup(answers: Record<string, unknown> = {}) {
   const sent: Call[] = [];
@@ -28,7 +30,8 @@ function setup(answers: Record<string, unknown> = {}) {
         'x:Domain/get': { list: [{ id: 'dom', name: 'example.org' }] },
         'x:Account/set': { updated: { acc: null } },
       };
-      return [method, answers[method] ?? defaults[method], id];
+      const answer = answers[method] ?? defaults[method];
+      return [method, typeof answer === 'function' ? (answer as Answer)(args) : answer, id];
     });
     return Promise.resolve({ methodResponses: responses });
   });
@@ -117,5 +120,61 @@ describe('createAddressDirectory (D-105)', () => {
     await expect(
       directory.change(userId, ['example.org'], (now) => [...now, 'achats@example.org']),
     ).rejects.toBeInstanceOf(StalwartUnavailableError);
+  });
+});
+
+describe('place prise par les boîtes (D-119)', () => {
+  const other = randomUUID();
+  const account = (id: string, name: string, usedDiskQuota: number, aliases = {}) => ({
+    id,
+    name,
+    usedDiskQuota,
+    aliases,
+  });
+
+  it('reads the bytes used by one account, and writes nothing', async () => {
+    const { directory, sent } = setup({
+      'x:Account/get': { list: [account('acc', userId, 1234)] },
+    });
+    expect(await directory.space(userId)).toBe(1234);
+    expect(sent.some(([method]) => method.endsWith('/set'))).toBe(false);
+    // Jamais le compte entier : ni droits, ni secrets.
+    expect(sent.find(([method]) => method === 'x:Account/get')?.[1].properties).toEqual([
+      'name',
+      'usedDiskQuota',
+    ]);
+  });
+
+  it.each([
+    ['no such account', { list: [] }],
+    ['the account of someone else', { list: [account('acc', other, 1234)] }],
+    ['no measure', { list: [{ id: 'acc', name: userId }] }],
+  ])('does not make up a figure: %s', async (_name, answer) => {
+    const { directory } = setup({ 'x:Account/get': answer });
+    await expect(directory.space(userId)).rejects.toBeInstanceOf(StalwartUnavailableError);
+  });
+
+  it('lists the mailboxes of people, fullest first, with an address when there is one', async () => {
+    const pages = [['b', 'c'], ['d', 'e', 'f'], []];
+    let page = -1;
+    const people = [
+      account('b', '00000000-0000-4000-8000-000000000105', 0),
+      account('c', userId, 10, { 0: { name: 'alice', domainId: 'dom', enable: true } }),
+      account('d', other, 500),
+      account('e', 'service', 9000),
+      account('f', '00000000-0000-0000-0000-000000000000', 7),
+    ];
+    const { directory, sent } = setup({
+      'x:Account/query': () => ({ ids: pages[(page += 1)] }),
+      'x:Account/get': () => ({ list: people.filter(({ id }) => pages[page]?.includes(id)) }),
+    });
+    expect(await directory.spaces()).toEqual([
+      { userId: other, address: null, usedBytes: 500 },
+      { userId, address: 'alice@example.org', usedBytes: 10 },
+    ]);
+    // Une page après l'autre, jusqu'à la première vide : le serveur peut en rendre moins que demandé.
+    expect(
+      sent.filter(([method]) => method === 'x:Account/query').map(([, args]) => args.position),
+    ).toEqual([0, 2, 5]);
   });
 });

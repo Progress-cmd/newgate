@@ -434,6 +434,22 @@ export function registerMailRoutes(
     },
   );
 
+  api.get(
+    '/mail/space',
+    {
+      schema: {
+        tags: ['mail-space'],
+        operationId: 'getMailSpace',
+        summary: 'Place prise par les messages, agendas et contacts de l’utilisateur, en octets',
+        response: { 200: z.object({ usedBytes: z.number().int() }) },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return run(() => mail.getSpace(ctx));
+    },
+  );
+
   const absenceTags = ['mail-absence'];
 
   api.get(

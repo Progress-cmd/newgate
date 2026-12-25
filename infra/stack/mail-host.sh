@@ -4,9 +4,9 @@
 #   sudo ./mail-host.sh firewall   charge mail-firewall.nft
 #   sudo ./mail-host.sh export     certificat de Traefik vers le dossier de Stalwart, sans y toucher (deploy.sh)
 #   sudo ./mail-host.sh cert       certificat de Traefik vers Stalwart, redémarré s'il a changé
-#   sudo ./mail-host.sh maintain   firewall puis cert (minuterie)
+#   sudo ./mail-host.sh maintain   firewall, cert, puis alerte de place (minuterie)
 #   sudo ./mail-host.sh check      règles chargées et gardées au redémarrage (deploy.sh)
-# Un certificat absent, non servi ou proche de sa fin est un échec : systemctl --failed le montre.
+# Un certificat absent, non servi ou proche de sa fin, une boîte trop pleine sont des échecs : systemctl --failed le montre.
 set -eu
 umask 077
 cd "$(dirname "$0")"
@@ -15,6 +15,8 @@ ACME='__NEWGATE_ACME_FILE__'
 TLS_DIR='__NEWGATE_MAIL_TLS_DIR__'
 IMAGE='__NEWGATE_CORE_IMAGE__'
 HOSTS='__NEWGATE_MAIL_CERT_HOSTS__'
+# Taille d'une boîte qui alerte, en Go (mail.spaceAlertGb d'instance.yaml).
+SPACE_ALERT_GB='__NEWGATE_MAIL_SPACE_ALERT_GB__'
 UNITS=${NEWGATE_UNIT_DIR:-/etc/systemd/system}
 # Jours restants en dessous desquels Traefik aurait déjà dû renouveler.
 MIN_DAYS=10
@@ -101,6 +103,18 @@ cert() {
   [ "$code" = 0 ] || fail "certificat du mail à examiner"
 }
 
+# Le journal ne nomme personne : la commande sans seuil, lancée à la main, dit de qui il s'agit.
+space() {
+  # Avant le premier déploiement, core n'existe pas encore.
+  [ -n "$(docker compose ps -q core)" ] || return 0
+  code=0
+  docker compose exec -T core node apps/core/src/main.ts admin mail-space \
+    --alert-gb "$SPACE_ALERT_GB" || code=$?
+  [ "$code" != 2 ] ||
+    fail "boîte trop pleine : sudo docker compose exec core node apps/core/src/main.ts admin mail-space"
+  [ "$code" = 0 ] || fail "place des boîtes non mesurée"
+}
+
 check() {
   for command in "nft list table inet newgate_mail" \
     "systemctl is-enabled newgate-mail-firewall.service newgate-mail-maintain.timer"; do
@@ -161,6 +175,7 @@ case "${1:-}" in
   maintain)
     firewall
     cert
+    space
     ;;
   check) check ;;
   *) fail "commande attendue : install, firewall, export, cert, maintain ou check" ;;

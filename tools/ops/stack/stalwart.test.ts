@@ -303,8 +303,18 @@ describe('Traefik routers for DAV (D-63, D-70)', () => {
       'traefik.http.services.newgate-dav.loadbalancer.server.port': '8080',
     });
     expect(labels('stalwart')['traefik.http.routers.newgate-dav.middlewares']).toBe(
-      'newgate-dav-hsts@docker,newgate-dav-limit@docker',
+      'newgate-dav-hsts@docker,newgate-dav-rate@docker,newgate-dav-limit@docker',
     );
+  });
+
+  it('allows each address 600 requests a minute, and a first sync in one go (D-119)', () => {
+    expect(labels('stalwart')).toMatchObject({
+      'traefik.http.middlewares.newgate-dav-rate.ratelimit.average': '10',
+      'traefik.http.middlewares.newgate-dav-rate.ratelimit.burst': '600',
+      // IPv6 : un abonné a tout un /64, il compte pour une seule adresse.
+      'traefik.http.middlewares.newgate-dav-rate.ratelimit.sourcecriterion.ipstrategy.ipv6subnet':
+        '64',
+    });
   });
 
   it('sends the well-known DAV paths of the app host to the dav host (301)', () => {

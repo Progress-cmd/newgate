@@ -17,6 +17,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { runAdmin } from '../src/admin/cli.ts';
 import { buildCoreApp } from '../src/app.ts';
 import { composeModules, type CoreModules } from '../src/modules.ts';
 
@@ -44,6 +45,8 @@ interface Who {
 const alice: Who = { sub: newId(), tenant: '', email: 'alice@acme.test' };
 const bob: Who = { sub: newId(), tenant: '', email: 'bob@globex.test' };
 const dora: Who = { sub: newId(), tenant: '', email: 'dora@acme.test' };
+
+let mailEnv: Record<string, string>;
 
 beforeAll(async () => {
   const api = await generateKeyPair('RS256', { extractable: true });
@@ -105,6 +108,13 @@ beforeAll(async () => {
     addressesOpenTo: [A],
     managedAddresses: ['direction@un.test'],
   });
+  mailEnv = {
+    NEWGATE_STALWART_JMAP_URL: stalwart.baseUrl,
+    NEWGATE_STALWART_ISSUER: stalwartIssuer.url,
+    NEWGATE_STALWART_TOKEN_KEY: JSON.stringify(derivedJwk),
+    NEWGATE_STALWART_ACCOUNT_DOMAIN: stalwart.technicalDomain,
+    NEWGATE_DAV_URL: DAV_URL,
+  };
   alice.tenant = A;
   dora.tenant = A;
   bob.tenant = B;
@@ -361,6 +371,62 @@ describe('app passwords', () => {
     expect(eleventh.res.statusCode).toBe(429);
     expect(eleventh.json.type).toBe('/problems/rate-limited');
     for (const id of ids) await call(eve, 'DELETE', `/app-passwords/${id}`);
+  });
+});
+
+describe('mail space (D-119)', () => {
+  it('tells each person the space of their own mailbox, calendar included', async () => {
+    expect((await call(null, 'GET', '/mail/space')).res.statusCode).toBe(401);
+    const used = async (who: Who) => {
+      const { res, json } = await call(who, 'GET', '/mail/space');
+      expect(res.statusCode, res.body).toBe(200);
+      expect(Object.keys(json)).toEqual(['usedBytes']);
+      return json.usedBytes as number;
+    };
+    const before = { alice: await used(alice), bob: await used(bob) };
+    const { username, secret, id } = await create(alice, 'Place');
+    const uid = newId();
+    const put = await fetch(
+      `${stalwart.baseUrl}/dav/cal/${encodeURIComponent(username)}/default/${uid}.ics`,
+      {
+        method: 'PUT',
+        headers: { authorization: basic(username, secret), 'content-type': 'text/calendar' },
+        body: [
+          'BEGIN:VCALENDAR',
+          'VERSION:2.0',
+          'PRODID:-//newgate//test//',
+          'BEGIN:VEVENT',
+          `UID:${uid}`,
+          'DTSTAMP:20261201T100000Z',
+          'DTSTART:20261224T100000Z',
+          'SUMMARY:Place',
+          `DESCRIPTION:${'z'.repeat(20_000)}`,
+          'END:VEVENT',
+          'END:VCALENDAR',
+          '',
+        ].join('\r\n'),
+      },
+    );
+    expect(put.status).toBe(201);
+    expect(await used(alice)).toBeGreaterThanOrEqual(before.alice + 20_000);
+    expect(await used(bob)).toBe(before.bob);
+    await call(alice, 'DELETE', `/app-passwords/${id}`);
+  });
+
+  it('lists every mailbox for the administrator, page after page', async () => {
+    const people = [alice, bob, dora];
+    for (const who of people) await call(who, 'GET', '/mail/space');
+    const out: string[] = [];
+    const code = await runAdmin(['mail-space'], mailEnv, {
+      out: (line) => out.push(line),
+      err: (line) => out.push(line),
+    });
+    expect(code, out.join('\n')).toBe(0);
+    const { rows } = await mdb.env.superuser.query<{ user_id: string }>(
+      'select user_id from mail.accounts where stalwart_account_id is not null',
+    );
+    expect(rows.length).toBeGreaterThanOrEqual(3);
+    for (const { user_id } of rows) expect(out.join('\n')).toContain(user_id);
   });
 });
 

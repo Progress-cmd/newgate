@@ -1029,6 +1029,7 @@
       "junk": "Indésirables",
       "trash": "Corbeille"
     },
+    "space": "{{used}} pris par le mail, l'agenda et les contacts",
     "new": "Nouveau message",
     "refresh": "Actualiser",
     "offline": "Vous êtes hors ligne : les messages affichés peuvent être anciens.",

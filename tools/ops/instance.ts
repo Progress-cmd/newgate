@@ -135,6 +135,8 @@ const mailSchema = z.strictObject({
     .default({}),
   // Tenants dont les membres peuvent créer des adresses dans l'appli (D-105).
   openTo: z.array(z.uuid('identifiant de tenant attendu').toLowerCase()).default([]),
+  // Boîte (mail, agenda et contacts) au-delà de laquelle mail-host.sh alerte, en Go (D-119).
+  spaceAlertGb: z.number().int().min(1).max(100_000).default(20),
   outbound: z
     .discriminatedUnion(
       'mode',
@@ -406,6 +408,7 @@ export interface InstanceMail {
   addresses: Record<string, string[]>;
   /** Tenants dont les membres peuvent créer des adresses (D-105). */
   openTo: string[];
+  spaceAlertGb: number;
   outbound: { mode: 'direct' } | { mode: 'relay'; host: string; port: number; username: string };
 }
 

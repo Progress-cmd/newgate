@@ -133,6 +133,11 @@ const VIEWER_RATE = { average: 20, burst: 300 };
  * HTTP/2 un navigateur les demande en même temps.
  */
 const VIEWER_REQUESTS = 64;
+/**
+ * Agenda et contacts depuis un appareil, par adresse (D-119) : 600 demandes par minute en continu. Une
+ * première synchronisation, un logiciel qui envoie ses fiches une à une, passent d'un coup dans la rafale.
+ */
+const DAV_RATE = { average: 10, burst: 600 };
 /** En IPv6, un abonné a tout un /64 : il compte pour une seule adresse. */
 const IPV6_SUBNET = 64;
 
@@ -280,7 +285,11 @@ export function traefikLabels(instance: Instance): Record<RoutedService, Record<
     stalwart: {
       ...mailRouters(instance),
       ...autoconfigRouter(instance),
-      ...router(instance, 'newgate-dav', `${dav} && (${davPaths})`, 8080, ['newgate-dav-limit']),
+      ...router(instance, 'newgate-dav', `${dav} && (${davPaths})`, 8080, [
+        'newgate-dav-rate',
+        'newgate-dav-limit',
+      ]),
+      ...rateLimit('newgate-dav-rate', DAV_RATE, IPV6_SUBNET),
       ...bodyLimit('newgate-dav-limit'),
       // Découverte RFC 6764 depuis l'hôte de l'appli : renvoyée (301) vers l'hôte dav.
       ...router(
