@@ -31,6 +31,7 @@ export const FILE_TYPES = [
   'other',
 ] as const;
 export type FileType = (typeof FILE_TYPES)[number];
+const personSchema = z.object({ id: z.string(), name: z.string() });
 export const driveNodeSchema = z.object({
   nodeId: z.uuid(),
   kind: z.enum(['root', 'folder', 'file']),
@@ -50,8 +51,33 @@ export const driveNodeSchema = z.object({
   favorite: z.boolean(),
   /** PDF ou document Office qui demande un mot de passe à l'ouverture (D-115). */
   locked: z.boolean(),
+  /** Ce que la personne peut en faire (D-122). */
+  access: z.enum(['viewer', 'editor', 'owner']),
+  /** À qui il est ; nul : à soi. */
+  owner: personSchema.nullable(),
+  /** Partagé lui-même ; dit au seul propriétaire. */
+  shared: z.boolean(),
+  /** Qui l'a mis à la corbeille, si c'est une autre personne. */
+  trashedBy: personSchema.nullable(),
 });
 export type DriveNode = z.infer<typeof driveNodeSchema>;
+export type DriveAccess = DriveNode['access'];
+/** Une personne ou un groupe de son espace ; `email` est nul pour un groupe, `name` vide pour qui a disparu. */
+const memberSchema = z.object({
+  type: z.enum(['user', 'group']),
+  id: z.string(),
+  name: z.string(),
+  email: z.string().nullable(),
+});
+export type Member = z.infer<typeof memberSchema>;
+export type ShareSubject = Pick<Member, 'type' | 'id'>;
+const driveShareSchema = z.object({
+  subject: memberSchema,
+  permission: z.enum(['viewer', 'editor']),
+  /** Le dossier partagé d'où vient cet accès ; nul s'il est donné sur l'élément. */
+  from: z.object({ nodeId: z.string(), name: z.string() }).nullable(),
+});
+export type DriveShare = z.infer<typeof driveShareSchema>;
 export const driveNodeWithPathSchema = driveNodeSchema.extend({
   path: z.array(z.object({ nodeId: z.uuid(), name: z.string() })),
 });
@@ -133,12 +159,12 @@ const archiveSchema = z.object({
 });
 export type ArchiveLink = z.infer<typeof archiveSchema>;
 
-/** Compression, extraction ou mot de passe d'un document, en arrière-plan (D-113, D-115). */
+/** Compression, extraction, copie ou mot de passe d'un document, en arrière-plan (D-113, D-115, D-124). */
 const archiveJobSchema = z.object({
   jobId: z.string(),
-  kind: z.enum(['compress', 'extract', 'protect', 'unprotect']),
+  kind: z.enum(['compress', 'extract', 'copy', 'protect', 'unprotect']),
   state: z.enum(['queued', 'running', 'done', 'failed', 'cancelled']),
-  /** Archive à extraire, ou document dont le mot de passe change. */
+  /** Archive à extraire, élément à copier, ou document dont le mot de passe change. */
   sourceId: z.string().nullable(),
   sourceName: z.string().nullable(),
   /** Archive, dossier ou document à créer ; définitif une fois le travail fini. */
@@ -685,6 +711,19 @@ export interface ApiClient {
   listDriveRecent: () => Promise<DrivePathPage>;
   listDriveFavorites: (cursor?: string) => Promise<DrivePathPage>;
   setDriveFavorite: (nodeId: string, favorite: boolean) => Promise<void>;
+  /** Ce que d'autres partagent avec soi. */
+  listDriveShared: (cursor?: string) => Promise<DrivePathPage>;
+  /** Qui a accès à un élément à soi. */
+  listDriveShares: (nodeId: string) => Promise<DriveShare[]>;
+  /** Donne un accès, ou change celui qui existe. */
+  shareDriveNode: (
+    nodeId: string,
+    subject: ShareSubject,
+    permission: DriveShare['permission'],
+  ) => Promise<void>;
+  unshareDriveNode: (nodeId: string, subject: ShareSubject) => Promise<void>;
+  /** Membres et groupes de son espace dont le nom ou l'adresse contient ce texte, sans soi-même. */
+  searchMembers: (q: string) => Promise<Member[]>;
   createDriveFolder: (parentId: string, name: string) => Promise<DriveNode>;
   ensureDriveFolders: (
     parentId: string,
@@ -711,6 +750,8 @@ export interface ApiClient {
   ) => Promise<{ url: string; expiresAt: string }>;
   /** Ces éléments et tout ce qu'ils contiennent, en un fichier ZIP. */
   issueDriveArchive: (nodeIds: readonly string[]) => Promise<ArchiveLink>;
+  /** Copie un élément dans « Mes fichiers », en arrière-plan. */
+  startDriveCopy: (nodeId: string) => Promise<ArchiveJob>;
   /** Extrait un ZIP dans un nouveau dossier à côté de lui, en arrière-plan. */
   startDriveExtraction: (nodeId: string, password?: string) => Promise<ArchiveJob>;
   /** Crée un ZIP à côté de ces éléments, en arrière-plan ; chiffré avec `password`. */
@@ -1014,6 +1055,33 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         { method: favorite ? 'PUT' : 'DELETE', path: `/drive/nodes/${id(nodeId)}/favorite` },
         z.undefined(),
       ),
+    listDriveShared: (cursor) => get(`/drive/shared${query({ cursor })}`, drivePathPageSchema),
+    listDriveShares: async (nodeId) =>
+      (
+        await get(
+          `/drive/nodes/${id(nodeId)}/shares`,
+          z.object({ items: z.array(driveShareSchema) }),
+        )
+      ).items,
+    shareDriveNode: (nodeId, { type, id: subjectId }, permission) =>
+      call(
+        {
+          method: 'PUT',
+          path: `/drive/nodes/${id(nodeId)}/shares`,
+          body: { subject: { type, id: subjectId }, permission },
+        },
+        z.undefined(),
+      ),
+    unshareDriveNode: (nodeId, subject) =>
+      call(
+        {
+          method: 'DELETE',
+          path: `/drive/nodes/${id(nodeId)}/shares/${subject.type}/${id(subject.id)}`,
+        },
+        z.undefined(),
+      ),
+    searchMembers: async (q) =>
+      (await get(`/members${query({ q })}`, z.object({ items: z.array(memberSchema) }))).items,
     createDriveFolder: (parentId, name) =>
       call({ method: 'POST', path: '/drive/folders', body: { parentId, name } }, driveNodeSchema),
     ensureDriveFolders: async (parentId, paths) =>
@@ -1070,6 +1138,8 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         },
         archiveJobSchema,
       ),
+    startDriveCopy: (nodeId) =>
+      call({ method: 'POST', path: '/drive/copies', body: { nodeId } }, archiveJobSchema),
     startDriveProtection: (body) =>
       call({ method: 'POST', path: '/drive/protections', body }, archiveJobSchema),
     startDriveUnprotection: (body) =>

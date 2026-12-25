@@ -1,7 +1,7 @@
 // Ce qu'on peut faire d'un élément : source unique du menu « ⋯ », du clic droit, du panneau de détails et de
 // la barre de sélection. Le serveur refuse de toute façon ce qui n'est pas permis.
 import type { IconName } from '@newgate/ui';
-import type { DriveNode } from '../../lib/api.ts';
+import type { DriveAccess, DriveNode } from '../../lib/api.ts';
 import { isEditable } from './editable.ts';
 import { hasProtectableFormat } from './protectable.ts';
 import {
@@ -16,6 +16,8 @@ export type NodeActionId =
   | 'open'
   | 'download'
   | 'archive'
+  | 'share'
+  | 'copy'
   | 'extract'
   | 'compress'
   | 'protect'
@@ -38,13 +40,22 @@ export interface NodeAction {
   unavailable?: UnavailableReason;
 }
 
-/** Ce que cette instance sait faire. */
+/** Ce que cette instance sait faire, et où l'on est. */
 export interface NodeActionContext {
   /** Un éditeur Office (D-85). */
   editor: boolean;
   /** Une visionneuse (D-94). */
   previewable: boolean;
+  /**
+   * Ce que la personne peut faire du dossier affiché ; absent hors d'un dossier. Ce qu'un autre lui partage ne se range
+   * que dans un dossier où elle peut écrire (D-123).
+   */
+  within?: DriveAccess | undefined;
 }
+
+/** À soi, ou dans un dossier d'un autre où l'on peut écrire. */
+export const organizable = (node: DriveNode, { within }: NodeActionContext) =>
+  node.owner === null || within === 'editor';
 
 /** Où mène l'ouverture d'un élément ; nul quand rien ne l'ouvre. */
 export type OpenTarget = 'folder' | 'editor' | 'viewer' | null;
@@ -73,12 +84,21 @@ const ARCHIVE: NodeAction = {
 const COMPRESS: NodeAction = { id: 'compress', label: 'drive.compress', icon: 'archive' };
 const PROTECT: NodeAction = { id: 'protect', label: 'drive.protect.action', icon: 'lock' };
 const isZip = (node: DriveNode) => node.kind === 'file' && /\.zip$/i.test(node.name);
+const SHARE: NodeAction = { id: 'share', label: 'drive.share', icon: 'people' };
+const COPY: NodeAction = { id: 'copy', label: 'drive.copy', icon: 'copy' };
 const TRASH: NodeAction = { id: 'trash', label: 'drive.trash', icon: 'trash' };
 
 const blocked = (available: Availability) =>
   available.ok ? {} : { unavailable: available.reason };
 
 export function nodeActions(node: DriveNode, context: NodeActionContext): NodeAction[] {
+  const mine = node.owner === null;
+  const organize = organizable(node, context);
+  const share = {
+    ...SHARE,
+    // Déjà partagé, un fichier refusé depuis doit pouvoir être retiré à quelqu'un.
+    ...(node.shared ? {} : blocked(archivable(node.scan))),
+  };
   const actions: NodeAction[] = [];
   const target = openTarget(node, context);
   if (target === 'viewer') {
@@ -95,8 +115,9 @@ export function nodeActions(node: DriveNode, context: NodeActionContext): NodeAc
       icon: 'download',
       ...(download.ok ? {} : { unavailable: download.reason }),
     });
+    if (mine) actions.push(share);
     if (canRelease) actions.push({ id: 'release', label: 'drive.scan.release', icon: 'shield' });
-    if (isZip(node)) {
+    if (isZip(node) && organize) {
       actions.push({
         id: 'extract',
         label: 'drive.extract',
@@ -104,7 +125,7 @@ export function nodeActions(node: DriveNode, context: NodeActionContext): NodeAc
         ...blocked(extractable(node.scan)),
       });
     }
-    if (node.locked && hasProtectableFormat(node.name)) {
+    if (node.locked && hasProtectableFormat(node.name) && organize) {
       actions.push({
         id: 'unprotect',
         label: 'drive.unprotect.action',
@@ -112,20 +133,22 @@ export function nodeActions(node: DriveNode, context: NodeActionContext): NodeAc
         ...blocked(extractable(node.scan)),
       });
     }
-    actions.push({ id: 'versions', label: 'drive.versions.open', icon: 'clock' });
-  } else actions.push(ARCHIVE);
-  actions.push(
-    { id: 'rename', label: 'drive.rename', icon: 'pen' },
-    MOVE,
+    // Une ancienne version peut contenir ce qui a été retiré avant de partager (D-123).
+    if (node.access !== 'viewer') {
+      actions.push({ id: 'versions', label: 'drive.versions.open', icon: 'clock' });
+    }
+  } else actions.push(ARCHIVE, ...(mine ? [share] : []));
+  if (organize) actions.push({ id: 'rename', label: 'drive.rename', icon: 'pen' }, MOVE);
+  if (!mine) actions.push({ ...COPY, ...blocked(archivable(node.scan)) });
+  if (organize) {
     // Un ZIP l'est déjà ; le protéger garde son sens.
-    ...(isZip(node) ? [PROTECT] : [COMPRESS, PROTECT]).map((a) => ({
-      ...a,
-      ...blocked(archivable(node.scan)),
-    })),
-    favorite(node.favorite),
-    { id: 'details', label: 'drive.details.open', icon: 'info' },
-    TRASH,
-  );
+    for (const action of isZip(node) ? [PROTECT] : [COMPRESS, PROTECT]) {
+      actions.push({ ...action, ...blocked(archivable(node.scan)) });
+    }
+  }
+  if (mine) actions.push(favorite(node.favorite));
+  actions.push({ id: 'details', label: 'drive.details.open', icon: 'info' });
+  if (organize) actions.push(TRASH);
   return actions;
 }
 
@@ -137,5 +160,14 @@ export function selectionActions(
   const [first] = nodes;
   if (first === undefined) return [];
   if (nodes.length === 1) return nodeActions(first, context);
-  return [ARCHIVE, MOVE, COMPRESS, PROTECT, favorite(nodes.every((n) => n.favorite)), TRASH];
+  if (!nodes.every((n) => organizable(n, context))) return [ARCHIVE];
+  const mine = nodes.every((n) => n.owner === null);
+  return [
+    ARCHIVE,
+    MOVE,
+    COMPRESS,
+    PROTECT,
+    ...(mine ? [favorite(nodes.every((n) => n.favorite))] : []),
+    TRASH,
+  ];
 }

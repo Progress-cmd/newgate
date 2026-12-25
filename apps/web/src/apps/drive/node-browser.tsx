@@ -24,7 +24,7 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ApiError, type DriveNode, type FileType } from '../../lib/api.ts';
+import { ApiError, type DriveAccess, type DriveNode, type FileType } from '../../lib/api.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { useMedia } from '../../lib/use-media.ts';
@@ -43,6 +43,7 @@ import { type Listing, useRefreshDrive, useShowArchiveJob, useShowFavorites } fr
 import { InfectedDownloadDialog, ReleaseDialog } from './release-dialog.tsx';
 import { runBatch } from '../../lib/run-batch.ts';
 import { scanPresentation, useScanAnnouncements, useScanPolling } from './scan-status.tsx';
+import { ShareDialog } from './share-dialog.tsx';
 import { SelectionBar } from '../../shell/selection-bar.tsx';
 import { nextSort, type Sort, SORTS, type SortKey } from './sort.ts';
 import { startDownload } from './start-download.ts';
@@ -53,7 +54,10 @@ import { VersionsDialog } from './versions-dialog.tsx';
 import { ViewerDialog } from './viewer-dialog.tsx';
 
 type DialogState =
-  | { kind: 'rename' | 'versions' | 'release' | 'infected-download' | 'unprotect'; node: DriveNode }
+  | {
+      kind: 'rename' | 'share' | 'versions' | 'release' | 'infected-download' | 'unprotect';
+      node: DriveNode;
+    }
   | { kind: 'viewer'; node: DriveNode; from: 'name' | 'menu' }
   | { kind: 'move' | 'protect'; nodes: readonly DriveNode[] }
   | null;
@@ -80,6 +84,8 @@ export interface NodeBrowserProps {
   title: string;
   /** Au-dessus du titre (fil d'Ariane). */
   above?: ReactNode;
+  /** Sous le titre : d'où vient un dossier partagé, et ce qu'on peut y faire. */
+  note?: string;
   /** Sous le titre, à la place de la liste : rien à lister ici. */
   instead?: ReactNode;
   listing: Listing;
@@ -91,6 +97,10 @@ export interface NodeBrowserProps {
   showPath?: boolean;
   /** Vrai si un élément qui n'est plus favori quitte la liste. */
   onlyFavorites?: boolean;
+  /** Ce que la personne peut faire du dossier affiché ; à soi par défaut. */
+  within?: DriveAccess | undefined;
+  /** Dit qui partage chaque élément, et pour quoi. */
+  showSharing?: boolean;
   /** Dossiers du fil d'Ariane, où l'on peut déposer. */
   crumbs?: readonly PathStep[];
   filter?: { value: FileType | undefined; onChange: (value: FileType | undefined) => void };
@@ -100,6 +110,7 @@ export interface NodeBrowserProps {
 export function NodeBrowser({
   title,
   above,
+  note,
   instead,
   listing,
   caption,
@@ -107,6 +118,8 @@ export function NodeBrowser({
   pathOf,
   showPath = false,
   onlyFavorites = false,
+  within = 'owner',
+  showSharing = false,
   crumbs = [],
   filter,
   sort,
@@ -121,7 +134,7 @@ export function NodeBrowser({
   const page = useDrivePage();
   // Rien d'affiché, rien à viser : ni sélection, ni raccourci sur des lignes invisibles.
   const nodes = instead === undefined ? listing.nodes : NO_NODES;
-  const { can } = page;
+  const can = useMemo(() => ({ ...page.can, within }), [page.can, within]);
 
   const [view, setView] = usePreference('drive.view');
   const [, setSort] = usePreference('drive.sort');
@@ -255,6 +268,12 @@ export function NodeBrowser({
       announce(t('drive.jobs.extract', { name: job.name }));
       await showJob.add(job);
     });
+  const copy = (node: DriveNode) =>
+    attempt(async () => {
+      const job = await api.startDriveCopy(node.nodeId);
+      announce(t('drive.jobs.copy', { name: job.name }));
+      await showJob.add(job);
+    });
   const compress = async (
     targets: readonly DriveNode[],
     options: { password?: string; trashOriginals?: boolean } = {},
@@ -322,12 +341,20 @@ export function NodeBrowser({
     const next = neighbour(targets);
     const { done, failed } = await runBatch(targets, (n) => api.trashDriveNode(n.nodeId));
     const [first] = done;
+    // Ce qu'on supprime chez un autre va dans sa corbeille (D-122).
+    const owner = first?.owner?.name;
     if (first !== undefined) {
       page.focusLater(next ?? '');
       page.notify(
         done.length === 1
-          ? t('drive.announce.trashed', { name: first.name })
-          : t('drive.batch.trashed', { count: done.length }),
+          ? t(owner === undefined ? 'drive.announce.trashed' : 'drive.announce.trashedOf', {
+              name: first.name,
+              owner,
+            })
+          : t(owner === undefined ? 'drive.batch.trashed' : 'drive.batch.trashedOf', {
+              count: done.length,
+              owner,
+            }),
         undoWith(done, (n) => api.restoreDriveNode(n.nodeId)),
       );
     }
@@ -413,10 +440,14 @@ export function NodeBrowser({
       case 'extract':
         void extract(node);
         break;
+      case 'copy':
+        void copy(node);
+        break;
       case 'compress':
         void attempt(() => compress(targets));
         break;
       case 'release':
+      case 'share':
       case 'versions':
       case 'rename':
       case 'unprotect':
@@ -448,25 +479,32 @@ export function NodeBrowser({
     return node === undefined ? [] : [node];
   };
 
+  /** Une touche ne fait que ce que le menu propose. */
+  const fromKeyboard = (action: NodeActionId) => {
+    const offered = selectionActions(chosen, can).find((a) => a.id === action);
+    if (offered !== undefined && offered.unavailable === undefined) perform(action, chosen);
+  };
   useListKeys({
     ...(nodes.length > 0 ? { onSelectAll: selection.all } : {}),
     ...(count > 0
       ? {
           onClear: selection.clear,
           onDelete: () => {
-            perform('trash', chosen);
+            fromKeyboard('trash');
           },
         }
       : {}),
     ...(count === 1
       ? {
           onRename: () => {
-            perform('rename', chosen);
+            fromKeyboard('rename');
           },
         }
       : {}),
   });
 
+  /** Ce qui est affiché se range : à soi, ou dans un dossier où l'on peut écrire. */
+  const organized = within !== 'viewer';
   const stepName = (step: PathStep) => (step.name === '' ? t('drive.root') : step.name);
   const folderName = (id: string) => {
     const step = crumbs.find((c) => c.nodeId === id) ?? nodeOf(id);
@@ -474,7 +512,7 @@ export function NodeBrowser({
   };
   const drag = useDragToFolder({
     files: true,
-    grab: around,
+    grab: (id) => (organized ? around(id) : NO_NODES),
     // Ni dans lui-même, ni dans son propre contenu, ni là où tout est déjà.
     accepts: (targets, folderId) => {
       const folder = nodeOf(folderId);
@@ -547,7 +585,8 @@ export function NodeBrowser({
     ...(showPath ? { whereOf } : {}),
     menuFor: menu !== null && menu.align === 'end' ? menu.from : null,
     dropOn: drag.over,
-    draggable: finePointer,
+    draggable: finePointer && organized,
+    showSharing,
     onCheck,
     onStar,
     onMenu,
@@ -644,6 +683,7 @@ export function NodeBrowser({
           </div>
         </div>
 
+        {note !== undefined && <p className="-mt-2 text-sm text-muted">{note}</p>}
         {instead ?? (
           <>
             {count > 0 ? (
@@ -828,6 +868,15 @@ export function NodeBrowser({
             setDialog(null);
           }}
           onSubmit={(value) => page.exclusive(() => rename(dialog.node, value))}
+        />
+      )}
+      {dialog?.kind === 'share' && (
+        <ShareDialog
+          node={dialog.node}
+          returnFocusTo={() => actionsButton(dialog.node.nodeId) ?? heading.current}
+          onClose={() => {
+            setDialog(null);
+          }}
         />
       )}
       {dialog?.kind === 'viewer' && (

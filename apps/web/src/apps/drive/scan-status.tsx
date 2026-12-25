@@ -184,7 +184,11 @@ export function ScanMention({
       ) : unnamed ? (
         note
       ) : (
-        t(`drive.scan.${mention.label}`)
+        t(
+          mention.label === 'pending' && scan?.mine === false
+            ? 'drive.scan.pendingOther'
+            : `drive.scan.${mention.label}`,
+        )
       )}
       {!unnamed && note !== null && ` · ${note}`}
     </StatusBadge>

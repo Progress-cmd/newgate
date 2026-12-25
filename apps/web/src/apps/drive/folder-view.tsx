@@ -9,6 +9,9 @@ import { NodeBrowser } from './node-browser.tsx';
 import { useDriveChildren, useDriveNode, useListing } from './queries.ts';
 import { parseSort } from './sort.ts';
 
+/** Vue « Partagés avec moi », dans l'adresse et dans le fil d'Ariane. */
+const SHARED = 'shared';
+
 /** Contenu d'un dossier, trié et filtré par le serveur, avec son fil d'Ariane. */
 export function FolderView({ folderId }: { folderId: string }) {
   const { t } = useTranslation();
@@ -46,29 +49,46 @@ export function FolderView({ folderId }: { folderId: string }) {
 
   const title = folder.data === undefined ? t('drive.title') : name(folder.data);
   const steps = folder.data === undefined ? [] : [...folder.data.path, folder.data];
+  // Le chemin d'un dossier partagé commence à lui : au-dessus, il n'y a que la vue d'où l'on vient.
+  const owner = folder.data?.owner ?? null;
+  const above = owner === null ? [] : [{ nodeId: SHARED, name: t('drive.sharing.title') }];
+  const crumbs = [...above, ...steps];
   return (
     <NodeBrowser
       title={title}
       above={
-        steps.length > 1 && (
+        crumbs.length > 1 && (
           <Breadcrumb
             label={t('drive.breadcrumb')}
-            items={steps.map((step, i) => ({
+            items={crumbs.map((step, i) => ({
               id: step.nodeId,
               label: name(step),
-              ...(i === steps.length - 1
+              ...(i === crumbs.length - 1
                 ? {}
-                : { href: i === 0 ? '/drive' : `/drive/${step.nodeId}` }),
+                : { href: i === 0 && owner === null ? '/drive' : `/drive/${step.nodeId}` }),
             }))}
             expandLabel={t('drive.expandPath')}
             renderLink={(item, className) => (
-              <Link to={item.href} className={className} data-drop-folder={item.id}>
+              <Link
+                to={item.href}
+                className={className}
+                data-drop-folder={item.id === SHARED ? undefined : item.id}
+              >
                 {item.label}
               </Link>
             )}
           />
         )
       }
+      {...(owner === null
+        ? {}
+        : {
+            note: t('drive.sharing.byLevel', {
+              name: owner.name,
+              level: t(`drive.sharing.${folder.data?.access ?? 'viewer'}`),
+            }),
+          })}
+      within={folder.data?.access}
       listing={listing}
       caption={t('drive.caption', { name: title })}
       empty={t('drive.empty')}

@@ -17,6 +17,8 @@ export const driveKeys = {
   children: (id: string, options: DriveListOptions = {}) =>
     ['drive', 'children', id, options] as const,
   search: (q: string, type: FileType | undefined) => ['drive', 'search', q, type ?? ''] as const,
+  shared: ['drive', 'shared'] as const,
+  shares: (id: string) => ['drive', 'shares', id] as const,
   recent: ['drive', 'recent'] as const,
   favorites: ['drive', 'favorites'] as const,
   picker: (id: string) => ['drive', 'picker', id] as const,
@@ -84,6 +86,22 @@ export function useDriveFavorites() {
     queryKey: driveKeys.favorites,
     queryFn: ({ pageParam }) => api.listDriveFavorites(pageParam),
   });
+}
+
+/** Ce que d'autres partagent avec la personne. */
+export function useDriveShared() {
+  const { api } = useServices();
+  return useInfiniteQuery({
+    ...pages,
+    queryKey: driveKeys.shared,
+    queryFn: ({ pageParam }) => api.listDriveShared(pageParam),
+  });
+}
+
+/** Qui a accès à un élément à soi. */
+export function useDriveShares(id: string) {
+  const { api } = useServices();
+  return useQuery({ queryKey: driveKeys.shares(id), queryFn: () => api.listDriveShares(id) });
 }
 
 export function useDriveTrash() {

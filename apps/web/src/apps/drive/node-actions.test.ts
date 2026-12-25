@@ -16,6 +16,10 @@ const node = (patch: Partial<DriveNode> = {}): DriveNode => ({
   type: 'image',
   favorite: false,
   locked: false,
+  access: 'owner',
+  owner: null,
+  shared: false,
+  trashedBy: null,
   ...patch,
 });
 const scan = (patch: Partial<NonNullable<DriveNode['scan']>>) => ({
@@ -34,6 +38,7 @@ describe('nodeActions', () => {
     expect(ids(node())).toEqual([
       'open',
       'download',
+      'share',
       'versions',
       'rename',
       'move',
@@ -49,6 +54,7 @@ describe('nodeActions', () => {
     expect(ids(node({ kind: 'folder', scan: null, preview: null, type: null }))).toEqual([
       'open',
       'archive',
+      'share',
       'rename',
       'move',
       'compress',
@@ -126,6 +132,73 @@ describe('nodeActions', () => {
     expect(openTarget(node({ kind: 'folder' }), CONTEXT)).toBe('folder');
     expect(openTarget(node(), { editor: false, previewable: false })).toBeNull();
     expect(ids(node(), { editor: false, previewable: false })).not.toContain('open');
+  });
+});
+
+describe('nodeActions on what someone else shares (D-122, D-123)', () => {
+  const owner = { id: '0193a000-0000-7000-8000-0000000000aa', name: 'Chloé Martin' };
+  const doc = (patch: Partial<DriveNode> = {}) =>
+    node({ name: 'a.docx', preview: null, type: 'document', owner, access: 'viewer', ...patch });
+  const within = (access: 'viewer' | 'editor') => ({ ...CONTEXT, within: access });
+
+  it('lets a reader open, download and copy, nothing else', () => {
+    expect(ids(doc())).toEqual(['open', 'download', 'copy', 'details']);
+    expect(ids(doc({ kind: 'folder', type: null, scan: null }))).toEqual([
+      'open',
+      'archive',
+      'copy',
+      'details',
+    ]);
+    expect(ids(doc({ name: 'a.zip' }), within('viewer'))).toEqual(['download', 'copy', 'details']);
+  });
+
+  it('keeps the name and the place of what was shared itself, even for writing', () => {
+    expect(ids(doc({ access: 'editor' }))).toEqual([
+      'open',
+      'download',
+      'versions',
+      'copy',
+      'details',
+    ]);
+    expect(ids(doc({ access: 'editor' }), within('viewer'))).not.toContain('trash');
+  });
+
+  it('organises the inside of a folder shared for writing, without sharing or favourites', () => {
+    expect(ids(doc({ access: 'editor' }), within('editor'))).toEqual([
+      'open',
+      'download',
+      'versions',
+      'rename',
+      'move',
+      'copy',
+      'compress',
+      'protect',
+      'details',
+      'trash',
+    ]);
+    expect(ids(doc({ access: 'editor', name: 'a.zip' }), within('editor'))).toContain('extract');
+  });
+
+  it('copies only what the antivirus accepted', () => {
+    const waiting = nodeActions(doc({ scan: scan({ status: 'pending', mine: false }) }), CONTEXT);
+    expect(waiting.find((a) => a.id === 'copy')?.unavailable).toBe('waitForScan');
+  });
+
+  it('on several, keeps what is allowed on each', () => {
+    const several = (access: 'viewer' | 'editor') =>
+      selectionActions([doc({ access }), doc({ access })], within(access)).map((a) => a.id);
+    expect(several('viewer')).toEqual(['archive']);
+    expect(several('editor')).toEqual(['archive', 'move', 'compress', 'protect', 'trash']);
+  });
+});
+
+describe('sharing one’s own', () => {
+  it('waits for the antivirus, but always lets change who already has access', () => {
+    const why = (patch: Partial<DriveNode>) =>
+      nodeActions(node(patch), CONTEXT).find((a) => a.id === 'share')?.unavailable;
+    expect(why({ scan: scan({ status: 'pending' }) })).toBe('waitForScan');
+    expect(why({ scan: scan({ status: 'infected' }) })).toBe('threat');
+    expect(why({ scan: scan({ status: 'infected' }), shared: true })).toBeUndefined();
   });
 });
 

@@ -12,6 +12,17 @@ const DEV_TENANTS: readonly { org: string; name: string; planId: PlanId }[] = [
   { org: 'acme', name: 'Acme', planId: 'business' },
   { org: 'globex', name: 'Globex', planId: 'pro' },
 ];
+/**
+ * Deuxième personne d'Acme, pour essayer le partage. Créée ici et non dans le realm : une pile déjà en place la reçoit
+ * sans repartir de zéro.
+ */
+const COLLEAGUE = {
+  org: 'acme',
+  username: 'carol@acme.test',
+  firstName: 'Carol',
+  lastName: 'Acme',
+  password: 'dev-carol-password',
+};
 /** Ses membres peuvent créer des adresses et des redirections (D-105), lu par dev-env.ts. */
 const MAIL_OPEN_ORG = 'acme';
 const ATTRIBUTE = 'newgate_tenant_id';
@@ -36,6 +47,33 @@ const storage = createS3BlobStorage({
   secretAccessKey: dev.s3.secretKey,
 });
 
+async function ensureColleague(orgId: string): Promise<void> {
+  const { username, firstName, lastName, password } = COLLEAGUE;
+  const find = () =>
+    keycloakAdmin<{ id: string }[]>(
+      `/newgate/users?exact=true&username=${encodeURIComponent(username)}`,
+    );
+  if ((await find()).length === 0) {
+    await keycloakAdmin('/newgate/users', {
+      method: 'POST',
+      body: {
+        username,
+        email: username,
+        emailVerified: true,
+        firstName,
+        lastName,
+        enabled: true,
+        credentials: [{ type: 'password', value: password, temporary: false }],
+      },
+    });
+  }
+  const [user] = await find();
+  if (user === undefined) throw new Error(`utilisateur ${username} absent`);
+  const members = await keycloakAdmin<{ id: string }[]>(`/newgate/organizations/${orgId}/members`);
+  if (members.some((m) => m.id === user.id)) return;
+  await keycloakAdmin(`/newgate/organizations/${orgId}/members`, { method: 'POST', body: user.id });
+}
+
 try {
   // Bucket des contenus du drive (D-23), créé s'il manque.
   await storage.ensureBucket();
@@ -47,6 +85,7 @@ try {
     );
     const org = orgs.find((o) => o.alias === t.org);
     if (org === undefined) throw new Error(`organisation Keycloak ${t.org} absente`);
+    if (t.org === COLLEAGUE.org) await ensureColleague(org.id);
     const members = await keycloakAdmin<{ id: string }[]>(
       `/newgate/organizations/${org.id}/members`,
     );

@@ -36,6 +36,10 @@ const file = (overrides: Partial<DriveNode> = {}) => ({
   type: null,
   favorite: false,
   locked: false,
+  access: 'owner' as const,
+  owner: null,
+  shared: false,
+  trashedBy: null,
   scan: null,
   path: [
     { nodeId: ROOT, name: '' },
@@ -135,6 +139,17 @@ const confirmTimeout = () => act(() => vi.advanceTimersByTimeAsync(CONFIRM_MS));
 const fakeTimers = () => vi.useFakeTimers({ shouldAdvanceTime: true });
 
 describe('editor page', () => {
+  it('takes back to « Partagés avec moi », and hides the versions from a reader (D-123)', async () => {
+    const owner = { id: 'u2', name: 'Chloé Martin' };
+    const shared = { ...file(), parentId: null, path: [], owner, access: 'viewer' as const };
+    openPage({ getDriveNode: vi.fn(() => Promise.resolve(shared)) });
+    await editorFrame();
+    expect(screen.getByRole('link', { name: t.backLabel }).getAttribute('href')).toBe(
+      '/drive/shared',
+    );
+    expect(screen.queryByRole('button', { name: fr.drive.versions.open })).toBeNull();
+  });
+
   it('fills the frame by a POST form: the token is in no address, no storage, not on the page', async () => {
     const { container } = openPage();
     const frame = await editorFrame();

@@ -10,13 +10,17 @@ const SECTION =
 
 const SECTIONS = [
   { kind: 'root', to: '/drive', icon: 'files', label: 'drive.root' },
+  { kind: 'shared', to: '/drive/shared', icon: 'people', label: 'drive.sharing.title' },
   { kind: 'recent', to: '/drive/recent', icon: 'clock', label: 'drive.recent' },
   { kind: 'favorites', to: '/drive/favorites', icon: 'star', label: 'drive.favorites' },
   { kind: 'trash', to: '/drive/trash', icon: 'trash', label: 'drive.trashLink' },
 ] as const satisfies readonly { kind: Place['kind']; to: string; icon: IconName; label: string }[];
 
-/** Barre latérale de Fichiers : ses vues et l'espace utilisé. Dans un dossier, « Mes fichiers » reste marqué. */
-export function DriveSections({ current }: { current: Place['kind'] }) {
+/**
+ * Barre latérale de Fichiers : ses vues et l'espace utilisé. Dans un dossier, la vue d'où il vient reste marquée :
+ * « Mes fichiers », ou « Partagés avec moi » s'il est à quelqu'un d'autre.
+ */
+export function DriveSections({ current, foreign }: { current: Place['kind']; foreign: boolean }) {
   const { t, i18n } = useTranslation();
   const usage = useDriveUsage();
   return (
@@ -31,7 +35,7 @@ export function DriveSections({ current }: { current: Place['kind'] }) {
                 aria-current={
                   current === kind
                     ? 'page'
-                    : current === 'folder' && kind === 'root'
+                    : current === 'folder' && kind === (foreign ? 'shared' : 'root')
                       ? 'true'
                       : undefined
                 }
