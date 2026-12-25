@@ -36,6 +36,10 @@ test('text at 200 % stays on the screen of a phone', async ({ page }) => {
   for (const path of PAGES) {
     await page.goto(APP + path);
     await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
+    // La police dépend de l'appareil : une des plus larges, posée ici pour que l'essai dise partout la même chose.
+    await page.evaluate(() => {
+      document.documentElement.style.setProperty('--ng-font-sans', "'DejaVu Sans', sans-serif");
+    });
     await expect
       .poll(() => overflow(page), { message: path, timeout: 5_000 })
       .toEqual({ beyond: 0, cut: [], named: path !== '/source' });
