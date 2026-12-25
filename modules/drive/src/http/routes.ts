@@ -129,10 +129,10 @@ const archiveLink = z.object({
   ),
   skippedCount: z.number().int(),
 });
-/** Compression, extraction ou mot de passe d'un document, en arrière-plan (D-113, D-115). Le mot de passe n'y figure jamais. */
+/** Compression, extraction, copie ou mot de passe d'un document, en arrière-plan (D-113, D-115, D-124). Le mot de passe n'y figure jamais. */
 const archiveJob = z.object({
   jobId: z.uuid(),
-  kind: z.enum(['compress', 'extract', 'protect', 'unprotect']),
+  kind: z.enum(['compress', 'extract', 'copy', 'protect', 'unprotect']),
   state: z.enum(['queued', 'running', 'done', 'failed', 'cancelled']),
   sourceId: z.uuid().nullable(),
   sourceName: z.string().nullable(),
@@ -1124,6 +1124,24 @@ export function registerDriveRoutes(
   );
 
   api.post(
+    '/drive/copies',
+    {
+      preHandler: archiveJobs,
+      schema: {
+        tags,
+        operationId: 'startDriveCopy',
+        summary: 'Copier un élément à la racine de l’utilisateur, en arrière-plan',
+        body: z.object({ nodeId: z.uuid() }).strict(),
+        response: { 202: archiveJob },
+      },
+    },
+    async (request, reply) => {
+      const { t, a } = await who(request);
+      return reply.code(202).send(await run(() => drive.startCopy(t, a, request.body.nodeId)));
+    },
+  );
+
+  api.post(
     '/drive/protections',
     {
       preHandler: archiveJobs,
@@ -1188,7 +1206,7 @@ export function registerDriveRoutes(
         tags,
         operationId: 'listDriveArchiveJobs',
         summary:
-          'Travaux de l’utilisateur (compression, extraction, mot de passe), en cours ou finis depuis peu',
+          'Travaux de l’utilisateur (compression, extraction, copie, mot de passe), en cours ou finis depuis peu',
         response: { 200: z.object({ items: z.array(archiveJob) }) },
       },
     },

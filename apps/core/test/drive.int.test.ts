@@ -232,6 +232,7 @@ function routes(f: Awaited<ReturnType<typeof aliceFixtures>>): Route[] {
     ['POST', '/drive/archives', { nodeIds: [f.folder] }],
     ['POST', '/drive/extractions', { nodeId: f.file }],
     ['POST', '/drive/compressions', { nodeIds: [f.folder] }],
+    ['POST', '/drive/copies', { nodeId: f.folder }],
     ['POST', '/drive/protections', { nodeId: f.file, name: 'b.pdf', password: 'x'.repeat(12) }],
     ['POST', '/drive/unprotections', { nodeId: f.file, name: 'b.pdf', password: 'x' }],
     ['GET', '/drive/archive-jobs'],
@@ -262,6 +263,7 @@ const targetsAlice = (url: string, f: Awaited<ReturnType<typeof aliceFixtures>>)
   url === '/drive/archives' ||
   url === '/drive/extractions' ||
   url === '/drive/compressions' ||
+  url === '/drive/copies' ||
   url === '/drive/protections' ||
   url === '/drive/unprotections' ||
   url.startsWith('/drive/archive-jobs/') ||
@@ -984,6 +986,7 @@ describe('drive routes: round trip', () => {
         '/api/v1/drive/archives/{ticket}',
         '/api/v1/drive/extractions',
         '/api/v1/drive/compressions',
+        '/api/v1/drive/copies',
         '/api/v1/drive/protections',
         '/api/v1/drive/unprotections',
         '/api/v1/drive/archive-jobs',
@@ -1021,6 +1024,21 @@ describe('drive routes: archives kept in the drive (D-113, D-114)', () => {
     );
     return job;
   };
+
+  it('copies an element to the root of the person (D-124)', async () => {
+    const who: Who = { sub: newId(), tenant: A, email: `${newId()}@acme.test` };
+    const root = await rootOf(who);
+    const folder = await ok(who, 'POST', '/drive/folders', { parentId: root, name: 'Projet' });
+    const started = await call(who, 'POST', '/drive/copies', { json: { nodeId: folder.nodeId } });
+    expect([started.res.statusCode, started.json]).toMatchObject([
+      202,
+      { kind: 'copy', name: 'Projet', parentId: root },
+    ]);
+    expect(await finished(who, started.json.jobId as string)).toMatchObject({
+      state: 'done',
+      name: 'Projet (2)',
+    });
+  });
 
   it('protects a file with a password that no answer and no log ever shows, then extracts it', async () => {
     const who: Who = { sub: newId(), tenant: A, email: `${newId()}@acme.test` };

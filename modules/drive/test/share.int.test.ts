@@ -511,6 +511,187 @@ describe('a compression', () => {
   });
 });
 
+describe('copying to one’s own files', () => {
+  async function copied(t: TenantId, actor: DriveActor, nodeId: string) {
+    const started = await f.drive.startCopy(t, actor, nodeId);
+    for (;;) {
+      const job = f.drive.listArchiveJobs(t, actor).find((j) => j.jobId === started.jobId);
+      if (job === undefined) throw new Error('travail introuvable');
+      if (job.state !== 'queued' && job.state !== 'running') return job;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+  const names = async (t: TenantId, actor: DriveActor, nodeId: string) =>
+    (await f.drive.listChildren(t, actor, nodeId, { limit: 50 })).items.map((n) => n.name);
+
+  it('copies a shared folder whole: the copy is the reader’s, and outlives the sharing', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob);
+    const root = await f.drive.getRoot(w.t, w.bob);
+    const before = (await f.drive.getUsage(w.t)).usedBytes;
+    const job = await copied(w.t, w.bob, w.projet);
+    expect(job).toMatchObject({
+      kind: 'copy',
+      state: 'done',
+      sourceId: w.projet,
+      sourceName: 'projet',
+      name: 'projet',
+      parentId: root.nodeId,
+      doneBytes: 14,
+      totalBytes: 14,
+      skippedCount: 0,
+      originalsTrashed: null,
+    });
+    await f.drive.unshare(w.t, w.alice, w.projet, person(w.bob.userId));
+    const copy = await f.drive.getNode(w.t, w.bob, job.resultId ?? '');
+    expect(copy).toMatchObject({
+      access: 'owner',
+      ownerId: w.bob.userId,
+      parentId: root.nodeId,
+    });
+    const { items } = await f.drive.listChildren(w.t, w.bob, copy.nodeId, { limit: 50 });
+    expect(items.map((n) => n.name)).toEqual(['sous', 'plan.txt']);
+    expect(await names(w.t, w.bob, items[0]?.nodeId ?? '')).toEqual(['note.txt']);
+    // Un contenu à part, analysé pour lui-même, et compté dans l'espace.
+    const plan = items[1];
+    expect(plan?.scan).toMatchObject({ status: 'pending', mine: true });
+    expect(await blobIdOf(f, w.t, plan?.nodeId ?? '')).not.toBe(await blobIdOf(f, w.t, w.plan));
+    expect(await download(w.t, w.bob, plan?.nodeId ?? '')).toBe('bonjour');
+    expect(await f.drive.getUsage(w.t)).toMatchObject({
+      usedBytes: before + 14,
+      reservedBytes: 0,
+    });
+  });
+
+  it('copies a file shared alone, never over another, and names nothing around it', async () => {
+    const w = await world();
+    await share(w, w.plan, w.bob);
+    const root = await f.drive.getRoot(w.t, w.bob);
+    const jobs = [await copied(w.t, w.bob, w.plan), await copied(w.t, w.bob, w.plan)];
+    expect(jobs.map((j) => j.name)).toEqual(['plan.txt', 'plan (2).txt']);
+    expect(JSON.stringify(jobs)).not.toContain(w.projet);
+    expect(await names(w.t, w.bob, root.nodeId)).toEqual(['plan (2).txt', 'plan.txt']);
+  });
+
+  it('leaves out what the antivirus did not accept, and copies nothing when nothing is left', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob);
+    const root = await f.drive.getRoot(w.t, w.bob);
+    await setVerdict(f, w.t, await blobIdOf(f, w.t, w.plan), {
+      status: 'infected',
+      signature: 'Eicar',
+    });
+    const job = await copied(w.t, w.bob, w.projet);
+    expect(job).toMatchObject({
+      state: 'done',
+      skippedCount: 1,
+      skipped: [{ path: 'projet/plan.txt', reason: 'file-infected' }],
+    });
+    expect(await names(w.t, w.bob, job.resultId ?? '')).toEqual(['sous']);
+    expect((await f.drive.getUsage(w.t)).reservedBytes).toBe(0);
+    await setVerdict(f, w.t, await blobIdOf(f, w.t, w.note), {
+      status: 'infected',
+      signature: 'Eicar',
+    });
+    expect(await copied(w.t, w.bob, w.projet)).toMatchObject({
+      state: 'failed',
+      error: 'nothing-left',
+    });
+    expect(await names(w.t, w.bob, root.nodeId)).toEqual(['projet']);
+    expect((await f.drive.getUsage(w.t)).reservedBytes).toBe(0);
+  });
+
+  it('refuses a lone file at once when the antivirus did not accept it', async () => {
+    const w = await world();
+    await share(w, w.plan, w.bob);
+    await f.drive.getRoot(w.t, w.bob);
+    await setVerdict(f, w.t, await blobIdOf(f, w.t, w.plan), {
+      status: 'infected',
+      signature: 'Eicar',
+    });
+    await expect(f.drive.startCopy(w.t, w.bob, w.plan)).rejects.toThrow(ScanBlockedError);
+  });
+
+  it('is 404 without access, for a root, and in another tenant', async () => {
+    const w = await world();
+    const other = await f.tenant();
+    await share(w, w.projet, w.bob);
+    for (const [t, who, id] of [
+      [w.t, w.carol, w.projet],
+      [w.t, w.bob, w.secret],
+      [w.t, w.bob, w.autre],
+      [w.t, w.alice, w.root],
+      [other.t, other.actor, w.projet],
+      [w.t, w.bob, 'pas-un-uuid'],
+    ] as const) {
+      await expect(f.drive.startCopy(t, who, id)).rejects.toThrow(NotFoundError);
+    }
+  });
+
+  it('keeps nothing when the access is taken back before its end', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob);
+    const root = await f.drive.getRoot(w.t, w.bob);
+    const put = f.storage.put.bind(f.storage);
+    const keys: string[] = [];
+    f.storage.put = async (...args: Parameters<typeof put>) => {
+      const stored = await put(...args);
+      keys.push(args[0]);
+      if (keys.length === 2) {
+        await f.drive.unshare(w.t, w.alice, w.projet, person(w.bob.userId));
+      }
+      return stored;
+    };
+    let job;
+    try {
+      job = await copied(w.t, w.bob, w.projet);
+    } finally {
+      f.storage.put = put;
+    }
+    expect(job).toMatchObject({ state: 'failed', error: 'not-found', resultId: null });
+    expect(await names(w.t, w.bob, root.nodeId)).toEqual([]);
+    expect((await f.drive.getUsage(w.t)).reservedBytes).toBe(0);
+    expect(keys).toHaveLength(2);
+    for (const key of keys) await expect(f.storage.get(key)).rejects.toThrow();
+  });
+
+  it('stops when a content changes size meanwhile, and says so', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob);
+    await f.drive.getRoot(w.t, w.bob);
+    const longer = await uploadClean(
+      f,
+      w.t,
+      w.alice,
+      w.secret,
+      'long.txt',
+      Buffer.from('bonsoir !'),
+    );
+    const put = f.storage.put.bind(f.storage);
+    let first = true;
+    f.storage.put = async (...args: Parameters<typeof put>) => {
+      const stored = await put(...args);
+      if (first) {
+        first = false;
+        await f.mdb.env.superuser.query(
+          `update drive.nodes n set blob_id = o.blob_id, size_bytes = o.size_bytes
+             from drive.nodes o where o.node_id = $1 and n.node_id = any($2::uuid[])`,
+          [longer.nodeId, [w.plan, w.note]],
+        );
+      }
+      return stored;
+    };
+    try {
+      expect(await copied(w.t, w.bob, w.projet)).toMatchObject({
+        state: 'failed',
+        error: 'changed',
+      });
+    } finally {
+      f.storage.put = put;
+    }
+  });
+});
+
 describe('taking an access back', () => {
   /** Un document ouvert et verrouillé par `who`. */
   async function editing(w: World, who: DriveActor, nodeId?: string) {
