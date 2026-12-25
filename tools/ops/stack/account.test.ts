@@ -19,6 +19,7 @@ const FAKE_DOCKER = `#!/bin/sh
 for arg in "$@"; do printf '[%s]' "$arg" >>"$FAKE_LOG"; done
 echo >>"$FAKE_LOG"
 case "$*" in
+  *" admin mail-suspend --stdin") sed 's/^/entrée /' >>"$FAKE_LOG"; exit "\${FAKE_MAIL:-0}" ;;
   *" admin account-"*) printf '%s' "$FAKE_IDS"; exit "\${FAKE_ADMIN:-0}" ;;
   *" admin mail-"*) exit "\${FAKE_MAIL:-0}" ;;
 esac
@@ -143,5 +144,77 @@ describe('account.sh (D-119)', () => {
 
   it('gives a name as one argument, whatever it holds', () => {
     expect(account(['disable', '-x $(id)']).calls[0]).toBe(adminCall('disable', '-x $(id)'));
+  });
+});
+
+describe('account.sh sync (D-119)', () => {
+  const sync = '[compose][run][--rm][-T][admin][account-sync]';
+  const cut =
+    '[compose][exec][-T][core][node][apps/core/src/main.ts][admin][mail-suspend][--stdin]';
+
+  it('gives core the accounts whose mail is left to cut', () => {
+    const done = account(['sync'], { FAKE_IDS: `${IDS}\n${USER} ${TENANT}\n` });
+    expect(done.status, done.stderr).toBe(0);
+    expect(done.calls).toEqual([sync, cut, `entrée ${IDS}`, `entrée ${USER} ${TENANT}`]);
+  });
+
+  it('does not wake core when there is nothing to cut', () => {
+    const done = account(['sync'], { FAKE_IDS: '' });
+    expect(done.status, done.stderr).toBe(0);
+    expect(done.calls).toEqual([sync]);
+    expect(done.stdout).toBe('');
+  });
+
+  it('cuts what is named even when Keycloak did not answer, and fails', () => {
+    const done = account(['sync'], { FAKE_ADMIN: '1' });
+    expect(done.status).toBe(1);
+    expect(done.calls).toContain(cut);
+  });
+
+  it('fails when core did not cut everything', () => {
+    expect(account(['sync'], { FAKE_MAIL: '1' }).status).toBe(1);
+  });
+
+  it('refuses an answer that is not identifiers', () => {
+    const done = account(['sync'], { FAKE_IDS: `${IDS}\n--all\n` });
+    expect(done.status).toBe(1);
+    expect(done.calls).toEqual([sync]);
+  });
+
+  it('lets a deployment or another command pass, and comes back later', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ng-account-busy-'));
+    writeFileSync(join(root, 'account.sh'), script);
+    // Verrou tenu par un autre, comme deploy.sh ; docker absent : un appel échouerait.
+    const { status, stdout } = spawnSync(
+      'sh',
+      ['-c', 'exec 8<account.sh; flock 8; sh ./account.sh sync 8<&-'],
+      { cwd: root, encoding: 'utf8' },
+    );
+    expect(status).toBe(0);
+    expect(stdout).toContain('en cours');
+  });
+});
+
+describe('account.sh install (D-119)', () => {
+  it('writes the timer, every 15 minutes, apart from the antivirus one', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ng-account-units-'));
+    const log = join(root, 'log');
+    writeFileSync(join(root, 'systemctl'), `#!/bin/sh\necho "systemctl $*" >>"${log}"\n`);
+    chmodSync(join(root, 'systemctl'), 0o755);
+    writeFileSync(join(root, 'account.sh'), script);
+    const { status, stderr } = spawnSync('sh', [join(root, 'account.sh'), 'install'], {
+      encoding: 'utf8',
+      env: { PATH: `${root}:${process.env.PATH ?? ''}`, NEWGATE_UNIT_DIR: root },
+    });
+    expect(status, stderr).toBe(0);
+    const service = readFileSync(join(root, 'newgate-account-sync.service'), 'utf8');
+    expect(service).toContain(`ExecStart=/bin/sh ${root}/account.sh sync`);
+    expect(service).toContain('TimeoutStartSec=10min');
+    expect(readFileSync(join(root, 'newgate-account-sync.timer'), 'utf8')).toContain(
+      'OnCalendar=*:7/15',
+    );
+    expect(readFileSync(log, 'utf8')).toBe(
+      'systemctl daemon-reload\nsystemctl enable --now newgate-account-sync.timer\n',
+    );
   });
 });

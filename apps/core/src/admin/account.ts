@@ -124,3 +124,72 @@ export async function enableAccount(deps: AccountDeps, username: string): Promis
   }
   return { user, failures: [] };
 }
+
+/** Un compte NewGate, tel que le rattrapage le compare à Keycloak. */
+export interface KnownAccount {
+  tenantId: TenantId;
+  userId: string;
+  sub: string;
+  status: User['status'];
+}
+
+/** Compte mail encore ouvert, ou dont la coupure n'est pas finie dans Stalwart. */
+export interface OpenMailAccount {
+  tenantId: TenantId;
+  userId: string;
+  cutPending: boolean;
+}
+
+export interface SyncResult {
+  /** Comptes marqués par ce passage. */
+  marked: string[];
+  /** Comptes dont core doit couper le mail. */
+  toCut: { tenantId: TenantId; userId: string }[];
+  failures: string[];
+}
+
+/**
+ * Rattrapage (D-119) : un compte désactivé ou supprimé dans Keycloak seul est marqué « désactivé » dans
+ * NewGate, et toute coupure du mail restée en route est redemandée. Il ne rétablit jamais un compte.
+ */
+export async function syncAccounts(deps: {
+  keycloak: Pick<KeycloakAccounts, 'listUsers' | 'getUser'>;
+  identity: Pick<IdentityApi, 'setUserStatus'>;
+  accounts: readonly KnownAccount[];
+  openMail: readonly OpenMailAccount[];
+}): Promise<SyncResult> {
+  const { keycloak, identity, accounts, openMail } = deps;
+  const failures: string[] = [];
+  const marked: string[] = [];
+  const disabled = new Set(accounts.filter((a) => a.status === 'disabled').map((a) => a.userId));
+  try {
+    if (accounts.length > 0) {
+      const people = new Map((await keycloak.listUsers()).map((user) => [user.id, user]));
+      // Realm vide, neuf ou d'une autre instance : ce n'est pas tout le monde qui est parti.
+      if (!accounts.some(({ sub }) => people.has(sub))) {
+        throw new AdminError('Keycloak ne connaît aucun des comptes de NewGate : rien n’est coupé');
+      }
+      for (const { sub, tenantId, userId, status } of accounts) {
+        if (status === 'disabled') continue;
+        const listed = people.get(sub);
+        if (listed !== undefined && listed.enabled !== false) continue;
+        // Relu seul : une page a pu se décaler, ou le compte revenir pendant la lecture.
+        const person = await keycloak.getUser(sub);
+        if (person !== null && person.enabled !== false) continue;
+        await identity.setUserStatus(tenantId, userId, 'disabled');
+        disabled.add(userId);
+        marked.push(userId);
+      }
+    }
+  } catch (error) {
+    failures.push(
+      error instanceof AdminError
+        ? error.message
+        : 'comparaison avec Keycloak interrompue (Keycloak ou la base ne répond pas)',
+    );
+  }
+  const toCut = openMail
+    .filter(({ userId, cutPending }) => cutPending || disabled.has(userId))
+    .map(({ tenantId, userId }) => ({ tenantId, userId }));
+  return { marked, toCut, failures };
+}

@@ -23,6 +23,10 @@ export interface KeycloakAdmin {
 export interface KeycloakAccounts {
   findUserByUsername(username: string): Promise<KeycloakUser | null>;
   setUserEnabled(id: string, enabled: boolean): Promise<void>;
+  /** Tous les utilisateurs du realm, en représentation courte. */
+  listUsers(): Promise<KeycloakUser[]>;
+  /** Null si l'utilisateur n'existe plus. */
+  getUser(id: string): Promise<KeycloakUser | null>;
   /** Ferme toutes les sessions de l'utilisateur. */
   logoutUser(id: string): Promise<void>;
 }
@@ -62,8 +66,8 @@ export function createKeycloakAdmin(opts: {
     return cached.token;
   }
 
-  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const response = await fetch(`${base}/admin/realms/${realm}${path}`, {
+  async function send(method: string, path: string, body?: unknown): Promise<Response> {
+    return fetch(`${base}/admin/realms/${realm}${path}`, {
       method,
       headers: {
         authorization: `Bearer ${await token()}`,
@@ -72,6 +76,13 @@ export function createKeycloakAdmin(opts: {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
+  }
+
+  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    return read<T>(method, path, await send(method, path, body));
+  }
+
+  async function read<T>(method: string, path: string, response: Response): Promise<T> {
     const text = await response.text();
     if (!response.ok) {
       throw new AdminError(
@@ -114,6 +125,23 @@ export function createKeycloakAdmin(opts: {
       // Représentation complète, comme pour updateUser.
       const user = await call<KeycloakUser>('GET', path);
       await call('PUT', path, { ...user, enabled });
+    },
+    async listUsers() {
+      const PAGE = 100;
+      const users: KeycloakUser[] = [];
+      for (let first = 0; ; first += PAGE) {
+        const page = await call<KeycloakUser[]>(
+          'GET',
+          `/users?first=${String(first)}&max=${String(PAGE)}&briefRepresentation=true`,
+        );
+        users.push(...page);
+        if (page.length < PAGE) return users;
+      }
+    },
+    async getUser(id) {
+      const path = `/users/${encodeURIComponent(id)}`;
+      const response = await send('GET', path);
+      return response.status === 404 ? null : read<KeycloakUser>('GET', path, response);
     },
     async logoutUser(id) {
       await call('POST', `/users/${encodeURIComponent(id)}/logout`);

@@ -32,13 +32,19 @@ import {
 import pg from 'pg';
 import { z } from 'zod';
 import { CORE_MIGRATIONS } from '../modules.ts';
-import { type AccountResult, disableAccount, enableAccount } from './account.ts';
+import {
+  type AccountDeps,
+  type AccountResult,
+  disableAccount,
+  enableAccount,
+  syncAccounts,
+} from './account.ts';
 import { bootstrapInstance } from './bootstrap.ts';
 import { AdminError, UsageError } from './errors.ts';
 import { DRIVE_USAGE, runDriveScan } from './drive-scan.ts';
 import { adminHealth } from './drive-health.ts';
 import { runEventsFailed } from './events.ts';
-import { createKeycloakAdmin } from './keycloak.ts';
+import { createKeycloakAdmin, type KeycloakAccounts } from './keycloak.ts';
 import {
   aliasPlan,
   listCreatedMailAddresses,
@@ -78,7 +84,8 @@ export const USAGE = `usage : admin <commande>
   mail-dns         lit mail-addresses.json puis les zones de Stalwart, écrit les enregistrements DNS
   account-disable  --user <nom de connexion> ; désactive dans Keycloak et NewGate (D-119). Lancé par account.sh, qui coupe aussi le mail
   account-enable   --user <nom de connexion> ; rétablit dans NewGate et Keycloak. Lancé par account.sh
-  mail-suspend     --tenant <uuid> --user <uuid> [--if-exists] ; coupe l'envoi et les clients (D-78) ; dans le conteneur core
+  account-sync     coupe un compte désactivé ou supprimé dans Keycloak seul, nomme les coupures à finir. Lancé par account.sh sync
+  mail-suspend     --stdin (une ligne « tenant utilisateur » par compte), ou --tenant <uuid> --user <uuid> [--if-exists] ; coupe l'envoi et les clients (D-78) ; dans le conteneur core
   mail-resume      --tenant <uuid> --user <uuid> [--if-exists] ; rétablit le compte ; dans le conteneur core`;
 
 /**
@@ -154,17 +161,11 @@ async function listTenants(backup: pg.Pool): Promise<TenantId[]> {
   return rows.map(({ id }) => parseTenantId(id));
 }
 
-/** account-disable et account-enable : la sortie standard ne porte que « tenant utilisateur », lue par account.sh. */
-async function changeAccount(
-  change: typeof disableAccount,
-  args: readonly string[],
+/** Keycloak, identity et le rôle de sauvegarde (la RLS cache les autres tenants aux modules). */
+async function withAccounts<T>(
   env: Record<string, string | undefined>,
-  io: AdminIo,
-): Promise<AccountResult> {
-  const { user: username } = options(args, ['user']);
-  if (username === undefined || username.trim() === '') {
-    throw new UsageError('--user <nom de connexion> attendu');
-  }
+  run: (deps: AccountDeps & { backup: pg.Pool; keycloak: KeycloakAccounts }) => Promise<T>,
+): Promise<T> {
   const c = loadConfig(
     z.object({
       NEWGATE_DATABASE_URL_TENANCY: pgUrl,
@@ -184,34 +185,44 @@ async function changeAccount(
     connectionString: c.NEWGATE_DATABASE_URL_IDENTITY,
   });
   try {
-    const identity = createIdentityModule({
-      db: identityDb,
-      tenancy: createTenancyModule({ db: tenancyDb }),
-    });
-    const result = await change(
-      {
-        keycloak: keycloakOf(c),
-        identity,
-        // La RLS cache les autres tenants au module : lu par le rôle de sauvegarde, comme listTenants.
-        tenantOf: async (sub) => {
-          const { rows } = await backup.query<{ id: string }>(
-            'select tenant_id::text as id from identity.users where keycloak_sub = $1',
-            [sub],
-          );
-          return rows[0] === undefined ? null : parseTenantId(rows[0].id);
-        },
+    return await run({
+      backup,
+      keycloak: keycloakOf(c),
+      identity: createIdentityModule({
+        db: identityDb,
+        tenancy: createTenancyModule({ db: tenancyDb }),
+      }),
+      tenantOf: async (sub) => {
+        const { rows } = await backup.query<{ id: string }>(
+          'select tenant_id::text as id from identity.users where keycloak_sub = $1',
+          [sub],
+        );
+        return rows[0] === undefined ? null : parseTenantId(rows[0].id);
       },
-      username,
-    );
-    if (result.user !== null) {
-      io.out(`${result.user.tenantId} ${result.user.userId}`);
-    } else if (result.failures.length === 0) {
-      io.err('aucun compte NewGate pour cette personne : rien à changer hors de Keycloak');
-    }
-    return result;
+    });
   } finally {
     await Promise.all([tenancyDb.close(), identityDb.close(), backup.end()]);
   }
+}
+
+/** account-disable et account-enable : la sortie standard ne porte que « tenant utilisateur », lue par account.sh. */
+async function changeAccount(
+  change: typeof disableAccount,
+  args: readonly string[],
+  env: Record<string, string | undefined>,
+  io: AdminIo,
+): Promise<AccountResult> {
+  const { user: username } = options(args, ['user']);
+  if (username === undefined || username.trim() === '') {
+    throw new UsageError('--user <nom de connexion> attendu');
+  }
+  const result = await withAccounts(env, (deps) => change(deps, username));
+  if (result.user !== null) {
+    io.out(`${result.user.tenantId} ${result.user.userId}`);
+  } else if (result.failures.length === 0) {
+    io.err('aucun compte NewGate pour cette personne : rien à changer hors de Keycloak');
+  }
+  return result;
 }
 
 /**
@@ -412,7 +423,65 @@ const commands: Record<
     return 0;
   },
 
+  async 'account-sync'(args, env, io) {
+    options(args, []);
+    const { marked, toCut, failures } = await withAccounts(
+      env,
+      async ({ backup, keycloak, identity }) => {
+        const accounts = await backup.query<{ t: string; u: string; sub: string; status: string }>(
+          'select tenant_id::text as t, user_id::text as u, keycloak_sub as sub, status from identity.users',
+        );
+        const mail = await backup.query<{ t: string; u: string; pending: boolean }>(
+          `select tenant_id::text as t, user_id::text as u, cut_pending as pending
+           from mail.accounts where status = 'active' or cut_pending`,
+        );
+        return syncAccounts({
+          keycloak,
+          identity,
+          accounts: accounts.rows.map(({ t, u, sub, status }) => ({
+            tenantId: parseTenantId(t),
+            userId: u,
+            sub,
+            status: status === 'disabled' ? 'disabled' : 'active',
+          })),
+          openMail: mail.rows.map(({ t, u, pending }) => ({
+            tenantId: parseTenantId(t),
+            userId: u,
+            cutPending: pending,
+          })),
+        });
+      },
+    );
+    for (const { tenantId, userId } of toCut) io.out(`${tenantId} ${userId}`);
+    for (const userId of marked) io.err(`${userId} : désactivé dans Keycloak, coupé dans NewGate`);
+    for (const failure of failures) io.err(failure);
+    return failures.length === 0 ? 0 : 1;
+  },
+
   async 'mail-suspend'(args, env, io) {
+    if (args.length === 1 && args[0] === '--stdin') {
+      const lines = ((await io.stdin?.()) ?? '').split('\n').filter((line) => line !== '');
+      let code = 0;
+      for (const line of lines) {
+        const [tenant = '', user = '', ...rest] = line.split(' ');
+        // Chaque compte compte : l'échec de l'un n'empêche pas les suivants.
+        try {
+          if (rest.length > 0) throw new UsageError('« tenant utilisateur » attendu');
+          const ids = ['--tenant', tenant, '--user', user, '--if-exists'];
+          await changeMailAccount('suspendAccount', ids, env);
+          io.out(`✓ ${user} : mail, agenda et contacts coupés`);
+        } catch (error) {
+          if (error instanceof ConfigError) throw error;
+          code = 1;
+          io.err(
+            UUID.test(user)
+              ? `${user} : mail non coupé`
+              : '« tenant utilisateur » attendu par ligne',
+          );
+        }
+      }
+      return code;
+    }
     const user = await changeMailAccount('suspendAccount', args, env);
     io.out(
       user === null
