@@ -9,7 +9,8 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { describe, expect, it } from 'vitest';
 import { MAX_PROTECTABLE_BYTES, type ProtectableKind } from '../domain/protection.ts';
 import { TEMPORARY_PREFIX } from './pdf-cipher.ts';
-import { type CipherOrder, DocumentCipherError, runCipher } from './document-cipher.ts';
+import { type CipherOrder, DocumentCipherError } from './cipher-order.ts';
+import { runCipher } from './document-cipher.ts';
 
 const PASSWORD = 'une phrase été longue';
 

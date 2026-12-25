@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createLockFinder } from '../domain/protection.ts';
-import { type CipherOrder, DocumentCipherError, spellings } from './document-cipher.ts';
+import { type CipherOrder, DocumentCipherError, spellings } from './cipher-order.ts';
 
 /** Suivi du numéro du processus : une exécution ne confond pas ses dossiers avec ceux d'une autre. */
 export const TEMPORARY_PREFIX = 'newgate-pdf-';

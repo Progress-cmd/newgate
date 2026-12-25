@@ -1,45 +1,16 @@
 // Pose ou retire le mot de passe d'un PDF ou d'un document Office (D-115). Le contenu n'est pas fiable : un PDF va à
 // `qpdf`, dans un processus à part ; un document Office, à une bibliothèque qui ne rend jamais la main, dans un fil.
 import { Worker } from 'node:worker_threads';
-import { MAX_LOCKED_BYTES, type ProtectableKind } from '../domain/protection.ts';
+import { MAX_LOCKED_BYTES } from '../domain/protection.ts';
+import { type CipherFailure, type CipherOrder, DocumentCipherError } from './cipher-order.ts';
 import { runPdfCipher } from './pdf-cipher.ts';
 
-export type CipherFailure =
-  | 'broken-document'
-  /** Trop de mémoire ou de temps : pas la faute de la personne. */
-  | 'too-complex'
-  | 'wrong-password'
-  /** Le modifier casserait sa signature. */
-  | 'signed-document'
-  | 'already-protected'
-  | 'not-protected';
-
-export class DocumentCipherError extends Error {
-  readonly reason: CipherFailure;
-
-  constructor(reason: CipherFailure) {
-    super(`Document refusé (${reason})`);
-    this.name = 'DocumentCipherError';
-    this.reason = reason;
-  }
-}
-
-/** De core vers le fil. */
-export interface CipherOrder {
-  action: 'protect' | 'unprotect';
-  kind: ProtectableKind;
-  bytes: Uint8Array<ArrayBuffer>;
-  password: string;
-}
 /** Du fil vers core. */
 export type CipherAnswer =
   { type: 'done'; bytes: Uint8Array } | { type: 'failed'; reason: CipherFailure };
 
 const MAX_HEAP_MB = 256;
 const TIMEOUT_MS = 120_000;
-
-/** Le même mot de passe s'écrit de deux façons selon le clavier (`é` composé ou non). */
-export const spellings = (password: string) => [...new Set([password, password.normalize('NFC')])];
 
 /** Le document chiffré ou déchiffré. `order.bytes` peut être cédé au fil : illisible ensuite. */
 export async function runCipher(

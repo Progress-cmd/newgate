@@ -1,6 +1,7 @@
 // Archive ZIP compressée, chiffrée au besoin (D-113, D-114), écrite en flux dans un fil séparé : le chiffrement est en
 // JavaScript et retarderait toutes les requêtes de core. Un contenu ouvert à la fois, aucun fichier temporaire.
 import { Worker } from 'node:worker_threads';
+import { stopWorker } from './stop-worker.ts';
 import { wallClock, type ZipInput, ZipSizeMismatchError } from './zip.ts';
 
 /** De core vers le fil. */
@@ -64,7 +65,7 @@ export function compressZip(
     left.abort();
     ready?.reject(error);
     void source?.cancel(error).catch(() => undefined);
-    void worker.terminate();
+    void stopWorker(worker);
     if (!told) output.error(error);
   }
   function abort(): void {

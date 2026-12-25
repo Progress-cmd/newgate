@@ -4,7 +4,8 @@ import { parentPort } from 'node:worker_threads';
 import officeCrypto from 'officecrypto-tool';
 import { hasZipSignature } from '../domain/office.ts';
 import { createLockFinder } from '../domain/protection.ts';
-import type { CipherAnswer, CipherFailure, CipherOrder } from './document-cipher.ts';
+import type { CipherFailure, CipherOrder } from './cipher-order.ts';
+import type { CipherAnswer } from './document-cipher.ts';
 
 const port = parentPort;
 if (port === null) throw new Error('à lancer dans un fil séparé');

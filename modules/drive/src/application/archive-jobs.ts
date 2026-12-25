@@ -31,8 +31,8 @@ import {
   type CipherFailure,
   type CipherOrder,
   DocumentCipherError,
-  runCipher,
-} from '../infra/document-cipher.ts';
+} from '../infra/cipher-order.ts';
+import { runCipher } from '../infra/document-cipher.ts';
 import * as repo from '../infra/repository.ts';
 import type { NodeRow } from '../infra/repository.ts';
 import { blobKey, BlobNotFoundError } from '../infra/s3/blob-storage.ts';
