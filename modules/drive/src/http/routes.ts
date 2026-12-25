@@ -734,6 +734,8 @@ export function registerDriveRoutes(
             accessTokenTtl: z.number().int(),
             // Fin du verrou d'une session interrompue ; absent si le fichier n'en porte pas.
             lockedUntil: z.iso.datetime().optional(),
+            // Présent si le dernier enregistrement du document ouvert ailleurs a été refusé.
+            refusedSave: z.literal(true).optional(),
           }),
         },
       },
@@ -743,12 +745,13 @@ export function registerDriveRoutes(
       return run(async () => {
         if (deps.office === undefined) throw new NotFoundError();
         const opened = await deps.office.open(t, a, request.params.nodeId);
-        const { action, accessToken, expiresAt, lockedUntil } = opened;
+        const { action, accessToken, expiresAt, lockedUntil, refusedSave } = opened;
         return {
           action,
           accessToken,
           accessTokenTtl: Date.parse(expiresAt),
           ...(lockedUntil === undefined ? {} : { lockedUntil }),
+          ...(refusedSave === undefined ? {} : { refusedSave }),
         };
       });
     },

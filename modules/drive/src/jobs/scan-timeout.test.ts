@@ -1,6 +1,8 @@
 import { CLAMD_SETTINGS } from '@newgate/testing';
 import { describe, expect, it } from 'vitest';
 import {
+  CLAMD_MAX_FILE_BYTES,
+  CLAMD_MAX_SCAN_BYTES,
   CLAMD_MAX_SCAN_TIME_MS,
   SCAN_LEASE_SECONDS,
   SCAN_TIMEOUT_CAP_MS,
@@ -12,6 +14,11 @@ const MIB = 2 ** 20;
 describe('scanTimeoutMs', () => {
   it('suit le MaxScanTime de clamd.conf, sans valeur recopiée qui dérive', () => {
     expect(CLAMD_MAX_SCAN_TIME_MS).toBe(Number(CLAMD_SETTINGS.MaxScanTime));
+  });
+
+  it('la seconde lecture suit les tailles de clamd.conf (D-122)', () => {
+    expect(`${String(CLAMD_MAX_FILE_BYTES / MIB)}M`).toBe(CLAMD_SETTINGS.MaxFileSize);
+    expect(`${String(CLAMD_MAX_SCAN_BYTES / MIB)}M`).toBe(CLAMD_SETTINGS.MaxScanSize);
   });
 
   it('petite taille : MaxScanTime + 60 s + 1 s', () => {

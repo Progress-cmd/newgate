@@ -102,6 +102,8 @@ export interface EditorSessionOptions {
   editorOrigin: string;
   /** Échéance du jeton remis à l'éditeur, en millisecondes. */
   accessTokenTtl: number;
+  /** Le dernier enregistrement du document, ouvert ailleurs, a été refusé. */
+  refusedSave: boolean;
   /** Textes affichés par l'éditeur : bouton qui ramène à l'appli, et refus d'un enregistrement. */
   labels: { exit: string; refused: string };
   frame: () => Window | null;
@@ -180,6 +182,8 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   let answeredAt = -Infinity;
   /** Document déjà affiché dans cette session de l'éditeur : un nouvel affichage est une reconnexion. */
   let shown = false;
+  /** Document déjà affiché dans cette page. */
+  let everShown = false;
   /** Tout est enregistré, mais une saisie ouverte peut encore retenir la fermeture. */
   let finishing = false;
   /**
@@ -584,7 +588,9 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
    */
   function onLoaded(): void {
     cancel('load');
-    set({ phase: 'ready' });
+    // Le texte affiché peut n'être enregistré nulle part : comme pour un autre onglet, un essai le dira.
+    set({ phase: 'ready', ...(!everShown && options.refusedSave ? { unsaved: true } : {}) });
+    everShown = true;
     // Dans la langue de l'appli : l'éditeur n'a pas traduit ce message.
     send('Error_Messages', {
       list: [{ type: 'saveprecondition', msg: options.labels.refused }],

@@ -81,12 +81,14 @@ export async function deleteExpired(tx: TenantDb): Promise<void> {
 export interface EditLock {
   lockId: string;
   archived: boolean;
+  /** Le dernier enregistrement sous ce verrou a été refusé (O6). */
+  refused: boolean;
 }
 
 /** Verrou du fichier, ou null s'il n'y en a pas ou s'il a expiré. */
 export async function liveLock(tx: TenantDb, nodeId: string): Promise<EditLock | null> {
-  const result = await tx.execute<{ lockId: string; archived: boolean }>(sql`
-    select lock_id as "lockId", archived from drive.edit_locks
+  const result = await tx.execute<EditLock & Record<string, unknown>>(sql`
+    select lock_id as "lockId", archived, refused from drive.edit_locks
      where node_id = ${nodeId}::uuid and expires_at > clock_timestamp()`);
   return result.rows[0] ?? null;
 }
@@ -110,17 +112,33 @@ export async function putLock(
   ttlSeconds: number,
 ): Promise<void> {
   await tx.execute(sql`
-    insert into drive.edit_locks (tenant_id, node_id, lock_id, archived, expires_at)
-    values (${tenantId}, ${nodeId}, ${lock.lockId}, ${lock.archived},
+    insert into drive.edit_locks (tenant_id, node_id, lock_id, archived, refused, expires_at)
+    values (${tenantId}, ${nodeId}, ${lock.lockId}, ${lock.archived}, ${lock.refused},
             clock_timestamp() + make_interval(secs => ${ttlSeconds}))
     on conflict (tenant_id, node_id) do update
-       set lock_id = excluded.lock_id, archived = excluded.archived, expires_at = excluded.expires_at`);
+       set lock_id = excluded.lock_id, archived = excluded.archived,
+           refused = excluded.refused, expires_at = excluded.expires_at`);
+}
+
+/** Un enregistrement a été refusé sous ce verrou. Sans effet s'il n'est plus en place, ou si un contenu a été écrit
+ * depuis le numéro d'ordre `order`. */
+export async function markLockRefused(
+  tx: TenantDb,
+  nodeId: string,
+  lockId: string,
+  order: string,
+): Promise<void> {
+  await tx.execute(sql`
+    update drive.edit_locks set refused = true
+     where node_id = ${nodeId}::uuid and lock_id = ${lockId}
+       and exists (select 1 from drive.nodes n
+                    where n.node_id = ${nodeId}::uuid and coalesce(n.save_seq, 0) <= ${order}::bigint)`);
 }
 
 /** Un contenu a été écrit sous ce verrou. Ne prolonge pas sa durée. */
-export async function markLockArchived(tx: TenantDb, nodeId: string): Promise<void> {
+export async function markLockSaved(tx: TenantDb, nodeId: string): Promise<void> {
   await tx.execute(
-    sql`update drive.edit_locks set archived = true where node_id = ${nodeId}::uuid`,
+    sql`update drive.edit_locks set archived = true, refused = false where node_id = ${nodeId}::uuid`,
   );
 }
 

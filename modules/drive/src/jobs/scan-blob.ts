@@ -15,6 +15,7 @@ import type { ScanReason } from '../domain/scan.ts';
 import { classify, type Verdict } from '../domain/verdict.ts';
 import { BLOB_RESCAN, BLOB_STORED, blobScanSchema } from '../events.ts';
 import type { Scanner } from '../infra/clamav/clamd.ts';
+import { readAgain } from '../infra/zip-check.ts';
 import { BlobNotFoundError, blobKey, type BlobStorage } from '../infra/s3/blob-storage.ts';
 
 /** Voie du worker, de même forme que `Lane` de `@newgate/worker` (le module ne dépend pas de l'appli). */
@@ -46,6 +47,11 @@ export class ScanFailedError extends Error {
 export const SCAN_LEASE_SECONDS = 900;
 /** `MaxScanTime` de clamd (5 min) : un test le compare à `clamd.conf`. */
 export const CLAMD_MAX_SCAN_TIME_MS = 300_000;
+/** `MaxFileSize` et `MaxScanSize` de clamd, comparés de même : la seconde lecture (D-122) s'y tient. */
+export const CLAMD_MAX_FILE_BYTES = 2 ** 30;
+export const CLAMD_MAX_SCAN_BYTES = 2 * 2 ** 30;
+/** Temps gardé sur le bail pour écrire le verdict après la seconde lecture. */
+const VERDICT_MARGIN_MS = 15_000;
 /** Plafond du délai : sous le bail, avec de la marge pour `version()` et l'écriture du verdict. */
 export const SCAN_TIMEOUT_CAP_MS = 840_000;
 
@@ -162,7 +168,7 @@ export function createDriveScanHandlers(deps: {
            set scan_status = ${verdict.status}, scan_reason = ${reason}, scan_signature = ${signature},
                scanned_at = now(), scan_engine = ${engine}, scanned_seq = ${seq},
                media_type = ${mediaType}, media_pixels = ${mediaPixels}::bigint,
-               locked = ${locked},
+               locked = ${locked}, read_through = ${verdict.status === 'clean'},
                released_at = null, released_by = null
          where blob_id = ${blobId}::uuid and scan_seq = ${seq}
            and (scanned_seq is null or scanned_seq < ${seq})
@@ -179,6 +185,42 @@ export function createDriveScanHandlers(deps: {
     );
   }
 
+  /**
+   * Seconde lecture d'un contenu que clamd dit sain (D-122) : la raison pour laquelle il ne l'est pas, ou null. Le flux
+   * est vérifié comme le premier. Une panne n'est pas un verdict : l'événement est repris.
+   */
+  async function secondRead(
+    key: string,
+    blob: { blobId: string; size: number; sha256: Buffer },
+    head: Uint8Array,
+    signal: AbortSignal,
+  ): Promise<ScanReason | null> {
+    /** Les flux lus en entier, donc comparés à l'empreinte. */
+    const whole: ReturnType<typeof verified>[] = [];
+    try {
+      return await readAgain(
+        {
+          head,
+          size: blob.size,
+          open: async (range) => {
+            const all = range.start === 0 && range.end === blob.size - 1;
+            const { body } = await storage.get(key, all ? undefined : range);
+            const checked = all ? verified(body, blob) : null;
+            if (checked !== null) whole.push(checked);
+            return (checked?.stream ?? body).pipeThrough(new TransformStream(), { signal });
+          },
+        },
+        { maxEntryBytes: CLAMD_MAX_FILE_BYTES, maxTotalBytes: CLAMD_MAX_SCAN_BYTES },
+      );
+    } catch {
+      if (whole.some((checked) => checked.mismatch())) {
+        integrityAlert(blob.blobId);
+        throw new ScanFailedError('integrity');
+      }
+      throw new ScanFailedError('second-read');
+    }
+  }
+
   async function scanBlob(event: { tenantId: string; payload: unknown }): Promise<void> {
     const { blobId, seq } = blobScanSchema.parse(event.payload);
     const tenant = parseTenantId(event.tenantId);
@@ -189,6 +231,7 @@ export function createDriveScanHandlers(deps: {
     if (Number(row.scan_seq) !== seq) return;
     if (row.scanned_seq !== null && Number(row.scanned_seq) >= seq) return;
     const size = Number(row.size_bytes);
+    const leaseEnd = Date.now() + SCAN_LEASE_SECONDS * 1000;
 
     let verdict: Verdict;
     let engine: string;
@@ -231,7 +274,17 @@ export function createDriveScanHandlers(deps: {
       // Après le verdict : si clamd est devenu injoignable, l'événement est repris.
       engine = await scanner.version();
       locked = checked.locked();
-      if (verdict.status === 'clean') media = sniffMedia(checked.head());
+      if (verdict.status === 'clean') {
+        const left = Math.max(1, leaseEnd - VERDICT_MARGIN_MS - Date.now());
+        const reason = await secondRead(
+          blobKey(tenant, blobId),
+          { blobId, size, sha256: row.sha256 },
+          checked.head(),
+          AbortSignal.timeout(left),
+        );
+        if (reason === null) media = sniffMedia(checked.head());
+        else verdict = { status: 'unscannable', reason, signature: null };
+      }
     }
 
     const written = await writeVerdict(tenant, blobId, seq, verdict, engine, media, locked);

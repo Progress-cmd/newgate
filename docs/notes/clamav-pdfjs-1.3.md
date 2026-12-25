@@ -11,7 +11,7 @@ Versions : ClamAV 1.4.7 (LTS, support jusqu'au 2027-08-15 d'après endoflife.dat
 | Fait | Effet |
 |---|---|
 | F3 | **Un rechargement raté avec `ConcurrentDatabaseReload no` laisse `clamd` vivant mais sans moteur** : `PING` répond `PONG`, `INSTREAM` répond `ERROR`, et rien ne le répare sauf un redémarrage. La santé se fait par une analyse d'EICAR, jamais par `PING`, et un redémarrage doit être fait par l'unité de santé (Docker ne redémarre pas un conteneur `unhealthy`). D-88 précisée. |
-| F4 | Deux limites de `AlertExceedsMax` : un membre de ZIP plus gros que `MaxFileSize` est ignoré sans alerte ; un ZIP « zip64 en flux » n'est pas analysé du tout. Risque résiduel pour le modèle de menace (AV16). |
+| F4 | Deux limites de `AlertExceedsMax` : un membre de ZIP plus gros que `MaxFileSize` est ignoré sans alerte ; un membre dont la taille est renvoyée à l'extension zip64 n'est pas analysé du tout. Compensé par la seconde lecture de NewGate (D-122, AV16). |
 | F11 | **64 Kio ne suffisent pas pour lire les dimensions d'un JPEG** : 3 photos de téléphone sur 32 ont leur SOF au-delà (jusqu'à 522 761 octets). D-89 corrigée : lecture par segments, bornée à 1 Mio. |
 | F12 | L'origine opaque tient sur les trois moteurs, **mesurée mais pas construite**. Conditions : CORS sur `/v/` et `/d`, requête préalable sans ticket, CSP à origines explicites (WebKit refuse `'self'` en origine opaque), directive CSP `sandbox` sur toute réponse de `/v/` (sinon une navigation directe garde l'origine réelle), `e.origin === 'null'` plus contrôle de `e.source`. D-94 précisée ; C1 reste ouverte jusqu'aux tâches 15 et 17. |
 | F8 | `useWasm: false` suffit (0 violation de CSP) mais coûte jusqu'à ×7 sur une page de JPEG 2000. D-95 confirmée avec cette réserve. |
@@ -94,9 +94,20 @@ Autres noms de limites : `Heuristics.Limits.Exceeded.Email*` (EmailHeaderBytes, 
 **Limites constatées (elles contredisent la prémisse « tout dépassement alerte »)** :
 
 1. Un membre de ZIP plus gros que `MaxFileSize` est **ignoré sans alerte** (le périmètre est tout contenu à signature ZIP, donc aussi les fichiers OOXML et ODF que Collabora ouvre) : un marqueur placé après 120 Mio de zéros dans un ZIP, avec `MaxFileSize 50M`, donne `OK` ; un ZIP à un membre de 1,1 Gio avec la limite de 1 Gio donne `OK` (mesuré une seconde fois après coup : 114 s, `stream: OK`).
-2. Un ZIP « zip64 en flux » (extra zip64 dans l'en-tête local plus descripteur de données de 64 bits, ce que produit `ZipFile.open(..., force_zip64=True)` de Python) **n'est pas analysé** : un marqueur dedans donne `OK`. `zip -fz` et `7z` produisent du zip64 détecté. Reproduction : `tools/compat/antivirus/zip64-stream.py`.
+2. Un membre dont l'en-tête local renvoie sa taille à l'extension zip64 (`0xFFFFFFFF`), sans descripteur, **n'est pas analysé** : un marqueur dedans donne `OK`. C'est ce qu'écrivent `commande | zip archive.zip -`, `zip -fz` et `ZipFile.open(..., force_zip64=True)` de Python vers un fichier. Reproduction : `tools/compat/antivirus/zip64-stream.py`.
 
-Ce sont des contournements possibles pour qui sait construire le fichier. Ils ne touchent pas que les archives : docx, xlsx, pptx, docm, odt sont des ZIP, ouverts par Collabora, et `AlertOLE2Macros no` laisse passer leurs macros. Ils sont portés par le risque résiduel R12 de `docs/securite/antivirus-visionneuse.md` (propriétaire `securite`, échéance : avant le partage 1.8, signalement en amont à ClamAV) ; la règle « un contenu à signature ZIP n'est jamais partageable sur la seule foi de `clean` » est une question ouverte du cadrage de la 1.8 (`docs/plans/phase-1.md`).
+   Corrigé le 2026-12-25 : cette note parlait de « zip64 en flux », avec un descripteur de 64 bits. Ce cas-là, lui, est lu. `zip -fz` semblait détecté parce que son contenu d'essai, trop court, n'était pas compressé.
+3. Mesuré le 2026-12-25 (clamd 1.4.7, `MaxFileSize 1M`), aussi `OK` sans lecture : tailles mensongères ; méthodes LZMA (14), AES (99) et inconnues ; méthode locale différente de la table ; taille compressée locale nulle ; deux flux deflate à la suite dans un membre ; table ou fin de table absente ; indicateurs inhabituels dans l'en-tête ; fin de table renvoyant à une extension zip64 absente ; archive suivie d'une autre. Tous passent aussi à l'intérieur d'un autre ZIP.
+
+4. Mesuré le même jour, aussi `OK` sans lecture : tailles ou positions renvoyées à l'extension zip64 dans la table seulement ; archive placée dans le commentaire d'une autre ; fin zip64 mensongère ; taille de table fausse. **Archive accrochée derrière un autre contenu** : lue derrière un programme Windows, un document OLE, un PDF, une image ou du texte, mais jamais ses entrées dont les tailles viennent après les données ; et pas lue du tout derrière un gzip, un tar ou un MP3 (d'un tar, `clamd` lit bien les membres).
+
+**Parade (D-122)** : `modules/drive/src/infra/zip-check.ts` relit le ZIP en entier et n'admet que ce qui concorde partout : en-têtes, données, table, fin, sans aucune valeur zip64 dans la table ni la fin. Une archive accrochée à la fin d'un programme, d'un document OLE ou d'un PDF est relue de même, sans tailles tardives ; derrière tout autre contenu, elle est refusée.
+
+Essai aléatoire jetable (en-têtes, table et fin abîmés, blocs zip64 ajoutés, archives dans un commentaire, contenu devant et derrière) : 112 669 archives, 45 025 sautées par ClamAV. NewGate en admet 31, qu'aucun de `unzip`, 7-Zip et Python n'ouvre : elles sont cassées et accrochées derrière un autre contenu. C'est un sondage, pas une preuve : la première version de l'essai, moins large, n'avait rien vu là où une relecture indépendante a trouvé huit contournements.
+
+Faux refus à connaître, que le déposant peut libérer pour lui : les ZIP du point 2 et tout ZIP à fin zip64 (plus de 4 Gio ou de 65 535 entrées) ; un APK signé (bloc placé avant la table) ; une archive tronquée ; un `.tar` non compressé qui finit par un ZIP ou un document Office ; une application Python `.pyz`, un ZIP qui contient un installateur portant lui-même un ZIP.
+
+Ce qui reste (autres archives, macros) est porté par le risque résiduel R12 de `docs/securite/antivirus-visionneuse.md`. À faire : signaler ces cas en amont à ClamAV.
 
 ## F5. `INSTREAM`
 

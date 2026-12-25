@@ -20,6 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createClamdScanner, type ClamdResult, type Scanner } from '../src/infra/clamav/clamd.ts';
 import { BLOB_RESCAN, BLOB_STORED, blobKey, type BlobStorage } from '../src/index.ts';
 import { createDriveScanHandlers } from '../src/jobs/scan-blob.ts';
+import { blindSpots, craftZip } from './crafted-zip.ts';
 import { BUCKET, type DriveFixture, startDriveFixture, uploadFile } from './support.ts';
 
 let f: DriveFixture;
@@ -51,6 +52,7 @@ interface BlobState {
   media_type: string | null;
   media_pixels: string | null;
   locked: boolean | null;
+  read_through: boolean;
   released_at: Date | null;
   released_by: string | null;
   scan_seq: string;
@@ -61,7 +63,7 @@ interface BlobState {
 const stateOf = async (t: string, blobId: string): Promise<BlobState> => {
   const [row] = await q<BlobState>(
     `select blob_id::text, scan_status, scan_reason, scan_signature, scan_engine, media_type,
-            media_pixels::text, locked, released_at, released_by::text, scan_seq::text, scanned_seq::text, scanned_at
+            media_pixels::text, locked, read_through, released_at, released_by::text, scan_seq::text, scanned_seq::text, scanned_at
        from drive.blobs where tenant_id = $1 and blob_id = $2`,
     [t, blobId],
   );
@@ -307,6 +309,90 @@ describe('verdicts avec le vrai clamd', () => {
       scan_signature: 'Heuristics.Encrypted.Zip',
       media_type: null,
     });
+  });
+
+  it('ce que clamd saute sans le dire n’est jamais sain (D-122)', async () => {
+    // Les membres plus gros que MaxFileSize (1 Gio) sont éprouvés sans clamd, dans zip-check.test.ts.
+    // Assez de texte autour pour que la compression cache le témoin.
+    const witness = Buffer.concat([Buffer.alloc(300, 'newgate '), MARKER_BYTES()]);
+    const spots = Object.entries(blindSpots(witness, 1024)).filter(
+      ([name]) => !name.includes('trop gros'),
+    );
+    expect(spots.length).toBeGreaterThan(8);
+    const scanner = spy(liveScanner());
+    for (const [name, bytes] of spots) {
+      const d = await deposit(bytes, 'archive.docx');
+      await handlerOf({ scanner }).run(d.t, d.blobId, 1);
+      expect(scanner.results.at(-1), name).toEqual({ kind: 'ok' });
+      expect(await stateOf(d.t, d.blobId), name).toMatchObject({
+        scan_status: 'unscannable',
+        scan_reason: 'limits',
+        scan_signature: null,
+        read_through: false,
+      });
+    }
+  });
+
+  it('un ZIP ou un autre contenu relu jusqu’au bout est sain, et le dit', async () => {
+    const zip = craftZip([{ content: Buffer.from('bonjour') }]);
+    for (const bytes of [zip, randomBytes(200_000), Buffer.from('texte')]) {
+      const d = await deposit(bytes);
+      await handlerOf().run(d.t, d.blobId, 1);
+      expect(await stateOf(d.t, d.blobId)).toMatchObject({
+        scan_status: 'clean',
+        read_through: true,
+      });
+    }
+  });
+
+  it('relit une archive accrochée à la fin d’un autre contenu, par parties', async () => {
+    const zip = craftZip([{ content: Buffer.from('bonjour') }]);
+    const d = await deposit(Buffer.concat([Buffer.from('MZ'), randomBytes(300_000), zip]));
+    await handlerOf().run(d.t, d.blobId, 1);
+    expect(await stateOf(d.t, d.blobId)).toMatchObject({
+      scan_status: 'clean',
+      read_through: true,
+    });
+  });
+
+  it('un worker qui ne connaît pas la seconde lecture peut encore écrire son verdict', async () => {
+    const d = await deposit(craftZip([{ content: Buffer.from('bonjour') }]));
+    await handlerOf().run(d.t, d.blobId, 1);
+    expect((await stateOf(d.t, d.blobId)).read_through).toBe(true);
+    await scanDb.withTenant(d.t, (tx) =>
+      tx.execute(sql`update drive.blobs set scan_status = 'infected', scan_signature = 'Essai'
+                      where blob_id = ${d.blobId}::uuid`),
+    );
+    expect(await stateOf(d.t, d.blobId)).toMatchObject({
+      scan_status: 'infected',
+      read_through: false,
+    });
+  });
+
+  it('une panne pendant la seconde lecture n’est pas un verdict', async () => {
+    const d = await deposit(craftZip([{ content: Buffer.from('bonjour') }]));
+    let reads = 0;
+    const storage: BlobStorage = {
+      put: (...a) => f.storage.put(...a),
+      delete: (...a) => f.storage.delete(...a),
+      abortUploads: (...a) => f.storage.abortUploads(...a),
+      async get(...a) {
+        const got = await f.storage.get(...a);
+        reads += 1;
+        if (reads === 1) return got;
+        await got.body.cancel();
+        return {
+          ...got,
+          body: new ReadableStream<Uint8Array>({
+            pull(controller) {
+              controller.error(new Error('coupé'));
+            },
+          }),
+        };
+      },
+    };
+    await expect(handlerOf({ storage }).run(d.t, d.blobId, 1)).rejects.toThrow('second-read');
+    expect((await stateOf(d.t, d.blobId)).scan_status).toBe('pending');
   });
 
   it('au-delà de maxBytes : unscannable/too_large, sans connexion à clamd', async () => {

@@ -1,5 +1,5 @@
-# Spike tâche 2 (fait 4) : ZIP « zip64 en flux » (extension zip64 dans l'en-tête local, tailles 64 bits dans le descripteur
-# de données), tel que l'écrit zipfile de Python avec force_zip64. clamd 1.4.7 répond OK sans en lire le contenu.
+# Spike tâche 2 (fait 4) : ZIP dont l’en-tête local renvoie les tailles à l’extension zip64, sans descripteur,
+# tel que l’écrit zipfile de Python avec force_zip64. clamd 1.4.7 répond OK sans en lire le contenu.
 # Le témoin est la signature maison NewGate.Test.Marker (voir docs/notes/clamav-pdfjs-1.3.md). usage : python3 -I zip64-stream.py <dossier>
 import os, sys, zipfile
 

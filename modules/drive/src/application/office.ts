@@ -104,7 +104,14 @@ export interface OfficeApi {
     tenantId: TenantId,
     actor: DriveActor,
     nodeId: string,
-  ): Promise<{ action: string; accessToken: string; expiresAt: string; lockedUntil?: string }>;
+  ): Promise<{
+    action: string;
+    accessToken: string;
+    expiresAt: string;
+    lockedUntil?: string;
+    /** Le dernier enregistrement sous le verrou vivant a été refusé (O6). */
+    refusedSave?: true;
+  }>;
   /**
    * Revérifie jeton, compte actif, fichier vivant et droit. null : 404, sans distinction. Un jeton
    * d'écriture dont le droit a été réduit à la lecture est refusé.
@@ -138,6 +145,13 @@ export interface OfficeApi {
     size: number,
     signal?: AbortSignal,
   ): Promise<SaveResult>;
+  /**
+   * Note sur le verrou que `core` a refusé un enregistrement, pour qui ouvrira le document (O6). `order` : numéro pris à
+   * son arrivée ; un contenu écrit depuis rend ce refus sans objet.
+   */
+  noteRefusal(s: OfficeSession, lockId: string, order: string): Promise<void>;
+  /** Numéro d'ordre d'un enregistrement qui arrive, pour `noteRefusal`. */
+  startSave(s: OfficeSession): Promise<string>;
 }
 
 export interface OfficeRevocation {
@@ -364,17 +378,20 @@ export function createOfficeModule(
           'edit',
         );
         await editing.deleteExpired(tx);
+        const canWrite = await may(id, a, 'editor', c);
         const expiresAt = await editing.insertToken(tx, id, {
           hash: sha256(accessToken),
           userId: a.userId,
           nodeId: node.nodeId,
-          canWrite: await may(id, a, 'editor', c),
+          canWrite,
           ttlSeconds: EDIT_TOKEN_TTL_SECONDS,
         });
         return {
           nodeId: node.nodeId,
           expiresAt,
           lockedUntil: await editing.liveLockEnd(tx, node.nodeId),
+          // Qui ne peut que lire n'a rien à enregistrer.
+          refused: canWrite && ((await editing.liveLock(tx, node.nodeId))?.refused ?? false),
         };
       });
       const source = encodeURIComponent(`${wopiUrl}/wopi/files/${opened.nodeId}`);
@@ -383,6 +400,7 @@ export function createOfficeModule(
         accessToken,
         expiresAt: opened.expiresAt.toISOString(),
         ...(opened.lockedUntil === null ? {} : { lockedUntil: opened.lockedUntil.toISOString() }),
+        ...(opened.refused ? { refusedSave: true as const } : {}),
       };
     },
 
@@ -448,7 +466,9 @@ export function createOfficeModule(
         if (!free && held?.lockId !== (oldLockId ?? lockId)) return conflict(held);
         // Un verrou expiré puis repris, même sous le même identifiant, repart non archivé.
         const archived = held?.lockId === lockId && held.archived;
-        await editing.putLock(tx, s.tenantId, s.nodeId, { lockId, archived }, LOCK_TTL_SECONDS);
+        // Le texte refusé, lui, est toujours dans l'éditeur.
+        const lock = { lockId, archived, refused: held?.refused ?? false };
+        await editing.putLock(tx, s.tenantId, s.nodeId, lock, LOCK_TTL_SECONDS);
         return { ok: true };
       });
     },
@@ -474,6 +494,17 @@ export function createOfficeModule(
         await fileOf(tx, s, 'viewer');
         return (await editing.liveLock(tx, s.nodeId))?.lockId ?? '';
       });
+    },
+
+    async startSave(s) {
+      return db.withTenant(parseTenantId(s.tenantId), (tx) => versions.nextSaveSeq(tx));
+    },
+
+    async noteRefusal(s, lockId, order) {
+      if (!s.canWrite) return;
+      await db.withTenant(parseTenantId(s.tenantId), (tx) =>
+        editing.markLockRefused(tx, s.nodeId, lockId, order),
+      );
     },
 
     async save(rawSession, lockId, body, size, signal) {
@@ -584,7 +615,7 @@ export function createOfficeModule(
           );
           await discardLater(tx, orphanBlobIds);
           await editing.recordWrite(tx, hashOf(s), { blobId, archived: archive });
-          if (held !== null) await editing.markLockArchived(tx, node.nodeId);
+          if (held !== null) await editing.markLockSaved(tx, node.nodeId);
           return { ok: true as const, blobId, at: at.toISOString() };
         });
         if (!result.ok) await abandon(id, uploadId, blobId);

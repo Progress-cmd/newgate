@@ -4,6 +4,19 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-25 — Session 36 : seconde lecture des ZIP et O6
+
+**Fait**
+- PR A du partage (D-122) : un ZIP, un Word, un Excel ou un PowerPoint n'est « sain » que si NewGate l'a relu en entier, archives imbriquées comprises (`zip-check.ts`). Sinon il est « non analysable ». Les fichiers déjà déposés sont relus une fois, par la commande de rattrapage de `deploy.sh`.
+- O6 : un enregistrement refusé se dit à chaque ouverture du document, jusqu'à ce qu'un enregistrement réussisse.
+
+**Appris**
+- ClamAV saute bien plus de cas que les deux connus, et la note sur le « zip64 en flux » était fausse. Un essai aléatoire contre le vrai clamd a trouvé deux trous que la liste de cas ne montrait pas. La relecture indépendante en a trouvé huit autres, et une panne de stockage prise pour un verdict ; l'essai, élargi aux champs qu'il ne touchait pas, en a montré encore deux familles (archive derrière un gzip, un tar ou un MP3 ; tailles tardives derrière un autre contenu). Tout est corrigé. Un essai aléatoire ne vaut que par ce qu'il fait varier.
+
+**Reste**
+- Partage : PR B (API et droits), puis la maquette de l'écran à valider avant la PR C.
+- Des mails de BlaBlaCar transférés par Gmail arrivent dans les indésirables : cause à lire dans l'en-tête `X-Spam-Result`.
+
 ## 2026-12-25 — Session 35 : limite de place des boîtes
 
 **Fait**

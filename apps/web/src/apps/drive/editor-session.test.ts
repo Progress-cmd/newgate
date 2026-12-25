@@ -49,6 +49,8 @@ interface Setup {
   /** Temps restant avant l'échéance du jeton. */
   expiresIn?: number;
   fileId?: string;
+  /** Le dernier enregistrement du document a été refusé, chez quelqu'un d'autre peut-être. */
+  refusedSave?: boolean;
   /** Le serveur de l'appli répond-il ? */
   reachable?: () => Promise<boolean>;
 }
@@ -70,6 +72,7 @@ function open(setup: Setup = {}) {
     editorOrigin: EDITOR,
     accessTokenTtl: Date.now() + (setup.expiresIn ?? 8 * HOUR),
     labels: { exit: 'Barre NewGate', refused: 'Refusé, voir le bandeau' },
+    refusedSave: setup.refusedSave ?? false,
     frame: () => frame,
     renewToken,
     reachable: setup.reachable ?? (() => Promise.resolve(true)),
@@ -438,6 +441,18 @@ describe('another tab on the same document', () => {
     expect(tab.session.getState()).toMatchObject({ saving: false, retryFailed: true });
     tab.stored(9);
     expect(tab.session.getState()).toMatchObject({ alert: null, retryFailed: false });
+  });
+
+  it('tries again on opening when core says the last save was refused (O6)', () => {
+    const tab = open({ refusedSave: true });
+    tab.load();
+    expect(tab.session.getState()).toMatchObject({ unsaved: true, interrupted: false });
+    vi.advanceTimersByTime(CONFIRM_MS);
+    expect(tab.session.getState()).toMatchObject({ unsaved: true, alert: 'unsaved' });
+    const other = open({ refusedSave: true });
+    other.load();
+    other.stored(9);
+    expect(other.session.getState()).toMatchObject({ unsaved: false, alert: null });
   });
 
   it('tells a tab opened after a refusal that the text it shows is not stored', () => {

@@ -535,6 +535,7 @@ function Editor({
       fileId,
       editorOrigin,
       accessTokenTtl: access.accessTokenTtl,
+      refusedSave: access.refusedSave ?? false,
       labels: {
         exit: exitLabel,
         refused: t('drive.office.refused', { product: t('product.name') }),
