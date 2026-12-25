@@ -837,6 +837,8 @@ describe('WOPI operations', () => {
     await tenancy.setEntitlementOverrides(parseTenantId(small), { storageGb: 0 });
     await wopi(file, operation('LOCK', 'L'));
     expect((await wopi(file, put('L', docx()))).statusCode).toBe(413);
+    await tenancy.setEntitlementOverrides(parseTenantId(small), { uploadGbPerDay: 0 });
+    expect((await wopi(file, put('L', docx()))).statusCode).toBe(413);
     const call = put('L', docx());
     const huge = { 'content-length': String(MAX_EDITABLE_BYTES + 1) };
     const res = await wopi(file, { ...call, headers: { ...call.headers, ...huge } });

@@ -64,7 +64,7 @@ Le quota de stockage se compte par organisation. Quatre voies y échappent.
 |---|---|
 | A (faite) | `account.sh`, `account-disable`, `account-enable`, coupure du mail par `core`, essais |
 | B (faite) | Rattrapage et sa minuterie, « Tout révoquer » au changement de mot de passe |
-| C | Volume par jour et nombre d'éléments |
+| C (faite) | Volume par jour (`uploadGbPerDay`) et nombre d'éléments (`maxNodes`) |
 | D | Place prise par le mail (mesure et affichage), limite sur `dav` |
 
 ## Questions posées (oui aux quatre)

@@ -12,6 +12,10 @@ export interface Entitlements {
   storageGb: number;
   /** Taille maximale d'un fichier téléversé, en Mio (D-47). */
   maxFileSizeMb: number;
+  /** Volume envoyé par personne et par 24 h, en Gio, extractions et enregistrements Office compris (D-119). */
+  uploadGbPerDay: number;
+  /** Dossiers et fichiers de l'organisation, corbeille comprise (D-119). */
+  maxNodes: number;
   maxMembers: number;
   /** Destinataires par jour et par utilisateur (D-78) ; 0 interdit l'envoi. */
   mailSendPerDay: number;
@@ -35,6 +39,8 @@ export const PLANS: Readonly<Record<PlanId, Readonly<Entitlements>>> = {
   free: {
     storageGb: 5,
     maxFileSizeMb: 250,
+    uploadGbPerDay: 10,
+    maxNodes: 20_000,
     maxMembers: 1,
     mailSendPerDay: 50,
     mailMaxMessageMb: 10,
@@ -49,6 +55,8 @@ export const PLANS: Readonly<Record<PlanId, Readonly<Entitlements>>> = {
   pro: {
     storageGb: 100,
     maxFileSizeMb: 10240,
+    uploadGbPerDay: 200,
+    maxNodes: 500_000,
     maxMembers: 50,
     mailSendPerDay: 1000,
     mailMaxMessageMb: 25,
@@ -63,6 +71,8 @@ export const PLANS: Readonly<Record<PlanId, Readonly<Entitlements>>> = {
   business: {
     storageGb: 1000,
     maxFileSizeMb: 20480,
+    uploadGbPerDay: 500,
+    maxNodes: 5_000_000,
     maxMembers: 1000,
     mailSendPerDay: 5000,
     mailMaxMessageMb: MAIL_MAX_MESSAGE_MB,

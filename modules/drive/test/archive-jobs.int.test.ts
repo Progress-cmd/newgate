@@ -16,6 +16,7 @@ import {
   NotProtectableError,
   ScanBlockedError,
   TooManyJobsError,
+  TooManyNodesError,
 } from '../src/index.ts';
 import { BlobNotFoundError } from '../src/infra/s3/blob-storage.ts';
 import { compressZip } from '../src/infra/zip-writer.ts';
@@ -257,6 +258,31 @@ describe('extract', () => {
     expect(put).not.toHaveBeenCalled();
     put.mockRestore();
     expect((await usage(t)).reservedBytes).toBe(0);
+  });
+
+  it('refuses before writing past the daily volume or the number of items (D-119)', async () => {
+    const files = { a: 'x'.repeat(2 * MIB), 'b/c': 'y' };
+    for (const [entitlements, error] of [
+      [{ uploadGbPerDay: 1 / 1024 }, 'daily-upload-limit'],
+      // L'archive, le dossier créé, `a`, `b` et `c`.
+      [{ maxNodes: 4 }, 'too-many-items'],
+    ] as const) {
+      const { t, actor, root } = await f.tenant(entitlements);
+      const zip = await uploadClean(f, t, actor, root, 'a.zip', await zipOf(files));
+      const put = vi.spyOn(f.storage, 'put');
+      const { jobId } = await f.drive.startExtraction(t, actor, zip.nodeId, {});
+      expect(await finished(t, actor, jobId)).toMatchObject({ error });
+      expect(put).not.toHaveBeenCalled();
+      put.mockRestore();
+      expect((await usage(t)).reservedBytes).toBe(0);
+    }
+    const { t, actor, root } = await f.tenant({ maxNodes: 5 });
+    const zip = await uploadClean(f, t, actor, root, 'a.zip', await zipOf(files));
+    const { jobId } = await f.drive.startExtraction(t, actor, zip.nodeId, {});
+    expect(await finished(t, actor, jobId)).toMatchObject({ state: 'done' });
+    await expect(f.drive.createFolder(t, actor, root, 'z')).rejects.toBeInstanceOf(
+      TooManyNodesError,
+    );
   });
 
   it('leaves nothing behind when it is cancelled half way', async () => {

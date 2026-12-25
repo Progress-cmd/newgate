@@ -18,7 +18,6 @@ import {
   NotEditableError,
   ContentGoneError,
   NotFoundError,
-  QuotaExceededError,
   RevocationIncompleteError,
   StaleSessionError,
 } from '../domain/errors.ts';
@@ -220,7 +219,7 @@ export function createOfficeModule(
   const { db, identity, storage, discovery, formats = EDITABLE_FORMATS } = deps;
   const editorUrl = deps.editorUrl.replace(/\/+$/, '');
   const wopiUrl = deps.wopiUrl.replace(/\/+$/, '');
-  const { limits, abandon, may, authorize, mutate } = createDriveAccess(deps);
+  const { limits, claimSpace, abandon, may, authorize, mutate } = createDriveAccess(deps);
   const files = createDriveFiles(deps, 'template');
 
   type Tx = Parameters<typeof authorize>[0];
@@ -481,7 +480,7 @@ export function createOfficeModule(
       signal?.throwIfAborted();
       const id = parseTenantId(rawSession.tenantId);
       const s = { ...rawSession, tenantId: id };
-      const { limit, maxFile } = await limits(id);
+      const bounds = await limits(id);
 
       // 1. Verrou, jeton et quota ; réserve et numéro d'ordre, sous le verrou de l'arbre.
       const started = await mutate(id, [s.nodeId], async (tx) => {
@@ -507,10 +506,9 @@ export function createOfficeModule(
         if (!Number.isSafeInteger(size) || size < (zip ? 1 : 0) || size > MAX_EDITABLE_BYTES) {
           throw new NotEditableError();
         }
-        if (size > maxFile) throw new FileTooLargeError(maxFile);
+        if (size > bounds.maxFile) throw new FileTooLargeError(bounds.maxFile);
         await discardLater(tx, await uploads.releaseExpired(tx));
-        await uploads.ensureUsage(tx, id);
-        if (!(await uploads.reserve(tx, size, limit))) throw new QuotaExceededError();
+        await claimSpace(tx, id, s.userId, { bytes: size, nodes: 0 }, bounds);
         const uploadId = newId();
         const blobId = newId();
         await uploads.insertEditUpload(tx, id, {

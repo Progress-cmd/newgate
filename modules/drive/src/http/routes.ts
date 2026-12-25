@@ -152,6 +152,8 @@ const archiveJob = z.object({
       'archive-too-large',
       'file-too-large',
       'quota-exceeded',
+      'daily-upload-limit',
+      'too-many-items',
       'depth-limit',
       'nothing-left',
       'scan-pending',

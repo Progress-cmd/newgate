@@ -64,6 +64,22 @@ export class QuotaExceededError extends Error {
   }
 }
 
+/** Cette personne a envoyé son volume des dernières 24 heures (D-119). */
+export class DailyVolumeError extends Error {
+  constructor() {
+    super('Volume envoyé en 24 heures atteint');
+    this.name = 'DailyVolumeError';
+  }
+}
+
+/** Le tenant a autant de dossiers et de fichiers que son offre le permet (D-119). */
+export class TooManyNodesError extends Error {
+  constructor() {
+    super("Nombre maximal d'éléments atteint");
+    this.name = 'TooManyNodesError';
+  }
+}
+
 /** Le contenu reçu n'a pas la taille annoncée à l'ouverture de la session (D-42). */
 export class UploadSizeMismatchError extends Error {
   constructor() {
