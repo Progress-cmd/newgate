@@ -236,13 +236,13 @@ export function nextPollDelay(elapsedMs: number): number | null {
 
 /**
  * Relève périodiquement tant que `active` : la mention reste après l'arrêt, un rechargement relance. Un seul
- * minuteur à la fois, aucun si rien n'est en attente.
+ * minuteur à la fois, aucun si rien n'est en attente. Onglet masqué : rien n'est demandé, puis tout l'est au retour.
  */
 export function useScanPolling(active: boolean, poll: () => void): void {
   const run = useEffectEvent(poll);
   useEffect(() => {
     if (!active) return;
-    const start = Date.now();
+    let start = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const schedule = () => {
       const delay = nextPollDelay(Date.now() - start);
@@ -252,9 +252,18 @@ export function useScanPolling(active: boolean, poll: () => void): void {
         schedule();
       }, delay);
     };
-    schedule();
+    const onVisibility = () => {
+      clearTimeout(timer);
+      if (document.visibilityState === 'hidden') return;
+      start = Date.now();
+      run();
+      schedule();
+    };
+    if (document.visibilityState !== 'hidden') schedule();
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [active]);
 }

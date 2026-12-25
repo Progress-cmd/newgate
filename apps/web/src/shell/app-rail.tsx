@@ -23,7 +23,7 @@ export function AppRail() {
       aria-label={t('launcher.label')}
       className="z-30 border-border bg-surface max-sm:not-low:fixed max-sm:not-low:inset-x-0 max-sm:not-low:bottom-0 max-sm:not-low:border-t sm:not-low:sticky sm:not-low:top-14 sm:not-low:h-[calc(100dvh-3.5rem)] sm:w-20 sm:shrink-0 sm:overflow-y-auto"
     >
-      <ul className="flex gap-1 px-2 py-1 sm:flex-col">
+      <ul className="flex gap-1 px-2 py-1 max-sm:gap-[4px] max-sm:px-[8px] sm:flex-col">
         {APPS.filter(({ id }) => id !== 'mail' || config.webmail).map(({ id, to, icon }) => (
           <li key={id} className="min-w-0 flex-1 sm:flex-none">
             <Link
@@ -33,7 +33,10 @@ export function AppRail() {
               className="flex h-14 flex-col items-center justify-center gap-0.5 rounded-md text-sm text-muted hover:bg-bg aria-[current]:bg-tint aria-[current]:font-semibold aria-[current]:text-accent"
             >
               <Icon name={icon} size={22} />
-              <span className="max-w-full truncate">{t(`launcher.${id}`)}</span>
+              {/* Quatre noms côte à côte : en très grand texte, ils cessent de grandir avant d’être coupés, et les marges aussi. */}
+              <span className="max-w-full truncate max-sm:text-[min(var(--text-sm),4.5vw)]">
+                {t(`launcher.${id}`)}
+              </span>
             </Link>
           </li>
         ))}

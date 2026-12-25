@@ -160,6 +160,35 @@ describe('useScanPolling', () => {
     vi.useRealTimers();
   });
 
+  it('asks nothing while the tab is hidden, and at once when it comes back', () => {
+    vi.useFakeTimers();
+    const state = vi.spyOn(document, 'visibilityState', 'get');
+    const show = (value: DocumentVisibilityState) => {
+      state.mockReturnValue(value);
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    };
+    const poll = vi.fn();
+    const { rerender } = render(<Poller active poll={poll} />);
+    show('hidden');
+    act(() => {
+      vi.advanceTimersByTime(2 * POLL_STOP_MS);
+    });
+    expect(poll).not.toHaveBeenCalled();
+    show('visible');
+    expect(poll).toHaveBeenCalledTimes(1);
+    act(() => {
+      vi.advanceTimersByTime(3_000);
+    });
+    expect(poll).toHaveBeenCalledTimes(2);
+    rerender(<Poller active={false} poll={poll} />);
+    show('hidden');
+    show('visible');
+    expect(poll).toHaveBeenCalledTimes(2);
+    state.mockRestore();
+  });
+
   it('polls every 3 s while active, spreads out, and stops after 10 minutes', () => {
     vi.useFakeTimers();
     const poll = vi.fn();

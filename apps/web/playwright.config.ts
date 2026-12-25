@@ -11,7 +11,9 @@ const ROOT = '../..';
 // n'est constaté qu'en émulation : rien n'est vérifié sur un vrai Chrome Android. Un seul drapeau : un
 // `--disable-features` remplacerait la liste que Playwright passe déjà.
 // `office*` reste à sa propre configuration : un `testIgnore` de projet remplace celui du haut.
-const MOBILE_IGNORE = ['viewer.e2e.ts', 'office*.e2e.ts'];
+// `large-text` : réglage propre à Chromium, qui empêche WebKit de démarrer ; un seul essai, dans `chromium`.
+const LARGE_TEXT = 'large-text.e2e.ts';
+const MOBILE_IGNORE = ['viewer.e2e.ts', 'office*.e2e.ts', LARGE_TEXT];
 
 const PHONE_VIEWER = {
   testMatch: 'viewer.e2e.ts',
@@ -89,7 +91,15 @@ export default defineConfig({
           launchOptions: PHONE_VIEWER.launchOptions,
         },
       },
-      ...(process.env.CI ? [{ name: 'mobile-safari', use: { ...devices['iPhone 15'] } }] : []),
+      ...(process.env.CI
+        ? [
+            {
+              name: 'mobile-safari',
+              use: { ...devices['iPhone 15'] },
+              testIgnore: ['office*.e2e.ts', LARGE_TEXT],
+            },
+          ]
+        : []),
     ],
     E2E_PARTS,
     process.env.E2E_PART,

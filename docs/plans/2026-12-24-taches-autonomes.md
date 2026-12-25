@@ -33,7 +33,7 @@ Demandé par Francis le 2026-12-24 : une longue liste, pour avancer sans l'atten
 - [x] 2.5 Office : après une découverte en échec, nouvel essai au bout de 5 s et non 60 ; places de transfert propres à l'éditeur ; un test garde égales les deux listes de formats
 - [x] 2.6 Essais instables : `editor-page.test.tsx` passe avec 20 % d'un processeur (délais allongés depuis) ; le blocage unique de `module-mail:test` n'est pas expliqué, mais il échouerait maintenant en 12 minutes en disant où
 - [x] 2.7 Essais manquants : la cellule ouverte et le vidage après restauration étaient déjà couverts ; ajoutés : fichier infecté puis libéré (par l'API), libération refusée à qui n'a pas déposé, `verify-storage` sans bucket
-- [ ] 2.8 Purge de la boîte `noreply@`, que personne ne lit : **décision** courte (que garder, combien de temps)
+- [x] 2.8 Purge de la boîte `noreply@`, que personne ne lit : **décision** courte (que garder, combien de temps). Écrit : [propositions](../produit/propositions-2026-12-25.md), section 1 ; **attend Francis**
 - [x] 2.9 Dépendances : versions et alertes de sécurité, une PR par famille : **seul** si rien ne change à l'usage. Aucune alerte ; correctifs montés (versions d'au moins 7 jours) ; mineures montées le 2026-12-25. TypeScript 7 attend que typescript-eslint l'accepte (D-29)
 - [ ] 2.10 Durée de la CI : les parcours fixent la durée totale (16 min pour le plus long, dont 4 de préparation). Répartis en cinq morceaux au lieu de quatre, sans essai retiré. Mesuré sur la PR #82 : le plus long passe de 16 min 27 à 12 min 19, mais la durée totale ne bouge pas (17 min), car des tâches ont attendu une machine libre jusqu'à 5 min, la CI de `main` tournant en même temps. À remesurer sur une PR seule
 
@@ -42,22 +42,22 @@ Demandé par Francis le 2026-12-24 : une longue liste, pour avancer sans l'atten
 Une PR par appli, pour ne demander qu'un regard à chaque fois.
 
 - [x] 3.1 Agenda : export `.ics` ; agendas masqués qui réapparaissent au rechargement (D-117)
-- [ ] 3.2 Fichiers : visionneuse qui revient à la page 1 après « Réessayer » ; statut d'analyse dans un onglet masqué ; second Échap : **captures**
-- [ ] 3.3 Office : bandeau à 320 px, « Versions » grisé sans explication, un seul menu « Nouveau » : **captures**
-- [ ] 3.4 Contacts : échec de suppression affiché même après avoir quitté l'appli : **captures**
-- [ ] 3.5 Accessibilité : passage clavier et lecteur d'écran des quatre applis, défauts corrigés : **captures** si l'écran change
+- [x] 3.2 Fichiers : visionneuse qui revient à la page 1 après « Réessayer » ; statut d'analyse dans un onglet masqué ; second Échap (aucun écran ne change, donc pas de capture)
+- [x] 3.3 Office : bandeau à 320 px ; « Versions » n'est plus jamais grisé (la liste n'a besoin que de l'identifiant) ; un seul menu « Nouveau » (déjà fait par la refonte de Fichiers)
+- [x] 3.4 Contacts : échec de suppression affiché même après avoir quitté l'appli ; vaut aussi pour Fichiers, Mail et Agenda, qui partagent ce mécanisme
+- [x] 3.5 Accessibilité : clavier, noms lus et repères relevés sur les quatre applis, rien à corriger. Texte à 200 % sur téléphone : titres qui sortaient de l'écran et noms d'applis coupés, corrigés, et un parcours les garde (`large-text.e2e.ts`). Reste : un essai avec un vrai lecteur d'écran
 - [x] 3.6 Fichiers : compresser, protéger et extraire des ZIP sur place ([plan](2026-12-24-zip-sur-place.md), D-113 et D-114 acceptées) (demande de Francis, 2026-12-24) : **décision**, puis **captures**
 
 ## 4. Préparer les prochaines décisions
 
 Des documents seulement, prêts à valider. Aucun code avant l'accord.
 
-- [ ] 4.1 Partage de fichiers entre membres (1.8) : modèle de menace, O6, règle pour les archives et fichiers Office (R12) : **décision**
-- [ ] 4.2 Relève continue de Gmail et d'Outlook : accès gardés, sortie Internet, déclaration chez Google et Microsoft : **décision**
-- [ ] 4.3 Inviter des gens depuis l'Agenda ; changer une seule date d'une série : **décision**
-- [ ] 4.4 Relais d'envoi : comparaison, prix, données confiées, à relire après l'essai du VPS : **décision**
-- [ ] 4.5 Copie des sauvegardes hors du site : où, chiffrement, coût, essai de restauration : **décision**
-- [ ] 4.6 Notifications sur téléphone pour le mail et l'agenda : ce que permet le web, ce qui demande une appli : **décision**
+- [x] 4.1 Partage de fichiers entre membres (1.8) : modèle de menace, O6, règle pour les archives et fichiers Office (R12) : **décision**. Écrit : [proposition](2026-12-25-partage-fichiers.md) ; **attend Francis**
+- [x] 4.2 Relève continue de Gmail et d'Outlook : accès gardés, sortie Internet, déclaration chez Google et Microsoft : **décision**. Écrit : [propositions](../produit/propositions-2026-12-25.md), section 4 ; **attend Francis**
+- [x] 4.3 Inviter des gens depuis l'Agenda ; changer une seule date d'une série : **décision**. Écrit : [propositions](../produit/propositions-2026-12-25.md), section 2 ; **attend Francis**
+- [x] 4.4 Relais d'envoi : comparaison, prix, données confiées, à relire après l'essai du VPS : **décision**. Écrit : [propositions](../produit/propositions-2026-12-25.md), section 5 ; **attend Francis**
+- [x] 4.5 Copie des sauvegardes hors du site : où, chiffrement, coût, essai de restauration : **décision**. Écrit : [propositions](../produit/propositions-2026-12-25.md), section 6 ; **attend Francis**
+- [x] 4.6 Notifications sur téléphone pour le mail et l'agenda : ce que permet le web, ce qui demande une appli : **décision**. Écrit : [propositions](../produit/propositions-2026-12-25.md), section 3 ; **attend Francis**
 - [x] 4.7 Avant le premier utilisateur tiers : un seul état des points bloquants, avec leur ordre : [avant-ouverture.md](../securite/avant-ouverture.md), D-112 acceptée
 
 ## 5. Le VPS, dès qu'il est commandé

@@ -1,7 +1,8 @@
 // Messages de la page vers l'appli (D-94), à sa seule origine. La page n'en reçoit aucun.
-export type MessageType = 'ready' | 'prev' | 'next' | 'close' | 'error';
+export type MessageType = 'ready' | 'prev' | 'next' | 'close' | 'error' | 'page';
 export type ErrorCode = 'password' | 'load' | 'expired';
-export type Send = (type: MessageType, code?: ErrorCode) => void;
+/** Précision : la cause d'une erreur, ou le numéro de la page lue. */
+export type Send = (type: MessageType, detail?: ErrorCode | number) => void;
 
 const ORIGIN = /^https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?$/;
 
@@ -9,9 +10,11 @@ const ORIGIN = /^https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?$/;
 export function createMessenger(win: Window): Send {
   const meta = win.document.querySelector<HTMLMetaElement>('meta[name="newgate-app-origin"]');
   const appOrigin = meta?.content ?? '';
-  return (type, code) => {
+  return (type, detail) => {
     if (!ORIGIN.test(appOrigin)) return;
-    const message = { source: 'newgate-viewer', type, ...(code === undefined ? {} : { code }) };
+    const more =
+      detail === undefined ? {} : typeof detail === 'number' ? { page: detail } : { code: detail };
+    const message = { source: 'newgate-viewer', type, ...more };
     win.parent.postMessage(message, appOrigin);
   };
 }

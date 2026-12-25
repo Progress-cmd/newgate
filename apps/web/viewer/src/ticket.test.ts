@@ -12,7 +12,7 @@ describe('readFragment', () => {
 
   it('reads the ticket and the language, then removes the whole fragment', () => {
     const before = history.length;
-    expect(at(`#t=${TICKET}&lang=fr`)).toEqual({ ticket: TICKET, lang: 'fr' });
+    expect(at(`#t=${TICKET}&lang=fr`)).toEqual({ ticket: TICKET, lang: 'fr', page: 1 });
     expect(location.hash).toBe('');
     expect(location.href).not.toContain(TICKET);
     expect(location.pathname).toBe('/v/pdf.html');
@@ -30,6 +30,17 @@ describe('readFragment', () => {
   ])('refuses a malformed ticket (%j), and still removes the fragment', (hash) => {
     expect(at(hash).ticket).toBeNull();
     expect(location.hash).toBe('');
+  });
+
+  it.each([
+    ['12', 12],
+    ['0', 1],
+    ['-3', 1],
+    ['1e3', 1],
+    ['1234567', 1],
+    ['2"><x', 1],
+  ])('opens at the asked page only when it is a number (%j)', (asked, expected) => {
+    expect(at(`#t=${TICKET}&page=${encodeURIComponent(asked)}`).page).toBe(expected);
   });
 
   it.each([

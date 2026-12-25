@@ -12,11 +12,19 @@ import { composeSearch } from './apps/mail/search.ts';
 import { CALLBACK_PATH } from './lib/auth.ts';
 import { CallbackPage } from './shell/callback.tsx';
 import { HomePage } from './shell/home.tsx';
+import { LeftFailureProvider } from './shell/left-failure.tsx';
 import { NotFoundPage } from './shell/not-found.tsx';
 import { SourcePage } from './shell/source-page.tsx';
 import { SyncPage } from './shell/sync-page.tsx';
 
-const rootRoute = createRootRoute({ component: Outlet, notFoundComponent: NotFoundPage });
+const rootRoute = createRootRoute({
+  component: () => (
+    <LeftFailureProvider>
+      <Outlet />
+    </LeftFailureProvider>
+  ),
+  notFoundComponent: NotFoundPage,
+});
 
 // Appli Fichiers : chargée à la demande. Une seule page pour toutes ses vues, que son chemin distingue : la
 // barre du haut (et le texte en train d'y être tapé) reste en place de l'une à l'autre.

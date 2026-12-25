@@ -398,7 +398,8 @@ for (const [label, status] of [
       const bytes = corpus.largePdf(600);
       await page.addInitScript(
         ({ size, status }) => {
-          if (!location.pathname.startsWith('/v/')) return;
+          // « Réessayer » rouvre à la page lue : ce second cadre reçoit tout.
+          if (!location.pathname.startsWith('/v/') || location.hash.includes('&page=')) return;
           const MARGIN = 2 * 1024 * 1024;
           const state = window as unknown as { cut: () => void };
           let cut = (): void => undefined;
@@ -486,9 +487,19 @@ for (const [label, status] of [
       );
       expect(offered.y + offered.height, 'bandeau avant le cadre').toBeLessThanOrEqual(framed.y);
 
+      // La lecture reprend à la page où elle en était.
+      await field.fill('6');
+      await field.press('Enter');
+      await expect(field).toHaveValue('6');
       await retry.click();
       await shown(frameOf(page, 'coupe.pdf'), 'PDF affiché, 12 pages');
       await expect(retry).toBeHidden();
+      await expect(field).toHaveValue('6');
+      await expect(frame.locator('.page[data-page-number="6"] .textLayer')).toContainText(
+        corpus.pageText(6),
+        SHOWN,
+      );
+      await expect(frame.locator('.page[data-page-number="6"]')).toBeInViewport();
       await close(page, 'coupe.pdf');
     },
   );

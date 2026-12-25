@@ -98,7 +98,7 @@ Un seul corps à la fois sous l'en-tête. Les panneaux sont centrés, `max-w-[32
 
 - **Un aperçu déjà affiché n'est jamais retiré par un échec de lecture** (coupure, ticket expiré, page qui ne se rend pas). Seul `ready` vaut affichage, pas `password`. Une menace détectée, un droit retiré ou un fichier supprimé, constatés par l'appli, gardent leur effet (refus, panneau « introuvable » au « Réessayer »).
 - Le compteur « une fois » du ticket expiré repart à zéro quand on change de fichier, pas sur `ready`.
-- « Réessayer » demande toujours un nouveau ticket et crée une iframe neuve.
+- « Réessayer » demande toujours un nouveau ticket et crée une iframe neuve. Un PDF s'y rouvre à la page lue : la page annonce chaque changement (message `page`, champ `page` entier), l'appli l'ajoute à l'adresse suivante (`&page=7`). Oublié dès qu'on change de fichier, ou si l'aperçu échoue avant de s'afficher : la page demandée est peut-être en cause.
 - Une réponse de `POST …/preview` arrivée après un changement de fichier ou une fermeture est ignorée.
 - Deuxième `load` de la même iframe : la fenêtre se ferme, le focus revient à la ligne, annonce `drive.viewer.closedNavigation`.
 - Vide : sans objet (la fenêtre s'ouvre toujours sur un fichier). Conflit de co-édition : sans objet, le ticket désigne un contenu figé.
@@ -137,7 +137,7 @@ Le statut d'analyse (`node.scan`) passe d'abord. Pour un fichier sain (ou `scan`
 
 ### 4.1 Langue, thème, origine de l'appli
 
-- Langue : l'appli ajoute `&lang=fr` ou `&lang=en` à l'adresse reçue (`…#t=<ticket>&lang=fr`). Ce n'est pas un message. `ticket.ts` n'accepte que ces deux valeurs (défaut : `navigator.languages`, puis `en`) et les lit avant de vider le fragment. La page pose `<html lang>` et `dir`, et un `<title>` « Aperçu d'image » ou « Aperçu PDF ».
+- Langue : l'appli ajoute `&lang=fr` ou `&lang=en` à l'adresse reçue (`…#t=<ticket>&lang=fr`). Ce n'est pas un message. `ticket.ts` n'accepte que ces deux valeurs (défaut : `navigator.languages`, puis `en`) et les lit avant de vider le fragment ; `&page=` n'accepte qu'un entier de 1 à 6 chiffres, ramené au nombre de pages du document. La page pose `<html lang>` et `dir`, et un `<title>` « Aperçu d'image » ou « Aperçu PDF ».
 - Thème : `prefers-color-scheme` seul, comme l'appli.
 - Origine de l'appli pour `postMessage` : `<meta name="newgate-app-origin" content="__NEWGATE_APP_ORIGIN__">`, remplacée au démarrage de l'image comme le jeton de la CSP.
 - Aucun code ni jeton partagé : `viewer.css`, fichier externe (la CSP interdit le style en ligne), recopie les valeurs ci-dessous sous les mêmes noms. Un test compare ces valeurs à `packages/ui/src/tokens.css` (lecture du fichier, sans import dans la page).

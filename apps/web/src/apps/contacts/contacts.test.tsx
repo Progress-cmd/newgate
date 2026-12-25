@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { ApiError, type ApiClient, type Contact } from '../../lib/api.ts';
@@ -295,6 +295,46 @@ describe('contacts: delete', () => {
       expect(api.deleteContact).toHaveBeenCalledTimes(1);
     });
   });
+
+  it('says on the next page that a deletion failed, until the message is closed', async () => {
+    const user = userEvent.setup();
+    const { refuse } = openContacts('/contacts/c1');
+    refuse(new ApiError(500, '/problems/internal'));
+    await list();
+    await deleteFromCard(user);
+    await user.click(screen.getByRole('link', { name: 'Accueil de NewGate' }));
+    const alert = await screen.findByRole('alert');
+    expect(screen.queryByRole('heading', { level: 1, name: 'Contacts' })).toBeNull();
+    expect(alert.textContent).toContain("1 élément n'a pas pu être traité (Hélène Durand).");
+    expect(await axeViolations()).toEqual([]);
+    await user.click(within(alert).getByRole('button', { name: fr.common.undo.close }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement?.tagName).toBe('MAIN');
+  });
+
+  it.each(['before', 'after'])(
+    'shows no name once the session has ended, when the failure comes %s it',
+    async (order) => {
+      const user = userEvent.setup();
+      const { view, api, refuse } = openContacts('/contacts/c1');
+      refuse(new ApiError(503, '/problems/unavailable'));
+      await list();
+      await deleteFromCard(user);
+      if (order === 'before') {
+        await user.click(screen.getByRole('link', { name: 'Accueil de NewGate' }));
+        expect((await screen.findByRole('alert')).textContent).toContain('Hélène Durand');
+      }
+      act(() => {
+        view.services.session.expire('session_expired');
+      });
+      expect(await screen.findByText(fr.login.errors.session_expired)).toBeTruthy();
+      await waitFor(() => {
+        expect(api.deleteContact).toHaveBeenCalledTimes(1);
+      });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      expect(document.body.textContent).not.toContain('Hélène Durand');
+    },
+  );
 
   it('sends every deletion at once when the tab closes, and leaves nothing to undo', async () => {
     const user = userEvent.setup();

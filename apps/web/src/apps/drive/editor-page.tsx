@@ -22,6 +22,7 @@ import { formatBytes, formatClock } from '../../lib/format.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices, useSession } from '../../lib/services.ts';
 import { Landing } from '../../shell/landing.tsx';
+import { MAIN_ID } from '../../shell/page-layout.tsx';
 import { useDocumentTitle } from '../../shell/use-document-title.ts';
 import { extensionOf, hasEditableFormat, MAX_EDITABLE_BYTES } from './editable.ts';
 import { createEditorSession, isTouchScreen } from './editor-session.ts';
@@ -314,7 +315,9 @@ function EditorLayout({
         </p>
         {actions}
       </header>
-      <main className="flex min-h-0 flex-1 flex-col">{children}</main>
+      <main id={MAIN_ID} className="flex min-h-0 flex-1 flex-col">
+        {children}
+      </main>
       <footer className="flex flex-wrap items-center justify-between gap-x-3 border-t border-border px-2 text-sm text-muted">
         <Link to="/source" className="inline-flex min-h-6 items-center underline">
           {t('footer.source')}
@@ -769,7 +772,6 @@ function Editor({
           ref={versionsButton}
           variant="ghost"
           className="shrink-0 px-2"
-          disabled={file === undefined}
           onClick={() => {
             setVersions(true);
           }}
@@ -781,7 +783,8 @@ function Editor({
       {refused}
       {heldText !== undefined && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-surface px-2 py-1 text-sm text-text roomy:px-4">
-          <p className="min-w-0 flex-1">{heldText}</p>
+          {/* Sous 16rem de texte, le bouton passe à la ligne au lieu de serrer la phrase. */}
+          <p className="min-w-0 flex-[1_1_16rem]">{heldText}</p>
           <Button
             variant="ghost"
             className={COMPACT}
@@ -828,9 +831,9 @@ function Editor({
           className="min-h-0 w-full flex-1 border-0"
         />
       </div>
-      {versions && file !== undefined && (
+      {versions && (
         <VersionsDialog
-          node={file}
+          node={file ?? { nodeId: fileId, name: t('drive.type.other') }}
           canRestore={false}
           returnFocusTo={() => versionsButton.current}
           onClose={() => {
