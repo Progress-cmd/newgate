@@ -24,7 +24,7 @@ export function LeftFailureProvider({ children }: { children: ReactNode }) {
       {texts.length > 0 && (
         <div className="sticky top-0 z-40 bg-bg p-2">
           <Alert tone="error">
-            <div className="flex items-start gap-2">
+            <div className="flex items-center gap-2">
               <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 {texts.map((text) => (
                   <p key={text}>{text}</p>
