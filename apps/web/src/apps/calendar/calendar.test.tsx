@@ -10,7 +10,8 @@ import {
   type Occurrence,
 } from '../../lib/api.ts';
 import fr from '../../locales/fr.json';
-import { axeViolations, renderApp } from '../../test-support.tsx';
+import { createPreferences } from '../../lib/preferences.ts';
+import { axeViolations, memoryStorage, renderApp } from '../../test-support.tsx';
 import { Temporal } from './temporal.ts';
 
 const VIEWER_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -82,6 +83,7 @@ function fakeCalendar(occurrences: Occurrence[] = [DENTIST], truncated = false) 
       return refusal === null ? Promise.resolve(DENTIST_EVENT) : Promise.reject(refusal);
     }),
     deleteEvent: vi.fn(() => Promise.resolve()),
+    exportCalendar: vi.fn(() => Promise.resolve('BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n')),
     importCalendar: vi.fn(() =>
       Promise.resolve<ImportResult>({
         created: 2,
@@ -564,11 +566,70 @@ describe('calendar: calendars', () => {
     });
   });
 
+  it('still hides it after a reload', async () => {
+    const user = userEvent.setup();
+    const storage = memoryStorage();
+    const open = () =>
+      renderApp({
+        path: '/calendar?view=week&date=2026-12-08',
+        api: fakeCalendar().api,
+        preferences: createPreferences(storage),
+      });
+    const first = open();
+    await user.click(await screen.findByRole('checkbox', { name: 'Personnel' }));
+    first.unmount();
+    const second = open();
+    const box = await screen.findByRole('checkbox', { name: 'Personnel' });
+    expect((box as HTMLInputElement).checked).toBe(false);
+    expect(screen.queryByRole('button', { name: /Dentiste/ })).toBeNull();
+    await user.click(box);
+    second.unmount();
+    open();
+    expect(await screen.findByRole('button', { name: /Dentiste/ })).toBeTruthy();
+  });
+
+  it('downloads a calendar under its name, or says why not', async () => {
+    const user = userEvent.setup();
+    const files: Blob[] = [];
+    const names: string[] = [];
+    URL.createObjectURL = (file) => {
+      files.push(file as Blob);
+      return 'blob:ics';
+    };
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      names.push(this.download);
+    });
+    const { api } = openCalendar('/calendar?view=week&date=2026-12-08');
+    await user.click(
+      await screen.findByRole('button', { name: 'Modifier l’agenda « Personnel »' }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: "Modifier l'agenda" });
+    const download = within(dialog).getByRole('button', { name: 'Télécharger (.ics)' });
+    await user.click(download);
+    await screen.findByText('Agenda téléchargé.');
+    expect(api.exportCalendar).toHaveBeenCalledWith('cal-a');
+    expect(names).toEqual(['Personnel.ics']);
+    expect(await files[0]?.text()).toContain('BEGIN:VCALENDAR');
+    expect(await axeViolations()).toEqual([]);
+
+    vi.mocked(api.exportCalendar as ApiClient['exportCalendar']).mockRejectedValueOnce(
+      new ApiError(409, '/problems/ambiguous-calendar'),
+    );
+    await user.click(download);
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('renommez-en un');
+    expect(files).toHaveLength(1);
+    click.mockRestore();
+  });
+
   it('creates a calendar, and changes only the colour of another', async () => {
     const user = userEvent.setup();
     const { api } = openCalendar('/calendar?view=week&date=2026-12-08');
     await user.click(await screen.findByRole('button', { name: 'Nouvel agenda' }));
     let dialog = await screen.findByRole('dialog', { name: 'Nouvel agenda' });
+    expect(within(dialog).queryByRole('button', { name: 'Télécharger (.ics)' })).toBeNull();
     await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }));
     expect(document.activeElement).toBe(within(dialog).getByLabelText('Nom'));
     await user.type(within(dialog).getByLabelText('Nom'), ' Club ');

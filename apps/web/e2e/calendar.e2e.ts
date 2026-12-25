@@ -1,6 +1,7 @@
 // Parcours de l'appli Agenda (phase 2.1), sous Europe/Paris et America/New_York, et sur mobile :
 // événement simple créé, modifié et supprimé ; journée entière au même jour dans les deux fuseaux ;
 // import du .ics Google du corpus (série, exception et occurrence déplacée).
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { ALICE, expect, expectUsableScreen, login, openApp, test } from './fixtures.ts';
@@ -260,6 +261,36 @@ test('alice colours her calendar from the sidebar', async ({ page }) => {
   if (narrow) await menu.click();
   await edit.click();
   await expect(dialog.getByRole('radio', { name: next, exact: true })).toBeChecked();
+});
+
+test('alice hides her calendar for good, then downloads it', async ({ page }) => {
+  await login(page, ALICE);
+  await openCalendar(page, 'view=month&date=2027-05-04');
+  // Sous 1024 px, les agendas sont dans le tiroir du menu.
+  const narrow = (page.viewportSize()?.width ?? 0) < 1024;
+  const openMenu = async () => {
+    if (narrow) await page.getByRole('button', { name: 'Mois et agendas' }).click();
+  };
+  await openMenu();
+  const own = page.getByRole('checkbox', { name: 'Agenda', exact: true });
+  await own.uncheck();
+  await page.reload();
+  await openMenu();
+  await expect(own).not.toBeChecked();
+  await expect(page.getByText('Aucun événement sur cette période.')).toBeAttached();
+  await own.check();
+
+  await page.getByRole('button', { name: 'Modifier l’agenda « Agenda »' }).click();
+  const dialog = page.getByRole('dialog', { name: "Modifier l'agenda" });
+  await expect(dialog.getByRole('button', { name: 'Télécharger (.ics)' })).toBeVisible();
+  await expectUsableScreen(page);
+  const started = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Télécharger (.ics)' }).click();
+  const file = await started;
+  expect(file.suggestedFilename()).toBe('Agenda.ics');
+  const ics = await readFile(await file.path(), 'utf8');
+  expect(ics).toMatch(/^BEGIN:VCALENDAR\r\n/);
+  expect(ics).toMatch(/END:VCALENDAR\r\n$/);
 });
 
 test('month and week stay readable with long titles, phone included', async ({ page }) => {

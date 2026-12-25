@@ -1,5 +1,6 @@
-// Préférences d'affichage, gardées sur cet appareil. Jamais un nom de fichier, un identifiant ni un texte
-// cherché : seulement des valeurs d'une liste fermée.
+// Préférences d'affichage, gardées sur cet appareil. Jamais un nom ni un texte cherché : des valeurs d'une liste
+// fermée, et les agendas masqués par leur identifiant, qui ne dit rien d'eux (D-117).
+import { z } from './zod.ts';
 
 /** Valeurs admises ; la première est celle par défaut. */
 const VALUES = {
@@ -20,7 +21,17 @@ export interface Preferences {
   get: <N extends PreferenceName>(name: N) => PreferenceValue<N>;
   set: <N extends PreferenceName>(name: N, value: PreferenceValue<N>) => void;
   subscribe: (listener: () => void) => () => void;
+  /** Agendas que cette personne ne veut pas voir. */
+  hiddenCalendars: (user: string) => string[];
+  hideCalendars: (user: string, calendarIds: readonly string[]) => void;
 }
+
+const HIDDEN_KEY = 'ng.pref.calendar.hidden';
+/** Une seule personne : les identifiants de Stalwart se répètent d'un compte à l'autre. */
+const hiddenSchema = z.object({
+  user: z.string(),
+  calendars: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)).max(50),
+});
 
 const keyOf = (name: PreferenceName) => `ng.pref.${name}`;
 
@@ -48,6 +59,22 @@ export function createPreferences(storage: Storage): Preferences {
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    hiddenCalendars: (user) => {
+      try {
+        const kept = hiddenSchema.safeParse(JSON.parse(storage.getItem(HIDDEN_KEY) ?? 'null'));
+        return kept.success && kept.data.user === user ? kept.data.calendars : [];
+      } catch {
+        return [];
+      }
+    },
+    hideCalendars: (user, calendarIds) => {
+      try {
+        if (calendarIds.length === 0) storage.removeItem(HIDDEN_KEY);
+        else storage.setItem(HIDDEN_KEY, JSON.stringify({ user, calendars: calendarIds }));
+      } catch {
+        // Stockage plein ou refusé : masqués le temps de la page.
+      }
     },
   };
 }

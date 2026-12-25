@@ -2,6 +2,7 @@ import { Alert, Button, cx, Dialog, VisuallyHidden } from '@newgate/ui';
 import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { CalendarInfo } from '../../lib/api.ts';
+import { downloadText } from '../../lib/download.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { useRefreshCalendar } from './queries.ts';
@@ -24,11 +25,13 @@ export function CalendarDialog({
   calendar,
   onClose,
   onSaved,
+  onExported,
 }: {
   /** Nul : nouvel agenda. */
   calendar: CalendarInfo | null;
   onClose: () => void;
   onSaved: () => void;
+  onExported: () => void;
 }) {
   const { t } = useTranslation();
   const { api } = useServices();
@@ -66,6 +69,20 @@ export function CalendarDialog({
       onClose();
     } catch (caught) {
       setError(caught);
+      setBusy(false);
+    }
+  };
+
+  const exportAll = async (saved: CalendarInfo) => {
+    setError(null);
+    setBusy(true);
+    try {
+      const ics = await api.exportCalendar(saved.id);
+      downloadText(`${saved.name}.ics`, ics, 'text/calendar;charset=utf-8');
+      onExported();
+    } catch (caught) {
+      setError(caught);
+    } finally {
       setBusy(false);
     }
   };
@@ -140,6 +157,16 @@ export function CalendarDialog({
         </fieldset>
         {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
         <div className="flex flex-wrap justify-end gap-2">
+          {calendar !== null && (
+            <Button
+              variant="secondary"
+              className="me-auto"
+              disabled={busy}
+              onClick={() => void exportAll(calendar)}
+            >
+              {t('calendar.calendars.export')}
+            </Button>
+          )}
           <Button variant="secondary" onClick={onClose}>
             {t('calendar.form.cancel')}
           </Button>

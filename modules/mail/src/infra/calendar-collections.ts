@@ -1,4 +1,4 @@
-// Création, nom et couleur des agendas par CalDAV (D-103). JMAP demanderait la permission
+// Création, nom, couleur et lecture entière des agendas par CalDAV (D-103). JMAP demanderait la permission
 // `jmapCalendarUpdate`, qui ouvre aussi le partage (`shareWith`) ; en CalDAV, le partage passe par
 // la méthode ACL, que le rôle `user` n'a pas (D-59, T3 de docs/securite/agenda-contacts.md).
 import { randomUUID } from 'node:crypto';
@@ -27,7 +27,14 @@ export interface CalendarCollections {
     current: CalendarProps,
     changes: Partial<CalendarProps>,
   ): Promise<void>;
+  /** Tous les objets iCalendar de cet agenda, tels que Stalwart les garde ; choisi comme dans `update`. */
+  read(token: string, accountName: string, current: CalendarProps): Promise<string[]>;
 }
+
+/** Lecture d'un agenda entier : bien plus long qu'un appel ordinaire. */
+const READ_TIMEOUT_MS = 30_000;
+/** Environ 30 000 événements ; au-delà, `core` manquerait de mémoire. */
+const READ_MAX_BYTES = 32 * 2 ** 20;
 
 const NAMESPACES =
   'xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:I="http://apple.com/ns/ical/"';
@@ -69,6 +76,16 @@ function textOf(xml: string, tag: string): string | null {
   return found === undefined ? null : unescapeXml(found);
 }
 
+/** Un 207 peut cacher le refus d'une propriété ou d'un objet. */
+const refused = (xml: string) => /HTTP\/1\.1 (?!2\d\d)/.test(xml);
+
+/** Contenu d'un élément, sections CDATA comprises. */
+const dataOf = (xml: string) =>
+  xml
+    .split(/(<!\[CDATA\[[\s\S]*?\]\]>)/)
+    .map((part) => (part.startsWith('<![CDATA[') ? part.slice(9, -3) : unescapeXml(part)))
+    .join('');
+
 function setProps(props: Partial<CalendarProps>): string {
   const { name, color } = props;
   return [
@@ -85,7 +102,13 @@ export function createCalendarCollections(opts: {
   const base = opts.baseUrl.replace(/\/+$/, '');
   const home = (accountName: string) => `${base}/dav/cal/${encodeURIComponent(accountName)}/`;
 
-  async function request(token: string, method: string, url: string, body: string) {
+  async function request(
+    token: string,
+    method: string,
+    url: string,
+    body: string,
+    { maxBytes = MAX_RESPONSE_BYTES, timeoutMs = DEFAULT_TIMEOUT_MS } = {},
+  ) {
     let response: Response;
     let text: string;
     try {
@@ -94,20 +117,16 @@ export function createCalendarCollections(opts: {
         headers: {
           authorization: `Bearer ${token}`,
           'content-type': 'application/xml; charset=utf-8',
-          depth: method === 'PROPFIND' ? '1' : '0',
+          depth: ['PROPFIND', 'REPORT'].includes(method) ? '1' : '0',
         },
         body: PROLOG + body,
         redirect: 'error',
-        signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       const bytes =
         response.body === null
           ? new Uint8Array()
-          : await readLimited(
-              response.body,
-              MAX_RESPONSE_BYTES,
-              () => new StalwartResponseTooLargeError(),
-            );
+          : await readLimited(response.body, maxBytes, () => new StalwartResponseTooLargeError());
       text = new TextDecoder().decode(bytes);
     } catch (error) {
       if (error instanceof StalwartResponseTooLargeError) throw error;
@@ -117,10 +136,9 @@ export function createCalendarCollections(opts: {
     return text;
   }
 
-  /** Écriture : un 207 peut cacher le refus d'une propriété. */
   async function write(token: string, method: string, url: string, body: string) {
     const text = await request(token, method, url, body);
-    if (/HTTP\/1\.1 (?!2\d\d)/.test(text)) throw new StalwartUnavailableError('propriété refusée');
+    if (refused(text)) throw new StalwartUnavailableError('propriété refusée');
   }
 
   async function list(token: string, accountName: string) {
@@ -199,5 +217,30 @@ export function createCalendarCollections(opts: {
           `<D:propertyupdate ${NAMESPACES}>${body}</D:propertyupdate>`,
         );
       }),
+
+    async read(token, accountName, current) {
+      const [target, twin] = (await list(token, accountName)).filter((c) => same(c, current));
+      if (target === undefined) throw new StalwartUnavailableError('agenda absent en CalDAV');
+      if (twin !== undefined) throw new DuplicateCalendarError();
+      const text = await request(
+        token,
+        'REPORT',
+        target.url,
+        `<C:calendar-query ${NAMESPACES}><D:prop><C:calendar-data/></D:prop><C:filter><C:comp-filter name="VCALENDAR"/></C:filter></C:calendar-query>`,
+        { maxBytes: READ_MAX_BYTES, timeoutMs: READ_TIMEOUT_MS },
+      );
+      return text
+        .split(/<(?:\w+:)?response>/)
+        .slice(1)
+        .map((xml) => {
+          const data =
+            /<(?:\w+:)?calendar-data(?:\s[^>]*)?>([\s\S]*)<\/(?:\w+:)?calendar-data>/.exec(xml);
+          // Un agenda incomplet passerait pour une sauvegarde : plutôt rien.
+          if (data?.[1] === undefined || refused(xml.replace(data[0], ''))) {
+            throw new StalwartUnavailableError('objet illisible en CalDAV');
+          }
+          return dataOf(data[1]);
+        });
+    },
   };
 }

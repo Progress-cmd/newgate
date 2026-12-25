@@ -26,6 +26,10 @@ Points relevés par ce client :
 - Stalwart renvoie `/.well-known/caldav` vers `/dav/cal`, **sans barre finale**. La liste blanche du proxy accepte donc aussi `/dav/cal`, `/dav/card` et `/dav/pal` exactement. Sinon, la découverte échoue (404) chez tout client qui suit la redirection.
 - Ce qui est créé par l'API (JMAP) porte un nom de ressource sans extension (`…/default/sU8yi9N0Nv`). Les RFC 4791 et 6352 laissent ce nom libre, et DAVx⁵ comme Thunderbird ne regardent pas l'extension. En revanche, `tsdav` filtre par défaut sur `.ics` : le test lui passe un `urlFilter` neutre.
 
+## Agenda téléchargé (D-117)
+
+Un seul fichier par agenda, chaque fuseau décrit une fois. `modules/calendar/test/calendar.int.test.ts` réimporte dans un autre compte les agendas du corpus (Google, Outlook, Thunderbird, Apple) : chaque événement revient à l'identique. À essayer à la main : l'import du fichier dans Google Agenda, Outlook et Apple Calendrier.
+
 ## Invitations reçues par mail (D-110)
 
 Corpus `tools/compat/invitations`, aux formats de Google Agenda, d'Outlook et d'Apple Calendrier, sans donnée personnelle. Tests : `modules/email/test/invitations.int.test.ts` (lecture et réponse), `modules/calendar/test/invitations.int.test.ts` (agenda), `mail.e2e.ts` (parcours entier, réponses reçues par l'organisateur).

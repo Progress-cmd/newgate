@@ -16,6 +16,7 @@ import {
   toJsEvent,
   toOccurrence,
 } from '../domain/event.ts';
+import { mergeCalendars } from '../domain/export.ts';
 import { LOCAL_DATE, LOCAL_DATE_TIME, localToUtc, validTimeZone } from '../domain/time.ts';
 import { createCalendarGateway } from '../infra/stalwart/calendar-jmap.ts';
 import { type CalendarImporter, createCalendarImporter } from './import.ts';
@@ -76,6 +77,8 @@ export interface CalendarApi extends CalendarImporter, CalendarInvitations {
     id: string,
     changes: Partial<CalendarInput>,
   ): Promise<CalendarView>;
+  /** L'agenda entier en iCalendar ; DuplicateCalendarError si un autre a le même nom et la même couleur. */
+  exportIcs(ctx: MailContext, id: string): Promise<string>;
   listOccurrences(
     ctx: MailContext,
     query: OccurrenceQuery,
@@ -113,7 +116,7 @@ const endOf = (o: Occurrence) => asLocal(o.end);
 export function createCalendarModule(deps: {
   mail: Pick<
     MailApi,
-    'jmap' | 'uploadBlob' | 'createCalendar' | 'updateCalendar' | 'listIdentities'
+    'jmap' | 'uploadBlob' | 'createCalendar' | 'updateCalendar' | 'readCalendar' | 'listIdentities'
   >;
 }): CalendarApi {
   const gateway = createCalendarGateway(deps.mail);
@@ -196,6 +199,16 @@ export function createCalendarModule(deps: {
     async updateCalendar(ctx, id, changes) {
       await deps.mail.updateCalendar(ctx, await getCalendar(ctx, id), changes);
       return getCalendar(ctx, id);
+    },
+
+    async exportIcs(ctx, id) {
+      const calendar = await getCalendar(ctx, id);
+      const objects = await deps.mail.readCalendar(ctx, calendar);
+      try {
+        return mergeCalendars(calendar.name, objects);
+      } catch (error) {
+        throw new StalwartUnavailableError('objet iCalendar illisible', { cause: error });
+      }
     },
 
     importIcs: (ctx, body, calendarId) => importer.importIcs(ctx, body, calendarId),
