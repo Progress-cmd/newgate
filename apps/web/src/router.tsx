@@ -55,6 +55,7 @@ const routeTree = rootRoute.addChildren([
   createRoute({ getParentRoute: () => rootRoute, path: '/sync', component: SyncPage }),
   driveRoute.addChildren([
     createRoute({ getParentRoute: () => driveRoute, path: '/drive' }),
+    createRoute({ getParentRoute: () => driveRoute, path: '/drive/shared' }),
     createRoute({ getParentRoute: () => driveRoute, path: '/drive/recent' }),
     createRoute({ getParentRoute: () => driveRoute, path: '/drive/favorites' }),
     createRoute({ getParentRoute: () => driveRoute, path: '/drive/search' }),

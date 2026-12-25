@@ -22,7 +22,7 @@ const update = (jobs: ArchiveJob[], patch: Partial<ArchiveJob>) => {
   if (job === undefined) throw new Error('aucun travail');
   Object.assign(job, patch);
 };
-const panel = () => screen.findByRole('region', { name: 'Archives et mots de passe' });
+const panel = () => screen.findByRole('region', { name: 'Archives, copies et mots de passe' });
 const SOON = { timeout: 4000 };
 
 describe('archives in the drive', () => {
@@ -90,7 +90,9 @@ describe('archives in the drive', () => {
     await user.click(await screen.findByRole('button', { name: 'Annuler « Vacances »' }));
     expect(api.cancelDriveArchiveJob).toHaveBeenCalledWith(id);
     await waitFor(() => {
-      expect(screen.queryByRole('region', { name: 'Archives et mots de passe' })).toBeNull();
+      expect(
+        screen.queryByRole('region', { name: 'Archives, copies et mots de passe' }),
+      ).toBeNull();
     });
     await waitFor(() => {
       expect(live()).toBe('Annulé.');
@@ -133,7 +135,7 @@ describe('archives in the drive', () => {
     expect(await rowActions('Vacances (2)')).toBeInstanceOf(HTMLElement);
     expect(await axeViolations()).toEqual([]);
     await user.click(screen.getByRole('button', { name: 'Fermer « Vacances »' }));
-    expect(screen.queryByRole('region', { name: 'Archives et mots de passe' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Archives, copies et mots de passe' })).toBeNull();
   });
 
   it('asks for the password of an encrypted ZIP, again if it is wrong', async () => {
@@ -177,7 +179,9 @@ describe('archives in the drive', () => {
     ).toBeInstanceOf(HTMLElement);
     await user.click(screen.getByRole('button', { name: 'Fermer « Vacances »' }));
     await waitFor(() => {
-      expect(screen.queryByRole('region', { name: 'Archives et mots de passe' })).toBeNull();
+      expect(
+        screen.queryByRole('region', { name: 'Archives, copies et mots de passe' }),
+      ).toBeNull();
     });
     expect(jobs).toEqual([]);
   });

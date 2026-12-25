@@ -8,7 +8,9 @@ import {
   type DocumentKind,
   type DriveListOptions,
   type DriveNode,
+  type DriveShare,
   type FileType,
+  type Member,
 } from '../../lib/api.ts';
 import type { Preferences } from '../../lib/preferences.ts';
 import type { ContentSender } from '../../lib/upload.ts';
@@ -26,6 +28,25 @@ const TYPES: Record<string, FileType> = {
 const fold = (name: string) => name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 const NOW = '2026-12-08T09:00:00.000Z';
+
+export const CHLOE: Member = {
+  type: 'user',
+  id: '0193a000-0000-7000-9000-000000000001',
+  name: 'Chloé Martin',
+  email: 'chloe@acme.test',
+};
+export const HUGO: Member = {
+  type: 'user',
+  id: '0193a000-0000-7000-9000-000000000002',
+  name: 'Hugo Durand',
+  email: 'hugo@acme.test',
+};
+export const FAMILY: Member = {
+  type: 'group',
+  id: '0193a000-0000-7000-9000-000000000003',
+  name: 'Famille',
+  email: null,
+};
 
 /** Drive en mémoire, au comportement du serveur (noms sans casse, corbeille, 404). */
 export function fakeDrive(editor = false) {
@@ -54,6 +75,10 @@ export function fakeDrive(editor = false) {
       type: kind === 'file' ? (TYPES[name.split('.').at(-1) ?? ''] ?? 'other') : null,
       favorite: false,
       locked: false,
+      access: 'owner',
+      owner: null,
+      shared: false,
+      trashedBy: null,
       ...patch,
     };
     nodes.set(node.nodeId, node);
@@ -63,6 +88,22 @@ export function fakeDrive(editor = false) {
   const photos = add('folder', root.nodeId, 'Photos');
   add('file', root.nodeId, 'rapport.pdf', 1_234_000);
   add('file', root.nodeId, 'notes.txt', 300);
+
+  /** Accès donnés sur un élément, sans ceux d'un dossier au-dessus. */
+  const shares = new Map<string, DriveShare[]>();
+  /** Un élément partagé par Chloé. */
+  const addShared = (
+    kind: 'folder' | 'file',
+    name: string,
+    access: 'viewer' | 'editor',
+    parentId: string | null = null,
+    patch: Partial<DriveNode> = {},
+  ) =>
+    add(kind, parentId, name, 0, {
+      access,
+      owner: { id: CHLOE.id, name: CHLOE.name },
+      ...patch,
+    });
 
   /** Compressions et extractions, que les tests font avancer. */
   const jobs: ArchiveJob[] = [];
@@ -190,6 +231,46 @@ export function fakeDrive(editor = false) {
         })),
         next: null,
       }),
+    ),
+    listDriveShared: vi.fn(() =>
+      Promise.resolve({
+        items: sorted(
+          [...nodes.values()].filter((n) => n.owner !== null && n.parentId === null && live(n)),
+        ).map((n) => ({ ...n, path: [] })),
+        next: null,
+      }),
+    ),
+    listDriveShares: vi.fn((id: string) => Promise.resolve([...(shares.get(id) ?? [])])),
+    shareDriveNode: vi.fn<ApiClient['shareDriveNode']>((nodeId, subject, permission) =>
+      Promise.resolve().then(() => {
+        const who = [CHLOE, HUGO, FAMILY].find((m) => m.id === subject.id);
+        if (who === undefined) throw new ApiError(422, '/problems/unknown-member');
+        const others = (shares.get(nodeId) ?? []).filter((s) => s.subject.id !== who.id);
+        shares.set(nodeId, [...others, { subject: who, permission, from: null }]);
+        get(nodeId).shared = true;
+      }),
+    ),
+    unshareDriveNode: vi.fn<ApiClient['unshareDriveNode']>((nodeId, subject) =>
+      Promise.resolve().then(() => {
+        const left = (shares.get(nodeId) ?? []).filter((s) => s.subject.id !== subject.id);
+        shares.set(nodeId, left);
+        get(nodeId).shared = left.some((s) => s.from === null);
+      }),
+    ),
+    searchMembers: vi.fn((q: string) =>
+      Promise.resolve(
+        [CHLOE, HUGO, FAMILY].filter((m) => fold(`${m.name} ${m.email ?? ''}`).includes(fold(q))),
+      ),
+    ),
+    startDriveCopy: vi.fn<ApiClient['startDriveCopy']>((nodeId) =>
+      Promise.resolve().then(() =>
+        startJob({
+          kind: 'copy',
+          sourceId: nodeId,
+          sourceName: get(nodeId).name,
+          name: get(nodeId).name,
+        }),
+      ),
     ),
     setDriveFavorite: vi.fn((id: string, favorite: boolean) =>
       Promise.resolve().then(() => {
@@ -319,7 +400,7 @@ export function fakeDrive(editor = false) {
     if (p !== undefined) add('file', p.parentId, p.name, p.sizeBytes);
     return Promise.resolve();
   });
-  return { api, send, root, photos, add, nodes, jobs, startJob };
+  return { api, send, root, photos, add, addShared, shares, nodes, jobs, startJob };
 }
 
 /** Dernière annonce faite aux lecteurs d'écran. */

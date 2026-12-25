@@ -145,7 +145,10 @@
     "invitation-not-applicable": "Your calendar changed, or this invitation is out of date. Read it again before choosing.",
     "invitation-not-answerable": "NewGate cannot answer this invitation. Write to the organizer.",
     "too-many-archive-jobs": "Five jobs are already waiting. Wait for one of them to finish.",
-    "not-protectable": "This file format cannot carry a password. Protect it in a ZIP archive."
+    "not-protectable": "This file format cannot carry a password. Protect it in a ZIP archive.",
+    "unknown-member": "This person or group is no longer part of your workspace.",
+    "share-limit": "This item is already shared with 100 people or groups. Share it with a group instead.",
+    "move-out-of-share": "A shared item can neither leave its shared folder nor enter one. Copy it instead."
   },
   "common": {
     "file": {
@@ -217,6 +220,7 @@
     "offline": "You are offline: uploading is unavailable.",
     "dropHint": "Drag files here or use “New”.",
     "dropActive": "Drop to upload into “{{name}}”",
+    "readOnlyFolder": "You can only view this folder.",
     "dialog": {
       "nameHelp": "Characters not allowed: \\ / : * ? \" < > |",
       "create": "Create",
@@ -249,7 +253,8 @@
       "uploadFailed_other": "{{count}} files failed.",
       "skipped_one": "{{count}} file already present was not sent.",
       "skipped_other": "{{count}} files already present were not sent.",
-      "documentCreated": "“{{name}}” created."
+      "documentCreated": "“{{name}}” created.",
+      "trashedOf": "“{{name}}” moved to the trash of {{owner}}."
     },
     "quota": {
       "label": "Space used",
@@ -275,7 +280,8 @@
       "confirmText": "Items in the trash will be permanently deleted. This cannot be undone.",
       "confirm": "Delete permanently",
       "back": "Back to My files",
-      "trashedAt": "Moved to trash {{date}}"
+      "trashedAt": "Moved to trash {{date}}",
+      "trashedBy": "By {{name}}"
     },
     "modifiedAt": "Modified {{date}}",
     "versions": {
@@ -408,7 +414,8 @@
       "offlineWait": "Reconnect to continue.",
       "releaseAt": "Release for me the version from {{date}}",
       "versionOf": "version from {{date}}",
-      "protected": "Protected with a password"
+      "protected": "Protected with a password",
+      "pendingOther": "Scan in progress: available afterwards"
     },
     "viewer": {
       "open": "Preview",
@@ -545,7 +552,9 @@
       "moved_one": "{{count}} item moved to “{{to}}”.",
       "moved_other": "{{count}} items moved to “{{to}}”.",
       "restored_one": "{{count}} item restored.",
-      "restored_other": "{{count}} items restored."
+      "restored_other": "{{count}} items restored.",
+      "trashedOf_one": "{{count}} item moved to the trash of {{owner}}.",
+      "trashedOf_other": "{{count}} items moved to the trash of {{owner}}."
     },
     "extract": "Extract here",
     "compress": "Compress to ZIP",
@@ -588,7 +597,7 @@
       "previewAsks": "The Files preview will also ask for this password. The file name stays visible."
     },
     "jobs": {
-      "title": "Archives and passwords",
+      "title": "Archives, copies and passwords",
       "extract": "Extracting “{{name}}”",
       "compress": "Creating “{{name}}”",
       "queued": "Waiting",
@@ -604,7 +613,8 @@
         "extract": "The folder “{{name}}” is ready.",
         "compress": "“{{name}}” is ready.",
         "protect": "“{{name}}” is ready. It asks for its password on opening.",
-        "unprotect": "“{{name}}” is ready, without a password."
+        "unprotect": "“{{name}}” is ready, without a password.",
+        "copy": "“{{name}}” is copied to My files."
       },
       "trashed": "The originals are in the trash.",
       "originalsKept": "Not all the originals were moved to the trash: some are open, or have changed since.",
@@ -612,7 +622,8 @@
         "extract": "Nothing was extracted.",
         "compress": "The archive was not created.",
         "protect": "The copy was not created.",
-        "unprotect": "The copy was not created."
+        "unprotect": "The copy was not created.",
+        "copy": "The copy was not created."
       },
       "skipped_one": "{{count}} file left out",
       "skipped_other": "{{count}} files left out",
@@ -630,6 +641,10 @@
         "method": "unsupported compression or encryption",
         "name": "name not allowed",
         "depth": "too many nested folders"
+      },
+      "copyError": {
+        "archive-too-large": "This is too much for one copy: more than 10,000 items, or more than 20 GB.",
+        "file-too-large": "The file exceeds the maximum size."
       },
       "error": {
         "not-found": "The file or its folder is no longer accessible.",
@@ -667,7 +682,9 @@
       "protect": "Protecting “{{name}}”",
       "unprotect": "Creating “{{name}}”",
       "trashedOne": "The original is in the trash.",
-      "originalKept": "The original was not moved to the trash: it is open, or has changed since."
+      "originalKept": "The original was not moved to the trash: it is open, or has changed since.",
+      "copy": "Copying “{{name}}”",
+      "openRoot": "Open My files"
     },
     "unprotect": {
       "action": "Remove the password…",
@@ -678,6 +695,45 @@
       "wrongNamed": "This password does not open “{{name}}”.",
       "submit": "Create the copy",
       "signed": "This PDF carries an electronic signature, which would no longer be valid."
+    },
+    "share": "Share",
+    "copy": "Copy to my files",
+    "sharing": {
+      "title": "Shared with me",
+      "empty": "Nobody shares a file with you yet.",
+      "shared": "Shared",
+      "by": "Shared by",
+      "level": "Access",
+      "byLevel": "Shared by {{name}} · {{level}}",
+      "viewer": "Can view",
+      "editor": "Can edit",
+      "owner": "Owner",
+      "dialog": "Share “{{name}}”",
+      "who": "Person or group",
+      "placeholder": "Name or address",
+      "suggestions": "People and groups",
+      "found_one": "{{count}} result",
+      "found_other": "{{count}} results",
+      "nobody": "Nobody by that name in your workspace.",
+      "choose": "Choose a person or a group from the list.",
+      "viewerHelp": "see and download.",
+      "colon": ":",
+      "editorHelpFolder": "also add, change, organise and delete in this folder.",
+      "editorHelpFile": "also change its content.",
+      "access": "Who has access",
+      "you": "{{name}} (you)",
+      "group": "Group",
+      "gone": "Deleted account",
+      "from": "Through the folder",
+      "fromNamed": "{{level}}, through “{{name}}”",
+      "accessOf": "Access of {{name}}",
+      "remove": "Remove the access of {{name}}",
+      "close": "Close",
+      "given": "Shared with {{name}}: {{level}}.",
+      "changed": "{{name}}: {{level}}.",
+      "removed": "Access of {{name}} removed.",
+      "onlyYou": "Only you.",
+      "manage": "Manage access"
     }
   },
   "boot": {

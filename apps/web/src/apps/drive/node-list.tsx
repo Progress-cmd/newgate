@@ -23,6 +23,8 @@ export interface NodeViewProps extends NodeHandlers {
   /** Dossier survolé par un glissement. */
   dropOn: string | null;
   draggable: boolean;
+  /** Dit qui partage chaque élément et pour quoi, au lieu de sa taille. */
+  showSharing?: boolean;
 }
 
 export interface NodeListProps extends NodeViewProps {
@@ -51,6 +53,7 @@ export function NodeList({
   sort,
   onSort,
   trashAction,
+  showSharing = false,
   ...handlers
 }: NodeListProps) {
   const { t } = useTranslation();
@@ -60,6 +63,8 @@ export function NodeList({
     if (all.current !== null) all.current.indeterminate = some;
   }, [some]);
   const trash = trashAction !== undefined;
+  // Un favori ne vaut que pour ce qui est à soi.
+  const stars = !trash && nodes.some((n) => n.owner === null);
   const header = (key: SortKey, label: string, className?: string) => (
     <th
       scope="col"
@@ -104,10 +109,20 @@ export function NodeList({
             />
           </th>
           {header('name', t('drive.columns.name'))}
-          {!trash && (
+          {stars && (
             <th scope="col" className="hidden w-12 sm:table-cell">
               <VisuallyHidden>{t('drive.favorites')}</VisuallyHidden>
             </th>
+          )}
+          {showSharing && (
+            <>
+              <th scope="col" className={cx(CELL, 'hidden text-start font-semibold sm:table-cell')}>
+                {t('drive.sharing.by')}
+              </th>
+              <th scope="col" className={cx(CELL, 'hidden text-start font-semibold sm:table-cell')}>
+                {t('drive.sharing.level')}
+              </th>
+            </>
           )}
           {header(
             'modified',
@@ -115,6 +130,7 @@ export function NodeList({
             'hidden whitespace-nowrap md:table-cell',
           )}
           {!trash &&
+            !showSharing &&
             header('size', t('drive.columns.size'), 'hidden whitespace-nowrap sm:table-cell')}
           <th scope="col" className="w-12">
             <VisuallyHidden>{t('drive.columns.actions')}</VisuallyHidden>
@@ -136,6 +152,8 @@ export function NodeList({
             onStar={handlers.onStar}
             onMenu={handlers.onMenu}
             trashAction={trashAction}
+            stars={stars}
+            showSharing={showSharing}
           />
         ))}
       </tbody>
@@ -152,6 +170,8 @@ const NodeRow = memo(function NodeRow({
   dropHere,
   draggable,
   trashAction,
+  stars,
+  showSharing,
   onCheck,
   onStar,
   onMenu,
@@ -164,16 +184,21 @@ const NodeRow = memo(function NodeRow({
   dropHere: boolean;
   draggable: boolean;
   trashAction: ((node: DriveNode) => ReactNode) | undefined;
+  stars: boolean;
+  showSharing: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const trash = trashAction !== undefined;
   const at = trash ? (node.trashedAt ?? node.updatedAt) : node.updatedAt;
   const date = formatDate(at, i18n.language);
   const size = node.kind === 'file' ? formatBytes(node.sizeBytes, i18n.language) : null;
+  const level = t(`drive.sharing.${node.access}`);
   return (
     <tr
       data-node={node.nodeId}
-      data-drop-folder={!trash && node.kind === 'folder' ? node.nodeId : undefined}
+      data-drop-folder={
+        !trash && node.kind === 'folder' && node.access !== 'viewer' ? node.nodeId : undefined
+      }
       draggable={draggable}
       className={cx(
         'group border-b border-border',
@@ -197,25 +222,45 @@ const NodeRow = memo(function NodeRow({
             )}
             <ScanLine node={node} className="mt-1 block" />
             {where !== undefined && <span className="block text-sm text-muted">{where}</span>}
+            {showSharing && (
+              <span className="block text-sm text-muted sm:hidden">
+                {node.owner?.name} · {level}
+              </span>
+            )}
+            {node.trashedBy !== null && (
+              <span className="block text-sm text-muted">
+                {t('drive.trashPage.trashedBy', { name: node.trashedBy.name })}
+              </span>
+            )}
             {/* Colonnes masquées sur petit écran : la date et la taille passent sous le nom. */}
-            <span className="block text-sm text-muted md:hidden">
+            <span
+              className={cx('block text-sm text-muted md:hidden', showSharing && 'max-sm:hidden')}
+            >
               <time dateTime={at}>
                 {t(trash ? 'drive.trashPage.trashedAt' : 'drive.modifiedAt', { date })}
               </time>
-              {size !== null && <span className="sm:hidden"> · {size}</span>}
+              {size !== null && !showSharing && <span className="sm:hidden"> · {size}</span>}
             </span>
           </span>
         </span>
       </th>
-      {!trash && (
+      {stars && (
         <td className="hidden sm:table-cell">
           <StarButton node={node} onStar={onStar} />
         </td>
       )}
+      {showSharing && (
+        <>
+          <td className={cx(CELL, 'hidden text-sm text-muted sm:table-cell')}>
+            {node.owner?.name}
+          </td>
+          <td className={cx(CELL, 'hidden text-sm text-muted sm:table-cell')}>{level}</td>
+        </>
+      )}
       <td className={cx(CELL, 'hidden text-sm whitespace-nowrap text-muted md:table-cell')}>
         <time dateTime={at}>{date}</time>
       </td>
-      {!trash && (
+      {!trash && !showSharing && (
         <td className={cx(CELL, 'hidden text-sm whitespace-nowrap text-muted sm:table-cell')}>
           {size ?? (
             <>

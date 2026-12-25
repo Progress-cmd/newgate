@@ -2,6 +2,7 @@
 export type Place =
   | { kind: 'root' }
   | { kind: 'folder'; folderId: string }
+  | { kind: 'shared' }
   | { kind: 'recent' }
   | { kind: 'favorites' }
   | { kind: 'search' }
@@ -10,7 +11,13 @@ export type Place =
 export function placeOf(pathname: string): Place {
   const part = pathname.split('/')[2] ?? '';
   if (part === '') return { kind: 'root' };
-  if (part === 'recent' || part === 'favorites' || part === 'search' || part === 'trash') {
+  if (
+    part === 'shared' ||
+    part === 'recent' ||
+    part === 'favorites' ||
+    part === 'search' ||
+    part === 'trash'
+  ) {
     return { kind: part };
   }
   return { kind: 'folder', folderId: decodeURIComponent(part) };

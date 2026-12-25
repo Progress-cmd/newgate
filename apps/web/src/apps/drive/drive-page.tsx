@@ -31,10 +31,16 @@ import { ShellLayout } from '../../shell/shell-layout.tsx';
 import { ArchiveJobsPanel } from './archive-jobs.tsx';
 import { DrivePageContext, type DrivePageTools } from './drive-context.ts';
 import { DriveSections } from './drive-sidebar.tsx';
-import { FavoritesView, MAX_SEARCH_LENGTH, RecentView, SearchView } from './flat-views.tsx';
+import {
+  FavoritesView,
+  MAX_SEARCH_LENGTH,
+  RecentView,
+  SearchView,
+  SharedView,
+} from './flat-views.tsx';
 import { FolderView } from './folder-view.tsx';
 import { NameDialog } from '../../shell/name-dialog.tsx';
-import { placeOf, searchStateOf } from './place.ts';
+import { type Place, placeOf, searchStateOf } from './place.ts';
 import { useDriveNode, useDriveRoot, useDriveUsage, useRefreshDrive } from './queries.ts';
 import { TrashView } from './trash-view.tsx';
 import { UploadsPanel } from './uploads-panel.tsx';
@@ -44,6 +50,11 @@ const DOCUMENT_ICONS: Record<DocumentKind, IconName> = {
   document: 'document',
   spreadsheet: 'spreadsheet',
   presentation: 'presentation',
+};
+
+const TITLES: Partial<Record<Place['kind'], string>> = {
+  trash: 'drive.trashPage.title',
+  shared: 'drive.sharing.title',
 };
 
 const supportsFolders = () => 'webkitdirectory' in document.createElement('input');
@@ -65,7 +76,8 @@ export function DrivePage({ user }: { user: AuthUser }) {
   const inFolder = place.kind === 'root' || place.kind === 'folder';
   const folder = useDriveNode(inFolder ? folderId : undefined);
   // Où vont les nouveautés : le dossier affiché, sinon « Mes fichiers ».
-  const target = inFolder ? folder.data?.nodeId : root.data?.nodeId;
+  const readOnly = inFolder && folder.data?.access === 'viewer';
+  const target = inFolder ? (readOnly ? undefined : folder.data?.nodeId) : root.data?.nodeId;
   const nameOf = (n: { name: string } | undefined) =>
     n === undefined ? t('drive.title') : n.name === '' ? t('drive.root') : n.name;
   const targetName = inFolder ? nameOf(folder.data) : t('drive.root');
@@ -166,7 +178,7 @@ export function DrivePage({ user }: { user: AuthUser }) {
 
   const title = inFolder
     ? nameOf(folder.data)
-    : t(place.kind === 'trash' ? 'drive.trashPage.title' : `drive.${place.kind}`, {
+    : t(TITLES[place.kind] ?? `drive.${place.kind}`, {
         // La recherche dit son texte dans la page, pas dans le titre de l'onglet.
         defaultValue: t('drive.search.empty'),
       });
@@ -180,6 +192,8 @@ export function DrivePage({ user }: { user: AuthUser }) {
       search={<DriveSearch key="search" pathname={pathname} state={state} />}
       sidebar={{
         label: t('nav.menu'),
+        // En lecture seule, le bouton flottant ne ferait que masquer la liste.
+        actionOnlyWide: readOnly,
         action: (
           <Menu>
             <MenuTrigger
@@ -237,7 +251,12 @@ export function DrivePage({ user }: { user: AuthUser }) {
             </MenuContent>
           </Menu>
         ),
-        content: <DriveSections current={place.kind} />,
+        content: (
+          <DriveSections
+            current={place.kind}
+            foreign={inFolder && folder.data !== undefined && folder.data.owner !== null}
+          />
+        ),
       }}
     >
       <DrivePageContext value={tools}>
@@ -264,8 +283,10 @@ export function DrivePage({ user }: { user: AuthUser }) {
         )}
         <Dropping
           name={targetName}
-          disabled={!online || place.kind === 'trash' || target === undefined}
-          hinted={inFolder}
+          // En lecture seule, un sous-dossier peut être ouvert en modification : la zone reste, et dit pourquoi.
+          disabled={!online || place.kind === 'trash' || (target === undefined && !readOnly)}
+          readOnly={readOnly}
+          hinted={inFolder && !readOnly}
           onDrop={(data, element) => {
             const into = dropFolderOf(element) ?? target;
             if (into !== undefined) uploadDropped(into, data);
@@ -277,6 +298,8 @@ export function DrivePage({ user }: { user: AuthUser }) {
             <ArchiveJobsPanel />
             {place.kind === 'trash' ? (
               <TrashView />
+            ) : place.kind === 'shared' ? (
+              <SharedView />
             ) : place.kind === 'recent' ? (
               <RecentView />
             ) : place.kind === 'favorites' ? (
@@ -337,12 +360,15 @@ function Dropping({
   name,
   disabled,
   hinted,
+  readOnly,
   onDrop,
   children,
 }: {
   name: string;
   disabled: boolean;
   hinted: boolean;
+  /** Le dossier affiché ne reçoit rien ; un dossier de sa liste, peut-être. */
+  readOnly: boolean;
   onDrop: (data: DataTransfer, target: Element) => void;
   children: React.ReactNode;
 }) {
@@ -360,7 +386,11 @@ function Dropping({
     >
       <DropZone
         {...(hinted ? { hint: t('drive.dropHint') } : {})}
-        activeLabel={t('drive.dropActive', { name: over ?? name })}
+        activeLabel={
+          readOnly && over === null
+            ? t('drive.readOnlyFolder')
+            : t('drive.dropActive', { name: over ?? name })
+        }
         disabled={disabled}
         onDrop={onDrop}
       >

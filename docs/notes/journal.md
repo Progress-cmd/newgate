@@ -4,6 +4,23 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-25 — Session 38 : partage entre membres, l'écran
+
+**Fait**
+- PR C du partage (D-122) : fenêtre « Partager », « Partagés avec moi », accès dans « Détails », « Copier dans mes fichiers » (D-124). D-123 et la maquette sont acceptées ; la PR B est en service.
+- Compte de dev `carol@acme.test`, pour essayer à deux dans le même espace. Parcours complet : `apps/web/e2e/share.e2e.ts`.
+
+**Appris**
+- Un membre ne se trouve dans la recherche qu'après sa première connexion : c'est elle qui crée son compte.
+- Un bouton grisé qui flotte sur téléphone masque la liste sans servir : `actionOnlyWide` le retire.
+- La relecture indépendante n'a trouvé aucune fuite d'accès, mais treize défauts, tous corrigés. Les deux importants : une annonce faite derrière une fenêtre modale n'est lue par personne (`useLiveRegion` dans la fenêtre), et un refus 404 doit relire l'affichage, pas seulement un 409.
+- `eslint` sur tout le dépôt dépassait 3 Go et faisait échouer `check` : `pnpm lint` passe en trois fois (web, modules, reste), moins de 2 Go chacune.
+- Un test peut passer pour une autre raison que la bonne : un fichier « en attente » dans les données d'essai faisait relire la vue toutes les quelques secondes.
+
+**Reste**
+- PR C bis (macros, noms trompeurs, nouvelle analyse) avant d'annoncer le partage, puis PR D (à plusieurs dans le même document).
+- `otpPolicyLookAheadWindow` dans `realm-prod.json`, toujours à vérifier.
+
 ## 2026-12-25 — Session 37 : partage entre membres, API et droits
 
 **Fait**

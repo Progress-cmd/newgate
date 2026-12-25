@@ -16,6 +16,13 @@ export const ALICE: DemoUser = {
   name: 'Alice Acme',
   tenant: 'Acme',
 };
+/** Du même espace qu'Alice : on partage avec elle. Créée par `pnpm db:seed`. */
+export const CAROL: DemoUser = {
+  username: 'carol@acme.test',
+  password: 'dev-carol-password',
+  name: 'Carol Acme',
+  tenant: 'Acme',
+};
 export const BOB: DemoUser = {
   username: 'bob@globex.test',
   password: 'dev-bob-password',

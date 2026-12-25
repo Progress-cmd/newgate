@@ -8,6 +8,7 @@ import { TypeIcon, typeOf } from './icons.tsx';
 import { type NodeActionContext, nodeActions, type NodeActionId } from './node-actions.ts';
 import { asksPassword } from './protectable.ts';
 import { PasswordMention, ScanMention, scanPresentation } from './scan-status.tsx';
+import { AccessSection } from './share-access.tsx';
 import { VersionList } from './version-list.tsx';
 
 export type PathStep = { nodeId: string; name: string };
@@ -131,6 +132,7 @@ function NodeDetails({
   const reasonId = useId();
   const file = node.kind === 'file';
   const parent = path.at(-1);
+  const mine = node.owner === null;
   const main = nodeActions(node, can).filter((a) => ['open', 'download', 'archive'].includes(a.id));
   const reason = main.find((a) => a.unavailable !== undefined)?.unavailable;
   const row = (term: string, value: ReactNode) => (
@@ -180,6 +182,12 @@ function NodeDetails({
             t('drive.details.created'),
             <time dateTime={node.createdAt}>{formatDate(node.createdAt, i18n.language)}</time>,
           )}
+          {node.owner !== null && (
+            <>
+              {row(t('drive.sharing.by'), node.owner.name)}
+              {row(t('drive.sharing.level'), t(`drive.sharing.${node.access}`))}
+            </>
+          )}
           {parent !== undefined &&
             row(
               t('drive.details.location'),
@@ -204,7 +212,16 @@ function NodeDetails({
             )}
         </dl>
       </div>
-      {file && (
+      {mine && (
+        <AccessSection
+          node={node}
+          share={nodeActions(node, can).find((a) => a.id === 'share')}
+          onShare={() => {
+            onAction('share', node);
+          }}
+        />
+      )}
+      {file && node.access !== 'viewer' && (
         <div className="flex flex-col gap-2 text-sm">
           <h3 className="font-semibold">{t('drive.versions.open')}</h3>
           <VersionList node={node} canRestore />

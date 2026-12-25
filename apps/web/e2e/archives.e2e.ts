@@ -23,7 +23,8 @@ async function act(page: Page, name: string, action: string) {
   await page.getByRole('button', { name: `Actions pour ${name}`, exact: true }).click();
   await page.getByRole('menu').getByRole('menuitem', { name: action }).click();
 }
-const jobs = (page: Page) => page.getByRole('region', { name: 'Archives et mots de passe' });
+const jobs = (page: Page) =>
+  page.getByRole('region', { name: 'Archives, copies et mots de passe' });
 
 async function openSandbox(page: Page, sandbox: string) {
   await login(page, ALICE);

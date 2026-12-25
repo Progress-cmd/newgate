@@ -145,7 +145,10 @@
     "invitation-not-applicable": "Votre agenda a changé, ou cette invitation n'est plus à jour. Relisez-la avant de choisir.",
     "invitation-not-answerable": "NewGate ne peut pas répondre à cette invitation. Écrivez à l'organisateur.",
     "too-many-archive-jobs": "Cinq travaux sont déjà en attente. Attendez que l'un d'eux finisse.",
-    "not-protectable": "Ce format de fichier ne peut pas porter de mot de passe. Protégez-le dans une archive ZIP."
+    "not-protectable": "Ce format de fichier ne peut pas porter de mot de passe. Protégez-le dans une archive ZIP.",
+    "unknown-member": "Cette personne ou ce groupe ne fait plus partie de votre espace.",
+    "share-limit": "Cet élément est déjà partagé avec 100 personnes ou groupes. Partagez-le plutôt avec un groupe.",
+    "move-out-of-share": "Un élément partagé ne peut ni sortir de son dossier partagé, ni y entrer. Copiez-le plutôt."
   },
   "common": {
     "file": {
@@ -217,6 +220,7 @@
     "offline": "Vous êtes hors ligne : le téléversement est indisponible.",
     "dropHint": "Glissez des fichiers ici ou utilisez « Nouveau ».",
     "dropActive": "Déposez pour téléverser dans « {{name}} »",
+    "readOnlyFolder": "Vous ne pouvez que lire ce dossier.",
     "dialog": {
       "nameHelp": "Caractères refusés : \\ / : * ? \" < > |",
       "create": "Créer",
@@ -249,7 +253,8 @@
       "uploadFailed_other": "{{count}} fichiers en échec.",
       "skipped_one": "{{count}} fichier déjà présent n'a pas été envoyé.",
       "skipped_other": "{{count}} fichiers déjà présents n'ont pas été envoyés.",
-      "documentCreated": "« {{name}} » créé."
+      "documentCreated": "« {{name}} » créé.",
+      "trashedOf": "« {{name}} » mis à la corbeille de {{owner}}."
     },
     "quota": {
       "label": "Espace utilisé",
@@ -275,7 +280,8 @@
       "confirmText": "Les éléments de la corbeille seront supprimés définitivement. Cette action est irréversible.",
       "confirm": "Supprimer définitivement",
       "back": "Retour à Mes fichiers",
-      "trashedAt": "Mis à la corbeille le {{date}}"
+      "trashedAt": "Mis à la corbeille le {{date}}",
+      "trashedBy": "Par {{name}}"
     },
     "modifiedAt": "Modifié le {{date}}",
     "versions": {
@@ -408,7 +414,8 @@
       "offlineWait": "Reconnectez-vous pour continuer.",
       "releaseAt": "Libérer pour moi la version du {{date}}",
       "versionOf": "version du {{date}}",
-      "protected": "Protégé par mot de passe"
+      "protected": "Protégé par mot de passe",
+      "pendingOther": "Analyse en cours : disponible ensuite"
     },
     "viewer": {
       "open": "Aperçu",
@@ -545,7 +552,9 @@
       "moved_one": "{{count}} élément déplacé dans « {{to}} ».",
       "moved_other": "{{count}} éléments déplacés dans « {{to}} ».",
       "restored_one": "{{count}} élément restauré.",
-      "restored_other": "{{count}} éléments restaurés."
+      "restored_other": "{{count}} éléments restaurés.",
+      "trashedOf_one": "{{count}} élément mis à la corbeille de {{owner}}.",
+      "trashedOf_other": "{{count}} éléments mis à la corbeille de {{owner}}."
     },
     "extract": "Extraire ici",
     "compress": "Compresser en ZIP",
@@ -588,7 +597,7 @@
       "previewAsks": "L'aperçu de Fichiers demandera aussi ce mot de passe. Le nom du fichier reste visible."
     },
     "jobs": {
-      "title": "Archives et mots de passe",
+      "title": "Archives, copies et mots de passe",
       "extract": "Extraction de « {{name}} »",
       "compress": "Création de « {{name}} »",
       "queued": "En attente",
@@ -604,7 +613,8 @@
         "extract": "Le dossier « {{name}} » est prêt.",
         "compress": "« {{name}} » est prêt.",
         "protect": "« {{name}} » est prêt. Il demande son mot de passe à l'ouverture.",
-        "unprotect": "« {{name}} » est prêt, sans mot de passe."
+        "unprotect": "« {{name}} » est prêt, sans mot de passe.",
+        "copy": "« {{name}} » est copié dans Mes fichiers."
       },
       "trashed": "Les originaux sont à la corbeille.",
       "originalsKept": "Les originaux n'ont pas tous été mis à la corbeille : certains sont ouverts, ou ont changé depuis.",
@@ -612,7 +622,8 @@
         "extract": "Rien n'a été extrait.",
         "compress": "L'archive n'a pas été créée.",
         "protect": "La copie n'a pas été créée.",
-        "unprotect": "La copie n'a pas été créée."
+        "unprotect": "La copie n'a pas été créée.",
+        "copy": "La copie n'a pas été créée."
       },
       "skipped_one": "{{count}} fichier laissé de côté",
       "skipped_other": "{{count}} fichiers laissés de côté",
@@ -630,6 +641,10 @@
         "method": "format de compression ou de chiffrement non pris en charge",
         "name": "nom refusé",
         "depth": "trop de dossiers imbriqués"
+      },
+      "copyError": {
+        "archive-too-large": "C'est trop pour une seule copie : plus de 10 000 éléments, ou plus de 20 Go.",
+        "file-too-large": "Le fichier dépasse la taille maximale."
       },
       "error": {
         "not-found": "Le fichier ou son dossier n'est plus accessible.",
@@ -667,7 +682,9 @@
       "protect": "Protection de « {{name}} »",
       "unprotect": "Création de « {{name}} »",
       "trashedOne": "L'original est à la corbeille.",
-      "originalKept": "L'original n'a pas été mis à la corbeille : il est ouvert, ou a changé depuis."
+      "originalKept": "L'original n'a pas été mis à la corbeille : il est ouvert, ou a changé depuis.",
+      "copy": "Copie de « {{name}} »",
+      "openRoot": "Ouvrir Mes fichiers"
     },
     "unprotect": {
       "action": "Retirer le mot de passe…",
@@ -678,6 +695,45 @@
       "wrongNamed": "Ce mot de passe n'ouvre pas « {{name}} ».",
       "submit": "Créer la copie",
       "signed": "Ce PDF porte une signature électronique, qui ne serait plus valable."
+    },
+    "share": "Partager",
+    "copy": "Copier dans mes fichiers",
+    "sharing": {
+      "title": "Partagés avec moi",
+      "empty": "Personne ne partage de fichier avec vous pour l'instant.",
+      "shared": "Partagé",
+      "by": "Partagé par",
+      "level": "Accès",
+      "byLevel": "Partagé par {{name}} · {{level}}",
+      "viewer": "Lecture",
+      "editor": "Modification",
+      "owner": "Propriétaire",
+      "dialog": "Partager « {{name}} »",
+      "who": "Personne ou groupe",
+      "placeholder": "Nom ou adresse",
+      "suggestions": "Personnes et groupes",
+      "found_one": "{{count}} résultat",
+      "found_other": "{{count}} résultats",
+      "nobody": "Personne de ce nom dans votre espace.",
+      "choose": "Choisissez une personne ou un groupe dans la liste.",
+      "viewerHelp": "voir et télécharger.",
+      "colon": " :",
+      "editorHelpFolder": "aussi ajouter, modifier, ranger et supprimer dans ce dossier.",
+      "editorHelpFile": "aussi modifier son contenu.",
+      "access": "Qui a accès",
+      "you": "{{name}} (vous)",
+      "group": "Groupe",
+      "gone": "Compte supprimé",
+      "from": "Par le dossier",
+      "fromNamed": "{{level}}, par « {{name}} »",
+      "accessOf": "Accès de {{name}}",
+      "remove": "Retirer l'accès de {{name}}",
+      "close": "Fermer",
+      "given": "Partagé avec {{name}} : {{level}}.",
+      "changed": "{{name}} : {{level}}.",
+      "removed": "Accès de {{name}} retiré.",
+      "onlyYou": "Vous seul.",
+      "manage": "Gérer les accès"
     }
   },
   "boot": {

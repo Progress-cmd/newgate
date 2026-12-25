@@ -37,6 +37,10 @@ const file = (name: string, over: Partial<DriveNode> = {}): DriveNode => ({
   type: null,
   favorite: false,
   locked: false,
+  access: 'owner',
+  owner: null,
+  shared: false,
+  trashedBy: null,
   ...over,
 });
 
@@ -54,6 +58,10 @@ const root: DriveNode = {
   type: null,
   favorite: false,
   locked: false,
+  access: 'owner',
+  owner: null,
+  shared: false,
+  trashedBy: null,
 };
 
 interface Options {

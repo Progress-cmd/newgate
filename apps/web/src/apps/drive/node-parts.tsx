@@ -71,6 +71,12 @@ export function NodeName({
         </span>
       )}
       <VisuallyHidden>, {t(`drive.type.${typeOf(node)}`)}</VisuallyHidden>
+      {node.shared && (
+        <span className="ms-2 inline-flex items-center gap-1 align-middle text-sm whitespace-nowrap text-muted">
+          <Icon name="people" size={16} />
+          {t('drive.sharing.shared')}
+        </span>
+      )}
     </>
   );
 }

@@ -151,6 +151,10 @@ function scanRefusalText(t: (key: string) => string, error: unknown): string | n
   return null;
 }
 
+/** D'où vient un fichier dont le dossier n'est pas à montrer : partagé seul, sinon « Mes fichiers ». */
+const topOf = (file: DriveNode | undefined) =>
+  file !== undefined && file.owner !== null ? '/drive/shared' : '/drive';
+
 function BackToFiles({ file }: { file: DriveNode | undefined }) {
   const { t } = useTranslation();
   return (
@@ -160,7 +164,7 @@ function BackToFiles({ file }: { file: DriveNode | undefined }) {
           {t('drive.scan.backToFiles')}
         </Link>
       ) : (
-        <Link to="/drive">{t('drive.scan.backToFiles')}</Link>
+        <Link to={topOf(file)}>{t('drive.scan.backToFiles')}</Link>
       )}
     </Button>
   );
@@ -297,7 +301,7 @@ function EditorLayout({
               {t('drive.office.back')}
             </Link>
           ) : (
-            <Link to="/drive" aria-label={t('drive.office.backLabel')} data-editor-back="">
+            <Link to={topOf(file)} aria-label={t('drive.office.backLabel')} data-editor-back="">
               {t('drive.office.back')}
             </Link>
           )}
@@ -769,16 +773,19 @@ function Editor({
       status={status}
       hint={touchHelp && state.phase === 'ready' ? t('drive.office.touchHelp') : undefined}
       actions={
-        <Button
-          ref={versionsButton}
-          variant="ghost"
-          className="shrink-0 px-2"
-          onClick={() => {
-            setVersions(true);
-          }}
-        >
-          {t('drive.versions.open')}
-        </Button>
+        // Une personne en lecture ne voit pas les anciennes versions (D-123).
+        file?.access !== 'viewer' && (
+          <Button
+            ref={versionsButton}
+            variant="ghost"
+            className="shrink-0 px-2"
+            onClick={() => {
+              setVersions(true);
+            }}
+          >
+            {t('drive.versions.open')}
+          </Button>
+        )
       }
     >
       {refused}

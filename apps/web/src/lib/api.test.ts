@@ -140,6 +140,24 @@ describe('drive browsing calls', () => {
     );
   });
 
+  it('shares, lists who has access, and takes it back', async () => {
+    const empty = () => new Response(null, { status: 204 });
+    const someone = { type: 'group', id: '0193a000-0000-7000-8000-000000000003' } as const;
+    expect(await sent((api) => api.listDriveShared('c2'))).toBe(
+      'GET /api/v1/drive/shared?cursor=c2',
+    );
+    expect(await sent((api) => api.listDriveShares(NODE))).toBe(
+      `GET /api/v1/drive/nodes/${NODE}/shares`,
+    );
+    expect(await sent((api) => api.shareDriveNode(NODE, someone, 'editor'), empty())).toBe(
+      `PUT /api/v1/drive/nodes/${NODE}/shares`,
+    );
+    expect(await sent((api) => api.unshareDriveNode(NODE, someone), empty())).toBe(
+      `DELETE /api/v1/drive/nodes/${NODE}/shares/group/${someone.id}`,
+    );
+    expect(await sent((api) => api.searchMembers('é&'))).toBe('GET /api/v1/members?q=%C3%A9%26');
+  });
+
   it('adds and removes a favorite', async () => {
     const empty = () => new Response(null, { status: 204 });
     expect(await sent((api) => api.setDriveFavorite(NODE, true), empty())).toBe(
@@ -237,6 +255,10 @@ describe('api client', () => {
       type: null,
       favorite: false,
       locked: false,
+      access: 'owner',
+      owner: null,
+      shared: false,
+      trashedBy: null,
       scan: {
         status: 'unscannable',
         reason: 'encrypted',

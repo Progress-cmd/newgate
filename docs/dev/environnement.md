@@ -136,6 +136,7 @@ Dans le realm `newgate`, une organisation Keycloak correspond à un tenant NewGa
 | Organisation | Domaine | Utilisateur | Mot de passe |
 |---|---|---|---|
 | `acme` | `acme.test` | `alice@acme.test` | `dev-alice-password` |
+| `acme` | `acme.test` | `carol@acme.test` (créée par `pnpm db:seed`, pour essayer le partage) | `dev-carol-password` |
 | `globex` | `globex.test` | `bob@globex.test` | `dev-bob-password` |
 
 Clients OIDC :

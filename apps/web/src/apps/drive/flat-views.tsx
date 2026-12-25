@@ -5,7 +5,13 @@ import { useTranslation } from 'react-i18next';
 import type { DriveNode, FileType } from '../../lib/api.ts';
 import type { PathStep } from './details-panel.tsx';
 import { NodeBrowser } from './node-browser.tsx';
-import { useDriveFavorites, useDriveRecent, useDriveSearch, useListing } from './queries.ts';
+import {
+  useDriveFavorites,
+  useDriveRecent,
+  useDriveSearch,
+  useDriveShared,
+  useListing,
+} from './queries.ts';
 
 /** Limites du serveur (modules/drive/src/domain/search.ts). */
 export const MAX_SEARCH_LENGTH = 100;
@@ -24,6 +30,23 @@ export function RecentView() {
       empty={t('drive.recentEmpty')}
       pathOf={pathOf}
       showPath
+    />
+  );
+}
+
+/** Ce que d'autres partagent avec la personne ; rien ne s'y range, tout y a un autre propriétaire. */
+export function SharedView() {
+  const { t } = useTranslation();
+  const listing = useListing(useDriveShared());
+  return (
+    <NodeBrowser
+      title={t('drive.sharing.title')}
+      listing={listing}
+      caption={t('drive.sharing.title')}
+      empty={t('drive.sharing.empty')}
+      pathOf={pathOf}
+      within="viewer"
+      showSharing
     />
   );
 }

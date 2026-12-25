@@ -19,6 +19,7 @@ export function NodeGrid({
   menuFor,
   dropOn,
   draggable,
+  showSharing = false,
   ...handlers
 }: NodeViewProps) {
   const { t } = useTranslation();
@@ -47,7 +48,11 @@ export function NodeGrid({
                 node={node}
                 checked={selected.has(node.nodeId)}
                 target={targetOf(node)}
-                where={whereOf?.(node)}
+                where={
+                  showSharing && node.owner !== null
+                    ? `${node.owner.name} · ${t(`drive.sharing.${node.access}`)}`
+                    : whereOf?.(node)
+                }
                 menuOpen={menuFor === node.nodeId}
                 dropHere={dropOn === node.nodeId}
                 draggable={draggable}
@@ -87,7 +92,7 @@ const NodeCard = memo(function NodeCard({
   return (
     <li
       data-node={node.nodeId}
-      data-drop-folder={file ? undefined : node.nodeId}
+      data-drop-folder={file || node.access === 'viewer' ? undefined : node.nodeId}
       draggable={draggable}
       className={cx(
         'group relative flex min-w-0 flex-col rounded-md border',
@@ -105,7 +110,9 @@ const NodeCard = memo(function NodeCard({
         <span className="pointer-events-none absolute inset-0 grid place-items-center">
           <TypeIcon node={node} size={file ? 56 : 36} />
         </span>
-        <StarButton node={node} onStar={onStar} className="relative -me-1 -mt-1" />
+        {node.owner === null && (
+          <StarButton node={node} onStar={onStar} className="relative -me-1 -mt-1" />
+        )}
       </div>
       <div className="flex min-h-14 items-center gap-2 ps-3 pe-1">
         {file && <TypeIcon node={node} />}

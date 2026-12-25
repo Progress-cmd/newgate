@@ -40,6 +40,8 @@ export interface DriveFixture {
   /** Statut des comptes vu par identity (actif par défaut). */
   disabled: Set<string>;
   identity: DriveDeps['identity'];
+  /** Change les droits d'usage d'un espace déjà créé. */
+  setEntitlements(t: TenantId, overrides: Partial<Entitlements>): void;
   tenant(overrides?: Partial<Entitlements>): Promise<{
     t: TenantId;
     actor: DriveActor;
@@ -121,6 +123,9 @@ export async function startDriveFixture(): Promise<DriveFixture> {
     groups,
     identity,
     tenants,
+    setEntitlements(t, overrides) {
+      entitlements.set(t, { ...PLANS.free, ...overrides });
+    },
     async tenant(overrides = {}) {
       const t = parseTenantId(newId());
       tenants.push(t);

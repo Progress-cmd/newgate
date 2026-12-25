@@ -15,6 +15,10 @@ const node = (name: string, overrides: Partial<DriveNode> = {}): DriveNode => ({
   type: null,
   favorite: false,
   locked: false,
+  access: 'owner',
+  owner: null,
+  shared: false,
+  trashedBy: null,
   scan: null,
   ...overrides,
 });
