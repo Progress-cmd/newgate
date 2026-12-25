@@ -6,6 +6,7 @@ import {
   IDENTITY_MIGRATIONS_DIR,
   type IdentityApi,
 } from '@newgate/module-identity';
+import { MAIL_MIGRATIONS_DIR } from '@newgate/module-mail';
 import { createTenancyModule, TENANCY_MIGRATIONS_DIR } from '@newgate/module-tenancy';
 import { newId, parseTenantId, type TenantId } from '@newgate/platform';
 import {
@@ -42,6 +43,7 @@ beforeAll(async () => {
     modules: [
       { module: 'tenancy', migrationsDir: TENANCY_MIGRATIONS_DIR },
       { module: 'identity', migrationsDir: IDENTITY_MIGRATIONS_DIR },
+      { module: 'mail', migrationsDir: MAIL_MIGRATIONS_DIR },
     ],
   });
   tenancy = createTenancyModule({ db: mdb.open('tenancy') });
@@ -68,7 +70,10 @@ beforeAll(async () => {
       }
       if (path === '/users') {
         const username = url.searchParams.get('username');
-        return res.end(JSON.stringify(kcUsers.filter((u) => u.username === username)));
+        const first = Number(url.searchParams.get('first') ?? '0');
+        const max = Math.min(Number(url.searchParams.get('max') ?? '100'), 100);
+        const found = kcUsers.filter((u) => username === null || u.username === username);
+        return res.end(JSON.stringify(found.slice(first, first + max)));
       }
       const user = kcUsers.find((u) => path.startsWith(`/users/${u.id}`));
       if (user === undefined) {
@@ -268,5 +273,128 @@ describe('admin account-disable, account-enable (D-119)', () => {
     expect((await run('account-disable', '--user', 'service-account-newgate-admin')).code).toBe(1);
     expect(kcWrites.some((w) => w.includes('kc-sa'))).toBe(false);
     expect((await run('account-disable')).err).toContain('--user');
+  });
+});
+
+describe('admin account-sync (D-119)', () => {
+  // Chaque essai part d'une base sans autre compte : le rattrapage les lit tous.
+  beforeEach(async () => {
+    await mdb.env.superuser.query('delete from mail.accounts');
+    await mdb.env.superuser.query('delete from identity.users');
+  });
+
+  const mailAccount = (userId: string, state: { status?: string; pending?: boolean } = {}) =>
+    mdb.env.superuser.query(
+      `insert into mail.accounts (tenant_id, user_id, account_name, stalwart_account_id, status, cut_pending)
+       values ($1, $2, $3, 'b', $4, $5)`,
+      [
+        tenantId,
+        userId,
+        `${userId}@dav.example.org`,
+        state.status ?? 'active',
+        state.pending ?? false,
+      ],
+    );
+  const kcUser = (username: string) => {
+    const user = kcUsers.find((u) => u.username === username);
+    if (user === undefined) throw new Error(username);
+    return user;
+  };
+  const sync = () => run('account-sync');
+
+  it('marks a person disabled in Keycloak only, and names the mail left to cut', async () => {
+    const alice = await person('alice');
+    const bob = await person('bob');
+    for (const id of [alice, bob]) await mailAccount(id);
+    kcUser('alice').enabled = false;
+    const done = await sync();
+    expect(done.code, done.err).toBe(0);
+    expect(done.out).toEqual([`${tenantId} ${alice}`]);
+    // Le journal du serveur dit qui a été coupé, sans nom ni adresse.
+    expect(done.err).toContain(alice);
+    expect(done.err).not.toContain('acme.test');
+    expect(await status(alice)).toBe('disabled');
+    expect(await status(bob)).toBe('active');
+    expect(kcWrites).toEqual([]);
+  });
+
+  it('cuts a person deleted from Keycloak, beyond the first page of users', async () => {
+    const gone = await person('gone');
+    kcUsers = Array.from({ length: 130 }, (_, i) => ({
+      id: `kc-${String(i)}`,
+      username: `u${String(i)}`,
+      enabled: true,
+    }));
+    const last = await person('last');
+    expect((await sync()).code).toBe(0);
+    expect(await status(gone)).toBe('disabled');
+    expect(await status(last)).toBe('active');
+  });
+
+  it('never enables anybody', async () => {
+    const carol = await person('carol');
+    await identity.setUserStatus(tenantId, carol, 'disabled');
+    expect(await sync()).toMatchObject({ code: 0, out: [] });
+    expect(await status(carol)).toBe('disabled');
+  });
+
+  it('names a cut that did not finish, until it is done', async () => {
+    const dave = await person('dave');
+    const erin = await person('erin');
+    await person('witness');
+    await identity.setUserStatus(tenantId, dave, 'disabled');
+    await mailAccount(dave, { status: 'disabled', pending: true });
+    // Coupée jusqu'au bout : plus rien à faire à chaque passage.
+    await identity.setUserStatus(tenantId, erin, 'disabled');
+    await mailAccount(erin, { status: 'disabled' });
+    expect((await sync()).out).toEqual([`${tenantId} ${dave}`]);
+  });
+
+  it('leaves an open account alone, even marked as half cut by an older version', async () => {
+    const alice = await person('alice');
+    await mailAccount(alice, { status: 'active', pending: true });
+    expect(await sync()).toMatchObject({ code: 0, out: [], err: '' });
+  });
+
+  it('goes on after an account that cannot be compared, and names it', async () => {
+    const ids = [];
+    for (const name of ['anna', 'zoe', 'yann']) ids.push(await person(name));
+    await person('witness');
+    for (const name of ['anna', 'zoe', 'yann']) kcUser(name).enabled = false;
+    kcFail = 'GET /users/kc-zoe';
+    const done = await sync();
+    expect(done.code).toBe(1);
+    expect(done.err).toContain(`${String(ids[1])} : `);
+    expect(await status(String(ids[0]))).toBe('disabled');
+    expect(await status(String(ids[1]))).toBe('active');
+    expect(await status(String(ids[2]))).toBe('disabled');
+  });
+
+  it('cuts nobody when Keycloak does not answer, but still names the cuts to finish', async () => {
+    const alice = await person('alice');
+    const dave = await person('dave');
+    await mailAccount(alice);
+    await mailAccount(dave, { status: 'disabled', pending: true });
+    kcUser('alice').enabled = false;
+    kcFail = 'GET /users';
+    const done = await sync();
+    expect(done).toMatchObject({ code: 1, out: [`${tenantId} ${dave}`] });
+    expect(done.err).toContain('Keycloak');
+    expect(await status(alice)).toBe('active');
+  });
+
+  it('cuts nobody when Keycloak knows none of the accounts (empty or another realm)', async () => {
+    const alice = await person('alice');
+    for (const others of [[], [{ id: 'kc-new', username: 'new', enabled: true }]]) {
+      kcUsers = others;
+      const done = await sync();
+      expect(done).toMatchObject({ code: 1, out: [] });
+      expect(done.err).toContain('aucun');
+      expect(await status(alice)).toBe('active');
+    }
+  });
+
+  it('has nothing to do on an instance without accounts', async () => {
+    expect(await sync()).toMatchObject({ code: 0, out: [], err: '' });
   });
 });

@@ -15,10 +15,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   AccountDisabledError,
   CAPABILITIES,
+  createJmapClient,
   mailAccountStatus,
   MailNotAvailableError,
   NotFoundError,
   type MailContext,
+  StalwartUnavailableError,
 } from '../src/index.ts';
 import { startMailClientsFixture } from './support.ts';
 
@@ -273,6 +275,66 @@ describe('suspension (D-78)', () => {
     expect(await smtpAuth('carol@un.test', mailPassword.secret)).toBeGreaterThanOrEqual(500);
     const renewed = await f.mail.createAppPassword(carol, 'Courrier', 'mail');
     expect(await smtpAuth('carol@un.test', renewed.secret)).toBe(235);
+  });
+
+  it('remembers a cut that Stalwart did not finish, until it is done (D-119)', async () => {
+    const dan = f.user();
+    await f.mail.ensureAccount(dan);
+    const password = await f.mail.createAppPassword(dan, 'Agenda');
+    const pending = async () =>
+      (
+        await f.mdb.env.superuser.query<{ pending: boolean }>(
+          'select cut_pending as pending from mail.accounts where user_id = $1',
+          [dan.userId],
+        )
+      ).rows[0]?.pending;
+    expect(await pending()).toBe(false);
+    const unreachable = f.createMail(() => createJmapClient({ baseUrl: 'http://127.0.0.1:1' }));
+    await expect(unreachable.suspendAccount(dan)).rejects.toBeInstanceOf(StalwartUnavailableError);
+    expect(await pending()).toBe(true);
+    expect(await davStatus(dan, password.username, password.secret)).toBe(207);
+    await f.mail.suspendAccount(dan);
+    expect(await pending()).toBe(false);
+    expect(await davStatus(dan, password.username, password.secret)).toBe(401);
+  });
+
+  it('leaves no password created while the account was being cut (D-119)', async () => {
+    const gina = f.user();
+    await f.mail.ensureAccount(gina);
+    // `admin mail-suspend`, dans un autre processus, finit juste avant que Stalwart ne crée le mot de passe.
+    const slow = f.createMail((real) => ({
+      ...real,
+      async call(token, using, calls) {
+        const [name, args] = calls[0] as [string, { create?: unknown }];
+        if (name === 'x:AppPassword/set' && args.create !== undefined) {
+          await f.mail.suspendAccount(gina);
+        }
+        return real.call(token, using, calls);
+      },
+    }));
+    await expect(slow.createAppPassword(gina, 'Téléphone')).rejects.toBeInstanceOf(
+      AccountDisabledError,
+    );
+    await f.mail.resumeAccount(gina);
+    expect(await f.mail.listAppPasswords(gina)).toEqual([]);
+  });
+
+  it('revokes every password of one person at once, and only theirs', async () => {
+    const [erin, frank] = [f.user(), f.user()];
+    for (const who of [erin, frank]) await f.mail.ensureAccount(who);
+    const own = [
+      await f.mail.createAppPassword(erin, 'Téléphone'),
+      await f.mail.createAppPassword(erin, 'Ordinateur'),
+    ];
+    const kept = await f.mail.createAppPassword(frank, 'Téléphone');
+    await f.mail.revokeAllAppPasswords(erin);
+    expect(await f.mail.listAppPasswords(erin)).toEqual([]);
+    for (const { username, secret } of own)
+      expect(await davStatus(erin, username, secret)).toBe(401);
+    expect(await davStatus(frank, kept.username, kept.secret)).toBe(207);
+    // Rien à révoquer : sans effet. Le compte, lui, reste ouvert.
+    await f.mail.revokeAllAppPasswords(erin);
+    expect((await f.mail.createAppPassword(erin, 'Nouveau')).secret).toBeTruthy();
   });
 
   it('knows no account of another tenant', async () => {

@@ -197,6 +197,21 @@ describe('admin mail-suspend, mail-resume (D-78)', () => {
     expect(await status()).toBe('disabled');
     expect(await run('mail-resume', tenantId)).toBe(0);
     expect(await status()).toBe('active');
+    // Pour account.sh sync : plusieurs comptes d'un coup ; un inconnu n'arrête pas les suivants.
+    const many = await runAdmin(['mail-suspend', '--stdin'], coreEnv, {
+      out: () => undefined,
+      err: (line) => err.push(line),
+      stdin: () => Promise.resolve(`${tenantId} ${newId()}\n${tenantId} ${userId}\n`),
+    });
+    expect(many, err.join('\n')).toBe(0);
+    expect(await status()).toBe('disabled');
+    expect(
+      await runAdmin(['mail-suspend', '--stdin'], coreEnv, {
+        out: () => undefined,
+        err: () => undefined,
+        stdin: () => Promise.resolve('pas des identifiants\n'),
+      }),
+    ).toBe(1);
     // Pour account.sh : une personne sans compte mail n'est pas une erreur, et rien n'est créé.
     const none = newId();
     const ifExists = ['--tenant', tenantId, '--user', none, '--if-exists'];

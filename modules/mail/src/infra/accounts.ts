@@ -60,14 +60,25 @@ export async function setAbsenceTimeZone(
     update mail.accounts set absence_time_zone = ${timeZone} where user_id = ${userId}`);
 }
 
-/** Change l'état du compte ; rend sa ligne, ou null s'il n'existe pas dans ce tenant. */
+/**
+ * Change l'état du compte ; rend sa ligne, ou null s'il n'existe pas dans ce tenant. Désactivé, sa
+ * coupure reste à finir dans Stalwart : finishCut.
+ */
 export async function setAccountStatus(
   tx: TenantDb,
   userId: string,
   status: AccountRow['status'],
 ): Promise<AccountRow | null> {
   const { rows } = await tx.execute<AccountRow>(sql`
-    update mail.accounts set status = ${status} where user_id = ${userId}
+    update mail.accounts set status = ${status}, cut_pending = ${status === 'disabled'}
+    where user_id = ${userId}
     returning account_name as "accountName", stalwart_account_id as "stalwartAccountId", status`);
   return rows[0] ?? null;
+}
+
+/** Plus rien d'ouvert dans Stalwart. Sans effet si le compte a été rétabli entre-temps. */
+export async function finishCut(tx: TenantDb, userId: string): Promise<void> {
+  await tx.execute(sql`
+    update mail.accounts set cut_pending = false
+    where user_id = ${userId} and status = 'disabled'`);
 }

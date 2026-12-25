@@ -59,6 +59,10 @@ unhealthy() {
   exit 1
 }
 
+# Pas de coupure de compte pendant un déploiement : core est arrêté un moment (account.sh prend ce verrou).
+exec 8<.
+flock -w 300 8 || fail "account.sh est en cours depuis 5 minutes ; rien n'est démarré"
+
 step "contrôle des secrets"
 case "$ENV_DIR/" in
   "$STACKS"/*) fail "le dossier de secrets $ENV_DIR est sous $STACKS : git add -A le publierait" ;;
@@ -348,6 +352,11 @@ step "rattrapage de l'analyse des contenus (D-93)"
 # de la voie d'analyse du worker, l'instance reste utilisable.
 docker compose run --rm admin drive scan-backfill ||
   fail "admin drive scan-backfill en échec (la stack est démarrée ; relancer ./deploy.sh : le rattrapage reprend où il s'est arrêté)"
+
+if [ "${NEWGATE_FIREWALL_SKIP:-}" != 1 ]; then
+  step "rattrapage des comptes coupés dans Keycloak (D-119)"
+  ./account.sh install || fail "minuterie des comptes non posée (la stack est démarrée)"
+fi
 
 if [ "$MAIL" = yes ]; then
   step "enregistrements DNS du mail (D-74)"

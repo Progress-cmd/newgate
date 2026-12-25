@@ -71,7 +71,7 @@ Une restauration complète, avec de vraies données, pendant que l'ancienne sert
 4. **Noter la durée** de l'arrêt au dernier contrôle : c'est la coupure à annoncer.
 5. `free -h` et `docker stats --no-stream`, éditeur ouvert et antivirus en marche.
 6. Redémarrer la machine : tout doit revenir seul.
-7. Arrêter : `docker compose --profile admin down`, puis `systemctl disable --now newgate-wal.timer newgate-base.timer`. Les données de la répétition seront écartées à l'étape 4. **Garder `newgate-essai.service`.**
+7. Arrêter : `systemctl disable --now newgate-wal.timer newgate-base.timer newgate-account-sync.timer`, puis `docker compose --profile admin down`. Les données de la répétition seront écartées à l'étape 4. **Garder `newgate-essai.service`.**
 
 Corriger ce document avec ce qui a manqué. Recommencer si une étape a demandé d'improviser.
 
@@ -82,7 +82,7 @@ La veille : durée de vie (TTL) des enregistrements de tous les noms à 300 seco
 1. **Ancienne** : ne garder que la base et les fichiers, pour une copie sans écriture en cours.
 
    ```sh
-   systemctl stop newgate-wal.timer newgate-base.timer
+   systemctl stop newgate-wal.timer newgate-base.timer newgate-account-sync.timer
    docker compose stop $(docker compose ps --services | grep -vE '^(postgres|seaweedfs)$')
    ```
 
@@ -90,7 +90,7 @@ La veille : durée de vie (TTL) des enregistrements de tous les noms à 300 seco
 
    ```sh
    docker compose --profile admin down
-   systemctl disable newgate-wal.timer newgate-base.timer
+   systemctl disable newgate-wal.timer newgate-base.timer newgate-account-sync.timer
    ```
 
    `down` supprime les conteneurs : Docker n'a plus rien à relancer. Les données restent dans `<data>`.
@@ -99,7 +99,7 @@ La veille : durée de vie (TTL) des enregistrements de tous les noms à 300 seco
 4. **Nouvelle** : écarter les données de la répétition (`mv`, comme à l'étape 3 de `restauration.md`), puis restaurer **cet instantané**, par la méthode vidage.
 5. **Nouvelle** : `./deploy.sh`, la sortie du mail toujours fermée. Contrôler : `verify-storage` à 0, connexion, nombre de messages et de fichiers, un document ouvert.
 
-**Point de décision.** Si un contrôle échoue et ne se corrige pas vite, revenir : sur l'ancienne, `systemctl enable --now` des deux minuteries, `./deploy.sh`, puis la redirection de la box. Rien n'est perdu, le courrier en attente chez les expéditeurs arrive ensuite.
+**Point de décision.** Si un contrôle échoue et ne se corrige pas vite, revenir : sur l'ancienne, `systemctl enable --now newgate-wal.timer newgate-base.timer`, `./deploy.sh` (il repose les autres), puis la redirection de la box. Rien n'est perdu, le courrier en attente chez les expéditeurs arrive ensuite.
 
 ## 5. Ouvrir
 

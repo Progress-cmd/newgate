@@ -69,11 +69,12 @@ Tout se fait dans un shell root (`sudo -i`), `umask 077`, depuis `<stack>`. `<tm
 1. **Arrêter la stack.**
 
    ```sh
-   docker compose --profile admin down --remove-orphans
+   systemctl stop newgate-account-sync.timer             # même serveur
    systemctl stop newgate-wal.timer newgate-base.timer   # instance avec mail, même serveur
+   docker compose --profile admin down --remove-orphans
    ```
 
-   Les minuteries d'abord arrêtées : sinon, dès que Postgres démarre sur une base vide ou à moitié rechargée, elles en copient l'état, qui devient la « dernière » copie. L'étape 5 les relance.
+   Les minuteries d'abord arrêtées : sinon, dès que Postgres démarre sur une base vide ou à moitié rechargée, elles en copient l'état, qui devient la « dernière » copie. L'étape 5 les relance. Restaurer la base de Keycloak et celle de NewGate **ensemble** : devant un Keycloak plus ancien, le rattrapage des comptes couperait les personnes qu'il ne connaît pas encore.
 
 2. **Extraire la sauvegarde à part.** `restic snapshots --tag newgate` pour choisir l'instantané (le dernier, ou celui d'avant une mise à jour). Toujours avec l'étiquette : sans elle, `latest` désigne une copie de journaux.
 

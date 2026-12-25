@@ -235,6 +235,18 @@ describe('app passwords', () => {
     expect(list.json.items).toEqual([]);
   });
 
+  it('revokes all the passwords of the person who asks, and nobody else’s (D-119)', async () => {
+    const ann: Who = { sub: newId(), tenant: bob.tenant, email: 'ann@globex.test' };
+    const [phone, laptop] = [await create(ann, 'Téléphone'), await create(ann, 'Portable')];
+    const other = await create(bob, 'Téléphone');
+    expect((await call(ann, 'DELETE', '/app-passwords')).res.statusCode).toBe(204);
+    for (const { username, secret } of [phone, laptop]) {
+      expect(await davStatus(username, secret)).toBe(401);
+    }
+    expect(await davStatus(other.username, other.secret)).toBe(207);
+    await call(bob, 'DELETE', `/app-passwords/${other.id}`);
+  });
+
   it('requires a sign-in of less than 10 minutes to create one (T11)', async () => {
     for (const authAge of [11 * 60, null]) {
       const { res, json } = await call(alice, 'POST', '/app-passwords', {
@@ -332,6 +344,7 @@ describe('app passwords', () => {
     for (const [method, url] of [
       ['GET', '/app-passwords'],
       ['POST', '/app-passwords'],
+      ['DELETE', '/app-passwords'],
       ['DELETE', '/app-passwords/b'],
       ['GET', '/app-passwords/dav-settings'],
       ['GET', '/app-passwords/mail-settings'],

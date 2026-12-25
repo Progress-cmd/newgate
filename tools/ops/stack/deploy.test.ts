@@ -164,6 +164,9 @@ function deploy(
   );
   writeFileSync(join(stack, 'deploy.sh'), files['deploy.sh'], { mode: 0o755 });
   writeFileSync(join(stack, 'compose.yaml'), files['compose.yaml']);
+  writeFileSync(join(stack, 'account.sh'), FAKE_HOST.replace('mail-host', 'account'), {
+    mode: 0o755,
+  });
   writeFileSync(join(stack, 'mail-host.sh'), FAKE_HOST, { mode: 0o755 });
   writeFileSync(join(stack, 'wal-backup.sh'), FAKE_HOST.replace('mail-host', 'wal-backup'), {
     mode: 0o755,
@@ -864,5 +867,24 @@ describe('deploy.sh antivirus (D-88, D-93)', () => {
     expect(mail.status, mail.stderr).toBe(0);
     expect(mail.calls).toContain('scan-host check');
     expect(mail.calls).toContain('mail-host check');
+  });
+});
+
+describe('deploy.sh and account.sh (D-119)', () => {
+  it('installs the catch-up of the accounts once the stack is up and checked', () => {
+    const { calls, status, stderr } = deploy();
+    expect(status, stderr).toBe(0);
+    expect(calls.filter((c) => c.startsWith('account '))).toEqual(['account install']);
+    expect(calls.indexOf('account install')).toBeGreaterThan(calls.indexOf(SCAN_BACKFILL));
+  });
+
+  it('takes the same lock', () => {
+    const { deploy: script, account } = loadTemplates();
+    expect(script).toMatch(/^exec 8<\.$/m);
+    expect(account).toMatch(/^ {2}exec 9<\.$/m);
+  });
+
+  it('installs nothing on the host when told so (rehearsal)', () => {
+    expect(deploy({ NEWGATE_FIREWALL_SKIP: '1' }).calls).not.toContain('account install');
   });
 });

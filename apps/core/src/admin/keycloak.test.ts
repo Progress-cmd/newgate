@@ -41,6 +41,15 @@ describe('keycloak admin client', () => {
     expect(fetch.mock.calls.filter(([u]) => u.endsWith('/token'))).toHaveLength(1);
   });
 
+  it('gives up on a Keycloak that does not answer (D-119)', async () => {
+    const fetch = vi.fn((url: string, init?: RequestInit) => {
+      expect(init?.signal, url).toBeInstanceOf(AbortSignal);
+      return Promise.resolve(json(200, url.endsWith('/token') ? { access_token: 'tok' } : []));
+    });
+    await createKeycloakAdmin({ ...OPTS, fetch }).listUsers();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('finds an organization by alias even when neither its name nor its domain contains it', async () => {
     // Comme Keycloak : `search` porte sur le nom, et la liste vient par pages (first, max).
     const orgs = [
