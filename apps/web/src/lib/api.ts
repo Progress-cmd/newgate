@@ -762,6 +762,8 @@ export interface ApiClient {
     file: Blob,
     options: { answer?: InvitationAnswer; calendarId?: string },
   ) => Promise<void>;
+  /** L'agenda entier, en iCalendar. */
+  exportCalendar: (calendarId: string) => Promise<string>;
   /** Corps envoyé tel quel (`text/calendar`), jamais lu par l'interface. */
   importCalendar: (file: Blob, calendarId?: string) => Promise<ImportResult>;
   listAddressBooks: () => Promise<AddressBook[]>;
@@ -907,12 +909,14 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     body?: unknown;
     /** Corps binaire envoyé tel quel, avec son type. */
     raw?: { type: string; body: Blob };
+    /** Réponse en texte, et non en JSON. */
+    text?: boolean;
     /** La requête survit à la page qui l'envoie. */
     keepalive?: boolean;
   }
 
   async function send(call: Call, token: string | undefined): Promise<Response> {
-    const headers = new Headers({ accept: 'application/json' });
+    const headers = new Headers({ accept: call.text === true ? '*/*' : 'application/json' });
     if (options.language !== undefined) headers.set('accept-language', options.language());
     if (token !== undefined) headers.set('authorization', `Bearer ${token}`);
     if (call.body !== undefined) headers.set('content-type', 'application/json');
@@ -965,7 +969,9 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       throw new ApiError(response.status, type, retryAfter, reason);
     }
     if (response.status === 204) return schema.parse(undefined);
-    const parsed = schema.safeParse(await response.json().catch(() => undefined));
+    const parsed = schema.safeParse(
+      await (c.text === true ? response.text() : response.json()).catch(() => undefined),
+    );
     if (!parsed.success) throw new ApiError(response.status, '/problems/invalid-response');
     return parsed.data;
   }
@@ -1336,6 +1342,11 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         z.object({ eventId: z.string().nullable() }),
       );
     },
+    exportCalendar: (calendarId) =>
+      call(
+        { method: 'GET', path: `/calendar/calendars/${id(calendarId)}/export`, text: true },
+        z.string().startsWith('BEGIN:VCALENDAR'),
+      ),
     importCalendar: (file, calendarId) =>
       call(
         {

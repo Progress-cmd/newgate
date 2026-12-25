@@ -41,6 +41,8 @@ const KNOWN = [
   'read-only-recurrence',
   'too-many-calendars',
   'duplicate-calendar',
+  'ambiguous-calendar',
+  'export-too-large',
   'invalid-window',
   'import-too-large',
   'malformed-file',

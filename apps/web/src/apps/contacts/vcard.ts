@@ -1,6 +1,7 @@
 // Export de contacts en vCard 3.0, le format que Google, Outlook, Android et iOS importent tous. Il porte ce que la
 // fiche montre ; la photo et les champs que NewGate n'affiche pas n'y sont pas.
 import type { Contact } from '../../lib/api.ts';
+import { downloadText } from '../../lib/download.ts';
 
 const EMAIL = { home: 'INTERNET,HOME', work: 'INTERNET,WORK', other: 'INTERNET' } as const;
 const PHONE = { mobile: 'CELL', home: 'HOME', work: 'WORK', fax: 'FAX', other: 'VOICE' } as const;
@@ -65,15 +66,5 @@ export const toVcf = (contacts: readonly Contact[]): string => contacts.map(card
 
 /** Enregistre un fichier `.vcf` sur l'appareil. */
 export function downloadVcf(contacts: readonly Contact[], name: string): void {
-  const url = URL.createObjectURL(
-    new Blob([toVcf(contacts)], { type: 'text/vcard;charset=utf-8' }),
-  );
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${name}.vcf`;
-  link.click();
-  // Certains navigateurs lisent l'adresse après le clic.
-  setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 10_000);
+  downloadText(`${name}.vcf`, toVcf(contacts), 'text/vcard;charset=utf-8');
 }

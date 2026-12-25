@@ -141,4 +141,43 @@ describe('calendar collections over CalDAV', () => {
       api.update('t', ACCOUNT, { name: 'Agenda', color: null }, { name: 'x' }),
     ).rejects.toThrow(StalwartUnavailableError);
   });
+
+  describe('read', () => {
+    const object = (data: string, status = '200 OK') =>
+      `<D:response><D:href>${HOME}default/a</D:href><D:propstat><D:prop><A:calendar-data>${data}</A:calendar-data></D:prop><D:status>HTTP/1.1 ${status}</D:status></D:propstat></D:response>`;
+    const agenda = { name: 'Agenda', color: null };
+
+    it('returns every object of the calendar as it is stored', async () => {
+      const { api, writes } = server(LIST, {
+        status: 207,
+        body: multistatus(
+          object('<![CDATA[SUMMARY:a & <b> HTTP/1.1 404\r\n]]>'),
+          object('<![CDATA[X:]]]]><![CDATA[>\r\n]]>'),
+          object('SUMMARY:c &amp; d\n'),
+        ),
+      });
+      expect(await api.read('t', ACCOUNT, agenda)).toEqual([
+        'SUMMARY:a & <b> HTTP/1.1 404\r\n',
+        'X:]]>\r\n',
+        'SUMMARY:c & d\n',
+      ]);
+      expect(writes()).toMatchObject([
+        { method: 'REPORT', url: `http://stalwart:8080${HOME}default/` },
+      ]);
+    });
+
+    it('fails rather than return part of a calendar', async () => {
+      const cut = server(LIST, {
+        status: 207,
+        body: multistatus(object('x'), object('', '507 Insufficient Storage')),
+      });
+      await expect(cut.api.read('t', ACCOUNT, agenda)).rejects.toThrow(StalwartUnavailableError);
+    });
+
+    it('never guesses between two calendars alike', async () => {
+      const twins = server(multistatus(entry(`${HOME}a/`, 'Agenda'), entry(`${HOME}b/`, 'Agenda')));
+      await expect(twins.api.read('t', ACCOUNT, agenda)).rejects.toThrow(DuplicateCalendarError);
+      expect(twins.writes()).toEqual([]);
+    });
+  });
 });
