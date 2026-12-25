@@ -283,7 +283,9 @@ export function DrivePage({ user }: { user: AuthUser }) {
         )}
         <Dropping
           name={targetName}
-          disabled={!online || place.kind === 'trash' || target === undefined}
+          // En lecture seule, un sous-dossier peut être ouvert en modification : la zone reste, et dit pourquoi.
+          disabled={!online || place.kind === 'trash' || (target === undefined && !readOnly)}
+          readOnly={readOnly}
           hinted={inFolder && !readOnly}
           onDrop={(data, element) => {
             const into = dropFolderOf(element) ?? target;
@@ -358,12 +360,15 @@ function Dropping({
   name,
   disabled,
   hinted,
+  readOnly,
   onDrop,
   children,
 }: {
   name: string;
   disabled: boolean;
   hinted: boolean;
+  /** Le dossier affiché ne reçoit rien ; un dossier de sa liste, peut-être. */
+  readOnly: boolean;
   onDrop: (data: DataTransfer, target: Element) => void;
   children: React.ReactNode;
 }) {
@@ -381,7 +386,11 @@ function Dropping({
     >
       <DropZone
         {...(hinted ? { hint: t('drive.dropHint') } : {})}
-        activeLabel={t('drive.dropActive', { name: over ?? name })}
+        activeLabel={
+          readOnly && over === null
+            ? t('drive.readOnlyFolder')
+            : t('drive.dropActive', { name: over ?? name })
+        }
         disabled={disabled}
         onDrop={onDrop}
       >

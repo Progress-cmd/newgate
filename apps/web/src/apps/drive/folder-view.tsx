@@ -26,6 +26,12 @@ export function FolderView({ folderId }: { folderId: string }) {
       ...(type === undefined ? {} : { type }),
     }),
   );
+  // Un accès vaut pour tout ce qui est dessous : si le plus haut dossier visible se modifie, tout le chemin aussi.
+  const top = useDriveNode(
+    folder.data?.access === 'editor'
+      ? (folder.data.path[0]?.nodeId ?? folder.data.nodeId)
+      : undefined,
+  );
   const name = (n: { name: string }) => (n.name === '' ? t('drive.root') : n.name);
 
   // Une relecture qui échoue laisse la page en place (visionneuse et dialogues compris) : seuls un dossier
@@ -53,6 +59,7 @@ export function FolderView({ folderId }: { folderId: string }) {
   const owner = folder.data?.owner ?? null;
   const above = owner === null ? [] : [{ nodeId: SHARED, name: t('drive.sharing.title') }];
   const crumbs = [...above, ...steps];
+  const droppable = owner === null || top.data?.access === 'editor';
   return (
     <NodeBrowser
       title={title}
@@ -72,7 +79,7 @@ export function FolderView({ folderId }: { folderId: string }) {
               <Link
                 to={item.href}
                 className={className}
-                data-drop-folder={item.id === SHARED ? undefined : item.id}
+                data-drop-folder={item.id === SHARED || !droppable ? undefined : item.id}
               >
                 {item.label}
               </Link>

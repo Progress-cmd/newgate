@@ -30,6 +30,9 @@ const entries = async (user: UserEvent, name: string) => {
 const dialog = () => screen.findByRole('dialog', { name: 'Partager « Photos »' });
 const field = async () => within(await dialog()).getByRole('combobox', { name: s.who });
 const people = async () => within(await dialog()).getByRole('list', { name: s.access });
+/** Annonce faite dans la fenêtre : celle de l'appli, derrière elle, est inerte. */
+const said = async () =>
+  (await dialog()).querySelector('[aria-live="polite"]')?.textContent ?? 'aucune région';
 const row = (name: string) => screen.getByRole('row', { name: new RegExp(name) });
 
 /** Fenêtre assez large pour garder le panneau à côté de la liste. */
@@ -54,7 +57,13 @@ describe('sharing one’s own files', () => {
     await user.type(input, 'chl');
     expect(await screen.findByRole('option', { name: /Chloé Martin/ })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
-    await user.keyboard('{ArrowDown}{Enter}');
+    await waitFor(async () => {
+      expect(await said()).toBe('1 résultat');
+    });
+    const shown = vi.spyOn(Element.prototype, 'scrollIntoView');
+    await user.keyboard('{ArrowDown}');
+    expect(shown).toHaveBeenCalledWith({ block: 'nearest' });
+    await user.keyboard('{Enter}');
     expect((input as HTMLInputElement).value).toBe('Chloé Martin');
     await user.selectOptions(within(await dialog()).getByRole('combobox', { name: s.level }), [
       'editor',
@@ -69,8 +78,8 @@ describe('sharing one’s own files', () => {
       name: 'Accès de Chloé Martin',
     });
     expect((access as HTMLSelectElement).value).toBe('editor');
-    await waitFor(() => {
-      expect(live()).toBe('Partagé avec Chloé Martin : Modification.');
+    await waitFor(async () => {
+      expect(await said()).toBe('Partagé avec Chloé Martin : Modification.');
     });
     // Prêt pour la personne suivante.
     expect((input as HTMLInputElement).value).toBe('');
@@ -110,8 +119,8 @@ describe('sharing one’s own files', () => {
       { type: 'user', id: CHLOE.id },
       'editor',
     );
-    await waitFor(() => {
-      expect(live()).toBe('Chloé Martin : Modification.');
+    await waitFor(async () => {
+      expect(await said()).toBe('Chloé Martin : Modification.');
     });
     // Celui d'un dossier au-dessus se change là-haut.
     expect(screen.getByRole('link', { name: 'Voyages' })).toBeTruthy();
@@ -126,8 +135,8 @@ describe('sharing one’s own files', () => {
     await waitFor(() => {
       expect(screen.queryByText('Chloé Martin')).toBeNull();
     });
-    await waitFor(() => {
-      expect(live()).toBe('Accès de Chloé Martin retiré.');
+    await waitFor(async () => {
+      expect(await said()).toBe('Accès de Chloé Martin retiré.');
     });
     // La ligne a disparu avec son bouton : le focus reste dans le dialogue.
     expect(document.activeElement).toBe(await field());
@@ -149,6 +158,9 @@ describe('sharing one’s own files', () => {
     await user.clear(input);
     await user.type(input, 'fam');
     await user.click(await screen.findByRole('option', { name: /Famille/ }));
+    // La consigne suivie ne reste pas à l'écran.
+    expect(within(await dialog()).queryByRole('alert')).toBeNull();
+    expect(input.getAttribute('aria-invalid')).toBeNull();
     vi.mocked(api.shareDriveNode).mockRejectedValueOnce(new ApiError(422, '/problems/share-limit'));
     await user.click(send);
     expect(
@@ -156,6 +168,15 @@ describe('sharing one’s own files', () => {
     ).toBeTruthy();
     // Le choix reste : il suffit de réessayer.
     expect((input as HTMLInputElement).value).toBe('Famille');
+  });
+
+  it('says when the search itself fails', async () => {
+    const user = userEvent.setup();
+    const { api } = openDrive();
+    await choose(user, 'Photos', t.share);
+    vi.mocked(api.searchMembers).mockRejectedValue(new ApiError(429, '/problems/rate-limited'));
+    await user.type(await field(), 'chl');
+    expect(await within(await dialog()).findByText(fr.problems['rate-limited'])).toBeTruthy();
   });
 
   it('takes an address typed whole, without a click in the list', async () => {
@@ -207,6 +228,9 @@ describe('shared with me', () => {
         addShared('file', 'compte rendu.txt', 'editor', team.nodeId);
         addShared('folder', 'Archives', 'editor', team.nodeId);
         addShared('file', 'photo.png', 'viewer', album.nodeId);
+        const sorting = addShared('folder', 'Tri', 'editor', album.nodeId);
+        ids.sorting = sorting.nodeId;
+        addShared('file', 'floue.png', 'editor', sorting.nodeId);
         addShared('file', 'Programme.pdf', 'viewer', null, {
           scan: { status: 'pending', reason: null, signature: null, released: false, mine: false },
         });
@@ -253,7 +277,7 @@ describe('shared with me', () => {
 
   it('in a folder shared for reading, says so and adds nothing', async () => {
     const user = userEvent.setup();
-    const { ids, send } = open();
+    const { api, ids, send } = open();
     await user.click(await screen.findByRole('link', { name: 'Mariage' }));
     expect(await screen.findByText('Partagé par Chloé Martin · Lecture')).toBeTruthy();
     const crumbs = within(screen.getByRole('navigation', { name: t.breadcrumb }));
@@ -264,10 +288,33 @@ describe('shared with me', () => {
     expect(screen.queryByText(t.dropHint)).toBeNull();
     expect(await entries(user, 'photo.png')).not.toContain(t.rename);
     const files = [new File(['x'], 'x.txt')];
-    fireEvent.drop(screen.getByRole('table'), {
-      dataTransfer: { types: ['Files'], files, items: [] },
+    const dataTransfer = {
+      types: ['Files'],
+      files,
+      items: files.map((file) => ({
+        kind: 'file',
+        webkitGetAsEntry: () => ({
+          isFile: true,
+          isDirectory: false,
+          name: file.name,
+          file: (ok: (found: File) => void) => {
+            ok(file);
+          },
+        }),
+      })),
+    };
+    fireEvent.dragEnter(screen.getByRole('table'), { dataTransfer });
+    fireEvent.dragOver(screen.getByRole('table'), { dataTransfer });
+    expect(screen.getByText(t.readOnlyFolder)).toBeTruthy();
+    fireEvent.drop(screen.getByRole('table'), { dataTransfer });
+    // Le même dépôt sur un sous-dossier ouvert en modification part bien : c'est lui la preuve.
+    fireEvent.drop(row('Tri'), { dataTransfer });
+    await waitFor(() => {
+      expect(send).toHaveBeenCalled();
     });
-    expect(send).not.toHaveBeenCalled();
+    expect(vi.mocked(api.startDriveUpload).mock.calls.map(([u]) => u.parentId)).toEqual([
+      ids.sorting,
+    ]);
     expect(ids.album).toBeTruthy();
   });
 
@@ -295,6 +342,79 @@ describe('shared with me', () => {
     });
     expect(api.trashDriveNode).toHaveBeenCalledWith(archives?.nodeId);
     expect(ids.team).toBeTruthy();
+  });
+
+  it('never offers a folder above that is only readable as a destination', async () => {
+    const user = userEvent.setup();
+    const { ids } = open();
+    await user.click(await screen.findByRole('link', { name: 'Mariage' }));
+    await user.click(await screen.findByRole('link', { name: 'Tri' }));
+    await screen.findByText('floue.png');
+    const crumbs = within(screen.getByRole('navigation', { name: t.breadcrumb }));
+    expect(crumbs.getByRole('link', { name: 'Mariage' }).dataset.dropFolder).toBeUndefined();
+    await choose(user, 'floue.png', t.move);
+    const picker = within(await screen.findByRole('dialog'));
+    await user.click(await picker.findByRole('button', { name: t.dialog.up }));
+    const here = await picker.findByRole('button', { name: 'Déplacer dans « Mariage »' });
+    expect(here.getAttribute('aria-disabled')).toBe('true');
+    expect(picker.getByText(t.readOnlyFolder)).toBeTruthy();
+    expect(ids.sorting).toBeTruthy();
+  });
+
+  it('keeps the crumbs as destinations when everything above may be changed', async () => {
+    const user = userEvent.setup();
+    const { ids } = open();
+    await user.click(await screen.findByRole('link', { name: 'Association' }));
+    await user.click(await screen.findByRole('link', { name: 'Archives' }));
+    await screen.findByRole('heading', { level: 1, name: 'Archives' });
+    const crumbs = within(screen.getByRole('navigation', { name: t.breadcrumb }));
+    await waitFor(() => {
+      const crumb = crumbs.getByRole('link', { name: 'Association' });
+      expect(crumb.dataset.dropFolder).toBe(ids.team);
+    });
+  });
+
+  it('forgets a folder no longer shared as soon as the server refuses something in it', async () => {
+    const user = userEvent.setup();
+    const { api } = open();
+    await user.click(await screen.findByRole('link', { name: 'Mariage' }));
+    await screen.findByText('photo.png');
+    const gone = new ApiError(404, '/problems/not-found');
+    vi.mocked(api.startDriveCopy).mockRejectedValueOnce(gone);
+    vi.mocked(api.getDriveNode).mockRejectedValue(gone);
+    await choose(user, 'photo.png', t.copy);
+    expect(await screen.findByText(t.folderNotFound)).toBeTruthy();
+    expect(screen.queryByText('photo.png')).toBeNull();
+  });
+
+  it('also when a copy stops because the access was taken back', async () => {
+    const user = userEvent.setup();
+    const { api, jobs } = open();
+    await user.click(await screen.findByRole('link', { name: 'Mariage' }));
+    await choose(user, 'photo.png', t.copy);
+    await screen.findByText('Copie de « photo.png »', { selector: 'li *' });
+    vi.mocked(api.getDriveNode).mockRejectedValue(new ApiError(404, '/problems/not-found'));
+    const [job] = jobs;
+    if (job === undefined) throw new Error('aucun travail');
+    Object.assign(job, { state: 'failed', error: 'not-found' });
+    expect(await screen.findByText(t.folderNotFound, {}, { timeout: 4000 })).toBeTruthy();
+  });
+
+  it('speaks of a copy, not of an archive, when it is too large', async () => {
+    const user = userEvent.setup();
+    const { jobs } = open();
+    await choose(user, 'Mariage', t.copy);
+    await screen.findByText('Copie de « Mariage »', { selector: 'li *' });
+    const [job] = jobs;
+    if (job === undefined) throw new Error('aucun travail');
+    Object.assign(job, { state: 'failed', error: 'archive-too-large' });
+    expect(
+      await screen.findByText(
+        new RegExp(t.jobs.copyError['archive-too-large'].slice(0, 30)),
+        { selector: 'li *' },
+        { timeout: 4000 },
+      ),
+    ).toBeTruthy();
   });
 
   it('copies to one’s own files, and leads there', async () => {

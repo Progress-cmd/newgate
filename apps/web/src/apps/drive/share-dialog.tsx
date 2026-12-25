@@ -1,8 +1,8 @@
 // Fenêtre « Partager » : donner un accès, changer ou retirer ceux qui existent (D-122). Chaque geste vaut tout de suite.
-import { Alert, Button, Dialog, Icon, Spinner, useAnnounce, VisuallyHidden } from '@newgate/ui';
+import { Alert, Button, Dialog, Icon, Spinner, useLiveRegion, VisuallyHidden } from '@newgate/ui';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { type ReactNode, useId, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DriveNode, DriveShare, Member, ShareSubject } from '../../lib/api.ts';
 import { problemMessage } from '../../lib/problems.ts';
@@ -47,7 +47,8 @@ export function ShareDialog({
 function Sharing({ node, onClose }: { node: DriveNode; onClose: () => void }) {
   const { t } = useTranslation();
   const { api } = useServices();
-  const announce = useAnnounce();
+  // Dans la fenêtre : la région de l'appli, derrière elle, est inerte.
+  const { region, announce } = useLiveRegion();
   const refresh = useRefreshDrive();
   const shares = useDriveShares(node.nodeId);
   const [choice, setChoice] = useState<MemberChoice>(NOTHING);
@@ -55,6 +56,10 @@ function Sharing({ node, onClose }: { node: DriveNode; onClose: () => void }) {
   const [problem, setProblem] = useState<Problem>(null);
   const [busy, setBusy] = useState(false);
   const field = useRef<HTMLInputElement>(null);
+  const onChoice = useCallback((next: MemberChoice) => {
+    setChoice(next);
+    setProblem(null);
+  }, []);
   const ids = { field: useId(), nobody: useId(), help: useId(), error: useId(), list: useId() };
 
   /** Un geste à la fois ; vrai s'il a réussi. */
@@ -115,6 +120,7 @@ function Sharing({ node, onClose }: { node: DriveNode; onClose: () => void }) {
   ));
   return (
     <div className="flex flex-col gap-4">
+      {region}
       <form
         className="flex flex-col gap-2"
         onSubmit={(event) => {
@@ -131,7 +137,8 @@ function Sharing({ node, onClose }: { node: DriveNode; onClose: () => void }) {
               ref={field}
               id={ids.field}
               value={choice}
-              onValue={setChoice}
+              onValue={onChoice}
+              announce={announce}
               helpId={ids.nobody}
               placeholder={t('drive.sharing.placeholder')}
               aria-describedby={`${ids.nobody} ${problem === null ? ids.help : ids.error}`}
@@ -161,8 +168,10 @@ function Sharing({ node, onClose }: { node: DriveNode; onClose: () => void }) {
           </div>
         </div>
         <p id={ids.help} className="text-sm text-muted">
-          <strong>{t('drive.sharing.viewer')}</strong> : {t('drive.sharing.viewerHelp')}{' '}
-          <strong>{t('drive.sharing.editor')}</strong> :{' '}
+          <strong>{t('drive.sharing.viewer')}</strong>
+          {t('drive.sharing.colon')} {t('drive.sharing.viewerHelp')}{' '}
+          <strong>{t('drive.sharing.editor')}</strong>
+          {t('drive.sharing.colon')}{' '}
           {t(`drive.sharing.${node.kind === 'file' ? 'editorHelpFile' : 'editorHelpFolder'}`)}
         </p>
         {problem !== null && (

@@ -11,6 +11,7 @@ import {
   ShareLimitError,
   UnknownSubjectError,
 } from '../src/index.ts';
+import { BlobNotFoundError } from '../src/infra/s3/blob-storage.ts';
 import {
   blobIdOf,
   type DriveFixture,
@@ -653,6 +654,108 @@ describe('copying to one’s own files', () => {
     expect((await f.drive.getUsage(w.t)).reservedBytes).toBe(0);
     expect(keys).toHaveLength(2);
     for (const key of keys) await expect(f.storage.get(key)).rejects.toThrow();
+  });
+
+  it('says the access is gone, not that nothing could be copied', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob);
+    await f.drive.getRoot(w.t, w.bob);
+    const get = f.storage.get.bind(f.storage);
+    f.storage.get = async (...args: Parameters<typeof get>) => {
+      await f.drive.unshare(w.t, w.alice, w.projet, person(w.bob.userId));
+      throw new BlobNotFoundError(args[0]);
+    };
+    try {
+      expect(await copied(w.t, w.bob, w.projet)).toMatchObject({
+        state: 'failed',
+        error: 'not-found',
+      });
+    } finally {
+      f.storage.get = get;
+    }
+  });
+
+  it('asks room only for what it can copy', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob);
+    await f.drive.getRoot(w.t, w.bob);
+    await setVerdict(f, w.t, await blobIdOf(f, w.t, w.plan), { status: 'pending' });
+    // Un très gros fichier en attente ne remplit pas l'espace de qui copie le reste.
+    await f.mdb.env.superuser.query('update drive.nodes set size_bytes = $2 where node_id = $1', [
+      w.plan,
+      15 * 2 ** 30,
+    ]);
+    expect(await copied(w.t, w.bob, w.projet)).toMatchObject({
+      state: 'done',
+      totalBytes: 7,
+      skipped: [{ path: 'projet/plan.txt', reason: 'scan-pending' }],
+    });
+  });
+
+  it('leaves out a file over the maximum size, and names it', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob);
+    await f.drive.getRoot(w.t, w.bob);
+    await f.mdb.env.superuser.query('update drive.nodes set size_bytes = $2 where node_id = $1', [
+      w.plan,
+      15 * 2 ** 30,
+    ]);
+    expect(await copied(w.t, w.bob, w.projet)).toMatchObject({
+      state: 'done',
+      skipped: [{ path: 'projet/plan.txt', reason: 'too-large' }],
+    });
+  });
+
+  it('waits for a sharing change in progress before it lets anything appear', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob);
+    await f.drive.getRoot(w.t, w.bob);
+    const client = await f.mdb.env.superuser.connect();
+    try {
+      await client.query('begin');
+      await client.query(
+        "select pg_advisory_xact_lock(hashtext('drive.tree'), hashtext($1::text))",
+        [w.root],
+      );
+      const { jobId } = await f.drive.startCopy(w.t, w.bob, w.projet);
+      const state = () => f.drive.listArchiveJobs(w.t, w.bob).find((j) => j.jobId === jobId)?.state;
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(state()).toBe('running');
+      await client.query('commit');
+      await expect.poll(state, { timeout: 5000 }).toBe('done');
+    } finally {
+      // Une transaction laissée ouverte resterait à qui reprend la connexion.
+      await client.query('rollback');
+      client.release();
+    }
+  });
+
+  it('counts in the daily volume, the items and the space of the tenant', async () => {
+    for (const [entitlements, error] of [
+      [{ storageGb: 0 }, 'quota-exceeded'],
+      [{ uploadGbPerDay: 0 }, 'daily-upload-limit'],
+      [{ maxNodes: 1 }, 'too-many-items'],
+    ] as const) {
+      const w = await world();
+      await share(w, w.projet, w.bob);
+      const root = await f.drive.getRoot(w.t, w.bob);
+      f.setEntitlements(w.t, entitlements);
+      expect(await copied(w.t, w.bob, w.projet)).toMatchObject({ state: 'failed', error });
+      expect(await names(w.t, w.bob, root.nodeId)).toEqual([]);
+    }
+  });
+
+  it('runs two copies asked together, without mixing them', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob);
+    const root = await f.drive.getRoot(w.t, w.bob);
+    const jobs = await Promise.all([
+      copied(w.t, w.bob, w.projet),
+      copied(w.t, w.bob, w.projet),
+      copied(w.t, w.alice, w.projet),
+    ]);
+    expect(jobs.map((j) => j.state)).toEqual(['done', 'done', 'done']);
+    expect(await names(w.t, w.bob, root.nodeId)).toEqual(['projet', 'projet (2)']);
   });
 
   it('stops when a content changes size meanwhile, and says so', async () => {

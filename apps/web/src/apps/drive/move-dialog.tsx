@@ -63,7 +63,7 @@ function Picker({
   const { api } = useServices();
   const [folderId, setFolderId] = useState(start);
   const [error, setError] = useState<unknown>(null);
-  const sameId = useId();
+  const whyId = useId();
   const folder = useDriveNode(folderId);
   const folders = useQuery({
     queryKey: driveKeys.picker(folderId),
@@ -81,6 +81,8 @@ function Picker({
   const name = (n: { name: string; kind?: string }) => (n.name === '' ? t('drive.root') : n.name);
   const current = folder.data === undefined ? '' : name(folder.data);
   const same = nodes.every((n) => n.parentId === folderId);
+  const readOnly = folder.data?.access === 'viewer';
+  const refused = same || readOnly;
   // Un dossier n'entre pas dans lui-même : ceux qu'on déplace ne s'ouvrent pas.
   const moving = new Set(nodes.map((n) => n.nodeId));
   const open = folders.data?.filter((f) => !moving.has(f.nodeId)) ?? [];
@@ -92,7 +94,7 @@ function Picker({
   }, [folderId, folder.data]);
 
   const move = async () => {
-    if (same || busy || folder.data === undefined) return;
+    if (refused || busy || folder.data === undefined) return;
     setBusy(true);
     try {
       await onMove(folderId, current);
@@ -147,9 +149,11 @@ function Picker({
         </ul>
       )}
       {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
-      {same && (
-        <p id={sameId} className="text-sm text-muted">
-          {t(nodes.length === 1 ? 'drive.dialog.sameFolder' : 'drive.dialog.sameFolderMany')}
+      {refused && (
+        <p id={whyId} className="text-sm text-muted">
+          {readOnly
+            ? t('drive.readOnlyFolder')
+            : t(nodes.length === 1 ? 'drive.dialog.sameFolder' : 'drive.dialog.sameFolderMany')}
         </p>
       )}
       <div className="flex flex-wrap justify-end gap-2">
@@ -157,8 +161,8 @@ function Picker({
           {t('common.dialog.cancel')}
         </Button>
         <Button
-          aria-disabled={same || busy || folder.data === undefined}
-          aria-describedby={same ? sameId : undefined}
+          aria-disabled={refused || busy || folder.data === undefined}
+          aria-describedby={refused ? whyId : undefined}
           className="[overflow-wrap:anywhere] aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
           onClick={() => void move()}
         >

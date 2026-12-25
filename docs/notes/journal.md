@@ -13,6 +13,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 **Appris**
 - Un membre ne se trouve dans la recherche qu'après sa première connexion : c'est elle qui crée son compte.
 - Un bouton grisé qui flotte sur téléphone masque la liste sans servir : `actionOnlyWide` le retire.
+- La relecture indépendante n'a trouvé aucune fuite d'accès, mais treize défauts, tous corrigés. Les deux importants : une annonce faite derrière une fenêtre modale n'est lue par personne (`useLiveRegion` dans la fenêtre), et un refus 404 doit relire l'affichage, pas seulement un 409.
+- Un test peut passer pour une autre raison que la bonne : un fichier « en attente » dans les données d'essai faisait relire la vue toutes les quelques secondes.
 
 **Reste**
 - PR C bis (macros, noms trompeurs, nouvelle analyse) avant d'annoncer le partage, puis PR D (à plusieurs dans le même document).

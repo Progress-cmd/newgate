@@ -220,6 +220,7 @@
     "offline": "You are offline: uploading is unavailable.",
     "dropHint": "Drag files here or use “New”.",
     "dropActive": "Drop to upload into “{{name}}”",
+    "readOnlyFolder": "You can only view this folder.",
     "dialog": {
       "nameHelp": "Characters not allowed: \\ / : * ? \" < > |",
       "create": "Create",
@@ -641,6 +642,10 @@
         "name": "name not allowed",
         "depth": "too many nested folders"
       },
+      "copyError": {
+        "archive-too-large": "This is too much for one copy: more than 10,000 items, or more than 20 GB.",
+        "file-too-large": "The file exceeds the maximum size."
+      },
       "error": {
         "not-found": "The file or its folder is no longer accessible.",
         "broken-archive": "This file is not a readable ZIP, or it is damaged.",
@@ -712,6 +717,7 @@
       "nobody": "Nobody by that name in your workspace.",
       "choose": "Choose a person or a group from the list.",
       "viewerHelp": "see and download.",
+      "colon": ":",
       "editorHelpFolder": "also add, change, organise and delete in this folder.",
       "editorHelpFile": "also change its content.",
       "access": "Who has access",

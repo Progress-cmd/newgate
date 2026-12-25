@@ -220,6 +220,7 @@
     "offline": "Vous êtes hors ligne : le téléversement est indisponible.",
     "dropHint": "Glissez des fichiers ici ou utilisez « Nouveau ».",
     "dropActive": "Déposez pour téléverser dans « {{name}} »",
+    "readOnlyFolder": "Vous ne pouvez que lire ce dossier.",
     "dialog": {
       "nameHelp": "Caractères refusés : \\ / : * ? \" < > |",
       "create": "Créer",
@@ -641,6 +642,10 @@
         "name": "nom refusé",
         "depth": "trop de dossiers imbriqués"
       },
+      "copyError": {
+        "archive-too-large": "C'est trop pour une seule copie : plus de 10 000 éléments, ou plus de 20 Go.",
+        "file-too-large": "Le fichier dépasse la taille maximale."
+      },
       "error": {
         "not-found": "Le fichier ou son dossier n'est plus accessible.",
         "broken-archive": "Ce fichier n'est pas un ZIP lisible, ou il est abîmé.",
@@ -712,6 +717,7 @@
       "nobody": "Personne de ce nom dans votre espace.",
       "choose": "Choisissez une personne ou un groupe dans la liste.",
       "viewerHelp": "voir et télécharger.",
+      "colon": " :",
       "editorHelpFolder": "aussi ajouter, modifier, ranger et supprimer dans ce dossier.",
       "editorHelpFile": "aussi modifier son contenu.",
       "access": "Qui a accès",

@@ -1,5 +1,5 @@
-// Compresser, protéger, extraire et copier dans Fichiers (D-113 à D-115, D-124) : des travaux en arrière-plan, dans la mémoire de
-// `core`. Rien n'apparaît avant la fin, et tout apparaît d'un coup. Un arrêt de `core` les abandonne : l'espace
+// Compresser, protéger, extraire et copier dans Fichiers (D-113 à D-115, D-124) : des travaux en arrière-plan, dans
+// la mémoire de `core`. Rien n'apparaît avant la fin, et tout apparaît d'un coup. Un arrêt de `core` les abandonne : l'espace
 // réservé et les contenus déjà écrits sont rendus par l'expiration de leurs sessions (`insertJobUploads`).
 import { newId, parseTenantId, type TenantDb, type TenantId } from '@newgate/platform';
 import { z } from 'zod';
@@ -27,6 +27,7 @@ import {
   MAX_PROTECTABLE_BYTES,
   protectableKind,
 } from '../domain/protection.ts';
+import { scanAccess } from '../domain/scan.ts';
 import { MAX_DEPTH } from '../domain/tree.ts';
 import { currentContents, subtrees } from '../infra/archives.ts';
 import {
@@ -38,6 +39,7 @@ import { runCipher } from '../infra/document-cipher.ts';
 import * as repo from '../infra/repository.ts';
 import type { NodeRow } from '../infra/repository.ts';
 import { blobKey, BlobNotFoundError } from '../infra/s3/blob-storage.ts';
+import * as scans from '../infra/scans.ts';
 import * as tickets from '../infra/tickets.ts';
 import * as uploads from '../infra/uploads.ts';
 import type { ZipInput } from '../infra/zip.ts';
@@ -58,7 +60,7 @@ import {
   createArchiveReader,
   type Missing,
 } from './archives.ts';
-import { requireScanAccess } from './scan-access.ts';
+import { isDepositor, requireScanAccess } from './scan-access.ts';
 
 /** Travaux simultanés sur l'instance ; un seul par personne. */
 const MAX_RUNNING = 2;
@@ -746,14 +748,37 @@ export function createArchiveJobs(
   ): Promise<void> {
     const { signal } = stop;
     await requireActive(id, actor);
-    const { entries } = await db.withTenant(id, (tx) => plan(tx, id, actor, [nodeId]));
-    const files = entries.flatMap((e) => (e.kind === 'file' ? [{ ...e, blobId: newId() }] : []));
-    job.totalBytes = files.reduce((sum, f) => sum + f.sizeBytes, 0);
     const { maxFile } = await limits(id);
-    if (files.some((f) => f.sizeBytes > maxFile)) throw new FileTooLargeError(maxFile);
+    const { entries, states } = await db.withTenant(id, async (tx) => {
+      const { entries } = await plan(tx, id, actor, [nodeId]);
+      const ids = entries.filter((e) => e.kind === 'file').map((e) => e.nodeId);
+      return { entries, states: await scans.scansOfNodes(tx, ids) };
+    });
+    // Ce qui ne sera pas copié ne demande pas de place.
+    const refusalOf = (e: (typeof entries)[number]): Missing | null => {
+      const state = states.get(e.nodeId);
+      if (state === undefined) return 'gone';
+      const mine = isDepositor(state.depositorId, e.ownerId, actor.userId);
+      const verdict = scanAccess(state.facts.scan, 'compress', mine);
+      if (!verdict.ok) return verdict.refusal;
+      return e.sizeBytes > maxFile ? 'too-large' : null;
+    };
+    const sorted = entries.flatMap((e) =>
+      e.kind === 'file' ? [{ ...e, blobId: newId(), refusal: refusalOf(e) }] : [],
+    );
+    for (const { path, refusal } of sorted) if (refusal !== null) skip(job, path, refusal);
+    const files = sorted.filter((f) => f.refusal === null);
+    if (sorted.length > 0 && files.length === 0) {
+      if (entries.length === 1 && sorted[0]?.refusal === 'too-large') {
+        throw new FileTooLargeError(maxFile);
+      }
+      throw new NothingLeftError();
+    }
+    job.totalBytes = files.reduce((sum, f) => sum + f.sizeBytes, 0);
+    const wanted = entries.length - sorted.length + files.length;
 
     // Aucun contrôle de profondeur : la copie part de la racine, jamais plus bas que l'original.
-    await reserving(id, actor, job.parentId, files, entries.length, async (writing, bounds) => {
+    await reserving(id, actor, job.parentId, files, wanted, async (writing, bounds) => {
       const written = new Map<string, { blobId: string; sizeBytes: number; sha256: string }>();
       for (const { nodeId: from, path, blobId, sizeBytes } of files) {
         signal.throwIfAborted();
@@ -780,12 +805,13 @@ export function createArchiveJobs(
         const stored = await storage.put(blobKey(id, blobId), counted(job, body), sizeBytes);
         written.set(from, { blobId, sizeBytes, sha256: stored.sha256.toString('hex') });
       }
-      if (files.length > 0 && written.size === 0) throw new NothingLeftError();
       signal.throwIfAborted();
       await requireActive(id, actor);
-      await mutate(id, [job.parentId], async (tx) => {
+      // Aussi le verrou de l'arbre copié : un retrait d'accès passe avant ou après, jamais pendant.
+      await mutate(id, [job.parentId, nodeId], async (tx) => {
         const { parent } = await target(tx, id, actor, job.parentId);
         await stillReadable(tx, id, actor, [nodeId]);
+        if (files.length > 0 && written.size === 0) throw new NothingLeftError();
         await commit(tx, id, actor, [...written.values()], 'upload');
         // La place de ce qui a été laissé de côté.
         const left = files.filter((f) => !written.has(f.nodeId));

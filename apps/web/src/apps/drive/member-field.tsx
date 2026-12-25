@@ -1,9 +1,10 @@
 // Choix d'une personne ou d'un groupe de son espace : du texte, et une liste sous le champ (motif « combobox »).
-import { cx, useAnnounce } from '@newgate/ui';
+import { Alert, cx } from '@newgate/ui';
 import { useQuery } from '@tanstack/react-query';
 import { type ComponentProps, useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Member } from '../../lib/api.ts';
+import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import { Avatar } from './share-access.tsx';
 
@@ -24,16 +25,18 @@ export function MemberField({
   value,
   onValue,
   helpId,
+  announce,
   ...props
 }: Omit<ComponentProps<'input'>, 'value' | 'onChange'> & {
   value: MemberChoice;
   onValue: (value: MemberChoice) => void;
   /** Identifiant du texte qui dit que personne ne correspond. */
   helpId: string;
+  /** Dit le nombre de réponses, dans la fenêtre qui contient le champ. */
+  announce: (message: string) => void;
 }) {
   const { t } = useTranslation();
   const { api } = useServices();
-  const announce = useAnnounce();
   const listId = useId();
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -69,6 +72,12 @@ export function MemberField({
     // Dit quand la liste change, pas à chaque rendu.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
+  // Le focus reste dans le champ : c'est à nous de garder l'option active visible.
+  useEffect(() => {
+    if (active >= 0) {
+      document.getElementById(`${listId}-${String(active)}`)?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [active, listId]);
   // Une adresse entière désigne une seule personne : pas besoin de la choisir.
   const exact = found.find((m) => m.email?.toLowerCase() === wanted.toLowerCase());
   useEffect(() => {
@@ -165,6 +174,7 @@ export function MemberField({
       <p id={helpId} role="status" className={nobody ? 'mt-1 text-sm text-muted' : ''}>
         {nobody && t('drive.sharing.nobody')}
       </p>
+      {settled && search.isError && <Alert tone="error">{problemMessage(t, search.error)}</Alert>}
     </div>
   );
 }

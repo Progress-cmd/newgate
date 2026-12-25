@@ -234,8 +234,8 @@ export function NodeBrowser({
       await action();
     } catch (caught) {
       page.report(caught);
-      // Un refus d'état (409) : la ligne a pu changer entre l'affichage et le clic, la relire.
-      if (caught instanceof ApiError && caught.status === 409) await refresh();
+      // Refus d'état (409) ou élément disparu, accès retiré compris (404) : l'affichage date, le relire.
+      if (caught instanceof ApiError && [404, 409].includes(caught.status)) await refresh();
     }
   };
 

@@ -27,7 +27,10 @@ function outcome(t: TFunction, job: ArchiveJob): string {
     const reason =
       job.kind === 'unprotect' && job.error === 'signed-document'
         ? t('drive.unprotect.signed')
-        : t(`drive.jobs.error.${job.error ?? 'failed'}`);
+        : job.kind === 'copy' &&
+            (job.error === 'archive-too-large' || job.error === 'file-too-large')
+          ? t(`drive.jobs.copyError.${job.error}`)
+          : t(`drive.jobs.error.${job.error ?? 'failed'}`);
     return `${nothing} ${reason}`;
   }
   const ready = t(`drive.jobs.done.${job.kind}`, { name: job.name });
@@ -73,9 +76,8 @@ export function ArchiveJobsPanel() {
       return;
     }
     announce(outcome(t, job));
-    if (job.state === 'done') {
-      void refresh();
-    }
+    // Introuvable : un accès a pu être retiré, ce qui est affiché date.
+    if (job.state === 'done' || job.error === 'not-found') void refresh();
   });
   // `core` a redémarré, ou un autre onglet l'a fermé une fois fini : on ne sait pas lequel des deux.
   const vanished = useEffectEvent((job: ArchiveJob) => {
