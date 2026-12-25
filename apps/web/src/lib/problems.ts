@@ -19,6 +19,7 @@ const KNOWN = [
   'file-unscannable',
   'scan-pending',
   'not-releasable',
+  'not-protectable',
   'preview-unavailable',
   'favorite-limit',
   'move-cycle',

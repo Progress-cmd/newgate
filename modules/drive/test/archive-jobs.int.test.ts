@@ -1,13 +1,19 @@
 // Compresser, extraire et protéger dans Fichiers (D-113, D-114) : droits, antivirus, quota, tout ou rien.
 import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { newId, type TenantId } from '@newgate/platform';
+import { PDFDocument } from '@cantoo/pdf-lib';
+import officeCrypto from 'officecrypto-tool';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   type ArchiveJob,
   type BlobStorage,
   type DriveActor,
   type DriveApi,
+  FileTooLargeError,
+  InvalidNameError,
   NotFoundError,
+  NotProtectableError,
   ScanBlockedError,
   TooManyJobsError,
 } from '../src/index.ts';
@@ -593,5 +599,211 @@ describe('compress', () => {
     const { jobId } = await small.startCompression(t, actor, { nodeIds: [one.nodeId, two.nodeId] });
     expect(await finished(t, actor, jobId, small)).toMatchObject({ error: 'file-too-large' });
     expect((await usage(t)).reservedBytes).toBe(0);
+  });
+});
+
+describe('a password inside the document itself (D-115)', () => {
+  const PASSWORD = 'un long mot de passe';
+  const setupDocument = async () => {
+    const { t, actor, root } = await f.tenant();
+    const bytes = await readFile(new URL('../src/office/templates/blank.docx', import.meta.url));
+    const node = await uploadClean(f, t, actor, root, 'Contrat.docx', bytes);
+    return { t, actor, root, bytes, node };
+  };
+  const NAME = 'Contrat (protégé).docx';
+  const protect = async (
+    s: Awaited<ReturnType<typeof setupDocument>>,
+    opts: { trashOriginal?: boolean } = {},
+    drive = f.drive,
+  ) => {
+    const { jobId } = await drive.startProtection(s.t, s.actor, s.node.nodeId, {
+      password: PASSWORD,
+      name: NAME,
+      ...opts,
+    });
+    return finished(s.t, s.actor, jobId, drive);
+  };
+
+  it('creates a protected copy next to the original, then a plain one again', async () => {
+    const s = await setupDocument();
+    const { t, actor, root, bytes, node } = s;
+    const before = await usage(t);
+    const job = await protect(s);
+    expect(job).toMatchObject({
+      kind: 'protect',
+      state: 'done',
+      name: NAME,
+      sourceId: node.nodeId,
+      sourceName: 'Contrat.docx',
+      parentId: root,
+      originalsTrashed: null,
+    });
+    const lockedId = job.resultId ?? '';
+    const locked = await read(t, actor, lockedId);
+    expect(officeCrypto.isEncrypted(locked)).toBe(true);
+    expect((await read(t, actor, node.nodeId)).equals(bytes)).toBe(true);
+    expect(await usage(t)).toMatchObject({
+      usedBytes: before.usedBytes + locked.length,
+      reservedBytes: 0,
+    });
+    expect(await leftovers(t)).toBe(0);
+    expect((await f.drive.getNode(t, actor, lockedId)).scan).toMatchObject({ status: 'pending' });
+    await setVerdict(f, t, await blobIdOf(f, t, lockedId), { status: 'clean' });
+
+    const remove = async (password: string) => {
+      const { jobId } = await f.drive.startUnprotection(t, actor, lockedId, {
+        password,
+        name: 'Contrat.docx',
+      });
+      return finished(t, actor, jobId);
+    };
+    expect(await remove('faux')).toMatchObject({
+      kind: 'unprotect',
+      state: 'failed',
+      error: 'wrong-password',
+    });
+    const plain = await remove(PASSWORD);
+    expect(plain).toMatchObject({ state: 'done', name: 'Contrat (2).docx' });
+    expect((await read(t, actor, plain.resultId ?? '')).equals(bytes)).toBe(true);
+    // Un contenu neuf : analysé comme tout envoi.
+    const copy = await f.drive.getNode(t, actor, plain.resultId ?? '');
+    expect(copy.scan).toMatchObject({ status: 'pending' });
+    expect(JSON.stringify(f.drive.listArchiveJobs(t, actor))).not.toContain(PASSWORD);
+  });
+
+  it('moves the original to the trash when asked, unless it changed meanwhile', async () => {
+    const s = await setupDocument();
+    expect(await protect(s, { trashOriginal: true })).toMatchObject({ originalsTrashed: true });
+    expect([...(await tree(s.t, s.actor, s.root)).keys()]).toEqual([NAME]);
+
+    const other = await setupDocument();
+    const next = await uploadClean(f, other.t, other.actor, other.root, 'v2', randomBytes(10));
+    const put: BlobStorage['put'] = async (...args) => {
+      const stored = await f.storage.put(...args);
+      await giveContent(other.t, next.nodeId, other.node.nodeId);
+      return stored;
+    };
+    const drive = f.makeDrive(1024 * MIB, undefined, { ...f.storage, put });
+    expect(await protect(other, { trashOriginal: true }, drive)).toMatchObject({
+      state: 'done',
+      originalsTrashed: false,
+    });
+  });
+
+  it('refuses another format, a file too large to be read at once, and another extension', async () => {
+    const { t, actor, root, node } = await setupDocument();
+    const text = await uploadClean(f, t, actor, root, 'a.txt', Buffer.from('x'));
+    const start = (nodeId: string, name: string) =>
+      f.drive.startProtection(t, actor, nodeId, { password: PASSWORD, name });
+    await expect(start(text.nodeId, 'b.txt')).rejects.toBeInstanceOf(NotProtectableError);
+    await expect(start(node.nodeId, 'b.exe')).rejects.toBeInstanceOf(InvalidNameError);
+    await f.mdb.env.superuser.query('update drive.nodes set size_bytes = $2 where node_id = $1', [
+      node.nodeId,
+      25 * MIB + 1,
+    ]);
+    await expect(start(node.nodeId, NAME)).rejects.toBeInstanceOf(FileTooLargeError);
+    // Chiffrée, une copie est un peu plus grosse que l'original : NewGate rouvre les siennes.
+    const input = { password: PASSWORD, name: 'c.docx' };
+    await expect(f.drive.startUnprotection(t, actor, node.nodeId, input)).resolves.toMatchObject({
+      kind: 'unprotect',
+    });
+  });
+
+  it.each([
+    ['cut short by a PDF', 'é'.repeat(64)],
+    // `U+0958` compte trois octets, et six une fois normalisé.
+    ['too long once normalized', '\u0958'.repeat(40)],
+    ['with a line break', 'un long mot\nde passe'],
+  ])('refuses a password %s', async (_, password) => {
+    const { t, actor, node } = await setupDocument();
+    await expect(
+      f.drive.startProtection(t, actor, node.nodeId, { password, name: NAME }),
+    ).rejects.toThrow();
+  });
+
+  it('protects only a clean content, and is 404 for someone else', async () => {
+    const { t, actor, node } = await setupDocument();
+    const input = { password: PASSWORD, name: NAME };
+    const other = await f.tenant();
+    for (const [tenant, who] of [
+      [t, { userId: newId() }],
+      [other.t, other.actor],
+    ] as const) {
+      await expect(f.drive.startProtection(tenant, who, node.nodeId, input)).rejects.toBeInstanceOf(
+        NotFoundError,
+      );
+      await expect(
+        f.drive.startUnprotection(tenant, who, node.nodeId, input),
+      ).rejects.toBeInstanceOf(NotFoundError);
+    }
+    await setVerdict(f, t, await blobIdOf(f, t, node.nodeId), { status: 'pending' });
+    await expect(f.drive.startProtection(t, actor, node.nodeId, input)).rejects.toBeInstanceOf(
+      ScanBlockedError,
+    );
+  });
+
+  it('treats one document at a time on the instance, and stops when asked', async () => {
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const get: BlobStorage['get'] = async (...args) => {
+      await gate;
+      return f.storage.get(...args);
+    };
+    const drive = f.makeDrive(1024 * MIB, undefined, { ...f.storage, get });
+    const [one, two, three] = [await setupDocument(), await setupDocument(), await setupDocument()];
+    const input = { password: PASSWORD, name: NAME };
+    const first = await drive.startProtection(one.t, one.actor, one.node.nodeId, input);
+    const second = await drive.startProtection(two.t, two.actor, two.node.nodeId, input);
+    const zip = await drive.startCompression(three.t, three.actor, {
+      nodeIds: [three.node.nodeId],
+    });
+    const stateOf = (s: typeof one) => drive.listArchiveJobs(s.t, s.actor)[0]?.state;
+    expect([one, two, three].map(stateOf)).toEqual(['running', 'queued', 'running']);
+    drive.cancelArchiveJob(one.t, one.actor, first.jobId);
+    open();
+    expect(await finished(one.t, one.actor, first.jobId, drive)).toMatchObject({
+      state: 'cancelled',
+      resultId: null,
+    });
+    expect(await finished(two.t, two.actor, second.jobId, drive)).toMatchObject({ state: 'done' });
+    expect(await finished(three.t, three.actor, zip.jobId, drive)).toMatchObject({ state: 'done' });
+    expect((await usage(one.t)).reservedBytes).toBe(0);
+  });
+
+  it('protects a PDF too, and gives it back', async () => {
+    const { t, actor, root } = await f.tenant();
+    const document = await PDFDocument.create();
+    document.addPage();
+    const node = await uploadClean(
+      f,
+      t,
+      actor,
+      root,
+      'a.pdf',
+      Buffer.from(await document.save({ useObjectStreams: false })),
+    );
+    const first = await f.drive.startProtection(t, actor, node.nodeId, {
+      password: PASSWORD,
+      name: 'b.pdf',
+    });
+    const locked = (await finished(t, actor, first.jobId)).resultId ?? '';
+    expect((await read(t, actor, locked)).includes('/Encrypt')).toBe(true);
+    await setVerdict(f, t, await blobIdOf(f, t, locked), { status: 'clean' });
+    const input = { password: PASSWORD, name: 'c.pdf' };
+    const second = await f.drive.startUnprotection(t, actor, locked, input);
+    const plain = (await finished(t, actor, second.jobId)).resultId ?? '';
+    expect((await read(t, actor, plain)).includes('/Encrypt')).toBe(false);
+  });
+
+  it('gives the space back when the document is not what its name says', async () => {
+    const { t, actor, root } = await f.tenant();
+    const node = await uploadClean(f, t, actor, root, 'a.pdf', randomBytes(2_000));
+    const { jobId } = await f.drive.startProtection(t, actor, node.nodeId, {
+      password: PASSWORD,
+      name: 'b.pdf',
+    });
+    expect(await finished(t, actor, jobId)).toMatchObject({ error: 'broken-document' });
+    expect((await usage(t)).reservedBytes).toBe(0);
+    expect((await tree(t, actor, root)).size).toBe(1);
   });
 });

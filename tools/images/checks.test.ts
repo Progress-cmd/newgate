@@ -9,6 +9,7 @@ import {
   checkNonRoot,
   checkOfficeSite,
   checkOfficeTemplates,
+  checkPdfPassword,
   checkRefusedStart,
   checkRuntimeConfig,
   checkNoEnterpriseCode,
@@ -80,6 +81,16 @@ describe('checkForbiddenPaths', () => {
         '/app/env.ts',
       ]).ok,
     ).toBe(true);
+  });
+});
+
+describe('checkPdfPassword', () => {
+  it('wants the text hidden, then back', () => {
+    const run = (output: string, status = 0) => checkPdfPassword({ status, output }).ok;
+    expect(run('clair avec mot de passe : false ; sans : true\n')).toBe(true);
+    expect(run('clair avec mot de passe : true ; sans : true\n')).toBe(false);
+    expect(run('clair avec mot de passe : false ; sans : true\n', 1)).toBe(false);
+    expect(run('')).toBe(false);
   });
 });
 

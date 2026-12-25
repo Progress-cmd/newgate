@@ -126,10 +126,15 @@ export function ViewerDialog({
       (!online && ['failed', 'expired', 'error'].includes(result.answer.kind)));
   if (dropped) setResult(null);
 
-  const refusal =
+  const refused =
     answer?.kind === 'refused'
       ? refusalOf(node.scan, answer.reason, answer.detail)
       : refusalOf(node.scan, null);
+  // Un document Office s'ouvrirait dans l'éditeur, sans son mot de passe.
+  const refusal =
+    refused?.kind === 'format' && node.locked
+      ? { ...refused, kind: 'protected' as const }
+      : refused;
   const frameShown = answer?.kind === 'frame' && refusal === null;
   const stalled = !online && !frameShown;
 
@@ -528,7 +533,15 @@ export function ViewerDialog({
         {refusal.kind === 'disabled' && <p>{t('drive.viewer.refusal.disabledText')}</p>}
         {refusal.kind === 'pending' && <p>{t('drive.viewer.refusal.pendingText')}</p>}
         {refusal.kind === 'released' && <p>{t('drive.viewer.refusal.releasedText')}</p>}
-        {refusal.kind === 'protected' && <p>{t('drive.viewer.refusal.protectedText')}</p>}
+        {refusal.kind === 'protected' && (
+          <p>
+            {t(
+              node.locked
+                ? 'drive.viewer.refusal.protectedDocumentText'
+                : 'drive.viewer.refusal.protectedText',
+            )}
+          </p>
+        )}
         {refusal.kind === 'infected' && <ScanMention scan={refusal.scan} signatureOnly />}
         {['unscannable', 'scan-too-large'].includes(refusal.kind) && (
           <ScanMention scan={refusal.scan} />

@@ -1,4 +1,4 @@
-// Compressions et extractions en cours (D-113) : avancement, annulation, et ce qu'il faut en dire à la fin.
+// Compressions, extractions et mots de passe de documents en cours (D-113, D-115) : avancement, annulation, et ce qu'il faut en dire à la fin.
 import { Button, Icon, Progress, useAnnounce, VisuallyHidden } from '@newgate/ui';
 import { Link } from '@tanstack/react-router';
 import type { TFunction } from 'i18next';
@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import type { ArchiveJob } from '../../lib/api.ts';
 import { formatPercent } from '../../lib/format.ts';
 import { useServices } from '../../lib/services.ts';
-import { ArchivePasswordDialog } from './archive-dialogs.tsx';
+import { OpenPasswordDialog } from './archive-dialogs.tsx';
 import { isOpenJob, useArchiveJobs, useRefreshDrive, useShowArchiveJob } from './queries.ts';
 
 /** Fichiers laissés de côté nommés à l'écran. */
@@ -23,10 +23,16 @@ const hasRemarks = (job: ArchiveJob) => job.skippedCount > 0 || job.originalsTra
 function outcome(t: TFunction, job: ArchiveJob): string {
   if (job.state === 'failed') {
     const nothing = t(`drive.jobs.nothing.${job.kind}`);
-    return `${nothing} ${t(`drive.jobs.error.${job.error ?? 'failed'}`)}`;
+    // Le ZIP n'est un conseil que pour qui veut protéger.
+    const reason =
+      job.kind === 'unprotect' && job.error === 'signed-document'
+        ? t('drive.unprotect.signed')
+        : t(`drive.jobs.error.${job.error ?? 'failed'}`);
+    return `${nothing} ${reason}`;
   }
   const ready = t(`drive.jobs.done.${job.kind}`, { name: job.name });
-  return job.originalsTrashed === true ? `${ready} ${t('drive.jobs.trashed')}` : ready;
+  if (job.originalsTrashed !== true) return ready;
+  return `${ready} ${t(job.kind === 'protect' ? 'drive.jobs.trashedOne' : 'drive.jobs.trashed')}`;
 }
 
 export function ArchiveJobsPanel() {
@@ -167,8 +173,9 @@ export function ArchiveJobsPanel() {
         </section>
       )}
       {asking !== null && (
-        <ArchivePasswordDialog
+        <OpenPasswordDialog
           key={asking.jobId}
+          kind={asking.kind === 'unprotect' ? 'document' : 'archive'}
           name={asking.sourceName ?? asking.name}
           refused={asking.error === 'wrong-password'}
           returnFocusTo={() => document.querySelector<HTMLElement>('h1')}
@@ -176,10 +183,13 @@ export function ArchiveJobsPanel() {
             setAsking(null);
           }}
           onSubmit={async (password) => {
-            const job = await api.startDriveExtraction(asking.sourceId ?? '', password);
+            const nodeId = asking.sourceId ?? '';
+            const job = await (asking.kind === 'unprotect'
+              ? api.startDriveUnprotection({ nodeId, name: asking.name, password })
+              : api.startDriveExtraction(nodeId, password));
             await close(asking);
             await show.add(job);
-            announce(t('drive.jobs.extract', { name: job.name }));
+            announce(t(`drive.jobs.${job.kind}`, { name: job.name }));
             setAsking(null);
           }}
         />
@@ -237,7 +247,12 @@ function JobRow({
           {open
             ? t(`drive.jobs.${job.kind}`, { name: job.name })
             : needsPassword(job)
-              ? t('drive.jobs.password.needed', { name: job.sourceName ?? job.name })
+              ? t(
+                  job.kind === 'unprotect'
+                    ? 'drive.unprotect.wrongNamed'
+                    : 'drive.jobs.password.needed',
+                  { name: job.sourceName ?? job.name },
+                )
               : outcome(t, job)}
         </p>
         {open && (
@@ -274,7 +289,9 @@ function JobRow({
           </div>
         )}
         {job.originalsTrashed === false && job.state === 'done' && (
-          <p className="text-sm">{t('drive.jobs.originalsKept')}</p>
+          <p className="text-sm">
+            {t(job.kind === 'protect' ? 'drive.jobs.originalKept' : 'drive.jobs.originalsKept')}
+          </p>
         )}
         {needsPassword(job) && (
           <Button variant="secondary" className="self-start" onClick={onPassword}>

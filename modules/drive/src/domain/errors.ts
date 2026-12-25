@@ -217,3 +217,11 @@ export class ContentChangedError extends Error {
     this.name = 'ContentChangedError';
   }
 }
+
+/** Ce format n'a pas de mot de passe à lui (D-115) : reste le ZIP. */
+export class NotProtectableError extends Error {
+  constructor() {
+    super('Ce format de fichier ne porte pas de mot de passe');
+    this.name = 'NotProtectableError';
+  }
+}

@@ -30,6 +30,7 @@ const node = (id: string, kind: DriveNode['kind'], name: string): DriveNode => (
   preview: null,
   type: null,
   favorite: false,
+  locked: false,
   scan: null,
 });
 

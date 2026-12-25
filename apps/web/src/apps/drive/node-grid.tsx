@@ -116,7 +116,7 @@ const NodeCard = memo(function NodeCard({
         <MenuButton node={node} open={menuOpen} onMenu={onMenu} />
       </div>
       {/* Sur sa propre ligne : à côté du menu, il ne reste pas la place d'un mot. */}
-      <ScanLine scan={node.scan} className="block px-2 pb-2 text-sm" />
+      <ScanLine node={node} className="block px-2 pb-2 text-sm" />
     </li>
   );
 });

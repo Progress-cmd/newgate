@@ -3,6 +3,7 @@
 import { parentPort } from 'node:worker_threads';
 import * as zipjs from '@zip.js/zip.js';
 import { Inbox } from './inbox.ts';
+import { leaveWhenAsked } from './stop-worker.ts';
 import type { FromWriter, ToWriter } from './zip-writer.ts';
 
 const port = parentPort;
@@ -15,6 +16,7 @@ zipjs.configure({ useWebWorkers: false });
 
 const orders = new Inbox<Exclude<ToWriter, { type: 'drained' }>>();
 const drains = new Inbox<true>();
+leaveWhenAsked(port);
 port.on('message', (message: ToWriter) => {
   if (message.type === 'drained') drains.put(true);
   else orders.put(message);

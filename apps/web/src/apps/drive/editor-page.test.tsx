@@ -35,6 +35,7 @@ const file = (overrides: Partial<DriveNode> = {}) => ({
   preview: null,
   type: null,
   favorite: false,
+  locked: false,
   scan: null,
   path: [
     { nodeId: ROOT, name: '' },

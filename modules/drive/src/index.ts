@@ -82,6 +82,7 @@ export {
   NameTakenError,
   NotEditableError,
   NotFoundError,
+  NotProtectableError,
   NotReleasableError,
   PreviewUnavailableError,
   QuotaExceededError,
@@ -101,6 +102,11 @@ export {
   type S3BlobStorage,
   type S3BlobStorageConfig,
 } from './infra/s3/blob-storage.ts';
+export {
+  MAX_DOCUMENT_PASSWORD_BYTES,
+  MAX_PROTECTABLE_BYTES,
+  PROTECTABLE_EXTENSIONS,
+} from './domain/protection.ts';
 export { InvalidNameError, normalizeName, type NameRule, withCopySuffix } from './domain/names.ts';
 
 export {

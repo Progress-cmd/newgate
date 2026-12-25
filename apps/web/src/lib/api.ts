@@ -51,6 +51,8 @@ export const driveNodeSchema = z.object({
   type: z.enum(FILE_TYPES).nullable(),
   /** Dans les favoris de l'utilisateur (D-102). */
   favorite: z.boolean(),
+  /** PDF ou document Office qui demande un mot de passe à l'ouverture (D-115). */
+  locked: z.boolean(),
 });
 export type DriveNode = z.infer<typeof driveNodeSchema>;
 export const driveNodeWithPathSchema = driveNodeSchema.extend({
@@ -129,15 +131,15 @@ const archiveSchema = z.object({
 });
 export type ArchiveLink = z.infer<typeof archiveSchema>;
 
-/** Compression ou extraction en arrière-plan (D-113). */
+/** Compression, extraction ou mot de passe d'un document, en arrière-plan (D-113, D-115). */
 const archiveJobSchema = z.object({
   jobId: z.string(),
-  kind: z.enum(['compress', 'extract']),
+  kind: z.enum(['compress', 'extract', 'protect', 'unprotect']),
   state: z.enum(['queued', 'running', 'done', 'failed', 'cancelled']),
-  /** Archive à extraire. */
+  /** Archive à extraire, ou document dont le mot de passe change. */
   sourceId: z.string().nullable(),
   sourceName: z.string().nullable(),
-  /** Archive ou dossier à créer ; définitif une fois le travail fini. */
+  /** Archive, dossier ou document à créer ; définitif une fois le travail fini. */
   name: z.string(),
   parentId: z.string(),
   resultId: z.string().nullable(),
@@ -180,6 +182,11 @@ const archiveJobSchema = z.object({
       'file-infected',
       'file-unscannable',
       'changed',
+      'broken-document',
+      'too-complex',
+      'signed-document',
+      'already-protected',
+      'not-protected',
       'timeout',
       'failed',
     ])
@@ -708,6 +715,19 @@ export interface ApiClient {
     password?: string;
     trashOriginals?: boolean;
   }) => Promise<ArchiveJob>;
+  /** Crée, en arrière-plan, une copie `name` d'un PDF ou document Office qui demande un mot de passe. */
+  startDriveProtection: (input: {
+    nodeId: string;
+    name: string;
+    password: string;
+    trashOriginal?: boolean;
+  }) => Promise<ArchiveJob>;
+  /** L'inverse : une copie sans mot de passe. */
+  startDriveUnprotection: (input: {
+    nodeId: string;
+    name: string;
+    password: string;
+  }) => Promise<ArchiveJob>;
   listDriveArchiveJobs: () => Promise<ArchiveJob[]>;
   /** Demande l'arrêt d'un travail ; répond où il en est : il a pu finir entre-temps. */
   cancelDriveArchiveJob: (jobId: string) => Promise<ArchiveJob>;
@@ -1034,6 +1054,10 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         },
         archiveJobSchema,
       ),
+    startDriveProtection: (body) =>
+      call({ method: 'POST', path: '/drive/protections', body }, archiveJobSchema),
+    startDriveUnprotection: (body) =>
+      call({ method: 'POST', path: '/drive/unprotections', body }, archiveJobSchema),
     listDriveArchiveJobs: async () =>
       (await get('/drive/archive-jobs', z.object({ items: z.array(archiveJobSchema) }))).items,
     cancelDriveArchiveJob: (jobId) =>

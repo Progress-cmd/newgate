@@ -27,6 +27,7 @@ const UPDATABLE = [
   'scanned_seq',
   'media_type',
   'media_pixels',
+  'locked',
   'released_at',
   'released_by',
 ];
@@ -45,6 +46,7 @@ create table blobs (
   scan_queued_at timestamptz,
   media_type text,
   media_pixels bigint,
+  locked boolean,
   origin text not null default 'upload',
   released_at timestamptz,
   released_by uuid,

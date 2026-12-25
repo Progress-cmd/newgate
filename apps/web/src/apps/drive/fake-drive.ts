@@ -53,6 +53,7 @@ export function fakeDrive(editor = false) {
       scan: null,
       type: kind === 'file' ? (TYPES[name.split('.').at(-1) ?? ''] ?? 'other') : null,
       favorite: false,
+      locked: false,
       ...patch,
     };
     nodes.set(node.nodeId, node);
@@ -284,6 +285,16 @@ export function fakeDrive(editor = false) {
     startDriveCompression: vi.fn<ApiClient['startDriveCompression']>(({ nodeIds }) =>
       Promise.resolve().then(() =>
         startJob({ kind: 'compress', name: `${get(nodeIds[0] ?? '').name}.zip` }),
+      ),
+    ),
+    startDriveProtection: vi.fn<ApiClient['startDriveProtection']>(({ nodeId, name }) =>
+      Promise.resolve().then(() =>
+        startJob({ kind: 'protect', sourceId: nodeId, sourceName: get(nodeId).name, name }),
+      ),
+    ),
+    startDriveUnprotection: vi.fn<ApiClient['startDriveUnprotection']>(({ nodeId, name }) =>
+      Promise.resolve().then(() =>
+        startJob({ kind: 'unprotect', sourceId: nodeId, sourceName: get(nodeId).name, name }),
       ),
     ),
     listDriveArchiveJobs: vi.fn(() => Promise.resolve(jobs.map((j) => ({ ...j })))),

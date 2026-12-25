@@ -1,4 +1,4 @@
-# Compatibilité des archives ZIP (D-113, D-114)
+# Compatibilité des archives ZIP et des fichiers protégés (D-113 à D-115)
 
 ## Vérifié automatiquement
 
@@ -24,3 +24,23 @@ Avec un même ZIP protégé, créé dans NewGate. Écrire le résultat dans la c
 | Gestionnaire d'archives de Linux | | |
 
 L'AES dans un ZIP est une extension de WinZip, que tous les systèmes ne lisent pas sans outil ajouté. L'écran conseille 7-Zip et WinRAR.
+
+## Mot de passe dans le fichier lui-même (D-115)
+
+| Vérifié | Comment |
+|---|---|
+| PDF et document Office, aller et retour, contenu intact ; mauvais mot de passe refusé | `document-cipher.test.ts` |
+| docx, xlsx et pptx protégés par NewGate, ouverts par LibreOffice avec le bon mot de passe, refusés avec un autre | À la main, 2026-12-25 |
+| PDF venus d'ailleurs : annotations, langue, `\` et parenthèses, PDF/A, impression limitée | `document-cipher.test.ts` |
+
+À essayer par Francis, avec une copie créée par « Dans le fichier lui-même » :
+
+| Outil | docx, xlsx, pptx | PDF |
+|---|---|---|
+| Word, Excel, PowerPoint sous Windows ou macOS | | sans objet |
+| Office ou Google Docs sur téléphone | | sans objet |
+| Lecteur de PDF du navigateur | sans objet | |
+| Adobe Reader | sans objet | |
+| Lecteur de PDF du téléphone | sans objet | |
+
+Et dans l'autre sens : un document protégé par Word, déposé dans Fichiers, puis « Retirer le mot de passe ».

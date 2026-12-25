@@ -195,7 +195,7 @@ const NodeRow = memo(function NodeRow({
                 <VisuallyHidden>, {t('drive.favorite.on')}</VisuallyHidden>
               </span>
             )}
-            <ScanLine scan={node.scan} className="mt-1 block" />
+            <ScanLine node={node} className="mt-1 block" />
             {where !== undefined && <span className="block text-sm text-muted">{where}</span>}
             {/* Colonnes masquées sur petit écran : la date et la taille passent sous le nom. */}
             <span className="block text-sm text-muted md:hidden">

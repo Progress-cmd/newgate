@@ -3,6 +3,7 @@
 // ne lit rien lui-même : il demande des plages d'octets, et ce fichier les lui donne.
 import { Worker } from 'node:worker_threads';
 import type { ListedEntry } from '../domain/extraction.ts';
+import { stopWorker } from './stop-worker.ts';
 
 /** Octets de l'archive, lus par plages. */
 export interface ZipSource {
@@ -88,7 +89,7 @@ export async function openZip(
     failure ??= error;
     waiting?.reject(failure);
     waiting = null;
-    void worker.terminate();
+    void stopWorker(worker);
   }
   /** Le délai ne court que si l'on attend le fil, et que lui n'attend pas des octets d'ici. */
   function send(message: ToWorker): void {
@@ -192,7 +193,7 @@ export async function openZip(
     async close() {
       opts.signal?.removeEventListener('abort', abort);
       fail(new Error('archive fermée'));
-      await worker.terminate();
+      await stopWorker(worker);
     },
   };
 }

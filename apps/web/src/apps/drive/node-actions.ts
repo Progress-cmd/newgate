@@ -3,6 +3,7 @@
 import type { IconName } from '@newgate/ui';
 import type { DriveNode } from '../../lib/api.ts';
 import { isEditable } from './editable.ts';
+import { hasProtectableFormat } from './protectable.ts';
 import {
   archivable,
   extractable,
@@ -18,6 +19,7 @@ export type NodeActionId =
   | 'extract'
   | 'compress'
   | 'protect'
+  | 'unprotect'
   | 'release'
   | 'versions'
   | 'rename'
@@ -49,7 +51,9 @@ export type OpenTarget = 'folder' | 'editor' | 'viewer' | null;
 
 export function openTarget(node: DriveNode, context: NodeActionContext): OpenTarget {
   if (node.kind !== 'file') return 'folder';
-  if (context.editor && isEditable(node) && scanPresentation(node.scan).editor) return 'editor';
+  // Protégé par mot de passe, il ne s'ouvre pas ici : la visionneuse le dit.
+  if (context.editor && isEditable(node) && !node.locked && scanPresentation(node.scan).editor)
+    return 'editor';
   // Tout fichier : la visionneuse dit pourquoi quand elle ne peut pas l'afficher.
   return context.previewable ? 'viewer' : null;
 }
@@ -97,6 +101,14 @@ export function nodeActions(node: DriveNode, context: NodeActionContext): NodeAc
         id: 'extract',
         label: 'drive.extract',
         icon: 'folder',
+        ...blocked(extractable(node.scan)),
+      });
+    }
+    if (node.locked && hasProtectableFormat(node.name)) {
+      actions.push({
+        id: 'unprotect',
+        label: 'drive.unprotect.action',
+        icon: 'lock',
         ...blocked(extractable(node.scan)),
       });
     }

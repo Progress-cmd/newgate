@@ -22,7 +22,7 @@ const update = (jobs: ArchiveJob[], patch: Partial<ArchiveJob>) => {
   if (job === undefined) throw new Error('aucun travail');
   Object.assign(job, patch);
 };
-const panel = () => screen.findByRole('region', { name: 'Archives ZIP' });
+const panel = () => screen.findByRole('region', { name: 'Archives et mots de passe' });
 const SOON = { timeout: 4000 };
 
 describe('archives in the drive', () => {
@@ -90,7 +90,7 @@ describe('archives in the drive', () => {
     await user.click(await screen.findByRole('button', { name: 'Annuler « Vacances »' }));
     expect(api.cancelDriveArchiveJob).toHaveBeenCalledWith(id);
     await waitFor(() => {
-      expect(screen.queryByRole('region', { name: 'Archives ZIP' })).toBeNull();
+      expect(screen.queryByRole('region', { name: 'Archives et mots de passe' })).toBeNull();
     });
     await waitFor(() => {
       expect(live()).toBe('Annulé.');
@@ -133,7 +133,7 @@ describe('archives in the drive', () => {
     expect(await rowActions('Vacances (2)')).toBeInstanceOf(HTMLElement);
     expect(await axeViolations()).toEqual([]);
     await user.click(screen.getByRole('button', { name: 'Fermer « Vacances »' }));
-    expect(screen.queryByRole('region', { name: 'Archives ZIP' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Archives et mots de passe' })).toBeNull();
   });
 
   it('asks for the password of an encrypted ZIP, again if it is wrong', async () => {
@@ -177,7 +177,7 @@ describe('archives in the drive', () => {
     ).toBeInstanceOf(HTMLElement);
     await user.click(screen.getByRole('button', { name: 'Fermer « Vacances »' }));
     await waitFor(() => {
-      expect(screen.queryByRole('region', { name: 'Archives ZIP' })).toBeNull();
+      expect(screen.queryByRole('region', { name: 'Archives et mots de passe' })).toBeNull();
     });
     expect(jobs).toEqual([]);
   });
@@ -255,9 +255,129 @@ describe('archives in the drive', () => {
       password: PASSWORD,
       trashOriginals: true,
     });
-    expect(await screen.findByText('Création de « notes.txt.zip »')).toBeInstanceOf(HTMLElement);
+    expect(
+      await screen.findByText('Création de « notes.txt.zip »', { selector: 'li *' }),
+    ).toBeInstanceOf(HTMLElement);
     // Il ne reste nulle part dans la page.
     expect(document.body.innerHTML).not.toContain(PASSWORD);
+  });
+
+  it('says why only a ZIP can carry the password', async () => {
+    const user = userEvent.setup();
+    openDrive();
+    await choose(user, 'notes.txt', 'Protéger par mot de passe…');
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByRole('radio')).toBeNull();
+    expect(dialog.textContent).toContain('.docx, .xlsx et .pptx');
+  });
+
+  it('puts the password inside a PDF by default, or in a ZIP', async () => {
+    const user = userEvent.setup();
+    const { api, jobs } = openDrive();
+    await choose(user, 'rapport.pdf', 'Protéger par mot de passe…');
+    const dialog = await screen.findByRole('dialog', { name: 'Protéger par mot de passe' });
+    const inside = within(dialog).getByRole<HTMLInputElement>('radio', {
+      name: 'Dans le fichier lui-même',
+    });
+    expect(inside.checked).toBe(true);
+    expect(dialog.textContent).toContain("L'aperçu de Fichiers demandera aussi ce mot de passe.");
+    expect(await axeViolations()).toEqual([]);
+    const field = within(dialog).getByLabelText('Mot de passe');
+    const repeat = within(dialog).getByLabelText('Confirmer le mot de passe');
+    const submit = within(dialog).getByRole('button', { name: 'Créer la copie protégée' });
+    // Un PDF ne retient que 127 octets : 64 « é » en font 128.
+    await user.type(field, 'é'.repeat(64));
+    await user.click(submit);
+    expect(within(dialog).getByRole('alert').textContent).toContain('trop long');
+    // Un ZIP l'accepterait.
+    await user.click(within(dialog).getByRole('radio', { name: 'Dans une archive ZIP' }));
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    expect(within(dialog).getByRole('button', { name: "Créer l'archive protégée" })).toBeInstanceOf(
+      HTMLElement,
+    );
+    await user.click(inside);
+    await user.clear(field);
+    await user.type(field, PASSWORD);
+    await user.type(repeat, PASSWORD);
+    await user.click(
+      within(dialog).getByRole('checkbox', { name: /Mettre l'original à la corbeille/ }),
+    );
+    await user.click(submit);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(api.startDriveProtection).toHaveBeenCalledWith({
+      nodeId: expect.any(String) as unknown,
+      name: 'rapport (protégé).pdf',
+      password: PASSWORD,
+      trashOriginal: true,
+    });
+    expect(api.startDriveCompression).not.toHaveBeenCalled();
+    update(jobs, { state: 'done', originalsTrashed: true });
+    await waitFor(() => {
+      expect(live()).toBe(
+        "« rapport (protégé).pdf » est prêt. Il demande son mot de passe à l'ouverture. L'original est à la corbeille.",
+      );
+    }, SOON);
+    expect(document.body.innerHTML).not.toContain(PASSWORD);
+  });
+
+  it('shows that an Office document has a password, not a PDF that may open without one', async () => {
+    openDrive('/drive', false, {
+      fill: (d) => {
+        d.add('file', d.root.nodeId, 'Contrat.docx', 900, { locked: true });
+        d.add('file', d.root.nodeId, 'Relevé.pdf', 900, { locked: true });
+      },
+    });
+    const line = async (name: string) =>
+      (await rowActions(name)).closest('tr')?.querySelector('[data-scan-line]')?.textContent;
+    expect(await line('Contrat.docx')).toBe('Protégé par mot de passe');
+    expect(await line('Relevé.pdf')).toBeUndefined();
+  });
+
+  it('removes the password of a document, asked again if it is wrong', async () => {
+    const user = userEvent.setup();
+    const { api, jobs } = openDrive('/drive', false, {
+      fill: (d) => {
+        d.add('file', d.root.nodeId, 'Contrat (protégé).docx', 900, { locked: true });
+      },
+    });
+    await choose(user, 'Contrat (protégé).docx', 'Retirer le mot de passe…');
+    const dialog = await screen.findByRole('dialog', { name: 'Retirer le mot de passe' });
+    expect(await axeViolations()).toEqual([]);
+    await user.type(within(dialog).getByLabelText('Mot de passe'), 'faux');
+    await user.click(within(dialog).getByRole('button', { name: 'Créer la copie' }));
+    const input = { nodeId: expect.any(String) as unknown, name: 'Contrat.docx' };
+    expect(api.startDriveUnprotection).toHaveBeenLastCalledWith({ ...input, password: 'faux' });
+    update(jobs, { state: 'failed', error: 'wrong-password' });
+    const again = await screen.findByRole('dialog', { name: 'Retirer le mot de passe' }, SOON);
+    expect((await within(again).findByRole('alert')).textContent).toContain(
+      "Ce mot de passe n'ouvre pas ce fichier.",
+    );
+    await user.type(within(again).getByLabelText('Mot de passe'), PASSWORD);
+    await user.click(within(again).getByRole('button', { name: 'Créer la copie' }));
+    expect(api.startDriveUnprotection).toHaveBeenLastCalledWith({ ...input, password: PASSWORD });
+    expect(api.startDriveExtraction).not.toHaveBeenCalled();
+    expect(jobs).toHaveLength(1);
+    update(jobs, { state: 'done', name: 'Contrat (2).docx' });
+    await waitFor(() => {
+      expect(live()).toBe('« Contrat (2).docx » est prêt, sans mot de passe.');
+    }, SOON);
+  });
+
+  it('says why a document could not be protected', async () => {
+    openDrive('/drive', false, {
+      fill: (d) => {
+        const failed = { state: 'failed', error: 'signed-document' } as const;
+        d.startJob({ kind: 'protect', name: 'a.pdf', ...failed });
+        d.startJob({ kind: 'unprotect', name: 'b.pdf', ...failed });
+      },
+    });
+    const said = await screen.findAllByText(/signature électronique/, { selector: 'li *' });
+    expect(said.map((line) => line.textContent)).toEqual([
+      expect.not.stringContaining('ZIP'),
+      expect.stringMatching(/^La copie n'a pas été créée\..*ZIP/),
+    ]);
   });
 
   it('keeps the dialog open when the server refuses', async () => {
@@ -272,7 +392,7 @@ describe('archives in the drive', () => {
     await user.type(within(dialog).getByLabelText('Confirmer le mot de passe'), PASSWORD);
     await user.click(within(dialog).getByRole('button', { name: "Créer l'archive protégée" }));
     expect((await within(dialog).findByRole('alert')).textContent).toContain(
-      "Cinq archives sont déjà en attente. Attendez que l'une d'elles finisse.",
+      "Cinq travaux sont déjà en attente. Attendez que l'un d'eux finisse.",
     );
   });
 });

@@ -1,13 +1,19 @@
-// Mots de passe d'archives (D-114) : en créer une, en ouvrir une. Un mot de passe ne vit que dans le dialogue, le
+// Mots de passe d'archives et de documents (D-114, D-115) : en poser un, en ouvrir un. Un mot de passe ne vit que dans le dialogue, le
 // temps de la demande ; il n'est ni gardé, ni proposé au gestionnaire de mots de passe comme celui de NewGate.
 import { Alert, Button, Dialog } from '@newgate/ui';
 import { type ReactNode, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { DriveNode } from '../../lib/api.ts';
+import { formatBytes } from '../../lib/format.ts';
 import { problemMessage } from '../../lib/problems.ts';
+import { extensionOf } from './editable.ts';
+import { insideRefusal, MAX_DOCUMENT_PASSWORD_BYTES } from './protectable.ts';
 
 /** Longueurs admises par le serveur (modules/drive/src/application/archive-jobs.ts). */
 const MIN_LENGTH = 12;
 const MAX_LENGTH = 256;
+/** Dite arrondie sous celle du serveur (25 Mio). */
+const MAX_INSIDE_BYTES = 25_000_000;
 
 interface FormProps {
   onClose: () => void;
@@ -113,41 +119,98 @@ function Buttons({ busy, label, onClose }: { busy: boolean; label: string; onClo
   );
 }
 
-/** Crée une archive chiffrée ; `onSubmit` rejette : le dialogue reste, avec la raison. */
+function Choice({
+  group,
+  checked,
+  onChoose,
+  label,
+  help,
+}: {
+  group: string;
+  checked: boolean;
+  onChoose: () => void;
+  label: string;
+  help: string;
+}) {
+  const id = useId();
+  return (
+    <div className="flex items-start gap-2">
+      <input
+        type="radio"
+        id={id}
+        name={group}
+        checked={checked}
+        aria-describedby={`${id}-help`}
+        className="mt-1 size-4 shrink-0 accent-accent"
+        onChange={onChoose}
+      />
+      <div>
+        <label htmlFor={id} className="block font-medium">
+          {label}
+        </label>
+        <p id={`${id}-help`} className="text-sm text-muted">
+          {help}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Crée une copie qui demande un mot de passe : dans le fichier lui-même quand il s'y prête (D-115), ou une archive
+ * chiffrée. `onSubmit` rejette : le dialogue reste, avec la raison.
+ */
 export function ProtectDialog({
-  names,
+  nodes,
   onSubmit,
   onClose,
   returnFocusTo,
 }: FormProps & {
-  names: readonly string[];
-  onSubmit: (options: { password: string; trashOriginals?: boolean }) => Promise<void>;
+  nodes: readonly DriveNode[];
+  /** `inside` : le document qui portera le mot de passe ; nul pour une archive. */
+  onSubmit: (
+    inside: DriveNode | null,
+    options: { password: string; trashOriginals?: boolean },
+  ) => Promise<void>;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const [node] = nodes;
+  const refusal = insideRefusal(nodes);
+  const [zip, setZip] = useState(refusal !== null);
+  const group = useId();
   const [password, setPassword] = useState('');
   const [repeated, setRepeated] = useState('');
   const [shown, setShown] = useState(false);
   const [trashOriginals, setTrashOriginals] = useState(false);
-  const [wrong, setWrong] = useState<'short' | 'different' | null>(null);
+  const [wrong, setWrong] = useState<'short' | 'long' | 'different' | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const first = useRef<HTMLInputElement>(null);
   const second = useRef<HTMLInputElement>(null);
-  const [name] = names;
 
   const submit = async () => {
     if (busy) return;
     setError(null);
+    const bytes = new TextEncoder().encode(password.normalize('NFC')).length;
     const found =
-      password.length < MIN_LENGTH ? 'short' : password !== repeated ? 'different' : null;
+      password.length < MIN_LENGTH
+        ? 'short'
+        : !zip && bytes > MAX_DOCUMENT_PASSWORD_BYTES
+          ? 'long'
+          : password !== repeated
+            ? 'different'
+            : null;
     setWrong(found);
     if (found !== null) {
-      (found === 'short' ? first : second).current?.focus();
+      (found === 'different' ? second : first).current?.focus();
       return;
     }
     setBusy(true);
     try {
-      await onSubmit({ password, ...(trashOriginals ? { trashOriginals } : {}) });
+      await onSubmit(zip ? null : (node ?? null), {
+        password,
+        ...(trashOriginals ? { trashOriginals } : {}),
+      });
     } catch (caught) {
       setError(caught);
       setBusy(false);
@@ -171,10 +234,36 @@ export function ProtectDialog({
         }}
       >
         <p className="[overflow-wrap:anywhere]">
-          {names.length === 1
-            ? t('drive.protect.introOne', { name })
-            : t('drive.protect.introMany', { count: names.length })}
+          {refusal === null
+            ? t('drive.protect.introInside', { name: node?.name })
+            : nodes.length === 1
+              ? t('drive.protect.introOne', { name: node?.name })
+              : t('drive.protect.introMany', { count: nodes.length })}
         </p>
+        {refusal === null ? (
+          <fieldset className="flex flex-col gap-3">
+            <legend className="mb-2 font-medium">{t('drive.protect.where')}</legend>
+            {[false, true].map((archive) => (
+              <Choice
+                key={String(archive)}
+                group={group}
+                checked={zip === archive}
+                onChoose={() => {
+                  setZip(archive);
+                  setWrong(null);
+                }}
+                label={t(archive ? 'drive.protect.zip' : 'drive.protect.inside')}
+                help={t(archive ? 'drive.protect.zipHelp' : 'drive.protect.insideHelp')}
+              />
+            ))}
+          </fieldset>
+        ) : (
+          <p className="text-sm text-muted">
+            {t(`drive.protect.zipOnly.${refusal}`, {
+              size: formatBytes(MAX_INSIDE_BYTES, i18n.language),
+            })}
+          </p>
+        )}
         <PasswordField
           ref={first}
           focused
@@ -182,7 +271,13 @@ export function ProtectDialog({
           help={t('drive.protect.length')}
           value={password}
           shown={shown}
-          error={wrong === 'short' ? t('drive.protect.tooShort') : null}
+          error={
+            wrong === 'short'
+              ? t('drive.protect.tooShort')
+              : wrong === 'long'
+                ? t('drive.protect.tooLong')
+                : null
+          }
           onChange={setPassword}
         />
         <PasswordField
@@ -197,34 +292,51 @@ export function ProtectDialog({
           {t('drive.protect.show')}
         </Checkbox>
         <ul className="list-disc ps-5 text-sm text-muted">
-          <li className="font-medium text-text">{t('drive.protect.lost')}</li>
-          <li>{t('drive.protect.namesVisible')}</li>
-          <li>{t('drive.protect.original', { count: names.length })}</li>
+          <li className="font-medium text-text">
+            {t(zip ? 'drive.protect.lost' : 'drive.protect.lostInside')}
+          </li>
+          <li>
+            {t(
+              zip
+                ? 'drive.protect.namesVisible'
+                : extensionOf(node?.name ?? '') === 'pdf'
+                  ? 'drive.protect.previewAsks'
+                  : 'drive.protect.closedHere',
+            )}
+          </li>
+          <li>{t('drive.protect.original', { count: nodes.length })}</li>
         </ul>
         <Checkbox checked={trashOriginals} onChange={setTrashOriginals}>
-          {t('drive.protect.trash', { count: names.length })}
+          {t('drive.protect.trash', { count: nodes.length })}
         </Checkbox>
         {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
-        <Buttons busy={busy} label={t('drive.protect.submit')} onClose={onClose} />
+        <Buttons
+          busy={busy}
+          label={t(zip ? 'drive.protect.submit' : 'drive.protect.submitInside')}
+          onClose={onClose}
+        />
       </form>
     </Dialog>
   );
 }
 
-/** Demande le mot de passe d'une archive à extraire. */
-export function ArchivePasswordDialog({
+/** Demande le mot de passe d'une archive à extraire, ou d'un document à déprotéger. */
+export function OpenPasswordDialog({
+  kind,
   name,
   refused,
   onSubmit,
   onClose,
   returnFocusTo,
 }: FormProps & {
+  kind: 'archive' | 'document';
   name: string;
-  /** Le précédent n'ouvrait pas l'archive. */
+  /** Le précédent ne l'ouvrait pas. */
   refused: boolean;
   onSubmit: (password: string) => Promise<void>;
 }) {
   const { t } = useTranslation();
+  const text = kind === 'archive' ? 'drive.jobs.password' : 'drive.unprotect';
   const [password, setPassword] = useState('');
   const [shown, setShown] = useState(false);
   const [wrong, setWrong] = useState(refused);
@@ -252,7 +364,7 @@ export function ArchivePasswordDialog({
   return (
     <Dialog
       open
-      title={t('drive.jobs.password.title')}
+      title={t(`${text}.title`)}
       dismissible={!busy}
       onClose={onClose}
       {...(returnFocusTo === undefined ? {} : { returnFocusTo })}
@@ -265,21 +377,21 @@ export function ArchivePasswordDialog({
           void submit();
         }}
       >
-        <p className="[overflow-wrap:anywhere]">{t('drive.jobs.password.intro', { name })}</p>
+        <p className="[overflow-wrap:anywhere]">{t(`${text}.intro`, { name })}</p>
         <PasswordField
           ref={field}
           focused
           label={t('drive.protect.password')}
           value={password}
           shown={shown}
-          error={wrong ? t('drive.jobs.password.wrong') : null}
+          error={wrong ? t(`${text}.wrong`) : null}
           onChange={setPassword}
         />
         <Checkbox checked={shown} onChange={setShown}>
           {t('drive.protect.show')}
         </Checkbox>
         {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
-        <Buttons busy={busy} label={t('drive.jobs.password.submit')} onClose={onClose} />
+        <Buttons busy={busy} label={t(`${text}.submit`)} onClose={onClose} />
       </form>
     </Dialog>
   );

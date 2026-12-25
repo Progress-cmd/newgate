@@ -4,6 +4,7 @@ La pile locale fait tourner les services tiers de NewGate (base de données, cac
 
 ## Prérequis
 
+- `qpdf` (`sudo apt install qpdf`) : mot de passe d'un PDF dans Fichiers (D-115), et ses tests.
 - Docker avec Compose v2 ou plus récent (`docker compose version`).
 - Node.js 24 et pnpm (`corepack enable`), puis `pnpm install` à la racine.
 - Le port 443 libre sur `127.0.0.1`. Sinon, choisir un autre port : `export NEWGATE_HTTPS_PORT=8443` avant toutes les commandes ci-dessous. Les URL deviennent alors `https://newgate.localhost:8443`, etc.

@@ -80,6 +80,8 @@ export interface DriveNode {
   scan: ScanView | null;
   /** Ce que la visionneuse sait montrer du contenu courant (D-94) ; nul sinon, et sans origine de contenu. */
   preview: PreviewKind | null;
+  /** Protégé par un mot de passe posé dans le fichier (D-115) ; faux tant que l'analyse n'est pas finie. */
+  locked: boolean;
   /** Type d'un fichier d'après son nom (D-102) ; nul pour un dossier. */
   type: FileType | null;
   /** Dans les favoris de l'acteur (D-102). */
@@ -417,6 +419,7 @@ const toNode = (
   scan: ScanView | null = null,
   preview: PreviewKind | null = null,
   favorite = false,
+  locked = false,
 ): DriveNode => ({
   nodeId: r.nodeId,
   kind: r.kind,
@@ -428,6 +431,7 @@ const toNode = (
   trashedAt: r.trashedAt === null ? null : r.trashedAt.toISOString(),
   scan,
   preview,
+  locked,
   type: r.kind === 'file' ? fileTypeOf(r.name) : null,
   favorite,
 });
@@ -462,6 +466,7 @@ async function toNodes(
       scanView(content.facts.scan, mine),
       kind === 'image' || kind === 'pdf' ? kind : null,
       favorite,
+      content.facts.locked,
     );
   });
 }

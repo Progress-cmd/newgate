@@ -139,7 +139,8 @@
     "absence-over": "Le dernier jour est déjà passé. Choisissez une date à venir.",
     "invitation-not-applicable": "Votre agenda a changé, ou cette invitation n'est plus à jour. Relisez-la avant de choisir.",
     "invitation-not-answerable": "NewGate ne peut pas répondre à cette invitation. Écrivez à l'organisateur.",
-    "too-many-archive-jobs": "Cinq archives sont déjà en attente. Attendez que l'une d'elles finisse."
+    "too-many-archive-jobs": "Cinq travaux sont déjà en attente. Attendez que l'un d'eux finisse.",
+    "not-protectable": "Ce format de fichier ne peut pas porter de mot de passe. Protégez-le dans une archive ZIP."
   },
   "common": {
     "file": {
@@ -438,7 +439,8 @@
         "infectedTitle": "Menace détectée",
         "releasedText": "Un fichier libéré ne s'affiche pas et ne se partage pas.",
         "protectedTitle": "Fichier protégé par mot de passe",
-        "protectedText": "Extrayez cette archive, ou téléchargez-la, pour lire ce qu'elle contient."
+        "protectedText": "Extrayez cette archive, ou téléchargez-la, pour lire ce qu'elle contient.",
+        "protectedDocumentText": "Retirez son mot de passe dans une copie, ou téléchargez-le, pour lire ce qu'il contient."
       }
     },
     "open": "Ouvrir",
@@ -560,10 +562,28 @@
       "trash_other": "Mettre les originaux à la corbeille ensuite.",
       "submit": "Créer l'archive protégée",
       "original_one": "L'original, ses versions et les sauvegardes restent lisibles jusqu'à leur effacement.",
-      "original_other": "Les originaux, leurs versions et les sauvegardes restent lisibles jusqu'à leur effacement."
+      "original_other": "Les originaux, leurs versions et les sauvegardes restent lisibles jusqu'à leur effacement.",
+      "label": "protégé",
+      "introInside": "Une copie protégée de « {{name}} » sera créée à côté de l'original.",
+      "where": "Où mettre le mot de passe",
+      "inside": "Dans le fichier lui-même",
+      "insideHelp": "Il est demandé à l'ouverture, dans Word, Excel, PowerPoint ou un lecteur de PDF. Rien d'autre à installer.",
+      "zip": "Dans une archive ZIP",
+      "zipHelp": "On l'ouvre ici, avec 7-Zip, WinRAR ou un autre logiciel qui lit les ZIP chiffrés en AES.",
+      "zipOnly": {
+        "many": "Un dossier, ou plusieurs éléments, se protègent dans une archive ZIP.",
+        "type": "Seuls les PDF et les fichiers .docx, .xlsx et .pptx peuvent porter leur propre mot de passe.",
+        "locked": "Ce fichier est déjà chiffré : seule une archive ZIP peut lui ajouter un mot de passe.",
+        "size": "Au-delà de {{size}}, un fichier se protège dans une archive ZIP seulement."
+      },
+      "tooLong": "Ce mot de passe est trop long pour un fichier : 127 caractères au plus, moins avec des accents.",
+      "lostInside": "Un mot de passe perdu ne se retrouve pas : personne ne pourra rouvrir cette copie.",
+      "closedHere": "La copie ne s'ouvre pas dans l'éditeur de Fichiers. Son nom reste visible.",
+      "submitInside": "Créer la copie protégée",
+      "previewAsks": "L'aperçu de Fichiers demandera aussi ce mot de passe. Le nom du fichier reste visible."
     },
     "jobs": {
-      "title": "Archives ZIP",
+      "title": "Archives et mots de passe",
       "extract": "Extraction de « {{name}} »",
       "compress": "Création de « {{name}} »",
       "queued": "En attente",
@@ -577,13 +597,17 @@
       "openFolderNamed": "Ouvrir le dossier « {{name}} »",
       "done": {
         "extract": "Le dossier « {{name}} » est prêt.",
-        "compress": "« {{name}} » est prêt."
+        "compress": "« {{name}} » est prêt.",
+        "protect": "« {{name}} » est prêt. Il demande son mot de passe à l'ouverture.",
+        "unprotect": "« {{name}} » est prêt, sans mot de passe."
       },
       "trashed": "Les originaux sont à la corbeille.",
       "originalsKept": "Les originaux n'ont pas tous été mis à la corbeille : certains sont ouverts, ou ont changé depuis.",
       "nothing": {
         "extract": "Rien n'a été extrait.",
-        "compress": "L'archive n'a pas été créée."
+        "compress": "L'archive n'a pas été créée.",
+        "protect": "La copie n'a pas été créée.",
+        "unprotect": "La copie n'a pas été créée."
       },
       "skipped_one": "{{count}} fichier laissé de côté",
       "skipped_other": "{{count}} fichiers laissés de côté",
@@ -609,7 +633,7 @@
         "password-required": "Cette archive demande un mot de passe.",
         "wrong-password": "Ce mot de passe n'ouvre pas cette archive.",
         "archive-too-large": "C'est trop pour une seule archive : plus de 10 000 éléments, ou plus de 20 Go.",
-        "file-too-large": "L'archive dépasserait la taille maximale d'un fichier.",
+        "file-too-large": "Le résultat dépasserait la taille maximale d'un fichier.",
         "quota-exceeded": "Votre espace de stockage est plein.",
         "depth-limit": "L'arborescence est trop profonde (64 niveaux au plus).",
         "nothing-left": "Aucun des fichiers ne pouvait être repris.",
@@ -618,7 +642,12 @@
         "file-unscannable": "L'antivirus n'a pas pu l'analyser.",
         "changed": "Un fichier a changé pendant le travail. Réessayez.",
         "timeout": "C'était trop long : une heure au plus.",
-        "failed": "Une erreur est survenue. Réessayez."
+        "failed": "Une erreur est survenue. Réessayez.",
+        "broken-document": "Ce fichier est abîmé, ou n'est pas ce que son nom annonce.",
+        "signed-document": "Ce PDF porte une signature électronique, qui ne serait plus valable. Protégez-le plutôt dans une archive ZIP.",
+        "already-protected": "Ce fichier est déjà chiffré.",
+        "not-protected": "Ce fichier s'ouvre déjà sans mot de passe. S'il limite l'impression ou la copie, cela ne se retire pas ici.",
+        "too-complex": "Ce fichier est trop complexe à traiter. Pour le protéger, choisissez l'archive ZIP."
       },
       "password": {
         "title": "Archive protégée",
@@ -627,7 +656,21 @@
         "submit": "Extraire",
         "enter": "Saisir le mot de passe",
         "needed": "« {{name}} » est protégée par un mot de passe."
-      }
+      },
+      "protect": "Protection de « {{name}} »",
+      "unprotect": "Création de « {{name}} »",
+      "trashedOne": "L'original est à la corbeille.",
+      "originalKept": "L'original n'a pas été mis à la corbeille : il est ouvert, ou a changé depuis."
+    },
+    "unprotect": {
+      "action": "Retirer le mot de passe…",
+      "label": "sans mot de passe",
+      "title": "Retirer le mot de passe",
+      "intro": "Une copie sans mot de passe de « {{name}} » sera créée à côté de l'original, qui reste protégé. Le mot de passe sert à cette copie, et n'est pas gardé.",
+      "wrong": "Ce mot de passe n'ouvre pas ce fichier.",
+      "wrongNamed": "Ce mot de passe n'ouvre pas « {{name}} ».",
+      "submit": "Créer la copie",
+      "signed": "Ce PDF porte une signature électronique, qui ne serait plus valable."
     }
   },
   "boot": {

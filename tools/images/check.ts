@@ -19,6 +19,7 @@ import {
   checkNonRoot,
   checkOfficeSite,
   checkOfficeTemplates,
+  checkPdfPassword,
   checkRefusedStart,
   checkRuntimeConfig,
   checkStalwartVersion,
@@ -26,6 +27,7 @@ import {
   checkViewerResponse,
   checkNoRequestLog,
   checkWebHeaders,
+  PDF_ROUND_TRIP,
 } from './checks.ts';
 import { type ImageSpec, localTag, parseStalwartVersion, selectImages } from './images.ts';
 
@@ -89,7 +91,16 @@ function nodeAppChecks(image: ImageSpec): CheckResult[] {
   return [
     checkConfigErrorExit(docker(['run', '--rm', '--network', 'none', localTag(image.name)])),
     ...(image.name === 'core'
-      ? [checkOfficeTemplates(listNonEmptyFiles(image, `${image.root}/modules/drive/src/office`))]
+      ? [
+          checkOfficeTemplates(listNonEmptyFiles(image, `${image.root}/modules/drive/src/office`)),
+          checkPdfPassword(
+            docker([
+              ...['run', '--rm', '--network', 'none', '--read-only', '--tmpfs', '/tmp'],
+              ...['--cap-drop', 'ALL', '--memory', '512m', '--entrypoint', 'node'],
+              ...[localTag(image.name), '--input-type=module', '-e', PDF_ROUND_TRIP],
+            ]),
+          ),
+        ]
       : []),
   ];
 }

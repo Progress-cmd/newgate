@@ -280,6 +280,7 @@ describe('déclencheur : seul le gestionnaire d’analyse écrit un verdict', ()
     `media_pixels = 5, media_type = 'image/png'`,
     `origin = 'editor'`,
     `created_by = gen_random_uuid()`,
+    `locked = true`,
   ])('refuse à ng_drive de modifier : %s', async (set) => {
     await expect(
       asModule(`update drive.blobs set ${set} where blob_id = '${blobId}'`),
@@ -298,6 +299,7 @@ describe('déclencheur : seul le gestionnaire d’analyse écrit un verdict', ()
     [`scanned_seq`, `1`],
     [`scan_engine`, `'x'`],
     [`media_type`, `'application/pdf'`],
+    [`locked`, `false`],
     [`released_at, released_by`, `now(), gen_random_uuid()`],
   ])('refuse à ng_drive d’insérer un contenu avec : %s', async (cols, values) => {
     await expect(

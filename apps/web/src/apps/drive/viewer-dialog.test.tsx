@@ -36,6 +36,7 @@ const file = (name: string, over: Partial<DriveNode> = {}): DriveNode => ({
   preview: name.endsWith('.pdf') ? 'pdf' : name.endsWith('.png') ? 'image' : null,
   type: null,
   favorite: false,
+  locked: false,
   ...over,
 });
 
@@ -52,6 +53,7 @@ const root: DriveNode = {
   preview: null,
   type: null,
   favorite: false,
+  locked: false,
 };
 
 interface Options {
@@ -916,6 +918,25 @@ describe('reasons', () => {
     }
     // « Libérer pour moi » reste dans le menu de la ligne.
     expect(within(dialog()).queryByRole('button', { name: fr.drive.scan.release })).toBeNull();
+  });
+
+  it.each([
+    ['clean', scan({ status: 'clean' })],
+    ['protected here', scan({ status: 'unscannable', reason: 'protected' })],
+  ])('explains a %s document with a password, without the editor', async (_n, info) => {
+    const user = userEvent.setup();
+    open([file('Contrat.docx', { locked: true, scan: info, preview: null, type: 'document' })], {
+      officeEnabled: true,
+      api: {
+        issueDrivePreview: vi.fn(() =>
+          Promise.reject(problem(422, 'preview-unavailable', 'format')),
+        ),
+      },
+    });
+    await show(user, 'Contrat.docx');
+    await within(dialog()).findByRole('heading', { level: 3 });
+    expect(panel()).toBe(t.refusal.protectedTitle);
+    expect(dialog().textContent).toContain(t.refusal.protectedDocumentText);
   });
 
   it('asks before downloading a threat the administration released', async () => {

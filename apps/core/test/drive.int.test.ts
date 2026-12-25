@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { PassThrough, Readable } from 'node:stream';
 import { AUTHZ_MIGRATIONS_DIR } from '@newgate/module-authz';
@@ -231,6 +232,8 @@ function routes(f: Awaited<ReturnType<typeof aliceFixtures>>): Route[] {
     ['POST', '/drive/archives', { nodeIds: [f.folder] }],
     ['POST', '/drive/extractions', { nodeId: f.file }],
     ['POST', '/drive/compressions', { nodeIds: [f.folder] }],
+    ['POST', '/drive/protections', { nodeId: f.file, name: 'b.pdf', password: 'x'.repeat(12) }],
+    ['POST', '/drive/unprotections', { nodeId: f.file, name: 'b.pdf', password: 'x' }],
     ['GET', '/drive/archive-jobs'],
     ['POST', `/drive/archive-jobs/${newId()}/cancellation`],
     ['DELETE', `/drive/archive-jobs/${newId()}`],
@@ -250,6 +253,8 @@ const targetsAlice = (url: string, f: Awaited<ReturnType<typeof aliceFixtures>>)
   url === '/drive/archives' ||
   url === '/drive/extractions' ||
   url === '/drive/compressions' ||
+  url === '/drive/protections' ||
+  url === '/drive/unprotections' ||
   url.startsWith('/drive/archive-jobs/') ||
   url === '/drive/uploads';
 
@@ -793,6 +798,8 @@ describe('drive routes: round trip', () => {
         '/api/v1/drive/archives/{ticket}',
         '/api/v1/drive/extractions',
         '/api/v1/drive/compressions',
+        '/api/v1/drive/protections',
+        '/api/v1/drive/unprotections',
         '/api/v1/drive/archive-jobs',
         '/api/v1/drive/archive-jobs/{jobId}',
         '/api/v1/drive/archive-jobs/{jobId}/cancellation',
@@ -802,6 +809,13 @@ describe('drive routes: round trip', () => {
 });
 
 describe('drive routes: archives kept in the drive (D-113, D-114)', () => {
+  const setStatus = (nodeId: string, status: string, reason: string | null) =>
+    mdb.env.superuser.query(
+      `update drive.blobs set scan_status = $2, scan_reason = $3
+        where blob_id = (select blob_id from drive.nodes where node_id = $1)`,
+      [nodeId, status, reason],
+    );
+
   interface Job {
     jobId: string;
     state: string;
@@ -816,7 +830,8 @@ describe('drive routes: archives kept in the drive (D-113, D-114)', () => {
         job = items.find((j) => j.jobId === jobId);
         expect(job?.state).toMatch(/done|failed|cancelled/);
       },
-      { timeout: 15_000, interval: 50 },
+      // Espacé : trop de lectures atteindraient la limite de débit sur une machine chargée.
+      { timeout: 60_000, interval: 300 },
     );
     return job;
   };
@@ -825,12 +840,6 @@ describe('drive routes: archives kept in the drive (D-113, D-114)', () => {
     const who: Who = { sub: newId(), tenant: A, email: `${newId()}@acme.test` };
     const root = await rootOf(who);
     const file = await uploadVia(who, root, 'note.txt', Buffer.from('abc'));
-    const setStatus = (nodeId: string, status: string, reason: string | null) =>
-      mdb.env.superuser.query(
-        `update drive.blobs set scan_status = $2, scan_reason = $3
-          where blob_id = (select blob_id from drive.nodes where node_id = $1)`,
-        [nodeId, status, reason],
-      );
     await setStatus(file.json.nodeId as string, 'clean', null);
     const password = 'phrase-secrete-introuvable';
     logLines.length = 0;
@@ -861,6 +870,46 @@ describe('drive routes: archives kept in the drive (D-113, D-114)', () => {
     expect((await call(who, 'DELETE', url)).res.statusCode).toBe(204);
     expect((await call(who, 'GET', '/drive/archive-jobs')).res.body).not.toContain(password);
     expect(logLines.length).toBeGreaterThan(0);
+    expect(logLines.join('\n')).not.toContain(password);
+  });
+
+  it('puts a password inside a document, and never logs it (D-115)', async () => {
+    const who: Who = { sub: newId(), tenant: A, email: `${newId()}@acme.test` };
+    const root = await rootOf(who);
+    const bytes = await readFile(
+      new URL('../../../modules/drive/src/office/templates/blank.docx', import.meta.url),
+    );
+    const { json } = await uploadVia(who, root, 'a.docx', bytes);
+    const text = await uploadVia(who, root, 'a.txt', Buffer.from('abc'));
+    for (const id of [json.nodeId, text.json.nodeId]) await setStatus(id as string, 'clean', null);
+    const password = 'phrase-secrete-introuvable';
+    const name = 'a (protégé).docx';
+    logLines.length = 0;
+    const input = { nodeId: json.nodeId, name, password, trashOriginal: true };
+    const started = await call(who, 'POST', '/drive/protections', { json: input });
+    expect([started.res.statusCode, started.json]).toMatchObject([202, { kind: 'protect', name }]);
+    const job = await finished(who, started.json.jobId as string);
+    expect(job).toMatchObject({ state: 'done', originalsTrashed: true });
+    await setStatus(job?.resultId ?? '', 'clean', null);
+    const back = await ok(who, 'POST', '/drive/unprotections', {
+      nodeId: job?.resultId,
+      name: 'a.docx',
+      password: `${password}!`,
+    });
+    expect(await finished(who, back.jobId as string)).toMatchObject({ error: 'wrong-password' });
+
+    const refused = await call(who, 'POST', '/drive/protections', {
+      json: { nodeId: text.json.nodeId, name: 'b.txt', password },
+    });
+    expect([refused.res.statusCode, refused.json]).toMatchObject([
+      422,
+      { type: '/problems/not-protectable' },
+    ]);
+    const long = await call(who, 'POST', '/drive/protections', {
+      json: { ...input, password: 'é'.repeat(64) },
+    });
+    expect(long.res.statusCode).toBe(400);
+    expect(long.res.body).not.toContain('éé');
     expect(logLines.join('\n')).not.toContain(password);
   });
 

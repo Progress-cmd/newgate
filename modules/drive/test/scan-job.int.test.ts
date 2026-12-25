@@ -1,7 +1,9 @@
 // Gestionnaire d'analyse (D-89) : vrai clamd (signatures de test), vrai S3, vraie base, connecté en `ngw_drive`.
 import { randomBytes, randomUUID } from 'node:crypto';
 import { crc32, deflateSync } from 'node:zlib';
+import { readFile } from 'node:fs/promises';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
+import { PDFDocument } from '@cantoo/pdf-lib';
 import {
   createModuleDatabase,
   type ModuleDatabase,
@@ -13,6 +15,7 @@ import {
 import { scanPassword } from '@newgate/platform/testing';
 import { type ClamdTestServer, eicar, MARKER_BYTES, startClamdTestServer } from '@newgate/testing';
 import { sql } from 'drizzle-orm';
+import officeCrypto from 'officecrypto-tool';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createClamdScanner, type ClamdResult, type Scanner } from '../src/infra/clamav/clamd.ts';
 import { BLOB_RESCAN, BLOB_STORED, blobKey, type BlobStorage } from '../src/index.ts';
@@ -47,6 +50,7 @@ interface BlobState {
   scan_engine: string | null;
   media_type: string | null;
   media_pixels: string | null;
+  locked: boolean | null;
   released_at: Date | null;
   released_by: string | null;
   scan_seq: string;
@@ -57,7 +61,7 @@ interface BlobState {
 const stateOf = async (t: string, blobId: string): Promise<BlobState> => {
   const [row] = await q<BlobState>(
     `select blob_id::text, scan_status, scan_reason, scan_signature, scan_engine, media_type,
-            media_pixels::text, released_at, released_by::text, scan_seq::text, scanned_seq::text, scanned_at
+            media_pixels::text, locked, released_at, released_by::text, scan_seq::text, scanned_seq::text, scanned_at
        from drive.blobs where tenant_id = $1 and blob_id = $2`,
     [t, blobId],
   );
@@ -257,6 +261,26 @@ describe('verdicts avec le vrai clamd', () => {
       media_type: 'application/pdf',
       media_pixels: null,
     });
+  });
+
+  it('reconnaît un PDF ou un document Office protégé par mot de passe', async () => {
+    const template = await readFile(new URL('../src/office/templates/blank.docx', import.meta.url));
+    const pdf = await PDFDocument.create();
+    pdf.addPage();
+    const open = await pdf.save();
+    pdf.encrypt({ userPassword: 'secret', ownerPassword: 'secret' });
+    const cases: [Uint8Array, boolean][] = [
+      [template, false],
+      [officeCrypto.encrypt(template, { password: 'secret' }), true],
+      [open, false],
+      [await pdf.save(), true],
+    ];
+    for (const [bytes, locked] of cases) {
+      const d = await deposit(bytes);
+      expect((await stateOf(d.t, d.blobId)).locked).toBeNull();
+      await handlerOf().run(d.t, d.blobId, 1);
+      expect(await stateOf(d.t, d.blobId)).toMatchObject({ scan_status: 'clean', locked });
+    }
   });
 
   it('texte et SVG sains : clean, mais aucun type de média', async () => {

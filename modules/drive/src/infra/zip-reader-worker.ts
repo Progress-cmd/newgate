@@ -4,6 +4,7 @@ import { parentPort } from 'node:worker_threads';
 import * as zipjs from '@zip.js/zip.js';
 import type { ListedEntry } from '../domain/extraction.ts';
 import { Inbox } from './inbox.ts';
+import { leaveWhenAsked } from './stop-worker.ts';
 import type { FromWorker, ToWorker, ZipFailure } from './zip-reader.ts';
 
 const port = parentPort;
@@ -17,6 +18,7 @@ zipjs.configure({ useWebWorkers: false });
 // Deux files : la bibliothèque lit d'avance, un morceau peut donc être demandé avant que des octets arrivent.
 const bytesInbox = new Inbox<Uint8Array>();
 const orders = new Inbox<Exclude<ToWorker, { type: 'bytes' }>>();
+leaveWhenAsked(port);
 port.on('message', (message: ToWorker) => {
   if (message.type === 'bytes') bytesInbox.put(message.bytes);
   else orders.put(message);

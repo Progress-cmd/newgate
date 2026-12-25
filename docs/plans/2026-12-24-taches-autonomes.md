@@ -7,8 +7,8 @@ Demandé par Francis le 2026-12-24 : une longue liste, pour avancer sans l'atten
 - Dans l'ordre. Si une tâche attend Francis, passer à la suivante marquée « seul », puis revenir.
 - Deux PR ouvertes au plus. Tests d'abord, relecture indépendante à la fin des grandes PR.
 - **Seul** : je code, je fusionne quand la CI est verte, je préviens (D-97).
-- **Captures** : je code et j'ouvre la PR, Francis regarde les écrans, puis je fusionne (D-100).
-- **Décision** : j'écris la proposition, je ne code qu'après son accord.
+- **Captures** : je relis moi-même les écrans, sur ordinateur et téléphone, je fusionne, et Francis les reçoit dans le récapitulatif (D-116).
+- **Décision** : choix courant, je tranche et je l'écris (« Prise seul », D-116) ; sujet sensible (sécurité, données personnelles, licence, irréversible), j'écris la proposition et je ne code qu'après l'accord de Francis.
 - **Francis** : lui seul peut le faire.
 - Jamais seul : une décision acceptée à changer, une mise en service sans accès prévu, un achat, le DNS, un envoi à de vraies personnes.
 - **Le VPS passe devant tout** dès qu'il est commandé (bloc 5).

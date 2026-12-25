@@ -16,9 +16,9 @@ import {
   subtreeHeight,
 } from '../src/infra/repository.ts';
 
-const FOLDERS = 10_000;
-/** Bien au-dessus de la durée normale (moins de 0,6 s), bien en dessous du défaut. */
-const TIMEOUT_MS = 2_000;
+const FOLDERS = 20_000;
+/** Le défaut croît au carré du nombre de dossiers, la requête saine non : large écart, même sur une machine chargée. */
+const TIMEOUT_MS = 6_000;
 const t = parseTenantId(newId());
 const [root, otherRoot, top] = [newId(), newId(), newId()];
 
