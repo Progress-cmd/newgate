@@ -230,7 +230,7 @@ libclamav analyse en C des dizaines de formats ; ses failles sont régulières (
 | R3 | Lecture des premiers octets (types, dimensions) dans le worker | TypeScript, bornée, essayée sur octets aléatoires | Convertisseur isolé des miniatures |
 | R4 | `clamd` compromis : lit les fichiers qui passent, peut tout déclarer sain, canal caché par le nom de signature | Aucune sortie, aucun secret ; canari EICAR | Permanent (suivre les correctifs) |
 | R5 | Un fichier poison ou un tenant bavard ralentit l'analyse de tous | Instance personnelle, un seul utilisateur | Avant le SaaS : équité par tenant, quarantaine automatique des fichiers poison |
-| R6 | 48 h de contenus effacés hors quota | **Borné (D-119)** : `uploadGbPerDay`, par personne et par 24 h | Fait |
+| R6 | 48 h de contenus effacés hors quota | **Borné (D-119)** : `uploadGbPerDay`, par personne et par 24 h. Pas de borne pour toute l'organisation : 50 membres en `pro` peuvent encore envoyer 10 To par jour | Fait ; borne par organisation avant le SaaS |
 | R7 | La page de visionneuse compromise peut se naviguer vers l'extérieur (balise de lecture) | Aucune directive ne l'empêche ; l'appli ferme la visionneuse | Permanent |
 | R8 | Origine de contenu partagée par le mail et le drive | Tout passe par un ticket, rien n'est persistant | Permanent |
 | R9 | Restauration d'une sauvegarde antérieure à une détection | Procédure de rescan | Permanent |

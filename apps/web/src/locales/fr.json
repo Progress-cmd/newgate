@@ -332,7 +332,7 @@
       "backLabel": "Retour aux fichiers",
       "downloadSaved": "Télécharger la dernière version enregistrée",
       "unsavedShort": "Non enregistré",
-      "unsavedCause": "Cela arrive quand votre espace est plein ou que le fichier a été modifié ailleurs.",
+      "unsavedCause": "Cela arrive quand votre espace est plein, que vous avez envoyé trop de fichiers en 24 heures, ou que le fichier a été modifié ailleurs.",
       "discardWarning": "Si l'éditeur propose « Abandonner », ne le choisissez pas : votre texte serait effacé.",
       "discardWarningShort": "Si l'éditeur propose « Abandonner », ne le choisissez pas.",
       "overwriteHelp": "Si l'éditeur propose « Écraser », choisissez-le : l'autre contenu reste dans les versions.",

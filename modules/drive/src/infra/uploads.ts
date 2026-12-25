@@ -66,6 +66,11 @@ export async function sentLately(tx: TenantDb, userId: string): Promise<number> 
   return Number(result.rows[0]?.bytes ?? 0);
 }
 
+/** À part : la requête suivante voit alors ce que la transaction attendue a écrit. */
+async function lockUsage(tx: TenantDb): Promise<void> {
+  await tx.execute(sql`select 1 from drive.usage for update`);
+}
+
 /** Inscrit un volume enregistré. Le verrou d'abord, comme `sentLately` : jamais deux ordres différents. */
 async function recordSent(
   tx: TenantDb,
@@ -74,7 +79,7 @@ async function recordSent(
   bytes: number,
 ): Promise<void> {
   if (bytes === 0) return;
-  await tx.execute(sql`select 1 from drive.usage for update`);
+  await lockUsage(tx);
   await tx.execute(sql`delete from drive.sent_volumes where hour <= now() - interval '24 hours'`);
   await tx.execute(sql`
     insert into drive.sent_volumes (tenant_id, user_id, hour, bytes)
@@ -103,6 +108,8 @@ export async function addNodes(
   limit: number,
 ): Promise<boolean> {
   await ensureUsage(tx, tenantId);
+  // Sans lui, un premier comptage prendrait des éléments qu'une corbeille vidée au même moment efface.
+  await lockUsage(tx);
   const result = await tx.execute(sql`
     update drive.usage set node_count = ${NODE_COUNT} + ${n}
      where ${NODE_COUNT} + ${n} <= ${limit}
@@ -110,9 +117,10 @@ export async function addNodes(
   return result.rows.length === 1;
 }
 
-/** Retire des éléments effacés. Pas encore compté : reste nul. */
+/** Retire des éléments déjà effacés dans cette transaction. Pas encore compté : reste nul. */
 export async function removeNodes(tx: TenantDb, n: number): Promise<void> {
   if (n === 0) return;
+  await lockUsage(tx);
   await tx.execute(
     sql`update drive.usage set node_count = greatest(0, node_count - ${n}) where node_count is not null`,
   );

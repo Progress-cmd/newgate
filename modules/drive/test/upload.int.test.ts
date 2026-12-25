@@ -10,7 +10,9 @@ import { type Entitlements, PLANS } from '@newgate/module-tenancy';
 import { newId, parseTenantId, type TenantId } from '@newgate/platform';
 import { startModuleTestDatabase, type ModuleTestDatabase } from '@newgate/platform/testing';
 import { startS3, type TestS3 } from '@newgate/testing';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { purgeTrash } from '../src/infra/repository.ts';
+import * as uploads from '../src/infra/uploads.ts';
 import {
   blobKey,
   type BlobStorage,
@@ -483,6 +485,41 @@ describe('drive uploads', () => {
         ['c', 'd', 'e'].map((name) => drive.createFolder(t, actor, root, name)),
       );
       expect(made.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    });
+
+    it.each([
+      ['folders only', 0],
+      ['a file too', 3],
+    ])('counts right while the trash of someone else is emptied: %s', async (_, size) => {
+      const { t, actor, root } = await tenant({ maxNodes: 100 });
+      const bob = { userId: newId() };
+      const bobRoot = (await drive.getRoot(t, bob)).nodeId;
+      const box = await drive.createFolder(t, actor, root, 'a');
+      if (size > 0) await upload(drive, t, actor, box.nodeId, 'f', randomBytes(size));
+      await drive.trash(t, actor, box.nodeId);
+      await mdb.env.superuser.query(
+        'update drive.usage set node_count = null where tenant_id = $1',
+        [t],
+      );
+      let created: Promise<unknown> = Promise.resolve();
+      let settled = false;
+      // Comme emptyTrash, tenue ouverte pendant la première création comptée du tenant.
+      await mdb.open('drive').withTenant(t, async (tx) => {
+        const purged = await purgeTrash(tx, root);
+        await uploads.forget(tx, purged.usedBytes);
+        await uploads.removeNodes(tx, purged.deleted);
+        created = drive.createFolder(t, bob, bobRoot, 'b').finally(() => {
+          settled = true;
+        });
+        await vi.waitFor(async () => {
+          const { rows } = await mdb.env.superuser.query(
+            "select 1 from pg_stat_activity where wait_event_type = 'Lock' and query like '%drive.usage%'",
+          );
+          expect(settled || rows.length > 0).toBe(true);
+        });
+      });
+      await created;
+      // Le compteur est comparé aux lignes après chaque test.
     });
 
     it('stays uncounted when the trash is emptied before anything is created', async () => {

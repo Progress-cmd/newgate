@@ -332,7 +332,7 @@
       "backLabel": "Back to files",
       "downloadSaved": "Download the last saved version",
       "unsavedShort": "Not saved",
-      "unsavedCause": "This happens when your space is full or the file was changed elsewhere.",
+      "unsavedCause": "This happens when your space is full, you sent too many files in 24 hours, or the file was changed elsewhere.",
       "discardWarning": "If the editor offers \"Discard\", do not choose it: your text would be erased.",
       "discardWarningShort": "If the editor offers \"Discard\", do not choose it.",
       "overwriteHelp": "If the editor offers \"Overwrite\", choose it: the other content stays in the versions.",

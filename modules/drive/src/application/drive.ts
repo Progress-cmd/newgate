@@ -742,21 +742,27 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         const c = await authorize(tx, id, a, parentId, 'editor');
         const base = head(c);
         if (base.kind === 'file') throw new NotFoundError();
-        const known = new Map<string, NodeRow>();
+        const known = new Map<string, { nodeId: string; kind: NodeRow['kind'] }>();
+        const missing = new Map<string, Parameters<typeof repo.insertNodes>[4][number]>();
         const result: Record<string, string> = {};
         for (const { path, segments } of parsed) {
           if (c.length + segments.length > MAX_DEPTH) throw new DepthLimitError();
-          let parent = base;
+          let parent: { nodeId: string; kind: NodeRow['kind'] } = base;
           for (const { name, key } of segments) {
             const slot = `${parent.nodeId}/${key}`;
-            let child = known.get(slot) ?? (await repo.liveChild(tx, parent.nodeId, key));
+            // Un dossier qui n'existe pas encore n'a pas d'enfant à chercher.
+            let child =
+              known.get(slot) ??
+              (missing.has(parent.nodeId) ? null : await repo.liveChild(tx, parent.nodeId, key));
             if (child === null) {
-              await countNodes(tx, id, 1, bounds);
-              child = await repo.insertFolder(tx, id, {
-                nodeId: newId(),
-                parent,
+              child = { nodeId: newId(), kind: 'folder' };
+              missing.set(child.nodeId, {
+                nodeId: child.nodeId,
+                parentId: parent.nodeId,
                 name,
                 nameKey: key,
+                blobId: null,
+                sizeBytes: 0,
               });
             } else if (child.kind !== 'folder') {
               throw new NameTakenError();
@@ -765,6 +771,10 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
             parent = child;
           }
           result[path] = parent.nodeId;
+        }
+        if (missing.size > 0) {
+          await countNodes(tx, id, missing.size, bounds);
+          await repo.insertNodes(tx, id, base, a.userId, [...missing.values()]);
         }
         return result;
       });
