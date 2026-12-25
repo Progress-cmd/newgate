@@ -191,7 +191,6 @@ async function sendMail(
 test('alice writes to bob with a file, bob replies, alice reads the answer', async ({
   page,
   browser,
-  browserName,
 }, info) => {
   const subject = `Réunion d’été ${info.project.name} ${String(Date.now())}`;
   const file = Buffer.from(`contenu ${subject}`);
@@ -250,10 +249,7 @@ test('alice writes to bob with a file, bob replies, alice reads the answer', asy
   await bob.getByRole('button', { name: 'Télécharger plan été.txt' }).click();
   const download = await downloading;
   expect(new URL(download.url()).hostname).toBe('content.newgate.localhost');
-  // Le WebKit de Playwright remplace toujours les espaces par « _ », quel que soit l'en-tête.
-  expect(download.suggestedFilename()).toBe(
-    browserName === 'webkit' ? 'plan_été.txt' : 'plan été.txt',
-  );
+  expect(download.suggestedFilename()).toBe('plan été.txt');
   expect(await readFile(await download.path())).toEqual(file);
 
   await bob.getByRole('link', { name: 'Répondre', exact: true }).click();

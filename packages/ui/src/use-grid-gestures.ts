@@ -111,8 +111,10 @@ export function useGridGestures(
       if (Math.hypot(event.clientX - p.x, event.clientY - p.y) < THRESHOLD) return;
       p.active = true;
       // Pris seulement maintenant : un simple clic doit arriver au bouton de l'événement.
-      if (typeof area.current?.setPointerCapture === 'function') {
-        area.current.setPointerCapture(event.pointerId);
+      try {
+        area.current?.setPointerCapture(event.pointerId);
+      } catch {
+        // Pointeur déjà parti : le geste continue tant qu'il reste sur la grille.
       }
     }
     const minute = minuteAt(event.clientY);
