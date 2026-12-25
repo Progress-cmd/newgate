@@ -29,6 +29,7 @@
 {"@type":"upsert","object":"SpamTag","matchOn":["tag"],"value":{"tag-0":{"@type":"Reject","tag":"MIME_BAD_EXTENSION"},"tag-1":{"@type":"Reject","tag":"MIME_DOUBLE_BAD_EXTENSION"},"tag-2":{"@type":"Reject","tag":"MIME_BAD_EXT_WITH_BAD_UNICODE"}}}
 {"@type":"create","object":"Task","value":{"task-spam-rules":{"@type":"SpamFilterMaintenance","maintenanceType":"updateRules"}}}
 {"@type":"update","object":"Http","value":{"redirectRoot":null,"clientIpSource":"xForwardedFor","forwardedHops":1}}
+{"@type":"update","object":"Security","value":{"authBanRate":{"count":100,"period":3600000},"authBanPeriod":3600000,"abuseBanPeriod":86400000,"loiterBanPeriod":86400000,"scanBanPeriod":86400000}}
 {"@type":"update","object":"Asn","value":{"@type":"Disabled"}}
 {"@type":"upsert","object":"Application","matchOn":["description"],"value":{"app-webui":{"description":"Stalwart Web Interface","resourceUrl":"https://github.com/stalwartlabs/webui/releases/download/v2/webui.zip","urlPrefix":{"/admin":true,"/account":true},"enable":false}}}
 {"@type":"reconcile","object":"Tracer","matchOn":["@type"],"value":{"log-stdout":{"@type":"Stdout","buffered":false,"ansi":false,"level":"info","enable":true}}}

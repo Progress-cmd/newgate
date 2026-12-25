@@ -25,15 +25,15 @@ A et B sont indépendantes : on peut faire l'une sans l'autre. Le partage de fic
 
 | Ordre | Point | Pourquoi | Travail | Source |
 |---|---|---|---|---|
-| A1 | **Couper un compte** partout (M3, G3) | Un compte désactivé dans Keycloak garde le mail, l'agenda et les contacts sur ses appareils. `admin mail-suspend` le fait à la main | Lier les deux : une seule commande, et un contrôle régulier qui rattrape un oubli. Changer de mot de passe propose de révoquer les mots de passe d'application | [mail.md](mail.md), [agenda-contacts.md](agenda-contacts.md) |
+| A1 | **Couper un compte** partout (M3, G3) — [proposition](../plans/2026-12-25-couper-un-compte.md) | Un compte désactivé dans Keycloak garde le mail, l'agenda et les contacts sur ses appareils. `admin mail-suspend` le fait à la main | Lier les deux : une seule commande, et un contrôle régulier qui rattrape un oubli. Changer de mot de passe propose de révoquer les mots de passe d'application | [mail.md](mail.md), [agenda-contacts.md](agenda-contacts.md) |
 | A2 | **Effacer un compte** (G3) | Une personne peut le demander (RGPD) ; rien ne le fait aujourd'hui | Commande d'administration : fichiers, mail, agenda, contacts, signatures, identité ; délai avant l'effacement des sauvegardes, écrit | [agenda-contacts.md](agenda-contacts.md) |
 | A3 | **Sauvegarde hors du site** (I2) | Un vol ou un incendie emporte tout | Tâche 4.5 ; réglé avec le VPS (D-111) | [instance.md](instance.md) |
 | A4 | **Disque chiffré** (I1) | Un disque volé se lit | À la maison : chiffrement du disque. Sur un VPS : décider ce qu'on accepte de l'hébergeur, et le dire à la personne | [instance.md](instance.md) |
 | A5 | **Journal d'audit** (D8, G8) | Savoir qui a supprimé, partagé, créé un mot de passe d'application ou libéré un fichier | Module `audit` : le plus gros morceau de la liste | [drive.md](drive.md) |
 | A6 | **PDF piégé** (C4 antivirus) | Il peut encore geler l'appli sur Firefox et sur mobile | Mesurer d'abord un domaine de contenu sur un autre site ; sinon décoder hors du fil principal | [antivirus-visionneuse.md](antivirus-visionneuse.md) |
 | A7 | **Antivirus sur le mail** | Seules les extensions dangereuses sont refusées | Réutiliser `clamd`, déjà en service pour les fichiers | [mail.md](mail.md) |
-| A8 | **Bornes par personne** (C3 antivirus pour R6, D5, G4) | Une personne peut remplir le disque : 48 h de contenus effacés hors quota (l'extraction d'un petit ZIP très compressible l'accélère, D-113), dossiers vides sans limite, mail sans quota | `uploadGbPerDay`, `maxNodes`, quota de mail, limite par personne sur le DAV | [drive.md](drive.md) |
-| A9 | **Bannissement de Stalwart** (G2) | Aucun réglage dans `plan.ndjson.tmpl` : risque de bannir Traefik ou `core`, donc tout le monde | Régler, puis prouver (T9) | [agenda-contacts.md](agenda-contacts.md) |
+| A8 | **Bornes par personne** (C3 antivirus pour R6, D5, G4) — [proposition](../plans/2026-12-25-couper-un-compte.md) | Une personne peut remplir le disque : 48 h de contenus effacés hors quota (l'extraction d'un petit ZIP très compressible l'accélère, D-113), dossiers vides sans limite, mail sans quota | `uploadGbPerDay`, `maxNodes`, quota de mail, limite par personne sur le DAV | [drive.md](drive.md) |
+| A9 | **Bannissement de Stalwart** (G2) | Sans réglage, un bannissement ne finissait jamais | **Fait** (D-118, T9) | [agenda-contacts.md](agenda-contacts.md) |
 | A10 | **Clé ES256 et journaux** (G5, G10) | Pas de procédure de rotation ; durée de conservation des noms et des IP non fixée | Une procédure essayée, une durée, une page d'information | [agenda-contacts.md](agenda-contacts.md) |
 
 ## Liste B : avant Internet

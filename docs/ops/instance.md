@@ -95,6 +95,8 @@ Attendu :
 
 Puis commit de la stack : `git -C /srv/stacks add -A && git -C /srv/stacks commit -m 'newgate : <commit>'`.
 
+**Une adresse refusée par le mail ou l'agenda** (`403`, ou connexion fermée tout de suite) : trop d'échecs l'ont fait bannir. Le journal le dit : `sudo docker logs newgate-stalwart 2>&1 | grep -E 'security\.'`. Corriger ou supprimer le compte sur l'appareil fautif, puis attendre : une heure pour des mots de passe faux, un jour pour le reste (D-118). Un bannissement posé avant D-118 n'a pas de fin : le lever demande le mode récupération de Stalwart.
+
 ## 4. Intégrer au serveur
 
 1. **Sauvegarde** : ajouter à la routine, dans cet ordre (README de la stack, section Données) :

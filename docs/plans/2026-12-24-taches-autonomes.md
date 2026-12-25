@@ -35,7 +35,7 @@ Demandé par Francis le 2026-12-24 : une longue liste, pour avancer sans l'atten
 - [x] 2.7 Essais manquants : la cellule ouverte et le vidage après restauration étaient déjà couverts ; ajoutés : fichier infecté puis libéré (par l'API), libération refusée à qui n'a pas déposé, `verify-storage` sans bucket
 - [x] 2.8 Purge de la boîte `noreply@`, que personne ne lit : **décision** courte (que garder, combien de temps). Écrit : [propositions](../produit/propositions-2026-12-25.md), section 1 ; **attend Francis**
 - [x] 2.9 Dépendances : versions et alertes de sécurité, une PR par famille : **seul** si rien ne change à l'usage. Aucune alerte ; correctifs montés (versions d'au moins 7 jours) ; mineures montées le 2026-12-25. TypeScript 7 attend que typescript-eslint l'accepte (D-29)
-- [ ] 2.10 Durée de la CI : les parcours fixent la durée totale (16 min pour le plus long, dont 4 de préparation). Répartis en cinq morceaux au lieu de quatre, sans essai retiré. Mesuré sur la PR #82 : le plus long passe de 16 min 27 à 12 min 19, mais la durée totale ne bouge pas (17 min), car des tâches ont attendu une machine libre jusqu'à 5 min, la CI de `main` tournant en même temps. À remesurer sur une PR seule
+- [x] 2.10 Durée de la CI : les parcours fixent la durée totale (16 min pour le plus long, dont 4 de préparation). Répartis en cinq morceaux au lieu de quatre, sans essai retiré. Mesuré sur la PR #82 : le plus long passe de 16 min 27 à 12 min 19, mais la durée totale ne bouge pas (17 min), car des tâches ont attendu une machine libre jusqu'à 5 min, la CI de `main` tournant en même temps. Remesuré le 2026-12-25 sur la PR #87, seule : **14 min 20** au total, sans attente ; `check` (13 min) suit maintenant les parcours de près
 
 ## 3. Finitions visibles
 
