@@ -695,7 +695,7 @@ export function NodeBrowser({
                       aria-label={t('drive.sortBy.label')}
                       value={`${sort.key}:${sort.order}`}
                       className={cx(
-                        'ms-auto h-9 rounded-md border border-border bg-bg px-2 text-sm text-text',
+                        'ms-auto h-9 max-w-full rounded-md border border-border bg-bg px-2 text-sm text-text',
                         view === 'list' && 'md:hidden',
                       )}
                       onChange={(event) => {

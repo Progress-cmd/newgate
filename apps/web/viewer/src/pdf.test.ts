@@ -266,7 +266,7 @@ describe('pdf page', () => {
     press('Escape', {}, field);
     expect(field.value).toBe('12');
     press('Escape', {}, field);
-    expect(sent().map((m) => m.type)).toEqual(['ready', 'close']);
+    expect(sent().map((m) => m.type)).toEqual(['ready', 'page', 'page', 'close']);
   });
 
   it('asks for the password in the page, without any form', async () => {
@@ -511,5 +511,20 @@ describe('pdf page', () => {
     open();
     window.dispatchEvent(new Event('pagehide'));
     expect(lib.task.destroy).toHaveBeenCalled();
+  });
+
+  it('opens at the page asked by the app, within the document, and says where the reader is', async () => {
+    const { postMessage } = open(`#t=${TICKET}&page=9`);
+    await loaded(12);
+    expect(lib.viewer.currentPageNumber).toBe(9);
+    lib.viewer.currentPageNumber = 10;
+    expect(postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'page', page: 10 }),
+      expect.anything(),
+    );
+    stop();
+    open(`#t=${TICKET}&page=9`);
+    await loaded(3);
+    expect(lib.viewer.currentPageNumber).toBe(3);
   });
 });

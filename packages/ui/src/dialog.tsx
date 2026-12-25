@@ -27,6 +27,10 @@ export interface DialogProps {
 const FOCUSABLE =
   'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
 
+const firstFocus = (dialog: HTMLElement) =>
+  dialog.querySelector<HTMLElement>('[data-autofocus]') ??
+  dialog.querySelector<HTMLElement>(FOCUSABLE);
+
 /**
  * Boîte de dialogue modale native (`<dialog>` + showModal) : le navigateur piège le focus, rend le
  * reste inerte et ferme sur Échap, sans style injecté. Le focus va sur `[data-autofocus]` (sinon le
@@ -51,8 +55,15 @@ export function Dialog({
   const full = variant === 'fullscreen';
   const previous = useRef<Element | null>(null);
   // Fermeture par le navigateur (Échap) : prévenir le parent s'il croit le dialogue ouvert.
-  const closedByBrowser = useEffectEvent(() => {
-    if (open) onClose();
+  const closedByBrowser = useEffectEvent((dialog: HTMLDialogElement) => {
+    if (!open) return;
+    if (dismissible) {
+      onClose();
+      return;
+    }
+    // Chrome ferme au second Échap rapide sans qu'on puisse l'annuler : l'action en cours garde son dialogue.
+    if (!dialog.open) dialog.showModal();
+    firstFocus(dialog)?.focus();
   });
   const keepOpen = useEffectEvent((event: Event) => {
     if (!dismissible) event.preventDefault();
@@ -72,9 +83,7 @@ export function Dialog({
     if (open) {
       previous.current = document.activeElement;
       if (!dialog.open) dialog.showModal();
-      const target =
-        dialog.querySelector<HTMLElement>('[data-autofocus]') ??
-        dialog.querySelector<HTMLElement>(FOCUSABLE);
+      const target = firstFocus(dialog);
       target?.focus();
       // Présélection d'un nom : sans son extension (`select-stem`) ou entier (`select-all`).
       if (target instanceof HTMLInputElement && target.dataset.autofocus === 'select-stem') {
@@ -101,7 +110,7 @@ export function Dialog({
     const dialog = ref.current;
     if (dialog === null) return;
     const closed = () => {
-      closedByBrowser();
+      closedByBrowser(dialog);
     };
     const cancelled = (event: Event) => {
       keepOpen(event);

@@ -4,7 +4,7 @@ import type { DriveNode } from '../../lib/api.ts';
 import { VersionList } from './version-list.tsx';
 
 export interface VersionsDialogProps {
-  node: DriveNode;
+  node: Pick<DriveNode, 'nodeId' | 'name'>;
   onClose: () => void;
   returnFocusTo?: () => HTMLElement | null | undefined;
   /** Faux depuis l'éditeur : il tient le fichier, et `core` refuserait la restauration. */

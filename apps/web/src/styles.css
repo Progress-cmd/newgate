@@ -8,6 +8,17 @@
 /* Fenêtre basse (zoom à 400 %, clavier ouvert, téléphone couché) : rien ne reste collé à l'écran. */
 @custom-variant low (@media (height < 30rem));
 
+/* Un long mot d'un titre passe à la ligne au lieu de sortir de l'écran (texte agrandi à 200 %, WCAG 1.4.4). */
+@layer base {
+  h1,
+  h2,
+  h3 {
+    overflow-wrap: break-word;
+    hyphens: auto;
+    hyphenate-limit-chars: 12 4 4;
+  }
+}
+
 /* L'élément qui reçoit le focus ne se cache pas sous les barres (WCAG 2.4.11). */
 html {
   scroll-padding-block: 4.5rem;

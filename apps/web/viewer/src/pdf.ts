@@ -195,6 +195,8 @@ function showDocument(win: Window & typeof globalThis, page: Page, ticket: strin
   eventBus.on('pagechanging', ({ pageNumber }: { pageNumber: number }) => {
     current = pageNumber;
     restore();
+    // L'appli y revient si la page doit être rouverte.
+    page.send('page', pageNumber);
   });
   listen(field, 'keydown', (event) => {
     if ((event as KeyboardEvent).key !== 'Enter') return;
@@ -251,6 +253,7 @@ function showDocument(win: Window & typeof globalThis, page: Page, ticket: strin
   });
   eventBus.on('pagesinit', () => {
     setActual(false);
+    if (page.start > 1) viewer.currentPageNumber = Math.min(page.start, total);
   });
 
   // Rendu tel quel à la fermeture : `win.fetch` n'est jamais appelé détaché.

@@ -147,6 +147,8 @@ export function ViewerDialog({
    * aussitôt : l'échec peut arriver avant que la fenêtre ait rendu l'état posé par « ready ».
    */
   const shownFrames = useRef(new WeakSet<HTMLIFrameElement>());
+  /** Page lue du PDF affiché, pour y revenir après « Réessayer ». */
+  const readPage = useRef(1);
   const frameFocusWanted = useRef(false);
   /** Recherche en cours dans les pages suivantes ; l'abandonner, c'est la remettre à nul. */
   const search = useRef<symbol | null>(null);
@@ -182,7 +184,7 @@ export function ViewerDialog({
             ? { kind: 'failed' }
             : {
                 kind: 'frame',
-                src: `${safe}&lang=${lang}`,
+                src: `${safe}&lang=${lang}${readPage.current > 1 ? `&page=${String(readPage.current)}` : ''}`,
                 loaded: false,
                 answered: false,
                 slow: false,
@@ -258,6 +260,7 @@ export function ViewerDialog({
     if (fromPage) heading()?.focus();
     frameFocusWanted.current = fromPage;
     shownId.current = target.nodeId;
+    readPage.current = 1;
     setCurrentId(target.nodeId);
     setKnown({ node: target, index: list.findIndex((r) => r.nodeId === target.nodeId) });
     setAttempt(0);
@@ -318,13 +321,25 @@ export function ViewerDialog({
     // Origine opaque : « null » ne désigne personne, c'est la source qui identifie l'iframe.
     const source = frameRef.current?.contentWindow;
     if (event.origin !== 'null' || !source || event.source !== source) return;
-    const data = event.data as { source?: unknown; type?: unknown; code?: unknown } | null;
+    const data = event.data as {
+      source?: unknown;
+      type?: unknown;
+      code?: unknown;
+      page?: unknown;
+    } | null;
     if (data?.source !== 'newgate-viewer') return;
     switch (data.type) {
       case 'ready':
         if (frameRef.current !== null) shownFrames.current.add(frameRef.current);
         patchFrame({ answered: true, slow: false });
         if (frameFocusWanted.current) focusFrameFromHeading();
+        break;
+      case 'page':
+        // Encore le fichier d'avant, le temps que le suivant prenne sa place.
+        if (shownId.current !== currentId) break;
+        if (Number.isInteger(data.page) && Number(data.page) >= 1 && Number(data.page) < 1e6) {
+          readPage.current = Number(data.page);
+        }
         break;
       case 'prev':
         go(-1, true);
@@ -346,6 +361,8 @@ export function ViewerDialog({
           // `/d` répond aussi 404 pour une menace détectée depuis : la liste, relue, le dit.
           if (online && data.code === 'expired') void refresh();
         } else if (data.code === 'load') {
+          // La page demandée est peut-être celle qui échoue : la suite repart du début.
+          readPage.current = 1;
           setResult({ key, answer: { kind: 'failed' } });
         } else {
           if (renewed) setResult({ key, answer: { kind: 'expired' } });

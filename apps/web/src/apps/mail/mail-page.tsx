@@ -679,7 +679,7 @@ export function MailPage({ user }: { user: AuthUser }) {
           {items.length > 0 && (
             <>
               {selected.size === 0 ? (
-                <label className="flex min-h-11 w-fit cursor-pointer items-center gap-2 px-4 text-sm text-muted">
+                <label className="flex min-h-11 w-fit max-w-full cursor-pointer items-center gap-2 px-4 text-sm text-muted">
                   <input
                     ref={selectAll}
                     type="checkbox"

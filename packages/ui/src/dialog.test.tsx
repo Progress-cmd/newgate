@@ -34,4 +34,24 @@ describe('Dialog dismissible', () => {
     );
     expect(cancel(dialog).defaultPrevented).toBe(false);
   });
+
+  it('comes back when the browser closes it anyway (second Escape in Chrome)', () => {
+    const onClose = vi.fn();
+    const view = (dismissible: boolean) => (
+      <Dialog open dismissible={dismissible} title="T" onClose={onClose}>
+        <button type="button">ok</button>
+      </Dialog>
+    );
+    const { rerender } = render(view(false));
+    const dialog = document.querySelector('dialog') as HTMLDialogElement;
+    dialog.close();
+    fireEvent(dialog, new Event('close'));
+    expect(dialog.open).toBe(true);
+    expect(document.activeElement?.textContent).toBe('ok');
+    expect(onClose).not.toHaveBeenCalled();
+    rerender(view(true));
+    dialog.close();
+    fireEvent(dialog, new Event('close'));
+    expect(onClose).toHaveBeenCalled();
+  });
 });

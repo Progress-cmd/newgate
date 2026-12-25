@@ -32,7 +32,7 @@ export function VersionList({
   onClose,
   canRestore,
 }: {
-  node: DriveNode;
+  node: Pick<DriveNode, 'nodeId' | 'name'>;
   /** Dans un dialogue : le bouton qui le ferme suit la liste. */
   onClose?: () => void;
   canRestore: boolean;
