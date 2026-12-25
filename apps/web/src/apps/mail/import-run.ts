@@ -170,7 +170,9 @@ export async function runImport(options: RunOptions): Promise<RunReport> {
         if (!(error instanceof ApiError)) throw error;
         const offline = error.status === 0;
         const busy = [429, 502, 503, 504].includes(error.status);
-        if (!offline && !busy && error.status < 500) throw error;
+        // 507, boîte pleine : attendre n'y change rien.
+        const final = error.status < 500 || error.status === 507;
+        if (!offline && !busy && final) throw error;
         if (!offline && !busy && (failures += 1) >= MAX_FAILURES) throw error;
         cuts = offline ? cuts + 1 : 0;
         if (cuts >= maxCuts) throw error;

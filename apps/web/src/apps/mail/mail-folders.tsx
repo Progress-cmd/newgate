@@ -7,6 +7,7 @@ import {
   MenuContent,
   MenuItem,
   MenuTrigger,
+  QuotaMeter,
   useAnnounce,
   VisuallyHidden,
 } from '@newgate/ui';
@@ -22,7 +23,7 @@ import { ConfirmDialog } from '../../shell/confirm-dialog.tsx';
 import { NameDialog } from '../../shell/name-dialog.tsx';
 import { AbsenceDialog } from './absence.tsx';
 import { folderTree } from './folders.ts';
-import { mailboxName, useMailboxes, useMailSpace, useRefreshMail } from './queries.ts';
+import { isFull, mailboxName, useMailboxes, useMailSpace, useRefreshMail } from './queries.ts';
 
 const ICONS: Record<NonNullable<Mailbox['role']>, IconName> = {
   inbox: 'mail',
@@ -205,9 +206,17 @@ export function MailFolders({
         </button>
       )}
       {space.data !== undefined && (
-        <p className="px-3 py-2 text-sm text-muted">
-          {t('mail.space', { used: formatBytes(space.data.usedBytes, i18n.language) })}
-        </p>
+        <QuotaMeter
+          className="px-3 py-2"
+          label={t('mail.space.label')}
+          used={space.data.usedBytes}
+          limit={space.data.limitBytes}
+          valueText={t('mail.space.value', {
+            used: formatBytes(space.data.usedBytes, i18n.language),
+            limit: formatBytes(space.data.limitBytes, i18n.language),
+          })}
+          nearlyFullText={t(isFull(space.data) ? 'mail.space.none' : 'mail.space.low')}
+        />
       )}
       {asked?.kind === 'absence' && (
         <AbsenceDialog returnFocusTo={() => absence.current} onClose={close} />

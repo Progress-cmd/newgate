@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { type OutboxRelay } from '@newgate/platform';
 import { assertRlsCoverage } from '@newgate/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -8,9 +9,11 @@ import {
   BlobTooLargeError,
   CAPABILITIES,
   ForbiddenCallError,
+  type MailContext,
   NotFoundError,
+  StalwartUnavailableError,
 } from '../src/index.ts';
-import { DAV_URL, type MailFixture, startMailFixture } from './support.ts';
+import { DAV_URL, MAILBOX_BYTES, type MailFixture, startMailFixture } from './support.ts';
 
 let f: MailFixture;
 let relay: OutboxRelay;
@@ -202,6 +205,8 @@ describe('place prise (D-119)', () => {
     }));
     const people = [f.user(), f.user(), f.user()];
     for (const ctx of people) await mail.ensureAccount(ctx);
+    // Chaque ouverture de compte a déjà mesuré, pour poser la limite (D-120).
+    measures = 0;
     const read = await Promise.all([...people, ...people].map((ctx) => mail.getSpace(ctx)));
     for (const { usedBytes } of read) expect(usedBytes).toBeGreaterThan(0);
     for (const ctx of people) await mail.getSpace(ctx);
@@ -214,5 +219,100 @@ describe('place prise (D-119)', () => {
     await f.mail.getSpace(ctx);
     await f.mail.suspendAccount(ctx);
     await expect(f.mail.getSpace(ctx)).rejects.toBeInstanceOf(AccountDisabledError);
+  });
+});
+
+describe('limite de place (D-120)', () => {
+  const MAIL = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'];
+  /** Dépose un message de `bytes` octets environ ; rend son refus, ou null. */
+  const fill = async (ctx: MailContext, bytes: number) => {
+    const boxes = await f.mail.jmap(ctx, 'mail', MAIL, [['Mailbox/get', { ids: null }, 'b']]);
+    const [[, listed]] = boxes.methodResponses as [[string, { list: { id: string }[] }]];
+    const answer = await f.mail.jmap(ctx, 'mail', MAIL, [
+      [
+        'Email/set',
+        {
+          create: {
+            m: {
+              mailboxIds: { [listed.list[0]?.id ?? '']: true },
+              from: [{ email: 'a@un.test' }],
+              textBody: [{ partId: 't', type: 'text/plain' }],
+              bodyValues: { t: { value: randomBytes(bytes / 2).toString('hex') } },
+            },
+          },
+        },
+        's',
+      ],
+    ]);
+    const [[, set]] = answer.methodResponses as [
+      [string, { notCreated?: { m?: { type: string } } | null }],
+    ];
+    return set.notCreated?.m?.type ?? null;
+  };
+
+  it('holds from the very first use, before Mail is ever opened', async () => {
+    const mail = f.createMail(undefined, () => Promise.resolve(20_000));
+    const ctx = f.user();
+    await mail.ensureAccount(ctx);
+    expect(await fill(ctx, 30_000)).toBe('overQuota');
+    expect(await fill(ctx, 1_000)).toBeNull();
+    expect(await mail.getSpace(ctx)).toMatchObject({ limitBytes: 20_000 });
+  });
+
+  it('follows the entitlements of the tenant at the next measure', async () => {
+    const limits = new Map<string, number>();
+    const limitOf = (tenantId: string) => Promise.resolve(limits.get(tenantId) ?? 10_000);
+    const ctx = f.user();
+    await f.createMail(undefined, limitOf).ensureAccount(ctx);
+    expect(await fill(ctx, 30_000)).toBe('overQuota');
+    limits.set(ctx.tenantId, 100_000);
+    const { usedBytes, limitBytes } = await f.createMail(undefined, limitOf).getSpace(ctx);
+    expect(limitBytes).toBe(100_000);
+    expect(usedBytes).toBeLessThan(10_000);
+    expect(await fill(ctx, 30_000)).toBeNull();
+  });
+
+  it('measures again after a refusal, so that the gauge agrees with the error', async () => {
+    const mail = f.createMail(undefined, () => Promise.resolve(100_000));
+    const ctx = f.user();
+    const before = await mail.getSpace(ctx);
+    const inbox = await mail.jmap(ctx, 'mail', MAIL, [['Mailbox/get', { ids: null }, 'b']]);
+    const [[, { list }]] = inbox.methodResponses as [[string, { list: { id: string }[] }]];
+    const write = (bytes: number) =>
+      mail.jmap(ctx, 'mail', MAIL, [
+        [
+          'Email/set',
+          {
+            create: {
+              m: {
+                mailboxIds: { [list[0]?.id ?? '']: true },
+                from: [{ email: 'a@un.test' }],
+                textBody: [{ partId: 't', type: 'text/plain' }],
+                bodyValues: { t: { value: randomBytes(bytes / 2).toString('hex') } },
+              },
+            },
+          },
+          's',
+        ],
+      ]);
+    await write(70_000);
+    expect(await mail.getSpace(ctx)).toEqual(before);
+    await write(70_000);
+    expect((await mail.getSpace(ctx)).usedBytes).toBeGreaterThan(70_000);
+  });
+
+  it('opens no account without its limit', async () => {
+    const mail = f.createMail((real) => ({
+      ...real,
+      call: (...args) =>
+        JSON.stringify(args[2]).includes('maxDiskQuota')
+          ? Promise.reject(new StalwartUnavailableError('essai'))
+          : real.call(...args),
+    }));
+    const ctx = f.user();
+    await expect(mail.ensureAccount(ctx)).rejects.toBeInstanceOf(StalwartUnavailableError);
+    // Une fois Stalwart revenu, le même compte s'ouvre.
+    await f.mail.ensureAccount(ctx);
+    expect(await f.mail.getSpace(ctx)).toMatchObject({ limitBytes: MAILBOX_BYTES });
   });
 });

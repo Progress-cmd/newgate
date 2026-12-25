@@ -1,7 +1,7 @@
 // Import d'anciennes boîtes contre un vrai Stalwart et Postgres (D-106) : tri gardé, aucun doublon, même
 // après une panne, messages déjà arrivés par le renvoi automatique, annulation, bornes et isolation.
 import { randomBytes, randomUUID } from 'node:crypto';
-import { CAPABILITIES, type MailApi, NotFoundError } from '@newgate/module-mail';
+import { CAPABILITIES, type MailApi, MailboxFullError, NotFoundError } from '@newgate/module-mail';
 import { newId } from '@newgate/platform';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -22,7 +22,7 @@ import {
   UploadTooSlowError,
   UploadBudgetError,
 } from '../src/index.ts';
-import { CONTENT, type EmailFixture, startEmailFixture } from './support.ts';
+import { CONTENT, type EmailFixture, FULL_TENANT, startEmailFixture } from './support.ts';
 
 let f: EmailFixture;
 let email: EmailApi;
@@ -726,4 +726,13 @@ describe('isolation', () => {
     expect(rows).toHaveLength(1);
     expect(JSON.stringify(rows)).not.toMatch(/marqueur|autre\.test/);
   });
+});
+
+it('says that the mailbox is full, not that the import allowance is used up (D-120)', async () => {
+  const alice = person({ tenantId: FULL_TENANT });
+  const { id } = await imports.startImport(alice);
+  const entry = { raw: raw('plein'), mailboxIds: [await box(alice, 'inbox')] };
+  await expect(imports.importBatch(alice, id, batch([entry]))).rejects.toBeInstanceOf(
+    MailboxFullError,
+  );
 });

@@ -1,6 +1,6 @@
 // Refus d'envoi (D-78) : ce que Stalwart répond à un compte plafonné, rejoué par un faux module
 // mail. Le plafond lui-même est mesuré contre un vrai serveur dans tools/compat/mail.
-import { type MailApi, StalwartUnavailableError } from '@newgate/module-mail';
+import { type MailApi, MailboxFullError, StalwartUnavailableError } from '@newgate/module-mail';
 import { newId, parseTenantId } from '@newgate/platform';
 import { describe, expect, it } from 'vitest';
 import { ForbiddenSenderError, RecipientsRefusedError, SendLimitReachedError } from '../index.ts';
@@ -18,7 +18,12 @@ const ctx: EmailContext = {
 type Call = [string, Record<string, unknown>, string];
 
 /** Module mail dont la soumission répond `submission` ; garde les modifications de messages. */
-function fake(submission: object, deliveryStatus: object = {}, statusFailures = 0) {
+function fake(
+  submission: object,
+  deliveryStatus: object = {},
+  statusFailures = 0,
+  written: object = {},
+) {
   let failures = statusFailures;
   const updates: unknown[] = [];
   const answer = ([method, args, id]: Call): Call => {
@@ -33,7 +38,7 @@ function fake(submission: object, deliveryStatus: object = {}, statusFailures = 
     if (method === 'Email/set') updates.push(args.update);
     const result: Record<string, object> = {
       'Email/get': { list: [email] },
-      'Email/set': {},
+      'Email/set': written,
       'Mailbox/get': {
         list: [
           { id: 's', role: 'sent' },
@@ -114,4 +119,10 @@ describe('sendDraft', () => {
       ForbiddenSenderError,
     );
   });
+});
+
+it('says that a full mailbox cannot keep a draft (D-120)', async () => {
+  const { email } = fake({}, {}, 0, { notCreated: { d: { type: 'overQuota' } } });
+  const draft = { to: [], cc: [], bcc: [], subject: 'x', text: 'y', attachments: [] };
+  await expect(email.createDraft(ctx, draft)).rejects.toBeInstanceOf(MailboxFullError);
 });

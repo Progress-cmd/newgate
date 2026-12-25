@@ -130,6 +130,17 @@ describe('invitation card', () => {
     expect(mail.api.answerInvitation).toHaveBeenCalledTimes(2);
   });
 
+  it('knows that a full mailbox sent nothing (D-120)', async () => {
+    const { user } = open({}, ({ api }) => {
+      api.answerInvitation.mockRejectedValueOnce(new ApiError(507, '/problems/mailbox-full'));
+    });
+    const c = await card();
+    await user.click(button(c, t.accept));
+    const alert = await c.findByRole('alert');
+    expect(alert.textContent).toContain(t.notSent);
+    expect(alert.textContent).toContain(fr.problems['mailbox-full']);
+  });
+
   it('does not claim that an answer was not sent when nobody knows', async () => {
     const { user } = open({}, ({ api }) => {
       api.answerInvitation.mockRejectedValueOnce(new ApiError(503, '/problems/unavailable'));

@@ -109,6 +109,14 @@ describe('runImport', () => {
     );
   });
 
+  it('stops at once when the mailbox is full: waiting makes no room (D-120)', async () => {
+    const { mail, run, sleep } = await start(many(1), INBOX);
+    mail.api.importMessages.mockRejectedValue(new ApiError(507, '/problems/mailbox-full'));
+    await expect(run()).rejects.toMatchObject({ status: 507 });
+    expect(mail.api.importMessages).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['a refusal for slowness', new ApiError(408, '/problems/upload-too-slow'), 1],
     ['connections cut one after the other', new ApiError(0, '/problems/network'), 3],

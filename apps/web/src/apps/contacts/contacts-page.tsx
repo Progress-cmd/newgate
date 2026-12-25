@@ -437,7 +437,7 @@ export function ContactsPage({ user }: { user: AuthUser }) {
         <ImportDialog
           ns="contacts.import"
           accept=".vcf,text/vcard,text/x-vcard"
-          reasons={['photoTooLarge']}
+          reasons={['photoTooLarge', 'overQuota']}
           targets={books.data}
           // Après les suppressions en attente : les contacts encore au serveur seraient dits « déjà présents ».
           run={(file, addressBookId) =>

@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import {
   type MailApi,
   type MailContext,
+  MailboxFullError,
   NotFoundError,
   StalwartResponseTooLargeError,
 } from '@newgate/module-mail';
@@ -440,7 +441,7 @@ export function createEmailImports(deps: {
       await table.dropItems(tx, importId, comeBack);
     });
     if (lost !== null) throw lost;
-    if (full.length > 0) throw new ImportQuotaError();
+    if (full.length > 0) throw new MailboxFullError();
   }
 
   /**

@@ -385,7 +385,7 @@ export function CalendarView({ user }: { user: AuthUser }) {
         <ImportDialog
           ns="calendar.import"
           accept=".ics,text/calendar"
-          reasons={['maxAttendees']}
+          reasons={['maxAttendees', 'overQuota']}
           targets={calendars.data}
           run={(file, calendarId) => page.exclusive(() => api.importCalendar(file, calendarId))}
           onImported={refresh}

@@ -125,24 +125,53 @@ describe('createAddressDirectory (D-105)', () => {
 
 describe('place prise par les boîtes (D-119)', () => {
   const other = randomUUID();
-  const account = (id: string, name: string, usedDiskQuota: number, aliases = {}) => ({
-    id,
-    name,
-    usedDiskQuota,
-    aliases,
-  });
+  const account = (
+    id: string,
+    name: string,
+    usedDiskQuota: number,
+    aliases = {},
+    quotas: Record<string, number> = {},
+  ) => ({ id, name, usedDiskQuota, aliases, quotas });
 
-  it('reads the bytes used by one account, and writes nothing', async () => {
+  it('reads the bytes used by one account, and writes nothing when its limit is in place', async () => {
     const { directory, sent } = setup({
-      'x:Account/get': { list: [account('acc', userId, 1234)] },
+      'x:Account/get': { list: [account('acc', userId, 1234, {}, { maxDiskQuota: 5000 })] },
     });
-    expect(await directory.space(userId)).toBe(1234);
+    expect(await directory.space(userId, 5000)).toBe(1234);
     expect(sent.some(([method]) => method.endsWith('/set'))).toBe(false);
     // Jamais le compte entier : ni droits, ni secrets.
     expect(sent.find(([method]) => method === 'x:Account/get')?.[1].properties).toEqual([
       'name',
       'usedDiskQuota',
+      'quotas',
     ]);
+  });
+
+  it.each([
+    ['none yet', {}, 5000, 5000],
+    ['another one', { maxDiskQuota: 9000 }, 5000, 5000],
+    // Pour Stalwart, zéro veut dire « sans limite ».
+    ['zero', {}, 0, 1],
+  ])('sets the limit and nothing else: %s (D-120)', async (_name, quotas, wanted, written) => {
+    const { directory, sent } = setup({
+      'x:Account/get': { list: [account('acc', userId, 1234, {}, quotas)] },
+    });
+    expect(await directory.space(userId, wanted)).toBe(1234);
+    expect(sent.filter(([method]) => method.endsWith('/set'))).toEqual([
+      [
+        'x:Account/set',
+        { accountId: 'service', update: { acc: { 'quotas/maxDiskQuota': written } } },
+        's',
+      ],
+    ]);
+  });
+
+  it('does not pretend a refused limit is in place', async () => {
+    const { directory } = setup({
+      'x:Account/get': { list: [account('acc', userId, 1234)] },
+      'x:Account/set': { notUpdated: { acc: { type: 'forbidden' } } },
+    });
+    await expect(directory.space(userId, 5000)).rejects.toBeInstanceOf(StalwartUnavailableError);
   });
 
   it.each([
@@ -151,7 +180,7 @@ describe('place prise par les boîtes (D-119)', () => {
     ['no measure', { list: [{ id: 'acc', name: userId }] }],
   ])('does not make up a figure: %s', async (_name, answer) => {
     const { directory } = setup({ 'x:Account/get': answer });
-    await expect(directory.space(userId)).rejects.toBeInstanceOf(StalwartUnavailableError);
+    await expect(directory.space(userId, 5000)).rejects.toBeInstanceOf(StalwartUnavailableError);
   });
 
   it('lists the mailboxes of people, fullest first, with an address when there is one', async () => {
@@ -160,7 +189,7 @@ describe('place prise par les boîtes (D-119)', () => {
     const people = [
       account('b', '00000000-0000-4000-8000-000000000105', 0),
       account('c', userId, 10, { 0: { name: 'alice', domainId: 'dom', enable: true } }),
-      account('d', other, 500),
+      account('d', other, 500, {}, { maxDiskQuota: 5000 }),
       account('e', 'service', 9000),
       account('f', '00000000-0000-0000-0000-000000000000', 7),
     ];
@@ -169,8 +198,8 @@ describe('place prise par les boîtes (D-119)', () => {
       'x:Account/get': () => ({ list: people.filter(({ id }) => pages[page]?.includes(id)) }),
     });
     expect(await directory.spaces()).toEqual([
-      { userId: other, address: null, usedBytes: 500 },
-      { userId, address: 'alice@example.org', usedBytes: 10 },
+      { userId: other, address: null, usedBytes: 500, limitBytes: 5000 },
+      { userId, address: 'alice@example.org', usedBytes: 10, limitBytes: null },
     ]);
     // Une page après l'autre, jusqu'à la première vide : le serveur peut en rendre moins que demandé.
     expect(

@@ -1,10 +1,10 @@
 // Module contacts contre un vrai Stalwart (D-58, US-2.1.7, US-2.1.8) : recherche sans accents, tri
 // Intl.Collator, N et FN écrits, numéro gardé tel quel, correctif minimal vérifié par CardDAV,
 // groupes non listés, isolation entre comptes.
-import { type MailContext, NotFoundError } from '@newgate/module-mail';
+import { MailboxFullError, type MailContext, NotFoundError } from '@newgate/module-mail';
 import { newId, parseTenantId } from '@newgate/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type ContactsFixture, corpus, startContactsFixture } from './support.ts';
+import { type ContactsFixture, corpus, FULL_TENANT, startContactsFixture } from './support.ts';
 
 let f: ContactsFixture;
 beforeAll(async () => {
@@ -237,4 +237,10 @@ describe('contacts isolation', () => {
     }
     expect((await f.contacts.getContact(alice, created.id)).name.full).toBe('Contact d’Alice');
   });
+});
+
+it('says that a full mailbox cannot take a new contact (D-120)', async () => {
+  const ctx = f.user(FULL_TENANT);
+  const contact = { name: { full: 'Zoé' }, emails: [], phones: [] };
+  await expect(f.contacts.createContact(ctx, contact)).rejects.toBeInstanceOf(MailboxFullError);
 });

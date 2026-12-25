@@ -1,6 +1,6 @@
-# Partage de fichiers entre membres (1.8) : proposition
+# Partage de fichiers entre membres (1.8)
 
-**À valider par Francis.** Aucun code avant son accord. Elle deviendra une décision une fois acceptée. Le détail des menaces ira dans `docs/securite/drive.md` au début du développement.
+**Accepté par Francis le 2026-12-25, tel que proposé (D-122).** Ordre : PR A d'abord ; la maquette de l'écran se valide avant la PR C. Le détail des menaces ira dans `docs/securite/drive.md` au début du développement.
 
 ## Ce que ça donnerait
 
@@ -69,9 +69,3 @@ Aujourd'hui, un fichier piégé ne revient qu'à celui qui l'a déposé. Avec le
 | D | Édition à plusieurs, retrait pendant l'édition, essais avec deux personnes | Oui |
 
 La PR A est utile sans le partage : elle corrige un « sain » qui ne l'est pas toujours.
-
-## Ce que Francis a à dire
-
-1. P1 à P7 : d'accord, ou lesquels changer ?
-2. Seconde lecture des ZIP (point 2) et macros partageables avec mention (point 3) ?
-3. Faire la PR A tout de suite, et le reste après la liste A ?

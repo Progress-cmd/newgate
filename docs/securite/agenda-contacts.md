@@ -108,7 +108,7 @@ Acteurs :
 - **Divers** :
   - téléchargement de `webui.zip` depuis GitHub au premier démarrage, même en mode récupération ;
   - journaux `info` sans contenu, mais avec les noms de compte et les IP ;
-  - pas de quota disque hors tenants ;
+  - pas de quota disque par défaut (posé compte par compte, D-120) ;
   - `/jmap/session` anonyme répond 200, sans compte ;
   - `maxSizeUpload = 50 Mo` ;
   - secret au format `app_` suivi de 36 caractères alphanumériques.
@@ -207,7 +207,7 @@ JMAP sur `groupware`, jeton dérivé, routes `/internal/stalwart-oidc/*`.
 | I | Lecture d'un agenda par une page web tierce (CORS) avec des identifiants Basic mémorisés par le navigateur | Pas de CORS (US-2.1.11). Le proxy retire les en-têtes CORS de Stalwart s'il en émet (à vérifier) | **Absent du plan : T23** |
 | I | TLS faible, rétrogradation | TLS 1.3 et HSTS sur le routeur `newgate-dav` | Tâche 13 : `render.test.ts`. Recette manuelle : `openssl s_client -tls1_2` refusé |
 | I | Journal d'accès de Traefik : noms de compte et UID dans les chemins, IP | `observability.accessLogs=false` sur `newgate-dav`, comme sur `/api` | `stalwart.test.ts` (T21) |
-| D | Corps énormes, objets innombrables, disque plein | Quotas d'objets (50 agendas, 100 000 événements, 20 carnets, 50 000 contacts) ; taille des corps bornée par le proxy sur `dav` ; 10 requêtes par seconde et par adresse en continu, 600 d'avance, 32 à la fois (D-119) ; place de chaque boîte mesurée, alerte au-delà d'un seuil (instance avec mail) ; taille d'un `PUT` dans Stalwart (à vérifier) | `stalwart.test.ts`, `mail-host.test.ts`. Rien n'est encore refusé quand une boîte grossit : point ouvert G4 |
+| D | Corps énormes, objets innombrables, disque plein | Quotas d'objets (50 agendas, 100 000 événements, 20 carnets, 50 000 contacts) ; taille des corps bornée par le proxy sur `dav` ; 10 requêtes par seconde et par adresse en continu, 600 d'avance, 32 à la fois (D-119) ; place de chaque boîte bornée par personne (D-120), alerte au-delà d'un seuil (instance avec mail) ; taille d'un `PUT` dans Stalwart (à vérifier) | `stalwart.test.ts`, `mail-host.test.ts` ; `mail.int.test.ts` : « limite de place » |
 | D | **Bannissement de l'IP du proxy** : un DAVx⁵ qui rejoue un mot de passe révoqué fait bannir l'IP de Traefik, donc tous les clients DAV | Stalwart lit l'IP cliente dans `X-Forwarded-For`, seulement depuis l'adresse du proxy (D-63) ; le bannissement prend fin seul au bout d'une heure (D-118) | T9 : l'adresse fautive seule est refusée |
 | D | Entités XML (expansion exponentielle, entités externes) dans `PROPFIND` ou `REPORT` | Analyseur XML de Stalwart (à vérifier) | **Absent du plan : T25** |
 | E | Mot de passe d'application qui ouvre plus que le DAV agenda et carnets | Permissions `Replace` limitées au DAV ; JMAP et `/dav/file/` refusés | Contrat, fait 4. Tâche 6 : « le secret ne donne pas accès à JMAP » |
@@ -404,7 +404,7 @@ Gravité selon l'impact si la menace se réalise. « Bloquant » : à écrire av
 | R3 | Le dernier écrivain gagne, propriété par propriété | JMAP n'a pas d'ETag par objet (D-58) ; intégrité, pas confidentialité | Retour de la tournée |
 | R4 | Rejeu d'un jeton dérivé pendant 60 s sur `groupware`, en HTTP | Réseau interne réservé à `core` et Stalwart, sur le même hôte | Plusieurs hôtes |
 | R5 | Utilisateur désactivé qui garde le DAV | Un seul utilisateur | Premier tiers (préalable) |
-| R6 | Pas de quota disque par compte ; sur le DAV, limite par adresse et non par utilisateur | Un seul utilisateur ; quotas d'objets ; alerte de place ; Netbird | Premier tiers (préalable) |
+| R6 | Place bornée par compte (D-120) ; sur le DAV, limite par adresse et non par utilisateur | Un seul utilisateur ; quotas d'objets ; alerte de place ; Netbird | Premier tiers (préalable) |
 | R7 | Noms de compte et IP dans les journaux de Stalwart | Nécessaire à l'exploitation ; aucun contenu au niveau `info` | Rétention à fixer avec l'agent `juridique` (G10) |
 | R8 | Secret visible à l'écran et dans le presse-papiers | Saisie à la main sur un téléphone (US-2.1.10) | — |
 | R9 | HTTP en clair entre Traefik, `core` et Stalwart | Même hôte (comme `instance.md`) | Plusieurs hôtes |
@@ -417,7 +417,7 @@ Gravité selon l'impact si la menace se réalise. « Bloquant » : à écrire av
 1. Cycle de vie des comptes : suspension, révocation et effacement, avec leurs tests (G3).
 2. Réseaux de Stalwart : aucun accès direct par les autres stacks, aucune sortie Internet (G1, T21), puis I4 et I5 de `instance.md`.
 3. Bannissement configuré et prouvé : IP cliente derrière le proxy, `core` jamais banni (G2, T9).
-4. Ressources : quota disque par compte ou équivalent, limite de corps et limite par utilisateur sur le chemin DAV (G4).
+4. Ressources : ~~quota disque par compte~~ (fait, D-120), limite de corps et limite par utilisateur sur le chemin DAV (G4).
 5. Tests T1 à T8 verts et rejoués à chaque version.
 6. Module `audit` : création et révocation des mots de passe, imports, suppressions en masse (G8).
 7. Procédure de rotation de la clé ES256 (G5).
@@ -465,7 +465,7 @@ Tout ce qui suit passe par `stalwart.yml` (contrat et isolation) avant la public
 | G1 | ~~Réseaux de Stalwart en production contradictoires~~ | Levé (D-71) | Réseau dédié interne `newgate-proxy` ; contrôle par `deploy.sh` ; voisin et sortie Internet vérifiés par la répétition |
 | G2 | Bannissement d'IP et proxy de confiance absents de `plan.ndjson.tmpl` ; risque de bannir Traefik ou `core` ; en dev, tout vient de `127.0.0.1` | Élevé | **Fermé** : D-71 (proxy), D-118 (bannissement), T9 |
 | G3 | Cycle de vie : compte Stalwart non effacé (suspension et « Tout révoquer » : faits, D-119) | Élevé (borné à l'instance personnelle) | Préalable à tout tiers |
-| G4 | Place de chaque boîte mesurée mais pas encore bornée (Stalwart sait le faire, fait 60) ; sur le DAV, limite par adresse et non par utilisateur ; pas de limite par utilisateur sur `occurrences` ; `CONNECTION LIMIT` du rôle `stalwart` | Moyen | Limite de corps sur `dav` en tâche 13 ; le reste avant tout tiers (droit d'usage en 2.2) |
+| G4 | ~~Place de chaque boîte~~ (bornée, D-120 ; la file d'attente du mail ne l'est pas, voir `mail.md`) ; sur le DAV, limite par adresse et non par utilisateur ; pas de limite par utilisateur sur `occurrences` ; `CONNECTION LIMIT` du rôle `stalwart` | Moyen | Limite de corps sur `dav` en tâche 13 ; le reste avant tout tiers (droit d'usage en 2.2) |
 | G5 | Rotation de la clé ES256 : aucune procédure ; cache du JWKS par Stalwart à vérifier | Moyen | Runbook avant tout tiers, avec un test : ancien `kid` retiré → refusé |
 | G6 | La restauration rouvre les mots de passe révoqués après la sauvegarde | Moyen | Tâche 13 : étape de `docs/ops/restauration.md` ; T24 |
 | G7 | Isolation purement applicative dans Stalwart pour un SaaS multi-tenant | Élevé (structurel) | Décision à reprendre avant l'ouverture SaaS : surveillance des avis amont, suite d'isolation élargie, voire une instance Stalwart par tenant pour les offres sensibles |

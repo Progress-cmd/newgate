@@ -5,6 +5,7 @@ import { type IdentityApi, resolveAccount } from '@newgate/module-identity';
 import {
   AccountConflictError,
   AccountDisabledError,
+  MailboxFullError,
   BlobTooLargeError,
   DuplicateCalendarError,
   type MailContext,
@@ -57,6 +58,7 @@ function toProblem(error: unknown): unknown {
   const problem = (status: number, slug: string, title: string) =>
     new ProblemError({ status, slug, title });
   if (error instanceof NotFoundError) return problem(404, 'not-found', 'Ressource introuvable');
+  if (error instanceof MailboxFullError) return problem(507, 'mailbox-full', 'Boîte pleine');
   if (error instanceof ReadOnlyRecurrenceError) {
     return problem(409, 'read-only-recurrence', 'Dates de la série en lecture seule');
   }

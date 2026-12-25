@@ -383,10 +383,13 @@ sudo ./account.sh enable <nom>
 - Les réponses d'absence ne comptent pas dans `mailSendPerDay`. Au-delà de 100 par heure vers un même domaine, pour tout le serveur, les suivantes attendent dans la file de Stalwart. Cette limite vaut aussi pour les avis de non-remise redirigés.
 - Rétablir : même commande avec `mail-resume`. Si un déploiement a eu lieu pendant la suspension, relancer `sudo ./deploy.sh`, sinon l'envoi reste refusé. L'utilisateur recrée ses mots de passe d'application.
 
-## Place des boîtes (D-119)
+## Place des boîtes (D-119, D-120)
 
-- Qui prend combien (messages, agendas et contacts), depuis `/srv/stacks/newgate` : `sudo docker compose exec core node apps/core/src/main.ts admin mail-space`.
-- Avec le mail, chaque matin, `newgate-mail-space` échoue si une boîte dépasse `mail.spaceAlertGb` d'`instance.yaml` (20 Go par défaut) : `systemctl --failed` le montre, et le journal ne nomme personne. Rien n'est refusé. Faire de la place, ou relever le seuil et déployer. Sans section `mail`, pas d'alerte : lancer la commande de temps en temps.
+- Qui prend combien (messages, agendas et contacts), depuis `/srv/stacks/newgate` : `sudo docker compose exec core node apps/core/src/main.ts admin mail-space`. La limite de chacun est à côté.
+- Limite par personne (D-120) : droit d'usage `mailboxGb`, 2 / 25 / 50 Go selon l'offre. Un changement d'offre ou de dérogation vaut à la prochaine ouverture de Mail par la personne, et pour tous au déploiement suivant. Baisser une limite n'efface rien : la boîte est pleine jusqu'à ce qu'on y fasse de la place.
+- Boîte pleine : le courrier reçu attend dans la file de Stalwart, 3 jours au plus, puis il est abandonné ; l'expéditeur devrait en être averti (durée lue dans le journal de Stalwart, pas attendue dans un essai). Relever la limite ou faire de la place suffit, il arrive au prochain essai.
+- Avant la première mise à jour avec ces limites, regarder `admin mail-space` : une boîte déjà au-dessus de sa limite devient pleine aussitôt. `deploy.sh` en donne le nombre.
+- Avec le mail, chaque matin, `newgate-mail-space` échoue si une boîte dépasse `mail.spaceAlertGb` d'`instance.yaml` (20 Go par défaut) : `systemctl --failed` le montre, et le journal ne nomme personne. Ce seuil n'est qu'une alerte, il ne refuse rien. Faire de la place, ou relever le seuil et déployer. Sans section `mail`, pas d'alerte : lancer la commande de temps en temps.
 - Agenda et contacts depuis un appareil : 10 requêtes par seconde en continu, 600 d'avance, 32 à la fois, par adresse (une famille derrière la même box les partage). Au-delà, 429. Un premier envoi de plusieurs milliers de fiches peut donc s'arrêter en route ; la reprise par DAVx⁵, Thunderbird et iOS n'est pas encore essayée.
 
 ## Mise à jour et retour arrière

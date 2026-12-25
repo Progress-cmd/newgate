@@ -3,6 +3,7 @@ import {
   type MailApi,
   type MailContext,
   NotFoundError,
+  refusedWrite,
   StalwartUnavailableError,
 } from '@newgate/module-mail';
 import {
@@ -235,7 +236,10 @@ export function createCalendarModule(deps: {
         const existing = await gateway.findByUid(ctx, input.uid);
         if (existing !== undefined) return { event: await getEvent(ctx, existing), created: false };
       }
-      throw new StalwartUnavailableError('événement refusé');
+      throw refusedWrite(
+        (result.notCreated as Record<string, { type: string }> | null | undefined)?.e?.type,
+        'événement refusé',
+      );
     },
 
     async updateEvent(ctx, id, changes) {
@@ -245,7 +249,7 @@ export function createCalendarModule(deps: {
       const result = await gateway.set(ctx, { update: { [id]: patch } });
       const refused = (result.notUpdated as Record<string, { type: string }> | null)?.[id];
       if (refused?.type === 'notFound') throw new NotFoundError();
-      if (refused !== undefined) throw new StalwartUnavailableError('modification refusée');
+      if (refused !== undefined) throw refusedWrite(refused.type, 'modification refusée');
       return getEvent(ctx, id);
     },
 

@@ -1,9 +1,14 @@
 // Invitations contre un vrai Stalwart (D-110) : ce que dit la carte, et ce qui entre dans l'agenda.
 import { readFileSync } from 'node:fs';
-import type { MailContext } from '@newgate/module-mail';
+import { MailboxFullError, type MailContext } from '@newgate/module-mail';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { InvitationNotApplicableError } from '../src/index.ts';
-import { type CalendarFixture, corpus as icsCorpus, startCalendarFixture } from './support.ts';
+import {
+  type CalendarFixture,
+  corpus as icsCorpus,
+  FULL_TENANT,
+  startCalendarFixture,
+} from './support.ts';
 
 let f: CalendarFixture;
 beforeAll(async () => {
@@ -379,4 +384,8 @@ describe('applyInvitation', () => {
     await apply(ctx, corpus());
     expect((await read(f.user(), corpus()))?.existing).toBeNull();
   });
+});
+
+it('says that a full mailbox cannot take the invitation (D-120)', async () => {
+  await expect(apply(f.user(FULL_TENANT), corpus())).rejects.toBeInstanceOf(MailboxFullError);
 });

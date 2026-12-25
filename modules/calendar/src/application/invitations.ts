@@ -5,7 +5,7 @@ import {
   type MailContext,
   NotFoundError,
   StalwartResponseTooLargeError,
-  StalwartUnavailableError,
+  refusedWrite,
 } from '@newgate/module-mail';
 import {
   type JsEvent,
@@ -225,7 +225,7 @@ export function createInvitations(deps: {
         const result = await gateway.set(ctx, { update: { [stored.id]: wanted } });
         const refused = (result.notUpdated as Record<string, { type: string }> | null)?.[stored.id];
         if (refused?.type === 'notFound') throw new InvitationNotApplicableError();
-        if (refused !== undefined) throw new StalwartUnavailableError('mise à jour refusée');
+        if (refused !== undefined) throw refusedWrite(refused.type, 'mise à jour refusée');
         return { eventId: stored.id };
       }
 
@@ -247,7 +247,10 @@ export function createInvitations(deps: {
       if ((await gateway.findByUid(ctx, event.uid ?? '')) !== undefined) {
         throw new InvitationNotApplicableError();
       }
-      throw new StalwartUnavailableError('invitation refusée');
+      throw refusedWrite(
+        (result.notCreated as Record<string, { type: string }> | null | undefined)?.e?.type,
+        'invitation refusée',
+      );
     },
   };
 }

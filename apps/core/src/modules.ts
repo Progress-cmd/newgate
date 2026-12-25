@@ -51,6 +51,7 @@ import {
   createTenancyModule,
   TENANCY_MIGRATIONS_DIR,
   type TenancyApi,
+  mailboxBytes,
 } from '@newgate/module-tenancy';
 import {
   createCalendarCollections,
@@ -100,8 +101,8 @@ export const CORE_MIGRATIONS: readonly { module: string; migrationsDir: string }
 export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = {
   identity: ['tenancy'],
   drive: ['tenancy', 'identity', 'authz'],
-  // mail ne reçoit que le contexte (tenant, utilisateur) résolu par ses appelants.
-  mail: [],
+  // mail ne reçoit que le contexte (tenant, utilisateur) résolu par ses appelants, et la place d'une boîte.
+  mail: ['tenancy'],
   // calendar n'a pas de table en 2.1 (D-58) : pas de base, seulement l'API de mail.
   calendar: ['tenancy', 'identity', 'mail'],
   contacts: ['tenancy', 'identity', 'mail'],
@@ -202,6 +203,8 @@ export function composeModules(
   }
   if (enabled.includes('mail')) {
     if (mail === undefined) throw new Error('mail requiert la configuration de Stalwart');
+    const { tenancy } = modules;
+    if (tenancy === undefined) throw new Error('mail requiert tenancy');
     // Stalwart n'entre pas dans /health/ready : son absence ne doit pas couper le reste de l'API.
     modules.mail = createMailModule({
       db: open('mail'),
@@ -217,6 +220,7 @@ export function composeModules(
       mailDomains: mail.mailDomains,
       addressesOpenTo: mail.addressesOpenTo,
       managedAddresses: mail.managedAddresses,
+      mailboxBytes: async (tenantId) => mailboxBytes(await tenancy.getEntitlements(tenantId)),
     });
   }
   if (enabled.includes('calendar')) {

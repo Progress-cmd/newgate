@@ -531,3 +531,16 @@ describe('drive preview calls (D-94)', () => {
     },
   );
 });
+
+it('says when the mailbox turns out to be full, and only then (D-120)', async () => {
+  const onMailboxFull = vi.fn();
+  const answers = ['mailbox-full', 'quota-exceeded'];
+  const fetch = vi.fn<typeof globalThis.fetch>(() =>
+    Promise.resolve(problem(507, answers.shift() ?? 'unknown')),
+  );
+  const options = { auth: fakeAuth(), fetch, onUnauthenticated: vi.fn(), onMailboxFull };
+  const api = createApiClient(options);
+  await expect(api.getMe()).rejects.toMatchObject({ status: 507 });
+  await expect(api.getMe()).rejects.toMatchObject({ status: 507 });
+  expect(onMailboxFull).toHaveBeenCalledOnce();
+});

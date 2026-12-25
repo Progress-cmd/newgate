@@ -23,7 +23,7 @@ import {
   reserveManagedAddresses,
   StalwartUnavailableError,
 } from '@newgate/module-mail';
-import { createTenancyModule, PLAN_IDS, type PlanId } from '@newgate/module-tenancy';
+import { createTenancyModule, mailboxBytes, PLAN_IDS, type PlanId } from '@newgate/module-tenancy';
 import {
   ConfigError,
   createModuleDatabase,
@@ -54,7 +54,7 @@ import {
   resolveMailUsers,
 } from './mail-addresses.ts';
 import { type DomainZone, mailDns } from './mail-dns.ts';
-import { mailSpace } from './mail-space.ts';
+import { mailSpace, parseMailLimits } from './mail-space.ts';
 import { migrateInstance } from './migrate.ts';
 import { verifyStorage } from './storage.ts';
 import { ensureOrganizationTenant } from './tenant.ts';
@@ -86,6 +86,7 @@ export const USAGE = `usage : admin <commande>
   mail-addresses   lit mail-addresses.json sur l'entrée standard, écrit le plan des alias et des plafonds (D-74, D-78)
   mail-dns         lit mail-addresses.json puis les zones de Stalwart, écrit les enregistrements DNS
   mail-space       [--alert-gb <n>] ; place de chaque boîte (D-119) ; avec un seuil, compte seulement celles au-dessus, code 2 ; dans le conteneur core
+  mailbox-limits   écrit la limite de chaque boîte, tirée des droits d'usage (D-120) ; --stdin la pose dans Stalwart, dans le conteneur core
   account-disable  --user <nom de connexion> ; désactive dans Keycloak et NewGate (D-119). Lancé par account.sh, qui coupe aussi le mail
   account-enable   --user <nom de connexion> ; rétablit dans NewGate et Keycloak. Lancé par account.sh
   account-sync     coupe un compte désactivé ou supprimé dans Keycloak seul, nomme les coupures à finir. Lancé par account.sh sync
@@ -264,6 +265,8 @@ async function changeMailAccount(
       calendars: createCalendarCollections({ baseUrl: config.jmapUrl }),
       accountDomain: config.accountDomain,
       davUrl: config.davUrl,
+      // Couper et rétablir n'ouvrent aucune boîte.
+      mailboxBytes: () => Promise.reject(new Error('inattendu')),
     });
     await mail[action]({ tenantId: parseTenantId(tenant), userId: user });
     return user;
@@ -273,6 +276,31 @@ async function changeMailAccount(
     throw error;
   } finally {
     await db.close();
+  }
+}
+
+/** Comptes de Stalwart ; dans le conteneur core, seul à pouvoir signer un jeton dérivé (D-69). */
+function directoryOf(env: Record<string, string | undefined>) {
+  const config = loadMailConfig(env);
+  return createAddressDirectory({
+    jmap: createJmapClient({ baseUrl: config.jmapUrl }),
+    tokens: createTokenIssuer({
+      issuerUrl: config.issuerUrl,
+      accountDomain: config.accountDomain,
+      privateKey: config.privateKey,
+    }),
+  });
+}
+
+/** `core` peut occuper les places simultanées du compte de service : une requête refusée se retente. */
+async function retried<T>(task: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await task();
+    } catch (error) {
+      if (!(error instanceof StalwartUnavailableError) || attempt === 3) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+    }
   }
 }
 
@@ -508,23 +536,69 @@ const commands: Record<
 
   async 'mail-space'(args, env, io) {
     const { 'alert-gb': alertGb } = options(args, ['alert-gb']);
-    const config = loadMailConfig(env);
-    const directory = createAddressDirectory({
-      jmap: createJmapClient({ baseUrl: config.jmapUrl }),
-      tokens: createTokenIssuer({
-        issuerUrl: config.issuerUrl,
-        accountDomain: config.accountDomain,
-        privateKey: config.privateKey,
-      }),
-    });
-    // `core` peut occuper les places simultanées du compte de service : une lecture refusée se retente.
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        return mailSpace(await directory.spaces(), alertGb, io);
-      } catch (error) {
-        if (!(error instanceof StalwartUnavailableError) || attempt === 3) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+    const directory = directoryOf(env);
+    return mailSpace(await retried(() => directory.spaces()), alertGb, io);
+  },
+
+  // En deux temps, comme mail-suspend : admin lit tous les tenants, core seul signe pour Stalwart.
+  async 'mailbox-limits'(args, env, io) {
+    if (args.length === 1 && args[0] === '--stdin') {
+      const wanted = parseMailLimits((await io.stdin?.()) ?? '');
+      const directory = directoryOf(env);
+      const current = await retried(() => directory.spaces());
+      let changed = 0;
+      let over = 0;
+      for (const { userId, usedBytes, limitBytes } of current) {
+        // Zéro s'écrit 1 : pour Stalwart, il voudrait dire « sans limite ».
+        const limit = Math.max(1, wanted.get(userId) ?? limitBytes ?? 1);
+        if (!wanted.has(userId)) continue;
+        if (usedBytes >= limit) over += 1;
+        if (limit === limitBytes) continue;
+        await retried(() => directory.space(userId, limit));
+        changed += 1;
       }
+      const s = changed > 1 ? 's' : '';
+      io.out(`${String(changed)} limite${s} de boîte mise${s} à jour`);
+      // Des nombres seulement : la sortie du déploiement ne nomme personne.
+      if (over > 0) {
+        io.err(
+          `${String(over)} boîte${over > 1 ? 's' : ''} déjà au-dessus de sa limite, donc pleine${over > 1 ? 's' : ''} : admin mail-space`,
+        );
+      }
+      const known = new Set(current.map(({ userId }) => userId));
+      const strangers = current.filter(({ userId }) => !wanted.has(userId)).length;
+      const lost = [...wanted.keys()].filter((userId) => !known.has(userId)).length;
+      if (strangers > 0) {
+        io.err(
+          `${String(strangers)} compte(s) de Stalwart absent(s) de la base : limite inchangée`,
+        );
+      }
+      if (lost > 0) io.err(`${String(lost)} compte(s) de la base absent(s) de Stalwart`);
+      return 0;
+    }
+    options(args, []);
+    const c = loadConfig(
+      z.object({ NEWGATE_DATABASE_URL_TENANCY: pgUrl, NEWGATE_PG_BACKUP_URL: pgUrl }),
+      env,
+    );
+    const db = createModuleDatabase({
+      module: 'tenancy',
+      connectionString: c.NEWGATE_DATABASE_URL_TENANCY,
+    });
+    const backup = new pg.Pool({ connectionString: c.NEWGATE_PG_BACKUP_URL, max: 1 });
+    try {
+      const tenancy = createTenancyModule({ db });
+      const { rows } = await backup.query<{ t: string; u: string[] }>(
+        `select tenant_id::text as t, array_agg(user_id::text) as u from mail.accounts
+         where stalwart_account_id is not null group by tenant_id`,
+      );
+      for (const { t, u } of rows) {
+        const bytes = mailboxBytes(await tenancy.getEntitlements(parseTenantId(t)));
+        for (const userId of u) io.out(`${userId} ${String(bytes)}`);
+      }
+      return 0;
+    } finally {
+      await Promise.all([db.close(), backup.end()]);
     }
   },
 

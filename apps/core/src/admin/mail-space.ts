@@ -17,8 +17,9 @@ export function mailSpace(
   io: { out: (line: string) => void; err: (line: string) => void },
 ): number {
   if (alertGb === undefined) {
-    for (const { userId, address, usedBytes } of spaces) {
-      io.out(`${size(usedBytes)}  ${userId}  ${address ?? '(sans adresse)'}`);
+    for (const { userId, address, usedBytes, limitBytes } of spaces) {
+      const limit = limitBytes === null ? 'sans limite' : `sur ${size(limitBytes)}`;
+      io.out(`${size(usedBytes)} ${limit}  ${userId}  ${address ?? '(sans adresse)'}`);
     }
     const total = spaces.reduce((sum, { usedBytes }) => sum + usedBytes, 0);
     io.out(`${size(total)} en tout, ${boxes(spaces.length)}`);
@@ -29,4 +30,16 @@ export function mailSpace(
   if (over === 0) return 0;
   io.err(`${boxes(over)} au-dessus de ${alertGb} Go (mail, agenda et contacts)`);
   return 2;
+}
+
+/** Une ligne « utilisateur octets » par compte, écrite par `mailbox-limits` dans le conteneur admin (D-120). */
+export function parseMailLimits(input: string): Map<string, number> {
+  const lines = input.split('\n').filter((line) => line !== '');
+  return new Map(
+    lines.map((line) => {
+      const [, userId = '', bytes = ''] = /^([0-9a-f-]{36}) (\d{1,15})$/.exec(line) ?? [];
+      if (userId === '') throw new UsageError('« utilisateur octets » attendu par ligne');
+      return [userId, Number(bytes)];
+    }),
+  );
 }

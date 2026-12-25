@@ -79,6 +79,9 @@ const driveVersionSchema = z.object({
   scan: driveScanSchema,
 });
 export type DriveVersion = z.infer<typeof driveVersionSchema>;
+/** Place de la boîte : messages, agendas et contacts ensemble (D-120). */
+const mailSpaceSchema = z.object({ usedBytes: z.number(), limitBytes: z.number() });
+export type MailSpace = z.infer<typeof mailSpaceSchema>;
 export const driveUsageSchema = z.object({
   usedBytes: z.number(),
   reservedBytes: z.number(),
@@ -796,7 +799,7 @@ export interface ApiClient {
   confirmRedirect: (id: string, code: string) => Promise<MailRedirect>;
   stopRedirect: (id: string) => Promise<void>;
   /** Octets pris par les messages, agendas et contacts (D-119). */
-  getMailSpace: () => Promise<{ usedBytes: number }>;
+  getMailSpace: () => Promise<MailSpace>;
   getAbsence: () => Promise<MailAbsence>;
   /** 400 `absence-over` si le dernier jour est passé, 409 `mail-not-available` sans adresse. */
   setAbsence: (request: AbsenceRequest) => Promise<MailAbsence>;
@@ -880,6 +883,8 @@ export interface CreateApiClientOptions {
    * renouvelé est encore refusé. L'interface revient à l'accueil.
    */
   onUnauthenticated: (reason: 'expired' | 'rejected') => void;
+  /** Une écriture a été refusée : boîte pleine (D-120). */
+  onMailboxFull?: () => void;
   baseUrl?: string;
   /** Langue de l'interface, pour les textes que l'API écrit (citation d'une réponse). */
   language?: () => string;
@@ -968,6 +973,7 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     if (!response.ok) {
       const retryAfter = parseRetryAfter(response.headers.get('retry-after'));
       const { type, reason } = await problemOf(response);
+      if (type === '/problems/mailbox-full') options.onMailboxFull?.();
       throw new ApiError(response.status, type, retryAfter, reason);
     }
     if (response.status === 204) return schema.parse(undefined);
@@ -1193,7 +1199,7 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       ),
     stopRedirect: (redirectId) =>
       call({ method: 'DELETE', path: `/mail/redirects/${id(redirectId)}` }, z.undefined()),
-    getMailSpace: () => get('/mail/space', z.object({ usedBytes: z.number() })),
+    getMailSpace: () => get('/mail/space', mailSpaceSchema),
     getAbsence: () => get('/mail/absence', mailAbsenceSchema),
     setAbsence: (request) =>
       call({ method: 'PUT', path: '/mail/absence', body: request }, mailAbsenceSchema),

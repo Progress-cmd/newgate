@@ -890,6 +890,24 @@ describe('deploy.sh and account.sh (D-119)', () => {
     expect(rehearsed.calls).not.toContain('mail-host install-space');
   });
 
+  it('brings the mailboxes to their limit, with or without mail (D-120)', () => {
+    const list = 'docker compose run --rm -T admin mailbox-limits';
+    const set =
+      'docker compose exec -T core node apps/core/src/main.ts admin mailbox-limits --stdin';
+    for (const options of [{}, { mail: true }]) {
+      const { calls, status, stderr } = deploy({}, options);
+      expect(status, stderr).toBe(0);
+      expect(calls.indexOf(list)).toBeGreaterThan(calls.indexOf(PROBE));
+      expect(calls.indexOf(set)).toBeGreaterThan(calls.indexOf(list));
+    }
+    for (const step of ['admin mailbox-limits', 'mailbox-limits --stdin']) {
+      const failed = deploy({ FAKE_FAIL: step });
+      expect(failed.status).not.toBe(0);
+      expect(failed.stderr).toContain('limites des boîtes');
+      expect(failed.calls).not.toContain('docker compose down');
+    }
+  });
+
   it('takes the same lock', () => {
     const { deploy: script, account } = loadTemplates();
     expect(script).toMatch(/^exec 8<\.$/m);

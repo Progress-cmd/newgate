@@ -207,6 +207,8 @@ Stalwart n'a pas de tenants : domaines, alias et ACL sont globaux. L'isolation r
 | Un message copié en IMAP par un autre logiciel garde l'`Authentication-Results` de son ancien serveur | L'import, lui, pose sa marque ; à traiter avant de conseiller une copie par IMAP | PR D de l'import |
 | Trois envois au débit minimal (512 kbit/s) occupent toutes les places de lecture | Les autres reçoivent un 503 et réessaient ; terminer ou annuler ne demande pas de place | Ouverture du SaaS : une borne par tenant |
 | Une réponse d'absence peut partir vers une adresse usurpée (D-109) | Pas une par message reçu, et sans citation ; Stalwart ne permet pas d'écarter `dmarc=fail` pour cette réponse | Montée de version de Stalwart |
+| Boîte remplie de l'extérieur (D-120) : quelques dizaines de gros messages suffisent en offre `free`. La personne ne peut plus écrire, et son courrier attend, puis est abandonné après 3 jours | Jauge et bandeau dès 90 % ; supprimer et vider la Corbeille suffit ; aucun débit d'entrée par boîte dans le plan | Ouverture du SaaS |
+| Courrier en attente d'une boîte pleine gardé dans la file de Stalwart, hors de la limite | 3 jours au plus ; pas de borne de file dans le plan : à étudier (borne de file, ou refus dès la réception) | Avant tout tiers |
 | La boîte de `noreply@` reçoit du courrier que personne ne lit | Une boîte par instance, sans lecteur ; purge à prévoir | Ouverture du SaaS |
 
 ## Points ouverts

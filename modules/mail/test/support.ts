@@ -32,7 +32,10 @@ export interface MailFixture {
   tokens: TokenIssuer;
   mail: MailApi;
   /** Le même module dans un autre processus : même base, même Stalwart, files séparées. */
-  createMail(jmap?: (real: JmapClient) => JmapClient): MailApi;
+  createMail(
+    jmap?: (real: JmapClient) => JmapClient,
+    mailboxBytes?: (tenantId: TenantId) => Promise<number>,
+  ): MailApi;
   /** Un nouvel utilisateur dans le tenant donné (ou un nouveau tenant). */
   user(tenantId?: TenantId): MailContext;
   close(): Promise<void>;
@@ -59,6 +62,8 @@ export async function startMailClientsFixture(): Promise<
 export const OPEN_TENANT = parseTenantId(newId());
 /** Adresse d'`instance.yaml`, pas encore posée. */
 export const MANAGED_ADDRESS = 'attribuee@un.test';
+/** Place d'une boîte, assez grande pour ne gêner aucun autre test. */
+export const MAILBOX_BYTES = 1_000_000_000;
 
 export async function startMailFixture(
   start: (issuer: TestIssuer) => Promise<StalwartTestServer> = (issuer) =>
@@ -81,7 +86,10 @@ export async function startMailFixture(
     privateKey: jwk,
   });
   const db = mdb.open('mail');
-  const createMail = (wrap: (real: JmapClient) => JmapClient = (real) => real) =>
+  const createMail = (
+    wrap: (real: JmapClient) => JmapClient = (real) => real,
+    mailboxBytes: (tenantId: TenantId) => Promise<number> = () => Promise.resolve(MAILBOX_BYTES),
+  ) =>
     createMailModule({
       db,
       tokens,
@@ -92,6 +100,7 @@ export async function startMailFixture(
       mailDomains: ['deux.test', 'un.test'],
       addressesOpenTo: [OPEN_TENANT],
       managedAddresses: [MANAGED_ADDRESS],
+      mailboxBytes,
     });
   return {
     mdb,

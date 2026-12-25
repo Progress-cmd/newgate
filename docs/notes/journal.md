@@ -4,6 +4,20 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-25 — Session 35 : limite de place des boîtes
+
+**Fait**
+- D-120 : 2 / 25 / 50 Go par personne pour le mail, l'agenda et les contacts. Boîte pleine : écritures nouvelles refusées avec un message clair, courrier reçu en attente ; jauge dans Mail et avertissement à partir de 90 %. `deploy.sh` revoit les limites de tous les comptes (`admin mailbox-limits`).
+- D-121 : un document Office déjà ouvert s'enregistre jusqu'à deux fois le volume du jour.
+- D-122 : le plan du partage de fichiers est accepté.
+
+**Appris**
+- Un message qui attend une boîte pleine est livré dès qu'il y a de la place, au prochain essai. Les redirections s'arrêtent aussi pendant ce temps : pas de doublon, mais rien ne part (fait 60).
+
+**Reste**
+- Non attendu dans un essai : l'avis à l'expéditeur après 1 jour et l'abandon après 3 jours.
+- Ensuite : seconde lecture des ZIP et des documents Office, et O6 (PR A du partage).
+
 ## 2026-12-25 — Session 34 : mot de passe dans le fichier lui-même
 
 **Fait**

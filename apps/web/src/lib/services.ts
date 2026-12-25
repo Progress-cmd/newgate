@@ -33,7 +33,10 @@ export interface CreateServicesOptions {
   auth: Auth;
   i18n: i18n;
   /** Fabrique du client API ; onUnauthenticated ramène à l'accueil. */
-  api: (handlers: { onUnauthenticated: (reason: 'expired' | 'rejected') => void }) => ApiClient;
+  api: (handlers: {
+    onUnauthenticated: (reason: 'expired' | 'rejected') => void;
+    onMailboxFull: () => void;
+  }) => ApiClient;
   /** Envoi du contenu d'un téléversement ; par défaut XMLHttpRequest avec le jeton courant. */
   send?: ContentSender;
   /** Préférences ; par défaut celles du navigateur. */
@@ -50,6 +53,8 @@ export function createServices(options: CreateServicesOptions): Services {
       queryClient.clear();
       session.expire(reason === 'rejected' ? 'session_rejected' : 'session_expired');
     },
+    // La jauge de Mail se relit : elle ne contredit pas le refus.
+    onMailboxFull: () => void queryClient.invalidateQueries({ queryKey: ['mail', 'space'] }),
   });
   return {
     config: options.config,

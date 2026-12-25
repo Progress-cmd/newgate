@@ -47,13 +47,60 @@ const folders = () => within(screen.getByRole('navigation', { name: t.folders })
 const where = (mail: ReturnType<typeof fakeMail>, ...ids: string[]) =>
   ids.map((id) => mail.messages.get(id)?.mailboxIds.join('+'));
 
-describe('mail: space used (D-119)', () => {
-  const figure = t.space.replace('{{used}}', '1,3 Go').replaceAll('\u00a0', ' ');
-  const plain = (node: Element | null) => (node?.textContent ?? '').replace(/\s/g, ' ') === figure;
+describe('mail: space used (D-119, D-120)', () => {
+  const GB = 1_000_000_000;
+  const open25 = (usedBytes: number) => {
+    const mail = fakeMail();
+    mail.api.getMailSpace.mockResolvedValue({ usedBytes, limitBytes: 25 * GB });
+    return open('/mail', mail);
+  };
+  const plain = (text: string) => text.replace(/\s/g, ' ');
+  const nearly = plain(t.space.nearly.replace('{{used}}', '23 Go').replace('{{limit}}', '25 Go'));
+  const banner = (text: string) => (_: string, node: Element | null) =>
+    node?.tagName === 'P' && plain(node.textContent) === text;
 
-  it('tells how much the mail, the calendar and the contacts take', async () => {
+  it('shows how much the mail, the calendar and the contacts take, out of how much', async () => {
     open('/mail');
-    expect(await screen.findByText((_text, node) => plain(node))).toBeTruthy();
+    const meter = await screen.findByRole('meter', { name: t.space.label });
+    expect(plain(meter.getAttribute('aria-valuetext') ?? '')).toBe('1,3 Go sur 25 Go');
+    expect(screen.queryByRole('link', { name: t.space.trash })).toBeNull();
+  });
+
+  it('warns from 90 % on, with the way to make room', async () => {
+    open25(23 * GB);
+    expect(await screen.findByText(banner(nearly))).toBeTruthy();
+    expect(screen.getByRole('link', { name: t.space.trash }).getAttribute('href')).toBe(
+      '/mail/trash',
+    );
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it('says nothing yet under 90 %', async () => {
+    open25(22 * GB);
+    await screen.findByRole('meter', { name: t.space.label });
+    expect(screen.queryByRole('link', { name: t.space.trash })).toBeNull();
+  });
+
+  it('takes the warning away by itself once there is room', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { mail } = open25(23 * GB);
+      await screen.findByText(banner(nearly));
+      mail.api.getMailSpace.mockResolvedValue({ usedBytes: GB, limitBytes: 25 * GB });
+      await vi.advanceTimersByTimeAsync(21_000);
+      await waitFor(() => {
+        expect(screen.queryByText(banner(nearly))).toBeNull();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says what a full mailbox means for new messages', async () => {
+    open25(24.9 * GB);
+    expect(await screen.findByText(t.space.full)).toBeTruthy();
+    expect(screen.getByText(t.space.none)).toBeTruthy();
+    expect(screen.queryByText(t.space.low)).toBeNull();
   });
 
   it('says nothing when the server cannot tell', async () => {
@@ -64,7 +111,7 @@ describe('mail: space used (D-119)', () => {
     await waitFor(() => {
       expect(mail.api.getMailSpace).toHaveBeenCalled();
     });
-    expect(screen.queryByText((_text, node) => plain(node))).toBeNull();
+    expect(screen.queryByRole('meter')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });

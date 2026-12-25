@@ -13,6 +13,7 @@ import type {
   ListedMessage,
   Mailbox,
   MailMessage,
+  MailSpace,
   MailAbsence,
   MailSignature,
   MessageFilter,
@@ -290,7 +291,15 @@ export function useRefreshInvitations(): () => Promise<void> {
   return () => client.invalidateQueries({ queryKey: mailKeys.invitations });
 }
 
-/** Place prise par les messages, agendas et contacts. */
+/** À partir d'ici, Mail prévient (D-120). */
+export const isNearlyFull = ({ usedBytes, limitBytes }: MailSpace): boolean =>
+  usedBytes >= 0.9 * limitBytes;
+
+/** Avant le dernier octet : un message ordinaire peut déjà ne plus entrer. */
+export const isFull = ({ usedBytes, limitBytes }: MailSpace): boolean =>
+  usedBytes >= 0.99 * limitBytes;
+
+/** Place prise par les messages, agendas et contacts, et sa limite. */
 export function useMailSpace() {
   const { api } = useServices();
   return useQuery({
@@ -298,6 +307,9 @@ export function useMailSpace() {
     queryFn: () => api.getMailSpace(),
     // Un ordre de grandeur : inutile de la relire à chaque dossier ouvert.
     staleTime: 5 * 60_000,
+    // Presque pleine, on y fait de la place : l'avertissement doit s'en aller de lui-même.
+    refetchInterval: ({ state }) =>
+      state.data !== undefined && isNearlyFull(state.data) ? 20_000 : false,
   });
 }
 

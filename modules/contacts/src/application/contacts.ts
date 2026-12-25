@@ -4,6 +4,7 @@ import {
   type MailApi,
   type MailContext,
   NotFoundError,
+  refusedWrite,
   StalwartUnavailableError,
 } from '@newgate/module-mail';
 import {
@@ -130,7 +131,10 @@ export function createContactsModule(deps: {
         create: { c: { ...toJsCard(input), addressBookIds: { [target.id]: true } } },
       });
       const created = (result.created as Record<string, { id: string }> | null | undefined)?.c;
-      if (created === undefined) throw new StalwartUnavailableError('contact refusé');
+      if (created === undefined) {
+        const refused = result.notCreated as Record<string, { type: string }> | null | undefined;
+        throw refusedWrite(refused?.c?.type, 'contact refusé');
+      }
       return getContact(ctx, created.id);
     },
 
@@ -143,7 +147,7 @@ export function createContactsModule(deps: {
         id
       ];
       if (refused?.type === 'notFound') throw new NotFoundError();
-      if (refused !== undefined) throw new StalwartUnavailableError('modification refusée');
+      if (refused !== undefined) throw refusedWrite(refused.type, 'modification refusée');
       return getContact(ctx, id);
     },
 

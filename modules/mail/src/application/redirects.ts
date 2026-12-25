@@ -8,6 +8,7 @@ import {
   NotFoundError,
   RedirectCodeError,
   StalwartResponseTooLargeError,
+  MailboxFullError,
   StalwartUnavailableError,
 } from '../domain/errors.ts';
 import { CODE_TTL_MINUTES, redirectDestination } from '../domain/redirect.ts';
@@ -107,7 +108,13 @@ export function createRedirects(deps: {
     const rows = active(await rowsOf(owner));
     await deps.apply(owner, rows);
     for (const row of rows.filter(({ notified }) => !notified)) {
-      await deps.notify(owner, startedNotice(row));
+      try {
+        await deps.notify(owner, startedNotice(row));
+      } catch (error) {
+        // Boîte pleine (D-120) : la redirection vaut quand même, l'avis s'écrira au passage suivant.
+        if (error instanceof MailboxFullError) return;
+        throw error;
+      }
       await db.withTenant(owner.tenantId, (tx) => table.markNotified(tx, owner.userId, row.id));
     }
   }

@@ -18,6 +18,7 @@ export {
   type CreatedAppPassword,
   type MailContext,
   type MailIdentity,
+  type MailSpace,
 } from './application/mail.ts';
 export type { Absence, AbsenceRequest } from './domain/absence.ts';
 export type { MailRedirect, RedirectRequest } from './application/redirects.ts';
@@ -43,10 +44,12 @@ export {
   BlobTooLargeError,
   DuplicateCalendarError,
   ForbiddenCallError,
+  MailboxFullError,
   MailNotAvailableError,
   NotFoundError,
   RedirectCodeError,
   RedirectDestinationError,
+  refusedWrite,
   StalwartResponseTooLargeError,
   StalwartUnavailableError,
 } from './domain/errors.ts';
