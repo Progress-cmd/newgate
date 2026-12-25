@@ -2,9 +2,10 @@
 import { Alert, Icon, VisuallyHidden } from '@newgate/ui';
 import { createContext, type ReactNode, use, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useServices, useSession } from '../lib/services.ts';
 import { MAIN_ID } from './page-layout.tsx';
 
-const LeftFailureContext = createContext<(text: string) => void>(() => undefined);
+export const LeftFailureContext = createContext<(text: string) => void>(() => undefined);
 
 /** Dit un échec dont la page n'est plus là. */
 export const useLeftFailure = () => use(LeftFailureContext);
@@ -13,16 +14,21 @@ export const useLeftFailure = () => use(LeftFailureContext);
 export function LeftFailureProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const [texts, setTexts] = useState<readonly string[]>([]);
+  const { session } = useServices();
+  // Ces textes nomment des fichiers ou des gens : ils partent avec la session.
+  const open = useSession().status === 'authenticated';
+  if (!open && texts.length > 0) setTexts([]);
   const say = useMemo(
     () => (text: string) => {
+      if (session.getState().status !== 'authenticated') return;
       setTexts((before) => (before.includes(text) ? before : [...before, text]));
     },
-    [],
+    [session],
   );
   return (
     <LeftFailureContext value={say}>
       {texts.length > 0 && (
-        <div className="sticky top-0 z-40 bg-bg p-2">
+        <div className="fixed inset-x-2 top-16 z-40 mx-auto max-h-[50dvh] max-w-xl overflow-y-auto rounded-md bg-bg shadow-lg">
           <Alert tone="error">
             <div className="flex items-center gap-2">
               <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">

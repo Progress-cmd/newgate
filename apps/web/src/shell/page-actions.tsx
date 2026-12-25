@@ -174,7 +174,7 @@ export function usePageActions(place: string): PageActions & {
     if (lastUndo === null || busy) return;
     pending.current = undefined;
     dropMessage();
-    void exclusive(lastUndo).catch(setError);
+    void exclusive(lastUndo).catch(report);
   };
   useListKeys(lastUndo === null ? {} : { onUndo: runUndo });
 

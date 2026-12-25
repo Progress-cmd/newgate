@@ -17,7 +17,7 @@ Les codes de confirmation des redirections partent de `noreply@`. Cette boîte r
 
 - **Proposé** : effacement automatique de tout message de plus de 30 jours, brouillons et envois compris. 30 jours suffisent pour comprendre pourquoi un code n'est pas arrivé.
 - Autres : 7 jours (moins de traces, mais un problème signalé tard ne s'explique plus) ; refuser tout courrier (un avis de non-remise serait alors perdu).
-- Travail : une tâche par jour avec le compte de service, qui n'a accès qu'à cette boîte. Les sauvegardes gardent les messages effacés jusqu'à leur propre expiration.
+- Travail : une tâche par jour, avec un jeton du compte de service limité au mail de cette boîte (le compte, lui, peut modifier les adresses des autres : D-105). Les sauvegardes gardent les messages effacés jusqu'à leur propre expiration.
 
 **À dire** : 30 jours, d'accord ?
 
@@ -35,7 +35,7 @@ Les codes de confirmation des redirections partent de `noreply@`. Cette boîte r
 - Champ « Invités » dans un événement. Rien ne part sans un clic sur **« Envoyer les invitations »**, qui nomme les destinataires, comme pour les réponses (D-110).
 - Les réponses reçues par mail mettent à jour la liste des invités, seulement si l'expéditeur est bien l'invité.
 - Un changement d'heure ou une annulation propose de prévenir les invités.
-- 20 invités au plus, limite déjà mesurée (fait 58). Le plafond d'envoi du mail s'applique.
+- 20 participants au plus, organisateur compris, limite déjà mesurée (fait 58). Le plafond d'envoi du mail s'applique.
 - Pas de « voir les disponibilités » : il faudrait rouvrir la planification de Stalwart, coupée pour l'isolation (D-59).
 - **À faire après la migration du mail** : une invitation qui tombe en indésirable est pire qu'un message perdu, car on croit la personne prévenue.
 

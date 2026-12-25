@@ -19,10 +19,15 @@ const PAGES = [
 const overflow = (page: Page) =>
   page.evaluate(() => {
     const root = document.documentElement;
-    const cut = [...document.querySelectorAll('nav[aria-label="Applications"] a span')]
+    const labels = [...document.querySelectorAll('nav[aria-label="Applications"] a span')];
+    const cut = labels
       .filter((label) => label.scrollWidth > label.clientWidth)
       .map((label) => label.textContent);
-    return { beyond: Math.max(0, root.scrollWidth - root.clientWidth), cut };
+    return {
+      beyond: Math.max(0, root.scrollWidth - root.clientWidth),
+      cut,
+      named: labels.length > 0,
+    };
   });
 
 test('text at 200 % stays on the screen of a phone', async ({ page }, info) => {
@@ -34,6 +39,6 @@ test('text at 200 % stays on the screen of a phone', async ({ page }, info) => {
     await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
     await expect
       .poll(() => overflow(page), { message: path, timeout: 5_000 })
-      .toEqual({ beyond: 0, cut: [] });
+      .toEqual({ beyond: 0, cut: [], named: path !== '/source' });
   }
 });

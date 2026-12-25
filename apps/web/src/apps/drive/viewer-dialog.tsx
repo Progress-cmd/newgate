@@ -335,6 +335,8 @@ export function ViewerDialog({
         if (frameFocusWanted.current) focusFrameFromHeading();
         break;
       case 'page':
+        // Encore le fichier d'avant, le temps que le suivant prenne sa place.
+        if (shownId.current !== currentId) break;
         if (Number.isInteger(data.page) && Number(data.page) >= 1 && Number(data.page) < 1e6) {
           readPage.current = Number(data.page);
         }

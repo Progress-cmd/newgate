@@ -22,6 +22,7 @@ import { formatBytes, formatClock } from '../../lib/format.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices, useSession } from '../../lib/services.ts';
 import { Landing } from '../../shell/landing.tsx';
+import { MAIN_ID } from '../../shell/page-layout.tsx';
 import { useDocumentTitle } from '../../shell/use-document-title.ts';
 import { extensionOf, hasEditableFormat, MAX_EDITABLE_BYTES } from './editable.ts';
 import { createEditorSession, isTouchScreen } from './editor-session.ts';
@@ -314,7 +315,9 @@ function EditorLayout({
         </p>
         {actions}
       </header>
-      <main className="flex min-h-0 flex-1 flex-col">{children}</main>
+      <main id={MAIN_ID} className="flex min-h-0 flex-1 flex-col">
+        {children}
+      </main>
       <footer className="flex flex-wrap items-center justify-between gap-x-3 border-t border-border px-2 text-sm text-muted">
         <Link to="/source" className="inline-flex min-h-6 items-center underline">
           {t('footer.source')}

@@ -5,11 +5,12 @@ import { I18nextProvider } from 'react-i18next';
 import { describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../lib/i18n.ts';
 import fr from '../locales/fr.json';
+import { LeftFailureContext } from './left-failure.tsx';
 import { usePageActions } from './page-actions.tsx';
 
 type Actions = ReturnType<typeof usePageActions>;
 
-function open() {
+function open(elsewhere: (text: string) => void = () => undefined) {
   const seen: Actions[] = [];
   function Probe() {
     const actions = usePageActions('ici');
@@ -21,7 +22,9 @@ function open() {
   const view = render(
     <I18nextProvider i18n={createI18n({ storage: localStorage, navigatorLanguages: ['fr-FR'] })}>
       <LiveRegionProvider>
-        <Probe />
+        <LeftFailureContext value={elsewhere}>
+          <Probe />
+        </LeftFailureContext>
       </LiveRegionProvider>
     </I18nextProvider>,
   );
@@ -63,6 +66,24 @@ describe('page actions: what is done once undo is no longer possible', () => {
     view.unmount();
     expect(undo).toHaveBeenCalledTimes(1);
     expect(settle).not.toHaveBeenCalled();
+  });
+
+  it('says on the next page that an undo sent before leaving has failed', async () => {
+    let refuse: (error: Error) => void = () => undefined;
+    const undo = () =>
+      new Promise<void>((_, reject) => {
+        refuse = reject;
+      });
+    const elsewhere = vi.fn();
+    const { notify, view } = open(elsewhere);
+    notify('Fait.', undo);
+    await click(fr.common.undo.action);
+    view.unmount();
+    await act(async () => {
+      refuse(new Error('coupure'));
+      await Promise.resolve();
+    });
+    expect(elsewhere).toHaveBeenCalledTimes(1);
   });
 
   it('goes at the next action, or when the page is left', () => {

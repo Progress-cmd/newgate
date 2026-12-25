@@ -517,6 +517,17 @@ describe('a preview already shown', () => {
     });
   });
 
+  it('ignores the page a file announces while the next one is taking its place', async () => {
+    await displayed();
+    act(() => {
+      post({ type: 'next' });
+      post({ type: 'page', page: 9 });
+    });
+    await waitFor(() => {
+      expect(frame()?.getAttribute('src')).toMatch(/\.2&lang=fr$/);
+    });
+  });
+
   it('starts again at the first page when the page being read is the one that fails', async () => {
     const { user } = await displayed();
     post({ type: 'page', page: 7 });
