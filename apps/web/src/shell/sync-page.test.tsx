@@ -246,6 +246,49 @@ describe('sync page', () => {
     expect(screen.getByText('Ancien téléphone')).toBeTruthy();
   });
 
+  it('shows what is left when revoking fails half way', async () => {
+    const user = userEvent.setup();
+    const api = fakeSync();
+    const all = api.revokeAllAppPasswords;
+    // Stalwart détruit tout, puis ne répond plus.
+    api.revokeAllAppPasswords = vi.fn(async () => {
+      await all?.();
+      throw new ApiError(503, '/problems/x');
+    });
+    renderApp({ path: '/sync', api });
+    await user.type(await screen.findByLabelText("Nom de l'appareil"), 'Téléphone');
+    await user.click(screen.getByRole('button', { name: 'Créer un mot de passe' }));
+    await waitFor(() => {
+      expect(secretShown()).toBe(true);
+    });
+    await user.click(screen.getByRole('button', { name: 'Tout révoquer' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Déconnecter tous vos appareils ?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Tout révoquer' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(await screen.findByText("Aucun mot de passe d'application.")).toBeTruthy();
+    expect(secretShown()).toBe(false);
+  });
+
+  it('drops the error of a first try once everything is revoked', async () => {
+    const user = userEvent.setup();
+    const api = fakeSync();
+    const all = api.revokeAllAppPasswords;
+    api.revokeAllAppPasswords = vi
+      .fn(() => all?.() ?? Promise.resolve())
+      .mockRejectedValueOnce(new ApiError(503, '/problems/x'));
+    renderApp({ path: '/sync', api });
+    for (const failed of [true, false]) {
+      await user.click(await screen.findByRole('button', { name: 'Tout révoquer' }));
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Déconnecter tous vos appareils ?',
+      });
+      await user.click(within(dialog).getByRole('button', { name: 'Tout révoquer' }));
+      if (failed) expect(await screen.findByRole('alert')).toBeTruthy();
+    }
+    expect(await screen.findByText("Aucun mot de passe d'application.")).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('is in the account menu', async () => {
     const user = userEvent.setup();
     renderApp();

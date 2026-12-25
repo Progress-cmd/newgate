@@ -666,7 +666,7 @@ export function createMailModule(deps: {
 
     async createAppPassword(raw, rawLabel, profile = 'dav') {
       const label = appPasswordLabel.parse(rawLabel);
-      const { accountName } = await ensureAccount(raw);
+      const { accountName, accountId } = await ensureAccount(raw);
       const mailSettings = profile === 'mail' ? await getMailSettings(raw) : null;
       if (profile === 'mail' && mailSettings === null) throw new MailNotAvailableError();
       const permissions = Object.fromEntries(
@@ -694,6 +694,14 @@ export function createMailModule(deps: {
           throw new AppPasswordLimitError();
         }
         throw new StalwartUnavailableError('mot de passe non créé');
+      }
+      // `admin mail-suspend` tourne dans un autre processus : suspendu entre-temps, tout est retiré.
+      try {
+        await ensureAccount(raw);
+      } catch (error) {
+        if (error instanceof AccountDisabledError)
+          await destroyAppPasswords(accountName, accountId);
+        throw error;
       }
       return {
         id: created.data.p.id,

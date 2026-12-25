@@ -350,6 +350,26 @@ describe('admin account-sync (D-119)', () => {
     expect((await sync()).out).toEqual([`${tenantId} ${dave}`]);
   });
 
+  it('leaves an open account alone, even marked as half cut by an older version', async () => {
+    const alice = await person('alice');
+    await mailAccount(alice, { status: 'active', pending: true });
+    expect(await sync()).toMatchObject({ code: 0, out: [], err: '' });
+  });
+
+  it('goes on after an account that cannot be compared, and names it', async () => {
+    const ids = [];
+    for (const name of ['anna', 'zoe', 'yann']) ids.push(await person(name));
+    await person('witness');
+    for (const name of ['anna', 'zoe', 'yann']) kcUser(name).enabled = false;
+    kcFail = 'GET /users/kc-zoe';
+    const done = await sync();
+    expect(done.code).toBe(1);
+    expect(done.err).toContain(`${String(ids[1])} : `);
+    expect(await status(String(ids[0]))).toBe('disabled');
+    expect(await status(String(ids[1]))).toBe('active');
+    expect(await status(String(ids[2]))).toBe('disabled');
+  });
+
   it('cuts nobody when Keycloak does not answer, but still names the cuts to finish', async () => {
     const alice = await person('alice');
     const dave = await person('dave');

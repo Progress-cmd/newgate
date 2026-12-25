@@ -25,7 +25,8 @@ usage() {
 # Une commande à la fois, déploiement compris (deploy.sh prend le même verrou) : une coupure et un
 # rétablissement mêlés laisseraient le compte à moitié ouvert.
 lock() {
-  exec 9<account.sh
+  # Le dossier, pas le fichier : git remplace le fichier, et le verrou avec.
+  exec 9<.
   flock "$@" 9
 }
 # Vrai si la réponse du conteneur admin ne porte que des lignes « tenant utilisateur ».

@@ -60,7 +60,7 @@ unhealthy() {
 }
 
 # Pas de coupure de compte pendant un déploiement : core est arrêté un moment (account.sh prend ce verrou).
-exec 8<account.sh
+exec 8<.
 flock -w 300 8 || fail "account.sh est en cours depuis 5 minutes ; rien n'est démarré"
 
 step "contrôle des secrets"

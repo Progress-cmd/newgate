@@ -432,7 +432,8 @@ const commands: Record<
           'select tenant_id::text as t, user_id::text as u, keycloak_sub as sub, status from identity.users',
         );
         const mail = await backup.query<{ t: string; u: string; pending: boolean }>(
-          `select tenant_id::text as t, user_id::text as u, cut_pending as pending
+          // « À finir » ne vaut que pour un compte coupé : une version d'avant la colonne la laisse en rétablissant.
+          `select tenant_id::text as t, user_id::text as u, status = 'disabled' as pending
            from mail.accounts where status = 'active' or cut_pending`,
         );
         return syncAccounts({

@@ -117,6 +117,7 @@ git add -A -- . && git commit -m "newgate : rendu raté" -- .
 Puis, dans les deux cas, prendre la ligne la plus récente dont le commit NewGate diffère de celui qu’on quitte, jamais une ligne « rendu raté » (pour annuler un simple réglage, même commit NewGate : la dernière ligne d’avant ce réglage) :
 
 ```sh
+sudo systemctl disable --now newgate-account-sync.timer   # un vieux rendu ne la connaît pas ; deploy.sh la repose
 head -1 compose.yaml   # le commit NewGate qu'on quitte
 git log --oneline -- .
 git show <commit>:./compose.yaml | head -1   # le commit NewGate de ce rendu : bien celui qu'on veut ?

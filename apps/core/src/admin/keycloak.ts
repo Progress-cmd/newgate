@@ -41,6 +41,8 @@ export function createKeycloakAdmin(opts: {
   const fetch = opts.fetch ?? ((url: string, init?: RequestInit) => globalThis.fetch(url, init));
   const base = opts.baseUrl.replace(/\/+$/, '');
   const realm = encodeURIComponent(opts.realm);
+  // account.sh garde son verrou pendant l'appel : un Keycloak muet bloquerait une coupure urgente.
+  const deadline = () => AbortSignal.timeout(15_000);
   let cached: { token: string; until: number } | null = null;
 
   async function token(): Promise<string> {
@@ -53,6 +55,7 @@ export function createKeycloakAdmin(opts: {
         client_id: opts.clientId,
         client_secret: opts.clientSecret,
       }).toString(),
+      signal: deadline(),
     });
     const body = (await response.json().catch(() => ({}))) as {
       access_token?: unknown;
@@ -75,6 +78,7 @@ export function createKeycloakAdmin(opts: {
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: deadline(),
     });
   }
 

@@ -324,6 +324,7 @@ git add -A -- . && git commit -m "newgate : rendu raté" -- .
 Puis, dans les deux cas, prendre la ligne la plus récente dont le commit NewGate diffère de celui qu’on quitte, jamais une ligne « rendu raté » (pour annuler un simple réglage, même commit NewGate : la dernière ligne d’avant ce réglage) :
 
 ```sh
+sudo systemctl disable --now newgate-account-sync.timer   # un vieux rendu ne la connaît pas ; deploy.sh la repose
 head -1 compose.yaml   # le commit NewGate qu'on quitte
 git log --oneline -- .
 git show <commit>:./compose.yaml | head -1   # le commit NewGate de ce rendu : bien celui qu'on veut ?
@@ -369,7 +370,8 @@ sudo ./account.sh enable <nom>
 - **Rétablir** : la personne recrée ses mots de passe d'application et réactive sa réponse d'absence ; ses redirections reviennent. Si un déploiement a eu lieu pendant la coupure, relancer `sudo ./deploy.sh`, sinon l'envoi reste refusé. Une suspension posée par `mail-suspend` est levée aussi.
 - Un compte coupé ne compte plus parmi les membres : si l'organisation s'est remplie entre-temps, il reste coupé et la commande le dit.
 - **Désactivé ou supprimé seulement dans Keycloak** : le rattrapage (`newgate-account-sync.timer`, posé par `deploy.sh`) le coupe partout en 15 minutes au plus. L'inverse n'est pas vrai : réactivé dans Keycloak, il reste coupé dans NewGate jusqu'à `account.sh enable`.
-- Le rattrapage finit aussi une coupure restée en route (Stalwart arrêté). S'il échoue, `systemctl --failed` le montre et `journalctl -u newgate-account-sync` dit pourquoi ; il recommence au passage suivant. Il ne coupe personne quand Keycloak ne répond pas ou ne connaît aucun des comptes.
+- **Désactiver plutôt que supprimer** : un compte supprimé de Keycloak ne se rétablit plus par `enable`, et la même personne recréée avec la même adresse est refusée par NewGate.
+- Le rattrapage finit aussi une coupure restée en route (Stalwart arrêté). S'il échoue, `systemctl --failed` le montre et `journalctl -u newgate-account-sync` dit pourquoi ; il recommence au passage suivant. Il ne coupe personne quand Keycloak ne répond pas ou ne connaît aucun des comptes. Un compte qu'il n'arrive pas à comparer est nommé, et les autres sont traités.
 - `account.sh` attend la fin d'un déploiement, 5 minutes au plus ; `deploy.sh` attend de même la fin d'une coupure.
 
 ## Envoi de mail : plafonds et suspension (D-78)

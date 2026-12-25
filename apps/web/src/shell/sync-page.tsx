@@ -223,10 +223,12 @@ function SyncContent({ user }: { user: AuthUser }) {
   };
 
   const revoke = async (password: AppPassword | 'all') => {
+    setError(null);
     try {
       if (password === 'all') {
-        await api.revokeAllAppPasswords();
+        // Même en cas d'échec : une partie a pu être révoquée, et ce secret avec.
         setCreated(null);
+        await api.revokeAllAppPasswords();
       } else {
         await api.revokeAppPassword(password.id);
       }
@@ -242,6 +244,7 @@ function SyncContent({ user }: { user: AuthUser }) {
     } catch (caught) {
       setRevoking(null);
       setError(caught);
+      await queryClient.invalidateQueries({ queryKey: syncKeys.passwords });
     }
   };
 

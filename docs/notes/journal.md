@@ -16,7 +16,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Agenda : « Télécharger (.ics) » et agendas masqués qui le restent (D-117). Dépendances mineures montées.
 - Stalwart : ses bannissements étaient sans fin faute de réglage ; ils ont maintenant une durée (D-118, acceptée par Francis), prouvée par un essai (T9, point A9 de `docs/securite/avant-ouverture.md`).
 - D-118 en service sur l'instance.
-- D-119 acceptée. PR A : `account.sh` coupe ou rétablit un compte partout, en deux moitiés pour ne donner aucun droit de plus à `core` (`docs/plans/2026-12-25-couper-un-compte.md`). PR B : rattrapage toutes les 15 minutes, et « Tout révoquer » dans « Synchronisation ».
+- D-119 acceptée. PR A : `account.sh` coupe ou rétablit un compte partout, en deux moitiés pour ne donner aucun droit de plus à `core` (`docs/plans/2026-12-25-couper-un-compte.md`). PR B : rattrapage toutes les 15 minutes, et « Tout révoquer » dans « Synchronisation ». Relecture indépendante : onze remarques, neuf corrigées. Pas de seuil au-delà duquel le rattrapage refuserait de couper des comptes absents de Keycloak : après une vraie suppression en nombre, leurs appareils resteraient ouverts. Pas de reprise des coupures ratées d'avant la migration `0005` : relancer `disable` sur ces comptes.
 - Propositions écrites pour Francis : partage de fichiers (`docs/plans/2026-12-25-partage-fichiers.md`) et six sujets courts (`docs/produit/propositions-2026-12-25.md`).
 
 **Appris**

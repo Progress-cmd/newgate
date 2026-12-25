@@ -187,7 +187,8 @@ describe('account.sh sync (D-119)', () => {
     // Verrou tenu par un autre, comme deploy.sh ; docker absent : un appel échouerait.
     const { status, stdout } = spawnSync(
       'sh',
-      ['-c', 'exec 8<account.sh; flock 8; sh ./account.sh sync 8<&-'],
+      // Le fichier remplacé entre-temps, comme par git : le verrou tient toujours.
+      ['-c', 'exec 8<.; flock 8; cp account.sh n; mv n account.sh; sh ./account.sh sync 8<&-'],
       { cwd: root, encoding: 'utf8' },
     );
     expect(status).toBe(0);

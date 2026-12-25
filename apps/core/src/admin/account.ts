@@ -173,19 +173,25 @@ export async function syncAccounts(deps: {
         if (status === 'disabled') continue;
         const listed = people.get(sub);
         if (listed !== undefined && listed.enabled !== false) continue;
-        // Relu seul : une page a pu se décaler, ou le compte revenir pendant la lecture.
-        const person = await keycloak.getUser(sub);
-        if (person !== null && person.enabled !== false) continue;
-        await identity.setUserStatus(tenantId, userId, 'disabled');
-        disabled.add(userId);
-        marked.push(userId);
+        // Chaque compte compte : l'échec de l'un n'empêche pas les suivants.
+        try {
+          // Relu seul : une page a pu se décaler, ou le compte revenir pendant la lecture.
+          const person = await keycloak.getUser(sub);
+          if (person !== null && person.enabled !== false) continue;
+          await identity.setUserStatus(tenantId, userId, 'disabled');
+          disabled.add(userId);
+          marked.push(userId);
+        } catch (error) {
+          const why = error instanceof AdminError ? error.message : 'état non écrit dans NewGate';
+          failures.push(`${userId} : non coupé (${why})`);
+        }
       }
     }
   } catch (error) {
     failures.push(
       error instanceof AdminError
         ? error.message
-        : 'comparaison avec Keycloak interrompue (Keycloak ou la base ne répond pas)',
+        : 'comparaison impossible : Keycloak ne répond pas',
     );
   }
   const toCut = openMail

@@ -298,6 +298,27 @@ describe('suspension (D-78)', () => {
     expect(await davStatus(dan, password.username, password.secret)).toBe(401);
   });
 
+  it('leaves no password created while the account was being cut (D-119)', async () => {
+    const gina = f.user();
+    await f.mail.ensureAccount(gina);
+    // `admin mail-suspend`, dans un autre processus, finit juste avant que Stalwart ne crée le mot de passe.
+    const slow = f.createMail((real) => ({
+      ...real,
+      async call(token, using, calls) {
+        const [name, args] = calls[0] as [string, { create?: unknown }];
+        if (name === 'x:AppPassword/set' && args.create !== undefined) {
+          await f.mail.suspendAccount(gina);
+        }
+        return real.call(token, using, calls);
+      },
+    }));
+    await expect(slow.createAppPassword(gina, 'Téléphone')).rejects.toBeInstanceOf(
+      AccountDisabledError,
+    );
+    await f.mail.resumeAccount(gina);
+    expect(await f.mail.listAppPasswords(gina)).toEqual([]);
+  });
+
   it('revokes every password of one person at once, and only theirs', async () => {
     const [erin, frank] = [f.user(), f.user()];
     for (const who of [erin, frank]) await f.mail.ensureAccount(who);

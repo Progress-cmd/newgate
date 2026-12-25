@@ -878,6 +878,12 @@ describe('deploy.sh and account.sh (D-119)', () => {
     expect(calls.indexOf('account install')).toBeGreaterThan(calls.indexOf(SCAN_BACKFILL));
   });
 
+  it('takes the same lock', () => {
+    const { deploy: script, account } = loadTemplates();
+    expect(script).toMatch(/^exec 8<\.$/m);
+    expect(account).toMatch(/^ {2}exec 9<\.$/m);
+  });
+
   it('installs nothing on the host when told so (rehearsal)', () => {
     expect(deploy({ NEWGATE_FIREWALL_SKIP: '1' }).calls).not.toContain('account install');
   });
