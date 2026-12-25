@@ -19,13 +19,21 @@ export interface KeycloakAdmin {
   findUserByUsername(username: string): Promise<KeycloakUser | null>;
 }
 
+/** Ce que account-disable et account-enable utilisent de Keycloak (D-119). */
+export interface KeycloakAccounts {
+  findUserByUsername(username: string): Promise<KeycloakUser | null>;
+  setUserEnabled(id: string, enabled: boolean): Promise<void>;
+  /** Ferme toutes les sessions de l'utilisateur. */
+  logoutUser(id: string): Promise<void>;
+}
+
 export function createKeycloakAdmin(opts: {
   baseUrl: string;
   realm: string;
   clientId: string;
   clientSecret: string;
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
-}): KeycloakAdmin {
+}): KeycloakAdmin & KeycloakAccounts {
   const fetch = opts.fetch ?? ((url: string, init?: RequestInit) => globalThis.fetch(url, init));
   const base = opts.baseUrl.replace(/\/+$/, '');
   const realm = encodeURIComponent(opts.realm);
@@ -100,6 +108,15 @@ export function createKeycloakAdmin(opts: {
     },
     async updateUser(user) {
       await call('PUT', `/users/${encodeURIComponent(user.id)}`, user);
+    },
+    async setUserEnabled(id, enabled) {
+      const path = `/users/${encodeURIComponent(id)}`;
+      // Représentation complète, comme pour updateUser.
+      const user = await call<KeycloakUser>('GET', path);
+      await call('PUT', path, { ...user, enabled });
+    },
+    async logoutUser(id) {
+      await call('POST', `/users/${encodeURIComponent(id)}/logout`);
     },
     async findUserByUsername(username) {
       const users = await call<KeycloakUser[]>(

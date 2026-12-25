@@ -193,6 +193,7 @@ describe('runStack', () => {
     expect(written.sort()).toEqual(
       [
         'README.md',
+        'account.sh',
         'canary.sh',
         'clamd.conf',
         'compose.yaml',

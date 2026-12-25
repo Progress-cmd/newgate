@@ -5,6 +5,7 @@ import {
   newId,
   parseTenantId,
   publishEvent,
+  type TenantDb,
   type TenantId,
 } from '@newgate/platform';
 import { asc, count, eq, gt, sql } from 'drizzle-orm';
@@ -72,6 +73,11 @@ export interface IdentityApi {
   ): Promise<User>;
   getUser(tenantId: TenantId, userId: string): Promise<User | null>;
   getUserBySub(tenantId: TenantId, keycloakSub: string): Promise<User | null>;
+  /**
+   * Désactive ou rétablit un compte ; null s'il n'est pas dans ce tenant. Rétablir reprend une place :
+   * `MemberLimitReachedError` si le tenant est plein. Sans changement, aucun événement.
+   */
+  setUserStatus(tenantId: TenantId, userId: string, status: User['status']): Promise<User | null>;
   listUsers(
     tenantId: TenantId,
     opts: { after?: string; limit: number },
@@ -136,6 +142,18 @@ export function createIdentityModule(deps: {
     });
   }
 
+  /** Sérialise les prises de place d'un même tenant : le comptage et l'écriture restent cohérents. */
+  async function lockMembers(tx: TenantDb, tenantId: TenantId): Promise<void> {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext('identity.users'), hashtext(${tenantId}))`,
+    );
+  }
+
+  async function requireFreeSeat(tx: TenantDb, maxMembers: number): Promise<void> {
+    const [active] = await tx.select({ n: count() }).from(users).where(eq(users.status, 'active'));
+    if ((active?.n ?? 0) >= maxMembers) throw new MemberLimitReachedError(maxMembers);
+  }
+
   async function createUser(
     tenantId: TenantId,
     input: { keycloakSub: string; email: string; displayName: string },
@@ -145,10 +163,7 @@ export function createIdentityModule(deps: {
     const { maxMembers } = await tenancy.getEntitlements(id);
     try {
       return await db.withTenant(id, async (tx) => {
-        // Sérialise les créations d'un même tenant : le comptage et l'insertion restent cohérents.
-        await tx.execute(
-          sql`select pg_advisory_xact_lock(hashtext('identity.users'), hashtext(${id}))`,
-        );
+        await lockMembers(tx, id);
         // Compte déjà créé (première requête concurrente) : signalé avant le comptage des membres,
         // sinon un tenant plein répondrait « limite atteinte » à son propre membre.
         const [already] = await tx
@@ -156,11 +171,7 @@ export function createIdentityModule(deps: {
           .from(users)
           .where(eq(users.keycloakSub, data.keycloakSub));
         if (already !== undefined) throw new DuplicateUserError();
-        const [active] = await tx
-          .select({ n: count() })
-          .from(users)
-          .where(eq(users.status, 'active'));
-        if ((active?.n ?? 0) >= maxMembers) throw new MemberLimitReachedError(maxMembers);
+        await requireFreeSeat(tx, maxMembers);
         const [row] = await tx
           .insert(users)
           .values({ userId: newId(), tenantId: id, ...data })
@@ -201,6 +212,25 @@ export function createIdentityModule(deps: {
         : Promise.resolve(null),
 
     getUserBySub: (tenantId, keycloakSub) => findUser(tenantId, 'keycloakSub', keycloakSub),
+
+    async setUserStatus(tenantId, userId, status) {
+      const id = parseTenantId(tenantId);
+      if (!idSchema.safeParse(userId).success) return null;
+      const { maxMembers } = await tenancy.getEntitlements(id);
+      return db.withTenant(id, async (tx) => {
+        await lockMembers(tx, id);
+        const [current] = await tx.select().from(users).where(eq(users.userId, userId));
+        if (current === undefined) return null;
+        if (current.status === status) return toUser(current);
+        if (status === 'active') await requireFreeSeat(tx, maxMembers);
+        await tx.update(users).set({ status }).where(eq(users.userId, userId));
+        await publishEvent(tx, IDENTITY_MODULE, {
+          type: status === 'active' ? 'identity.user.enabled' : 'identity.user.disabled',
+          payload: { userId: current.userId },
+        });
+        return toUser({ ...current, status });
+      });
+    },
 
     async listUsers(tenantId, opts) {
       const id = parseTenantId(tenantId);

@@ -1,6 +1,6 @@
 # Couper un compte partout, et borner ce qu'une personne peut consommer
 
-**À valider par Francis.** Aucun code avant son accord. Points A1 et A8 de [avant-ouverture.md](../securite/avant-ouverture.md), dans l'ordre de D-112. À faire avant de donner un compte à un proche.
+**Acceptée par Francis le 2026-12-25 (D-119).** Points A1 et A8 de [avant-ouverture.md](../securite/avant-ouverture.md), dans l'ordre de D-112. À faire avant de donner un compte à un proche.
 
 ## 1. Couper un compte (A1)
 
@@ -12,11 +12,11 @@
 
 ### Proposé
 
-**Une commande**, `admin account-disable --user <nom de connexion>`, et son inverse `admin account-enable` :
+**Une commande**, `sudo ./account.sh disable <nom de connexion>`, et son inverse `enable`. Le script lance `admin account-disable` dans le conteneur d'administration, puis fait couper le mail par `core` :
 
 1. compte désactivé dans Keycloak et sessions fermées ;
 2. compte marqué « désactivé » dans NewGate : Fichiers, Mail, Agenda et Office refusent dès la requête suivante ;
-3. mots de passe d'application détruits, redirections et réponse d'absence arrêtées, en moins d'une minute.
+3. mots de passe d'application détruits, redirections et réponse d'absence arrêtées, dans la foulée.
 
 Rien n'est effacé : les messages continuent d'arriver, et les fichiers restent. Au retour, la personne recrée ses mots de passe d'application.
 
@@ -62,12 +62,12 @@ Le quota de stockage se compte par organisation. Quatre voies y échappent.
 
 | PR | Contenu |
 |---|---|
-| A | `account-disable`, `account-enable`, coupure du mail par `core`, essais |
+| A (faite) | `account.sh`, `account-disable`, `account-enable`, coupure du mail par `core`, essais |
 | B | Rattrapage et sa minuterie, « Tout révoquer » au changement de mot de passe |
 | C | Volume par jour et nombre d'éléments |
 | D | Place prise par le mail (mesure et affichage), limite sur `dav` |
 
-## À dire
+## Questions posées (oui aux quatre)
 
 1. D'accord pour la commande unique, avec le conteneur d'administration qui touche à Keycloak, et jamais `core` ?
 2. Le mail continue d'**arriver** sur un compte coupé : d'accord ? (Autre choix : le refuser, et les expéditeurs reçoivent un avis.)

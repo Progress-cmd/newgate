@@ -92,6 +92,10 @@ Retour arrière :
 5. `sudo docker compose run --rm admin create-tenant --org <alias> --name "<nom>" --plan business`
 6. Moniteurs Uptime Kuma : `https://{{app}}/health/ready` (`core`, base et stockage), `https://{{app}}/` (`web`) `https://{{auth}}/realms/newgate/.well-known/openid-configuration` (Keycloak) et `https://{{dav}}/dav/cal` (Stalwart ; code 401 attendu, sans identifiants).
 
+## Couper un compte
+
+`sudo ./account.sh disable <nom de connexion>` : connexion, fichiers, mail, agenda, contacts et appareils, sans rien effacer. `enable` le rétablit. En cas d'erreur, relancer. Désactiver dans Keycloak seul ne coupe pas les appareils.
+
 ## Mise à jour
 
 Sur le poste de développement : `pnpm ops:stack <commit> --instance <instance.yaml> --out <dossier>`, copier le dossier ici, puis `sudo ./deploy.sh`. Pas de `update.sh` : il ne vérifie pas les signatures. Lancer la sauvegarde du serveur juste avant.

@@ -997,6 +997,7 @@ describe('other rendered files', () => {
     expect(Object.keys(files).sort()).toEqual(
       [
         'README.md',
+        'account.sh',
         'canary.sh',
         'clamd.conf',
         'compose.yaml',

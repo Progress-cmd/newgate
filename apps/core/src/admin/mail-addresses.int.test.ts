@@ -197,5 +197,16 @@ describe('admin mail-suspend, mail-resume (D-78)', () => {
     expect(await status()).toBe('disabled');
     expect(await run('mail-resume', tenantId)).toBe(0);
     expect(await status()).toBe('active');
+    // Pour account.sh : une personne sans compte mail n'est pas une erreur, et rien n'est créé.
+    const none = newId();
+    const ifExists = ['--tenant', tenantId, '--user', none, '--if-exists'];
+    const io = { out: () => undefined, err: (line: string) => err.push(line) };
+    expect(await runAdmin(['mail-suspend', ...ifExists], coreEnv, io), err.join('\n')).toBe(0);
+    expect(await runAdmin(['mail-resume', ...ifExists], coreEnv, io)).toBe(0);
+    const { rowCount } = await mdb.env.superuser.query(
+      'select 1 from mail.accounts where user_id = $1',
+      [none],
+    );
+    expect(rowCount).toBe(0);
   });
 });

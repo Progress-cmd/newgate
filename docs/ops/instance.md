@@ -352,10 +352,28 @@ Sans mail, on peut aussi couper les seuls aperçus sans changer de version : ret
 - Un téléphone ou un logiciel de mail réglé avec une adresse comme identifiant cesse de se connecter quand elle est retirée : y mettre une autre adresse.
 - `deploy.sh` arrête `core` le temps de lire les adresses et d'appliquer le plan : l'appli est coupée quelques instants.
 
+## Couper ou rétablir un compte (D-119)
+
+Depuis `/srv/stacks/newgate`, avec le nom de connexion de la personne :
+
+```sh
+sudo ./account.sh disable <nom>
+sudo ./account.sh enable <nom>
+```
+
+- **Couper** : connexion refusée et sessions fermées ; Fichiers, Mail, Agenda et Contacts refusés tout de suite, même avec un onglet ouvert ; l'éditeur Office ne peut plus enregistrer. Les mots de passe d'application sont détruits, les redirections et la réponse d'absence arrêtées.
+- Un logiciel de mail déjà connecté est refusé à sa commande suivante, ou au prochain message reçu ; une connexion qui attend sans rien recevoir se ferme en 30 minutes au plus (fait 20). Le cas d'un envoi SMTP déjà ouvert n'est pas mesuré.
+- Rien n'est effacé, et le mail continue d'arriver. Un message déjà en file part.
+- **Une erreur** : le message dit ce qui reste ouvert ; relancer la même commande, sans danger.
+- **Keycloak en panne** : la commande ne peut pas reconnaître la personne et ne coupe rien. Couper au moins ses appareils avec `mail-suspend` (section suivante), puis relancer quand Keycloak répond.
+- **Rétablir** : la personne recrée ses mots de passe d'application et réactive sa réponse d'absence ; ses redirections reviennent. Si un déploiement a eu lieu pendant la coupure, relancer `sudo ./deploy.sh`, sinon l'envoi reste refusé. Une suspension posée par `mail-suspend` est levée aussi.
+- Un compte coupé ne compte plus parmi les membres : si l'organisation s'est remplie entre-temps, il reste coupé et la commande le dit.
+- Désactiver un compte **seulement dans Keycloak** ne suffit pas : ses appareils gardent mail, agenda et contacts.
+
 ## Envoi de mail : plafonds et suspension (D-78)
 
 - Plafonds par utilisateur, tirés des droits d'usage du tenant : `mailSendPerDay` (destinataires par jour) et `mailMaxMessageMb`. `deploy.sh` les pose avec les adresses. Un changement d'offre ou de dérogation vaut donc **au déploiement suivant** ; d'ici là, un compte ouvert depuis le dernier déploiement a les plafonds les plus bas.
-- Couper un compte tout de suite (envoi abusif, mot de passe volé), depuis `/srv/stacks/newgate` : `sudo docker compose exec core node apps/core/src/main.ts admin mail-suspend --tenant <uuid> --user <uuid>`. Les journaux de Stalwart nomment le compte `<uuid de l'utilisateur>@<domaine technique>` ; `admin create-tenant`, relancé avec les mêmes options, affiche l'identifiant du tenant.
+- Couper le mail seul, en laissant Fichiers ouvert (envoi abusif, mot de passe d'application volé), depuis `/srv/stacks/newgate` : `sudo docker compose exec core node apps/core/src/main.ts admin mail-suspend --tenant <uuid> --user <uuid>`. Les journaux de Stalwart nomment le compte `<uuid de l'utilisateur>@<domaine technique>` ; `admin create-tenant`, relancé avec les mêmes options, affiche l'identifiant du tenant.
 - L'utilisateur perd mail, agenda et contacts (web et clients), et tous ses mots de passe d'application ; il reçoit toujours. Les messages déjà en file partent.
 - La réponse d'absence du compte s'arrête aussi. `mail-resume` ne la remet pas, contrairement aux redirections : la personne la réactive, son texte est gardé.
 - Les réponses d'absence ne comptent pas dans `mailSendPerDay`. Au-delà de 100 par heure vers un même domaine, pour tout le serveur, les suivantes attendent dans la file de Stalwart. Cette limite vaut aussi pour les avis de non-remise redirigés.

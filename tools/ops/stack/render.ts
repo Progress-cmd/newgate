@@ -98,6 +98,8 @@ export interface Templates {
   mailCert: string;
   walArchive: string;
   walBackup: string;
+  /** Coupure et rétablissement d'un compte (D-119). */
+  account: string;
   /** Antivirus (D-88) : réglages de clamd et de freshclam, sonde, part de l'hôte, pare-feu de scan-out. */
   clamdConf: string;
   freshclamConf: string;
@@ -121,6 +123,7 @@ export function loadTemplates(): Templates {
     mailCert: read('infra', 'stack', 'mail-cert.mjs'),
     walArchive: read('infra', 'stack', 'wal-archive.sh'),
     walBackup: read('infra', 'stack', 'wal-backup.sh'),
+    account: read('infra', 'stack', 'account.sh'),
     clamdConf: read('infra', 'services', 'clamav', 'clamd.conf'),
     freshclamConf: read('infra', 'services', 'clamav', 'freshclam.conf'),
     canary: read('infra', 'services', 'clamav', 'canary.sh'),
@@ -831,6 +834,7 @@ export type StackFile =
   | 'README.md'
   | 'deploy.sh'
   | 'secrets.sh'
+  | 'account.sh'
   | 'realm-newgate.json'
   | 'stalwart-config.json'
   | 'stalwart-plan.ndjson'
@@ -880,6 +884,7 @@ export function renderStack(
         instance.trustedProxies.map((cidr) => cidr.replace(/\/32$/, '')).join(' '),
       ),
     'secrets.sh': renderSecretsScript(instance),
+    'account.sh': templates.account,
     'realm-newgate.json': renderRealm(instance, templates),
     'stalwart-config.json': stalwartConfig(),
     'stalwart-plan.ndjson': stalwartPlan(instance),

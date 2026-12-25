@@ -2113,6 +2113,56 @@ async function rehearse(ctx: Context): Promise<void> {
   // En dernier : elle écrit des contenus que la sauvegarde n'a pas.
   await checkDocument(ctx, document);
   await rehearseIncident(ctx, document);
+  await rehearseAccountCut(ctx, appPassword);
+}
+
+/** Coupure et rétablissement d'un compte (D-119), avec les vrais Keycloak et Stalwart. */
+async function rehearseAccountCut(ctx: Context, device: AppPassword): Promise<void> {
+  step('couper et rétablir un compte : account.sh (D-119)');
+  const account = (action: string, name: string) =>
+    run('sh', [join(ctx.stack, 'account.sh'), action, name]);
+  const expectStatus = (what: string, actual: number, expected: number) => {
+    if (actual !== expected) {
+      throw new RehearsalError(`${what} : ${String(actual)}, attendu ${String(expected)}`);
+    }
+  };
+  const me = async (token: string) =>
+    (
+      await https(REHEARSAL_HOSTS.app, 'GET', '/api/v1/me', {
+        headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+      })
+    ).status;
+
+  // Bob, par l'appli : son jeton encore valide ne sert plus, et Keycloak n'en donne pas d'autre.
+  const token = await getToken('bob', ctx.userPassword);
+  expectStatus('API avant la coupure', await me(token), 200);
+  account('disable', 'bob');
+  expectStatus('API après la coupure, jeton encore valide', await me(token), 403);
+  const refusal = await getToken('bob', ctx.userPassword).then(
+    () => 'jeton donné',
+    (error: unknown) => (error instanceof Error ? error.message : ''),
+  );
+  // 400 et non 401 (mot de passe faux) ni 5xx : c'est bien le compte désactivé que Keycloak refuse.
+  if (!/ 400 .*Account disabled/.test(refusal)) {
+    throw new RehearsalError(`connexion du compte coupé : ${refusal}`);
+  }
+  expectStatus(
+    'API d’Alice pendant la coupure',
+    await me(await getToken('alice', ctx.userPassword)),
+    200,
+  );
+  account('enable', 'bob');
+  expectStatus('API après le retour', await me(await getToken('bob', ctx.userPassword)), 200);
+
+  // Carol, par son téléphone : son mot de passe d'application est détruit, et le reste au retour.
+  expectStatus('DAV avant la coupure', await davStatus(device), 207);
+  account('disable', DAV_USER);
+  expectStatus('DAV après la coupure', await davStatus(device), 401);
+  account('enable', DAV_USER);
+  expectStatus('DAV après le retour, ancien mot de passe', await davStatus(device), 401);
+  ctx.summary.push(
+    '- compte coupé par account.sh : API refusée avec un jeton encore valide, connexion refusée, appareil refusé ; rétabli ensuite',
+  );
 }
 
 /**
