@@ -1,7 +1,7 @@
 // Pose ou retire le mot de passe d'un PDF ou d'un document Office (D-115). Le contenu n'est pas fiable : un PDF va à
 // `qpdf`, dans un processus à part ; un document Office, à une bibliothèque qui ne rend jamais la main, dans un fil.
 import { Worker } from 'node:worker_threads';
-import type { ProtectableKind } from '../domain/protection.ts';
+import { MAX_LOCKED_BYTES, type ProtectableKind } from '../domain/protection.ts';
 import { runPdfCipher } from './pdf-cipher.ts';
 
 export type CipherFailure =
@@ -53,7 +53,13 @@ export async function runCipher(
   const signal = AbortSignal.any([late.signal, ...(opts.signal ? [opts.signal] : [])]);
   try {
     signal.throwIfAborted();
-    return await (order.kind === 'pdf' ? runPdfCipher(order, signal) : runOffice(order, signal));
+    const { action } = order;
+    const result = await (order.kind === 'pdf' ? runPdfCipher : runOffice)(order, signal);
+    // Au-delà, NewGate ne pourrait plus en retirer le mot de passe.
+    if (action === 'protect' && result.length > MAX_LOCKED_BYTES) {
+      throw new DocumentCipherError('too-complex');
+    }
+    return result;
   } finally {
     clearTimeout(timer);
   }

@@ -19,7 +19,7 @@ import {
   checkNonRoot,
   checkOfficeSite,
   checkOfficeTemplates,
-  checkQpdf,
+  checkPdfPassword,
   checkRefusedStart,
   checkRuntimeConfig,
   checkStalwartVersion,
@@ -27,6 +27,7 @@ import {
   checkViewerResponse,
   checkNoRequestLog,
   checkWebHeaders,
+  PDF_ROUND_TRIP,
 } from './checks.ts';
 import { type ImageSpec, localTag, parseStalwartVersion, selectImages } from './images.ts';
 
@@ -92,10 +93,11 @@ function nodeAppChecks(image: ImageSpec): CheckResult[] {
     ...(image.name === 'core'
       ? [
           checkOfficeTemplates(listNonEmptyFiles(image, `${image.root}/modules/drive/src/office`)),
-          checkQpdf(
+          checkPdfPassword(
             docker([
-              ...['run', '--rm', '--network', 'none', '--entrypoint', '/bin/sh'],
-              ...[localTag(image.name), '-c', 'ulimit -v 262144 && qpdf --version'],
+              ...['run', '--rm', '--network', 'none', '--read-only', '--tmpfs', '/tmp'],
+              ...['--cap-drop', 'ALL', '--memory', '512m', '--entrypoint', 'node'],
+              ...[localTag(image.name), '--input-type=module', '-e', PDF_ROUND_TRIP],
             ]),
           ),
         ]

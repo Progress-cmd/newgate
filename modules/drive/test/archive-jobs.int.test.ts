@@ -2,6 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { newId, type TenantId } from '@newgate/platform';
+import { PDFDocument } from '@cantoo/pdf-lib';
 import officeCrypto from 'officecrypto-tool';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -767,6 +768,31 @@ describe('a password inside the document itself (D-115)', () => {
     expect(await finished(two.t, two.actor, second.jobId, drive)).toMatchObject({ state: 'done' });
     expect(await finished(three.t, three.actor, zip.jobId, drive)).toMatchObject({ state: 'done' });
     expect((await usage(one.t)).reservedBytes).toBe(0);
+  });
+
+  it('protects a PDF too, and gives it back', async () => {
+    const { t, actor, root } = await f.tenant();
+    const document = await PDFDocument.create();
+    document.addPage();
+    const node = await uploadClean(
+      f,
+      t,
+      actor,
+      root,
+      'a.pdf',
+      Buffer.from(await document.save({ useObjectStreams: false })),
+    );
+    const first = await f.drive.startProtection(t, actor, node.nodeId, {
+      password: PASSWORD,
+      name: 'b.pdf',
+    });
+    const locked = (await finished(t, actor, first.jobId)).resultId ?? '';
+    expect((await read(t, actor, locked)).includes('/Encrypt')).toBe(true);
+    await setVerdict(f, t, await blobIdOf(f, t, locked), { status: 'clean' });
+    const input = { password: PASSWORD, name: 'c.pdf' };
+    const second = await f.drive.startUnprotection(t, actor, locked, input);
+    const plain = (await finished(t, actor, second.jobId)).resultId ?? '';
+    expect((await read(t, actor, plain)).includes('/Encrypt')).toBe(false);
   });
 
   it('gives the space back when the document is not what its name says', async () => {

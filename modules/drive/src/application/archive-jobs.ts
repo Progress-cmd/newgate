@@ -21,6 +21,7 @@ import { InvalidNameError, normalizeName, withCopySuffix } from '../domain/names
 import { extensionOf } from '../domain/office.ts';
 import {
   MAX_DOCUMENT_PASSWORD_BYTES,
+  MAX_LOCKED_BYTES,
   MAX_PROTECTABLE_BYTES,
   protectableKind,
 } from '../domain/protection.ts';
@@ -206,8 +207,6 @@ const unprotectionSchema = z
     name: z.string(),
   })
   .strict();
-
-const UNPROTECT_MARGIN = 2 ** 20;
 
 class JobTimeoutError extends Error {}
 
@@ -736,8 +735,7 @@ export function createArchiveJobs(
     const source = await usable(tx, id, actor, nodeId, scanUse(action));
     const kind = protectableKind(source.node.name);
     if (kind === null) throw new NotProtectableError();
-    // Chiffré, un fichier grossit un peu : la marge laisse NewGate rouvrir ses propres copies.
-    const max = MAX_PROTECTABLE_BYTES + (action === 'unprotect' ? UNPROTECT_MARGIN : 0);
+    const max = action === 'protect' ? MAX_PROTECTABLE_BYTES : MAX_LOCKED_BYTES;
     if (source.sizeBytes > max) throw new FileTooLargeError(max);
     return { ...source, kind };
   }

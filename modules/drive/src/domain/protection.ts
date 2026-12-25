@@ -6,6 +6,8 @@ export type ProtectableKind = 'pdf' | 'office';
 
 /** Traité en mémoire : `core` n'en a que 512 Mio (mesures dans le plan de D-115). */
 export const MAX_PROTECTABLE_BYTES = 25 * 2 ** 20;
+/** Chiffré, un fichier grossit un peu : NewGate doit rouvrir ses propres copies. */
+export const MAX_LOCKED_BYTES = MAX_PROTECTABLE_BYTES + 2 ** 20;
 /** Un PDF ne retient que 127 octets d'un mot de passe : le reste serait ignoré sans le dire. */
 export const MAX_DOCUMENT_PASSWORD_BYTES = 127;
 

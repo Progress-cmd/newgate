@@ -63,10 +63,36 @@ export function checkOfficeTemplates(paths: readonly string[]): CheckResult {
   return result('modèles de documents vierges', missing);
 }
 
-/** `qpdf` (mot de passe d'un PDF, D-115) démarre dans l'image, sous la limite de mémoire que core lui pose. */
-export function checkQpdf(run: { status: number | null; output: string }): CheckResult {
-  const works = run.status === 0 && run.output.startsWith('qpdf version ');
-  return result('qpdf', works ? [] : [`ne démarre pas : ${run.output.slice(0, 300)}`]);
+/**
+ * Lancé dans l'image `core` : un PDF reçoit un mot de passe (D-115), puis le perd. Couvre `qpdf`, le shell et les
+ * limites qu'ils posent, qui ne sont pas ceux des tests.
+ */
+export const PDF_ROUND_TRIP = `
+const { runCipher } = await import('/app/modules/drive/src/infra/document-cipher.ts');
+const objects = ['<</Type/Catalog/Pages 2 0 R/Lang(fr-FR)>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+  '<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/Resources<<>>>>'];
+let text = '%PDF-1.7\\n';
+const rows = objects.map((object, i) => {
+  const at = String(text.length).padStart(10, '0');
+  text += (i + 1) + ' 0 obj\\n' + object + '\\nendobj\\n';
+  return at + ' 00000 n \\n';
+});
+text += 'xref\\n0 4\\n0000000000 65535 f \\n' + rows.join('') +
+  'trailer\\n<</Size 4/Root 1 0 R>>\\nstartxref\\n' + text.length + '\\n%%EOF\\n';
+const change = async (action, bytes) => Buffer.from(await runCipher(
+  { action, kind: 'pdf', bytes: Uint8Array.from(bytes), password: 'une phrase été longue' }));
+const locked = await change('protect', Buffer.from(text));
+const plain = await change('unprotect', locked);
+console.log('clair avec mot de passe :', locked.includes('fr-FR'), '; sans :', plain.includes('fr-FR'));
+`;
+const ROUND_TRIP_DONE = 'clair avec mot de passe : false ; sans : true';
+
+export function checkPdfPassword(run: { status: number | null; output: string }): CheckResult {
+  const works = run.status === 0 && run.output.trim() === ROUND_TRIP_DONE;
+  return result(
+    'mot de passe d’un PDF',
+    works ? [] : [run.output.slice(0, 300) || 'aucune sortie'],
+  );
 }
 
 /**

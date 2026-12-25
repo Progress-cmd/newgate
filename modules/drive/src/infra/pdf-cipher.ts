@@ -20,12 +20,16 @@ const LIMITED = [
   `ulimit -v ${String(MAX_MEMORY_KB)}`,
   `ulimit -t ${String(MAX_CPU_SECONDS)}`,
   `ulimit -f ${String(MAX_FILE_BLOCKS)}`,
+  // `qpdf` partage la mémoire du conteneur : s'il en manque, c'est lui que le noyau arrête, pas core.
+  '{ echo 1000 > /proc/self/oom_score_adj || true; } 2>/dev/null',
   'exec qpdf @-',
 ].join(' && ');
 const MAX_OUTPUT = 4096;
 
-/** Codes de `qpdf` : réussi, et réussi en réparant. */
+/** Codes de `qpdf` : réussi, et réussi avec des avertissements, le plus souvent bénins. */
 const DONE = new Set([0, 3]);
+/** Table des objets reconstituée : des pages ont pu disparaître, et rien ne dit lesquelles. */
+const DAMAGED = /file is damaged|reconstruct/;
 /** Codes de `--requires-password`. */
 const REQUIRES_PASSWORD = 0;
 const OPENS_WITHOUT = 3;
@@ -54,7 +58,10 @@ function qpdf(args: readonly string[], signal: AbortSignal): Promise<Result> {
       if (out.length < MAX_OUTPUT) out += chunk.toString();
     });
     child.stderr.on('data', (chunk: Buffer) => {
-      if (err.length < MAX_OUTPUT) err += chunk.toString();
+      err += chunk.toString();
+      // Le début dit que le fichier est abîmé ; la fin, pourquoi `qpdf` s'est arrêté.
+      if (err.length > 2 * MAX_OUTPUT)
+        err = `${err.slice(0, MAX_OUTPUT)}\n${err.slice(-MAX_OUTPUT)}`;
     });
     child.on('error', reject);
     child.on('close', (code) => {
@@ -117,7 +124,7 @@ export async function runPdfCipher(
     await writeFile(source, document, { mode: 0o600 });
     if (action === 'protect') {
       const secret = password.normalize('NFC');
-      const { code } = await qpdf(
+      const { code, err } = await qpdf(
         [
           '--stream-data=preserve',
           '--encrypt',
@@ -130,7 +137,7 @@ export async function runPdfCipher(
         ],
         signal,
       );
-      if (!DONE.has(code)) throw new DocumentCipherError('broken-document');
+      if (!DONE.has(code) || DAMAGED.test(err)) throw new DocumentCipherError('broken-document');
       return await checked(await pages(source), await pages(target, secret), REQUIRES_PASSWORD);
     }
     for (const secret of spellings(password)) {
@@ -138,6 +145,7 @@ export async function runPdfCipher(
         ['--stream-data=preserve', `--password=${secret}`, '--decrypt', source, target],
         signal,
       );
+      if (DAMAGED.test(err)) throw new DocumentCipherError('broken-document');
       if (DONE.has(code)) {
         // 2 : pas chiffré.
         return await checked(await pages(source, secret), await pages(target), 2);

@@ -9,7 +9,7 @@ import {
   checkNonRoot,
   checkOfficeSite,
   checkOfficeTemplates,
-  checkQpdf,
+  checkPdfPassword,
   checkRefusedStart,
   checkRuntimeConfig,
   checkNoEnterpriseCode,
@@ -84,11 +84,13 @@ describe('checkForbiddenPaths', () => {
   });
 });
 
-describe('checkQpdf', () => {
-  it('wants a qpdf that starts', () => {
-    expect(checkQpdf({ status: 0, output: 'qpdf version 12.4.2\n' }).ok).toBe(true);
-    expect(checkQpdf({ status: 127, output: 'qpdf: not found' }).ok).toBe(false);
-    expect(checkQpdf({ status: 0, output: '' }).ok).toBe(false);
+describe('checkPdfPassword', () => {
+  it('wants the text hidden, then back', () => {
+    const run = (output: string, status = 0) => checkPdfPassword({ status, output }).ok;
+    expect(run('clair avec mot de passe : false ; sans : true\n')).toBe(true);
+    expect(run('clair avec mot de passe : true ; sans : true\n')).toBe(false);
+    expect(run('clair avec mot de passe : false ; sans : true\n', 1)).toBe(false);
+    expect(run('')).toBe(false);
   });
 });
 

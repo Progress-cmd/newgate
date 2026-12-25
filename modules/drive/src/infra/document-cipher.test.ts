@@ -7,7 +7,7 @@ import { degrees, PDFDocument } from '@cantoo/pdf-lib';
 import officeCrypto from 'officecrypto-tool';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { describe, expect, it } from 'vitest';
-import type { ProtectableKind } from '../domain/protection.ts';
+import { MAX_PROTECTABLE_BYTES, type ProtectableKind } from '../domain/protection.ts';
 import { TEMPORARY_PREFIX } from './pdf-cipher.ts';
 import { type CipherOrder, DocumentCipherError, runCipher } from './document-cipher.ts';
 
@@ -188,6 +188,49 @@ describe('a PDF made elsewhere', () => {
     });
     expect(locked.length).toBeLessThan(2 * bomb.length);
     expect(peak - before).toBeLessThan(60 * 2 ** 20);
+  });
+
+  it('is refused when damaged: its copy would miss pages without saying so', async () => {
+    const whole = Buffer.from(await pdf(6));
+    await expect(run('protect', 'pdf', whole.subarray(0, whole.length / 2))).rejects.toMatchObject(
+      refusal('broken-document'),
+    );
+  });
+
+  it('tells a wrong password from a damaged file, whatever qpdf has to say before', async () => {
+    const kids = Array.from({ length: 200 }, (_, i) => `${String(i + 3)} 0 R`).join(' ');
+    // Une page sans `/Resources` : un avertissement chacune, rien de perdu.
+    const plain = rawPdf([
+      '<</Type/Catalog/Pages 2 0 R>>',
+      `<</Type/Pages/Kids[${kids}]/Count 200>>`,
+      ...Array.from({ length: 200 }, () => '<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]>>'),
+    ]);
+    const locked = await run('protect', 'pdf', plain);
+    await expect(run('unprotect', 'pdf', locked, 'faux')).rejects.toMatchObject(
+      refusal('wrong-password'),
+    );
+    expect((await readPdf(await run('unprotect', 'pdf', locked))).text).toHaveLength(200);
+  });
+
+  it('never makes a copy too large to be opened here again', async () => {
+    const objects = Array.from({ length: 30_000 }, (_, i) => {
+      const notes = '/A(a)/B(b)/C(c)/D(d)/E(e)/F(f)';
+      return i === 0
+        ? `<</K[${Array.from({ length: 29_999 }, (__, n) => `${String(n + 5)} 0 R`).join(' ')}]>>`
+        : `<<${notes}>>`;
+    });
+    const filler = MAX_PROTECTABLE_BYTES - 3_200_000;
+    const plain = rawPdf([
+      '<</Type/Catalog/Pages 2 0 R/Notes 4 0 R/Big 30004 0 R>>',
+      PAGES,
+      page(),
+      ...objects,
+      stream('', randomBytes(filler).toString('latin1')),
+    ]);
+    expect(plain.length).toBeLessThan(MAX_PROTECTABLE_BYTES);
+    // La taille seule : afficher 26 Mio après un échec tuerait le test.
+    const size = run('protect', 'pdf', plain).then((copy) => copy.length);
+    await expect(size).rejects.toMatchObject(refusal('too-complex'));
   });
 
   it('cannot slip options in through its password', async () => {
