@@ -37,10 +37,24 @@ export interface DriveActor {
 
 export interface DriveDeps {
   db: ModuleDatabase;
-  authz: Pick<AuthzApi, 'check' | 'checkAny' | 'writeRelations'>;
+  authz: Pick<
+    AuthzApi,
+    | 'check'
+    | 'checkAny'
+    | 'writeRelations'
+    | 'setPermission'
+    | 'listGrants'
+    | 'permissionsOn'
+    | 'forgetObjects'
+    | 'listObjects'
+  >;
   tenancy: Pick<TenancyApi, 'getEntitlements'>;
-  /** Statut du compte (identity) : revérifié au retrait d'un ticket. */
-  identity: { isActive(tenantId: TenantId, userId: string): Promise<boolean> };
+  identity: {
+    /** Statut du compte : revérifié au retrait d'un ticket. */
+    isActive(tenantId: TenantId, userId: string): Promise<boolean>;
+    /** Groupe de ce tenant : on ne partage qu'avec un groupe qui existe. */
+    hasGroup(tenantId: TenantId, groupId: string): Promise<boolean>;
+  };
   storage: BlobStorage;
   /** Plafond de déploiement d'un fichier, en octets (NEWGATE_DRIVE_MAX_UPLOAD_BYTES, D-47). */
   maxUploadBytes: number;
@@ -56,8 +70,10 @@ const actorSchema = z.object({ userId: z.uuid() }).strict();
 const isUniqueViolation = (error: unknown): boolean =>
   error instanceof DatabaseQueryError && error.sqlState === '23505';
 
-const objects = (c: readonly NodeRow[]) =>
-  c.map((n) => ({ type: 'drive_node', id: n.nodeId }) as const);
+export const DRIVE_NODE = 'drive_node';
+
+export const objects = (c: readonly Pick<NodeRow, 'nodeId'>[]) =>
+  c.map((n) => ({ type: DRIVE_NODE, id: n.nodeId }) as const);
 
 const SECRET =
   /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.[A-Za-z0-9_-]{43}$/;
@@ -119,6 +135,21 @@ export const head = (c: readonly NodeRow[]): NodeRow => {
   if (n === undefined) throw new NotFoundError();
   return n;
 };
+
+/** Ce qu'une personne peut faire d'un élément, tel que l'interface le montre. */
+export type DriveAccessLevel = 'owner' | 'editor' | 'viewer';
+
+const LEVELS = ['viewer', 'editor', 'owner'] as const;
+
+/** Le plus fort des deux ; `commenter`, que le drive ne partage pas, ne vaut que la lecture. */
+export function strongest(
+  a: Permission | null | undefined,
+  b: Permission | null | undefined,
+): DriveAccessLevel | null {
+  const rank = (p: Permission | null | undefined) =>
+    p == null ? -1 : LEVELS.indexOf(p === 'commenter' ? 'viewer' : p);
+  return LEVELS[Math.max(rank(a), rank(b))] ?? null;
+}
 
 /** Ce que l'offre du tenant permet. */
 export interface Limits {
@@ -228,6 +259,50 @@ export function createDriveAccess(deps: DriveDeps) {
     return c;
   }
 
+  /**
+   * Ce que l'acteur peut faire du premier nœud de cette chaîne, et jusqu'où il la voit : `top` est le rang du plus haut
+   * ancêtre qui lui est ouvert. Au-dessus, rien ne doit lui être nommé ni désigné.
+   */
+  async function reach(tenantId: TenantId, actor: DriveActor, c: readonly NodeRow[]) {
+    const held = await authz.permissionsOn(tenantId, {
+      subject: { type: 'user', id: actor.userId },
+      objects: objects(c),
+    });
+    let access: DriveAccessLevel | null = null;
+    let top = -1;
+    /** Rang du plus haut ancêtre où il peut écrire, -1 s'il n'y en a pas. */
+    let editorTop = -1;
+    for (const [i, { nodeId }] of c.entries()) {
+      const permission = held.get(nodeId);
+      if (permission === undefined) continue;
+      top = i;
+      access = strongest(access, permission);
+      if (permission === 'owner' || permission === 'editor') editorTop = i;
+    }
+    if (access === null) throw new NotFoundError();
+    return { access, top, editorTop };
+  }
+
+  /**
+   * Comme `authorize`, pour renommer, déplacer, supprimer ou restaurer : il faut pouvoir écrire dans le dossier qui
+   * contient l'élément. Ce qui a été partagé lui-même garde donc son nom et sa place, et un nom pris à côté de lui ne
+   * se devine pas (D-122).
+   */
+  async function authorizeIn(
+    tx: TenantDb,
+    tenantId: TenantId,
+    actor: DriveActor,
+    nodeId: string,
+    opts: { trashed?: boolean } = {},
+  ): Promise<NodeRow[]> {
+    const c = await authorize(tx, tenantId, actor, nodeId, 'editor', opts);
+    const above = c.slice(1);
+    if (above.length === 0 || !(await may(tenantId, actor, 'editor', above))) {
+      throw new NotFoundError();
+    }
+    return c;
+  }
+
   /** Transaction de mutation : verrou des arbres concernés, puis fn (D-44). */
   async function mutate<R>(
     tenantId: TenantId,
@@ -254,5 +329,5 @@ export function createDriveAccess(deps: DriveDeps) {
     }
   }
 
-  return { limits, claimSpace, countNodes, abandon, may, authorize, mutate };
+  return { limits, claimSpace, countNodes, abandon, may, authorize, authorizeIn, reach, mutate };
 }

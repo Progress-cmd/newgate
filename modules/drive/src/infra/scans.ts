@@ -24,10 +24,12 @@ export async function scanStateOf(
     signature: string | null;
     released: boolean;
     origin: ScanState['origin'];
+    readThrough: boolean;
     depositor: string | null;
   }>(sql`
     select scan_status as status, scan_reason as reason, scan_signature as signature,
-           released_at is not null as released, origin, created_by::text as depositor
+           released_at is not null as released, origin, read_through as "readThrough",
+           created_by::text as depositor
       from drive.blobs where blob_id = ${blobId}::uuid`);
   const row = result.rows[0];
   if (row === undefined) return null;
@@ -38,6 +40,7 @@ export async function scanStateOf(
       signature: row.signature,
       released: row.released,
       origin: row.origin,
+      readThrough: row.readThrough,
     },
     depositorId: row.depositor,
   };
@@ -63,6 +66,7 @@ export interface PreviewFacts {
 
 type FactsRow = ScanSummary & {
   origin: ScanState['origin'];
+  readThrough: boolean;
   mediaType: string | null;
   pixels: string | null;
   sizeBytes: string;
@@ -71,7 +75,7 @@ type FactsRow = ScanSummary & {
 
 /** Colonnes d'un contenu `b` lues pour l'aperçu. */
 const FACTS = sql`b.scan_status as status, b.scan_reason as reason, b.scan_signature as signature,
-  b.released_at is not null as released, b.origin, b.media_type as "mediaType",
+  b.released_at is not null as released, b.origin, b.read_through as "readThrough", b.media_type as "mediaType",
   b.media_pixels::text as pixels, b.size_bytes::text as "sizeBytes",
   coalesce(b.locked, false) as locked`;
 

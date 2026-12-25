@@ -8,7 +8,7 @@ import {
   type TenantDb,
   type TenantId,
 } from '@newgate/platform';
-import { asc, count, eq, gt, sql } from 'drizzle-orm';
+import { asc, count, eq, gt, inArray, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { groups, users } from '../schema.ts';
 
@@ -29,6 +29,15 @@ export interface Group {
   tenantId: string;
   name: string;
   createdAt: string;
+}
+
+/** Un membre ou un groupe, tel que les autres membres le voient. */
+export interface DirectoryEntry {
+  type: 'user' | 'group';
+  id: string;
+  name: string;
+  /** Nul pour un groupe. */
+  email: string | null;
 }
 
 /** Le tenant a atteint le nombre de membres autorisé par ses droits d'usage (entitlements.maxMembers). */
@@ -82,6 +91,16 @@ export interface IdentityApi {
     tenantId: TenantId,
     opts: { after?: string; limit: number },
   ): Promise<{ items: User[]; next: string | null }>;
+  /** Ces comptes, désactivés compris ; les identifiants inconnus sont ignorés. */
+  getUsers(tenantId: TenantId, userIds: readonly string[]): Promise<User[]>;
+  /**
+   * Membres actifs et groupes dont le nom ou l'adresse contient chaque mot de `q`, sans casse ni accents, par nom.
+   * Sans mot : les premiers.
+   */
+  searchDirectory(
+    tenantId: TenantId,
+    opts: { q: string; limit: number },
+  ): Promise<DirectoryEntry[]>;
   createGroup(tenantId: TenantId, input: { name: string }): Promise<Group>;
   listGroups(tenantId: TenantId): Promise<Group[]>;
 }
@@ -101,6 +120,27 @@ const createUserSchema = z
 const listSchema = z
   .object({ after: z.uuid().optional(), limit: z.number().int().min(1).max(100) })
   .strict();
+const MAX_DIRECTORY_WORDS = 8;
+const directorySchema = z
+  .object({
+    // Un surrogate isolé et U+0000 feraient échouer Postgres.
+    q: z
+      .string()
+      .max(100)
+      .regex(/^[^\p{Cs}\0]*$/u),
+    limit: z.number().int().min(1).max(50),
+  })
+  .strict();
+const idsSchema = z.array(z.uuid()).max(1000);
+
+const fold = (text: string): string =>
+  text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+const folded = (column: SQL): SQL =>
+  sql`lower(regexp_replace(normalize(${column}, NFD), '[\u0300-\u036f]', '', 'g'))`;
+
 const groupSchema = z.object({ name: z.string().trim().min(1).max(200) }).strict();
 const idSchema = z.uuid();
 
@@ -246,6 +286,50 @@ export function createIdentityModule(deps: {
       const items = rows.slice(0, limit).map(toUser);
       const last = items.at(-1);
       return { items, next: rows.length > limit && last !== undefined ? last.userId : null };
+    },
+
+    async getUsers(tenantId, userIds) {
+      const id = parseTenantId(tenantId);
+      const ids = idsSchema.parse(userIds);
+      if (ids.length === 0) return [];
+      const rows = await db.withTenant(id, (tx) =>
+        tx.select().from(users).where(inArray(users.userId, ids)),
+      );
+      return rows.map(toUser);
+    },
+
+    async searchDirectory(tenantId, opts) {
+      const id = parseTenantId(tenantId);
+      const { q, limit } = directorySchema.parse(opts);
+      const words = fold(q)
+        .split(/\s+/)
+        .filter((w) => w !== '')
+        .slice(0, MAX_DIRECTORY_WORDS);
+      const found = (text: SQL): SQL =>
+        words.length === 0
+          ? sql`true`
+          : sql.join(
+              words.map((w) => sql`strpos(${text}, ${w}) > 0`),
+              sql` and `,
+            );
+      const result = await db.withTenant(id, (tx) =>
+        tx.execute<DirectoryEntry & Record<string, unknown>>(sql`
+          select type, id, name, email from (
+            select 'user' as type, user_id as id, display_name as name, email,
+                   ${folded(sql`display_name`)} as key
+              from identity.users
+             where status = 'active' and ${found(folded(sql`display_name || ' ' || email`))}
+            union all
+            select 'group', group_id, name, null, ${folded(sql`name`)}
+              from identity.groups where ${found(folded(sql`name`))}
+          ) entries order by key, id limit ${limit}`),
+      );
+      return result.rows.map(({ type, id: entry, name, email }) => ({
+        type,
+        id: entry,
+        name,
+        email,
+      }));
     },
 
     async createGroup(tenantId, input) {

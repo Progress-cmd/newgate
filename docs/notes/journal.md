@@ -4,6 +4,21 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-25 — Session 37 : partage entre membres, API et droits
+
+**Fait**
+- PR B du partage (D-122), sans écran : partager un fichier ou un dossier avec un membre ou un groupe, changer ou retirer l'accès, « Partagés avec moi », recherche d'un membre. Menaces et preuves : `docs/securite/drive.md`, « Partage entre membres ».
+- Un élément rendu par l'API dit ce que la personne peut en faire (`access`), à qui il est (`owner`) et qui l'a supprimé (`trashedBy`).
+
+**Appris**
+- « Modification » laissait deux portes : renommer l'élément partagé lui-même révèle les noms voisins, et une ancienne version peut contenir ce qui a été retiré avant de partager. Les deux sont fermées (D-123, à confirmer).
+- La relecture indépendante n'a trouvé aucun accès pour un membre sans droit, mais trois restes après un retrait : un lien déjà donné rendait l'ancienne version, le verrou de l'éditeur bloquait le propriétaire 30 minutes, une compression en cours gardait son archive. Un droit se relit aussi à la fin de chaque travail, pas seulement au début.
+
+**Reste**
+- D-123 à confirmer par Francis, puis la maquette de l'écran avant la PR C.
+- Une action « Copier » manque (note dans le plan, PR C).
+- À vérifier : `realm-prod.json` ne fixe pas `otpPolicyLookAheadWindow`. Si Keycloak retient alors 0, un téléphone décalé de quelques secondes voit ses codes refusés. La répétition de restauration a échoué une fois sur un code à cheval sur deux périodes ; le script d'essai le supporte désormais.
+
 ## 2026-12-25 — Session 36 : seconde lecture des ZIP et O6
 
 **Fait**

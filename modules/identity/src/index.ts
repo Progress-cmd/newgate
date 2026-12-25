@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 export {
   createIdentityModule,
+  type DirectoryEntry,
   DuplicateGroupError,
   DuplicateUserError,
   type Group,

@@ -26,8 +26,9 @@ export function previewKind(blob: {
   pixels: number | null;
   sizeBytes: number;
 }): PreviewKind | PreviewRefusal {
-  // La règle d'accès unique (D-90). Un aperçu ne dépend pas du déposant : seul un contenu sain en a un.
-  const access = scanAccess(blob.scan, 'preview', false);
+  // La règle d'accès unique (D-90) : seul un contenu sain a un aperçu. Pour un autre que le déposant, l'appelant vérifie
+  // en plus qu'il a été relu (D-122).
+  const access = scanAccess(blob.scan, 'preview', true);
   if (!access.ok) return access.refusal;
   const { mediaType, pixels, sizeBytes } = blob;
   if (mediaType === 'application/pdf') {

@@ -106,17 +106,10 @@ export function createArchiveReader(
   { db, identity }: Pick<DriveDeps, 'db' | 'identity'>,
   { authorize }: Pick<ReturnType<typeof createDriveAccess>, 'authorize'>,
 ) {
-  /** Ce que contiendra l'archive, si l'acteur peut lire chacun des éléments choisis. */
-  async function plan(tx: TenantDb, id: TenantId, actor: DriveActor, nodeIds: readonly string[]) {
-    const wanted = [...new Set(nodeIds)];
-    if (!wanted.every((n) => uuid.safeParse(n).success)) throw new NotFoundError();
-    await boundView(tx);
-    const found = new Map((await archives.nodesByIds(tx, wanted)).map((n) => [n.nodeId, n]));
-    // Droit et corbeille se lisent sur le dossier d'origine : ils valent pour tout ce qu'il contient, et une
-    // sélection en vient presque toujours d'un seul.
+  /** Ces éléments, vivants, par dossier d'origine. */
+  function byParent(nodes: readonly (NodeRow | undefined)[]): Map<string, NodeRow[]> {
     const inside = new Map<string, NodeRow[]>();
-    for (const nodeId of wanted) {
-      const node = found.get(nodeId);
+    for (const node of nodes) {
       if (node === undefined || node.parentId === null || node.trashedAt !== null) {
         throw new NotFoundError();
       }
@@ -125,10 +118,54 @@ export function createArchiveReader(
       else siblings.push(node);
     }
     if (inside.size > MAX_PARENTS) throw new ArchiveTooLargeError();
+    return inside;
+  }
+
+  /**
+   * La chaîne de chacun de ces dossiers ; nulle si l'acteur ne le voit pas : ce qu'il a choisi lui est alors partagé
+   * lui-même, et le droit se lit sur chaque élément. `NotFoundError` si l'un d'eux ne lui est pas ouvert.
+   */
+  async function readableParents(
+    tx: TenantDb,
+    id: TenantId,
+    actor: DriveActor,
+    inside: ReadonlyMap<string, readonly NodeRow[]>,
+  ): Promise<Map<string, NodeRow[] | null>> {
+    const chains = new Map<string, NodeRow[] | null>();
+    let asked = 0;
+    for (const [parentId, nodes] of inside) {
+      const chain = await authorize(tx, id, actor, parentId, 'viewer').catch((error: unknown) => {
+        if (error instanceof NotFoundError) return null;
+        throw error;
+      });
+      if (chain === null) {
+        asked += nodes.length;
+        if (asked > MAX_PARENTS) throw new ArchiveTooLargeError();
+        for (const { nodeId } of nodes) await authorize(tx, id, actor, nodeId, 'viewer');
+      }
+      chains.set(parentId, chain);
+    }
+    return chains;
+  }
+
+  /** Ce que contiendra l'archive, si l'acteur peut lire chacun des éléments choisis. */
+  async function plan(tx: TenantDb, id: TenantId, actor: DriveActor, nodeIds: readonly string[]) {
+    const wanted = [...new Set(nodeIds)];
+    if (!wanted.every((n) => uuid.safeParse(n).success)) throw new NotFoundError();
+    await boundView(tx);
+    const found = new Map((await archives.nodesByIds(tx, wanted)).map((n) => [n.nodeId, n]));
+    // Droit et corbeille se lisent sur le dossier d'origine : ils valent pour tout ce qu'il contient, et une
+    // sélection en vient presque toujours d'un seul.
+    const inside = byParent(wanted.map((nodeId) => found.get(nodeId)));
     const nested = new Set<string>();
     let from: string | null = null;
-    for (const [parentId, nodes] of inside) {
-      const chain = await authorize(tx, id, actor, parentId, 'viewer');
+    let hiddenParent = false;
+    for (const [parentId, chain] of await readableParents(tx, id, actor, inside)) {
+      const nodes = inside.get(parentId) ?? [];
+      if (chain === null) {
+        hiddenParent = true;
+        continue;
+      }
       if (chain.some((n) => found.has(n.nodeId))) for (const n of nodes) nested.add(n.nodeId);
       if (inside.size === 1 && chain[0]?.kind === 'folder') from = chain[0].name;
     }
@@ -147,9 +184,20 @@ export function createArchiveReader(
       })),
     );
     const names = selected.map((n) => found.get(n)?.name ?? '');
-    // Le dossier d'où tout vient, s'il n'y en a qu'un.
-    const parentId = inside.size === 1 ? ([...inside.keys()][0] ?? null) : null;
+    // Le dossier d'où tout vient, s'il n'y en a qu'un et que l'acteur le voit.
+    const parentId = inside.size === 1 && !hiddenParent ? ([...inside.keys()][0] ?? null) : null;
     return { selected, entries, name: archiveName(names, from), parentId };
+  }
+
+  /** `NotFoundError` si l'acteur ne peut plus lire l'un de ces éléments. Les siens ne se retirent pas. */
+  async function stillReadable(
+    tx: TenantDb,
+    id: TenantId,
+    actor: DriveActor,
+    nodeIds: readonly string[],
+  ): Promise<void> {
+    const nodes = await archives.nodesByIds(tx, nodeIds);
+    await readableParents(tx, id, actor, byParent(nodes.filter((n) => n.ownerId !== actor.userId)));
   }
 
   /** Le contenu courant de ce fichier s'il peut être servi maintenant, sinon pourquoi. */
@@ -180,7 +228,7 @@ export function createArchiveReader(
     }
   }
 
-  return { plan, current };
+  return { plan, stillReadable, current };
 }
 
 export function createArchives(

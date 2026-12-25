@@ -145,7 +145,14 @@ describe('contenus créés : statut, origine, déposant, événement', () => {
     });
     const state = await f.mdb.open('drive').withTenant(t, (tx) => scanStateOf(tx, blobId));
     expect(state).toEqual({
-      scan: { status: 'pending', reason: null, signature: null, released: false, origin: 'upload' },
+      scan: {
+        status: 'pending',
+        reason: null,
+        signature: null,
+        released: false,
+        origin: 'upload',
+        readThrough: false,
+      },
       depositorId: null,
     });
   });

@@ -1,5 +1,5 @@
 // Connexion par navigateur scriptée : second facteur (TOTP, RFC 6238), à l'enrôlement puis ensuite.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { browserLogin, formNamed, totp } from './browser-login.ts';
 
 describe('totp', () => {
@@ -66,6 +66,34 @@ describe('browserLogin', () => {
     ).resolves.toBe('jeton');
     const after = totp(Buffer.from('12345678901234567890'));
     expect([before, after]).toContain(posted.at(-1)?.get('otp'));
+  });
+
+  describe('a code refused because its 30 seconds ended while it was checked', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('is followed by the next one, never by the same, within a login of the usual length', async () => {
+      vi.useFakeTimers({ now: 29_900 });
+      const secret = '12345678901234567890';
+      const setup = form(
+        'kc-totp-settings-form',
+        `<input type="hidden" name="totpSecret" value="${secret}">`,
+      );
+      const posted: URLSearchParams[] = [];
+      // Identifiant, mot de passe, puis des pages intermédiaires, comme Keycloak.
+      const pages = [
+        ...Array.from({ length: 5 }, () => form('kc-form-login')),
+        setup,
+        setup,
+        setup,
+      ];
+      const done = login(realm(pages, posted), {});
+      await vi.advanceTimersByTimeAsync(60_000);
+      await expect(done).resolves.toBe('jeton');
+      const codes = posted.map((p) => p.get('totp')).filter((c) => c !== null);
+      expect(codes).toEqual([29_900, 30_000, 60_000].map((at) => totp(Buffer.from(secret), at)));
+    });
   });
 
   it('says so when a code is asked and no secret is known', async () => {

@@ -11,6 +11,8 @@ export interface ScanState {
   signature: string | null;
   released: boolean;
   origin: BlobOrigin;
+  /** Relu jusqu'au bout par NewGate (D-122) : faux pour un contenu sain d'avant cette lecture. */
+  readThrough: boolean;
 }
 
 /**
@@ -39,7 +41,8 @@ export const isOwnEncryption = (scan: Pick<ScanState, 'status' | 'reason' | 'ori
  * `actorIsDepositor` : l'acteur est le déposant du contenu (`blobs.created_by`, à défaut le propriétaire du
  * fichier pour un contenu d'avant la 1.3).
  *
- * - `clean` : tout est permis.
+ * - `clean` : tout est permis au déposant ; aux autres aussi, une fois relu par NewGate (D-122). D'ici là, c'est une
+ *   analyse en attente.
  * - `pending` : téléchargement par le déposant ; édition seulement d'un contenu écrit par l'éditeur ou tiré d'un
  *   modèle ; ni aperçu ni partage.
  * - `unscannable` : `too_large`, téléchargement par le déposant ; les autres raisons, rien tant que le déposant ne
@@ -62,7 +65,9 @@ export function scanAccess(
   const carried = use === 'download' || use === 'archive';
   switch (scan.status) {
     case 'clean':
-      return { ok: true };
+      return scan.readThrough || (actorIsDepositor && use !== 'share')
+        ? { ok: true }
+        : { ok: false, refusal: 'scan-pending' };
     case 'pending':
       if (carried) return granted(actorIsDepositor);
       if (use === 'edit') return granted(scan.origin === 'editor' || scan.origin === 'template');

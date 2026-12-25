@@ -272,7 +272,7 @@ export function createArchiveJobs(
 ): ArchiveJobsApi {
   const { db, identity, storage } = deps;
   const { limits, claimSpace, countNodes, authorize, mutate } = access;
-  const { plan, current } = createArchiveReader(deps, access);
+  const { plan, stillReadable, current } = createArchiveReader(deps, access);
 
   const jobs: Running[] = [];
   const active = new Set<Promise<void>>();
@@ -681,6 +681,7 @@ export function createArchiveJobs(
       await requireActive(id, actor);
       await mutate(id, [job.parentId], async (tx) => {
         const { parent } = await target(tx, id, actor, job.parentId);
+        await stillReadable(tx, id, actor, selected);
         const content = { blobId, sizeBytes: stored.bytes, sha256: stored.sha256.toString('hex') };
         await commit(
           tx,

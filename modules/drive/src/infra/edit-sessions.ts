@@ -162,6 +162,27 @@ export async function subtreeInUse(tx: TenantDb, nodeId: string): Promise<boolea
   return result.rows.length > 0;
 }
 
+/** Les fichiers verrouillés parmi ce nœud et ses descendants : on remonte depuis les verrous, comme `subtreeInUse`. */
+export async function locksUnder(tx: TenantDb, nodeId: string): Promise<string[]> {
+  const result = await tx.execute<{ id: string }>(sql`
+    with recursive up(locked, id, lvl) as (
+      select node_id, node_id, 1 from drive.edit_locks where expires_at > clock_timestamp()
+      union all
+      select up.locked, n.parent_id, up.lvl + 1 from up join drive.nodes n on n.node_id = up.id
+       where n.parent_id is not null and up.lvl <= ${MAX_DEPTH}
+    )
+    select distinct locked as id from up where id = ${nodeId}::uuid`);
+  return result.rows.map((r) => r.id);
+}
+
+/** Qui a ce fichier ouvert en modification, d'après les jetons encore valables. */
+export async function writersOf(tx: TenantDb, nodeId: string): Promise<string[]> {
+  const result = await tx.execute<{ id: string }>(sql`
+    select distinct user_id as id from drive.edit_tokens
+     where node_id = ${nodeId}::uuid and can_write and expires_at > clock_timestamp()`);
+  return result.rows.map((r) => r.id);
+}
+
 /**
  * Supprime tous les jetons et verrous du tenant. Le verrou de table attend les écritures en cours
  * (holdToken) et bloque les suivantes : aucune session ne repose de verrou pendant la révocation.

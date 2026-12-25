@@ -51,7 +51,10 @@ function makeDrive(maxUploadBytes: number): DriveApi {
     tenancy: {
       getEntitlements: (t) => Promise.resolve(entitlements.get(t) ?? PLANS.free),
     },
-    identity: { isActive: () => Promise.resolve(true) },
+    identity: {
+      isActive: () => Promise.resolve(true),
+      hasGroup: () => Promise.resolve(false),
+    },
     storage,
     maxUploadBytes,
   });
@@ -507,7 +510,7 @@ describe('drive uploads', () => {
       await mdb.open('drive').withTenant(t, async (tx) => {
         const purged = await purgeTrash(tx, root);
         await uploads.forget(tx, purged.usedBytes);
-        await uploads.removeNodes(tx, purged.deleted);
+        await uploads.removeNodes(tx, purged.nodeIds.length);
         created = drive.createFolder(t, bob, bobRoot, 'b').finally(() => {
           settled = true;
         });

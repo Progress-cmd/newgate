@@ -7,7 +7,12 @@ import {
   type Tenant,
 } from '@newgate/module-tenancy';
 import type { FastifyRequest } from 'fastify';
-import { type AnyFastifyInstance, ProblemError, requireAuth } from '@newgate/platform/http';
+import {
+  type AnyFastifyInstance,
+  ProblemError,
+  requireAuth,
+  userRateLimit,
+} from '@newgate/platform/http';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z, ZodError } from 'zod';
 import {
@@ -23,6 +28,11 @@ const meResponse = z.object({
   tenant: z.object({ id: z.uuid(), name: z.string(), kind: z.enum(TENANT_KINDS) }),
   entitlements: entitlementsSchema,
 });
+
+/** Membres et groupes proposés pour une même recherche. */
+const DIRECTORY_PAGE = 20;
+/** Recherches de membres par utilisateur et par minute : une par frappe, au plus. */
+const DIRECTORY_PER_MINUTE = 120;
 
 const DISPLAY_NAME_MAX = 200;
 
@@ -118,6 +128,48 @@ export function registerIdentityRoutes(
         tenant: { id: tenant.tenantId, name: tenant.name, kind: tenant.kind },
         entitlements,
       };
+    },
+  );
+
+  app.withTypeProvider<ZodTypeProvider>().get(
+    '/members',
+    {
+      preHandler: userRateLimit(app, { name: 'members', perMinute: DIRECTORY_PER_MINUTE }),
+      schema: {
+        tags: ['identity'],
+        operationId: 'searchMembers',
+        summary: 'Membres et groupes de son espace, par nom ou adresse, sans soi-même',
+        querystring: z
+          .object({
+            q: z
+              .string()
+              .max(100)
+              .regex(/^[^\p{Cs}\0]*$/u)
+              .default(''),
+          })
+          .strict(),
+        response: {
+          200: z.object({
+            items: z.array(
+              z.object({
+                type: z.enum(['user', 'group']),
+                id: z.uuid(),
+                name: z.string(),
+                email: z.string().nullable(),
+              }),
+            ),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const { tenantId } = requireAuth(request);
+      const { user } = await resolveAccount(request, { identity, tenancy });
+      const found = await identity.searchDirectory(tenantId, {
+        q: request.query.q,
+        limit: DIRECTORY_PAGE + 1,
+      });
+      return { items: found.filter((m) => m.id !== user.userId).slice(0, DIRECTORY_PAGE) };
     },
   );
 }

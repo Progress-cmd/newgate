@@ -183,6 +183,41 @@ export const favorites = async (
           where f.user_id = ${userId}::uuid) nodes`,
   );
 
+/**
+ * Ceux de ces éléments qui ne sont pas à l'utilisateur, vivants comme tous leurs ancêtres, et dont aucun ancêtre n'est
+ * lui-même dans la liste : ce qu'on lui a partagé, sans ce qu'un dossier partagé contient déjà.
+ */
+export const shared = async (
+  tx: TenantDb,
+  userId: string,
+  nodeIds: readonly string[],
+  page: PageOf,
+): Promise<NodeRow[]> => {
+  if (nodeIds.length === 0) return [];
+  const ids = sql`${`{${nodeIds.join(',')}}`}::uuid[]`;
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    with recursive up(id, above, lvl) as (
+      select node_id, parent_id, 1 from drive.nodes where node_id = any(${ids})
+      union all
+      select up.id, n.parent_id, up.lvl + 1
+        from up join drive.nodes n on n.node_id = up.above
+       where up.lvl <= ${MAX_DEPTH}
+    )
+    select distinct up.id from up join drive.nodes n on n.node_id = up.above
+     where n.trashed_at is not null or up.above = any(${ids})`);
+  const hidden = new Set(rows.map((r) => r.id));
+  const tops = nodeIds.filter((id) => !hidden.has(id));
+  return sorted(
+    tx,
+    sql`node_id = any(${`{${tops.join(',')}}`}::uuid[]) and owner_id <> ${userId}::uuid
+      and kind <> 'root'`,
+    BY_NAME,
+    page.after,
+    page.limit,
+    page.type,
+  );
+};
+
 /** Derniers fichiers modifiés. */
 export const recent = async (tx: TenantDb, rootId: string, limit: number): Promise<NodeRow[]> =>
   many(
