@@ -74,7 +74,9 @@ jobs:
       # `infected`, `clean` ou `unscannable`. Il lit `clamd` et le rôle `ngw_drive` de la pile de dev
       # (variables de tools/devstack/dev-env.ts). Prêt quand il journalise son démarrage.
       - run: pnpm dev:worker:up
+      # Figée une heure le 2026-12-25 : mieux vaut échouer et relancer.
       - run: pnpm e2e:install
+        timeout-minutes: 30
       - run: pnpm e2e
         env:
           E2E_PART: ${{ matrix.part }}

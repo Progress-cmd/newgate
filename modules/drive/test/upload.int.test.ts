@@ -10,7 +10,9 @@ import { type Entitlements, PLANS } from '@newgate/module-tenancy';
 import { newId, parseTenantId, type TenantId } from '@newgate/platform';
 import { startModuleTestDatabase, type ModuleTestDatabase } from '@newgate/platform/testing';
 import { startS3, type TestS3 } from '@newgate/testing';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { purgeTrash } from '../src/infra/repository.ts';
+import * as uploads from '../src/infra/uploads.ts';
 import {
   blobKey,
   type BlobStorage,
@@ -18,12 +20,14 @@ import {
   createS3BlobStorage,
   DRIVE_MIGRATIONS_DIR,
   type DriveActor,
+  DailyVolumeError,
   type DriveApi,
   DepthLimitError,
   FileTooLargeError,
   NameTakenError,
   NotFoundError,
   QuotaExceededError,
+  TooManyNodesError,
   TooManyUploadsError,
   UploadNotPendingError,
   UploadSizeMismatchError,
@@ -93,12 +97,19 @@ afterEach(async () => {
       `select coalesce(u.used_bytes, 0)::bigint::text as used,
               coalesce(u.reserved_bytes, 0)::bigint::text as reserved,
               (select coalesce(sum(size_bytes), 0) from drive.blobs where tenant_id = $1)::text as blobs,
-              (select coalesce(sum(size_bytes), 0) from drive.uploads where tenant_id = $1)::text as uploads
+              (select coalesce(sum(size_bytes), 0) from drive.uploads where tenant_id = $1)::text as uploads,
+              u.node_count::int as counted,
+              (select count(*)::int from drive.nodes where tenant_id = $1 and kind <> 'root') as nodes
          from (select $1::uuid as tenant_id) t
          left join drive.usage u using (tenant_id)`,
       [t],
     );
-    const r = rows[0] as { used: string; reserved: string; blobs: string; uploads: string };
+    const r = rows[0] as { used: string; reserved: string; blobs: string; uploads: string } & {
+      counted: number | null;
+      nodes: number;
+    };
+    // Nul : pas encore compté (tenant d'avant la colonne, ou sans élément).
+    expect(r.counted ?? r.nodes).toBe(r.nodes);
     expect(r.used).toBe(r.blobs);
     expect(r.reserved).toBe(r.uploads);
   }
@@ -376,6 +387,154 @@ describe('drive uploads', () => {
     await expect(
       drive.startUpload(t, actor, { parentId: root, name: 'x.TXT', sizeBytes: 3 }),
     ).rejects.toThrow(NameTakenError);
+  });
+
+  describe('what one person sends in 24 hours (D-119)', () => {
+    const start = (t: TenantId, actor: DriveActor, parentId: string, sizeBytes: number) =>
+      drive.startUpload(t, actor, { parentId, name: newId(), sizeBytes });
+    const kib = (n: number) => ({ uploadGbPerDay: (n * 1024) / 2 ** 30 });
+
+    it('counts what is erased, what is under way, and nothing that was given up', async () => {
+      const { t, actor, root } = await tenant(kib(10));
+      const node = await upload(drive, t, actor, root, 'a.bin', randomBytes(6 * 1024));
+      await drive.trash(t, actor, node.nodeId);
+      await drive.emptyTrash(t, actor);
+      expect((await drive.getUsage(t)).usedBytes).toBe(0);
+      const { uploadId } = await start(t, actor, root, 4 * 1024);
+      await expect(start(t, actor, root, 1)).rejects.toThrow(DailyVolumeError);
+      await drive.cancelUpload(t, actor, uploadId);
+      await start(t, actor, root, 4 * 1024);
+    });
+
+    it('is per person, and forgets after 24 hours', async () => {
+      const { t, actor, root } = await tenant(kib(10));
+      await upload(drive, t, actor, root, 'a.bin', randomBytes(10 * 1024));
+      await expect(start(t, actor, root, 1)).rejects.toThrow(DailyVolumeError);
+      const bob = { userId: newId() };
+      const bobRoot = (await drive.getRoot(t, bob)).nodeId;
+      await upload(drive, t, bob, bobRoot, 'b.bin', randomBytes(10 * 1024));
+      const rows = async () =>
+        (
+          await mdb.env.superuser.query<{ n: number }>(
+            'select count(*)::int as n from drive.sent_volumes where tenant_id = $1 and user_id = $2',
+            [t, actor.userId],
+          )
+        ).rows[0]?.n;
+      await mdb.env.superuser.query(
+        `update drive.sent_volumes set hour = hour - interval '25 hours'
+          where tenant_id = $1 and user_id = $2`,
+        [t, actor.userId],
+      );
+      await upload(drive, t, actor, root, 'c.bin', randomBytes(10 * 1024));
+      // L'ancien volume est effacé, pas seulement ignoré.
+      expect(await rows()).toBe(1);
+      await expect(start(t, actor, root, 1)).rejects.toThrow(DailyVolumeError);
+    });
+
+    it('lets no simultaneous upload go past the limit', async () => {
+      const { t, actor, root } = await tenant(kib(10));
+      const tries = await Promise.allSettled(
+        Array.from({ length: 12 }, () => start(t, actor, root, 2 * 1024)),
+      );
+      expect(tries.filter((r) => r.status === 'fulfilled')).toHaveLength(5);
+    });
+  });
+
+  describe('how many items an organization holds (D-119)', () => {
+    it('refuses one more folder, tree or file, the trash included', async () => {
+      const { t, actor, root } = await tenant({ maxNodes: 3 });
+      const a = await drive.createFolder(t, actor, root, 'a');
+      await drive.ensureFolders(t, actor, root, ['b/c']);
+      const refused = [
+        () => drive.createFolder(t, actor, root, 'd'),
+        () => drive.ensureFolders(t, actor, root, ['b/c/d']),
+        () => drive.startUpload(t, actor, { parentId: root, name: 'x', sizeBytes: 0 }),
+      ];
+      for (const act of refused) await expect(act()).rejects.toThrow(TooManyNodesError);
+      // Rien de neuf : des dossiers déjà là ne comptent pas.
+      await drive.ensureFolders(t, actor, root, ['b/c']);
+      await drive.trash(t, actor, a.nodeId);
+      for (const act of refused) await expect(act()).rejects.toThrow(TooManyNodesError);
+      await drive.emptyTrash(t, actor);
+      await drive.createFolder(t, actor, root, 'd');
+      await expect(drive.createFolder(t, actor, root, 'e')).rejects.toThrow(TooManyNodesError);
+    });
+
+    it('refuses the file whose place was taken while it was sent, and gives its space back', async () => {
+      const { t, actor, root } = await tenant({ maxNodes: 1 });
+      const { uploadId } = await drive.startUpload(t, actor, {
+        parentId: root,
+        name: 'a.bin',
+        sizeBytes: 3,
+      });
+      await drive.createFolder(t, actor, root, 'd');
+      await expect(
+        drive.receiveUpload(t, actor, uploadId, streamOf(randomBytes(3))),
+      ).rejects.toThrow(TooManyNodesError);
+      expect(await objectsOf(t)).toEqual([]);
+    });
+
+    it('counts what was there before the count existed', async () => {
+      const { t, actor, root } = await tenant({ maxNodes: 3 });
+      for (const name of ['a', 'b']) await drive.createFolder(t, actor, root, name);
+      await mdb.env.superuser.query(
+        'update drive.usage set node_count = null where tenant_id = $1',
+        [t],
+      );
+      const made = await Promise.allSettled(
+        ['c', 'd', 'e'].map((name) => drive.createFolder(t, actor, root, name)),
+      );
+      expect(made.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    });
+
+    it.each([
+      ['folders only', 0],
+      ['a file too', 3],
+    ])('counts right while the trash of someone else is emptied: %s', async (_, size) => {
+      const { t, actor, root } = await tenant({ maxNodes: 100 });
+      const bob = { userId: newId() };
+      const bobRoot = (await drive.getRoot(t, bob)).nodeId;
+      const box = await drive.createFolder(t, actor, root, 'a');
+      if (size > 0) await upload(drive, t, actor, box.nodeId, 'f', randomBytes(size));
+      await drive.trash(t, actor, box.nodeId);
+      await mdb.env.superuser.query(
+        'update drive.usage set node_count = null where tenant_id = $1',
+        [t],
+      );
+      let created: Promise<unknown> = Promise.resolve();
+      let settled = false;
+      // Comme emptyTrash, tenue ouverte pendant la première création comptée du tenant.
+      await mdb.open('drive').withTenant(t, async (tx) => {
+        const purged = await purgeTrash(tx, root);
+        await uploads.forget(tx, purged.usedBytes);
+        await uploads.removeNodes(tx, purged.deleted);
+        created = drive.createFolder(t, bob, bobRoot, 'b').finally(() => {
+          settled = true;
+        });
+        await vi.waitFor(async () => {
+          const { rows } = await mdb.env.superuser.query(
+            "select 1 from pg_stat_activity where wait_event_type = 'Lock' and query like '%drive.usage%'",
+          );
+          expect(settled || rows.length > 0).toBe(true);
+        });
+      });
+      await created;
+      // Le compteur est comparé aux lignes après chaque test.
+    });
+
+    it('stays uncounted when the trash is emptied before anything is created', async () => {
+      const { t, actor, root } = await tenant({ maxNodes: 2 });
+      const a = await drive.createFolder(t, actor, root, 'a');
+      await drive.createFolder(t, actor, root, 'b');
+      await mdb.env.superuser.query(
+        'update drive.usage set node_count = null where tenant_id = $1',
+        [t],
+      );
+      await drive.trash(t, actor, a.nodeId);
+      await drive.emptyTrash(t, actor);
+      await drive.createFolder(t, actor, root, 'c');
+      await expect(drive.createFolder(t, actor, root, 'd')).rejects.toThrow(TooManyNodesError);
+    });
   });
 
   it('caps the open sessions of a user', async () => {

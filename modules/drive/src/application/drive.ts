@@ -17,7 +17,6 @@ import {
   NotFoundError,
   NotReleasableError,
   PreviewUnavailableError,
-  QuotaExceededError,
   ScanBlockedError,
   TooManyUploadsError,
   UploadNotPendingError,
@@ -503,7 +502,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
   const { db, authz, identity, storage, contentUrl } = deps;
   const previews = contentUrl !== undefined;
   const access = createDriveAccess(deps);
-  const { limits, abandon, may, authorize, mutate } = access;
+  const { limits, claimSpace, countNodes, abandon, may, authorize, mutate } = access;
 
   /** Contenu d'une version de ce fichier, sinon 404. */
   async function versionOf(tx: TenantDb, node: NodeRow, versionId: string) {
@@ -719,12 +718,14 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       const id = parseTenantId(tenantId);
       const a = parseActor(actor);
       const { name, key } = normalizeName(rawName);
+      const bounds = await limits(id);
       return mutate(id, [parentId], async (tx) => {
         const c = await authorize(tx, id, a, parentId, 'editor');
         const parent = head(c);
         if (parent.kind === 'file') throw new NotFoundError();
         if (c.length + 1 > MAX_DEPTH) throw new DepthLimitError();
         await freeChild(tx, parent.nodeId, key);
+        await countNodes(tx, id, 1, bounds);
         return toNode(
           await repo.insertFolder(tx, id, { nodeId: newId(), parent, name, nameKey: key }),
         );
@@ -736,24 +737,32 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       const a = parseActor(actor);
       const paths = pathsSchema.parse(rawPaths);
       const parsed = paths.map((p) => ({ path: p, segments: p.split('/').map(normalizeName) }));
+      const bounds = await limits(id);
       return mutate(id, [parentId], async (tx) => {
         const c = await authorize(tx, id, a, parentId, 'editor');
         const base = head(c);
         if (base.kind === 'file') throw new NotFoundError();
-        const known = new Map<string, NodeRow>();
+        const known = new Map<string, { nodeId: string; kind: NodeRow['kind'] }>();
+        const missing = new Map<string, Parameters<typeof repo.insertNodes>[4][number]>();
         const result: Record<string, string> = {};
         for (const { path, segments } of parsed) {
           if (c.length + segments.length > MAX_DEPTH) throw new DepthLimitError();
-          let parent = base;
+          let parent: { nodeId: string; kind: NodeRow['kind'] } = base;
           for (const { name, key } of segments) {
             const slot = `${parent.nodeId}/${key}`;
-            let child = known.get(slot) ?? (await repo.liveChild(tx, parent.nodeId, key));
+            // Un dossier qui n'existe pas encore n'a pas d'enfant à chercher.
+            let child =
+              known.get(slot) ??
+              (missing.has(parent.nodeId) ? null : await repo.liveChild(tx, parent.nodeId, key));
             if (child === null) {
-              child = await repo.insertFolder(tx, id, {
-                nodeId: newId(),
-                parent,
+              child = { nodeId: newId(), kind: 'folder' };
+              missing.set(child.nodeId, {
+                nodeId: child.nodeId,
+                parentId: parent.nodeId,
                 name,
                 nameKey: key,
+                blobId: null,
+                sizeBytes: 0,
               });
             } else if (child.kind !== 'folder') {
               throw new NameTakenError();
@@ -762,6 +771,10 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
             parent = child;
           }
           result[path] = parent.nodeId;
+        }
+        if (missing.size > 0) {
+          await countNodes(tx, id, missing.size, bounds);
+          await repo.insertNodes(tx, id, base, a.userId, [...missing.values()]);
         }
         return result;
       });
@@ -869,6 +882,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         const sessions = purged.sessions;
         if (sessions.reservedBytes > 0) await uploads.release(tx, sessions.reservedBytes);
         await uploads.forget(tx, purged.usedBytes);
+        await uploads.removeNodes(tx, purged.deleted);
         await discardLater(tx, [...purged.blobIds, ...sessions.blobIds]);
         return { deleted: purged.deleted };
       });
@@ -879,8 +893,8 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       const a = parseActor(actor);
       const { parentId, name: rawName, sizeBytes } = startSchema.parse(input);
       const { name, key } = normalizeName(rawName);
-      const { limit, maxFile } = await limits(id);
-      if (sizeBytes > maxFile) throw new FileTooLargeError(maxFile);
+      const bounds = await limits(id);
+      if (sizeBytes > bounds.maxFile) throw new FileTooLargeError(bounds.maxFile);
       return mutate(id, [parentId], async (tx) => {
         const c = await authorize(tx, id, a, parentId, 'editor');
         const parent = head(c);
@@ -892,8 +906,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         if ((await uploads.openSessions(tx, a.userId)) >= MAX_OPEN_UPLOADS) {
           throw new TooManyUploadsError();
         }
-        await uploads.ensureUsage(tx, id);
-        if (!(await uploads.reserve(tx, sizeBytes, limit))) throw new QuotaExceededError();
+        await claimSpace(tx, id, a.userId, { bytes: sizeBytes, nodes: 1 }, bounds);
         const row = await uploads.insertUpload(tx, id, {
           uploadId: newId(),
           userId: a.userId,
@@ -928,6 +941,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       }
       // 3. Finaliser : contenu, fichier et quota dans une même transaction.
       try {
+        const bounds = await limits(id);
         return await mutate(id, [session.parentId], async (tx) => {
           const row = await uploads.deleteUpload(tx, uploadId);
           if (row === null) throw new NotFoundError();
@@ -941,6 +955,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
             createdBy: a.userId,
           });
           await uploads.release(tx, session.sizeBytes, true);
+          await countNodes(tx, id, 1, bounds);
           const node = await repo.insertFile(tx, id, {
             nodeId: newId(),
             parent,
