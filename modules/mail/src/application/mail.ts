@@ -281,6 +281,16 @@ const SECURITY_USING = [CAPABILITIES.core, CAPABILITIES.stalwart];
 
 type MethodResponse = [string, Record<string, unknown>, string];
 
+/** Une écriture de ce lot a été refusée faute de place. */
+const refusedForSpace = (responses: readonly unknown[]): boolean =>
+  (responses as Partial<MethodResponse>[]).some(([, args]) =>
+    [args?.notCreated, args?.notUpdated].some((refusals) =>
+      Object.values((refusals ?? {}) as Record<string, { type?: unknown } | null>).some(
+        (refusal) => refusal?.type === 'overQuota',
+      ),
+    ),
+  );
+
 const contextSchema = z.object({ tenantId: z.uuid(), userId: z.uuid() });
 
 /**
@@ -624,9 +634,12 @@ export function createMailModule(deps: {
     async jmap(ctx, scope, using, methodCalls, opts) {
       const { accountName, accountId } = await ensureAccount(ctx);
       const calls = guardCalls(scope, using, methodCalls, accountId);
-      return perAccount.run(accountName, async () =>
+      const answer = await perAccount.run(accountName, async () =>
         jmap.call(await tokens.sign(accountName, [scope]), using, calls, opts),
       );
+      // La mesure gardée contredirait le refus.
+      if (refusedForSpace(answer.methodResponses)) spaces.delete(parse(ctx).userId);
+      return answer;
     },
 
     async uploadBlob(ctx, scope, body, type, maxBytes, opts) {

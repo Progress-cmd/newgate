@@ -83,13 +83,19 @@ describe('draft saver', () => {
   });
 
   it('recreates a draft deleted after a clear refusal to send', async () => {
-    const api = fakeApi();
-    const saver = createDraftSaver({ api, draftId: null });
-    await saver.save(draft('a'));
-    api.sendDraft.mockRejectedValueOnce(new ApiError(429, '/problems/send-limit-reached'));
-    await expect(saver.send()).rejects.toThrow();
-    api.updateDraft.mockRejectedValueOnce(new ApiError(404, '/problems/not-found'));
-    expect(await saver.save(draft('b'))).toBe('d2');
+    // 507, boîte pleine (D-120) : refusé avant tout envoi.
+    for (const refusal of [
+      new ApiError(429, '/problems/send-limit-reached'),
+      new ApiError(507, '/problems/mailbox-full'),
+    ]) {
+      const api = fakeApi();
+      const saver = createDraftSaver({ api, draftId: null });
+      await saver.save(draft('a'));
+      api.sendDraft.mockRejectedValueOnce(refusal);
+      await expect(saver.send()).rejects.toThrow();
+      api.updateDraft.mockRejectedValueOnce(new ApiError(404, '/problems/not-found'));
+      expect(await saver.save(draft('b'))).toBe('d2');
+    }
   });
 
   it('discards the version being written, not the one it replaces', async () => {

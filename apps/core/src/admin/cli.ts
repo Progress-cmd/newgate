@@ -547,15 +547,33 @@ const commands: Record<
       const directory = directoryOf(env);
       const current = await retried(() => directory.spaces());
       let changed = 0;
-      for (const { userId, limitBytes } of current) {
+      let over = 0;
+      for (const { userId, usedBytes, limitBytes } of current) {
         // Zéro s'écrit 1 : pour Stalwart, il voudrait dire « sans limite ».
         const limit = Math.max(1, wanted.get(userId) ?? limitBytes ?? 1);
-        if (!wanted.has(userId) || limit === limitBytes) continue;
+        if (!wanted.has(userId)) continue;
+        if (usedBytes >= limit) over += 1;
+        if (limit === limitBytes) continue;
         await retried(() => directory.space(userId, limit));
         changed += 1;
       }
       const s = changed > 1 ? 's' : '';
       io.out(`${String(changed)} limite${s} de boîte mise${s} à jour`);
+      // Des nombres seulement : la sortie du déploiement ne nomme personne.
+      if (over > 0) {
+        io.err(
+          `${String(over)} boîte${over > 1 ? 's' : ''} déjà au-dessus de sa limite, donc pleine${over > 1 ? 's' : ''} : admin mail-space`,
+        );
+      }
+      const known = new Set(current.map(({ userId }) => userId));
+      const strangers = current.filter(({ userId }) => !wanted.has(userId)).length;
+      const lost = [...wanted.keys()].filter((userId) => !known.has(userId)).length;
+      if (strangers > 0) {
+        io.err(
+          `${String(strangers)} compte(s) de Stalwart absent(s) de la base : limite inchangée`,
+        );
+      }
+      if (lost > 0) io.err(`${String(lost)} compte(s) de la base absent(s) de Stalwart`);
       return 0;
     }
     options(args, []);

@@ -67,8 +67,11 @@ export function createDraftSaver(options: {
         try {
           return await api.sendDraft(current);
         } catch (error) {
-          // Seul un refus clair de core (4xx) dit que rien n'est parti.
-          maybeSent = !(error instanceof ApiError && error.status >= 400 && error.status < 500);
+          // Seul un refus clair de core dit que rien n'est parti : 4xx, ou 507 (boîte pleine).
+          maybeSent = !(
+            error instanceof ApiError &&
+            ((error.status >= 400 && error.status < 500) || error.status === 507)
+          );
           throw error;
         }
       });

@@ -272,6 +272,35 @@ describe('limite de place (D-120)', () => {
     expect(await fill(ctx, 30_000)).toBeNull();
   });
 
+  it('measures again after a refusal, so that the gauge agrees with the error', async () => {
+    const mail = f.createMail(undefined, () => Promise.resolve(100_000));
+    const ctx = f.user();
+    const before = await mail.getSpace(ctx);
+    const inbox = await mail.jmap(ctx, 'mail', MAIL, [['Mailbox/get', { ids: null }, 'b']]);
+    const [[, { list }]] = inbox.methodResponses as [[string, { list: { id: string }[] }]];
+    const write = (bytes: number) =>
+      mail.jmap(ctx, 'mail', MAIL, [
+        [
+          'Email/set',
+          {
+            create: {
+              m: {
+                mailboxIds: { [list[0]?.id ?? '']: true },
+                from: [{ email: 'a@un.test' }],
+                textBody: [{ partId: 't', type: 'text/plain' }],
+                bodyValues: { t: { value: randomBytes(bytes / 2).toString('hex') } },
+              },
+            },
+          },
+          's',
+        ],
+      ]);
+    await write(70_000);
+    expect(await mail.getSpace(ctx)).toEqual(before);
+    await write(70_000);
+    expect((await mail.getSpace(ctx)).usedBytes).toBeGreaterThan(70_000);
+  });
+
   it('opens no account without its limit', async () => {
     const mail = f.createMail((real) => ({
       ...real,

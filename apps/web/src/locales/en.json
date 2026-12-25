@@ -136,7 +136,7 @@
     "redirect-destination": "This address cannot receive the forwarding. Check it; it cannot be one of yours.",
     "import-open": "An import or a cancellation is already in progress. Wait for it to end, or resume it.",
     "import-closed": "This import is finished or cancelled. Start another with the same file: what is already here will not be duplicated.",
-    "mailbox-full": "Your mailbox is full (mail, calendar and contacts). Delete some messages and empty the Trash in Mail, then try again.",
+    "mailbox-full": "There is no room left in your mailbox (mail, calendar and contacts). Delete some messages and empty the Trash in Mail, or delete old events or contacts, then try again.",
     "import-quota-reached": "You have reached your plan's limit for imported messages. Messages already imported stay in place.",
     "invalid-batch": "The server could not read these messages. Nothing is lost: those already imported stay in place.",
     "signature-too-long": "This signature is too long: 10 lines and 5,000 characters at most.",
@@ -1042,7 +1042,7 @@
       "low": "Almost full",
       "none": "Full",
       "nearly": "Your mailbox is almost full: {{used}} of {{limit}}. Delete some messages, then empty the Trash.",
-      "full": "Your mailbox is full: messages sent to you wait, for 3 days at most, and so do your redirects. Delete some messages, then empty the Trash; the ones waiting will arrive.",
+      "full": "Your mailbox is full. Messages that no longer fit wait for 3 days at most, then are dropped; they are not redirected either. Delete some messages, then empty the Trash.",
       "trash": "Open the Trash"
     },
     "new": "New message",

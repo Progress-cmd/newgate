@@ -883,6 +883,8 @@ export interface CreateApiClientOptions {
    * renouvelé est encore refusé. L'interface revient à l'accueil.
    */
   onUnauthenticated: (reason: 'expired' | 'rejected') => void;
+  /** Une écriture a été refusée : boîte pleine (D-120). */
+  onMailboxFull?: () => void;
   baseUrl?: string;
   /** Langue de l'interface, pour les textes que l'API écrit (citation d'une réponse). */
   language?: () => string;
@@ -971,6 +973,7 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     if (!response.ok) {
       const retryAfter = parseRetryAfter(response.headers.get('retry-after'));
       const { type, reason } = await problemOf(response);
+      if (type === '/problems/mailbox-full') options.onMailboxFull?.();
       throw new ApiError(response.status, type, retryAfter, reason);
     }
     if (response.status === 204) return schema.parse(undefined);

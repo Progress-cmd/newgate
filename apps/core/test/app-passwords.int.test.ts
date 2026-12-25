@@ -466,6 +466,13 @@ describe('mailbox limits (D-120)', () => {
     expect(applied.code, applied.err).toBe(0);
     // Personne n'est nommé : la sortie du déploiement se garde.
     expect(applied.out).toMatch(/^[1-9] limites? de boîte mises? à jour$/);
+    const missing = await admin(['mailbox-limits', '--stdin'], mailEnv, `${idOf(bob)} 1\n`);
+    expect(missing.out).toMatch(/^1 limite de boîte mise à jour$/);
+    // Rien n'est tu : une boîte pleine d'un coup, un compte que la base ne connaît pas.
+    expect(missing.err).toMatch(/^1 boîte déjà au-dessus de sa limite/m);
+    expect(missing.err).toMatch(/compte\(s\) de Stalwart absent\(s\) de la base/);
+    expect(missing.err).not.toContain(idOf(bob));
+    await admin(['mailbox-limits', '--stdin'], mailEnv, listed.out);
     const space = await admin(['mail-space'], mailEnv);
     expect(space.out).toMatch(new RegExp(`sur 3 Go  ${idOf(bob)}`));
     expect(space.out).toMatch(new RegExp(`sur 50 Go  ${idOf(alice)}`));

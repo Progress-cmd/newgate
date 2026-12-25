@@ -120,8 +120,11 @@ function Card({
     calendarId ?? calendars.data?.find((c) => c.isDefault)?.id ?? calendars.data?.[0]?.id ?? '';
   const asksCalendar =
     view.existing === null && several && (choices === 'answer' || choices === 'add');
-  // Sans réponse du serveur, le message a pu partir.
-  const unsure = !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
+  // Sans réponse du serveur, le message a pu partir. 507, boîte pleine : refusé avant tout envoi.
+  const unsure =
+    !(error instanceof ApiError) ||
+    error.status === 0 ||
+    (error.status >= 500 && error.status !== 507);
   const repeat = repeatLabel(view);
   const status = statusOf(read);
 
