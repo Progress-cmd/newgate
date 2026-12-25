@@ -1,6 +1,6 @@
 // Préférences d'affichage, gardées sur cet appareil. Jamais un nom ni un texte cherché : des valeurs d'une liste
 // fermée, et les agendas masqués par leur identifiant, qui ne dit rien d'eux (D-117).
-import { z } from 'zod';
+import { z } from './zod.ts';
 
 /** Valeurs admises ; la première est celle par défaut. */
 const VALUES = {

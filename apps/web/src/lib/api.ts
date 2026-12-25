@@ -1,10 +1,7 @@
 // Client de l'API core (/api/v1), avec le jeton d'accès courant. Les réponses sont validées par le
 // contrat ; les erreurs ne gardent que le statut et le type RFC 9457, jamais le détail brut.
-import { z } from 'zod';
+import { z } from './zod.ts';
 import type { Auth } from './auth.ts';
-
-// Pas de compilation par `new Function` : la CSP stricte (sans unsafe-eval) la signalerait.
-z.config({ jitless: true });
 
 /** Contrat de GET /api/v1/me (modules/identity/src/http/routes.ts). */
 export const meSchema = z.object({
