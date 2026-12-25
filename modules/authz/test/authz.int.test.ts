@@ -211,7 +211,7 @@ describe('authz', () => {
       objectType: 'file',
       limit: 100,
     });
-    expect(viewable).toEqual([d1.id, d2.id].sort());
+    expect(viewable.sort()).toEqual([d1.id, d2.id].sort());
     expect(
       await authz.listObjects(A, {
         subject: alice,
@@ -228,6 +228,23 @@ describe('authz', () => {
         limit: 100,
       }),
     ).toEqual([f1.id]);
+  });
+
+  it('listObjects keeps the most recent grants when the limit cuts', async () => {
+    const alice = user();
+    const given = [file(), file(), file()];
+    // Le plus ancien identifiant est accordé en dernier.
+    for (const object of given.toReversed()) {
+      await authz.writeRelations(A, [{ object, relation: 'viewer', subject: alice }]);
+    }
+    expect(
+      await authz.listObjects(A, {
+        subject: alice,
+        permission: 'viewer',
+        objectType: 'file',
+        limit: 2,
+      }),
+    ).toEqual([given[0]?.id, given[1]?.id]);
   });
 
   it('relations of tenant B are invisible from tenant A', async () => {

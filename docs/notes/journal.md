@@ -12,10 +12,11 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 **Appris**
 - « Modification » laissait deux portes : renommer l'élément partagé lui-même révèle les noms voisins, et une ancienne version peut contenir ce qui a été retiré avant de partager. Les deux sont fermées (D-123, à confirmer).
+- La relecture indépendante n'a trouvé aucun accès pour un membre sans droit, mais trois restes après un retrait : un lien déjà donné rendait l'ancienne version, le verrou de l'éditeur bloquait le propriétaire 30 minutes, une compression en cours gardait son archive. Un droit se relit aussi à la fin de chaque travail, pas seulement au début.
 
 **Reste**
 - D-123 à confirmer par Francis, puis la maquette de l'écran avant la PR C.
-- PR D : à deux dans l'éditeur, l'analyse qui suit un enregistrement bloque l'autre personne (note dans le plan).
+- Une action « Copier » manque (note dans le plan, PR C).
 
 ## 2026-12-25 — Session 36 : seconde lecture des ZIP et O6
 

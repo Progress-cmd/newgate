@@ -74,6 +74,7 @@ export interface AuthzApi {
   ): Promise<Map<string, Permission>>;
   /** Oublie tout ce qui est accordé sur des objets effacés. */
   forgetObjects(tenantId: TenantId, objectType: string, ids: readonly string[]): Promise<void>;
+  /** Les objets de ce type auxquels le sujet a accès, du plus récemment accordé au plus ancien. */
   listObjects(
     tenantId: TenantId,
     q: { subject: SubjectRef; permission: Permission; objectType: string; limit: number },
@@ -357,21 +358,22 @@ export function createAuthzModule(deps: { db: ModuleDatabase }): AuthzApi {
       const result = await db.withTenant(id, (tx) =>
         tx.execute<{ id: string }>(sql`
           with recursive ${subjectsCte(subject)},
-          granted(type, id, depth) as (
-            select distinct r.object_type, r.object_id, 1
+          granted(type, id, at, depth) as (
+            select distinct r.object_type, r.object_id, r.created_at, 1
               from authz.relations r
               join subjects s
                 on r.subject_type = s.type and r.subject_id = s.id and r.subject_relation = s.rel
              where r.relation in (${relationList(permission)})
             union
-            select r.object_type, r.object_id, g.depth + 1
+            select r.object_type, r.object_id, g.at, g.depth + 1
               from granted g
               join authz.relations r
                 on r.relation = 'parent' and r.subject_type = g.type and r.subject_id = g.id
                and r.subject_relation = ''
              where g.depth < ${MAX_DEPTH}
           )
-          select distinct id from granted where type = ${objectType} order by id limit ${limit}`),
+          select id from granted where type = ${objectType}
+           group by id order by max(at) desc, id limit ${limit}`),
       );
       return result.rows.map((r) => r.id);
     },

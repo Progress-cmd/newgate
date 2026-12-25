@@ -243,7 +243,10 @@ export interface DriveApi extends ArchiveApi, ArchiveJobsApi {
     actor: DriveActor,
     opts: { cursor?: string; limit: number },
   ): Promise<DrivePage>;
-  /** Au parent d'origine s'il est vivant et modifiable, sinon à la racine ; nom suffixé si pris. */
+  /**
+   * Au parent d'origine s'il est vivant et modifiable, sinon à la racine ; nom suffixé si pris. Qui n'est pas le
+   * propriétaire ne rend que ce qu'il a supprimé.
+   */
   restore(tenantId: TenantId, actor: DriveActor, nodeId: string): Promise<DriveNode>;
   /**
    * Supprime définitivement la corbeille de l'acteur (éléments et descendants), rend le quota et
@@ -597,6 +600,41 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
     };
   }
 
+  /**
+   * Le contenu que vise ce ticket, si la personne peut encore le lire. Remplacé depuis l'émission, c'est une ancienne
+   * version : il faut pouvoir écrire (D-123).
+   */
+  async function ticketContent(
+    tx: TenantDb,
+    tenantId: TenantId,
+    use: { userId: string; nodeId: string; blobId: string },
+  ) {
+    const c = await authorize(tx, tenantId, { userId: use.userId }, use.nodeId, 'viewer');
+    const node = head(c);
+    const current = (await tickets.currentBlob(tx, node.nodeId)) === use.blobId;
+    if (!current && !(await may(tenantId, { userId: use.userId }, 'editor', c))) return null;
+    const content = await tickets.fileContent(tx, node.nodeId, use.blobId);
+    return content === null ? null : { node, content };
+  }
+
+  /**
+   * Après un accès retiré ou réduit : lève le verrou de chaque document que plus personne ne peut enregistrer. Sans
+   * cela, son propriétaire ne pourrait ni le supprimer ni le restaurer avant la fin du verrou.
+   */
+  async function freeLocks(tx: TenantDb, tenantId: TenantId, nodeId: string): Promise<void> {
+    for (const locked of await editing.locksUnder(tx, nodeId)) {
+      const c = await repo.chain(tx, locked);
+      let writer = false;
+      for (const userId of await editing.writersOf(tx, locked)) {
+        writer =
+          (await identity.isActive(tenantId, userId)) &&
+          (await may(tenantId, { userId }, 'editor', c));
+        if (writer) break;
+      }
+      if (!writer) await editing.deleteLock(tx, locked);
+    }
+  }
+
   /** Contenu d'une version de ce fichier, sinon 404. */
   async function versionOf(tx: TenantDb, node: NodeRow, versionId: string) {
     const content = uuid.safeParse(versionId).success
@@ -812,6 +850,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           await requireScanAccess(tx, { blobId, fileOwnerId: node.ownerId }, a.userId, 'share');
         }
         await authz.setPermission(id, { object, subject: authzSubject(subject), permission });
+        if (already && permission === 'viewer') await freeLocks(tx, id, node.nodeId);
       });
     },
 
@@ -826,6 +865,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           subject: authzSubject(subject),
           permission: null,
         });
+        await freeLocks(tx, id, node.nodeId);
       });
     },
 
@@ -1026,6 +1066,8 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         const c = await authorizeIn(tx, id, a, nodeId, { trashed: true });
         const node = head(c);
         if (node.trashedAt === null) throw new NotFoundError();
+        // Ce que le propriétaire a supprimé, lui seul le remet : les autres ne rendent que ce qu'ils ont supprimé.
+        if (node.ownerId !== a.userId && node.trashedBy !== a.userId) throw new NotFoundError();
         const above = c.slice(1);
         const root = c.at(-1);
         if (root === undefined) throw new NotFoundError();
@@ -1300,9 +1342,9 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
             'preview',
           );
           if (use === null || !(await identity.isActive(id, use.userId))) return null;
-          const node = head(await authorize(tx, id, { userId: use.userId }, use.nodeId, 'viewer'));
-          const content = await tickets.fileContent(tx, node.nodeId, use.blobId);
-          if (content === null) return null;
+          const target = await ticketContent(tx, id, use);
+          if (target === null) return null;
+          const { node, content } = target;
           // Statut, type et limites relus sur le contenu du ticket, jamais sur le contenu courant.
           const facts = await scans.previewFactsOf(tx, content.blobId);
           if (facts === null || facts.mediaType === null) return null;
@@ -1379,10 +1421,10 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         found = await db.withTenant(id, async (tx) => {
           const use = await tickets.useTicket(tx, ticketHash(ticket), MAX_TICKET_USES, 'download');
           if (use === null || !(await identity.isActive(id, use.userId))) return null;
-          const node = head(await authorize(tx, id, { userId: use.userId }, use.nodeId, 'viewer'));
           // Contenu remplacé depuis l'émission et absent des versions : le ticket ne vaut plus.
-          const content = await tickets.fileContent(tx, node.nodeId, use.blobId);
-          if (content === null) return null;
+          const target = await ticketContent(tx, id, use);
+          if (target === null) return null;
+          const { node, content } = target;
           // Statut relu au retrait : un rescan peut avoir trouvé une menace depuis l'émission (404, D-90).
           const refused = await scanRefusal(
             tx,

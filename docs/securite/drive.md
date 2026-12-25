@@ -60,15 +60,17 @@ Une seule source dit qui a accès : les relations d'`authz` (`viewer` ou `editor
 | Apprendre avec qui un élément est partagé | Liste des accès et marque `shared` réservées au propriétaire | Essai par un lecteur et par un éditeur |
 | Deviner un nom voisin en renommant ce qui a été partagé (`name-taken`) | Renommer, déplacer, supprimer et restaurer exigent `editor` sur le **dossier** qui contient l'élément | « never renames, moves nor trashes what was shared itself » |
 | Sortir un fichier du partage, ou s'approprier celui d'un autre | Pas de déplacement d'un arbre à l'autre, ni au-dessus du plus haut dossier où l'on peut écrire (409 `move-out-of-share`) | « takes nothing out of the shared folder » |
-| Lire dans une ancienne version ce qui a été retiré avant le partage | Versions (liste, téléchargement, aperçu, restauration) réservées à `editor` | « sees no older version » |
-| Transmettre un fichier que l'antivirus n'a pas accepté | On ne partage qu'un fichier sain **et** relu par NewGate. Dans un dossier partagé, chaque contenu suit son déposant (`blobs.created_by`), jamais le propriétaire du dossier : les autres le voient « en attente » et n'en font rien | « gives others only what is clean and read again » |
-| Garder l'accès après un retrait | Droit relu à chaque appel, au retrait d'un ticket et à chaque appel de l'éditeur | « closes everything at once: pages, links, archives and the editor » |
+| Lire dans une ancienne version ce qui a été retiré avant le partage | Versions (liste, téléchargement, aperçu, restauration) réservées à `editor`, aussi au retrait d'un lien : un lien donné avant un remplacement ne vaut plus pour un lecteur | « sees no older version » ; « a link already given » |
+| Transmettre un fichier que l'antivirus n'a pas accepté | On ne partage qu'un fichier sain **et** relu par NewGate. Dans un dossier partagé, chaque contenu suit son déposant (`blobs.created_by`), jamais le propriétaire du dossier : les autres le voient « en attente », sans pouvoir le télécharger, l'afficher ni le compresser. Une exception, celle de D-90 : ce que **l'éditeur** vient d'enregistrer se rouvre dans l'éditeur par tous ceux qui y ont accès, avant l'analyse. Sans elle, on ne pourrait pas écrire à plusieurs ; le contenu va à Collabora, isolé, jamais au navigateur. Un verdict infecté ferme aussi l'éditeur | « gives others only what is clean and read again » ; « opens in the editor what the editor has just written » |
+| Garder l'accès après un retrait | Droit relu à chaque appel, au retrait d'un ticket, à chaque appel de l'éditeur et à la fin d'une compression | « closes everything at once: pages, links, archives and the editor » ; « keeps nothing when the access is taken back before its end » |
+| Bloquer un document après un retrait (verrou de l'éditeur, 30 minutes) | Le verrou tombe avec l'accès si plus personne d'autre n'a le document ouvert en modification | « leaves no lock behind » |
+| Rendre ce que le propriétaire a supprimé | Un éditeur ne restaure que ce qu'il a supprimé lui-même | « restores what it trashed itself » |
 | Partager hors de son espace, ou avec un compte coupé | Personne active, ou groupe, du même espace (422 `unknown-member`, la même réponse pour tous les cas) | `drive.int.test.ts` |
 | Lister les membres d'un autre espace | `GET /members` ne lit que l'espace du jeton, sous RLS ; 20 réponses au plus, 120 recherches par minute. Les membres d'un espace se voient entre eux : choix P7 | `drive.int.test.ts` |
-| Épuiser la base par des partages | 100 par élément, 60 changements par minute, 1 000 éléments lus dans « Partagés avec moi » | Plafond essayé |
+| Épuiser la base par des partages | 100 par élément, 60 changements par minute, 1 000 éléments lus dans « Partagés avec moi », les plus récents | Plafond essayé, aussi par des partages simultanés |
 | Nier avoir partagé ou retiré | Ligne de journal « partage modifié », identifiants seulement. Journal d'audit : D8 | `drive.int.test.ts` |
 
-Restent : un téléchargement déjà commencé quand l'accès est retiré va à son terme ; une personne qui a pu lire a pu copier.
+Restent : une personne en « Modification » qui range un fichier dans un sous-dossier partagé avec d'autres le leur montre (et l'inverse) : c'est le sens de « ranger » (D-123) ; un téléchargement déjà commencé quand l'accès est retiré va à son terme ; une personne qui a pu lire a pu copier.
 
 ## Déni de service (D)
 

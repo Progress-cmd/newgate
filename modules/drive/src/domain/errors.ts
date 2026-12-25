@@ -39,7 +39,7 @@ export class MoveCycleError extends Error {
 
 /**
  * Déplacement vers l'arbre d'une autre personne, ou hors du dossier partagé par qui n'en est pas propriétaire : il
- * changerait qui voit l'élément, ou à qui il est (D-122, P2 et P5). Une copie reste possible.
+ * changerait de propriétaire, ou quitterait le partage (D-122, P2 et P5). Une copie reste possible.
  */
 export class MoveOutOfShareError extends Error {
   constructor() {

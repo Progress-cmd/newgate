@@ -70,6 +70,8 @@ Aujourd'hui, un fichier piégé ne revient qu'à celui qui l'a déposé. Avec le
 
 La PR A est utile sans le partage : elle corrige un « sain » qui ne l'est pas toujours.
 
-**Pour la PR D** : après un enregistrement, le nouveau contenu attend son analyse. Tant qu'elle dure, il est fermé à qui ne l'a pas enregistré (la règle suit le déposant) : à deux dans l'éditeur, l'autre personne ne pourrait ni rouvrir ni enregistrer pendant ce temps. À mesurer et à régler avant d'annoncer l'édition à plusieurs.
+**Pour la PR C** : il n'existe pas encore d'action « Copier ». Pour garder une copie d'un fichier partagé (P5), une personne en « Lecture » le télécharge, ou le compresse vers ses fichiers. Extraire ou protéger un fichier partagé seul est refusé, faute de dossier où écrire à côté : ne pas proposer ces actions, ou ajouter « Copier dans mes fichiers ».
+
+**Pour la PR D** : si une autre personne garde un document ouvert, ou l'a fermé sans que son jeton soit expiré, le verrou reste jusqu'à son terme (30 minutes) après un retrait. À mesurer avec deux personnes.
 
 **Pour la PR B** : `share` exige `drive.blobs.read_through` en plus de `clean`. Un contenu sain d'avant la seconde lecture ne se partage pas tant qu'il n'est pas relu.

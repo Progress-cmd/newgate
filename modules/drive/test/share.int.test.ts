@@ -142,6 +142,14 @@ describe('who may share', () => {
     await share(w, w.projet, w.bob);
   });
 
+  it('holds the limit against simultaneous shares', async () => {
+    const w = await world();
+    const people = Array.from({ length: MAX_SHARES + 10 }, () => ({ userId: newId() }));
+    const results = await Promise.allSettled(people.map((p) => share(w, w.projet, p)));
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(MAX_SHARES);
+    expect(await f.drive.listShares(w.t, w.alice, w.projet)).toHaveLength(MAX_SHARES);
+  });
+
   it('tells the owner who has access, and from which folder', async () => {
     const w = await world();
     await share(w, w.projet, w.bob, 'editor');
@@ -242,6 +250,15 @@ describe('a reader', () => {
 });
 
 describe('an editor', () => {
+  it('restores what it trashed itself, never what the owner did', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob, 'editor');
+    await f.drive.trash(w.t, w.alice, w.plan);
+    await hidden(f.drive.restore(w.t, w.bob, w.plan));
+    await f.drive.trash(w.t, w.bob, w.note);
+    expect(await f.drive.restore(w.t, w.bob, w.note)).toMatchObject({ parentId: w.sous });
+  });
+
   it('adds, renames, moves and trashes inside the shared folder', async () => {
     const w = await world();
     await share(w, w.projet, w.bob, 'editor');
@@ -339,6 +356,28 @@ describe('an editor', () => {
 });
 
 describe('the antivirus', () => {
+  it('opens in the editor what the editor has just written, for the others too (D-90)', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob, 'editor');
+    await share(w, w.projet, w.carol);
+    const { t, alice, bob, carol } = w;
+    const zip = Buffer.from('PK\u0003\u0004');
+    const doc = (await uploadClean(f, t, alice, w.projet, 'a.docx', zip)).nodeId;
+    const office = f.makeOffice();
+    const { accessToken } = await office.open(t, bob, doc);
+    const session = await office.resolve(accessToken, doc);
+    if (session === null) throw new Error('session refusée');
+    await office.lock(session, 'L');
+    const text = Buffer.concat([zip, Buffer.from('bob')]);
+    expect(await office.save(session, 'L', new Blob([text]).stream(), text.length)).toMatchObject({
+      ok: true,
+    });
+    for (const who of [alice, carol]) {
+      await office.open(t, who, doc);
+      await expect(f.drive.issueDownload(t, who, doc)).rejects.toBeInstanceOf(ScanBlockedError);
+    }
+  });
+
   it('gives others only what is clean and read again, following who dropped it', async () => {
     const w = await world();
     await share(w, w.projet, w.bob, 'editor');
@@ -383,7 +422,133 @@ describe('the antivirus', () => {
   });
 });
 
+describe('a link already given', () => {
+  const opened = async (url: string) => {
+    const answer = await f.drive.openDownload(url.split('/').at(-1) ?? '', {});
+    return answer === null ? null : (await readAll(answer.body)).toString();
+  };
+  /** Le contenu courant de « plan.txt » devient une version, et `text` le remplace. */
+  async function rewrite(w: World, text: string) {
+    const other = await uploadClean(f, w.t, w.alice, w.secret, `${newId()}.txt`, Buffer.from(text));
+    const version = newId();
+    await f.mdb.env.superuser.query(
+      `insert into drive.versions
+         (tenant_id, version_id, node_id, blob_id, size_bytes, author_id, content_at)
+       select tenant_id, $2, node_id, blob_id, size_bytes, owner_id, created_at
+         from drive.nodes where node_id = $1`,
+      [w.plan, version],
+    );
+    await f.mdb.env.superuser.query(
+      'update drive.nodes set blob_id = $2, size_bytes = $3 where node_id = $1',
+      [w.plan, await blobIdOf(f, w.t, other.nodeId), text.length],
+    );
+    return version;
+  }
+
+  it('no longer gives a reader what has been replaced since', async () => {
+    const w = await world();
+    await share(w, w.plan, w.bob);
+    const forBob = await f.drive.issueDownload(w.t, w.bob, w.plan);
+    const forAlice = await f.drive.issueDownload(w.t, w.alice, w.plan);
+    await rewrite(w, 'caviardé');
+    expect(await opened(forBob.url)).toBeNull();
+    expect(await opened(forAlice.url)).toBe('bonjour');
+    expect(await download(w.t, w.bob, w.plan)).toBe('caviardé');
+  });
+
+  it('gives an older version only while the person may still write', async () => {
+    const w = await world();
+    await share(w, w.plan, w.carol, 'editor');
+    const version = await rewrite(w, 'neuf');
+    const { url } = await f.drive.issueDownload(w.t, w.carol, w.plan, version);
+    expect(await opened(url)).toBe('bonjour');
+    await share(w, w.plan, w.carol, 'viewer');
+    expect(await opened(url)).toBeNull();
+  });
+});
+
+describe('a compression', () => {
+  const settled = async (t: TenantId, who: DriveActor, jobId: string) => {
+    for (;;) {
+      const job = f.drive.listArchiveJobs(t, who).find((j) => j.jobId === jobId);
+      if (job === undefined) throw new Error('travail disparu');
+      if (job.state !== 'queued' && job.state !== 'running') return job;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+
+  it('of a file shared alone goes to one’s own root, without naming its folder', async () => {
+    const w = await world();
+    await share(w, w.plan, w.bob);
+    const root = await f.drive.getRoot(w.t, w.bob);
+    const started = await f.drive.startCompression(w.t, w.bob, { nodeIds: [w.plan] });
+    expect(started.parentId).toBe(root.nodeId);
+    expect(JSON.stringify(started)).not.toContain(w.projet);
+    expect(await settled(w.t, w.bob, started.jobId)).toMatchObject({ state: 'done' });
+  });
+
+  it('keeps nothing when the access is taken back before its end', async () => {
+    const w = await world();
+    await share(w, w.plan, w.bob);
+    const root = await f.drive.getRoot(w.t, w.bob);
+    const put = f.storage.put.bind(f.storage);
+    // Le retrait tombe quand l'archive est écrite, avant d'être rangée.
+    f.storage.put = async (...args: Parameters<typeof put>) => {
+      const stored = await put(...args);
+      await f.drive.unshare(w.t, w.alice, w.plan, person(w.bob.userId));
+      return stored;
+    };
+    let job;
+    try {
+      const started = await f.drive.startCompression(w.t, w.bob, { nodeIds: [w.plan] });
+      job = await settled(w.t, w.bob, started.jobId);
+    } finally {
+      f.storage.put = put;
+    }
+    expect(job).toMatchObject({ state: 'failed', error: 'not-found', resultId: null });
+    const { items } = await f.drive.listChildren(w.t, w.bob, root.nodeId, { limit: 10 });
+    expect(items).toEqual([]);
+  });
+});
+
 describe('taking an access back', () => {
+  /** Un document ouvert et verrouillé par `who`. */
+  async function editing(w: World, who: DriveActor, nodeId?: string) {
+    const doc =
+      nodeId ??
+      (await uploadClean(f, w.t, w.alice, w.projet, 'v.docx', Buffer.from('PK\u0003\u0004')))
+        .nodeId;
+    const office = f.makeOffice();
+    if (nodeId === undefined) await share(w, w.projet, w.bob, 'editor');
+    const { accessToken } = await office.open(w.t, who, doc);
+    const session = await office.resolve(accessToken, doc);
+    if (session === null) throw new Error('session refusée');
+    expect(await office.lock(session, 'L')).toEqual({ ok: true });
+    return { doc, session, office };
+  }
+
+  it('leaves no lock behind: the owner may trash the file at once', async () => {
+    for (const end of [
+      (w: World) => f.drive.unshare(w.t, w.alice, w.projet, person(w.bob.userId)),
+      (w: World) => share(w, w.projet, w.bob, 'viewer'),
+    ]) {
+      const w = await world();
+      const { doc, session, office } = await editing(w, w.bob);
+      await expect(f.drive.trash(w.t, w.alice, doc)).rejects.toBeInstanceOf(FileInUseError);
+      await end(w);
+      await f.drive.trash(w.t, w.alice, doc);
+      await hidden(office.lock(session, 'L'));
+    }
+  });
+
+  it('keeps the lock while someone else may still write', async () => {
+    const w = await world();
+    const { doc } = await editing(w, w.bob);
+    await editing(w, w.alice, doc);
+    await f.drive.unshare(w.t, w.alice, w.projet, person(w.bob.userId));
+    await expect(f.drive.trash(w.t, w.alice, doc)).rejects.toBeInstanceOf(FileInUseError);
+  });
+
   it('closes everything at once: pages, links, archives and the editor', async () => {
     const w = await world();
     const { t, alice, bob } = w;
@@ -392,6 +557,7 @@ describe('taking an access back', () => {
     const office = f.makeOffice();
     const { url } = await f.drive.issueDownload(t, bob, w.plan);
     const archive = await f.drive.issueArchive(t, bob, [w.projet]);
+    expect(archive.url).not.toBeNull();
     const { accessToken } = await office.open(t, bob, doc.nodeId);
     expect(await office.resolve(accessToken, doc.nodeId)).toMatchObject({ canWrite: true });
     const { uploadId } = await f.drive.startUpload(t, bob, {
