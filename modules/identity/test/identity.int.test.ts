@@ -115,6 +115,49 @@ describe('identity', () => {
     expect((await identity.listGroups(A)).map((x) => x.name)).toEqual(['Compta']);
   });
 
+  it('disables and enables a user, with one event per change and no personal data', async () => {
+    const u = await identity.createUser(A, user('cut@acme.test'));
+    await relay.ack((await relay.claim(100, 30)).map((e) => e.id));
+    expect(await identity.setUserStatus(A, u.userId, 'disabled')).toMatchObject({
+      userId: u.userId,
+      status: 'disabled',
+    });
+    // Relancer la commande ne change rien et n'annonce rien.
+    expect(await identity.setUserStatus(A, u.userId, 'disabled')).toMatchObject({
+      status: 'disabled',
+    });
+    expect((await identity.getUser(A, u.userId))?.status).toBe('disabled');
+    await identity.setUserStatus(A, u.userId, 'active');
+    expect((await identity.getUser(A, u.userId))?.status).toBe('active');
+    const events = await relay.claim(100, 30);
+    expect(events.map((e) => [e.type, e.tenantId, e.payload])).toEqual([
+      ['identity.user.disabled', A, { userId: u.userId }],
+      ['identity.user.enabled', A, { userId: u.userId }],
+    ]);
+    await relay.ack(events.map((e) => e.id));
+  });
+
+  it('never changes a user of another tenant', async () => {
+    const u = await identity.createUser(A, user('other-tenant@acme.test'));
+    expect(await identity.setUserStatus(B, u.userId, 'disabled')).toBeNull();
+    expect(await identity.setUserStatus(A, newId(), 'disabled')).toBeNull();
+    expect((await identity.getUser(A, u.userId))?.status).toBe('active');
+  });
+
+  it('does not enable a user beyond maxMembers', async () => {
+    const tenantId = parseTenantId(
+      (await tenancy.createTenant({ kind: 'personal', name: 'plein', planId: 'free' })).tenantId,
+    );
+    const first = await identity.createUser(tenantId, user('first@perso.test'));
+    await identity.setUserStatus(tenantId, first.userId, 'disabled');
+    // Un compte coupé ne compte plus : sa place peut être prise.
+    await identity.createUser(tenantId, user('second@perso.test'));
+    await expect(identity.setUserStatus(tenantId, first.userId, 'active')).rejects.toThrow(
+      MemberLimitReachedError,
+    );
+    expect((await identity.getUser(tenantId, first.userId))?.status).toBe('disabled');
+  });
+
   it('RLS covers the whole schema', async () => {
     await assertRlsCoverage(mdb.env.superuser, 'identity');
   });

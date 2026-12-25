@@ -32,6 +32,7 @@ import {
 import pg from 'pg';
 import { z } from 'zod';
 import { CORE_MIGRATIONS } from '../modules.ts';
+import { type AccountResult, disableAccount, enableAccount } from './account.ts';
 import { bootstrapInstance } from './bootstrap.ts';
 import { AdminError, UsageError } from './errors.ts';
 import { DRIVE_USAGE, runDriveScan } from './drive-scan.ts';
@@ -75,8 +76,10 @@ export const USAGE = `usage : admin <commande>
   health           problèmes à signaler (file des échecs, analyses en attente) ; une ligne chacun, code 1 s'il y en a (D-91)
   mail-addresses   lit mail-addresses.json sur l'entrée standard, écrit le plan des alias et des plafonds (D-74, D-78)
   mail-dns         lit mail-addresses.json puis les zones de Stalwart, écrit les enregistrements DNS
-  mail-suspend     --tenant <uuid> --user <uuid> ; coupe l'envoi et les clients (D-78) ; dans le conteneur core
-  mail-resume      --tenant <uuid> --user <uuid> ; rétablit le compte ; dans le conteneur core`;
+  account-disable  --user <nom de connexion> ; désactive dans Keycloak et NewGate (D-119). Lancé par account.sh, qui coupe aussi le mail
+  account-enable   --user <nom de connexion> ; rétablit dans NewGate et Keycloak. Lancé par account.sh
+  mail-suspend     --tenant <uuid> --user <uuid> [--if-exists] ; coupe l'envoi et les clients (D-78) ; dans le conteneur core
+  mail-resume      --tenant <uuid> --user <uuid> [--if-exists] ; rétablit le compte ; dans le conteneur core`;
 
 /**
  * Compte de sonde de check-stalwart : fixe, jamais celui d'un utilisateur (identifiants Keycloak
@@ -151,13 +154,64 @@ async function listTenants(backup: pg.Pool): Promise<TenantId[]> {
   return rows.map(({ id }) => parseTenantId(id));
 }
 
-/** mail-suspend et mail-resume : lancés dans core, seul à pouvoir signer un jeton dérivé (D-69). */
+/** account-disable et account-enable : la sortie standard ne porte que « tenant utilisateur », lue par account.sh. */
+async function changeAccount(
+  change: typeof disableAccount,
+  args: readonly string[],
+  env: Record<string, string | undefined>,
+  io: AdminIo,
+): Promise<AccountResult> {
+  const { user: username } = options(args, ['user']);
+  if (username === undefined || username.trim() === '') {
+    throw new UsageError('--user <nom de connexion> attendu');
+  }
+  const c = loadConfig(
+    z.object({
+      NEWGATE_DATABASE_URL_TENANCY: pgUrl,
+      NEWGATE_DATABASE_URL_IDENTITY: pgUrl,
+      ...keycloakEnv,
+    }),
+    env,
+  );
+  const tenancyDb = createModuleDatabase({
+    module: 'tenancy',
+    connectionString: c.NEWGATE_DATABASE_URL_TENANCY,
+  });
+  const identityDb = createModuleDatabase({
+    module: 'identity',
+    connectionString: c.NEWGATE_DATABASE_URL_IDENTITY,
+  });
+  try {
+    const identity = createIdentityModule({
+      db: identityDb,
+      tenancy: createTenancyModule({ db: tenancyDb }),
+    });
+    const result = await change({ keycloak: keycloakOf(c), identity }, username);
+    if (result.user === null) {
+      io.err('aucun compte NewGate pour cette personne (elle n’a jamais ouvert NewGate)');
+    } else {
+      io.out(`${result.user.tenantId} ${result.user.userId}`);
+    }
+    return result;
+  } finally {
+    await Promise.all([tenancyDb.close(), identityDb.close()]);
+  }
+}
+
+/**
+ * mail-suspend et mail-resume : lancés dans core, seul à pouvoir signer un jeton dérivé (D-69). Rend null
+ * pour un compte inconnu avec `--if-exists`.
+ */
 async function changeMailAccount(
   action: 'suspendAccount' | 'resumeAccount',
   args: readonly string[],
   env: Record<string, string | undefined>,
-): Promise<string> {
-  const { tenant, user } = options(args, ['tenant', 'user']);
+): Promise<string | null> {
+  const ifExists = args.includes('--if-exists');
+  const { tenant, user } = options(
+    args.filter((arg) => arg !== '--if-exists'),
+    ['tenant', 'user'],
+  );
   if (tenant === undefined || user === undefined || !UUID.test(tenant) || !UUID.test(user)) {
     throw new UsageError('--tenant <uuid> --user <uuid> attendus');
   }
@@ -183,6 +237,7 @@ async function changeMailAccount(
     await mail[action]({ tenantId: parseTenantId(tenant), userId: user });
     return user;
   } catch (error) {
+    if (error instanceof NotFoundError && ifExists) return null;
     if (error instanceof NotFoundError) throw new AdminError('compte inconnu dans ce tenant');
     throw error;
   } finally {
@@ -328,15 +383,36 @@ const commands: Record<
     return runEventsFailed(args, env, io);
   },
 
+  async 'account-disable'(args, env, io) {
+    const { failures } = await changeAccount(disableAccount, args, env, io);
+    for (const failure of failures) io.err(failure);
+    if (failures.length === 0) return 0;
+    io.err('coupure incomplète : relancer la commande');
+    return 1;
+  },
+
+  async 'account-enable'(args, env, io) {
+    await changeAccount(enableAccount, args, env, io);
+    return 0;
+  },
+
   async 'mail-suspend'(args, env, io) {
     const user = await changeMailAccount('suspendAccount', args, env);
-    io.out(`✓ ${user} : suspendu, mots de passe d'application détruits`);
+    io.out(
+      user === null
+        ? '✓ aucun compte mail à suspendre'
+        : `✓ ${user} : suspendu, mots de passe d'application détruits`,
+    );
     return 0;
   },
 
   async 'mail-resume'(args, env, io) {
     const user = await changeMailAccount('resumeAccount', args, env);
-    io.out(`✓ ${user} : rétabli ; s'il y a eu un déploiement depuis, relancer deploy.sh`);
+    io.out(
+      user === null
+        ? '✓ aucun compte mail à rétablir'
+        : `✓ ${user} : rétabli ; s'il y a eu un déploiement depuis, relancer deploy.sh`,
+    );
     return 0;
   },
 

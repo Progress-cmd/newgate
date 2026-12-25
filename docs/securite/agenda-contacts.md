@@ -334,10 +334,11 @@ Toute la suite d'isolation (tâche 5 et contrat de la tâche 3) est rejouée à 
 ## Cycle de vie des comptes
 
 - **Ce qui marche déjà.** Un utilisateur désactivé dans `identity` perd l'accès web (T10). Un utilisateur désactivé dans Keycloak perd l'accès web à l'expiration de son jeton d'accès.
-- **Ce qui ne marche pas en 2.1.** Son **compte Stalwart n'est pas suspendu** : ses mots de passe d'application continuent d'ouvrir le DAV. Un utilisateur supprimé laisse aussi toutes ses données dans Stalwart (effacement RGPD non assuré).
+- **`account.sh disable` coupe tout** (D-119) : Keycloak, `identity`, puis le compte Stalwart et ses mots de passe d'application. Essayé avec les vrais services dans la répétition de restauration (`rehearseAccountCut`).
+- **Ce qui ne marche pas encore.** Désactivé **seulement dans Keycloak**, il garde ses mots de passe d'application, qui ouvrent toujours le DAV : rattrapage à faire (PR B de D-119). Un utilisateur supprimé laisse aussi toutes ses données dans Stalwart (effacement RGPD non assuré).
 - **Pourquoi c'est accepté.** Sur l'instance personnelle, Francis est le seul utilisateur (R5).
 - **Préalable à tout utilisateur tiers.** Il faut :
-  - suspendre le compte Stalwart et révoquer ses mots de passe d'application quand l'utilisateur est désactivé ;
+  - suspendre le compte Stalwart et révoquer ses mots de passe d'application quand l'utilisateur est désactivé (fait par la commande, à faire pour Keycloak seul) ;
   - effacer le compte quand l'utilisateur est supprimé ;
   - prouver les deux par un test : utilisateur désactivé → DAV 401 dans le délai annoncé ; utilisateur supprimé → compte Stalwart absent.
 

@@ -101,4 +101,28 @@ describe('keycloak admin client', () => {
     });
     expect(await keycloak.findUserByUsername('bob')).toBeNull();
   });
+
+  it('disables a user from its complete representation, then closes its sessions', async () => {
+    const calls: string[] = [];
+    const complete = { id: 'k1', username: 'alice', enabled: true, email: 'alice@acme.test' };
+    const fetch = vi.fn((url: string, init?: RequestInit) => {
+      if (url.endsWith('/token')) {
+        return Promise.resolve(json(200, { access_token: 'tok', expires_in: 300 }));
+      }
+      const call = `${init?.method ?? 'GET'} ${new URL(url).pathname.replace('/admin/realms/newgate', '')}`;
+      calls.push(`${call} ${typeof init?.body === 'string' ? init.body : ''}`.trim());
+      return Promise.resolve(
+        call === 'GET /users/k1' ? json(200, complete) : new Response(null, { status: 204 }),
+      );
+    });
+    const keycloak = createKeycloakAdmin({ ...OPTS, fetch });
+    await keycloak.setUserEnabled('k1', false);
+    await keycloak.logoutUser('k1');
+    expect(calls).toEqual([
+      'GET /users/k1',
+      // Une représentation partielle effacerait d'autres champs.
+      `PUT /users/k1 ${JSON.stringify({ ...complete, enabled: false })}`,
+      'POST /users/k1/logout',
+    ]);
+  });
 });

@@ -25,7 +25,7 @@ A et B sont indépendantes : on peut faire l'une sans l'autre. Le partage de fic
 
 | Ordre | Point | Pourquoi | Travail | Source |
 |---|---|---|---|---|
-| A1 | **Couper un compte** partout (M3, G3) — [proposition](../plans/2026-12-25-couper-un-compte.md) | Un compte désactivé dans Keycloak garde le mail, l'agenda et les contacts sur ses appareils. `admin mail-suspend` le fait à la main | Lier les deux : une seule commande, et un contrôle régulier qui rattrape un oubli. Changer de mot de passe propose de révoquer les mots de passe d'application | [mail.md](mail.md), [agenda-contacts.md](agenda-contacts.md) |
+| A1 | **Couper un compte** partout (M3, G3) — [proposition](../plans/2026-12-25-couper-un-compte.md) | Un compte désactivé dans Keycloak garde le mail, l'agenda et les contacts sur ses appareils. **Commande faite** (`account.sh`, D-119) ; reste le rattrapage (PR B) | Lier les deux : une seule commande, et un contrôle régulier qui rattrape un oubli. Changer de mot de passe propose de révoquer les mots de passe d'application | [mail.md](mail.md), [agenda-contacts.md](agenda-contacts.md) |
 | A2 | **Effacer un compte** (G3) | Une personne peut le demander (RGPD) ; rien ne le fait aujourd'hui | Commande d'administration : fichiers, mail, agenda, contacts, signatures, identité ; délai avant l'effacement des sauvegardes, écrit | [agenda-contacts.md](agenda-contacts.md) |
 | A3 | **Sauvegarde hors du site** (I2) | Un vol ou un incendie emporte tout | Tâche 4.5 ; réglé avec le VPS (D-111) | [instance.md](instance.md) |
 | A4 | **Disque chiffré** (I1) | Un disque volé se lit | À la maison : chiffrement du disque. Sur un VPS : décider ce qu'on accepte de l'hébergeur, et le dire à la personne | [instance.md](instance.md) |

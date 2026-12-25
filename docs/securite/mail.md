@@ -8,7 +8,7 @@
 
 - **Plafonds d'envoi** : appliqués par compte dans Stalwart (faits 21 et 30), mais posés au déploiement : un changement d'offre n'agit qu'au suivant. Un compte non déclaré a les plafonds les plus bas. Acceptable pour l'instance personnelle, bloquant pour le SaaS (M1).
 - **Domaine récent** : DMARC est publié en `p=none` au départ. Tant qu'il n'est pas durci, un serveur externe peut prétendre écrire depuis notre domaine, y compris à nos propres utilisateurs (M6).
-- **Cycle de vie** : la désactivation dans Keycloak ne coupe pas encore IMAP et SMTP. Préalable à tout utilisateur tiers (déjà noté pour le DAV).
+- **Cycle de vie** : `account.sh disable` coupe IMAP et SMTP (D-119) ; la désactivation dans Keycloak seul, pas encore. Préalable à tout utilisateur tiers (déjà noté pour le DAV).
 
 ## Ce qu'on protège
 
