@@ -133,6 +133,15 @@ const VIEWER_RATE = { average: 20, burst: 300 };
  * HTTP/2 un navigateur les demande en même temps.
  */
 const VIEWER_REQUESTS = 64;
+/**
+ * Agenda et contacts depuis un appareil, par adresse (D-119) : 600 demandes par minute en continu, et autant
+ * d'avance. Un premier envoi de plus de 600 fiches, une par une, peut donc être freiné (429) ; la lecture,
+ * groupée, ne l'est pas. Le seau est oublié après 2 s sans demande (voir CONTENT_RATE) : DAV_REQUESTS borne
+ * les salves, qui n'ont pas d'autre limite derrière elles.
+ */
+const DAV_RATE = { average: 10, burst: 600 };
+/** Demandes simultanées vers Stalwart par adresse : plusieurs appareils derrière une même box. */
+const DAV_REQUESTS = 32;
 /** En IPv6, un abonné a tout un /64 : il compte pour une seule adresse. */
 const IPV6_SUBNET = 64;
 
@@ -280,7 +289,15 @@ export function traefikLabels(instance: Instance): Record<RoutedService, Record<
     stalwart: {
       ...mailRouters(instance),
       ...autoconfigRouter(instance),
-      ...router(instance, 'newgate-dav', `${dav} && (${davPaths})`, 8080, ['newgate-dav-limit']),
+      ...router(instance, 'newgate-dav', `${dav} && (${davPaths})`, 8080, [
+        'newgate-dav-rate',
+        'newgate-dav-inflight',
+        'newgate-dav-limit',
+      ]),
+      ...rateLimit('newgate-dav-rate', DAV_RATE, IPV6_SUBNET),
+      ...inFlight('newgate-dav-inflight', DAV_REQUESTS, IPV6_SUBNET),
+      // Les chemins portent le nom du compte et les identifiants des événements et des fiches.
+      ...unobserved('newgate-dav'),
       ...bodyLimit('newgate-dav-limit'),
       // Découverte RFC 6764 depuis l'hôte de l'appli : renvoyée (301) vers l'hôte dav.
       ...router(

@@ -142,6 +142,8 @@ case "$*" in
     while [ "$1" != --input-type=module ]; do shift; done
     exec "$REAL_NODE" "$@" ;;
   "compose ps -q stalwart") [ "\${FAKE_STALWART:-up}" = up ] && echo c1 ;;
+  "compose ps -aq core") case "\${FAKE_CORE:-up}" in up) echo c2 ;; error) exit 1 ;; esac ;;
+  *"admin mail-space "*) exit "\${FAKE_SPACE:-0}" ;;
 esac
 exit 0
 `;
@@ -332,6 +334,58 @@ describe('mail-host.sh install, firewall and check', () => {
     const result = host.run(['maintain']);
     expect(result.status).toBe(1);
     expect(result.calls).toContain(`nft -f ${host.stack}/mail-firewall.nft`);
+  });
+
+  const ALERT =
+    'docker compose exec -T core node apps/core/src/main.ts admin mail-space --alert-gb 20';
+
+  it('alerts on a mailbox over the threshold, without a word on whose it is (D-119)', () => {
+    const host = setup();
+    const fine = host.run(['space']);
+    expect(fine.status, fine.stderr).toBe(0);
+    expect(fine.calls).toContain(ALERT);
+    const full = host.run(['space'], { FAKE_SPACE: '2' });
+    expect(full.status).toBe(1);
+    expect(full.stderr).toContain('admin mail-space');
+    // Pas mesurée (core arrêté, Docker en erreur) : dit autrement, et jamais passé sous silence.
+    for (const broken of [{ FAKE_SPACE: '1' }, { FAKE_CORE: 'error' }]) {
+      const unknown = host.run(['space'], broken);
+      expect(unknown.status).toBe(1);
+      expect(unknown.stderr).toContain('non mesurée');
+    }
+    // Avant le premier déploiement, rien à mesurer.
+    const early = host.run(['space'], { FAKE_CORE: 'none' });
+    expect(early.status, early.stderr).toBe(0);
+    expect(early.calls).not.toContain(ALERT);
+  });
+
+  it('measures apart from the certificate, once a day, so that neither hides the other', () => {
+    const host = setup();
+    writeFileSync(host.acmeFile, acme(wildcard));
+    expect(host.run(['maintain']).calls).not.toContain(ALERT);
+    const result = host.run(['install-space']);
+    expect(result.status, result.stderr).toBe(0);
+    const unit = (name: string) => readFileSync(join(host.units, name), 'utf8');
+    expect(unit('newgate-mail-space.service')).toContain(
+      `ExecStart=${host.stack}/mail-host.sh space`,
+    );
+    expect(unit('newgate-mail-space.timer')).toMatch(/^Persistent=true$/m);
+    expect(result.calls).toContain('systemctl enable --now newgate-mail-space.timer');
+  });
+
+  it('leaves the measure for the next day while a deployment holds the folder', () => {
+    const host = setup();
+    const holder = spawn('flock', [host.stack, 'sleep', '20'], { stdio: 'ignore', detached: true });
+    try {
+      const free = () => spawnSync('flock', ['-n', host.stack, 'true']).status === 0;
+      while (free()) spawnSync('sleep', ['0.05']);
+      const result = host.run(['space'], { NEWGATE_LOCK_WAIT: '0' });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain('déploiement');
+      expect(result.calls).toEqual([]);
+    } finally {
+      process.kill(-(holder.pid ?? 0));
+    }
   });
 
   it('checks that the rules are loaded and come back after a reboot', () => {

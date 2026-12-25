@@ -11,6 +11,7 @@ import {
 } from '@newgate/module-drive';
 import { createIdentityModule } from '@newgate/module-identity';
 import {
+  createAddressDirectory,
   createCalendarCollections,
   createJmapClient,
   createMailModule,
@@ -20,6 +21,7 @@ import {
   mailAccountStatus,
   NotFoundError,
   reserveManagedAddresses,
+  StalwartUnavailableError,
 } from '@newgate/module-mail';
 import { createTenancyModule, PLAN_IDS, type PlanId } from '@newgate/module-tenancy';
 import {
@@ -52,6 +54,7 @@ import {
   resolveMailUsers,
 } from './mail-addresses.ts';
 import { type DomainZone, mailDns } from './mail-dns.ts';
+import { mailSpace } from './mail-space.ts';
 import { migrateInstance } from './migrate.ts';
 import { verifyStorage } from './storage.ts';
 import { ensureOrganizationTenant } from './tenant.ts';
@@ -82,6 +85,7 @@ export const USAGE = `usage : admin <commande>
   health           problèmes à signaler (file des échecs, analyses en attente) ; une ligne chacun, code 1 s'il y en a (D-91)
   mail-addresses   lit mail-addresses.json sur l'entrée standard, écrit le plan des alias et des plafonds (D-74, D-78)
   mail-dns         lit mail-addresses.json puis les zones de Stalwart, écrit les enregistrements DNS
+  mail-space       [--alert-gb <n>] ; place de chaque boîte (D-119) ; avec un seuil, compte seulement celles au-dessus, code 2 ; dans le conteneur core
   account-disable  --user <nom de connexion> ; désactive dans Keycloak et NewGate (D-119). Lancé par account.sh, qui coupe aussi le mail
   account-enable   --user <nom de connexion> ; rétablit dans NewGate et Keycloak. Lancé par account.sh
   account-sync     coupe un compte désactivé ou supprimé dans Keycloak seul, nomme les coupures à finir. Lancé par account.sh sync
@@ -500,6 +504,28 @@ const commands: Record<
         : `✓ ${user} : rétabli ; s'il y a eu un déploiement depuis, relancer deploy.sh`,
     );
     return 0;
+  },
+
+  async 'mail-space'(args, env, io) {
+    const { 'alert-gb': alertGb } = options(args, ['alert-gb']);
+    const config = loadMailConfig(env);
+    const directory = createAddressDirectory({
+      jmap: createJmapClient({ baseUrl: config.jmapUrl }),
+      tokens: createTokenIssuer({
+        issuerUrl: config.issuerUrl,
+        accountDomain: config.accountDomain,
+        privateKey: config.privateKey,
+      }),
+    });
+    // `core` peut occuper les places simultanées du compte de service : une lecture refusée se retente.
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return mailSpace(await directory.spaces(), alertGb, io);
+      } catch (error) {
+        if (!(error instanceof StalwartUnavailableError) || attempt === 3) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+      }
+    }
   },
 
   async 'mail-addresses'(args, env, io) {

@@ -59,6 +59,9 @@ export interface MailAccount {
   accountId: string;
 }
 
+/** Durée pendant laquelle une place mesurée est gardée. */
+const SPACE_TTL_MS = 5 * 60_000;
+
 export interface MailApi {
   /** Compte Stalwart de l'utilisateur, créé au premier appel avec son agenda et son carnet. */
   ensureAccount(ctx: MailContext): Promise<MailAccount>;
@@ -139,6 +142,8 @@ export interface MailApi {
    * AddressRedirectedError si elle est redirigée.
    */
   retireAddress(ctx: MailContext, id: string): Promise<void>;
+  /** Octets pris par les messages, agendas et contacts de l'utilisateur, à cinq minutes près (D-119). */
+  getSpace(ctx: MailContext): Promise<{ usedBytes: number }>;
   /** Mots de passe d'application de l'utilisateur, sans leur secret. */
   listAppPasswords(ctx: MailContext): Promise<AppPassword[]>;
   /**
@@ -462,9 +467,23 @@ export function createMailModule(deps: {
     call: (...args) => perAccount.run(ADDRESS_SERVICE_ID, () => jmap.call(...args)),
     session: (...args) => perAccount.run(ADDRESS_SERVICE_ID, () => jmap.session(...args)),
   };
+  const directory = createAddressDirectory({ jmap: serviceJmap, tokens });
+  // La mesure passe par le compte de service commun : une personne à la fois, et gardée un moment, pour
+  // laisser ses places aux adresses et aux codes de redirection.
+  const measures = createPerAccount(1);
+  const spaces = new Map<string, { usedBytes: number; until: number }>();
+  const spaceOf = (userId: string) =>
+    measures.once(userId, async () => {
+      const kept = spaces.get(userId);
+      if (kept !== undefined && kept.until > Date.now()) return kept.usedBytes;
+      const usedBytes = await measures.run('space', () => directory.space(userId));
+      for (const [key, { until }] of spaces) if (until <= Date.now()) spaces.delete(key);
+      spaces.set(userId, { usedBytes, until: Date.now() + SPACE_TTL_MS });
+      return usedBytes;
+    });
   const addresses = createAddresses({
     db,
-    directory: createAddressDirectory({ jmap: serviceJmap, tokens }),
+    directory,
     inPlace: async (owner) => (await listIdentities(owner)).map(({ email }) => email),
     domains,
     openTo: deps.addressesOpenTo ?? [],
@@ -539,6 +558,8 @@ export function createMailModule(deps: {
       const ctx = await owner(raw);
       await addresses.retire(ctx, id, (address) => redirects.beforeRetire(ctx, address));
     },
+
+    getSpace: async (raw) => ({ usedBytes: await spaceOf((await owner(raw)).userId) }),
 
     async getAbsence(raw) {
       const account = await ensureAccount(raw);

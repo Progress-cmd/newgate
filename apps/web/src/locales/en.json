@@ -1033,6 +1033,7 @@
       "junk": "Junk",
       "trash": "Trash"
     },
+    "space": "{{used}} used by mail, calendar and contacts",
     "new": "New message",
     "refresh": "Refresh",
     "offline": "You are offline: the messages shown may be out of date.",

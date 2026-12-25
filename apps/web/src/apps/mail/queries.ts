@@ -49,6 +49,7 @@ const mailKeys = {
   identities: ['mail', 'identities'] as const,
   signatures: ['mail', 'signatures'] as const,
   addresses: ['mail', 'addresses'] as const,
+  space: ['mail', 'space'] as const,
   absence: ['mail', 'absence'] as const,
   imports: ['mail', 'imports'] as const,
 };
@@ -287,6 +288,17 @@ export function useInvitation(messageId: string, timeZone: string) {
 export function useRefreshInvitations(): () => Promise<void> {
   const client = useQueryClient();
   return () => client.invalidateQueries({ queryKey: mailKeys.invitations });
+}
+
+/** Place prise par les messages, agendas et contacts. */
+export function useMailSpace() {
+  const { api } = useServices();
+  return useQuery({
+    queryKey: mailKeys.space,
+    queryFn: () => api.getMailSpace(),
+    // Un ordre de grandeur : inutile de la relire à chaque dossier ouvert.
+    staleTime: 5 * 60_000,
+  });
 }
 
 /** Réponse d'absence, en jours du fuseau où ils ont été choisis. */

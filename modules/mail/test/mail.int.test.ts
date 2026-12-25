@@ -181,3 +181,38 @@ describe('mail app passwords', () => {
     await expect(f.mail.revokeAppPassword(ctx, '../x')).rejects.toBeInstanceOf(NotFoundError);
   });
 });
+
+describe('place prise (D-119)', () => {
+  it('measures once for reads close together, one person at a time on the shared account', async () => {
+    let measuring = 0;
+    let most = 0;
+    let measures = 0;
+    const mail = f.createMail((real) => ({
+      ...real,
+      async call(...args) {
+        if (!JSON.stringify(args[2]).includes('usedDiskQuota')) return real.call(...args);
+        measures += 1;
+        most = Math.max(most, (measuring += 1));
+        try {
+          return await real.call(...args);
+        } finally {
+          measuring -= 1;
+        }
+      },
+    }));
+    const people = [f.user(), f.user(), f.user()];
+    for (const ctx of people) await mail.ensureAccount(ctx);
+    const read = await Promise.all([...people, ...people].map((ctx) => mail.getSpace(ctx)));
+    for (const { usedBytes } of read) expect(usedBytes).toBeGreaterThan(0);
+    for (const ctx of people) await mail.getSpace(ctx);
+    expect(measures).toBe(3);
+    expect(most).toBe(1);
+  });
+
+  it('refuses a suspended account, even just measured', async () => {
+    const ctx = f.user();
+    await f.mail.getSpace(ctx);
+    await f.mail.suspendAccount(ctx);
+    await expect(f.mail.getSpace(ctx)).rejects.toBeInstanceOf(AccountDisabledError);
+  });
+});

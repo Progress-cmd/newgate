@@ -631,12 +631,20 @@ services:
       traefik.http.routers.newgate-dav.entrypoints: private
       traefik.http.routers.newgate-dav.tls: "true"
       traefik.http.routers.newgate-dav.tls.options: tls13@file
-      traefik.http.routers.newgate-dav.middlewares: newgate-dav-hsts@docker,newgate-dav-limit@docker
+      traefik.http.routers.newgate-dav.middlewares: newgate-dav-hsts@docker,newgate-dav-rate@docker,newgate-dav-inflight@docker,newgate-dav-limit@docker
       traefik.http.middlewares.newgate-dav-hsts.headers.stsSeconds: "15552000"
       traefik.http.middlewares.newgate-dav-hsts.headers.stsIncludeSubdomains: "false"
       traefik.http.middlewares.newgate-dav-hsts.headers.stsPreload: "false"
       traefik.http.routers.newgate-dav.service: newgate-dav
       traefik.http.services.newgate-dav.loadbalancer.server.port: "8080"
+      traefik.http.middlewares.newgate-dav-rate.ratelimit.sourcecriterion.ipstrategy.ipv6subnet: "64"
+      traefik.http.middlewares.newgate-dav-rate.ratelimit.average: "10"
+      traefik.http.middlewares.newgate-dav-rate.ratelimit.burst: "600"
+      traefik.http.middlewares.newgate-dav-inflight.inflightreq.sourcecriterion.ipstrategy.ipv6subnet: "64"
+      traefik.http.middlewares.newgate-dav-inflight.inflightreq.amount: "32"
+      traefik.http.middlewares.newgate-dav-inflight.inflightreq.sourcecriterion.ipstrategy.depth: "0"
+      traefik.http.routers.newgate-dav.observability.accessLogs: "false"
+      traefik.http.routers.newgate-dav.observability.tracing: "false"
       traefik.http.middlewares.newgate-dav-limit.buffering.maxRequestBodyBytes: "10485760"
       traefik.http.routers.newgate-dav-discovery.rule: Host(`newgate.example.org`) && (Path(`/.well-known/caldav`) || Path(`/.well-known/carddav`))
       traefik.http.routers.newgate-dav-discovery.entrypoints: private

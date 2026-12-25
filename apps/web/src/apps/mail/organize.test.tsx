@@ -47,6 +47,28 @@ const folders = () => within(screen.getByRole('navigation', { name: t.folders })
 const where = (mail: ReturnType<typeof fakeMail>, ...ids: string[]) =>
   ids.map((id) => mail.messages.get(id)?.mailboxIds.join('+'));
 
+describe('mail: space used (D-119)', () => {
+  const figure = t.space.replace('{{used}}', '1,3 Go').replaceAll('\u00a0', ' ');
+  const plain = (node: Element | null) => (node?.textContent ?? '').replace(/\s/g, ' ') === figure;
+
+  it('tells how much the mail, the calendar and the contacts take', async () => {
+    open('/mail');
+    expect(await screen.findByText((_text, node) => plain(node))).toBeTruthy();
+  });
+
+  it('says nothing when the server cannot tell', async () => {
+    const mail = fakeMail();
+    mail.api.getMailSpace.mockRejectedValue(new ApiError(503, '/problems/unavailable'));
+    open('/mail', mail);
+    await title('Boîte de réception');
+    await waitFor(() => {
+      expect(mail.api.getMailSpace).toHaveBeenCalled();
+    });
+    expect(screen.queryByText((_text, node) => plain(node))).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
 describe('mail: folders that empty themselves', () => {
   it('says so in the trash and the junk, nowhere else', async () => {
     const { user } = open('/mail');

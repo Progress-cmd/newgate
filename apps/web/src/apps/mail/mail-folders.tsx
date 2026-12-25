@@ -14,6 +14,7 @@ import { Link, useLocation, useNavigate } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Mailbox } from '../../lib/api.ts';
+import { formatBytes } from '../../lib/format.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import type { useDragToFolder } from '../../lib/use-drag-to-folder.ts';
@@ -21,7 +22,7 @@ import { ConfirmDialog } from '../../shell/confirm-dialog.tsx';
 import { NameDialog } from '../../shell/name-dialog.tsx';
 import { AbsenceDialog } from './absence.tsx';
 import { folderTree } from './folders.ts';
-import { mailboxName, useMailboxes, useRefreshMail } from './queries.ts';
+import { mailboxName, useMailboxes, useMailSpace, useRefreshMail } from './queries.ts';
 
 const ICONS: Record<NonNullable<Mailbox['role']>, IconName> = {
   inbox: 'mail',
@@ -43,12 +44,13 @@ export function MailFolders({
   current: string | undefined;
   drag: Pick<ReturnType<typeof useDragToFolder>, 'over' | 'handlers'> | undefined;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { api } = useServices();
   const announce = useAnnounce();
   const navigate = useNavigate();
   const refresh = useRefreshMail();
   const boxes = useMailboxes();
+  const space = useMailSpace();
   const location: unknown = useLocation();
   const { pathname } = location as { pathname: string };
   const [asked, setAsked] = useState<Asked>(null);
@@ -201,6 +203,11 @@ export function MailFolders({
           <Icon name="clock" />
           {t('mail.absence.title')}
         </button>
+      )}
+      {space.data !== undefined && (
+        <p className="px-3 py-2 text-sm text-muted">
+          {t('mail.space', { used: formatBytes(space.data.usedBytes, i18n.language) })}
+        </p>
       )}
       {asked?.kind === 'absence' && (
         <AbsenceDialog returnFocusTo={() => absence.current} onClose={close} />

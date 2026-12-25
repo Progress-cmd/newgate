@@ -50,6 +50,7 @@ export {
   StalwartResponseTooLargeError,
   StalwartUnavailableError,
 } from './domain/errors.ts';
+export { createAddressDirectory, type MailboxSpace } from './infra/address-directory.ts';
 export { mailRule } from './infra/redirect-rules.ts';
 export { ACCOUNT_PROVISIONED, type AccountProvisioned } from './events.ts';
 export { loadMailConfig, type MailConfig } from './config.ts';

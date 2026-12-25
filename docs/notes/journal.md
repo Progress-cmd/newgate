@@ -18,6 +18,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - D-118 en service sur l'instance.
 - D-119 acceptée. PR A : `account.sh` coupe ou rétablit un compte partout, en deux moitiés pour ne donner aucun droit de plus à `core` (`docs/plans/2026-12-25-couper-un-compte.md`). PR B : rattrapage toutes les 15 minutes, et « Tout révoquer » dans « Synchronisation ». Relecture indépendante : onze remarques, neuf corrigées. Pas de seuil au-delà duquel le rattrapage refuserait de couper des comptes absents de Keycloak : après une vraie suppression en nombre, leurs appareils resteraient ouverts. Pas de reprise des coupures ratées d'avant la migration `0005` : relancer `disable` sur ces comptes. Les deux en service (a0c14e2) ; coupure et rétablissement essayés par Francis.
 - D-119, PR C : volume envoyé par personne et par 24 h, nombre d'éléments par organisation. Le compteur d'éléments part de ce qui existe à la première création : la RLS forcée empêche une migration de compter pour tous les tenants.
+- D-119, PR D : place de chaque boîte (mail, agenda et contacts) affichée dans Mail, listée par `admin mail-space`, alerte au-delà de 20 Go ; 600 requêtes par minute et par adresse sur le DAV. Trouvé en route : le routeur `dav` tenait un journal d'accès, contrairement au modèle de menace (T21) ; corrigé.
 - Propositions écrites pour Francis : partage de fichiers (`docs/plans/2026-12-25-partage-fichiers.md`) et six sujets courts (`docs/produit/propositions-2026-12-25.md`).
 
 **Appris**
