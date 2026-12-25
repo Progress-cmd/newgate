@@ -192,6 +192,8 @@ export function DrivePage({ user }: { user: AuthUser }) {
       search={<DriveSearch key="search" pathname={pathname} state={state} />}
       sidebar={{
         label: t('nav.menu'),
+        // En lecture seule, le bouton flottant ne ferait que masquer la liste.
+        actionOnlyWide: readOnly,
         action: (
           <Menu>
             <MenuTrigger

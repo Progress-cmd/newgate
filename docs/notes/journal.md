@@ -4,6 +4,20 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-25 — Session 38 : partage entre membres, l'écran
+
+**Fait**
+- PR C du partage (D-122) : fenêtre « Partager », « Partagés avec moi », accès dans « Détails », « Copier dans mes fichiers » (D-124). D-123 et la maquette sont acceptées ; la PR B est en service.
+- Compte de dev `carol@acme.test`, pour essayer à deux dans le même espace. Parcours complet : `apps/web/e2e/share.e2e.ts`.
+
+**Appris**
+- Un membre ne se trouve dans la recherche qu'après sa première connexion : c'est elle qui crée son compte.
+- Un bouton grisé qui flotte sur téléphone masque la liste sans servir : `actionOnlyWide` le retire.
+
+**Reste**
+- PR C bis (macros, noms trompeurs, nouvelle analyse) avant d'annoncer le partage, puis PR D (à plusieurs dans le même document).
+- `otpPolicyLookAheadWindow` dans `realm-prod.json`, toujours à vérifier.
+
 ## 2026-12-25 — Session 37 : partage entre membres, API et droits
 
 **Fait**
