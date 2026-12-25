@@ -18,6 +18,8 @@ FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95
 ARG APP
 ENV NODE_ENV=production \
     NEWGATE_APP=${APP}
+# Mot de passe d'un PDF (D-115) : core seul s'en sert. La version suit celle d'Alpine, comme ses correctifs.
+RUN if [ "${APP}" = core ]; then apk add --no-cache qpdf; fi
 WORKDIR /app
 COPY --from=deps --chown=root:root /app /app
 USER node

@@ -190,17 +190,24 @@ const compressionSchema = z
 
 /** Un PDF ignorerait la suite sans le dire. */
 export const fitsDocument = (password: string) =>
-  Buffer.byteLength(password) <= MAX_DOCUMENT_PASSWORD_BYTES;
+  Buffer.byteLength(password.normalize('NFC')) <= MAX_DOCUMENT_PASSWORD_BYTES;
+/** Aucun clavier ne tape un saut de ligne dans un mot de passe, et `qpdf` en lirait la suite comme une option. */
+export const typable = (password: string) => !/\p{Cc}/u.test(password);
 const protectionSchema = z
   .object({
-    password: z.string().min(MIN_PASSWORD_LENGTH).refine(fitsDocument),
+    password: z.string().min(MIN_PASSWORD_LENGTH).refine(fitsDocument).refine(typable),
     name: z.string(),
     trashOriginal: z.boolean().optional(),
   })
   .strict();
 const unprotectionSchema = z
-  .object({ password: z.string().min(1).max(MAX_PASSWORD_LENGTH), name: z.string() })
+  .object({
+    password: z.string().min(1).max(MAX_PASSWORD_LENGTH).refine(typable),
+    name: z.string(),
+  })
   .strict();
+
+const UNPROTECT_MARGIN = 2 ** 20;
 
 class JobTimeoutError extends Error {}
 
@@ -729,8 +736,9 @@ export function createArchiveJobs(
     const source = await usable(tx, id, actor, nodeId, scanUse(action));
     const kind = protectableKind(source.node.name);
     if (kind === null) throw new NotProtectableError();
-    if (source.sizeBytes > MAX_PROTECTABLE_BYTES)
-      throw new FileTooLargeError(MAX_PROTECTABLE_BYTES);
+    // Chiffré, un fichier grossit un peu : la marge laisse NewGate rouvrir ses propres copies.
+    const max = MAX_PROTECTABLE_BYTES + (action === 'unprotect' ? UNPROTECT_MARGIN : 0);
+    if (source.sizeBytes > max) throw new FileTooLargeError(max);
     return { ...source, kind };
   }
 
@@ -774,8 +782,8 @@ export function createArchiveJobs(
       signal.throwIfAborted();
       await requireActive(id, actor);
       await mutate(id, [source.parentId], async (tx) => {
-        // Tout est revérifié sous le verrou : droits, corbeille, antivirus. Le contenu, lui, a pu changer : la copie
-        // reste celle de ce qui a été lu.
+        // Tout est revérifié sous le verrou : droits, corbeille, antivirus. Un original enregistré
+        // entre-temps attend son analyse : le travail le dit et s'arrête là.
         await usable(tx, id, actor, nodeId, scanUse(action));
         const { parent } = await target(tx, id, actor, source.parentId);
         const content = { blobId, sizeBytes: bytes.length, sha256: sha256.toString('hex') };

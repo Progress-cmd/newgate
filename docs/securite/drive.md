@@ -116,8 +116,10 @@ Compresser, protéger par mot de passe et extraire, en arrière-plan dans `core`
 
 Mêmes travaux et mêmes règles que les archives : 404 chez autrui, droits, corbeille et antivirus revérifiés sous le verrou, espace réservé puis rendu, mot de passe jamais écrit ni journalisé. En plus :
 
-- **Bibliothèques nourries d'un contenu hostile** (`@cantoo/pdf-lib`, `officecrypto-tool`) : dans un fil sans variable d'environnement, tas de 256 Mio, 2 minutes au plus ; 25 Mio par document, un seul à la fois sur l'instance.
-- **Croire protégé ce qui ne l'est pas** : le résultat est rouvert avant d'être rangé, avec et sans mot de passe.
+- **PDF hostile** : `qpdf`, dans un processus à part, sans l'environnement de `core` ; 256 Mio de mémoire, 2 minutes, 64 Mio écrits au plus. Il ne déplie pas les contenus : un PDF de 200 Mio décompressés ne prend rien à `core` (`document-cipher.test.ts`). Le mot de passe passe par l'entrée standard, jamais par la ligne de commande ; un caractère de contrôle, qui ajouterait une option, est refusé.
+- **Document Office hostile** (`officecrypto-tool`) : dans un fil sans variable d'environnement, tas de 256 Mio, 2 minutes au plus. Le document chiffré n'est jamais décompressé. Les tampons hors tas ne sont bornés que par la taille d'entrée : 25 Mio, un seul document à la fois sur l'instance.
+- **Copie en clair sur le disque** : le PDF passe par `/tmp`, en mémoire sur une instance (`tmpfs`), dans un dossier au nom imprévisible, lisible par `core` seul et effacé aussitôt.
+- **Croire protégé ce qui ne l'est pas** : le résultat est relu avant d'être rangé. PDF : il exige un mot de passe, et a autant de pages. Office : déchiffré, il redonne l'original octet pour octet.
 - **Mot de passe coupé** : un PDF n'en retient que 127 octets ; plus long, il est refusé, pas raccourci.
 - **Contenu non lu par l'antivirus** : `clamd` déclare sain un document chiffré (D-88). Venu d'ailleurs, il peut donc cacher une menace : la liste le dit protégé (Office), et la copie en clair est analysée comme un envoi neuf.
 

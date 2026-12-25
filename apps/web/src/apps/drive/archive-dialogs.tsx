@@ -191,7 +191,7 @@ export function ProtectDialog({
   const submit = async () => {
     if (busy) return;
     setError(null);
-    const bytes = new TextEncoder().encode(password).length;
+    const bytes = new TextEncoder().encode(password.normalize('NFC')).length;
     const found =
       password.length < MIN_LENGTH
         ? 'short'

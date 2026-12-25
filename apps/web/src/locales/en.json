@@ -139,7 +139,7 @@
     "absence-over": "The last day has already passed. Choose a later date.",
     "invitation-not-applicable": "Your calendar changed, or this invitation is out of date. Read it again before choosing.",
     "invitation-not-answerable": "NewGate cannot answer this invitation. Write to the organizer.",
-    "too-many-archive-jobs": "Five archives are already waiting. Wait for one of them to finish.",
+    "too-many-archive-jobs": "Five jobs are already waiting. Wait for one of them to finish.",
     "not-protectable": "This file format cannot carry a password. Protect it in a ZIP archive."
   },
   "common": {
@@ -573,7 +573,7 @@
       "zipOnly": {
         "many": "A folder, or several items, can only be protected in a ZIP archive.",
         "type": "Only PDF, .docx, .xlsx and .pptx files can carry their own password.",
-        "locked": "This file already has its own password.",
+        "locked": "This file is already encrypted: only a ZIP archive can add a password to it.",
         "size": "Above {{size}}, a file can only be protected in a ZIP archive."
       },
       "tooLong": "This password is too long for a file: 127 characters at most, fewer with accents.",
@@ -645,8 +645,9 @@
         "failed": "Something went wrong. Try again.",
         "broken-document": "This file is damaged, or is not what its name says.",
         "signed-document": "This PDF carries an electronic signature, which would no longer be valid. Protect it in a ZIP archive instead.",
-        "already-protected": "This file already has a password.",
-        "not-protected": "This file has no password."
+        "already-protected": "This file is already encrypted.",
+        "not-protected": "This file already opens without a password. If it limits printing or copying, that cannot be removed here.",
+        "too-complex": "This file is too complex to process. To protect it, choose the ZIP archive."
       },
       "password": {
         "title": "Protected archive",
@@ -668,7 +669,8 @@
       "intro": "A copy of “{{name}}” without a password will be created next to the original, which stays protected. The password is used for this copy only and is not kept.",
       "wrong": "This password does not open this file.",
       "wrongNamed": "This password does not open “{{name}}”.",
-      "submit": "Create the copy"
+      "submit": "Create the copy",
+      "signed": "This PDF carries an electronic signature, which would no longer be valid."
     }
   },
   "boot": {

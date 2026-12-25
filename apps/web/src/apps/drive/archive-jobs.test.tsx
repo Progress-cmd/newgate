@@ -368,12 +368,16 @@ describe('archives in the drive', () => {
   it('says why a document could not be protected', async () => {
     openDrive('/drive', false, {
       fill: (d) => {
-        d.startJob({ kind: 'protect', state: 'failed', name: 'a.pdf', error: 'signed-document' });
+        const failed = { state: 'failed', error: 'signed-document' } as const;
+        d.startJob({ kind: 'protect', name: 'a.pdf', ...failed });
+        d.startJob({ kind: 'unprotect', name: 'b.pdf', ...failed });
       },
     });
-    expect(
-      (await screen.findByText(/signature électronique/, { selector: 'li *' })).textContent,
-    ).toContain("La copie n'a pas été créée.");
+    const said = await screen.findAllByText(/signature électronique/, { selector: 'li *' });
+    expect(said.map((line) => line.textContent)).toEqual([
+      expect.not.stringContaining('ZIP'),
+      expect.stringMatching(/^La copie n'a pas été créée\..*ZIP/),
+    ]);
   });
 
   it('keeps the dialog open when the server refuses', async () => {
@@ -388,7 +392,7 @@ describe('archives in the drive', () => {
     await user.type(within(dialog).getByLabelText('Confirmer le mot de passe'), PASSWORD);
     await user.click(within(dialog).getByRole('button', { name: "Créer l'archive protégée" }));
     expect((await within(dialog).findByRole('alert')).textContent).toContain(
-      "Cinq archives sont déjà en attente. Attendez que l'une d'elles finisse.",
+      "Cinq travaux sont déjà en attente. Attendez que l'un d'eux finisse.",
     );
   });
 });

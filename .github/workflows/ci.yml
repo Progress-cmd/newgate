@@ -33,6 +33,8 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Mot de passe d'un PDF (D-115), lancé par les tests du module drive.
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends qpdf
       # 4 processeurs pour les tests et leurs conteneurs (Postgres, Keycloak, S3, Stalwart). Sans
       # borne, turbo lance dix paquets à la fois et des tests dépassent leur délai au hasard.
       - run: pnpm check

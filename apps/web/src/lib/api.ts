@@ -183,6 +183,7 @@ const archiveJobSchema = z.object({
       'file-unscannable',
       'changed',
       'broken-document',
+      'too-complex',
       'signed-document',
       'already-protected',
       'not-protected',

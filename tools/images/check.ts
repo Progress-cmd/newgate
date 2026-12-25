@@ -19,6 +19,7 @@ import {
   checkNonRoot,
   checkOfficeSite,
   checkOfficeTemplates,
+  checkQpdf,
   checkRefusedStart,
   checkRuntimeConfig,
   checkStalwartVersion,
@@ -89,7 +90,15 @@ function nodeAppChecks(image: ImageSpec): CheckResult[] {
   return [
     checkConfigErrorExit(docker(['run', '--rm', '--network', 'none', localTag(image.name)])),
     ...(image.name === 'core'
-      ? [checkOfficeTemplates(listNonEmptyFiles(image, `${image.root}/modules/drive/src/office`))]
+      ? [
+          checkOfficeTemplates(listNonEmptyFiles(image, `${image.root}/modules/drive/src/office`)),
+          checkQpdf(
+            docker([
+              ...['run', '--rm', '--network', 'none', '--entrypoint', '/bin/sh'],
+              ...[localTag(image.name), '-c', 'ulimit -v 262144 && qpdf --version'],
+            ]),
+          ),
+        ]
       : []),
   ];
 }

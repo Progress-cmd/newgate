@@ -9,6 +9,7 @@ import {
   checkNonRoot,
   checkOfficeSite,
   checkOfficeTemplates,
+  checkQpdf,
   checkRefusedStart,
   checkRuntimeConfig,
   checkNoEnterpriseCode,
@@ -80,6 +81,14 @@ describe('checkForbiddenPaths', () => {
         '/app/env.ts',
       ]).ok,
     ).toBe(true);
+  });
+});
+
+describe('checkQpdf', () => {
+  it('wants a qpdf that starts', () => {
+    expect(checkQpdf({ status: 0, output: 'qpdf version 12.4.2\n' }).ok).toBe(true);
+    expect(checkQpdf({ status: 127, output: 'qpdf: not found' }).ok).toBe(false);
+    expect(checkQpdf({ status: 0, output: '' }).ok).toBe(false);
   });
 });
 

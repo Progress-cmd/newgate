@@ -1,10 +1,14 @@
 import { randomBytes } from 'node:crypto';
+import { readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { deflateSync } from 'node:zlib';
 import { degrees, PDFDocument } from '@cantoo/pdf-lib';
 import officeCrypto from 'officecrypto-tool';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { describe, expect, it } from 'vitest';
 import type { ProtectableKind } from '../domain/protection.ts';
+import { TEMPORARY_PREFIX } from './pdf-cipher.ts';
 import { type CipherOrder, DocumentCipherError, runCipher } from './document-cipher.ts';
 
 const PASSWORD = 'une phrase été longue';
@@ -80,6 +84,118 @@ describe('a PDF', () => {
   });
 });
 
+/** Un PDF écrit à la main, objet par objet : ce qu'aucune bibliothèque ne produit d'elle-même. */
+function rawPdf(objects: readonly string[]): Buffer {
+  let text = '%PDF-1.7\n';
+  const at = objects.map((object, i) => {
+    const offset = text.length;
+    text += `${String(i + 1)} 0 obj\n${object}\nendobj\n`;
+    return `${String(offset).padStart(10, '0')} 00000 n \n`;
+  });
+  const size = String(objects.length + 1);
+  const start = String(text.length);
+  text += `xref\n0 ${size}\n0000000000 65535 f \n${at.join('')}`;
+  text += `trailer\n<</Size ${size}/Root 1 0 R>>\nstartxref\n${start}\n%%EOF\n`;
+  return Buffer.from(text, 'latin1');
+}
+const PAGES = '<</Type/Pages/Kids[3 0 R]/Count 1>>';
+const page = (more = '') =>
+  `<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Resources<<>>${more}>>`;
+const stream = (dict: string, content: string) =>
+  `<<${dict}/Length ${String(content.length)}>>stream\n${content}\nendstream`;
+
+async function details(bytes: Uint8Array, password?: string) {
+  const task = getDocument({
+    data: Uint8Array.from(bytes),
+    verbosity: 0,
+    ...(password === undefined ? {} : { password }),
+  });
+  try {
+    const document = await task.promise;
+    const { info } = await document.getMetadata();
+    const notes = (await (await document.getPage(1)).getAnnotations()) as {
+      contentsObj?: { str: string };
+    }[];
+    return {
+      language: (info as { Language?: string }).Language,
+      notes: notes.map((n) => n.contentsObj?.str),
+    };
+  } finally {
+    await task.destroy();
+  }
+}
+
+describe('a PDF made elsewhere', () => {
+  it('leaves nothing readable, and loses nothing: notes, language, backslashes and brackets', async () => {
+    const plain = rawPdf([
+      '<</Type/Catalog/Pages 2 0 R/Lang(fr-FR)>>',
+      PAGES,
+      page(
+        '/Annots[<</Type/Annot/Subtype/Text/Rect[0 0 9 9]/Contents(CONFIDENTIEL C:\\\\temp a\\) puce \\()>>]',
+      ),
+    ]);
+    const content = await details(plain);
+    expect(content).toEqual({
+      language: 'fr-FR',
+      notes: ['CONFIDENTIEL C:\\temp a) puce ('],
+    });
+    const locked = await run('protect', 'pdf', plain);
+    expect(locked.includes('CONFIDENTIEL')).toBe(false);
+    expect(locked.includes('fr-FR')).toBe(false);
+    expect(await details(locked, PASSWORD)).toEqual(content);
+    expect(await details(await run('unprotect', 'pdf', locked))).toEqual(content);
+  });
+
+  it('accepts a PDF/A, as invoices and archives use', async () => {
+    const xmp =
+      '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/"><pdfaid:part>2</pdfaid:part></rdf:Description></rdf:RDF></x:xmpmeta>';
+    const plain = rawPdf([
+      '<</Type/Catalog/Pages 2 0 R/Metadata 4 0 R>>',
+      PAGES,
+      page(),
+      stream('/Type/Metadata/Subtype/XML', xmp),
+    ]);
+    const locked = await run('protect', 'pdf', plain);
+    expect(locked.includes('pdfaid')).toBe(false);
+    expect((await run('unprotect', 'pdf', locked)).includes('pdfaid:part')).toBe(true);
+  });
+
+  it('says that one which only limits printing opens without a password', async () => {
+    const document = await PDFDocument.create();
+    document.addPage();
+    document.encrypt({ ownerPassword: 'celui de la banque', userPassword: '' });
+    const limited = await document.save();
+    await expect(run('unprotect', 'pdf', limited)).rejects.toMatchObject(refusal('not-protected'));
+    await expect(run('protect', 'pdf', limited)).rejects.toMatchObject(
+      refusal('already-protected'),
+    );
+  });
+
+  it('is never unfolded in the memory of the server', async () => {
+    const big = deflateSync(Buffer.alloc(200 * 2 ** 20, 0x20)).toString('latin1');
+    const bomb = rawPdf([
+      '<</Type/Catalog/Pages 2 0 R>>',
+      PAGES,
+      page('/Contents 4 0 R'),
+      stream('/Filter/FlateDecode', big),
+      stream('/Type/ObjStm/N 1/First 5/Filter/FlateDecode', big),
+    ]);
+    const before = process.memoryUsage().rss;
+    let peak = before;
+    const watch = setInterval(() => (peak = Math.max(peak, process.memoryUsage().rss)), 5);
+    const locked = await run('protect', 'pdf', bomb).finally(() => {
+      clearInterval(watch);
+    });
+    expect(locked.length).toBeLessThan(2 * bomb.length);
+    expect(peak - before).toBeLessThan(60 * 2 ** 20);
+  });
+
+  it('cannot slip options in through its password', async () => {
+    const plain = await pdf(1);
+    await expect(run('protect', 'pdf', plain, 'long mot de passe\n--bits=40')).rejects.toThrow();
+  });
+});
+
 describe.each(['docx', 'xlsx', 'pptx'])('a %s document', (format) => {
   it('comes back byte for byte, with its password only', async () => {
     const plain = await template(format);
@@ -136,10 +252,24 @@ describe('a hostile or damaged document', () => {
       bytes: Uint8Array.from(plain),
       password: PASSWORD,
     });
-    await expect(runCipher(order(), { timeoutMs: 5 })).rejects.toBeInstanceOf(DocumentCipherError);
-    const stop = new AbortController();
-    const running = runCipher(order(), { signal: stop.signal });
-    stop.abort(new Error('annulé'));
-    await expect(running).rejects.toThrow('annulé');
+    const pdfOrder = { ...order(), kind: 'pdf' as const };
+    const document = await pdf(1);
+    for (const make of [order, () => ({ ...pdfOrder, bytes: Uint8Array.from(document) })]) {
+      // Trop long n'est pas abîmé.
+      await expect(runCipher(make(), { timeoutMs: 1 })).rejects.toMatchObject(
+        refusal('too-complex'),
+      );
+      const stop = new AbortController();
+      const running = runCipher(make(), { signal: stop.signal });
+      stop.abort(new Error('annulé'));
+      await expect(running).rejects.toThrow('annulé');
+    }
+  });
+
+  it('leaves no copy on the disk', () => {
+    const left = readdirSync(tmpdir()).filter((name) =>
+      name.startsWith(`${TEMPORARY_PREFIX}${String(process.pid)}-`),
+    );
+    expect(left).toEqual([]);
   });
 });

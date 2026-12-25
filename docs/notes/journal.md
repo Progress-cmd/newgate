@@ -12,7 +12,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 **Appris**
 - `clamd` déclare sain un document chiffré (`AlertEncryptedDoc no`, D-88) : seul le parcours complet, avec le vrai antivirus, l'a montré. La protection se lit dans `blobs.locked`.
-- `pdf-lib` relit mal l'index d'un PDF chiffré, et y perdait titre et auteur : corrigé dans le fil de chiffrement.
+- La relecture indépendante a trouvé que `pdf-lib` laissait du texte en clair dans un PDF « protégé ». Mes essais relisaient ses fichiers avec elle-même, ou sur des PDF trop simples : un chiffrement se vérifie aussi en cherchant le texte dans les octets. `qpdf` la remplace.
 
 **Reste**
 - Essais de Francis : une copie protégée dans le vrai Word et sur téléphone (`docs/compat/archives.md`).

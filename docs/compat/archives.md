@@ -31,7 +31,7 @@ L'AES dans un ZIP est une extension de WinZip, que tous les systèmes ne lisent 
 |---|---|
 | PDF et document Office, aller et retour, contenu intact ; mauvais mot de passe refusé | `document-cipher.test.ts` |
 | docx, xlsx et pptx protégés par NewGate, ouverts par LibreOffice avec le bon mot de passe, refusés avec un autre | À la main, 2026-12-25 |
-| 33 PDF variés : 32 identiques après un aller-retour, un PDF piégé refusé | À la main, 2026-12-25 |
+| PDF venus d'ailleurs : annotations, langue, `\` et parenthèses, PDF/A, impression limitée | `document-cipher.test.ts` |
 
 À essayer par Francis, avec une copie créée par « Dans le fichier lui-même » :
 

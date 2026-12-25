@@ -22,12 +22,12 @@
 
 | Menace                                                                 | Règle                                                                                                                         |
 | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Fichier fait pour planter ou bloquer la bibliothèque                   | Fil séparé, sans variable d'environnement, mémoire bornée, 2 minutes au plus ; il ne reçoit que les octets et le mot de passe |
+| Fichier fait pour planter ou bloquer l'outil | PDF : processus `qpdf` à part, mémoire, temps et taille écrite limités. Office : fil séparé, sans variable d'environnement, 2 minutes au plus |
 | Petit fichier au contenu énorme                                        | Taille bornée à l'entrée et à la sortie ; tas du fil borné                                                                    |
 | Nombre de tours de dérivation démesuré dans un document Office hostile | Le fil est arrêté au bout de 2 minutes ; le reste de `core` continue                                                          |
 | Faire passer un virus par un fichier protégé                           | « Retirer » crée un contenu neuf, `pending`, analysé. « Protéger » exige un contenu sain                                      |
 | Fuite du mot de passe                                                  | Comme D-114 : corps de requête et mémoire seulement                                                                           |
-| Croire protégé ce qui ne l'est pas                                     | Le résultat est relu avant d'être rangé : il doit refuser de s'ouvrir sans mot de passe, et s'ouvrir avec                     |
+| Croire protégé ce qui ne l'est pas                                     | Le résultat est relu avant d'être rangé : un PDF doit exiger un mot de passe et garder ses pages ; un document Office doit redonner l'original |
 | Agir chez autrui                                                       | Règles des travaux ZIP : 404, droits revérifiés sous le verrou                                                                |
 
 ## Étapes
@@ -45,3 +45,5 @@
 - `clamd` déclare **sain** un document chiffré : `AlertEncryptedDoc no`, choix de D-88, parce que beaucoup de PDF ne sont chiffrés que pour limiter l'impression. La mention « Protégé par mot de passe » vient donc de `blobs.locked`, pas du verdict, et pour les documents Office seulement : un PDF à `/Encrypt` peut s'ouvrir sans rien demander.
 - `core` refusait déjà d'ouvrir dans l'éditeur un document Office chiffré : ce n'est plus un ZIP. L'écran l'explique au lieu d'essayer.
 - Un fichier analysé avant la migration `0012` a `locked` nul : « Retirer le mot de passe » n'y est proposé qu'après une nouvelle analyse.
+- **`@cantoo/pdf-lib` remplacé par `qpdf`** après la relecture indépendante (2026-12-25). Elle ne chiffrait pas les textes rangés hors des paquets d'objets (annotations, langue), en perdait au retour, refusait les PDF/A, et dépliait un PDF piégé dans la mémoire de `core` (265 Ko en prenaient 556 Mio). Les mesures PDF du tableau ci-dessus la concernent ; `qpdf` prend environ 10 Mio, hors de `core`.
+- Un PDF qui limite seulement l'impression est chiffré sans demander de mot de passe : « Retirer » le dit, au lieu de refuser chaque mot de passe.

@@ -63,6 +63,12 @@ export function checkOfficeTemplates(paths: readonly string[]): CheckResult {
   return result('modèles de documents vierges', missing);
 }
 
+/** `qpdf` (mot de passe d'un PDF, D-115) démarre dans l'image, sous la limite de mémoire que core lui pose. */
+export function checkQpdf(run: { status: number | null; output: string }): CheckResult {
+  const works = run.status === 0 && run.output.startsWith('qpdf version ');
+  return result('qpdf', works ? [] : [`ne démarre pas : ${run.output.slice(0, 300)}`]);
+}
+
 /**
  * Lancée sans configuration, l'app charge tout son code puis s'arrête avec le code 1
  * et le journal « configuration invalide » : preuve que le démarrage par Node fonctionne.

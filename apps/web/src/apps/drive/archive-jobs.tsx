@@ -23,7 +23,12 @@ const hasRemarks = (job: ArchiveJob) => job.skippedCount > 0 || job.originalsTra
 function outcome(t: TFunction, job: ArchiveJob): string {
   if (job.state === 'failed') {
     const nothing = t(`drive.jobs.nothing.${job.kind}`);
-    return `${nothing} ${t(`drive.jobs.error.${job.error ?? 'failed'}`)}`;
+    // Le ZIP n'est un conseil que pour qui veut protéger.
+    const reason =
+      job.kind === 'unprotect' && job.error === 'signed-document'
+        ? t('drive.unprotect.signed')
+        : t(`drive.jobs.error.${job.error ?? 'failed'}`);
+    return `${nothing} ${reason}`;
   }
   const ready = t(`drive.jobs.done.${job.kind}`, { name: job.name });
   if (job.originalsTrashed !== true) return ready;

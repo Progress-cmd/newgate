@@ -139,7 +139,7 @@
     "absence-over": "Le dernier jour est déjà passé. Choisissez une date à venir.",
     "invitation-not-applicable": "Votre agenda a changé, ou cette invitation n'est plus à jour. Relisez-la avant de choisir.",
     "invitation-not-answerable": "NewGate ne peut pas répondre à cette invitation. Écrivez à l'organisateur.",
-    "too-many-archive-jobs": "Cinq archives sont déjà en attente. Attendez que l'une d'elles finisse.",
+    "too-many-archive-jobs": "Cinq travaux sont déjà en attente. Attendez que l'un d'eux finisse.",
     "not-protectable": "Ce format de fichier ne peut pas porter de mot de passe. Protégez-le dans une archive ZIP."
   },
   "common": {
@@ -573,7 +573,7 @@
       "zipOnly": {
         "many": "Un dossier, ou plusieurs éléments, se protègent dans une archive ZIP.",
         "type": "Seuls les PDF et les fichiers .docx, .xlsx et .pptx peuvent porter leur propre mot de passe.",
-        "locked": "Ce fichier a déjà son propre mot de passe.",
+        "locked": "Ce fichier est déjà chiffré : seule une archive ZIP peut lui ajouter un mot de passe.",
         "size": "Au-delà de {{size}}, un fichier se protège dans une archive ZIP seulement."
       },
       "tooLong": "Ce mot de passe est trop long pour un fichier : 127 caractères au plus, moins avec des accents.",
@@ -645,8 +645,9 @@
         "failed": "Une erreur est survenue. Réessayez.",
         "broken-document": "Ce fichier est abîmé, ou n'est pas ce que son nom annonce.",
         "signed-document": "Ce PDF porte une signature électronique, qui ne serait plus valable. Protégez-le plutôt dans une archive ZIP.",
-        "already-protected": "Ce fichier a déjà un mot de passe.",
-        "not-protected": "Ce fichier n'a pas de mot de passe."
+        "already-protected": "Ce fichier est déjà chiffré.",
+        "not-protected": "Ce fichier s'ouvre déjà sans mot de passe. S'il limite l'impression ou la copie, cela ne se retire pas ici.",
+        "too-complex": "Ce fichier est trop complexe à traiter. Pour le protéger, choisissez l'archive ZIP."
       },
       "password": {
         "title": "Archive protégée",
@@ -668,7 +669,8 @@
       "intro": "Une copie sans mot de passe de « {{name}} » sera créée à côté de l'original, qui reste protégé. Le mot de passe sert à cette copie, et n'est pas gardé.",
       "wrong": "Ce mot de passe n'ouvre pas ce fichier.",
       "wrongNamed": "Ce mot de passe n'ouvre pas « {{name}} ».",
-      "submit": "Créer la copie"
+      "submit": "Créer la copie",
+      "signed": "Ce PDF porte une signature électronique, qui ne serait plus valable."
     }
   },
   "boot": {

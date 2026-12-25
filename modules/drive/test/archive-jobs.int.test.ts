@@ -701,12 +701,22 @@ describe('a password inside the document itself (D-115)', () => {
       25 * MIB + 1,
     ]);
     await expect(start(node.nodeId, NAME)).rejects.toBeInstanceOf(FileTooLargeError);
+    // Chiffrée, une copie est un peu plus grosse que l'original : NewGate rouvre les siennes.
+    const input = { password: PASSWORD, name: 'c.docx' };
+    await expect(f.drive.startUnprotection(t, actor, node.nodeId, input)).resolves.toMatchObject({
+      kind: 'unprotect',
+    });
   });
 
-  it('refuses a password a PDF would cut short', async () => {
+  it.each([
+    ['cut short by a PDF', 'é'.repeat(64)],
+    // `U+0958` compte trois octets, et six une fois normalisé.
+    ['too long once normalized', '\u0958'.repeat(40)],
+    ['with a line break', 'un long mot\nde passe'],
+  ])('refuses a password %s', async (_, password) => {
     const { t, actor, node } = await setupDocument();
     await expect(
-      f.drive.startProtection(t, actor, node.nodeId, { password: 'é'.repeat(64), name: NAME }),
+      f.drive.startProtection(t, actor, node.nodeId, { password, name: NAME }),
     ).rejects.toThrow();
   });
 

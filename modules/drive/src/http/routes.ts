@@ -18,6 +18,7 @@ import {
   fitsDocument,
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
+  typable,
 } from '../application/archive-jobs.ts';
 import { ARCHIVE_MAX_ENTRIES } from '../application/archives.ts';
 import { type DriveApi, MAX_CURSOR_LENGTH } from '../application/drive.ts';
@@ -158,6 +159,7 @@ const archiveJob = z.object({
       'file-unscannable',
       'changed',
       'broken-document',
+      'too-complex',
       'signed-document',
       'already-protected',
       'not-protected',
@@ -959,7 +961,7 @@ export function registerDriveRoutes(
             /** Nom de la copie, de même extension. */
             name: z.string(),
             /** 127 octets au plus : un PDF ignorerait la suite. */
-            password: z.string().min(MIN_PASSWORD_LENGTH).refine(fitsDocument),
+            password: z.string().min(MIN_PASSWORD_LENGTH).refine(fitsDocument).refine(typable),
             trashOriginal: z.boolean().optional(),
           })
           .strict(),
@@ -987,7 +989,7 @@ export function registerDriveRoutes(
           .object({
             nodeId: z.uuid(),
             name: z.string(),
-            password: z.string().min(1).max(MAX_PASSWORD_LENGTH),
+            password: z.string().min(1).max(MAX_PASSWORD_LENGTH).refine(typable),
           })
           .strict(),
         response: { 202: archiveJob },
