@@ -156,7 +156,10 @@ test('uploaded files get a verdict that decides what can be done with them', asy
 
   // --- Une archive chiffrée : non analysable, libérée par son déposant, puis téléchargée.
   await upload(page, 'secret.zip', archive);
-  await expect(cell(page, 'secret.zip')).toContainText('Contenu protégé par mot de passe', VERDICT);
+  await expect(cell(page, 'secret.zip')).toContainText(
+    'Archive protégée par mot de passe',
+    VERDICT,
+  );
   const zipMenu = await openMenu(page, 'secret.zip');
   const zipDownload = zipMenu.getByRole('menuitem', { name: /^Télécharger/ });
   await expect(zipDownload).toHaveAttribute('aria-disabled', 'true');

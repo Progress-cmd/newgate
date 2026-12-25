@@ -6,6 +6,7 @@ import type { TFunction } from 'i18next';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DriveNode } from '../../lib/api.ts';
+import { asksPassword } from './protectable.ts';
 import { ScanIcon, type ScanIconName } from './icons.tsx';
 
 /** Analyse d'un contenu, telle que l'API la rapporte à cet utilisateur. */
@@ -190,17 +191,29 @@ export function ScanMention({
   );
 }
 
+/** L'antivirus déclare sain un document qu'il n'a pas pu lire (D-88) : c'est `locked` qui le dit protégé (D-115). */
+export function PasswordMention() {
+  const { t } = useTranslation();
+  return (
+    <StatusBadge tone="neutral" icon={<ScanIcon name="lock" />}>
+      {t('drive.scan.protected')}
+    </StatusBadge>
+  );
+}
+
 /**
  * Mention d'une ligne de liste. Une ligne qui a attendu son verdict garde cette place, vide, tant qu'elle est
  * affichée : sinon tout ce qui est dessous remonterait, parfois juste sous un clic.
  */
-export function ScanLine({ scan, className }: { scan: ScanInfo | null; className: string }) {
+export function ScanLine({ node, className }: { node: DriveNode; className: string }) {
+  const { scan } = node;
   const [waited, setWaited] = useState(false);
   if (scan?.status === 'pending' && !waited) setWaited(true);
-  if (scanPresentation(scan).mention !== null) {
+  const blocked = scanPresentation(scan).mention !== null;
+  if (blocked || asksPassword(node)) {
     return (
       <span data-scan-line="" className={className}>
-        <ScanMention scan={scan} />
+        {blocked ? <ScanMention scan={scan} /> : <PasswordMention />}
       </span>
     );
   }

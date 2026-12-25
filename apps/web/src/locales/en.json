@@ -345,7 +345,7 @@
       "pending": "Scanning",
       "infectedLead": "Threat detected:",
       "infectedNoSignature": "Threat detected",
-      "encrypted": "Password-protected content",
+      "encrypted": "Password-protected archive",
       "bomb": "Suspicious archive",
       "limits": "Too complex to scan",
       "tooLarge": "Too large to scan",
@@ -578,8 +578,9 @@
       },
       "tooLong": "This password is too long for a file: 127 characters at most, fewer with accents.",
       "lostInside": "A lost password cannot be recovered: nobody will be able to open this copy again.",
-      "closedHere": "The copy no longer opens in the editor or in the Files preview. Its name stays visible.",
-      "submitInside": "Create the protected copy"
+      "closedHere": "The copy does not open in the Files editor. Its name stays visible.",
+      "submitInside": "Create the protected copy",
+      "previewAsks": "The Files preview will also ask for this password. The file name stays visible."
     },
     "jobs": {
       "title": "Archives and passwords",

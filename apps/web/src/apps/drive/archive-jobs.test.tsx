@@ -278,6 +278,7 @@ describe('archives in the drive', () => {
       name: 'Dans le fichier lui-même',
     });
     expect(inside.checked).toBe(true);
+    expect(dialog.textContent).toContain("L'aperçu de Fichiers demandera aussi ce mot de passe.");
     expect(await axeViolations()).toEqual([]);
     const field = within(dialog).getByLabelText('Mot de passe');
     const repeat = within(dialog).getByLabelText('Confirmer le mot de passe');
@@ -317,6 +318,19 @@ describe('archives in the drive', () => {
       );
     }, SOON);
     expect(document.body.innerHTML).not.toContain(PASSWORD);
+  });
+
+  it('shows that an Office document has a password, not a PDF that may open without one', async () => {
+    openDrive('/drive', false, {
+      fill: (d) => {
+        d.add('file', d.root.nodeId, 'Contrat.docx', 900, { locked: true });
+        d.add('file', d.root.nodeId, 'Relevé.pdf', 900, { locked: true });
+      },
+    });
+    const line = async (name: string) =>
+      (await rowActions(name)).closest('tr')?.querySelector('[data-scan-line]')?.textContent;
+    expect(await line('Contrat.docx')).toBe('Protégé par mot de passe');
+    expect(await line('Relevé.pdf')).toBeUndefined();
   });
 
   it('removes the password of a document, asked again if it is wrong', async () => {

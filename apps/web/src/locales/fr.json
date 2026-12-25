@@ -345,7 +345,7 @@
       "pending": "Analyse en cours",
       "infectedLead": "Menace détectée :",
       "infectedNoSignature": "Menace détectée",
-      "encrypted": "Contenu protégé par mot de passe",
+      "encrypted": "Archive protégée par mot de passe",
       "bomb": "Archive suspecte",
       "limits": "Trop complexe à analyser",
       "tooLarge": "Trop volumineux pour l'analyse",
@@ -578,8 +578,9 @@
       },
       "tooLong": "Ce mot de passe est trop long pour un fichier : 127 caractères au plus, moins avec des accents.",
       "lostInside": "Un mot de passe perdu ne se retrouve pas : personne ne pourra rouvrir cette copie.",
-      "closedHere": "La copie ne s'ouvre plus dans l'éditeur ni dans l'aperçu de Fichiers. Son nom reste visible.",
-      "submitInside": "Créer la copie protégée"
+      "closedHere": "La copie ne s'ouvre pas dans l'éditeur de Fichiers. Son nom reste visible.",
+      "submitInside": "Créer la copie protégée",
+      "previewAsks": "L'aperçu de Fichiers demandera aussi ce mot de passe. Le nom du fichier reste visible."
     },
     "jobs": {
       "title": "Archives et mots de passe",

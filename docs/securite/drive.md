@@ -112,6 +112,15 @@ Compresser, protéger par mot de passe et extraire, en arrière-plan dans `core`
 
 **Ce que ça ne protège pas** : le serveur voit le mot de passe et le contenu pendant l'opération ; les noms des fichiers restent lisibles dans le ZIP ; l'original, ses versions et les sauvegardes gardent le contenu en clair jusqu'à leur effacement. Les trois sont dits à l'écran ou dans D-114. **Reste** : extraire, vider la corbeille et recommencer garde 48 h de contenus hors quota à chaque fois (point A8 d'[avant-ouverture.md](avant-ouverture.md)) ; deux personnes peuvent occuper les deux places de l'instance pendant une heure ; à traiter avec l'équité entre clients (liste C de `avant-ouverture.md`).
 
+## Mot de passe dans un document (D-115)
+
+Mêmes travaux et mêmes règles que les archives : 404 chez autrui, droits, corbeille et antivirus revérifiés sous le verrou, espace réservé puis rendu, mot de passe jamais écrit ni journalisé. En plus :
+
+- **Bibliothèques nourries d'un contenu hostile** (`@cantoo/pdf-lib`, `officecrypto-tool`) : dans un fil sans variable d'environnement, tas de 256 Mio, 2 minutes au plus ; 25 Mio par document, un seul à la fois sur l'instance.
+- **Croire protégé ce qui ne l'est pas** : le résultat est rouvert avant d'être rangé, avec et sans mot de passe.
+- **Mot de passe coupé** : un PDF n'en retient que 127 octets ; plus long, il est refusé, pas raccourci.
+- **Contenu non lu par l'antivirus** : `clamd` déclare sain un document chiffré (D-88). Venu d'ailleurs, il peut donc cacher une menace : la liste le dit protégé (Office), et la copie en clair est analysée comme un envoi neuf.
+
 ## Risque accepté : pas d'antivirus avant la 1.3
 
 Remplacé, à la mise en service de la 1.3, par `docs/securite/antivirus-visionneuse.md` : chaque contenu est analysé et porte un statut qui décide de son usage (D-88 à D-93). Les conditions ci-dessous restent vraies jusque-là.

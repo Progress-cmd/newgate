@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import type { DriveNode } from '../../lib/api.ts';
 import { formatBytes } from '../../lib/format.ts';
 import { problemMessage } from '../../lib/problems.ts';
+import { extensionOf } from './editable.ts';
 import { insideRefusal, MAX_DOCUMENT_PASSWORD_BYTES } from './protectable.ts';
 
 /** Longueurs admises par le serveur (modules/drive/src/application/archive-jobs.ts). */
@@ -294,7 +295,15 @@ export function ProtectDialog({
           <li className="font-medium text-text">
             {t(zip ? 'drive.protect.lost' : 'drive.protect.lostInside')}
           </li>
-          <li>{t(zip ? 'drive.protect.namesVisible' : 'drive.protect.closedHere')}</li>
+          <li>
+            {t(
+              zip
+                ? 'drive.protect.namesVisible'
+                : extensionOf(node?.name ?? '') === 'pdf'
+                  ? 'drive.protect.previewAsks'
+                  : 'drive.protect.closedHere',
+            )}
+          </li>
           <li>{t('drive.protect.original', { count: nodes.length })}</li>
         </ul>
         <Checkbox checked={trashOriginals} onChange={setTrashOriginals}>

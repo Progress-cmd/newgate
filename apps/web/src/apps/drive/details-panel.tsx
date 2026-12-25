@@ -6,7 +6,8 @@ import type { DriveNode } from '../../lib/api.ts';
 import { formatBytes, formatDate } from '../../lib/format.ts';
 import { TypeIcon, typeOf } from './icons.tsx';
 import { type NodeActionContext, nodeActions, type NodeActionId } from './node-actions.ts';
-import { ScanMention, scanPresentation } from './scan-status.tsx';
+import { asksPassword } from './protectable.ts';
+import { PasswordMention, ScanMention, scanPresentation } from './scan-status.tsx';
 import { VersionList } from './version-list.tsx';
 
 export type PathStep = { nodeId: string; name: string };
@@ -193,10 +194,12 @@ function NodeDetails({
           {node.scan !== null &&
             row(
               t('drive.details.scan'),
-              scanPresentation(node.scan).mention === null ? (
-                t('drive.details.clean')
-              ) : (
+              scanPresentation(node.scan).mention !== null ? (
                 <ScanMention scan={node.scan} />
+              ) : asksPassword(node) ? (
+                <PasswordMention />
+              ) : (
+                t('drive.details.clean')
               ),
             )}
         </dl>

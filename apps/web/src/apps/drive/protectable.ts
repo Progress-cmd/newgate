@@ -23,6 +23,13 @@ export function insideRefusal(nodes: readonly DriveNode[]): InsideRefusal | null
   return node.sizeBytes > MAX_PROTECTABLE_BYTES ? 'size' : null;
 }
 
+/**
+ * Document Office qui demande un mot de passe à l'ouverture. Pas un PDF : beaucoup ne sont chiffrés que pour limiter
+ * l'impression, et s'ouvrent sans rien demander.
+ */
+export const asksPassword = (node: DriveNode) =>
+  node.locked && hasProtectableFormat(node.name) && extensionOf(node.name) !== 'pdf';
+
 function split(name: string): { base: string; tail: string } {
   const extension = extensionOf(name);
   const at = extension === '' ? name.length : name.length - extension.length - 1;

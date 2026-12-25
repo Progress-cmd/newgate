@@ -34,8 +34,14 @@
 
 | #   | Étape                                            | Preuve                                                                                          | État |
 | --- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------- | ---- |
-| 1   | Chiffrer et déchiffrer dans un fil séparé        | Aller-retour ; `pdfinfo` et LibreOffice ouvrent le résultat ; fichiers abîmés, signés, hostiles |      |
-| 2   | Reconnaître un fichier protégé pendant l'analyse | Vrai clamd, migration `0012`                                                                    |      |
-| 3   | Travaux `protect` et `unprotect`, routes         | Droits, quota, antivirus, corbeille                                                             |      |
-| 4   | Interface                                        | Captures validées par Francis                                                                   |      |
+| 1   | Chiffrer et déchiffrer dans un fil séparé        | Aller-retour ; `pdfinfo` et LibreOffice ouvrent le résultat ; fichiers abîmés, signés, hostiles | fait |
+| 2   | Reconnaître un fichier protégé pendant l'analyse | Vrai clamd, migration `0012`                                                                    | fait |
+| 3   | Travaux `protect` et `unprotect`, routes         | Droits, quota, antivirus, corbeille                                                             | fait |
+| 4   | Interface                                        | Captures validées par Francis                                                                   | fait |
 | 5   | Relecture indépendante, grille de compatibilité  | `docs/compat/archives.md`                                                                       |      |
+
+## Constaté en route
+
+- `clamd` déclare **sain** un document chiffré : `AlertEncryptedDoc no`, choix de D-88, parce que beaucoup de PDF ne sont chiffrés que pour limiter l'impression. La mention « Protégé par mot de passe » vient donc de `blobs.locked`, pas du verdict, et pour les documents Office seulement : un PDF à `/Encrypt` peut s'ouvrir sans rien demander.
+- `core` refusait déjà d'ouvrir dans l'éditeur un document Office chiffré : ce n'est plus un ZIP. L'écran l'explique au lieu d'essayer.
+- Un fichier analysé avant la migration `0012` a `locked` nul : « Retirer le mot de passe » n'y est proposé qu'après une nouvelle analyse.

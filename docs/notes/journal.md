@@ -4,6 +4,20 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-25 — Session 34 : mot de passe dans le fichier lui-même
+
+**Fait**
+- « Protéger par mot de passe » met le mot de passe dans le PDF, le docx, le xlsx ou le pptx lui-même, ou dans un ZIP ; « Retirer le mot de passe » fait l'inverse (D-115). Plan, mesures et constats : `docs/plans/2026-12-25-mot-de-passe-fichier.md`.
+- Limite de 25 Mio, et non 100 comme annoncé : au-delà, `core` manquerait de mémoire.
+
+**Appris**
+- `clamd` déclare sain un document chiffré (`AlertEncryptedDoc no`, D-88) : seul le parcours complet, avec le vrai antivirus, l'a montré. La protection se lit dans `blobs.locked`.
+- `pdf-lib` relit mal l'index d'un PDF chiffré, et y perdait titre et auteur : corrigé dans le fil de chiffrement.
+
+**Reste**
+- Essais de Francis : une copie protégée dans le vrai Word et sur téléphone (`docs/compat/archives.md`).
+- Prochain déploiement : PR #80 à #83 et celle-ci (migrations `0011` et `0012`).
+
 ## 2026-12-24 — Session 33 : ZIP sur place dans Fichiers
 
 **Fait**
