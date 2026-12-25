@@ -43,7 +43,7 @@ Une PR par appli, pour ne demander qu'un regard à chaque fois.
 
 - [ ] 3.1 Agenda : export `.ics` ; agendas masqués qui réapparaissent au rechargement : **captures**
 - [x] 3.2 Fichiers : visionneuse qui revient à la page 1 après « Réessayer » ; statut d'analyse dans un onglet masqué ; second Échap (aucun écran ne change, donc pas de capture)
-- [ ] 3.3 Office : bandeau à 320 px, « Versions » grisé sans explication, un seul menu « Nouveau » : **captures**
+- [x] 3.3 Office : bandeau à 320 px ; « Versions » n'est plus jamais grisé (la liste n'a besoin que de l'identifiant) ; un seul menu « Nouveau » (déjà fait par la refonte de Fichiers)
 - [ ] 3.4 Contacts : échec de suppression affiché même après avoir quitté l'appli : **captures**
 - [ ] 3.5 Accessibilité : passage clavier et lecteur d'écran des quatre applis, défauts corrigés : **captures** si l'écran change
 - [x] 3.6 Fichiers : compresser, protéger et extraire des ZIP sur place ([plan](2026-12-24-zip-sur-place.md), D-113 et D-114 acceptées) (demande de Francis, 2026-12-24) : **décision**, puis **captures**

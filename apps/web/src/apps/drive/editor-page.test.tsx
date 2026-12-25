@@ -189,6 +189,17 @@ describe('editor page', () => {
     expect(api.listDriveVersions).toHaveBeenCalledWith(FILE);
   });
 
+  it('lists the versions even when the name of the file could not be read', async () => {
+    const { api } = openPage({
+      getDriveNode: vi.fn(() => Promise.reject(new ApiError(503, '/problems/unavailable'))),
+    });
+    const user = userEvent.setup();
+    await screen.findByTitle<HTMLIFrameElement>('Éditeur : Fichiers');
+    await user.click(screen.getByRole('button', { name: fr.drive.versions.open }));
+    expect(await screen.findByRole('dialog', { name: 'Versions de « Fichier »' })).toBeTruthy();
+    expect(api.listDriveVersions).toHaveBeenCalledWith(FILE);
+  });
+
   // L'éditeur tient le verrou : restaurer échouerait toujours, avec un message trompeur.
   it('sends back to the folder to restore a version', async () => {
     const versions = [
