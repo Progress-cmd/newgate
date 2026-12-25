@@ -75,7 +75,7 @@ describe('a large tree without statistics', () => {
   it('is hidden once in the trash', async () => {
     const page = { after: null, limit: 5 };
     expect(await bounded((tx) => search(tx, root, ['d1'], page))).toHaveLength(5);
-    await bounded((tx) => markTrashed(tx, top));
+    await bounded((tx) => markTrashed(tx, top, newId()));
     expect(await bounded((tx) => search(tx, root, ['d1'], page))).toEqual([]);
     expect(await bounded((tx) => recent(tx, root, 5))).toEqual([]);
   });

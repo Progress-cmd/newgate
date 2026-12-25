@@ -127,8 +127,19 @@ export function createArchiveReader(
     if (inside.size > MAX_PARENTS) throw new ArchiveTooLargeError();
     const nested = new Set<string>();
     let from: string | null = null;
+    let asked = 0;
     for (const [parentId, nodes] of inside) {
-      const chain = await authorize(tx, id, actor, parentId, 'viewer');
+      const chain = await authorize(tx, id, actor, parentId, 'viewer').catch((error: unknown) => {
+        if (error instanceof NotFoundError) return null;
+        throw error;
+      });
+      if (chain === null) {
+        // Partagés eux-mêmes, sans leur dossier : le droit se lit sur chacun, et le dossier ne se nomme pas.
+        asked += nodes.length;
+        if (asked > MAX_PARENTS) throw new ArchiveTooLargeError();
+        for (const { nodeId } of nodes) await authorize(tx, id, actor, nodeId, 'viewer');
+        continue;
+      }
       if (chain.some((n) => found.has(n.nodeId))) for (const n of nodes) nested.add(n.nodeId);
       if (inside.size === 1 && chain[0]?.kind === 'folder') from = chain[0].name;
     }

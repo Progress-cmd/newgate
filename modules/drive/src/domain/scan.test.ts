@@ -96,10 +96,25 @@ const stateOf = (
   signature: status === 'infected' ? 'Eicar-Test-Signature' : null,
   released,
   origin,
+  readThrough: status === 'clean',
 });
 
 const verdict = (status: ScanStatus, allowed: boolean) =>
   allowed ? { ok: true } : { ok: false, refusal: REFUSAL[status as Exclude<ScanStatus, 'clean'>] };
+
+describe('scanAccess : sain, pas encore relu par NewGate (D-122)', () => {
+  const unread: ScanState = { ...stateOf('clean', null, false, 'upload'), readThrough: false };
+  const uses = ['download', 'archive', 'edit', 'preview', 'compress', 'extract'] as const;
+  it('reste ouvert au déposant, et en attente pour les autres', () => {
+    for (const use of uses) {
+      expect(scanAccess(unread, use, true)).toEqual({ ok: true });
+      expect(scanAccess(unread, use, false)).toEqual({ ok: false, refusal: 'scan-pending' });
+    }
+  });
+  it('ne se partage pas, même par le déposant', () => {
+    expect(scanAccess(unread, 'share', true)).toEqual({ ok: false, refusal: 'scan-pending' });
+  });
+});
 
 describe('scanAccess : tableau de D-90, ligne par ligne', () => {
   for (const [status, reason, released, use, depositor, other] of TABLE) {

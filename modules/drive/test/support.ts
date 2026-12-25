@@ -35,6 +35,8 @@ export interface DriveFixture {
     db?: ModuleDatabase;
   }): OfficeApi;
   authz: AuthzApi;
+  /** Groupes que identity connaît. */
+  groups: Set<string>;
   /** Statut des comptes vu par identity (actif par défaut). */
   disabled: Set<string>;
   identity: DriveDeps['identity'];
@@ -74,12 +76,14 @@ export async function startDriveFixture(): Promise<DriveFixture> {
   });
   const entitlements = new Map<string, Entitlements>();
   const disabled = new Set<string>();
+  const groups = new Set<string>();
   const tenants: TenantId[] = [];
   const authz = createAuthzModule({ db: mdb.open('authz') });
 
   const db = mdb.open('drive');
   const identity: DriveDeps['identity'] = {
     isActive: (_t, userId) => Promise.resolve(!disabled.has(userId)),
+    hasGroup: (_t, groupId) => Promise.resolve(groups.has(groupId)),
   };
   const depsOf = (maxUploadBytes: number): DriveDeps => ({
     db,
@@ -114,6 +118,7 @@ export async function startDriveFixture(): Promise<DriveFixture> {
     makeOffice,
     authz,
     disabled,
+    groups,
     identity,
     tenants,
     async tenant(overrides = {}) {
@@ -190,6 +195,7 @@ export async function setVerdict(
   t: TenantId,
   blobId: string,
   v: Verdict,
+  { readThrough = true } = {},
 ): Promise<void> {
   await f.mdb.env.superuser.query(
     `update drive.blobs
@@ -197,9 +203,17 @@ export async function setVerdict(
             scanned_seq = case when $3 = 'pending' then null else scan_seq end,
             media_type = case when $3 = 'clean' then media_type end,
             media_pixels = case when $3 = 'clean' then media_pixels end,
+            read_through = $3 = 'clean' and $6,
             released_at = null, released_by = null
       where tenant_id = $1 and blob_id = $2`,
-    [t, blobId, v.status, 'reason' in v ? v.reason : null, 'signature' in v ? v.signature : null],
+    [
+      t,
+      blobId,
+      v.status,
+      'reason' in v ? v.reason : null,
+      'signature' in v ? v.signature : null,
+      readThrough,
+    ],
   );
 }
 

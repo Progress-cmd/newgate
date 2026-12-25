@@ -293,7 +293,7 @@ describe('scan.mine : le client sait s’il est le déposant', () => {
     await f.authz.writeRelations(t, [
       {
         object: { type: 'drive_node', id: root },
-        relation: 'viewer',
+        relation: 'editor',
         subject: { type: 'user', id: bob.userId },
       },
     ]);

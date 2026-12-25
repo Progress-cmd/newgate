@@ -178,6 +178,8 @@ export function composeModules(
       tenancy,
       identity: {
         isActive: async (t, userId) => (await identity.getUser(t, userId))?.status === 'active',
+        hasGroup: async (t, groupId) =>
+          (await identity.listGroups(t)).some((g) => g.groupId === groupId),
       },
       storage: drive.storage,
       maxUploadBytes: drive.maxUploadBytes,

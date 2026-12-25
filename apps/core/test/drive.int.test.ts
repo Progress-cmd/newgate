@@ -242,6 +242,15 @@ function routes(f: Awaited<ReturnType<typeof aliceFixtures>>): Route[] {
     ['GET', '/drive/favorites'],
     ['PUT', `/drive/nodes/${f.file}/favorite`],
     ['DELETE', `/drive/nodes/${f.file}/favorite`],
+    ['GET', '/drive/shared'],
+    ['GET', `/drive/nodes/${f.folder}/shares`],
+    [
+      'PUT',
+      `/drive/nodes/${f.folder}/shares`,
+      { subject: { type: 'user', id: newId() }, permission: 'viewer' },
+    ],
+    ['DELETE', `/drive/nodes/${f.folder}/shares/user/${newId()}`],
+    ['GET', '/members?q=a'],
   ];
 }
 
@@ -515,7 +524,7 @@ describe('drive routes: analysis status (D-90)', () => {
       }
     });
 
-    /** Donne à `who` ce rôle sur un fichier : le partage n'a pas encore de route. */
+    /** Donne à `who` ce rôle sur un fichier que le partage refuserait : son analyse ne l'a pas dit sain. */
     async function share(nodeId: string, who: Who, relation: 'viewer' | 'editor') {
       const { user } = (await ok(who, 'GET', '/me')) as { user: { id: string } };
       await modules.authz?.writeRelations(parseTenantId(who.tenant), [
@@ -581,6 +590,156 @@ describe('drive routes: analysis status (D-90)', () => {
           .res.statusCode,
       ).toBe(400);
     });
+  });
+});
+
+describe('drive routes: sharing (D-122)', () => {
+  const idOf = async (who: Who) =>
+    ((await ok(who, 'GET', '/me')) as { user: { id: string } }).user.id;
+  const person = async (who: Who) => ({ type: 'user', id: await idOf(who) });
+  const read = (blobOf: string) =>
+    mdb.env.superuser.query(
+      `update drive.blobs set scan_status = 'clean', scanned_seq = scan_seq, read_through = true
+        where blob_id = (select blob_id from drive.nodes where node_id = $1)`,
+      [blobOf],
+    );
+
+  it('shares a folder, says who has access, and takes it back', async () => {
+    const f = await aliceFixtures();
+    await read(f.file);
+    const url = `/drive/nodes/${f.folder}/shares`;
+    const subject = await person(carol);
+    const given = await call(alice, 'PUT', url, { json: { subject, permission: 'viewer' } });
+    expect([given.res.statusCode, given.res.body]).toEqual([204, '']);
+    expect(await ok(alice, 'GET', url)).toEqual({
+      items: [
+        {
+          subject: { ...subject, name: carol.email, email: carol.email },
+          permission: 'viewer',
+          from: null,
+        },
+      ],
+    });
+    expect((await ok(alice, 'GET', `/drive/nodes/${f.folder}`)).shared).toBe(true);
+    const inherited = (await ok(alice, 'GET', `/drive/nodes/${f.file}/shares`)) as {
+      items: { from: { nodeId: string } }[];
+    };
+    expect(inherited.items.map((s) => s.from.nodeId)).toEqual([f.folder]);
+
+    // Chez Carol : le dossier, son propriétaire, et rien de ce qui est au-dessus.
+    const seen = await ok(carol, 'GET', `/drive/nodes/${f.file}`);
+    expect(seen).toMatchObject({
+      access: 'viewer',
+      shared: false,
+      owner: { id: await idOf(alice), name: alice.email },
+      path: [{ nodeId: f.folder }],
+    });
+    expect(JSON.stringify(seen)).not.toContain(f.root);
+    const shared = (await ok(carol, 'GET', '/drive/shared?limit=200')) as {
+      items: { nodeId: string; owner: { name: string }; parentId: string | null }[];
+    };
+    expect(shared.items.find((n) => n.nodeId === f.folder)).toMatchObject({
+      parentId: null,
+      owner: { name: alice.email },
+    });
+    const { url: link } = (await ok(carol, 'POST', `/drive/nodes/${f.file}/download`)) as {
+      url: string;
+    };
+    expect((await app.inject({ url: link })).body).toBe('abc');
+
+    // Lire ne permet ni d'écrire, ni de partager, ni de savoir avec qui.
+    for (const [method, target, json] of [
+      ['GET', url],
+      ['PUT', url, { subject: await person(alice), permission: 'editor' }],
+      ['DELETE', `${url}/user/${subject.id}`],
+      ['PATCH', `/drive/nodes/${f.file}`, { name: 'x.txt' }],
+      ['DELETE', `/drive/nodes/${f.file}`],
+      ['GET', `/drive/nodes/${f.file}/versions`],
+    ] as Route[]) {
+      const refused = await call(carol, method, target, json === undefined ? {} : { json });
+      expect([method, target, refused.res.statusCode]).toEqual([method, target, 404]);
+    }
+
+    const removed = await call(alice, 'DELETE', `${url}/user/${subject.id}`);
+    expect(removed.res.statusCode).toBe(204);
+    expect((await call(carol, 'GET', `/drive/nodes/${f.file}`)).res.statusCode).toBe(404);
+    expect(await ok(alice, 'GET', url)).toEqual({ items: [] });
+  });
+
+  it('names who trashed an element to its owner', async () => {
+    const f = await aliceFixtures();
+    const subject = await person(carol);
+    await ok(alice, 'PUT', `/drive/nodes/${f.folder}/shares`, { subject, permission: 'editor' });
+    await ok(carol, 'DELETE', `/drive/nodes/${f.file}`);
+    const { items } = (await ok(alice, 'GET', '/drive/trash?limit=200')) as {
+      items: { nodeId: string; owner: unknown; trashedBy: unknown }[];
+    };
+    expect(items.find((n) => n.nodeId === f.file)).toMatchObject({
+      owner: null,
+      trashedBy: { id: subject.id, name: carol.email },
+    });
+  });
+
+  it('refuses a member of another space, an unknown one, and a file not read yet', async () => {
+    const f = await aliceFixtures();
+    const url = `/drive/nodes/${f.folder}/shares`;
+    for (const id of [await idOf(bob), newId(), await idOf(alice)]) {
+      const r = await call(alice, 'PUT', url, {
+        json: { subject: { type: 'user', id }, permission: 'viewer' },
+      });
+      expect([r.res.statusCode, r.json.type]).toEqual([422, '/problems/unknown-member']);
+    }
+    const pending = await call(alice, 'PUT', `/drive/nodes/${f.file}/shares`, {
+      json: { subject: await person(carol), permission: 'viewer' },
+    });
+    expect([pending.res.statusCode, pending.json.type]).toEqual([409, '/problems/scan-pending']);
+    for (const json of [
+      { subject: { type: 'user', id: 'x' }, permission: 'viewer' },
+      { subject: await person(carol), permission: 'owner' },
+      { subject: await person(carol), permission: 'viewer', extra: 1 },
+    ]) {
+      expect((await call(alice, 'PUT', url, { json })).res.statusCode).toBe(400);
+    }
+  });
+
+  it('writes each change to the log, with identifiers only', async () => {
+    const f = await aliceFixtures();
+    const subject = await person(carol);
+    logLines.length = 0;
+    await ok(alice, 'PUT', `/drive/nodes/${f.folder}/shares`, { subject, permission: 'editor' });
+    await ok(alice, 'DELETE', `/drive/nodes/${f.folder}/shares/user/${subject.id}`);
+    const lines = logLines
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l.msg === 'partage modifié');
+    const same = {
+      tenantId: alice.tenant,
+      userId: await idOf(alice),
+      nodeId: f.folder,
+      subjectType: 'user',
+      subjectId: subject.id,
+    };
+    expect(lines).toMatchObject([
+      { ...same, permission: 'editor' },
+      { ...same, permission: null },
+    ]);
+    expect(JSON.stringify(lines)).not.toContain(carol.email);
+  });
+
+  it('finds the members of one’s own space, never oneself nor another space', async () => {
+    await Promise.all([alice, carol, bob].map(idOf));
+    const names = async (who: Who, q: string) =>
+      (
+        (await ok(who, 'GET', `/members?q=${encodeURIComponent(q)}`)) as {
+          items: { type: string; name: string }[];
+        }
+      ).items.map((m) => m.name);
+    expect(await names(alice, 'CAROL')).toEqual([carol.email]);
+    expect(await names(alice, 'alice')).toEqual([]);
+    expect(await names(alice, 'bob')).toEqual([]);
+    expect(await names(bob, '')).toEqual([]);
+    expect((await call(alice, 'GET', '/members')).res.statusCode).toBe(200);
+    expect((await call(alice, 'GET', `/members?q=${'a'.repeat(101)}`)).res.statusCode).toBe(400);
+    expect((await call(alice, 'GET', '/members?q=%00')).res.statusCode).toBe(400);
   });
 });
 

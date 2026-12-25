@@ -18,7 +18,7 @@ export interface VersionRow {
   /** Analyse du contenu de cette version. */
   /** Déposant du contenu (`created_by`), nul pour un contenu d'avant la 1.3. */
   depositorId: string | null;
-  scan: ScanSummary & Pick<ScanState, 'origin'>;
+  scan: ScanSummary & Pick<ScanState, 'origin' | 'readThrough'>;
 }
 
 /** Contenu courant du fichier, puis ses versions, de la plus récente à la plus ancienne. */
@@ -33,11 +33,13 @@ export async function listVersions(tx: TenantDb, nodeId: string): Promise<Versio
     signature: string | null;
     released: boolean;
     origin: ScanState['origin'];
+    readThrough: boolean;
     depositorId: string | null;
   }>(sql`
     select v.version_id as "versionId", v.size_bytes::text as "sizeBytes", v.author_id as "authorId", v.at,
            b.scan_status as status, b.scan_reason as reason, b.scan_signature as signature,
-           b.released_at is not null as released, b.origin, b.created_by::text as "depositorId"
+           b.released_at is not null as released, b.origin,
+           b.read_through as "readThrough", b.created_by::text as "depositorId"
       from (
         select null::uuid as version_id, tenant_id, blob_id, size_bytes,
                coalesce(content_author_id, owner_id) as author_id,
@@ -48,11 +50,11 @@ export async function listVersions(tx: TenantDb, nodeId: string): Promise<Versio
           from drive.versions where node_id = ${nodeId}::uuid) v
       join drive.blobs b on b.tenant_id = v.tenant_id and b.blob_id = v.blob_id
      order by v.archived desc nulls first, v.version_id desc`);
-  return result.rows.map(({ status, reason, signature, released, origin, ...r }) => ({
+  return result.rows.map(({ status, reason, signature, released, origin, readThrough, ...r }) => ({
     ...r,
     sizeBytes: Number(r.sizeBytes),
     at: r.at instanceof Date ? r.at : new Date(r.at),
-    scan: { status, reason, signature, released, origin },
+    scan: { status, reason, signature, released, origin, readThrough },
   }));
 }
 

@@ -9,6 +9,7 @@ import {
   FileInUseError,
   FileTooLargeError,
   MoveCycleError,
+  MoveOutOfShareError,
   NameTakenError,
   NotEditableError,
   NotFoundError,
@@ -17,9 +18,11 @@ import {
   PreviewUnavailableError,
   QuotaExceededError,
   ScanBlockedError,
+  ShareLimitError,
   TooManyJobsError,
   TooManyNodesError,
   TooManyUploadsError,
+  UnknownSubjectError,
   UploadNotPendingError,
   UploadSizeMismatchError,
   ViewTimeoutError,
@@ -37,6 +40,11 @@ export function toProblem(error: unknown): unknown {
     return problem(400, 'invalid-name', 'Nom refusé', error.rule);
   if (error instanceof NameTakenError) return problem(409, 'name-taken', 'Nom déjà pris');
   if (error instanceof MoveCycleError) return problem(409, 'move-cycle', 'Déplacement impossible');
+  if (error instanceof MoveOutOfShareError)
+    return problem(409, 'move-out-of-share', 'Déplacement hors du partage');
+  if (error instanceof UnknownSubjectError)
+    return problem(422, 'unknown-member', 'Membre ou groupe introuvable');
+  if (error instanceof ShareLimitError) return problem(422, 'share-limit', 'Trop de partages');
   if (error instanceof DepthLimitError) return problem(409, 'depth-limit', 'Profondeur maximale');
   if (error instanceof FileTooLargeError)
     return problem(413, 'file-too-large', 'Fichier trop gros');

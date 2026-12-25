@@ -21,7 +21,7 @@ import {
   typable,
 } from '../application/archive-jobs.ts';
 import { ARCHIVE_MAX_ENTRIES } from '../application/archives.ts';
-import { type DriveApi, MAX_CURSOR_LENGTH } from '../application/drive.ts';
+import { type DriveApi, type DriveNode, MAX_CURSOR_LENGTH } from '../application/drive.ts';
 import type { OfficeApi } from '../application/office.ts';
 import { NotFoundError } from '../domain/errors.ts';
 import { FILE_TYPES } from '../domain/file-type.ts';
@@ -45,6 +45,7 @@ const scan = z.object({
   /** L'acteur est le déposant de ce contenu (D-90) : il décide de ce que l'interface propose. */
   mine: z.boolean(),
 });
+const person = z.object({ id: z.uuid(), name: z.string() });
 const node = z.object({
   nodeId: z.uuid(),
   kind: z.enum(['root', 'folder', 'file']),
@@ -63,6 +64,14 @@ const node = z.object({
   type: z.enum(FILE_TYPES).nullable(),
   /** Dans les favoris de l'utilisateur (D-102). */
   favorite: z.boolean(),
+  /** Ce que l'utilisateur peut en faire (D-122). */
+  access: z.enum(['viewer', 'editor', 'owner']),
+  /** Propriétaire ; nul si c'est l'utilisateur. */
+  owner: person.nullable(),
+  /** Partagé lui-même avec quelqu'un ; toujours faux pour qui n'en est pas propriétaire. */
+  shared: z.boolean(),
+  /** Qui l'a mis à la corbeille, si c'est quelqu'un d'autre. */
+  trashedBy: person.nullable(),
 });
 const nodeWithPath = node.extend({
   path: z.array(z.object({ nodeId: z.uuid(), name: z.string() })),
@@ -96,6 +105,15 @@ const version = z.object({
   authorName: z.string(),
   at: z.string(),
   scan,
+});
+const subject = z.object({ type: z.enum(['user', 'group']), id: z.uuid() }).strict();
+const permission = z.enum(['viewer', 'editor']);
+const share = z.object({
+  /** `email` est nul pour un groupe ; `name` est vide pour un compte ou un groupe disparu. */
+  subject: subject.extend({ name: z.string(), email: z.string().nullable() }),
+  permission,
+  /** Le dossier partagé d'où vient cet accès ; nul s'il est donné ici. */
+  from: z.object({ nodeId: z.uuid(), name: z.string() }).nullable(),
 });
 const downloadLink = z.object({ url: z.string(), expiresAt: z.string() });
 const previewLink = downloadLink.extend({ kind: z.enum(['image', 'pdf']) });
@@ -185,9 +203,11 @@ export interface DriveLimits {
   editsPerMinute: number;
   /** Libérations de contenu par utilisateur et par minute (D-90) : confirmées, rares, journalisées. */
   releasesPerMinute: number;
+  /** Partages donnés, changés ou retirés, par utilisateur et par minute (D-122). */
+  sharesPerMinute: number;
   /** Recherches par utilisateur et par minute (D-102) : chacune parcourt les noms de son arbre. */
   searchesPerMinute: number;
-  /** Lectures des récents et des favoris, ensemble, par utilisateur et par minute (D-102). */
+  /** Lectures des récents, des favoris et des éléments partagés avec soi, ensemble, par utilisateur et par minute (D-102). */
   viewsPerMinute: number;
   /** Demandes d'archive ZIP par utilisateur et par minute : chacune parcourt tout ce qu'elle contiendra. */
   archivesPerMinute: number;
@@ -209,6 +229,7 @@ export const DEFAULT_DRIVE_LIMITS: DriveLimits = {
   ensureFoldersPerMinute: 60,
   editsPerMinute: 60,
   releasesPerMinute: 30,
+  sharesPerMinute: 60,
   searchesPerMinute: 60,
   viewsPerMinute: 120,
   archivesPerMinute: 20,
@@ -231,7 +252,7 @@ export function registerDriveRoutes(
   app: AnyFastifyInstance,
   deps: {
     drive: DriveApi;
-    identity: Pick<IdentityApi, 'ensureUser' | 'getUser'>;
+    identity: Pick<IdentityApi, 'ensureUser' | 'getUsers' | 'listGroups'>;
     tenancy: Pick<TenancyApi, 'getTenant'>;
     limits?: Partial<DriveLimits>;
     /** Absent : pas d'éditeur configuré. */
@@ -273,6 +294,35 @@ export function registerDriveRoutes(
       [K in keyof Q]: Exclude<Q[K], undefined>;
     };
 
+  /** Les noms des autres personnes que ces éléments désignent ; de soi, rien à dire. */
+  async function named<N extends DriveNode>(t: TenantId, a: DriveActor, nodes: readonly N[]) {
+    const ids = nodes.flatMap((n) => [n.ownerId, ...(n.trashedBy === null ? [] : [n.trashedBy])]);
+    const names = await namesOf(t, new Set(ids.filter((id) => id !== a.userId)));
+    const other = (id: string | null) =>
+      id === null || id === a.userId ? null : { id, name: names.get(id) ?? '' };
+    return nodes.map((n) => ({ ...n, owner: other(n.ownerId), trashedBy: other(n.trashedBy) }));
+  }
+
+  const namesOf = async (t: TenantId, ids: ReadonlySet<string>) =>
+    new Map((await deps.identity.getUsers(t, [...ids])).map((u) => [u.userId, u.displayName]));
+
+  /** Un élément rendu par le module, avec ces noms. */
+  async function one<N extends DriveNode>(t: TenantId, a: DriveActor, fn: () => Promise<N>) {
+    const [found] = await named(t, a, [await run(fn)]);
+    if (found === undefined) throw new Error('nœud sans résultat');
+    return found;
+  }
+
+  /** Une page d'éléments, avec ces noms. */
+  async function several<N extends DriveNode>(
+    t: TenantId,
+    a: DriveActor,
+    fn: () => Promise<{ items: N[]; next: string | null }>,
+  ) {
+    const { items, next } = await run(fn);
+    return { items: await named(t, a, items), next };
+  }
+
   const views = perUser('drive-views', limits.viewsPerMinute);
 
   const tags = ['drive'];
@@ -289,7 +339,7 @@ export function registerDriveRoutes(
     },
     async (request) => {
       const { t, a } = await who(request);
-      return run(() => drive.getRoot(t, a));
+      return one(t, a, () => drive.getRoot(t, a));
     },
   );
 
@@ -336,7 +386,7 @@ export function registerDriveRoutes(
     },
     async (request) => {
       const { t, a } = await who(request);
-      return run(() => drive.getNode(t, a, request.params.nodeId));
+      return one(t, a, () => drive.getNode(t, a, request.params.nodeId));
     },
   );
 
@@ -354,7 +404,9 @@ export function registerDriveRoutes(
     },
     async (request) => {
       const { t, a } = await who(request);
-      return run(() => drive.listChildren(t, a, request.params.nodeId, present(request.query)));
+      return several(t, a, () =>
+        drive.listChildren(t, a, request.params.nodeId, present(request.query)),
+      );
     },
   );
 
@@ -372,7 +424,7 @@ export function registerDriveRoutes(
     },
     async (request) => {
       const { t, a } = await who(request);
-      return run(() => drive.search(t, a, present(request.query)));
+      return several(t, a, () => drive.search(t, a, present(request.query)));
     },
   );
 
@@ -390,7 +442,7 @@ export function registerDriveRoutes(
     },
     async (request) => {
       const { t, a } = await who(request);
-      return run(() => drive.listRecent(t, a, request.query));
+      return several(t, a, () => drive.listRecent(t, a, request.query));
     },
   );
 
@@ -408,7 +460,7 @@ export function registerDriveRoutes(
     },
     async (request) => {
       const { t, a } = await who(request);
-      return run(() => drive.listFavorites(t, a, present(request.query)));
+      return several(t, a, () => drive.listFavorites(t, a, present(request.query)));
     },
   );
 
@@ -433,6 +485,131 @@ export function registerDriveRoutes(
     });
   }
 
+  api.get(
+    '/drive/shared',
+    {
+      preHandler: views,
+      schema: {
+        tags,
+        operationId: 'listDriveShared',
+        summary: 'Partagés avec moi : dossiers d’abord, par nom',
+        querystring: pageQuery,
+        response: { 200: pageWithPaths },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      return several(t, a, () => drive.listShared(t, a, present(request.query)));
+    },
+  );
+
+  api.get(
+    '/drive/nodes/:nodeId/shares',
+    {
+      schema: {
+        tags,
+        operationId: 'listDriveShares',
+        summary: 'Qui a accès à cet élément, et par quel dossier ; propriétaire seul',
+        params: nodeParams,
+        response: { 200: z.object({ items: z.array(share) }) },
+      },
+    },
+    async (request) => {
+      const { t, a } = await who(request);
+      const shares = await run(() => drive.listShares(t, a, request.params.nodeId));
+      const ids = (type: 'user' | 'group') => [
+        ...new Set(shares.filter((s) => s.subject.type === type).map((s) => s.subject.id)),
+      ];
+      // Un partage par dossier, 100 au plus sur chacun : la liste des personnes se lit par lots.
+      const users = new Map<string, { name: string; email: string }>();
+      const people = ids('user');
+      for (let i = 0; i < people.length; i += 1000) {
+        for (const u of await deps.identity.getUsers(t, people.slice(i, i + 1000))) {
+          users.set(u.userId, { name: u.displayName, email: u.email });
+        }
+      }
+      const groups = new Map(
+        ids('group').length === 0
+          ? []
+          : (await deps.identity.listGroups(t)).map((g) => [g.groupId, g.name]),
+      );
+      return {
+        items: shares.map((s) => ({
+          ...s,
+          subject: {
+            ...s.subject,
+            ...(s.subject.type === 'group'
+              ? { name: groups.get(s.subject.id) ?? '', email: null }
+              : (users.get(s.subject.id) ?? { name: '', email: null })),
+          },
+        })),
+      };
+    },
+  );
+
+  const sharing = perUser('drive-shares', limits.sharesPerMinute);
+  /** Trace d'un changement d'accès : identifiants seulement, ni nom de fichier ni adresse. */
+  const logShare = (
+    request: FastifyRequest,
+    { t, a }: { t: TenantId; a: DriveActor },
+    nodeId: string,
+    { type, id }: z.infer<typeof subject>,
+    given: z.infer<typeof permission> | null,
+  ) => {
+    request.log.info(
+      {
+        tenantId: t,
+        userId: a.userId,
+        nodeId,
+        subjectType: type,
+        subjectId: id,
+        permission: given,
+      },
+      'partage modifié',
+    );
+  };
+
+  api.put(
+    '/drive/nodes/:nodeId/shares',
+    {
+      preHandler: sharing,
+      schema: {
+        tags,
+        operationId: 'shareDriveNode',
+        summary: 'Partager avec un membre ou un groupe, ou changer son accès ; propriétaire seul',
+        params: nodeParams,
+        body: z.object({ subject, permission }).strict(),
+      },
+    },
+    async (request, reply) => {
+      const { t, a } = await who(request);
+      const { nodeId } = request.params;
+      await run(() => drive.share(t, a, nodeId, request.body));
+      logShare(request, { t, a }, nodeId, request.body.subject, request.body.permission);
+      return reply.status(204).send();
+    },
+  );
+
+  api.delete(
+    '/drive/nodes/:nodeId/shares/:type/:id',
+    {
+      preHandler: sharing,
+      schema: {
+        tags,
+        operationId: 'unshareDriveNode',
+        summary: 'Retirer un accès donné sur cet élément (répétable) ; propriétaire seul',
+        params: nodeParams.extend(subject.shape),
+      },
+    },
+    async (request, reply) => {
+      const { t, a } = await who(request);
+      const { nodeId, type, id } = request.params;
+      await run(() => drive.unshare(t, a, nodeId, { type, id }));
+      logShare(request, { t, a }, nodeId, { type, id }, null);
+      return reply.status(204).send();
+    },
+  );
+
   api.post(
     '/drive/folders',
     {
@@ -447,7 +624,7 @@ export function registerDriveRoutes(
     async (request, reply) => {
       const { t, a } = await who(request);
       const { parentId, name } = request.body;
-      const created = await run(() => drive.createFolder(t, a, parentId, name));
+      const created = await one(t, a, () => drive.createFolder(t, a, parentId, name));
       return reply.status(201).send(created);
     },
   );
@@ -490,7 +667,7 @@ export function registerDriveRoutes(
     async (request) => {
       const { t, a } = await who(request);
       const { name, parentId } = request.body;
-      return run(() =>
+      return one(t, a, () =>
         drive.updateNode(t, a, request.params.nodeId, {
           ...(name === undefined ? {} : { name }),
           ...(parentId === undefined ? {} : { parentId }),
@@ -530,7 +707,7 @@ export function registerDriveRoutes(
     async (request) => {
       const { t, a } = await who(request);
       const { cursor, limit } = request.query;
-      return run(() =>
+      return several(t, a, () =>
         drive.listTrash(t, a, { limit, ...(cursor === undefined ? {} : { cursor }) }),
       );
     },
@@ -549,7 +726,7 @@ export function registerDriveRoutes(
     },
     async (request) => {
       const { t, a } = await who(request);
-      return run(() => drive.restore(t, a, request.params.nodeId));
+      return one(t, a, () => drive.restore(t, a, request.params.nodeId));
     },
   );
 
@@ -648,7 +825,9 @@ export function registerDriveRoutes(
     source.on('error', (error) => meter.destroy(error));
     const body = Readable.toWeb(source.pipe(meter)) as ReadableStream<Uint8Array>;
     try {
-      const created = await run(() => drive.receiveUpload(t, a, request.params.uploadId, body));
+      const created = await one(t, a, () =>
+        drive.receiveUpload(t, a, request.params.uploadId, body),
+      );
       return await reply.status(201).send(created);
     } catch (error) {
       if (!meter.tooSlow) throw error;
@@ -782,7 +961,7 @@ export function registerDriveRoutes(
         { tenantId: t, userId: a.userId, nodeId: released.nodeId, blobId },
         'contenu libéré',
       );
-      return released;
+      return one(t, a, () => Promise.resolve(released));
     },
   );
 
@@ -807,7 +986,7 @@ export function registerDriveRoutes(
     },
     async (request, reply) => {
       const { t, a } = await who(request);
-      const created = await run(() => {
+      const created = await one(t, a, () => {
         if (deps.office === undefined) throw new NotFoundError();
         return deps.office.create(t, a, request.params.nodeId, request.body);
       });
@@ -829,14 +1008,7 @@ export function registerDriveRoutes(
     async (request) => {
       const { t, a } = await who(request);
       const items = await run(() => drive.listVersions(t, a, request.params.nodeId));
-      const authors = [...new Set(items.map((v) => v.authorId))];
-      const names = new Map(
-        await Promise.all(
-          authors.map(
-            async (id) => [id, (await deps.identity.getUser(t, id))?.displayName ?? ''] as const,
-          ),
-        ),
-      );
+      const names = await namesOf(t, new Set(items.map((v) => v.authorId)));
       return { items: items.map((v) => ({ ...v, authorName: names.get(v.authorId) ?? '' })) };
     },
   );
@@ -874,7 +1046,7 @@ export function registerDriveRoutes(
     async (request) => {
       const { t, a } = await who(request);
       const { nodeId, versionId } = request.params;
-      return run(() => drive.restoreVersion(t, a, nodeId, versionId));
+      return one(t, a, () => drive.restoreVersion(t, a, nodeId, versionId));
     },
   );
 

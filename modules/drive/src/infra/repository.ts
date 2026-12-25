@@ -19,6 +19,8 @@ export interface NodeRow {
   createdAt: Date;
   updatedAt: Date;
   trashedAt: Date | null;
+  /** Qui l'a mis à la corbeille ; nul avant le partage (1.8), et hors de la corbeille. */
+  trashedBy: string | null;
 }
 
 type RawNode = {
@@ -33,12 +35,13 @@ type RawNode = {
   createdAt: string | Date;
   updatedAt: string | Date;
   trashedAt: string | Date | null;
+  trashedBy: string | null;
 };
 
 export const COLUMNS =
   sql.raw(`node_id as "nodeId", kind, owner_id as "ownerId", root_id as "rootId",
   parent_id as "parentId", name, name_key as "nameKey", size_bytes as "sizeBytes",
-  created_at as "createdAt", updated_at as "updatedAt", trashed_at as "trashedAt"`);
+  created_at as "createdAt", updated_at as "updatedAt", trashed_at as "trashedAt", trashed_by as "trashedBy"`);
 
 const toDate = (v: string | Date): Date => (v instanceof Date ? v : new Date(v));
 
@@ -173,7 +176,7 @@ export async function placeNode(
     tx,
     sql`update drive.nodes
            set parent_id = ${to.parent.nodeId}, name = ${to.name}, name_key = ${to.nameKey},
-               trashed_at = null
+               trashed_at = null, trashed_by = null
          where node_id = ${nodeId}::uuid
         returning ${COLUMNS}`,
   );
@@ -192,10 +195,11 @@ export async function placeNode(
   return updated;
 }
 
-export async function markTrashed(tx: TenantDb, nodeId: string): Promise<void> {
+export async function markTrashed(tx: TenantDb, nodeId: string, by: string): Promise<void> {
   // À la milliseconde : la date sert de curseur et doit survivre à un aller-retour par Date.
   await tx.execute(sql`
-    update drive.nodes set trashed_at = date_trunc('milliseconds', now())
+    update drive.nodes
+       set trashed_at = date_trunc('milliseconds', now()), trashed_by = ${by}::uuid
      where node_id = ${nodeId}::uuid`);
 }
 
@@ -282,7 +286,7 @@ export async function purgeTrash(
   tx: TenantDb,
   rootId: string,
 ): Promise<{
-  deleted: number;
+  nodeIds: string[];
   usedBytes: number;
   blobIds: string[];
   sessions: { reservedBytes: number; blobIds: string[] };
@@ -300,14 +304,15 @@ export async function purgeTrash(
   // Avant les nœuds : leur suppression emporte les versions en cascade, et leurs contenus avec.
   const versions = await tx.execute<{ blobId: string }>(sql`
     delete from drive.versions where node_id in (${doomed}) returning blob_id as "blobId"`);
-  const nodes = await tx.execute<{ blobId: string | null }>(sql`
-    delete from drive.nodes where node_id in (${doomed}) returning blob_id as "blobId"`);
+  const nodes = await tx.execute<{ nodeId: string; blobId: string | null }>(sql`
+    delete from drive.nodes where node_id in (${doomed})
+    returning node_id as "nodeId", blob_id as "blobId"`);
   const { blobIds, bytes: usedBytes } = await releaseBlobs(tx, [
     ...nodes.rows.flatMap((r) => (r.blobId === null ? [] : [r.blobId])),
     ...versions.rows.map((r) => r.blobId),
   ]);
   return {
-    deleted: nodes.rows.length,
+    nodeIds: nodes.rows.map((r) => r.nodeId),
     usedBytes,
     blobIds,
     sessions: {

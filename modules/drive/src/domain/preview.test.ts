@@ -8,6 +8,7 @@ const clean: ScanState = {
   signature: null,
   released: false,
   origin: 'upload',
+  readThrough: true,
 };
 
 const blob = (

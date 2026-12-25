@@ -294,7 +294,10 @@ describe('opening an editing session', () => {
       db: f.mdb.open('drive'),
       authz: f.authz,
       tenancy: { getEntitlements: () => Promise.reject(new Error('inutile')) },
-      identity: { isActive: () => Promise.resolve(true) },
+      identity: {
+        isActive: () => Promise.resolve(true),
+        hasGroup: () => Promise.resolve(false),
+      },
       storage: f.storage,
       maxUploadBytes: 1,
       discovery: { editPath: () => Promise.resolve('/browser/38e5d6ebeb/cool.html?a=1') },

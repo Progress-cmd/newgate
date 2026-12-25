@@ -1,0 +1,513 @@
+// Partage entre membres (1.8, D-122) : ce que chacun peut voir et faire, et ce qu'il ne doit pas apprendre.
+import { newId, type TenantId } from '@newgate/platform';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  type DriveActor,
+  FileInUseError,
+  MAX_SHARES,
+  MoveOutOfShareError,
+  NotFoundError,
+  ScanBlockedError,
+  ShareLimitError,
+  UnknownSubjectError,
+} from '../src/index.ts';
+import {
+  blobIdOf,
+  type DriveFixture,
+  readAll,
+  setVerdict,
+  startDriveFixture,
+  uploadClean,
+  uploadFile,
+} from './support.ts';
+
+let f: DriveFixture;
+
+beforeAll(async () => {
+  f = await startDriveFixture();
+});
+afterAll(async () => {
+  await f.close();
+});
+
+const bytes = Buffer.from('bonjour');
+const person = (id: string) => ({ type: 'user', id }) as const;
+
+/**
+ * Alice : `secret/projet/{plan.txt, sous/note.txt}`, et `secret/autre.txt`. Bob et Carol, du même espace, n'ont rien.
+ */
+async function world() {
+  const { t, actor: alice, root } = await f.tenant();
+  const bob: DriveActor = { userId: newId() };
+  const carol: DriveActor = { userId: newId() };
+  const secret = await f.drive.createFolder(t, alice, root, 'secret');
+  const projet = await f.drive.createFolder(t, alice, secret.nodeId, 'projet');
+  const sous = await f.drive.createFolder(t, alice, projet.nodeId, 'sous');
+  const plan = await uploadClean(f, t, alice, projet.nodeId, 'plan.txt', bytes);
+  const note = await uploadClean(f, t, alice, sous.nodeId, 'note.txt', bytes);
+  const autre = await uploadClean(f, t, alice, secret.nodeId, 'autre.txt', bytes);
+  return {
+    t,
+    alice,
+    bob,
+    carol,
+    root,
+    secret: secret.nodeId,
+    projet: projet.nodeId,
+    sous: sous.nodeId,
+    plan: plan.nodeId,
+    note: note.nodeId,
+    autre: autre.nodeId,
+  };
+}
+type World = Awaited<ReturnType<typeof world>>;
+
+const share = (
+  w: World,
+  nodeId: string,
+  who: DriveActor,
+  permission: 'viewer' | 'editor' = 'viewer',
+) => f.drive.share(w.t, w.alice, nodeId, { subject: person(who.userId), permission });
+
+async function download(t: TenantId, actor: DriveActor, nodeId: string, versionId?: string) {
+  const { url } = await f.drive.issueDownload(t, actor, nodeId, versionId);
+  const answer = await f.drive.openDownload(url.split('/').at(-1) ?? '', {});
+  return answer === null ? null : (await readAll(answer.body)).toString();
+}
+const hidden = (p: Promise<unknown>) => expect(p).rejects.toBeInstanceOf(NotFoundError);
+
+describe('who may share', () => {
+  it('is the owner only, never the root, and only with active members and groups', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob, 'editor');
+    const toCarol = { subject: person(w.carol.userId), permission: 'viewer' } as const;
+    await hidden(f.drive.share(w.t, w.bob, w.projet, toCarol));
+    await hidden(f.drive.share(w.t, w.bob, w.plan, toCarol));
+    await hidden(f.drive.share(w.t, w.carol, w.plan, toCarol));
+    await hidden(f.drive.share(w.t, w.alice, w.root, toCarol));
+    await hidden(f.drive.share(w.t, w.alice, newId(), toCarol));
+    await hidden(f.drive.listShares(w.t, w.bob, w.projet));
+    await hidden(f.drive.unshare(w.t, w.bob, w.projet, person(w.bob.userId)));
+    const unknown = async (subject: { type: 'user' | 'group'; id: string }) => {
+      await expect(
+        f.drive.share(w.t, w.alice, w.plan, { subject, permission: 'viewer' }),
+      ).rejects.toBeInstanceOf(UnknownSubjectError);
+    };
+    await unknown(person(w.alice.userId));
+    await unknown({ type: 'group', id: newId() });
+    f.disabled.add(w.carol.userId);
+    await unknown(person(w.carol.userId));
+    f.disabled.delete(w.carol.userId);
+    // Un autre espace ne trouve rien.
+    const other = await f.tenant();
+    await hidden(f.drive.share(other.t, other.actor, w.plan, toCarol));
+  });
+
+  it('refuses a file the antivirus did not accept, or that NewGate has not read again', async () => {
+    const w = await world();
+    const blob = await blobIdOf(f, w.t, w.plan);
+    const refused = async (refusal: string) => {
+      const error: unknown = await share(w, w.plan, w.bob).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ScanBlockedError);
+      expect((error as ScanBlockedError).refusal).toBe(refusal);
+    };
+    await setVerdict(f, w.t, blob, { status: 'pending' });
+    await refused('scan-pending');
+    await setVerdict(f, w.t, blob, { status: 'infected', signature: 'X' });
+    await refused('file-infected');
+    await setVerdict(f, w.t, blob, { status: 'unscannable', reason: 'encrypted' });
+    await refused('file-unscannable');
+    await setVerdict(f, w.t, blob, { status: 'clean' }, { readThrough: false });
+    await refused('scan-pending');
+    await setVerdict(f, w.t, blob, { status: 'clean' });
+    await share(w, w.plan, w.bob);
+  });
+
+  it('stops at the limit, but still changes and removes', async () => {
+    const w = await world();
+    await Promise.all(
+      Array.from({ length: MAX_SHARES }, () =>
+        f.authz.setPermission(w.t, {
+          object: { type: 'drive_node', id: w.projet },
+          subject: person(newId()),
+          permission: 'viewer',
+        }),
+      ),
+    );
+    await expect(share(w, w.projet, w.bob)).rejects.toBeInstanceOf(ShareLimitError);
+    const [first] = await f.drive.listShares(w.t, w.alice, w.projet);
+    if (first === undefined) throw new Error('aucun partage');
+    await f.drive.share(w.t, w.alice, w.projet, { subject: first.subject, permission: 'editor' });
+    await f.drive.unshare(w.t, w.alice, w.projet, first.subject);
+    await share(w, w.projet, w.bob);
+  });
+
+  it('tells the owner who has access, and from which folder', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob, 'editor');
+    await share(w, w.plan, w.carol);
+    expect(await f.drive.listShares(w.t, w.alice, w.plan)).toEqual([
+      { subject: person(w.carol.userId), permission: 'viewer', from: null },
+      {
+        subject: person(w.bob.userId),
+        permission: 'editor',
+        from: { nodeId: w.projet, name: 'projet' },
+      },
+    ]);
+    expect(await f.drive.listShares(w.t, w.alice, w.secret)).toEqual([]);
+    const { items } = await f.drive.listChildren(w.t, w.alice, w.projet, { limit: 10 });
+    expect(items.map((n) => [n.name, n.access, n.shared])).toEqual([
+      ['sous', 'owner', false],
+      ['plan.txt', 'owner', true],
+    ]);
+    expect(await f.drive.getNode(w.t, w.alice, w.projet)).toMatchObject({ shared: true });
+  });
+});
+
+describe('a reader', () => {
+  it('reads the folder, what it holds and what comes later, and nothing above or beside', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob);
+    const later = await uploadClean(f, w.t, w.alice, w.sous, 'plus-tard.txt', bytes);
+    for (const id of [w.plan, w.note, later.nodeId]) {
+      expect(await download(w.t, w.bob, id)).toBe('bonjour');
+    }
+    for (const id of [w.secret, w.autre, w.root]) {
+      await hidden(f.drive.getNode(w.t, w.bob, id));
+      await hidden(f.drive.issueDownload(w.t, w.bob, id));
+      await hidden(f.drive.listChildren(w.t, w.bob, id, { limit: 10 }));
+      await hidden(f.drive.issueArchive(w.t, w.bob, [id]));
+    }
+    // Le chemin commence au dossier partagé : rien ne nomme ni ne désigne ce qui est au-dessus.
+    const top = await f.drive.getNode(w.t, w.bob, w.projet);
+    expect(top).toMatchObject({ parentId: null, path: [], access: 'viewer', shared: false });
+    expect(await f.drive.getNode(w.t, w.bob, w.note)).toMatchObject({
+      parentId: w.sous,
+      path: [
+        { nodeId: w.projet, name: 'projet' },
+        { nodeId: w.sous, name: 'sous' },
+      ],
+      access: 'viewer',
+      ownerId: w.alice.userId,
+    });
+    const listing = await f.drive.listChildren(w.t, w.bob, w.projet, { limit: 10 });
+    expect(listing.items.map((n) => n.access)).toEqual(['viewer', 'viewer']);
+    const seen = JSON.stringify([top, listing, await f.drive.listShared(w.t, w.bob, { limit: 9 })]);
+    for (const secret of [w.secret, w.root, 'secret', 'autre']) expect(seen).not.toContain(secret);
+    await hidden(f.drive.getNode(w.t, w.carol, w.plan));
+  });
+
+  it('changes nothing', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob);
+    const { t, bob } = w;
+    await hidden(f.drive.createFolder(t, bob, w.projet, 'x'));
+    await hidden(f.drive.ensureFolders(t, bob, w.projet, ['x/y']));
+    await hidden(f.drive.updateNode(t, bob, w.plan, { name: 'x' }));
+    await hidden(f.drive.trash(t, bob, w.plan));
+    await hidden(f.drive.startUpload(t, bob, { parentId: w.projet, name: 'x', sizeBytes: 1 }));
+    await hidden(f.drive.startCompression(t, bob, { nodeIds: [w.plan] }));
+  });
+
+  it('sees no older version: they may hold what was removed before sharing', async () => {
+    const w = await world();
+    await share(w, w.plan, w.bob);
+    await share(w, w.plan, w.carol, 'editor');
+    const version = newId();
+    await f.mdb.env.superuser.query(
+      `insert into drive.versions
+         (tenant_id, version_id, node_id, blob_id, size_bytes, author_id, content_at)
+       select tenant_id, $2, node_id, blob_id, size_bytes, owner_id, created_at
+         from drive.nodes where node_id = $1`,
+      [w.plan, version],
+    );
+    await hidden(f.drive.listVersions(w.t, w.bob, w.plan));
+    await hidden(f.drive.issueDownload(w.t, w.bob, w.plan, version));
+    await hidden(f.drive.restoreVersion(w.t, w.bob, w.plan, version));
+    expect(await f.drive.listVersions(w.t, w.carol, w.plan)).toHaveLength(2);
+    expect(await download(w.t, w.carol, w.plan, version)).toBe('bonjour');
+  });
+
+  it('downloads a single shared file inside an archive, without the name of its folder', async () => {
+    const w = await world();
+    await share(w, w.plan, w.bob);
+    await share(w, w.autre, w.bob);
+    const { url } = await f.drive.issueArchive(w.t, w.bob, [w.plan]);
+    const answer = await f.drive.openArchive(url?.split('/').at(-1) ?? '');
+    expect(answer?.headers['content-disposition']).not.toContain('projet');
+    expect((await readAll(answer?.body ?? null)).includes('plan.txt')).toBe(true);
+    await hidden(f.drive.issueArchive(w.t, w.bob, [w.plan, w.note]));
+    expect((await f.drive.issueArchive(w.t, w.bob, [w.plan, w.autre])).url).not.toBeNull();
+  });
+});
+
+describe('an editor', () => {
+  it('adds, renames, moves and trashes inside the shared folder', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob, 'editor');
+    const { t, bob, alice } = w;
+    const mine = await f.drive.createFolder(t, bob, w.projet, 'de bob');
+    expect(mine).toMatchObject({ access: 'editor', ownerId: alice.userId });
+    const file = await uploadClean(f, t, bob, mine.nodeId, 'b.txt', bytes);
+    // Le fichier est au propriétaire du dossier ; la personne qui l'a déposé reste son auteur.
+    expect(await f.drive.getNode(t, alice, file.nodeId)).toMatchObject({ access: 'owner' });
+    expect(await f.drive.listVersions(t, alice, file.nodeId)).toMatchObject([
+      { authorId: bob.userId },
+    ]);
+    await f.drive.updateNode(t, bob, file.nodeId, { name: 'c.txt' });
+    expect(await f.drive.updateNode(t, bob, file.nodeId, { parentId: w.sous })).toMatchObject({
+      parentId: w.sous,
+    });
+    await f.drive.trash(t, bob, file.nodeId);
+    const { items } = await f.drive.listTrash(t, alice, { limit: 10 });
+    expect(items).toMatchObject([{ nodeId: file.nodeId, trashedBy: bob.userId }]);
+    expect((await f.drive.listTrash(t, bob, { limit: 10 })).items).toEqual([]);
+    expect(await f.drive.restore(t, alice, file.nodeId)).toMatchObject({
+      parentId: w.sous,
+      trashedBy: null,
+    });
+    await f.drive.trash(t, alice, file.nodeId);
+    const own = await f.drive.listTrash(t, alice, { limit: 10 });
+    expect(own.items).toMatchObject([{ nodeId: file.nodeId, trashedBy: null }]);
+  });
+
+  it('never renames, moves nor trashes what was shared itself: its place belongs to the owner', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob, 'editor');
+    await share(w, w.autre, w.bob, 'editor');
+    for (const id of [w.projet, w.autre]) {
+      // « autre.txt » existe à côté de « projet » : le refus ne doit pas le dire.
+      await hidden(f.drive.updateNode(w.t, w.bob, id, { name: 'autre.txt' }));
+      await hidden(f.drive.updateNode(w.t, w.bob, id, { parentId: w.sous }));
+      await hidden(f.drive.trash(w.t, w.bob, id));
+    }
+    await f.drive.trash(w.t, w.alice, w.autre);
+    await hidden(f.drive.restore(w.t, w.bob, w.autre));
+  });
+
+  it('takes nothing out of the shared folder, and brings nothing in: a copy only', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob, 'editor');
+    const { t, bob, alice } = w;
+    const bobRoot = await f.drive.getRoot(t, bob);
+    const own = await uploadClean(f, t, bob, bobRoot.nodeId, 'à moi.txt', bytes);
+    const out = (p: Promise<unknown>) => expect(p).rejects.toBeInstanceOf(MoveOutOfShareError);
+    await out(f.drive.updateNode(t, bob, w.plan, { parentId: bobRoot.nodeId }));
+    await out(f.drive.updateNode(t, bob, own.nodeId, { parentId: w.projet }));
+    await hidden(f.drive.updateNode(t, bob, w.plan, { parentId: w.secret }));
+    // Deux partages du même propriétaire ne communiquent pas : les autres personnes n'y sont pas les mêmes.
+    const apart = await f.drive.createFolder(t, alice, w.root, 'à part');
+    await share(w, apart.nodeId, bob, 'editor');
+    await out(f.drive.updateNode(t, bob, w.plan, { parentId: apart.nodeId }));
+    // Sauf si un dossier partagé les contient tous les deux.
+    await share(w, w.sous, bob, 'viewer');
+    await f.drive.updateNode(t, bob, w.plan, { parentId: w.sous });
+    await f.drive.updateNode(t, bob, w.plan, { parentId: w.projet });
+    // Le propriétaire, lui, range où il veut.
+    await f.drive.updateNode(t, alice, w.plan, { parentId: apart.nodeId });
+  });
+
+  it('restores nothing at the root of the owner', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob, 'editor');
+    await f.drive.trash(w.t, w.bob, w.note);
+    await f.drive.trash(w.t, w.alice, w.sous);
+    await hidden(f.drive.restore(w.t, w.bob, w.note));
+    await f.drive.restore(w.t, w.alice, w.sous);
+    expect(await f.drive.restore(w.t, w.bob, w.note)).toMatchObject({ parentId: w.sous });
+  });
+
+  it('has the strongest of what it was given on the way', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob);
+    await share(w, w.sous, w.bob, 'editor');
+    const { items } = await f.drive.listChildren(w.t, w.bob, w.projet, { limit: 10 });
+    expect(items.map((n) => [n.name, n.access])).toEqual([
+      ['sous', 'editor'],
+      ['plan.txt', 'viewer'],
+    ]);
+    await f.drive.createFolder(w.t, w.bob, w.sous, 'x');
+    await hidden(f.drive.createFolder(w.t, w.bob, w.projet, 'x'));
+    expect(await f.drive.getNode(w.t, w.bob, w.note)).toMatchObject({
+      access: 'editor',
+      path: [{ name: 'projet' }, { name: 'sous' }],
+    });
+    // Partagé en lecture, dans un dossier partagé en modification : la modification reste.
+    await share(w, w.note, w.bob);
+    expect(await f.drive.getNode(w.t, w.bob, w.note)).toMatchObject({ access: 'editor' });
+  });
+});
+
+describe('the antivirus', () => {
+  it('gives others only what is clean and read again, following who dropped it', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob, 'editor');
+    await share(w, w.projet, w.carol);
+    const { t, alice, bob, carol } = w;
+    const dropped = (await uploadFile(f.drive, t, bob, w.projet, 'neuf.bin', bytes)).nodeId;
+    const blob = await blobIdOf(f, t, dropped);
+    const blocked = async (who: DriveActor) => {
+      await expect(f.drive.issueDownload(t, who, dropped)).rejects.toBeInstanceOf(ScanBlockedError);
+      expect((await f.drive.issueArchive(t, who, [dropped])).url).toBeNull();
+    };
+    // En attente : qui l'a déposé seulement, pas même le propriétaire du dossier.
+    expect(await download(t, bob, dropped)).toBe('bonjour');
+    await blocked(alice);
+    await blocked(carol);
+    // Libéré : toujours à qui l'a déposé seulement.
+    await setVerdict(f, t, blob, { status: 'unscannable', reason: 'encrypted' });
+    await hidden(f.drive.release(t, alice, dropped));
+    await f.drive.release(t, bob, dropped);
+    expect(await download(t, bob, dropped)).toBe('bonjour');
+    await blocked(alice);
+    await blocked(carol);
+    // Sain mais pas encore relu : montré « en attente » aux autres.
+    await setVerdict(f, t, blob, { status: 'clean' }, { readThrough: false });
+    expect(await download(t, bob, dropped)).toBe('bonjour');
+    await blocked(carol);
+    expect((await f.drive.getNode(t, carol, dropped)).scan?.status).toBe('pending');
+    expect((await f.drive.getNode(t, bob, dropped)).scan?.status).toBe('clean');
+    await setVerdict(f, t, blob, { status: 'clean' });
+    for (const who of [alice, bob, carol]) expect(await download(t, who, dropped)).toBe('bonjour');
+  });
+
+  it('stops a link already given when a threat is found', async () => {
+    const w = await world();
+    await share(w, w.plan, w.bob);
+    const { url } = await f.drive.issueDownload(w.t, w.bob, w.plan);
+    await setVerdict(f, w.t, await blobIdOf(f, w.t, w.plan), {
+      status: 'infected',
+      signature: 'X',
+    });
+    expect(await f.drive.openDownload(url.split('/').at(-1) ?? '', {})).toBeNull();
+  });
+});
+
+describe('taking an access back', () => {
+  it('closes everything at once: pages, links, archives and the editor', async () => {
+    const w = await world();
+    const { t, alice, bob } = w;
+    const doc = await uploadClean(f, t, alice, w.projet, 'a.docx', Buffer.from('PK\u0003\u0004'));
+    await share(w, w.projet, bob, 'editor');
+    const office = f.makeOffice();
+    const { url } = await f.drive.issueDownload(t, bob, w.plan);
+    const archive = await f.drive.issueArchive(t, bob, [w.projet]);
+    const { accessToken } = await office.open(t, bob, doc.nodeId);
+    expect(await office.resolve(accessToken, doc.nodeId)).toMatchObject({ canWrite: true });
+    const { uploadId } = await f.drive.startUpload(t, bob, {
+      parentId: w.projet,
+      name: 'tard.txt',
+      sizeBytes: bytes.length,
+    });
+    await f.drive.unshare(t, alice, w.projet, person(bob.userId));
+    await hidden(f.drive.getNode(t, bob, w.plan));
+    expect(await f.drive.openDownload(url.split('/').at(-1) ?? '', {})).toBeNull();
+    expect(await f.drive.openArchive(archive.url?.split('/').at(-1) ?? '')).toBeNull();
+    expect(await office.resolve(accessToken, doc.nodeId)).toBeNull();
+    await hidden(f.drive.receiveUpload(t, bob, uploadId, new Blob([bytes]).stream()));
+    expect((await f.drive.listShared(t, bob, { limit: 10 })).items).toEqual([]);
+    // Répétable.
+    await f.drive.unshare(t, alice, w.projet, person(bob.userId));
+  });
+
+  it('from editor to reader, ends the writing', async () => {
+    const w = await world();
+    const { t, alice, bob } = w;
+    const doc = await uploadClean(f, t, alice, w.projet, 'a.docx', Buffer.from('PK\u0003\u0004'));
+    await share(w, w.projet, bob, 'editor');
+    const office = f.makeOffice();
+    const { accessToken } = await office.open(t, bob, doc.nodeId);
+    await share(w, w.projet, bob, 'viewer');
+    expect(await office.resolve(accessToken, doc.nodeId)).toBeNull();
+    const again = await office.open(t, bob, doc.nodeId);
+    expect(await office.resolve(again.accessToken, doc.nodeId)).toMatchObject({ canWrite: false });
+    await hidden(f.drive.createFolder(t, bob, w.projet, 'x'));
+  });
+});
+
+describe('shared with me', () => {
+  it('lists what was given, by name, once, and only while it is alive', async () => {
+    const w = await world();
+    const { t, alice, bob } = w;
+    await share(w, w.projet, bob);
+    await share(w, w.note, bob, 'editor');
+    await share(w, w.autre, bob, 'editor');
+    const names = async () =>
+      (await f.drive.listShared(t, bob, { limit: 10 })).items.map((n) => [n.name, n.access]);
+    // « note.txt » est déjà dans « projet ».
+    expect(await names()).toEqual([
+      ['projet', 'viewer'],
+      ['autre.txt', 'editor'],
+    ]);
+    const first = await f.drive.listShared(t, bob, { limit: 1 });
+    expect(first.items).toMatchObject([
+      { name: 'projet', parentId: null, path: [], ownerId: alice.userId },
+    ]);
+    const second = await f.drive.listShared(t, bob, { limit: 1, cursor: first.next ?? '' });
+    expect(second.items.map((n) => n.name)).toEqual(['autre.txt']);
+    expect(second.next).toBeNull();
+    // Un parent à la corbeille masque aussi le partage ; le restaurer le rend.
+    await f.drive.trash(t, alice, w.secret);
+    expect(await names()).toEqual([]);
+    await hidden(f.drive.getNode(t, bob, w.projet));
+    await f.drive.restore(t, alice, w.secret);
+    expect(await names()).toHaveLength(2);
+    // Rien de tout cela chez son propriétaire, ni chez une autre personne.
+    expect((await f.drive.listShared(t, alice, { limit: 10 })).items).toEqual([]);
+    expect((await f.drive.listShared(t, w.carol, { limit: 10 })).items).toEqual([]);
+  });
+
+  it('reaches the members of a group', async () => {
+    const w = await world();
+    const group = newId();
+    f.groups.add(group);
+    await f.authz.writeRelations(w.t, [
+      { object: { type: 'group', id: group }, relation: 'member', subject: person(w.bob.userId) },
+    ]);
+    const subject = { type: 'group', id: group } as const;
+    await f.drive.share(w.t, w.alice, w.projet, { subject, permission: 'editor' });
+    expect(await f.drive.listShares(w.t, w.alice, w.projet)).toEqual([
+      { subject, permission: 'editor', from: null },
+    ]);
+    expect(await f.drive.getNode(w.t, w.bob, w.plan)).toMatchObject({ access: 'editor' });
+    expect((await f.drive.listShared(w.t, w.bob, { limit: 10 })).items).toHaveLength(1);
+    await hidden(f.drive.getNode(w.t, w.carol, w.plan));
+    await f.drive.unshare(w.t, w.alice, w.projet, subject);
+    await hidden(f.drive.getNode(w.t, w.bob, w.plan));
+  });
+
+  it('keeps search, recent files and favourites to one’s own tree', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob);
+    await f.drive.getRoot(w.t, w.bob);
+    expect((await f.drive.search(w.t, w.bob, { q: 'plan', limit: 10 })).items).toEqual([]);
+    expect((await f.drive.listRecent(w.t, w.bob, { limit: 10 })).items).toEqual([]);
+    // Un favori que la vue ne montrerait pas compterait dans le plafond sans pouvoir être retrouvé.
+    await hidden(f.drive.setFavorite(w.t, w.bob, w.plan, true));
+  });
+
+  it('forgets the shares of what is erased', async () => {
+    const w = await world();
+    await share(w, w.projet, w.bob);
+    await share(w, w.note, w.carol);
+    await f.drive.trash(w.t, w.alice, w.projet);
+    await f.drive.emptyTrash(w.t, w.alice);
+    const objects = [w.projet, w.note].map((id) => ({ type: 'drive_node', id }));
+    expect(await f.authz.listGrants(w.t, objects)).toEqual([]);
+  });
+});
+
+describe('a file open in the editor', () => {
+  it('cannot be trashed by another person', async () => {
+    const w = await world();
+    const { t, alice, bob } = w;
+    const doc = await uploadClean(f, t, alice, w.projet, 'a.docx', Buffer.from('PK\u0003\u0004'));
+    await share(w, w.projet, bob, 'editor');
+    const office = f.makeOffice();
+    const { accessToken } = await office.open(t, alice, doc.nodeId);
+    const session = await office.resolve(accessToken, doc.nodeId);
+    if (session === null) throw new Error('session refusée');
+    await office.lock(session, 'L');
+    await expect(f.drive.trash(t, bob, doc.nodeId)).rejects.toBeInstanceOf(FileInUseError);
+  });
+});

@@ -37,6 +37,33 @@ export class MoveCycleError extends Error {
   }
 }
 
+/**
+ * Déplacement vers l'arbre d'une autre personne, ou hors du dossier partagé par qui n'en est pas propriétaire : il
+ * changerait qui voit l'élément, ou à qui il est (D-122, P2 et P5). Une copie reste possible.
+ */
+export class MoveOutOfShareError extends Error {
+  constructor() {
+    super('Déplacement refusé : une copie seulement hors du dossier partagé');
+    this.name = 'MoveOutOfShareError';
+  }
+}
+
+/** Ni un membre actif, autre que le propriétaire, ni un groupe de l'espace. */
+export class UnknownSubjectError extends Error {
+  constructor() {
+    super('Membre ou groupe introuvable');
+    this.name = 'UnknownSubjectError';
+  }
+}
+
+/** Trop de personnes ou de groupes sur un même élément. */
+export class ShareLimitError extends Error {
+  constructor() {
+    super('Trop de partages sur cet élément');
+    this.name = 'ShareLimitError';
+  }
+}
+
 /** L'arborescence dépasserait MAX_DEPTH niveaux, racine comprise. */
 export class DepthLimitError extends Error {
   constructor() {

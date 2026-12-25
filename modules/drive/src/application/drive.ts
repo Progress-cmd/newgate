@@ -13,12 +13,15 @@ import {
   FileInUseError,
   FileTooLargeError,
   MoveCycleError,
+  MoveOutOfShareError,
   NameTakenError,
   NotFoundError,
   NotReleasableError,
   PreviewUnavailableError,
   ScanBlockedError,
+  ShareLimitError,
   TooManyUploadsError,
+  UnknownSubjectError,
   UploadNotPendingError,
   ViewTimeoutError,
 } from '../domain/errors.ts';
@@ -50,6 +53,10 @@ import * as versions from '../infra/versions.ts';
 import {
   createDriveAccess,
   discardLater,
+  DRIVE_NODE,
+  type DriveAccessLevel,
+  objects,
+  strongest,
   DOWNLOAD_SECURITY_HEADERS,
   type DriveActor,
   type DriveDeps,
@@ -63,7 +70,7 @@ import {
 } from './access.ts';
 import { type ArchiveJobsApi, createArchiveJobs } from './archive-jobs.ts';
 import { type ArchiveApi, createArchives } from './archives.ts';
-import { isDepositor, requireScanAccess, scanRefusal } from './scan-access.ts';
+import { isDepositor, requireScanAccess, requireServable, scanRefusal } from './scan-access.ts';
 
 export interface DriveNode {
   nodeId: string;
@@ -85,10 +92,31 @@ export interface DriveNode {
   type: FileType | null;
   /** Dans les favoris de l'acteur (D-102). */
   favorite: boolean;
+  /** Propriétaire : celui de l'arbre, jamais qui a déposé le fichier (D-122). */
+  ownerId: string;
+  /** Ce que l'acteur peut en faire. */
+  access: DriveAccessLevel;
+  /** Partagé lui-même avec quelqu'un ; dit au seul propriétaire. */
+  shared: boolean;
+  /** Qui l'a mis à la corbeille, si ce n'est pas l'acteur. */
+  trashedBy: string | null;
+}
+
+/** Une personne ou un groupe à qui un élément est partagé. */
+export interface ShareSubject {
+  type: 'user' | 'group';
+  id: string;
+}
+
+export interface DriveShare {
+  subject: ShareSubject;
+  permission: 'viewer' | 'editor';
+  /** Le dossier partagé d'où vient cet accès ; nul s'il est donné ici. */
+  from: { nodeId: string; name: string } | null;
 }
 
 export interface DriveNodeWithPath extends DriveNode {
-  /** Ancêtres, de la racine au parent. */
+  /** Ancêtres visibles de l'acteur, du plus haut au parent : la racine, ou le dossier partagé. */
   path: { nodeId: string; name: string }[];
 }
 
@@ -149,6 +177,32 @@ export interface DriveApi extends ArchiveApi, ArchiveJobsApi {
     opts: { limit: number },
   ): Promise<DrivePageWithPaths>;
   listFavorites(
+    tenantId: TenantId,
+    actor: DriveActor,
+    opts: { cursor?: string; limit: number },
+  ): Promise<DrivePageWithPaths>;
+  /**
+   * Partage un élément, ou change l'accès donné (D-122). Propriétaire seul, jamais la racine ; un fichier doit être
+   * sain et relu. `UnknownSubjectError` pour qui n'est pas un membre actif ou un groupe ; `ShareLimitError` au-delà de
+   * MAX_SHARES.
+   */
+  share(
+    tenantId: TenantId,
+    actor: DriveActor,
+    nodeId: string,
+    grant: { subject: ShareSubject; permission: 'viewer' | 'editor' },
+  ): Promise<void>;
+  /** Retire cet accès ; répétable. Un accès hérité se retire sur le dossier dont il vient. */
+  unshare(
+    tenantId: TenantId,
+    actor: DriveActor,
+    nodeId: string,
+    subject: ShareSubject,
+  ): Promise<void>;
+  /** Qui a accès : d'abord ce qui est donné ici, puis ce qui vient des dossiers. Propriétaire seul. */
+  listShares(tenantId: TenantId, actor: DriveActor, nodeId: string): Promise<DriveShare[]>;
+  /** Ce que d'autres ont partagé avec l'acteur, sans ce qu'un dossier partagé contient déjà. */
+  listShared(
     tenantId: TenantId,
     actor: DriveActor,
     opts: { cursor?: string; limit: number },
@@ -327,6 +381,12 @@ export const MAX_OPEN_UPLOADS = 100;
 /** Favoris au plus par utilisateur (D-102), ceux que la corbeille masque compris. */
 export const MAX_FAVORITES = 1000;
 
+/** Personnes et groupes au plus sur un même élément. */
+export const MAX_SHARES = 100;
+
+/** Éléments partagés avec une personne, au plus, lus par « Partagés avec moi ». */
+const MAX_SHARED_OBJECTS = 1000;
+
 /** Longueur d'un curseur : il porte un nom, 255 idéogrammes au plus (765 octets, 1 020 en base64). */
 export const MAX_CURSOR_LENGTH = 2048;
 
@@ -406,80 +466,30 @@ function decodePosition(sort: browse.Sort, cursor: string | undefined): browse.P
 
 const BY_NAME: browse.Sort = { key: 'name', desc: false };
 
-const scanView = (scan: ScanSummary & Pick<ScanState, 'origin'>, mine: boolean): ScanView => {
+const scanView = (
+  scan: ScanSummary & Pick<ScanState, 'origin' | 'readThrough'>,
+  mine: boolean,
+): ScanView => {
   const { status, reason, signature, released } = scan;
+  // Sain, mais pas encore relu par NewGate : les autres ne peuvent rien en faire (D-122).
+  if (status === 'clean' && !mine && !scan.readThrough) {
+    return { status: 'pending', reason: null, signature: null, released: false, mine };
+  }
   return isOwnEncryption(scan)
     ? { status, reason: 'protected', signature, released: true, mine }
     : { status, reason, signature, released, mine };
 };
 
-const toNode = (
-  r: NodeRow,
-  scan: ScanView | null = null,
-  preview: PreviewKind | null = null,
-  favorite = false,
-  locked = false,
-): DriveNode => ({
-  nodeId: r.nodeId,
-  kind: r.kind,
-  parentId: r.parentId,
-  name: r.name,
-  sizeBytes: r.sizeBytes,
-  createdAt: r.createdAt.toISOString(),
-  updatedAt: r.updatedAt.toISOString(),
-  trashedAt: r.trashedAt === null ? null : r.trashedAt.toISOString(),
-  scan,
-  preview,
-  locked,
-  type: r.kind === 'file' ? fileTypeOf(r.name) : null,
-  favorite,
-});
+const shareSchema = z
+  .object({
+    subject: z.object({ type: z.enum(['user', 'group']), id: z.uuid() }).strict(),
+    permission: z.enum(['viewer', 'editor']),
+  })
+  .strict();
 
-/**
- * Les nœuds, avec l'analyse du contenu courant des fichiers et les favoris de l'acteur (une requête pour tous à chaque
- * fois) et, si `previews`, ce que la visionneuse en montrerait.
- */
-async function toNodes(
-  tx: TenantDb,
-  rows: readonly NodeRow[],
-  actorId: string,
-  previews: boolean,
-): Promise<DriveNode[]> {
-  const found = await scans.scansOfNodes(
-    tx,
-    rows.filter((r) => r.kind === 'file').map((r) => r.nodeId),
-  );
-  const favorites = await browse.favoritesAmong(
-    tx,
-    actorId,
-    rows.map((r) => r.nodeId),
-  );
-  return rows.map((r) => {
-    const content = found.get(r.nodeId);
-    const favorite = favorites.has(r.nodeId);
-    if (content === undefined) return toNode(r, null, null, favorite);
-    const mine = isDepositor(content.depositorId, r.ownerId, actorId);
-    const kind = previews && r.trashedAt === null ? previewKind(content.facts) : null;
-    return toNode(
-      r,
-      scanView(content.facts.scan, mine),
-      kind === 'image' || kind === 'pdf' ? kind : null,
-      favorite,
-      content.facts.locked,
-    );
-  });
-}
-
-async function toOneNode(
-  tx: TenantDb,
-  row: NodeRow,
-  actorId: string,
-  previews: boolean,
-): Promise<DriveNode> {
-  const [node] = await toNodes(tx, [row], actorId, previews);
-  if (node === undefined) throw new Error('nœud sans résultat');
-  return node;
-}
+/** L'ensemble de sujets d'authz que désigne un partage : la personne, ou les membres du groupe. */
+const authzSubject = ({ type, id }: ShareSubject) =>
+  type === 'group' ? ({ type, id, relation: 'member' } as const) : ({ type, id } as const);
 
 const startSchema = z
   .object({
@@ -502,7 +512,90 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
   const { db, authz, identity, storage, contentUrl } = deps;
   const previews = contentUrl !== undefined;
   const access = createDriveAccess(deps);
-  const { limits, claimSpace, countNodes, abandon, may, authorize, mutate } = access;
+  const { limits, claimSpace, countNodes, abandon, may, authorize, authorizeIn, reach, mutate } =
+    access;
+
+  /**
+   * Les nœuds tels que l'acteur les voit : analyse du contenu courant, aperçu, favoris et droits, une requête pour tous
+   * à chaque fois. `inherited` : ce que leur dossier lui donne déjà ; le propriétaire de l'arbre a tout.
+   */
+  async function toNodes(
+    tx: TenantDb,
+    tenantId: TenantId,
+    rows: readonly NodeRow[],
+    { userId }: DriveActor,
+    inherited: DriveAccessLevel | null,
+  ): Promise<DriveNode[]> {
+    const ids = rows.map((r) => r.nodeId);
+    const found = await scans.scansOfNodes(
+      tx,
+      rows.filter((r) => r.kind === 'file').map((r) => r.nodeId),
+    );
+    const favorites = await browse.favoritesAmong(tx, userId, ids);
+    const own = rows.filter((r) => r.ownerId === userId);
+    const others = rows.filter((r) => r.ownerId !== userId);
+    const given = new Set(
+      (await authz.listGrants(tenantId, objects(own)))
+        .filter((g) => g.permission !== 'owner')
+        .map((g) => g.object.id),
+    );
+    const held = await authz.permissionsOn(tenantId, {
+      subject: { type: 'user', id: userId },
+      objects: objects(others),
+    });
+    return rows.map((r) => {
+      const content = found.get(r.nodeId);
+      const mine = content !== undefined && isDepositor(content.depositorId, r.ownerId, userId);
+      const scan = content === undefined ? null : scanView(content.facts.scan, mine);
+      const kind =
+        previews && r.trashedAt === null && scan?.status === 'clean' && content !== undefined
+          ? previewKind(content.facts)
+          : null;
+      // Sans droit trouvé (retiré à l'instant), le moins possible.
+      const level =
+        r.ownerId === userId ? 'owner' : (strongest(inherited, held.get(r.nodeId)) ?? 'viewer');
+      return {
+        nodeId: r.nodeId,
+        kind: r.kind,
+        parentId: r.parentId,
+        name: r.name,
+        sizeBytes: r.sizeBytes,
+        createdAt: r.createdAt.toISOString(),
+        updatedAt: r.updatedAt.toISOString(),
+        trashedAt: r.trashedAt === null ? null : r.trashedAt.toISOString(),
+        scan,
+        preview: kind === 'image' || kind === 'pdf' ? kind : null,
+        locked: content?.facts.locked ?? false,
+        type: r.kind === 'file' ? fileTypeOf(r.name) : null,
+        favorite: favorites.has(r.nodeId),
+        ownerId: r.ownerId,
+        access: level,
+        shared: given.has(r.nodeId),
+        trashedBy: r.trashedBy === userId ? null : r.trashedBy,
+      };
+    });
+  }
+
+  /** Un nœud, avec le chemin que l'acteur en voit. */
+  async function toOneNode(
+    tx: TenantDb,
+    tenantId: TenantId,
+    row: NodeRow,
+    actor: DriveActor,
+  ): Promise<DriveNodeWithPath> {
+    const c = await repo.chain(tx, row.nodeId);
+    const seen = await reach(tenantId, actor, c);
+    const [node] = await toNodes(tx, tenantId, [row], actor, seen.access);
+    if (node === undefined) throw new Error('nœud sans résultat');
+    return {
+      ...node,
+      parentId: seen.top === 0 ? null : node.parentId,
+      path: c
+        .slice(1, seen.top + 1)
+        .reverse()
+        .map((n) => ({ nodeId: n.nodeId, name: n.name })),
+    };
+  }
 
   /** Contenu d'une version de ce fichier, sinon 404. */
   async function versionOf(tx: TenantDb, node: NodeRow, versionId: string) {
@@ -537,11 +630,11 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
     // Pas de transaction commune avec authz : la relation est (re)écrite si elle manque, d'après
     // le propriétaire enregistré de la racine, jamais d'après une donnée reçue.
     const owner = { type: 'user', id: root.ownerId };
-    const object = { type: 'drive_node', id: root.nodeId };
+    const object = { type: DRIVE_NODE, id: root.nodeId };
     if (!(await authz.check(id, { subject: owner, permission: 'owner', object }))) {
       await authz.writeRelations(id, [{ object, relation: 'owner', subject: owner }]);
     }
-    return toNode(root);
+    return db.withTenant(id, (tx) => toOneNode(tx, id, root, actor));
   }
 
   /** Transaction dont ce refus de Postgres (SQLSTATE) devient `refusal`. */
@@ -568,8 +661,8 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
   }
 
   /**
-   * Vue de tout l'arbre de l'acteur, avec le chemin de chaque élément. Bornée à sa propre racine : au partage (1.8),
-   * chaque élément partagé devra passer par `authorize`.
+   * Vue de tout l'arbre de l'acteur, avec le chemin de chaque élément. Bornée à sa propre racine : ce qu'on lui a
+   * partagé n'y entre pas (D-122), seulement dans `listShared`.
    */
   async function view(
     tenantId: TenantId,
@@ -585,7 +678,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       if (root === null) return { items: [], next: null };
       const { items, next } = cut(await read(tx, root.nodeId, userId), limit, BY_NAME);
       const paths = await browse.paths(tx, items);
-      const nodes = await toNodes(tx, items, userId, previews);
+      const nodes = await toNodes(tx, id, items, { userId }, 'owner');
       return { items: nodes.map((n) => ({ ...n, path: paths.get(n.nodeId) ?? [] })), next };
     });
   }
@@ -635,12 +728,11 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
     check: (tx: TenantDb) => Promise<void>,
   ): Promise<void> {
     await mutate(id, [nodeId], async (tx) => {
-      const node = head(await authorize(tx, id, actor, nodeId, 'editor'));
-      if (node.kind === 'root') throw new NotFoundError();
+      const node = head(await authorizeIn(tx, id, actor, nodeId));
       // Vaut aussi pour un descendant que l'acteur ne verrait pas : seul le refus est dit.
       if (await editing.subtreeInUse(tx, node.nodeId)) throw new FileInUseError();
       await check(tx);
-      await repo.markTrashed(tx, node.nodeId);
+      await repo.markTrashed(tx, node.nodeId, actor.userId);
     });
   }
 
@@ -655,11 +747,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       const a = parseActor(actor);
       return db.withTenant(id, async (tx) => {
         const c = await authorize(tx, id, a, nodeId, 'viewer');
-        const path = c
-          .slice(1)
-          .reverse()
-          .map((n) => ({ nodeId: n.nodeId, name: n.name }));
-        return { ...(await toOneNode(tx, head(c), a.userId, previews)), path };
+        return toOneNode(tx, id, head(c), a);
       });
     },
 
@@ -674,7 +762,8 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         if (head(c).kind === 'file') throw new NotFoundError();
         const page = await browse.children(tx, parentId, sort, { after, limit: limit + 1, type });
         const { items, next } = cut(page, limit, sort);
-        return { items: await toNodes(tx, items, a.userId, previews), next };
+        const { access: inherited } = await reach(id, a, c);
+        return { items: await toNodes(tx, id, items, a, inherited), next };
       });
     },
 
@@ -699,6 +788,89 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       );
     },
 
+    async share(tenantId, actor, nodeId, rawGrant) {
+      const id = parseTenantId(tenantId);
+      const a = parseActor(actor);
+      const { subject, permission } = shareSchema.parse(rawGrant);
+      // Sous le verrou de l'arbre : deux partages simultanés ne passent pas le plafond.
+      await mutate(id, [nodeId], async (tx) => {
+        const node = head(await authorize(tx, id, a, nodeId, 'owner'));
+        if (node.kind === 'root') throw new NotFoundError();
+        const known =
+          subject.type === 'group'
+            ? await identity.hasGroup(id, subject.id)
+            : subject.id !== node.ownerId && (await identity.isActive(id, subject.id));
+        const object = { type: DRIVE_NODE, id: node.nodeId };
+        const given = await authz.listGrants(id, [object]);
+        const already = given.some((g) => g.subject.id === subject.id);
+        // Changer un accès donné reste possible quand le compte a été désactivé depuis.
+        if (!known && !(already && subject.id !== node.ownerId)) throw new UnknownSubjectError();
+        if (!already && given.length >= MAX_SHARES) throw new ShareLimitError();
+        if (node.kind === 'file') {
+          const blobId = await tickets.currentBlob(tx, node.nodeId);
+          if (blobId === null) throw new NotFoundError();
+          await requireScanAccess(tx, { blobId, fileOwnerId: node.ownerId }, a.userId, 'share');
+        }
+        await authz.setPermission(id, { object, subject: authzSubject(subject), permission });
+      });
+    },
+
+    async unshare(tenantId, actor, nodeId, rawSubject) {
+      const id = parseTenantId(tenantId);
+      const a = parseActor(actor);
+      const subject = shareSchema.shape.subject.parse(rawSubject);
+      await mutate(id, [nodeId], async (tx) => {
+        const node = head(await authorize(tx, id, a, nodeId, 'owner'));
+        await authz.setPermission(id, {
+          object: { type: DRIVE_NODE, id: node.nodeId },
+          subject: authzSubject(subject),
+          permission: null,
+        });
+      });
+    },
+
+    async listShares(tenantId, actor, nodeId) {
+      const id = parseTenantId(tenantId);
+      const a = parseActor(actor);
+      return db.withTenant(id, async (tx) => {
+        const c = await authorize(tx, id, a, nodeId, 'owner');
+        const grants = await authz.listGrants(id, objects(c));
+        return c.flatMap((n, i) =>
+          grants
+            .filter((g) => g.object.id === n.nodeId && g.permission !== 'owner')
+            .map((g) => ({
+              subject: {
+                type: g.subject.type === 'group' ? ('group' as const) : ('user' as const),
+                id: g.subject.id,
+              },
+              permission: g.permission === 'editor' ? ('editor' as const) : ('viewer' as const),
+              from: i === 0 ? null : { nodeId: n.nodeId, name: n.name },
+            })),
+        );
+      });
+    },
+
+    async listShared(tenantId, actor, opts) {
+      const id = parseTenantId(tenantId);
+      const a = parseActor(actor);
+      const { cursor, limit } = pageSchema.parse(opts);
+      const after = decodePosition(BY_NAME, cursor);
+      const ids = await authz.listObjects(id, {
+        subject: { type: 'user', id: a.userId },
+        permission: 'viewer',
+        objectType: DRIVE_NODE,
+        limit: MAX_SHARED_OBJECTS,
+      });
+      return onSqlState('57014', new ViewTimeoutError(), id, async (tx) => {
+        await browse.boundView(tx);
+        const page = await browse.shared(tx, a.userId, ids, { after, limit: limit + 1 });
+        const { items, next } = cut(page, limit, BY_NAME);
+        const nodes = await toNodes(tx, id, items, a, null);
+        // Le dossier qui les contient n'est pas à montrer.
+        return { items: nodes.map((n) => ({ ...n, parentId: null, path: [] })), next };
+      });
+    },
+
     async setFavorite(tenantId, actor, nodeId, favorite) {
       const id = parseTenantId(tenantId);
       const a = parseActor(actor);
@@ -707,6 +879,8 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         // Un favori que la corbeille masque compte dans le plafond : il doit pouvoir être retiré.
         const node = head(await authorize(tx, id, a, nodeId, 'viewer', { trashed: !favorite }));
         if (node.kind === 'root') throw new NotFoundError();
+        // La vue des favoris ne montre que son propre arbre : un favori ailleurs compterait sans jamais s'y voir.
+        if (favorite && node.ownerId !== a.userId) throw new NotFoundError();
         if (!favorite) await browse.removeFavorite(tx, a.userId, node.nodeId);
         else if (!(await browse.addFavorite(tx, id, a.userId, node.nodeId, MAX_FAVORITES))) {
           throw new FavoriteLimitError();
@@ -726,9 +900,8 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         if (c.length + 1 > MAX_DEPTH) throw new DepthLimitError();
         await freeChild(tx, parent.nodeId, key);
         await countNodes(tx, id, 1, bounds);
-        return toNode(
-          await repo.insertFolder(tx, id, { nodeId: newId(), parent, name, nameKey: key }),
-        );
+        const row = { nodeId: newId(), parent, name, nameKey: key };
+        return toOneNode(tx, id, await repo.insertFolder(tx, id, row), a);
       });
     },
 
@@ -787,15 +960,21 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       const next = patch.name === undefined ? null : normalizeName(patch.name);
       const targets = patch.parentId === undefined ? [nodeId] : [nodeId, patch.parentId];
       return mutate(id, targets, async (tx) => {
-        const c = await authorize(tx, id, a, nodeId, 'editor');
+        const c = await authorizeIn(tx, id, a, nodeId);
         const node = head(c);
-        if (node.kind === 'root') throw new NotFoundError();
         let parent = c[1];
         if (parent === undefined) throw new NotFoundError();
         if (patch.parentId !== undefined && patch.parentId !== node.parentId) {
           const t = await authorize(tx, id, a, patch.parentId, 'editor');
           const target = head(t);
           if (target.kind === 'file') throw new NotFoundError();
+          // Le propriétaire d'un arbre y range tout où il veut ; les autres restent sous le plus haut dossier où ils
+          // peuvent écrire. D'un arbre à l'autre, l'élément changerait de propriétaire.
+          const { editorTop } = await reach(id, a, c);
+          const within = c[editorTop]?.nodeId;
+          if (target.rootId !== node.rootId || !t.some((n) => n.nodeId === within)) {
+            throw new MoveOutOfShareError();
+          }
           const check = canMove({
             nodeId: node.nodeId,
             targetAncestors: t.map((n) => n.nodeId),
@@ -811,9 +990,9 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         await freeChild(tx, parent.nodeId, nameKey, node.nodeId);
         return toOneNode(
           tx,
+          id,
           await repo.placeNode(tx, node.nodeId, { parent, name, nameKey }),
-          a.userId,
-          previews,
+          a,
         );
       });
     },
@@ -836,7 +1015,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           rows.length > limit && last?.trashedAt != null
             ? encodeCursor([last.trashedAt.toISOString(), last.nodeId])
             : null;
-        return { items: await toNodes(tx, items, a.userId, previews), next };
+        return { items: await toNodes(tx, id, items, a, 'owner'), next };
       });
     },
 
@@ -844,7 +1023,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       const id = parseTenantId(tenantId);
       const a = parseActor(actor);
       return mutate(id, [nodeId], async (tx) => {
-        const c = await authorize(tx, id, a, nodeId, 'editor', { trashed: true });
+        const c = await authorizeIn(tx, id, a, nodeId, { trashed: true });
         const node = head(c);
         if (node.trashedAt === null) throw new NotFoundError();
         const above = c.slice(1);
@@ -855,15 +1034,17 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           parentAlive && above.length > 0 && (await may(id, a, 'editor', above))
             ? head(above)
             : root;
+        // À la racine : chez son propriétaire, donc par lui seul.
+        if (parent === root && root.ownerId !== a.userId) throw new NotFoundError();
         for (let n = 1; n <= MAX_COPY_SUFFIX; n++) {
           const candidate = n === 1 ? node.name : withCopySuffix(node.name, n, kindOf(node));
           const { name, key } = normalizeName(candidate);
           if ((await repo.liveChild(tx, parent.nodeId, key)) === null) {
             return toOneNode(
               tx,
+              id,
               await repo.placeNode(tx, node.nodeId, { parent, name, nameKey: key }),
-              a.userId,
-              previews,
+              a,
             );
           }
         }
@@ -875,17 +1056,20 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       const id = parseTenantId(tenantId);
       const a = parseActor(actor);
       const root = await getRoot(id, a);
-      return mutate(id, [root.nodeId], async (tx) => {
+      const erased = await mutate(id, [root.nodeId], async (tx) => {
         await authorize(tx, id, a, root.nodeId, 'editor');
         const purged = await repo.purgeTrash(tx, root.nodeId);
         // Sessions qui visaient un dossier effacé : réservation rendue, contenu éventuel effacé.
         const sessions = purged.sessions;
         if (sessions.reservedBytes > 0) await uploads.release(tx, sessions.reservedBytes);
         await uploads.forget(tx, purged.usedBytes);
-        await uploads.removeNodes(tx, purged.deleted);
+        await uploads.removeNodes(tx, purged.nodeIds.length);
         await discardLater(tx, [...purged.blobIds, ...sessions.blobIds]);
-        return { deleted: purged.deleted };
+        return purged.nodeIds;
       });
+      // Pas de transaction commune avec authz. Un partage resté là ne donne accès à rien : aucun identifiant ne ressert.
+      await authz.forgetObjects(id, DRIVE_NODE, erased);
+      return { deleted: erased.length };
     },
 
     async startUpload(tenantId, actor, input) {
@@ -965,7 +1149,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
             sizeBytes: stored.bytes,
             authorId: a.userId,
           });
-          return toOneNode(tx, node, a.userId, previews);
+          return toOneNode(tx, id, node, a);
         });
       } catch (error) {
         await abandon(id, uploadId, session.blobId);
@@ -997,7 +1181,8 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       const id = parseTenantId(tenantId);
       const a = parseActor(actor);
       return db.withTenant(id, async (tx) => {
-        const node = head(await authorize(tx, id, a, nodeId, 'viewer'));
+        // Une ancienne version peut contenir ce qui a été retiré avant le partage : pas pour un simple lecteur.
+        const node = head(await authorize(tx, id, a, nodeId, 'editor'));
         if (node.kind !== 'file') throw new NotFoundError();
         const rows = await versions.listVersions(tx, node.nodeId);
         return rows.map(({ depositorId, ...r }) => ({
@@ -1034,7 +1219,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           );
           await discardLater(tx, orphanBlobIds);
         }
-        return toOneNode(tx, head(await repo.chain(tx, node.nodeId)), a.userId, previews);
+        return toOneNode(tx, id, head(await repo.chain(tx, node.nodeId)), a);
       });
     },
 
@@ -1042,7 +1227,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       const id = parseTenantId(tenantId);
       const a = parseActor(actor);
       return db.withTenant(id, async (tx) => {
-        const node = head(await authorize(tx, id, a, nodeId, 'viewer'));
+        const node = head(await authorize(tx, id, a, nodeId, reading(versionId)));
         // Le fichier d'abord, sur les deux chemins : même ordre de verrous qu'un enregistrement.
         const current = await tickets.currentBlob(tx, node.nodeId);
         const blobId =
@@ -1069,7 +1254,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       // Avant toute lecture : la même réponse pour tous, qu'un élément existe ou non.
       if (contentUrl === undefined) throw new PreviewUnavailableError('disabled');
       return db.withTenant(id, async (tx) => {
-        const node = head(await authorize(tx, id, a, nodeId, 'viewer'));
+        const node = head(await authorize(tx, id, a, nodeId, reading(versionId)));
         // Même ordre de verrous que le téléchargement : le fichier d'abord.
         const current = await tickets.currentBlob(tx, node.nodeId);
         const blobId =
@@ -1082,6 +1267,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         if (kind !== 'image' && kind !== 'pdf') {
           throw new ScanBlockedError(kind, facts.scan.reason);
         }
+        await requireScanAccess(tx, { blobId, fileOwnerId: node.ownerId }, a.userId, 'preview');
         const ticket = newTicket(id);
         const expiresAt = await tickets.insertTicket(tx, id, {
           hash: ticketHash(ticket),
@@ -1122,6 +1308,12 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           if (facts === null || facts.mediaType === null) return null;
           const kind = previewKind(facts);
           if (kind !== 'image' && kind !== 'pdf') return null;
+          await requireServable(
+            tx,
+            { blobId: content.blobId, fileOwnerId: node.ownerId },
+            use.userId,
+            'preview',
+          );
           // Dans la transaction : un refus annule le décompte du ticket.
           opts.admit?.(`${id}:${use.userId}`);
           return { ...content, mediaType: facts.mediaType };
@@ -1173,7 +1365,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           throw new NotReleasableError();
         }
         return {
-          node: await toOneNode(tx, head(await repo.chain(tx, node.nodeId)), a.userId, previews),
+          node: await toOneNode(tx, id, head(await repo.chain(tx, node.nodeId)), a),
           blobId,
         };
       });
@@ -1213,5 +1405,8 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
   };
   return api;
 }
+
+/** Droit qu'il faut pour lire le contenu courant, ou une version. */
+const reading = (versionId: string | undefined) => (versionId === undefined ? 'viewer' : 'editor');
 
 const kindOf = (n: NodeRow): 'folder' | 'file' => (n.kind === 'file' ? 'file' : 'folder');
