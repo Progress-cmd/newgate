@@ -255,7 +255,9 @@ describe('archives in the drive', () => {
       password: PASSWORD,
       trashOriginals: true,
     });
-    expect(await screen.findByText('Création de « notes.txt.zip »')).toBeInstanceOf(HTMLElement);
+    expect(
+      await screen.findByText('Création de « notes.txt.zip »', { selector: 'li *' }),
+    ).toBeInstanceOf(HTMLElement);
     // Il ne reste nulle part dans la page.
     expect(document.body.innerHTML).not.toContain(PASSWORD);
   });

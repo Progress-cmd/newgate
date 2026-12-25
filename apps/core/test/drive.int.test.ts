@@ -830,7 +830,8 @@ describe('drive routes: archives kept in the drive (D-113, D-114)', () => {
         job = items.find((j) => j.jobId === jobId);
         expect(job?.state).toMatch(/done|failed|cancelled/);
       },
-      { timeout: 15_000, interval: 50 },
+      // Espacé : trop de lectures atteindraient la limite de débit sur une machine chargée.
+      { timeout: 60_000, interval: 300 },
     );
     return job;
   };
