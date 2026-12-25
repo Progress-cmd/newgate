@@ -74,6 +74,8 @@ const releaseMessages = {
 
 /** Nom de la migration de données du rattrapage (D-93), dans `newgate_admin.data_migrations`. */
 const BACKFILL_NAME = 'scan-backfill';
+/** Relecture des contenus déclarés sains avant la seconde lecture (D-122) : une étape à part, notée de même. */
+const SECOND_READ_NAME = 'second-read';
 
 /**
  * Rattrapage de l'analyse (D-93), tenant par tenant, noté dans `newgate_admin.data_migrations` : un tenant fait est
@@ -84,15 +86,17 @@ export function backfillDriveScan(deps: {
   owner: pg.Pool;
   tenants: readonly TenantId[];
   name?: string;
+  step?: 'backfill' | 'secondRead';
   afterBatch?: (queued: number, tenantId: TenantId) => void;
 }): Promise<{ done: number; skipped: number }> {
   const admin = createDriveScanAdmin({ db: deps.db });
+  const step = deps.step ?? 'backfill';
   return runDataMigration(deps.owner, {
     module: 'drive',
-    name: deps.name ?? BACKFILL_NAME,
+    name: deps.name ?? (step === 'backfill' ? BACKFILL_NAME : SECOND_READ_NAME),
     tenants: deps.tenants,
     perTenant: async (tenantId) => {
-      await admin.backfill(tenantId, {
+      await admin[step](tenantId, {
         afterBatch: (queued) => deps.afterBatch?.(queued, tenantId),
       });
     },
@@ -119,12 +123,22 @@ async function scanBackfill(env: Record<string, string | undefined>, io: Io): Pr
     const { rows } = await backup.query<{ id: string }>(
       'select tenant_id::text as id from tenancy.tenants order by tenant_id',
     );
+    const tenants = rows.map(({ id }) => parseTenantId(id));
     const result = await backfillDriveScan({
       db,
       owner,
-      tenants: rows.map(({ id }) => parseTenantId(id)),
+      tenants,
       afterBatch: (queued, tenant) => {
         io.out(JSON.stringify({ event: 'drive.scan-backfill', tenant, queued }));
+      },
+    });
+    await backfillDriveScan({
+      db,
+      owner,
+      tenants,
+      step: 'secondRead',
+      afterBatch: (queued, tenant) => {
+        io.out(JSON.stringify({ event: 'drive.second-read', tenant, queued }));
       },
     });
     io.out(

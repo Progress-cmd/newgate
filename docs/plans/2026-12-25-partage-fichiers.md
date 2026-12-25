@@ -63,9 +63,11 @@ Aujourd'hui, un fichier piégé ne revient qu'à celui qui l'a déposé. Avec le
 
 | PR | Contenu | Visible |
 |---|---|---|
-| A | Seconde lecture des ZIP et des documents Office, relecture des fichiers existants, O6 | Non |
+| A | Seconde lecture des ZIP et des documents Office, relecture des fichiers existants, O6. **Écrite le 2026-12-25** | Non |
 | B | Partager, modifier, retirer : API et droits | Non |
 | C | Fenêtre « Partager », « Partagés avec moi », panneau « Détails » | Oui, maquette à valider avant |
 | D | Édition à plusieurs, retrait pendant l'édition, essais avec deux personnes | Oui |
 
 La PR A est utile sans le partage : elle corrige un « sain » qui ne l'est pas toujours.
+
+**Pour la PR B** : `share` exige `drive.blobs.read_through` en plus de `clean`. Un contenu sain d'avant la seconde lecture ne se partage pas tant qu'il n'est pas relu.

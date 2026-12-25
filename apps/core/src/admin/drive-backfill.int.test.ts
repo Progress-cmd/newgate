@@ -84,17 +84,22 @@ async function makeCurrent(t: string, blobIds: string[]): Promise<void> {
   }
 }
 
-async function verdictBlob(t: string, status: 'clean' | 'infected'): Promise<string> {
+async function verdictBlob(
+  t: string,
+  status: 'clean' | 'infected',
+  readThrough = status === 'clean',
+): Promise<string> {
   const id = newId();
   await q(
-    `insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256, scan_status, scan_signature, scanned_seq)
-     values ($1, $2, 1, $3, $4, $5, 1)`,
+    `insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256, scan_status, scan_signature, scanned_seq, read_through)
+     values ($1, $2, 1, $3, $4, $5, 1, $6)`,
     [
       t,
       id,
       createHash('sha256').update(randomBytes(8)).digest(),
       status,
       status === 'infected' ? 'Test.Sig' : null,
+      readThrough,
     ],
   );
   return id;
@@ -142,6 +147,30 @@ describe('admin drive scan-backfill', () => {
       [a],
     );
     expect(left?.n).toBe(0);
+  });
+
+  it('fait relire une seule fois les contenus sains d’avant la seconde lecture (D-122)', async () => {
+    const t = await tenant();
+    // Une instance en service : son premier rattrapage est fait, la seconde lecture n'existait pas.
+    expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
+    await q(
+      `delete from newgate_admin.data_migrations where tenant_id = $1 and name = 'second-read'`,
+      [t],
+    );
+    const old = await verdictBlob(t, 'clean', false);
+    await verdictBlob(t, 'clean');
+    await verdictBlob(t, 'infected');
+    expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
+    expect(await rescanEvents(t)).toEqual([{ blobId: old, seq: 2 }]);
+    // Il reste utilisable en attendant.
+    expect(await q(`select scan_status from drive.blobs where blob_id = $1`, [old])).toEqual([
+      { scan_status: 'clean' },
+    ]);
+    // Même reprise de zéro, elle ne redemande pas ce qui est déjà en file.
+    const db = mdb.open('drive');
+    expect(await createDriveScanAdmin({ db }).secondRead(parseTenantId(t))).toBe(0);
+    expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
+    expect(await rescanEvents(t)).toHaveLength(1);
   });
 
   it('interrompu après le premier lot : la reprise publie le reste, sans doublon', async () => {

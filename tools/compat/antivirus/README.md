@@ -5,7 +5,7 @@ Aucun fichier binaire ni EICAR en clair dans le dépôt : les antivirus du poste
 - `corpus.ts` (`pnpm test:antivirus:corpus`) : analyse les fichiers suivis de `CORPUS_ROOTS` avec les **signatures officielles** (`pnpm dev:clamav:signatures`, copie locale hors Git) et échoue sur toute réponse autre que `OK`. Dossiers : `tools/compat` (échanges iCalendar, vCard, e-mail, code) et `modules/drive/src/office/templates/` (docx, xlsx, pptx, odt, ods, odp, analysés sur place, sans copie). Un test exige au moins un fichier de chaque famille Office et PDF. Poste seulement, jamais en CI (miroir limité et bloquant, D-96) ; refait sur les vrais fichiers de Francis à la mise en service.
 - `fixtures/clean.pdf` : PDF d'une page, écrit pour ce dépôt (texte, table xref juste, aucun script ni fichier incorporé), AGPL-3.0 comme le reste.
 - `make-archives.py` : archives de limites (20 niveaux, 10 001 fichiers, membre de 1,1 Gio, 4 × 600 Mio) pour `MaxRecursion`, `MaxFiles`, `MaxFileSize`, `MaxScanSize` (tâche 2, F4). `usage : python3 -I make-archives.py <dossier>`.
-- `zip64-stream.py` : ZIP « zip64 en flux » que `clamd` 1.4.7 n'analyse pas (risque résiduel R12, `docs/securite/antivirus-visionneuse.md`). Le témoin est `NewGate.Test.Marker` (`infra/services/clamav/test-signatures/`).
+- `zip64-stream.py` : ZIP dont l’en-tête renvoie les tailles à l’extension zip64, que `clamd` 1.4.7 n'analyse pas (relu par NewGate, D-122 ; `docs/securite/antivirus-visionneuse.md`). Le témoin est `NewGate.Test.Marker` (`infra/services/clamav/test-signatures/`).
 
 ## Provenance
 

@@ -28,6 +28,7 @@ const UPDATABLE = [
   'media_type',
   'media_pixels',
   'locked',
+  'read_through',
   'released_at',
   'released_by',
 ];
@@ -47,6 +48,7 @@ create table blobs (
   media_type text,
   media_pixels bigint,
   locked boolean,
+  read_through boolean not null default false,
   origin text not null default 'upload',
   released_at timestamptz,
   released_by uuid,

@@ -837,6 +837,9 @@ describe('WOPI operations', () => {
     await tenancy.setEntitlementOverrides(parseTenantId(small), { storageGb: 0 });
     await wopi(file, operation('LOCK', 'L'));
     expect((await wopi(file, put('L', docx()))).statusCode).toBe(413);
+    // Dit à qui ouvre le document ensuite (O6).
+    const again = await api(eve, 'POST', `/drive/nodes/${file.nodeId}/edit`);
+    expect(again.json.refusedSave).toBe(true);
     await tenancy.setEntitlementOverrides(parseTenantId(small), { uploadGbPerDay: 0 });
     expect((await wopi(file, put('L', docx()))).statusCode).toBe(413);
     const call = put('L', docx());

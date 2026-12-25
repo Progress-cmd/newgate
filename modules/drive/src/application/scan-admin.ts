@@ -33,6 +33,14 @@ export interface DriveScanAdmin {
    * de contenus mis en file.
    */
   backfill(tenantId: TenantId, hooks?: { afterBatch?: (queued: number) => void }): Promise<number>;
+  /**
+   * Fait relire les contenus sains d'avant la seconde lecture (D-122) : nouvelle génération, statut inchangé, donc
+   * utilisables en attendant. Un contenu déjà remis en file n'est pas repris.
+   */
+  secondRead(
+    tenantId: TenantId,
+    hooks?: { afterBatch?: (queued: number) => void },
+  ): Promise<number>;
   /** Libère un `infected` ou un `unscannable` (sauf `too_large`) : seul chemin pour un infected (D-90). */
   release(tenantId: TenantId, blobId: string): Promise<AdminReleaseResult>;
   /**
@@ -44,6 +52,38 @@ export interface DriveScanAdmin {
 
 export function createDriveScanAdmin(deps: { db: ModuleDatabase }): DriveScanAdmin {
   const { db } = deps;
+
+  /** Remet en file les contenus choisis, nouvelle génération, par lots : un par transaction. */
+  async function requeue(
+    id: TenantId,
+    where: ReturnType<typeof sql>,
+    afterBatch?: (queued: number) => void,
+  ): Promise<number> {
+    // Repris après le plus grand identifiant déjà vu : un contenu remis en file garde son statut, et resterait
+    // sélectionné sans cette borne.
+    let after = '00000000-0000-0000-0000-000000000000';
+    let total = 0;
+    for (;;) {
+      const done = await db.withTenant(id, async (tx) => {
+        const rows = await tx.execute<{ blobId: string; seq: string }>(sql`
+          update drive.blobs set scan_seq = scan_seq + 1, scan_queued_at = now()
+           where blob_id in (select blob_id from drive.blobs
+                              where ${where} and blob_id > ${after}::uuid
+                              order by blob_id limit ${RESCAN_BATCH})
+          returning blob_id::text as "blobId", scan_seq::text as seq`);
+        for (const { blobId, seq } of rows.rows) {
+          const payload: BlobScan = { blobId, seq: Number(seq) };
+          await publishEvent(tx, DRIVE_MODULE, { type: BLOB_RESCAN, payload });
+        }
+        return rows.rows.map((r) => r.blobId);
+      });
+      if (done.length === 0) return total;
+      total += done.length;
+      after = done.reduce((max, blobId) => (blobId > max ? blobId : max), after);
+      afterBatch?.(done.length);
+    }
+  }
+
   return {
     async release(tenantId, blobId) {
       const id = parseTenantId(tenantId);
@@ -103,34 +143,16 @@ export function createDriveScanAdmin(deps: { db: ModuleDatabase }): DriveScanAdm
       return total;
     },
 
+    async secondRead(tenantId, hooks) {
+      const old = sql`scan_status = 'clean' and not read_through and scanned_seq = scan_seq`;
+      return requeue(parseTenantId(tenantId), old, hooks?.afterBatch);
+    },
+
     async rescan(tenantId, target) {
       const id = parseTenantId(tenantId);
-      const queue = async (where: ReturnType<typeof sql>, limit: number): Promise<string[]> =>
-        db.withTenant(id, async (tx) => {
-          const rows = await tx.execute<{ blobId: string; seq: string }>(sql`
-            update drive.blobs set scan_seq = scan_seq + 1, scan_queued_at = now()
-             where blob_id in (select blob_id from drive.blobs where ${where} order by blob_id limit ${limit})
-            returning blob_id::text as "blobId", scan_seq::text as seq`);
-          for (const { blobId, seq } of rows.rows) {
-            const payload: BlobScan = { blobId, seq: Number(seq) };
-            await publishEvent(tx, DRIVE_MODULE, { type: BLOB_RESCAN, payload });
-          }
-          return rows.rows.map((r) => r.blobId);
-        });
-      if ('blobId' in target) return (await queue(sql`blob_id = ${target.blobId}::uuid`, 1)).length;
-      // Par statut : un lot par transaction, repris après le plus grand identifiant déjà vu. Un contenu remis en
-      // file garde son statut : il resterait sélectionné sans cette borne.
-      let after = '00000000-0000-0000-0000-000000000000';
-      let total = 0;
-      for (;;) {
-        const done = await queue(
-          sql`scan_status = ${target.status} and blob_id > ${after}::uuid`,
-          RESCAN_BATCH,
-        );
-        if (done.length === 0) return total;
-        total += done.length;
-        after = done.reduce((max, blobId) => (blobId > max ? blobId : max), after);
-      }
+      return 'blobId' in target
+        ? requeue(id, sql`blob_id = ${target.blobId}::uuid`)
+        : requeue(id, sql`scan_status = ${target.status}`);
     },
   };
 }

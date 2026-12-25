@@ -256,6 +256,16 @@ export function registerWopiRoutes(
   /** Contenu écrit : la réponse ne relit pas la base, dont une panne ferait croire à un échec. */
   async function putFile(request: FastifyRequest, reply: FastifyReply) {
     const s = sessionOf(request);
+    try {
+      return await store(s, request, reply);
+    } catch (error) {
+      // Au mieux : la réponse à l'éditeur ne dépend pas de cette note.
+      await office.noteRefusal(s, header(request, 'x-wopi-lock')).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async function store(s: OfficeSession, request: FastifyRequest, reply: FastifyReply) {
     if (header(request, 'x-wopi-override') !== 'PUT') {
       throw refuse(501, 'not-implemented', 'Opération non prise en charge');
     }

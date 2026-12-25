@@ -103,6 +103,8 @@ const editSessionSchema = z.object({
   accessTokenTtl: z.number().int(),
   /** Fin du verrou d'une session interrompue (arrêt brutal de l'éditeur) ; absent sans verrou. */
   lockedUntil: z.iso.datetime().optional(),
+  /** Le dernier enregistrement du document, ouvert ailleurs, a été refusé (O6). */
+  refusedSave: z.literal(true).optional(),
 });
 export type EditSession = z.infer<typeof editSessionSchema>;
 const uploadSchema = z.object({ uploadId: z.uuid(), expiresAt: z.string() });
