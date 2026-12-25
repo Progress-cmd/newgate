@@ -1,5 +1,5 @@
 // account.sh (D-119), lancé avec un docker factice : les deux moitiés de la coupure, dans l'ordre.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -88,6 +88,36 @@ describe('account.sh (D-119)', () => {
     const done = account(['disable', 'alice'], { FAKE_IDS: '' });
     expect(done.status, done.stderr).toBe(0);
     expect(done.calls).toHaveLength(1);
+  });
+
+  it('confirms nothing when the first half fails without naming an account', () => {
+    const done = account(['disable', 'alice'], { FAKE_ADMIN: '1', FAKE_IDS: '' });
+    expect(done.status).toBe(1);
+    expect(done.calls).toHaveLength(1);
+    expect(done.stderr).toContain('mail, agenda et contacts non coupés');
+  });
+
+  it('waits for another account.sh to finish', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'ng-account-lock-'));
+    const log = join(root, 'log');
+    // Premier appel lent : le second ne doit commencer qu'après ses deux moitiés.
+    writeFileSync(join(root, 'docker'), `#!/bin/sh\nsleep 0.3\n${FAKE_DOCKER}`);
+    chmodSync(join(root, 'docker'), 0o755);
+    writeFileSync(join(root, 'account.sh'), script);
+    const start = (action: string) =>
+      new Promise((resolve) => {
+        spawn('sh', [join(root, 'account.sh'), action, 'alice'], {
+          env: { PATH: `${root}:${process.env.PATH ?? ''}`, FAKE_LOG: log, FAKE_IDS: IDS },
+        }).on('close', resolve);
+      });
+    expect(await Promise.all([start('disable'), start('enable')])).toEqual([0, 0]);
+    const order = readFileSync(log, 'utf8').match(/account-\w+|mail-\w+/g);
+    const disable = ['account-disable', 'mail-suspend'];
+    const enable = ['account-enable', 'mail-resume'];
+    expect([
+      [...disable, ...enable],
+      [...enable, ...disable],
+    ]).toContainEqual(order);
   });
 
   it('refuses an answer that is not two identifiers', () => {

@@ -2138,11 +2138,14 @@ async function rehearseAccountCut(ctx: Context, device: AppPassword): Promise<vo
   expectStatus('API avant la coupure', await me(token), 200);
   account('disable', 'bob');
   expectStatus('API après la coupure, jeton encore valide', await me(token), 403);
-  const refused = await getToken('bob', ctx.userPassword).then(
-    () => false,
-    () => true,
+  const refusal = await getToken('bob', ctx.userPassword).then(
+    () => 'jeton donné',
+    (error: unknown) => (error instanceof Error ? error.message : ''),
   );
-  if (!refused) throw new RehearsalError('Keycloak donne encore un jeton au compte coupé');
+  // 400 et non 401 (mot de passe faux) ni 5xx : c'est bien le compte désactivé que Keycloak refuse.
+  if (!/ 400 .*Account disabled/.test(refusal)) {
+    throw new RehearsalError(`connexion du compte coupé : ${refusal}`);
+  }
   expectStatus(
     'API d’Alice pendant la coupure',
     await me(await getToken('alice', ctx.userPassword)),

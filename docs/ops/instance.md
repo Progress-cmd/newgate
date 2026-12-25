@@ -362,8 +362,10 @@ sudo ./account.sh enable <nom>
 ```
 
 - **Couper** : connexion refusée et sessions fermées ; Fichiers, Mail, Agenda et Contacts refusés tout de suite, même avec un onglet ouvert ; l'éditeur Office ne peut plus enregistrer. Les mots de passe d'application sont détruits, les redirections et la réponse d'absence arrêtées.
+- Un logiciel de mail déjà connecté est refusé à sa commande suivante, ou au prochain message reçu ; une connexion qui attend sans rien recevoir se ferme en 30 minutes au plus (fait 20). Le cas d'un envoi SMTP déjà ouvert n'est pas mesuré.
 - Rien n'est effacé, et le mail continue d'arriver. Un message déjà en file part.
-- **Une erreur** : relancer la même commande, sans danger. Le message dit ce qui reste ouvert.
+- **Une erreur** : le message dit ce qui reste ouvert ; relancer la même commande, sans danger.
+- **Keycloak en panne** : la commande ne peut pas reconnaître la personne et ne coupe rien. Couper au moins ses appareils avec `mail-suspend` (section suivante), puis relancer quand Keycloak répond.
 - **Rétablir** : la personne recrée ses mots de passe d'application et réactive sa réponse d'absence ; ses redirections reviennent. Si un déploiement a eu lieu pendant la coupure, relancer `sudo ./deploy.sh`, sinon l'envoi reste refusé. Une suspension posée par `mail-suspend` est levée aussi.
 - Un compte coupé ne compte plus parmi les membres : si l'organisation s'est remplie entre-temps, il reste coupé et la commande le dit.
 - Désactiver un compte **seulement dans Keycloak** ne suffit pas : ses appareils gardent mail, agenda et contacts.

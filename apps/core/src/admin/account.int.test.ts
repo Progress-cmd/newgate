@@ -9,6 +9,7 @@ import {
 import { createTenancyModule, TENANCY_MIGRATIONS_DIR } from '@newgate/module-tenancy';
 import { newId, parseTenantId, type TenantId } from '@newgate/platform';
 import {
+  BACKUP_PASSWORD,
   modulePassword,
   type ModuleTestDatabase,
   startModuleTestDatabase,
@@ -85,6 +86,7 @@ beforeAll(async () => {
   env = {
     NEWGATE_DATABASE_URL_IDENTITY: mdb.env.db.urlFor('ng_identity', modulePassword('identity')),
     NEWGATE_DATABASE_URL_TENANCY: mdb.env.db.urlFor('ng_tenancy', modulePassword('tenancy')),
+    NEWGATE_PG_BACKUP_URL: mdb.env.db.urlFor('newgate_backup', BACKUP_PASSWORD),
     NEWGATE_KEYCLOAK_URL: `http://127.0.0.1:${String((keycloak.address() as AddressInfo).port)}`,
     NEWGATE_KEYCLOAK_ADMIN_CLIENT_SECRET: 'dev-client-secret-value',
   };
@@ -183,8 +185,63 @@ describe('admin account-disable, account-enable (D-119)', () => {
     kcUsers.push({ id: 'kc-erin', username: 'erin', enabled: true });
     const done = await run('account-disable', '--user', 'erin');
     expect(done).toMatchObject({ code: 0, out: [] });
-    expect(done.err).toContain('jamais ouvert NewGate');
+    expect(done.err).toContain('aucun compte NewGate');
     expect(enabled('erin')).toBe(false);
+  });
+
+  it('closes the door to a first request with a token still valid (D-35)', async () => {
+    kcUsers.push({
+      id: 'kc-ivan',
+      username: 'ivan',
+      enabled: true,
+      email: 'ivan@acme.test',
+      attributes: { newgate_tenant_id: [tenantId] },
+    });
+    const done = await run('account-disable', '--user', 'ivan');
+    expect(done.code, done.err).toBe(0);
+    // Ce que ferait sa première requête, dans les minutes de validité de son jeton.
+    const user = await identity.ensureUser(tenantId, {
+      keycloakSub: 'kc-ivan',
+      email: 'ivan@acme.test',
+      displayName: 'Ivan',
+    });
+    expect(user.status).toBe('disabled');
+    expect(done.out).toEqual([`${tenantId} ${user.userId}`]);
+  });
+
+  it('finds the account whatever the tenant written in Keycloak', async () => {
+    const heidi = await person('heidi');
+    const judy = await person('judy');
+    for (const user of kcUsers) {
+      if (user.username === 'heidi') user.attributes = { newgate_tenant_id: [otherTenant] };
+      if (user.username === 'judy') delete user.attributes;
+    }
+    expect((await run('account-disable', '--user', 'heidi')).out).toEqual([`${tenantId} ${heidi}`]);
+    expect((await run('account-disable', '--user', 'judy')).out).toEqual([`${tenantId} ${judy}`]);
+    expect(await status(heidi)).toBe('disabled');
+    expect(await status(judy)).toBe('disabled');
+  });
+
+  it('cuts Keycloak even when the database does not answer, and does not call it done', async () => {
+    kcUsers.push({ id: 'kc-karl', username: 'karl', enabled: true });
+    const good = env.NEWGATE_PG_BACKUP_URL ?? '';
+    env.NEWGATE_PG_BACKUP_URL = 'postgres://newgate_backup:dev-wrong@127.0.0.1:1/newgate';
+    try {
+      const done = await run('account-disable', '--user', 'karl');
+      expect(done).toMatchObject({ code: 1, out: [] });
+      expect(done.err).toContain('compte non désactivé dans NewGate');
+    } finally {
+      env.NEWGATE_PG_BACKUP_URL = good;
+    }
+    expect(enabled('karl')).toBe(false);
+  });
+
+  it('closes NewGate again when Keycloak refuses to enable', async () => {
+    const lena = await person('lena');
+    await run('account-disable', '--user', 'lena');
+    kcFail = 'PUT /users';
+    expect(await run('account-enable', '--user', 'lena')).toMatchObject({ code: 1, out: [] });
+    expect(await status(lena)).toBe('disabled');
   });
 
   it('leaves an account closed when the tenant is full', async () => {
@@ -205,16 +262,10 @@ describe('admin account-disable, account-enable (D-119)', () => {
     expect(await status(frank, tenant)).toBe('disabled');
   });
 
-  it('refuses an unknown name, a service account, and an account of another tenant', async () => {
+  it('refuses an unknown name and a service account', async () => {
     expect((await run('account-disable', '--user', 'nobody')).err).toContain('inconnu');
     kcUsers.push({ id: 'kc-sa', username: 'service-account-newgate-admin', enabled: true });
     expect((await run('account-disable', '--user', 'service-account-newgate-admin')).code).toBe(1);
-    // L'attribut de Keycloak désigne un autre tenant que celui du compte : rien n'y est touché.
-    const heidi = await person('heidi');
-    const user = kcUsers.find((u) => u.username === 'heidi');
-    if (user !== undefined) user.attributes = { newgate_tenant_id: [otherTenant] };
-    expect(await run('account-disable', '--user', 'heidi')).toMatchObject({ code: 0, out: [] });
-    expect(await status(heidi)).toBe('active');
     expect(kcWrites.some((w) => w.includes('kc-sa'))).toBe(false);
     expect((await run('account-disable')).err).toContain('--user');
   });

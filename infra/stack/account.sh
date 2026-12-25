@@ -18,6 +18,13 @@ case "$ACTION" in
     ;;
 esac
 
+# Un seul à la fois : une coupure et un rétablissement mêlés laisseraient le compte à moitié ouvert.
+exec 9<account.sh
+flock -w 300 9 || {
+  echo "account.sh : une autre commande est en cours ; rien n'a changé" >&2
+  exit 1
+}
+
 DONE=yes
 ACCOUNT=$(docker compose run --rm -T admin "account-$ACTION" "--user=$NAME") || DONE=no
 if [ "$DONE" = no ] && [ "$ACTION" = enable ]; then
@@ -43,6 +50,10 @@ if [ -n "$ACCOUNT" ]; then
   }
 fi
 
+if [ "$DONE" = no ] && [ -z "$ACCOUNT" ]; then
+  echo "account.sh : mail, agenda et contacts non coupés, et le reste non confirmé (voir ci-dessus)" >&2
+  exit 1
+fi
 if [ "$DONE" = no ]; then
   echo "account.sh : coupure incomplète (voir ci-dessus) ; relancer" >&2
   exit 1

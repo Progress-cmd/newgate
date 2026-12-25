@@ -169,10 +169,12 @@ async function changeAccount(
     z.object({
       NEWGATE_DATABASE_URL_TENANCY: pgUrl,
       NEWGATE_DATABASE_URL_IDENTITY: pgUrl,
+      NEWGATE_PG_BACKUP_URL: pgUrl,
       ...keycloakEnv,
     }),
     env,
   );
+  const backup = new pg.Pool({ connectionString: c.NEWGATE_PG_BACKUP_URL, max: 1 });
   const tenancyDb = createModuleDatabase({
     module: 'tenancy',
     connectionString: c.NEWGATE_DATABASE_URL_TENANCY,
@@ -186,15 +188,29 @@ async function changeAccount(
       db: identityDb,
       tenancy: createTenancyModule({ db: tenancyDb }),
     });
-    const result = await change({ keycloak: keycloakOf(c), identity }, username);
-    if (result.user === null) {
-      io.err('aucun compte NewGate pour cette personne (elle n’a jamais ouvert NewGate)');
-    } else {
+    const result = await change(
+      {
+        keycloak: keycloakOf(c),
+        identity,
+        // La RLS cache les autres tenants au module : lu par le rôle de sauvegarde, comme listTenants.
+        tenantOf: async (sub) => {
+          const { rows } = await backup.query<{ id: string }>(
+            'select tenant_id::text as id from identity.users where keycloak_sub = $1',
+            [sub],
+          );
+          return rows[0] === undefined ? null : parseTenantId(rows[0].id);
+        },
+      },
+      username,
+    );
+    if (result.user !== null) {
       io.out(`${result.user.tenantId} ${result.user.userId}`);
+    } else if (result.failures.length === 0) {
+      io.err('aucun compte NewGate pour cette personne : rien à changer hors de Keycloak');
     }
     return result;
   } finally {
-    await Promise.all([tenancyDb.close(), identityDb.close()]);
+    await Promise.all([tenancyDb.close(), identityDb.close(), backup.end()]);
   }
 }
 
