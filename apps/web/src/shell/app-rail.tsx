@@ -33,7 +33,10 @@ export function AppRail() {
               className="flex h-14 flex-col items-center justify-center gap-0.5 rounded-md text-sm text-muted hover:bg-bg aria-[current]:bg-tint aria-[current]:font-semibold aria-[current]:text-accent"
             >
               <Icon name={icon} size={22} />
-              <span className="max-w-full truncate">{t(`launcher.${id}`)}</span>
+              {/* Quatre noms côte à côte : en très grand texte, ils cessent de grandir avant d'être coupés. */}
+              <span className="max-w-full truncate max-sm:text-[min(var(--text-sm),4.5vw)]">
+                {t(`launcher.${id}`)}
+              </span>
             </Link>
           </li>
         ))}

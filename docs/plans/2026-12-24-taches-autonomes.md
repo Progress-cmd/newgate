@@ -45,7 +45,7 @@ Une PR par appli, pour ne demander qu'un regard à chaque fois.
 - [x] 3.2 Fichiers : visionneuse qui revient à la page 1 après « Réessayer » ; statut d'analyse dans un onglet masqué ; second Échap (aucun écran ne change, donc pas de capture)
 - [x] 3.3 Office : bandeau à 320 px ; « Versions » n'est plus jamais grisé (la liste n'a besoin que de l'identifiant) ; un seul menu « Nouveau » (déjà fait par la refonte de Fichiers)
 - [x] 3.4 Contacts : échec de suppression affiché même après avoir quitté l'appli ; vaut aussi pour Fichiers, Mail et Agenda, qui partagent ce mécanisme
-- [ ] 3.5 Accessibilité : passage clavier et lecteur d'écran des quatre applis, défauts corrigés : **captures** si l'écran change
+- [x] 3.5 Accessibilité : clavier, noms lus et repères relevés sur les quatre applis, rien à corriger. Texte à 200 % sur téléphone : titres qui sortaient de l'écran et noms d'applis coupés, corrigés, et un parcours les garde (`large-text.e2e.ts`). Reste : un essai avec un vrai lecteur d'écran
 - [x] 3.6 Fichiers : compresser, protéger et extraire des ZIP sur place ([plan](2026-12-24-zip-sur-place.md), D-113 et D-114 acceptées) (demande de Francis, 2026-12-24) : **décision**, puis **captures**
 
 ## 4. Préparer les prochaines décisions
