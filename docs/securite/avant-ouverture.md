@@ -33,7 +33,7 @@ A et B sont indépendantes : on peut faire l'une sans l'autre. Le partage de fic
 | A6 | **PDF piégé** (C4 antivirus) | Il peut encore geler l'appli sur Firefox et sur mobile | Mesurer d'abord un domaine de contenu sur un autre site ; sinon décoder hors du fil principal | [antivirus-visionneuse.md](antivirus-visionneuse.md) |
 | A7 | **Antivirus sur le mail** | Seules les extensions dangereuses sont refusées | Réutiliser `clamd`, déjà en service pour les fichiers | [mail.md](mail.md) |
 | A8 | **Bornes par personne** (C3 antivirus pour R6, D5, G4) | Une personne peut remplir le disque : 48 h de contenus effacés hors quota (l'extraction d'un petit ZIP très compressible l'accélère, D-113), dossiers vides sans limite, mail sans quota | `uploadGbPerDay`, `maxNodes`, quota de mail, limite par personne sur le DAV | [drive.md](drive.md) |
-| A9 | **Bannissement de Stalwart** (G2) | Aucun réglage dans `plan.ndjson.tmpl` : risque de bannir Traefik ou `core`, donc tout le monde | Régler, puis prouver (T9) | [agenda-contacts.md](agenda-contacts.md) |
+| A9 | **Bannissement de Stalwart** (G2) | Sans réglage, un bannissement ne finissait jamais | **Fait** (D-118, T9) | [agenda-contacts.md](agenda-contacts.md) |
 | A10 | **Clé ES256 et journaux** (G5, G10) | Pas de procédure de rotation ; durée de conservation des noms et des IP non fixée | Une procédure essayée, une durée, une page d'information | [agenda-contacts.md](agenda-contacts.md) |
 
 ## Liste B : avant Internet

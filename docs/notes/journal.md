@@ -11,6 +11,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Limite de 25 Mio, et non 100 comme annoncé : au-delà, `core` manquerait de mémoire.
 - D-116 : Claude relit les captures et tranche les choix courants ; les sujets sensibles restent à Francis.
 - Agenda : « Télécharger (.ics) » et agendas masqués qui le restent (D-117). Dépendances mineures montées.
+- Stalwart : ses bannissements étaient sans fin faute de réglage ; ils ont maintenant une durée (D-118, à valider), prouvée par un essai (T9, point A9 de `docs/securite/avant-ouverture.md`).
 
 **Appris**
 - `clamd` déclare sain un document chiffré (`AlertEncryptedDoc no`, D-88) : seul le parcours complet, avec le vrai antivirus, l'a montré. La protection se lit dans `blobs.locked`.

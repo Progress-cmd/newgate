@@ -18,7 +18,7 @@
 
 - **Tests d'isolation.** Plusieurs chemins qui traversent les comptes n'ont pas de test : disponibilités avec un vrai événement de Bob, iTIP interne, `ACL`, `COPY`/`MOVE` et unicité des UID. Voir T1 à T6. Ces tests sont **bloquants pour la fusion de la PR B** : un défaut d'isolation n'est jamais acceptable.
 - **Réseaux de Stalwart en production.** Le plan se contredit (G1) : D-66 met Stalwart sur `edge`, alors que la tâche 13 l'interdit. Rien ne dit comment Traefik joindra Stalwart. À trancher avant la tâche 13.
-- **Bannissement d'IP de Stalwart.** D-63 l'exige (IP cliente lue derrière le proxy de confiance, `core` jamais banni), mais le plan NDJSON ne le configure pas et aucun test ne le prouve (G2, T9).
+- **Bannissement d'IP de Stalwart.** D-63 l'exige (IP cliente lue derrière le proxy de confiance, `core` jamais banni), mais le plan NDJSON ne le configurait pas et aucun test ne le prouvait. **Fermé par D-118** : réglage `Security` du plan, `packages/testing/src/stalwart-ban.int.test.ts` (G2, T9).
 
 ## Contexte et périmètre
 
@@ -183,7 +183,7 @@ JMAP sur `groupware`, jeton dérivé, routes `/internal/stalwart-oidc/*`.
 | I | Jeton dérivé ou en-tête `Authorization` dans les journaux de `core` | Le client JMAP ne journalise ni en-têtes ni corps | **Absent du plan : T14** (aucun `eyJ` dans les journaux capturés pendant `mail.int.test.ts`) |
 | I | Routes `/internal/stalwart-oidc/*` exposées par le proxy (clés publiques et noms d'hôtes internes) | Hors de `/api/v1` et de l'OpenAPI ; jamais routées par Caddy ni Traefik. Clés publiques seulement : impact faible | Tâche 5 : absentes de `/api/v1` et de l'OpenAPI. **Absent du plan : T16** (non routées sur l'hôte de l'appli) |
 | D | Stalwart lent ou arrêté : `core` bloqué | Délais de 5 s et 30 s ; erreur 503 propre ; moniteur `https://dav.<domaine>/.well-known/caldav` (tâche 13) | Tâche 5. Tâche 13 : `README.md.tmpl` |
-| D | **Stalwart bannit l'IP de `core`** après une rafale d'échecs (horloge, clé changée, bogue), et l'appli web perd agenda et contacts pour tous | `core` est sur la liste « jamais bannie » de Stalwart (D-63). Le réglage n'est pas dans `plan.ndjson.tmpl` et son nom est à vérifier | **Absent du plan : T9**. Point ouvert G2 |
+| D | **Stalwart bannit l'IP de `core`** après une rafale d'échecs (horloge, clé changée, bogue), et l'appli web perd agenda et contacts pour tous | `core` est sur la liste « jamais bannie » de Stalwart (`AllowedIp`, D-63) | T9 : 150 échecs depuis son réseau, toujours servi |
 | E | Rôle `user` trop large | Liste blanche explicite (`plan.ndjson.tmpl`) : pas de `jmapCalendarCreate`, `Update` ni `Destroy` (donc pas de `shareWith`), pas d'`AddressBook/set`, pas de `Principal/*`, pas de permission `sysApiKey*`. `maxApiKeys: 1` reste à ramener à 0 si Stalwart l'accepte (G11) | Tâche 4 : `stalwart.test.ts` (contenu du plan rendu). Contrat, fait 3. **Absent du plan : T18** (création d'une clé d'API refusée avec la portée `security`) |
 | E | Administrateur de récupération resté actif | `STALWART_RECOVERY_*` seulement dans le conteneur ponctuel qui applique le plan, à l'écoute sur `127.0.0.1` ; démarrage normal sans administrateur | **Absent du plan : T21** (le service `stalwart` rendu n'a aucune variable `STALWART_RECOVERY_*`) |
 | E | Jeton à trois portées (`security`, `calendars`, `contacts`) utilisé hors de la création d'un mot de passe | Fonction interne dédiée, non exportée ; 60 s ; jamais `full` (D-68) | **Absent du plan : T17**. Le test unitaire « une seule portée » de la tâche 5 doit être adapté à D-68 |
@@ -208,7 +208,7 @@ JMAP sur `groupware`, jeton dérivé, routes `/internal/stalwart-oidc/*`.
 | I | TLS faible, rétrogradation | TLS 1.3 et HSTS sur le routeur `newgate-dav` | Tâche 13 : `render.test.ts`. Recette manuelle : `openssl s_client -tls1_2` refusé |
 | I | Journal d'accès de Traefik : noms de compte et UID dans les chemins, IP | `observability.accessLogs=false` sur `newgate-dav`, comme sur `/api` | **Absent du plan : T21** |
 | D | Corps énormes, objets innombrables, disque plein (aucun quota disque hors Enterprise ; aucune limite NewGate sur le chemin DAV) | Quotas d'objets (50 agendas, 100 000 événements, 20 carnets, 50 000 contacts) ; taille des corps bornée par le proxy sur `dav` ; taille d'un `PUT` dans Stalwart (à vérifier) | **Absent du plan : T21** (limite de corps sur le routeur `dav`). Point ouvert G4 |
-| D | **Bannissement de l'IP du proxy** : un DAVx⁵ qui rejoue un mot de passe révoqué fait bannir l'IP de Traefik, donc tous les clients DAV | Stalwart lit l'IP cliente dans `X-Forwarded-For`, seulement depuis l'adresse du proxy (D-63) ; procédure de levée d'un bannissement dans `docs/ops/instance.md` | **Absent du plan : T9**. Point ouvert G2 |
+| D | **Bannissement de l'IP du proxy** : un DAVx⁵ qui rejoue un mot de passe révoqué fait bannir l'IP de Traefik, donc tous les clients DAV | Stalwart lit l'IP cliente dans `X-Forwarded-For`, seulement depuis l'adresse du proxy (D-63) ; le bannissement prend fin seul au bout d'une heure (D-118) | T9 : l'adresse fautive seule est refusée |
 | D | Entités XML (expansion exponentielle, entités externes) dans `PROPFIND` ou `REPORT` | Analyseur XML de Stalwart (à vérifier) | **Absent du plan : T25** |
 | E | Mot de passe d'application qui ouvre plus que le DAV agenda et carnets | Permissions `Replace` limitées au DAV ; JMAP et `/dav/file/` refusés | Contrat, fait 4. Tâche 6 : « le secret ne donne pas accès à JMAP » |
 | E | Points de terminaison OAuth de Stalwart joints avec un mot de passe d'application pour obtenir un jeton plus large | Non routés par le proxy. Comportement à vérifier en accès direct, qui ne doit pas exister (G1) | **Absent du plan : T18** |
@@ -325,11 +325,11 @@ Toute la suite d'isolation (tâche 5 et contrat de la tâche 3) est rejouée à 
 |---|---|---|
 | `core`, par IP | 1 200 par minute, IPv6 par /64, `X-Forwarded-For` seulement depuis `NEWGATE_TRUSTED_PROXIES` (D-51) | Phase 1.2 |
 | `core`, par utilisateur | 300 écritures par minute (`calendar` et `contacts`) ; 10 imports par heure ; 10 créations de mots de passe par heure | Tâche 6 : 11e création → 429. **T12** pour les écritures et les imports |
-| Stalwart, échecs d'authentification DAV | Bannissement par IP ; IP cliente lue derrière le proxy de confiance seulement ; adresses de `core` jamais bannies (D-63). **Absent de `plan.ndjson.tmpl`** ; noms des réglages en 1.2 à vérifier | **T9**, point ouvert G2 |
+| Stalwart, échecs d'authentification DAV | Bannissement par IP ; IP cliente lue derrière le proxy de confiance seulement ; adresses de `core` jamais bannies (D-63). 100 par heure, puis une heure de refus (D-118) | **T9** |
 | Chemin DAV | Aucune limite par utilisateur côté NewGate ; quotas d'objets de Stalwart ; taille des corps au proxy | Point ouvert G4, T21 |
 
 - **En dev**, `core`, Caddy et les tests arrivent tous de `127.0.0.1`. Un bannissement couperait tout : le plan de dev doit exempter `127.0.0.1` ou couper le bannissement, et le dire dans `docs/dev/environnement.md`.
-- **Bannissements persistants.** Stalwart les conserve. `docs/ops/instance.md` doit décrire leur levée par un conteneur ponctuel.
+- **Bannissements persistants.** Stalwart les conserve, même après un redémarrage, jusqu'à leur fin (D-118). Ceux d'avant D-118 n'en ont pas : `docs/ops/instance.md`.
 
 ## Cycle de vie des comptes
 
@@ -352,7 +352,7 @@ Toute la suite d'isolation (tâche 5 et contrat de la tâche 3) est rejouée à 
 2. **Test unitaire « une seule portée »** (tâche 5) : il contredit D-68. Il faut l'adapter, et prouver que la combinaison à trois portées n'est atteignable que par `createAppPassword` (T17).
 3. **Quota de 1 Gio par compte** : D-66 l'annonce encore, alors que D-68 l'a retiré. Le texte de D-66 est à corriger.
 4. **Test de contrat des disponibilités** : il passe à vide, car Bob n'a aucun événement (T1).
-5. **Bannissement et proxy de confiance** : exigés par D-63, absents du plan de configuration (G2).
+5. **Bannissement et proxy de confiance** : exigés par D-63 ; réglés par D-71 et D-118 (G2).
 6. **`mail.accounts`** : la clé primaire `user_id` ne commence pas par `tenant_id`, contrairement à la règle de catalogue de `drive.md`. Le risque est faible, car `user_id` est unique sur toute l'instance et jamais choisi par le client, mais l'écart doit être documenté. Sinon, utiliser `(tenant_id, user_id)` (G13).
 
 ## Tests absents du plan
@@ -369,7 +369,7 @@ Gravité selon l'impact si la menace se réalise. « Bloquant » : à écrire av
 | T6 | Élevé, bloquant | `modules/mail/test/isolation.int.test.ts` | `REPORT` `principal-property-search` (sur le nom d'affichage et l'adresse) et `principal-match` d'Alice ne renvoient ni le compte ni le `userId` de Bob |
 | T7 | Élevé, bloquant | `tools/compat/dav/sync.int.test.ts` | Basic avec le mot de passe Keycloak d'Alice → 401 ; secret de Bob avec l'identifiant d'Alice → 401 ; jeton d'accès Keycloak en Bearer → 401 |
 | T8 | Élevé, bloquant | `tools/devstack/checks.test.ts` et recette manuelle Traefik (`curl --path-as-is`) | Sur `dav.<domaine>`, `/dav/cal/../../jmap/session`, `/dav/cal/%2e%2e/%2e%2e/jmap/session`, `/dav/cal/..%2f..%2fjmap/`, `//jmap/`, `/dav/file/`, `/admin` et `/api/` → 404 du proxy |
-| T9 | Élevé | `tools/compat/dav/ban.int.test.ts` | N échecs DAV derrière le proxy avec l'IP cliente A → A refusée, l'IP B servie, et JMAP de `core` toujours servi ; un `X-Forwarded-For` envoyé sans passer par le proxy est ignoré |
+| T9 | Élevé | `packages/testing/src/stalwart-ban.int.test.ts` | N échecs DAV derrière le proxy avec l'IP cliente A → A refusée, l'IP B servie, et `core` toujours servi ; A revient une fois le temps passé. (Joindre Stalwart sans passer par le proxy : fermé par D-71, `pnpm ops:rehearse`) |
 | T10 | Élevé | `modules/calendar/test/calendar.int.test.ts`, `modules/contacts/test/contacts.int.test.ts`, `modules/mail/test/app-passwords.int.test.ts` | Chaque route → 401 sans jeton, et 403 `account-disabled` pour un compte `identity` désactivé |
 | T11 | Moyen | `modules/mail/test/app-passwords.int.test.ts` | Jeton sans `auth_time` → `401 /problems/reauthentication-required` |
 | T12 | Moyen | `modules/calendar/test/calendar.int.test.ts`, `modules/calendar/test/import.int.test.ts`, `modules/contacts/test/import.int.test.ts` | 301e écriture dans la minute → 429 `rate-limited` avec `Retry-After` ; 11e import dans l'heure → 429 |
@@ -451,7 +451,7 @@ Tout ce qui suit passe par `stalwart.yml` (contrat et isolation) avant la public
 - **Journaux** : rien de nouveau au niveau `info` (contenu, en-têtes `Authorization`, secrets).
 - **Import** : fidélité de `parse`, comportement des UID en double, immuabilité de `method`, `maxObjectsInSet`, `maxSizeRequest`.
 - **Ressources** : bornes de l'expansion des récurrences (T13) ; mémoire au repos ; tâches planifiées par défaut.
-- **Bannissement et proxy de confiance** : noms des réglages et comportement (T9).
+- **Bannissement et proxy de confiance** : vérifiés (T9, fait 59).
 - **Données** : format de stockage. Une compilation sans `enterprise` a un format propre (D-59). Faire une sauvegarde et une répétition de restauration avant chaque montée.
 - **Avis de sécurité amont** et vulnérabilités des crates (SBOM de l'image).
 
@@ -460,7 +460,7 @@ Tout ce qui suit passe par `stalwart.yml` (contrat et isolation) avant la public
 | # | Point | Gravité | Traitement prévu |
 |---|---|---|---|
 | G1 | ~~Réseaux de Stalwart en production contradictoires~~ | Levé (D-71) | Réseau dédié interne `newgate-proxy` ; contrôle par `deploy.sh` ; voisin et sortie Internet vérifiés par la répétition |
-| G2 | Bannissement d'IP et proxy de confiance absents de `plan.ndjson.tmpl` ; risque de bannir Traefik ou `core` ; en dev, tout vient de `127.0.0.1` | Élevé | Tâche 4 (dev) et tâche 13 ; T9 ; levée d'un bannissement dans `docs/ops/instance.md` |
+| G2 | Bannissement d'IP et proxy de confiance absents de `plan.ndjson.tmpl` ; risque de bannir Traefik ou `core` ; en dev, tout vient de `127.0.0.1` | Élevé | **Fermé** : D-71 (proxy), D-118 (bannissement), T9 |
 | G3 | Cycle de vie : compte Stalwart non suspendu ni effacé ; un changement de mot de passe Keycloak ne révoque pas les mots de passe d'application | Élevé (borné à l'instance personnelle) | Préalable à tout tiers |
 | G4 | Pas de quota disque par compte ; aucune limite par utilisateur sur le DAV ; pas de limite par utilisateur sur `occurrences` ; `CONNECTION LIMIT` du rôle `stalwart` | Moyen | Limite de corps sur `dav` en tâche 13 ; le reste avant tout tiers (droit d'usage en 2.2) |
 | G5 | Rotation de la clé ES256 : aucune procédure ; cache du JWKS par Stalwart à vérifier | Moyen | Runbook avant tout tiers, avec un test : ancien `kid` retiré → refusé |
