@@ -316,7 +316,7 @@ Toute la suite d'isolation (tâche 5 et contrat de la tâche 3) est rejouée à 
 
   Le presse-papiers et l'affichage à l'écran restent un risque résiduel (R8).
 - **Révocation** : 401 à la requête suivante (fait 4, tâches 6 et 12). Révoquer n'exige pas d'authentification récente : cela réduit les droits.
-- **Changement du mot de passe Keycloak** (après compromission) : il ne révoque pas les mots de passe d'application. La page « Synchronisation » doit le dire. Une action « tout révoquer » est à prévoir avec G3.
+- **Changement du mot de passe Keycloak** (après compromission) : il ne révoque pas les mots de passe d'application. La page « Synchronisation » le dit et propose « Tout révoquer » (D-119).
 - **Restauration** : elle ressuscite les mots de passe révoqués après la sauvegarde (G6, T24).
 
 ## Limitation de débit et bannissement
@@ -335,10 +335,12 @@ Toute la suite d'isolation (tâche 5 et contrat de la tâche 3) est rejouée à 
 
 - **Ce qui marche déjà.** Un utilisateur désactivé dans `identity` perd l'accès web (T10). Un utilisateur désactivé dans Keycloak perd l'accès web à l'expiration de son jeton d'accès.
 - **`account.sh disable` coupe tout** (D-119) : Keycloak, `identity`, puis le compte Stalwart et ses mots de passe d'application. Essayé avec les vrais services dans la répétition de restauration (`rehearseAccountCut`).
-- **Ce qui ne marche pas encore.** Désactivé **seulement dans Keycloak**, il garde ses mots de passe d'application, qui ouvrent toujours le DAV : rattrapage à faire (PR B de D-119). Un utilisateur supprimé laisse aussi toutes ses données dans Stalwart (effacement RGPD non assuré).
+- **Désactivé ou supprimé seulement dans Keycloak** : coupé de même par `account.sh sync`, toutes les 15 minutes. D'ici là, ses mots de passe d'application ouvrent encore.
+- **Mot de passe Keycloak changé** : les mots de passe d'application restent valables. La page « Synchronisation » le dit et propose « Tout révoquer ».
+- **Ce qui ne marche pas encore.** Un utilisateur supprimé laisse aussi toutes ses données dans Stalwart (effacement RGPD non assuré).
 - **Pourquoi c'est accepté.** Sur l'instance personnelle, Francis est le seul utilisateur (R5).
 - **Préalable à tout utilisateur tiers.** Il faut :
-  - suspendre le compte Stalwart et révoquer ses mots de passe d'application quand l'utilisateur est désactivé (fait par la commande, à faire pour Keycloak seul) ;
+  - suspendre le compte Stalwart et révoquer ses mots de passe d'application quand l'utilisateur est désactivé (fait, D-119) ;
   - effacer le compte quand l'utilisateur est supprimé ;
   - prouver les deux par un test : utilisateur désactivé → DAV 401 dans le délai annoncé ; utilisateur supprimé → compte Stalwart absent.
 
@@ -462,7 +464,7 @@ Tout ce qui suit passe par `stalwart.yml` (contrat et isolation) avant la public
 |---|---|---|---|
 | G1 | ~~Réseaux de Stalwart en production contradictoires~~ | Levé (D-71) | Réseau dédié interne `newgate-proxy` ; contrôle par `deploy.sh` ; voisin et sortie Internet vérifiés par la répétition |
 | G2 | Bannissement d'IP et proxy de confiance absents de `plan.ndjson.tmpl` ; risque de bannir Traefik ou `core` ; en dev, tout vient de `127.0.0.1` | Élevé | **Fermé** : D-71 (proxy), D-118 (bannissement), T9 |
-| G3 | Cycle de vie : compte Stalwart non suspendu ni effacé ; un changement de mot de passe Keycloak ne révoque pas les mots de passe d'application | Élevé (borné à l'instance personnelle) | Préalable à tout tiers |
+| G3 | Cycle de vie : compte Stalwart non effacé (suspension et « Tout révoquer » : faits, D-119) | Élevé (borné à l'instance personnelle) | Préalable à tout tiers |
 | G4 | Pas de quota disque par compte ; aucune limite par utilisateur sur le DAV ; pas de limite par utilisateur sur `occurrences` ; `CONNECTION LIMIT` du rôle `stalwart` | Moyen | Limite de corps sur `dav` en tâche 13 ; le reste avant tout tiers (droit d'usage en 2.2) |
 | G5 | Rotation de la clé ES256 : aucune procédure ; cache du JWKS par Stalwart à vérifier | Moyen | Runbook avant tout tiers, avec un test : ancien `kid` retiré → refusé |
 | G6 | La restauration rouvre les mots de passe révoqués après la sauvegarde | Moyen | Tâche 13 : étape de `docs/ops/restauration.md` ; T24 |

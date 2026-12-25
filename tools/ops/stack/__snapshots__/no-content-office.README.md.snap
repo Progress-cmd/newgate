@@ -154,7 +154,7 @@ sudo journalctl -k --since -7d | grep "oom-kill.*$(sudo docker inspect --format 
 
 ## Couper un compte
 
-`sudo ./account.sh disable <nom de connexion>` : connexion, fichiers, mail, agenda, contacts et appareils, sans rien effacer. `enable` le rétablit. En cas d'erreur, relancer. Désactiver dans Keycloak seul ne coupe pas les appareils.
+`sudo ./account.sh disable <nom de connexion>` : connexion, fichiers, mail, agenda, contacts et appareils, sans rien effacer. `enable` le rétablit. En cas d'erreur, relancer. Un compte désactivé dans Keycloak seul est coupé partout en 15 minutes au plus (`newgate-account-sync.timer`), mais seul `enable` le rétablit.
 
 ## Mise à jour
 

@@ -173,7 +173,7 @@ function SyncContent({ user }: { user: AuthUser }) {
   );
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const [revoking, setRevoking] = useState<AppPassword | null>(null);
+  const [revoking, setRevoking] = useState<AppPassword | 'all' | null>(null);
   // Création interrompue par une connexion trop ancienne : ce qu'il faut reprendre.
   const [reauth, setReauth] = useState<PendingAppPassword | null>(null);
   const revoked = useRef(false);
@@ -222,13 +222,22 @@ function SyncContent({ user }: { user: AuthUser }) {
     await auth.reauthenticate();
   };
 
-  const revoke = async (password: AppPassword) => {
+  const revoke = async (password: AppPassword | 'all') => {
     try {
-      await api.revokeAppPassword(password.id);
+      if (password === 'all') {
+        await api.revokeAllAppPasswords();
+        setCreated(null);
+      } else {
+        await api.revokeAppPassword(password.id);
+      }
       // La ligne disparaît : le focus revient sur le champ du nom de l'appareil.
       revoked.current = true;
       setRevoking(null);
-      announce(t('sync.passwords.revoked', { label: password.label }));
+      announce(
+        password === 'all'
+          ? t('sync.passwords.allRevoked')
+          : t('sync.passwords.revoked', { label: password.label }),
+      );
       await queryClient.invalidateQueries({ queryKey: syncKeys.passwords });
     } catch (caught) {
       setRevoking(null);
@@ -424,6 +433,20 @@ function SyncContent({ user }: { user: AuthUser }) {
               ))}
             </ul>
           )}
+          {passwords.data !== undefined && passwords.data.length > 0 && (
+            <div className="flex flex-col items-start gap-2">
+              <p className="text-sm text-muted">{t('sync.passwords.keep')}</p>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  revoked.current = false;
+                  setRevoking('all');
+                }}
+              >
+                {t('sync.passwords.revokeAll')}
+              </Button>
+            </div>
+          )}
         </section>
 
         <section className="flex flex-col gap-4">
@@ -443,14 +466,22 @@ function SyncContent({ user }: { user: AuthUser }) {
       {revoking !== null && (
         <Dialog
           open
-          title={t('sync.passwords.confirmTitle', { label: revoking.label })}
+          title={
+            revoking === 'all'
+              ? t('sync.passwords.confirmAllTitle')
+              : t('sync.passwords.confirmTitle', { label: revoking.label })
+          }
           returnFocusTo={() => (revoked.current ? input.current : null)}
           onClose={() => {
             setRevoking(null);
           }}
         >
           <div className="flex flex-col gap-4">
-            <p>{t('sync.passwords.confirmText')}</p>
+            <p>
+              {revoking === 'all'
+                ? t('sync.passwords.confirmAllText')
+                : t('sync.passwords.confirmText')}
+            </p>
             <div className="flex flex-wrap justify-end gap-2">
               <Button
                 variant="secondary"
@@ -461,7 +492,7 @@ function SyncContent({ user }: { user: AuthUser }) {
                 {t('sync.passwords.cancel')}
               </Button>
               <Button variant="danger" onClick={() => void revoke(revoking)}>
-                {t('sync.passwords.revoke')}
+                {revoking === 'all' ? t('sync.passwords.revokeAll') : t('sync.passwords.revoke')}
               </Button>
             </div>
           </div>

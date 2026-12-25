@@ -780,6 +780,7 @@ export interface ApiClient {
   /** Secret rendu une seule fois ; 401 `reauthentication-required` sans connexion récente. */
   createAppPassword: (label: string, profile: AppPasswordProfile) => Promise<CreatedAppPassword>;
   revokeAppPassword: (id: string) => Promise<void>;
+  revokeAllAppPasswords: () => Promise<void>;
   getDavSettings: () => Promise<DavSettings>;
   /** Réglages IMAP et SMTP, ou null pour un utilisateur sans adresse mail. */
   getMailSettings: () => Promise<MailSettings | null>;
@@ -1164,6 +1165,7 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       ),
     revokeAppPassword: (passwordId) =>
       call({ method: 'DELETE', path: `/app-passwords/${id(passwordId)}` }, z.undefined()),
+    revokeAllAppPasswords: () => call({ method: 'DELETE', path: '/app-passwords' }, z.undefined()),
     getDavSettings: () => get('/app-passwords/dav-settings', davSettingsSchema),
     getMailSettings: async () =>
       (

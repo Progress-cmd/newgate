@@ -368,7 +368,9 @@ sudo ./account.sh enable <nom>
 - **Keycloak en panne** : la commande ne peut pas reconnaître la personne et ne coupe rien. Couper au moins ses appareils avec `mail-suspend` (section suivante), puis relancer quand Keycloak répond.
 - **Rétablir** : la personne recrée ses mots de passe d'application et réactive sa réponse d'absence ; ses redirections reviennent. Si un déploiement a eu lieu pendant la coupure, relancer `sudo ./deploy.sh`, sinon l'envoi reste refusé. Une suspension posée par `mail-suspend` est levée aussi.
 - Un compte coupé ne compte plus parmi les membres : si l'organisation s'est remplie entre-temps, il reste coupé et la commande le dit.
-- Désactiver un compte **seulement dans Keycloak** ne suffit pas : ses appareils gardent mail, agenda et contacts.
+- **Désactivé ou supprimé seulement dans Keycloak** : le rattrapage (`newgate-account-sync.timer`, posé par `deploy.sh`) le coupe partout en 15 minutes au plus. L'inverse n'est pas vrai : réactivé dans Keycloak, il reste coupé dans NewGate jusqu'à `account.sh enable`.
+- Le rattrapage finit aussi une coupure restée en route (Stalwart arrêté). S'il échoue, `systemctl --failed` le montre et `journalctl -u newgate-account-sync` dit pourquoi ; il recommence au passage suivant. Il ne coupe personne quand Keycloak ne répond pas ou ne connaît aucun des comptes.
+- `account.sh` attend la fin d'un déploiement, 5 minutes au plus ; `deploy.sh` attend de même la fin d'une coupure.
 
 ## Envoi de mail : plafonds et suspension (D-78)
 

@@ -2116,6 +2116,26 @@ async function rehearse(ctx: Context): Promise<void> {
   await rehearseAccountCut(ctx, appPassword);
 }
 
+/** Comme dans la console de Keycloak, avec le compte de service des commandes d'administration. */
+function setEnabledInKeycloak(ctx: Context, username: string, enabled: boolean): void {
+  run(
+    'docker',
+    [
+      ...['compose', 'run', '--rm', '--no-deps', '-T', '-l', 'traefik.enable=false'],
+      ...['--entrypoint', 'bash', 'keycloak', '-s'],
+    ],
+    {
+      cwd: ctx.stack,
+      input: `set -eu
+KC=/opt/keycloak/bin/kcadm.sh
+$KC config credentials --server http://newgate-keycloak:8080 --realm newgate --client newgate-admin --secret "$NEWGATE_ADMIN_CLIENT_SECRET"
+MEMBER=$($KC get users -r newgate -q username=${username} -q exact=true --fields id --format csv --noquotes)
+$KC update "users/$MEMBER" -r newgate -s enabled=${String(enabled)}
+`,
+    },
+  );
+}
+
 /** Coupure et rétablissement d'un compte (D-119), avec les vrais Keycloak et Stalwart. */
 async function rehearseAccountCut(ctx: Context, device: AppPassword): Promise<void> {
   step('couper et rétablir un compte : account.sh (D-119)');
@@ -2154,6 +2174,23 @@ async function rehearseAccountCut(ctx: Context, device: AppPassword): Promise<vo
   account('enable', 'bob');
   expectStatus('API après le retour', await me(await getToken('bob', ctx.userPassword)), 200);
 
+  // Bob encore, désactivé dans Keycloak seul : le rattrapage le coupe dans NewGate, et ne le rétablit pas.
+  setEnabledInKeycloak(ctx, 'bob', false);
+  const again = async () => me(await getToken('bob', ctx.userPassword));
+  run('sh', [join(ctx.stack, 'account.sh'), 'sync']);
+  const left = newgateSql(
+    `select u.status || ' ' || m.status || ' ' || m.cut_pending from identity.users u
+     join mail.accounts m using (tenant_id, user_id) where u.email like 'bob@%'`,
+  ).trim();
+  if (left !== 'disabled disabled false') {
+    throw new RehearsalError(`rattrapage de bob : ${left}`);
+  }
+  setEnabledInKeycloak(ctx, 'bob', true);
+  run('sh', [join(ctx.stack, 'account.sh'), 'sync']);
+  expectStatus('API, rétabli dans Keycloak seul', await again(), 403);
+  account('enable', 'bob');
+  expectStatus('API après le second retour', await again(), 200);
+
   // Carol, par son téléphone : son mot de passe d'application est détruit, et le reste au retour.
   expectStatus('DAV avant la coupure', await davStatus(device), 207);
   account('disable', DAV_USER);
@@ -2161,7 +2198,7 @@ async function rehearseAccountCut(ctx: Context, device: AppPassword): Promise<vo
   account('enable', DAV_USER);
   expectStatus('DAV après le retour, ancien mot de passe', await davStatus(device), 401);
   ctx.summary.push(
-    '- compte coupé par account.sh : API refusée avec un jeton encore valide, connexion refusée, appareil refusé ; rétabli ensuite',
+    '- compte coupé par account.sh : API refusée avec un jeton encore valide, connexion refusée, appareil refusé ; rétabli ensuite ; désactivé dans Keycloak seul, coupé par le rattrapage',
   );
 }
 

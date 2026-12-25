@@ -40,6 +40,10 @@ function fakeSync(options: { reauthenticate?: boolean; mail?: boolean } = {}) {
         server: 'https://dav.newgate.localhost',
       });
     }),
+    revokeAllAppPasswords: vi.fn(() => {
+      passwords.splice(0);
+      return Promise.resolve();
+    }),
     revokeAppPassword: vi.fn((id: string) => {
       passwords.splice(
         passwords.findIndex((p) => p.id === id),
@@ -202,6 +206,44 @@ describe('sync page', () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getByLabelText("Nom de l'appareil"));
     });
+  });
+
+  it('says a new account password keeps the devices, and revokes them all after a confirmation', async () => {
+    const user = userEvent.setup();
+    const api = fakeSync();
+    renderApp({ path: '/sync', api });
+    expect(await screen.findByText(/Changer le mot de passe de votre compte/)).toBeTruthy();
+    // Un secret encore affiché ne vaudra plus rien : il disparaît aussi.
+    await user.type(screen.getByLabelText("Nom de l'appareil"), 'Téléphone');
+    await user.click(screen.getByRole('button', { name: 'Créer un mot de passe' }));
+    await waitFor(() => {
+      expect(secretShown()).toBe(true);
+    });
+    await user.click(screen.getByRole('button', { name: 'Tout révoquer' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Déconnecter tous vos appareils ?' });
+    expect(await axeViolations()).toEqual([]);
+    expect(api.revokeAllAppPasswords).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Tout révoquer' }));
+    expect(await screen.findByText("Aucun mot de passe d'application.")).toBeTruthy();
+    expect(api.revokeAllAppPasswords).toHaveBeenCalledTimes(1);
+    expect(secretShown()).toBe(false);
+    // Plus rien à révoquer : ni avertissement, ni bouton.
+    expect(screen.queryByRole('button', { name: 'Tout révoquer' })).toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByLabelText("Nom de l'appareil"));
+    });
+  });
+
+  it('keeps the list and says so when revoking them all fails', async () => {
+    const user = userEvent.setup();
+    const api = fakeSync();
+    api.revokeAllAppPasswords = vi.fn(() => Promise.reject(new ApiError(503, '/problems/x')));
+    renderApp({ path: '/sync', api });
+    await user.click(await screen.findByRole('button', { name: 'Tout révoquer' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Déconnecter tous vos appareils ?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Tout révoquer' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByText('Ancien téléphone')).toBeTruthy();
   });
 
   it('is in the account menu', async () => {
