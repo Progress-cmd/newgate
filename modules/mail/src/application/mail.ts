@@ -59,8 +59,13 @@ export interface MailAccount {
   accountId: string;
 }
 
-/** Durée pendant laquelle une place mesurée est gardée. */
+/** Durée pendant laquelle une place mesurée est gardée ; moins près du plein, où l'on fait de la place. */
 const SPACE_TTL_MS = 5 * 60_000;
+const NEARLY_FULL_TTL_MS = 15_000;
+export interface MailSpace {
+  usedBytes: number;
+  limitBytes: number;
+}
 
 export interface MailApi {
   /** Compte Stalwart de l'utilisateur, créé au premier appel avec son agenda et son carnet. */
@@ -142,8 +147,11 @@ export interface MailApi {
    * AddressRedirectedError si elle est redirigée.
    */
   retireAddress(ctx: MailContext, id: string): Promise<void>;
-  /** Octets pris par les messages, agendas et contacts de l'utilisateur, à cinq minutes près (D-119). */
-  getSpace(ctx: MailContext): Promise<{ usedBytes: number }>;
+  /**
+   * Octets pris par les messages, agendas et contacts de l'utilisateur, à cinq minutes près (D-119), et
+   * sa limite, posée dans Stalwart au passage (D-120).
+   */
+  getSpace(ctx: MailContext): Promise<MailSpace>;
   /** Mots de passe d'application de l'utilisateur, sans leur secret. */
   listAppPasswords(ctx: MailContext): Promise<AppPassword[]>;
   /**
@@ -342,6 +350,8 @@ export function createMailModule(deps: {
   mailDomains?: readonly string[];
   /** Tenants dont les membres peuvent créer des adresses (`mail.openTo`, D-105) ; aucun par défaut. */
   addressesOpenTo?: readonly string[];
+  /** Place d'une boîte, tirée des droits d'usage du tenant (D-120). */
+  mailboxBytes: (tenantId: TenantId) => Promise<number>;
   /** Adresses attribuées par `instance.yaml` : jamais créées ni retirées dans l'appli. */
   managedAddresses?: readonly string[];
   /** Requêtes simultanées par compte : `maxConcurrentRequests` de Stalwart (4 en 1.2.4). */
@@ -395,11 +405,15 @@ export function createMailModule(deps: {
    * Un seul approvisionnement à la fois par compte dans ce processus, et trois essais : Stalwart
    * fait échouer une partie des premières requêtes simultanées d'un compte neuf (fait 12).
    */
-  function provision(accountName: string): Promise<string> {
+  function provision(ctx: MailContext): Promise<string> {
+    const accountName = nameOf(ctx.userId);
     return perAccount.once(accountName, async () => {
       for (let attempt = 1; ; attempt++) {
         try {
-          return await perAccount.run(accountName, () => provisionOnce(accountName));
+          const accountId = await perAccount.run(accountName, () => provisionOnce(accountName));
+          // Sans sa limite (D-120), un compte ne s'ouvre pas : l'appel suivant recommence.
+          await measure(ctx);
+          return accountId;
         } catch (error) {
           if (!(error instanceof StalwartUnavailableError) || attempt >= 3) throw error;
           await new Promise((resolve) => setTimeout(resolve, retryMs * attempt));
@@ -422,7 +436,7 @@ export function createMailModule(deps: {
     if (row.status !== 'active') throw new AccountDisabledError();
     if (row.stalwartAccountId !== null) return { accountName, accountId: row.stalwartAccountId };
 
-    const accountId = await provision(accountName);
+    const accountId = await provision(ctx);
     await db.withTenant(ctx.tenantId, async (tx) => {
       if (await accounts.setStalwartAccountId(tx, ctx.userId, accountId)) {
         await publishEvent(tx, MAIL_MODULE, {
@@ -471,15 +485,23 @@ export function createMailModule(deps: {
   // La mesure passe par le compte de service commun : une personne à la fois, et gardée un moment, pour
   // laisser ses places aux adresses et aux codes de redirection.
   const measures = createPerAccount(1);
-  const spaces = new Map<string, { usedBytes: number; until: number }>();
-  const spaceOf = (userId: string) =>
-    measures.once(userId, async () => {
-      const kept = spaces.get(userId);
-      if (kept !== undefined && kept.until > Date.now()) return kept.usedBytes;
-      const usedBytes = await measures.run('space', () => directory.space(userId));
+  const spaces = new Map<string, MailSpace & { until: number }>();
+  /** Mesure la place, et pose la limite si elle a changé. */
+  async function measure({ tenantId, userId }: MailContext): Promise<MailSpace> {
+    const limitBytes = await deps.mailboxBytes(tenantId);
+    const usedBytes = await measures.run('space', () => directory.space(userId, limitBytes));
+    return { usedBytes, limitBytes };
+  }
+  const spaceOf = (ctx: MailContext): Promise<MailSpace> =>
+    measures.once(ctx.userId, async () => {
+      const kept = spaces.get(ctx.userId);
+      if (kept !== undefined && kept.until > Date.now()) return kept;
+      const { usedBytes, limitBytes } = await measure(ctx);
       for (const [key, { until }] of spaces) if (until <= Date.now()) spaces.delete(key);
-      spaces.set(userId, { usedBytes, until: Date.now() + SPACE_TTL_MS });
-      return usedBytes;
+      const ttl = usedBytes >= 0.9 * limitBytes ? NEARLY_FULL_TTL_MS : SPACE_TTL_MS;
+      const space = { usedBytes, limitBytes, until: Date.now() + ttl };
+      spaces.set(ctx.userId, space);
+      return space;
     });
   const addresses = createAddresses({
     db,
@@ -559,7 +581,10 @@ export function createMailModule(deps: {
       await addresses.retire(ctx, id, (address) => redirects.beforeRetire(ctx, address));
     },
 
-    getSpace: async (raw) => ({ usedBytes: await spaceOf((await owner(raw)).userId) }),
+    async getSpace(raw) {
+      const { usedBytes, limitBytes } = await spaceOf(await owner(raw));
+      return { usedBytes, limitBytes };
+    },
 
     async getAbsence(raw) {
       const account = await ensureAccount(raw);

@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { CAPABILITIES } from '../domain/calls.ts';
-import { StalwartUnavailableError } from '../domain/errors.ts';
+import { refusedWrite, StalwartUnavailableError } from '../domain/errors.ts';
 import { retryConflict, throwIfConflict } from './conflict.ts';
 import type { JmapClient } from './jmap-client.ts';
 import type { TokenIssuer } from './token-issuer.ts';
@@ -158,6 +158,9 @@ export async function fileNotice(
     ],
   ]);
   const set = answer.methodResponses[0] as
-    [string, { created?: { m?: unknown } | null }] | undefined;
-  if (set?.[1].created?.m === undefined) throw new StalwartUnavailableError('avis non écrit');
+    | [string, { created?: { m?: unknown } | null; notCreated?: { m?: { type?: string } } | null }]
+    | undefined;
+  if (set?.[1].created?.m === undefined) {
+    throw refusedWrite(set?.[1].notCreated?.m?.type, 'avis non écrit');
+  }
 }

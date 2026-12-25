@@ -57,6 +57,24 @@ export class NotFoundError extends Error {
   }
 }
 
+/**
+ * La boîte (messages, agendas et contacts) a atteint sa limite, ou son nombre maximal d'objets : rien de
+ * nouveau n'y entre (D-120).
+ */
+export class MailboxFullError extends Error {
+  constructor() {
+    super('Boîte pleine');
+    this.name = 'MailboxFullError';
+  }
+}
+
+/** Écriture refusée par Stalwart : `overQuota` se dit à l'utilisateur, le reste est une panne. */
+export const refusedWrite = (
+  type: unknown,
+  reason: string,
+): MailboxFullError | StalwartUnavailableError =>
+  type === 'overQuota' ? new MailboxFullError() : new StalwartUnavailableError(reason);
+
 /** Nombre maximal de mots de passe d'application atteint (`maxAppPasswords`, D-62). */
 export class AppPasswordLimitError extends Error {
   constructor() {

@@ -20,6 +20,7 @@ export const entitlementsSchema = z.object({
   mailMaxMessageMb: count.max(MAIL_MAX_MESSAGE_MB),
   mailMaxAddresses: count,
   mailImportMb: count,
+  mailboxGb: count,
   customDomain: z.boolean(),
   ssoSaml: z.boolean(),
   meetMaxParticipants: count,
@@ -43,3 +44,7 @@ export function resolveEntitlements(input: {
   if (input.kind === 'personal') resolved.maxMembers = Math.min(resolved.maxMembers, 1);
   return resolved;
 }
+
+/** Place d'une boîte en octets (D-120). */
+export const mailboxBytes = ({ mailboxGb }: Pick<Entitlements, 'mailboxGb'>): number =>
+  mailboxGb * 1_000_000_000;

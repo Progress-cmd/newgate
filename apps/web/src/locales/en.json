@@ -136,6 +136,7 @@
     "redirect-destination": "This address cannot receive the forwarding. Check it; it cannot be one of yours.",
     "import-open": "An import or a cancellation is already in progress. Wait for it to end, or resume it.",
     "import-closed": "This import is finished or cancelled. Start another with the same file: what is already here will not be duplicated.",
+    "mailbox-full": "Your mailbox is full (mail, calendar and contacts). Delete some messages and empty the Trash in Mail, then try again.",
     "import-quota-reached": "You have reached your plan's limit for imported messages. Messages already imported stay in place.",
     "invalid-batch": "The server could not read these messages. Nothing is lost: those already imported stay in place.",
     "signature-too-long": "This signature is too long: 10 lines and 5,000 characters at most.",
@@ -760,6 +761,7 @@
       "failed_other": "{{count}} refused",
       "failure": "An event refused: {{reason}}",
       "reasons": {
+        "overQuota": "mailbox full",
         "maxAttendees": "more than 20 participants",
         "other": "refused by the server"
       },
@@ -1003,6 +1005,7 @@
       "failed_other": "{{count}} refused",
       "failure": "One contact was refused: {{reason}}",
       "reasons": {
+        "overQuota": "mailbox full",
         "photoTooLarge": "photo over 1 MB",
         "other": "refused by the server"
       }
@@ -1033,7 +1036,14 @@
       "junk": "Junk",
       "trash": "Trash"
     },
-    "space": "{{used}} used by mail, calendar and contacts",
+    "space": {
+      "label": "Mail, calendar and contacts",
+      "value": "{{used}} of {{limit}}",
+      "low": "Almost full",
+      "nearly": "Your mailbox is almost full: {{used}} of {{limit}}. Delete some messages, then empty the Trash.",
+      "full": "Your mailbox is full. Messages sent to you wait for 3 days, then go back to their sender. Delete some messages, then empty the Trash: the ones still waiting will arrive.",
+      "trash": "Open the Trash"
+    },
     "new": "New message",
     "refresh": "Refresh",
     "offline": "You are offline: the messages shown may be out of date.",

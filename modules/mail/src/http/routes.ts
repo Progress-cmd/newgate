@@ -27,6 +27,7 @@ import {
   AbsenceOverError,
   AccountConflictError,
   AccountDisabledError,
+  MailboxFullError,
   AddressesClosedError,
   AddressLimitError,
   AddressUnavailableError,
@@ -70,6 +71,7 @@ function toProblem(error: unknown): unknown {
   const problem = (status: number, slug: string, title: string) =>
     new ProblemError({ status, slug, title });
   if (error instanceof NotFoundError) return problem(404, 'not-found', 'Ressource introuvable');
+  if (error instanceof MailboxFullError) return problem(507, 'mailbox-full', 'Boîte pleine');
   if (error instanceof AccountDisabledError || error instanceof AccountConflictError) {
     return problem(403, 'account-disabled', 'Agenda et contacts désactivés pour ce compte');
   }
@@ -440,8 +442,9 @@ export function registerMailRoutes(
       schema: {
         tags: ['mail-space'],
         operationId: 'getMailSpace',
-        summary: 'Place prise par les messages, agendas et contacts de l’utilisateur, en octets',
-        response: { 200: z.object({ usedBytes: z.number().int() }) },
+        summary:
+          'Place prise par les messages, agendas et contacts de l’utilisateur, et sa limite, en octets',
+        response: { 200: z.object({ usedBytes: z.number().int(), limitBytes: z.number().int() }) },
       },
     },
     async (request) => {

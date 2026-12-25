@@ -1,5 +1,6 @@
 // Adresses et place d'un compte dans Stalwart, par le compte de service de D-105. Ce compte pourrait
-// aussi changer un rôle (fait 41) : ce fichier est le seul à s'en servir, et n'écrit que `aliases`.
+// aussi changer un rôle (fait 41) : ce fichier est le seul à s'en servir, et n'écrit que `aliases` et
+// la limite de place (D-120).
 import { z } from 'zod';
 import { CAPABILITIES } from '../domain/calls.ts';
 import { AddressUnavailableError, StalwartUnavailableError } from '../domain/errors.ts';
@@ -18,8 +19,11 @@ export interface AddressDirectory {
     domains: readonly string[],
     next: (current: string[]) => string[],
   ): Promise<void>;
-  /** Octets pris par le compte : messages, agendas et contacts. */
-  space(userId: string): Promise<number>;
+  /**
+   * Octets pris par le compte : messages, agendas et contacts. Pose sa limite si elle n'y est pas déjà
+   * (D-120).
+   */
+  space(userId: string, limitBytes: number): Promise<number>;
   /** Place de chaque compte de personne, le plus gros d'abord ; `address` : la première, s'il en a une. */
   spaces(): Promise<MailboxSpace[]>;
 }
@@ -28,6 +32,8 @@ export interface MailboxSpace {
   userId: string;
   address: string | null;
   usedBytes: number;
+  /** null : aucune limite posée. */
+  limitBytes: number | null;
 }
 
 /** Comptes lus par requête ; Stalwart en admet 500. */
@@ -39,16 +45,22 @@ const alias = z.object({ name: z.string(), domainId: z.string() }).loose();
 const accountList = z.array(
   z.object({ id: z.string(), name: z.string(), aliases: z.record(z.string(), alias).nullish() }),
 );
+const quotas = z.object({ maxDiskQuota: z.number().nullish() }).nullish();
 const measured = z.array(
   z.object({
+    id: z.string(),
     name: z.string(),
     usedDiskQuota: z.number().int().nonnegative(),
+    quotas,
     aliases: z.record(z.string(), alias).nullish(),
   }),
 );
 /** Un compte de personne porte son identifiant ; ceux du serveur (service, sonde) commencent par des zéros. */
 const isPerson = (name: string) =>
   z.uuid().safeParse(name).success && !name.startsWith('00000000-');
+/** Ce compte est dans les `updated` de la réponse. */
+const updated = (result: Record<string, unknown> | undefined, id: string) =>
+  z.record(z.string(), z.unknown()).safeParse(result?.updated).data?.[id] !== undefined;
 const domainList = z.array(z.object({ id: z.string(), name: z.string() }));
 
 /** Cherche un objet par son nom, et n'en lit que ces champs : jamais le compte entier, ni droits, ni secrets. */
@@ -152,12 +164,7 @@ export function createAddressDirectory(deps: {
           's',
         ],
       ]);
-      if (
-        z.record(z.string(), z.unknown()).safeParse(result?.updated).data?.[account.id] !==
-        undefined
-      ) {
-        return;
-      }
+      if (updated(result, account.id)) return;
       const refused = z
         .record(z.string(), z.object({ type: z.string() }))
         .safeParse(result?.notUpdated).data?.[account.id]?.type;
@@ -165,11 +172,21 @@ export function createAddressDirectory(deps: {
       throw new StalwartUnavailableError('adresses non modifiées');
     },
 
-    async space(userId) {
+    async space(userId, limitBytes) {
       const call = await open();
-      const [, found] = await call(byName('Account', userId, 'a', ['name', 'usedDiskQuota']));
+      const [, found] = await call(
+        byName('Account', userId, 'a', ['name', 'usedDiskQuota', 'quotas']),
+      );
       const account = measured.safeParse(found?.list).data?.find(({ name }) => name === userId);
       if (account === undefined) throw new StalwartUnavailableError('place non mesurée');
+      // Zéro voudrait dire « sans limite » pour Stalwart.
+      const limit = Math.max(1, limitBytes);
+      if (account.quotas?.maxDiskQuota !== limit) {
+        const [result] = await call([
+          ['x:Account/set', { update: { [account.id]: { 'quotas/maxDiskQuota': limit } } }, 's'],
+        ]);
+        if (!updated(result, account.id)) throw new StalwartUnavailableError('limite non posée');
+      }
       return account.usedDiskQuota;
     },
 
@@ -186,7 +203,7 @@ export function createAddressDirectory(deps: {
             'x:Account/get',
             {
               '#ids': { resultOf: 'q', name: 'x:Account/query', path: '/ids' },
-              properties: ['name', 'usedDiskQuota', 'aliases'],
+              properties: ['name', 'usedDiskQuota', 'quotas', 'aliases'],
             },
             'g',
           ],
@@ -198,12 +215,18 @@ export function createAddressDirectory(deps: {
         }
         if (ids.data.length === 0) break;
         position += ids.data.length;
-        for (const { name, usedDiskQuota, aliases } of list.data.filter((a) => isPerson(a.name))) {
+        for (const account of list.data.filter(({ name }) => isPerson(name))) {
+          const { name, usedDiskQuota, quotas, aliases } = account;
           const [address] = Object.values(aliases ?? {}).flatMap((value) => {
             const domain = domains.data.find(({ id }) => id === value.domainId)?.name;
             return domain === undefined ? [] : [`${value.name}@${domain}`];
           });
-          found.set(name, { userId: name, address: address ?? null, usedBytes: usedDiskQuota });
+          found.set(name, {
+            userId: name,
+            address: address ?? null,
+            usedBytes: usedDiskQuota,
+            limitBytes: quotas?.maxDiskQuota ?? null,
+          });
         }
       }
       return [...found.values()].sort((a, b) => b.usedBytes - a.usedBytes);

@@ -79,6 +79,9 @@ const driveVersionSchema = z.object({
   scan: driveScanSchema,
 });
 export type DriveVersion = z.infer<typeof driveVersionSchema>;
+/** Place de la boîte : messages, agendas et contacts ensemble (D-120). */
+const mailSpaceSchema = z.object({ usedBytes: z.number(), limitBytes: z.number() });
+export type MailSpace = z.infer<typeof mailSpaceSchema>;
 export const driveUsageSchema = z.object({
   usedBytes: z.number(),
   reservedBytes: z.number(),
@@ -796,7 +799,7 @@ export interface ApiClient {
   confirmRedirect: (id: string, code: string) => Promise<MailRedirect>;
   stopRedirect: (id: string) => Promise<void>;
   /** Octets pris par les messages, agendas et contacts (D-119). */
-  getMailSpace: () => Promise<{ usedBytes: number }>;
+  getMailSpace: () => Promise<MailSpace>;
   getAbsence: () => Promise<MailAbsence>;
   /** 400 `absence-over` si le dernier jour est passé, 409 `mail-not-available` sans adresse. */
   setAbsence: (request: AbsenceRequest) => Promise<MailAbsence>;
@@ -1193,7 +1196,7 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       ),
     stopRedirect: (redirectId) =>
       call({ method: 'DELETE', path: `/mail/redirects/${id(redirectId)}` }, z.undefined()),
-    getMailSpace: () => get('/mail/space', z.object({ usedBytes: z.number() })),
+    getMailSpace: () => get('/mail/space', mailSpaceSchema),
     getAbsence: () => get('/mail/absence', mailAbsenceSchema),
     setAbsence: (request) =>
       call({ method: 'PUT', path: '/mail/absence', body: request }, mailAbsenceSchema),

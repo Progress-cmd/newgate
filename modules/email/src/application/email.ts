@@ -12,6 +12,7 @@ import {
   MailNotAvailableError,
   NotFoundError,
   StalwartResponseTooLargeError,
+  refusedWrite,
   StalwartUnavailableError,
 } from '@newgate/module-mail';
 import {
@@ -542,7 +543,7 @@ export function createEmailModule(deps: {
       // Contenu inexistant ou d'un autre compte : même réponse.
       if (type === 'blobNotFound') throw new NotFoundError();
       if (type === 'tooLarge') throw new MessageTooLargeError();
-      throw new StalwartUnavailableError(`brouillon refusé (${type})`);
+      throw refusedWrite(type, `brouillon refusé (${type})`);
     }
     if (created.size > ctx.maxMessageBytes) {
       await destroy(ctx, [created.id]);

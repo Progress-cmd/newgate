@@ -74,6 +74,7 @@ const KNOWN = [
   'redirect-destination',
   'import-open',
   'import-closed',
+  'mailbox-full',
   'import-quota-reached',
   'invalid-batch',
   'signature-too-long',

@@ -21,6 +21,9 @@ import {
 import { EMAIL_MIGRATIONS_DIR } from '../src/index.ts';
 import { exportJWK, generateKeyPair } from 'jose';
 
+/** Tenant dont les boîtes sont pleines dès l'ouverture (D-120). */
+export const FULL_TENANT = parseTenantId(newId());
+
 export interface EmailFixture {
   stalwart: StalwartTestServer & StalwartMailPorts;
   mail: MailApi;
@@ -85,6 +88,7 @@ export async function startEmailFixture(): Promise<EmailFixture> {
     calendars: createCalendarCollections({ baseUrl: stalwart.baseUrl }),
     accountDomain: stalwart.technicalDomain,
     davUrl: 'https://dav.example.test',
+    mailboxBytes: (tenantId) => Promise.resolve(tenantId === FULL_TENANT ? 1 : 1_000_000_000),
     mailDomains: [DOMAIN],
   });
   return {

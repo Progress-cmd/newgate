@@ -7,6 +7,7 @@ import {
   MenuContent,
   MenuItem,
   MenuTrigger,
+  QuotaMeter,
   useAnnounce,
   VisuallyHidden,
 } from '@newgate/ui';
@@ -205,9 +206,17 @@ export function MailFolders({
         </button>
       )}
       {space.data !== undefined && (
-        <p className="px-3 py-2 text-sm text-muted">
-          {t('mail.space', { used: formatBytes(space.data.usedBytes, i18n.language) })}
-        </p>
+        <QuotaMeter
+          className="px-3 py-2"
+          label={t('mail.space.label')}
+          used={space.data.usedBytes}
+          limit={space.data.limitBytes}
+          valueText={t('mail.space.value', {
+            used: formatBytes(space.data.usedBytes, i18n.language),
+            limit: formatBytes(space.data.limitBytes, i18n.language),
+          })}
+          nearlyFullText={t('mail.space.low')}
+        />
       )}
       {asked?.kind === 'absence' && (
         <AbsenceDialog returnFocusTo={() => absence.current} onClose={close} />

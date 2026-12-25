@@ -176,9 +176,10 @@ fi
 
 BEFORE=$(mktemp)
 AFTER=$(mktemp)
+LIMITS=$(mktemp)
 ALIASES=$(mktemp)
 ZONES=$(mktemp)
-trap 'rm -f "$BEFORE" "$AFTER" "$ALIASES" "$ZONES"' EXIT
+trap 'rm -f "$BEFORE" "$AFTER" "$LIMITS" "$ALIASES" "$ZONES"' EXIT
 ports >"$BEFORE" || fail "ss en échec : impossible de relever les ports en écoute"
 
 step "démarrage des bases (postgres, seaweedfs)"
@@ -360,6 +361,14 @@ if [ "${NEWGATE_FIREWALL_SKIP:-}" != 1 ]; then
     ./mail-host.sh install-space || fail "minuterie de la place des boîtes non posée (la stack est démarrée)"
   fi
 fi
+
+step "limites des boîtes (D-120)"
+# Un compte se borne à son ouverture ; ici, ceux d'avant et les changements d'offre. admin lit les tenants, core
+# seul signe pour Stalwart.
+docker compose run --rm -T admin mailbox-limits >"$LIMITS" ||
+  fail "limites des boîtes non lues (la stack est démarrée ; relancer ./deploy.sh)"
+docker compose exec -T core node apps/core/src/main.ts admin mailbox-limits --stdin <"$LIMITS" ||
+  fail "limites des boîtes non posées (la stack est démarrée ; relancer ./deploy.sh)"
 
 if [ "$MAIL" = yes ]; then
   step "enregistrements DNS du mail (D-74)"

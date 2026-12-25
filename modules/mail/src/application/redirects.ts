@@ -8,6 +8,7 @@ import {
   NotFoundError,
   RedirectCodeError,
   StalwartResponseTooLargeError,
+  MailboxFullError,
   StalwartUnavailableError,
 } from '../domain/errors.ts';
 import { CODE_TTL_MINUTES, redirectDestination } from '../domain/redirect.ts';
@@ -112,7 +113,9 @@ export function createRedirects(deps: {
     }
   }
   const unavailable = (error: unknown) =>
-    error instanceof StalwartUnavailableError || error instanceof StalwartResponseTooLargeError;
+    error instanceof StalwartUnavailableError ||
+    error instanceof StalwartResponseTooLargeError ||
+    error instanceof MailboxFullError;
 
   return {
     /** Redirections par adresse ; remet au passage Stalwart en accord avec elles. */

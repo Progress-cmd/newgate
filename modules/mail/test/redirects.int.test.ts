@@ -431,3 +431,11 @@ describe('une redirection en place', () => {
     await expect.poll(() => foldersOf(bob, 'reposée'), WAIT).toEqual([['inbox']]);
   });
 });
+
+it('still lists the addresses of a full mailbox, where the notice cannot be written (D-120)', async () => {
+  const [from, to] = [await person(), await person()];
+  await redirected(from, to);
+  await sql('update mail.redirects set notified_at = null where user_id = $1', [from.ctx.userId]);
+  await f.createMail(undefined, () => Promise.resolve(1)).getSpace(from.ctx);
+  expect(await redirectOf(from)).toMatchObject({ state: 'active', destination: to.address });
+});

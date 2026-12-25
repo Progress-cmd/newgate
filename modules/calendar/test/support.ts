@@ -22,6 +22,9 @@ import {
 import { exportJWK, generateKeyPair } from 'jose';
 import { type CalendarApi, createCalendarModule } from '../src/index.ts';
 
+/** Tenant dont les boîtes sont pleines dès l'ouverture (D-120). */
+export const FULL_TENANT = parseTenantId(newId());
+
 export interface CalendarFixture {
   stalwart: StalwartTestServer;
   tokens: TokenIssuer;
@@ -55,6 +58,7 @@ export async function startCalendarFixture(
     calendars: createCalendarCollections({ baseUrl: stalwart.baseUrl }),
     accountDomain: stalwart.technicalDomain,
     davUrl: 'https://dav.example.test',
+    mailboxBytes: (tenantId) => Promise.resolve(tenantId === FULL_TENANT ? 1 : 1_000_000_000),
   });
   const tenant = parseTenantId(newId());
   return {

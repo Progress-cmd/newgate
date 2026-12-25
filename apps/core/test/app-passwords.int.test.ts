@@ -6,7 +6,12 @@ import { MAIL_MIGRATIONS_DIR } from '@newgate/module-mail';
 import { TENANCY_MIGRATIONS_DIR } from '@newgate/module-tenancy';
 import { createLogger, newId, parseTenantId } from '@newgate/platform';
 import { createTokenVerifier } from '@newgate/platform/http';
-import { startModuleTestDatabase, type ModuleTestDatabase } from '@newgate/platform/testing';
+import {
+  BACKUP_PASSWORD,
+  modulePassword,
+  startModuleTestDatabase,
+  type ModuleTestDatabase,
+} from '@newgate/platform/testing';
 import {
   createTestIssuer,
   MAIL_TEST_ISSUER_URL,
@@ -380,7 +385,8 @@ describe('mail space (D-119)', () => {
     const used = async (who: Who) => {
       const { res, json } = await call(who, 'GET', '/mail/space');
       expect(res.statusCode, res.body).toBe(200);
-      expect(Object.keys(json)).toEqual(['usedBytes']);
+      expect(Object.keys(json)).toEqual(['usedBytes', 'limitBytes']);
+      expect(json.limitBytes).toBe(who === bob ? 25_000_000_000 : 50_000_000_000);
       return json.usedBytes as number;
     };
     const { username, secret, id } = await create(alice, 'Place');
@@ -426,6 +432,46 @@ describe('mail space (D-119)', () => {
     );
     expect(rows.length).toBeGreaterThanOrEqual(3);
     for (const { user_id } of rows) expect(out.join('\n')).toContain(user_id);
+  });
+});
+
+describe('mailbox limits (D-120)', () => {
+  const admin = async (args: string[], env: Record<string, string>, input = '') => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await runAdmin(args, env, {
+      out: (line) => out.push(line),
+      err: (line) => err.push(line),
+      stdin: () => Promise.resolve(input),
+    });
+    return { code, out: out.join('\n'), err: err.join('\n') };
+  };
+
+  it('brings every account to the limit of its tenant, those opened before it included', async () => {
+    await call(alice, 'GET', '/mail/space');
+    await call(bob, 'GET', '/mail/space');
+    const tenant = parseTenantId(bob.tenant);
+    await modules.tenancy?.setEntitlementOverrides(tenant, { mailboxGb: 3 });
+    const { rows } = await mdb.env.superuser.query<{ id: string; sub: string }>(
+      'select user_id::text as id, keycloak_sub as sub from identity.users',
+    );
+    const idOf = ({ sub }: Who) => rows.find((row) => row.sub === sub)?.id ?? 'absent';
+    const listed = await admin(['mailbox-limits'], {
+      NEWGATE_DATABASE_URL_TENANCY: mdb.env.db.urlFor('ng_tenancy', modulePassword('tenancy')),
+      NEWGATE_PG_BACKUP_URL: mdb.env.db.urlFor('newgate_backup', BACKUP_PASSWORD),
+    });
+    expect(listed.code, listed.err).toBe(0);
+    expect(listed.out).toContain(`${idOf(bob)} 3000000000`);
+    const applied = await admin(['mailbox-limits', '--stdin'], mailEnv, `${listed.out}\n`);
+    expect(applied.code, applied.err).toBe(0);
+    // Personne n'est nommé : la sortie du déploiement se garde.
+    expect(applied.out).toMatch(/^[1-9] limites? de boîte mises? à jour$/);
+    const space = await admin(['mail-space'], mailEnv);
+    expect(space.out).toMatch(new RegExp(`sur 3 Go  ${idOf(bob)}`));
+    expect(space.out).toMatch(new RegExp(`sur 50 Go  ${idOf(alice)}`));
+    const again = await admin(['mailbox-limits', '--stdin'], mailEnv, listed.out);
+    expect(again.out).toBe('0 limite de boîte mise à jour');
+    await modules.tenancy?.setEntitlementOverrides(tenant, {});
   });
 });
 

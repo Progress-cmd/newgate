@@ -1,7 +1,12 @@
 // Module calendar contre un vrai Stalwart (D-58, D-65, D-67) : fuseaux, corpus, récurrences,
 // correctif minimal vérifié par CalDAV, isolation entre comptes.
 import { randomUUID } from 'node:crypto';
-import { DuplicateCalendarError, type MailContext, NotFoundError } from '@newgate/module-mail';
+import {
+  DuplicateCalendarError,
+  MailboxFullError,
+  type MailContext,
+  NotFoundError,
+} from '@newgate/module-mail';
 import { newId, parseTenantId } from '@newgate/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -12,7 +17,13 @@ import {
   NonexistentLocalTimeError,
   ReadOnlyRecurrenceError,
 } from '../src/index.ts';
-import { type CalendarFixture, corpus, startCalendarFixture, streamOf } from './support.ts';
+import {
+  type CalendarFixture,
+  corpus,
+  FULL_TENANT,
+  startCalendarFixture,
+  streamOf,
+} from './support.ts';
 
 let f: CalendarFixture;
 beforeAll(async () => {
@@ -490,5 +501,18 @@ describe('calendar isolation', () => {
     };
     expect(await objects(bob)).toEqual(await objects(alice));
     await expect(f.calendar.exportIcs(bob, 'zz')).rejects.toThrow(NotFoundError);
+  });
+});
+
+describe('boîte pleine (D-120)', () => {
+  it('says so instead of « unavailable », and still lets things go', async () => {
+    const ctx = f.user(FULL_TENANT);
+    await expect(f.calendar.createEvent(ctx, event())).rejects.toBeInstanceOf(MailboxFullError);
+    const file = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//FR\r\nBEGIN:VEVENT\r\nUID:plein\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270301T100000Z\r\nSUMMARY:Plein\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
+    expect(await f.calendar.importIcs(ctx, new TextEncoder().encode(file))).toEqual({
+      created: 0,
+      skipped: 0,
+      failed: [{ uid: 'plein', reason: 'overQuota' }],
+    });
   });
 });

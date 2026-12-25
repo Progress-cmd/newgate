@@ -4,6 +4,7 @@ import { type IdentityApi, resolveAccount } from '@newgate/module-identity';
 import {
   AccountConflictError,
   AccountDisabledError,
+  MailboxFullError,
   MailNotAvailableError,
   NotFoundError,
   StalwartResponseTooLargeError,
@@ -51,6 +52,7 @@ const PROBLEMS: readonly (readonly [new (...args: never[]) => Error, number, str
   [InvalidCursorError, 400, 'invalid-cursor', 'Curseur invalide'],
   [ForbiddenSenderError, 403, 'forbidden-sender', 'Adresse d’expédition refusée'],
   [SendLimitReachedError, 429, 'send-limit-reached', 'Plafond d’envoi du jour atteint'],
+  [MailboxFullError, 507, 'mailbox-full', 'Boîte pleine'],
   [MessageTooLargeError, 413, 'message-too-large', 'Message trop volumineux'],
   [BusyError, 429, 'rate-limited', 'Trop de messages demandés à la fois'],
   [TextTooLongError, 413, 'text-too-long', 'Texte trop long'],

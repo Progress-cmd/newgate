@@ -389,7 +389,9 @@ export function fakeMail(count = 5) {
         redirected(id).item.redirect = null;
       }),
     ),
-    getMailSpace: vi.fn(() => later(() => ({ usedBytes: 1_250_000_000 }))),
+    getMailSpace: vi.fn(() =>
+      later(() => ({ usedBytes: 1_250_000_000, limitBytes: 25_000_000_000 })),
+    ),
     getAbsence: vi.fn(() => later(() => ({ ...absence }))),
     setAbsence: vi.fn((request: AbsenceRequest) =>
       later(() => ({

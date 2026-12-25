@@ -86,3 +86,10 @@ describe('mailMaxAddresses (D-105)', () => {
     });
   });
 });
+
+describe('mailboxGb (D-120)', () => {
+  it('gives 2, 25 and 50 GB per person, and can be overridden', () => {
+    expect(Object.values(PLANS).map((plan) => plan.mailboxGb)).toEqual([2, 25, 50]);
+    expect(entitlementOverridesSchema.parse({ mailboxGb: 5 })).toEqual({ mailboxGb: 5 });
+  });
+});

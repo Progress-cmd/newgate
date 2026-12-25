@@ -89,7 +89,10 @@ function fakeContacts(books = [{ id: 'ab1', name: 'Contacts', isDefault: true }]
       Promise.resolve({
         created: 3,
         skipped: 0,
-        failed: [{ uid: 'big', reason: 'photoTooLarge' }],
+        failed: [
+          { uid: 'big', reason: 'photoTooLarge' },
+          { uid: 'late', reason: 'overQuota' },
+        ],
       }),
     ),
   };
@@ -545,5 +548,6 @@ describe('contacts: create and import', () => {
     expect(await within(dialog).findByText('3 contacts importés')).toBeTruthy();
     expect(within(dialog).getByText('0 déjà présent')).toBeTruthy();
     expect(within(dialog).getByText('Un contact refusé : photo de plus de 1 Mo')).toBeTruthy();
+    expect(within(dialog).getByText('Un contact refusé : boîte pleine')).toBeTruthy();
   });
 });

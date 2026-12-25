@@ -136,6 +136,7 @@
     "redirect-destination": "Cette adresse ne peut pas recevoir la redirection. Vérifiez-la ; ce ne peut pas être l'une des vôtres.",
     "import-open": "Un import ou une annulation est déjà en cours. Attendez sa fin, ou reprenez-le.",
     "import-closed": "Cet import est terminé ou annulé. Relancez-en un avec le même fichier : ce qui est déjà là ne sera pas doublé.",
+    "mailbox-full": "Votre boîte est pleine (mail, agenda et contacts). Supprimez des messages et videz la Corbeille de Mail, puis réessayez.",
     "import-quota-reached": "La limite de votre offre pour les messages importés est atteinte. Les messages déjà importés restent en place.",
     "invalid-batch": "Le serveur n'a pas pu lire ces messages. Rien n'est perdu : ceux déjà importés restent en place.",
     "signature-too-long": "Cette signature est trop longue : 10 lignes et 5 000 caractères au plus.",
@@ -760,6 +761,7 @@
       "failed_other": "{{count}} refusés",
       "failure": "Un événement refusé : {{reason}}",
       "reasons": {
+        "overQuota": "boîte pleine",
         "maxAttendees": "plus de 20 participants",
         "other": "refusé par le serveur"
       },
@@ -1003,6 +1005,7 @@
       "failed_other": "{{count}} refusés",
       "failure": "Un contact refusé : {{reason}}",
       "reasons": {
+        "overQuota": "boîte pleine",
         "photoTooLarge": "photo de plus de 1 Mo",
         "other": "refusé par le serveur"
       }
@@ -1033,7 +1036,14 @@
       "junk": "Indésirables",
       "trash": "Corbeille"
     },
-    "space": "{{used}} pris par le mail, l'agenda et les contacts",
+    "space": {
+      "label": "Mail, agenda et contacts",
+      "value": "{{used}} sur {{limit}}",
+      "low": "Presque plein",
+      "nearly": "Votre boîte est presque pleine : {{used}} sur {{limit}}. Supprimez des messages, puis videz la Corbeille.",
+      "full": "Votre boîte est pleine. Les messages qu'on vous envoie attendent 3 jours, puis retournent à leur expéditeur. Supprimez des messages, puis videz la Corbeille : ceux qui attendent arriveront.",
+      "trash": "Ouvrir la Corbeille"
+    },
     "new": "Nouveau message",
     "refresh": "Actualiser",
     "offline": "Vous êtes hors ligne : les messages affichés peuvent être anciens.",

@@ -1,5 +1,6 @@
 // Routes des contacts de bout en bout (D-58, D-64) : création, recherche, correctif, import, et
 // isolation : Bob (autre tenant) et Carol (même tenant) reçoivent 404 partout.
+import { parseTenantId } from '@newgate/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type Groupware, startGroupware, type Who } from './groupware.ts';
 
@@ -143,4 +144,13 @@ describe('contacts routes', () => {
     expect(g.logLines.join('\n')).not.toContain(secret);
     expect(g.logLines.join('\n')).not.toContain(searched);
   });
+});
+
+it('answers 507 when the mailbox is full, contacts included (D-120)', async () => {
+  const tenant = parseTenantId(g.tenants.globex);
+  await g.modules.tenancy?.setEntitlementOverrides(tenant, { mailboxGb: 0 });
+  const full = g.person(g.tenants.globex, 'plein@globex.test');
+  const { status, json } = await g.call(full, 'POST', '/contacts', { json: helene });
+  await g.modules.tenancy?.setEntitlementOverrides(tenant, {});
+  expect([status, json.type]).toEqual([507, '/problems/mailbox-full']);
 });
