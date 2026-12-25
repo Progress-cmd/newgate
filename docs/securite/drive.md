@@ -1,10 +1,10 @@
 # Sécurité du module `drive`
 
-> Phase 1.1 (`modules/drive`, routes `/api/v1/drive` dans `core`, effacement par `apps/worker`, appli `apps/web/src/apps/drive`). Décisions D-23, D-33, D-35, D-38, D-42 à D-48, D-87. Modèle STRIDE rédigé avec l'agent `securite` avant la tâche 2. Mise à jour : 2026-12-13 (versions, phase 2.3) ; 2026-12-23 (tri, recherche, récents et favoris, D-102) ; 2026-12-21 (antivirus, effacement différé et aperçus prévus en 1.3 et 1.7 : modèle `docs/securite/antivirus-visionneuse.md`, D-88 à D-96).
+> Phase 1.1 (`modules/drive`, routes `/api/v1/drive` dans `core`, effacement par `apps/worker`, appli `apps/web/src/apps/drive`). Décisions D-23, D-33, D-35, D-38, D-42 à D-48, D-87. Modèle STRIDE rédigé avec l'agent `securite` avant la tâche 2. Mise à jour : 2026-12-13 (versions, phase 2.3) ; 2026-12-23 (tri, recherche, récents et favoris, D-102) ; 2026-12-25 (partage entre membres, D-122) ; 2026-12-21 (antivirus, effacement différé et aperçus prévus en 1.3 et 1.7 : modèle `docs/securite/antivirus-visionneuse.md`, D-88 à D-96).
 
 ## Ce qu'on protège
 
-- **Les contenus et les métadonnées** (noms, arborescence, tailles, dates). En 1.1, seul le propriétaire les voit : ni un autre tenant, ni un autre utilisateur du même tenant.
+- **Les contenus et les métadonnées** (noms, arborescence, tailles, dates). Seuls le propriétaire et ceux avec qui il partage les voient : ni un autre tenant, ni un autre utilisateur du même tenant.
 - **L'origine de l'interface.** Un fichier téléversé ne doit jamais s'y exécuter. Les jetons vivent dans la mémoire de la page (D-38), et un script de même origine pourrait aussi en obtenir un par l'iframe de restauration `prompt=none`.
 - **La disponibilité.** Un seul compte ne doit pas pouvoir épuiser le quota du tenant, les connexions ou la mémoire de `core`, la base ou S3.
 - **La cohérence.** `used_bytes = Σ blobs.size_bytes` ; aucun objet S3 sans ligne, aucune ligne sans objet.
@@ -44,10 +44,31 @@
 | Fuite du ticket : journaux de `core` et de Caddy, `Referer`, historique, liste des téléchargements | Chemin masqué dans le journal de requêtes de `core` (sérialiseur de `req.url`) et dans celui de Caddy (filtre), aussi sur 404, 416 et 500. `Referrer-Policy: no-referrer`. Une réponse en pièce jointe ne devient pas une page, donc n'émet aucun `Referer`. La liste des téléchargements du navigateur reste un risque résiduel, borné à 5 minutes. | Tâche 6 : journaux capturés sans ticket pour 200, 206, 404 et 416. `dev:infra:check` lit le journal de Caddy. |
 | Identifiant de tenant dans l'URL du ticket | Non secret, accepté pour un usage authentifié. Il n'apparaîtra jamais dans un lien public (1.9). | — |
 | Erreurs et secrets | RFC 9457 sans valeur reçue ; seule la `rule` de `InvalidNameError` est exposée. Secrets S3 masqués ; une erreur de configuration ne cite aucune valeur. | Tâches 5 et 6 |
-| Nom d'un autre utilisateur ou d'un autre tenant obtenu par la recherche, les récents ou les favoris (D-102) | Ces vues ne lisent que l'arbre de la racine de l'acteur, sous RLS. Elles ne passent pas par `authz` : au partage (1.8), chaque élément partagé devra y passer. Mettre en favori exige `viewer` (404 sinon). `favorites` : RLS forcée, clé étrangère composite. | `browse.int.test.ts` : Bob et Carol ne trouvent rien ; `assertRlsCoverage` ; `drive.int.test.ts` : chaque route |
+| Nom d'un autre utilisateur ou d'un autre tenant obtenu par la recherche, les récents ou les favoris (D-102) | Ces vues ne lisent que l'arbre de la racine de l'acteur, sous RLS. Ce qui est partagé avec lui n'y entre pas : seule la vue « Partagés avec moi » le montre, à partir des droits d'`authz`. On ne met en favori que ce qui est à soi (404 sinon). `favorites` : RLS forcée, clé étrangère composite. | `browse.int.test.ts` : Bob et Carol ne trouvent rien ; `assertRlsCoverage` ; `drive.int.test.ts` : chaque route |
 | Élément masqué par la corbeille retrouvé par une de ces vues | Une seule condition, `visibleIn`, commune aux trois requêtes : ni l'élément supprimé, ni ce qu'un dossier supprimé contient | `browse.int.test.ts` : présent, masqué, puis revenu après restauration |
 | Texte cherché dans un journal (il est dans l'adresse, `?q=`) | `core` journalise l'adresse sans ses paramètres ; l'erreur 400 ne cite pas la valeur ; journal d'accès de Traefik coupé sur `/api`. L'adresse d'une page de l'interface, elle, y serait écrite : la PR C ne doit pas y mettre le texte. | `drive.int.test.ts` : texte absent des journaux et des erreurs ; `render.test.ts` : journal coupé |
 | Oracle temporel : une 404 « autre tenant » est plus rapide qu'une 404 « sans droit » (appel à `authz`) | Il ne révèle que l'existence d'un UUID déjà connu de l'attaquant. Risque accepté. | — |
+
+## Partage entre membres (1.8, D-122)
+
+Une seule source dit qui a accès : les relations d'`authz` (`viewer` ou `editor` sur un élément, pour une personne ou un groupe). `drive` donne la chaîne des dossiers, `authz` répond. Preuves : `share.int.test.ts`, sauf mention contraire.
+
+| Menace | Parade | Preuve |
+|---|---|---|
+| Voir un élément non partagé, ou deviner qu'il existe | Même 404 pour « inconnu », « autre espace », « pas partagé » et « lecture seule » | `drive.int.test.ts` : chaque route pour Bob et Carol, et les routes d'écriture pour un lecteur |
+| Remonter au-dessus d'un partage | Le chemin commence au plus haut dossier visible, et `parentId` y est nul. Une archive d'éléments partagés ne porte pas le nom de leur dossier | Réponses relues champ par champ |
+| Apprendre avec qui un élément est partagé | Liste des accès et marque `shared` réservées au propriétaire | Essai par un lecteur et par un éditeur |
+| Deviner un nom voisin en renommant ce qui a été partagé (`name-taken`) | Renommer, déplacer, supprimer et restaurer exigent `editor` sur le **dossier** qui contient l'élément | « never renames, moves nor trashes what was shared itself » |
+| Sortir un fichier du partage, ou s'approprier celui d'un autre | Pas de déplacement d'un arbre à l'autre, ni au-dessus du plus haut dossier où l'on peut écrire (409 `move-out-of-share`) | « takes nothing out of the shared folder » |
+| Lire dans une ancienne version ce qui a été retiré avant le partage | Versions (liste, téléchargement, aperçu, restauration) réservées à `editor` | « sees no older version » |
+| Transmettre un fichier que l'antivirus n'a pas accepté | On ne partage qu'un fichier sain **et** relu par NewGate. Dans un dossier partagé, chaque contenu suit son déposant (`blobs.created_by`), jamais le propriétaire du dossier : les autres le voient « en attente » et n'en font rien | « gives others only what is clean and read again » |
+| Garder l'accès après un retrait | Droit relu à chaque appel, au retrait d'un ticket et à chaque appel de l'éditeur | « closes everything at once: pages, links, archives and the editor » |
+| Partager hors de son espace, ou avec un compte coupé | Personne active, ou groupe, du même espace (422 `unknown-member`, la même réponse pour tous les cas) | `drive.int.test.ts` |
+| Lister les membres d'un autre espace | `GET /members` ne lit que l'espace du jeton, sous RLS ; 20 réponses au plus, 120 recherches par minute. Les membres d'un espace se voient entre eux : choix P7 | `drive.int.test.ts` |
+| Épuiser la base par des partages | 100 par élément, 60 changements par minute, 1 000 éléments lus dans « Partagés avec moi » | Plafond essayé |
+| Nier avoir partagé ou retiré | Ligne de journal « partage modifié », identifiants seulement. Journal d'audit : D8 | `drive.int.test.ts` |
+
+Restent : un téléchargement déjà commencé quand l'accès est retiré va à son terme ; une personne qui a pu lire a pu copier.
 
 ## Déni de service (D)
 

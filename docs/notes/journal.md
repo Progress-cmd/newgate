@@ -4,6 +4,19 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-25 — Session 37 : partage entre membres, API et droits
+
+**Fait**
+- PR B du partage (D-122), sans écran : partager un fichier ou un dossier avec un membre ou un groupe, changer ou retirer l'accès, « Partagés avec moi », recherche d'un membre. Menaces et preuves : `docs/securite/drive.md`, « Partage entre membres ».
+- Un élément rendu par l'API dit ce que la personne peut en faire (`access`), à qui il est (`owner`) et qui l'a supprimé (`trashedBy`).
+
+**Appris**
+- « Modification » laissait deux portes : renommer l'élément partagé lui-même révèle les noms voisins, et une ancienne version peut contenir ce qui a été retiré avant de partager. Les deux sont fermées (D-123, à confirmer).
+
+**Reste**
+- D-123 à confirmer par Francis, puis la maquette de l'écran avant la PR C.
+- PR D : à deux dans l'éditeur, l'analyse qui suit un enregistrement bloque l'autre personne (note dans le plan).
+
 ## 2026-12-25 — Session 36 : seconde lecture des ZIP et O6
 
 **Fait**

@@ -20,7 +20,7 @@ Bloquantes au même titre que O6 et O7 de `docs/securite/office.md` :
 | # | Condition | Échéance | Décision |
 |---|---|---|---|
 | C1 | Domaine de contenu enregistrable distinct de celui de l'appli, ou visionneuse en origine opaque. **Satisfaite le 2026-12-23** : les tâches 15 et 17 ont prouvé l'invariant sur les trois moteurs (attribut `sandbox` de l'iframe sans `allow-same-origin` **et** en-tête CSP `sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox` sur chaque réponse de `/v/`, CORS sans cookie, pré-requête sans ticket, `e.origin === 'null'` plus `e.source === iframe.contentWindow`) | **Avant tout utilisateur tiers** | D-94 (V1) |
-| C2 | `scanAccess` décide d'après le déposant (`blobs.created_by`), prouvé par un test de dépôt dans le dossier partagé d'un autre | **Avant le partage (1.8)** | D-90 (V4) |
+| C2 | `scanAccess` décide d'après le déposant (`blobs.created_by`), prouvé par un test de dépôt dans le dossier partagé d'un autre | **Fait (1.8)** : `share.int.test.ts` | D-90 (V4) |
 | C3 | ~~`uploadGbPerDay` (R6)~~ (fait, D-119) et équité par tenant dans la voie d'analyse (R5) ; équité par tenant dans les vérifications et les transferts d'aperçu, avant le SaaS (AV88) | Avant tout utilisateur tiers (R6) ; avant le SaaS (R5, aperçu) | Backlog |
 | C4 | Un PDF piégé ne gèle plus l'appli (AV87) : domaine de contenu sur un autre site, **effet à mesurer sur ordinateur et sur mobile**, ou décodage hors du fil principal | **Avant tout utilisateur tiers** | D-94, D-95 |
 
