@@ -307,6 +307,13 @@ describe('Traefik routers for DAV (D-63, D-70)', () => {
     );
   });
 
+  it('keeps account names and event ids out of the access log (T21)', () => {
+    expect(labels('stalwart')).toMatchObject({
+      'traefik.http.routers.newgate-dav.observability.accessLogs': 'false',
+      'traefik.http.routers.newgate-dav.observability.tracing': 'false',
+    });
+  });
+
   it('allows each address 600 requests a minute, and a first sync in one go (D-119)', () => {
     expect(labels('stalwart')).toMatchObject({
       'traefik.http.middlewares.newgate-dav-rate.ratelimit.average': '10',

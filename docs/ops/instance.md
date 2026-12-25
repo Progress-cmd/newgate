@@ -383,6 +383,12 @@ sudo ./account.sh enable <nom>
 - Les réponses d'absence ne comptent pas dans `mailSendPerDay`. Au-delà de 100 par heure vers un même domaine, pour tout le serveur, les suivantes attendent dans la file de Stalwart. Cette limite vaut aussi pour les avis de non-remise redirigés.
 - Rétablir : même commande avec `mail-resume`. Si un déploiement a eu lieu pendant la suspension, relancer `sudo ./deploy.sh`, sinon l'envoi reste refusé. L'utilisateur recrée ses mots de passe d'application.
 
+## Place des boîtes (D-119)
+
+- Qui prend combien (messages, agendas et contacts), depuis `/srv/stacks/newgate` : `sudo docker compose exec core node apps/core/src/main.ts admin mail-space`.
+- Deux fois par jour, `newgate-mail-maintain` échoue si une boîte dépasse `mail.spaceAlertGb` d'`instance.yaml` (20 Go par défaut) : `systemctl --failed` le montre, et le journal ne nomme personne. Rien n'est refusé. Faire de la place, ou relever le seuil et déployer : tant que l'unité reste en échec, un problème de certificat ne se verrait que dans son journal.
+- Un appareil qui dépasse 600 requêtes par minute sur l'agenda et les contacts reçoit 429 et réessaie plus tard. La limite est par adresse : une famille derrière la même box la partage.
+
 ## Mise à jour et retour arrière
 
 README de la stack : nouveau rendu pour le nouveau commit, sauvegarde juste avant, `sudo ./deploy.sh`. Les migrations ne reviennent pas en arrière : après une migration, le retour arrière passe par la restauration.

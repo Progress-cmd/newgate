@@ -290,6 +290,8 @@ export function traefikLabels(instance: Instance): Record<RoutedService, Record<
         'newgate-dav-limit',
       ]),
       ...rateLimit('newgate-dav-rate', DAV_RATE, IPV6_SUBNET),
+      // Les chemins portent le nom du compte et les identifiants des événements et des fiches.
+      ...unobserved('newgate-dav'),
       ...bodyLimit('newgate-dav-limit'),
       // Découverte RFC 6764 depuis l'hôte de l'appli : renvoyée (301) vers l'hôte dav.
       ...router(

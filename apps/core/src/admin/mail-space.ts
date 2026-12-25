@@ -1,7 +1,6 @@
 // admin mail-space (D-119) : place prise par chaque boîte. Avec un seuil, pour la minuterie de
 // mail-host.sh : seulement le nombre de boîtes au-dessus, le journal du serveur ne nommant personne.
 import type { MailboxSpace } from '@newgate/module-mail';
-import type { AdminIo } from './cli.ts';
 import { UsageError } from './errors.ts';
 
 const GB = 1_000_000_000;
@@ -15,7 +14,7 @@ const boxes = (count: number) => `${String(count)} boîte${count > 1 ? 's' : ''}
 export function mailSpace(
   spaces: readonly MailboxSpace[],
   alertGb: string | undefined,
-  io: Pick<AdminIo, 'out' | 'err'>,
+  io: { out: (line: string) => void; err: (line: string) => void },
 ): number {
   if (alertGb === undefined) {
     for (const { userId, address, usedBytes } of spaces) {

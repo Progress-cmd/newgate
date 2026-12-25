@@ -56,7 +56,8 @@ Le quota de stockage se compte par organisation. Quatre voies y échappent.
 | Requêtes d'agenda et de contacts en boucle depuis un appareil | Serveur ralenti | Limite par adresse sur Traefik, large (600 par minute) | La même |
 
 - Les valeurs s'ajoutent aux droits d'usage du catalogue, comme `storageGb`. Francis est sur l'offre que son instance a choisie : ses usages normaux n'en approchent pas.
-- **Mail** : la version libre de Stalwart n'a pas de quota de disque par défaut (`docs/notes/stalwart-1.2.md`). Reste à essayer si un quota posé compte par compte y marche ; sinon, NewGate compte et refuse lui-même.
+- **Mail** : essai fait (fait 60 de `docs/notes/stalwart-1.2.md`). La version libre de Stalwart mesure chaque boîte, agendas et contacts compris, et accepte une limite compte par compte. La personne voit sa place dans Mail ; `admin mail-space` liste les boîtes ; `mail-host.sh` alerte au-delà de `mail.spaceAlertGb` (20 Go par défaut).
+- **Reste à décider** : la limite de chaque offre. Une boîte pleine refuse les rendez-vous et les imports, mais accepte encore le courrier, qui attend dans la file au lieu d'être livré.
 
 ## Découpage
 
@@ -65,7 +66,7 @@ Le quota de stockage se compte par organisation. Quatre voies y échappent.
 | A (faite) | `account.sh`, `account-disable`, `account-enable`, coupure du mail par `core`, essais |
 | B (faite) | Rattrapage et sa minuterie, « Tout révoquer » au changement de mot de passe |
 | C (faite) | Volume par jour (`uploadGbPerDay`) et nombre d'éléments (`maxNodes`) |
-| D | Place prise par le mail (mesure et affichage), limite sur `dav` |
+| D (faite) | Place prise par le mail (mesure, affichage, alerte), limite sur `dav` |
 
 ## Questions posées (oui aux quatre)
 

@@ -522,6 +522,8 @@ services:
       traefik.http.middlewares.newgate-dav-rate.ratelimit.sourcecriterion.ipstrategy.ipv6subnet: "64"
       traefik.http.middlewares.newgate-dav-rate.ratelimit.average: "10"
       traefik.http.middlewares.newgate-dav-rate.ratelimit.burst: "600"
+      traefik.http.routers.newgate-dav.observability.accessLogs: "false"
+      traefik.http.routers.newgate-dav.observability.tracing: "false"
       traefik.http.middlewares.newgate-dav-limit.buffering.maxRequestBodyBytes: "10485760"
       traefik.http.routers.newgate-dav-discovery.rule: Host(`newgate.example.org`) && (Path(`/.well-known/caldav`) || Path(`/.well-known/carddav`))
       traefik.http.routers.newgate-dav-discovery.entrypoints: private
