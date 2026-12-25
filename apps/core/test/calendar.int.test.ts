@@ -215,6 +215,7 @@ describe('calendar routes', () => {
       ['GET', '/calendar/calendars'],
       ['POST', '/calendar/calendars'],
       ['PATCH', '/calendar/calendars/b'],
+      ['GET', '/calendar/calendars/b/export'],
       ['GET', '/calendar/occurrences?from=2027-01-01&to=2027-01-02&timeZone=UTC'],
       ['GET', '/calendar/events/b'],
       ['POST', '/calendar/events'],
@@ -226,6 +227,45 @@ describe('calendar routes', () => {
     const secret = 'Rendez-vous confidentiel 7f3a';
     await g.call(alice, 'POST', '/calendar/events', { json: meeting({ title: secret }) });
     expect(g.logLines.join('\n')).not.toContain(secret);
+  });
+});
+
+describe('calendar export route (D-117)', () => {
+  it('gives a file to its owner only, and never the content of another account', async () => {
+    const zoe = g.person(g.tenants.acme, 'zoe@acme.test');
+    const made = await g.call(zoe, 'POST', '/calendar/calendars', {
+      json: { name: 'Club', color: '#2e7d32' },
+    });
+    const calendarId = made.json.id as string;
+    const secret = 'Match confidentiel 5c1e';
+    await g.call(zoe, 'POST', '/calendar/events', {
+      json: meeting({ title: secret, calendarId }),
+    });
+    const url = `/calendar/calendars/${calendarId}/export`;
+    const res = await g.call(zoe, 'GET', url);
+    expect(res.status).toBe(200);
+    expect(res.headers).toMatchObject({
+      'content-type': 'text/calendar; charset=utf-8',
+      'content-disposition': 'attachment; filename="agenda.ics"',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    });
+    expect(res.body).toContain(`SUMMARY:${secret}`);
+    for (const other of [bob, carol]) {
+      const theirs = await g.call(other, 'GET', url);
+      expect(theirs.status, other.email).toBe(404);
+      expect(theirs.body).not.toContain(secret);
+    }
+    expect(g.logLines.join('\n')).not.toContain(secret);
+  });
+
+  it('allows 30 exports per hour and per user, then 429', async () => {
+    const yann = g.person(g.tenants.globex, 'yann@globex.test');
+    const list = await g.call(yann, 'GET', '/calendar/calendars');
+    const [own] = list.json.items as { id: string }[];
+    const url = `/calendar/calendars/${own?.id ?? ''}/export`;
+    for (let i = 0; i < 30; i += 1) expect((await g.call(yann, 'GET', url)).status).toBe(200);
+    expect((await g.call(yann, 'GET', url)).status).toBe(429);
   });
 });
 

@@ -390,6 +390,20 @@ describe('api client: calendar', () => {
     expect(call?.body).toBe(file);
   });
 
+  it('reads an exported calendar as text, and nothing else in its place', async () => {
+    const ics = 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n';
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(ics, { headers: { 'content-type': 'text/calendar' } }))
+      .mockResolvedValueOnce(new Response('<!doctype html>'));
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    expect(await api.exportCalendar('a/b')).toBe(ics);
+    expect(calls(fetch)[0]?.url).toBe('/api/v1/calendar/calendars/a%2Fb/export');
+    await expect(api.exportCalendar('a')).rejects.toMatchObject({
+      type: '/problems/invalid-response',
+    });
+  });
+
   it('lists the calendars and drops a color that is not a plain hex color', async () => {
     const fetch = vi.fn(() =>
       Promise.resolve(

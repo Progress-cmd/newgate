@@ -84,7 +84,7 @@ export function CalendarView({ user }: { user: AuthUser }) {
   });
   useRefreshOnVisible();
   const refresh = useRefreshCalendar();
-  const { api } = useServices();
+  const { api, preferences } = useServices();
   const online = useOnline();
   const announce = useAnnounce();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -97,8 +97,10 @@ export function CalendarView({ user }: { user: AuthUser }) {
   const [naming, setNaming] = useState<CalendarInfo | null | undefined>(undefined);
   const nowMinute = useNow(timeZone);
   const page = usePageActions('calendar');
-  // Gardé le temps de la page : un identifiant d'agenda n'a pas sa place dans le stockage du navigateur.
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  const { sub } = user.profile;
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(
+    () => new Set(preferences.hiddenCalendars(sub)),
+  );
   /** Heures posées à l'écran en attendant le serveur, par occurrence. */
   const [moved, setMoved] = useState<ReadonlyMap<string, Times>>(new Map());
   const shown = useMemo(
@@ -219,11 +221,14 @@ export function CalendarView({ user }: { user: AuthUser }) {
                 calendars={calendars.data}
                 hidden={hidden}
                 onToggle={(id) => {
-                  setHidden((now) => {
-                    const next = new Set(now);
-                    if (!next.delete(id)) next.add(id);
-                    return next;
-                  });
+                  const next = new Set(hidden);
+                  if (!next.delete(id)) next.add(id);
+                  setHidden(next);
+                  // Sans ceux qui n'existent plus.
+                  preferences.hideCalendars(
+                    sub,
+                    [...next].filter((one) => calendars.data.some((c) => c.id === one)),
+                  );
                 }}
                 onEdit={setNaming}
                 onCreate={() => {
@@ -337,6 +342,9 @@ export function CalendarView({ user }: { user: AuthUser }) {
           }}
           onSaved={() => {
             announce(t('calendar.calendars.saved'));
+          }}
+          onExported={() => {
+            announce(t('calendar.calendars.exported'));
           }}
         />
       )}

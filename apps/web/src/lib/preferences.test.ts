@@ -42,4 +42,19 @@ describe('preferences', () => {
     prefs.set('drive.view', 'grid');
     expect(prefs.get('drive.view')).toBe('grid');
   });
+
+  it('keeps the hidden calendars of one person, and nothing it does not recognise', () => {
+    const storage = memoryStorage();
+    createPreferences(storage).hideCalendars('alice', ['b', 'c']);
+    const later = createPreferences(storage);
+    expect(later.hiddenCalendars('alice')).toEqual(['b', 'c']);
+    // Le même identifiant désigne un autre agenda chez Bob.
+    expect(later.hiddenCalendars('bob')).toEqual([]);
+    later.hideCalendars('alice', []);
+    expect(storage.length).toBe(0);
+    for (const odd of ['{', '{"user":"alice","calendars":["<b>"]}', '[]']) {
+      storage.setItem('ng.pref.calendar.hidden', odd);
+      expect(later.hiddenCalendars('alice')).toEqual([]);
+    }
+  });
 });

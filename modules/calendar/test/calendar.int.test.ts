@@ -454,4 +454,41 @@ describe('calendar isolation', () => {
     }
     expect((await f.calendar.getEvent(alice, created.id)).title).toBe('Réunion');
   });
+
+  it('exports a whole calendar that another account can import without loss', async () => {
+    const alice = user();
+    const files = ['google.ics', 'outlook.ics', 'thunderbird.ics', 'apple.ics'].map(corpus);
+    for (const ics of files) await f.calendar.importIcs(alice, new TextEncoder().encode(ics));
+    const [agenda] = await f.calendar.listCalendars(alice);
+    const other = await f.calendar.createCalendar(alice, { name: 'Autre', color: null });
+    await f.calendar.createEvent(alice, event({ calendarId: other.id, title: 'Ailleurs' }));
+
+    const ics = await f.calendar.exportIcs(alice, agenda?.id ?? '');
+    expect(ics).toContain('X-WR-CALNAME:Agenda\r\n');
+    expect(ics).not.toContain('Ailleurs');
+    const zones = [...ics.matchAll(/^TZID:(.+)\r$/gm)].map((m) => m[1]);
+    expect(new Set(zones).size).toBe(zones.length);
+
+    const bob = user();
+    const back = await f.calendar.importIcs(bob, new TextEncoder().encode(ics));
+    expect(back).toMatchObject({ skipped: 0, failed: [] });
+    // Chaque objet revient identique, rappels, dates particulières et propriétés inconnues compris.
+    const objects = async (ctx: MailContext) => {
+      const [first] = await f.calendar.listCalendars(ctx);
+      if (first === undefined) throw new Error('agenda absent');
+      const all = await f.mail.readCalendar(ctx, first);
+      return all
+        .map((o) =>
+          o
+            .split(/\r?\n/)
+            // Posés par le serveur à chaque écriture.
+            .filter((line) => !/^(DTSTAMP|CREATED|LAST-MODIFIED|SEQUENCE)[:;]/.test(line))
+            .sort()
+            .join('\n'),
+        )
+        .sort();
+    };
+    expect(await objects(bob)).toEqual(await objects(alice));
+    await expect(f.calendar.exportIcs(bob, 'zz')).rejects.toThrow(NotFoundError);
+  });
 });
