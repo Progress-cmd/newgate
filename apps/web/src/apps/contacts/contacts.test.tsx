@@ -296,6 +296,22 @@ describe('contacts: delete', () => {
     });
   });
 
+  it('says on the next page that a deletion failed, until the message is closed', async () => {
+    const user = userEvent.setup();
+    const { refuse } = openContacts('/contacts/c1');
+    refuse(new ApiError(500, '/problems/internal'));
+    await list();
+    await deleteFromCard(user);
+    await user.click(screen.getByRole('link', { name: 'Accueil de NewGate' }));
+    const alert = await screen.findByRole('alert');
+    expect(screen.queryByRole('heading', { level: 1, name: 'Contacts' })).toBeNull();
+    expect(alert.textContent).toContain("1 élément n'a pas pu être traité (Hélène Durand).");
+    expect(await axeViolations()).toEqual([]);
+    await user.click(within(alert).getByRole('button', { name: fr.common.undo.close }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement?.tagName).toBe('MAIN');
+  });
+
   it('sends every deletion at once when the tab closes, and leaves nothing to undo', async () => {
     const user = userEvent.setup();
     const { api, hang } = openContacts();

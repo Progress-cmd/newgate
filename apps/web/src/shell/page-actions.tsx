@@ -7,6 +7,7 @@ import { beforeLeaving } from '../lib/before-leaving.ts';
 import { problemMessage } from '../lib/problems.ts';
 import { useListKeys } from '../lib/use-list-keys.ts';
 import { useStable } from '../lib/use-stable.ts';
+import { useLeftFailure } from './left-failure.tsx';
 
 /** Noms cités dans un message d'échec. */
 const NAMED = 3;
@@ -109,7 +110,35 @@ export function usePageActions(place: string): PageActions & {
     setFailures([]);
   }
 
+  // Page quittée : ce qui échoue ensuite se dit sur la suivante.
+  const left = useRef(false);
+  const sayElsewhere = useLeftFailure();
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
+  const failureText = (failed: Failures, as: Told | undefined): string | null => {
+    const [refused] = failed;
+    if (refused === undefined) return null;
+    const count = as?.count ?? failed.length;
+    const names = failed
+      .slice(0, NAMED)
+      .map((f) => f.item.name)
+      .join(', ');
+    return t(as?.label ?? 'common.batch.failed', {
+      count,
+      names: count > NAMED ? t('common.batch.more', { names, count: count - NAMED }) : names,
+      reason: as?.reason ?? problemMessage(t, refused.error),
+    });
+  };
+
   const report = useStable((caught: unknown) => {
+    if (left.current) {
+      if (caught !== null) sayElsewhere(problemMessage(t, caught));
+      return;
+    }
     setError(caught);
     if (caught === null) setFailures([]);
   });
@@ -150,15 +179,15 @@ export function usePageActions(place: string): PageActions & {
   useListKeys(lastUndo === null ? {} : { onUndo: runUndo });
 
   const reportFailures = useStable((failed: Failures, as?: Told) => {
+    if (left.current) {
+      const text = failureText(failed, as);
+      if (text !== null) sayElsewhere(text);
+      return;
+    }
     setFailures(failed);
     setTold(as);
   });
-  const [refused] = failures;
-  const failedCount = told?.count ?? failures.length;
-  const names = failures
-    .slice(0, NAMED)
-    .map((f) => f.item.name)
-    .join(', ');
+  const failed = failureText(failures, told);
   return {
     notify,
     exclusive,
@@ -168,18 +197,7 @@ export function usePageActions(place: string): PageActions & {
     alerts: (
       <>
         {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
-        {refused !== undefined && (
-          <Alert tone="error">
-            {t(told?.label ?? 'common.batch.failed', {
-              count: failedCount,
-              names:
-                failedCount > NAMED
-                  ? t('common.batch.more', { names, count: failedCount - NAMED })
-                  : names,
-              reason: told?.reason ?? problemMessage(t, refused.error),
-            })}
-          </Alert>
-        )}
+        {failed !== null && <Alert tone="error">{failed}</Alert>}
       </>
     ),
     toast: message !== null && (

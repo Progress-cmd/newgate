@@ -11,6 +11,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Limite de 25 Mio, et non 100 comme annoncé : au-delà, `core` manquerait de mémoire.
 - D-116 : Claude relit les captures et tranche les choix courants ; les sujets sensibles restent à Francis.
 - Fichiers : après « Réessayer », le PDF se rouvre à la page lue ; un onglet masqué ne demande plus l'état des analyses et le relit au retour ; un second Échap ne ferme plus un dialogue dont l'action est en cours.
+- Office : « Versions » toujours accessible dans l'éditeur, bandeau du verrou lisible à 320 px. Dans toutes les applis, une suppression qui échoue après qu'on a quitté la page se dit sur la suivante.
 
 **Appris**
 - `clamd` déclare sain un document chiffré (`AlertEncryptedDoc no`, D-88) : seul le parcours complet, avec le vrai antivirus, l'a montré. La protection se lit dans `blobs.locked`.
