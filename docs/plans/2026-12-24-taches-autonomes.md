@@ -41,7 +41,7 @@ Demandé par Francis le 2026-12-24 : une longue liste, pour avancer sans l'atten
 
 Une PR par appli, pour ne demander qu'un regard à chaque fois.
 
-- [ ] 3.1 Agenda : export `.ics` ; agendas masqués qui réapparaissent au rechargement : **captures**
+- [x] 3.1 Agenda : export `.ics` ; agendas masqués qui réapparaissent au rechargement (D-117)
 - [x] 3.2 Fichiers : visionneuse qui revient à la page 1 après « Réessayer » ; statut d'analyse dans un onglet masqué ; second Échap (aucun écran ne change, donc pas de capture)
 - [x] 3.3 Office : bandeau à 320 px ; « Versions » n'est plus jamais grisé (la liste n'a besoin que de l'identifiant) ; un seul menu « Nouveau » (déjà fait par la refonte de Fichiers)
 - [x] 3.4 Contacts : échec de suppression affiché même après avoir quitté l'appli ; vaut aussi pour Fichiers, Mail et Agenda, qui partagent ce mécanisme

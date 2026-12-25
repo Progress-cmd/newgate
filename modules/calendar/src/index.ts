@@ -26,6 +26,7 @@ export {
 } from './domain/event.ts';
 export { InvalidTimeZoneError, NonexistentLocalTimeError } from './domain/time.ts';
 export {
+  CALENDAR_EXPORTS_PER_HOUR,
   CALENDAR_IMPORTS_PER_HOUR,
   CALENDAR_WRITES_PER_MINUTE,
   registerCalendarRoutes,

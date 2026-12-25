@@ -95,6 +95,8 @@ export interface MailApi {
     current: CalendarProps,
     changes: Partial<CalendarProps>,
   ): Promise<void>;
+  /** Objets iCalendar de l'agenda qui porte ce nom et cette couleur ; DuplicateCalendarError s'il y en a deux. */
+  readCalendar(ctx: MailContext, current: CalendarProps): Promise<string[]>;
   /** Adresse du serveur DAV et identifiant à saisir dans DAVx⁵ ou Thunderbird. */
   getDavSettings(ctx: MailContext): Promise<{ server: string; username: string }>;
   /**
@@ -610,6 +612,13 @@ export function createMailModule(deps: {
           current,
           changes,
         ),
+      );
+    },
+
+    async readCalendar(ctx, current) {
+      const { accountName } = await ensureAccount(ctx);
+      return perAccount.run(accountName, async () =>
+        calendars.read(await tokens.sign(accountName, ['calendars']), accountName, current),
       );
     },
 

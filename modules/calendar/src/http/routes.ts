@@ -48,6 +48,8 @@ import { InvalidTimeZoneError, NonexistentLocalTimeError, validTimeZone } from '
 export const CALENDAR_WRITES_PER_MINUTE = 300;
 /** Imports par utilisateur et par heure (D-64). */
 export const CALENDAR_IMPORTS_PER_HOUR = 10;
+/** Exports par utilisateur et par heure : chacun lit un agenda entier. */
+export const CALENDAR_EXPORTS_PER_HOUR = 30;
 /** Invitations lues ou appliquées par utilisateur et par minute (D-110) : chacune passe par l'analyseur. */
 export const CALENDAR_INVITATIONS_PER_MINUTE = 120;
 
@@ -289,6 +291,52 @@ export function registerCalendarRoutes(
           ...(color === undefined ? {} : { color }),
         }),
       );
+    },
+  );
+
+  api.get(
+    '/calendar/calendars/:id/export',
+    {
+      preHandler: userRateLimit(app, {
+        name: 'calendar-exports',
+        perHour: CALENDAR_EXPORTS_PER_HOUR,
+      }),
+      schema: {
+        tags,
+        operationId: 'exportCalendar',
+        summary: 'Télécharger un agenda entier (fichier .ics)',
+        params: z.object({ id }),
+        response: { 200: z.string() },
+      },
+    },
+    async (request, reply) => {
+      const ctx = await who(request);
+      try {
+        const ics = await calendar.exportIcs(ctx, request.params.id);
+        return await reply
+          .header('content-type', 'text/calendar; charset=utf-8')
+          .header('content-disposition', 'attachment; filename="agenda.ics"')
+          .header('cache-control', 'no-store')
+          .header('x-content-type-options', 'nosniff')
+          .serializer((text: string) => text)
+          .send(ics);
+      } catch (error) {
+        if (error instanceof DuplicateCalendarError) {
+          throw new ProblemError({
+            status: 409,
+            slug: 'ambiguous-calendar',
+            title: 'Deux agendas ont ce nom et cette couleur',
+          });
+        }
+        if (error instanceof StalwartResponseTooLargeError) {
+          throw new ProblemError({
+            status: 413,
+            slug: 'export-too-large',
+            title: 'Agenda trop volumineux',
+          });
+        }
+        throw toProblem(error);
+      }
     },
   );
 

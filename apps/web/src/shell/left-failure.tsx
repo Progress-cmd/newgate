@@ -35,7 +35,10 @@ export function LeftFailureProvider({ children }: { children: ReactNode }) {
                 className="grid size-9 shrink-0 place-items-center rounded-sm"
                 onClick={() => {
                   setTexts([]);
-                  document.getElementById(MAIN_ID)?.focus();
+                  // Le bouton disparaît : le focus va au contenu, comme par le lien d'évitement.
+                  const main = document.getElementById(MAIN_ID);
+                  main?.setAttribute('tabindex', '-1');
+                  main?.focus();
                 }}
               >
                 <Icon name="close" size={18} />

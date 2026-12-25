@@ -12,11 +12,13 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - D-116 : Claude relit les captures et tranche les choix courants ; les sujets sensibles restent à Francis.
 - Fichiers : après « Réessayer », le PDF se rouvre à la page lue ; un onglet masqué ne demande plus l'état des analyses et le relit au retour ; un second Échap ne ferme plus un dialogue dont l'action est en cours.
 - Office : « Versions » toujours accessible dans l'éditeur, bandeau du verrou lisible à 320 px. Dans toutes les applis, une suppression qui échoue après qu'on a quitté la page se dit sur la suivante.
+- Agenda : « Télécharger (.ics) » et agendas masqués qui le restent (D-117). Dépendances mineures montées.
 
 **Appris**
 - `clamd` déclare sain un document chiffré (`AlertEncryptedDoc no`, D-88) : seul le parcours complet, avec le vrai antivirus, l'a montré. La protection se lit dans `blobs.locked`.
 - La relecture indépendante a trouvé que `pdf-lib` laissait du texte en clair dans un PDF « protégé ». Mes essais relisaient ses fichiers avec elle-même, ou sur des PDF trop simples : un chiffrement se vérifie aussi en cherchant le texte dans les octets. `qpdf` la remplace.
 - Arrêter un fil de force (`worker.terminate()`) pendant qu'il ouvre une compression fait échouer Node sur une assertion et tue **tout** le processus : annuler un ZIP pouvait donc, rarement, faire tomber `core` (environ un arrêt sur un à deux milliers ; Node 22 et 24). Vu parce qu'un processus d'essai est tombé une fois : un plantage isolé se lit jusqu'au bout, il ne se relance pas. Les fils partent maintenant d'eux-mêmes (`modules/drive/src/infra/stop-worker.ts`). Sur `main` depuis la PR #83, jamais mis en service.
+- `zod` essaie `eval` au premier schéma chargé : un module qui l'importait avant `api.ts` violait la CSP. Vu seulement par le garde-fou des parcours, pas par les tests unitaires ; toute l'interface passe maintenant par `apps/web/src/lib/zod.ts`.
 
 **Reste**
 - Essais de Francis : une copie protégée dans le vrai Word et sur téléphone (`docs/compat/archives.md`).
