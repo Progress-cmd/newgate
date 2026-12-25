@@ -14,7 +14,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Office : « Versions » toujours accessible dans l'éditeur, bandeau du verrou lisible à 320 px. Dans toutes les applis, une suppression qui échoue après qu'on a quitté la page se dit sur la suivante.
 - Accessibilité : audit des quatre applis ; en texte à 200 % sur un téléphone de 390 px, plus rien ne sort de l'écran (à 320 px, il reste un petit débordement, au backlog).
 - Agenda : « Télécharger (.ics) » et agendas masqués qui le restent (D-117). Dépendances mineures montées.
-- Stalwart : ses bannissements étaient sans fin faute de réglage ; ils ont maintenant une durée (D-118, à valider), prouvée par un essai (T9, point A9 de `docs/securite/avant-ouverture.md`).
+- Stalwart : ses bannissements étaient sans fin faute de réglage ; ils ont maintenant une durée (D-118, acceptée par Francis), prouvée par un essai (T9, point A9 de `docs/securite/avant-ouverture.md`).
 - Proposition : couper un compte partout et borner ce qu'une personne consomme (`docs/plans/2026-12-25-couper-un-compte.md`).
 - Propositions écrites pour Francis : partage de fichiers (`docs/plans/2026-12-25-partage-fichiers.md`) et six sujets courts (`docs/produit/propositions-2026-12-25.md`).
 
