@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { ALICE, APP, expect, login, test } from './fixtures.ts';
 
-// Texte agrandi à 200 % dans les réglages du téléphone (WCAG 1.4.4) : rien ne sort de l'écran, rien n'est coupé.
+// Dans le projet `chromium` seulement (playwright.config.ts). Texte agrandi à 200 % dans les réglages du téléphone (WCAG 1.4.4) : rien ne sort de l'écran, rien n'est coupé.
 test.use({ launchOptions: { args: ['--blink-settings=defaultFontSize=32'] } });
 
 const PAGES = [
@@ -30,8 +30,7 @@ const overflow = (page: Page) =>
     };
   });
 
-test('text at 200 % stays on the screen of a phone', async ({ page }, info) => {
-  test.skip(info.project.name !== 'chromium', 'réglage propre à Chromium, un seul essai suffit');
+test('text at 200 % stays on the screen of a phone', async ({ page }) => {
   await login(page, ALICE);
   await page.setViewportSize({ width: 390, height: 844 });
   for (const path of PAGES) {
