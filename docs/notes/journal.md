@@ -17,6 +17,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 **Reste**
 - D-123 à confirmer par Francis, puis la maquette de l'écran avant la PR C.
 - Une action « Copier » manque (note dans le plan, PR C).
+- À vérifier : `realm-prod.json` ne fixe pas `otpPolicyLookAheadWindow`. Si Keycloak retient alors 0, un téléphone décalé de quelques secondes voit ses codes refusés. La répétition de restauration a échoué une fois sur un code à cheval sur deux périodes ; le script d'essai le supporte désormais.
 
 ## 2026-12-25 — Session 36 : seconde lecture des ZIP et O6
 

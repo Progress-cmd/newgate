@@ -38,6 +38,24 @@ export function totp(secret: Buffer, now: number = Date.now()): string {
   return String(value % 1_000_000).padStart(6, '0');
 }
 
+/**
+ * Codes d'une même connexion. Un code refusé (ses 30 s finissaient pendant la vérification) ne se renvoie pas : le
+ * suivant attend la période suivante.
+ */
+function codes(): (secret: Buffer) => Promise<string> {
+  let last: string | undefined;
+  return async (secret) => {
+    if (totp(secret) === last) {
+      await new Promise((resolve) => setTimeout(resolve, 30_000 - (Date.now() % 30_000)));
+    }
+    last = totp(secret);
+    return last;
+  };
+}
+
+/** Pages et redirections d'une connexion, second facteur et un code refusé compris. */
+const MAX_STEPS = 12;
+
 /** Champs d'un formulaire HTML : name → value (entités décodées). */
 function formFields(form: string): Map<string, string> {
   const fields = new Map<string, string>();
@@ -102,7 +120,8 @@ export async function browserLogin(
   let response = await send(authorize, { redirect: 'manual' });
   let code: string | null = null;
   let page = '';
-  for (let step = 0; step < 8; step += 1) {
+  const nextOtp = codes();
+  for (let step = 0; step < MAX_STEPS; step += 1) {
     cookiesOf(response, jar);
     const location = response.headers.get('location');
     if (location !== null) {
@@ -125,7 +144,7 @@ export async function browserLogin(
       const secret = fields.get('totpSecret');
       if (secret === undefined) throw new Error(`${user.username} : secret TOTP absent de la page`);
       if (secondFactor !== undefined) secondFactor.secret = Buffer.from(secret, 'utf8');
-      fields.set('totp', totp(Buffer.from(secret, 'utf8')));
+      fields.set('totp', await nextOtp(Buffer.from(secret, 'utf8')));
       fields.set('userLabel', 'connexion scriptée');
       response = await send(setup.action, {
         method: 'POST',
@@ -141,7 +160,7 @@ export async function browserLogin(
         method: 'POST',
         redirect: 'manual',
         headers: { cookie: cookieHeader(jar) },
-        body: new URLSearchParams({ otp: totp(secondFactor.secret) }),
+        body: new URLSearchParams({ otp: await nextOtp(secondFactor.secret) }),
       });
       continue;
     }
