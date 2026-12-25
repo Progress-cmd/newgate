@@ -9,9 +9,11 @@ describe('createMessenger', () => {
     const send = createMessenger(window);
     send('ready');
     send('error', 'password');
+    send('page', 7);
     expect(postMessage.mock.calls).toEqual([
       [{ source: 'newgate-viewer', type: 'ready' }, APP_ORIGIN],
       [{ source: 'newgate-viewer', type: 'error', code: 'password' }, APP_ORIGIN],
+      [{ source: 'newgate-viewer', type: 'page', page: 7 }, APP_ORIGIN],
     ]);
   });
 

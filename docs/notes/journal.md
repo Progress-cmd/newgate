@@ -10,6 +10,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - « Protéger par mot de passe » met le mot de passe dans le PDF, le docx, le xlsx ou le pptx lui-même, ou dans un ZIP ; « Retirer le mot de passe » fait l'inverse (D-115). Plan, mesures et constats : `docs/plans/2026-12-25-mot-de-passe-fichier.md`.
 - Limite de 25 Mio, et non 100 comme annoncé : au-delà, `core` manquerait de mémoire.
 - D-116 : Claude relit les captures et tranche les choix courants ; les sujets sensibles restent à Francis.
+- Fichiers : après « Réessayer », le PDF se rouvre à la page lue ; un onglet masqué ne demande plus l'état des analyses et le relit au retour ; un second Échap ne ferme plus un dialogue dont l'action est en cours.
 
 **Appris**
 - `clamd` déclare sain un document chiffré (`AlertEncryptedDoc no`, D-88) : seul le parcours complet, avec le vrai antivirus, l'a montré. La protection se lit dans `blobs.locked`.

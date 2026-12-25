@@ -144,6 +144,7 @@ async function show(user: ReturnType<typeof userEvent.setup>, name: string) {
 interface Message {
   type: string;
   code?: string;
+  page?: unknown;
   source?: string;
 }
 
@@ -501,6 +502,35 @@ describe('a preview already shown', () => {
       expect(within(dialog()).queryByRole('button', { name: t.retry })).toBeNull();
     },
   );
+
+  it('reopens at the page that was being read, for this file only', async () => {
+    const { user } = await displayed();
+    for (const page of [7, 'x', 0, 2.5, 1e9]) post({ type: 'page', page });
+    post({ type: 'error', code: 'load' });
+    await user.click(button(t.retry));
+    await waitFor(() => {
+      expect(frame()?.getAttribute('src')).toMatch(/\.2&lang=fr&page=7$/);
+    });
+    await user.click(button(t.next));
+    await waitFor(() => {
+      expect(frame()?.getAttribute('src')).toMatch(/\.3&lang=fr$/);
+    });
+  });
+
+  it('starts again at the first page when the page being read is the one that fails', async () => {
+    const { user } = await displayed();
+    post({ type: 'page', page: 7 });
+    post({ type: 'error', code: 'load' });
+    await user.click(button(t.retry));
+    await waitFor(() => {
+      expect(frame()?.getAttribute('src')).toMatch(/&page=7$/);
+    });
+    post({ type: 'error', code: 'load' });
+    await user.click(await within(dialog()).findByRole('button', { name: t.retry }));
+    await waitFor(() => {
+      expect(frame()?.getAttribute('src')).toMatch(/\.3&lang=fr$/);
+    });
+  });
 
   it('stays when the failure arrives before the window has rendered « ready »', async () => {
     const user = userEvent.setup();

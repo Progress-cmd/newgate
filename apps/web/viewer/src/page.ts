@@ -14,6 +14,8 @@ export function byId(doc: Document, id: string): HTMLElement {
 export interface Page {
   /** Nul : fragment mal formé, l'échec est déjà dit ; les touches restent actives. */
   ticket: string | null;
+  /** Page d'un PDF où reprendre la lecture. */
+  start: number;
   send: Send;
   text: (key: TextKey, n?: number) => string;
   lang: string;
@@ -41,7 +43,7 @@ export function openPage(
   },
 ): Page | null {
   const doc = win.document;
-  const { ticket, lang } = readFragment(win);
+  const { ticket, lang, page: start } = readFragment(win);
   const text = (key: TextKey, n?: number) =>
     TEXTS[lang][key].replace('{n}', n === undefined ? '' : String(n));
   doc.documentElement.lang = lang;
@@ -126,6 +128,7 @@ export function openPage(
 
   return {
     ticket,
+    start,
     send,
     text,
     lang,
