@@ -157,10 +157,13 @@ export interface MailApi {
   ): Promise<CreatedAppPassword>;
   /** Révoque un mot de passe de l'utilisateur ; NotFoundError s'il n'est pas à lui. */
   revokeAppPassword(ctx: MailContext, id: string): Promise<void>;
+  /** Révoque tous les mots de passe d'application de l'utilisateur (D-119) ; son compte reste ouvert. */
+  revokeAllAppPasswords(ctx: MailContext): Promise<void>;
   /**
    * Suspend le compte (D-78) : plus aucun jeton dérivé, et tous ses mots de passe d'application
    * détruits, donc ni SMTP, ni IMAP, ni DAV. Le compte reçoit toujours. NotFoundError s'il n'existe
-   * pas dans ce tenant ; relancer la commande est sans effet.
+   * pas dans ce tenant ; relancer la commande est sans effet. Une coupure inachevée reste notée
+   * (`cut_pending`) jusqu'à ce qu'un appel réussisse.
    */
   suspendAccount(ctx: MailContext): Promise<void>;
   /** Rétablit le compte ; ses anciens mots de passe d'application restent détruits. */
@@ -719,10 +722,17 @@ export function createMailModule(deps: {
       throw new StalwartUnavailableError('mot de passe non révoqué');
     },
 
+    async revokeAllAppPasswords(raw) {
+      const { accountName, accountId } = await ensureAccount(raw);
+      await destroyAppPasswords(accountName, accountId);
+    },
+
     async suspendAccount(raw) {
       // L'état d'abord : core ne signe plus rien pour ce compte, même si Stalwart ne répond pas.
       const { accountName, stalwartAccountId } = await setStatus(raw, 'disabled');
-      if (stalwartAccountId === null) return;
+      const { tenantId, userId } = parse(raw);
+      const finish = () => db.withTenant(tenantId, (tx) => accounts.finishCut(tx, userId));
+      if (stalwartAccountId === null) return finish();
       // Plus rien ne sort d'un compte suspendu, redirections comprises (D-105).
       // Leur échec n'empêche pas de couper les mots de passe ; il se dit à la fin.
       // La réponse d'absence échappe au plafond d'envoi (fait 56) : elle s'arrête aussi.
@@ -732,30 +742,9 @@ export function createMailModule(deps: {
         ...(await Promise.allSettled([applyRules(account, [])])),
         ...(await Promise.allSettled([silence(account)])),
       ];
-      // Deuxième tour : une création déjà en cours au moment de la suspension a pu aboutir.
-      for (let pass = 1; pass <= 3; pass++) {
-        const response = await securityCall(
-          accountName,
-          stalwartAccountId,
-          ['security'],
-          [['x:AppPassword/get', { ids: null, properties: ['id'] }, 'g']],
-        );
-        const ids = z
-          .array(z.object({ id: z.string() }))
-          .parse(response.list)
-          .map(({ id }) => id);
-        if (ids.length === 0) {
-          for (const cut of cuts) if (cut.status === 'rejected') throw cut.reason;
-          return;
-        }
-        await securityCall(
-          accountName,
-          stalwartAccountId,
-          ['security'],
-          [['x:AppPassword/set', { destroy: ids }, 'd']],
-        );
-      }
-      throw new StalwartUnavailableError('mots de passe non révoqués');
+      await destroyAppPasswords(accountName, stalwartAccountId);
+      for (const cut of cuts) if (cut.status === 'rejected') throw cut.reason;
+      await finish();
     },
 
     async resumeAccount(raw) {
@@ -765,6 +754,31 @@ export function createMailModule(deps: {
       if (rules.length > 0) await applyRules({ accountName, accountId: stalwartAccountId }, rules);
     },
   };
+
+  /** Sans contrôle de l'état du compte, comme securityCall. */
+  async function destroyAppPasswords(accountName: string, accountId: string): Promise<void> {
+    // Deuxième tour : une création déjà en cours au moment de l'appel a pu aboutir.
+    for (let pass = 1; pass <= 3; pass++) {
+      const response = await securityCall(
+        accountName,
+        accountId,
+        ['security'],
+        [['x:AppPassword/get', { ids: null, properties: ['id'] }, 'g']],
+      );
+      const ids = z
+        .array(z.object({ id: z.string() }))
+        .parse(response.list)
+        .map(({ id }) => id);
+      if (ids.length === 0) return;
+      await securityCall(
+        accountName,
+        accountId,
+        ['security'],
+        [['x:AppPassword/set', { destroy: ids }, 'd']],
+      );
+    }
+    throw new StalwartUnavailableError('mots de passe non révoqués');
+  }
 
   async function setStatus(
     raw: MailContext,

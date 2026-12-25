@@ -234,6 +234,22 @@ export function registerMailRoutes(
   );
 
   api.delete(
+    '/app-passwords',
+    {
+      schema: {
+        tags,
+        operationId: 'revokeAllAppPasswords',
+        summary: 'Révoquer tous ses mots de passe d’application',
+      },
+    },
+    async (request, reply) => {
+      const ctx = await who(request);
+      await run(() => mail.revokeAllAppPasswords(ctx));
+      return reply.status(204).send();
+    },
+  );
+
+  api.delete(
     '/app-passwords/:id',
     {
       schema: {
