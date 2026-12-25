@@ -1041,7 +1041,7 @@
       "value": "{{used}} of {{limit}}",
       "low": "Almost full",
       "nearly": "Your mailbox is almost full: {{used}} of {{limit}}. Delete some messages, then empty the Trash.",
-      "full": "Your mailbox is full. Messages sent to you wait for 3 days, then go back to their sender. Delete some messages, then empty the Trash: the ones still waiting will arrive.",
+      "full": "Your mailbox is full: messages sent to you wait, for 3 days at most, and so do your redirects. Delete some messages, then empty the Trash; the ones waiting will arrive.",
       "trash": "Open the Trash"
     },
     "new": "New message",

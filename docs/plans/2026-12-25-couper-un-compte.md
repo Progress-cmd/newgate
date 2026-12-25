@@ -52,12 +52,12 @@ Le quota de stockage se compte par organisation. Quatre voies y échappent.
 |---|---|---|---|
 | Remplir, vider la corbeille, recommencer : le contenu effacé reste 48 h (D-92) | Disque plein | Volume envoyé par personne et par 24 h, extraction de ZIP et enregistrements Office compris | 10 / 200 / 500 Go |
 | Dossiers et fichiers vides, sans poids | Base énorme, listes lentes | Nombre d'éléments par organisation, corbeille comprise | 20 000 / 500 000 / 5 000 000 |
-| Mail, agenda et contacts : hors du quota | Disque plein | D'abord **mesurer** : compter la place de chaque boîte, l'afficher, alerter. Puis refuser à la limite | À fixer après la mesure |
+| Mail, agenda et contacts : hors du quota | Disque plein | D'abord **mesurer** : compter la place de chaque boîte, l'afficher, alerter. Puis refuser à la limite | 2 / 25 / 50 Go par personne (D-120) |
 | Requêtes d'agenda et de contacts en boucle depuis un appareil | Serveur ralenti | Limite par adresse sur Traefik, large (600 par minute) | La même |
 
 - Les valeurs s'ajoutent aux droits d'usage du catalogue, comme `storageGb`. Francis est sur l'offre que son instance a choisie : ses usages normaux n'en approchent pas.
 - **Mail** : essai fait (fait 60 de `docs/notes/stalwart-1.2.md`). La version libre de Stalwart mesure chaque boîte, agendas et contacts compris, et accepte une limite compte par compte. La personne voit sa place dans Mail ; `admin mail-space` liste les boîtes ; `newgate-mail-space.timer` alerte au-delà de `mail.spaceAlertGb` (20 Go par défaut).
-- **Reste à décider** : la limite de chaque offre. Une boîte pleine refuse les rendez-vous et les imports, mais accepte encore le courrier, qui attend dans la file au lieu d'être livré.
+- **Décidé depuis** (D-120) : 2 / 25 / 50 Go par personne. Un document Office déjà ouvert s'enregistre jusqu'à deux fois le volume du jour (D-121).
 
 ## Découpage
 

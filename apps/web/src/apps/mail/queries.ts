@@ -263,9 +263,6 @@ export function useOwnAddresses() {
     queryKey: mailKeys.addresses,
     queryFn: () => api.listOwnAddresses(),
     staleTime: 5 * 60_000,
-    // Presque pleine, on y fait de la place : l'avertissement doit s'en aller de lui-même.
-    refetchInterval: ({ state }) =>
-      state.data !== undefined && isNearlyFull(state.data) ? 20_000 : false,
   });
 }
 
@@ -306,6 +303,9 @@ export function useMailSpace() {
     queryFn: () => api.getMailSpace(),
     // Un ordre de grandeur : inutile de la relire à chaque dossier ouvert.
     staleTime: 5 * 60_000,
+    // Presque pleine, on y fait de la place : l'avertissement doit s'en aller de lui-même.
+    refetchInterval: ({ state }) =>
+      state.data !== undefined && isNearlyFull(state.data) ? 20_000 : false,
   });
 }
 

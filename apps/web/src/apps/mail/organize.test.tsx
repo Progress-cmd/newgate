@@ -81,6 +81,21 @@ describe('mail: space used (D-119, D-120)', () => {
     expect(screen.queryByRole('link', { name: t.space.trash })).toBeNull();
   });
 
+  it('takes the warning away by itself once there is room', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { mail } = open25(23 * GB);
+      await screen.findByText(banner(nearly));
+      mail.api.getMailSpace.mockResolvedValue({ usedBytes: GB, limitBytes: 25 * GB });
+      await vi.advanceTimersByTimeAsync(21_000);
+      await waitFor(() => {
+        expect(screen.queryByText(banner(nearly))).toBeNull();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('says what a full mailbox means for new messages', async () => {
     open25(24.9 * GB);
     expect(await screen.findByText(t.space.full)).toBeTruthy();

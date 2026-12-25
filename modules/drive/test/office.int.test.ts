@@ -685,14 +685,21 @@ describe('saving', () => {
     await expectClean(t);
   });
 
-  it('counts every save in the daily volume of the person (D-119)', async () => {
+  it('saves an open document up to twice the daily volume, and nothing else past it (D-121)', async () => {
     const { t, actor, root } = await f.tenant({ uploadGbPerDay: 1000 / 2 ** 30 });
     const file = await uploadClean(f, t, actor, root, 'a.docx', docx(400));
     const s = await openSession(t, actor, file.nodeId);
     await office.lock(s, 'L');
-    expect(await save(s, 'L', docx(400))).toMatchObject({ ok: true });
-    await expect(save(s, 'L', docx(400))).rejects.toBeInstanceOf(DailyVolumeError);
-    expect(await save(s, 'L', docx(200))).toMatchObject({ ok: true });
+    for (let i = 0; i < 2; i += 1) {
+      expect(await save(s, 'L', docx(400))).toMatchObject({ ok: true });
+    }
+    // 1 200 octets sur 1 000 : plus aucun envoi, mais le document ouvert s'enregistre encore.
+    await expect(uploadClean(f, t, actor, root, 'b.docx', docx(400))).rejects.toBeInstanceOf(
+      DailyVolumeError,
+    );
+    await expect(save(s, 'L', docx(801))).rejects.toBeInstanceOf(DailyVolumeError);
+    expect(await save(s, 'L', docx(800))).toMatchObject({ ok: true });
+    await expect(save(s, 'L', docx(200))).rejects.toBeInstanceOf(DailyVolumeError);
     await expectClean(t);
   });
 

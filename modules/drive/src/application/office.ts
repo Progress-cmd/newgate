@@ -508,7 +508,10 @@ export function createOfficeModule(
         }
         if (size > bounds.maxFile) throw new FileTooLargeError(bounds.maxFile);
         await discardLater(tx, await uploads.releaseExpired(tx));
-        await claimSpace(tx, id, s.userId, { bytes: size, nodes: 0 }, bounds);
+        // Un document déjà ouvert s'enregistre jusqu'à deux fois le volume du jour : le refuser ferait perdre
+        // ce qui vient d'être écrit (D-121).
+        const margin = { ...bounds, daily: 2 * bounds.daily };
+        await claimSpace(tx, id, s.userId, { bytes: size, nodes: 0 }, margin);
         const uploadId = newId();
         const blobId = newId();
         await uploads.insertEditUpload(tx, id, {
