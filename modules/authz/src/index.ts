@@ -5,7 +5,9 @@ export {
   AUTHZ_MODULE,
   type AuthzApi,
   createAuthzModule,
+  type Grant,
   RelationCycleError,
+  type SharedPermission,
 } from './application/authz.ts';
 export {
   impliedBy,

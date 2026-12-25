@@ -84,6 +84,70 @@ describe('authz', () => {
     );
   });
 
+  it('gives a subject one permission at a time on an object, and takes it back', async () => {
+    const [alice, carol, d] = [user(), user(), file()];
+    await authz.writeRelations(A, [{ object: d, relation: 'owner', subject: alice }]);
+    const can = (permission: 'viewer' | 'editor') =>
+      authz.check(A, { subject: carol, permission, object: d });
+    await authz.setPermission(A, { object: d, subject: carol, permission: 'editor' });
+    expect([await can('viewer'), await can('editor')]).toEqual([true, true]);
+    await authz.setPermission(A, { object: d, subject: carol, permission: 'viewer' });
+    expect([await can('viewer'), await can('editor')]).toEqual([true, false]);
+    // Un autre tenant ne touche à rien.
+    await authz.setPermission(B, { object: d, subject: carol, permission: null });
+    expect(await can('viewer')).toBe(true);
+    await authz.setPermission(A, { object: d, subject: carol, permission: null });
+    expect(await can('viewer')).toBe(false);
+    // La propriété ne se retire pas par là.
+    await authz.setPermission(A, { object: d, subject: alice, permission: null });
+    expect(await authz.check(A, { subject: alice, permission: 'owner', object: d })).toBe(true);
+    await expect(
+      authz.setPermission(A, { object: d, subject: carol, permission: 'owner' as 'editor' }),
+    ).rejects.toThrow();
+  });
+
+  it('says who holds what on objects, and what a subject holds itself or by its groups', async () => {
+    const [alice, carol, g, d1, d2, d3] = [user(), user(), group(), file(), file(), file()];
+    await authz.writeRelations(A, [
+      { object: d1, relation: 'owner', subject: alice },
+      { object: g, relation: 'member', subject: carol },
+      { object: d1, relation: 'viewer', subject: carol },
+      { object: d1, relation: 'editor', subject: members(g) },
+      { object: d2, relation: 'viewer', subject: members(g) },
+      parent(d3, d2),
+    ]);
+    const objects = [d1, d2, d3];
+    const all = await authz.listGrants(A, objects);
+    expect(all).toHaveLength(4);
+    expect(all).toContainEqual({ object: d1, permission: 'owner', subject: alice });
+    expect(all).toContainEqual({ object: d1, permission: 'editor', subject: members(g) });
+    // Directement : rien d'hérité, la plus forte permission de chaque objet.
+    expect(await authz.permissionsOn(A, { subject: carol, objects })).toEqual(
+      new Map([
+        [d1.id, 'editor'],
+        [d2.id, 'viewer'],
+      ]),
+    );
+    expect(await authz.permissionsOn(A, { subject: user(), objects })).toEqual(new Map());
+    expect(await authz.listGrants(B, objects)).toEqual([]);
+    expect(await authz.permissionsOn(B, { subject: carol, objects })).toEqual(new Map());
+    expect(await authz.listGrants(A, [])).toEqual([]);
+  });
+
+  it('forgets objects that no longer exist', async () => {
+    const [carol, d1, d2] = [user(), file(), file()];
+    await authz.writeRelations(A, [
+      { object: d1, relation: 'viewer', subject: carol },
+      { object: d2, relation: 'viewer', subject: carol },
+    ]);
+    await authz.forgetObjects(B, 'file', [d1.id]);
+    await authz.forgetObjects(A, 'folder', [d1.id]);
+    expect(await authz.listGrants(A, [d1, d2])).toHaveLength(2);
+    await authz.forgetObjects(A, 'file', [d1.id]);
+    expect((await authz.listGrants(A, [d1, d2])).map((x) => x.object)).toEqual([d2]);
+    await authz.forgetObjects(A, 'file', []);
+  });
+
   it('refuses a parent cycle', async () => {
     const [f1, f2, f3] = [folder(), folder(), folder()];
     await authz.writeRelations(A, [parent(f2, f1), parent(f3, f2)]);

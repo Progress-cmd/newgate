@@ -63,6 +63,39 @@ describe('identity', () => {
     expect((await identity.listUsers(P, { limit: 10 })).items).toHaveLength(1);
   });
 
+  it('finds active members and groups by name or address, without case or accents', async () => {
+    const t = parseTenantId(
+      (await tenancy.createTenant({ kind: 'organization', name: 'noms', planId: 'pro' })).tenantId,
+    );
+    const add = (email: string, displayName: string) =>
+      identity.createUser(t, { keycloakSub: newId(), email, displayName });
+    const zoe = await add('z.durand@acme.test', 'Zoé Durand');
+    const eli = await add('eli@acme.test', 'Élie Martin');
+    const gone = await add('zoe@acme.test', 'Zoe Partie');
+    await identity.setUserStatus(t, gone.userId, 'disabled');
+    const group = await identity.createGroup(t, { name: 'Équipe zoologie' });
+    const find = async (q: string) =>
+      (await identity.searchDirectory(t, { q, limit: 10 })).map((e) => [e.type, e.id]);
+    expect(await find('zoe')).toEqual([['user', zoe.userId]]);
+    expect(await find('ÉLIE mart')).toEqual([['user', eli.userId]]);
+    expect(await find('acme.test')).toHaveLength(2);
+    expect(await find('zo')).toEqual([
+      ['group', group.groupId],
+      ['user', zoe.userId],
+    ]);
+    expect(await find('')).toHaveLength(3);
+    expect(await find('100%_')).toEqual([]);
+    expect(await identity.searchDirectory(t, { q: '', limit: 1 })).toHaveLength(1);
+    expect(await identity.searchDirectory(A, { q: 'zoologie', limit: 10 })).toEqual([]);
+    // Un compte désactivé garde son nom là où il a laissé une trace.
+    const ids = [gone.userId, zoe.userId, newId()];
+    expect((await identity.getUsers(t, ids)).map((u) => u.userId).sort()).toEqual(
+      [gone.userId, zoe.userId].sort(),
+    );
+    expect(await identity.getUsers(A, ids)).toEqual([]);
+    expect(await identity.getUsers(t, [])).toEqual([]);
+  });
+
   it('email is unique per tenant, case-insensitive', async () => {
     await identity.createUser(A, user('bob@acme.test'));
     await expect(identity.createUser(A, user('Bob@Acme.test'))).rejects.toThrow(DuplicateUserError);
