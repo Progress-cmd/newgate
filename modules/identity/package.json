@@ -12,7 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@fastify/swagger": "9.9.5",
+    "@fastify/swagger": "9.10.0",
     "@newgate/module-tenancy": "workspace:*",
     "@newgate/platform": "workspace:*",
     "drizzle-orm": "0.45.4",
