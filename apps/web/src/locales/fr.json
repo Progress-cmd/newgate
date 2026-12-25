@@ -1040,6 +1040,7 @@
       "label": "Mail, agenda et contacts",
       "value": "{{used}} sur {{limit}}",
       "low": "Presque plein",
+      "none": "Plein",
       "nearly": "Votre boîte est presque pleine : {{used}} sur {{limit}}. Supprimez des messages, puis videz la Corbeille.",
       "full": "Votre boîte est pleine : les messages qu'on vous envoie attendent, 3 jours au plus, et vos redirections aussi. Supprimez des messages, puis videz la Corbeille ; ceux qui attendent arriveront.",
       "trash": "Ouvrir la Corbeille"

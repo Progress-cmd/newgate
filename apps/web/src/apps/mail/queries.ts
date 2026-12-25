@@ -295,6 +295,10 @@ export function useRefreshInvitations(): () => Promise<void> {
 export const isNearlyFull = ({ usedBytes, limitBytes }: MailSpace): boolean =>
   usedBytes >= 0.9 * limitBytes;
 
+/** Avant le dernier octet : un message ordinaire peut déjà ne plus entrer. */
+export const isFull = ({ usedBytes, limitBytes }: MailSpace): boolean =>
+  usedBytes >= 0.99 * limitBytes;
+
 /** Place prise par les messages, agendas et contacts, et sa limite. */
 export function useMailSpace() {
   const { api } = useServices();

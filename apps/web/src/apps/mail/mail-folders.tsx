@@ -23,7 +23,7 @@ import { ConfirmDialog } from '../../shell/confirm-dialog.tsx';
 import { NameDialog } from '../../shell/name-dialog.tsx';
 import { AbsenceDialog } from './absence.tsx';
 import { folderTree } from './folders.ts';
-import { mailboxName, useMailboxes, useMailSpace, useRefreshMail } from './queries.ts';
+import { isFull, mailboxName, useMailboxes, useMailSpace, useRefreshMail } from './queries.ts';
 
 const ICONS: Record<NonNullable<Mailbox['role']>, IconName> = {
   inbox: 'mail',
@@ -215,7 +215,7 @@ export function MailFolders({
             used: formatBytes(space.data.usedBytes, i18n.language),
             limit: formatBytes(space.data.limitBytes, i18n.language),
           })}
-          nearlyFullText={t('mail.space.low')}
+          nearlyFullText={t(isFull(space.data) ? 'mail.space.none' : 'mail.space.low')}
         />
       )}
       {asked?.kind === 'absence' && (

@@ -99,6 +99,8 @@ describe('mail: space used (D-119, D-120)', () => {
   it('says what a full mailbox means for new messages', async () => {
     open25(24.9 * GB);
     expect(await screen.findByText(t.space.full)).toBeTruthy();
+    expect(screen.getByText(t.space.none)).toBeTruthy();
+    expect(screen.queryByText(t.space.low)).toBeNull();
   });
 
   it('says nothing when the server cannot tell', async () => {
