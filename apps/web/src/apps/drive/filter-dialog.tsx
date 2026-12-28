@@ -1,15 +1,20 @@
 // Fenêtre « Filtrer la recherche » (D-130) : rien n'est demandé avant « Voir les résultats ».
 import { Button, Dialog, useLiveRegion } from '@newgate/ui';
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SEARCH_TYPES } from '../../lib/api.ts';
-import { PERIODS, type SearchFilters } from './filters.ts';
+import {
+  choiceOf,
+  FILTER_FIELD as FIELD,
+  type PeriodProblem,
+  readPeriod,
+} from '../../shell/filters.ts';
+import { FilterField as Field, PeriodField } from '../../shell/search-filters.tsx';
+import type { SearchFilters } from './filters.ts';
 import { FolderPicker, SHARED } from './folder-picker.tsx';
 import { type MemberChoice, MemberField } from './member-field.tsx';
 import { useDriveNode } from './queries.ts';
 
-const FIELD = 'min-h-11 w-full rounded-md border border-border bg-bg px-3 py-2 text-text';
-const WHENS = ['', ...PERIODS, 'dates'] as const;
 const OWNERS = ['', 'me', 'others', 'person'] as const;
 
 export function FilterDialog({
@@ -28,12 +33,7 @@ export function FilterDialog({
   const { region, announce } = useLiveRegion();
   const id = useId();
   const [type, setType] = useState<string>(filters.type ?? '');
-  const [when, setWhen] = useState<(typeof WHENS)[number]>(
-    typeof filters.when === 'object' ? 'dates' : (filters.when ?? ''),
-  );
-  const [dates, setDates] = useState(
-    typeof filters.when === 'object' ? filters.when : { from: '', to: '' },
-  );
+  const [period, setPeriod] = useState(() => choiceOf(filters.when));
   const [owner, setOwner] = useState<(typeof OWNERS)[number]>(
     typeof filters.owner === 'object' ? 'person' : (filters.owner ?? ''),
   );
@@ -47,11 +47,7 @@ export function FilterDialog({
   );
   const [folder, setFolder] = useState(filters.within);
   const [picking, setPicking] = useState(false);
-  const [problem, setProblem] = useState<'noDate' | 'wrongDate' | 'badDates' | 'noPerson' | null>(
-    null,
-  );
-  const from = useRef<HTMLInputElement>(null);
-  const to = useRef<HTMLInputElement>(null);
+  const [problem, setProblem] = useState<PeriodProblem | 'noPerson' | null>(null);
   const who = useRef<HTMLInputElement>(null);
   const choose = useRef<HTMLButtonElement>(null);
   // Le bouton qui vient de choisir un dossier disparaît : le focus revient à celui qui en propose un.
@@ -60,28 +56,11 @@ export function FilterDialog({
     if (back > 0) choose.current?.focus();
   }, [back]);
 
-  const apply = () => {
-    // Une date à moitié tapée vaut un champ vide pour la page : seul le navigateur le sait.
-    const wrong = [from, to].find(({ current }) => {
-      const { badInput, rangeUnderflow, rangeOverflow } = current?.validity ?? {};
-      return badInput === true || rangeUnderflow === true || rangeOverflow === true;
-    });
-    if (wrong !== undefined) {
-      setProblem('wrongDate');
-      wrong.current?.focus();
-      return;
-    }
-    const wrongDates =
-      when !== 'dates'
-        ? null
-        : dates.from === '' && dates.to === ''
-          ? 'noDate'
-          : dates.from !== '' && dates.to !== '' && dates.to < dates.from
-            ? 'badDates'
-            : null;
-    if (wrongDates !== null) {
-      setProblem(wrongDates);
-      from.current?.focus();
+  const apply = (form: HTMLFormElement) => {
+    const read = readPeriod(form, period);
+    if ('problem' in read) {
+      setProblem(read.problem);
+      read.field?.focus();
       return;
     }
     if (owner === 'person' && person.member === null) {
@@ -92,7 +71,7 @@ export function FilterDialog({
     const wanted = SEARCH_TYPES.find((known) => known === type);
     onApply({
       ...(wanted === undefined ? {} : { type: wanted }),
-      ...(when === '' ? {} : { when: when === 'dates' ? dates : when }),
+      ...read,
       ...(owner === ''
         ? {}
         : owner === 'person'
@@ -106,23 +85,14 @@ export function FilterDialog({
     setPicking(false);
     setBack((n) => n + 1);
   };
-  const error = (about: 'dates' | 'person') =>
-    problem !== null && (problem === 'noPerson') === (about === 'person') ? (
-      <p id={`${id}-error`} role="alert" className="text-sm text-danger-text">
-        {t(`drive.filters.${problem}`)}
-      </p>
-    ) : null;
-  const blamed = (about: 'dates' | 'person') =>
-    error(about) === null ? {} : { 'aria-invalid': true, 'aria-describedby': `${id}-error` };
-
   return (
-    <Dialog open title={t('drive.filters.title')} onClose={onClose}>
+    <Dialog open title={t('common.filters.title')} onClose={onClose}>
       <form
         noValidate
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          apply();
+          apply(event.currentTarget);
         }}
       >
         <Field id={`${id}-type`} label={t('drive.filters.type')}>
@@ -143,48 +113,15 @@ export function FilterDialog({
           </select>
         </Field>
 
-        <Field id={`${id}-when`} label={t('drive.filters.when')}>
-          <select
-            id={`${id}-when`}
-            value={when}
-            className={FIELD}
-            onChange={(e) => {
-              setProblem(null);
-              setWhen(WHENS.find((w) => w === e.target.value) ?? '');
-            }}
-          >
-            {WHENS.map((value) => (
-              <option key={value} value={value}>
-                {t(`drive.filters.${value === '' ? 'anyTime' : value}`)}
-              </option>
-            ))}
-          </select>
-        </Field>
-        {when === 'dates' && (
-          <div className="flex flex-col gap-1">
-            <div className="grid grid-cols-2 gap-3 tight:grid-cols-1">
-              {(['from', 'to'] as const).map((side) => (
-                <Field key={side} id={`${id}-${side}`} label={t(`drive.filters.${side}`)}>
-                  <input
-                    ref={side === 'from' ? from : to}
-                    id={`${id}-${side}`}
-                    type="date"
-                    min="1970-01-01"
-                    max="9998-12-31"
-                    value={dates[side]}
-                    className={FIELD}
-                    {...blamed('dates')}
-                    onChange={(e) => {
-                      setProblem(null);
-                      setDates({ ...dates, [side]: e.target.value });
-                    }}
-                  />
-                </Field>
-              ))}
-            </div>
-            {error('dates')}
-          </div>
-        )}
+        <PeriodField
+          label={t('drive.filters.when')}
+          value={period}
+          problem={problem === 'noPerson' ? null : problem}
+          onValue={(value) => {
+            setProblem(null);
+            setPeriod(value);
+          }}
+        />
 
         <Field id={`${id}-owner`} label={t('drive.filters.owner')}>
           <select
@@ -218,15 +155,21 @@ export function FilterDialog({
                 announce={announce}
                 helpId={`${id}-nobody`}
                 className={FIELD}
-                {...blamed('person')}
+                {...(problem === 'noPerson'
+                  ? { 'aria-invalid': true, 'aria-describedby': `${id}-error` }
+                  : {})}
               />
             </Field>
-            {error('person')}
+            {problem === 'noPerson' && (
+              <p id={`${id}-error`} role="alert" className="text-sm text-danger-text">
+                {t('drive.filters.noPerson')}
+              </p>
+            )}
           </div>
         )}
 
         <fieldset className="flex min-w-0 flex-col gap-2">
-          <legend className="mb-1 font-medium">{t('drive.filters.within')}</legend>
+          <legend className="mb-1 font-medium">{t('common.filters.within')}</legend>
           {picking && start !== undefined ? (
             <Picking
               start={folder?.id ?? start}
@@ -275,21 +218,10 @@ export function FilterDialog({
           <Button variant="secondary" onClick={onClose}>
             {t('common.dialog.cancel')}
           </Button>
-          <Button type="submit">{t('drive.filters.apply')}</Button>
+          <Button type="submit">{t('common.filters.apply')}</Button>
         </div>
       </form>
     </Dialog>
-  );
-}
-
-function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <label htmlFor={id} className="font-medium">
-        {label}
-      </label>
-      {children}
-    </div>
   );
 }
 

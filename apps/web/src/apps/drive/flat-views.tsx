@@ -4,8 +4,14 @@ import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DriveNode } from '../../lib/api.ts';
 import type { PathStep } from './details-panel.tsx';
-import { ChosenFilters } from './chosen-filters.tsx';
-import { countFilters, type SearchFilters, searchOptions } from './filters.ts';
+import { ChosenFilters } from '../../shell/search-filters.tsx';
+import {
+  chosenKeys,
+  countFilters,
+  filterLabel,
+  type SearchFilters,
+  searchOptions,
+} from './filters.ts';
 import { NodeBrowser } from './node-browser.tsx';
 import {
   useDriveFavorites,
@@ -78,7 +84,7 @@ export function SearchView({
   filters: SearchFilters;
   onFilters: (filters: SearchFilters) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const announce = useAnnounce();
   const filtered = countFilters(filters) > 0;
   const tooMany = q.split(/\s+/).length > MAX_SEARCH_WORDS;
@@ -113,7 +119,22 @@ export function SearchView({
   return (
     <NodeBrowser
       title={title}
-      below={filtered && <ChosenFilters filters={filters} onChange={onFilters} />}
+      below={
+        filtered && (
+          <ChosenFilters
+            chosen={chosenKeys(filters).map((key) => ({
+              key,
+              name: filterLabel(t, i18n.language, filters, key),
+            }))}
+            onRemove={(key) => {
+              onFilters({ ...filters, [key]: undefined });
+            }}
+            onClear={() => {
+              onFilters({});
+            }}
+          />
+        )
+      }
       {...(nothing || tooMany
         ? {
             instead: (
