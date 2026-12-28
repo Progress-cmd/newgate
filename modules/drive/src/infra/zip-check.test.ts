@@ -332,6 +332,94 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
     expect(opened).toBeLessThan(20);
   });
 
+  it('hands over what software keeps when it believes the announced size', async () => {
+    for (const method of [0, 8]) {
+      const lying = entry('a', { method, local: { size: 10 } });
+      const lone = craftZip([lying], { without: 'table' });
+      expect(await fragments(Buffer.concat([before, lone, after]))).toEqual({
+        reason: null,
+        kept: [whole, whole.slice(0, 10)],
+      });
+    }
+  });
+
+  it('does not ask the storage once per entry when something lies between them', async () => {
+    const kinds: Partial<CraftedEntry>[] = [{}, { descriptor: 32 }, { local: { size: 9999 } }];
+    for (const more of kinds) {
+      const one = craftZip([entry('a', more)], { without: 'table' });
+      const bytes = Buffer.concat([
+        before,
+        ...Array.from({ length: 400 }, () => [one, Buffer.from('x')]).flat(),
+      ]);
+      let opened = 0;
+      let given = 0;
+      const reason = await check(bytes, {
+        onOpen: () => {
+          opened += 1;
+        },
+        onFragment: async (fragment) => {
+          for await (const part of await fragment.open()) given += part.length;
+          return true;
+        },
+      });
+      expect([more, reason, given]).toEqual([
+        more,
+        null,
+        more === kinds[0] ? 0 : 400 * text.length,
+      ]);
+      expect(opened).toBeLessThan(20);
+    }
+  });
+
+  it('takes a range that comes back short or changed for a failure, never for a verdict', async () => {
+    const content = Buffer.from(randomBytes(LIMIT / 4).toString('hex'));
+    const late: CraftedEntry = { name: 'a', content, descriptor: 32 };
+    const bytes = Buffer.concat([before, craftZip([late], { without: 'table' }), after]);
+    // Après la recherche des en-têtes (1re demande), l'entrée elle-même.
+    const spoiled = (spoil: (part: Buffer) => Buffer) => {
+      let asked = 0;
+      return readAgain(
+        {
+          head: bytes.subarray(0, 8),
+          size: bytes.length,
+          open: ({ start, end }) => {
+            asked += 1;
+            const part = Buffer.from(bytes.subarray(start, end + 1));
+            return Promise.resolve(chunked(asked === 2 ? spoil(part) : part, 1000));
+          },
+        },
+        { maxEntryBytes: LIMIT, maxTotalBytes: 100 * LIMIT },
+        { onFragment: () => Promise.resolve(true) },
+      );
+    };
+    expect(await spoiled((part) => part)).toBeNull();
+    await expect(spoiled((part) => part.subarray(0, 900))).rejects.toThrow('incomplet');
+  });
+
+  it('fails when what it hands over is no longer what it has checked', async () => {
+    // Plus grande que ce qui est gardé en mémoire : elle est redemandée au stockage pour l'antivirus.
+    const content = randomBytes(3 * 2 ** 19);
+    const late: CraftedEntry = { name: 'a', content, method: 0, descriptor: 32 };
+    const bytes = Buffer.concat([before, craftZip([late], { without: 'table' }), after]);
+    const read = readAgain(
+      {
+        head: bytes.subarray(0, 8),
+        size: bytes.length,
+        open: ({ start, end }) => Promise.resolve(chunked(bytes.subarray(start, end + 1), 65_536)),
+      },
+      { maxEntryBytes: 2 ** 30, maxTotalBytes: 2 ** 30 },
+      {
+        onFragment: async (fragment) => {
+          bytes[before.length + 1000] = (bytes[before.length + 1000] ?? 0) ^ 1;
+          let left = fragment.size;
+          for await (const part of await fragment.open()) left -= part.length;
+          return left === 0;
+        },
+      },
+    );
+    await expect(read).rejects.toThrow('changé');
+  });
+
   it('stops at the first part that is not clean', async () => {
     let seen = 0;
     const zip = craftZip([entry('a', { descriptor: 32 }), entry('b', { descriptor: 32 })]);

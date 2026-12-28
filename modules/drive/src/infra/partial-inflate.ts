@@ -1,6 +1,6 @@
 // Décompression d'un contenu coupé ou abîmé (deflate, RFC 1951) : tout ce qui se lit avant l'erreur (D-126). Le moteur
 // de Node jette ce qu'il avait en main quand il échoue, et s'arrête où `unzip` ou 7-Zip continuent : ce lecteur-ci est
-// lent mais tolérant, pour rendre au moins tout ce qu'un logiciel de décompression en tirerait.
+// lent mais tolérant, et rend chaque longueur à laquelle un logiciel de décompression s'arrêterait.
 
 const MAX_BITS = 15;
 const END_OF_BLOCK = 256;
@@ -21,12 +21,31 @@ const LENGTH_CODES = 286;
 const DISTANCE_CODES = 30;
 /** Au bout des données, 7-Zip finit le dernier symbole avec des bits à 1. */
 const PADDING_BYTES = 16;
+/** `unzip` écrit par blocs de cette taille : d'un contenu cassé, il ne garde que ceux qui étaient pleins. */
+const UNZIP_WINDOW = 65_536;
 const CODE_LENGTH_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
 
 /** La suite ne se lit pas : ce qui précède est tout ce qu'il y a. */
 class Stop extends Error {}
 /** Plus de contenu que permis. */
 class TooLarge extends Error {}
+
+/** Écarts à la norme que des logiciels acceptent, et d'autres non. */
+type Leniency =
+  | 'padding'
+  | 'past-padding'
+  | 'too-many-lengths'
+  | 'too-many-distances'
+  | 'repeat-nothing'
+  | 'repeat-too-far'
+  | 'incomplete-own'
+  | 'incomplete-lengths'
+  | 'incomplete-longer-lengths'
+  | 'incomplete-distances'
+  | 'no-distances'
+  | 'no-end'
+  | 'unknown-length'
+  | 'before-start';
 
 /** Jeu de codes canonique : nombre de codes par longueur, et symboles dans l'ordre. */
 interface Codes {
@@ -57,7 +76,7 @@ function codesOf(lengths: readonly number[]): Codes {
     symbols[next[length] ?? 0] = symbol;
     next[length] = (next[length] ?? 0) + 1;
   });
-  return { count, symbols, incomplete: left > 0 && symbols.length > 1 };
+  return { count, symbols, incomplete: left > 0 };
 }
 
 const FIXED_LENGTHS = codesOf(
@@ -72,8 +91,11 @@ class Inflater {
   #at = 0;
   #out: Buffer;
   #size = 0;
-  /** Taille rendue au premier écart à la norme : un lecteur strict s'arrête là. */
-  #strict: number | null = null;
+  /**
+   * Taille rendue au premier écart de chaque sorte. Un logiciel s'arrête au premier de ceux qu'il refuse, quels qu'ils
+   * soient : sa lecture est donc l'une de celles-là.
+   */
+  readonly #stops = new Map<Leniency, number>();
 
   constructor(input: Buffer, max: number) {
     this.#input = input;
@@ -82,6 +104,7 @@ class Inflater {
   }
 
   run(): Buffer[] {
+    let whole = false;
     try {
       let last = false;
       while (!last) {
@@ -90,18 +113,24 @@ class Inflater {
         if (type === 0) this.#storedBlock();
         else if (type === 1) this.#block(FIXED_LENGTHS, FIXED_DISTANCES);
         else if (type === 2) this.#ownBlock();
-        else break;
+        else throw new Stop();
       }
+      whole = true;
     } catch (error) {
       if (!(error instanceof Stop)) throw error;
     }
     const all = this.#out.subarray(0, this.#size);
-    const strict = this.#strict ?? this.#size;
-    return strict > 0 && strict < this.#size ? [all, all.subarray(0, strict)] : [all];
+    if (whole && this.#stops.size === 0) return [all];
+    const sizes = [this.#size, ...this.#stops.values()];
+    const flushed = sizes.map((size) => size - (size % UNZIP_WINDOW));
+    const shorter = [...new Set([...sizes, ...flushed])]
+      .filter((size) => size > 0 && size < this.#size)
+      .sort((a, b) => b - a);
+    return [all, ...shorter.map((size) => all.subarray(0, size))];
   }
 
-  #lenient(): void {
-    this.#strict ??= this.#size;
+  #lenient(what: Leniency): void {
+    if (!this.#stops.has(what)) this.#stops.set(what, this.#size);
   }
 
   #bits(count: number): number {
@@ -110,7 +139,7 @@ class Inflater {
       let byte = this.#input[this.#at >> 3];
       if (byte === undefined) {
         if (this.#at >> 3 >= this.#input.length + PADDING_BYTES) throw new Stop();
-        this.#lenient();
+        this.#lenient('padding');
         byte = 0xff;
       }
       value |= ((byte >> (this.#at & 7)) & 1) << i;
@@ -165,13 +194,15 @@ class Inflater {
     const told = this.#bits(4) + 4;
     for (const place of CODE_LENGTH_ORDER.slice(0, told)) own[place] = this.#bits(3);
     const codes = codesOf(own);
+    if (codes.incomplete) this.#lenient('incomplete-own');
     const lengths: number[] = [];
     while (lengths.length < total) {
       const symbol = this.#symbol(codes);
       if (symbol < 16) lengths.push(symbol);
       else {
-        const value = symbol === 16 ? lengths.at(-1) : 0;
-        if (value === undefined) throw new Stop();
+        // Sans précédente, `unzip` répète zéro.
+        if (symbol === 16 && lengths.length === 0) this.#lenient('repeat-nothing');
+        const value = symbol === 16 ? (lengths.at(-1) ?? 0) : 0;
         const times =
           symbol === 16
             ? 3 + this.#bits(2)
@@ -181,21 +212,33 @@ class Inflater {
         for (let i = 0; i < times; i += 1) lengths.push(value);
       }
     }
+    if (lengths.length > total) this.#lenient('repeat-too-far');
     const literals = codesOf(lengths.slice(0, lengthCodes));
     const distances = codesOf(lengths.slice(lengthCodes, total));
-    if (
-      literals.incomplete ||
-      distances.incomplete ||
-      lengthCodes > LENGTH_CODES ||
-      total - lengthCodes > DISTANCE_CODES
-    ) {
-      this.#lenient();
+    if (lengthCodes > LENGTH_CODES) this.#lenient('too-many-lengths');
+    if (total - lengthCodes > DISTANCE_CODES) this.#lenient('too-many-distances');
+    if ((lengths[END_OF_BLOCK] ?? 0) === 0) this.#lenient('no-end');
+    if (literals.incomplete) {
+      this.#lenient('incomplete-lengths');
+      // zlib admet un code seul, sur un bit.
+      if (literals.count[1] !== 1 || literals.symbols.length > 1) {
+        this.#lenient('incomplete-longer-lengths');
+      }
     }
+    // Une seule distance, sur un bit : tous l'admettent. Aucune : zlib l'admet, `unzip` non.
+    const alone = distances.symbols.length === 1 && distances.count[1] === 1;
+    if (distances.symbols.length === 0) this.#lenient('no-distances');
+    else if (distances.incomplete && !alone) this.#lenient('incomplete-distances');
     this.#block(literals, distances);
   }
 
   #block(lengths: Codes, distances: Codes): void {
     for (;;) {
+      // 7-Zip renonce une fois un octet de remplissage passé, ou un symbole plus tard.
+      if (this.#at >> 3 > this.#input.length) {
+        if (this.#stops.has('past-padding')) throw new Stop();
+        this.#lenient('past-padding');
+      }
       const symbol = this.#symbol(lengths);
       if (symbol === END_OF_BLOCK) return;
       if (symbol < END_OF_BLOCK) {
@@ -206,14 +249,14 @@ class Inflater {
       }
       const base = LENGTH_BASE[symbol - 257];
       if (base === undefined) throw new Stop();
-      if (symbol >= LENGTH_CODES) this.#lenient();
+      if (symbol >= LENGTH_CODES) this.#lenient('unknown-length');
       const length = base + this.#bits(LENGTH_EXTRA[symbol - 257] ?? 0);
       const place = this.#symbol(distances);
       const near = DISTANCE_BASE[place];
       if (near === undefined) throw new Stop();
       const distance = near + this.#bits(Math.max(0, (place >> 1) - 1));
       // Avant le début du contenu : `unzip` y lit des zéros et continue.
-      if (distance > this.#size) this.#lenient();
+      if (distance > this.#size) this.#lenient('before-start');
       this.#room(length);
       for (let i = 0; i < length; i += 1) {
         this.#out[this.#size] = this.#out[this.#size - distance] ?? 0;
@@ -224,8 +267,8 @@ class Inflater {
 }
 
 /**
- * Tout ce qui se décompresse de `packed`, les données d'une entrée d'archive : la lecture la plus tolérante, puis, si
- * elle est plus courte, la plus stricte. Null : plus que `maxBytes`.
+ * Tout ce qui se décompresse de `packed`, les données d'une entrée d'archive : la lecture la plus tolérante, puis
+ * celles, plus courtes, des logiciels qui s'arrêtent plus tôt. Null : plus que `maxBytes`.
  */
 export function inflateWhatCan(packed: Buffer, maxBytes: number): Buffer[] | null {
   // Le rang des bits tient sur 31 bits.

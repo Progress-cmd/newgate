@@ -534,15 +534,22 @@ export interface Readable {
   open(range: { start: number; end: number }): Promise<AsyncIterable<Uint8Array>>;
 }
 
+/** Une plage du contenu. Rendue plus courte qu'annoncé, c'est une panne, pas un verdict. */
+async function* ranged(source: Readable, start: number, end: number): AsyncGenerator<Uint8Array> {
+  let left = end - start + 1;
+  for await (const part of await source.open({ start, end })) {
+    left -= part.length;
+    yield part;
+  }
+  if (left !== 0) throw new Error('contenu rendu incomplet');
+}
+
 async function readRange(source: Readable, start: number, length: number): Promise<Buffer> {
   // Une plage vide ne se demande pas : S3 répondrait par une erreur.
   if (length === 0) return Buffer.alloc(0);
-  const bytes = new Bytes(await source.open({ start, end: start + length - 1 }));
+  const bytes = new Bytes(ranged(source, start, start + length - 1));
   try {
-    const read = await bytes.upTo(length);
-    // Un contenu plus court qu'annoncé est une panne, pas un verdict.
-    if (read.length !== length) throw new Error('contenu rendu incomplet');
-    return read;
+    return await bytes.upTo(length);
   } finally {
     await bytes.close();
   }
@@ -560,7 +567,7 @@ async function withBytes<T>(
   [start, end]: [number, number],
   read: (bytes: Bytes) => Promise<T>,
 ): Promise<T> {
-  const bytes = new Bytes(await source.open({ start, end }));
+  const bytes = new Bytes(ranged(source, start, end));
   try {
     return await read(bytes);
   } finally {
@@ -581,19 +588,23 @@ interface Announced extends Entry {
   data: number;
 }
 
-async function readHeader(source: Readable, at: number): Promise<Announced | null> {
-  if (at + LOCAL_BYTES > source.size) return null;
-  const head = await readRange(source, at, LOCAL_BYTES);
+async function readHeader(
+  size: number,
+  read: (start: number, length: number) => Promise<Buffer>,
+  at: number,
+): Promise<Announced | null> {
+  if (at + LOCAL_BYTES > size) return null;
+  const head = await read(at, LOCAL_BYTES);
   const nameBytes = head.readUInt16LE(26);
   const data = at + LOCAL_BYTES + nameBytes + head.readUInt16LE(28);
-  if (data > source.size) return null;
+  if (data > size) return null;
   return {
     flags: head.readUInt16LE(6),
     method: head.readUInt16LE(8),
     crc: head.readUInt32LE(14),
     packed: head.readUInt32LE(18),
     size: head.readUInt32LE(22),
-    name: (await readRange(source, at + LOCAL_BYTES, nameBytes)).toString('utf8'),
+    name: (await read(at + LOCAL_BYTES, nameBytes)).toString('utf8'),
     data,
   };
 }
@@ -655,6 +666,7 @@ class OldDocument {
   readonly #entries = new Map<number, Entry>();
   /** Octets encore permis : les mêmes, relus depuis des en-têtes différents, coûteraient sans rien apprendre. */
   #left: number;
+  /** Lu d'avance : les entrées se suivent de près, et chacune coûterait sinon une demande au stockage. */
   #block: { from: number; bytes: Buffer } = { from: 0, bytes: Buffer.alloc(0) };
   #broken = 0;
   #brokenBytes = 0;
@@ -681,7 +693,8 @@ class OldDocument {
     const names = createEntryNames();
     const late: ReadEntry[] = [];
     let index = first;
-    const failure = await withBytes(this.#source, [start, this.#source.size - 1], async (bytes) => {
+    const bytes = new Bytes(this.#from(start));
+    const failure = await (async () => {
       try {
         for (let at = places[index]; at === start + bytes.position; at = places[index]) {
           await bytes.exactly(LOCAL_MARK.length);
@@ -695,9 +708,10 @@ class OldDocument {
         if (!(error instanceof NotReadError)) throw error;
         return error;
       } finally {
+        await bytes.close();
         this.#spend(bytes.position);
       }
-    });
+    })();
     if (names.found()) this.#hooks.onMacros?.();
     for (const entry of late) await this.#lateEntry(entry);
     if (failure === null) return index;
@@ -717,7 +731,7 @@ class OldDocument {
   }
 
   /** Une entrée entière dont les tailles viennent après les données : l'antivirus la saute. */
-  async #lateEntry({ method, packed, size, data, late }: ReadEntry): Promise<void> {
+  async #lateEntry({ method, packed, size, crc, data, late }: ReadEntry): Promise<void> {
     // Des tailles fausses dans l'en-tête : des logiciels les croiraient, et s'arrêteraient ailleurs.
     if (late === null || ![0, packed].includes(late.packed) || ![0, size].includes(late.size)) {
       throw new NotReadError();
@@ -727,28 +741,44 @@ class OldDocument {
     await this.#give({
       size,
       open: async () => {
-        const part = await this.#packed(data, packed);
-        return method === STORE ? part : inflatedPart(part);
+        const part =
+          packed > BLOCK_BYTES
+            ? ranged(this.#source, data, data + packed - 1)
+            : inMemory(await this.#read(data, packed));
+        return unchanged(method === STORE ? part : inflatedPart(part), crc);
       },
     });
   }
 
-  async #packed(start: number, length: number): Promise<AsyncIterable<Uint8Array>> {
-    if (length > BLOCK_BYTES) return this.#source.open({ start, end: start + length - 1 });
+  async #read(start: number, length: number): Promise<Buffer> {
+    if (length > BLOCK_BYTES) return readRange(this.#source, start, length);
     const { from, bytes } = this.#block;
     if (start < from || start + length > from + bytes.length) {
       const most = Math.min(BLOCK_BYTES, this.#source.size - start);
       this.#block = { from: start, bytes: await readRange(this.#source, start, most) };
     }
     const at = start - this.#block.from;
-    return inMemory(this.#block.bytes.subarray(at, at + length));
+    return this.#block.bytes.subarray(at, at + length);
+  }
+
+  /** Le document à partir de `start` : ce qui est déjà en mémoire, puis la suite si elle est demandée. */
+  async *#from(start: number): AsyncGenerator<Uint8Array> {
+    await this.#read(start, 1);
+    const { from, bytes } = this.#block;
+    yield bytes.subarray(start - from);
+    const next = from + bytes.length;
+    if (next < this.#source.size) yield* ranged(this.#source, next, this.#source.size - 1);
   }
 
   /** Une entrée coupée ou mensongère : ce qu'un logiciel en tirerait malgré tout, ou un refus. */
   async #brokenEntry(at: number, failure: NotReadError): Promise<void> {
     this.#broken += 1;
     if (this.#broken > MAX_BROKEN_ENTRIES) throw new NotReadError();
-    const header = await readHeader(this.#source, at);
+    const header = await readHeader(
+      this.#source.size,
+      (start, length) => this.#read(start, length),
+      at,
+    );
     // Une méthode qui n'existe pas : un en-tête coupé de sa suite, dont personne ne tire rien.
     if (header === null || !isKnownMethod(header.method)) return;
     if ((header.flags & ENCRYPTED) !== 0) throw new NotReadError('encrypted');
@@ -759,12 +789,20 @@ class OldDocument {
     const most = Math.min(MAX_BROKEN_BYTES, this.#limits.maxEntryBytes - 1);
     if (header.packed > most) throw new NotReadError();
     const length = Math.min(this.#source.size - header.data, header.packed);
-    const input = await readRange(this.#source, header.data, length);
+    const input = await this.#read(header.data, length);
     const readings = header.method === STORE ? [input] : inflateWhatCan(input, most);
     if (readings === null) throw new NotReadError();
-    this.#brokenBytes += input.length + (readings[0]?.length ?? 0);
+    // 7-Zip s'arrête à la taille annoncée, même quand les données continuent.
+    const { method, crc, packed, size } = header;
+    const [longest] = readings;
+    if (longest !== undefined && size > 0 && !readings.some((bytes) => bytes.length === size)) {
+      if (size < longest.length) readings.push(longest.subarray(0, size));
+    }
+    this.#broken += readings.length - 1;
+    this.#brokenBytes += readings.reduce((sum, bytes) => sum + bytes.length, input.length);
     if (this.#brokenBytes > MAX_BROKEN_TOTAL) throw new NotReadError();
-    this.#entries.set(at, header);
+    // Rien de plus : un nom peut occuper 128 Kio.
+    this.#entries.set(at, { method, crc, packed, size });
     for (const bytes of readings) {
       const macros = createMacroFinder(header.name);
       macros.push(bytes);
@@ -825,6 +863,19 @@ async function readHung(
 async function* inMemory(bytes: Buffer): AsyncGenerator<Buffer> {
   await Promise.resolve();
   for (let at = 0; at < bytes.length; at += 65_536) yield bytes.subarray(at, at + 65_536);
+}
+
+/** Le stockage rend une seconde fois ce qui a été vérifié ; sinon l'antivirus lirait autre chose. */
+async function* unchanged(
+  source: AsyncIterable<Uint8Array>,
+  crc: number,
+): AsyncGenerator<Uint8Array> {
+  let read = 0;
+  for await (const part of source) {
+    read = crc32(part, read);
+    yield part;
+  }
+  if (read !== crc) throw new Error('contenu changé entre deux lectures');
 }
 
 /** Les données compressées d'une entrée, décompressées. */

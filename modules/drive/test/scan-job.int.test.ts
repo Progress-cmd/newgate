@@ -425,8 +425,20 @@ describe('verdicts avec le vrai clamd', () => {
         scan_status: 'clean',
         read_through: true,
       });
-      // Le document, puis l'entrée coupée telle que deux logiciels la liraient.
-      expect(scanner.results).toEqual([{ kind: 'ok' }, { kind: 'ok' }, { kind: 'ok' }]);
+      // Le document, puis l'entrée coupée telle que divers logiciels la liraient.
+      expect(scanner.results.length).toBeGreaterThan(2);
+      expect(new Set(scanner.results.map(({ kind }) => kind))).toEqual(new Set(['ok']));
+    });
+
+    it('est infecté si un logiciel s’arrête exactement à la fin d’un fichier connu', async () => {
+      const scanner = spy(liveScanner());
+      // La signature porte sur le fichier entier : suivi d'autre chose, il n'est plus reconnu.
+      const content = Buffer.concat([eicar(), text]);
+      const lying = craftZip([{ content, local: { size: eicar().length } }], { without: 'table' });
+      expect(await scanned(Buffer.concat([start, lying, start]), scanner)).toMatchObject({
+        scan_status: 'infected',
+      });
+      expect(scanner.results.slice(0, 2)).toEqual([{ kind: 'ok' }, { kind: 'ok' }]);
     });
 
     it('est infecté si un morceau l’est, même quand clamd ne voit rien dans le document', async () => {
