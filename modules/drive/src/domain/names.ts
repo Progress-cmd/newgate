@@ -87,3 +87,10 @@ export function createSuffixer() {
     }
   };
 }
+
+/** Le nom, avec l'extension du format s'il ne la porte pas déjà (casse ignorée, nom non vide devant). */
+export function withExtension(name: string, extension: string): string {
+  const suffix = `.${extension}`;
+  const done = name.length > suffix.length && name.slice(-suffix.length).toLowerCase() === suffix;
+  return done ? name : `${name}${suffix}`;
+}

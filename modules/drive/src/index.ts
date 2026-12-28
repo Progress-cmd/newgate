@@ -57,6 +57,15 @@ export {
   type OfficeSession,
 } from './application/office.ts';
 export {
+  createTextModule,
+  TEXT_LOCK_TTL_SECONDS,
+  type TextApi,
+  type TextFile,
+  type TextHolder,
+  type TextKind,
+} from './application/text.ts';
+export { MAX_TEXT_BYTES, type TextContent, type TextFormat } from './domain/text-content.ts';
+export {
   ADMIN_RELEASER,
   BACKFILL_BATCH,
   type AdminReleaseResult,
@@ -101,6 +110,8 @@ export {
   ScanBlockedError,
   ShareLimitError,
   StaleSessionError,
+  TextChangedError,
+  TextInUseError,
   TooManyJobsError,
   TooManyNodesError,
   TooManyUploadsError,
