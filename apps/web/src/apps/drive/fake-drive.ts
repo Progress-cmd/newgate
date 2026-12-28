@@ -9,6 +9,7 @@ import {
   type TextKind,
   type DriveListOptions,
   type DriveNode,
+  type DriveSearchOptions,
   type DriveShare,
   type FileType,
   type Member,
@@ -202,7 +203,7 @@ export function fakeDrive(editor = false) {
         next: null,
       }),
     ),
-    searchDrive: vi.fn((q: string, options: { type?: FileType | undefined } = {}) =>
+    searchDrive: vi.fn((q: string, options: DriveSearchOptions = {}) =>
       Promise.resolve({
         items: sorted(
           [...nodes.values()].filter(
@@ -210,7 +211,16 @@ export function fakeDrive(editor = false) {
               n.kind !== 'root' &&
               live(n) &&
               fold(n.name).includes(fold(q)) &&
-              (options.type === undefined || n.type === options.type),
+              (options.type === undefined || (n.type ?? n.kind) === options.type) &&
+              (options.since === undefined || n.updatedAt >= options.since) &&
+              (options.before === undefined || n.updatedAt < options.before) &&
+              (options.owner === undefined ||
+                (options.owner === 'me'
+                  ? n.owner === null
+                  : options.owner === 'others'
+                    ? n.owner !== null
+                    : n.owner?.id === options.owner)) &&
+              (options.within === undefined || pathOf(n).some((p) => p.nodeId === options.within)),
           ),
         ).map((n) => ({ ...n, path: pathOf(n) })),
         next: null,

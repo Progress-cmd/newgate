@@ -38,6 +38,8 @@ import {
   SearchView,
   SharedView,
 } from './flat-views.tsx';
+import { FilterDialog } from './filter-dialog.tsx';
+import { countFilters, type SearchFilters } from './filters.ts';
 import { FolderView } from './folder-view.tsx';
 import { NameDialog } from '../../shell/name-dialog.tsx';
 import { type Place, placeOf, searchStateOf } from './place.ts';
@@ -77,6 +79,7 @@ export function DrivePage({ user }: { user: AuthUser }) {
   const location: unknown = useLocation();
   const { pathname, state } = location as { pathname: string; state: unknown };
   const place = placeOf(pathname);
+  const searchPlace = useSearchPlace(pathname, state);
   const root = useDriveRoot();
   const folderId = place.kind === 'folder' ? place.folderId : root.data?.nodeId;
   const inFolder = place.kind === 'root' || place.kind === 'folder';
@@ -195,7 +198,7 @@ export function DrivePage({ user }: { user: AuthUser }) {
       title={t('drive.pageTitle', {
         name: place.kind === 'search' ? t('drive.search.empty') : title,
       })}
-      search={<DriveSearch key="search" pathname={pathname} state={state} />}
+      search={<DriveSearch key="search" pathname={pathname} {...searchPlace} start={folderId} />}
       sidebar={{
         label: t('nav.menu'),
         // En lecture seule, le bouton flottant ne ferait que masquer la liste.
@@ -310,7 +313,13 @@ export function DrivePage({ user }: { user: AuthUser }) {
             ) : place.kind === 'favorites' ? (
               <FavoritesView />
             ) : place.kind === 'search' ? (
-              <SearchView q={searchStateOf(state).q} />
+              <SearchView
+                q={searchPlace.q}
+                filters={searchPlace.filters}
+                onFilters={(filters) => {
+                  searchPlace.search({ filters });
+                }}
+              />
             ) : folderId !== undefined ? (
               <FolderView key={folderId} folderId={folderId} />
             ) : root.isError ? (
@@ -412,30 +421,93 @@ function Dropping({
   );
 }
 
-/** Champ de recherche de Fichiers ; le vider revient où l'on était. */
-function DriveSearch({ pathname, state }: { pathname: string; state: unknown }) {
-  const { t } = useTranslation();
+/**
+ * La recherche affichée, et de quoi la changer. Sans plus rien à chercher, on revient où l'on était. Un filtre changé
+ * sur place remplace la page ; choisi ailleurs, il en ouvre une.
+ */
+function useSearchPlace(pathname: string, state: unknown) {
   const navigate = useNavigate();
   const { history } = useRouter();
   const searching = placeOf(pathname).kind === 'search';
-  const { q, from } = searching ? searchStateOf(state) : { q: '', from: false };
-  return (
-    <HistorySearch
-      label={t('drive.search.label')}
-      maxLength={MAX_SEARCH_LENGTH}
-      pathname={pathname}
-      q={q}
-      onSearch={(text) => {
+  const { q, filters, from } = searchStateOf(searching ? state : undefined);
+  return {
+    q,
+    filters,
+    search: (next: { q?: string; filters?: SearchFilters }) => {
+      const wanted = { q, filters, ...next };
+      if (wanted.q !== '' || countFilters(wanted.filters) > 0) {
         void navigate({
           to: '/drive/search',
           replace: searching,
-          state: { driveSearch: { q: text, from: searching ? from : true } },
+          state: { driveSearch: { ...wanted, from: searching ? from : true } },
         });
-      }}
-      onClear={() => {
-        if (from) history.back();
-        else void navigate({ to: '/drive', replace: true });
-      }}
-    />
+      } else if (!searching) return;
+      else if (from) history.back();
+      else void navigate({ to: '/drive', replace: true });
+    },
+  };
+}
+
+/** Champ de recherche de Fichiers et son bouton « Filtres ». */
+function DriveSearch({
+  pathname,
+  q,
+  filters,
+  search,
+  start,
+}: ReturnType<typeof useSearchPlace> & { pathname: string; start: string | undefined }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const count = countFilters(filters);
+  const label = count === 0 ? t('drive.filters.button') : t('drive.filters.buttonCount', { count });
+  return (
+    <div className="flex items-center gap-2">
+      <div className="min-w-0 flex-1">
+        <HistorySearch
+          label={t('drive.search.label')}
+          maxLength={MAX_SEARCH_LENGTH}
+          pathname={pathname}
+          q={q}
+          onSearch={(text) => {
+            search({ q: text });
+          }}
+          onClear={() => {
+            search({ q: '' });
+          }}
+        />
+      </div>
+      <button
+        type="button"
+        data-filters=""
+        aria-label={label}
+        title={label}
+        aria-haspopup="dialog"
+        className="relative inline-flex h-10 min-w-10 shrink-0 items-center justify-center gap-2 rounded-md border border-border bg-bg px-2 text-text hover:bg-surface pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        <Icon name="filter" size={18} />
+        <span className="max-lg:hidden">{t('drive.filters.button')}</span>
+        {count > 0 && (
+          <span className="inline-flex size-5 items-center justify-center rounded-full bg-accent text-sm font-semibold text-accent-text">
+            {count}
+          </span>
+        )}
+      </button>
+      {open && (
+        <FilterDialog
+          filters={filters}
+          start={start}
+          onClose={() => {
+            setOpen(false);
+          }}
+          onApply={(chosen) => {
+            setOpen(false);
+            search({ filters: chosen });
+          }}
+        />
+      )}
+    </div>
   );
 }

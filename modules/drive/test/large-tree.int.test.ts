@@ -21,6 +21,7 @@ const FOLDERS = 20_000;
 const TIMEOUT_MS = 6_000;
 const t = parseTenantId(newId());
 const [root, otherRoot, top] = [newId(), newId(), newId()];
+const owner = newId();
 
 let mdb: ModuleTestDatabase;
 beforeAll(async () => {
@@ -32,7 +33,6 @@ beforeAll(async () => {
   });
   // Sans quoi les statistiques pourraient arriver au milieu du test.
   await mdb.env.superuser.query('alter table drive.nodes set (autovacuum_enabled = false)');
-  const owner = newId();
   await mdb.open('drive').withTenant(t, async (tx) => {
     await insertRoot(tx, t, root, owner);
     await insertRoot(tx, t, otherRoot, newId());
@@ -72,11 +72,32 @@ describe('a large tree without statistics', () => {
     expect((await move(root)).rootId).toBe(root);
   });
 
+  it('is searched by the person it is shared with, and from one of its folders (D-130)', async () => {
+    const page = { after: null, limit: 5 };
+    const words = { words: ['d1'] };
+    const bob = newId();
+    const scopes = [{ rootId: otherRoot, sharedIds: [top] }, { within: top }];
+    for (const scope of scopes) {
+      expect(await bounded((tx) => search(tx, bob, scope, words, page))).toHaveLength(5);
+      expect(await bounded((tx) => search(tx, bob, scope, { words: ['zz'] }, page))).toEqual([]);
+    }
+  });
+
   it('is hidden once in the trash', async () => {
     const page = { after: null, limit: 5 };
-    expect(await bounded((tx) => search(tx, root, ['d1'], page))).toHaveLength(5);
+    expect(
+      await bounded((tx) =>
+        search(tx, owner, { rootId: root, sharedIds: [] }, { words: ['d1'] }, page),
+      ),
+    ).toHaveLength(5);
     await bounded((tx) => markTrashed(tx, top, newId()));
-    expect(await bounded((tx) => search(tx, root, ['d1'], page))).toEqual([]);
+    expect(
+      await bounded((tx) =>
+        search(tx, owner, { rootId: root, sharedIds: [] }, { words: ['d1'] }, page),
+      ),
+    ).toEqual([]);
+    const shared = { rootId: null, sharedIds: [top] };
+    expect(await bounded((tx) => search(tx, newId(), shared, { words: ['d1'] }, page))).toEqual([]);
     expect(await bounded((tx) => recent(tx, root, 5))).toEqual([]);
   });
 });

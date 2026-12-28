@@ -201,6 +201,9 @@ describe('drive browsing calls', () => {
     expect(await sent((api) => api.searchDrive('été & co', { type: 'image' }))).toBe(
       'GET /api/v1/drive/search?q=%C3%A9t%C3%A9+%26+co&type=image',
     );
+    expect(
+      await sent((api) => api.searchDrive('', { type: 'folder', owner: 'me', within: NODE })),
+    ).toBe(`GET /api/v1/drive/search?type=folder&owner=me&within=${NODE}`);
     expect(await sent((api) => api.listDriveRecent())).toBe('GET /api/v1/drive/recent');
     expect(await sent((api) => api.listDriveFavorites('c2'))).toBe(
       'GET /api/v1/drive/favorites?cursor=c2',

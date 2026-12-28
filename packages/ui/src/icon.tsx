@@ -14,6 +14,7 @@ const PATHS = {
   download: 'M12 4v12 M7 11l5 5 5-5 M5 20h14',
   file: 'M6 3h8l4 4v14H6z M14 3v4h4',
   files: 'M3 6h6l2 2h10v11H3z',
+  filter: 'M4 6h16 M7 12h10 M10 18h4',
   folder: 'M3 6h6l2 2h10v11H3z',
   forward: 'M14 6l6 6-6 6 M20 12H9a5 5 0 0 0-5 5v2',
   grid: 'M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z',

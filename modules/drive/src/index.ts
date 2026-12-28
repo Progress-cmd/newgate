@@ -88,7 +88,13 @@ export {
   type OfficeDiscovery,
   OfficeDiscoveryError,
 } from './infra/office/discovery.ts';
-export { FILE_TYPES, type FileType, fileTypeOf } from './domain/file-type.ts';
+export {
+  FILE_TYPES,
+  type FileType,
+  fileTypeOf,
+  SEARCH_TYPES,
+  type SearchType,
+} from './domain/file-type.ts';
 export {
   DailyVolumeError,
   ArchiveTooLargeError,

@@ -55,7 +55,7 @@ export function NodeGrid({
                 }
                 menuOpen={menuFor === node.nodeId}
                 dropHere={dropOn === node.nodeId}
-                draggable={draggable}
+                draggable={draggable(node)}
                 onCheck={handlers.onCheck}
                 onStar={handlers.onStar}
                 onMenu={handlers.onMenu}

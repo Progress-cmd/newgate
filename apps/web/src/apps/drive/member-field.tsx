@@ -1,7 +1,7 @@
 // Choix d'une personne ou d'un groupe de son espace : du texte, et une liste sous le champ (motif « combobox »).
 import { Alert, cx } from '@newgate/ui';
 import { useQuery } from '@tanstack/react-query';
-import { type ComponentProps, useEffect, useId, useState } from 'react';
+import { type ComponentProps, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Member } from '../../lib/api.ts';
 import { problemMessage } from '../../lib/problems.ts';
@@ -26,6 +26,7 @@ export function MemberField({
   onValue,
   helpId,
   announce,
+  peopleOnly = false,
   ...props
 }: Omit<ComponentProps<'input'>, 'value' | 'onChange'> & {
   value: MemberChoice;
@@ -34,6 +35,8 @@ export function MemberField({
   helpId: string;
   /** Dit le nombre de réponses, dans la fenêtre qui contient le champ. */
   announce: (message: string) => void;
+  /** Sans les groupes. */
+  peopleOnly?: boolean;
 }) {
   const { t } = useTranslation();
   const { api } = useServices();
@@ -57,8 +60,12 @@ export function MemberField({
     staleTime: 60_000,
   });
   const settled = query !== '' && query === wanted;
-  const found = settled ? (search.data ?? NOBODY) : NOBODY;
-  const nobody = settled && search.data?.length === 0;
+  const answer = useMemo(
+    () => search.data?.filter((m) => !peopleOnly || m.type === 'user'),
+    [search.data, peopleOnly],
+  );
+  const found = settled ? (answer ?? NOBODY) : NOBODY;
+  const nobody = settled && answer?.length === 0;
   const open = focused && !dismissed && found.length > 0;
 
   const key = found.map((m) => m.id).join('\n');

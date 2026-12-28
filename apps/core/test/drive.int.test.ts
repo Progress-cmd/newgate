@@ -279,6 +279,9 @@ const targetsAlice = (url: string, f: Awaited<ReturnType<typeof aliceFixtures>>)
   url.startsWith('/drive/archive-jobs/') ||
   url === '/drive/uploads';
 
+const idOf = async (who: Who) =>
+  ((await ok(who, 'GET', '/me')) as { user: { id: string } }).user.id;
+
 describe('drive routes: access', () => {
   it('every route answers 401 without a token', async () => {
     const f = await aliceFixtures();
@@ -617,8 +620,6 @@ describe('drive routes: analysis status (D-90)', () => {
 });
 
 describe('drive routes: sharing (D-122)', () => {
-  const idOf = async (who: Who) =>
-    ((await ok(who, 'GET', '/me')) as { user: { id: string } }).user.id;
   const person = async (who: Who) => ({ type: 'user', id: await idOf(who) });
   const read = (blobOf: string) =>
     mdb.env.superuser.query(
@@ -1182,6 +1183,53 @@ describe('drive routes: browse (D-102)', () => {
     expect(await names('/drive/recent?limit=1')).toEqual(['note.txt']);
     for (const bad of ['?sort=owner', '?type=exe', '?q=a']) {
       expect((await call(who, 'GET', `${children}${bad}`)).res.statusCode).toBe(400);
+    }
+  });
+});
+
+describe('drive routes: search filters (D-130)', () => {
+  it('filters without a word, and finds what is shared for as long as it is', async () => {
+    const fresh = (tenant = A): Who => ({ sub: newId(), tenant, email: `${newId()}@acme.test` });
+    const [owner, guest] = [fresh(), fresh()];
+    const [root, own] = [await rootOf(owner), await rootOf(guest)];
+    const folder = (await ok(owner, 'POST', '/drive/folders', { parentId: root, name: 'Commun' }))
+      .nodeId as string;
+    await uploadVia(owner, root, 'secret.pdf', Buffer.alloc(3));
+    await uploadVia(owner, folder, 'commun.pdf', Buffer.alloc(3));
+    await uploadVia(guest, own, 'perso.pdf', Buffer.alloc(3));
+    const subject = { type: 'user', id: await idOf(guest) };
+    const names = async (who: Who, query: string) =>
+      ((await ok(who, 'GET', `/drive/search?${query}`)).items as { name: string }[]).map(
+        (n) => n.name,
+      );
+    expect(await names(guest, 'type=pdf')).toEqual(['perso.pdf']);
+
+    const shares = `/drive/nodes/${folder}/shares`;
+    expect(
+      (await call(owner, 'PUT', shares, { json: { subject, permission: 'viewer' } })).res
+        .statusCode,
+    ).toBe(204);
+    expect(await names(guest, 'type=pdf')).toEqual(['commun.pdf', 'perso.pdf']);
+    expect(await names(guest, 'type=pdf&owner=others')).toEqual(['commun.pdf']);
+    expect(await names(guest, 'type=pdf&owner=me')).toEqual(['perso.pdf']);
+    expect(await names(guest, `within=${folder}`)).toEqual(['commun.pdf']);
+    expect(await names(guest, 'type=folder')).toEqual(['Commun']);
+    const later = encodeURIComponent(new Date(Date.now() + 60_000).toISOString());
+    expect(await names(guest, `since=${later}`)).toEqual([]);
+    expect(await names(guest, `before=${later}`)).toHaveLength(3);
+    // Un dossier fermé et un dossier d'une autre organisation se ressemblent : introuvables.
+    for (const [who, id] of [
+      [guest, root],
+      [fresh(B), folder],
+    ] as const) {
+      const refused = await call(who, 'GET', `/drive/search?within=${id}`);
+      expect(refused.res.statusCode).toBe(404);
+    }
+
+    expect((await call(owner, 'DELETE', `${shares}/user/${subject.id}`)).res.statusCode).toBe(204);
+    expect(await names(guest, 'type=pdf')).toEqual(['perso.pdf']);
+    for (const bad of ['', 'since=hier', 'owner=x', 'type=exe']) {
+      expect((await call(guest, 'GET', `/drive/search?${bad}`)).res.statusCode, bad).toBe(400);
     }
   });
 });

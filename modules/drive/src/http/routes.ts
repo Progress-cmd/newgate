@@ -25,7 +25,7 @@ import { type DriveApi, type DriveNode, MAX_CURSOR_LENGTH } from '../application
 import type { OfficeApi } from '../application/office.ts';
 import { TEXT_KINDS, type TextApi, type TextHolder } from '../application/text.ts';
 import { NotFoundError, TextInUseError } from '../domain/errors.ts';
-import { FILE_TYPES } from '../domain/file-type.ts';
+import { FILE_TYPES, SEARCH_TYPES } from '../domain/file-type.ts';
 import { MAX_SEARCH_LENGTH } from '../domain/search.ts';
 import { LINE_ENDINGS, MAX_TEXT_BYTES } from '../domain/text-content.ts';
 import { DOCUMENT_KINDS } from '../office/templates.ts';
@@ -93,8 +93,13 @@ const listQuery = pageQuery.extend({
   type: z.enum(FILE_TYPES).optional(),
 });
 const searchQuery = pageQuery.extend({
-  q: z.string().min(1).max(MAX_SEARCH_LENGTH),
-  type: z.enum(FILE_TYPES).optional(),
+  q: z.string().min(1).max(MAX_SEARCH_LENGTH).optional(),
+  type: z.enum(SEARCH_TYPES).optional(),
+  since: z.iso.datetime({ offset: true }).optional(),
+  before: z.iso.datetime({ offset: true }).optional(),
+  /** `me`, `others` (partagé avec soi), ou une personne. */
+  owner: z.union([z.enum(['me', 'others']), z.uuid()]).optional(),
+  within: z.uuid().optional(),
 });
 const recentQuery = z
   .object({ limit: z.coerce.number().int().min(1).max(50).default(50) })
@@ -436,7 +441,8 @@ export function registerDriveRoutes(
       schema: {
         tags,
         operationId: 'searchDrive',
-        summary: 'Chercher dans les noms de ses fichiers et dossiers, sans casse ni accents',
+        summary:
+          'Chercher parmi ses fichiers et dossiers et ceux partagés avec soi, par nom et par filtres',
         querystring: searchQuery,
         response: { 200: pageWithPaths },
       },
