@@ -160,12 +160,8 @@ function avif(b: Uint8Array): { pixels: number | null } | null {
   return { pixels: best > 0 ? best : null };
 }
 
-/**
- * Type reconnu d'après les premiers octets du contenu, ou `null` si rien de la liste fermée (JPEG, PNG, GIF, WebP,
- * AVIF, PDF, texte). Jamais HEIC ni rien d'autre ; un SVG ou une page HTML ne sont que du texte (D-127). `head` : les
- * premiers octets, au plus `JPEG_SCAN_LIMIT` ; `more` : le contenu continue après.
- */
-export function sniffMedia(head: Uint8Array, more = false): MediaInfo | null {
+/** Comme `sniffMedia`, sauf le texte. `undefined` : un PNG coupé, qui n'est rien, pas même du texte. */
+export function sniffBinary(head: Uint8Array): MediaInfo | null | undefined {
   if (startsWith(head, 0, [0xff, 0xd8, 0xff]))
     return { type: 'image/jpeg', pixels: jpegPixels(head) };
   if (startsWith(head, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
@@ -186,6 +182,16 @@ export function sniffMedia(head: Uint8Array, more = false): MediaInfo | null {
     if (startsWith(head, at, pdf)) return { type: 'application/pdf', pixels: null };
   }
   // Signature d'un PNG coupé : elle finit par la marque des vieux fichiers DOS.
-  if (startsWith(head, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a])) return null;
+  return startsWith(head, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a]) ? undefined : null;
+}
+
+/**
+ * Type reconnu d'après les premiers octets du contenu, ou `null` si rien de la liste fermée (JPEG, PNG, GIF, WebP,
+ * AVIF, PDF, texte). Jamais HEIC ni rien d'autre ; un SVG ou une page HTML ne sont que du texte (D-127). `head` : les
+ * premiers octets, au plus `JPEG_SCAN_LIMIT` ; `more` : le contenu continue après.
+ */
+export function sniffMedia(head: Uint8Array, more = false): MediaInfo | null {
+  const binary = sniffBinary(head);
+  if (binary !== null) return binary ?? null;
   return looksLikeText(head, more) ? { type: 'text/plain', pixels: null } : null;
 }

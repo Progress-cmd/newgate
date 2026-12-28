@@ -1,6 +1,7 @@
 // Texte d'un fichier, tel qu'on le modifie, et retour en octets (D-129). Toujours écrit en UTF-8 ; les fins de ligne
-// et la marque de début sont gardées. Mêmes règles que l'aperçu (`apps/web/viewer/src/decode.ts`). Pur.
-import { sniffMedia } from './media.ts';
+// et la marque de début sont gardées. Pur.
+import { sniffBinary } from './media.ts';
+import { readText } from './text.ts';
 
 /** Texte modifiable le plus gros, comme l'aperçu (2 Mio). */
 export const MAX_TEXT_BYTES = 2_097_152;
@@ -29,64 +30,65 @@ export interface TextContent {
 
 const EOL: Record<LineEnding, string> = { lf: '\n', crlf: '\r\n', cr: '\r' };
 const TABLES = new Set(['csv', 'tsv']);
-const DOS_END = '\u001a';
 
-const isText = (bytes: Uint8Array): boolean => sniffMedia(bytes)?.type === 'text/plain';
-
-function decoded(
-  bytes: Uint8Array,
-): Pick<TextContent, 'text' | 'convertedFrom' | 'damaged'> & { bom: boolean } {
-  const [a, b, c] = bytes;
-  for (const [encoding, marked] of [
-    ['utf-16le', a === 0xff && b === 0xfe],
-    ['utf-16be', a === 0xfe && b === 0xff],
-  ] as const) {
-    if (!marked) continue;
-    const text = new TextDecoder(encoding).decode(bytes);
-    return { text, convertedFrom: encoding, damaged: false, bom: true };
-  }
-  const bom = a === 0xef && b === 0xbb && c === 0xbf;
-  try {
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    return { text, convertedFrom: null, damaged: false, bom };
-  } catch {
-    const loose = new TextDecoder('utf-8').decode(bytes);
-    const wrong = loose.match(/\ufffd/g)?.length ?? 0;
-    // Plus d'accents bien écrits que de fautes : de l'UTF-8 abîmé, pas un autre encodage.
-    if ((loose.match(/[^\0-\x7f\ufffd]/gu)?.length ?? 0) > wrong) {
-      return { text: loose, convertedFrom: null, damaged: true, bom };
+function countEnds(text: string): Record<LineEnding, number> {
+  const counts = { lf: 0, crlf: 0, cr: 0 };
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 0x0a) counts.lf += 1;
+    else if (code === 0x0d) {
+      if (text.charCodeAt(i + 1) === 0x0a) {
+        counts.crlf += 1;
+        i += 1;
+      } else counts.cr += 1;
     }
-    const text = new TextDecoder('windows-1252').decode(bytes);
-    return { text, convertedFrom: 'windows-1252', damaged: false, bom: false };
   }
+  return counts;
 }
+
+const unified = (text: string): string =>
+  text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text;
 
 /** Le texte de ces octets, ou null si ce n'en est pas un. `extension` : en minuscules, sans point. */
 export function decodeContent(bytes: Uint8Array, extension: string): TextContent | null {
-  if (!isText(bytes)) return null;
-  const { text: raw, bom, convertedFrom, damaged } = decoded(bytes);
-  const whole = raw.endsWith(DOS_END) ? raw.slice(0, -1) : raw;
-  const counts: Record<LineEnding, number> = { lf: 0, crlf: 0, cr: 0 };
-  const text = whole.replace(/\r\n|\r|\n/g, (end) => {
-    counts[end === '\n' ? 'lf' : end === '\r' ? 'cr' : 'crlf'] += 1;
-    return '\n';
-  });
+  if (sniffBinary(bytes) !== null) return null;
+  const read = readText(bytes);
+  if (read === null) return null;
+  const { encoding, damaged } = read;
+  const counts = countEnds(read.text);
   const used = LINE_ENDINGS.filter((end) => counts[end] > 0);
+  // Un texte venu d'UTF-16 portait sa marque : il la garde, en UTF-8.
+  const bom =
+    encoding === 'utf-8'
+      ? bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
+      : encoding !== 'windows-1252' || TABLES.has(extension);
   return {
-    text,
+    text: unified(read.text),
     format: {
-      bom: bom || (convertedFrom === 'windows-1252' && TABLES.has(extension)),
+      bom,
       lineEnding: used.reduce<LineEnding>((a, b) => (counts[b] > counts[a] ? b : a), 'lf'),
     },
-    convertedFrom,
+    convertedFrom: encoding === 'utf-8' ? null : encoding,
     mixedLineEndings: used.length > 1,
     damaged,
   };
 }
 
-/** Les octets à enregistrer, ou null si le fichier ne serait plus reconnu comme un texte. */
+/** Octets que prendrait ce texte. */
+export function encodedSize(text: string, format: TextFormat): number {
+  const lines = unified(text);
+  const extra = format.lineEnding === 'crlf' ? countEnds(lines).lf : 0;
+  return Buffer.byteLength(lines) + extra + (format.bom ? 3 : 0);
+}
+
+/**
+ * Les octets à enregistrer, ou null si le fichier ne serait plus reconnu comme un texte, ou pas le même : la moitié d'un
+ * emoji ne s'écrit pas.
+ */
 export function encodeContent(text: string, format: TextFormat): Uint8Array | null {
-  const lines = text.replace(/\r\n|\r|\n/g, EOL[format.lineEnding]);
-  const bytes = Buffer.from(`${format.bom ? '\ufeff' : ''}${lines}`);
-  return isText(bytes) ? bytes : null;
+  if (/\p{Surrogate}/u.test(text)) return null;
+  const lines = unified(text);
+  const ended = format.lineEnding === 'lf' ? lines : lines.replaceAll('\n', EOL[format.lineEnding]);
+  const bytes = Buffer.from(`${format.bom ? '\ufeff' : ''}${ended}`);
+  return sniffBinary(bytes) === null && readText(bytes) !== null ? bytes : null;
 }

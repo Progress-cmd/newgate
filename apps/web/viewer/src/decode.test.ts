@@ -26,6 +26,10 @@ describe('decodeText', () => {
     expect(decodeText(bytes)).toBe('été à œuvre \ufffd');
   });
 
+  it('stays UTF-8 once it starts with its mark, as the server reads it', () => {
+    expect(decodeText(Uint8Array.from([0xef, 0xbb, 0xbf, 0x61, 0x62, 0xff]))).toBe('ab\ufffd');
+  });
+
   it('leaves out the mark that old DOS files end with', () => {
     expect(decodeText(latin1('fin\r\n\x1a'))).toBe('fin\r\n');
   });

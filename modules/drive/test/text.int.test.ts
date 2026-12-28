@@ -5,6 +5,7 @@ import {
   DailyVolumeError,
   type DriveActor,
   FileInUseError,
+  FileTooLargeError,
   MAX_TEXT_BYTES,
   NotEditableError,
   NotFoundError,
@@ -116,14 +117,35 @@ describe('reading a text', () => {
 
   it('refuses what is not a text, and what is too large', async () => {
     const { t, actor, root } = await f.tenant();
-    for (const [name, bytes] of [
-      ['faux.txt', Buffer.from([0x50, 0x4b, 3, 4, 0, 0, 0, 0])],
-      ['gros.txt', Buffer.alloc(MAX_TEXT_BYTES + 1, 'a')],
+    for (const [name, bytes, refusal] of [
+      ['faux.txt', Buffer.from([0x50, 0x4b, 3, 4, 0, 0, 0, 0]), NotEditableError],
+      ['gros.txt', Buffer.alloc(MAX_TEXT_BYTES + 1, 'a'), FileTooLargeError],
     ] as const) {
       const { nodeId } = await uploadClean(f, t, actor, root, name, bytes);
-      await expect(texts.read(t, actor, nodeId)).rejects.toBeInstanceOf(NotEditableError);
-      await expect(texts.begin(t, actor, nodeId)).rejects.toBeInstanceOf(NotEditableError);
+      await expect(texts.read(t, actor, nodeId)).rejects.toBeInstanceOf(refusal);
+      await expect(texts.begin(t, actor, nodeId)).rejects.toBeInstanceOf(refusal);
     }
+  });
+
+  it('opens and saves a text of the largest size, but not one that UTF-8 would make larger', async () => {
+    const { t, actor, root } = await f.tenant();
+    const full = Buffer.alloc(MAX_TEXT_BYTES, 'a\n');
+    const { nodeId } = await uploadClean(f, t, actor, root, 'plein.txt', full);
+    const { session, contentId } = await texts.begin(t, actor, nodeId);
+    const text = full.toString().replaceAll('a', 'b');
+    await texts.save(t, actor, nodeId, session, { contentId, text, format: LF });
+    expect((await texts.read(t, actor, nodeId)).text).toBe(text);
+
+    const old = await uploadClean(
+      f,
+      t,
+      actor,
+      root,
+      'vieux.txt',
+      Buffer.alloc(MAX_TEXT_BYTES, 0xe9),
+    );
+    expect((await texts.read(t, actor, old.nodeId)).convertedFrom).toBe('windows-1252');
+    await expect(texts.begin(t, actor, old.nodeId)).rejects.toBeInstanceOf(FileTooLargeError);
   });
 
   it('waits for the verdict on an upload', async () => {
@@ -228,10 +250,13 @@ describe('writing a text', () => {
   it('refuses what would no more be a text, or too large, and keeps the file', async () => {
     const { t, actor, nodeId } = await note('avant');
     const { session, contentId } = await texts.begin(t, actor, nodeId);
-    for (const text of ['\0', 'é'.repeat(MAX_TEXT_BYTES / 2 + 1)]) {
+    for (const [text, refusal] of [
+      ['\0', NotEditableError],
+      ['é'.repeat(MAX_TEXT_BYTES / 2 + 1), FileTooLargeError],
+    ] as const) {
       await expect(
         texts.save(t, actor, nodeId, session, { contentId, text, format: LF }),
-      ).rejects.toBeInstanceOf(NotEditableError);
+      ).rejects.toBeInstanceOf(refusal);
     }
     expect(await bytesOf(t, actor, nodeId)).toBe('avant');
   });
@@ -260,17 +285,22 @@ describe('writing a text', () => {
     ).rejects.toBeInstanceOf(NotEditableError);
   });
 
-  it('respects the space and the volume of the day', async () => {
-    const { t, actor, nodeId } = await note('a', 'a.txt', { storageGb: 2 ** -20 });
+  it.each([
+    ['the space', { storageGb: 2 ** -20 }, 5_000, QuotaExceededError],
+    // Deux fois le volume du jour, comme pour un document Office (D-121).
+    ['twice the volume of the day', { uploadGbPerDay: 2 ** -20 }, 2_100, DailyVolumeError],
+  ] as const)('respects %s', async (_, limits, size, refusal) => {
+    const { t, actor, nodeId } = await note('a', 'a.txt', limits);
     const { session, contentId } = await texts.begin(t, actor, nodeId);
     await expect(
-      texts.save(t, actor, nodeId, session, { contentId, text: 'b'.repeat(5_000), format: LF }),
-    ).rejects.toSatisfy((e) => e instanceof QuotaExceededError || e instanceof DailyVolumeError);
+      texts.save(t, actor, nodeId, session, { contentId, text: 'b'.repeat(size), format: LF }),
+    ).rejects.toBeInstanceOf(refusal);
     const [usage] = await rows<{ reserved: string }>(
       'select reserved_bytes::text as reserved from drive.usage where tenant_id = $1',
       [t],
     );
     expect(usage?.reserved).toBe('0');
+    await texts.save(t, actor, nodeId, session, { contentId, text: 'b', format: LF });
   });
 });
 
@@ -340,6 +370,9 @@ describe('one person at a time', () => {
   it('frees the file at once when the sharing is withdrawn', async () => {
     const { t, actor, nodeId } = await note();
     const carol = await other(t, nodeId, 'editor');
+    // Une séance oubliée du propriétaire ne garde pas le verrou de quelqu'un d'autre.
+    await texts.begin(t, actor, nodeId);
+    await expireLock(nodeId);
     await texts.begin(t, carol.actor, nodeId);
     await f.drive.unshare(t, actor, nodeId, { type: 'user', id: carol.actor.userId });
     expect((await texts.read(t, actor, nodeId)).heldBy).toBeNull();
@@ -369,6 +402,31 @@ describe('one person at a time', () => {
     await expect(
       texts.save(t, actor, nodeId, again.session, { ...again, text: 'tard', format: LF }),
     ).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('goes on after another device wrote, from the text read again, and keeps that one', async () => {
+    const { t, actor, nodeId } = await note('avant');
+    const write = (session: string, contentId: string, text: string) =>
+      texts.save(t, actor, nodeId, session, { contentId, text, format: LF });
+    const pc = await texts.begin(t, actor, nodeId);
+    await write(pc.session, pc.contentId, 'pc');
+    const phone = await texts.begin(t, actor, nodeId, { take: true });
+    await write(phone.session, phone.contentId, 'téléphone');
+    await texts.end(t, actor, nodeId, phone.session);
+    const { contentId } = await texts.renew(t, actor, nodeId, pc.session);
+    const { contentId: next } = await write(pc.session, contentId, 'pc encore');
+    await write(pc.session, next, 'pc enfin');
+    expect(await versionsOf(t, actor, nodeId)).toEqual(['téléphone', 'pc', 'avant']);
+  });
+
+  it('says that the content in place is its own, when the answer was lost', async () => {
+    const { t, actor, nodeId } = await note('avant');
+    const { session, contentId } = await texts.begin(t, actor, nodeId);
+    const input = { contentId, text: 'un', format: LF };
+    const saved = await texts.save(t, actor, nodeId, session, input);
+    await expect(texts.save(t, actor, nodeId, session, input)).rejects.toMatchObject({
+      ...{ name: 'TextChangedError', writtenId: saved.contentId },
+    });
   });
 
   it('is taken once when two people begin together', async () => {

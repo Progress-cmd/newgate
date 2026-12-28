@@ -1189,8 +1189,10 @@ describe('drive routes: browse (D-102)', () => {
 describe('drive routes: text files (D-129)', () => {
   const format = { bom: false, lineEnding: 'lf' };
 
-  /** Un texte d'Alice, que Carol peut modifier et Dora lire. */
+  /** Un texte d'Alice, que Carol peut modifier et Dora lire : des comptes neufs, d'autres tests en désactivent. */
   async function shared() {
+    const fresh = (): Who => ({ sub: newId(), tenant: A, email: `${newId()}@acme.test` });
+    const [carol, dora] = [fresh(), fresh()];
     const parent = await rootOf(alice);
     const made = await ok(alice, 'POST', `/drive/nodes/${parent}/documents`, {
       ...{ kind: 'markdown', name: `n-${newId()}` },
@@ -1210,11 +1212,11 @@ describe('drive routes: text files (D-129)', () => {
       const subject = { type: 'user', id: user.id };
       await ok(alice, 'PUT', `/drive/nodes/${nodeId}/shares`, { subject, permission });
     }
-    return { nodeId, name: made.name as string, url: `/drive/nodes/${nodeId}/text` };
+    return { carol, dora, nodeId, name: made.name as string, url: `/drive/nodes/${nodeId}/text` };
   }
 
   it('creates, reads, writes and closes a text, without an Office editor', async () => {
-    const { url, name, nodeId } = await shared();
+    const { url, name, nodeId, carol, dora } = await shared();
     expect(name).toMatch(/\.md$/);
     const read = await ok(alice, 'GET', url);
     expect(read).toEqual({
@@ -1240,7 +1242,7 @@ describe('drive routes: text files (D-129)', () => {
   });
 
   it('names who is writing, and says when it is oneself elsewhere', async () => {
-    const { url } = await shared();
+    const { url, carol } = await shared();
     const { session } = await ok(carol, 'POST', `${url}/session`, {});
     const names = await ok(carol, 'GET', '/me');
     const { displayName } = names.user as { displayName: string };
@@ -1258,18 +1260,25 @@ describe('drive routes: text files (D-129)', () => {
   });
 
   it('refuses the session of someone else, a changed content and a reader', async () => {
-    const { url } = await shared();
+    const { url, carol, dora } = await shared();
     const { session, contentId } = await ok(alice, 'POST', `${url}/session`, {});
     const body = { session, contentId, text: 'a', format };
     expect((await call(carol, 'PUT', url, { json: body })).res.statusCode).toBe(404);
     expect((await call(dora, 'POST', `${url}/session`, { json: {} })).res.statusCode).toBe(404);
-    await ok(alice, 'PUT', url, body);
+    // Finir ne dit jamais rien, et ne finit que la sienne.
+    for (const who of [carol, bob, dora]) {
+      const { res } = await call(who, 'POST', `${url}/session/end`, { json: { session } });
+      expect(res.statusCode).toBe(204);
+    }
+    const saved = await ok(alice, 'PUT', url, body);
     const changed = await call(alice, 'PUT', url, { json: body });
     expect(changed.res.statusCode).toBe(409);
-    expect(changed.json.type).toBe('/problems/text-changed');
+    expect(changed.json).toMatchObject({
+      ...{ type: '/problems/text-changed', written: saved.contentId },
+    });
   });
 
-  it('takes a text of 2 MiB, even made of line ends, and refuses more', async () => {
+  it('reads a request of 2 MiB made of line ends, and refuses a text too large', async () => {
     const { url } = await shared();
     const { session, contentId } = await ok(alice, 'POST', `${url}/session`, {});
     // Les droits de ce déploiement limitent un fichier à 1 Mio : c'est ce refus-là qui répond.
@@ -1280,8 +1289,10 @@ describe('drive routes: text files (D-129)', () => {
     const over = await call(alice, 'PUT', url, {
       json: { ...large, text: 'a'.repeat(2 ** 21 + 1) },
     });
-    expect(over.res.statusCode).toBe(422);
-    expect(over.json.type).toBe('/problems/not-editable');
+    expect(over.res.statusCode).toBe(413);
+    const binary = await call(alice, 'PUT', url, { json: { ...large, text: '\0' } });
+    expect(binary.res.statusCode).toBe(422);
+    expect(binary.json.type).toBe('/problems/not-editable');
   });
 });
 
@@ -1334,6 +1345,8 @@ describe('drive routes: limits (D-51)', () => {
           viewsPerMinute: 2,
           archivesPerMinute: 4,
           textsPerMinute: 2,
+          textSavesPerMinute: 2,
+          textRenewalsPerMinute: 2,
           archiveJobsPerMinute: 2,
           transfersGlobal: 3,
           transfersPerUser: 2,
@@ -1414,11 +1427,42 @@ describe('drive routes: limits (D-51)', () => {
       ['GET', url, undefined],
       ['PUT', url, aText],
       ['POST', `${url}/session`, {}],
+      ['PUT', `${url}/session`, { session: 'x' }],
     ] as const) {
       for (let i = 0; i < 2; i += 1) {
         expect((await on(erin, method, path, body)).res.statusCode).toBe(404);
       }
       expect((await on(erin, method, path, body)).res.statusCode).toBe(429);
+    }
+  });
+
+  it('saves a text while the transfers of its writer are all taken', async () => {
+    const erin = fresh();
+    const root = (await on(erin, 'GET', '/drive/root')).json.nodeId as string;
+    const made = await on(erin, 'POST', `/drive/nodes/${root}/documents`, {
+      ...{ kind: 'text', name: 'n' },
+    });
+    const url = `/drive/nodes/${made.json.nodeId as string}/text`;
+    const { session: writing, contentId } = (await on(erin, 'POST', `${url}/session`, {})).json;
+    const sending = [];
+    for (const size of [2, 3]) {
+      const transfer = openTransfer(erin, await session(erin, size), size);
+      await transfer.holdsSlot();
+      sending.push(transfer);
+    }
+    const saved = await on(erin, 'PUT', url, { ...aText, session: writing, contentId });
+    expect(saved.res.statusCode).toBe(200);
+    // La main se garde et se rend même quand l'instance n'a plus une place.
+    const other = fresh();
+    const last = openTransfer(other, await session(other, 4), 4);
+    await last.holdsSlot();
+    const json = { session: writing };
+    expect((await on(erin, 'GET', url)).res.statusCode).toBe(503);
+    expect((await on(erin, 'PUT', `${url}/session`, json)).res.statusCode).toBe(200);
+    expect((await on(erin, 'POST', `${url}/session/end`, json)).res.statusCode).toBe(204);
+    for (const transfer of [...sending, last]) {
+      transfer.finish();
+      expect((await transfer.pending).res.statusCode).toBe(201);
     }
   });
 

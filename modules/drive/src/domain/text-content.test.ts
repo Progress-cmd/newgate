@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeContent, encodeContent } from './text-content.ts';
+import { decodeContent, encodeContent, encodedSize } from './text-content.ts';
 
 const bytes = (...parts: (string | number[])[]) =>
   Buffer.concat(parts.map((p) => (typeof p === 'string' ? Buffer.from(p) : Buffer.from(p))));
@@ -60,6 +60,12 @@ describe('a text file read, then written back', () => {
     expect(decodeContent(bytes('été à Noël ', [0xff], ' fin'), 'txt')?.damaged).toBe(true);
   });
 
+  it('is damaged, not of another encoding, once it starts with the mark of UTF-8', () => {
+    expect(decodeContent(bytes(BOM, 'ab', [0xff]), 'txt')).toMatchObject({
+      ...{ text: 'ab\ufffd', damaged: true, convertedFrom: null },
+    });
+  });
+
   it('drops the end mark of old DOS files', () => {
     expect(decodeContent(bytes('fin\r\n', [0x1a]), 'txt')?.text).toBe('fin\n');
   });
@@ -78,6 +84,18 @@ describe('what is typed', () => {
     const format = { bom: false, lineEnding: 'lf' } as const;
     expect(encodeContent('a\0b', format)).toBeNull();
     expect(encodeContent('%PDF-1.7\n', format)).toBeNull();
+  });
+
+  it('is refused with half an emoji: it would be written as something else', () => {
+    expect(encodeContent('a\ud83d', { bom: false, lineEnding: 'lf' })).toBeNull();
+  });
+
+  it.each([
+    ['é\n\n', { bom: true, lineEnding: 'crlf' }],
+    ['€👩\nb', { bom: false, lineEnding: 'cr' }],
+    ['', { bom: false, lineEnding: 'lf' }],
+  ] as const)('has the size announced (%j)', (text, format) => {
+    expect(encodedSize(text, format)).toBe(encodeContent(text, format)?.length);
   });
 
   it('gets one kind of line end, whatever was pasted', () => {

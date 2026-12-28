@@ -224,8 +224,12 @@ export interface DriveLimits {
   archiveJobsPerMinute: number;
   /** Lectures de l'avancement de ces travaux, par utilisateur et par minute : l'interface le suit. */
   jobListsPerMinute: number;
-  /** Lectures, enregistrements et séances de texte, chacun à part, par utilisateur et par minute (D-129). */
+  /** Lectures de texte, et séances commencées, chacune à part, par utilisateur et par minute (D-129). */
   textsPerMinute: number;
+  /** Enregistrements de texte ; la page en fait un toutes les 5 secondes au plus. */
+  textSavesPerMinute: number;
+  /** Séances prolongées ou finies : sans lire de texte. */
+  textRenewalsPerMinute: number;
   /** Transferts de contenu simultanés sur l'instance (503 au-delà). */
   transfersGlobal: number;
   /** Transferts de contenu simultanés par utilisateur, ou par IP pour les tickets (429 au-delà). */
@@ -246,7 +250,9 @@ export const DEFAULT_DRIVE_LIMITS: DriveLimits = {
   archivesPerMinute: 20,
   archiveJobsPerMinute: 20,
   jobListsPerMinute: 120,
-  textsPerMinute: 120,
+  textsPerMinute: 30,
+  textSavesPerMinute: 30,
+  textRenewalsPerMinute: 120,
   transfersGlobal: 64,
   transfersPerUser: 8,
   minimumRate: { bytes: 64 * 1024, windowMs: 60_000 },
@@ -1019,13 +1025,19 @@ export function registerDriveRoutes(
     return { me: userId === a.userId, name: names.get(userId ?? '') ?? '' };
   }
 
-  /** Comme `run`, en nommant qui écrit déjà. Le texte passe en entier par la mémoire : il prend une place. */
+  /**
+   * Comme `run`, en nommant qui écrit déjà. `loads` : un texte passe en entier par la mémoire et prend une place, celle
+   * des éditeurs, que les envois en cours n'occupent pas.
+   */
   async function onText<R>(
     request: FastifyRequest,
     fn: (t: TenantId, a: DriveActor) => Promise<R>,
+    { loads = true } = {},
   ): Promise<R> {
     const { t, a } = await who(request);
-    const release = acquireTransfer(`${t}:${requireAuth(request).subject}`);
+    const release = loads
+      ? acquireFrom(transfers, `${t}:${requireAuth(request).subject}`, 'editor')
+      : () => undefined;
     try {
       return await fn(t, a);
     } catch (error) {
@@ -1042,7 +1054,7 @@ export function registerDriveRoutes(
     }
   }
 
-  const textSessions = perUser('drive-text-sessions', limits.textsPerMinute);
+  const textRenewals = perUser('drive-text-renewals', limits.textRenewalsPerMinute);
 
   api.get(
     '/drive/nodes/:nodeId/text',
@@ -1082,7 +1094,7 @@ export function registerDriveRoutes(
     '/drive/nodes/:nodeId/text',
     {
       bodyLimit: TEXT_BODY_LIMIT,
-      preHandler: perUser('drive-text-saves', limits.textsPerMinute),
+      preHandler: perUser('drive-text-saves', limits.textSavesPerMinute),
       schema: {
         tags,
         operationId: 'saveDriveText',
@@ -1106,7 +1118,7 @@ export function registerDriveRoutes(
   api.post(
     '/drive/nodes/:nodeId/text/session',
     {
-      preHandler: textSessions,
+      preHandler: perUser('drive-text-sessions', limits.textsPerMinute),
       schema: {
         tags,
         operationId: 'beginDriveText',
@@ -1127,7 +1139,7 @@ export function registerDriveRoutes(
   api.put(
     '/drive/nodes/:nodeId/text/session',
     {
-      preHandler: textSessions,
+      preHandler: textRenewals,
       schema: {
         tags,
         operationId: 'renewDriveText',
@@ -1138,13 +1150,15 @@ export function registerDriveRoutes(
       },
     },
     async (request) =>
-      onText(request, (t, a) => texts.renew(t, a, request.params.nodeId, request.body.session)),
+      onText(request, (t, a) => texts.renew(t, a, request.params.nodeId, request.body.session), {
+        loads: false,
+      }),
   );
 
   api.post(
     '/drive/nodes/:nodeId/text/session/end',
     {
-      preHandler: textSessions,
+      preHandler: textRenewals,
       schema: {
         tags,
         operationId: 'endDriveText',
@@ -1155,7 +1169,11 @@ export function registerDriveRoutes(
       },
     },
     async (request, reply) => {
-      await onText(request, (t, a) => texts.end(t, a, request.params.nodeId, request.body.session));
+      await onText(
+        request,
+        (t, a) => texts.end(t, a, request.params.nodeId, request.body.session),
+        { loads: false },
+      );
       return reply.status(204).send(null);
     },
   );

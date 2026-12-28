@@ -171,9 +171,13 @@ export class TextInUseError extends Error {
 
 /** Le fichier n'a plus le contenu d'où part cette modification : l'enregistrer effacerait le travail d'un autre. */
 export class TextChangedError extends Error {
-  constructor() {
+  /** Contenu courant, si c'est cette séance qui l'a écrit : la réponse d'un enregistrement s'est perdue. */
+  readonly writtenId: string | null;
+
+  constructor(writtenId: string | null = null) {
     super('Le fichier a changé depuis sa lecture');
     this.name = 'TextChangedError';
+    this.writtenId = writtenId;
   }
 }
 

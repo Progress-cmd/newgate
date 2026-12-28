@@ -44,6 +44,11 @@ export interface ContentWrite<R> {
   refusal(target: WriteTarget): R | null;
   /** Vérifie que ce fichier peut recevoir ce contenu, et rend de quoi l'ouvrir. */
   prepare(node: NodeRow): () => Promise<ReadableStream<Uint8Array>>;
+  /**
+   * Le contenu courant n'est pas de cette séance, qui a pourtant déjà écrit : `refuse`, sauf si `refusal` a vérifié que
+   * c'est bien celui qu'elle a lu ; il devient alors une version.
+   */
+  foreign?: 'refuse' | 'archive';
   /** Le contenu vient d'être remplacé, dans la même transaction. */
   written(tx: Tx, target: WriteTarget): Promise<void>;
 }
@@ -183,11 +188,12 @@ export function createEditAccess(deps: DriveDeps) {
         if (currentSeq !== null && BigInt(currentSeq) > BigInt(saveSeq)) {
           throw new StaleSessionError();
         }
-        const effect = replacement({
+        const planned = replacement({
           lockArchived: held?.archived ?? false,
           tokenArchived: token.archived,
           writtenByToken: token.writtenBlobId === currentId,
         });
+        const effect = planned === 'refuse' ? (write.foreign ?? 'refuse') : planned;
         if (effect === 'refuse') throw new StaleSessionError();
         // Réserve déjà rendue par le nettoyage : l'espace n'est plus compté, on n'écrit rien.
         if ((await uploads.deleteUpload(tx, uploadId)) === null) throw new StaleSessionError();
