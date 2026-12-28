@@ -62,12 +62,12 @@ export default defineConfig({
       {
         name: 'firefox',
         use: { ...devices['Desktop Firefox'] },
-        testMatch: ['drive.e2e.ts', 'antivirus.e2e.ts', 'viewer.e2e.ts'],
+        testMatch: ['drive.e2e.ts', 'antivirus.e2e.ts', 'viewer.e2e.ts', 'text.e2e.ts'],
       },
       {
         name: 'webkit',
         use: { ...devices['Desktop Safari'] },
-        testMatch: ['drive.e2e.ts', 'antivirus.e2e.ts', 'viewer.e2e.ts'],
+        testMatch: ['drive.e2e.ts', 'antivirus.e2e.ts', 'viewer.e2e.ts', 'text.e2e.ts'],
       },
       // Mobile (D-27) : les deux parcours. WebKit ne se lance pas sur tous les postes de dev : en CI.
       { name: 'mobile-chrome', use: { ...devices['Pixel 7'] }, testIgnore: MOBILE_IGNORE },

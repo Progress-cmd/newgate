@@ -2,7 +2,7 @@
 // la barre de sélection. Le serveur refuse de toute façon ce qui n'est pas permis.
 import type { IconName } from '@newgate/ui';
 import type { DriveAccess, DriveNode } from '../../lib/api.ts';
-import { isEditable } from './editable.ts';
+import { isEditable, isEditableText } from './editable.ts';
 import { hasProtectableFormat } from './protectable.ts';
 import {
   archivable,
@@ -14,6 +14,7 @@ import {
 
 export type NodeActionId =
   | 'open'
+  | 'edit'
   | 'download'
   | 'archive'
   | 'share'
@@ -107,6 +108,7 @@ export function nodeActions(node: DriveNode, context: NodeActionContext): NodeAc
       actions.push({ id: 'open', label: 'drive.viewer.open', icon: 'open' });
     }
   } else if (target !== null) actions.push({ id: 'open', label: 'drive.open', icon: 'open' });
+  if (isEditableText(node)) actions.push({ id: 'edit', label: 'drive.text.edit', icon: 'pen' });
   if (node.kind === 'file') {
     const { download, canRelease } = scanPresentation(node.scan);
     actions.push({

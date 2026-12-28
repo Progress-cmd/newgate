@@ -1,6 +1,6 @@
 // Visionneuse d'images, de PDF et de textes (D-94, D-95, D-127 ; maquettes drive-visionneuse.md). L'appli n'affiche aucun octet du
 // fichier : une iframe en origine opaque porte la page de visionneuse de l'origine de contenu, avec un ticket.
-import { Alert, Button, Dialog, Spinner, useAnnounce, useLiveRegion } from '@newgate/ui';
+import { Alert, Button, Dialog, Icon, Spinner, useAnnounce, useLiveRegion } from '@newgate/ui';
 import {
   type ReactNode,
   type SyntheticEvent,
@@ -17,6 +17,7 @@ import { formatBytes } from '../../lib/format.ts';
 import { useOnline } from '../../lib/online.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
+import { isEditableText } from './editable.ts';
 import { ChevronIcon, CloseIcon, DownloadIcon } from './icons.tsx';
 import { neighbourOf, positionOf, type Refusal, refusalOf } from './previewable.ts';
 import { useRefreshDrive } from './queries.ts';
@@ -80,6 +81,8 @@ export interface ViewerDialogProps {
   rows: readonly DriveNode[];
   hasNextPage: boolean;
   loadMore: () => Promise<NextPage>;
+  /** Ouvre un texte dans l'éditeur. */
+  onEdit: (node: DriveNode) => void;
   returnFocusTo: () => HTMLElement | null | undefined;
   onClose: () => void;
 }
@@ -89,6 +92,7 @@ export function ViewerDialog({
   rows,
   hasNextPage,
   loadMore,
+  onEdit,
   returnFocusTo,
   onClose,
 }: ViewerDialogProps) {
@@ -644,6 +648,18 @@ export function ViewerDialog({
           <>
             {navigation(-1)}
             {navigation(1)}
+            {isEditableText(node) && (
+              <Button
+                variant="secondary"
+                className={HEADER_BUTTON}
+                onClick={() => {
+                  onEdit(node);
+                }}
+              >
+                <Icon name="pen" size={18} />
+                <span className="max-sm:sr-only">{t('drive.text.edit')}</span>
+              </Button>
+            )}
             <Button
               ref={downloadRef}
               variant="secondary"

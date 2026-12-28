@@ -39,6 +39,8 @@ base-uri 'none'; form-action 'self' <émetteur>; object-src 'none'
 - Le serveur de dev (`pnpm dev:web`) ajoute `'unsafe-inline'` aux scripts et aux styles et `wss://newgate.localhost` à `connect-src`, pour le rechargement à chaud. Ce mode n'est jamais servi hors du poste de développement.
 - `frame-ancestors 'self'` : l'interface ne peut être encadrée que par elle-même (iframe de restauration).
 
+CodeMirror (éditeur de texte, D-129) écrit ses styles dans une feuille que la CSP refuse dans la page. Il vit dans un « shadow root », où il passe par `adoptedStyleSheets` : aucune exception. Tout parcours de `text.e2e.ts` échoue à la moindre violation. Le texte y est posé comme du texte, jamais comme du HTML, et les caractères invisibles ou qui changent le sens d'écriture sont montrés.
+
 ## Retour de connexion
 
 - `/auth/callback` est traité une seule fois au démarrage (`session.start`), jamais par un effet React rejouable.

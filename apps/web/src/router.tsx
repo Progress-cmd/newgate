@@ -67,6 +67,12 @@ const routeTree = rootRoute.addChildren([
     path: '/drive/edit/$fileId',
     component: lazyRouteComponent(() => import('./apps/drive/pages.tsx'), 'DriveEditorPage'),
   }),
+  // À part : CodeMirror ne se charge qu'ici.
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/drive/text/$fileId',
+    component: lazyRouteComponent(() => import('./apps/drive/text-route.tsx'), 'DriveTextPage'),
+  }),
   mailRoute.addChildren([
     createRoute({ getParentRoute: () => mailRoute, path: '/mail' }),
     createRoute({ getParentRoute: () => mailRoute, path: '/mail/$mailboxId' }),

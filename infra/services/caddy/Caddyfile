@@ -84,6 +84,15 @@ newgate.localhost {
 		reverse_proxy 127.0.0.1:3000
 	}
 
+	# Texte modifié (D-129) : 2 Mio, qui doublent au plus dans du JSON ; core applique la vraie limite.
+	@driveText path_regexp ^/api/v1/drive/nodes/[0-9a-f-]+/text$
+	handle @driveText {
+		request_body {
+			max_size 4259840
+		}
+		reverse_proxy 127.0.0.1:3000
+	}
+
 	handle /api/* {
 		request_body {
 			max_size 1048576

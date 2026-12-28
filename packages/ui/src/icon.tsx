@@ -41,6 +41,7 @@ const PATHS = {
   presentation: 'M3 5h18v12H3z M12 17v4 M8 21h8',
   plain: 'M5 5h12 M11 5l-1.5 8 M8.5 19h3 M4 4l16 16',
   quote: 'M5 5v14 M10 8h10 M10 12h10 M10 16h6',
+  redo: 'M20 12H8a4 4 0 0 0 0 8h4 M16 8l4 4-4 4',
   refresh: 'M20 12a8 8 0 1 1-2.3-5.6 M20 4v4h-4',
   reply: 'M10 6l-6 6 6 6 M4 12h11a5 5 0 0 1 5 5v2',
   'reply-all': 'M12 6l-6 6 6 6 M6 12h10a4 4 0 0 1 4 4v3 M7 7l-5 5 5 5',
@@ -53,6 +54,7 @@ const PATHS = {
   text: 'M6 3h12v18H6z M9 8h6 M9 12h6 M9 16h3',
   trash: 'M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13',
   underline: 'M7 4v7a5 5 0 0 0 10 0V4 M5 20h14',
+  undo: 'M4 12h12a4 4 0 0 1 0 8h-4 M8 8l-4 4 4 4',
   upload: 'M12 20V8 M7 13l5-5 5 5 M5 4h14',
 } as const;
 

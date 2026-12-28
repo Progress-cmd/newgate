@@ -125,6 +125,28 @@ export type DriveUsage = z.infer<typeof driveUsageSchema>;
 export const DOCUMENT_KINDS = ['document', 'spreadsheet', 'presentation'] as const;
 /** Document vierge à créer : DOCX, XLSX ou PPTX. */
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
+/** Fichier vide que l'instance écrit sans éditeur Office : TXT ou MD (D-129). */
+export const TEXT_KINDS = ['text', 'markdown'] as const;
+export type TextKind = (typeof TEXT_KINDS)[number];
+const textFormatSchema = z.object({ bom: z.boolean(), lineEnding: z.enum(['lf', 'crlf', 'cr']) });
+export type TextFormat = z.infer<typeof textFormatSchema>;
+const driveTextSchema = z.object({
+  name: z.string(),
+  /** Fins de ligne « \n » ; celles du fichier sont dans `format`. */
+  text: z.string(),
+  format: textFormatSchema,
+  /** Ancien encodage, que l'enregistrement remplace par UTF-8. */
+  convertedFrom: z.enum(['utf-16le', 'utf-16be', 'windows-1252']).nullable(),
+  mixedLineEndings: z.boolean(),
+  /** Des octets n'ont pas pu être lus : le récrire les perdrait. */
+  damaged: z.boolean(),
+  contentId: z.string(),
+  canWrite: z.boolean(),
+  heldBy: z.object({ me: z.boolean(), name: z.string() }).nullable(),
+});
+export type DriveText = z.infer<typeof driveTextSchema>;
+const textSessionSchema = z.object({ session: z.string(), contentId: z.string() });
+const contentIdSchema = z.object({ contentId: z.string() });
 const editSessionSchema = z.object({
   /** Page de l'éditeur, à remplir par formulaire : elle ne contient pas le jeton (D-86). */
   action: z.url({ protocol: /^https$/ }),
@@ -647,6 +669,13 @@ const PROBLEM_TYPE = /^\/problems\/[a-z0-9-]{1,64}$/;
 const PROBLEM_REASON = /^[a-z_-]{1,32}$/;
 const REAUTHENTICATE = '/problems/reauthentication-required';
 
+export interface ProblemDetails {
+  /** Nom de qui modifie le texte. */
+  holder?: string;
+  /** Contenu en place, écrit par la même séance. */
+  written?: string;
+}
+
 export class ApiError extends Error {
   override readonly name = 'ApiError';
   /**
@@ -654,12 +683,14 @@ export class ApiError extends Error {
    * @param type type RFC 9457 de core (`/problems/<slug>`), ou un type générique de ce client.
    * @param retryAfter délai d'attente annoncé par `Retry-After`, en secondes (refus 429 ou 503).
    * @param reason code du membre `reason` (aperçu indisponible, contenu non analysable).
+   * @param details membres propres à la modification d'un texte (D-129).
    */
   constructor(
     readonly status: number,
     readonly type: string,
     readonly retryAfter?: number,
     readonly reason?: string,
+    readonly details: ProblemDetails = {},
   ) {
     super(`API : ${type} (HTTP ${String(status)})`);
   }
@@ -788,9 +819,25 @@ export interface ApiClient {
   /** Libère un contenu inanalysable pour son déposant (D-90) : le contenu courant, ou une version. */
   releaseDriveContent: (nodeId: string, versionId?: string) => Promise<DriveNode>;
   /** Le nom reçoit l'extension du format s'il ne l'a pas. */
-  createDriveDocument: (parentId: string, kind: DocumentKind, name: string) => Promise<DriveNode>;
+  createDriveDocument: (
+    parentId: string,
+    kind: DocumentKind | TextKind,
+    name: string,
+  ) => Promise<DriveNode>;
   /** Ouvre une session d'édition ; le jeton ne doit aller que dans le formulaire ou un message. */
   openDriveEditor: (nodeId: string) => Promise<EditSession>;
+  readDriveText: (nodeId: string) => Promise<DriveText>;
+  /** Prend la main sur un texte ; `take` la reprend à sa propre séance, ouverte ailleurs (D-129). */
+  beginDriveText: (nodeId: string, take: boolean) => Promise<z.infer<typeof textSessionSchema>>;
+  renewDriveText: (nodeId: string, session: string) => Promise<{ contentId: string }>;
+  /** `contentId` : le contenu que ce texte remplace. */
+  saveDriveText: (
+    nodeId: string,
+    session: string,
+    input: { contentId: string; text: string; format: TextFormat },
+  ) => Promise<{ contentId: string }>;
+  /** Survit à la page qui se ferme. */
+  endDriveText: (nodeId: string, session: string) => Promise<void>;
   listCalendars: () => Promise<CalendarInfo[]>;
   createCalendar: (input: CalendarInput) => Promise<CalendarInfo>;
   updateCalendar: (calendarId: string, changes: Partial<CalendarInput>) => Promise<CalendarInfo>;
@@ -936,7 +983,11 @@ export interface CreateApiClientOptions {
   language?: () => string;
 }
 
-async function problemOf(response: Response): Promise<{ type: string; reason?: string }> {
+async function problemOf(response: Response): Promise<{
+  type: string;
+  reason?: string;
+  details?: ProblemDetails;
+}> {
   const unknown = { type: '/problems/unknown' };
   if (!(response.headers.get('content-type') ?? '').startsWith('application/problem+json')) {
     return unknown;
@@ -944,9 +995,16 @@ async function problemOf(response: Response): Promise<{ type: string; reason?: s
   try {
     const body: unknown = await response.json();
     if (typeof body !== 'object' || body === null) return unknown;
-    const { type, reason } = body as { type?: unknown; reason?: unknown };
+    const { type, reason, holder, written } = body as Record<string, unknown>;
     if (typeof type !== 'string' || !PROBLEM_TYPE.test(type)) return unknown;
-    return typeof reason === 'string' && PROBLEM_REASON.test(reason) ? { type, reason } : { type };
+    return {
+      type,
+      ...(typeof reason === 'string' && PROBLEM_REASON.test(reason) ? { reason } : {}),
+      details: {
+        ...(typeof holder === 'string' ? { holder: holder.slice(0, 200) } : {}),
+        ...(typeof written === 'string' ? { written } : {}),
+      },
+    };
   } catch {
     return unknown;
   }
@@ -966,6 +1024,8 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     text?: boolean;
     /** La requête survit à la page qui l'envoie. */
     keepalive?: boolean;
+    /** Au-delà, la requête est abandonnée comme si le réseau manquait. */
+    timeoutMs?: number;
   }
 
   async function send(call: Call, token: string | undefined): Promise<Response> {
@@ -983,6 +1043,7 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         credentials: 'omit',
         ...(call.keepalive === true ? { keepalive: true } : {}),
         ...(body === undefined ? {} : { body }),
+        ...(call.timeoutMs === undefined ? {} : { signal: AbortSignal.timeout(call.timeoutMs) }),
       });
     } catch {
       throw new ApiError(0, '/problems/network');
@@ -1018,9 +1079,9 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     }
     if (!response.ok) {
       const retryAfter = parseRetryAfter(response.headers.get('retry-after'));
-      const { type, reason } = await problemOf(response);
+      const { type, reason, details } = await problemOf(response);
       if (type === '/problems/mailbox-full') options.onMailboxFull?.();
-      throw new ApiError(response.status, type, retryAfter, reason);
+      throw new ApiError(response.status, type, retryAfter, reason, details);
     }
     if (response.status === 204) return schema.parse(undefined);
     const parsed = schema.safeParse(
@@ -1189,6 +1250,38 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       ),
     openDriveEditor: (nodeId) =>
       call({ method: 'POST', path: `/drive/nodes/${id(nodeId)}/edit` }, editSessionSchema),
+    readDriveText: (nodeId) => get(`/drive/nodes/${id(nodeId)}/text`, driveTextSchema),
+    beginDriveText: (nodeId, take) =>
+      call(
+        { method: 'POST', path: `/drive/nodes/${id(nodeId)}/text/session`, body: { take } },
+        textSessionSchema,
+      ),
+    renewDriveText: (nodeId, session) =>
+      call(
+        { method: 'PUT', path: `/drive/nodes/${id(nodeId)}/text/session`, body: { session } },
+        contentIdSchema,
+      ),
+    saveDriveText: (nodeId, session, input) =>
+      call(
+        {
+          method: 'PUT',
+          path: `/drive/nodes/${id(nodeId)}/text`,
+          body: { session, ...input },
+          // Sans fin, elle bloquerait les enregistrements suivants. 2 Mio passent en deux minutes à 150 kbit/s.
+          timeoutMs: 120_000,
+        },
+        contentIdSchema,
+      ),
+    endDriveText: (nodeId, session) =>
+      call(
+        {
+          method: 'POST',
+          path: `/drive/nodes/${id(nodeId)}/text/session/end`,
+          body: { session },
+          keepalive: true,
+        },
+        z.undefined(),
+      ),
     listCalendars: async () =>
       (await get('/calendar/calendars', z.object({ items: z.array(calendarInfoSchema) }))).items,
     listOccurrences: (window) =>

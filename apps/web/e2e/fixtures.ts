@@ -1,5 +1,12 @@
 import { AxeBuilder } from '@axe-core/playwright';
-import { test as base, expect, type Locator, type Page } from '@playwright/test';
+import {
+  type Browser,
+  expect,
+  type Locator,
+  type Page,
+  test as base,
+  type TestInfo,
+} from '@playwright/test';
 
 export { expect };
 
@@ -102,6 +109,29 @@ export async function login(page: Page, user: DemoUser): Promise<void> {
   await expect(
     page.getByRole('heading', { level: 1, name: `Bienvenue, ${user.name}` }),
   ).toBeVisible();
+}
+
+/** Une autre personne, dans son propre navigateur, réglé comme celui du projet. */
+export async function signInApart(
+  browser: Browser,
+  info: TestInfo,
+  guard: (tab: Page) => Promise<void>,
+  who: DemoUser,
+): Promise<Page> {
+  const { viewport, userAgent, isMobile, hasTouch, deviceScaleFactor } = info.project.use;
+  const context = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    locale: 'fr-FR',
+    ...(viewport === undefined ? {} : { viewport }),
+    ...(userAgent === undefined ? {} : { userAgent }),
+    ...(isMobile === undefined ? {} : { isMobile }),
+    ...(hasTouch === undefined ? {} : { hasTouch }),
+    ...(deviceScaleFactor === undefined ? {} : { deviceScaleFactor }),
+  });
+  const tab = await context.newPage();
+  await guard(tab);
+  await login(tab, who);
+  return tab;
 }
 
 /**

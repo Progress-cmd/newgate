@@ -423,12 +423,18 @@ export function NodeBrowser({
     } else if (target === 'viewer') setDialog({ kind: 'viewer', node, from });
   };
 
+  const editText = (node: DriveNode) =>
+    void navigate({ to: '/drive/text/$fileId', params: { fileId: node.nodeId } });
+
   const perform = (action: NodeActionId, targets: readonly DriveNode[]) => {
     const [node] = targets;
     if (node === undefined) return;
     switch (action) {
       case 'open':
         open(node, 'menu');
+        break;
+      case 'edit':
+        editText(node);
         break;
       case 'download':
         if (scanPresentation(node.scan).confirmDownload) {
@@ -598,6 +604,7 @@ export function NodeBrowser({
     .filter(
       ({ id }) =>
         id !== 'open' &&
+        id !== 'edit' &&
         id !== 'versions' &&
         id !== 'unprotect' &&
         (chosen.length > 1 || (id !== 'compress' && id !== 'protect')),
@@ -886,6 +893,7 @@ export function NodeBrowser({
           rows={nodes}
           hasNextPage={listing.hasNextPage}
           loadMore={listing.loadMore}
+          onEdit={editText}
           returnFocusTo={() =>
             (dialog.from === 'name' ? previewButton : actionsButton)(dialog.node.nodeId) ??
             heading.current

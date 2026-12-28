@@ -106,6 +106,73 @@ describe('drive editor calls', () => {
       JSON.stringify({ kind: 'spreadsheet', name: 'budget' }),
     ]);
   });
+
+  const FORMAT = { bom: false, lineEnding: 'lf' as const };
+  const TEXT = {
+    name: 'notes.md',
+    text: '# Notes',
+    format: FORMAT,
+    convertedFrom: null,
+    mixedLineEndings: false,
+    damaged: false,
+    contentId: 'c1',
+    canWrite: true,
+    heldBy: null,
+  };
+
+  it('reads a text to edit it (D-129)', async () => {
+    const { result, url, method } = await call(json(200, TEXT), (api) => api.readDriveText(NODE));
+    expect([url, method]).toEqual([`/api/v1/drive/nodes/${NODE}/text`, 'GET']);
+    expect(result).toEqual(TEXT);
+    const bad = await call(json(200, { ...TEXT, format: { bom: false, lineEnding: 'x' } }), (api) =>
+      api.readDriveText(NODE),
+    );
+    expect(bad.result).toMatchObject({ type: '/problems/invalid-response' });
+  });
+
+  it('begins, renews, saves and ends a text session', async () => {
+    const session = { session: 's1', expiresAt: '2026-12-28T10:00:00.000Z', contentId: 'c1' };
+    const path = `/api/v1/drive/nodes/${NODE}/text`;
+    const seen = async (response: Response, run: (api: ApiClient) => Promise<unknown>) => {
+      const { url, method, body } = await call(response, run);
+      return [method, url, JSON.parse(body as string) as unknown];
+    };
+    expect(await seen(json(200, session), (api) => api.beginDriveText(NODE, true))).toEqual([
+      'POST',
+      `${path}/session`,
+      { take: true },
+    ]);
+    expect(
+      await seen(json(200, { contentId: 'c1' }), (api) => api.renewDriveText(NODE, 's1')),
+    ).toEqual(['PUT', `${path}/session`, { session: 's1' }]);
+    const input = { contentId: 'c1', text: 'a', format: FORMAT };
+    expect(
+      await seen(json(200, { contentId: 'c2', at: '2026-12-28T10:00:00.000Z' }), (api) =>
+        api.saveDriveText(NODE, 's1', input),
+      ),
+    ).toEqual(['PUT', path, { session: 's1', ...input }]);
+    expect(
+      await seen(new Response(null, { status: 204 }), (api) => api.endDriveText(NODE, 's1')),
+    ).toEqual(['POST', `${path}/session/end`, { session: 's1' }]);
+  });
+
+  it('gives up a text save that never ends', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(json(200, { contentId: 'c2' })),
+    );
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    await api.saveDriveText(NODE, 's1', { contentId: 'c1', text: 'a', format: FORMAT });
+    expect(fetch.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('ends a text session even while the page goes away', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(new Response(null, { status: 204 })),
+    );
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    await api.endDriveText(NODE, 's1');
+    expect(fetch.mock.calls[0]?.[1]?.keepalive).toBe(true);
+  });
 });
 
 describe('drive browsing calls', () => {
