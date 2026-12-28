@@ -1,5 +1,5 @@
 -- Contenu qui porte des macros (D-125), reconnu pendant l'analyse : un signalement, pas un verdict. Nul : pas encore
--- analysé, analysé avant cette migration, ou refusé.
+-- analysé, analysé avant cette migration, ou refusé sans que des macros aient été vues.
 alter table drive.blobs add column macros boolean;
 
 -- Comme le reste du verdict (0007_scan.sql) : écrit par le seul gestionnaire d'analyse.

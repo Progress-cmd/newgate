@@ -297,7 +297,11 @@ export function createDriveScanHandlers(deps: {
         if (reason === null) {
           media = sniffMedia(checked.head());
           macros = seen;
-        } else verdict = { status: 'unscannable', reason, signature: null };
+        } else {
+          // Un document non analysable peut être libéré par qui l'a déposé : ce qui a été vu doit rester dit.
+          macros = seen ? true : null;
+          verdict = { status: 'unscannable', reason, signature: null };
+        }
       }
     }
 

@@ -61,27 +61,36 @@ function nextBatch(due: readonly Shared[]): Shared[] {
   return batch;
 }
 
-/** Contenus de ce lot qui attendent encore leur verdict ; un contenu effacé entre-temps n'attend plus rien. */
-async function unanswered(backup: pg.Pool, batch: readonly Shared[]): Promise<number> {
-  const { rows } = await backup.query<{ n: number }>(
-    `select count(*)::int as n from drive.blobs
-      where (tenant_id, blob_id) in (select * from unnest($1::uuid[], $2::uuid[]))
-        and scanned_seq < scan_seq`,
+/** Où en est un lot : ce qui attend son verdict, ce qui n'est plus sain. Un contenu effacé n'attend plus rien. */
+async function progress(
+  backup: pg.Pool,
+  batch: readonly Shared[],
+): Promise<{ waiting: number; blocked: number }> {
+  const { rows } = await backup.query<{ waiting: number; blocked: number }>(
+    `select count(*) filter (where scanned_seq < scan_seq)::int as waiting,
+            count(*) filter (where scanned_seq = scan_seq and scan_status <> 'clean')::int as blocked
+       from drive.blobs
+      where (tenant_id, blob_id) in (select * from unnest($1::uuid[], $2::uuid[]))`,
     [batch.map((c) => c.tenant), batch.map((c) => c.blob)],
   );
-  return rows[0]?.n ?? 0;
+  return rows[0] ?? { waiting: 0, blocked: 0 };
 }
 
 export interface SharedRescan {
   /** Analysés de nouveau. */
   done: number;
+  /** Parmi eux, ceux qui ne sont plus sains : plus personne ne les ouvre. */
+  blocked: number;
   /** Pas encore demandés : la prochaine fois, les plus anciens d'abord. */
   left: number;
-  /** Demandés, sans verdict : l'antivirus ne répond pas, ou pas assez vite. */
+  /** Demandés, sans verdict à temps. */
   stuck: number;
 }
 
-/** Remet en file un petit lot à la fois, et attend ses verdicts : la file ne grossit jamais, les dépôts passent devant. */
+/**
+ * Remet en file un petit lot à la fois, et attend ses verdicts : la file ne grossit pas, les dépôts passent devant.
+ * Un contenu illisible ne prive pas les autres de leur analyse ; deux lots de suite sans aucun verdict, si.
+ */
 export async function rescanShared(deps: {
   backup: pg.Pool;
   rescan: (tenant: string, blobId: string) => Promise<number>;
@@ -92,21 +101,24 @@ export async function rescanShared(deps: {
   const { backup, now = Date.now } = deps;
   const end = now() + (deps.maxMinutes ?? MAX_MINUTES) * 60_000;
   let due = await dueContents(backup);
-  let done = 0;
-  while (due.length > 0 && now() < end) {
+  const total = { done: 0, stuck: 0, blocked: 0 };
+  let silent = 0;
+  while (due.length > 0 && silent < 2 && now() < end) {
     const batch = nextBatch(due);
     due = due.slice(batch.length);
     for (const { tenant, blob } of batch) await deps.rescan(tenant, blob);
     const limit = now() + BATCH_WAIT_MS;
-    let stuck = batch.length;
-    while (stuck > 0 && now() < limit) {
+    let state = { waiting: batch.length, blocked: 0 };
+    while (state.waiting > 0 && now() < limit) {
       await deps.sleep(POLL_MS);
-      stuck = await unanswered(backup, batch);
+      state = await progress(backup, batch);
     }
-    done += batch.length - stuck;
-    if (stuck > 0) return { done, left: due.length, stuck };
+    total.done += batch.length - state.waiting;
+    total.stuck += state.waiting;
+    total.blocked += state.blocked;
+    silent = state.waiting === batch.length ? silent + 1 : 0;
   }
-  return { done, left: due.length, stuck: 0 };
+  return { ...total, left: due.length };
 }
 
 export async function driveRescanShared(
@@ -124,18 +136,18 @@ export async function driveRescanShared(
   const backup = new pg.Pool({ connectionString: c.NEWGATE_PG_BACKUP_URL, max: 1 });
   try {
     const admin = createDriveScanAdmin({ db });
-    const { done, left, stuck } = await rescanShared({
+    const { done, left, stuck, blocked } = await rescanShared({
       backup,
       rescan: (tenant, blobId) => admin.rescan(parseTenantId(tenant), { blobId }),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     });
     if (stuck > 0) {
       io.err(
-        `${String(stuck)} contenu(s) partagé(s) sans verdict : antivirus arrêté ou débordé (admin drive scan-status)`,
+        `${String(stuck)} contenu(s) partagé(s) sans verdict à temps : antivirus arrêté ou occupé, ou contenu illisible (admin events failed list)`,
       );
     }
     io.out(
-      `${stuck > 0 ? '✗' : '✓'} ${String(done)} contenu(s) partagé(s) analysé(s) de nouveau, ${String(left)} pour la prochaine fois`,
+      `${stuck > 0 ? '✗' : '✓'} ${String(done)} contenu(s) partagé(s) analysé(s) de nouveau, dont ${String(blocked)} bloqué(s) ; ${String(left)} pour la prochaine fois`,
     );
     return stuck > 0 ? 1 : 0;
   } finally {

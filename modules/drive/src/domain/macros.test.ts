@@ -29,8 +29,24 @@ describe('macros dans un contenu (D-125)', () => {
     expect(found(Buffer.from(types), { name, size })).toBe(true);
     expect(found(Buffer.from(types, 'utf16le'), { name, size })).toBe(true);
     expect(found(Buffer.from(types), { name: name.toUpperCase(), size })).toBe(true);
+    expect(found(Buffer.from(types.replace('macrosheet', 'MacroSheet')), { name, size })).toBe(
+      true,
+    );
     expect(found(Buffer.from('<Types/>'), { name, size })).toBe(false);
     expect(found(Buffer.from(types), { name: 'word/document.xml', size })).toBe(false);
+  });
+});
+
+describe('liste des types démesurée (D-125)', () => {
+  it('n’en lit que le début : un contenu piégé ne retient pas l’antivirus', () => {
+    const finder = createMacroFinder('[Content_Types].xml');
+    const chunk = Buffer.alloc(2 ** 16, 'x');
+    const start = process.cpuUsage().user;
+    for (let i = 0; i < 4096; i += 1) finder.push(chunk);
+    finder.push(Buffer.from('macrosheet'));
+    expect(finder.found()).toBe(false);
+    // 256 Mio : plusieurs secondes si chaque octet était regardé.
+    expect((process.cpuUsage().user - start) / 1000).toBeLessThan(1000);
   });
 });
 

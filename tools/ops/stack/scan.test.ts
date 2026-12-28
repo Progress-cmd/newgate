@@ -356,6 +356,9 @@ describe('files of the antivirus in the stack', () => {
     const hot = readme.split('\n').find((l) => l.includes('Repli à chaud')) ?? '';
     const full = readme.split('\n').find((l) => l.includes('Repli complet')) ?? '';
     expect(hot).toContain('systemctl stop newgate-scan-health.timer');
+    // Sans antivirus, celle de la nuit remplirait la file des échecs.
+    expect(hot).toContain('systemctl stop newgate-scan-health.timer newgate-scan-shared.timer');
+    expect(hot).toContain('systemctl start newgate-scan-health.timer newgate-scan-shared.timer');
     expect(hot).toContain('docker compose stop clamd freshclam');
     expect(hot).toContain('events failed retry --all --module drive');
     // Le rendu d'avant n'a pas de clamd : sa santé le ferait redémarrer (ou échouer) sans fin.

@@ -175,12 +175,9 @@ describe('admin drive scan-backfill', () => {
     expect(await rescanEvents(t)).toHaveLength(1);
   });
 
-  it('fait relire une seule fois les contenus sains dont on ne sait pas s’ils portent des macros (D-125)', async () => {
+  it('fait relire les contenus sains dont on ne sait pas s’ils portent des macros, même après un retour arrière (D-125)', async () => {
     const t = await tenant();
     expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
-    await q(`delete from newgate_admin.data_migrations where tenant_id = $1 and name = 'macros'`, [
-      t,
-    ]);
     const old = await verdictBlob(t, 'clean');
     await q(`update drive.blobs set macros = null where blob_id = $1`, [old]);
     await verdictBlob(t, 'clean');

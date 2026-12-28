@@ -62,7 +62,7 @@ Chaque contenu du drive est analysé par ClamAV avant d'être servi (D-88 à D-9
 
 Retour arrière :
 
-- **Repli à chaud** (l'antivirus gêne, le reste doit continuer) : `sudo systemctl stop newgate-scan-health.timer` (sinon la santé redémarre `clamd` dans les 15 minutes), puis `sudo docker compose stop clamd freshclam`. Le worker continue, effacements compris ; les contenus restent `pending` (téléchargeables par leur propriétaire, jamais marqués sains) ; les événements d'analyse retombent dans la file des échecs vers 4 h. Au retour : `sudo docker compose up -d --wait clamd freshclam`, `sudo systemctl start newgate-scan-health.timer`, puis `sudo docker compose run --rm admin events failed retry --all --module drive`.
+- **Repli à chaud** (l'antivirus gêne, le reste doit continuer) : `sudo systemctl stop newgate-scan-health.timer newgate-scan-shared.timer` (sinon la santé redémarre `clamd` dans les 15 minutes), puis `sudo docker compose stop clamd freshclam`. Le worker continue, effacements compris ; les contenus restent `pending` (téléchargeables par leur propriétaire, jamais marqués sains) ; les événements d'analyse retombent dans la file des échecs vers 4 h. Au retour : `sudo docker compose up -d --wait clamd freshclam`, `sudo systemctl start newgate-scan-health.timer newgate-scan-shared.timer`, puis `sudo docker compose run --rm admin events failed retry --all --module drive`.
 - **Repli complet** : arrêter d'abord `sudo systemctl stop newgate-scan-health.timer` (le rendu précédent n'a pas de `clamd` : la santé le ferait redémarrer ou échouer sans fin), puis redéployer le rendu précédent, repris dans l'historique git de ce dossier (section Retour arrière plus bas) ; les migrations ne font qu'ajouter, l'ancienne version les ignore. Si l'antivirus est retiré durablement : `sudo systemctl disable --now newgate-scan-health.timer newgate-scan-firewall.service newgate-scan-shared.timer`, puis `sudo nft delete table inet newgate_scan` (à défaut, l'unité de santé et le pare-feu de `scan-out` restent sur l'hôte, sans service à surveiller) ; `sudo ./scan-host.sh install` les rétablit au retour. Le worker d'avant l'antivirus acquitte sans les traiter les événements d'analyse : au retour de la version actuelle, relancer `drive rescan --tenant <uuid> --status pending` pour chaque tenant.
 
 ## Premier déploiement
@@ -118,7 +118,8 @@ git add -A -- . && git commit -m "newgate : rendu raté" -- .
 Puis, dans les deux cas, prendre la ligne la plus récente dont le commit NewGate diffère de celui qu’on quitte, jamais une ligne « rendu raté » (pour annuler un simple réglage, même commit NewGate : la dernière ligne d’avant ce réglage) :
 
 ```sh
-sudo systemctl disable --now newgate-account-sync.timer newgate-scan-shared.timer   # un vieux rendu ne les connaît pas ; deploy.sh les repose
+sudo systemctl disable --now newgate-account-sync.timer   # un vieux rendu ne la connaît pas ; deploy.sh la repose
+sudo systemctl disable --now newgate-scan-shared.timer   # de même ; « does not exist » est sans gravité
 head -1 compose.yaml   # le commit NewGate qu'on quitte
 git log --oneline -- .
 git show <commit>:./compose.yaml | head -1   # le commit NewGate de ce rendu : bien celui qu'on veut ?

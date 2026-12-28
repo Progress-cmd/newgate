@@ -158,14 +158,16 @@ describe('admin drive rescan-shared (D-125)', () => {
     await node(s, folder, infected);
     // Le droit du propriétaire n'est pas un partage.
     await share(s, await node(s, s.root, secret), 'owner', s.owner);
-    // Même identifiant de dossier, autre tenant.
-    await share(other, folder);
     await node(other, other.root, elsewhere);
+    // Partagé dans l'autre espace, un identifiant de dossier qui ne l'est pas ici : rien d'ici n'est repris.
+    const own = await node(s, s.root, null);
+    await node(s, own, await blob(s, { days: 90 }));
+    await share(other, own);
 
-    expect(await run(worker())).toEqual({ done: 3, left: 0, stuck: 0 });
+    expect(await run(worker())).toEqual({ done: 3, left: 0, stuck: 0, blocked: 0 });
     expect(await requeued()).toEqual([inside, version, alone]);
     // Restés utilisables, et pas repris avant une semaine.
-    expect(await run(worker())).toEqual({ done: 0, left: 0, stuck: 0 });
+    expect(await run(worker())).toEqual({ done: 0, left: 0, stuck: 0, blocked: 0 });
   });
 
   it('avance par petits lots, bornés aussi en volume, et attend leurs verdicts', async () => {
@@ -177,25 +179,76 @@ describe('admin drive rescan-shared (D-125)', () => {
       await node(s, folder, await blob(s, { days: 10, size: 200 * 2 ** 20 }));
     }
     const waits: number[] = [];
-    expect(await run(worker(waits))).toEqual({ done: 47, left: 0, stuck: 0 });
+    expect(await run(worker(waits))).toEqual({ done: 47, left: 0, stuck: 0, blocked: 0 });
     expect(waits).toEqual([20, 20, 6, 1]);
   });
 
-  it('s’arrête quand un verdict ne vient pas, sans rien ajouter à la file', async () => {
+  it('un contenu sans verdict n’arrête pas les autres', async () => {
     const s = await space();
     const folder = await node(s, s.root, null);
     await share(s, folder);
+    const lost = await blob(s, { days: 99 });
+    await node(s, folder, lost);
     for (let i = 0; i < 25; i += 1) await node(s, folder, await blob(s));
+    let clock = 0;
+    const sleep = async () => {
+      clock += 60_000;
+      await q(
+        `update drive.blobs set scanned_seq = scan_seq, scanned_at = now()
+          where scanned_seq < scan_seq and blob_id <> $1`,
+        [lost],
+      );
+    };
+    expect(await run(sleep, { now: () => clock })).toEqual({
+      done: 25,
+      left: 0,
+      stuck: 1,
+      blocked: 0,
+    });
+  });
+
+  it('compte ce qui n’est plus sain, le but de cette analyse', async () => {
+    const s = await space();
+    const folder = await node(s, s.root, null);
+    await share(s, folder);
+    const bad = await blob(s);
+    await node(s, folder, bad);
+    await node(s, folder, await blob(s));
+    const sleep = async () => {
+      await q(
+        `update drive.blobs set scan_status = 'infected', scan_signature = 'Test.Sig' where blob_id = $1`,
+        [bad],
+      );
+      await worker()();
+    };
+    expect(await run(sleep)).toEqual({ done: 2, left: 0, stuck: 0, blocked: 1 });
+  });
+
+  it('s’arrête quand deux lots de suite n’ont aucun verdict', async () => {
+    const s = await space();
+    const folder = await node(s, s.root, null);
+    await share(s, folder);
+    for (let i = 0; i < 45; i += 1) await node(s, folder, await blob(s));
     let clock = 0;
     const silent = () => {
       clock += 60_000;
       return Promise.resolve();
     };
-    expect(await run(silent, { now: () => clock })).toEqual({ done: 0, left: 5, stuck: 20 });
-    expect(await requeued()).toHaveLength(20);
+    expect(await run(silent, { now: () => clock })).toEqual({
+      done: 0,
+      left: 5,
+      stuck: 40,
+      blocked: 0,
+    });
+    expect(await requeued()).toHaveLength(40);
     // Le lendemain, ce qui attend encore n'est pas redemandé.
     await q(`update drive.blobs set scanned_at = now() where scan_seq = 1`);
-    expect(await run(silent, { now: () => clock })).toEqual({ done: 0, left: 0, stuck: 0 });
+    expect(await run(silent, { now: () => clock })).toEqual({
+      done: 0,
+      left: 0,
+      stuck: 0,
+      blocked: 0,
+    });
   });
 
   it('s’arrête à la fin du temps prévu : le reste attend la nuit suivante', async () => {
@@ -212,6 +265,7 @@ describe('admin drive rescan-shared (D-125)', () => {
       done: 20,
       left: 5,
       stuck: 0,
+      blocked: 0,
     });
   });
 
@@ -223,7 +277,9 @@ describe('admin drive rescan-shared (D-125)', () => {
     };
     expect(await admin([])).toEqual({
       code: 0,
-      lines: ['✓ 0 contenu(s) partagé(s) analysé(s) de nouveau, 0 pour la prochaine fois'],
+      lines: [
+        '✓ 0 contenu(s) partagé(s) analysé(s) de nouveau, dont 0 bloqué(s) ; 0 pour la prochaine fois',
+      ],
     });
     expect((await admin(['--tenant', newId()])).code).toBe(1);
   });

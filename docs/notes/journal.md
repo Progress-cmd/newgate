@@ -14,11 +14,12 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - La seconde lecture ouvre déjà chaque entrée d'un ZIP : les macros s'y repèrent au passage, sans relire le fichier.
 - L'alerte de santé part dès qu'une analyse attend 10 minutes : tout ce qui remet des contenus en file doit avancer par petits lots et attendre leurs verdicts.
 
+- La relecture indépendante n'a trouvé aucune fuite, mais onze défauts, corrigés. À retenir : un rappel par octet sur une entrée de ZIP géante coûte trente fois la lecture ; un contenu illisible ne doit pas arrêter un travail de nuit ; un avertissement sur les noms s'essaie sur de vraies langues (persan, russe, arabe).
 - **Défaut de la seconde lecture (D-122), déjà en service** : un ancien `.ppt` enregistré par un PowerPoint récent contient de petites archives, que le format coupe en morceaux ; elles sont prises pour des archives cassées, et le fichier devient « trop complexe à analyser ». Sur 180 vrais fichiers d'Apache POI : 10 `.ppt` sur 60, 1 `.doc` sur 60 (document rangé dans un autre), aucun `.xls`.
 
 **Reste**
 - Corriger ce refus à tort des vieux `.ppt` dans une PR à part : il faut mesurer ce que `clamd` lit d'une archive coupée en morceaux avant d'admettre quoi que ce soit.
-- Mettre en service l'écran de partage et cette PR. Au premier déploiement, tous les contenus sains sont relus une fois : la santé peut alerter le temps que la file se vide.
+- L'écran de partage est en service depuis ce jour ; reste cette PR. Au premier déploiement, tous les contenus sains sont relus une fois : la santé peut alerter le temps que la file se vide.
 - PR D (à plusieurs dans le même document).
 - `otpPolicyLookAheadWindow` dans `realm-prod.json`, toujours à vérifier.
 

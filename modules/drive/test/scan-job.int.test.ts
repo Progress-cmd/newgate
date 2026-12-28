@@ -306,6 +306,22 @@ describe('verdicts avec le vrai clamd', () => {
     }
   });
 
+  it('garde le signalement des macros d’un document qu’il n’a pas pu lire en entier : on peut le libérer', async () => {
+    const vba = Buffer.concat([
+      Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]),
+      Buffer.alloc(600),
+      Buffer.from('_VBA_PROJECT', 'utf16le'),
+    ]);
+    const entries = [{ name: 'word/vbaProject.bin', content: vba }];
+    // `clamd` dit sain ; la seconde lecture trouve les macros, puis des octets de trop.
+    const d = await deposit(craftZip(entries, { trailing: Buffer.from('de trop') }));
+    await handlerOf().run(d.t, d.blobId, 1);
+    expect(await stateOf(d.t, d.blobId)).toMatchObject({
+      scan_status: 'unscannable',
+      macros: true,
+    });
+  });
+
   it('ne dit rien des macros d’un contenu refusé', async () => {
     const d = await deposit(eicar());
     await handlerOf().run(d.t, d.blobId, 1);

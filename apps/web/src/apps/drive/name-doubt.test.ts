@@ -16,6 +16,12 @@ describe('noms trompeurs (D-125)', () => {
     ['f\u0430cture.pdf', 'scripts'], // « а » cyrillique
     ['f\u03bfto.png', 'scripts'], // « ο » grec
     ['fact\u0578re.pdf', 'scripts'], // « ո » arménien
+    ['facture\u{e0100}.pdf', 'hidden'],
+    ['facture.\ufe01pdf', 'hidden'],
+    ['facture\u061c.pdf', 'hidden'],
+    ['fac\u180bture.pdf', 'hidden'],
+    ['F\u0410CTURE.pdf', 'scripts'], // « А » cyrillique
+    ['factur\u0435.pdf', 'scripts'], // « е » cyrillique, en fin de mot
     ['rapport.pdf          .exe', 'spaces'],
     ['rapport.pdf\u00a0\u2003 .exe', 'spaces'],
   ])('%j : %s', (name, doubt) => {
@@ -29,6 +35,13 @@ describe('noms trompeurs (D-125)', () => {
     'Отчёт final 2026.pdf',
     'Ελλάδα photos.zip',
     'ΔT et λmax.csv',
+    'νmax, χT et ρCp.csv',
+    'PDFки, SMSка и WhatsAppта.txt',
+    'VКонтакте.png',
+    'گزارش PDF\u200cها.docx',
+    '2\u200cساله.pdf',
+    'تقرير \u061c2026.pdf',
+    'ᠮᠣᠩᠭᠣᠯ\u180b.txt',
     '5 µm.png',
     '東京タワー.jpg',
     '한글 report.hwp',

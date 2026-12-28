@@ -78,13 +78,6 @@ const releaseMessages = {
 const BACKFILL_NAME = 'scan-backfill';
 /** Relecture des contenus déclarés sains avant la seconde lecture (D-122) : une étape à part, notée de même. */
 const SECOND_READ_NAME = 'second-read';
-/** Contenus sains dont on ne sait pas s'ils portent des macros (D-125) : une étape à part, notée de même. */
-const MACROS_NAME = 'macros';
-const STEP_NAMES = {
-  backfill: BACKFILL_NAME,
-  secondRead: SECOND_READ_NAME,
-  macros: MACROS_NAME,
-} as const;
 
 /**
  * Rattrapage de l'analyse (D-93), tenant par tenant, noté dans `newgate_admin.data_migrations` : un tenant fait est
@@ -95,14 +88,14 @@ export function backfillDriveScan(deps: {
   owner: pg.Pool;
   tenants: readonly TenantId[];
   name?: string;
-  step?: keyof typeof STEP_NAMES;
+  step?: 'backfill' | 'secondRead';
   afterBatch?: (queued: number, tenantId: TenantId) => void;
 }): Promise<{ done: number; skipped: number }> {
   const admin = createDriveScanAdmin({ db: deps.db });
   const step = deps.step ?? 'backfill';
   return runDataMigration(deps.owner, {
     module: 'drive',
-    name: deps.name ?? STEP_NAMES[step],
+    name: deps.name ?? (step === 'backfill' ? BACKFILL_NAME : SECOND_READ_NAME),
     tenants: deps.tenants,
     perTenant: async (tenantId) => {
       await admin[step](tenantId, {
@@ -141,17 +134,22 @@ async function scanBackfill(env: Record<string, string | undefined>, io: Io): Pr
         io.out(JSON.stringify({ event: 'drive.scan-backfill', tenant, queued }));
       },
     });
-    for (const [step, event] of [
-      ['secondRead', 'drive.second-read'],
-      ['macros', 'drive.macros'],
-    ] as const) {
-      await backfillDriveScan({
-        db,
-        owner,
-        tenants,
-        step,
-        afterBatch: (queued, tenant) => {
-          io.out(JSON.stringify({ event, tenant, queued }));
+    await backfillDriveScan({
+      db,
+      owner,
+      tenants,
+      step: 'secondRead',
+      afterBatch: (queued, tenant) => {
+        io.out(JSON.stringify({ event: 'drive.second-read', tenant, queued }));
+      },
+    });
+    // Jamais noté comme fait (D-125) : une version d'avant, remise un temps, analyse sans dire les macros. Une fois
+    // tout relu, il ne trouve plus rien.
+    const admin = createDriveScanAdmin({ db });
+    for (const tenant of tenants) {
+      await admin.macros(tenant, {
+        afterBatch: (queued) => {
+          io.out(JSON.stringify({ event: 'drive.macros', tenant, queued }));
         },
       });
     }
