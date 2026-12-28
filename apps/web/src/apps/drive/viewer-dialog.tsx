@@ -17,16 +17,15 @@ import { formatBytes } from '../../lib/format.ts';
 import { useOnline } from '../../lib/online.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
-import { isEditableText } from './editable.ts';
+import { isEditableText, isMarkdown } from './editable.ts';
 import { ChevronIcon, CloseIcon, DownloadIcon } from './icons.tsx';
 import { neighbourOf, positionOf, type Refusal, refusalOf } from './previewable.ts';
 import { useRefreshDrive } from './queries.ts';
 import { InfectedDownloadDialog } from './release-dialog.tsx';
 import { ScanMention, scanPresentation } from './scan-status.tsx';
 import { startDownload } from './start-download.ts';
+import { messageOf, VIEWER_SANDBOX } from './viewer-frame.ts';
 
-/** Origine opaque (D-94) : jamais `allow-same-origin`. */
-const SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox';
 /** Sans « ready » ni « password » passé ce délai, on propose de réessayer. */
 const SLOW_AFTER_MS = 20_000;
 /** Limites dites à l'utilisateur, arrondies sous celles du serveur (50, 200 et 2 Mio). */
@@ -36,8 +35,6 @@ const LIMITS = {
   textBytes: 2_000_000,
   megapixels: 100,
 };
-/** Mis en forme par la page de texte, qui ne connaît pas le nom du fichier. */
-const MARKDOWN = /\.(md|markdown|mdown|mkd)$/i;
 
 const TITLES: Record<Refusal, string> = {
   format: 'formatTitle',
@@ -198,7 +195,8 @@ export function ViewerDialog({
                 src: [
                   `${safe}&lang=${lang}`,
                   readPage.current > 1 ? `&page=${String(readPage.current)}` : '',
-                  MARKDOWN.test(node.name) ? '&md=1' : '',
+                  // La page ne connaît pas le nom du fichier.
+                  isMarkdown(node.name) ? '&md=1' : '',
                 ].join(''),
                 loaded: false,
                 answered: false,
@@ -333,16 +331,8 @@ export function ViewerDialog({
   };
 
   const onMessage = useEffectEvent((event: MessageEvent) => {
-    // Origine opaque : « null » ne désigne personne, c'est la source qui identifie l'iframe.
-    const source = frameRef.current?.contentWindow;
-    if (event.origin !== 'null' || !source || event.source !== source) return;
-    const data = event.data as {
-      source?: unknown;
-      type?: unknown;
-      code?: unknown;
-      page?: unknown;
-    } | null;
-    if (data?.source !== 'newgate-viewer') return;
+    const data = messageOf(event, frameRef.current);
+    if (data === null) return;
     switch (data.type) {
       case 'ready':
         if (frameRef.current !== null) shownFrames.current.add(frameRef.current);
@@ -711,7 +701,7 @@ export function ViewerDialog({
               key={key}
               ref={frameRef}
               src={answer.src}
-              sandbox={SANDBOX}
+              sandbox={VIEWER_SANDBOX}
               title={node.name}
               referrerPolicy="no-referrer"
               onLoad={onLoad}

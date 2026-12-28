@@ -4,6 +4,19 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-28 — Session 45 : le Markdown et son résultat à côté
+
+**Fait**
+- PR C des textes (D-129) : le résultat mis en forme à côté du texte, ou dans un second onglet au téléphone ; boutons gras, italique, titre, liste, case à cocher et lien ; couleurs dans l'éditeur. L'aperçu reste sur l'origine de contenu et n'écoute que l'appli.
+
+**Appris**
+- Chrome Android simulé dessine un cadre de l'origine de contenu 2,6 fois trop étroit : défaut de la simulation, déjà noté dans `playwright.config.ts`. Un parcours qui regarde dans ce cadre va dans les projets `*-viewer`.
+- Mettre en forme 100 Ko prend environ 0,4 s. Dans un autre processus, la frappe ne le sent pas (22 ms au pire) ; dans le même, elle s'arrêterait. D'où l'attente d'une pause pour les textes lourds.
+
+**Reste**
+- Une seule mise en service pour les PR B et C.
+- **Filtres de recherche**, demandés par Francis le 2026-12-28. Proposé : Fichiers d'abord (type avec « Textes », date, propriétaire, dossier), puis Mail (expéditeur, destinataire, période, dossier, pièce jointe, non lus). Un plan court à lui montrer avant de commencer. Chercher dans le contenu des fichiers n'en fait pas partie.
+
 ## 2026-12-28 — Session 44 : l'éditeur de texte
 
 **Fait**

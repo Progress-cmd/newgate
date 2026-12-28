@@ -2,7 +2,7 @@
 // du texte, aucune image n'est demandée, et seuls les liens web et courriel s'ouvrent, au clic, dans un nouvel onglet.
 import type { ComponentProps, MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
+import { createRoot, type Root } from 'react-dom/client';
 import Markdown, { type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { canBeParsed, giveUp } from './markdown-limits.ts';
@@ -132,21 +132,22 @@ function componentsFor(target: HTMLElement, text: (key: TextKey) => string): Com
   };
 }
 
-/** Affiche le fichier dans `target`. Faux : il ne se met pas en forme, ou pas dans le temps permis ; `target` reste vide. */
-export function showMarkdown(
+/**
+ * Affiche des textes l'un après l'autre dans `target` ; ce qui n'a pas changé y reste en place. Faux : le texte ne se
+ * met pas en forme, ou pas dans le temps permis ; `target` est alors vide.
+ */
+export function markdownWriter(
   target: HTMLElement,
-  source: string,
   text: (key: TextKey) => string,
   maxMs = 2000,
-): boolean {
-  if (!canBeParsed(source)) return false;
+): (source: string) => boolean {
+  let root: Root | null = null;
   let failed = false;
-  const root = createRoot(target, {
-    onUncaughtError: () => {
-      failed = true;
-    },
-  });
-  const properties = PROPERTIES.exec(source);
+  const clear = () => {
+    root?.unmount();
+    root = null;
+    target.replaceChildren();
+  };
   const options: Options = {
     remarkPlugins: [remarkGfm, giveUp(maxMs)],
     rehypePlugins: [titleAnchors],
@@ -157,21 +158,38 @@ export function showMarkdown(
       footnoteBackLabel: text('backToText'),
     },
   };
-  try {
-    flushSync(() => {
-      root.render(
-        <>
-          {properties !== null && <pre>{properties[1]}</pre>}
-          <Markdown {...options}>{source.slice(properties?.[0].length ?? 0)}</Markdown>
-        </>,
-      );
-    });
-  } catch {
-    failed = true;
-  }
-  if (failed) {
-    root.unmount();
-    target.replaceChildren();
-  }
-  return !failed;
+  return (source) => {
+    failed = !canBeParsed(source);
+    if (!failed) {
+      root ??= createRoot(target, {
+        onUncaughtError: () => {
+          failed = true;
+        },
+      });
+      const current = root;
+      const properties = PROPERTIES.exec(source);
+      try {
+        flushSync(() => {
+          current.render(
+            <>
+              {properties !== null && <pre>{properties[1]}</pre>}
+              <Markdown {...options}>{source.slice(properties?.[0].length ?? 0)}</Markdown>
+            </>,
+          );
+        });
+      } catch {
+        failed = true;
+      }
+    }
+    if (failed) clear();
+    return !failed;
+  };
 }
+
+/** Un seul texte, celui d'un fichier. */
+export const showMarkdown = (
+  target: HTMLElement,
+  source: string,
+  text: (key: TextKey) => string,
+  maxMs?: number,
+): boolean => markdownWriter(target, text, maxMs)(source);

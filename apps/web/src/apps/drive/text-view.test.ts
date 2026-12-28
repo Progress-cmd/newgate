@@ -101,4 +101,48 @@ describe('encodeText', () => {
   ] as const)('keeps the format %o of the file', (format, expected) => {
     expect(encodeText('a\nb', format)).toBe(expected);
   });
+
+  describe('of a Markdown file', () => {
+    const press = (target: HTMLElement, key: string) =>
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+
+    it('formats with the buttons and with Ctrl+B and Ctrl+I, in one step to undo', () => {
+      const { view, content } = show({ text: 'mot', markdown: true });
+      view.format('heading');
+      expect(view.read()).toBe('# mot');
+      view.undo();
+      expect(view.read()).toBe('mot');
+      expect(press(content, 'b')).toBe(false);
+      expect(view.read()).toBe('**mot**');
+      press(content, 'i');
+      expect(view.read()).toBe('***mot***');
+    });
+
+    it('formats nothing while read only', () => {
+      const { view, content } = show({ text: 'mot', markdown: true, readOnly: true });
+      view.format('bold');
+      press(content, 'b');
+      expect(view.read()).toBe('mot');
+    });
+
+    it('leaves those keys alone in any other text', () => {
+      const { view, content } = show({ text: 'mot' });
+      press(content, 'b');
+      press(content, 'i');
+      expect(view.read()).toBe('mot');
+    });
+
+    it('colours the signs once their colours are there, the text staying the same', async () => {
+      const source = '# Titre\n\n**gras** et <b>balise</b>';
+      const { view, root } = show({ text: source, markdown: true });
+      await vi.waitFor(() => {
+        expect(root.querySelectorAll('.cm-line span').length).toBeGreaterThan(3);
+      });
+      expect(root.querySelector('b')).toBeNull();
+      expect(view.read()).toBe(source);
+      expect(show({ text: source }).root.querySelector('.cm-line span')).toBeNull();
+    });
+  });
 });

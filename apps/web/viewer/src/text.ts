@@ -2,10 +2,11 @@
 // fichier Markdown est mis en forme, son texte brut à un clic.
 import { decodeText } from './decode.ts';
 import { contentFetch } from './fetch.ts';
+import { followText } from './live.ts';
+import { MAX_FORMATTED_BYTES } from './markdown-limits.ts';
 import { byId, openPage } from './page.ts';
 
-/** Au-delà, la mise en forme bloquerait la page trop longtemps : le texte brut seul. */
-export const MAX_FORMATTED_BYTES = 500_000;
+export { MAX_FORMATTED_BYTES };
 
 /** Au-delà, une ligne est écrite par morceaux : d'un seul tenant, le navigateur met des secondes à la disposer. */
 const MAX_LINE = 10_000;
@@ -41,8 +42,12 @@ function write(target: HTMLElement, source: string): void {
 }
 
 export function startTextViewer(win: Window & typeof globalThis): () => void {
-  const page = openPage(win, { title: 'titleText' });
+  const page = openPage(win, { title: 'titleText', canFollow: true });
   if (page === null) return () => undefined;
+  if (page.live) {
+    followText(win, page);
+    return page.close;
+  }
   const { ticket } = page;
   if (ticket === null) return page.close;
   const doc = win.document;

@@ -18,6 +18,8 @@ export interface Page {
   start: number;
   /** Texte à mettre en forme (D-127). */
   markdown: boolean;
+  /** Texte envoyé par l'appli pendant qu'on l'écrit, sans ticket (D-129). */
+  live: boolean;
   send: Send;
   text: (key: TextKey, n?: number) => string;
   lang: string;
@@ -42,10 +44,13 @@ export function openPage(
     onEscape?: () => boolean;
     zoom?: (zoom: Zoom) => void;
     onClose?: () => void;
+    /** Cette page sait suivre un texte en cours d'écriture. */
+    canFollow?: boolean;
   },
 ): Page | null {
   const doc = win.document;
-  const { ticket, lang, page: start, markdown } = readFragment(win);
+  const { ticket, lang, page: start, markdown, ...fragment } = readFragment(win);
+  const live = fragment.live && opts.canFollow === true;
   const text = (key: TextKey, n?: number) =>
     TEXTS[lang][key].replace('{n}', n === undefined ? '' : String(n));
   doc.documentElement.lang = lang;
@@ -92,7 +97,8 @@ export function openPage(
   };
 
   bindKeys(win, {
-    send,
+    // À côté d'un texte qu'on écrit, il n'y a ni fenêtre à fermer ni fichier suivant.
+    send: live ? () => undefined : send,
     region,
     signal: abort.signal,
     ...(opts.onEscape === undefined ? {} : { onEscape: opts.onEscape }),
@@ -125,13 +131,14 @@ export function openPage(
   );
   win.addEventListener('unhandledrejection', failUnlessShown, { signal: abort.signal });
 
-  if (ticket === null) fail('load');
+  if (ticket === null && !live) fail('load');
   else status.textContent = text('loading');
 
   return {
     ticket,
     start,
     markdown,
+    live,
     send,
     text,
     lang,

@@ -404,6 +404,24 @@
       "expired": "Your session has ended and your text is not saved. Download it before signing in again.",
       "reconnect": "Sign in again",
       "notText": "This file is not a text the editor can open.",
+      "format": {
+        "tools": "Formatting",
+        "bold": "Bold",
+        "italic": "Italic",
+        "heading": "Heading",
+        "list": "List",
+        "task": "Checkbox",
+        "link": "Link"
+      },
+      "preview": {
+        "tabs": "View",
+        "write": "Write",
+        "show": "Preview",
+        "title": "Preview of {{name}}",
+        "opening": "Opening the preview…",
+        "lost": "The preview is not responding. Your text is not affected.",
+        "retry": "Reopen the preview"
+      },
       "phrases": {
         "find": "Search",
         "replace": "Replace with",

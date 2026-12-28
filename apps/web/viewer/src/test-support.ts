@@ -19,9 +19,10 @@ export function mountPage(
   document.body.innerHTML = parsed.body.innerHTML;
   history.replaceState(null, '', `/v/${page}.html${opts.hash ?? `#t=${TICKET}&lang=fr`}`);
   const postMessage = vi.fn();
+  const parent = { postMessage };
   Object.defineProperty(window, 'parent', {
     configurable: true,
-    get: () => (opts.framed === false ? window : { postMessage }),
+    get: () => (opts.framed === false ? window : parent),
   });
   const sent = () => postMessage.mock.calls.map(([message]) => message as Record<string, string>);
   return { postMessage, sent };

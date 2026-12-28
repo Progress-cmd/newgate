@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useId,
   useRef,
   useState,
   useSyncExternalStore,
@@ -18,7 +19,8 @@ import { formatBytes } from '../../lib/format.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices, useSession } from '../../lib/services.ts';
 import { Landing } from '../../shell/landing.tsx';
-import { MAX_TEXT_BYTES } from './editable.ts';
+import { useMedia } from '../../lib/use-media.ts';
+import { isMarkdown, MAX_TEXT_BYTES } from './editable.ts';
 import {
   COMPACT,
   EditorLayout,
@@ -28,6 +30,9 @@ import {
   useOpening,
 } from './editor-parts.tsx';
 import { isTouchScreen } from './editor-session.ts';
+import type { MarkdownFormat } from './markdown-commands.ts';
+import { MarkdownPreview } from './markdown-preview.tsx';
+import { createPreviewFeed } from './preview-feed.ts';
 import { useDriveNode } from './queries.ts';
 import { createTextSession } from './text-session.ts';
 import { createTextView, encodeText } from './text-view.ts';
@@ -48,6 +53,21 @@ const ENCODINGS = {
   'utf-16be': 'UTF-16',
   'windows-1252': 'Windows-1252',
 };
+
+/** Boutons du Markdown, dans l'ordre, avec leur touche s'ils en ont une. */
+const FORMATS: readonly [MarkdownFormat, IconName, string?][] = [
+  ['bold', 'bold', 'B'],
+  ['italic', 'italic', 'I'],
+  ['heading', 'heading'],
+  ['list', 'list'],
+  ['task', 'task'],
+  ['link', 'link'],
+];
+
+/** En dessous, le texte et son aperçu ne tiennent pas côte à côte. */
+const SIDE_BY_SIDE = '(width >= 48rem)';
+type Tab = 'write' | 'show';
+const TABS: readonly Tab[] = ['write', 'show'];
 
 export function TextPage({ fileId }: { fileId: string }) {
   const { t, i18n } = useTranslation();
@@ -154,7 +174,7 @@ function TextEditor({
   onReopen: (next: Resumed) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const { api, uploads } = useServices();
+  const { api, uploads, config } = useServices();
   const appSession = useSession();
   const announce = useAnnounce();
   const holder = useRef<HTMLDivElement>(null);
@@ -162,14 +182,18 @@ function TextEditor({
   const writable = content.canWrite && !content.damaged;
   const name = file?.name ?? content.name;
 
-  const [{ view, session }] = useState(() => {
+  const [{ view, session, markdown, feed }] = useState(() => {
+    // Le nom d'ouverture : le renommer ailleurs ne change pas l'éditeur en route.
+    const asMarkdown = isMarkdown(content.name);
     const textView = createTextView({
       text: content.text,
       label: t('drive.text.field', { name: content.name }),
       phrases: phrases(t),
       readOnly: !writable,
+      markdown: asMarkdown,
       onEdit: () => {
         textSession.edited();
+        previewFeed.edited();
       },
     });
     textView.element.className = 'h-full';
@@ -183,10 +207,19 @@ function TextEditor({
       base: content,
       read: textView.read,
     });
-    return { view: textView, session: textSession };
+    const previewFeed = createPreviewFeed(textView.read);
+    return { view: textView, session: textSession, markdown: asMarkdown, feed: previewFeed };
   });
   const { phase, problem, stalled } = useSyncExternalStore(session.subscribe, session.getState);
   const signedOut = appSession.status === 'anonymous';
+  const previewOrigin = markdown ? config.contentOrigin : null;
+  const sideBySide = useMedia(SIDE_BY_SIDE);
+  const tabbed = previewOrigin !== null && !sideBySide;
+  const [tab, setTab] = useState<Tab>('write');
+  const writing = !tabbed || tab === 'write';
+  const ids = useId();
+  const panel = (of: Tab) =>
+    tabbed ? { id: `${ids}-${of}`, role: 'tabpanel', 'aria-labelledby': `${ids}-tab-${of}` } : {};
   const [notes, setNotes] = useState(() => [
     ...(resumed.note === undefined ? [] : [resumed.note]),
     ...(!content.canWrite && content.heldBy !== null && !content.heldBy.me
@@ -540,21 +573,42 @@ function TextEditor({
         )
       }
     >
-      <div className="flex items-center gap-1 border-b border-border px-2 py-1">
-        <div role="group" aria-label={t('drive.text.tools')} className="flex flex-1 gap-1">
-          {writable && (
-            <>
-              <Tool icon="undo" label={t('drive.text.undo')} onClick={view.undo} />
-              <Tool icon="redo" label={t('drive.text.redo')} onClick={view.redo} />
-            </>
-          )}
-          <Tool icon="search" label={t('drive.text.search')} onClick={view.search} />
-        </div>
+      <div className="flex flex-wrap items-center gap-1 border-b border-border px-2 py-1">
+        {tabbed && <Tabs ids={ids} tab={tab} onChange={setTab} />}
+        {writing && (
+          <>
+            <div role="group" aria-label={t('drive.text.tools')} className="flex gap-1">
+              {writable && (
+                <>
+                  <Tool icon="undo" label={t('drive.text.undo')} onClick={view.undo} />
+                  <Tool icon="redo" label={t('drive.text.redo')} onClick={view.redo} />
+                </>
+              )}
+              <Tool icon="search" label={t('drive.text.search')} onClick={view.search} />
+            </div>
+            {markdown && writable && (
+              <div role="group" aria-label={t('drive.text.format.tools')} className="flex gap-1">
+                {FORMATS.map(([format, icon, key]) => (
+                  <Tool
+                    key={format}
+                    icon={icon}
+                    label={t(`drive.text.format.${format}`)}
+                    shortcut={key}
+                    onClick={() => {
+                      view.format(format);
+                      view.focus();
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+          </>
+        )}
         {/* Rien de tapé, rien à enregistrer : le message dit déjà pourquoi on ne peut que lire. */}
         {writable && (problem === null || unsaved) && (
           <p
             data-text-state=""
-            className={`px-2 text-sm ${phase === 'failed' ? 'font-medium text-danger-text' : 'text-muted'}`}
+            className={`ms-auto px-2 text-sm ${phase === 'failed' ? 'font-medium text-danger-text' : 'text-muted'}`}
           >
             {t(`drive.text.state.${phase}`)}
           </p>
@@ -581,7 +635,29 @@ function TextEditor({
           </Button>
         </InfoBar>
       ))}
-      <div ref={holder} data-text-editor="" className="min-h-0 flex-1" />
+      <div className="flex min-h-0 flex-1">
+        <div
+          ref={holder}
+          data-text-editor=""
+          hidden={!writing}
+          className="min-w-0 flex-1"
+          {...panel('write')}
+        />
+        {previewOrigin !== null && (
+          <div
+            hidden={tabbed && writing}
+            className={`min-w-0 flex-1 ${tabbed ? '' : 'border-s border-border'}`}
+            {...panel('show')}
+          >
+            <MarkdownPreview
+              origin={previewOrigin}
+              name={name}
+              feed={feed}
+              active={!tabbed || tab === 'show'}
+            />
+          </div>
+        )}
+      </div>
       {versions && (
         <VersionsDialog
           node={file ?? { nodeId: fileId, name }}
@@ -608,17 +684,68 @@ function TextEditor({
   );
 }
 
-/** Bouton d'outil : son nom est lu, et dit au survol. Cible de 44 px sur un petit écran. */
-function Tool({ icon, label, onClick }: { icon: IconName; label: string; onClick: () => void }) {
+/** Là où CodeMirror attend la touche Commande. */
+const APPLE = /Mac|iPhone|iPad/.test(navigator.userAgent);
+
+/** Bouton d'outil : son nom est lu, et dit au survol. Sur un petit écran, 44 px de haut et six par ligne. */
+function Tool({
+  icon,
+  label,
+  shortcut,
+  onClick,
+}: {
+  icon: IconName;
+  label: string;
+  shortcut?: string | undefined;
+  onClick: () => void;
+}) {
   return (
     <Button
       variant="ghost"
-      className="min-h-9 min-w-9 px-2 tight:min-h-11 tight:min-w-11"
+      className="min-h-9 min-w-9 px-0! tight:min-h-11 tight:min-w-10"
       aria-label={label}
-      title={label}
+      aria-keyshortcuts={
+        shortcut === undefined ? undefined : `${APPLE ? 'Meta' : 'Control'}+${shortcut}`
+      }
+      title={shortcut === undefined ? label : `${label} (${APPLE ? '⌘' : 'Ctrl+'}${shortcut})`}
       onClick={onClick}
     >
       <Icon name={icon} size={18} />
     </Button>
+  );
+}
+
+/** « Écrire » et « Aperçu », sur un petit écran : un onglet au clavier, les flèches pour passer à l'autre. */
+function Tabs({ ids, tab, onChange }: { ids: string; tab: Tab; onChange: (tab: Tab) => void }) {
+  const { t } = useTranslation();
+  return (
+    <div role="tablist" aria-label={t('drive.text.preview.tabs')} className="flex">
+      {TABS.map((of) => (
+        <button
+          key={of}
+          type="button"
+          role="tab"
+          id={`${ids}-tab-${of}`}
+          aria-controls={`${ids}-${of}`}
+          aria-selected={tab === of}
+          tabIndex={tab === of ? 0 : -1}
+          className={`min-h-9 border-b-2 px-3 text-sm tight:min-h-11 ${
+            tab === of ? 'border-accent font-semibold text-text' : 'border-transparent text-muted'
+          }`}
+          onClick={() => {
+            onChange(of);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            const other = of === 'write' ? 'show' : 'write';
+            onChange(other);
+            document.getElementById(`${ids}-tab-${other}`)?.focus();
+          }}
+        >
+          {t(`drive.text.preview.${of}`)}
+        </button>
+      ))}
+    </div>
   );
 }
