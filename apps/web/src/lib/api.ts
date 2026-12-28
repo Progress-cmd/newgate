@@ -647,6 +647,13 @@ const PROBLEM_TYPE = /^\/problems\/[a-z0-9-]{1,64}$/;
 const PROBLEM_REASON = /^[a-z_-]{1,32}$/;
 const REAUTHENTICATE = '/problems/reauthentication-required';
 
+export interface ProblemDetails {
+  /** Nom de qui modifie le texte. */
+  holder?: string;
+  /** Contenu en place, écrit par la même séance. */
+  written?: string;
+}
+
 export class ApiError extends Error {
   override readonly name = 'ApiError';
   /**
@@ -654,12 +661,14 @@ export class ApiError extends Error {
    * @param type type RFC 9457 de core (`/problems/<slug>`), ou un type générique de ce client.
    * @param retryAfter délai d'attente annoncé par `Retry-After`, en secondes (refus 429 ou 503).
    * @param reason code du membre `reason` (aperçu indisponible, contenu non analysable).
+   * @param details membres propres à la modification d'un texte (D-129).
    */
   constructor(
     readonly status: number,
     readonly type: string,
     readonly retryAfter?: number,
     readonly reason?: string,
+    readonly details: ProblemDetails = {},
   ) {
     super(`API : ${type} (HTTP ${String(status)})`);
   }
@@ -936,7 +945,11 @@ export interface CreateApiClientOptions {
   language?: () => string;
 }
 
-async function problemOf(response: Response): Promise<{ type: string; reason?: string }> {
+async function problemOf(response: Response): Promise<{
+  type: string;
+  reason?: string;
+  details?: ProblemDetails;
+}> {
   const unknown = { type: '/problems/unknown' };
   if (!(response.headers.get('content-type') ?? '').startsWith('application/problem+json')) {
     return unknown;
@@ -944,9 +957,16 @@ async function problemOf(response: Response): Promise<{ type: string; reason?: s
   try {
     const body: unknown = await response.json();
     if (typeof body !== 'object' || body === null) return unknown;
-    const { type, reason } = body as { type?: unknown; reason?: unknown };
+    const { type, reason, holder, written } = body as Record<string, unknown>;
     if (typeof type !== 'string' || !PROBLEM_TYPE.test(type)) return unknown;
-    return typeof reason === 'string' && PROBLEM_REASON.test(reason) ? { type, reason } : { type };
+    return {
+      type,
+      ...(typeof reason === 'string' && PROBLEM_REASON.test(reason) ? { reason } : {}),
+      details: {
+        ...(typeof holder === 'string' ? { holder: holder.slice(0, 200) } : {}),
+        ...(typeof written === 'string' ? { written } : {}),
+      },
+    };
   } catch {
     return unknown;
   }
@@ -1018,9 +1038,9 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     }
     if (!response.ok) {
       const retryAfter = parseRetryAfter(response.headers.get('retry-after'));
-      const { type, reason } = await problemOf(response);
+      const { type, reason, details } = await problemOf(response);
       if (type === '/problems/mailbox-full') options.onMailboxFull?.();
-      throw new ApiError(response.status, type, retryAfter, reason);
+      throw new ApiError(response.status, type, retryAfter, reason, details);
     }
     if (response.status === 204) return schema.parse(undefined);
     const parsed = schema.safeParse(
