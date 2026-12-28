@@ -125,6 +125,28 @@ export type DriveUsage = z.infer<typeof driveUsageSchema>;
 export const DOCUMENT_KINDS = ['document', 'spreadsheet', 'presentation'] as const;
 /** Document vierge à créer : DOCX, XLSX ou PPTX. */
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
+/** Fichier vide que l'instance écrit sans éditeur Office : TXT ou MD (D-129). */
+export const TEXT_KINDS = ['text', 'markdown'] as const;
+export type TextKind = (typeof TEXT_KINDS)[number];
+const textFormatSchema = z.object({ bom: z.boolean(), lineEnding: z.enum(['lf', 'crlf', 'cr']) });
+export type TextFormat = z.infer<typeof textFormatSchema>;
+const driveTextSchema = z.object({
+  name: z.string(),
+  /** Fins de ligne « \n » ; celles du fichier sont dans `format`. */
+  text: z.string(),
+  format: textFormatSchema,
+  /** Ancien encodage, que l'enregistrement remplace par UTF-8. */
+  convertedFrom: z.enum(['utf-16le', 'utf-16be', 'windows-1252']).nullable(),
+  mixedLineEndings: z.boolean(),
+  /** Des octets n'ont pas pu être lus : le récrire les perdrait. */
+  damaged: z.boolean(),
+  contentId: z.string(),
+  canWrite: z.boolean(),
+  heldBy: z.object({ me: z.boolean(), name: z.string() }).nullable(),
+});
+export type DriveText = z.infer<typeof driveTextSchema>;
+const textSessionSchema = z.object({ session: z.string(), contentId: z.string() });
+const contentIdSchema = z.object({ contentId: z.string() });
 const editSessionSchema = z.object({
   /** Page de l'éditeur, à remplir par formulaire : elle ne contient pas le jeton (D-86). */
   action: z.url({ protocol: /^https$/ }),
@@ -797,9 +819,25 @@ export interface ApiClient {
   /** Libère un contenu inanalysable pour son déposant (D-90) : le contenu courant, ou une version. */
   releaseDriveContent: (nodeId: string, versionId?: string) => Promise<DriveNode>;
   /** Le nom reçoit l'extension du format s'il ne l'a pas. */
-  createDriveDocument: (parentId: string, kind: DocumentKind, name: string) => Promise<DriveNode>;
+  createDriveDocument: (
+    parentId: string,
+    kind: DocumentKind | TextKind,
+    name: string,
+  ) => Promise<DriveNode>;
   /** Ouvre une session d'édition ; le jeton ne doit aller que dans le formulaire ou un message. */
   openDriveEditor: (nodeId: string) => Promise<EditSession>;
+  readDriveText: (nodeId: string) => Promise<DriveText>;
+  /** Prend la main sur un texte ; `take` la reprend à sa propre séance, ouverte ailleurs (D-129). */
+  beginDriveText: (nodeId: string, take: boolean) => Promise<z.infer<typeof textSessionSchema>>;
+  renewDriveText: (nodeId: string, session: string) => Promise<{ contentId: string }>;
+  /** `contentId` : le contenu que ce texte remplace. */
+  saveDriveText: (
+    nodeId: string,
+    session: string,
+    input: { contentId: string; text: string; format: TextFormat },
+  ) => Promise<{ contentId: string }>;
+  /** Survit à la page qui se ferme. */
+  endDriveText: (nodeId: string, session: string) => Promise<void>;
   listCalendars: () => Promise<CalendarInfo[]>;
   createCalendar: (input: CalendarInput) => Promise<CalendarInfo>;
   updateCalendar: (calendarId: string, changes: Partial<CalendarInput>) => Promise<CalendarInfo>;
@@ -1209,6 +1247,32 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       ),
     openDriveEditor: (nodeId) =>
       call({ method: 'POST', path: `/drive/nodes/${id(nodeId)}/edit` }, editSessionSchema),
+    readDriveText: (nodeId) => get(`/drive/nodes/${id(nodeId)}/text`, driveTextSchema),
+    beginDriveText: (nodeId, take) =>
+      call(
+        { method: 'POST', path: `/drive/nodes/${id(nodeId)}/text/session`, body: { take } },
+        textSessionSchema,
+      ),
+    renewDriveText: (nodeId, session) =>
+      call(
+        { method: 'PUT', path: `/drive/nodes/${id(nodeId)}/text/session`, body: { session } },
+        contentIdSchema,
+      ),
+    saveDriveText: (nodeId, session, input) =>
+      call(
+        { method: 'PUT', path: `/drive/nodes/${id(nodeId)}/text`, body: { session, ...input } },
+        contentIdSchema,
+      ),
+    endDriveText: (nodeId, session) =>
+      call(
+        {
+          method: 'POST',
+          path: `/drive/nodes/${id(nodeId)}/text/session/end`,
+          body: { session },
+          keepalive: true,
+        },
+        z.undefined(),
+      ),
     listCalendars: async () =>
       (await get('/calendar/calendars', z.object({ items: z.array(calendarInfoSchema) }))).items,
     listOccurrences: (window) =>

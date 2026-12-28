@@ -109,6 +109,24 @@ describe('nodeActions', () => {
     expect(why('protect', { status: 'pending' })).toBe('waitForScan');
   });
 
+  it('edits a text, of a size and with rights that allow it (D-129)', () => {
+    const text = (patch: Partial<DriveNode> = {}) =>
+      node({ name: 'notes.md', preview: 'text', type: 'text', ...patch });
+    expect(ids(text()).slice(0, 3)).toEqual(['open', 'edit', 'download']);
+    // Reconnu au contenu, quel que soit son nom.
+    expect(ids(text({ name: 'export.csv', type: 'spreadsheet' }))).toContain('edit');
+    // Pas encore analysé, ou sans visionneuse sur cette instance : son nom suffit à le proposer.
+    expect(ids(text({ preview: null, scan: scan({ status: 'pending' }) }))).toContain('edit');
+    expect(ids(text({ preview: null }), { editor: false, previewable: false })).toContain('edit');
+    expect(ids(text({ access: 'editor', owner: { id: 'u', name: 'C' } }))).toContain('edit');
+    expect(ids(text({ access: 'viewer', owner: { id: 'u', name: 'C' } }))).not.toContain('edit');
+    expect(ids(text({ sizeBytes: 2 * 1024 * 1024 + 1 }))).not.toContain('edit');
+    expect(ids(text({ preview: null, scan: scan({ status: 'infected' }) }))).not.toContain('edit');
+    expect(ids(node())).not.toContain('edit');
+    // Le clic, lui, montre toujours l'aperçu.
+    expect(openTarget(text(), CONTEXT)).toBe('viewer');
+  });
+
   it('removes the password of a protected document, which the editor does not open', () => {
     const doc = (patch: Partial<DriveNode> = {}) =>
       node({ name: 'a.docx', preview: null, type: 'document', locked: true, ...patch });

@@ -446,6 +446,30 @@ describe('drive: office documents', () => {
     });
   });
 
+  it('creates a text without an Office editor, and opens it', async () => {
+    const user = userEvent.setup();
+    const { api, root } = openDrive('/drive', false);
+    await newItem(user, fr.drive.text.markdown);
+    const dialog = await screen.findByRole('dialog', { name: fr.drive.text.newTitle.markdown });
+    const name = within(dialog).getByRole('textbox', { name: fr.common.dialog.name });
+    await user.clear(name);
+    await user.type(name, 'notes{Enter}');
+    await waitFor(() => {
+      expect(api.readDriveText).toHaveBeenCalled();
+    });
+    expect(api.createDriveDocument).toHaveBeenCalledWith(root.nodeId, 'markdown', 'notes');
+  });
+
+  it('opens a text to edit it from its menu', async () => {
+    const user = userEvent.setup();
+    const { api } = openDrive('/drive', false);
+    await user.click(await rowActions('notes.txt'));
+    await user.click(await screen.findByRole('menuitem', { name: fr.drive.text.edit }));
+    await waitFor(() => {
+      expect(api.readDriveText).toHaveBeenCalled();
+    });
+  });
+
   it('keeps the dialog open with the reason when the document is refused', async () => {
     const user = userEvent.setup();
     const { api, root } = openDrive('/drive', true);

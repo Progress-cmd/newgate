@@ -17,7 +17,7 @@ import {
 import { useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DOCUMENT_KINDS, type DocumentKind } from '../../lib/api.ts';
+import { DOCUMENT_KINDS, type DocumentKind, TEXT_KINDS, type TextKind } from '../../lib/api.ts';
 import type { AuthUser } from '../../lib/auth.ts';
 import { useOnline } from '../../lib/online.ts';
 import { problemMessage } from '../../lib/problems.ts';
@@ -46,7 +46,13 @@ import { TrashView } from './trash-view.tsx';
 import { UploadsPanel } from './uploads-panel.tsx';
 import { dropFolderOf } from '../../lib/use-drag-to-folder.ts';
 
-const DOCUMENT_ICONS: Record<DocumentKind, IconName> = {
+/** Documents à créer : les textes n'attendent rien, les autres un éditeur Office. */
+const isTextKind = (kind: DocumentKind | TextKind): kind is TextKind =>
+  kind === 'text' || kind === 'markdown';
+
+const DOCUMENT_ICONS: Record<DocumentKind | TextKind, IconName> = {
+  text: 'text',
+  markdown: 'text',
   document: 'document',
   spreadsheet: 'spreadsheet',
   presentation: 'presentation',
@@ -84,7 +90,7 @@ export function DrivePage({ user }: { user: AuthUser }) {
 
   const page = usePageActions(pathname);
   const { report: setError } = page;
-  const [creating, setCreating] = useState<'folder' | DocumentKind | null>(null);
+  const [creating, setCreating] = useState<'folder' | DocumentKind | TextKind | null>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const filesInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
@@ -220,18 +226,17 @@ export function DrivePage({ user }: { user: AuthUser }) {
                 <Icon name="folder" size={18} />
                 {t('drive.newFolderEntry')}
               </MenuItem>
-              {editor &&
-                DOCUMENT_KINDS.map((kind) => (
-                  <MenuItem
-                    key={kind}
-                    onSelect={() => {
-                      setCreating(kind);
-                    }}
-                  >
-                    <Icon name={DOCUMENT_ICONS[kind]} size={18} />
-                    {t(`drive.office.${kind}`)}
-                  </MenuItem>
-                ))}
+              {[...(editor ? DOCUMENT_KINDS : []), ...TEXT_KINDS].map((kind) => (
+                <MenuItem
+                  key={kind}
+                  onSelect={() => {
+                    setCreating(kind);
+                  }}
+                >
+                  <Icon name={DOCUMENT_ICONS[kind]} size={18} />
+                  {t(isTextKind(kind) ? `drive.text.${kind}` : `drive.office.${kind}`)}
+                </MenuItem>
+              ))}
               <MenuSeparator />
               {(folderUpload ? ([false, true] as const) : ([false] as const)).map((whole) => (
                 <MenuItem
@@ -326,7 +331,11 @@ export function DrivePage({ user }: { user: AuthUser }) {
           title={
             creating === 'folder'
               ? t('drive.dialog.newFolderTitle')
-              : t(`drive.office.newTitle.${creating}`)
+              : t(
+                  isTextKind(creating)
+                    ? `drive.text.newTitle.${creating}`
+                    : `drive.office.newTitle.${creating}`,
+                )
           }
           submitLabel={t('drive.dialog.create')}
           {...(creating === 'folder'
@@ -347,7 +356,10 @@ export function DrivePage({ user }: { user: AuthUser }) {
             }
             const created = await api.createDriveDocument(target, creating, value);
             announce(t('drive.announce.documentCreated', { name: created.name }));
-            await navigate({ to: '/drive/edit/$fileId', params: { fileId: created.nodeId } });
+            await navigate({
+              to: isTextKind(creating) ? '/drive/text/$fileId' : '/drive/edit/$fileId',
+              params: { fileId: created.nodeId },
+            });
           }}
         />
       )}

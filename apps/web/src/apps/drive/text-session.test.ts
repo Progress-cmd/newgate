@@ -277,23 +277,30 @@ describe('holding the file', () => {
     expect(f.server.renew.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('takes its own session back at the opening when told to', async () => {
+    const f = setup();
+    await f.session.start(true);
+    expect(f.server.begin).toHaveBeenCalledWith(true);
+  });
+
   it('saves, then frees the file, when leaving', async () => {
     const f = setup();
     await f.session.start();
     f.type('a');
-    expect(await f.session.close()).toBe(true);
+    expect(await f.session.saveNow()).toBe(true);
+    f.session.abandon();
     expect(f.stored()).toBe('a');
     expect(f.server.end).toHaveBeenCalledWith('s1');
     await seconds(600);
     expect(f.server.renew).not.toHaveBeenCalled();
   });
 
-  it('does not leave while the text may be lost, and goes on holding the file', async () => {
+  it('says that the text may be lost, and sends nothing once left', async () => {
     const f = setup();
     await f.session.start();
     f.server.save.mockRejectedValue(refusal(0, 'network'));
     f.type('a');
-    expect(await f.session.close()).toBe(false);
+    expect(await f.session.saveNow()).toBe(false);
     expect(f.session.mayLose()).toBe(true);
     expect(f.server.end).not.toHaveBeenCalled();
     f.session.abandon();

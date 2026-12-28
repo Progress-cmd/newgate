@@ -1,6 +1,6 @@
 // Séance d'écriture d'un texte, côté page (D-129) : enregistre tout seul, garde la main sur le fichier, et s'arrête dès
 // qu'un enregistrement pourrait effacer le travail de quelqu'un d'autre. Sans écran : la page lit son état.
-import { ApiError } from '../../lib/api.ts';
+import { ApiError, type TextFormat } from '../../lib/api.ts';
 
 /** Après la dernière frappe. */
 export const SAVE_DELAY_MS = 5_000;
@@ -11,11 +11,6 @@ export const RENEW_MS = 30_000;
 /** Sans frappe pendant ce temps, la main est rendue. */
 export const IDLE_MS = 600_000;
 const RETRY_MS = [5_000, 10_000, 20_000, 30_000];
-
-export interface TextFormat {
-  bom: boolean;
-  lineEnding: 'lf' | 'crlf' | 'cr';
-}
 
 /** Les appels de la séance, pour un fichier. */
 export interface TextServer {
@@ -47,20 +42,19 @@ export interface TextState {
 }
 
 export interface TextSession {
-  getState(): TextState;
-  subscribe(listener: () => void): () => void;
-  start(): Promise<void>;
+  getState: () => TextState;
+  subscribe: (listener: () => void) => () => void;
+  /** `take` : reprendre sa propre séance si elle est ouverte ailleurs. */
+  start: (take?: boolean) => Promise<void>;
   /** Le texte vient de changer. */
-  edited(): void;
+  edited: () => void;
   /** Vrai si tout est enregistré. */
-  saveNow(): Promise<boolean>;
+  saveNow: () => Promise<boolean>;
   /** Reprend sa propre séance, ouverte ailleurs. */
-  takeOver(): Promise<void>;
-  mayLose(): boolean;
-  /** Enregistre puis rend le fichier ; faux, sans rien rendre, si du texte se perdrait. */
-  close(): Promise<boolean>;
-  /** Rend le fichier sans enregistrer. */
-  abandon(): void;
+  takeOver: () => Promise<void>;
+  mayLose: () => boolean;
+  /** Rend le fichier sans enregistrer : à faire quand plus rien ne se perd. */
+  abandon: () => void;
 }
 
 /** Le serveur n'a peut-être pas reçu, ou pas pu : le même enregistrement peut réussir plus tard. */
@@ -264,12 +258,12 @@ export function createTextSession(options: {
         listeners.delete(listener);
       };
     },
-    async start() {
+    async start(take = false) {
       lastKey = Date.now();
       holdTimer = setInterval(() => {
         if (Date.now() - lastKey < IDLE_MS) void hold();
       }, RENEW_MS);
-      await open(false);
+      await open(take);
     },
     edited() {
       if (closed) return;
@@ -294,12 +288,6 @@ export function createTextSession(options: {
       if (state.problem === null && dirty) await run();
     },
     mayLose: () => dirty || state.phase === 'saving',
-    async close() {
-      await run();
-      if (dirty) return false;
-      stop();
-      return true;
-    },
     abandon: stop,
   };
 }

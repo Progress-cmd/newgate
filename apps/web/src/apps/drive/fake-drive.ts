@@ -6,6 +6,7 @@ import {
   type ApiClient,
   type ArchiveJob,
   type DocumentKind,
+  type TextKind,
   type DriveListOptions,
   type DriveNode,
   type DriveShare,
@@ -278,13 +279,15 @@ export function fakeDrive(editor = false) {
         get(id).favorite = favorite;
       }),
     ),
-    createDriveDocument: vi.fn((parentId: string, _kind: DocumentKind, name: string) =>
+    createDriveDocument: vi.fn((parentId: string, kind: DocumentKind | TextKind, name: string) =>
       Promise.resolve().then(() => {
-        if (taken(parentId, `${name}.docx`)) throw new ApiError(409, '/problems/name-taken');
-        return { ...add('file', parentId, `${name}.docx`, 3659) };
+        const full = `${name}.${{ text: 'txt', markdown: 'md' }[kind as string] ?? 'docx'}`;
+        if (taken(parentId, full)) throw new ApiError(409, '/problems/name-taken');
+        return { ...add('file', parentId, full, 3659) };
       }),
     ),
     openDriveEditor: vi.fn(() => new Promise<never>(() => undefined)),
+    readDriveText: vi.fn(() => new Promise<never>(() => undefined)),
     createDriveFolder: vi.fn((parentId: string, name: string) =>
       Promise.resolve().then(() => {
         if (taken(parentId, name)) throw new ApiError(409, '/problems/name-taken');

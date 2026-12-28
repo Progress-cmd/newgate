@@ -1122,6 +1122,20 @@ describe('download', () => {
     expect(document.activeElement).toBe(button(fr.drive.download));
   });
 
+  it('leads to the editor from a text only', async () => {
+    const user = userEvent.setup();
+    const readDriveText = vi.fn(() => new Promise<never>(() => undefined));
+    const text = file('notes.txt', { preview: 'text', type: 'text' });
+    open([file('a.png'), text], { api: { readDriveText } });
+    await show(user, 'a.png');
+    expect(within(dialog()).queryByRole('button', { name: fr.drive.text.edit })).toBeNull();
+    await user.click(button(t.next));
+    await user.click(button(fr.drive.text.edit));
+    await waitFor(() => {
+      expect(readDriveText).toHaveBeenCalledWith(text.nodeId);
+    });
+  });
+
   it('shows a failure inside the window', async () => {
     const user = userEvent.setup();
     open([file('a.png')], {
