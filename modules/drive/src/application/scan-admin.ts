@@ -45,6 +45,14 @@ export interface DriveScanAdmin {
    * Fait relire les contenus sains dont on ne sait pas s'ils portent des macros, d'avant D-125, comme `secondRead`.
    */
   macros(tenantId: TenantId, hooks?: { afterBatch?: (queued: number) => void }): Promise<number>;
+  /**
+   * Fait relire les contenus que la seconde lecture n'avait pas pu lire en entier, d'avant D-126 : elle lit maintenant
+   * les anciens documents Office à archives morcelées. Un contenu libéré qui reste illisible est à libérer de nouveau.
+   */
+  oldDocuments(
+    tenantId: TenantId,
+    hooks?: { afterBatch?: (queued: number) => void },
+  ): Promise<number>;
   /** Libère un `infected` ou un `unscannable` (sauf `too_large`) : seul chemin pour un infected (D-90). */
   release(tenantId: TenantId, blobId: string): Promise<AdminReleaseResult>;
   /**
@@ -155,6 +163,11 @@ export function createDriveScanAdmin(deps: { db: ModuleDatabase }): DriveScanAdm
     async macros(tenantId, hooks) {
       const old = sql`scan_status = 'clean' and macros is null and scanned_seq = scan_seq`;
       return requeue(parseTenantId(tenantId), old, hooks?.afterBatch);
+    },
+
+    async oldDocuments(tenantId, hooks) {
+      const refused = sql`scan_status = 'unscannable' and scan_reason = 'limits' and scanned_seq = scan_seq`;
+      return requeue(parseTenantId(tenantId), refused, hooks?.afterBatch);
     },
 
     async rescan(tenantId, target) {

@@ -4,6 +4,20 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-28 — Session 40 : vieux `.ppt` refusés à tort
+
+**Fait**
+- PR C ter du partage (D-126) : la seconde lecture relit une à une les entrées d'archive d'un ancien document Office, et fait analyser à part ce que ClamAV aurait sauté. Les contenus refusés sont relus une fois au déploiement.
+- Demande de Francis notée au plan du partage : aperçu puis modification des fichiers texte et Markdown.
+
+**Appris**
+- Une première règle, qui suivait la table des archives comme `unzip`, passait tous ses tests. L'essai au hasard contre de vrais logiciels l'a démentie en une minute : 7-Zip suit les en-têtes, pas la table. Toute règle sur « ce qu'un logiciel saurait ouvrir » s'essaie contre plusieurs logiciels.
+- zlib, 7-Zip et ClamAV ne s'arrêtent pas au même endroit dans un contenu abîmé.
+
+**Reste**
+- Une archive loin de la fin d'une photo, d'un PDF ou d'un programme n'est toujours pas regardée (R12). Le même procédé la couvrirait ; à mesurer d'abord sur les gros contenants (images disque, sauvegardes), qu'il ne faut pas refuser à tort.
+- Aperçu des fichiers texte et Markdown, puis PR D.
+
 ## 2026-12-28 — Session 39 : fichiers à risque
 
 **Fait**

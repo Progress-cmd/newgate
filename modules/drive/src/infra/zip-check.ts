@@ -5,6 +5,7 @@
 import { crc32, createInflateRaw } from 'node:zlib';
 import { createEntryNames, createMacroFinder } from '../domain/macros.ts';
 import type { ScanReason } from '../domain/scan.ts';
+import { inflateWhatCan } from './partial-inflate.ts';
 
 export interface ReadThroughLimits {
   /** Taille d'un membre à partir de laquelle l'antivirus le saute (`MaxFileSize`). */
@@ -34,6 +35,10 @@ const MAX_ENTRIES = 10_000;
 const MAX_NESTING = 8;
 /** Signatures de fin d'archive relues dans un même contenu. */
 const MAX_ENDS = 64;
+/** En-têtes d'entrée relus dans un ancien document Office, et lignes de ses tables. */
+const MAX_PLACES = 4096;
+/** Ce qui est gardé en mémoire pour être analysé à part. */
+const MAX_FRAGMENT_BYTES = 32 * 2 ** 20;
 
 const signed = (signature: number): Buffer => {
   const bytes = Buffer.alloc(4);
@@ -68,11 +73,14 @@ function looksLikeArchive(head: Uint8Array): boolean {
  */
 function carriesArchives(head: Uint8Array): boolean {
   const starts = Buffer.from(head).toString('latin1');
-  return (
-    starts.startsWith('MZ') ||
-    starts.startsWith('%PDF-') ||
-    starts.startsWith('\u00d0\u00cf\u0011\u00e0\u00a1\u00b1\u001a\u00e1')
-  );
+  return starts.startsWith('MZ') || starts.startsWith('%PDF-') || startsAsOle(head);
+}
+
+/** Ancien document Office. */
+function startsAsOle(head: Uint8Array): boolean {
+  return Buffer.from(head)
+    .toString('latin1')
+    .startsWith('\u00d0\u00cf\u0011\u00e0\u00a1\u00b1\u001a\u00e1');
 }
 
 /**
@@ -363,7 +371,9 @@ class Reader {
     const count = found.size;
     const tableAt = bytes.position - 4;
     for (; signature === CENTRAL; signature = (await bytes.exactly(4)).readUInt32LE(0)) {
-      await matchTableLine(bytes, found);
+      const line = await readTableLine(bytes);
+      matchLine(line, found.get(line.at));
+      found.delete(line.at);
     }
     // Une entrée absente de la table ne serait vue que de certains logiciels.
     if (found.size > 0) throw new NotReadError();
@@ -384,6 +394,13 @@ class Reader {
       throw new NotReadError();
     }
     if ((await bytes.some()) !== null) throw new NotReadError();
+  }
+
+  /** Une entrée hors de toute archive, après sa signature : lue comme si elle en était une. */
+  async entryAlone(bytes: Bytes, see: (name: string) => void): Promise<void> {
+    this.#entries += 1;
+    if (this.#entries > MAX_ENTRIES) throw new NotReadError();
+    await this.#entry(bytes, 0, true, see);
   }
 
   /** Une entrée, après sa signature : en-tête, contenu relu et vérifié, descripteur. */
@@ -454,8 +471,14 @@ class Reader {
   }
 }
 
-/** Une ligne de la table, après sa signature : elle décrit une entrée lue, exactement, et une seule fois. */
-async function matchTableLine(bytes: Bytes, found: Map<number, Entry>): Promise<void> {
+interface TableLine extends Entry {
+  flags: number;
+  /** Place annoncée de l'entrée. */
+  at: number;
+}
+
+/** Une ligne de la table, après sa signature. */
+async function readTableLine(bytes: Bytes): Promise<TableLine> {
   const line = await bytes.exactly(CENTRAL_BYTES - 4);
   const lengths = [24, 26, 28].map((at) => line.readUInt16LE(at));
   const rest = await bytes.exactly(lengths.reduce((sum, length) => sum + length, 0));
@@ -467,17 +490,21 @@ async function matchTableLine(bytes: Bytes, found: Map<number, Entry>): Promise<
   const at = line.readUInt32LE(38);
   // Valeurs renvoyées à l'extension zip64 : l'antivirus saute l'entrée.
   if ([packed, size, at].includes(IN_ZIP64)) throw new NotReadError();
-  const entry = found.get(at);
+  const [flags, method, crc] = [line.readUInt16LE(4), line.readUInt16LE(6), line.readUInt32LE(12)];
+  return { flags, method, crc, packed, size, at };
+}
+
+/** La ligne décrit exactement cette entrée, qui a été lue. */
+function matchLine(line: TableLine, entry: Entry | undefined): void {
   if (
-    entry?.method !== line.readUInt16LE(6) ||
-    entry.crc !== line.readUInt32LE(12) ||
-    entry.packed !== packed ||
-    entry.size !== size ||
-    (line.readUInt16LE(4) & ~KNOWN_FLAGS) !== 0
+    entry?.method !== line.method ||
+    entry.crc !== line.crc ||
+    entry.packed !== line.packed ||
+    entry.size !== line.size ||
+    (line.flags & ~KNOWN_FLAGS) !== 0
   ) {
     throw new NotReadError();
   }
-  found.delete(at);
 }
 
 /** Un contenu à relire, dans l'ordre et par morceaux. */
@@ -501,44 +528,279 @@ async function readRange(source: Readable, start: number, length: number): Promi
   }
 }
 
+const LOCAL_MARK = signed(LOCAL);
+
+async function isAt(source: Readable, at: number, mark: Buffer): Promise<boolean> {
+  if (at < 0 || at + mark.length > source.size) return false;
+  return (await readRange(source, at, mark.length)).equals(mark);
+}
+
+async function withBytes<T>(
+  source: Readable,
+  [start, end]: [number, number],
+  read: (bytes: Bytes) => Promise<T>,
+): Promise<T> {
+  const bytes = new Bytes(await source.open({ start, end }));
+  try {
+    return await read(bytes);
+  } finally {
+    await bytes.close();
+  }
+}
+
+/** Méthodes de compression et de chiffrement définies par le format (APPNOTE 4.4.5). */
+function isKnownMethod(method: number): boolean {
+  return method <= 20 || (method >= 92 && method <= 99);
+}
+
+/** En-tête d'une entrée, tel qu'annoncé. */
+interface Announced extends Entry {
+  flags: number;
+  name: string;
+  /** Premier octet de ses données. */
+  data: number;
+}
+
+async function readHeader(source: Readable, at: number): Promise<Announced | null> {
+  if (at + LOCAL_BYTES > source.size) return null;
+  const head = await readRange(source, at, LOCAL_BYTES);
+  const nameBytes = head.readUInt16LE(26);
+  const data = at + LOCAL_BYTES + nameBytes + head.readUInt16LE(28);
+  if (data > source.size) return null;
+  return {
+    flags: head.readUInt16LE(6),
+    method: head.readUInt16LE(8),
+    crc: head.readUInt32LE(14),
+    packed: head.readUInt32LE(18),
+    size: head.readUInt32LE(22),
+    name: (await readRange(source, at + LOCAL_BYTES, nameBytes)).toString('utf8'),
+    data,
+  };
+}
+
+/** Places de tous les en-têtes d'entrée d'un contenu. */
+async function findHeaders(source: Readable): Promise<number[]> {
+  const places: number[] = [];
+  await withBytes(source, [0, source.size - 1], async (bytes) => {
+    let held: Buffer = Buffer.alloc(0);
+    let from = 0;
+    for (let part = await bytes.some(); part !== null; part = await bytes.some()) {
+      held = Buffer.concat([held, part]);
+      for (let i = held.indexOf(LOCAL_MARK); i >= 0; i = held.indexOf(LOCAL_MARK, i + 1)) {
+        places.push(from + i);
+        if (places.length > MAX_PLACES) throw new NotReadError();
+      }
+      const passed = Math.max(0, held.length - LOCAL_MARK.length + 1);
+      from += passed;
+      held = held.subarray(passed);
+    }
+  });
+  return places;
+}
+
+/** Ce que la seconde lecture signale au passage. */
+export interface ReadAgainHooks {
+  /** Une archive porte des macros (D-125) ; le contenu lui-même, hors archive, n'est pas regardé. */
+  onMacros?: () => void;
+  /**
+   * Un morceau qu'un logiciel saurait extraire et que l'antivirus n'a pas lu (D-126) : à lui faire lire à part avant de
+   * dire le contenu sain. Sans ce crochet, un contenu qui en porte est refusé.
+   */
+  onFragment?: (bytes: Buffer) => void;
+}
+
+/**
+ * Ancien document Office (D-126). Il range ses contenus par secteurs, dans le désordre : les archives qu'il porte
+ * peuvent être morcelées dans le fichier, sans que rien n'aille de travers. L'antivirus reconstitue le document, et lit
+ * aussi, dans le fichier brut, toute entrée entière d'après son propre en-tête. Mais un logiciel de décompression ouvre
+ * aussi le fichier brut, en suivant une table (`unzip`) ou les en-têtes un à un (7-Zip) : chaque en-tête est donc relu
+ * ici, et ce que l'antivirus aurait sauté (entrée coupée, tailles tardives) lui est donné à part.
+ */
+class OldDocument {
+  readonly #source: Readable;
+  readonly #reader: Reader;
+  readonly #limits: ReadThroughLimits;
+  readonly #hooks: ReadAgainHooks;
+  readonly #depth: number;
+  #kept = 0;
+  #lines = 0;
+
+  constructor(
+    source: Readable,
+    reader: Reader,
+    limits: ReadThroughLimits,
+    hooks: ReadAgainHooks,
+    depth: number,
+  ) {
+    this.#source = source;
+    this.#reader = reader;
+    this.#limits = limits;
+    this.#hooks = hooks;
+    this.#depth = depth;
+  }
+
+  async entries(): Promise<void> {
+    const places = await findHeaders(this.#source);
+    let next = 0;
+    while (next < places.length) next = await this.#run(places, next);
+  }
+
+  /** Entrées qui se suivent, d'une seule lecture. Rend le rang de la première qui n'en est pas. */
+  async #run(places: readonly number[], first: number): Promise<number> {
+    const start = places[first] ?? 0;
+    const names = createEntryNames();
+    let index = first;
+    const unread = await withBytes(this.#source, [start, this.#source.size - 1], async (bytes) => {
+      while (places[index] === start + bytes.position) {
+        try {
+          await bytes.exactly(LOCAL_MARK.length);
+          await this.#reader.entryAlone(bytes, names.see);
+        } catch (error) {
+          if (!(error instanceof NotReadError)) throw error;
+          return true;
+        }
+        index += 1;
+      }
+      return false;
+    });
+    if (names.found()) this.#hooks.onMacros?.();
+    if (!unread) return index;
+    await this.#fragment(places[index] ?? 0);
+    return index + 1;
+  }
+
+  /** Donne à analyser ce qu'un logiciel tirerait d'une entrée que l'antivirus ne lit pas, ou refuse le contenu. */
+  async #fragment(at: number): Promise<void> {
+    const header = await readHeader(this.#source, at);
+    // Une méthode qui n'existe pas : un en-tête coupé de sa suite, dont personne ne tire rien.
+    if (header === null || !isKnownMethod(header.method)) return;
+    if ((header.flags & ENCRYPTED) !== 0) throw new NotReadError('encrypted');
+    if ((header.flags & ~KNOWN_FLAGS) !== 0) throw new NotReadError();
+    const left = this.#source.size - header.data;
+    const most = Math.min(MAX_FRAGMENT_BYTES, this.#limits.maxEntryBytes - 1);
+    let bytes: Buffer | null;
+    if (header.method === DEFLATE) {
+      const input = await readRange(this.#source, header.data, Math.min(left, MAX_FRAGMENT_BYTES));
+      bytes = inflateWhatCan(input, most);
+    } else if (header.method === STORE && (header.flags & LATE_SIZES) === 0) {
+      if (header.packed > most) throw new NotReadError();
+      bytes = await readRange(this.#source, header.data, Math.min(left, header.packed));
+    } else throw new NotReadError();
+    if (bytes === null) throw new NotReadError();
+    if (bytes.length === 0) return;
+    this.#kept += bytes.length;
+    if (this.#kept > MAX_FRAGMENT_BYTES || this.#hooks.onFragment === undefined) {
+      throw new NotReadError();
+    }
+    const macros = createMacroFinder(header.name);
+    macros.push(bytes);
+    if (macros.found()) this.#hooks.onMacros?.();
+    await readContent(inMemory(bytes), this.#limits, this.#hooks, this.#depth + 1);
+    this.#hooks.onFragment(bytes);
+  }
+
+  /**
+   * La table d'une archive : chaque ligne mène à un en-tête qu'elle décrit, donc à une entrée relue plus haut, ou à rien.
+   */
+  async table({ table, start }: ArchiveEnd): Promise<void> {
+    // Selon les logiciels, les positions partent du début supposé de l'archive ou de celui du fichier.
+    for (const from of new Set([table, table - start])) {
+      if (!(await isAt(this.#source, from, CENTRAL_MARK))) continue;
+      const lines: TableLine[] = [];
+      await withBytes(this.#source, [from, this.#source.size - 1], async (bytes) => {
+        // La table s'arrête où sa suite manque : aucun logiciel ne la reprend plus loin.
+        while ((await bytes.upTo(4)).equals(CENTRAL_MARK)) {
+          lines.push(await readTableLine(bytes));
+          this.#lines += 1;
+          if (this.#lines > MAX_PLACES) throw new NotReadError();
+        }
+      });
+      for (const line of lines) {
+        for (const at of new Set([start + line.at, line.at])) await this.#line(line, at);
+      }
+    }
+  }
+
+  async #line(line: TableLine, at: number): Promise<void> {
+    if (!(await isAt(this.#source, at, LOCAL_MARK))) return;
+    const header = await readHeader(this.#source, at);
+    if (header === null) return;
+    // Tailles tardives : l'en-tête ne dit que la méthode, et l'entrée a été décompressée jusqu'au bout.
+    const late = (header.flags & LATE_SIZES) !== 0 && header.method === DEFLATE;
+    matchLine(line, late ? { ...line, method: header.method } : header);
+  }
+}
+
 /** Relit les archives accrochées à la fin d'un contenu qui n'en est pas une. */
-async function readHung(source: Readable, reader: Reader): Promise<void> {
+async function readHung(
+  source: Readable,
+  reader: Reader,
+  document: OldDocument | null,
+): Promise<void> {
   const from = Math.max(0, source.size - TAIL_BYTES);
   const tail = await readRange(source, from, source.size - from);
-  for (const { table, start, end, plausible } of archiveEnds(tail, from)) {
-    const there =
-      table >= 0 &&
-      table + 4 <= source.size &&
-      (await readRange(source, table, 4)).equals(CENTRAL_MARK);
+  for (const found of archiveEnds(tail, from)) {
+    if (document !== null) {
+      await document.table(found);
+      continue;
+    }
+    const { table, start, end, plausible } = found;
+    const there = await isAt(source, table, CENTRAL_MARK);
     if (!there && !plausible) continue;
     // `start` nul : positions comptées depuis le début du contenu, qui n'est pas celui de l'archive.
     if (!there || !carriesArchives(source.head) || start <= 0 || end > source.size)
       throw new NotReadError();
-    const bytes = new Bytes(await source.open({ start, end: end - 1 }));
-    try {
-      await reader.archive(bytes, 0, true);
-    } finally {
-      await bytes.close();
-    }
+    await withBytes(source, [start, end - 1], (bytes) => reader.archive(bytes, 0, true));
   }
 }
 
+function inMemory(bytes: Buffer): Readable {
+  return {
+    head: bytes.subarray(0, 8),
+    size: bytes.length,
+    open: ({ start, end }) =>
+      Promise.resolve(
+        (async function* () {
+          await Promise.resolve();
+          yield bytes.subarray(start, end + 1);
+        })(),
+      ),
+  };
+}
+
+/** Lève NotReadError si tout n'a pas pu être lu. */
+async function readContent(
+  source: Readable,
+  limits: ReadThroughLimits,
+  hooks: ReadAgainHooks,
+  depth: number,
+): Promise<void> {
+  if (source.size === 0) return;
+  if (depth > MAX_NESTING) throw new NotReadError();
+  const reader = new Reader(limits, () => hooks.onMacros?.());
+  if (looksLikeArchive(source.head)) {
+    await reader.content(await source.open({ start: 0, end: source.size - 1 }), 0);
+    return;
+  }
+  const document = startsAsOle(source.head)
+    ? new OldDocument(source, reader, limits, hooks, depth)
+    : null;
+  await document?.entries();
+  await readHung(source, reader, document);
+}
+
 /**
- * Relit un contenu. Null : rien n'a échappé (ou il ne porte pas de ZIP). Sinon, la raison pour laquelle « sain » ne
- * peut pas se dire. Une panne de la source est levée telle quelle. `onMacros` : appelé si une archive porte des macros
- * (D-125) ; le contenu lui-même, hors archive, n'est pas regardé.
+ * Relit un contenu. Null : rien n'a échappé (ou il ne porte pas de ZIP), sous réserve de ce qui est donné à
+ * `onFragment`. Sinon, la raison pour laquelle « sain » ne peut pas se dire. Une panne de la source est levée telle
+ * quelle.
  */
 export async function readAgain(
   source: Readable,
   limits: ReadThroughLimits,
-  onMacros: () => void = () => undefined,
+  hooks: ReadAgainHooks = {},
 ): Promise<ScanReason | null> {
-  if (source.size === 0) return null;
   try {
-    const reader = new Reader(limits, onMacros);
-    if (looksLikeArchive(source.head)) {
-      await reader.content(await source.open({ start: 0, end: source.size - 1 }), 0);
-    } else await readHung(source, reader);
+    await readContent(source, limits, hooks, 0);
     return null;
   } catch (error) {
     if (error instanceof NotReadError) return error.reason;

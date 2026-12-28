@@ -16,7 +16,8 @@ import type { ScanReason } from '../domain/scan.ts';
 import { classify, type Verdict } from '../domain/verdict.ts';
 import { BLOB_RESCAN, BLOB_STORED, blobScanSchema } from '../events.ts';
 import type { Scanner } from '../infra/clamav/clamd.ts';
-import { readAgain } from '../infra/zip-check.ts';
+import { storedZip } from '../infra/stored-zip.ts';
+import { type ReadAgainHooks, readAgain } from '../infra/zip-check.ts';
 import { BlobNotFoundError, blobKey, type BlobStorage } from '../infra/s3/blob-storage.ts';
 
 /** Voie du worker, de même forme que `Lane` de `@newgate/worker` (le module ne dépend pas de l'appli). */
@@ -199,7 +200,7 @@ export function createDriveScanHandlers(deps: {
     blob: { blobId: string; size: number; sha256: Buffer },
     head: Uint8Array,
     signal: AbortSignal,
-    onMacros: () => void,
+    hooks: ReadAgainHooks,
   ): Promise<ScanReason | null> {
     /** Les flux lus en entier, donc comparés à l'empreinte. */
     const whole: ReturnType<typeof verified>[] = [];
@@ -217,7 +218,7 @@ export function createDriveScanHandlers(deps: {
           },
         },
         { maxEntryBytes: CLAMD_MAX_FILE_BYTES, maxTotalBytes: CLAMD_MAX_SCAN_BYTES },
-        onMacros,
+        hooks,
       );
     } catch {
       if (whole.some((checked) => checked.mismatch())) {
@@ -226,6 +227,30 @@ export function createDriveScanHandlers(deps: {
       }
       throw new ScanFailedError('second-read');
     }
+  }
+
+  /**
+   * Fait lire à clamd, réunis dans un ZIP, les morceaux d'un ancien document Office qu'il n'a pas lus seul (D-126). Son
+   * verdict vaut pour le document.
+   */
+  async function scanFragments(
+    blobId: string,
+    fragments: readonly Buffer[],
+    leaseEnd: number,
+  ): Promise<Verdict> {
+    if (fragments.length === 0) return { status: 'clean' };
+    const zip = storedZip(fragments);
+    const left = Math.max(1, leaseEnd - VERDICT_MARGIN_MS - Date.now());
+    const result = await scanner.scan(
+      new Blob([new Uint8Array(zip)]).stream(),
+      zip.length,
+      AbortSignal.timeout(Math.min(left, scanTimeoutMs(zip.length))),
+    );
+    if (result.kind === 'error') {
+      logger.warn({ blobId, code: result.code }, 'analyse sans verdict');
+      throw new ScanFailedError(result.code);
+    }
+    return classify(result);
   }
 
   async function scanBlob(event: { tenantId: string; payload: unknown }): Promise<void> {
@@ -285,22 +310,31 @@ export function createDriveScanHandlers(deps: {
       if (verdict.status === 'clean') {
         const left = Math.max(1, leaseEnd - VERDICT_MARGIN_MS - Date.now());
         let seen = checked.macros();
+        const fragments: Buffer[] = [];
         const reason = await secondRead(
           blobKey(tenant, blobId),
           { blobId, size, sha256: row.sha256 },
           checked.head(),
           AbortSignal.timeout(left),
-          () => {
-            seen = true;
+          {
+            onMacros: () => {
+              seen = true;
+            },
+            onFragment: (bytes) => {
+              fragments.push(bytes);
+            },
           },
         );
-        if (reason === null) {
+        verdict =
+          reason === null
+            ? await scanFragments(blobId, fragments, leaseEnd)
+            : { status: 'unscannable', reason, signature: null };
+        if (verdict.status === 'clean') {
           media = sniffMedia(checked.head());
           macros = seen;
         } else {
           // Un document non analysable peut être libéré par qui l'a déposé : ce qui a été vu doit rester dit.
-          macros = seen ? true : null;
-          verdict = { status: 'unscannable', reason, signature: null };
+          macros = seen && verdict.status === 'unscannable' ? true : null;
         }
       }
     }
