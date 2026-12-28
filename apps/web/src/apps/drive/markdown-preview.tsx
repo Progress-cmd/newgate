@@ -20,6 +20,8 @@ export function MarkdownPreview({
 }) {
   const { t, i18n } = useTranslation();
   const frame = useRef<HTMLIFrameElement>(null);
+  /** Remis par le cadre à l'appli seule : le texte ne passe que par là, jamais par un message ouvert à d'autres. */
+  const channel = useRef<MessagePort>(null);
   const [attempt, setAttempt] = useState(1);
   const state = useSyncExternalStore(feed.subscribe, feed.getState);
   // La page ne sait pas changer de langue en route.
@@ -27,14 +29,18 @@ export function MarkdownPreview({
 
   const onMessage = useEffectEvent((event: MessageEvent) => {
     const message = messageOf(event, frame.current);
-    if (message !== null) feed.heard(message.type);
+    if (message === null) return;
+    if (message.type === 'live') {
+      const port = event.ports[0];
+      if (port === undefined) return;
+      channel.current = port;
+    }
+    feed.heard(message.type);
   });
   useEffect(() => {
     window.addEventListener('message', onMessage);
-    // Destinataire « * » : le cadre est d'origine opaque, aucune autre ne le désigne. La CSP de l'appli (`frame-src`)
-    // ne le laisse aller que vers nos propres origines.
     feed.attach((text) => {
-      frame.current?.contentWindow?.postMessage({ source: 'newgate-app', type: 'text', text }, '*');
+      channel.current?.postMessage(text);
     });
     return () => {
       window.removeEventListener('message', onMessage);

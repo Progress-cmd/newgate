@@ -100,20 +100,24 @@ async function listen() {
   const frame = await theFrame();
   const target = frame.contentWindow;
   if (target === null) throw new Error('cadre sans fenêtre');
-  return {
-    frame,
-    target,
-    post: vi.spyOn(target, 'postMessage').mockImplementation(() => undefined),
-  };
+  return { frame, target, post: vi.fn() };
 }
-const say = (type: string, source: Window | null, origin = 'null') => {
+const say = (
+  type: string,
+  source: Window | null,
+  { origin = 'null', port }: { origin?: string; port?: unknown } = {},
+) => {
+  const event = new MessageEvent('message', {
+    data: { source: 'newgate-viewer', type },
+    origin,
+    source,
+  });
+  Object.defineProperty(event, 'ports', { value: port === undefined ? [] : [port] });
   act(() => {
-    window.dispatchEvent(
-      new MessageEvent('message', { data: { source: 'newgate-viewer', type }, origin, source }),
-    );
+    window.dispatchEvent(event);
   });
 };
-const sent = (text: string) => [{ source: 'newgate-app', type: 'text', text }, '*'];
+const sent = (text: string) => [text];
 
 describe('page of a Markdown file (D-129)', () => {
   it('shows the result beside the text, on the content origin and in a closed frame', async () => {
@@ -127,7 +131,7 @@ describe('page of a Markdown file (D-129)', () => {
     );
     expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer');
     expect(screen.queryByRole('tablist')).toBeNull();
-    say('live', target);
+    say('live', target, { port: { postMessage: post } });
     expect(post.mock.calls).toEqual([sent('mot')]);
     say('shown', target);
     const view = await editor();
@@ -143,11 +147,14 @@ describe('page of a Markdown file (D-129)', () => {
   it('gives the text to nobody else, whoever asks for it', async () => {
     openPage();
     const { target, post } = await listen();
-    say('live', window);
-    say('live', null);
-    say('live', target, 'https://evil.example.test');
-    expect(post).not.toHaveBeenCalled();
+    const port = { postMessage: post };
+    say('live', window, { port });
+    say('live', null, { port });
+    say('live', target, { origin: 'https://evil.example.test', port });
+    // Sans canal : rien où envoyer.
     say('live', target);
+    expect(post).not.toHaveBeenCalled();
+    say('live', target, { port });
     expect(post).toHaveBeenCalledTimes(1);
   });
 
@@ -179,7 +186,7 @@ describe('page of a Markdown file (D-129)', () => {
     expect(write.getAttribute('aria-selected')).toBe('true');
     const panel = () => screen.getByRole('tabpanel');
     expect(panel().hasAttribute('data-text-editor')).toBe(true);
-    say('live', target);
+    say('live', target, { port: { postMessage: post } });
     // Caché : rien ne sert de le tenir à jour.
     expect(post).not.toHaveBeenCalled();
     expect(await axeViolations()).toEqual([]);
@@ -221,7 +228,7 @@ describe('page of a Markdown file (D-129)', () => {
     const next = await listen();
     expect(next.frame).not.toBe(frame);
     expect(document.activeElement).toBe(next.frame);
-    say('live', next.target);
+    say('live', next.target, { port: { postMessage: next.post } });
     expect(next.post).toHaveBeenCalledTimes(1);
   });
 

@@ -6,12 +6,34 @@ import { MAX_FORMATTED_BYTES, startTextViewer } from './text.ts';
 
 const LIVE = '#live=1&lang=fr';
 
+/** Un canal sans délai : ce qu'un bout poste, l'autre le reçoit aussitôt. */
+class FakePort {
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  closed = false;
+  other: FakePort | undefined;
+  postMessage(data: unknown) {
+    if (this.other?.closed === false) this.other.onmessage?.({ data });
+  }
+  close() {
+    this.closed = true;
+  }
+}
+class FakeChannel {
+  port1 = new FakePort();
+  port2 = new FakePort();
+  constructor() {
+    this.port1.other = this.port2;
+    this.port2.other = this.port1;
+  }
+}
+
 describe('live preview of a text being written (D-129)', () => {
   let stop: () => void = () => undefined;
   const request = vi.fn<typeof fetch>();
 
   beforeEach(() => {
     vi.stubGlobal('fetch', request);
+    vi.stubGlobal('MessageChannel', FakeChannel);
   });
   afterEach(() => {
     stop();
@@ -29,6 +51,9 @@ describe('live preview of a text being written (D-129)', () => {
     await vi.waitFor(() => {
       expect(mounted.sent()).toEqual([{ source: 'newgate-viewer', type: 'live' }]);
     });
+    const given = mounted.postMessage.mock.calls[0]?.[2] as FakePort[];
+    expect(given).toHaveLength(1);
+    port = given[0] ?? new FakePort();
     return mounted;
   }
   const pause = () => new Promise((resolve) => setTimeout(resolve, 60));
@@ -42,13 +67,12 @@ describe('live preview of a text being written (D-129)', () => {
     expect(formatted().textContent).toBe('vrai');
     await shown(sent, 1);
   }
-  function say(data: unknown, from: { origin?: string; source?: unknown } = {}) {
-    const event = new MessageEvent('message', { data, origin: from.origin ?? APP_ORIGIN });
-    const source = 'source' in from ? from.source : window.parent;
-    Object.defineProperty(event, 'source', { value: source });
-    window.dispatchEvent(event);
-  }
-  const text = (source: string) => ({ source: 'newgate-app', type: 'text', text: source });
+  /** Le bout du canal que la page a remis à l'appli. */
+  let port: FakePort;
+  const say = (data: unknown) => {
+    port.postMessage(data);
+  };
+  const text = (source: string) => source;
   const shown = (sent: () => Record<string, string>[], times: number) =>
     vi.waitFor(() => {
       expect(sent().filter(({ type }) => type === 'shown')).toHaveLength(times);
@@ -89,50 +113,44 @@ describe('live preview of a text being written (D-129)', () => {
     expect(formatted().textContent).toContain('<b>x</b>');
   });
 
-  it.each([
-    ['another site', { origin: 'https://evil.example.test' }],
-    ['another window of the app', { source: {} }],
-    ['no window at all', { source: null }],
-  ])('ignores a text sent by %s', async (_name, from) => {
+  it('ignores what comes by any other way than its channel', async () => {
     await refuses(() => {
-      say(text('piège'), from);
+      for (const data of ['piège', { source: 'newgate-app', type: 'text', text: 'piège' }]) {
+        const event = new MessageEvent('message', { data, origin: APP_ORIGIN });
+        Object.defineProperty(event, 'source', { value: window.parent });
+        window.dispatchEvent(event);
+      }
     });
   });
 
-  it.each([
-    ['nothing', null],
-    ['a string', 'texte'],
-    ['no text', { source: 'newgate-app', type: 'text' }],
-    ['a text that is not one', { source: 'newgate-app', type: 'text', text: { a: 1 } }],
-    ['another kind of message', { source: 'newgate-app', type: 'run', text: 'a' }],
-    ['a message of another tool', { source: 'extension', type: 'text', text: 'a' }],
-  ])('ignores %s', async (_name, data) => {
-    await refuses(() => {
-      say(data);
-    });
-  });
-
-  it.each(['#lang=fr', `#t=${TICKET}&lang=fr&live=1`])(
-    'listens to nobody when it was opened to show a file: %s',
-    async (hash) => {
-      request.mockImplementation(() => new Promise(() => undefined));
-      const { sent } = start({ hash });
-      say(text('piège'));
-      await pause();
-      say(text('piège'));
-      await pause();
-      expect(formatted().textContent).toBe('');
-      expect(sent().filter(({ type }) => type === 'live' || type === 'shown')).toEqual([]);
+  it.each([null, undefined, 3, { text: 'a' }, ['a']])(
+    'ignores what is no text: %j',
+    async (data) => {
+      await refuses(() => {
+        say(data);
+      });
     },
   );
 
-  it('listens to nobody without the address of the app', async () => {
-    const { sent } = start({ appOrigin: '__NEWGATE_APP_ORIGIN__' });
+  it('hears nothing more once closed', async () => {
+    await refuses(() => {
+      stop();
+      say('piège');
+    });
+    expect(port.other?.closed).toBe(true);
+  });
+
+  it.each([
+    { hash: '#lang=fr' },
+    { hash: `#t=${TICKET}&lang=fr&live=1` },
+    // Sans l'adresse de l'appli, à personne non plus.
+    { appOrigin: '__NEWGATE_APP_ORIGIN__' },
+  ])('gives a channel to nobody else than the app, for a text it writes: %j', async (opts) => {
+    request.mockImplementation(() => new Promise(() => undefined));
+    const { postMessage } = start(opts);
     await pause();
-    say(text('piège'), { origin: '__NEWGATE_APP_ORIGIN__' });
     await pause();
-    expect(formatted().textContent).toBe('');
-    expect(sent()).toEqual([]);
+    expect(postMessage.mock.calls.filter(([, , ports]) => ports !== undefined)).toEqual([]);
   });
 
   it('is only for the page of texts: an image or a PDF without a ticket fails', () => {

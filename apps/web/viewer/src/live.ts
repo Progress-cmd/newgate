@@ -1,7 +1,7 @@
 // Aperçu d'un Markdown pendant qu'on l'écrit (D-129) : l'appli envoie le texte, la page le met en forme avec les règles
 // de D-127 et dit quand elle a fini. Rien n'est lu au serveur.
 import { MAX_FORMATTED_BYTES } from './markdown-limits.ts';
-import { listenForTexts } from './messages.ts';
+import { openTextChannel } from './messages.ts';
 import { byId, type Page } from './page.ts';
 import type { TextKey } from './texts.ts';
 
@@ -73,8 +73,7 @@ export function followText(win: Window, page: Page): void {
     ({ markdownWriter }) => {
       if (page.signal.aborted) return;
       format = markdownWriter(formatted, page.text, MAX_MS);
-      listenForTexts(win, receive, page.signal);
-      page.send('live');
+      openTextChannel(win, receive, page.signal);
     },
     () => {
       page.fail('load');
