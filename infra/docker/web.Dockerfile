@@ -5,7 +5,7 @@
 # du dépôt sont lus au démarrage par web-entrypoint.sh. La même image sert toutes les instances.
 #   docker build -f infra/docker/web.Dockerfile .
 
-FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS build
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS build
 WORKDIR /app
 RUN corepack enable
 COPY . .
