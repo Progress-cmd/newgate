@@ -80,10 +80,13 @@ const BACKFILL_NAME = 'scan-backfill';
 const SECOND_READ_NAME = 'second-read';
 /** Relecture des contenus refusés avant D-126, notée de même. */
 const OLD_DOCUMENTS_NAME = 'old-documents';
+/** Relecture des contenus sans type, pour l'aperçu des textes (D-127), notée de même. */
+const TEXTS_NAME = 'text-preview';
 const STEP_NAMES = {
   backfill: BACKFILL_NAME,
   secondRead: SECOND_READ_NAME,
   oldDocuments: OLD_DOCUMENTS_NAME,
+  texts: TEXTS_NAME,
 } as const;
 
 /**
@@ -144,6 +147,7 @@ async function scanBackfill(env: Record<string, string | undefined>, io: Io): Pr
     for (const [step, event] of [
       ['secondRead', 'drive.second-read'],
       ['oldDocuments', 'drive.old-documents'],
+      ['texts', 'drive.text-preview'],
     ] as const) {
       await backfillDriveScan({
         db,

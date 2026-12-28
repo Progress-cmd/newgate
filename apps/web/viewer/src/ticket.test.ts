@@ -12,7 +12,13 @@ describe('readFragment', () => {
 
   it('reads the ticket and the language, then removes the whole fragment', () => {
     const before = history.length;
-    expect(at(`#t=${TICKET}&lang=fr`)).toEqual({ ticket: TICKET, lang: 'fr', page: 1 });
+    expect(at(`#t=${TICKET}&lang=fr`)).toEqual({
+      ticket: TICKET,
+      lang: 'fr',
+      page: 1,
+      markdown: false,
+    });
+    expect(at(`#t=${TICKET}&md=1`).markdown).toBe(true);
     expect(location.hash).toBe('');
     expect(location.href).not.toContain(TICKET);
     expect(location.pathname).toBe('/v/pdf.html');

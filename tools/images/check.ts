@@ -268,7 +268,7 @@ async function viewerSiteChecks(
   ];
   const scripts = wanted.map((name) => assets.find((path) => name.test(path)));
   const found: CheckResult[] = [];
-  for (const path of ['/v/image.html', '/v/pdf.html']) {
+  for (const path of ['/v/image.html', '/v/pdf.html', '/v/text.html']) {
     found.push(await served(path, 200));
     const html = await (await get(base, path)).text();
     found.push({
@@ -314,7 +314,12 @@ async function viewerSiteChecks(
   await sleep(500);
   found.push(checkNoRequestLog(docker(['logs', webId]).output, marker));
   const app = `http://127.0.0.1:${String(published(id, 8080).port)}`;
-  for (const path of ['/v/pdf.html', '/v/image.html', scripts[0] ?? '/v/assets/x.js']) {
+  for (const path of [
+    '/v/pdf.html',
+    '/v/image.html',
+    '/v/text.html',
+    scripts[0] ?? '/v/assets/x.js',
+  ]) {
     const response = await get(app, path);
     found.push(checkStatus(`port de l'appli : ${path}`, response.status, 404));
   }

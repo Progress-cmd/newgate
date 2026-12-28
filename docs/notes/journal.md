@@ -4,6 +4,19 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-28 — Session 41 : aperçu des textes et du Markdown
+
+**Fait**
+- Aperçu des fichiers texte et Markdown dans la visionneuse (D-127), à la demande de Francis : accents justes, Markdown mis en forme avec le texte brut à un clic. Un SVG ou une page HTML montrent leur source.
+- Les licences des paquets embarqués par les pages de visionneuse sont rassemblées par la construction, qui échoue s'il en manque une.
+
+**Appris**
+- Un analyseur Markdown a beaucoup de cas lents, et aucune règle sur le contenu ne les attrape tous. Une construction qui ne reconnaît jamais rien, mais que l'analyseur essaie à chaque signe, suffit à l'interrompre.
+- Un onglet resté ouvert pendant la mise à jour ne connaît pas le nouveau genre d'aperçu : la liste se recharge en erreur jusqu'à ce qu'on actualise la page.
+
+**Reste**
+- PR D (à plusieurs dans le même document), puis la modification des textes et du Markdown.
+
 ## 2026-12-28 — Session 40 : vieux `.ppt` refusés à tort
 
 **Fait**
@@ -19,7 +32,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 **Reste**
 - Une archive loin de la fin d'une photo, d'un PDF ou d'un programme n'est toujours pas regardée (R12). Le même procédé la couvrirait ; à mesurer d'abord sur les gros contenants (images disque, sauvegardes), qu'il ne faut pas refuser à tort.
-- Aperçu des fichiers texte et Markdown, puis PR D.
+- Aperçu des fichiers texte et Markdown (session 41), puis PR D.
 
 ## 2026-12-28 — Session 39 : fichiers à risque
 

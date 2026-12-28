@@ -3,6 +3,7 @@
 import { type ModuleDatabase, parseTenantId, publishEvent, type TenantId } from '@newgate/platform';
 import { sql } from 'drizzle-orm';
 import type { ScanStatus } from '../domain/scan.ts';
+import { PREVIEW_LIMITS } from '../domain/preview.ts';
 import { BLOB_RESCAN, type BlobScan, DRIVE_MODULE } from '../events.ts';
 import * as scans from '../infra/scans.ts';
 
@@ -53,6 +54,8 @@ export interface DriveScanAdmin {
     tenantId: TenantId,
     hooks?: { afterBatch?: (queued: number) => void },
   ): Promise<number>;
+  /** Fait relire les petits contenus sains sans type, d'avant l'aperçu des textes (D-127), comme `secondRead`. */
+  texts(tenantId: TenantId, hooks?: { afterBatch?: (queued: number) => void }): Promise<number>;
   /** Libère un `infected` ou un `unscannable` (sauf `too_large`) : seul chemin pour un infected (D-90). */
   release(tenantId: TenantId, blobId: string): Promise<AdminReleaseResult>;
   /**
@@ -168,6 +171,12 @@ export function createDriveScanAdmin(deps: { db: ModuleDatabase }): DriveScanAdm
     async oldDocuments(tenantId, hooks) {
       const refused = sql`scan_status = 'unscannable' and scan_reason = 'limits' and scanned_seq = scan_seq`;
       return requeue(parseTenantId(tenantId), refused, hooks?.afterBatch);
+    },
+
+    async texts(tenantId, hooks) {
+      const untyped = sql`scan_status = 'clean' and media_type is null and scanned_seq = scan_seq
+                          and size_bytes <= ${PREVIEW_LIMITS.textBytes}`;
+      return requeue(parseTenantId(tenantId), untyped, hooks?.afterBatch);
     },
 
     async rescan(tenantId, target) {

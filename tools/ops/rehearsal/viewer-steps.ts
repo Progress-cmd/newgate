@@ -256,7 +256,7 @@ async function checkRoutes(env: ViewerEnv, ticket: string): Promise<void> {
     const res = await env.https(content, method, path, { headers: { authorization } });
     if (res.status !== status) wrong.push(`${method} ${path} : ${String(res.status)}`);
   }
-  for (const path of ['/v/pdf.html', '/v/image.html']) {
+  for (const path of ['/v/pdf.html', '/v/image.html', '/v/text.html']) {
     const res = await env.https(app, 'GET', path);
     if (res.status !== 404) wrong.push(`appli ${path} : ${String(res.status)}`);
   }
@@ -295,6 +295,7 @@ async function checkHeaders(env: ViewerEnv): Promise<void> {
   const pages: [string, number][] = [
     ['/v/pdf.html', 200],
     ['/v/image.html', 200],
+    ['/v/text.html', 200],
     [script ?? '', 200],
     ['/v/', 404],
     ['/v/absent.html', 404],
@@ -498,7 +499,7 @@ async function checkLoad(env: ViewerEnv, nodeId: string, seen: string[]): Promis
     .stdout.split('\n')
     .filter(Boolean)
     .map((file) => `/v${file.slice('/srv-viewer'.length)}`);
-  const all = ['/v/pdf.html', '/v/image.html', ...assets];
+  const all = ['/v/pdf.html', '/v/image.html', '/v/text.html', ...assets];
   await new Promise((r) => setTimeout(r, 3000));
   const loaded = await burst(all.length, 32, (i) =>
     env.https(content, 'GET', all[i] ?? '', { headers: { 'accept-encoding': 'zstd, gzip' } }),

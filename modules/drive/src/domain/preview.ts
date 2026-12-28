@@ -6,9 +6,10 @@ export const PREVIEW_LIMITS = {
   imageBytes: 52_428_800,
   imagePixels: 100_000_000,
   pdfBytes: 209_715_200,
+  textBytes: 2_097_152,
 } as const;
 
-export type PreviewKind = 'image' | 'pdf';
+export type PreviewKind = 'image' | 'pdf' | 'text';
 export type PreviewRefusal = 'format' | 'too-large' | ScanRefusal;
 
 const IMAGE_TYPES: ReadonlySet<string> = new Set<MediaType>([
@@ -18,6 +19,9 @@ const IMAGE_TYPES: ReadonlySet<string> = new Set<MediaType>([
   'image/webp',
   'image/avif',
 ]);
+
+export const isPreviewKind = (kind: PreviewKind | PreviewRefusal): kind is PreviewKind =>
+  kind === 'image' || kind === 'pdf' || kind === 'text';
 
 /** D'après le statut, le type reconnu, la taille et les pixels. */
 export function previewKind(blob: {
@@ -33,6 +37,9 @@ export function previewKind(blob: {
   const { mediaType, pixels, sizeBytes } = blob;
   if (mediaType === 'application/pdf') {
     return sizeBytes > PREVIEW_LIMITS.pdfBytes ? 'too-large' : 'pdf';
+  }
+  if (mediaType === 'text/plain') {
+    return sizeBytes > PREVIEW_LIMITS.textBytes ? 'too-large' : 'text';
   }
   if (mediaType === null || !IMAGE_TYPES.has(mediaType)) return 'format';
   if (sizeBytes > PREVIEW_LIMITS.imageBytes) return 'too-large';

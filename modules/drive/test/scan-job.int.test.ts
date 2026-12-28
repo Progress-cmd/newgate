@@ -328,7 +328,7 @@ describe('verdicts avec le vrai clamd', () => {
     expect(await stateOf(d.t, d.blobId)).toMatchObject({ scan_status: 'infected', macros: null });
   });
 
-  it('texte et SVG sains : clean, mais aucun type de média', async () => {
+  it('texte et SVG sains : clean, et seulement du texte (D-127)', async () => {
     for (const bytes of [
       Buffer.from('bonjour'),
       Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>'),
@@ -337,7 +337,7 @@ describe('verdicts avec le vrai clamd', () => {
       await handlerOf().run(d.t, d.blobId, 1);
       expect(await stateOf(d.t, d.blobId)).toMatchObject({
         scan_status: 'clean',
-        media_type: null,
+        media_type: 'text/plain',
         media_pixels: null,
       });
     }

@@ -845,17 +845,10 @@ folderTest('four images just under the limit are all drawn', async ({ page, fold
 // --- Formats ---
 
 folderTest(
-  'SVG, renamed SVG and JPEG 2000 files are never rendered and stay downloadable',
+  'a JPEG 2000 file has no preview and stays downloadable',
   async ({ page, folder, watch }) => {
-    const names = ['piege.svg', 'renomme.png', 'photo.jp2'];
-    await folder(
-      [
-        file('piege.svg', corpus.svgImage()),
-        file('renomme.png', corpus.svgImage()),
-        file('photo.jp2', corpus.jpeg2000Image()),
-      ],
-      names,
-    );
+    const names = ['photo.jp2'];
+    await folder([file('photo.jp2', corpus.jpeg2000Image())], names);
     for (const name of names) {
       const nodeId = await nameButton(page, name).getAttribute('data-preview-for');
       await nameButton(page, name).click();
@@ -883,6 +876,61 @@ folderTest(
     }
     expect(watch.tickets, 'ticket d’aperçu émis').toEqual([]);
     expect(watch.requests.filter((url) => url.startsWith(`${CONTENT}/`))).toEqual([]);
+  },
+);
+
+folderTest('SVG files show their source, and are never drawn', async ({ page, folder }) => {
+  const names = ['piege.svg', 'renomme.png'];
+  await folder(
+    names.map((name) => file(name, corpus.svgImage())),
+    names,
+  );
+  for (const name of names) {
+    const frame = await open(page, name);
+    await shown(frame, 'Texte affiché');
+    await expect(frame.locator('#plain')).toHaveText(corpus.svgImage().toString().trim());
+    await expect(frame.locator('svg, img, iframe, #controls:not([hidden])')).toHaveCount(0);
+    await settle(await frameHandle(page, name));
+    await close(page, name);
+  }
+});
+
+folderTest(
+  'a Markdown file is formatted; its HTML, pictures and scripts stay inert',
+  async ({ page, folder, watch }) => {
+    await folder([file('piege.md', corpus.trapMarkdown())], ['piege.md']);
+    const frame = await open(page, 'piege.md');
+    await shown(frame, 'Texte affiché');
+    await expect(frame.getByRole('heading', { level: 1 })).toHaveText("Note d'essai");
+    await expect(frame.getByRole('checkbox', { name: 'Fait', exact: true })).toBeChecked();
+    await expect(frame.locator('#formatted')).toContainText("<script>console.log('NG-PIEGE");
+    await expect(frame.locator('#formatted').locator('img, iframe, script, [style]')).toHaveCount(
+      0,
+    );
+    await expect(frame.getByRole('link')).toHaveText(['lien web', `${corpus.TRAP_HOST}/auto`]);
+    const handle = await frameHandle(page, 'piege.md');
+    await settle(handle);
+    await expectUsableScreen(page);
+    await noViewerOverflow(page, 'fenêtre');
+    await noHorizontalScroll(handle, 'page');
+
+    // Le texte brut, puis retour.
+    const raw = frame.getByRole('button', { name: 'Texte brut' });
+    await raw.click();
+    await expect(frame.locator('#plain')).toContainText('# Note d');
+    await raw.click();
+
+    // Rien n'est parti jusqu'ici ; le lien web, au clic, dans un nouvel onglet, sans adresse d'origine.
+    expect(watch.trapped).toEqual([]);
+    const popup = page.waitForEvent('popup');
+    await frame.getByRole('link', { name: 'lien web' }).click();
+    const tab = await popup;
+    await tab.waitForLoadState();
+    expect(watch.trapped).toEqual([{ url: corpus.LINKS.web, referer: undefined }]);
+    expect(await tab.evaluate(() => window.opener === null)).toBe(true);
+    await tab.close();
+    consume(watch);
+    await close(page, 'piege.md');
   },
 );
 
@@ -1464,7 +1512,7 @@ folderTest(
       // L'éditeur Office en souffrirait : texte dans le désordre après une coupure (D-94).
       expect(response.headers()['origin-agent-cluster'], path).toBeUndefined();
     }
-    for (const path of ['/v/pdf.html', '/v/image.html', '/v/absent']) {
+    for (const path of ['/v/pdf.html', '/v/image.html', '/v/text.html', '/v/absent']) {
       const response = await page.request.get(`${CONTENT}${path}`);
       expect(response.headers()['origin-agent-cluster'], path).toBe('?1');
     }

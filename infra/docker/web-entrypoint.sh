@@ -121,7 +121,7 @@ if [ -n "$app" ] && [ -n "$content" ]; then
 	NEWGATE_VIEWER_CSP="$(printf '%s' "$viewer" | sed "s|$APP_TOKEN|$app|g; s|$CONTENT_TOKEN|$content|g")"
 	export NEWGATE_VIEWER_CSP
 	mkdir -p "$RUNTIME_DIR/viewer/v"
-	for page in image.html pdf.html; do
+	for page in image.html pdf.html text.html; do
 		sed "s|$APP_TOKEN|$app|g" "$VIEWER_PAGES/$page" >"$RUNTIME_DIR/viewer/v/$page"
 	done
 	printf 'import %s\nimport /etc/caddy/content.Caddyfile\n' "$caddyfile" >"$RUNTIME_DIR/Caddyfile"

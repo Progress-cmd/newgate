@@ -1,4 +1,4 @@
-// Visionneuse d'images et de PDF (D-94, D-95 ; maquettes drive-visionneuse.md). L'appli n'affiche aucun octet du
+// Visionneuse d'images, de PDF et de textes (D-94, D-95, D-127 ; maquettes drive-visionneuse.md). L'appli n'affiche aucun octet du
 // fichier : une iframe en origine opaque porte la page de visionneuse de l'origine de contenu, avec un ticket.
 import { Alert, Button, Dialog, Spinner, useAnnounce, useLiveRegion } from '@newgate/ui';
 import {
@@ -28,8 +28,15 @@ import { startDownload } from './start-download.ts';
 const SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox';
 /** Sans « ready » ni « password » passé ce délai, on propose de réessayer. */
 const SLOW_AFTER_MS = 20_000;
-/** Limites dites à l'utilisateur, arrondies sous celles du serveur (50 et 200 Mio). */
-const LIMITS = { imageBytes: 50_000_000, pdfBytes: 200_000_000, megapixels: 100 };
+/** Limites dites à l'utilisateur, arrondies sous celles du serveur (50, 200 et 2 Mio). */
+const LIMITS = {
+  imageBytes: 50_000_000,
+  pdfBytes: 200_000_000,
+  textBytes: 2_000_000,
+  megapixels: 100,
+};
+/** Mis en forme par la page de texte, qui ne connaît pas le nom du fichier. */
+const MARKDOWN = /\.(md|markdown|mdown|mkd)$/i;
 
 const TITLES: Record<Refusal, string> = {
   format: 'formatTitle',
@@ -184,7 +191,11 @@ export function ViewerDialog({
             ? { kind: 'failed' }
             : {
                 kind: 'frame',
-                src: `${safe}&lang=${lang}${readPage.current > 1 ? `&page=${String(readPage.current)}` : ''}`,
+                src: [
+                  `${safe}&lang=${lang}`,
+                  readPage.current > 1 ? `&page=${String(readPage.current)}` : '',
+                  MARKDOWN.test(node.name) ? '&md=1' : '',
+                ].join(''),
                 loaded: false,
                 answered: false,
                 slow: false,
@@ -543,6 +554,7 @@ export function ViewerDialog({
             {t('drive.viewer.refusal.tooLargeText', {
               image: formatBytes(LIMITS.imageBytes, i18n.language),
               pdf: formatBytes(LIMITS.pdfBytes, i18n.language),
+              text: formatBytes(LIMITS.textBytes, i18n.language),
               pixels: LIMITS.megapixels,
             })}
           </p>

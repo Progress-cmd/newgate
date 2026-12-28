@@ -1,4 +1,4 @@
-// Fragment donné par l'appli : `#t=<ticket>&lang=<fr|en>&page=<n>`. Lu contre des listes fermées, puis retiré en
+// Fragment donné par l'appli : `#t=<ticket>&lang=<fr|en>&page=<n>&md=1`. Lu contre des listes fermées, puis retiré en
 // entier de l'adresse : le ticket ne vit plus que dans la mémoire de la page (D-94).
 import type { Lang } from './texts.ts';
 
@@ -14,6 +14,8 @@ export function readFragment(win: Window): {
   lang: Lang;
   /** Page d'un PDF où reprendre la lecture. */
   page: number;
+  /** Texte à mettre en forme : l'appli le dit d'après le nom, que la page ne connaît pas. */
+  markdown: boolean;
 } {
   const fragment = new URLSearchParams(win.location.hash.slice(1));
   win.history.replaceState(null, '', win.location.pathname + win.location.search);
@@ -27,5 +29,6 @@ export function readFragment(win: Window): {
     ticket: others.length === 0 && TICKET.test(ticket) ? ticket : null,
     lang: asked.find(isLang) ?? 'en',
     page: PAGE.test(page) ? Number(page) : 1,
+    markdown: fragment.get('md') === '1',
   };
 }

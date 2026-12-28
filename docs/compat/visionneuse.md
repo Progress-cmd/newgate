@@ -1,4 +1,4 @@
-# Compatibilité de la visionneuse d'images et de PDF
+# Compatibilité de la visionneuse d'images, de PDF et de textes
 
 Sous-phase 1.7 réduite (D-27, D-94 à D-96). Deux niveaux : les parcours automatiques `apps/web/e2e/viewer.e2e.ts` (`pnpm e2e`), et la grille manuelle ci-dessous, sur de vrais appareils.
 
@@ -39,7 +39,9 @@ Firefox Android vient en tête : le build de pdf.js et l'origine opaque n'y ont 
 | PDF protégé : clavier à l'écran, mauvais puis bon mot de passe | | | | | | |
 | Lien d'un PDF : au toucher seulement, dans un nouvel onglet | | | | | | |
 | PDF piégés : ni boîte de dialogue, ni onglet, ni téléchargement | | | | | | |
-| SVG, PNG géant : refus, téléchargement proposé | | | | | | |
+| PNG géant : refus, téléchargement proposé ; SVG : son texte | | | | | | |
+| Texte accentué (UTF-8, ancien Windows, UTF-16) : accents justes | | | | | | |
+| Markdown : titres, tableau, cases, « Texte brut », lien dans un nouvel onglet | | | | | | |
 | Précédent, Suivant, Fermer ; geste Retour (Android) | | | | | | |
 | Longue lecture (plus de 10 min) : la reprise après expiration | | | | | | |
 | Texte agrandi à 200 % : « Fermer » reste atteignable | | | | | | |
@@ -55,6 +57,7 @@ Francis, sur Firefox, version 946c2f0 : tout est bien. Contrôles proposés : ph
 
 ## Limites connues
 
+- **Textes** (D-127) : 2 Mio au plus. Encodages reconnus : UTF-8, UTF-16 avec sa marque, et l'ancien encodage de Windows (occidental) ; un vieux fichier russe ou grec s'affiche avec de mauvaises lettres. Markdown : ni formules, ni schémas (Mermaid), ni liens entre notes `[[…]]`, ni images ; au-delà de 500 Ko ou de 2 secondes de calcul, texte brut seul.
 - **Avertissement de Firefox sur le mot de passe d'un PDF** : « Cette connexion n'est pas sécurisée ». La page est en HTTPS et le mot de passe reste dans le navigateur. Firefox semble l'afficher pour tout champ de mot de passe en origine opaque (cause non prouvée par un essai). Laissé tel quel : un champ de texte masqué ferait retenir le mot de passe par des claviers, et lire à voix haute par des lecteurs d'écran.
 - L'antivirus ne calcule pas l'empreinte visuelle des images (`ScanImageFuzzyHash no`) : les signatures officielles fondées sur elle (logos d'hameçonnage) ne s'appliquent pas. La calculer décode l'image, et un fichier de quelques dizaines de Kio suffisait à faire tuer `clamd` faute de mémoire.
 - **Images non affichées** (AV87) : au-delà de 40 millions de pixels, une image d'un PDF n'est pas affichée. Comme pour une image abîmée ou un flux que le contrôle ne sait pas lire, la page le dit (un avis par document) et le fichier reste téléchargeable. pdf.js compare ce plafond au dictionnaire du PDF ; pour JPEG 2000 et JBIG2, la taille réelle du flux est aussi contrôlée avant le décodage (y compris les masques). Un flux JPEG 2000 ou JBIG2 que ce contrôle ne sait pas lire n'est pas décodé (JBIG2 à longueur de segment inconnue compris). Un flux Flate corrompu peut en revanche donner une image vide sans avis.

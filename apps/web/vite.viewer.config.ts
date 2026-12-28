@@ -112,6 +112,53 @@ function pdfjsAssets(): Plugin {
   };
 }
 
+/** Paquet d'un module : son dossier et son nom, ou null pour un fichier de NewGate. */
+function packageOf(id: string): { dir: string; name: string } | null {
+  const found = /^\0?(.*\/node_modules\/((?:@[^/]+\/)?[^/]+))\//.exec(id);
+  return found?.[1] === undefined || found[2] === undefined
+    ? null
+    : { dir: found[1], name: found[2] };
+}
+
+/**
+ * Licences des paquets embarqués, hors pdf.js qui a les siennes : leurs textes dans un fichier, annoncé en tête de
+ * chaque script qui en contient. La construction casse si l'un d'eux n'a pas de texte.
+ */
+function licences(): Plugin {
+  return {
+    name: 'newgate-viewer-licences',
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      const texts = new Map<string, string>();
+      const carriers = Object.values(bundle).flatMap((chunk) => {
+        if (chunk.type !== 'chunk') return [];
+        const packages = chunk.moduleIds
+          .map(packageOf)
+          .filter((found) => found !== null && found.name !== 'pdfjs-dist');
+        for (const found of packages) {
+          if (found === null || texts.has(found.name)) continue;
+          const file = readdirSync(found.dir).find((name) => /^licen[cs]e(\.\w+)?$/i.test(name));
+          if (file === undefined) throw new Error(`no licence text in ${found.name}`);
+          const { version } = JSON.parse(readFileSync(join(found.dir, 'package.json'), 'utf8')) as {
+            version: string;
+          };
+          const text = readFileSync(join(found.dir, file), 'utf8').trim();
+          texts.set(found.name, `${found.name} ${version}\n\n${text}\n`);
+        }
+        return packages.length > 0 ? [chunk] : [];
+      });
+      if (carriers.length === 0) return;
+      const source = [...texts.keys()]
+        .sort()
+        .map((name) => texts.get(name))
+        .join(`\n${'-'.repeat(80)}\n\n`);
+      const reference = this.emitFile({ type: 'asset', name: 'licences.txt', source });
+      const banner = `/*! Composants tiers, textes de leurs licences : /v/${this.getFileName(reference)} */\n`;
+      for (const chunk of carriers) chunk.code = banner + chunk.code;
+    },
+  };
+}
+
 function appOrigin(): Plugin {
   const port = process.env.NEWGATE_HTTPS_PORT ?? '443';
   const origin =
@@ -128,7 +175,7 @@ export default defineConfig({
   root: join(import.meta.dirname, 'viewer'),
   base: '/v/',
   publicDir: false,
-  plugins: [appOrigin(), pdfjsAssets()],
+  plugins: [appOrigin(), pdfjsAssets(), licences()],
   build: {
     outDir: join(import.meta.dirname, 'dist-viewer'),
     emptyOutDir: true,
@@ -140,6 +187,7 @@ export default defineConfig({
       input: {
         image: join(import.meta.dirname, 'viewer/image.html'),
         pdf: join(import.meta.dirname, 'viewer/pdf.html'),
+        text: join(import.meta.dirname, 'viewer/text.html'),
       },
     },
   },

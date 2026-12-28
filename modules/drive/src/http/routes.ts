@@ -58,7 +58,7 @@ const node = z.object({
   /** Analyse du contenu courant d'un fichier ; nul pour un dossier. */
   scan: scan.nullable(),
   /** Ce que la visionneuse sait montrer de ce contenu (D-94). */
-  preview: z.enum(['image', 'pdf']).nullable(),
+  preview: z.enum(['image', 'pdf', 'text']).nullable(),
   locked: z.boolean(),
   /** Porte des macros, reconnues à l'analyse (D-125) : un signalement. */
   macros: z.boolean(),
@@ -118,7 +118,7 @@ const share = z.object({
   from: z.object({ nodeId: z.uuid(), name: z.string() }).nullable(),
 });
 const downloadLink = z.object({ url: z.string(), expiresAt: z.string() });
-const previewLink = downloadLink.extend({ kind: z.enum(['image', 'pdf']) });
+const previewLink = downloadLink.extend({ kind: z.enum(['image', 'pdf', 'text']) });
 const archiveLink = z.object({
   url: z.string().nullable(),
   expiresAt: z.string().nullable(),

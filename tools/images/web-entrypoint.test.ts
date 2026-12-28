@@ -45,7 +45,7 @@ function start(env: Record<string, string>, opts: { viewerTemplate?: string } = 
   writeFileSync(join(dir, 'csp.template'), `${TEMPLATE}\n`);
   writeFileSync(join(dir, 'viewer-csp.template'), `${opts.viewerTemplate ?? VIEWER_TEMPLATE}\n`);
   mkdirSync(join(dir, 'pages'));
-  for (const page of ['image.html', 'pdf.html']) {
+  for (const page of ['image.html', 'pdf.html', 'text.html']) {
     writeFileSync(join(dir, 'pages', page), '<meta content="__NEWGATE_APP_ORIGIN__">\n');
   }
   const result = spawnSync('sh', [SCRIPT], {
