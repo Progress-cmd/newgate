@@ -355,6 +355,8 @@ docker compose run --rm admin drive scan-backfill ||
   fail "admin drive scan-backfill en échec (la stack est démarrée ; relancer ./deploy.sh : le rattrapage reprend où il s'est arrêté)"
 
 if [ "${NEWGATE_FIREWALL_SKIP:-}" != 1 ]; then
+  step "nouvelle analyse de ce qui est partagé, chaque nuit (D-125)"
+  ./scan-host.sh install-shared || fail "minuterie de l'analyse de nuit non posée (la stack est démarrée)"
   step "rattrapage des comptes coupés dans Keycloak (D-119)"
   ./account.sh install || fail "minuterie des comptes non posée (la stack est démarrée)"
   if [ "$MAIL" = yes ]; then

@@ -3,7 +3,7 @@ import type { DriveNode } from '../../lib/api.ts';
 import { insideRefusal, MAX_PROTECTABLE_BYTES, plainName, protectedName } from './protectable.ts';
 
 const file = (name: string, patch: Partial<DriveNode> = {}) =>
-  ({ kind: 'file', name, sizeBytes: 10, locked: false, ...patch }) as DriveNode;
+  ({ kind: 'file', name, sizeBytes: 10, locked: false, macros: false, ...patch }) as DriveNode;
 
 describe('a password inside the file', () => {
   it('is for one PDF or recent Office document, small enough, without one yet', () => {

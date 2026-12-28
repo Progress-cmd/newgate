@@ -52,6 +52,7 @@ interface BlobState {
   media_type: string | null;
   media_pixels: string | null;
   locked: boolean | null;
+  macros: boolean | null;
   read_through: boolean;
   released_at: Date | null;
   released_by: string | null;
@@ -63,7 +64,7 @@ interface BlobState {
 const stateOf = async (t: string, blobId: string): Promise<BlobState> => {
   const [row] = await q<BlobState>(
     `select blob_id::text, scan_status, scan_reason, scan_signature, scan_engine, media_type,
-            media_pixels::text, locked, read_through, released_at, released_by::text, scan_seq::text, scanned_seq::text, scanned_at
+            media_pixels::text, locked, macros, read_through, released_at, released_by::text, scan_seq::text, scanned_seq::text, scanned_at
        from drive.blobs where tenant_id = $1 and blob_id = $2`,
     [t, blobId],
   );
@@ -283,6 +284,32 @@ describe('verdicts avec le vrai clamd', () => {
       await handlerOf().run(d.t, d.blobId, 1);
       expect(await stateOf(d.t, d.blobId)).toMatchObject({ scan_status: 'clean', locked });
     }
+  });
+
+  it('reconnaît les macros d’un document, ancien format, format récent ou rangé dans une archive', async () => {
+    // Un vrai conteneur OLE, auquel on ajoute le nom que porte tout projet VBA.
+    const template = await readFile(new URL('../src/office/templates/blank.docx', import.meta.url));
+    const container = officeCrypto.encrypt(template, { password: 'secret' });
+    const vba = Buffer.concat([container, Buffer.from('_VBA_PROJECT', 'utf16le')]);
+    const document = craftZip([{ name: 'word/vbaProject.bin', content: vba }]);
+    const cases: [Uint8Array, boolean][] = [
+      [template, false],
+      [vba, true],
+      [document, true],
+      [craftZip([{ name: 'a.docm', content: document, method: 0 }]), true],
+    ];
+    for (const [bytes, macros] of cases) {
+      const d = await deposit(bytes);
+      expect((await stateOf(d.t, d.blobId)).macros).toBeNull();
+      await handlerOf().run(d.t, d.blobId, 1);
+      expect(await stateOf(d.t, d.blobId)).toMatchObject({ scan_status: 'clean', macros });
+    }
+  });
+
+  it('ne dit rien des macros d’un contenu refusé', async () => {
+    const d = await deposit(eicar());
+    await handlerOf().run(d.t, d.blobId, 1);
+    expect(await stateOf(d.t, d.blobId)).toMatchObject({ scan_status: 'infected', macros: null });
   });
 
   it('texte et SVG sains : clean, mais aucun type de média', async () => {

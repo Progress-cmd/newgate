@@ -36,6 +36,7 @@ const file = (overrides: Partial<DriveNode> = {}) => ({
   type: null,
   favorite: false,
   locked: false,
+  macros: false,
   access: 'owner' as const,
   owner: null,
   shared: false,

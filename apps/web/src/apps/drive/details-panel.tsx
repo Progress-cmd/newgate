@@ -6,8 +6,15 @@ import type { DriveNode } from '../../lib/api.ts';
 import { formatBytes, formatDate } from '../../lib/format.ts';
 import { TypeIcon, typeOf } from './icons.tsx';
 import { type NodeActionContext, nodeActions, type NodeActionId } from './node-actions.ts';
+import { nameDoubt } from './name-doubt.ts';
 import { asksPassword } from './protectable.ts';
-import { PasswordMention, ScanMention, scanPresentation } from './scan-status.tsx';
+import {
+  MacrosMention,
+  NameMention,
+  PasswordMention,
+  ScanMention,
+  scanPresentation,
+} from './scan-status.tsx';
 import { AccessSection } from './share-access.tsx';
 import { VersionList } from './version-list.tsx';
 
@@ -133,6 +140,7 @@ function NodeDetails({
   const file = node.kind === 'file';
   const parent = path.at(-1);
   const mine = node.owner === null;
+  const doubt = nameDoubt(node.name);
   const main = nodeActions(node, can).filter((a) => ['open', 'download', 'archive'].includes(a.id));
   const reason = main.find((a) => a.unavailable !== undefined)?.unavailable;
   const row = (term: string, value: ReactNode) => (
@@ -172,6 +180,14 @@ function NodeDetails({
       <div>
         <h3 className="mb-2 text-sm font-semibold">{t('drive.details.info')}</h3>
         <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-2 text-sm">
+          {doubt !== null &&
+            row(
+              t('drive.details.name'),
+              <>
+                <NameMention />
+                <span className="mt-1 block">{t(`drive.nameDoubt.${doubt}`)}</span>
+              </>,
+            )}
           {row(t('drive.details.type'), t(`drive.type.${typeOf(node)}`))}
           {file && row(t('drive.details.size'), formatBytes(node.sizeBytes, i18n.language))}
           {row(
@@ -209,6 +225,14 @@ function NodeDetails({
               ) : (
                 t('drive.details.clean')
               ),
+            )}
+          {node.macros &&
+            row(
+              t('drive.details.macros'),
+              <>
+                <MacrosMention />
+                <span className="mt-1 block">{t('drive.scan.macrosAdvice')}</span>
+              </>,
             )}
         </dl>
       </div>

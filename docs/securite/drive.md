@@ -113,7 +113,7 @@ Restent : une personne en « Modification » qui range un fichier dans un sous-d
 | UTF-16 mal formé (surrogate isolé) : 500 de Postgres, ou U+FFFD qui fait différer le nom servi du nom stocké | Classe `\p{Cs}` (surrogate isolé), sinon `invalid-name` (fait en tâche 1) | `names.test.ts` : `'a\uD800'` refusé |
 | DEL et contrôles C1 (U+007F à U+009F) | Refusés (fait en tâche 1) | `names.test.ts` |
 | Inversion bidirectionnelle : `facture` + U+202E + `fdp.exe` s'affiche « facture exe.pdf » | Refuser U+202A à U+202E et U+2066 à U+2069 ; garder LRM et RLM, utiles en arabe et en hébreu. Affichage en `<bdi>`, extension isolée. | `names.test.ts` ; test du composant `file-list` |
-| Homoglyphes, caractères invisibles (U+200B, U+FEFF) | Sans portée tant que le propriétaire est seul à voir ses fichiers (D6) | — |
+| Homoglyphes, caractères invisibles (U+200B, U+FEFF), extension repoussée par des espaces | Avertissement « Nom trompeur possible » à l'écran, sans refus (D-125). Reste : un nom entier dans un autre alphabet n'est pas signalé (D6) | `name-doubt.test.ts` |
 | Chemin d'archive qui sort du dossier où on l'ouvre (`../`, `/etc`, `C:`) | Chaque nom repasse par `normalizeName` en construisant le chemin, quoi que contienne la base ; doublons au premier niveau suffixés, sans casse | `archive.test.ts` |
 | Injection dans l'en-tête `Content-Disposition` | Repli ASCII, `filename*` selon RFC 8187, jamais de CR ni de LF | `content-disposition.test.ts` |
 
@@ -171,7 +171,7 @@ Conditions :
 | D3 | Réservations fantômes qui bloquent le quota du tenant : plafond de sessions en attente par utilisateur, expiration à 1 h sans premier octet | Moyen | 1.1, tâche 3 (à ajouter au plan) |
 | D4 | ~~Pas de limitation de débit sur les routes `drive`, dont `POST /uploads` et l'émission de tickets (suite de A1)~~ | Moyen | **Traité (phase 1.2, D-51)** : voir « Déni de service ». Reste D9. |
 | D5 | ~~Nombre de nœuds sans plafond : les dossiers vides et les fichiers de 0 octet échappent au quota~~ | Moyen | **Traité (D-119)** : droit d'usage `maxNodes`, voir « Déni de service ». |
-| D6 | Homoglyphes et caractères invisibles, une fois les noms visibles d'autrui | Faible | 1.8 : alerte à l'affichage (UTS #39), sans refus |
+| D6 | ~~Homoglyphes et caractères invisibles, une fois les noms visibles d'autrui~~ | Faible | **Traité (D-125)** : avertissement à l'affichage, sans refus. Reste un mot écrit en entier avec des lettres semblables d'un autre alphabet, et le nom vu hors de NewGate, une fois le fichier téléchargé |
 | D7 | Antivirus absent ; analyse après coup des fichiers déposés avant son arrivée | Élevé (borné ci-dessus) | 1.3 réduite (D-88 à D-93, rattrapage D-93) : menaces et preuves dans `docs/securite/antivirus-visionneuse.md`. Levé à la mise en service de l'antivirus (tâche 13 du plan) |
 | D9 | Le sémaphore n'a pas de plafond par tenant, et envois et retraits partagent les mêmes places. Un transfert tenu au débit minimal exact garde sa place longtemps (10 Gio à 64 Kio par minute : des mois). Le retrait est compté par IP (/64), pas par propriétaire du ticket. Un S3 lent peut faire couper un client à tort (le compteur mesure ce que S3 consomme). | Moyen | Avant l'ouverture publique : plafond par tenant, places séparées, échéance par transfert tirée de la taille, clé du retrait par propriétaire du ticket. |
 | D8 | Pas de journal d'audit des actions sur les fichiers ni de l'émission de tickets | Moyen | Module `audit`, avant le premier utilisateur externe |

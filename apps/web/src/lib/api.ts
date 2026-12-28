@@ -51,6 +51,8 @@ export const driveNodeSchema = z.object({
   favorite: z.boolean(),
   /** PDF ou document Office qui demande un mot de passe à l'ouverture (D-115). */
   locked: z.boolean(),
+  /** Porte des macros (D-125) : un signalement, pas un refus. */
+  macros: z.boolean(),
   /** Ce que la personne peut en faire (D-122). */
   access: z.enum(['viewer', 'editor', 'owner']),
   /** À qui il est ; nul : à soi. */

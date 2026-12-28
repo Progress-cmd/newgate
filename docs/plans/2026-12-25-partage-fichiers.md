@@ -66,7 +66,7 @@ Aujourd'hui, un fichier piégé ne revient qu'à celui qui l'a déposé. Avec le
 | A | Seconde lecture des ZIP et des documents Office, relecture des fichiers existants, O6. **Écrite le 2026-12-25** | Non |
 | B | Partager, modifier, retirer : API et droits. **Écrite le 2026-12-25** (précisions : D-123) | Non |
 | C | Fenêtre « Partager », « Partagés avec moi », panneau « Détails », « Copier dans mes fichiers » (D-124). **Écrite le 2026-12-25**, maquette validée | Oui |
-| C bis | Fichiers dangereux : mention des macros au téléchargement, noms trompeurs, nouvelle analyse chaque semaine de ce qui est partagé | Oui |
+| C bis | Fichiers dangereux : mention des macros au téléchargement, noms trompeurs, nouvelle analyse chaque semaine de ce qui est partagé (D-125). **Écrite le 2026-12-28** | Oui |
 | D | Édition à plusieurs, retrait pendant l'édition, essais avec deux personnes | Oui |
 
 La PR A est utile sans le partage : elle corrige un « sain » qui ne l'est pas toujours.

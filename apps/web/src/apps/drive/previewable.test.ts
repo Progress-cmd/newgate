@@ -26,6 +26,7 @@ const node = (nodeId: string, over: Partial<DriveNode> = {}): DriveNode => ({
   type: null,
   favorite: false,
   locked: false,
+  macros: false,
   access: 'owner',
   owner: null,
   shared: false,

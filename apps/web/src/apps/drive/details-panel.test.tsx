@@ -77,6 +77,25 @@ describe('files: details panel', () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it('explains a doubtful name and the macros of a document (D-125)', async () => {
+    wide();
+    const user = userEvent.setup();
+    const name = 'budget   2026.xlsm';
+    openDrive('/drive', false, {
+      fill: ({ api, add, root }) => {
+        api.listDriveVersions = vi.fn(() => Promise.resolve(versions()));
+        add('file', root.nodeId, name, 10, { scan: CLEAN, macros: true });
+      },
+    });
+    await screen.findByRole('table');
+    await user.click(screen.getByRole('checkbox', { name: /budget/ }));
+    const details = within(panel());
+    expect(details.getByText(t.nameDoubt.spaces)).toBeTruthy();
+    expect(details.getByText(t.scan.macrosAdvice)).toBeTruthy();
+    expect(details.getByText(t.details.clean)).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+
   it('lists the versions and restores one', async () => {
     wide();
     const user = userEvent.setup();

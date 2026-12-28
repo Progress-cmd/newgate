@@ -2667,6 +2667,7 @@ function removeFirewall(): void {
     'newgate-mail-space.timer',
     'newgate-mail-firewall.service',
     'newgate-scan-health.timer',
+    'newgate-scan-shared.timer',
     'newgate-scan-firewall.service',
   ];
   run('sudo', ['systemctl', 'disable', '--now', ...units], { allowFail: true, capture: true });
@@ -2675,6 +2676,7 @@ function removeFirewall(): void {
     'newgate-mail-maintain.service',
     'newgate-mail-space.service',
     'newgate-scan-health.service',
+    'newgate-scan-shared.service',
   ]) {
     run('sudo', ['rm', '-f', `/etc/systemd/system/${unit}`], { allowFail: true, capture: true });
   }

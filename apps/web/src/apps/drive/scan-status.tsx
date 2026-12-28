@@ -6,6 +6,7 @@ import type { TFunction } from 'i18next';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DriveNode } from '../../lib/api.ts';
+import { nameDoubt } from './name-doubt.ts';
 import { asksPassword } from './protectable.ts';
 import { ScanIcon, type ScanIconName } from './icons.tsx';
 
@@ -205,8 +206,27 @@ export function PasswordMention() {
   );
 }
 
+/** Un document sain peut porter des macros (D-125) : sans danger tant qu'on ne les active pas. */
+export function MacrosMention() {
+  const { t } = useTranslation();
+  return (
+    <StatusBadge tone="warning" icon={<ScanIcon name="triangle" />}>
+      {t('drive.scan.macros')}
+    </StatusBadge>
+  );
+}
+
+export function NameMention() {
+  const { t } = useTranslation();
+  return (
+    <StatusBadge tone="warning" icon={<ScanIcon name="triangle" />}>
+      {t('drive.nameDoubt.label')}
+    </StatusBadge>
+  );
+}
+
 /**
- * Mention d'une ligne de liste. Une ligne qui a attendu son verdict garde cette place, vide, tant qu'elle est
+ * Mentions d'une ligne de liste. Une ligne qui a attendu son verdict garde cette place, vide, tant qu'elle est
  * affichée : sinon tout ce qui est dessous remonterait, parfois juste sous un clic.
  */
 export function ScanLine({ node, className }: { node: DriveNode; className: string }) {
@@ -214,10 +234,17 @@ export function ScanLine({ node, className }: { node: DriveNode; className: stri
   const [waited, setWaited] = useState(false);
   if (scan?.status === 'pending' && !waited) setWaited(true);
   const blocked = scanPresentation(scan).mention !== null;
-  if (blocked || asksPassword(node)) {
+  const password = !blocked && asksPassword(node);
+  const doubtful = nameDoubt(node.name) !== null;
+  if (blocked || password || node.macros || doubtful) {
     return (
       <span data-scan-line="" className={className}>
-        {blocked ? <ScanMention scan={scan} /> : <PasswordMention />}
+        <span className="flex flex-wrap gap-x-2 gap-y-1">
+          {blocked && <ScanMention scan={scan} />}
+          {password && <PasswordMention />}
+          {node.macros && <MacrosMention />}
+          {doubtful && <NameMention />}
+        </span>
       </span>
     );
   }

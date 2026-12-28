@@ -75,6 +75,7 @@ export function fakeDrive(editor = false) {
       type: kind === 'file' ? (TYPES[name.split('.').at(-1) ?? ''] ?? 'other') : null,
       favorite: false,
       locked: false,
+      macros: false,
       access: 'owner',
       owner: null,
       shared: false,

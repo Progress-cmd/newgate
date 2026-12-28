@@ -34,6 +34,7 @@ const file = (name: string, s: ScanInfo | null): DriveNode => ({
   type: null,
   favorite: false,
   locked: false,
+  macros: false,
   access: 'owner',
   owner: null,
   shared: false,
@@ -54,6 +55,7 @@ const root: DriveNode = {
   type: null,
   favorite: false,
   locked: false,
+  macros: false,
   access: 'owner',
   owner: null,
   shared: false,
@@ -267,6 +269,35 @@ describe('actions', () => {
       expect(api.issueDriveDownload).toHaveBeenCalledTimes(1);
     });
     expect(within(menu).queryByRole('menuitem', { name: fr.drive.scan.release })).toBeNull();
+  });
+
+  it('says at download that a document carries macros, without holding it back (D-125)', async () => {
+    const user = userEvent.setup();
+    const { api } = open([
+      { ...file('budget.xlsm', scan({ status: 'clean' })), macros: true },
+      file('notes.txt', scan({ status: 'clean' })),
+    ]);
+    expect(within(await row('budget.xlsm')).getByText(fr.drive.scan.macros)).toBeTruthy();
+    expect(within(await row('notes.txt')).queryByText(fr.drive.scan.macros)).toBeNull();
+    const download = async (name: string) => {
+      const menu = await openMenu(user, name);
+      await user.click(within(menu).getByRole('menuitem', { name: fr.drive.download }));
+    };
+    await download('notes.txt');
+    await waitFor(() => {
+      expect(api.issueDriveDownload).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByText(/budget\.xlsm.*macros/)).toBeNull();
+    await download('budget.xlsm');
+    expect((await screen.findAllByText(/budget\.xlsm.*macros/)).length).toBeGreaterThan(0);
+    expect(api.issueDriveDownload).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a doubtful name next to the other mentions of the file (D-125)', async () => {
+    open([{ ...file('rapport.pdf   .exe', scan({ status: 'pending' })), macros: false }]);
+    const line = await row('rapport.pdf');
+    expect(within(line).getByText(fr.drive.scan.pending)).toBeTruthy();
+    expect(within(line).getByText(fr.drive.nameDoubt.label)).toBeTruthy();
   });
 
   it('offers release only for an unscannable, non-too-large, unreleased file of the depositor', async () => {

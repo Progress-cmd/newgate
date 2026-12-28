@@ -19,6 +19,7 @@ import {
 import pg from 'pg';
 import { z } from 'zod';
 import { driveScanStatus, driveUsage } from './drive-health.ts';
+import { driveRescanShared } from './drive-shared.ts';
 import { AdminError, UsageError } from './errors.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -27,6 +28,7 @@ const pgUrl = z.string().regex(/^postgres(ql)?:\/\/[^/]+\/[^/]+$/);
 
 export const DRIVE_USAGE = `drive scan-backfill ; publie l'analyse des contenus existants, tenant par tenant (D-93)
   drive scan-status [--check] ; nombres par statut, identifiants des infected et unscannable ; --check : code 1 si une analyse attend plus de 10 min
+  drive rescan-shared ; analyse de nouveau ce qui est partagé et n'a pas été vu depuis 7 jours, chaque nuit (D-125)
   drive usage [--days <n>] ; aperçus et téléchargements par jour, tous tenants, 28 jours par défaut
   drive release --tenant <uuid> --blob <uuid> --reason <${RELEASE_REASONS.join('|')}> --confirm
   drive rescan --tenant <uuid> (--blob <uuid> | --status <${STATUSES.join('|')}>) ; tout nouveau verdict efface la libération : à refaire après un rescan`;
@@ -76,6 +78,13 @@ const releaseMessages = {
 const BACKFILL_NAME = 'scan-backfill';
 /** Relecture des contenus déclarés sains avant la seconde lecture (D-122) : une étape à part, notée de même. */
 const SECOND_READ_NAME = 'second-read';
+/** Contenus sains dont on ne sait pas s'ils portent des macros (D-125) : une étape à part, notée de même. */
+const MACROS_NAME = 'macros';
+const STEP_NAMES = {
+  backfill: BACKFILL_NAME,
+  secondRead: SECOND_READ_NAME,
+  macros: MACROS_NAME,
+} as const;
 
 /**
  * Rattrapage de l'analyse (D-93), tenant par tenant, noté dans `newgate_admin.data_migrations` : un tenant fait est
@@ -86,14 +95,14 @@ export function backfillDriveScan(deps: {
   owner: pg.Pool;
   tenants: readonly TenantId[];
   name?: string;
-  step?: 'backfill' | 'secondRead';
+  step?: keyof typeof STEP_NAMES;
   afterBatch?: (queued: number, tenantId: TenantId) => void;
 }): Promise<{ done: number; skipped: number }> {
   const admin = createDriveScanAdmin({ db: deps.db });
   const step = deps.step ?? 'backfill';
   return runDataMigration(deps.owner, {
     module: 'drive',
-    name: deps.name ?? (step === 'backfill' ? BACKFILL_NAME : SECOND_READ_NAME),
+    name: deps.name ?? STEP_NAMES[step],
     tenants: deps.tenants,
     perTenant: async (tenantId) => {
       await admin[step](tenantId, {
@@ -132,15 +141,20 @@ async function scanBackfill(env: Record<string, string | undefined>, io: Io): Pr
         io.out(JSON.stringify({ event: 'drive.scan-backfill', tenant, queued }));
       },
     });
-    await backfillDriveScan({
-      db,
-      owner,
-      tenants,
-      step: 'secondRead',
-      afterBatch: (queued, tenant) => {
-        io.out(JSON.stringify({ event: 'drive.second-read', tenant, queued }));
-      },
-    });
+    for (const [step, event] of [
+      ['secondRead', 'drive.second-read'],
+      ['macros', 'drive.macros'],
+    ] as const) {
+      await backfillDriveScan({
+        db,
+        owner,
+        tenants,
+        step,
+        afterBatch: (queued, tenant) => {
+          io.out(JSON.stringify({ event, tenant, queued }));
+        },
+      });
+    }
     io.out(
       `✓ rattrapage : ${String(result.done)} tenant(s) traité(s), ${String(result.skipped)} déjà fait(s)`,
     );
@@ -160,20 +174,30 @@ export async function runDriveScan(
     action !== 'rescan' &&
     action !== 'scan-backfill' &&
     action !== 'scan-status' &&
+    action !== 'rescan-shared' &&
     action !== 'usage'
   ) {
-    throw new UsageError('drive scan-backfill|scan-status|usage|release|rescan attendu');
+    throw new UsageError(
+      'drive scan-backfill|scan-status|usage|release|rescan|rescan-shared attendu',
+    );
   }
   const o = parse(args);
-  if (action === 'scan-backfill' || action === 'scan-status' || action === 'usage') {
+  if (
+    action === 'scan-backfill' ||
+    action === 'scan-status' ||
+    action === 'usage' ||
+    action === 'rescan-shared'
+  ) {
     const allowed: readonly string[] = {
       'scan-status': ['check'],
       usage: ['days'],
       'scan-backfill': [],
+      'rescan-shared': [],
     }[action];
     const unexpected = Object.keys(o).filter((name) => !allowed.includes(name));
     if (unexpected.length > 0) throw new UsageError(`options inattendues pour drive ${action}`);
     if (action === 'usage') return driveUsage(env, io, usageDays(o.days));
+    if (action === 'rescan-shared') return driveRescanShared(env, io);
     return action === 'scan-backfill'
       ? scanBackfill(env, io)
       : driveScanStatus(env, io, o.check === true);

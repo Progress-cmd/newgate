@@ -573,6 +573,7 @@ case "$*" in
     [ "$n" -gt "\${FAKE_CANARY_FAILS:-0}" ] || exit 1 ;;
   "compose run --rm -T admin health")
     [ -z "\${FAKE_ADMIN_HEALTH:-}" ] || { echo "événements en échec : drive"; exit 1; } ;;
+  "compose run --rm -T admin drive rescan-shared") exit "\${FAKE_SHARED:-0}" ;;
 esac
 exit 0
 `;
@@ -680,6 +681,31 @@ describe('scan-host.sh install, firewall and check', () => {
     expect(result.calls).toContain(
       'systemctl enable --now newgate-scan-firewall.service newgate-scan-health.timer',
     );
+  });
+
+  it('scans again what is shared, every night, away from the health check (D-125)', () => {
+    const h = host();
+    const result = h.run(['install-shared']);
+    expect(result.status, result.stderr).toBe(0);
+    const unit = (name: string) => readFileSync(join(h.units, name), 'utf8');
+    const service = unit('newgate-scan-shared.service');
+    expect(service).toContain(`ExecStart=${h.stack}/scan-host.sh shared`);
+    expect(service).toMatch(/^Requires=docker\.service$/m);
+    // Au-delà du temps que la commande se donne elle-même (2 h).
+    expect(service).toMatch(/^TimeoutStartSec=3h$/m);
+    const timer = unit('newgate-scan-shared.timer');
+    expect(timer).toMatch(/^OnCalendar=\*-\*-\* 02:10$/m);
+    expect(timer).toMatch(/^Persistent=true$/m);
+    expect(result.calls).toEqual([
+      'systemctl daemon-reload',
+      'systemctl enable --now newgate-scan-shared.timer',
+    ]);
+    const run = h.run(['shared']);
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.calls).toEqual(['docker compose run --rm -T admin drive rescan-shared']);
+    const failed = h.run(['shared'], { FAKE_SHARED: '1' });
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toContain('partagé');
   });
 
   it('checks that the rules are loaded and come back after a reboot', () => {

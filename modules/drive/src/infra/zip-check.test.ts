@@ -188,3 +188,66 @@ describe('readAgain (D-122)', () => {
     expect(unread).toEqual([]);
   });
 });
+
+describe('macros vues pendant la seconde lecture (D-125)', () => {
+  const vba = Buffer.concat([
+    Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]),
+    Buffer.alloc(600),
+    Buffer.from('_VBA_PROJECT', 'utf16le'),
+  ]);
+  const macros = async (bytes: Buffer): Promise<boolean> => {
+    let seen = false;
+    const reason = await readAgain(
+      {
+        head: bytes.subarray(0, 8),
+        size: bytes.length,
+        open: ({ start, end }) => Promise.resolve(chunked(bytes.subarray(start, end + 1), 100)),
+      },
+      { maxEntryBytes: LIMIT, maxTotalBytes: 100 * LIMIT },
+      () => {
+        seen = true;
+      },
+    );
+    expect(reason).toBeNull();
+    return seen;
+  };
+  const document = craftZip([
+    { name: 'word/document.xml', content: text },
+    { name: 'word/autre-nom.dat', content: vba },
+  ]);
+
+  it.each<[string, Buffer, boolean]>([
+    ['un projet VBA, quel que soit son nom', document, true],
+    [
+      'un document à macros dans une archive',
+      craftZip([{ name: 'a.docm', content: document, method: 0 }]),
+      true,
+    ],
+    [
+      'une feuille de macros Excel 4',
+      craftZip([
+        { name: '[Content_Types].xml', content: Buffer.from('vnd.ms-excel.macrosheet+xml') },
+      ]),
+      true,
+    ],
+    [
+      'un document LibreOffice à macros',
+      craftZip([
+        { name: 'mimetype', content: text, method: 0 },
+        { name: 'Basic/script-lc.xml', content: text },
+      ]),
+      true,
+    ],
+    [
+      'un type et des scripts rangés dans deux archives différentes',
+      craftZip([
+        { name: 'mimetype', content: text },
+        { name: 'b.zip', content: craftZip([{ name: 'Scripts/python/a.py', content: text }]) },
+      ]),
+      false,
+    ],
+    ['un document ordinaire', craftZip([{ name: 'word/document.xml', content: text }]), false],
+  ])('%s', async (_name, bytes, expected) => {
+    expect(await macros(bytes)).toBe(expected);
+  });
+});
