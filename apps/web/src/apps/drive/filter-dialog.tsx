@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SEARCH_TYPES } from '../../lib/api.ts';
 import { PERIODS, type SearchFilters } from './filters.ts';
-import { FolderPicker } from './folder-picker.tsx';
+import { FolderPicker, SHARED } from './folder-picker.tsx';
 import { type MemberChoice, MemberField } from './member-field.tsx';
 import { useDriveNode } from './queries.ts';
 
@@ -47,8 +47,11 @@ export function FilterDialog({
   );
   const [folder, setFolder] = useState(filters.within);
   const [picking, setPicking] = useState(false);
-  const [problem, setProblem] = useState<'noDate' | 'badDates' | 'noPerson' | null>(null);
+  const [problem, setProblem] = useState<'noDate' | 'wrongDate' | 'badDates' | 'noPerson' | null>(
+    null,
+  );
   const from = useRef<HTMLInputElement>(null);
+  const to = useRef<HTMLInputElement>(null);
   const who = useRef<HTMLInputElement>(null);
   const choose = useRef<HTMLButtonElement>(null);
   // Le bouton qui vient de choisir un dossier disparaît : le focus revient à celui qui en propose un.
@@ -58,6 +61,16 @@ export function FilterDialog({
   }, [back]);
 
   const apply = () => {
+    // Une date à moitié tapée vaut un champ vide pour la page : seul le navigateur le sait.
+    const wrong = [from, to].find(({ current }) => {
+      const { badInput, rangeUnderflow, rangeOverflow } = current?.validity ?? {};
+      return badInput === true || rangeUnderflow === true || rangeOverflow === true;
+    });
+    if (wrong !== undefined) {
+      setProblem('wrongDate');
+      wrong.current?.focus();
+      return;
+    }
     const wrongDates =
       when !== 'dates'
         ? null
@@ -153,7 +166,7 @@ export function FilterDialog({
               {(['from', 'to'] as const).map((side) => (
                 <Field key={side} id={`${id}-${side}`} label={t(`drive.filters.${side}`)}>
                   <input
-                    ref={side === 'from' ? from : undefined}
+                    ref={side === 'from' ? from : to}
                     id={`${id}-${side}`}
                     type="date"
                     min="1970-01-01"
@@ -291,22 +304,23 @@ function Picking({
 }) {
   const { t } = useTranslation();
   const [folderId, setFolderId] = useState(start);
-  const folder = useDriveNode(folderId);
-  const name = folder.data?.name ?? '';
+  const folder = useDriveNode(folderId === SHARED ? undefined : folderId);
+  const found = folder.isError ? undefined : folder.data;
   return (
     <div className="flex flex-col gap-3 rounded-md border border-border p-3">
-      <FolderPicker folderId={folderId} onOpen={setFolderId} toRoot grabFocus />
+      <FolderPicker folderId={folderId} onOpen={setFolderId} withShared grabFocus />
       <div className="flex flex-wrap gap-2">
-        <Button
-          variant="secondary"
-          className="[overflow-wrap:anywhere]"
-          disabled={folder.data === undefined}
-          onClick={() => {
-            onChoose({ id: folderId, name });
-          }}
-        >
-          {t('drive.filters.here', { name: name === '' ? t('drive.root') : name })}
-        </Button>
+        {found !== undefined && (
+          <Button
+            variant="secondary"
+            className="[overflow-wrap:anywhere]"
+            onClick={() => {
+              onChoose({ id: found.nodeId, name: found.name });
+            }}
+          >
+            {t('drive.filters.here', { name: found.name === '' ? t('drive.root') : found.name })}
+          </Button>
+        )}
         <Button variant="ghost" onClick={onCancel}>
           {t('common.dialog.cancel')}
         </Button>

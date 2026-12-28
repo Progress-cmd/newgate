@@ -2,6 +2,7 @@
 import { newId, type TenantId } from '@newgate/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  createDriveModule,
   type DriveActor,
   FileInUseError,
   MAX_SHARES,
@@ -986,6 +987,45 @@ describe('shared with me', () => {
       await f.drive.restore(w.t, w.alice, w.secret);
       await f.drive.unshare(w.t, w.alice, w.projet, person(w.bob.userId));
       expect(await names(w, w.bob, { q: 't' })).toEqual([]);
+    });
+
+    it('checks each result again: a share taken back while searching shows nothing', async () => {
+      const w = await world();
+      await share(w, w.projet, w.bob);
+      const late = createDriveModule({
+        ...f.deps,
+        authz: {
+          ...f.authz,
+          // Le partage est retiré juste après la liste de ce qui est ouvert.
+          listObjects: async (...args) => {
+            const open = await f.authz.listObjects(...args);
+            await f.drive.unshare(w.t, w.alice, w.projet, person(w.bob.userId));
+            return open;
+          },
+        },
+      });
+      expect(await names(w, w.bob, { q: 'note' })).toEqual(['note.txt']);
+      expect(await late.search(w.t, w.bob, { q: 't', limit: 50 })).toMatchObject({ items: [] });
+    });
+
+    it('finds what a group is given, until one leaves it', async () => {
+      const w = await world();
+      const group = newId();
+      f.groups.add(group);
+      const member = {
+        object: { type: 'group', id: group },
+        relation: 'member',
+        subject: person(w.bob.userId),
+      } as const;
+      await f.authz.writeRelations(w.t, [member]);
+      const subject = { type: 'group', id: group } as const;
+      await f.drive.share(w.t, w.alice, w.projet, { subject, permission: 'viewer' });
+      // Donné aussi à Bob en personne : trouvé une seule fois.
+      await share(w, w.sous, w.bob);
+      expect(await names(w, w.bob, { type: 'text' })).toEqual(['note.txt', 'plan.txt']);
+      expect(await names(w, w.carol, { type: 'text' })).toEqual([]);
+      await f.authz.deleteRelations(w.t, [member]);
+      expect(await names(w, w.bob, { type: 'text' })).toEqual(['note.txt']);
     });
 
     it('keeps to one owner, or to the others, or to oneself', async () => {

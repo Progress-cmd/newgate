@@ -293,6 +293,8 @@ describe('search', () => {
     const march = { since: '2026-03-01T00:00:00+01:00', before: '2026-04-01T00:00:00+02:00' };
     expect(await names({ q: 'eu', ...march })).toEqual(['neuf.md', 'neuf.pdf']);
     expect(await names({ type: 'pdf', before: '2026-02-01T00:00:00Z' })).toEqual(['vieux.pdf']);
+    // Un décalage que Postgres ne lit pas (15:59 au plus) : l'instant, lui, est bon.
+    expect(await names({ type: 'pdf', since: '2026-03-01T00:00:00+23:00' })).toEqual(['neuf.pdf']);
     // Le début est compris, la fin non.
     const at = '2026-03-10T12:00:00Z';
     expect(await names({ type: 'pdf', since: at })).toEqual(['neuf.pdf']);
@@ -306,6 +308,8 @@ describe('search', () => {
       { since: 'hier' },
       { before: '2026-01-01' },
       { since: '2026-02-30T00:00:00Z' },
+      { since: '0000-01-01T00:00:00Z' },
+      { before: '9999-12-31T23:59:59-01:00' },
       { owner: 'alice' },
     ]) {
       await expect(

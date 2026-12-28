@@ -762,6 +762,8 @@ describe('drive routes: sharing (D-122)', () => {
     expect(await names(alice, 'bob')).toEqual([]);
     expect(await names(bob, '')).toEqual([]);
     expect((await call(alice, 'GET', '/members')).res.statusCode).toBe(200);
+    expect((await call(alice, 'GET', '/members?type=user')).res.statusCode).toBe(200);
+    expect((await call(alice, 'GET', '/members?type=robot')).res.statusCode).toBe(400);
     expect((await call(alice, 'GET', `/members?q=${'a'.repeat(101)}`)).res.statusCode).toBe(400);
     expect((await call(alice, 'GET', '/members?q=%00')).res.statusCode).toBe(400);
   });
@@ -1228,7 +1230,7 @@ describe('drive routes: search filters (D-130)', () => {
 
     expect((await call(owner, 'DELETE', `${shares}/user/${subject.id}`)).res.statusCode).toBe(204);
     expect(await names(guest, 'type=pdf')).toEqual(['perso.pdf']);
-    for (const bad of ['', 'since=hier', 'owner=x', 'type=exe']) {
+    for (const bad of ['', 'since=hier', 'since=0000-01-01T00:00:00Z', 'owner=x', 'type=exe']) {
       expect((await call(guest, 'GET', `/drive/search?${bad}`)).res.statusCode, bad).toBe(400);
     }
   });

@@ -269,9 +269,13 @@ export function fakeDrive(editor = false) {
         get(nodeId).shared = left.some((s) => s.from === null);
       }),
     ),
-    searchMembers: vi.fn((q: string) =>
+    searchMembers: vi.fn((q: string, type?: Member['type']) =>
       Promise.resolve(
-        [CHLOE, HUGO, FAMILY].filter((m) => fold(`${m.name} ${m.email ?? ''}`).includes(fold(q))),
+        [CHLOE, HUGO, FAMILY].filter(
+          (m) =>
+            (type === undefined || m.type === type) &&
+            fold(`${m.name} ${m.email ?? ''}`).includes(fold(q)),
+        ),
       ),
     ),
     startDriveCopy: vi.fn<ApiClient['startDriveCopy']>((nodeId) =>

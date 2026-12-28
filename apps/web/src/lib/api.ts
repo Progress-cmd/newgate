@@ -769,7 +769,7 @@ export interface ApiClient {
   ) => Promise<void>;
   unshareDriveNode: (nodeId: string, subject: ShareSubject) => Promise<void>;
   /** Membres et groupes de son espace dont le nom ou l'adresse contient ce texte, sans soi-même. */
-  searchMembers: (q: string) => Promise<Member[]>;
+  searchMembers: (q: string, type?: Member['type']) => Promise<Member[]>;
   createDriveFolder: (parentId: string, name: string) => Promise<DriveNode>;
   ensureDriveFolders: (
     parentId: string,
@@ -1156,8 +1156,9 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         },
         z.undefined(),
       ),
-    searchMembers: async (q) =>
-      (await get(`/members${query({ q })}`, z.object({ items: z.array(memberSchema) }))).items,
+    searchMembers: async (q, type) =>
+      (await get(`/members${query({ q, type })}`, z.object({ items: z.array(memberSchema) })))
+        .items,
     createDriveFolder: (parentId, name) =>
       call({ method: 'POST', path: '/drive/folders', body: { parentId, name } }, driveNodeSchema),
     ensureDriveFolders: async (parentId, paths) =>

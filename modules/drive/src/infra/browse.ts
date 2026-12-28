@@ -180,6 +180,15 @@ async function foldersUnder(tx: TenantDb, ids: readonly string[]): Promise<strin
   return rows.map((r) => r.id);
 }
 
+/** Parmi ces éléments, ceux qui ne sont pas à l'utilisateur. */
+async function ofOthers(tx: TenantDb, userId: string, ids: readonly string[]): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    select node_id as id from drive.nodes
+     where node_id = any(${array(ids)}) and owner_id <> ${userId}::uuid`);
+  return rows.map((r) => r.id);
+}
+
 /** Lu en deux fois, une par origine : ensemble, Postgres lirait tous les fichiers de l'espace. */
 export const search = async (
   tx: TenantDb,
@@ -211,7 +220,8 @@ export const search = async (
   }
   const { rootId, sharedIds } = scope;
   const own = rootId === null ? [] : await among(await visibleIn(tx, rootId));
-  const tops = await liveTops(tx, sharedIds);
+  // Sa propre racine lui est ouverte aussi : la parcourir une seconde fois prendrait 0,5 s pour 100 000 dossiers.
+  const tops = await liveTops(tx, await ofOthers(tx, userId, sharedIds));
   if (tops.length === 0) return own;
   const folders = await foldersUnder(tx, tops);
   const others = await among(

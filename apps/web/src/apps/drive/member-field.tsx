@@ -1,7 +1,7 @@
 // Choix d'une personne ou d'un groupe de son espace : du texte, et une liste sous le champ (motif « combobox »).
 import { Alert, cx } from '@newgate/ui';
 import { useQuery } from '@tanstack/react-query';
-import { type ComponentProps, useEffect, useId, useMemo, useState } from 'react';
+import { type ComponentProps, useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Member } from '../../lib/api.ts';
 import { problemMessage } from '../../lib/problems.ts';
@@ -53,19 +53,15 @@ export function MemberField({
     };
   }, [wanted]);
   const search = useQuery({
-    queryKey: ['members', query],
-    queryFn: () => api.searchMembers(query),
+    queryKey: ['members', query, peopleOnly],
+    queryFn: () => (peopleOnly ? api.searchMembers(query, 'user') : api.searchMembers(query)),
     enabled: query !== '',
     retry: false,
     staleTime: 60_000,
   });
   const settled = query !== '' && query === wanted;
-  const answer = useMemo(
-    () => search.data?.filter((m) => !peopleOnly || m.type === 'user'),
-    [search.data, peopleOnly],
-  );
-  const found = settled ? (answer ?? NOBODY) : NOBODY;
-  const nobody = settled && answer?.length === 0;
+  const found = settled ? (search.data ?? NOBODY) : NOBODY;
+  const nobody = settled && search.data?.length === 0;
   const open = focused && !dismissed && found.length > 0;
 
   const key = found.map((m) => m.id).join('\n');

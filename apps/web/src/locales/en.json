@@ -618,7 +618,8 @@
       "until": "Until {{to}}",
       "ownerIs": "Owner: {{name}}",
       "mine": "Mine",
-      "inFolder": "In “{{name}}”"
+      "inFolder": "In “{{name}}”",
+      "wrongDate": "This date is incomplete or impossible."
     },
     "view": {
       "label": "View",

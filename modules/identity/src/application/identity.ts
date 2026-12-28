@@ -95,11 +95,11 @@ export interface IdentityApi {
   getUsers(tenantId: TenantId, userIds: readonly string[]): Promise<User[]>;
   /**
    * Membres actifs et groupes dont le nom ou l'adresse contient chaque mot de `q`, sans casse ni accents, par nom.
-   * Sans mot : les premiers.
+   * Sans mot : les premiers. `type` : ceux-là seulement.
    */
   searchDirectory(
     tenantId: TenantId,
-    opts: { q: string; limit: number },
+    opts: { q: string; limit: number; type?: DirectoryEntry['type'] | undefined },
   ): Promise<DirectoryEntry[]>;
   createGroup(tenantId: TenantId, input: { name: string }): Promise<Group>;
   listGroups(tenantId: TenantId): Promise<Group[]>;
@@ -128,6 +128,7 @@ const directorySchema = z
       .string()
       .max(100)
       .regex(/^[^\p{Cs}\0]*$/u),
+    type: z.enum(['user', 'group']).optional(),
     limit: z.number().int().min(1).max(50),
   })
   .strict();
@@ -300,7 +301,7 @@ export function createIdentityModule(deps: {
 
     async searchDirectory(tenantId, opts) {
       const id = parseTenantId(tenantId);
-      const { q, limit } = directorySchema.parse(opts);
+      const { q, limit, type } = directorySchema.parse(opts);
       const words = fold(q)
         .split(/\s+/)
         .filter((w) => w !== '')
@@ -322,10 +323,11 @@ export function createIdentityModule(deps: {
             union all
             select 'group', group_id, name, null, ${folded(sql`name`)}
               from identity.groups where ${found(folded(sql`name`))}
-          ) entries order by key, id limit ${limit}`),
+          ) entries ${type === undefined ? sql`` : sql`where type = ${type}`}
+           order by key, id limit ${limit}`),
       );
-      return result.rows.map(({ type, id: entry, name, email }) => ({
-        type,
+      return result.rows.map(({ type: kind, id: entry, name, email }) => ({
+        type: kind,
         id: entry,
         name,
         email,

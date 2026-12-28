@@ -1,5 +1,13 @@
 // Filtres de la recherche de Fichiers (D-130).
-import { type BoundFunctions, type queries, screen, waitFor, within } from '@testing-library/react';
+import {
+  type BoundFunctions,
+  createEvent,
+  fireEvent,
+  type queries,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import fr from '../../locales/fr.json';
@@ -120,6 +128,12 @@ describe('files: search filters (D-130)', () => {
     await user.selectOptions(dialog.getByLabelText(f.when), f.dates);
     await user.click(dialog.getByRole('button', { name: f.apply }));
     expect(await dialog.findByText(f.noDate)).toBeTruthy();
+    // Une année tapée de travers ne devient pas une autre.
+    fireEvent.change(dialog.getByLabelText(f.to), { target: { value: '0026-06-15' } });
+    await user.click(dialog.getByRole('button', { name: f.apply }));
+    expect(await dialog.findByText(f.wrongDate)).toBeTruthy();
+    expect(document.activeElement).toBe(dialog.getByLabelText(f.to));
+    await user.clear(dialog.getByLabelText(f.to));
     await user.type(dialog.getByLabelText(f.from), '2026-06-16');
     await user.type(dialog.getByLabelText(f.to), '2026-06-15');
     await user.click(dialog.getByRole('button', { name: f.apply }));
@@ -175,6 +189,75 @@ describe('files: search filters (D-130)', () => {
     // La fenêtre rouverte montre ce qui est choisi.
     await user.click(opener());
     expect(within(await screen.findByRole('dialog')).getByText('Photos')).toBeTruthy();
+  });
+
+  it('reaches the folders shared with me, and says when the chosen one is gone', async () => {
+    const { user, nodes } = await open();
+    await filter(user, async (dialog) => {
+      await user.click(dialog.getByRole('button', { name: f.chooseFolder }));
+      await user.click(await dialog.findByRole('button', { name: `Ouvrir ${t.sharing.title}` }));
+      // Ce n'est pas un dossier : rien à y choisir d'autre que ce qu'il contient.
+      const common = await dialog.findByRole('button', { name: 'Ouvrir Commun' });
+      expect(dialog.queryByRole('button', { name: /^Chercher dans/ })).toBeNull();
+      await user.click(common);
+      await user.click(await dialog.findByRole('button', { name: t.dialog.up }));
+      await user.click(await dialog.findByRole('button', { name: 'Ouvrir Commun' }));
+      await user.click(await dialog.findByRole('button', { name: 'Chercher dans « Commun »' }));
+    });
+    await waitFor(() => {
+      expect(names()).toEqual(['devis.pdf']);
+    });
+    // L'accès est retiré ; le filtre, lui, est resté.
+    for (const node of nodes.values()) if (node.name === 'Commun') nodes.delete(node.nodeId);
+    await user.click(opener());
+    const dialog = within(await screen.findByRole('dialog', { name: f.title }));
+    await user.click(dialog.getByRole('button', { name: f.chooseFolder }));
+    expect(await dialog.findByText(t.folderNotFound)).toBeTruthy();
+    expect(dialog.queryByRole('button', { name: /^Chercher dans/ })).toBeNull();
+    await user.click(dialog.getByRole('button', { name: `Ouvrir ${t.root}` }));
+    expect(await dialog.findByRole('button', { name: 'Ouvrir Photos' })).toBeTruthy();
+  });
+
+  it('never drops a file of mine in the folder of another, among the results', async () => {
+    const user = userEvent.setup();
+    openDrive('/drive', false, {
+      fill: ({ add, addShared, root }) => {
+        add('file', root.nodeId, 'commande.pdf', 1);
+        add('folder', root.nodeId, 'Communs à moi');
+        addShared('folder', 'Commun', 'editor');
+      },
+    });
+    await screen.findByRole('table');
+    await user.type(searchBox(), 'comm');
+    await screen.findByRole('rowheader', { name: /Commun ·|Chloé/ });
+    const row = (name: string) =>
+      screen.getAllByRole('row').find((r) => r.querySelector('[data-name]')?.textContent === name);
+    const accepts = (from: string, to: string) => {
+      const [source, target] = [row(from), row(to)];
+      if (source === undefined || target === undefined) throw new Error('ligne absente');
+      const data = new Map<string, string>();
+      const dataTransfer = {
+        get types() {
+          return [...data.keys()];
+        },
+        files: [],
+        items: [],
+        setData: (type: string, value: string) => data.set(type, value),
+        getData: (type: string) => data.get(type) ?? '',
+        clearData: () => {
+          data.clear();
+        },
+        setDragImage: () => undefined,
+      };
+      fireEvent.dragStart(source, { dataTransfer });
+      fireEvent.dragEnter(target, { dataTransfer });
+      const over = createEvent.dragOver(target, { dataTransfer });
+      fireEvent(target, over);
+      fireEvent.dragEnd(source, { dataTransfer });
+      return over.defaultPrevented;
+    };
+    expect(accepts('commande.pdf', 'Communs à moi')).toBe(true);
+    expect(accepts('commande.pdf', 'Commun')).toBe(false);
   });
 
   it('offers nothing on a shared file that only its owner can do', async () => {

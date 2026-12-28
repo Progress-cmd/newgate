@@ -5,7 +5,7 @@ import { AUTHZ_MIGRATIONS_DIR } from '@newgate/module-authz';
 import { newId, parseTenantId, type TenantDb } from '@newgate/platform';
 import { type ModuleTestDatabase, startModuleTestDatabase } from '@newgate/platform/testing';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DRIVE_MIGRATIONS_DIR } from '../src/index.ts';
 import { recent, search } from '../src/infra/browse.ts';
 import {
@@ -81,6 +81,20 @@ describe('a large tree without statistics', () => {
       expect(await bounded((tx) => search(tx, bob, scope, words, page))).toHaveLength(5);
       expect(await bounded((tx) => search(tx, bob, scope, { words: ['zz'] }, page))).toEqual([]);
     }
+  });
+
+  it('is read once by its owner, whose rights name their own root (D-130)', async () => {
+    const page = { after: null, limit: 5 };
+    const sharedIds = [root, top];
+    const asked = await bounded(async (tx) => {
+      const execute = vi.spyOn(tx, 'execute');
+      const found = await search(tx, owner, { rootId: root, sharedIds }, { words: ['d1'] }, page);
+      expect(found).toHaveLength(5);
+      return JSON.stringify(execute.mock.calls);
+    });
+    // La descente dossier par dossier ne sert qu'à ce que d'autres partagent : 0,5 s de plus pour 100 000 dossiers.
+    expect(asked).toContain('strpos');
+    expect(asked).not.toContain('recursive down');
   });
 
   it('is hidden once in the trash', async () => {

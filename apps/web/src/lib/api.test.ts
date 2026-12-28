@@ -226,6 +226,9 @@ describe('drive browsing calls', () => {
       `DELETE /api/v1/drive/nodes/${NODE}/shares/group/${someone.id}`,
     );
     expect(await sent((api) => api.searchMembers('é&'))).toBe('GET /api/v1/members?q=%C3%A9%26');
+    expect(await sent((api) => api.searchMembers('a', 'user'))).toBe(
+      'GET /api/v1/members?q=a&type=user',
+    );
   });
 
   it('adds and removes a favorite', async () => {

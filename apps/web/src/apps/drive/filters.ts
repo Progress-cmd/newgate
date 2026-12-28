@@ -1,6 +1,6 @@
 // Filtres de la recherche de Fichiers (D-130) : ce que la page garde, et ce qu'elle demande au serveur.
 import type { TFunction } from 'i18next';
-import { z } from 'zod';
+import { z } from '../../lib/zod.ts';
 import { type DriveSearchOptions, SEARCH_TYPES } from '../../lib/api.ts';
 
 export const PERIODS = ['week', 'month', 'year'] as const;

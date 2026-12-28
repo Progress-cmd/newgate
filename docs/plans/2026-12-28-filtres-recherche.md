@@ -14,7 +14,7 @@
 - **Type** : ceux d'avant, plus « Textes », « Autres fichiers » et « Dossiers ».
 - **Modifié** : 7 jours, 30 jours, cette année, ou entre deux dates (jours de l'appareil, compris).
 - **Propriétaire** : moi, partagé avec moi, une personne.
-- **Dossier** : un dossier et tout ce qu'il contient.
+- **Dossier** : un dossier et tout ce qu'il contient, à soi ou partagé avec soi.
 - La recherche trouve aussi ce qu'on partage avec soi. Chacun ne trouve que ce qu'il peut déjà ouvrir ; un partage retiré disparaît aussitôt.
 
 ## Étape 2 : Mail

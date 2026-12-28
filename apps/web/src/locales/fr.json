@@ -618,7 +618,8 @@
       "until": "Jusqu'au {{to}}",
       "ownerIs": "Propriétaire : {{name}}",
       "mine": "À moi",
-      "inFolder": "Dans « {{name}} »"
+      "inFolder": "Dans « {{name}} »",
+      "wrongDate": "Cette date est incomplète ou impossible."
     },
     "view": {
       "label": "Affichage",

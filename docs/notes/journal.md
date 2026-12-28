@@ -13,6 +13,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 **Appris**
 - Deux fichiers de test qui ne diffèrent que par `.ts` et `.tsx` : TypeScript n'en voit qu'un, et ESLint refuse l'autre.
 - `instanceof Map` sur un `ReadonlyMap` donne un `Map<any, any>` sans rien dire. Le lint le voit, pas le typage.
+- Mesurer par le chemin que prend l'appli. `authz` rend aussi la racine de la personne parmi ce qui lui est ouvert : sa propre arborescence était parcourue deux fois (0,5 s), et ma mesure, faite plus bas, ne le voyait pas. Trouvé par la relecture indépendante.
+- La même relecture a retiré la seconde lecture des droits : aucun test n'échouait. Une protection contre un retrait simultané demande un test qui retire au milieu.
 
 **Reste**
 - Étape 2 : les filtres de Mail.

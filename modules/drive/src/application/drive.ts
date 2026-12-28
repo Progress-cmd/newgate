@@ -427,7 +427,12 @@ const listSchema = pageSchema.extend({
   order: z.enum(['asc', 'desc']).default('asc'),
   type: z.enum(FILE_TYPES).optional(),
 });
-const instant = z.iso.datetime({ offset: true });
+/** Un instant, en UTC : Postgres ne lit ni l'an 0, ni un décalage de plus de 15:59. */
+const instant = z.iso
+  .datetime({ offset: true })
+  .transform((value) => new Date(value))
+  .refine((at) => at.getUTCFullYear() >= 1 && at.getUTCFullYear() <= 9999)
+  .transform((at) => at.toISOString());
 const searchSchema = pageSchema
   .extend({
     q: z
