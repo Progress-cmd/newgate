@@ -73,8 +73,10 @@ function readAddress(url: string, wopiUrl: string): { token: string; nodeId: str
   return UUID.test(nodeId) ? { token, nodeId } : null;
 }
 
-function refuse(socket: Duplex, status: number): void {
+function refuse(socket: Duplex, status: number, closeMs: number): void {
   if (socket.destroyed) return;
+  // Un client qui ne ferme jamais son côté garderait sa place, et retiendrait l'arrêt de core.
+  setTimeout(() => socket.destroy(), closeMs).unref();
   socket.end(
     `HTTP/1.1 ${String(status)} ${STATUS_CODES[status] ?? ''}\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n`,
   );
@@ -152,7 +154,7 @@ export function registerEditorRelay(
     const fail = () => {
       if (farewell !== null || !connections.delete(connection)) return;
       socket.off('close', drop);
-      refuse(socket, 502);
+      refuse(socket, 502, limits.closeMs);
       upstream.destroy();
     };
     upstream.on('timeout', fail);
@@ -215,7 +217,8 @@ export function registerEditorRelay(
       browser.resume();
       // Sans fermeture en règle, Collabora garde la session quelques secondes ; si les autres partent
       // pendant ce temps, il enregistre avec son jeton, refusé, et leur texte est perdu (mesuré).
-      if (fromBrowser.between) editor.end(closeFrame({ masked: true }));
+      // Un message laissé ouvert exprès n'y change rien ; seule une trame à moitié envoyée l'empêche.
+      if (fromBrowser.betweenFrames) editor.end(closeFrame({ masked: true }));
       else editor.end();
 
       const tell = () => {
@@ -244,16 +247,20 @@ export function registerEditorRelay(
       headers['content-length'] !== undefined || headers['transfer-encoding'] !== undefined;
     const target = body ? null : readAddress(request.url ?? '', wopiUrl);
     const session = target === null ? null : await office.resolve(target.token, target.nodeId);
-    if (session === null) refuse(socket, 403);
-    else if (closing) refuse(socket, 503);
-    else if (!socket.destroyed) relay(request, socket, head, session);
+    if (session === null) refuse(socket, 403, limits.closeMs);
+    else if (closing) refuse(socket, 503, limits.closeMs);
+    else if (!socket.destroyed) {
+      relay(request, socket, head, session);
+      // Un retrait a pu passer depuis la lecture du jeton, quand cette connexion n'était pas encore connue.
+      recheck();
+    }
   }
 
   app.server.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     socket.on('error', () => socket.destroy());
     accept(request, socket, head).catch((error: unknown) => {
       warn(error, "connexion de l'éditeur impossible");
-      refuse(socket, 503);
+      refuse(socket, 503, limits.closeMs);
     });
   });
 

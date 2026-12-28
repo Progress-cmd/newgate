@@ -98,7 +98,7 @@ export interface OfficeProbe {
   headers?: Record<string, string>;
   /** Taille du corps envoyé, en octets. */
   bodyBytes?: number;
-  /** 101 : ouverture de WebSocket acceptée par l'éditeur ; 400 : copie, collage ou image pour un document qu'il n'a pas ouvert. */
+  /** 403 : WebSocket que core refuse, faute de jeton (D-128) ; 400 : copie, collage ou image pour un document qu'il n'a pas ouvert. */
   expect: 200 | 400 | 403 | 404 | 413;
 }
 

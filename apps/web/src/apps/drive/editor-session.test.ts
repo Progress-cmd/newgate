@@ -1063,6 +1063,15 @@ describe('text typed but not yet in the document', () => {
       expect(tab.session.mayLose()).toBe(false);
     });
 
+    it('says that a cell being typed is lost when the right is withdrawn', async () => {
+      const tab = openAs('spreadsheet');
+      await poll(tab);
+      tab.say('Action_Copy_Resp', { content: TEXT });
+      expect(tab.session.getState().unsaved).toBe(false);
+      tab.say('Session_Closed', { Reason: 'AccessRevoked' });
+      expect(tab.session.getState()).toMatchObject({ alert: 'withdrawn', unsaved: true });
+    });
+
     it('asks the editor four times a second, and its server once a second at most', async () => {
       const tab = openAs('spreadsheet');
       for (let i = 0; i < 8; i += 1) {
@@ -1286,7 +1295,7 @@ describe('token refused by the server', () => {
     ['AccessRevoked', 'withdrawn'],
     ['AccessDowngraded', 'reduced'],
   ])(
-    'holds nobody back once cut off: nothing can be saved nor copied any more (%s)',
+    'tells who was leaving that a text is lost, then holds nobody back: nothing can be saved any more (%s)',
     async (Reason, alert) => {
       const { session, say, load, modify, savedLocally } = open();
       load();
@@ -1303,7 +1312,8 @@ describe('token refused by the server', () => {
       say('App_TokenExpired');
       expect(session.getState().alert).toBe(alert);
       expect(session.mayLose()).toBe(false);
-      expect(await leaving).toBe(true);
+      // Le départ demandé avant la coupure s'arrête, pour que l'avis soit lu ; le suivant passe.
+      expect(await leaving).toBe(false);
       expect(await session.flush()).toBe(true);
     },
   );

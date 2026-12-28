@@ -672,8 +672,11 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
 
   function onSessionClosed(reason: unknown): void {
     if (reason === 'AccessRevoked' || reason === 'AccessDowngraded') {
+      // La cellule ou le commentaire en cours de saisie part avec l'éditeur.
+      if (typing && !state.unsaved) set({ unsaved: true });
       raise(reason === 'AccessRevoked' ? 'withdrawn' : 'reduced');
-      settle(true);
+      // Un départ commencé attend que la perte soit lue ; plus rien ne retient le suivant.
+      settle(!state.unsaved);
       return;
     }
     if (!mayLose()) return;

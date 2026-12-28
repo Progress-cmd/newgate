@@ -50,6 +50,17 @@ describe('FrameTracker', () => {
     expect(states).toEqual([false, false, false, true]);
   });
 
+  it('is between two frames inside a message left open, where a control frame may go', () => {
+    const tracker = new FrameTracker();
+    expect(tracker.betweenFrames).toBe(true);
+    const states = [...frame(0x01, 2)].map((byte) => {
+      tracker.feed(Uint8Array.of(byte));
+      return tracker.betweenFrames;
+    });
+    expect(states).toEqual([false, false, false, true]);
+    expect(tracker.between).toBe(false);
+  });
+
   it('gives the bytes left before the end of the message', () => {
     const tracker = new FrameTracker();
     const [first, second] = [frame(0x81, 200), frame(0x81, 5)];

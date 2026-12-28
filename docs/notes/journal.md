@@ -14,6 +14,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Collabora ne relit jamais le droit d'une session ouverte. Il enregistre aussi avec le jeton du dernier parti : retirer quelqu'un pouvait effacer le texte des autres.
 - Une connexion coupée net n'est pas oubliée : Collabora la garde 5 secondes pour une reconnexion. Il faut la fermer en règle.
 - Mettre `core` sur le trajet a créé une perte que tous les parcours rataient : redémarrer `core` fermait les documents, et Collabora abandonnait leur texte au bout de 10 secondes. Trouvé en se demandant « que casse ce nouveau maillon quand il tombe ? », puis en le mesurant.
+- La relecture indépendante a trouvé une page qui partait sans dire qu'un texte était perdu, et trois protections que les tests ne couvraient pas : retirer chaque protection et regarder un test échouer le montre en quelques secondes.
 
 **Reste**
 - Modification des fichiers texte et Markdown.

@@ -66,9 +66,9 @@ Collabora ne vérifie le droit qu'à l'ouverture (mesuré). `core` relaie donc l
 
 | Menace | Parade | Preuve |
 |---|---|---|
-| La personne retirée continue de lire le document en direct | Droit relu toutes les 5 secondes, et aussitôt après toute modification passée par le même `core` | `editor-relay.test.ts` ; `office-duo.e2e.ts` : plus aucun message reçu après le retrait |
+| La personne retirée continue de lire le document en direct | Droit relu à l'ouverture, toutes les 5 secondes, et aussitôt après toute modification passée par le même `core` | `editor-relay.test.ts` ; `wopi.int.test.ts` (retrait par l'API, relecture périodique écartée) ; `office-duo.e2e.ts` : plus aucun message reçu après le retrait |
 | Elle écrit encore, par l'enregistrement d'un autre | Sa connexion est fermée des deux côtés : plus rien de ce qu'elle tape n'atteint le document | Mêmes fichiers |
-| Le texte des autres se perd, car Collabora enregistre avec un jeton refusé | Fermeture en règle vers Collabora, qui oublie aussitôt sa session ; coupée net, il la garderait 5 secondes et se servirait encore de son jeton | `office-duo.e2e.ts` : « Alice fin. » tapé puis fermé aussitôt est enregistré |
+| Le texte des autres se perd, car Collabora enregistre avec un jeton refusé | Fermeture en règle vers Collabora, même au milieu d'un message laissé ouvert exprès ; il oublie aussitôt sa session ; coupée net, il la garderait 5 secondes et se servirait encore de son jeton | `office-duo.e2e.ts` : « Alice fin. » tapé puis fermé aussitôt est enregistré |
 | Elle lit la suite avec la clé du presse-papiers, qui ne passe pas par `core` | La clé ne rend que ce qu'elle avait copié elle-même avant | `office-duo.e2e.ts`, avec un témoin positif |
 | Passage en lecture : elle garde l'édition | Même coupure ; le document se rouvre en lecture seule | `office-duo.e2e.ts` |
 | `core` sert de relais vers un autre service ou un autre document | Destination fixe. L'adresse n'admet que les paramètres connus, chacun une fois ; le document demandé doit être celui du jeton, sur l'adresse WOPI de cette instance | `editor-relay.test.ts` |
@@ -77,7 +77,7 @@ Collabora ne vérifie le droit qu'à l'ouverture (mesuré). `core` relaie donc l
 | Base injoignable : tout le monde est chassé, ou personne n'est plus contrôlé | La connexion est gardée et relue 5 secondes après. Un enregistrement demande de toute façon la base | `editor-relay.test.ts` |
 | Arrêt de `core` : tous les documents se ferment, leur texte se perd | Collabora garde le texte et réessaie pendant environ 2 min 30 (`limit_store_failures`) | `pnpm ops:rehearse` : `core` arrêté 40 secondes pendant la frappe |
 
-Restent : ce que la personne avait déjà sous les yeux ou copié lui reste ; jusqu'à 5 secondes de lecture quand le droit change ailleurs que par ce `core` (commande d'administration, seconde instance).
+Restent : une trame à moitié envoyée au moment de la coupure (gros collage en cours, ou client malveillant) empêche la fermeture en règle, et les autres ne doivent alors pas tous fermer dans les 5 secondes ; un document refusé durablement garde sa place environ 2 min 30, et qui le rouvre y retrouve le texte refusé ; l'ouverture de la connexion échappe à la limite de débit de `core`, celle de Traefik reste seule devant (à revoir avant le SaaS) ; ce que la personne avait déjà sous les yeux ou copié lui reste ; jusqu'à 5 secondes de lecture quand le droit change ailleurs que par ce `core` (commande d'administration, seconde instance).
 
 ## Chemins dangereux de Collabora
 

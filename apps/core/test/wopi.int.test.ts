@@ -1,6 +1,11 @@
 // Hôte WOPI (D-85, D-86) : routes lues et écrites par l'éditeur, montées à la racine de core.
 import { createHash, generateKeyPairSync, type KeyObject, randomBytes, sign } from 'node:crypto';
-import { type ClientRequest, type IncomingMessage, request as httpRequest } from 'node:http';
+import {
+  type ClientRequest,
+  createServer,
+  type IncomingMessage,
+  request as httpRequest,
+} from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { AUTHZ_MIGRATIONS_DIR } from '@newgate/module-authz';
 import {
@@ -37,6 +42,13 @@ let s3: TestS3;
 let storage: S3BlobStorage;
 let modules: CoreModules;
 let app: FastifyInstance;
+/** Éditeur fictif : il accepte toute WebSocket et ne dit rien. */
+const editor = createServer().on('upgrade', (_, socket) => {
+  socket.on('error', () => undefined);
+  socket.write(
+    'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n',
+  );
+});
 /** Transactions ouvertes, tous modules confondus. */
 let transactions = 0;
 /** Objets S3 écrits par l'appli. */
@@ -128,6 +140,7 @@ beforeAll(async () => {
       },
     };
   };
+  await new Promise<void>((resolve) => editor.listen(0, '127.0.0.1', resolve));
   modules = composeModules(['tenancy', 'identity', 'authz', 'drive'], counted, {
     storage: {
       ...storage,
@@ -160,7 +173,7 @@ beforeAll(async () => {
     office: {
       config: {
         publicUrl: 'https://office.newgate.test',
-        internalUrl: 'http://collabora.test:9980',
+        internalUrl: `http://127.0.0.1:${String((editor.address() as AddressInfo).port)}`,
         wopiUrl: WOPI_URL,
         appUrl: 'https://app.newgate.test',
       },
@@ -179,6 +192,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await app.close();
+  editor.close();
   storage.close();
   await Promise.all([mdb.close(), s3.stop()]);
 });
@@ -859,6 +873,59 @@ describe('WOPI operations', () => {
     expect((await wopi(file, operation('LOCK', 'x'.repeat(1025)))).statusCode).toBe(400);
     expect((await wopi(file, GET)).rawPayload.equals(file.bytes)).toBe(true);
     await expectClean(alice.tenant);
+  });
+
+  it('cuts the editor of the one whose access is taken back, without waiting for the next check', async () => {
+    // Relecture périodique hors de portée du test : seule la demande de retrait peut couper.
+    const target = await build({ ...RELAXED, editorRelay: { recheckMs: 600_000 } });
+    try {
+      await target.listen({ host: '127.0.0.1', port: 0 });
+      const file = await open();
+      await mdb.env.superuser.query(
+        `update drive.blobs set read_through = true
+          where blob_id = (select blob_id from drive.nodes where node_id = $1)`,
+        [file.nodeId],
+      );
+      const { user } = (await api(carol, 'GET', '/me')).json as { user: { id: string } };
+      await modules.authz?.writeRelations(parseTenantId(carol.tenant), [
+        {
+          object: { type: 'drive_node', id: file.nodeId },
+          relation: 'editor',
+          subject: { type: 'user', id: user.id },
+        },
+      ]);
+      const token = await tokenFor(carol, file.nodeId);
+      const source = encodeURIComponent(`${WOPI_URL}/wopi/files/${file.nodeId}`);
+      const socket = await new Promise<IncomingMessage['socket']>((resolve, reject) => {
+        httpRequest({
+          ...{ host: '127.0.0.1', port: (target.server.address() as AddressInfo).port },
+          path: `/cool/ws?WOPISrc=${source}&access_token=${token}`,
+          headers: { connection: 'Upgrade', upgrade: 'websocket' },
+        })
+          .on('upgrade', (_, opened) => {
+            resolve(opened);
+          })
+          .on('response', (res) => {
+            reject(new Error(`refusé : ${String(res.statusCode)}`));
+          })
+          .on('error', reject)
+          .end();
+      });
+      let heard = '';
+      const cut = new Promise<void>((resolve) => socket.on('close', resolve));
+      socket.on('data', (chunk: Buffer) => (heard += chunk.toString('latin1')));
+      await api(alice, 'GET', '/me', { target });
+      expect(heard).toBe('');
+      const withdrawal = await api(
+        ...([alice, 'DELETE', `/drive/nodes/${file.nodeId}/shares/user/${user.id}`] as const),
+        { target },
+      );
+      expect(withdrawal.status).toBe(204);
+      await cut;
+      expect(heard).toContain('kind=accessrevoked');
+    } finally {
+      await target.close();
+    }
   });
 
   it('counts the transfers in the gate shared with the drive', async () => {

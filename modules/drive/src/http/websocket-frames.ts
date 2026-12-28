@@ -15,7 +15,12 @@ export class FrameTracker {
 
   /** Aucun message n'est en cours. */
   get between(): boolean {
-    return this.#left === 0 && this.#header.length === 0 && !this.#open;
+    return this.betweenFrames && !this.#open;
+  }
+
+  /** Aucune trame n'est en cours : une trame de contrôle peut passer, même au milieu d'un message. */
+  get betweenFrames(): boolean {
+    return this.#left === 0 && this.#header.length === 0;
   }
 
   feed(bytes: Uint8Array): void {

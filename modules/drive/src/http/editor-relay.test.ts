@@ -1,10 +1,10 @@
 import { createServer, request as httpRequest, type Server } from 'node:http';
-import type { AddressInfo, Socket } from 'node:net';
+import { type AddressInfo, connect, type Socket } from 'node:net';
 import { newId, parseTenantId } from '@newgate/platform';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { OfficeSession } from '../application/office.ts';
-import { type EditorRelay, isEditorSocket, registerEditorRelay } from './editor-relay.ts';
+import { isEditorSocket, registerEditorRelay } from './editor-relay.ts';
 import { closeFrame, textFrame } from './websocket-frames.ts';
 
 const WOPI_URL = 'http://core.test:3000';
@@ -23,7 +23,6 @@ let port = 0;
 let logs = '';
 let withdrawn = new Set<string>();
 let reduced = new Set<string>();
-let relay: EditorRelay;
 /** Octets reçus par l'éditeur, connexion par connexion. */
 let sent: Buffer[] = [];
 let broken = false;
@@ -112,7 +111,7 @@ beforeEach(async () => {
     http: { shouldUpgradeCallback: isEditorSocket },
   });
   app.get('/autre', () => ({ ok: true }));
-  relay = registerEditorRelay(app, {
+  registerEditorRelay(app, {
     office: {
       resolve: (token, nodeId) => {
         const s = tokens.get(token);
@@ -213,26 +212,103 @@ describe('the relay of the editor connection', () => {
     expect(sent[0]).toHaveLength(8);
   });
 
-  it('rereads the rights at once when asked', async () => {
+  it('closes in order for the editor even when a message was left open on purpose', async () => {
     const carol = person();
+    const c = await open(address(carol.token));
+    const fragment = Buffer.from([0x01, 0x81, 0, 0, 0, 0, 0x41]);
+    c.socket.write(fragment);
+    await expect.poll(() => sent[0]).toEqual(fragment);
+    withdrawn.add(carol.userId);
+    await c.ended;
+    await expect
+      .poll(() => sent[0])
+      .toEqual(Buffer.concat([fragment, closeFrame({ masked: true })]));
+  });
+
+  it('goes at the pace of the slower side, and keeps nothing in memory', async () => {
+    const [alice, dave] = [person(), person()];
+    const a = await open(address(alice.token));
+    const flood = Buffer.alloc(24 * 1024 * 1024);
+    // Alice ne lit plus ; l'éditeur ne lit plus ce que tape Dave.
+    a.socket.pause();
+    opened[0]?.write(flood);
+    const d = (await open(address(dave.token))).socket;
+    opened[1]?.pause();
+    d.write(flood);
+    await pause(1_000);
+    expect(opened[0]?.writableLength).toBeGreaterThan(flood.length / 2);
+    expect(d.writableLength).toBeGreaterThan(flood.length / 2);
+    a.socket.destroy();
+    d.destroy();
+  });
+
+  /** Un relais qui ne relit jamais de lui-même, et dont chaque lecture attend une réponse. */
+  async function patient(resolveOf: () => Promise<OfficeSession | null>) {
+    const asked: ((stays: boolean) => void)[] = [];
     const slow = Fastify();
     const quick = registerEditorRelay(slow, {
       office: {
-        resolve: () => Promise.resolve(tokens.get(carol.token) ?? null),
-        mayStay: () => Promise.resolve(!withdrawn.has(carol.userId)),
+        resolve: resolveOf,
+        mayStay: () => new Promise<boolean>((answered) => asked.push(answered)),
       },
-      ...{ editorUrl, wopiUrl: WOPI_URL, limits: { recheckMs: 60_000 } },
+      ...{ editorUrl, wopiUrl: WOPI_URL, limits: { recheckMs: 60_000, closeMs: 200 } },
     });
     await slow.listen({ host: '127.0.0.1', port: 0 });
     port = portOf(slow.server);
-    const c = await open(address(carol.token));
-    withdrawn.add(carol.userId);
-    // Deux demandes ensemble : la seconde n'est pas perdue parce que la première tourne.
+    return { slow, quick, asked };
+  }
+
+  it('rereads the rights at once when asked, and again when asked meanwhile', async () => {
+    const { token } = person(false);
+    const { slow, quick, asked } = await patient(() => Promise.resolve(tokens.get(token) ?? null));
+    const c = await open(address(token));
+    // À l'ouverture : un retrait a pu passer entre la lecture du jeton et l'entrée dans la liste.
+    await expect.poll(() => asked.length).toBe(1);
+    // Demandée pendant une lecture partie avant le retrait : elle ne doit pas être perdue.
     quick.recheck();
-    quick.recheck();
+    asked[0]?.(true);
+    await expect.poll(() => asked.length).toBe(2);
+    asked[1]?.(false);
     await c.ended;
+    expect(c.bytes()).toEqual(Buffer.concat([HELLO, notice('accessrevoked')]));
     await slow.close();
-    relay.recheck();
+  });
+
+  it('lets nobody in once core is stopping', async () => {
+    const { token } = person();
+    let answered: (session: OfficeSession | null) => void = () => undefined;
+    let asked = false;
+    const { slow } = await patient(() => {
+      asked = true;
+      return new Promise((resolve) => (answered = resolve));
+    });
+    const late = open(address(token));
+    await expect.poll(() => asked).toBe(true);
+    const stopped = slow.close();
+    await pause(20);
+    answered(tokens.get(token) ?? null);
+    expect((await late).status).toBe(503);
+    await stopped;
+    expect(received).toEqual([]);
+  });
+
+  it('frees a refused connection that the other side never closes', async () => {
+    const socket = connect({ host: '127.0.0.1', port, allowHalfOpen: true });
+    socket.on('error', () => undefined);
+    socket.write(
+      'GET /cool/ws?x=1 HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n',
+    );
+    let bytes = '';
+    socket.on('data', (chunk: Buffer) => (bytes += chunk.toString()));
+    await expect.poll(() => bytes).toContain('403');
+    const held = () =>
+      new Promise<number>((resolve) => {
+        app.server.getConnections((_, count) => {
+          resolve(count);
+        });
+      });
+    await expect.poll(held).toBe(0);
+    socket.destroy();
   });
 
   it('cuts who lost the right while the editor was answering', async () => {
