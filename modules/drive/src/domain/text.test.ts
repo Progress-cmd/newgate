@@ -14,6 +14,11 @@ describe('looksLikeText (D-127)', () => {
     ['UTF-16 gros-boutiste', utf16('Été').swap16()],
     ['UTF-8 avec sa marque', Buffer.from('\ufeffÉté')],
     ['un journal en couleurs et un saut de page', Buffer.from('\u001b[31mrouge\u001b[0m\f')],
+    [
+      'UTF-8 où un octet est faux',
+      Buffer.concat([Buffer.from('ÉTÉ Á LA MER'), Buffer.from([0xe9])]),
+    ],
+    ['un fichier DOS et sa marque de fin', Buffer.from('fin\r\n\u001a')],
   ])('admet %s', (_name, bytes) => {
     expect(looksLikeText(bytes)).toBe(true);
   });
@@ -22,6 +27,7 @@ describe('looksLikeText (D-127)', () => {
     ['un octet nul', Buffer.from('abc\0def')],
     ['un caractère de commande', Buffer.from('abc\u0007def')],
     ['un code que Windows n’emploie pas', Buffer.from('abc\x81\xe9', 'latin1')],
+    ['la marque de fin de DOS au milieu', Buffer.from('a\u001ab')],
     ['des octets au hasard', randomBytes(4096)],
     ['une archive', Buffer.from('PK\u0003\u0004\u0014\0\0\0')],
     ['UTF-16 d’une longueur impaire', utf16('abc').subarray(0, 7)],

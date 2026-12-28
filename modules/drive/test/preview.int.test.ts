@@ -388,6 +388,11 @@ describe('daily usage counters', () => {
     await analysed(t, await blobIdOf(f, t, doc.nodeId), bytes);
     await drive.issuePreview(t, actor, doc.nodeId);
     expect(await stats(t)).toEqual([{ today: true, downloads: 1, image: 1, pdf: 1, text: 0 }]);
+    const words = Buffer.from('# Une note\n');
+    const note = await uploadFile(drive, t, actor, root, 'note.md', words);
+    await analysed(t, await blobIdOf(f, t, note.nodeId), words);
+    await drive.issuePreview(t, actor, note.nodeId);
+    expect(await stats(t)).toEqual([{ today: true, downloads: 1, image: 1, pdf: 1, text: 1 }]);
   });
 
   it('counts nothing for a refused ticket', async () => {

@@ -5,7 +5,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import Markdown, { type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { giveUp } from './markdown-limits.ts';
+import { canBeParsed, giveUp } from './markdown-limits.ts';
 import type { TextKey } from './texts.ts';
 
 const OPENABLE = /^(https?|mailto):/i;
@@ -35,17 +35,27 @@ const slugOf = (title: string): string =>
     .replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, '')
     .replaceAll(' ', '-');
 
-/** Greffon : un repère par titre, numéroté s'il se répète. */
+/** Greffon : un repère par titre, numéroté s'il est déjà pris. Celui des notes a le sien, que leurs appels citent. */
 function titleAnchors() {
   return (tree: TreeNode) => {
-    const seen = new Map<string, number>();
+    const times = new Map<string, number>();
+    const taken = new Set<string>();
     const visit = (node: TreeNode) => {
-      if (node.tagName !== undefined && TITLE.test(node.tagName)) {
+      if (
+        node.tagName !== undefined &&
+        TITLE.test(node.tagName) &&
+        node.properties?.id === undefined
+      ) {
         const slug = slugOf(textOf(node));
-        const times = seen.get(slug) ?? 0;
-        seen.set(slug, times + 1);
-        const id = `${ANCHOR}${slug}${times === 0 ? '' : `-${String(times)}`}`;
-        node.properties = { ...node.properties, id, tabIndex: -1 };
+        let count = times.get(slug) ?? 0;
+        let name = count === 0 ? slug : `${slug}-${String(count)}`;
+        while (taken.has(name)) {
+          count += 1;
+          name = `${slug}-${String(count)}`;
+        }
+        times.set(slug, count + 1);
+        taken.add(name);
+        node.properties = { ...node.properties, id: ANCHOR + name, tabIndex: -1 };
       }
       node.children?.forEach(visit);
     };
@@ -129,6 +139,7 @@ export function showMarkdown(
   text: (key: TextKey) => string,
   maxMs = 2000,
 ): boolean {
+  if (!canBeParsed(source)) return false;
   let failed = false;
   const root = createRoot(target, {
     onUncaughtError: () => {

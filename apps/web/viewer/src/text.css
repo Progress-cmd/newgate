@@ -24,6 +24,12 @@ code {
   white-space: pre-wrap;
 }
 
+/* Morceau d'une ligne démesurée : disposé seul, sans ajouter de retour à la ligne à ce qu'on copie. */
+#plain .piece {
+  display: inline-block;
+  max-width: 100%;
+}
+
 /* Une ligne de lecture confortable, centrée sur un grand écran. */
 #formatted {
   max-width: 50rem;

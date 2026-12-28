@@ -20,4 +20,13 @@ describe('decodeText', () => {
   ])('reads %s', (_name, bytes, text) => {
     expect(decodeText(bytes)).toBe(text);
   });
+
+  it('keeps the accents of a UTF-8 text where a few bytes are wrong', () => {
+    const bytes = Uint8Array.from([...new TextEncoder().encode('été à œuvre '), 0xe9]);
+    expect(decodeText(bytes)).toBe('été à œuvre \ufffd');
+  });
+
+  it('leaves out the mark that old DOS files end with', () => {
+    expect(decodeText(latin1('fin\r\n\x1a'))).toBe('fin\r\n');
+  });
 });

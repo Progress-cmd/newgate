@@ -7,6 +7,39 @@ import { byId, openPage } from './page.ts';
 /** Au-delà, la mise en forme bloquerait la page trop longtemps : le texte brut seul. */
 export const MAX_FORMATTED_BYTES = 500_000;
 
+/** Au-delà, une ligne est écrite par morceaux : d'un seul tenant, le navigateur met des secondes à la disposer. */
+const MAX_LINE = 10_000;
+
+/** Le texte tel quel ; ses lignes démesurées (JSON compact, base64) en morceaux posés l'un sous l'autre. */
+function write(target: HTMLElement, source: string): void {
+  if (!source.split('\n').some((line) => line.length > MAX_LINE)) {
+    target.textContent = source;
+    return;
+  }
+  const parts: (string | HTMLElement)[] = [];
+  let plain = '';
+  for (const line of source.split(/(?<=\n)/)) {
+    if (line.length <= MAX_LINE) {
+      plain += line;
+      continue;
+    }
+    parts.push(plain);
+    plain = line.endsWith('\n') ? '\n' : '';
+    const text = line.slice(0, line.length - plain.length);
+    for (let at = 0; at < text.length;) {
+      const piece = target.ownerDocument.createElement('span');
+      piece.className = 'piece';
+      let end = Math.min(at + MAX_LINE, text.length);
+      // Pas entre les deux moitiés d'un caractère.
+      if (/[\ud800-\udbff]/.test(text.charAt(end - 1)) && end < text.length) end += 1;
+      piece.textContent = text.slice(at, end);
+      parts.push(piece);
+      at = end;
+    }
+  }
+  target.replaceChildren(...parts, plain);
+}
+
 export function startTextViewer(win: Window & typeof globalThis): () => void {
   const page = openPage(win, { title: 'titleText' });
   if (page === null) return () => undefined;
@@ -61,7 +94,7 @@ export function startTextViewer(win: Window & typeof globalThis): () => void {
     const wanted = page?.markdown === true && !empty;
     const done = wanted && (await format(source, bytes.length));
     if (signal.aborted) return;
-    plain.textContent = empty ? (page?.text('emptyFile') ?? '') : source;
+    write(plain, empty ? (page?.text('emptyFile') ?? '') : source);
     raw.hidden = !done;
     rawOnly.hidden = done || !wanted;
     showRaw(!done);

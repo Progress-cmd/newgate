@@ -109,8 +109,48 @@ describe('Markdown (D-127)', () => {
     expect(all('h1, h2').map((e) => e.textContent)).toEqual(['Titre']);
   });
 
-  it('gives up, without raising, on what it cannot format', () => {
-    expect(showMarkdown(target, '>'.repeat(100_000) + ' a', (key) => TEXTS.fr[key])).toBe(false);
-    expect(target.childNodes).toHaveLength(0);
+  it('gives each title an anchor of its own, and leaves those of the notes alone', () => {
+    show('# a\n# a\n# a-1\n# a\n\nnote[^1]\n\n[^1]: bas\n');
+    const ids = all('[id]').map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(all('h1').map((e) => e.id)).toEqual(['doc-a', 'doc-a-1', 'doc-a-1-1', 'doc-a-2']);
+    const described = all('sup a')[0]?.getAttribute('aria-describedby') ?? '';
+    expect(document.getElementById(described)?.textContent).toBe('Notes');
+  });
+
+  // Peu d'octets, et des millions d'éléments ou de pas : chacun figeait la page de 3 à plus de 40 secondes.
+  it.each<[string, string]>([
+    ['des citations emboîtées', '>'.repeat(100_000) + ' a'],
+    [
+      'un tableau que ses lignes complètent',
+      '|a'.repeat(1000) + '\n' + '|-'.repeat(1000) + '\n' + 'a\n'.repeat(1000),
+    ],
+    ['une longue suite d’étoiles', '*'.repeat(20_000) + 'a' + '*'.repeat(20_000)],
+    ['des suites plus courtes, par centaines', ('*'.repeat(990) + 'a').repeat(100)],
+    ['des milliers de suites de 199 étoiles', ('*'.repeat(199) + 'a').repeat(2400)],
+    [
+      'une longue adresse citée partout',
+      `[a]: http://x/${'b'.repeat(20_000)}\n\n` + '[a] [a] [a]\n\n'.repeat(3000),
+    ],
+    ['des milliers de blocs de code', '```\n```\n'.repeat(10_000)],
+  ])(
+    'gives up, without raising, on what it cannot format: %s',
+    { timeout: 10_000 },
+    (_name, source) => {
+      const start = performance.now();
+      expect(showMarkdown(target, source, (key) => TEXTS.fr[key])).toBe(false);
+      expect(performance.now() - start).toBeLessThan(8000);
+      expect(target.childNodes).toHaveLength(0);
+    },
+  );
+
+  it('formats a long ordinary document', () => {
+    const table = '| a | b | c | d |\n|---|---|---|---|\n' + '| 1 | 2 | 3 | 4 |\n'.repeat(500);
+    const code = '```\nligne\n```\n\n'.repeat(200);
+    const links = '[a] '.repeat(200) + '\n\n[a]: https://example.org/une/adresse/ordinaire\n\n';
+    show(`${table}\n${code}${links}${'*'.repeat(120)}\n`);
+    expect(all('td')).toHaveLength(2000);
+    expect(all('pre')).toHaveLength(200);
+    expect(all('a')).toHaveLength(200);
   });
 });

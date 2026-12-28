@@ -12,6 +12,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 **Appris**
 - Un analyseur Markdown a beaucoup de cas lents, et aucune règle sur le contenu ne les attrape tous. Une construction qui ne reconnaît jamais rien, mais que l'analyseur essaie à chaque signe, suffit à l'interrompre.
+- La relecture indépendante l'a démenti en partie : l'analyse n'est pas le seul coût. Un tableau de 6 Ko demandait un million de cases, après le dernier contrôle de temps. Il faut aussi compter ce qu'on va écrire. Le navigateur, lui, peine sur une ligne de 2 Mo, pas sur 200 morceaux.
 - Un onglet resté ouvert pendant la mise à jour ne connaît pas le nouveau genre d'aperçu : la liste se recharge en erreur jusqu'à ce qu'on actualise la page.
 
 **Reste**

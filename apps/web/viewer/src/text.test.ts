@@ -85,6 +85,33 @@ describe('text page (D-127)', () => {
     expect(byId('raw-only').hidden).toBe(false);
   });
 
+  it('cuts an endless line into pieces the browser can lay out, without changing the text', async () => {
+    const source = `début\n${'{"a":"🎉"},'.repeat(20_000)}\nfin`;
+    await open(source);
+    expect(plain().textContent).toBe(source);
+    const pieces = [...plain().children].map((e) => e.textContent);
+    expect(pieces.length).toBeGreaterThan(10);
+    expect(Math.max(...pieces.map((piece) => piece.length))).toBeLessThanOrEqual(10_001);
+    // Aucun caractère coupé en deux.
+    expect(
+      pieces.every((piece) => !piece.includes('\ufffd') && encodeURIComponent(piece) !== ''),
+    ).toBe(true);
+  });
+
+  it('leaves the arrows to a code or a table that scrolls sideways', async () => {
+    const sent = await open('```\nun code\n```\n\ntexte', MARKDOWN);
+    const code = formatted().querySelector('pre') as HTMLElement;
+    code.focus();
+    const arrow = () =>
+      code.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    Object.defineProperty(code, 'scrollWidth', { value: 900, configurable: true });
+    arrow();
+    expect(sent().map((m) => m.type)).not.toContain('next');
+    Object.defineProperty(code, 'scrollWidth', { value: 0, configurable: true });
+    arrow();
+    expect(sent().map((m) => m.type)).toContain('next');
+  });
+
   it('says that a file is empty', async () => {
     await open('', MARKDOWN);
     expect(plain().textContent).toBe('Ce fichier est vide.');

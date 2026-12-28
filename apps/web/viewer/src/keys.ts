@@ -39,6 +39,10 @@ export function bindKeys(
       if (key !== 'ArrowLeft' && key !== 'ArrowRight') return;
       if (target instanceof Element && target.closest('input, button, [role="group"]') !== null)
         return;
+      // Un code ou un tableau qui défile seul garde ses flèches, comme la zone entière.
+      const box = target instanceof Element ? target.closest('[tabindex="0"]') : null;
+      if (box !== null && opts.region.contains(box) && box.scrollWidth > box.clientWidth + 1)
+        return;
       if (opts.region.scrollWidth > opts.region.clientWidth + 1) return;
       const back = (key === 'ArrowLeft') !== (win.document.documentElement.dir === 'rtl');
       opts.send(back ? 'prev' : 'next');
