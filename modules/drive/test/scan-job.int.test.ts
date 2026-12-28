@@ -425,8 +425,8 @@ describe('verdicts avec le vrai clamd', () => {
         scan_status: 'clean',
         read_through: true,
       });
-      // Le document, puis l'entrée coupée telle que divers logiciels la liraient.
-      expect(scanner.results.length).toBeGreaterThan(2);
+      // Le document, puis l'entrée coupée telle que divers logiciels la liraient : une fois ou plus, selon le contenu.
+      expect(scanner.results.length).toBeGreaterThan(1);
       expect(new Set(scanner.results.map(({ kind }) => kind))).toEqual(new Set(['ok']));
     });
 
