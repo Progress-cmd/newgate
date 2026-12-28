@@ -83,14 +83,19 @@ const askPreview = (env: ViewerEnv, token: string, nodeId: string): Promise<Edge
     headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
   });
 
-async function ticketFor(env: ViewerEnv, nodeId: string, seen: string[]): Promise<string> {
+async function ticketFor(
+  env: ViewerEnv,
+  nodeId: string,
+  seen: string[],
+  wanted: 'pdf' | 'text' = 'pdf',
+): Promise<string> {
   const res = await askPreview(env, await env.token('alice'), nodeId);
   expect(env, 'ticket d’aperçu refusé', res.status === 200, String(res.status));
   const { kind, url } = JSON.parse(res.body.toString()) as { kind: string; url: string };
   expect(
     env,
     'adresse d’aperçu inattendue',
-    kind === 'pdf' && url.startsWith(`https://${content}/v/pdf.html#t=`),
+    kind === wanted && url.startsWith(`https://${content}/v/${wanted}.html#t=`),
   );
   const ticket = ticketOfUrl(url);
   seen.push(ticket);
@@ -234,7 +239,7 @@ async function checkRefusals(env: ViewerEnv, nodeId: string, ticket: string): Pr
   const token = await env.token('alice');
   for (const [name, status, problem] of [
     [SCAN_SAMPLES.find((s) => s.kind === 'eicar')?.name ?? '', 409, '/problems/file-infected'],
-    [VIEWER_SAMPLES.svg.name, 422, '/problems/preview-unavailable'],
+    [VIEWER_SAMPLES.binary.name, 422, '/problems/preview-unavailable'],
   ] as const) {
     const res = await askPreview(env, token, await env.nodeId(token, name));
     expect(
@@ -245,8 +250,26 @@ async function checkRefusals(env: ViewerEnv, nodeId: string, ticket: string): Pr
     );
   }
   env.summary.push(
-    '- aperçu refusé (404) : ticket absent, falsifié, ligne d’un autre tenant répondant à l’empreinte du ticket présenté (non décomptée ; témoin 200 au préfixe de son tenant), navigation directe, fichier devenu infecté après l’émission ; aucun ticket pour l’EICAR (409) ni pour un SVG (422)',
+    '- aperçu refusé (404) : ticket absent, falsifié, ligne d’un autre tenant répondant à l’empreinte du ticket présenté (non décomptée ; témoin 200 au préfixe de son tenant), navigation directe, fichier devenu infecté après l’émission ; aucun ticket pour l’EICAR (409) ni pour un fichier sans aperçu (422)',
   );
+}
+
+/** Un SVG n'est jamais dessiné : ses octets partent comme du texte, pour la page de texte (D-127). */
+async function checkSource(env: ViewerEnv, seen: string[]): Promise<void> {
+  const { name, bytes } = VIEWER_SAMPLES.svg;
+  const nodeId = await env.nodeId(await env.token('alice'), name);
+  const res = await readBytes(env, await ticketFor(env, nodeId, seen, 'text'));
+  expect(
+    env,
+    'SVG servi en texte',
+    res.status === 200 &&
+      header(res, 'content-type').startsWith('text/plain') &&
+      header(res, 'x-content-type-options') === 'nosniff' &&
+      header(res, 'content-security-policy') === "sandbox; default-src 'none'" &&
+      sha256(res.body) === sha256(bytes),
+    `${String(res.status)} ${header(res, 'content-type')}`,
+  );
+  env.summary.push('- aperçu : un SVG est servi en texte, octets identiques (SHA-256)');
 }
 
 async function checkRoutes(env: ViewerEnv, ticket: string): Promise<void> {
@@ -647,6 +670,7 @@ export async function checkViewer(env: ViewerEnv): Promise<void> {
   const ticket = await ticketFor(env, nodeId, seen);
   await checkBytes(env, ticket);
   await checkRefusals(env, nodeId, ticket);
+  await checkSource(env, seen);
   await checkRoutes(env, ticket);
   await checkHeaders(env);
   await checkMailContent(env, seen);

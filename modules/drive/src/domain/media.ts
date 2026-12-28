@@ -185,5 +185,7 @@ export function sniffMedia(head: Uint8Array, more = false): MediaInfo | null {
   for (let at = 0; at <= last; at++) {
     if (startsWith(head, at, pdf)) return { type: 'application/pdf', pixels: null };
   }
+  // Signature d'un PNG coupé : elle finit par la marque des vieux fichiers DOS.
+  if (startsWith(head, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a])) return null;
   return looksLikeText(head, more) ? { type: 'text/plain', pixels: null } : null;
 }

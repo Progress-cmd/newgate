@@ -6,6 +6,8 @@ import { svgImage, twelvePagesPdf } from '../../compat/viewer/build.ts';
 export const VIEWER_SAMPLES = {
   pdf: { name: 'analyse-apercu.pdf', bytes: twelvePagesPdf() },
   svg: { name: 'analyse-apercu.svg', bytes: svgImage() },
+  /** Ni image, ni PDF, ni texte : un octet nul. */
+  binary: { name: 'analyse-sans-apercu.bin', bytes: Buffer.from([1, 0, 2, 0xff]) },
 } as const;
 
 export interface PathProbe {

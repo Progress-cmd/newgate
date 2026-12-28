@@ -810,9 +810,9 @@ async function uploadScanSamples(ctx: Context): Promise<void> {
   }
 }
 
-/** Un PDF sain et un SVG d'alice : après la restauration, seul le premier s'aperçoit. */
+/** Trois fichiers d'alice : après la restauration, le PDF s'aperçoit, le SVG se lit en texte, le dernier non. */
 async function uploadViewerSamples(ctx: Context): Promise<void> {
-  step('visionneuse : un PDF et un SVG');
+  step('visionneuse : un PDF, un SVG et un fichier sans aperçu');
   const token = await getToken('alice', ctx.userPassword);
   const parentId = await rootId(token);
   for (const sample of Object.values(VIEWER_SAMPLES)) {
