@@ -12,10 +12,13 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 **Appris**
 - Stalwart cherche une personne par mot entier et distingue les accents : « chloe » ne trouve pas « Chloé ». Même chose pour le texte.
+- `pnpm security` lancé dans une copie de travail (`git worktree`) réussit sans rien lire : 0 commit pour les secrets. Le lancer sur un clone complet ; le script devrait échouer.
+- La relecture indépendante a retiré six protections sans qu'un test échoue, dont le dossier d'où part un message archivé depuis une recherche. Chacune a maintenant le sien, vérifié en la retirant.
 - `pnpm dev:mail:addresses` arrête Stalwart et ne le relance pas si le plan échoue. `pnpm dev:infra` le remet en route.
 
 **Reste**
 - Une mise en service pour les deux PR des filtres.
+- `tools/security/scan.sh` : échouer dans une copie de travail au lieu de réussir à vide.
 - Pile de dev : l'adresse d'Alice y est tenue par un ancien compte Stalwart ; les parcours de Mail n'y passent plus. La CI part d'une pile neuve.
 
 ## 2026-12-28 — Session 46 : filtres de recherche dans Fichiers
