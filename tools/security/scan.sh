@@ -5,8 +5,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "${here}/../.." && pwd)"
 
 echo "→ Secrets (historique git des fichiers suivis)"
-docker run --rm --network none -v "${repo}:/repo:ro" \
-  ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --no-banner --redact
+bash "${here}/scan-history.sh" "${repo}"
 
 echo "→ Vulnérabilités des dépendances"
 bash "${here}/scan-deps.sh"
