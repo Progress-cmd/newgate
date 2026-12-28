@@ -37,6 +37,7 @@ export const SCAN_COLUMN_GRANTS: Readonly<
         'media_type',
         'media_pixels',
         'locked',
+        'macros',
         'read_through',
         'released_at',
         'released_by',

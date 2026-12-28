@@ -16,6 +16,7 @@ const node = (patch: Partial<DriveNode> = {}): DriveNode => ({
   type: 'image',
   favorite: false,
   locked: false,
+  macros: false,
   access: 'owner',
   owner: null,
   shared: false,

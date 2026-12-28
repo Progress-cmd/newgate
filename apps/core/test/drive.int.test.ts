@@ -405,6 +405,17 @@ describe('drive routes: analysis status (D-90)', () => {
     });
   });
 
+  it('says that a document carries macros, and still lets it be downloaded (D-125)', async () => {
+    const file = await withVerdict('clean');
+    const macros = async () => (await ok(alice, 'GET', `/drive/nodes/${file.nodeId}`)).macros;
+    expect(await macros()).toBe(false);
+    await mdb.env.superuser.query(`update drive.blobs set macros = true where blob_id = $1`, [
+      file.blobId,
+    ]);
+    expect(await macros()).toBe(true);
+    await ok(alice, 'POST', `/drive/nodes/${file.nodeId}/download`);
+  });
+
   it('answers 409 file-infected and file-unscannable (with its reason) when issuing a ticket', async () => {
     const infected = await withVerdict(INFECTED);
     expect(problem(await call(alice, 'POST', `/drive/nodes/${infected.nodeId}/download`))).toEqual([

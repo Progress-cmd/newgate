@@ -102,6 +102,8 @@ async function verdictBlob(
       readThrough,
     ],
   );
+  // Déjà vu par l'analyse d'aujourd'hui, qui dit s'il porte des macros (D-125).
+  if (status === 'clean') await q(`update drive.blobs set macros = false where blob_id = $1`, [id]);
   return id;
 }
 
@@ -169,6 +171,19 @@ describe('admin drive scan-backfill', () => {
     // Même reprise de zéro, elle ne redemande pas ce qui est déjà en file.
     const db = mdb.open('drive');
     expect(await createDriveScanAdmin({ db }).secondRead(parseTenantId(t))).toBe(0);
+    expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
+    expect(await rescanEvents(t)).toHaveLength(1);
+  });
+
+  it('fait relire les contenus sains dont on ne sait pas s’ils portent des macros, même après un retour arrière (D-125)', async () => {
+    const t = await tenant();
+    expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
+    const old = await verdictBlob(t, 'clean');
+    await q(`update drive.blobs set macros = null where blob_id = $1`, [old]);
+    await verdictBlob(t, 'clean');
+    await verdictBlob(t, 'infected');
+    expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
+    expect(await rescanEvents(t)).toEqual([{ blobId: old, seq: 2 }]);
     expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
     expect(await rescanEvents(t)).toHaveLength(1);
   });

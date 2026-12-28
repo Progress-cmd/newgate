@@ -137,7 +137,11 @@ export function EditorPage({ fileId }: { fileId: string }) {
     <EditorLayout file={file}>
       <Notice text={reason()}>
         {!notEditable && <Button onClick={retry}>{t('drive.office.retry')}</Button>}
-        <DownloadButton fileId={fileId} label={t('drive.download')} />
+        <DownloadButton
+          fileId={fileId}
+          macros={file?.macros === true}
+          label={t('drive.download')}
+        />
       </Notice>
     </EditorLayout>
   );
@@ -439,14 +443,24 @@ function Notice({
 }
 
 /** Le dernier contenu enregistré dans NewGate, sans passer par l'éditeur. */
-function DownloadButton({ fileId, label }: { fileId: string; label: string }) {
+function DownloadButton({
+  fileId,
+  label,
+  macros,
+}: {
+  fileId: string;
+  label: string;
+  macros: boolean;
+}) {
   const { t } = useTranslation();
   const { api } = useServices();
   const [error, setError] = useState<unknown>(null);
+  const [done, setDone] = useState(false);
   const download = async () => {
     setError(null);
     try {
       startDownload((await api.issueDriveDownload(fileId)).url);
+      setDone(true);
     } catch (caught) {
       setError(caught);
     }
@@ -457,6 +471,11 @@ function DownloadButton({ fileId, label }: { fileId: string; label: string }) {
         {label}
       </Button>
       {error !== null && <p className="self-center text-sm">{problemMessage(t, error)}</p>}
+      {macros && (
+        <p role="status" className="self-center text-sm">
+          {done && `${t('drive.scan.macros')}. ${t('drive.scan.macrosAdvice')}`}
+        </p>
+      )}
     </>
   );
 }
@@ -738,7 +757,11 @@ function Editor({
       return (
         <Notice key="silent" text={t(`drive.office.${state.phase}`)} onFocusLost={focusEditor}>
           <Button onClick={reopen}>{t('drive.office.retry')}</Button>
-          <DownloadButton fileId={fileId} label={t('drive.office.downloadSaved')} />
+          <DownloadButton
+            fileId={fileId}
+            macros={file?.macros === true}
+            label={t('drive.office.downloadSaved')}
+          />
         </Notice>
       );
     }

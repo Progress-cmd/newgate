@@ -69,7 +69,7 @@ Tout se fait dans un shell root (`sudo -i`), `umask 077`, depuis `<stack>`. `<tm
 1. **Arrêter la stack.**
 
    ```sh
-   systemctl stop newgate-account-sync.timer             # même serveur
+   systemctl stop newgate-account-sync.timer newgate-scan-shared.timer             # même serveur
    systemctl stop newgate-wal.timer newgate-base.timer   # instance avec mail, même serveur
    docker compose --profile admin down --remove-orphans
    ```

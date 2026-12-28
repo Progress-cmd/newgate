@@ -62,6 +62,8 @@ export interface PreviewFacts {
   sizeBytes: number;
   /** Protégé par un mot de passe posé dans le fichier (D-115). */
   locked: boolean;
+  /** Porte des macros (D-125). */
+  macros: boolean;
 }
 
 type FactsRow = ScanSummary & {
@@ -71,20 +73,29 @@ type FactsRow = ScanSummary & {
   pixels: string | null;
   sizeBytes: string;
   locked: boolean;
+  macros: boolean;
 };
 
 /** Colonnes d'un contenu `b` lues pour l'aperçu. */
 const FACTS = sql`b.scan_status as status, b.scan_reason as reason, b.scan_signature as signature,
   b.released_at is not null as released, b.origin, b.read_through as "readThrough", b.media_type as "mediaType",
   b.media_pixels::text as pixels, b.size_bytes::text as "sizeBytes",
-  coalesce(b.locked, false) as locked`;
+  coalesce(b.locked, false) as locked, coalesce(b.macros, false) as macros`;
 
-const factsOf = ({ mediaType, pixels, sizeBytes, locked, ...scan }: FactsRow): PreviewFacts => ({
+const factsOf = ({
+  mediaType,
+  pixels,
+  sizeBytes,
+  locked,
+  macros,
+  ...scan
+}: FactsRow): PreviewFacts => ({
   scan,
   mediaType,
   pixels: pixels === null ? null : Number(pixels),
   sizeBytes: Number(sizeBytes),
   locked,
+  macros,
 });
 
 export async function previewFactsOf(tx: TenantDb, blobId: string): Promise<PreviewFacts | null> {

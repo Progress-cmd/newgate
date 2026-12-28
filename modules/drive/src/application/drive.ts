@@ -88,6 +88,8 @@ export interface DriveNode {
   preview: PreviewKind | null;
   /** Protégé par un mot de passe posé dans le fichier (D-115) ; faux tant que l'analyse n'est pas finie. */
   locked: boolean;
+  /** Porte des macros (D-125) ; faux tant que l'analyse n'est pas finie. */
+  macros: boolean;
   /** Type d'un fichier d'après son nom (D-102) ; nul pour un dossier. */
   type: FileType | null;
   /** Dans les favoris de l'acteur (D-102). */
@@ -569,6 +571,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         scan,
         preview: kind === 'image' || kind === 'pdf' ? kind : null,
         locked: content?.facts.locked ?? false,
+        macros: content?.facts.macros ?? false,
         type: r.kind === 'file' ? fileTypeOf(r.name) : null,
         favorite: favorites.has(r.nodeId),
         ownerId: r.ownerId,

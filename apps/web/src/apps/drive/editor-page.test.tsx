@@ -36,6 +36,7 @@ const file = (overrides: Partial<DriveNode> = {}) => ({
   type: null,
   favorite: false,
   locked: false,
+  macros: false,
   access: 'owner' as const,
   owner: null,
   shared: false,
@@ -459,6 +460,18 @@ describe('editor page', () => {
     expect(alert.textContent).toMatch(text);
     await user.click(within(alert).getByRole('button', { name: fr.drive.download }));
     expect(api.issueDriveDownload).toHaveBeenCalledWith(FILE);
+  });
+
+  it('says at download that the document carries macros (D-125)', async () => {
+    openPage({
+      getDriveNode: vi.fn(() => Promise.resolve(file({ name: 'rapport.docm', macros: true }))),
+      openDriveEditor: vi.fn(() => Promise.reject(new ApiError(422, '/problems/not-editable'))),
+    });
+    const user = userEvent.setup();
+    const alert = await screen.findByRole('alert');
+    expect(screen.queryByText(fr.drive.scan.macrosAdvice)).toBeNull();
+    await user.click(within(alert).getByRole('button', { name: fr.drive.download }));
+    expect(await screen.findByText(new RegExp(fr.drive.scan.macrosAdvice))).toBeTruthy();
   });
 
   it('explains another refusal and lets retry', async () => {

@@ -878,6 +878,13 @@ describe('deploy.sh and account.sh (D-119)', () => {
     expect(calls.indexOf('account install')).toBeGreaterThan(calls.indexOf(SCAN_BACKFILL));
   });
 
+  it('installs the nightly scan of what is shared once the new images run (D-125)', () => {
+    const { calls } = deploy();
+    expect(calls.filter((c) => c === 'scan-host install-shared')).toHaveLength(1);
+    expect(calls.indexOf('scan-host install-shared')).toBeGreaterThan(calls.indexOf(SCAN_BACKFILL));
+    expect(deploy({ NEWGATE_FIREWALL_SKIP: '1' }).calls).not.toContain('scan-host install-shared');
+  });
+
   it('installs the daily measure of the mailboxes, with mail only', () => {
     const { calls, status, stderr } = deploy({}, { mail: true });
     expect(status, stderr).toBe(0);

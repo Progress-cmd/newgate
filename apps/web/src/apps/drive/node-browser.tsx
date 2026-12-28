@@ -243,6 +243,7 @@ export function NodeBrowser({
     attempt(async () => {
       const { url } = await api.issueDriveDownload(node.nodeId);
       startDownload(url);
+      if (node.macros) page.notify(t('drive.scan.macrosNotice', { name: node.name }));
     });
 
   const archive = (targets: readonly DriveNode[]) =>

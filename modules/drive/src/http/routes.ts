@@ -60,6 +60,8 @@ const node = z.object({
   /** Ce que la visionneuse sait montrer de ce contenu (D-94). */
   preview: z.enum(['image', 'pdf']).nullable(),
   locked: z.boolean(),
+  /** Porte des macros, reconnues à l'analyse (D-125) : un signalement. */
+  macros: z.boolean(),
   /** Type d'un fichier d'après son nom ; nul pour un dossier (D-102). */
   type: z.enum(FILE_TYPES).nullable(),
   /** Dans les favoris de l'utilisateur (D-102). */

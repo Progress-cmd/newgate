@@ -4,6 +4,25 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-28 — Session 39 : fichiers à risque
+
+**Fait**
+- PR C bis du partage (D-122, D-125) : mention « Contient des macros » dans la liste, les détails et au téléchargement ; « Nom trompeur possible » ; nouvelle analyse chaque nuit de ce qui est partagé (`admin drive rescan-shared`, `newgate-scan-shared.timer`, posée par `deploy.sh`).
+- Le repérage des macros est essayé sur de vrais fichiers, en plus des fichiers fabriqués des tests.
+
+**Appris**
+- La seconde lecture ouvre déjà chaque entrée d'un ZIP : les macros s'y repèrent au passage, sans relire le fichier.
+- L'alerte de santé part dès qu'une analyse attend 10 minutes : tout ce qui remet des contenus en file doit avancer par petits lots et attendre leurs verdicts.
+
+- La relecture indépendante n'a trouvé aucune fuite, mais onze défauts, corrigés. À retenir : un rappel par octet sur une entrée de ZIP géante coûte trente fois la lecture ; un contenu illisible ne doit pas arrêter un travail de nuit ; un avertissement sur les noms s'essaie sur de vraies langues (persan, russe, arabe).
+- **Défaut de la seconde lecture (D-122), déjà en service** : un ancien `.ppt` enregistré par un PowerPoint récent contient de petites archives, que le format coupe en morceaux ; elles sont prises pour des archives cassées, et le fichier devient « trop complexe à analyser ». Sur 180 vrais fichiers d'Apache POI : 10 `.ppt` sur 60, 1 `.doc` sur 60 (document rangé dans un autre), aucun `.xls`.
+
+**Reste**
+- Corriger ce refus à tort des vieux `.ppt` dans une PR à part : il faut mesurer ce que `clamd` lit d'une archive coupée en morceaux avant d'admettre quoi que ce soit.
+- L'écran de partage est en service depuis ce jour ; reste cette PR. Au premier déploiement, tous les contenus sains sont relus une fois : la santé peut alerter le temps que la file se vide.
+- PR D (à plusieurs dans le même document).
+- `otpPolicyLookAheadWindow` dans `realm-prod.json`, toujours à vérifier.
+
 ## 2026-12-25 — Session 38 : partage entre membres, l'écran
 
 **Fait**

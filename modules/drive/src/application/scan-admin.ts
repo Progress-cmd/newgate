@@ -41,6 +41,10 @@ export interface DriveScanAdmin {
     tenantId: TenantId,
     hooks?: { afterBatch?: (queued: number) => void },
   ): Promise<number>;
+  /**
+   * Fait relire les contenus sains dont on ne sait pas s'ils portent des macros, d'avant D-125, comme `secondRead`.
+   */
+  macros(tenantId: TenantId, hooks?: { afterBatch?: (queued: number) => void }): Promise<number>;
   /** Libère un `infected` ou un `unscannable` (sauf `too_large`) : seul chemin pour un infected (D-90). */
   release(tenantId: TenantId, blobId: string): Promise<AdminReleaseResult>;
   /**
@@ -145,6 +149,11 @@ export function createDriveScanAdmin(deps: { db: ModuleDatabase }): DriveScanAdm
 
     async secondRead(tenantId, hooks) {
       const old = sql`scan_status = 'clean' and not read_through and scanned_seq = scan_seq`;
+      return requeue(parseTenantId(tenantId), old, hooks?.afterBatch);
+    },
+
+    async macros(tenantId, hooks) {
+      const old = sql`scan_status = 'clean' and macros is null and scanned_seq = scan_seq`;
       return requeue(parseTenantId(tenantId), old, hooks?.afterBatch);
     },
 

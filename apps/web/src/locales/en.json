@@ -415,7 +415,10 @@
       "releaseAt": "Release for me the version from {{date}}",
       "versionOf": "version from {{date}}",
       "protected": "Protected with a password",
-      "pendingOther": "Scan in progress: available afterwards"
+      "pendingOther": "Scan in progress: available afterwards",
+      "macros": "Contains macros",
+      "macrosAdvice": "Only enable them if you trust the person who wrote this document.",
+      "macrosNotice": "“{{name}}” contains macros. Only enable them if you trust the person who wrote it."
     },
     "viewer": {
       "open": "Preview",
@@ -538,7 +541,9 @@
       "created": "Added",
       "location": "Location",
       "scan": "Antivirus",
-      "clean": "No threat found"
+      "clean": "No threat found",
+      "name": "Name",
+      "macros": "Macros"
     },
     "undo": {
       "renamed_one": "{{count}} item put back under another name, as its own was taken.",
@@ -734,6 +739,12 @@
       "removed": "Access of {{name}} removed.",
       "onlyYou": "Only you.",
       "manage": "Manage access"
+    },
+    "nameDoubt": {
+      "label": "Possibly misleading name",
+      "hidden": "This name contains invisible characters.",
+      "scripts": "A word in this name mixes look-alike letters from several alphabets.",
+      "spaces": "A long run of spaces may hide the end of this name."
     }
   },
   "boot": {

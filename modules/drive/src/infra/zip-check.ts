@@ -3,6 +3,7 @@
 // qu'une archive lue du premier au dernier octet, où tout concorde, archives imbriquées comprises. Word, Excel et
 // PowerPoint sont des ZIP. Lecture en flux : la mémoire ne dépend pas de la taille.
 import { crc32, createInflateRaw } from 'node:zlib';
+import { createEntryNames, createMacroFinder } from '../domain/macros.ts';
 import type { ScanReason } from '../domain/scan.ts';
 
 export interface ReadThroughLimits {
@@ -297,9 +298,11 @@ class Reader {
   readonly #limits: ReadThroughLimits;
   #total = 0;
   #entries = 0;
+  readonly #onMacros: () => void;
 
-  constructor(limits: ReadThroughLimits) {
+  constructor(limits: ReadThroughLimits, onMacros: () => void) {
     this.#limits = limits;
+    this.#onMacros = onMacros;
   }
 
   /** Lit un contenu jusqu'au bout ; lève NotReadError si c'est un ZIP qui ne se lit pas en entier. */
@@ -346,6 +349,7 @@ class Reader {
    */
   async archive(bytes: Bytes, depth: number, hung = false): Promise<void> {
     const found = new Map<number, Entry>();
+    const names = createEntryNames();
     let signature: number;
     for (;;) {
       const at = bytes.position;
@@ -353,8 +357,9 @@ class Reader {
       if (signature !== LOCAL) break;
       this.#entries += 1;
       if (this.#entries > MAX_ENTRIES) throw new NotReadError();
-      found.set(at, await this.#entry(bytes, depth, hung));
+      found.set(at, await this.#entry(bytes, depth, hung, names.see));
     }
+    if (names.found()) this.#onMacros();
     const count = found.size;
     const tableAt = bytes.position - 4;
     for (; signature === CENTRAL; signature = (await bytes.exactly(4)).readUInt32LE(0)) {
@@ -382,12 +387,20 @@ class Reader {
   }
 
   /** Une entrée, après sa signature : en-tête, contenu relu et vérifié, descripteur. */
-  async #entry(bytes: Bytes, depth: number, hung: boolean): Promise<Entry> {
+  async #entry(
+    bytes: Bytes,
+    depth: number,
+    hung: boolean,
+    see: (name: string) => void,
+  ): Promise<Entry> {
     const head = await bytes.exactly(LOCAL_BYTES - 4);
     const flags = head.readUInt16LE(2);
     const method = head.readUInt16LE(4);
     const names = await bytes.exactly(head.readUInt16LE(22) + head.readUInt16LE(24));
     const extra = names.subarray(head.readUInt16LE(22));
+    const name = names.toString('utf8', 0, head.readUInt16LE(22));
+    see(name);
+    const macros = createMacroFinder(name);
     if ((flags & ENCRYPTED) !== 0) throw new NotReadError('encrypted');
     if ((flags & ~KNOWN_FLAGS) !== 0) throw new NotReadError();
     if (method !== STORE && method !== DEFLATE) throw new NotReadError();
@@ -414,10 +427,12 @@ class Reader {
           throw new NotReadError();
         }
         crc = crc32(part, crc);
+        macros.push(part);
         yield part;
       }
     };
     await this.content(checked.call(this), depth + 1);
+    if (macros.found()) this.#onMacros();
     const real = { method, packed: bytes.position - start, size: read, crc };
 
     let told = { packed, size, crc: head.readUInt32LE(10) };
@@ -510,15 +525,17 @@ async function readHung(source: Readable, reader: Reader): Promise<void> {
 
 /**
  * Relit un contenu. Null : rien n'a échappé (ou il ne porte pas de ZIP). Sinon, la raison pour laquelle « sain » ne
- * peut pas se dire. Une panne de la source est levée telle quelle.
+ * peut pas se dire. Une panne de la source est levée telle quelle. `onMacros` : appelé si une archive porte des macros
+ * (D-125) ; le contenu lui-même, hors archive, n'est pas regardé.
  */
 export async function readAgain(
   source: Readable,
   limits: ReadThroughLimits,
+  onMacros: () => void = () => undefined,
 ): Promise<ScanReason | null> {
   if (source.size === 0) return null;
   try {
-    const reader = new Reader(limits);
+    const reader = new Reader(limits, onMacros);
     if (looksLikeArchive(source.head)) {
       await reader.content(await source.open({ start: 0, end: source.size - 1 }), 0);
     } else await readHung(source, reader);

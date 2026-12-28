@@ -415,7 +415,10 @@
       "releaseAt": "Libérer pour moi la version du {{date}}",
       "versionOf": "version du {{date}}",
       "protected": "Protégé par mot de passe",
-      "pendingOther": "Analyse en cours : disponible ensuite"
+      "pendingOther": "Analyse en cours : disponible ensuite",
+      "macros": "Contient des macros",
+      "macrosAdvice": "Ne les activez que si vous faites confiance à la personne qui a écrit ce document.",
+      "macrosNotice": "« {{name}} » contient des macros. Ne les activez que si vous faites confiance à la personne qui l'a écrit."
     },
     "viewer": {
       "open": "Aperçu",
@@ -538,7 +541,9 @@
       "created": "Ajouté",
       "location": "Emplacement",
       "scan": "Antivirus",
-      "clean": "Aucune menace trouvée"
+      "clean": "Aucune menace trouvée",
+      "name": "Nom",
+      "macros": "Macros"
     },
     "undo": {
       "renamed_one": "{{count}} élément remis sous un autre nom, le sien étant repris.",
@@ -734,6 +739,12 @@
       "removed": "Accès de {{name}} retiré.",
       "onlyYou": "Vous seul.",
       "manage": "Gérer les accès"
+    },
+    "nameDoubt": {
+      "label": "Nom trompeur possible",
+      "hidden": "Ce nom contient des caractères invisibles.",
+      "scripts": "Un mot de ce nom mélange des lettres de plusieurs alphabets, qui se ressemblent.",
+      "spaces": "Une longue suite d'espaces peut cacher la fin de ce nom."
     }
   },
   "boot": {

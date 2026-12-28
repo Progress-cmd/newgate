@@ -5,6 +5,8 @@
 #   sudo ./scan-host.sh check      règles chargées et gardées au redémarrage (deploy.sh)
 #   sudo ./scan-host.sh db         signatures du volume : 0 valides, 2 absentes, 1 refusées (deploy.sh)
 #   sudo ./scan-host.sh health     contrôle complet, lancé par la minuterie
+#   sudo ./scan-host.sh shared     analyse de nouveau ce qui est partagé, lancé chaque nuit (D-125)
+#   sudo ./scan-host.sh install-shared   pose cette minuterie (deploy.sh)
 # La santé : événements en échec et analyses en attente (admin health), âge des signatures, canari EICAR (une
 # seconde tentative 60 s plus tard, puis redémarrage de clamd : ni Docker ni Compose ne redémarrent un conteneur
 # `unhealthy`), noms des fichiers du volume des signatures ; puis, si tout va bien, la sonde « push » de
@@ -149,6 +151,43 @@ health() {
   push
 }
 
+shared() {
+  docker compose run --rm -T admin drive rescan-shared >&2 ||
+    fail "nouvelle analyse de ce qui est partagé inachevée (docker compose run --rm admin drive scan-status)"
+}
+
+install_shared() {
+  # Le délai passe celui que la commande se donne (2 h).
+  cat >"$UNITS/newgate-scan-shared.service" <<EOF
+[Unit]
+Description=NewGate : nouvelle analyse de ce qui est partagé
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+ExecStart=$STACK/scan-host.sh shared
+Nice=10
+TimeoutStartSec=3h
+EOF
+  cat >"$UNITS/newgate-scan-shared.timer" <<EOF
+[Unit]
+Description=NewGate : nouvelle analyse de ce qui est partagé, chaque nuit
+
+[Timer]
+OnCalendar=*-*-* 02:10
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+  chmod 644 "$UNITS/newgate-scan-shared.service" "$UNITS/newgate-scan-shared.timer"
+  systemctl daemon-reload
+  systemctl enable --now newgate-scan-shared.timer
+}
+
 install_units() {
   cat >"$UNITS/newgate-scan-firewall.service" <<EOF
 [Unit]
@@ -205,5 +244,7 @@ case "${1:-}" in
   check) check ;;
   db) db ;;
   health) health ;;
-  *) fail "commande attendue : install, firewall, check, db ou health" ;;
+  shared) shared ;;
+  install-shared) install_shared ;;
+  *) fail "commande attendue : install, firewall, check, db, health, shared ou install-shared" ;;
 esac

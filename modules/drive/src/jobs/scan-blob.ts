@@ -10,6 +10,7 @@ import {
 } from '@newgate/platform';
 import { sql } from 'drizzle-orm';
 import { JPEG_SCAN_LIMIT, sniffMedia } from '../domain/media.ts';
+import { createMacroFinder } from '../domain/macros.ts';
 import { createLockFinder } from '../domain/protection.ts';
 import type { ScanReason } from '../domain/scan.ts';
 import { classify, type Verdict } from '../domain/verdict.ts';
@@ -76,7 +77,7 @@ type BlobRow = {
 /**
  * Flux de l'objet, vérifié au passage : à la fin, la taille et le SHA-256 calculés doivent égaler ceux de `blobs`,
  * sinon le flux échoue **avant** sa fermeture et le client clamd n'envoie jamais la fin d'INSTREAM. Garde aussi les
- * premiers octets (type, dimensions), et reconnaît un document protégé par mot de passe (D-115).
+ * premiers octets (type, dimensions), et reconnaît un document protégé par mot de passe (D-115) ou un ancien format à macros (D-125).
  */
 function verified(
   source: ReadableStream<Uint8Array>,
@@ -85,11 +86,13 @@ function verified(
   stream: ReadableStream<Uint8Array>;
   head: () => Uint8Array;
   locked: () => boolean;
+  macros: () => boolean;
   /** Vrai si la taille ou l'empreinte lues diffèrent de `blobs`. */
   mismatch: () => boolean;
 } {
   let mismatched = false;
   const finder = createLockFinder();
+  const macros = createMacroFinder();
   const hash = createHash('sha256');
   const head = Buffer.alloc(Math.min(expected.size, JPEG_SCAN_LIMIT));
   let seen = 0;
@@ -102,6 +105,7 @@ function verified(
       }
       hash.update(chunk);
       finder.push(chunk);
+      macros.push(chunk);
       const at = seen - chunk.length;
       if (at < head.length) head.set(chunk.subarray(0, head.length - at), at);
       controller.enqueue(chunk);
@@ -117,6 +121,7 @@ function verified(
     mismatch: () => mismatched,
     stream: source.pipeThrough(check),
     locked: finder.locked,
+    macros: macros.found,
     head: () => head.subarray(0, Math.min(seen, head.length)),
   };
 }
@@ -153,7 +158,7 @@ export function createDriveScanHandlers(deps: {
     verdict: Verdict,
     engine: string,
     media: { type: string; pixels: number | null } | null,
-    locked: boolean | null,
+    { locked, macros }: { locked: boolean | null; macros: boolean | null },
   ): Promise<boolean> {
     const reason: ScanReason | null = verdict.status === 'unscannable' ? verdict.reason : null;
     const signature = verdict.status === 'clean' ? null : verdict.signature;
@@ -168,7 +173,7 @@ export function createDriveScanHandlers(deps: {
            set scan_status = ${verdict.status}, scan_reason = ${reason}, scan_signature = ${signature},
                scanned_at = now(), scan_engine = ${engine}, scanned_seq = ${seq},
                media_type = ${mediaType}, media_pixels = ${mediaPixels}::bigint,
-               locked = ${locked}, read_through = ${verdict.status === 'clean'},
+               locked = ${locked}, macros = ${macros}, read_through = ${verdict.status === 'clean'},
                released_at = null, released_by = null
          where blob_id = ${blobId}::uuid and scan_seq = ${seq}
            and (scanned_seq is null or scanned_seq < ${seq})
@@ -194,6 +199,7 @@ export function createDriveScanHandlers(deps: {
     blob: { blobId: string; size: number; sha256: Buffer },
     head: Uint8Array,
     signal: AbortSignal,
+    onMacros: () => void,
   ): Promise<ScanReason | null> {
     /** Les flux lus en entier, donc comparés à l'empreinte. */
     const whole: ReturnType<typeof verified>[] = [];
@@ -211,6 +217,7 @@ export function createDriveScanHandlers(deps: {
           },
         },
         { maxEntryBytes: CLAMD_MAX_FILE_BYTES, maxTotalBytes: CLAMD_MAX_SCAN_BYTES },
+        onMacros,
       );
     } catch {
       if (whole.some((checked) => checked.mismatch())) {
@@ -237,6 +244,7 @@ export function createDriveScanHandlers(deps: {
     let engine: string;
     let media: ReturnType<typeof sniffMedia> = null;
     let locked: boolean | null = null;
+    let macros: boolean | null = null;
     if (size > deps.maxBytes) {
       verdict = { status: 'unscannable', reason: 'too_large', signature: null };
       engine = 'none';
@@ -276,18 +284,31 @@ export function createDriveScanHandlers(deps: {
       locked = checked.locked();
       if (verdict.status === 'clean') {
         const left = Math.max(1, leaseEnd - VERDICT_MARGIN_MS - Date.now());
+        let seen = checked.macros();
         const reason = await secondRead(
           blobKey(tenant, blobId),
           { blobId, size, sha256: row.sha256 },
           checked.head(),
           AbortSignal.timeout(left),
+          () => {
+            seen = true;
+          },
         );
-        if (reason === null) media = sniffMedia(checked.head());
-        else verdict = { status: 'unscannable', reason, signature: null };
+        if (reason === null) {
+          media = sniffMedia(checked.head());
+          macros = seen;
+        } else {
+          // Un document non analysable peut être libéré par qui l'a déposé : ce qui a été vu doit rester dit.
+          macros = seen ? true : null;
+          verdict = { status: 'unscannable', reason, signature: null };
+        }
       }
     }
 
-    const written = await writeVerdict(tenant, blobId, seq, verdict, engine, media, locked);
+    const written = await writeVerdict(tenant, blobId, seq, verdict, engine, media, {
+      locked,
+      macros,
+    });
     logger.info(
       {
         blobId,

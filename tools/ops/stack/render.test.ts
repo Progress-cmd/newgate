@@ -608,6 +608,7 @@ describe('preview viewer (D-94, D-95)', () => {
       'git status --short -- .',
       'git add -A -- . && git commit -m "newgate : rendu raté" -- .',
       'sudo systemctl disable --now newgate-account-sync.timer',
+      'sudo systemctl disable --now newgate-scan-shared.timer',
       'head -1 compose.yaml',
       'git log --oneline -- .',
       'git show <commit>:./compose.yaml | head -1',
