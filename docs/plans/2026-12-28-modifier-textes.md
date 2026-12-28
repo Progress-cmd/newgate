@@ -1,6 +1,6 @@
 # Modifier les fichiers texte et Markdown
 
-**Demande de Francis, 2026-12-28.** Proposition, à valider avant de coder ; elle deviendra la décision D-129. Suite de l'aperçu (D-127) et des versions (D-87).
+**Demande de Francis, 2026-12-28.** Accepté par Francis le même jour (D-129), avec les choix proposés. Suite de l'aperçu (D-127) et des versions (D-87).
 
 ## Ce que ça donne
 
@@ -62,7 +62,7 @@ Aucun droit nouveau : « Modification » permet déjà de remplacer le contenu d
 
 | PR | Contenu | Visible |
 |---|---|---|
-| A | Lire, enregistrer, créer un texte : routes, main sur le fichier, versions, encodages | Non |
+| A | Lire, enregistrer, créer un texte : routes, main sur le fichier, versions, encodages. **Écrite le 2026-12-28** | Non |
 | B | Éditeur, « Modifier », « Nouveau », enregistrement automatique, conflits, téléphone | Oui |
 | C | Markdown : résultat à côté, boutons, couleurs | Oui |
 

@@ -19,6 +19,7 @@ import {
   QuotaExceededError,
   ScanBlockedError,
   ShareLimitError,
+  TextChangedError,
   TooManyJobsError,
   TooManyNodesError,
   TooManyUploadsError,
@@ -73,6 +74,9 @@ export function toProblem(error: unknown): unknown {
   }
   if (error instanceof FileInUseError) {
     return problem(409, 'file-in-use', 'Fichier ouvert dans l’éditeur');
+  }
+  if (error instanceof TextChangedError) {
+    return problem(409, 'text-changed', 'Le fichier a changé depuis sa lecture');
   }
   if (error instanceof NotEditableError) {
     return problem(422, 'not-editable', 'Fichier non modifiable dans l’éditeur');

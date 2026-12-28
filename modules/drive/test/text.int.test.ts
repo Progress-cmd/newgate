@@ -173,7 +173,7 @@ describe('writing a text', () => {
     expect(await versionsOf(t, actor, nodeId)).toEqual(['quatre', 'avant']);
   });
 
-  it('is analysed like any content, and stays open to its writer meanwhile', async () => {
+  it('is analysed like any content: who may write goes on meanwhile, who may only read waits', async () => {
     const { t, actor, nodeId } = await note();
     const reader = await other(t, nodeId, 'viewer');
     const { session, contentId } = await texts.begin(t, actor, nodeId);
@@ -187,6 +187,11 @@ describe('writing a text', () => {
       [saved.contentId],
     );
     expect(blob).toEqual({ status: 'pending', origin: 'editor', by: actor.userId });
+    expect((await texts.read(t, actor, nodeId)).text).toBe('neuf');
+    await expect(texts.read(t, reader.actor, nodeId)).rejects.toMatchObject({
+      refusal: 'scan-pending',
+    });
+    await setVerdict(f, t, saved.contentId, { status: 'clean' });
     expect((await texts.read(t, reader.actor, nodeId)).text).toBe('neuf');
     await setVerdict(f, t, saved.contentId, { status: 'infected', signature: 'Test' });
     await expect(texts.read(t, actor, nodeId)).rejects.toMatchObject({ refusal: 'file-infected' });
@@ -203,6 +208,21 @@ describe('writing a text', () => {
       texts.save(t, actor, nodeId, session, { contentId, text: 'deux', format: LF }),
     ).rejects.toBeInstanceOf(TextChangedError);
     expect(await bytesOf(t, actor, nodeId)).toBe('un');
+  });
+
+  it('writes one of two texts sent together from the same content, never both', async () => {
+    const { t, actor, nodeId } = await note('avant');
+    const { session, contentId } = await texts.begin(t, actor, nodeId);
+    const results = await Promise.allSettled(
+      ['un', 'deux'].map((text) =>
+        texts.save(t, actor, nodeId, session, { contentId, text, format: LF }),
+      ),
+    );
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    const lost = results.find((r) => r.status === 'rejected');
+    expect(lost?.reason).toBeInstanceOf(TextChangedError);
+    const kept = results[0]?.status === 'fulfilled' ? 'un' : 'deux';
+    expect(await bytesOf(t, actor, nodeId)).toBe(kept);
   });
 
   it('refuses what would no more be a text, or too large, and keeps the file', async () => {
@@ -313,7 +333,42 @@ describe('one person at a time', () => {
     );
     // La première page se ferme : elle ne libère pas la seconde.
     await texts.end(t, actor, nodeId, first.session);
+    expect((await texts.read(t, actor, nodeId)).heldBy).not.toBeNull();
     await expect(texts.renew(t, actor, nodeId, second.session)).resolves.toBeDefined();
+  });
+
+  it('frees the file at once when the sharing is withdrawn', async () => {
+    const { t, actor, nodeId } = await note();
+    const carol = await other(t, nodeId, 'editor');
+    await texts.begin(t, carol.actor, nodeId);
+    await f.drive.unshare(t, actor, nodeId, { type: 'user', id: carol.actor.userId });
+    expect((await texts.read(t, actor, nodeId)).heldBy).toBeNull();
+    await texts.begin(t, actor, nodeId);
+  });
+
+  it('writes nothing over a version restored, nor into the trash, after the lock has lapsed', async () => {
+    const { t, actor, nodeId } = await note('avant');
+    const { session, contentId } = await texts.begin(t, actor, nodeId);
+    const saved = await texts.save(t, actor, nodeId, session, {
+      ...{ contentId, text: 'après', format: LF },
+    });
+    const version = (await f.drive.listVersions(t, actor, nodeId)).at(-1)?.versionId ?? '';
+    await setVerdict(f, t, saved.contentId, { status: 'clean' });
+    await expect(f.drive.restoreVersion(t, actor, nodeId, version)).rejects.toBeInstanceOf(
+      FileInUseError,
+    );
+    await expireLock(nodeId);
+    await f.drive.restoreVersion(t, actor, nodeId, version);
+    const late = { ...saved, text: 'tard', format: LF };
+    await expect(texts.save(t, actor, nodeId, session, late)).rejects.toBeInstanceOf(NotFoundError);
+    expect(await bytesOf(t, actor, nodeId)).toBe('avant');
+
+    const again = await texts.begin(t, actor, nodeId);
+    await expireLock(nodeId);
+    await f.drive.trash(t, actor, nodeId);
+    await expect(
+      texts.save(t, actor, nodeId, again.session, { ...again, text: 'tard', format: LF }),
+    ).rejects.toBeInstanceOf(NotFoundError);
   });
 
   it('is taken once when two people begin together', async () => {

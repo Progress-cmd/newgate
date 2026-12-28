@@ -158,13 +158,13 @@ export function createTextModule(deps: DriveDeps): TextApi {
     }
   }
 
-  /** `archived` : le contenu courant a été écrit sous ce verrou. */
-  const hold = (tx: TenantDb, s: EditSession, archived: boolean): Promise<void> =>
+  /** Une seule séance par verrou : c'est elle qui sait si elle a déjà gardé une version (`replacement`). */
+  const hold = (tx: TenantDb, s: EditSession): Promise<void> =>
     editing.putLock(
       tx,
       s.tenantId,
       s.nodeId,
-      { lockId: lockIdOf(s.userId, s.tokenHash), archived, refused: false },
+      { lockId: lockIdOf(s.userId, s.tokenHash), archived: false, refused: false },
       TEXT_LOCK_TTL_SECONDS,
     );
 
@@ -190,11 +190,14 @@ export function createTextModule(deps: DriveDeps): TextApi {
             const node = head(c);
             if (node.kind !== 'file') throw new NotFoundError();
             const { blobId, sizeBytes } = await contentOf(tx, node.nodeId);
-            await requireScanAccess(tx, { blobId, fileOwnerId: node.ownerId }, a.userId, 'edit');
+            const canWrite = await may(id, a, 'editor', c);
+            // Qui peut écrire reprend un texte pendant son analyse ; qui ne peut que lire attend le verdict.
+            const use = canWrite ? 'edit' : 'preview';
+            await requireScanAccess(tx, { blobId, fileOwnerId: node.ownerId }, a.userId, use);
             const held = await editing.liveLock(tx, node.nodeId);
             return {
               ...{ name: node.name, blobId, sizeBytes },
-              canWrite: await may(id, a, 'editor', c),
+              canWrite,
               heldBy: held === null ? null : holderOf(held),
             };
           }),
@@ -242,7 +245,7 @@ export function createTextModule(deps: DriveDeps): TextApi {
           ttlSeconds: TEXT_SESSION_TTL_SECONDS,
         });
         const s = { tenantId: id, userId: a.userId, nodeId: node.nodeId, canWrite: true };
-        await hold(tx, { ...s, tokenHash: hash.toString('hex') }, false);
+        await hold(tx, { ...s, tokenHash: hash.toString('hex') });
         return { session, expiresAt: expiresAt.toISOString(), contentId: blobId };
       });
     },
@@ -254,9 +257,8 @@ export function createTextModule(deps: DriveDeps): TextApi {
         await liveToken(tx, s);
         const { blobId } = await contentOf(tx, nodeId);
         await requireServable(tx, { blobId, fileOwnerId: node.ownerId }, s.userId, 'edit');
-        const held = await editing.liveLock(tx, nodeId);
-        requireOwn(s, held);
-        await hold(tx, s, held?.archived ?? false);
+        requireOwn(s, await editing.liveLock(tx, nodeId));
+        await hold(tx, s);
         return { contentId: blobId };
       });
     },
@@ -292,7 +294,7 @@ export function createTextModule(deps: DriveDeps): TextApi {
             return null;
           },
           prepare: () => () => Promise.resolve(singleChunk(bytes)),
-          written: (tx) => hold(tx, s, true),
+          written: (tx) => hold(tx, s),
         });
         return { contentId: saved.blobId, at: saved.at };
       } catch (error) {

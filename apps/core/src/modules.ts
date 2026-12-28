@@ -15,6 +15,7 @@ import {
   type EditorRelayLimits,
   registerEditorRelay,
   createDriveModule,
+  createTextModule,
   createOfficeDiscovery,
   createOfficeModule,
   DRIVE_MIGRATIONS_DIR,
@@ -31,6 +32,7 @@ import {
   type S3BlobStorage,
   type TransferGate,
   type WopiLimits,
+  type TextApi,
 } from '@newgate/module-drive';
 import {
   createEmailImports,
@@ -117,6 +119,8 @@ export interface CoreModules {
   identity?: IdentityApi;
   authz?: AuthzApi;
   drive?: DriveApi;
+  /** Fichiers texte du drive (D-129), toujours avec lui. */
+  texts?: TextApi;
   /** Origine de contenu des aperçus du drive ; absente : pas d'aperçu (D-94). */
   previewUrl?: string;
   /** Éditeur Office ; absent s'il n'est pas configuré (D-85). */
@@ -191,6 +195,7 @@ export function composeModules(
     };
     if (drive.contentUrl !== undefined) modules.previewUrl = drive.contentUrl;
     modules.drive = createDriveModule(deps);
+    modules.texts = createTextModule(deps);
     if (drive.office !== undefined) {
       const { config, formats } = drive.office;
       const discovery =
@@ -275,11 +280,13 @@ export function registerModuleRoutes(
   }
   if (
     modules.drive !== undefined &&
+    modules.texts !== undefined &&
     modules.identity !== undefined &&
     modules.tenancy !== undefined
   ) {
     registerDriveRoutes(api, {
       drive: modules.drive,
+      texts: modules.texts,
       identity: modules.identity,
       tenancy: modules.tenancy,
       transfers,
