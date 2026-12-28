@@ -491,6 +491,11 @@ test('alice sorts her mail: search, folder, batch, undo and keyboard', async ({ 
   await expectUsableScreen(page);
   await page.getByRole('button', { name: 'Retirer le filtre : Suivis' }).click();
   await expect(results.getByRole('listitem')).toHaveCount(2);
+  // Changer un filtre n'allonge pas l'historique : « Précédent » revient au dossier.
+  await page.goBack();
+  await expect(inFolder.getByRole('listitem')).toHaveCount(2);
+  await page.goForward();
+  await expect(results.getByRole('listitem')).toHaveCount(2);
   await page.getByRole('button', { name: 'Tout effacer' }).click();
   await expect(inFolder.getByRole('listitem')).toHaveCount(2);
 

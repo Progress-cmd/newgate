@@ -184,6 +184,10 @@ function FilterDialog({
             }}
           >
             <option value="">{t('mail.filters.everywhere')}</option>
+            {/* Supprimé depuis, ou dossiers pas encore lus : la liste dirait « Partout » à sa place. */}
+            {within !== '' && !boxes.some((box) => box.id === within) && (
+              <option value={within}>{t('mail.filters.oneFolder')}</option>
+            )}
             {folderTree(boxes, (box) => mailboxName(t, box)).map(({ box, path }) => (
               <option key={box.id} value={box.id}>
                 {path.join(' / ')}

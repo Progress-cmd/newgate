@@ -375,7 +375,36 @@ describe('email routes', () => {
       );
     }
     expect([...statuses]).toEqual([200, 429]);
-    expect((await g.call(carol, 'GET', `/email/messages?mailbox=${inbox}`)).status).toBe(200);
+    const status = async (query: string) =>
+      (await g.call(carol, 'GET', `/email/messages?${query}`)).status;
+    // Un mot ou une personne se cherchent sur tout le texte, même dans un seul dossier.
+    for (const query of ['q=x', 'from=x', 'to=x']) {
+      expect(await status(`mailbox=${inbox}&${query}`), query).toBe(429);
+    }
+    expect(await status('filter=unread')).toBe(429);
+    expect(await status(`mailbox=${inbox}`)).toBe(200);
+    expect(await status(`mailbox=${inbox}&filter=unread`)).toBe(200);
+  });
+
+  it('reads a date with its offset (D-130)', async () => {
+    const { json } = await g.call(alice, 'POST', '/email/drafts', { json: { subject: 'heure' } });
+    const drafts = await mailboxId(alice, 'drafts');
+    // L'heure écrite à 12 h de l'UTC : lue sans son décalage, elle tomberait de l'autre côté.
+    const written = (minutes: number, offset: '-12:00' | '+12:00') => {
+      const shift = offset === '-12:00' ? -720 : 720;
+      const wall = new Date(Date.now() + (minutes + shift) * 60_000).toISOString().slice(0, 19);
+      return encodeURIComponent(wall + offset);
+    };
+    const found = async (query: string) => {
+      const { json: page } = await g.call(
+        alice,
+        'GET',
+        `/email/messages?mailbox=${drafts}&${query}`,
+      );
+      return (page.items as { id: string }[]).some(({ id }) => id === json.id);
+    };
+    expect(await found(`since=${written(-60, '+12:00')}`)).toBe(true);
+    expect(await found(`since=${written(60, '-12:00')}`)).toBe(false);
   });
 
   it('destroys a message only when asked to, and tells one already sent', async () => {

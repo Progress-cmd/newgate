@@ -407,9 +407,15 @@ describe('recherche, filtres et suivi', () => {
     await expect(
       paged.listMessages(reader, { mailboxId, cursor: first.next ?? '' }),
     ).rejects.toMatchObject({ name: 'InvalidCursorError' });
-    await expect(
-      paged.listMessages(reader, { ...query, from: 'x', cursor: first.next ?? '' }),
-    ).rejects.toMatchObject({ name: 'InvalidCursorError' });
+    for (const other of [
+      ...[{ q: 'x' }, { from: 'x' }, { to: 'x' }],
+      ...[{ since: '2020-01-01T00:00:00Z' }, { before: '2030-01-01T00:00:00Z' }],
+    ]) {
+      await expect(
+        paged.listMessages(reader, { ...query, ...other, cursor: first.next ?? '' }),
+        JSON.stringify(other),
+      ).rejects.toMatchObject({ name: 'InvalidCursorError' });
+    }
   });
 
   it('finds French words, whatever their ending', async () => {

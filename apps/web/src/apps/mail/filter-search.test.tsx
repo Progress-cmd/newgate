@@ -1,6 +1,7 @@
 // Filtres de la recherche de Mail (D-130).
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { live } from '../drive/fake-drive.ts';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import fr from '../../locales/fr.json';
 import { axeViolations, renderApp } from '../../test-support.tsx';
@@ -101,7 +102,11 @@ describe('mail: search filters (D-130)', () => {
     await title(t.search.title);
     await results('a1', 'a2');
     await user.type(field(), 'zzz');
-    expect(await screen.findByText(t.search.nonePeople)).toBeTruthy();
+    expect((await screen.findAllByText(t.search.nonePeople)).length).toBeGreaterThan(0);
+    // Le conseil est dit comme il est écrit.
+    await waitFor(() => {
+      expect(live()).toBe(t.search.nonePeople);
+    });
     await user.click(within(chosen()).getByRole('button', { name: f.clear }));
     await title('Résultats pour « zzz »');
     expect(await screen.findByText(t.search.none)).toBeTruthy();
@@ -163,6 +168,74 @@ describe('mail: search filters (D-130)', () => {
     });
   });
 
+  it('files a message out of the folder that is searched, not out of another', async () => {
+    const { user, mail } = await open();
+    mail.add({ id: 'd1', mailboxIds: ['inbox', 'pro'], flagged: true });
+    const form = await dialog(user);
+    await user.selectOptions(form.getByLabelText(f.within), 'Projets');
+    await user.click(form.getByRole('checkbox', { name: t.filter.flagged }));
+    await user.click(form.getByRole('button', { name: f.apply }));
+    await results('d1');
+    await user.click(screen.getByRole('checkbox', { name: /Sujet d1/ }));
+    await user.click(screen.getByRole('button', { name: t.actions.archive }));
+    await waitFor(() => {
+      expect(mail.api.updateMessage).toHaveBeenCalledWith('d1', {
+        ...{ mailboxId: 'archive', from: 'pro' },
+      });
+    });
+    expect(await screen.findByText(t.search.none)).toBeTruthy();
+  });
+
+  it('keeps the focus among the filters when one goes while a message is open', async () => {
+    const { user } = await open();
+    const form = await dialog(user);
+    await user.type(form.getByLabelText(f.sender), 'Chloé');
+    await user.click(form.getByRole('checkbox', { name: t.filter.unread }));
+    await user.click(form.getByRole('button', { name: f.apply }));
+    await results('a1', 'a2');
+    await user.click(screen.getByRole('link', { name: /Sujet a1/ }));
+    await title('Sujet a1');
+    await user.click(
+      within(chosen()).getByRole('button', { name: `Retirer le filtre : ${t.filter.unread}` }),
+    );
+    await title(t.search.title);
+    expect(chosen().contains(document.activeElement)).toBe(true);
+  });
+
+  it('drops what a paste brings along', async () => {
+    const { user, mail } = await open();
+    const form = await dialog(user);
+    await user.click(form.getByLabelText(f.sender));
+    await user.paste('Chloé\tMartin\u0007');
+    await user.click(form.getByRole('button', { name: f.apply }));
+    await waitFor(() => {
+      expect(mail.api.listMessages).toHaveBeenLastCalledWith({ from: 'Chloé Martin' });
+    });
+  });
+
+  it('says that a folder is chosen, even once it is gone', async () => {
+    const { user, mail } = await open();
+    let form = await dialog(user);
+    await user.selectOptions(form.getByLabelText(f.within), 'Projets');
+    await user.click(form.getByRole('button', { name: f.apply }));
+    await results('a1');
+    mail.boxes.splice(
+      mail.boxes.findIndex(({ id }) => id === 'pro'),
+      1,
+    );
+    await user.click(screen.getByRole('button', { name: t.refresh }));
+    await within(chosen()).findByText(f.oneFolder);
+    form = await dialog(user);
+    const select = form.getByLabelText<HTMLSelectElement>(f.within);
+    expect(select.value).toBe('pro');
+    await user.selectOptions(select, f.everywhere);
+    await user.click(form.getByRole('checkbox', { name: t.filter.unread }));
+    await user.click(form.getByRole('button', { name: f.apply }));
+    await waitFor(() => {
+      expect(mail.api.listMessages).toHaveBeenLastCalledWith({ filters: ['unread'] });
+    });
+  });
+
   it('adds up the quick filters of a folder, and hands them to the window', async () => {
     const { user, mail } = await open();
     await user.click(quick().getByRole('button', { name: t.filter.unread }));
@@ -182,7 +255,14 @@ describe('mail: search filters (D-130)', () => {
     expect(form.getByRole<HTMLInputElement>('checkbox', { name: t.filter.unread }).checked).toBe(
       true,
     );
-    await user.keyboard('{Escape}');
+    // Tout décocher dans la fenêtre rend le dossier entier.
+    await user.click(form.getByRole('checkbox', { name: t.filter.unread }));
+    await user.click(form.getByRole('checkbox', { name: t.filter.attachment }));
+    await user.click(form.getByRole('button', { name: f.apply }));
+    await results('m1', 'a2');
+    expect(pressed()).toEqual([t.filter.all]);
+    await user.click(quick().getByRole('button', { name: t.filter.unread }));
+    await user.click(quick().getByRole('button', { name: t.filter.attachment }));
     await user.click(quick().getByRole('button', { name: t.filter.attachment }));
     await results('a2');
     await user.click(quick().getByRole('button', { name: t.filter.all }));

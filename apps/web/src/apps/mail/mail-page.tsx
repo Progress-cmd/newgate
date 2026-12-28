@@ -234,6 +234,8 @@ export function MailPage({ user }: { user: AuthUser }) {
     const closed = before.current;
     before.current = opened;
     if (opened !== undefined || closed === undefined || isWriting()) return;
+    // Un filtre retiré ferme aussi le message : le focus est déjà au filtre voisin.
+    if (document.activeElement?.matches('[data-filter], [data-filters]') === true) return;
     const row = listed.current?.querySelector<HTMLElement>(`[data-node="${lineBefore(closed)}"] a`);
     (row ?? document.querySelector<HTMLElement>('h1'))?.focus();
   }, [opened]);
@@ -518,6 +520,10 @@ export function MailPage({ user }: { user: AuthUser }) {
     await refresh();
   };
 
+  const noResult =
+    filters.from === undefined && filters.to === undefined
+      ? 'mail.search.none'
+      : 'mail.search.nonePeople';
   // Le nombre de résultats est dit une fois par recherche.
   const said = useRef('');
   const sayResults = useEffectEvent(() => {
@@ -527,7 +533,7 @@ export function MailPage({ user }: { user: AuthUser }) {
     const count = items.length;
     announce(
       count === 0
-        ? t('mail.search.none')
+        ? t(noResult)
         : list.hasNextPage
           ? t('mail.search.countMore', { count })
           : t('mail.search.count', { count }),
@@ -561,6 +567,14 @@ export function MailPage({ user }: { user: AuthUser }) {
           ? { to: '/mail', replace: true }
           : { to: '/mail/$mailboxId', params: { mailboxId: back }, replace: true },
       );
+    } else if (filtered) {
+      // Filtres rapides du dossier, tous décochés dans la fenêtre.
+      void navigate({
+        to: '/mail/$mailboxId',
+        params: { mailboxId: folder },
+        state: { mailView: { ...view, filters: {} } },
+        replace: true,
+      });
     }
   };
 
@@ -705,15 +719,7 @@ export function MailPage({ user }: { user: AuthUser }) {
           {loading && <Loading queries={[boxes, list]} />}
           {known && items.length === 0 && (
             <p className="text-muted">
-              {t(
-                place.search
-                  ? filters.from !== undefined || filters.to !== undefined
-                    ? 'mail.search.nonePeople'
-                    : 'mail.search.none'
-                  : filtered
-                    ? 'mail.filter.none'
-                    : 'mail.list.empty',
-              )}
+              {t(place.search ? noResult : filtered ? 'mail.filter.none' : 'mail.list.empty')}
             </p>
           )}
           {items.length > 0 && (
