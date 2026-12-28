@@ -33,6 +33,7 @@ import { type BlobOrigin, isOwnEncryption, type ScanState } from '../domain/scan
 import { searchWords } from '../domain/search.ts';
 import { canMove, MAX_DEPTH } from '../domain/tree.ts';
 import * as browse from '../infra/browse.ts';
+import { textLockHolder } from '../domain/text-lock.ts';
 import * as editing from '../infra/edit-sessions.ts';
 import * as repo from '../infra/repository.ts';
 import * as scans from '../infra/scans.ts';
@@ -628,7 +629,10 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
     for (const locked of await editing.locksUnder(tx, nodeId)) {
       const c = await repo.chain(tx, locked);
       let writer = false;
-      for (const userId of await editing.writersOf(tx, locked)) {
+      // Un texte n'a qu'une personne qui écrit ; un document Office, toutes celles qui l'ont ouvert.
+      const holder = textLockHolder((await editing.liveLock(tx, locked))?.lockId ?? '');
+      const writers = holder === null ? await editing.writersOf(tx, locked) : [holder];
+      for (const userId of writers) {
         writer =
           (await identity.isActive(tenantId, userId)) &&
           (await may(tenantId, { userId }, 'editor', c));

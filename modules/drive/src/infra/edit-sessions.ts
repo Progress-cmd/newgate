@@ -59,6 +59,10 @@ export async function recordWrite(
      where token_hash = ${hash}`);
 }
 
+export async function deleteToken(tx: TenantDb, hash: Buffer): Promise<void> {
+  await tx.execute(sql`delete from drive.edit_tokens where token_hash = ${hash}`);
+}
+
 export async function deleteTokensOf(tx: TenantDb, nodeId: string): Promise<void> {
   await tx.execute(sql`delete from drive.edit_tokens where node_id = ${nodeId}::uuid`);
 }

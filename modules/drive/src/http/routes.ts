@@ -23,9 +23,11 @@ import {
 import { ARCHIVE_MAX_ENTRIES } from '../application/archives.ts';
 import { type DriveApi, type DriveNode, MAX_CURSOR_LENGTH } from '../application/drive.ts';
 import type { OfficeApi } from '../application/office.ts';
-import { NotFoundError } from '../domain/errors.ts';
+import { TEXT_KINDS, type TextApi, type TextHolder } from '../application/text.ts';
+import { NotFoundError, TextInUseError } from '../domain/errors.ts';
 import { FILE_TYPES } from '../domain/file-type.ts';
 import { MAX_SEARCH_LENGTH } from '../domain/search.ts';
+import { LINE_ENDINGS, MAX_TEXT_BYTES } from '../domain/text-content.ts';
 import { DOCUMENT_KINDS } from '../office/templates.ts';
 import { toProblem } from './problems.ts';
 import {
@@ -117,6 +119,11 @@ const share = z.object({
   /** Le dossier partagé d'où vient cet accès ; nul s'il est donné ici. */
   from: z.object({ nodeId: z.uuid(), name: z.string() }).nullable(),
 });
+const textFormat = z.object({ bom: z.boolean(), lineEnding: z.enum(LINE_ENDINGS) }).strict();
+const textSession = z.string().max(200);
+const withSession = z.object({ session: textSession }).strict();
+/** Un caractère peut s'écrire en deux dans le JSON (fin de ligne, guillemet) ; plus le reste de la demande. */
+const TEXT_BODY_LIMIT = 2 * MAX_TEXT_BYTES + 65_536;
 const downloadLink = z.object({ url: z.string(), expiresAt: z.string() });
 const previewLink = downloadLink.extend({ kind: z.enum(['image', 'pdf', 'text']) });
 const archiveLink = z.object({
@@ -217,6 +224,12 @@ export interface DriveLimits {
   archiveJobsPerMinute: number;
   /** Lectures de l'avancement de ces travaux, par utilisateur et par minute : l'interface le suit. */
   jobListsPerMinute: number;
+  /** Lectures de texte, et séances commencées, chacune à part, par utilisateur et par minute (D-129). */
+  textsPerMinute: number;
+  /** Enregistrements de texte ; la page en fait un toutes les 5 secondes au plus. */
+  textSavesPerMinute: number;
+  /** Séances prolongées ou finies : sans lire de texte. */
+  textRenewalsPerMinute: number;
   /** Transferts de contenu simultanés sur l'instance (503 au-delà). */
   transfersGlobal: number;
   /** Transferts de contenu simultanés par utilisateur, ou par IP pour les tickets (429 au-delà). */
@@ -237,6 +250,9 @@ export const DEFAULT_DRIVE_LIMITS: DriveLimits = {
   archivesPerMinute: 20,
   archiveJobsPerMinute: 20,
   jobListsPerMinute: 120,
+  textsPerMinute: 30,
+  textSavesPerMinute: 30,
+  textRenewalsPerMinute: 120,
   transfersGlobal: 64,
   transfersPerUser: 8,
   minimumRate: { bytes: 64 * 1024, windowMs: 60_000 },
@@ -259,13 +275,14 @@ export function registerDriveRoutes(
     limits?: Partial<DriveLimits>;
     /** Absent : pas d'éditeur configuré. */
     office?: Pick<OfficeApi, 'open' | 'create'>;
+    texts: TextApi;
     /** Vrai si l'origine de contenu est configurée (D-94) : annoncé à l'interface. */
     previewEnabled?: boolean;
     /** Places de transfert, à partager avec les routes WOPI ; propres à ces routes par défaut. */
     transfers?: TransferGate;
   },
 ): void {
-  const { drive } = deps;
+  const { drive, texts } = deps;
   const limits = { ...DEFAULT_DRIVE_LIMITS, ...deps.limits };
   const api = app.withTypeProvider<ZodTypeProvider>();
   const perUser = (name: string, perMinute: number) => userRateLimit(app, { name, perMinute });
@@ -975,11 +992,12 @@ export function registerDriveRoutes(
       schema: {
         tags,
         operationId: 'createDriveDocument',
-        summary: 'Créer un document, un tableur ou une présentation vierge dans un dossier',
+        summary:
+          'Créer un document, un tableur, une présentation ou un texte vierge dans un dossier',
         params: nodeParams,
         body: z
           .object({
-            kind: z.enum(DOCUMENT_KINDS),
+            kind: z.enum([...DOCUMENT_KINDS, ...TEXT_KINDS]),
             name: z.string().max(1024),
           })
           .strict(),
@@ -988,11 +1006,175 @@ export function registerDriveRoutes(
     },
     async (request, reply) => {
       const { t, a } = await who(request);
+      const { kind, name } = request.body;
+      const parentId = request.params.nodeId;
       const created = await one(t, a, () => {
+        if (kind === 'text' || kind === 'markdown') {
+          return texts.create(t, a, parentId, { kind, name });
+        }
         if (deps.office === undefined) throw new NotFoundError();
-        return deps.office.create(t, a, request.params.nodeId, request.body);
+        return deps.office.create(t, a, parentId, { kind, name });
       });
       return reply.status(201).send(created);
+    },
+  );
+
+  /** Le nom de qui écrit ; `me` : la même personne, ailleurs. */
+  async function holder(t: TenantId, a: DriveActor, { userId }: TextHolder) {
+    const names = await namesOf(t, new Set(userId === null ? [] : [userId]));
+    return { me: userId === a.userId, name: names.get(userId ?? '') ?? '' };
+  }
+
+  /**
+   * Comme `run`, en nommant qui écrit déjà. `loads` : un texte passe en entier par la mémoire et prend une place, celle
+   * des éditeurs, que les envois en cours n'occupent pas.
+   */
+  async function onText<R>(
+    request: FastifyRequest,
+    fn: (t: TenantId, a: DriveActor) => Promise<R>,
+    { loads = true } = {},
+  ): Promise<R> {
+    const { t, a } = await who(request);
+    const release = loads
+      ? acquireFrom(transfers, `${t}:${requireAuth(request).subject}`, 'editor')
+      : () => undefined;
+    try {
+      return await fn(t, a);
+    } catch (error) {
+      if (!(error instanceof TextInUseError)) throw toProblem(error);
+      const { me, name } = await holder(t, a, { userId: error.holderId });
+      throw new ProblemError({
+        status: 409,
+        slug: me ? 'text-open-elsewhere' : 'text-in-use',
+        title: me ? 'Texte ouvert ailleurs par vous' : 'Texte en cours de modification',
+        extensions: { holder: name },
+      });
+    } finally {
+      release();
+    }
+  }
+
+  const textRenewals = perUser('drive-text-renewals', limits.textRenewalsPerMinute);
+
+  api.get(
+    '/drive/nodes/:nodeId/text',
+    {
+      preHandler: perUser('drive-text-reads', limits.textsPerMinute),
+      schema: {
+        tags,
+        operationId: 'readDriveText',
+        summary: 'Texte d’un fichier, à lire ou à modifier (2 Mio au plus)',
+        params: nodeParams,
+        response: {
+          200: z.object({
+            name: z.string(),
+            /** Lignes séparées par `\n`, quelles que soient celles du fichier. */
+            text: z.string(),
+            format: textFormat,
+            /** Encodage que l'enregistrement remplacera par UTF-8. */
+            convertedFrom: z.enum(['utf-16le', 'utf-16be', 'windows-1252']).nullable(),
+            mixedLineEndings: z.boolean(),
+            /** Illisible par endroits : ne se modifie pas. */
+            damaged: z.boolean(),
+            contentId: z.uuid(),
+            canWrite: z.boolean(),
+            heldBy: z.object({ me: z.boolean(), name: z.string() }).nullable(),
+          }),
+        },
+      },
+    },
+    async (request) =>
+      onText(request, async (t, a) => {
+        const { heldBy, ...file } = await texts.read(t, a, request.params.nodeId);
+        return { ...file, heldBy: heldBy === null ? null : await holder(t, a, heldBy) };
+      }),
+  );
+
+  api.put(
+    '/drive/nodes/:nodeId/text',
+    {
+      bodyLimit: TEXT_BODY_LIMIT,
+      preHandler: perUser('drive-text-saves', limits.textSavesPerMinute),
+      schema: {
+        tags,
+        operationId: 'saveDriveText',
+        summary: 'Enregistrer le texte, si le fichier a encore le contenu lu',
+        params: nodeParams,
+        body: withSession.extend({
+          contentId: z.uuid(),
+          text: z.string(),
+          format: textFormat,
+        }),
+        response: { 200: z.object({ contentId: z.uuid(), at: z.string() }) },
+      },
+    },
+    async (request) =>
+      onText(request, (t, a) => {
+        const { session, ...input } = request.body;
+        return texts.save(t, a, request.params.nodeId, session, input);
+      }),
+  );
+
+  api.post(
+    '/drive/nodes/:nodeId/text/session',
+    {
+      preHandler: perUser('drive-text-sessions', limits.textsPerMinute),
+      schema: {
+        tags,
+        operationId: 'beginDriveText',
+        summary: 'Commencer à écrire : une personne à la fois ; `take` reprend sa propre séance',
+        params: nodeParams,
+        body: z.object({ take: z.boolean().optional() }).strict(),
+        response: {
+          200: z.object({ session: z.string(), expiresAt: z.string(), contentId: z.uuid() }),
+        },
+      },
+    },
+    async (request) =>
+      onText(request, (t, a) =>
+        texts.begin(t, a, request.params.nodeId, { take: request.body.take ?? false }),
+      ),
+  );
+
+  api.put(
+    '/drive/nodes/:nodeId/text/session',
+    {
+      preHandler: textRenewals,
+      schema: {
+        tags,
+        operationId: 'renewDriveText',
+        summary: 'Garder le fichier encore deux minutes',
+        params: nodeParams,
+        body: withSession,
+        response: { 200: z.object({ contentId: z.uuid() }) },
+      },
+    },
+    async (request) =>
+      onText(request, (t, a) => texts.renew(t, a, request.params.nodeId, request.body.session), {
+        loads: false,
+      }),
+  );
+
+  api.post(
+    '/drive/nodes/:nodeId/text/session/end',
+    {
+      preHandler: textRenewals,
+      schema: {
+        tags,
+        operationId: 'endDriveText',
+        summary: 'Finir d’écrire : le fichier est libre',
+        params: nodeParams,
+        body: withSession,
+        response: { 204: z.null() },
+      },
+    },
+    async (request, reply) => {
+      await onText(
+        request,
+        (t, a) => texts.end(t, a, request.params.nodeId, request.body.session),
+        { loads: false },
+      );
+      return reply.status(204).send(null);
     },
   );
 

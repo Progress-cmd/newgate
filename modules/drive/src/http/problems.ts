@@ -19,6 +19,7 @@ import {
   QuotaExceededError,
   ScanBlockedError,
   ShareLimitError,
+  TextChangedError,
   TooManyJobsError,
   TooManyNodesError,
   TooManyUploadsError,
@@ -73,6 +74,15 @@ export function toProblem(error: unknown): unknown {
   }
   if (error instanceof FileInUseError) {
     return problem(409, 'file-in-use', 'Fichier ouvert dans l’éditeur');
+  }
+  if (error instanceof TextChangedError) {
+    return new ProblemError({
+      status: 409,
+      slug: 'text-changed',
+      title: 'Le fichier a changé depuis sa lecture',
+      // Écrit par cette séance même : la page peut continuer à partir de là.
+      ...(error.writtenId === null ? {} : { extensions: { written: error.writtenId } }),
+    });
   }
   if (error instanceof NotEditableError) {
     return problem(422, 'not-editable', 'Fichier non modifiable dans l’éditeur');

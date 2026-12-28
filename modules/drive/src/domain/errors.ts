@@ -158,6 +158,29 @@ export class StaleSessionError extends Error {
   }
 }
 
+/** Quelqu'un modifie déjà ce texte (D-129) ; `holderId` nul s'il est ouvert dans un autre éditeur. */
+export class TextInUseError extends Error {
+  readonly holderId: string | null;
+
+  constructor(holderId: string | null) {
+    super('Ce texte est en cours de modification');
+    this.name = 'TextInUseError';
+    this.holderId = holderId;
+  }
+}
+
+/** Le fichier n'a plus le contenu d'où part cette modification : l'enregistrer effacerait le travail d'un autre. */
+export class TextChangedError extends Error {
+  /** Contenu courant, si c'est cette séance qui l'a écrit : la réponse d'un enregistrement s'est perdue. */
+  readonly writtenId: string | null;
+
+  constructor(writtenId: string | null = null) {
+    super('Le fichier a changé depuis sa lecture');
+    this.name = 'TextChangedError';
+    this.writtenId = writtenId;
+  }
+}
+
 /**
  * Révocation d'incident incomplète : des tenants gardent peut-être des jetons et des verrous d'édition.
  * `cause` : premier échec.

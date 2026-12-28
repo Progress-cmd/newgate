@@ -207,6 +207,11 @@ async function aliceFixtures() {
 
 type Route = [method: Method, url: string, body?: unknown];
 
+const aText = {
+  ...{ session: 'x', contentId: newId(), text: 'x' },
+  format: { bom: false, lineEnding: 'lf' },
+};
+
 function routes(f: Awaited<ReturnType<typeof aliceFixtures>>): Route[] {
   return [
     ['GET', '/drive/root'],
@@ -225,6 +230,11 @@ function routes(f: Awaited<ReturnType<typeof aliceFixtures>>): Route[] {
     ['DELETE', `/drive/uploads/${f.session}`],
     ['POST', `/drive/nodes/${f.file}/download`],
     ['POST', `/drive/nodes/${f.folder}/documents`, { kind: 'document', name: 'x' }],
+    ['POST', `/drive/nodes/${f.folder}/documents`, { kind: 'markdown', name: 'x' }],
+    ['GET', `/drive/nodes/${f.file}/text`],
+    ['POST', `/drive/nodes/${f.file}/text/session`, {}],
+    ['PUT', `/drive/nodes/${f.file}/text/session`, { session: 'x' }],
+    ['PUT', `/drive/nodes/${f.file}/text`, aText],
     ['GET', `/drive/nodes/${f.file}/versions`],
     ['POST', `/drive/nodes/${f.file}/versions/${f.version}/download`],
     ['POST', `/drive/nodes/${f.file}/versions/${f.version}/restore`],
@@ -1176,6 +1186,116 @@ describe('drive routes: browse (D-102)', () => {
   });
 });
 
+describe('drive routes: text files (D-129)', () => {
+  const format = { bom: false, lineEnding: 'lf' };
+
+  /** Un texte d'Alice, que Carol peut modifier et Dora lire : des comptes neufs, d'autres tests en désactivent. */
+  async function shared() {
+    const fresh = (): Who => ({ sub: newId(), tenant: A, email: `${newId()}@acme.test` });
+    const [carol, dora] = [fresh(), fresh()];
+    const parent = await rootOf(alice);
+    const made = await ok(alice, 'POST', `/drive/nodes/${parent}/documents`, {
+      ...{ kind: 'markdown', name: `n-${newId()}` },
+    });
+    const nodeId = made.nodeId as string;
+    // Le partage attend le verdict de l'analyse, que rien ne rend ici.
+    await mdb.env.superuser.query(
+      `update drive.blobs set scan_status = 'clean', scanned_seq = scan_seq, read_through = true
+        where blob_id = (select blob_id from drive.nodes where node_id = $1)`,
+      [nodeId],
+    );
+    for (const [who, permission] of [
+      [carol, 'editor'],
+      [dora, 'viewer'],
+    ] as const) {
+      const { user } = (await ok(who, 'GET', '/me')) as { user: { id: string } };
+      const subject = { type: 'user', id: user.id };
+      await ok(alice, 'PUT', `/drive/nodes/${nodeId}/shares`, { subject, permission });
+    }
+    return { carol, dora, nodeId, name: made.name as string, url: `/drive/nodes/${nodeId}/text` };
+  }
+
+  it('creates, reads, writes and closes a text, without an Office editor', async () => {
+    const { url, name, nodeId, carol, dora } = await shared();
+    expect(name).toMatch(/\.md$/);
+    const read = await ok(alice, 'GET', url);
+    expect(read).toEqual({
+      ...{ name, text: '', format, convertedFrom: null, mixedLineEndings: false, damaged: false },
+      ...{ contentId: read.contentId, canWrite: true, heldBy: null },
+    });
+    const { session, contentId } = await ok(alice, 'POST', `${url}/session`, {});
+    expect(contentId).toBe(read.contentId);
+    const text = '# Été\n';
+    const saved = await ok(alice, 'PUT', url, { session, contentId, text, format });
+    expect(await ok(alice, 'PUT', `${url}/session`, { session })).toEqual({
+      contentId: saved.contentId,
+    });
+    expect(await ok(carol, 'GET', url)).toMatchObject({ text, canWrite: true });
+    // Pas encore analysé : qui ne peut que lire attend.
+    expect((await call(dora, 'GET', url)).json.type).toBe('/problems/scan-pending');
+    const { res } = await call(alice, 'POST', `${url}/session/end`, { json: { session } });
+    expect(res.statusCode).toBe(204);
+    expect((await ok(alice, 'GET', url)).heldBy).toBeNull();
+    const versions = (await ok(alice, 'GET', `/drive/nodes/${nodeId}/versions`)).items as unknown[];
+    expect(versions).toHaveLength(2);
+    expect(logLines.some((line) => line.includes(session as string))).toBe(false);
+  });
+
+  it('names who is writing, and says when it is oneself elsewhere', async () => {
+    const { url, carol } = await shared();
+    const { session } = await ok(carol, 'POST', `${url}/session`, {});
+    const names = await ok(carol, 'GET', '/me');
+    const { displayName } = names.user as { displayName: string };
+    expect((await ok(alice, 'GET', url)).heldBy).toEqual({ me: false, name: displayName });
+    expect((await ok(carol, 'GET', url)).heldBy).toEqual({ me: true, name: displayName });
+    const refused = await call(alice, 'POST', `${url}/session`, { json: { take: true } });
+    expect(refused.res.statusCode).toBe(409);
+    expect(refused.json).toMatchObject({ type: '/problems/text-in-use', holder: displayName });
+    const mine = await call(carol, 'POST', `${url}/session`, { json: {} });
+    expect(mine.res.statusCode).toBe(409);
+    expect(mine.json.type).toBe('/problems/text-open-elsewhere');
+    await ok(carol, 'POST', `${url}/session`, { take: true });
+    const old = await call(carol, 'PUT', `${url}/session`, { json: { session } });
+    expect(old.json.type).toBe('/problems/text-open-elsewhere');
+  });
+
+  it('refuses the session of someone else, a changed content and a reader', async () => {
+    const { url, carol, dora } = await shared();
+    const { session, contentId } = await ok(alice, 'POST', `${url}/session`, {});
+    const body = { session, contentId, text: 'a', format };
+    expect((await call(carol, 'PUT', url, { json: body })).res.statusCode).toBe(404);
+    expect((await call(dora, 'POST', `${url}/session`, { json: {} })).res.statusCode).toBe(404);
+    // Finir ne dit jamais rien, et ne finit que la sienne.
+    for (const who of [carol, bob, dora]) {
+      const { res } = await call(who, 'POST', `${url}/session/end`, { json: { session } });
+      expect(res.statusCode).toBe(204);
+    }
+    const saved = await ok(alice, 'PUT', url, body);
+    const changed = await call(alice, 'PUT', url, { json: body });
+    expect(changed.res.statusCode).toBe(409);
+    expect(changed.json).toMatchObject({
+      ...{ type: '/problems/text-changed', written: saved.contentId },
+    });
+  });
+
+  it('reads a request of 2 MiB made of line ends, and refuses a text too large', async () => {
+    const { url } = await shared();
+    const { session, contentId } = await ok(alice, 'POST', `${url}/session`, {});
+    // Les droits de ce déploiement limitent un fichier à 1 Mio : c'est ce refus-là qui répond.
+    const large = { session, contentId, text: '\n'.repeat(2 ** 21), format };
+    const refused = await call(alice, 'PUT', url, { json: large });
+    expect(refused.res.statusCode).toBe(413);
+    expect(refused.json.type).toBe('/problems/file-too-large');
+    const over = await call(alice, 'PUT', url, {
+      json: { ...large, text: 'a'.repeat(2 ** 21 + 1) },
+    });
+    expect(over.res.statusCode).toBe(413);
+    const binary = await call(alice, 'PUT', url, { json: { ...large, text: '\0' } });
+    expect(binary.res.statusCode).toBe(422);
+    expect(binary.json.type).toBe('/problems/not-editable');
+  });
+});
+
 describe('readiness', () => {
   it('turns 503 when the bucket is gone', async () => {
     const lonely = createS3BlobStorage({
@@ -1224,6 +1344,9 @@ describe('drive routes: limits (D-51)', () => {
           searchesPerMinute: 2,
           viewsPerMinute: 2,
           archivesPerMinute: 4,
+          textsPerMinute: 2,
+          textSavesPerMinute: 2,
+          textRenewalsPerMinute: 2,
           archiveJobsPerMinute: 2,
           transfersGlobal: 3,
           transfersPerUser: 2,
@@ -1295,6 +1418,52 @@ describe('drive routes: limits (D-51)', () => {
     expect(refused.json.type).toBe('/problems/rate-limited');
     expect(refused.res.headers['retry-after']).toMatch(/^[1-9][0-9]*$/);
     expect((await session(fresh(), 1)).length).toBeGreaterThan(0);
+  });
+
+  it('limits the reading and the writing of texts per user, each on its own', async () => {
+    const erin = fresh();
+    const url = `/drive/nodes/${newId()}/text`;
+    for (const [method, path, body] of [
+      ['GET', url, undefined],
+      ['PUT', url, aText],
+      ['POST', `${url}/session`, {}],
+      ['PUT', `${url}/session`, { session: 'x' }],
+    ] as const) {
+      for (let i = 0; i < 2; i += 1) {
+        expect((await on(erin, method, path, body)).res.statusCode).toBe(404);
+      }
+      expect((await on(erin, method, path, body)).res.statusCode).toBe(429);
+    }
+  });
+
+  it('saves a text while the transfers of its writer are all taken', async () => {
+    const erin = fresh();
+    const root = (await on(erin, 'GET', '/drive/root')).json.nodeId as string;
+    const made = await on(erin, 'POST', `/drive/nodes/${root}/documents`, {
+      ...{ kind: 'text', name: 'n' },
+    });
+    const url = `/drive/nodes/${made.json.nodeId as string}/text`;
+    const { session: writing, contentId } = (await on(erin, 'POST', `${url}/session`, {})).json;
+    const sending = [];
+    for (const size of [2, 3]) {
+      const transfer = openTransfer(erin, await session(erin, size), size);
+      await transfer.holdsSlot();
+      sending.push(transfer);
+    }
+    const saved = await on(erin, 'PUT', url, { ...aText, session: writing, contentId });
+    expect(saved.res.statusCode).toBe(200);
+    // La main se garde et se rend même quand l'instance n'a plus une place.
+    const other = fresh();
+    const last = openTransfer(other, await session(other, 4), 4);
+    await last.holdsSlot();
+    const json = { session: writing };
+    expect((await on(erin, 'GET', url)).res.statusCode).toBe(503);
+    expect((await on(erin, 'PUT', `${url}/session`, json)).res.statusCode).toBe(200);
+    expect((await on(erin, 'POST', `${url}/session/end`, json)).res.statusCode).toBe(204);
+    for (const transfer of [...sending, last]) {
+      transfer.finish();
+      expect((await transfer.pending).res.statusCode).toBe(201);
+    }
   });
 
   it('limits extractions and compressions together per user', async () => {

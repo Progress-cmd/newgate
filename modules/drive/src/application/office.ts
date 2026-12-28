@@ -11,42 +11,26 @@
 // Les lignes d'autres arbres ne sont jamais attendues (deleteExpired : skip locked). Une révocation
 // prend edit_tokens en entier, puis edit_locks : même ordre.
 import { createHash, randomBytes } from 'node:crypto';
-import { type ModuleDatabase, newId, parseTenantId, type TenantId } from '@newgate/platform';
+import { type ModuleDatabase, parseTenantId, type TenantId } from '@newgate/platform';
 import { z } from 'zod';
-import {
-  FileTooLargeError,
-  NotEditableError,
-  ContentGoneError,
-  NotFoundError,
-  RevocationIncompleteError,
-  StaleSessionError,
-} from '../domain/errors.ts';
-import { normalizeName } from '../domain/names.ts';
+import { NotEditableError, NotFoundError, RevocationIncompleteError } from '../domain/errors.ts';
+import { normalizeName, withExtension } from '../domain/names.ts';
 import {
   EDITABLE_FORMATS,
   type EditableFormats,
   extensionOf,
   hasZipSignature,
   MAX_EDITABLE_BYTES,
-  replacement,
   ZIP_SIGNATURE_BYTES,
 } from '../domain/office.ts';
 import * as editing from '../infra/edit-sessions.ts';
 import type { OfficeDiscovery } from '../infra/office/discovery.ts';
 import type { NodeRow } from '../infra/repository.ts';
-import { blobKey, BlobNotFoundError } from '../infra/s3/blob-storage.ts';
-import * as uploads from '../infra/uploads.ts';
+import { blobKey } from '../infra/s3/blob-storage.ts';
 import * as versions from '../infra/versions.ts';
 import { blankTemplate, DOCUMENT_KINDS, type DocumentKind } from '../office/templates.ts';
-import {
-  createDriveAccess,
-  discardLater,
-  type DriveActor,
-  type DriveDeps,
-  head,
-  parseActor,
-  tenantOfSecret,
-} from './access.ts';
+import { type DriveActor, type DriveDeps, head, parseActor, tenantOfSecret } from './access.ts';
+import { createEditAccess, type EditSession, singleChunk } from './edit-access.ts';
 import { requireScanAccess, requireServable } from './scan-access.ts';
 import { createDriveFiles, type DriveNode } from './drive.ts';
 
@@ -56,14 +40,7 @@ export const EDIT_TOKEN_TTL_SECONDS = 28_800;
 export const LOCK_TTL_SECONDS = 1_800;
 
 /** Session d'édition, rendue par resolve pour une seule demande : ne pas la garder. */
-export interface OfficeSession {
-  tenantId: TenantId;
-  userId: string;
-  nodeId: string;
-  canWrite: boolean;
-  /** Empreinte du jeton (SHA-256, hexadécimal), jamais le jeton. */
-  tokenHash: string;
-}
+export type OfficeSession = EditSession;
 
 /** `currentLock` : verrou en place, vide s'il n'y en a pas. */
 export type LockResult = { ok: true } | { ok: false; currentLock: string };
@@ -170,15 +147,7 @@ export interface OfficeRevocation {
 const lockIdSchema = z.string().min(1).max(1024);
 const createSchema = z.object({ kind: z.enum(DOCUMENT_KINDS), name: z.string() }).strict();
 
-/** Le nom, avec l'extension du format s'il ne la porte pas déjà (casse ignorée, nom non vide devant). */
-function withExtension(name: string, extension: string): string {
-  const suffix = `.${extension}`;
-  const done = name.length > suffix.length && name.slice(-suffix.length).toLowerCase() === suffix;
-  return done ? name : `${name}${suffix}`;
-}
-
 const sha256 = (token: string): Buffer => createHash('sha256').update(token).digest();
-const hashOf = (s: OfficeSession): Buffer => Buffer.from(s.tokenHash, 'hex');
 
 /** Conflit avec le verrou en place, ou null si l'enregistrement est admis. */
 function lockConflict(
@@ -190,14 +159,6 @@ function lockConflict(
   if (held === null) return currentSize === 0 ? null : { ok: false, currentLock: '' };
   return held.lockId === lockId ? null : { ok: false, currentLock: held.lockId };
 }
-
-const singleChunk = (bytes: Uint8Array): ReadableStream<Uint8Array> =>
-  new ReadableStream({
-    start(controller) {
-      controller.enqueue(bytes);
-      controller.close();
-    },
-  });
 
 /** Le même flux, une fois sa signature ZIP vérifiée. Lève NotEditableError sinon. */
 async function requireZip(body: ReadableStream<Uint8Array>): Promise<ReadableStream<Uint8Array>> {
@@ -238,34 +199,20 @@ export function createOfficeModule(
   const { db, identity, storage, discovery, formats = EDITABLE_FORMATS } = deps;
   const editorUrl = deps.editorUrl.replace(/\/+$/, '');
   const wopiUrl = deps.wopiUrl.replace(/\/+$/, '');
-  const { limits, claimSpace, abandon, may, authorize, mutate } = createDriveAccess(deps);
+  const {
+    may,
+    authorize,
+    mutate,
+    fileOf,
+    writableFile,
+    liveToken,
+    contentOf,
+    withStored,
+    saveContent,
+  } = createEditAccess(deps);
   const files = createDriveFiles(deps, 'template');
 
   type Tx = Parameters<typeof authorize>[0];
-
-  /** Fichier de la session, si elle y a encore droit ; sinon 404. */
-  async function fileOf(
-    tx: Tx,
-    s: Pick<OfficeSession, 'tenantId' | 'userId' | 'nodeId'>,
-    permission: 'viewer' | 'editor',
-  ): Promise<NodeRow> {
-    if (!(await identity.isActive(s.tenantId, s.userId))) throw new NotFoundError();
-    const node = head(await authorize(tx, s.tenantId, { userId: s.userId }, s.nodeId, permission));
-    if (node.kind !== 'file') throw new NotFoundError();
-    return node;
-  }
-
-  const writableFile = (tx: Tx, s: OfficeSession): Promise<NodeRow> => {
-    if (!s.canWrite) throw new NotFoundError();
-    return fileOf(tx, s, 'editor');
-  };
-
-  /** Jeton de la session, gardé jusqu'à la fin de la transaction ; 404 s'il ne vaut plus. */
-  async function liveToken(tx: Tx, s: OfficeSession): Promise<editing.EditToken> {
-    const token = await editing.holdToken(tx, hashOf(s));
-    if (token === null || !token.canWrite || token.nodeId !== s.nodeId) throw new NotFoundError();
-    return token;
-  }
 
   /** Opération sur le verrou : droit, fichier et jeton revérifiés, sous le verrou de l'arbre. */
   async function withLock(
@@ -306,28 +253,6 @@ export function createOfficeModule(
       end: ZIP_SIGNATURE_BYTES - 1,
     });
     return hasZipSignature(new Uint8Array(await new Response(body).arrayBuffer()));
-  }
-
-  async function contentOf(tx: Tx, nodeId: string) {
-    const content = await versions.currentContent(tx, nodeId);
-    if (content === null) throw new NotFoundError();
-    return content;
-  }
-
-  /**
-   * Lit en base le contenu courant, puis S3. Un enregistrement peut remplacer ce contenu en cours de route et le faire
-   * effacer, de la base ou de S3 : on relit alors la base, une seule fois.
-   */
-  async function withStored<C, R>(
-    current: () => Promise<C>,
-    fetch: (content: C) => Promise<R>,
-  ): Promise<R> {
-    try {
-      return await fetch(await current());
-    } catch (error) {
-      if (!(error instanceof BlobNotFoundError || error instanceof ContentGoneError)) throw error;
-      return fetch(await current());
-    }
   }
 
   return {
@@ -527,123 +452,25 @@ export function createOfficeModule(
       );
     },
 
-    async save(rawSession, lockId, body, size, signal) {
-      signal?.throwIfAborted();
-      const id = parseTenantId(rawSession.tenantId);
-      const s = { ...rawSession, tenantId: id };
-      const bounds = await limits(id);
-
-      // 1. Verrou, jeton et quota ; réserve et numéro d'ordre, sous le verrou de l'arbre.
-      const started = await mutate(id, [s.nodeId], async (tx) => {
-        const node = await writableFile(tx, s);
-        // Avant le verrou : un contenu devenu infecté répond 404, quel que soit le verrou (D-90).
-        await requireServable(
-          tx,
-          { blobId: (await contentOf(tx, node.nodeId)).blobId, fileOwnerId: node.ownerId },
-          s.userId,
-          'edit',
-        );
-        const refused = lockConflict(
-          await editing.liveLock(tx, node.nodeId),
-          lockId,
-          node.sizeBytes,
-        );
-        if (refused !== null) return refused;
-        await liveToken(tx, s);
-        // Le format a été vérifié à l'ouverture : le fichier a pu être renommé depuis.
-        const zip = formats.get(extensionOf(node.name))?.zip ?? true;
-        // Un contenu vide n'est jamais une archive ZIP : il n'est admis que pour un format qui n'en
-        // exige pas. Aucun de EDITABLE_FORMATS ; le validateur WOPI de Microsoft, lui, en a besoin.
-        if (!Number.isSafeInteger(size) || size < (zip ? 1 : 0) || size > MAX_EDITABLE_BYTES) {
-          throw new NotEditableError();
-        }
-        if (size > bounds.maxFile) throw new FileTooLargeError(bounds.maxFile);
-        await discardLater(tx, await uploads.releaseExpired(tx));
-        // L'éditeur enregistre jusqu'à deux fois le volume du jour : le refuser ferait perdre
-        // ce qui vient d'être écrit (D-121).
-        const margin = { ...bounds, daily: 2 * bounds.daily };
-        await claimSpace(tx, id, s.userId, { bytes: size, nodes: 0 }, margin);
-        const uploadId = newId();
-        const blobId = newId();
-        await uploads.insertEditUpload(tx, id, {
-          uploadId,
-          userId: s.userId,
-          file: node,
-          sizeBytes: size,
-          blobId,
-        });
-        // Abandonnée pendant l'attente du verrou : un numéro pris maintenant passerait devant une
-        // demande plus récente, déjà enregistrée. La réserve part avec la transaction.
-        signal?.throwIfAborted();
-        return {
-          ok: true as const,
-          uploadId,
-          blobId,
-          zip,
-          saveSeq: await versions.nextSaveSeq(tx),
-        };
-      });
-      if (!started.ok) return started;
-      const { uploadId, blobId, saveSeq } = started;
-
-      try {
-        // 2. Transfert, hors transaction (D-42).
-        const content = started.zip ? await requireZip(body) : body;
-        const stored = await storage.put(blobKey(id, blobId), content, size);
-
-        // 3. Tout revérifier, puis remplacer le contenu.
-        const result = await mutate(id, [s.nodeId], async (tx) => {
-          const node = await writableFile(tx, s);
-          const held = await editing.liveLock(tx, node.nodeId);
-          const refused = lockConflict(held, lockId, node.sizeBytes);
-          if (refused !== null) return refused;
-          const token = await liveToken(tx, s);
-          const current = await contentOf(tx, node.nodeId);
-          await requireServable(
-            tx,
-            { blobId: current.blobId, fileOwnerId: node.ownerId },
-            s.userId,
-            'edit',
-          );
-          // Commencé avant l'enregistrement, ou la restauration, qui a écrit le contenu courant.
-          if (current.saveSeq !== null && BigInt(current.saveSeq) > BigInt(saveSeq)) {
-            throw new StaleSessionError();
+    async save(s, lockId, body, size, signal) {
+      return saveContent(s, {
+        size,
+        ...(signal === undefined ? {} : { signal }),
+        refusal: ({ node, held }) => lockConflict(held, lockId, node.sizeBytes),
+        prepare(node) {
+          // Le format a été vérifié à l'ouverture : le fichier a pu être renommé depuis.
+          const zip = formats.get(extensionOf(node.name))?.zip ?? true;
+          // Un contenu vide n'est jamais une archive ZIP : il n'est admis que pour un format qui n'en
+          // exige pas. Aucun de EDITABLE_FORMATS ; le validateur WOPI de Microsoft, lui, en a besoin.
+          if (!Number.isSafeInteger(size) || size < (zip ? 1 : 0) || size > MAX_EDITABLE_BYTES) {
+            throw new NotEditableError();
           }
-          const effect = replacement({
-            lockArchived: held?.archived ?? false,
-            tokenArchived: token.archived,
-            writtenByToken: token.writtenBlobId === current.blobId,
-          });
-          if (effect === 'refuse') throw new StaleSessionError();
-          // Réserve déjà rendue par le nettoyage : l'espace n'est plus compté, on n'écrit rien.
-          if ((await uploads.deleteUpload(tx, uploadId)) === null) throw new StaleSessionError();
-          await uploads.insertBlob(tx, id, {
-            blobId,
-            sizeBytes: stored.bytes,
-            sha256: stored.sha256,
-            origin: 'editor',
-            createdBy: s.userId,
-          });
-          await uploads.release(tx, size, true);
-          const archive = effect === 'archive';
-          const { orphanBlobIds, at } = await versions.replaceContent(
-            tx,
-            id,
-            node.nodeId,
-            { blobId, sizeBytes: stored.bytes, authorId: s.userId, saveSeq },
-            { archive },
-          );
-          await discardLater(tx, orphanBlobIds);
-          await editing.recordWrite(tx, hashOf(s), { blobId, archived: archive });
+          return () => (zip ? requireZip(body) : Promise.resolve(body));
+        },
+        async written(tx, { node, held }) {
           if (held !== null) await editing.markLockSaved(tx, node.nodeId);
-          return { ok: true as const, blobId, at: at.toISOString() };
-        });
-        if (!result.ok) await abandon(id, uploadId, blobId);
-        return result;
-      } catch (error) {
-        await abandon(id, uploadId, blobId);
-        throw error;
-      }
+        },
+      });
     },
   };
 }

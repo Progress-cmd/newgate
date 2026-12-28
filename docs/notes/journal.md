@@ -4,6 +4,20 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-28 — Session 43 : modifier un texte, côté serveur
+
+**Fait**
+- PR #100 (édition à plusieurs) mise en service.
+- Plan de la modification des textes et du Markdown accepté (D-129). PR A : lire, enregistrer et créer un texte par l'API, une personne à la fois, avec versions et anciens encodages. Rien de visible encore.
+- L'enregistrement atomique d'Office est devenu commun aux deux éditeurs (`edit-access.ts`).
+
+**Appris**
+- La relecture indépendante a trouvé une séance qui ne pouvait plus enregistrer après un passage par un autre appareil : chaque règle était juste seule, leur suite ne l'était pas. Les essais doivent suivre une personne d'un appareil à l'autre, pas seulement chaque appel.
+- Sur 2 Mio, une expression régulière avec une fonction ou un tableau coûte jusqu'à dix fois plus qu'une boucle, sur le fil unique de `core`. Mesurer avec un fichier fait exprès, pas avec de la prose.
+
+**Reste**
+- PR B (l'éditeur), puis PR C (le Markdown avec son résultat à côté).
+
 ## 2026-12-28 — Session 42 : à plusieurs dans le même document
 
 **Fait**

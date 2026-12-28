@@ -9,7 +9,7 @@ export type Release = () => void;
 /**
  * `preview` : les requêtes de la visionneuse, au plafond par utilisateur à part (D-95). `archive` : une archive ZIP,
  * qui peut durer des heures ; une seule à la fois, sans gêner les autres transferts de l'utilisateur. `editor` : ce que
- * lit et enregistre l'éditeur Office ; des envois en cours ne doivent pas faire refuser un enregistrement.
+ * lisent et enregistrent les éditeurs ; des envois en cours ne doivent pas faire refuser un enregistrement.
  */
 export type TransferKind = 'transfer' | 'preview' | 'archive' | 'editor';
 

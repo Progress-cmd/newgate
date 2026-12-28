@@ -1,6 +1,6 @@
 # Sécurité du module `drive`
 
-> Phase 1.1 (`modules/drive`, routes `/api/v1/drive` dans `core`, effacement par `apps/worker`, appli `apps/web/src/apps/drive`). Décisions D-23, D-33, D-35, D-38, D-42 à D-48, D-87. Modèle STRIDE rédigé avec l'agent `securite` avant la tâche 2. Mise à jour : 2026-12-13 (versions, phase 2.3) ; 2026-12-23 (tri, recherche, récents et favoris, D-102) ; 2026-12-25 (partage entre membres, D-122) ; 2026-12-21 (antivirus, effacement différé et aperçus prévus en 1.3 et 1.7 : modèle `docs/securite/antivirus-visionneuse.md`, D-88 à D-96).
+> Phase 1.1 (`modules/drive`, routes `/api/v1/drive` dans `core`, effacement par `apps/worker`, appli `apps/web/src/apps/drive`). Décisions D-23, D-33, D-35, D-38, D-42 à D-48, D-87, D-129. Modèle STRIDE rédigé avec l'agent `securite` avant la tâche 2. Mise à jour : 2026-12-13 (versions, phase 2.3) ; 2026-12-23 (tri, recherche, récents et favoris, D-102) ; 2026-12-25 (partage entre membres, D-122) ; 2026-12-21 (antivirus, effacement différé et aperçus prévus en 1.3 et 1.7 : modèle `docs/securite/antivirus-visionneuse.md`, D-88 à D-96).
 
 ## Ce qu'on protège
 
@@ -147,6 +147,22 @@ Mêmes travaux et mêmes règles que les archives : 404 chez autrui, droits, cor
 - **Croire protégé ce qui ne l'est pas** : le résultat est relu avant d'être rangé. PDF : il exige un mot de passe, et a autant de pages. Office : déchiffré, il redonne l'original octet pour octet.
 - **Mot de passe coupé** : un PDF n'en retient que 127 octets ; plus long, il est refusé, pas raccourci.
 - **Contenu non lu par l'antivirus** : `clamd` déclare sain un document chiffré (D-88). Venu d'ailleurs, il peut donc cacher une menace : la liste le dit protégé (Office), et la copie en clair est analysée comme un envoi neuf.
+
+## Modification des textes (D-129)
+
+`core` lit et écrit le texte ; la page ne reçoit et ne rend que des caractères. La séance d'écriture est un jeton de l'édition Office (`edit_tokens`), au plus 8 heures, sur le verrou du fichier (`edit_locks`), 2 minutes, que la page prolonge.
+
+| Menace | Contre-mesure | Test |
+|---|---|---|
+| Écrire sans droit, ou après un retrait | Compte actif et droit `editor` relus à l'ouverture, à chaque prolongation et deux fois par enregistrement. 404 dans tous les cas | Lecteur, membre sans accès, autre espace, droit retiré, compte désactivé (`text.int.test.ts`) |
+| Se servir de la séance d'une autre personne | La séance s'ajoute à la connexion, elle ne la remplace pas : elle ne vaut que pour la personne, le fichier et l'espace de son ouverture. Seule son empreinte est en base, et elle ne figure ni dans une adresse ni dans un journal | Séance présentée par une collègue qui a le droit, par un autre espace, sur un autre fichier |
+| Passer d'un éditeur à l'autre avec le même jeton | Empreintes calculées différemment : une séance de texte est inconnue des routes WOPI et du relais, et l'inverse | Les deux sens |
+| Écrire par cette route dans un document Office, un PDF ou une image, ou y déposer un tel contenu | Le contenu en place et le nouveau doivent être reconnus comme du texte, aux octets | Archive ZIP mise sous une séance ouverte ; caractère nul, en-tête de PDF |
+| Effacer le travail d'une autre personne | L'enregistrement nomme le contenu lu, comparé sous le verrou de l'arbre. Le premier d'une séance garde l'ancien contenu comme version, et tout contenu écrit entre-temps par une autre séance aussi | Deux enregistrements simultanés : un seul passe |
+| Perdre des octets sans le savoir | Un texte abîmé est refusé, par la page et par `core` | Octet invalide dans un texte accentué |
+| Contourner l'antivirus | Chaque enregistrement est un contenu neuf, analysé. Qui peut modifier continue pendant l'analyse, comme pour Office ; qui ne peut que lire attend le verdict | Lecteur pendant l'analyse ; contenu déclaré infecté pendant la séance |
+| Bloquer un fichier | Le verrou tombe 2 minutes après la dernière prolongation, et tout de suite au retrait du partage. Le propriétaire peut toujours retirer l'accès. Une page modifiée peut prolonger sans écrire, 8 heures au plus par séance : même limite que pour Office | Verrou échu, partage retiré |
+| Épuiser `core` ou l'espace | 2 Mio par texte, en UTF-8. Décoder ou encoder le pire fichier de cette taille prend 65 ms (mesuré) sur le fil unique de `core` : 30 lectures, 30 ouvertures et 30 enregistrements par minute et par personne, et le verrou est regardé avant de lire. Places de transfert des éditeurs. Quota et volume du jour (deux fois, comme Office : D-121). Reste : la limite par personne tombe après la lecture du corps (4 Mio au plus), comme pour les brouillons de Mail ; celle par adresse et la connexion passent avant | 429 par route ; envois en cours ; espace plein et volume du jour, réserve rendue |
 
 ## Risque accepté : pas d'antivirus avant la 1.3
 

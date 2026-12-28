@@ -26,6 +26,8 @@ export interface DriveFixture {
   client: S3Client;
   storage: BlobStorage;
   drive: DriveApi;
+  /** Dépendances du module, pour en monter une autre partie. */
+  deps: DriveDeps;
   /** `contentUrl` : origine de contenu, sans laquelle il n'y a pas d'aperçu (D-94). */
   makeDrive(maxUploadBytes: number, contentUrl?: string, storage?: BlobStorage): DriveApi;
   /** Édition Office devant un éditeur fictif, qui annonce une page pour tous les formats. */
@@ -116,6 +118,7 @@ export async function startDriveFixture(): Promise<DriveFixture> {
     client,
     storage,
     drive,
+    deps: depsOf(1024 * MIB),
     makeDrive,
     makeOffice,
     authz,
