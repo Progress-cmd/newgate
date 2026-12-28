@@ -72,7 +72,7 @@ export interface ConversationMessage extends MessageSummary {
   senderVerified: boolean | null;
 }
 
-/** Ce que la liste garde. */
+/** Ce que la liste garde ; plusieurs à la fois se cumulent (D-130). */
 export const MESSAGE_FILTERS = ['unread', 'flagged', 'attachment'] as const;
 export type MessageFilter = (typeof MESSAGE_FILTERS)[number];
 

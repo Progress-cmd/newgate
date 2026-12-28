@@ -24,6 +24,24 @@ export const EMAIL_SEARCHES_PER_MINUTE = 120;
 /** Corps JSON d'un brouillon : texte d'un million de caractères au plus, échappé. */
 const DRAFT_BODY_LIMIT = 4 * 2 ** 20;
 
+/** Texte cherché : un caractère de commande ne va jamais dans une requête. */
+const searched = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^\P{Cc}*$/u);
+/** Un instant, ramené en UTC et à la seconde : la seule date que JMAP lit (RFC 8620 §1.4). */
+const instant = z.iso
+  .datetime({ offset: true })
+  .transform((value) => new Date(value))
+  .refine((at) => at.getUTCFullYear() >= 1 && at.getUTCFullYear() <= 9999)
+  .transform((at) => `${at.toISOString().slice(0, 19)}Z`);
+const markFilter = z.enum(MESSAGE_FILTERS);
+/** Un critère au moins, le dossier et la page mis à part. */
+const isSearch = (wanted: Record<string, unknown>) =>
+  Object.entries(wanted).some(([key, value]) => key !== 'cursor' && value !== undefined);
+
 const address = z.object({ name: z.string().nullable(), email: z.string() });
 const attachment = z.object({
   blobId: z.string(),
@@ -276,7 +294,9 @@ export function registerEmailRoutes(
     '/email/messages',
     {
       preHandler: async function (request, reply) {
-        if ((request.query as { q?: unknown }).q !== undefined) {
+        // Lire un dossier, même filtré par une marque ou une date, ne parcourt pas l'index du texte.
+        const { q, from, to, mailbox } = request.query as Record<string, unknown>;
+        if ([q, from, to].some((text) => text !== undefined) || mailbox === undefined) {
           await searches.call(this, request, reply);
         }
       },
@@ -288,14 +308,18 @@ export function registerEmailRoutes(
         querystring: z
           .object({
             mailbox: id.optional(),
-            q: z
-              .string()
-              .trim()
-              .min(1)
-              .max(200)
-              .regex(/^\P{Cc}*$/u)
-              .optional(),
-            filter: z.enum(MESSAGE_FILTERS).optional(),
+            q: searched.optional(),
+            from: searched
+              .optional()
+              .describe('Expéditeur : nom, adresse ou domaine, en mots entiers'),
+            to: searched.optional().describe('Destinataire, en copie ou en copie cachée compris'),
+            since: instant.optional().describe('Reçu à cet instant ou après'),
+            before: instant.optional().describe('Reçu avant cet instant'),
+            filter: z
+              .union([markFilter, z.array(markFilter).max(MESSAGE_FILTERS.length)])
+              .transform((value) => [value].flat())
+              .optional()
+              .describe('Plusieurs fois : ils se cumulent'),
             grouped: z
               .literal('true')
               .optional()
@@ -306,22 +330,21 @@ export function registerEmailRoutes(
             cursor: z.string().max(128).optional(),
           })
           .strict()
-          .refine(({ mailbox, q }) => mailbox !== undefined || q !== undefined)
+          .refine(({ mailbox, ...wanted }) => mailbox !== undefined || isSearch(wanted))
           .refine(
-            ({ grouped, mailbox, q, filter }) =>
-              grouped === undefined ||
-              (mailbox !== undefined && q === undefined && filter === undefined),
+            ({ grouped, mailbox, ...wanted }) =>
+              grouped === undefined || (mailbox !== undefined && !isSearch(wanted)),
           ),
         response: { 200: z.object({ items: z.array(listed), next: z.string().nullable() }) },
       },
     },
     async (request) => {
-      const { mailbox: mailboxId, q, filter, cursor, grouped } = request.query;
+      const { mailbox: mailboxId, cursor, grouped, filter: filters, ...wanted } = request.query;
       return run(request, (ctx) =>
         email.listMessages(ctx, {
+          ...wanted,
+          filters,
           ...(mailboxId === undefined ? {} : { mailboxId }),
-          ...(q === undefined ? {} : { q }),
-          ...(filter === undefined ? {} : { filter }),
           ...(cursor === undefined ? {} : { cursor }),
           grouped: grouped !== undefined,
         }),

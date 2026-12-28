@@ -226,7 +226,17 @@ describe('email routes', () => {
     await g.call(alice, 'DELETE', `/email/messages/${lost}`);
     expect((await g.call(alice, 'DELETE', url)).status).toBe(204);
     // Ni dossier ni texte cherché : la liste de quoi ?
-    for (const query of ['', '?filter=unread', '?q=%20', `?q=${'x'.repeat(201)}`, '?q=a%00b']) {
+    for (const query of [
+      '',
+      '?filter=lu',
+      '?from=%20',
+      '?to=a%0Ab',
+      '?since=hier',
+      '?since=0000-01-01T00:00:00Z',
+      '?q=%20',
+      `?q=${'x'.repeat(201)}`,
+      '?q=a%00b',
+    ]) {
       expect((await g.call(alice, 'GET', `/email/messages${query}`)).status, query).toBe(400);
     }
     expect(
@@ -276,6 +286,8 @@ describe('email routes', () => {
     // Une recherche et un filtre rendent des messages.
     for (const query of [
       `?mailbox=${inbox}&grouped=true&filter=unread`,
+      `?mailbox=${inbox}&grouped=true&from=x`,
+      `?mailbox=${inbox}&grouped=true&since=2026-01-01T00:00:00Z`,
       `?mailbox=${inbox}&grouped=true&q=x`,
       '?grouped=true&q=x',
       `?mailbox=${inbox}&grouped=oui`,
@@ -341,11 +353,26 @@ describe('email routes', () => {
     expect(g.logLines.join('')).not.toContain(title);
   });
 
+  it('filters without a word, by several filters at once (D-130)', async () => {
+    const get = async (query: string) => g.call(alice, 'GET', `/email/messages?${query}`);
+    for (const query of [
+      'filter=unread',
+      'filter=unread&filter=flagged&filter=attachment',
+      'from=personne-de-ce-nom&to=x&since=2026-01-01T00:00:00%2B01:00&before=2026-02-01T00:00:00Z',
+    ]) {
+      expect((await get(query)).status, query).toBe(200);
+    }
+    expect((await get('from=personne-de-ce-nom')).json.items).toEqual([]);
+    expect(g.logLines.join('')).not.toContain('personne-de-ce-nom');
+  });
+
   it('limits the searches of a user, not the reading of a folder', async () => {
     const inbox = await mailboxId(carol, 'inbox');
     const statuses = new Set<number>();
     for (let i = 0; i <= EMAIL_SEARCHES_PER_MINUTE; i++) {
-      statuses.add((await g.call(carol, 'GET', '/email/messages?q=x')).status);
+      statuses.add(
+        (await g.call(carol, 'GET', `/email/messages?${i % 2 === 0 ? 'q' : 'from'}=x`)).status,
+      );
     }
     expect([...statuses]).toEqual([200, 429]);
     expect((await g.call(carol, 'GET', `/email/messages?mailbox=${inbox}`)).status).toBe(200);
