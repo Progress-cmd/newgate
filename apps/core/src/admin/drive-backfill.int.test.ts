@@ -86,13 +86,13 @@ async function makeCurrent(t: string, blobIds: string[]): Promise<void> {
 
 async function verdictBlob(
   t: string,
-  status: 'clean' | 'infected',
+  status: 'clean' | 'infected' | 'unscannable',
   readThrough = status === 'clean',
 ): Promise<string> {
   const id = newId();
   await q(
-    `insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256, scan_status, scan_signature, scanned_seq, read_through)
-     values ($1, $2, 1, $3, $4, $5, 1, $6)`,
+    `insert into drive.blobs (tenant_id, blob_id, size_bytes, sha256, scan_status, scan_signature, scanned_seq, read_through, scan_reason)
+     values ($1, $2, 1, $3, $4, $5, 1, $6, $7)`,
     [
       t,
       id,
@@ -100,6 +100,7 @@ async function verdictBlob(
       status,
       status === 'infected' ? 'Test.Sig' : null,
       readThrough,
+      status === 'unscannable' ? 'limits' : null,
     ],
   );
   // Déjà vu par l'analyse d'aujourd'hui, qui dit s'il porte des macros (D-125).
@@ -184,6 +185,24 @@ describe('admin drive scan-backfill', () => {
     await verdictBlob(t, 'infected');
     expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
     expect(await rescanEvents(t)).toEqual([{ blobId: old, seq: 2 }]);
+    expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
+    expect(await rescanEvents(t)).toHaveLength(1);
+  });
+
+  it('fait relire une seule fois les contenus que la seconde lecture avait refusés (D-126)', async () => {
+    const t = await tenant();
+    expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
+    await q(
+      `delete from newgate_admin.data_migrations where tenant_id = $1 and name = 'old-documents'`,
+      [t],
+    );
+    const refused = await verdictBlob(t, 'unscannable');
+    const locked = await verdictBlob(t, 'unscannable');
+    await q(`update drive.blobs set scan_reason = 'encrypted' where blob_id = $1`, [locked]);
+    await verdictBlob(t, 'clean');
+    await verdictBlob(t, 'infected');
+    expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
+    expect(await rescanEvents(t)).toEqual([{ blobId: refused, seq: 2 }]);
     expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
     expect(await rescanEvents(t)).toHaveLength(1);
   });

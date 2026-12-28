@@ -67,7 +67,13 @@ Aujourd'hui, un fichier piégé ne revient qu'à celui qui l'a déposé. Avec le
 | B | Partager, modifier, retirer : API et droits. **Écrite le 2026-12-25** (précisions : D-123) | Non |
 | C | Fenêtre « Partager », « Partagés avec moi », panneau « Détails », « Copier dans mes fichiers » (D-124). **Écrite le 2026-12-25**, maquette validée | Oui |
 | C bis | Fichiers dangereux : mention des macros au téléchargement, noms trompeurs, nouvelle analyse chaque semaine de ce qui est partagé (D-125). **Écrite le 2026-12-28** | Oui |
+| C ter | Anciens `.ppt` refusés à tort par la seconde lecture (D-126). **Écrite le 2026-12-28** | Non |
 | D | Édition à plusieurs, retrait pendant l'édition, essais avec deux personnes | Oui |
+
+**Ordre demandé par Francis le 2026-12-28** : C ter, puis l'aperçu des fichiers texte et Markdown, puis la PR D, puis leur modification.
+
+- **Aperçu** : texte tel quel, accents justes même dans un ancien encodage de Windows ; Markdown mis en forme (titres, listes, tableaux, cases à cocher), avec le texte brut à un clic. Le HTML n'y est pas exécuté et les images distantes ne sont pas chargées. Bibliothèque, licence et règles de sécurité à valider par Francis avant de coder.
+- **Modification** : le vrai fichier `.md` ou `.txt`, avec ses versions ; « Nouveau » propose les deux ; une personne à la fois, avec un avertissement si le fichier a changé entre-temps.
 
 La PR A est utile sans le partage : elle corrige un « sain » qui ne l'est pas toujours.
 

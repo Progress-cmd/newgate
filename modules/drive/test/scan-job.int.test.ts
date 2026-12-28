@@ -398,6 +398,79 @@ describe('verdicts avec le vrai clamd', () => {
     });
   });
 
+  describe('ancien document Office à archives morcelées (D-126)', () => {
+    const start = Buffer.concat([
+      Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]),
+      Buffer.alloc(3000, 7),
+    ]);
+    /** Une archive dont la première entrée est coupée par un secteur étranger, à `cut`. */
+    const torn = (content: Buffer, cut: number) => {
+      const zip = craftZip([
+        { name: 'a.xml', content },
+        { name: 'b.xml', content: Buffer.from('bonjour') },
+      ]);
+      const foreign = Buffer.alloc(512, 0xff);
+      return Buffer.concat([start, zip.subarray(0, cut), foreign, zip.subarray(cut), start]);
+    };
+    const text = Buffer.from(randomBytes(3000).toString('hex'));
+    const scanned = async (bytes: Buffer, scanner: Scanner = liveScanner()) => {
+      const d = await deposit(bytes, 'vieux.ppt');
+      await handlerOf({ scanner }).run(d.t, d.blobId, 1);
+      return stateOf(d.t, d.blobId);
+    };
+
+    it('est sain, une fois ses morceaux analysés à part', async () => {
+      const scanner = spy(liveScanner());
+      expect(await scanned(torn(text, 1500), scanner)).toMatchObject({
+        scan_status: 'clean',
+        read_through: true,
+      });
+      // Le document, puis l'entrée coupée telle que divers logiciels la liraient : une fois ou plus, selon le contenu.
+      expect(scanner.results.length).toBeGreaterThan(1);
+      expect(new Set(scanner.results.map(({ kind }) => kind))).toEqual(new Set(['ok']));
+    });
+
+    it('est infecté si un logiciel s’arrête exactement à la fin d’un fichier connu', async () => {
+      const scanner = spy(liveScanner());
+      // La signature porte sur le fichier entier : suivi d'autre chose, il n'est plus reconnu.
+      const content = Buffer.concat([eicar(), text]);
+      const lying = craftZip([{ content, local: { size: eicar().length } }], { without: 'table' });
+      expect(await scanned(Buffer.concat([start, lying, start]), scanner)).toMatchObject({
+        scan_status: 'infected',
+      });
+      expect(scanner.results.slice(0, 2)).toEqual([{ kind: 'ok' }, { kind: 'ok' }]);
+    });
+
+    it('est infecté si un morceau l’est, même quand clamd ne voit rien dans le document', async () => {
+      const scanner = spy(liveScanner());
+      // Des tailles placées après les données : clamd saute l'entrée.
+      const content = Buffer.concat([text, MARKER_BYTES()]);
+      const bytes = Buffer.concat([start, craftZip([{ content, descriptor: 32 }]), start]);
+      expect(await scanned(bytes, scanner)).toMatchObject({
+        scan_status: 'infected',
+        scan_signature: 'NewGate.Test.Marker.UNOFFICIAL',
+        read_through: false,
+      });
+      expect(scanner.results[0]).toEqual({ kind: 'ok' });
+    });
+
+    it('n’a pas de verdict si l’antivirus tombe avant ses morceaux', async () => {
+      const live = liveScanner();
+      let calls = 0;
+      const falling: Scanner = {
+        scan: (...args) => {
+          calls += 1;
+          return calls === 1 ? live.scan(...args) : deadScanner().scan(...args);
+        },
+        version: () => live.version(),
+      };
+      const d = await deposit(torn(text, 1500), 'vieux.ppt');
+      await expect(handlerOf({ scanner: falling }).run(d.t, d.blobId, 1)).rejects.toThrow();
+      expect(calls).toBe(2);
+      expect((await stateOf(d.t, d.blobId)).scan_status).toBe('pending');
+    });
+  });
+
   it('un worker qui ne connaît pas la seconde lecture peut encore écrire son verdict', async () => {
     const d = await deposit(craftZip([{ content: Buffer.from('bonjour') }]));
     await handlerOf().run(d.t, d.blobId, 1);
