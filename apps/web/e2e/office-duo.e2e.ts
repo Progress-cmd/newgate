@@ -164,3 +164,24 @@ test('the one who may only read any more leaves the editor, then reads on', asyn
     .toBe(true);
   await context.close();
 });
+
+test('the owner who had left takes the document back at once after a withdrawal', async ({
+  page,
+  browser,
+}) => {
+  const { carol, context, folder, rights } = await together(page, browser);
+  const id = nodeId(page);
+  await leave(page, folder);
+  await carol.keyboard.type('Carol seule. ', { delay: 40 });
+  await rights.withdraw();
+  await expect(notice(carol, 'vous a été retiré')).toBeVisible({ timeout: 4_000 });
+  await page.goto(`/drive/edit/${id}`);
+  await ready(page);
+  // Ni lecture seule jusqu'à l'échéance d'un verrou, ni texte de Carol à moitié gardé.
+  await type(page, 'Alice reprend.');
+  await leave(page, folder);
+  expect(await storedText(page, 'duo.docx')).toMatch(
+    /Alice avant\. Carol avant\. (Carol seule\. )?Alice reprend\./,
+  );
+  await context.close();
+});

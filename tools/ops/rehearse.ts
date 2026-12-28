@@ -1305,6 +1305,31 @@ async function writeDocument(ctx: Context): Promise<RehearsedDocument> {
   return { nodeId, text: 'un deux trois', contents };
 }
 
+/**
+ * `core` relaie l'éditeur (D-128) : son arrêt ferme les documents. Collabora doit garder le texte pas encore
+ * enregistré jusqu'à son retour (`limit_store_failures` ; il l'abandonnait au bout de 10 s par défaut).
+ */
+async function rehearseCoreRestart(ctx: Context): Promise<void> {
+  step('core arrêté 40 s pendant la frappe (D-128)');
+  const { nodeId } = await createDocument(ctx, 'Pendant une mise à jour');
+  const client = await openEditor(await editSession(ctx, nodeId), nodeId);
+  await typeAndSave(ctx, nodeId, client, 'enregistré ');
+  const before = await currentAt(ctx, nodeId);
+  await client.type('pas encore');
+  compose(ctx, ['stop', 'core']);
+  await sleep(40_000);
+  compose(ctx, ['up', '-d', '--no-deps', '--wait', 'core']);
+  await until('enregistrement du texte tapé avant l’arrêt de core', async () =>
+    (await currentAt(ctx, nodeId)) === before ? undefined : true,
+  );
+  client.close();
+  const reopened = await openEditor(await freeSession(ctx, nodeId), nodeId);
+  await expectText(reopened, 'enregistré pas encore');
+  reopened.close();
+  await freeSession(ctx, nodeId);
+  ctx.summary.push('- core arrêté 40 s : le texte tapé juste avant est enregistré à son retour');
+}
+
 async function createDocument(ctx: Context, name: string): Promise<Node> {
   const token = await tokenOfAlice(ctx);
   return (await api(token, 'POST', `/drive/nodes/${await rootId(token)}/documents`, {
@@ -2095,6 +2120,7 @@ async function rehearse(ctx: Context): Promise<void> {
   );
 
   measureMemory(ctx);
+  await rehearseCoreRestart(ctx);
   const document = await writeDocument(ctx);
   // Le contenu du document, écrit par l'éditeur, a son verdict avant l'instantané : sinon l'instantané porterait
   // `pending` et la base sauvegardée `clean`.

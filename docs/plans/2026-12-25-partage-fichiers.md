@@ -68,7 +68,7 @@ Aujourd'hui, un fichier piégé ne revient qu'à celui qui l'a déposé. Avec le
 | C | Fenêtre « Partager », « Partagés avec moi », panneau « Détails », « Copier dans mes fichiers » (D-124). **Écrite le 2026-12-25**, maquette validée | Oui |
 | C bis | Fichiers dangereux : mention des macros au téléchargement, noms trompeurs, nouvelle analyse chaque semaine de ce qui est partagé (D-125). **Écrite le 2026-12-28** | Oui |
 | C ter | Anciens `.ppt` refusés à tort par la seconde lecture (D-126). **Écrite le 2026-12-28** | Non |
-| D | Édition à plusieurs, retrait pendant l'édition, essais avec deux personnes | Oui |
+| D | Édition à plusieurs, retrait pendant l'édition, essais avec deux personnes (D-128). **Écrite le 2026-12-28** | Oui |
 
 **Ordre demandé par Francis le 2026-12-28** : C ter, puis l'aperçu des fichiers texte et Markdown, puis la PR D, puis leur modification.
 
@@ -79,6 +79,6 @@ La PR A est utile sans le partage : elle corrige un « sain » qui ne l'est pas 
 
 **PR C** : l'action qui manquait, « Copier dans mes fichiers », est ajoutée (D-124). Extraire ou protéger un fichier partagé seul n'est pas proposé, faute de dossier où écrire à côté.
 
-**Pour la PR D** : si une autre personne garde un document ouvert, ou l'a fermé sans que son jeton soit expiré, le verrou reste jusqu'à son terme (30 minutes) après un retrait. À mesurer avec deux personnes.
+**PR D** : le cas du document que le propriétaire avait fermé avant de retirer l'autre personne est un parcours permanent (`office-duo.e2e.ts`) : il le reprend aussitôt, en modification.
 
 **Pour la PR B** : `share` exige `drive.blobs.read_through` en plus de `clean`. Un contenu sain d'avant la seconde lecture ne se partage pas tant qu'il n'est pas relu.

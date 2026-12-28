@@ -23,7 +23,7 @@ Les parades des tâches 4 à 11 sont en place et vérifiées. Celles de la tâch
 
 ## Frontières
 
-1. Navigateur → Caddy → Collabora : la page `cool.html` et ses fichiers sous `/browser/<empreinte>/`, l'ouverture de la WebSocket `/cool/ws` et la copie du document ouvert.
+1. Navigateur → Caddy → Collabora : la page `cool.html`, ses fichiers sous `/browser/<empreinte>/` et la copie du document ouvert. La WebSocket `/cool/ws` passe, elle, par `core` (Navigateur → Caddy → `core` → Collabora), qui relit le droit tant qu'elle est ouverte (D-128).
 2. Collabora → `core` : routes `/wopi`, jamais publiées. Deux preuves à chaque demande : le jeton d'édition et la signature de Collabora. La signature prouve que **Collabora a émis la demande, pas qu'une session d'édition l'a voulue**.
 3. Document → Collabora : frontière la plus exposée, tenue par le cloisonnement du processus.
 
@@ -60,6 +60,25 @@ Les parades des tâches 4 à 11 sont en place et vérifiées. Celles de la tâch
 | Document servi depuis un hôte WOPI étranger : Collabora lirait et écrirait ailleurs | `alias_groups` en mode `groups`, avec `core` pour seul hôte. Par défaut (`first`), le premier hôte venu après chaque démarrage devient l'hôte de confiance. | Tâche 4 : `office.test.ts`, et hôte retenu lu dans le journal de démarrage |
 | Deux documents ouverts ensemble : l'un lit l'autre | Un processus et une zone Landlock par document. | Assuré par Collabora, non testé par NewGate (O3) |
 
+## Droit retiré pendant l'édition (D-128)
+
+Collabora ne vérifie le droit qu'à l'ouverture (mesuré). `core` relaie donc la connexion de l'éditeur et la coupe.
+
+| Menace | Parade | Preuve |
+|---|---|---|
+| La personne retirée continue de lire le document en direct | Droit relu toutes les 5 secondes, et aussitôt après toute modification passée par le même `core` | `editor-relay.test.ts` ; `office-duo.e2e.ts` : plus aucun message reçu après le retrait |
+| Elle écrit encore, par l'enregistrement d'un autre | Sa connexion est fermée des deux côtés : plus rien de ce qu'elle tape n'atteint le document | Mêmes fichiers |
+| Le texte des autres se perd, car Collabora enregistre avec un jeton refusé | Fermeture en règle vers Collabora, qui oublie aussitôt sa session ; coupée net, il la garderait 5 secondes et se servirait encore de son jeton | `office-duo.e2e.ts` : « Alice fin. » tapé puis fermé aussitôt est enregistré |
+| Elle lit la suite avec la clé du presse-papiers, qui ne passe pas par `core` | La clé ne rend que ce qu'elle avait copié elle-même avant | `office-duo.e2e.ts`, avec un témoin positif |
+| Passage en lecture : elle garde l'édition | Même coupure ; le document se rouvre en lecture seule | `office-duo.e2e.ts` |
+| `core` sert de relais vers un autre service ou un autre document | Destination fixe. L'adresse n'admet que les paramètres connus, chacun une fois ; le document demandé doit être celui du jeton, sur l'adresse WOPI de cette instance | `editor-relay.test.ts` |
+| Jeton écrit dans le journal de `core` | L'adresse demandée n'y est jamais écrite | `editor-relay.test.ts` |
+| Client lent ou connexion morte qui remplit la mémoire de `core` | Octets transmis au rythme du plus lent, sans rien garder ; ouverture bornée à 15 secondes, fermeture à 1 seconde. Les limites par adresse de Traefik restent devant | `editor-relay.test.ts` |
+| Base injoignable : tout le monde est chassé, ou personne n'est plus contrôlé | La connexion est gardée et relue 5 secondes après. Un enregistrement demande de toute façon la base | `editor-relay.test.ts` |
+| Arrêt de `core` : tous les documents se ferment, leur texte se perd | Collabora garde le texte et réessaie pendant environ 2 min 30 (`limit_store_failures`) | `pnpm ops:rehearse` : `core` arrêté 40 secondes pendant la frappe |
+
+Restent : ce que la personne avait déjà sous les yeux ou copié lui reste ; jusqu'à 5 secondes de lecture quand le droit change ailleurs que par ce `core` (commande d'administration, seconde instance).
+
 ## Chemins dangereux de Collabora
 
 Collabora ouvre par défaut la conversion de documents, les mesures, l'administration et la découverte.
@@ -90,8 +109,8 @@ Collabora ouvre par défaut la conversion de documents, les mesures, l'administr
 | Document énorme ou bombe de décompression | 100 Mio au plus à l'ouverture. Conteneur à 1 536 Mio, sans échange sur disque, tmpfs compris : le reste de l'instance n'est pas touché. | Tâche 4 : `office.test.ts`. Tâches 6 et 7 : taille. Tâche 10 |
 | Un document fait tomber l'éditeur de tous | Risque résiduel (O1). Le dernier enregistrement est conservé, le verrou expire en 30 minutes. | Tâche 9 : Collabora arrêté puis relancé |
 | Beaucoup de documents ouverts | 10 documents et 20 connexions à la fois (`home_mode.enable`). Contrepartie : ces places peuvent être occupées par un tiers (ligne suivante). | Réglage vérifié (tâche 4) ; limite annoncée par Collabora, non mesurée |
-| **Anonyme qui envoie un gros corps** : Collabora le garde en entier avant de choisir sa route ; le conteneur est tué et les éditions en cours perdues | Un corps n'est admis que sur `cool.html`, sous 64 Kio. `/cool/ws` n'admet que l'ouverture d'une WebSocket, sans corps. | Tâche 4 : `POST`, `PUT`, `GET` simple ou avec corps sur `/cool/ws` → 404 ; plus de 64 Kio sur `cool.html` → 413 |
-| **Anonyme qui occupe les 20 connexions ou les 10 documents** | Éditeur joignable par le réseau privé seulement. Limite de débit et de connexions par adresse, posée par Traefik : 10 WebSockets à la fois, une nouvelle par seconde après une rafale de 10. Une seule adresse ne prend donc que la moitié des connexions ; deux suffisent encore à les prendre toutes, et une seule les 10 documents. | Tâche 10 : étiquettes de Traefik (`render.test.ts`), limite mesurée avec deux adresses. Tâche 12 : injoignable d'Internet |
+| **Anonyme qui envoie un gros corps** : Collabora le garde en entier avant de choisir sa route ; le conteneur est tué et les éditions en cours perdues | Un corps n'est admis que sur `cool.html`, sous 64 Kio. `/cool/ws` n'admet que l'ouverture d'une WebSocket, sans corps, et `core` la refuse sans jeton d'édition valable (D-128) : elle n'atteint pas Collabora. | Tâche 4 : `POST`, `PUT`, `GET` simple ou avec corps sur `/cool/ws` → 404 ; plus de 64 Kio sur `cool.html` → 413 |
+| **Anonyme qui occupe les 20 connexions ou les 10 documents** | Éditeur joignable par le réseau privé seulement. Limite de débit et de connexions par adresse, posée par Traefik : 10 WebSockets à la fois, une nouvelle par seconde après une rafale de 10. Depuis D-128, `core` refuse une connexion sans jeton d'édition valable : un anonyme n'occupe plus aucune place. Un membre le peut encore : une seule adresse prend la moitié des connexions, et les 10 documents. | Tâche 10 : étiquettes de Traefik (`render.test.ts`), limite mesurée avec deux adresses. Tâche 12 : injoignable d'Internet |
 | **Faux jetons en masse.** Toutes les demandes `/wopi` viennent de l'adresse de Collabora : une limite par IP serait commune à tous, et des WebSockets ouvertes avec des jetons inventés bloqueraient les enregistrements des autres (429) | Pas de limite par IP sur `/wopi`. Une limite par session d'édition (600 demandes par minute), comptée après la reconnaissance du jeton : un jeton inconnu ne crée aucun compteur et ne prend la part de personne. Reste le coût de chaque faux jeton, une vérification de signature et une lecture par index, borné en amont par la limite de Traefik sur `/cool/ws`. | Tâche 7 : `wopi.int.test.ts` (1 201 jetons inconnus mais signés, puis enregistrement d'Alice ; session trop bavarde seule refusée). Tâche 10 : étiquettes de Traefik (`render.test.ts`) |
 | Calcul sans fin dans un document | Conteneur plafonné en processeurs (4 en dev, 2 sur l'instance). | Tâche 4 : `office.test.ts`. Tâche 10 |
 | Enregistrements en boucle, quota dépassé | Transferts comptés dans le sémaphore de D-51 (total de l'instance commun, plafond par utilisateur propre à l'éditeur), quota vérifié et réservé avant l'écriture, 30 versions par fichier. | Tâches 6 et 7 |
