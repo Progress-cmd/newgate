@@ -56,14 +56,14 @@ Aucun droit nouveau : « Modification » permet déjà de remplacer le contenu d
 - `GET /api/v1/drive/nodes/{id}/text` rend le texte décodé, l'encodage, les fins de ligne et l'identifiant du contenu. `PUT` sur la même adresse envoie le texte et l'identifiant de départ ; 409 si le contenu a changé. `core` décode et encode, pas la page.
 - La main sur le fichier et la séance réutilisent le verrou et le jeton de l'éditeur Office (`edit_locks`, `edit_tokens`, règle `replacement()`). « Restaurer une version », « Mettre à la corbeille » et le retrait d'un accès s'y plient déjà.
 - « Nouveau » : `text` et `markdown` s'ajoutent aux sortes de documents de `POST …/documents`.
-- La page reprend l'adresse `/drive/edit/{id}` ; le genre du fichier choisit l'éditeur.
+- La page a son adresse, `/drive/text/{id}` : l'appli sait déjà, en ouvrant, que c'est un texte, et l'éditeur Office ne se charge pas pour rien (changé en écrivant la PR B).
 
 ## Découpage
 
 | PR | Contenu | Visible |
 |---|---|---|
-| A | Lire, enregistrer, créer un texte : routes, main sur le fichier, versions, encodages. **Écrite le 2026-12-28** | Non |
-| B | Éditeur, « Modifier », « Nouveau », enregistrement automatique, conflits, téléphone | Oui |
+| A | Lire, enregistrer, créer un texte : routes, main sur le fichier, versions, encodages. **Fusionnée le 2026-12-28 (#101)** | Non |
+| B | Éditeur, « Modifier », « Nouveau », enregistrement automatique, conflits, téléphone. **Écrite le 2026-12-28** | Oui |
 | C | Markdown : résultat à côté, boutons, couleurs | Oui |
 
 Chaque PR finit par une relecture indépendante. Les captures (ordinateur et téléphone) sont relues par l'agent (D-116).

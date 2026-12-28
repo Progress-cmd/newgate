@@ -4,6 +4,20 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-28 — Session 44 : l'éditeur de texte
+
+**Fait**
+- PR B des textes (D-129) : « Modifier » sur un texte, « Nouveau » propose « Fichier texte » et « Markdown », enregistrement automatique, une personne à la fois, copie à côté quand le fichier a changé ailleurs. Parcours permanents sur les trois navigateurs et les téléphones, dont deux personnes et une coupure de réseau.
+- Les messages d'erreur sans titre court ne sont plus écrasés par leurs boutons sur un téléphone, dans l'éditeur Office aussi.
+
+**Appris**
+- Un robot qui tape sans aucune pause perd des retours à la ligne sur Chrome Android simulé. À 20 ms entre deux touches, plus rien ne manque : mesurer avant d'y voir un défaut.
+- Déposer un fichier du même nom ne crée pas de version : c'est refusé. Un texte ne change donc « ailleurs » que par une autre séance ou une restauration.
+
+**Reste**
+- PR C (le Markdown avec son résultat à côté), puis une seule mise en service.
+- Petit défaut ancien : à 200 % de taille de texte sur un téléphone, un nom de fichier fait d'un très long mot dépasse de 19 px.
+
 ## 2026-12-28 — Session 43 : modifier un texte, côté serveur
 
 **Fait**

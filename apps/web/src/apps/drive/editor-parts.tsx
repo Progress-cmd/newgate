@@ -258,7 +258,10 @@ export function Notice({
         role="alert"
         className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-danger bg-surface px-2 py-1 text-sm text-danger-text roomy:px-4 roomy:py-2 roomy:text-md"
       >
-        <div className={`min-w-0 flex-1 font-medium ${unfolded ? 'tight:basis-full' : ''}`}>
+        {/* Sans titre court, la phrase garde 16rem : les boutons passent à la ligne au lieu de l'écraser. */}
+        <div
+          className={`min-w-0 font-medium ${short === undefined ? 'flex-[1_1_16rem]' : 'flex-1'} ${unfolded ? 'tight:basis-full' : ''}`}
+        >
           {short !== undefined && !unfolded && (
             <p aria-hidden="true" className="roomy:hidden">
               {short}

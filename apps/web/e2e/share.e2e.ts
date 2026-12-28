@@ -1,15 +1,15 @@
 // Partage entre deux personnes d'un même espace (D-122, D-123), contre la vraie pile de dev : donner un accès, l'ouvrir
 // de l'autre côté, copier, passer en modification, retirer.
-import type { Browser, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import {
   ALICE,
   CAROL,
-  type DemoUser,
   expect,
   expectUsableScreen,
   login,
   newItem,
   openSection,
+  signInApart,
   test,
 } from './fixtures.ts';
 
@@ -40,24 +40,8 @@ test('alice shares a folder with carol, who opens, copies, edits, then loses it'
 }, info) => {
   test.setTimeout(240_000);
   const folder = `e2e partage ${info.project.name} ${String(Date.now())}`;
-  const signIn = async (who: DemoUser, from: Browser) => {
-    const { viewport, userAgent, isMobile, hasTouch, deviceScaleFactor } = info.project.use;
-    const context = await from.newContext({
-      ignoreHTTPSErrors: true,
-      locale: 'fr-FR',
-      ...(viewport === undefined ? {} : { viewport }),
-      ...(userAgent === undefined ? {} : { userAgent }),
-      ...(isMobile === undefined ? {} : { isMobile }),
-      ...(hasTouch === undefined ? {} : { hasTouch }),
-      ...(deviceScaleFactor === undefined ? {} : { deviceScaleFactor }),
-    });
-    const tab = await context.newPage();
-    await guard(tab);
-    await login(tab, who);
-    return tab;
-  };
   // Carol d'abord : son compte naît à sa première connexion, et l'annuaire ne la connaît pas avant.
-  const carol = await signIn(CAROL, browser);
+  const carol = await signInApart(browser, info, guard, CAROL);
   await carol.goto('/drive');
   await expect(heading(carol, 'Mes fichiers')).toBeVisible();
 
