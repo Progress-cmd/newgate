@@ -408,6 +408,7 @@ services:
       - --o:admin_console.enable=false
       - --o:security.enable_macros_execution=false
       - --o:home_mode.enable=true
+      - --o:per_document.limit_store_failures=120
       - --o:allow_update_popup=false
       - --o:fetch_update_check=0
       - --o:zotero.enable=false

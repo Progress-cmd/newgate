@@ -31,6 +31,10 @@ export const COLLABORA_PARAMS: readonly string[] = [
   // Aucune fenêtre d'accueil ni demande d'avis (D-84). Dans l'image CODE, `welcome.enable` est sans
   // effet : seul ce mode les retire. Il limite Collabora à 10 documents et 20 connexions à la fois.
   '--o:home_mode.enable=true',
+  // `core` relaie l'éditeur (D-128) : son arrêt ferme tous les documents, et Collabora les abandonne
+  // après ce nombre d'enregistrements refusés, un toutes les 1,25 s (mesuré). Par défaut 5, soit 10 s :
+  // un redémarrage plus long perdait le texte. 120 laissent environ 2 min 30.
+  '--o:per_document.limit_store_failures=120',
   // Aucun service extérieur.
   '--o:allow_update_popup=false',
   '--o:fetch_update_check=0',
