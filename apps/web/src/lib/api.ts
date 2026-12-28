@@ -44,7 +44,8 @@ export const driveNodeSchema = z.object({
   /** Analyse du contenu courant d'un fichier ; nul pour un dossier. */
   scan: driveScanSchema.nullable(),
   /** Ce que la visionneuse sait afficher (D-94) ; nul sinon. La liste peut être périmée. */
-  preview: z.enum(['image', 'pdf']).nullable(),
+  // Un aperçu que cette version ne connaît pas : un onglet resté ouvert garde sa liste.
+  preview: z.enum(['image', 'pdf', 'text']).nullable().catch(null),
   /** Type d'un fichier d'après son nom ; nul pour un dossier (D-102). */
   type: z.enum(FILE_TYPES).nullable(),
   /** Dans les favoris de l'utilisateur (D-102). */
@@ -228,7 +229,7 @@ const archiveJobSchema = z.object({
 export type ArchiveJob = z.infer<typeof archiveJobSchema>;
 
 const previewSchema = z.object({
-  kind: z.enum(['image', 'pdf']),
+  kind: z.enum(['image', 'pdf', 'text']),
   /** Page de visionneuse de l'origine de contenu, ticket dans le fragment : l'appli vérifie l'origine. */
   url: z.string(),
   expiresAt: z.string(),

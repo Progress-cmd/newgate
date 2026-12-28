@@ -49,11 +49,16 @@ const INERT_HOSTS = new Set([
   // Essais de `URL` faits par core-js, sans requête.
   'a',
   'x',
+  // Écrites dans des messages d'erreur, de React et de la mise en forme du Markdown.
+  'react.dev',
+  'github.com',
 ]);
 
 describe('viewer build', () => {
   beforeAll(async () => {
     process.env.NEWGATE_VIEWER_RUNTIME = '1';
+    // Comme pour l'image : sinon React y serait dans sa version de développement.
+    vi.stubEnv('NODE_ENV', 'production');
     await build({
       configFile: join(web, 'vite.viewer.config.ts'),
       logLevel: 'silent',
@@ -63,17 +68,21 @@ describe('viewer build', () => {
 
   afterAll(() => {
     delete process.env.NEWGATE_VIEWER_RUNTIME;
+    vi.unstubAllEnvs();
     rmSync(outDir, { recursive: true, force: true });
   });
 
-  it.each(['image.html', 'pdf.html'])('built %s has no inline script nor style', (page) => {
-    const html = read(page);
-    const tags = [...html.matchAll(/<script\b[^>]*>/gi)].map((m) => m[0]);
-    expect(tags.length).toBeGreaterThan(0);
-    for (const tag of tags) expect(tag).toMatch(/\bsrc="\/v\/assets\//);
-    expect(html).not.toMatch(/<style\b|\sstyle=|\son[a-z]+=/i);
-    expect(html).toContain('content="__NEWGATE_APP_ORIGIN__"');
-  });
+  it.each(['image.html', 'pdf.html', 'text.html'])(
+    'built %s has no inline script nor style',
+    (page) => {
+      const html = read(page);
+      const tags = [...html.matchAll(/<script\b[^>]*>/gi)].map((m) => m[0]);
+      expect(tags.length).toBeGreaterThan(0);
+      for (const tag of tags) expect(tag).toMatch(/\bsrc="\/v\/assets\//);
+      expect(html).not.toMatch(/<style\b|\sstyle=|\son[a-z]+=/i);
+      expect(html).toContain('content="__NEWGATE_APP_ORIGIN__"');
+    },
+  );
 
   it('has no eval, no OIDC, no storage, no cache, no service worker', () => {
     const scripts = code();
@@ -180,6 +189,29 @@ describe('viewer build', () => {
     expect(kinds).toEqual(['assets/pdf.css', 'assets/pdf.js', `${root}/pdf.worker.min.mjs`]);
   });
 
+  it('carries the licences of the other packages, and says where', () => {
+    const [licences = ''] = files().filter((f) => /^assets\/licences-[\w-]+\.txt$/.test(f));
+    const text = read(licences);
+    for (const name of [
+      'react 19',
+      'react-dom 19',
+      'react-markdown 10',
+      'remark-gfm 4',
+      'micromark 4',
+    ])
+      expect(text).toContain(`${name}.`);
+    expect(text).toContain('Permission is hereby granted');
+    const banner = `/*! Composants tiers, textes de leurs licences : /v/${licences} */\n`;
+    const bannered = files().filter((f) => f.endsWith('.js') && read(f).startsWith(banner));
+    expect(bannered.map((f) => f.replace(/-[\w-]{8}\.js$/, ''))).toEqual(['assets/markdown']);
+  });
+
+  it('loads the formatting of Markdown only when asked', () => {
+    const [page = ''] = files().filter((f) => /^assets\/text-[\w-]+\.js$/.test(f));
+    expect(read(page).length).toBeLessThan(10_000);
+    expect(read('text.html')).not.toContain('markdown-');
+  });
+
   it('sees every way of naming a module', () => {
     const source = [
       "import a from './a.ts';",
@@ -192,12 +224,12 @@ describe('viewer build', () => {
 
   it('shares no code with the app', () => {
     const sources = readdirSync(join(import.meta.dirname, 'src'))
-      .filter((f) => f.endsWith('.ts') && !f.includes('test'))
+      .filter((f) => /\.tsx?$/.test(f) && !f.includes('test'))
       .map((f) => readFileSync(join(import.meta.dirname, 'src', f), 'utf8'));
     expect(sources.length).toBeGreaterThan(5);
     for (const source of sources) {
       for (const from of specifiers(source)) {
-        expect(from).toMatch(/^(\.\/|pdfjs-dist)/);
+        expect(from).toMatch(/^(\.\/|pdfjs-dist|react(-dom|-markdown)?(\/client)?$|remark-gfm$)/);
       }
     }
   });

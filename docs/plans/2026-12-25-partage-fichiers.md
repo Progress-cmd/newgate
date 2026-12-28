@@ -72,7 +72,7 @@ Aujourd'hui, un fichier piégé ne revient qu'à celui qui l'a déposé. Avec le
 
 **Ordre demandé par Francis le 2026-12-28** : C ter, puis l'aperçu des fichiers texte et Markdown, puis la PR D, puis leur modification.
 
-- **Aperçu** : texte tel quel, accents justes même dans un ancien encodage de Windows ; Markdown mis en forme (titres, listes, tableaux, cases à cocher), avec le texte brut à un clic. Le HTML n'y est pas exécuté et les images distantes ne sont pas chargées. Bibliothèque, licence et règles de sécurité à valider par Francis avant de coder.
+- **Aperçu** (D-127, **écrit le 2026-12-28**) : texte tel quel, accents justes même dans un ancien encodage de Windows ; Markdown mis en forme (titres, listes, tableaux, cases à cocher), avec le texte brut à un clic. Le HTML n'y est pas exécuté et les images distantes ne sont pas chargées. Bibliothèque, licence et règles de sécurité à valider par Francis avant de coder.
 - **Modification** : le vrai fichier `.md` ou `.txt`, avec ses versions ; « Nouveau » propose les deux ; une personne à la fois, avec un avertissement si le fichier a changé entre-temps.
 
 La PR A est utile sans le partage : elle corrige un « sain » qui ne l'est pas toujours.

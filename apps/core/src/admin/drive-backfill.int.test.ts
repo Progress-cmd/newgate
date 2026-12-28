@@ -103,8 +103,11 @@ async function verdictBlob(
       status === 'unscannable' ? 'limits' : null,
     ],
   );
-  // Déjà vu par l'analyse d'aujourd'hui, qui dit s'il porte des macros (D-125).
-  if (status === 'clean') await q(`update drive.blobs set macros = false where blob_id = $1`, [id]);
+  // Déjà vu par l'analyse d'aujourd'hui, qui dit s'il porte des macros (D-125) et si c'est un texte (D-127).
+  if (status === 'clean')
+    await q(`update drive.blobs set macros = false, media_type = 'text/plain' where blob_id = $1`, [
+      id,
+    ]);
   return id;
 }
 
@@ -203,6 +206,28 @@ describe('admin drive scan-backfill', () => {
     await verdictBlob(t, 'infected');
     expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
     expect(await rescanEvents(t)).toEqual([{ blobId: refused, seq: 2 }]);
+    expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
+    expect(await rescanEvents(t)).toHaveLength(1);
+  });
+
+  it('fait relire une seule fois les petits contenus sains sans type, pour l’aperçu des textes (D-127)', async () => {
+    const t = await tenant();
+    expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
+    await q(
+      `delete from newgate_admin.data_migrations where tenant_id = $1 and name = 'text-preview'`,
+      [t],
+    );
+    const untyped = await verdictBlob(t, 'clean');
+    await q(`update drive.blobs set media_type = null where blob_id = $1`, [untyped]);
+    const picture = await verdictBlob(t, 'clean');
+    await q(`update drive.blobs set media_type = 'image/png' where blob_id = $1`, [picture]);
+    const large = await verdictBlob(t, 'clean');
+    await q(`update drive.blobs set size_bytes = 2097153, media_type = null where blob_id = $1`, [
+      large,
+    ]);
+    await verdictBlob(t, 'infected');
+    expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
+    expect(await rescanEvents(t)).toEqual([{ blobId: untyped, seq: 2 }]);
     expect((await admin(['drive', 'scan-backfill'])).code).toBe(0);
     expect(await rescanEvents(t)).toHaveLength(1);
   });
@@ -403,8 +428,8 @@ describe('admin drive usage', () => {
   const usage = async (...args: string[]) => admin(['drive', 'usage', ...args]);
   const count = (t: string, daysAgo: number, counts: number[]) =>
     q(
-      `insert into drive.daily_stats (tenant_id, day, downloads, previews_image, previews_pdf)
-       values ($1, (now() at time zone 'utc')::date - $2::int, $3, $4, $5)`,
+      `insert into drive.daily_stats (tenant_id, day, downloads, previews_image, previews_pdf, previews_text)
+       values ($1, (now() at time zone 'utc')::date - $2::int, $3, $4, $5, $6)`,
       [t, daysAgo, ...counts],
     );
 
@@ -413,11 +438,11 @@ describe('admin drive usage', () => {
     expect([empty.code, empty.out]).toEqual([0, ['28 jours : aucune consultation']]);
 
     const [a, b] = [await tenant(), await tenant()];
-    await count(a, 0, [1, 2, 3]);
-    await count(b, 0, [1, 1, 0]);
-    await count(a, 6, [0, 0, 2]);
-    await count(a, 7, [3, 0, 0]);
-    await count(a, 28, [100, 0, 0]);
+    await count(a, 0, [1, 2, 3, 0]);
+    await count(b, 0, [1, 1, 0, 0]);
+    await count(a, 6, [0, 0, 2, 1]);
+    await count(a, 7, [3, 0, 0, 0]);
+    await count(a, 28, [100, 0, 0, 0]);
 
     const week = await usage('--days', '7');
     const days = week.out.slice(0, -1).map((l) => JSON.parse(l) as Record<string, unknown>);
@@ -427,8 +452,8 @@ describe('admin drive usage', () => {
     ]);
     expect(days[1]?.day).toBe(new Date().toISOString().slice(0, 10));
     expect(week.out.at(-1)).toBe(
-      '7 jours : 8 aperçus (3 images, 5 PDF) sur 2 jours, 2 téléchargements tous formats ; ' +
-        'visionneuse : au moins 80 % des consultations',
+      '7 jours : 9 aperçus (3 images, 5 PDF, 1 textes) sur 2 jours, 2 téléchargements tous formats ; ' +
+        'visionneuse : au moins 81 % des consultations',
     );
     expect((await usage()).out.at(-1)).toContain('5 téléchargements tous formats');
     expect(week.all).not.toContain(a);

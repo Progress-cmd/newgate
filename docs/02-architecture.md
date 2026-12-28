@@ -283,7 +283,7 @@ apps/web/
     └── router.tsx  # Routes déclarées en code (TanStack Router)
 ```
 
-À part de la SPA, `apps/web/viewer/` construit les **pages de visionneuse** (`image.html`, `pdf.html`, D-95) : une seconde construction Vite (`vite.viewer.config.ts`), sans React, avec leur propre CSP (`viewer-csp.ts`, directive `sandbox` comprise). L'image `web` les sert sur son port 8082, sous `/v/`, seulement avec les origines de l'appli et de contenu.
+À part de la SPA, `apps/web/viewer/` construit les **pages de visionneuse** (`image.html`, `pdf.html`, D-95 ; `text.html`, D-127) : une seconde construction Vite (`vite.viewer.config.ts`), sans code de l'appli (React n'y sert qu'à mettre en forme le Markdown, chargé à la demande), avec leur propre CSP (`viewer-csp.ts`, directive `sandbox` comprise). L'image `web` les sert sur son port 8082, sous `/v/`, seulement avec les origines de l'appli et de contenu.
 
 Une appli n'importe jamais une autre appli : elle passe par `packages/*` ou par des liens et événements du shell (ex. « ouvrir dans Docs »). `apps/web` et `packages/ui` n'importent ni les modules ni `@newgate/platform` : ils ne connaissent que l'API HTTP (règle `web-not-backend`).
 

@@ -291,7 +291,7 @@ describe('preview issuance', () => {
       const { res, json } = await api(alice, 'POST', `/drive/nodes/${nodeId}/preview`);
       return [res.statusCode, json.type, json.reason];
     };
-    const svg = await cleanFile(alice, Buffer.from('<svg/>'), `${newId()}.svg`);
+    const svg = await cleanFile(alice, Buffer.from('<svg\0/>'), `${newId()}.svg`);
     expect(await problem(svg.nodeId)).toEqual([422, '/problems/preview-unavailable', 'format']);
     const large = await cleanFile(alice, png());
     await mdb.env.superuser.query(

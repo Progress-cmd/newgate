@@ -446,7 +446,7 @@
         "formatTitle": "No preview for this format",
         "formatText": "Download the file to open it on your device.",
         "tooLargeTitle": "Too large to preview",
-        "tooLargeText": "Images: up to {{image}} and {{pixels}} megapixels. PDF: up to {{pdf}}.",
+        "tooLargeText": "Images: up to {{image}} and {{pixels}} megapixels. PDF: up to {{pdf}}. Text: up to {{text}}.",
         "unavailableTitle": "Preview unavailable",
         "disabledText": "Preview is not turned on.",
         "pendingTitle": "Scanning",

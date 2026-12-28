@@ -7,7 +7,7 @@ export const APP_ORIGIN = 'https://app.example.test';
 export const TICKET = `0190f000-0000-7000-8000-000000000001.${'A'.repeat(43)}`;
 
 export function mountPage(
-  page: 'image' | 'pdf',
+  page: 'image' | 'pdf' | 'text',
   opts: { hash?: string; framed?: boolean; appOrigin?: string } = {},
 ): { postMessage: Mock; sent: () => Record<string, string>[] } {
   const html = readFileSync(join(import.meta.dirname, '..', `${page}.html`), 'utf8').replaceAll(

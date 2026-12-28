@@ -266,6 +266,17 @@ describe('the frame', () => {
     expect(button(en.drive.viewer.next)).toBeTruthy();
   });
 
+  it('asks the page to format a Markdown file, and no other', async () => {
+    const user = userEvent.setup();
+    open([file('LISEZ-MOI.MD', { preview: 'text' }), file('notes.txt', { preview: 'text' })]);
+    await show(user, 'LISEZ-MOI.MD');
+    expect((await theFrame()).getAttribute('src')).toMatch(/&lang=fr&md=1$/);
+    await user.click(button(t.next));
+    await waitFor(() => {
+      expect(frame()?.getAttribute('src')).toMatch(/&lang=fr$/);
+    });
+  });
+
   it('is never built from an address outside the content origin', async () => {
     const user = userEvent.setup();
     open([file('photo.png')], {
@@ -879,6 +890,7 @@ describe('reasons', () => {
   it.each([
     ['format', t.refusal.formatTitle, t.refusal.formatText],
     ['too-large', t.refusal.tooLargeTitle, 'PDF : 200'],
+    ['too-large', t.refusal.tooLargeTitle, 'Textes : 2'],
     ['disabled', t.refusal.unavailableTitle, t.refusal.disabledText],
   ])('reads the reason %s in the 422 of the server', async (reason, title, text) => {
     const user = userEvent.setup();

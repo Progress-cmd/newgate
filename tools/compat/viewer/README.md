@@ -31,7 +31,8 @@ pnpm exec tsx tools/compat/viewer/build.ts /un/dossier/vide
 | `numerisation-a4-600ppp.pdf` | page A4 à 600 ppp, 1 bit (34,8 Mpx) | affichée |
 | `image.jp2` | JPEG 2000 | aperçu refusé (format), téléchargement proposé |
 | `image.avif` | AVIF | affiché, ou échec annoncé et téléchargement proposé |
-| `piege.svg`, `piege-svg-renomme.png` | script, `foreignObject`, image distante | jamais affiché, aucun ticket d'aperçu servi |
+| `piege.svg`, `piege-svg-renomme.png` | script, `foreignObject`, image distante | jamais dessiné : le texte du fichier, tel quel |
+| `piege.md` | script, cadre et images distantes en HTML et en Markdown, lien `javascript:` | mis en forme ; le HTML reste du texte, aucune demande, seul le lien web s'ouvre |
 | `orientation-exif-6.jpg` | EXIF orientation 6 | tourné d'un quart de tour horaire |
 | `anime.gif` | rouge puis bleu | animé |
 | `geant-10100.png` | 102 mégapixels | trop volumineux, téléchargement proposé |

@@ -13,6 +13,7 @@ dans les `package.json` sont contrôlées à part (`pnpm licenses:check`).
 | Profil CGATS001Compat-v2-micro | voir le fichier | CC0-1.0 | `iccs/LICENSE` |
 | OpenJPEG | les auteurs d'OpenJPEG (UCL et contributeurs) ; Mozilla Foundation pour l'adaptation | BSD-2-Clause | `wasm/LICENSE_OPENJPEG`, `wasm/LICENSE_PDFJS_OPENJPEG` |
 | Décodeur JBIG2 | PDFium Authors et Mozilla Foundation | BSD-3-Clause et Apache-2.0 | `wasm/LICENSE_JBIG2`, `wasm/LICENSE_PDFJS_JBIG2` |
+| React, react-markdown, remark-gfm et ce dont ils dépendent (mise en forme du Markdown) | Meta Platforms, Espen Hovlandsdal, Titus Wormer et autres | MIT, ISC | `/v/assets/licences-….txt`, écrit à la construction et cité en tête du script |
 | core-js 3.51.0, embarqué dans pdf.js | Denis Pushkarev, CoreJS Company | MIT | ci-dessous |
 
 Les décodeurs OpenJPEG et JBIG2 sont livrés sans modification, sous les noms `openjpeg_nowasm_original.js` et

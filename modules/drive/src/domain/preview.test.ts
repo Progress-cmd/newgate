@@ -30,6 +30,7 @@ describe('previewKind', () => {
       imageBytes: 50 * 2 ** 20,
       imagePixels: 100_000_000,
       pdfBytes: 200 * 2 ** 20,
+      textBytes: 2 * 2 ** 20,
     });
   });
 
@@ -44,6 +45,12 @@ describe('previewKind', () => {
     const { pdfBytes } = PREVIEW_LIMITS;
     expect(previewKind(blob('application/pdf', { sizeBytes: pdfBytes }))).toBe('pdf');
     expect(previewKind(blob('application/pdf', { sizeBytes: pdfBytes + 1 }))).toBe('too-large');
+  });
+
+  it('shows a text up to its limit, not one byte beyond (D-127)', () => {
+    const { textBytes } = PREVIEW_LIMITS;
+    expect(previewKind(blob('text/plain', { sizeBytes: textBytes, pixels: null }))).toBe('text');
+    expect(previewKind(blob('text/plain', { sizeBytes: textBytes + 1 }))).toBe('too-large');
   });
 
   it('never previews an image of unknown dimensions', () => {

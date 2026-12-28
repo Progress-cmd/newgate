@@ -1,4 +1,4 @@
-// Ce que les deux pages ont en commun : le fragment, la langue, le refus hors cadre, l'état annoncé et les échecs.
+// Ce que les pages ont en commun : le fragment, la langue, le refus hors cadre, l'état annoncé et les échecs.
 import { bindKeys, type Zoom } from './keys.ts';
 import { createMessenger, type Send } from './messages.ts';
 import type { Failure } from './fetch.ts';
@@ -16,6 +16,8 @@ export interface Page {
   ticket: string | null;
   /** Page d'un PDF où reprendre la lecture. */
   start: number;
+  /** Texte à mettre en forme (D-127). */
+  markdown: boolean;
   send: Send;
   text: (key: TextKey, n?: number) => string;
   lang: string;
@@ -43,7 +45,7 @@ export function openPage(
   },
 ): Page | null {
   const doc = win.document;
-  const { ticket, lang, page: start } = readFragment(win);
+  const { ticket, lang, page: start, markdown } = readFragment(win);
   const text = (key: TextKey, n?: number) =>
     TEXTS[lang][key].replace('{n}', n === undefined ? '' : String(n));
   doc.documentElement.lang = lang;
@@ -129,6 +131,7 @@ export function openPage(
   return {
     ticket,
     start,
+    markdown,
     send,
     text,
     lang,

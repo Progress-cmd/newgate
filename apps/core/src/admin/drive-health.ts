@@ -92,28 +92,31 @@ export async function driveUsage(
       day: string;
       previewsImage: number;
       previewsPdf: number;
+      previewsText: number;
       downloads: number;
     }>(
       `select day::text, sum(previews_image)::int as "previewsImage", sum(previews_pdf)::int as "previewsPdf",
+              sum(previews_text)::int as "previewsText",
               sum(downloads)::int as downloads
          from drive.daily_stats where day > (now() at time zone 'utc')::date - $1::int
         group by day order by day`,
       [days],
     );
-    let [images, pdfs, downloads, viewerDays] = [0, 0, 0, 0];
+    let [images, pdfs, texts, downloads, viewerDays] = [0, 0, 0, 0, 0];
     for (const row of rows) {
       io.out(JSON.stringify(row));
       images += row.previewsImage;
       pdfs += row.previewsPdf;
+      texts += row.previewsText;
       downloads += row.downloads;
-      if (row.previewsImage + row.previewsPdf > 0) viewerDays += 1;
+      if (row.previewsImage + row.previewsPdf + row.previewsText > 0) viewerDays += 1;
     }
-    const previews = images + pdfs;
+    const previews = images + pdfs + texts;
     const total = previews + downloads;
     io.out(
       total === 0
         ? `${String(days)} jours : aucune consultation`
-        : `${String(days)} jours : ${String(previews)} aperçus (${String(images)} images, ${String(pdfs)} PDF) ` +
+        : `${String(days)} jours : ${String(previews)} aperçus (${String(images)} images, ${String(pdfs)} PDF, ${String(texts)} textes) ` +
             `sur ${String(viewerDays)} jours, ${String(downloads)} téléchargements tous formats ; ` +
             `visionneuse : au moins ${String(Math.floor((100 * previews) / total))} % des consultations`,
     );

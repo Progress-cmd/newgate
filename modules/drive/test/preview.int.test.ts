@@ -117,6 +117,12 @@ describe('preview tickets: issuance', () => {
     const doc = await previewed(pdf(), 'doc.pdf');
     expect(doc.kind).toBe('pdf');
     expect(doc.url.startsWith(`${CONTENT}/v/pdf.html#t=`)).toBe(true);
+    const note = await previewed(Buffer.from('# Été\n'), 'note.md');
+    expect(note.kind).toBe('text');
+    expect(note.url.startsWith(`${CONTENT}/v/text.html#t=`)).toBe(true);
+    const read = await served(note.ticket);
+    expect(read?.mediaType).toBe('text/plain');
+    expect(read?.bytes.toString()).toBe('# Été\n');
   });
 
   it('stores only the SHA-256 of the ticket, as a preview ticket', async () => {
@@ -149,7 +155,7 @@ describe('preview tickets: issuance', () => {
     await drive.release(t, actor, node.nodeId);
     expect(await refusal()).toBeInstanceOf(ScanBlockedError);
 
-    const text = await fileOf(Buffer.from('<svg onload="x()"/>'), 'image.png');
+    const text = await fileOf(Buffer.from('<svg onload="x()"/>\0'), 'image.png');
     const format = await drive
       .issuePreview(text.t, text.actor, text.node.nodeId)
       .then(undefined, (e: unknown) => e);
@@ -362,9 +368,10 @@ describe('daily usage counters', () => {
         downloads: number;
         image: number;
         pdf: number;
+        text: number;
       }>(
         `select (day = (now() at time zone 'utc')::date) as today, downloads::int,
-                previews_image::int as image, previews_pdf::int as pdf
+                previews_image::int as image, previews_pdf::int as pdf, previews_text::int as text
            from drive.daily_stats where tenant_id = $1`,
         [t],
       )
@@ -374,13 +381,18 @@ describe('daily usage counters', () => {
     const { t, actor, root, node, ticket } = await previewed();
     await served(ticket);
     await served(ticket, 'bytes=0-1');
-    expect(await stats(t)).toEqual([{ today: true, downloads: 0, image: 1, pdf: 0 }]);
+    expect(await stats(t)).toEqual([{ today: true, downloads: 0, image: 1, pdf: 0, text: 0 }]);
     await drive.issueDownload(t, actor, node.nodeId);
     const bytes = pdf();
     const doc = await uploadFile(drive, t, actor, root, 'doc.pdf', bytes);
     await analysed(t, await blobIdOf(f, t, doc.nodeId), bytes);
     await drive.issuePreview(t, actor, doc.nodeId);
-    expect(await stats(t)).toEqual([{ today: true, downloads: 1, image: 1, pdf: 1 }]);
+    expect(await stats(t)).toEqual([{ today: true, downloads: 1, image: 1, pdf: 1, text: 0 }]);
+    const words = Buffer.from('# Une note\n');
+    const note = await uploadFile(drive, t, actor, root, 'note.md', words);
+    await analysed(t, await blobIdOf(f, t, note.nodeId), words);
+    await drive.issuePreview(t, actor, note.nodeId);
+    expect(await stats(t)).toEqual([{ today: true, downloads: 1, image: 1, pdf: 1, text: 1 }]);
   });
 
   it('counts nothing for a refused ticket', async () => {

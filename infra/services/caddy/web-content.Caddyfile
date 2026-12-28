@@ -23,8 +23,8 @@
 	import viewer_security
 	header -Server
 
-	# Les deux pages, où l'origine de l'appli a été écrite au démarrage : toujours revalidées.
-	@pages path /v/image.html /v/pdf.html
+	# Les pages, où l'origine de l'appli a été écrite au démarrage : toujours revalidées.
+	@pages path /v/image.html /v/pdf.html /v/text.html
 	handle @pages {
 		header Cache-Control no-cache
 		root * {$NEWGATE_WEB_RUNTIME_DIR:/tmp/newgate}/viewer

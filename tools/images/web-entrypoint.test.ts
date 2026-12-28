@@ -45,7 +45,7 @@ function start(env: Record<string, string>, opts: { viewerTemplate?: string } = 
   writeFileSync(join(dir, 'csp.template'), `${TEMPLATE}\n`);
   writeFileSync(join(dir, 'viewer-csp.template'), `${opts.viewerTemplate ?? VIEWER_TEMPLATE}\n`);
   mkdirSync(join(dir, 'pages'));
-  for (const page of ['image.html', 'pdf.html']) {
+  for (const page of ['image.html', 'pdf.html', 'text.html']) {
     writeFileSync(join(dir, 'pages', page), '<meta content="__NEWGATE_APP_ORIGIN__">\n');
   }
   const result = spawnSync('sh', [SCRIPT], {
@@ -260,5 +260,19 @@ describe('web entrypoint', () => {
     expect(run.output).toContain(name);
     expect(run.args).toBeUndefined();
     expect(run.config).toBeUndefined();
+  });
+});
+
+describe('viewer pages', () => {
+  // Une page construite mais oubliée ici répondrait 404 sur l'instance, et seulement là.
+  it('are the same in the build, in the start script and in Caddy', () => {
+    const read = (...path: string[]) => readFileSync(join(ROOT, ...path), 'utf8');
+    const pages = (text: string | undefined) =>
+      [...(text ?? '').matchAll(/(\w+)\.html/g)].map(([, name]) => name).sort();
+    const built = pages(/input: \{[^}]*\}/.exec(read('apps', 'web', 'vite.viewer.config.ts'))?.[0]);
+    expect(built).toContain('pdf');
+    expect(pages(/for page in .*/.exec(readFileSync(SCRIPT, 'utf8'))?.[0])).toEqual(built);
+    const caddy = read('infra', 'services', 'caddy', 'web-content.Caddyfile');
+    expect(pages(/@pages path .*/.exec(caddy)?.[0])).toEqual(built);
   });
 });

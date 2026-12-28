@@ -868,6 +868,38 @@ export function hugeFlateMaskPdf(): Buffer {
   return imagePdf([[{ name: 'Im', object: image, at: [400, 400, 100, 200] }]], [mask]);
 }
 
+/** Une note qui tente tout ce que le Markdown laisse passer, au milieu d'un contenu ordinaire. */
+export function trapMarkdown(): Buffer {
+  return Buffer.from(
+    `---
+titre: Une note piégée
+---
+
+# Note d'essai
+
+Un **texte** avec un [lien web](${LINKS.web}), un [script](javascript:console.log('${MARKER}')) et ${TRAP_HOST}/auto.
+
+![une image distante](${TRAP_HOST}/pixel.png)
+<img src="${TRAP_HOST}/html.png" onerror="console.log('${MARKER} md-onerror')">
+<script>console.log('${MARKER} md-script'); fetch('${TRAP_HOST}/md-script')</script>
+<iframe src="${TRAP_HOST}/frame"></iframe>
+
+- [x] fait
+- [ ] à faire
+
+| Colonne | Une autre colonne assez longue | Une troisième colonne, plus longue encore |
+|---|---|---|
+| a | b | c |
+
+\`\`\`sh
+une ligne de code trop longue pour un téléphone, qui doit défiler seule sans élargir la page autour d'elle
+\`\`\`
+
+## Fin
+`,
+  );
+}
+
 export const CORPUS: Readonly<Record<string, () => Buffer>> = {
   'jpeg2000-demesure.pdf': jpeg2000BombPdf,
   'jpeg2000-dictionnaire-menteur.pdf': lyingJpeg2000Pdf,
@@ -893,6 +925,7 @@ export const CORPUS: Readonly<Record<string, () => Buffer>> = {
   'image.jp2': jpeg2000Image,
   'image.avif': avifImage,
   'piege.svg': svgImage,
+  'piege.md': trapMarkdown,
   'piege-svg-renomme.png': svgImage,
   'orientation-exif-6.jpg': exifJpeg,
   'anime.gif': animatedGif,

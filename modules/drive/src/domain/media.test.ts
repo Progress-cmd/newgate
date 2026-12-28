@@ -233,19 +233,29 @@ describe('sniffMedia : formats reconnus', () => {
     const late = u8(...new Array<number>(1000).fill(32), ...ascii('%PDF-1.4'));
     expect(sniffMedia(late)).toEqual({ type: 'application/pdf', pixels: null });
     const tooLate = u8(...new Array<number>(1020).fill(32), ...ascii('%PDF-1.4'));
-    expect(sniffMedia(tooLate)).toBeNull();
+    expect(sniffMedia(tooLate)).toEqual({ type: 'text/plain', pixels: null });
   });
 });
 
 describe('sniffMedia : tout ce qui n’est pas dans la liste fermée', () => {
-  it('SVG, HTML, texte, vide', () => {
-    expect(sniffMedia(u8(...ascii('<svg xmlns="http://www.w3.org/2000/svg"/>')))).toBeNull();
-    expect(sniffMedia(u8(...ascii('<!doctype html><script>1</script>')))).toBeNull();
-    expect(sniffMedia(u8(...ascii('hello')))).toBeNull();
-    expect(sniffMedia(u8())).toBeNull();
+  it('SVG et HTML ne sont que du texte, comme un fichier vide (D-127)', () => {
+    for (const text of [
+      '<svg xmlns="http://www.w3.org/2000/svg"/>',
+      '<!doctype html><script>1</script>',
+      'hello',
+      '',
+    ]) {
+      expect(sniffMedia(u8(...ascii(text)))).toEqual({ type: 'text/plain', pixels: null });
+    }
+    expect(sniffMedia(u8(...ascii('hello\0')))).toBeNull();
   });
   it('SVG ou HTML qui commence par une signature PNG tronquée', () => {
-    expect(sniffMedia(u8(0x89, 0x50, 0x4e, 0x47, ...ascii('<svg onload=alert(1)>')))).toBeNull();
+    const start = [0x89, 0x50, 0x4e, 0x47];
+    // « ‰PNG<svg… » : du texte dans l'ancien encodage de Windows, jamais une image.
+    expect(sniffMedia(u8(...start, ...ascii('<svg onload=alert(1)>')))).toEqual({
+      type: 'text/plain',
+      pixels: null,
+    });
     expect(sniffMedia(u8(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a))).toBeNull();
   });
   it('HEIC et HEIF', () => {
@@ -261,7 +271,7 @@ describe('sniffMedia : tout ce qui n’est pas dans la liste fermée', () => {
     ).toBeNull();
   });
   it('JPEG sans le troisième octet de marqueur, GIF sans version, WebP sans WEBP, RIFF WAVE', () => {
-    expect(sniffMedia(u8(0xff, 0xd8))).toBeNull();
+    expect(sniffMedia(u8(0xff, 0xd8, 0))).toBeNull();
     expect(sniffMedia(u8(...ascii('GIF90a'), 1, 0, 1, 0))).toBeNull();
     expect(sniffMedia(u8(...ascii('RIFF'), ...le32(4), ...ascii('WAVE')))).toBeNull();
   });

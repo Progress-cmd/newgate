@@ -2,7 +2,7 @@
 import type { TenantDb, TenantId } from '@newgate/platform';
 import { sql } from 'drizzle-orm';
 
-export type IssuedCounter = 'downloads' | 'previews_image' | 'previews_pdf';
+export type IssuedCounter = 'downloads' | 'previews_image' | 'previews_pdf' | 'previews_text';
 
 export async function countIssued(
   tx: TenantDb,

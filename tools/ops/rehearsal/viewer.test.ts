@@ -142,9 +142,10 @@ describe('tickets', () => {
 });
 
 describe('VIEWER_SAMPLES', () => {
-  it('holds a sound PDF and an SVG, kept out of the blob deleted on purpose', () => {
+  it('holds a sound PDF, an SVG and a binary file, kept out of the blob deleted on purpose', () => {
     expect(VIEWER_SAMPLES.pdf.bytes.subarray(0, 5).toString()).toBe('%PDF-');
     expect(VIEWER_SAMPLES.svg.bytes.toString()).toContain('<svg');
+    expect(VIEWER_SAMPLES.binary.bytes.includes(0)).toBe(true);
     for (const sample of Object.values(VIEWER_SAMPLES)) {
       expect(sample.name.startsWith('analyse-')).toBe(true);
     }

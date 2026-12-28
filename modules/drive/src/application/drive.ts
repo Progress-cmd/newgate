@@ -27,7 +27,7 @@ import {
 } from '../domain/errors.ts';
 import { FILE_TYPES, type FileType, fileTypeOf } from '../domain/file-type.ts';
 import { normalizeName, withCopySuffix } from '../domain/names.ts';
-import { type PreviewKind, previewKind } from '../domain/preview.ts';
+import { isPreviewKind, type PreviewKind, previewKind } from '../domain/preview.ts';
 import { parseRange } from '../domain/range.ts';
 import { type BlobOrigin, isOwnEncryption, type ScanState } from '../domain/scan.ts';
 import { searchWords } from '../domain/search.ts';
@@ -569,7 +569,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         updatedAt: r.updatedAt.toISOString(),
         trashedAt: r.trashedAt === null ? null : r.trashedAt.toISOString(),
         scan,
-        preview: kind === 'image' || kind === 'pdf' ? kind : null,
+        preview: kind !== null && isPreviewKind(kind) ? kind : null,
         locked: content?.facts.locked ?? false,
         macros: content?.facts.macros ?? false,
         type: r.kind === 'file' ? fileTypeOf(r.name) : null,
@@ -1309,7 +1309,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
         if (facts === null) throw new NotFoundError();
         const kind = previewKind(facts);
         if (kind === 'format' || kind === 'too-large') throw new PreviewUnavailableError(kind);
-        if (kind !== 'image' && kind !== 'pdf') {
+        if (!isPreviewKind(kind)) {
           throw new ScanBlockedError(kind, facts.scan.reason);
         }
         await requireScanAccess(tx, { blobId, fileOwnerId: node.ownerId }, a.userId, 'preview');
@@ -1322,7 +1322,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           ttlSeconds: PREVIEW_TICKET_TTL_SECONDS,
           purpose: 'preview',
         });
-        await countIssued(tx, id, kind === 'pdf' ? 'previews_pdf' : 'previews_image');
+        await countIssued(tx, id, `previews_${kind}`);
         // Le ticket dans le fragment : jamais envoyé à un serveur, donc dans aucun journal.
         return {
           kind,
@@ -1352,7 +1352,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           const facts = await scans.previewFactsOf(tx, content.blobId);
           if (facts === null || facts.mediaType === null) return null;
           const kind = previewKind(facts);
-          if (kind !== 'image' && kind !== 'pdf') return null;
+          if (!isPreviewKind(kind)) return null;
           await requireServable(
             tx,
             { blobId: content.blobId, fileOwnerId: node.ownerId },

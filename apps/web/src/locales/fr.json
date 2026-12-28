@@ -446,7 +446,7 @@
         "formatTitle": "Aperçu non disponible pour ce format",
         "formatText": "Téléchargez le fichier pour l'ouvrir sur votre appareil.",
         "tooLargeTitle": "Trop volumineux pour l'aperçu",
-        "tooLargeText": "Images : {{image}} et {{pixels}} mégapixels au plus. PDF : {{pdf}} au plus.",
+        "tooLargeText": "Images : {{image}} et {{pixels}} mégapixels au plus. PDF : {{pdf}} au plus. Textes : {{text}} au plus.",
         "unavailableTitle": "Aperçu non disponible",
         "disabledText": "L'aperçu n'est pas activé.",
         "pendingTitle": "Analyse en cours",
