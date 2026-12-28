@@ -117,6 +117,11 @@ export interface OfficeApi {
    * d'écriture dont le droit a été réduit à la lecture est refusé.
    */
   resolve(token: string, nodeId: string): Promise<OfficeSession | null>;
+  /**
+   * Cette personne peut rester dans le document ouvert : compte actif et droit de la session toujours là. Ni un jeton
+   * expiré ni la corbeille ne la font sortir : son texte serait perdu, alors qu'elle a encore le droit de le lire.
+   */
+  mayStay(s: OfficeSession): Promise<boolean>;
   info(s: OfficeSession): Promise<OfficeFile>;
   read(
     s: OfficeSession,
@@ -420,6 +425,21 @@ export function createOfficeModule(
         if (error instanceof NotFoundError) return null;
         throw error;
       }
+    },
+
+    async mayStay({ tenantId, userId, nodeId, canWrite }) {
+      return db.withTenant(tenantId, async (tx) => {
+        if (!(await identity.isActive(tenantId, userId))) return false;
+        try {
+          await authorize(tx, tenantId, { userId }, nodeId, canWrite ? 'editor' : 'viewer', {
+            trashed: true,
+          });
+          return true;
+        } catch (error) {
+          if (error instanceof NotFoundError) return false;
+          throw error;
+        }
+      });
     },
 
     async info(s) {

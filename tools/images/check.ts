@@ -118,6 +118,7 @@ const WEB_ENV = {
   NEWGATE_APP_ORIGIN: 'https://app.example.org',
   NEWGATE_OFFICE_ORIGIN: 'https://office.example.org',
   NEWGATE_OFFICE_UPSTREAM: '127.0.0.1:9980',
+  NEWGATE_OFFICE_RELAY_UPSTREAM: '127.0.0.1:9980',
   NEWGATE_SOURCE_URL: 'https://code.example.org/newgate',
   NEWGATE_WEBMAIL: 'true',
 } as const;

@@ -31,6 +31,10 @@ export const COLLABORA_PARAMS: readonly string[] = [
   // Aucune fenêtre d'accueil ni demande d'avis (D-84). Dans l'image CODE, `welcome.enable` est sans
   // effet : seul ce mode les retire. Il limite Collabora à 10 documents et 20 connexions à la fois.
   '--o:home_mode.enable=true',
+  // `core` relaie l'éditeur (D-128) : son arrêt ferme tous les documents, et Collabora les abandonne
+  // après ce nombre d'enregistrements refusés, un toutes les 1,25 s (mesuré). Par défaut 5, soit 10 s :
+  // un redémarrage plus long perdait le texte. 120 laissent environ 2 min 30.
+  '--o:per_document.limit_store_failures=120',
   // Aucun service extérieur.
   '--o:allow_update_popup=false',
   '--o:fetch_update_check=0',
@@ -94,8 +98,8 @@ export interface OfficeProbe {
   headers?: Record<string, string>;
   /** Taille du corps envoyé, en octets. */
   bodyBytes?: number;
-  /** 101 : ouverture de WebSocket acceptée par l'éditeur ; 400 : copie, collage ou image pour un document qu'il n'a pas ouvert. */
-  expect: 101 | 200 | 400 | 404 | 413;
+  /** 403 : WebSocket que core refuse, faute de jeton (D-128) ; 400 : copie, collage ou image pour un document qu'il n'a pas ouvert. */
+  expect: 200 | 400 | 403 | 404 | 413;
 }
 
 /**
@@ -282,7 +286,8 @@ export function officeProbes(version: string, origin: string): OfficeProbe[] {
     { method: 'POST', path: `${files}/global.js`, expect: 404 },
     { method: 'GET', path: `${files}/global.js`, bodyBytes: 100, expect: 404 },
     // La WebSocket n'admet que son ouverture. Collabora garderait tout autre corps en mémoire.
-    { method: 'GET', path: ws, headers: open, expect: 101 },
+    // Par core, qui refuse ce fichier et ce jeton absents (D-128).
+    { method: 'GET', path: ws, headers: open, expect: 403 },
     { method: 'GET', path: ws, expect: 404 },
     { method: 'POST', path: ws, bodyBytes: 100, expect: 404 },
     { method: 'PUT', path: ws, bodyBytes: 100, expect: 404 },
@@ -330,7 +335,7 @@ export function sendOfficeProbe(
 
 /**
  * Sondes en échec contre un faux éditeur qui répond 200 à tout : un refus ne peut venir que de la liste
- * blanche. 101 et 400 ne viennent que du vrai éditeur : smoke.ts les contrôle.
+ * blanche. 400 et 403 ne viennent que du vrai éditeur et de core : smoke.ts les contrôle.
  */
 export async function failedOfficeProbes(
   send: (options: RequestOptions) => ClientRequest,
@@ -340,7 +345,7 @@ export async function failedOfficeProbes(
   const failed: string[] = [];
   for (const probe of probes) {
     const status = await sendOfficeProbe(send, target, probe);
-    const expected = [101, 400].includes(probe.expect) ? 200 : probe.expect;
+    const expected = [400, 403].includes(probe.expect) ? 200 : probe.expect;
     if (status !== expected) failed.push(`${probe.method} ${probe.path} → ${String(status)}`);
   }
   return failed;

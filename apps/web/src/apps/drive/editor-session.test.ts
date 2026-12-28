@@ -71,7 +71,12 @@ function open(setup: Setup = {}) {
     fileId: setup.fileId ?? `fichier-${String((files += 1))}`,
     editorOrigin: EDITOR,
     accessTokenTtl: Date.now() + (setup.expiresIn ?? 8 * HOUR),
-    labels: { exit: 'Barre NewGate', refused: 'Refusé, voir le bandeau' },
+    labels: {
+      exit: 'Barre NewGate',
+      refused: 'Refusé, voir le bandeau',
+      withdrawn: 'Accès retiré',
+      reduced: 'Lecture seule',
+    },
     refusedSave: setup.refusedSave ?? false,
     frame: () => frame,
     renewToken,
@@ -590,7 +595,11 @@ describe('way out of the editor by keyboard', () => {
     const { sent, load } = open();
     load();
     expect(sent.find((m) => m.id === 'Error_Messages')?.values).toEqual({
-      list: [{ type: 'saveprecondition', msg: 'Refusé, voir le bandeau' }],
+      list: [
+        { type: 'saveprecondition', msg: 'Refusé, voir le bandeau' },
+        { type: 'accessrevoked', msg: 'Accès retiré' },
+        { type: 'accessdowngraded', msg: 'Lecture seule' },
+      ],
     });
   });
 
@@ -1054,6 +1063,15 @@ describe('text typed but not yet in the document', () => {
       expect(tab.session.mayLose()).toBe(false);
     });
 
+    it('says that a cell being typed is lost when the right is withdrawn', async () => {
+      const tab = openAs('spreadsheet');
+      await poll(tab);
+      tab.say('Action_Copy_Resp', { content: TEXT });
+      expect(tab.session.getState().unsaved).toBe(false);
+      tab.say('Session_Closed', { Reason: 'AccessRevoked' });
+      expect(tab.session.getState()).toMatchObject({ alert: 'withdrawn', unsaved: true });
+    });
+
     it('asks the editor four times a second, and its server once a second at most', async () => {
       const tab = openAs('spreadsheet');
       for (let i = 0; i < 8; i += 1) {
@@ -1270,8 +1288,35 @@ describe('token refused by the server', () => {
     const { session, say, load } = open();
     load();
     say('Session_Closed', { Reason: 'AccessRevoked' });
-    expect(session.getState()).toMatchObject({ alert: 'expired', interrupted: false });
+    expect(session.getState()).toMatchObject({ alert: 'withdrawn', interrupted: false });
   });
+
+  it.each([
+    ['AccessRevoked', 'withdrawn'],
+    ['AccessDowngraded', 'reduced'],
+  ])(
+    'tells who was leaving that a text is lost, then holds nobody back: nothing can be saved any more (%s)',
+    async (Reason, alert) => {
+      const { session, say, load, modify, savedLocally } = open();
+      load();
+      modify();
+      savedLocally();
+      vi.advanceTimersByTime(CONFIRM_MS);
+      expect(session.getState().alert).toBe('unsaved');
+      const leaving = session.flush();
+      say('Session_Closed', { Reason });
+      // Le dernier mot : ni un refus tardif, ni une date venue d'ailleurs ne l'effacent.
+      expect(session.getState()).toMatchObject({ alert, unsaved: true });
+      say('Action_Save_Resp', { success: false, cmd: 'storage', result: 'saveprecondition' });
+      say('Doc_LastModifiedTime', { LastModifiedTime: '2030-01-01T00:00:00.000Z' });
+      say('App_TokenExpired');
+      expect(session.getState().alert).toBe(alert);
+      expect(session.mayLose()).toBe(false);
+      // Le départ demandé avant la coupure s'arrête, pour que l'avis soit lu ; le suivant passe.
+      expect(await leaving).toBe(false);
+      expect(await session.flush()).toBe(true);
+    },
+  );
 
   it('does not call a network failure an expired access', async () => {
     const { session, say, load, modify } = open({

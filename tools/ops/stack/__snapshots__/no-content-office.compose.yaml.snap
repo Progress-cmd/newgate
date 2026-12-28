@@ -301,6 +301,7 @@ services:
       NEWGATE_APP_ORIGIN: https://newgate.example.org
       NEWGATE_OFFICE_ORIGIN: https://newgate-office.example.org
       NEWGATE_OFFICE_UPSTREAM: newgate-collabora:9980
+      NEWGATE_OFFICE_RELAY_UPSTREAM: newgate-core:3000
       XDG_DATA_HOME: /tmp/caddy
       XDG_CONFIG_HOME: /tmp/caddy
     networks:
@@ -407,6 +408,7 @@ services:
       - --o:admin_console.enable=false
       - --o:security.enable_macros_execution=false
       - --o:home_mode.enable=true
+      - --o:per_document.limit_store_failures=120
       - --o:allow_update_popup=false
       - --o:fetch_update_check=0
       - --o:zotero.enable=false

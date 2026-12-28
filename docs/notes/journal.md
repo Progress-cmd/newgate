@@ -4,6 +4,21 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-28 — Session 42 : à plusieurs dans le même document
+
+**Fait**
+- PR D du partage (D-128) : `core` relaie la connexion de l'éditeur et coupe tout de suite la personne qui perd son droit. Parcours permanents avec deux personnes et le vrai Collabora.
+- PR #98 (vieux `.ppt`) et #99 (aperçu des textes) mises en service.
+
+**Appris**
+- Collabora ne relit jamais le droit d'une session ouverte. Il enregistre aussi avec le jeton du dernier parti : retirer quelqu'un pouvait effacer le texte des autres.
+- Une connexion coupée net n'est pas oubliée : Collabora la garde 5 secondes pour une reconnexion. Il faut la fermer en règle.
+- Mettre `core` sur le trajet a créé une perte que tous les parcours rataient : redémarrer `core` fermait les documents, et Collabora abandonnait leur texte au bout de 10 secondes. Trouvé en se demandant « que casse ce nouveau maillon quand il tombe ? », puis en le mesurant.
+- La relecture indépendante a trouvé une page qui partait sans dire qu'un texte était perdu, et trois protections que les tests ne couvraient pas : retirer chaque protection et regarder un test échouer le montre en quelques secondes.
+
+**Reste**
+- Modification des fichiers texte et Markdown.
+
 ## 2026-12-28 — Session 41 : aperçu des textes et du Markdown
 
 **Fait**

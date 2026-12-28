@@ -1,7 +1,7 @@
 # Ce que le navigateur atteint de Collabora (D-85) : la page de l'éditeur, ses fichiers et la WebSocket
 # du document. Tout le reste répond 404 ici : découverte, conversion, mesures, administration.
 # Même fichier en dev et dans l'image web :
-#   import allowlist.caddy <hôte:port de Collabora> <origine de l'appli>
+#   import allowlist.caddy <hôte:port de Collabora> <origine de l'appli> <hôte:port de core>
 #
 # Les comparaisons portent sur l'adresse brute : ni %, ni //, ni segment commençant par un point. Cela
 # ne suffit pas, car Collabora réinterprète ensuite l'adresse. Les refus passent donc en premier.
@@ -128,7 +128,8 @@ handle @editor {
 	}
 }
 
-# Ouverture de la WebSocket seulement.
+# Ouverture de la WebSocket seulement, par core : il la relaie à Collabora et la coupe quand la personne
+# perd son droit (D-128).
 @document {
 	method GET
 	vars_regexp {http.request.uri} `^/cool/ws(\?.*)?$`
@@ -136,7 +137,7 @@ handle @editor {
 	header_regexp Upgrade (?i)^websocket$
 }
 handle @document {
-	reverse_proxy {args[0]}
+	reverse_proxy {args[2]}
 }
 
 handle {

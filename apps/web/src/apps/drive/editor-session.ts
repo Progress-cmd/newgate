@@ -50,8 +50,15 @@ const REOPEN_TRIES = 2;
 /** Délai pour préparer une copie. */
 export const COPY_MS = 20_000;
 
-/** unsaved : enregistrement refusé ou sans réponse. expired : accès retiré ou expiré. */
-export type EditorAlert = 'unsaved' | 'expired';
+/**
+ * unsaved : enregistrement refusé ou sans réponse. expired : accès retiré ou expiré, document encore ouvert.
+ * withdrawn, reduced : core a coupé l'éditeur, le droit étant retiré ou réduit à la lecture (D-128).
+ */
+export type EditorAlert = 'unsaved' | 'expired' | 'withdrawn' | 'reduced';
+
+/** L'éditeur n'est plus relié au document : rien ne peut plus en sortir, ni enregistrement ni copie. */
+export const isCutOff = (alert: EditorAlert | null): boolean =>
+  alert === 'withdrawn' || alert === 'reduced';
 
 export interface EditorState {
   phase: 'loading' | 'ready' | 'silent' | 'failed';
@@ -104,8 +111,8 @@ export interface EditorSessionOptions {
   accessTokenTtl: number;
   /** Le dernier enregistrement du document, ouvert ailleurs, a été refusé. */
   refusedSave: boolean;
-  /** Textes affichés par l'éditeur : bouton qui ramène à l'appli, et refus d'un enregistrement. */
-  labels: { exit: string; refused: string };
+  /** Textes affichés par l'éditeur : bouton qui ramène à l'appli, refus d'un enregistrement, droit retiré ou réduit. */
+  labels: { exit: string; refused: string; withdrawn: string; reduced: string };
   frame: () => Window | null;
   renewToken: () => Promise<{ accessToken: string; accessTokenTtl: number }>;
   /** Le serveur de l'appli répond-il ? Il est joint par le même réseau que l'éditeur. */
@@ -262,7 +269,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   /** Tableur : une action est plus récente que la dernière réponse, une cellule a pu s'ouvrir. */
   const unseen = () => spreadsheet && !readOnly && actedLast > answeredAt;
 
-  const mayLose = () => state.unsaved || typing || unheard || unseen();
+  const mayLose = () => !isCutOff(state.alert) && (state.unsaved || typing || unheard || unseen());
 
   /** Collabora croit enregistré un texte refusé : sans l'y forcer, il répondrait « non modifié ». */
   const mustForce = () => state.alert !== null || (state.unsaved && !modified);
@@ -461,7 +468,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
   }
 
   function raise(alert: EditorAlert): void {
-    if (state.alert !== null && alert === 'unsaved') return;
+    if (isCutOff(state.alert) || (state.alert !== null && alert === 'unsaved')) return;
     const first = state.alert === null;
     set({ alert });
     if (first && state.unsaved) peers?.refused();
@@ -519,7 +526,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     }
     awaiting = false;
     // Un accès retiré le reste, même si un autre onglet a pu enregistrer.
-    const alert = state.alert === 'expired' ? state.alert : null;
+    const alert = state.alert === 'unsaved' ? null : state.alert;
     set({ unsaved: modified, alert, saving: false, retryFailed: false });
     if (!modified) finish();
     else if (leaving !== null) {
@@ -591,9 +598,13 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     // Le texte affiché peut n'être enregistré nulle part : comme pour un autre onglet, un essai le dira.
     set({ phase: 'ready', ...(!everShown && options.refusedSave ? { unsaved: true } : {}) });
     everShown = true;
-    // Dans la langue de l'appli : l'éditeur n'a pas traduit ce message.
+    // Dans la langue de l'appli : l'éditeur n'a pas traduit ces messages, et explique mal les deux derniers.
     send('Error_Messages', {
-      list: [{ type: 'saveprecondition', msg: options.labels.refused }],
+      list: [
+        { type: 'saveprecondition', msg: options.labels.refused },
+        { type: 'accessrevoked', msg: options.labels.withdrawn },
+        { type: 'accessdowngraded', msg: options.labels.reduced },
+      ],
     });
     send('Insert_Button', {
       id: EXIT_BUTTON,
@@ -661,8 +672,11 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
 
   function onSessionClosed(reason: unknown): void {
     if (reason === 'AccessRevoked' || reason === 'AccessDowngraded') {
-      raise('expired');
-      settle(false);
+      // La cellule ou le commentaire en cours de saisie part avec l'éditeur.
+      if (typing && !state.unsaved) set({ unsaved: true });
+      raise(reason === 'AccessRevoked' ? 'withdrawn' : 'reduced');
+      // Un départ commencé attend que la perte soit lue ; plus rien ne retient le suivant.
+      settle(!state.unsaved);
       return;
     }
     if (!mayLose()) return;
@@ -789,7 +803,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     mayLose,
     flush() {
       if (leaving !== null) return leaving.promise;
-      if (state.phase !== 'ready') return Promise.resolve(!mayLose());
+      if (state.phase !== 'ready' || isCutOff(state.alert)) return Promise.resolve(!mayLose());
       let resolve: (saved: boolean) => void = () => undefined;
       const promise = new Promise<boolean>((done) => {
         resolve = done;

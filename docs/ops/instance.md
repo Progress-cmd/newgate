@@ -177,7 +177,7 @@ Sur une instance nouvelle, ces étapes se font avec le premier déploiement (sec
 
 `docker compose stop collabora`, et `deploy.sh` quand il recrée Collabora, coupent l'éditeur **sans enregistrer** ce qui a été tapé depuis le dernier enregistrement (mesuré, avec 10, 40 et 60 secondes de délai d'arrêt, `SIGTERM` comme `SIGINT` : rien n'est envoyé à `core`). Un délai plus long ne sauve rien ; il n'est donc pas allongé. Ce qui est perdu : au plus les 30 dernières secondes de frappe environ, car l'éditeur enregistre seul après 30 secondes sans frappe, et l'appli le lui demande quand le texte est modifié depuis 30 secondes. Le verrou du fichier, lui, reste jusqu'à 30 minutes : à la réouverture, le document est en lecture seule et l'appli dit jusqu'à quelle heure.
 
-Avant `deploy.sh` ou un arrêt prévu, demander de **fermer les documents** (« Retour » dans l'éditeur), puis attendre une minute. `deploy.sh` recrée aussi `core` quand son image change : un enregistrement envoyé à ce moment échoue, et l'appli affiche alors son bandeau avec la copie du document.
+Avant `deploy.sh` ou un arrêt prévu, demander de **fermer les documents** (« Retour » dans l'éditeur), puis attendre une minute. `deploy.sh` recrée aussi `core` quand son image change, ce qui ferme les documents ouverts (D-128). Collabora garde alors leur texte et l'enregistre au retour de `core`, s'il revient en moins de 2 min 30 ; l'éditeur se reconnecte au premier clic. Au-delà, ce qui a été tapé depuis le dernier enregistrement est perdu.
 
 ### Incident sur l’éditeur
 

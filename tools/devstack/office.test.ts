@@ -214,8 +214,8 @@ describe('allowlist.caddy', () => {
       "connect-src 'self' https://www.zotero.org https://api.zotero.org wss://office.example.org",
       "frame-src 'self' https://rating.collaboraonline.com blob:",
     ].join('; ');
-    const site = (port: number, upstream: number) => `:${String(port)} {
-	import /etc/caddy/allowlist.caddy 127.0.0.1:${String(upstream)} https://app.example.org
+    const site = (port: number, upstream: number, relay = upstream) => `:${String(port)} {
+	import /etc/caddy/allowlist.caddy 127.0.0.1:${String(upstream)} https://app.example.org 127.0.0.1:${String(relay)}
 }
 `;
     writeFileSync(
@@ -224,7 +224,7 @@ describe('allowlist.caddy', () => {
 	admin off
 	auto_https off
 }
-${site(8080, 9980)}${site(8081, 9981)}${site(8082, 9)}
+${site(8080, 9980)}${site(8081, 9981)}${site(8082, 9)}${site(8083, 9980, 9982)}
 http://127.0.0.1:9980 {
 	header Content-Security-Policy "${csp}"
 	header Cache-Control "max-age=11059200"
@@ -233,16 +233,25 @@ http://127.0.0.1:9980 {
 http://127.0.0.1:9981 {
 	respond 200
 }
+http://127.0.0.1:9982 {
+	respond 418
+}
 `,
     );
     container = docker(
       ...['run', '-d', '--rm', '-m', '128m'],
       ...['-p', '127.0.0.1::8080', '-p', '127.0.0.1::8081', '-p', '127.0.0.1::8082'],
+      ...['-p', '127.0.0.1::8083'],
       ...['-v', `${join(dir, 'Caddyfile')}:/etc/caddy/Caddyfile:ro`],
       ...['-v', `${ALLOWLIST_FILE}:/etc/caddy/allowlist.caddy:ro`],
       caddyImage,
     );
-    for (const [name, port] of Object.entries({ editor: 8080, withoutCsp: 8081, down: 8082 })) {
+    for (const [name, port] of Object.entries({
+      editor: 8080,
+      withoutCsp: 8081,
+      down: 8082,
+      relayed: 8083,
+    })) {
       ports[name] = Number(
         docker('port', container, `${String(port)}/tcp`)
           .split(':')
@@ -260,6 +269,16 @@ http://127.0.0.1:9981 {
   it('opens the editor only', async () => {
     const target = { host: '127.0.0.1', port: ports.editor };
     expect(await failedOfficeProbes(request, target, officeProbes(version, origin))).toEqual([]);
+  });
+
+  it('hands the WebSocket, and nothing else, to core', async () => {
+    const target = { host: '127.0.0.1', port: ports.relayed };
+    const probes = officeProbes(version, origin);
+    const socket = probes.filter((p) => p.expect === 403);
+    expect(socket).toHaveLength(1);
+    for (const probe of socket) expect(await sendOfficeProbe(request, target, probe)).toBe(418);
+    const others = probes.filter((p) => p.expect !== 403);
+    expect(await failedOfficeProbes(request, target, others)).toEqual([]);
   });
 
   it('serves the copy of a document without letting any cache or browser reinterpret it', async () => {
@@ -325,7 +344,7 @@ describe.each([
     port: 8081,
     send: request,
     target: {},
-    upstream: '{$NEWGATE_OFFICE_UPSTREAM}',
+    upstreams: ['{$NEWGATE_OFFICE_UPSTREAM}', '{$NEWGATE_OFFICE_RELAY_UPSTREAM}'],
   },
   {
     name: 'dev stack',
@@ -336,11 +355,11 @@ describe.each([
     // Boucle locale vers un Caddy jetable, dont l'AC interne n'existe que le temps du test.
     // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
     target: { servername: 'office.newgate.localhost', rejectUnauthorized: false },
-    upstream: '127.0.0.1:9980',
+    upstreams: ['127.0.0.1:9980', '127.0.0.1:3000'],
   },
 ])(
   'log of Caddy when an answer is cut ($name)',
-  ({ files, main, port, send, target, upstream }) => {
+  ({ files, main, port, send, target, upstreams }) => {
     const TOKEN = 'dev-secret-token';
     const TAG = '0123456789ABCDEF';
     const WOPI_SRC =
@@ -403,8 +422,9 @@ describe.each([
       await new Promise<void>((resolve) => editor.listen(join(dir, 'editor.sock'), resolve));
       chmodSync(join(dir, 'editor.sock'), 0o777);
       for (const [from, to] of Object.entries(files)) {
-        const text = readFileSync(join(ROOT, 'infra', 'services', 'caddy', from), 'utf8')
-          .replaceAll(upstream, 'unix//etc/caddy/editor.sock')
+        const source = readFileSync(join(ROOT, 'infra', 'services', 'caddy', from), 'utf8');
+        const text = upstreams
+          .reduce((t, upstream) => t.replaceAll(upstream, 'unix//etc/caddy/editor.sock'), source)
           .replace('default_bind 127.0.0.1', 'default_bind 0.0.0.0');
         writeFileSync(join(dir, to), text);
       }
