@@ -10,8 +10,7 @@ import {
   zip64Extra,
   zip64Values,
 } from '../../test/crafted-zip.ts';
-import { storedZip } from './stored-zip.ts';
-import { readAgain } from './zip-check.ts';
+import { type Fragment, readAgain } from './zip-check.ts';
 
 const LIMIT = 64 * 1024;
 const text = Buffer.from('un contenu ordinaire, '.repeat(200));
@@ -29,15 +28,18 @@ const chunked = (bytes: Uint8Array, size: number): ReadableStream<Uint8Array> =>
 interface CheckOptions {
   chunk?: number;
   maxEntryBytes?: number;
-  onFragment?: (bytes: Buffer) => void;
+  onFragment?: (fragment: Fragment) => Promise<boolean>;
+  onOpen?: (bytes: number) => void;
 }
 const check = (bytes: Uint8Array, opts: CheckOptions = {}) =>
   readAgain(
     {
       head: bytes.subarray(0, 8),
       size: bytes.length,
-      open: ({ start, end }) =>
-        Promise.resolve(chunked(bytes.subarray(start, end + 1), opts.chunk ?? 65_536)),
+      open: ({ start, end }) => {
+        opts.onOpen?.(end - start + 1);
+        return Promise.resolve(chunked(bytes.subarray(start, end + 1), opts.chunk ?? 65_536));
+      },
     },
     { maxEntryBytes: opts.maxEntryBytes ?? LIMIT, maxTotalBytes: 100 * LIMIT },
     opts.onFragment === undefined ? {} : { onFragment: opts.onFragment },
@@ -106,11 +108,6 @@ describe('readAgain (D-122)', () => {
   it('says when an entry is encrypted', async () => {
     expect(await check(craftZip([{ content: text, flags: 1 }]))).toBe('encrypted');
     expect(await check(craftZip([{ content: text, central: { flags: 1 } }]))).toBe('limits');
-  });
-
-  it('reads to the end the archives made for the antivirus (D-126)', async () => {
-    expect(await check(storedZip([]))).toBeNull();
-    expect(await check(storedZip([text, Buffer.from('b'), text]))).toBeNull();
   });
 
   it('stops at the total size, and at a deep nesting', async () => {
@@ -230,7 +227,7 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
   it('admits an archive whose table leads to nothing, or to whole entries', async () => {
     // Coupée entre deux entrées, dans une entrée que la table n'atteint plus, dans la table.
     const table = craftZip(three, { without: 'table' }).length;
-    const onFragment = () => undefined;
+    const onFragment = () => Promise.resolve(true);
     for (const cut of [
       entryBytes,
       entryBytes + 60,
@@ -259,8 +256,13 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
   const fragments = async (bytes: Buffer) => {
     const kept: string[] = [];
     const reason = await check(bytes, {
-      onFragment: (fragment) => {
-        kept.push(fragment.toString('latin1'));
+      onFragment: async (fragment) => {
+        const parts: Uint8Array[] = [];
+        for await (const part of await fragment.open()) parts.push(part);
+        const content = Buffer.concat(parts);
+        expect(content.length).toBe(fragment.size);
+        kept.push(content.toString('latin1'));
+        return true;
       },
     });
     return { reason, kept };
@@ -276,7 +278,8 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
       [{ flags: 1 }, 'encrypted'],
       [{ flags: 64 }, 'limits'],
       [{ method: 12, data: packed }, 'limits'],
-      [{ method: 0, descriptor: 32 }, 'limits'],
+      [{ descriptor: 32, central: { crc: 3 } }, 'limits'],
+      [{ descriptor: 32, local: { packed: 40 } }, 'limits'],
       [{ central: { method: 0 } }, 'limits'],
       [{ central: { size: 3 } }, 'limits'],
       [{ central: { crc: 3 } }, 'limits'],
@@ -288,16 +291,108 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
       expect([more, (await last(more)).reason]).toEqual([more, reason]);
   });
 
-  it('hands over what the antivirus skips by itself: late sizes, false sizes', async () => {
+  it('hands over whole entries whose sizes come after them: the antivirus skips them', async () => {
     expect(await last({ descriptor: 32 })).toEqual({ reason: null, kept: [whole] });
-    const wide = { packed: 0xffffffff, size: 0xffffffff, extra: zip64Extra(text.length, 9) };
-    const lone = craftZip([entry('a', { local: wide })], { without: 'table' });
-    expect(await fragments(Buffer.concat([before, lone, after]))).toEqual({
-      reason: null,
-      kept: [whole],
-    });
+    expect(await last({ descriptor: 32, method: 0 })).toEqual({ reason: null, kept: [whole] });
+    const lone = craftZip([entry('a', { descriptor: 32 })], { without: 'table' });
+    const bytes = Buffer.concat([before, lone, after]);
+    expect(await fragments(bytes)).toEqual({ reason: null, kept: [whole] });
     // Personne pour les faire analyser : refusé.
-    expect(await check(Buffer.concat([before, lone, after]))).toBe('limits');
+    expect(await check(bytes)).toBe('limits');
+    // Coupée en plus : chaque logiciel l'arrêterait ailleurs.
+    expect((await fragments(torn(lone, 50))).reason).toBe('limits');
+  });
+
+  it('refuses a broken entry whose size is said in zip64, or too large to be kept', async () => {
+    const wide = { packed: 0xffffffff, size: 0xffffffff, extra: zip64Extra(text.length, 9) };
+    const large = { crc: 1, packed: 5 * 2 ** 20, size: 9 };
+    for (const local of [wide, large]) {
+      const lone = craftZip([entry('a', { local })], { without: 'table' });
+      const room = Buffer.alloc(6 * 2 ** 20);
+      expect((await fragments(Buffer.concat([before, lone, room]))).reason).toBe('limits');
+    }
+  });
+
+  it('does not ask the storage once per small entry', async () => {
+    const many = Array.from({ length: 500 }, (_, i) => entry(String(i), { descriptor: 32 }));
+    let opened = 0;
+    let given = 0;
+    const reason = await check(Buffer.concat([before, craftZip(many)]), {
+      onOpen: () => {
+        opened += 1;
+      },
+      onFragment: async (fragment) => {
+        const parts: Uint8Array[] = [];
+        for await (const part of await fragment.open()) parts.push(part);
+        if (Buffer.concat(parts).equals(text)) given += 1;
+        return true;
+      },
+    });
+    expect([reason, given]).toEqual([null, 500]);
+    expect(opened).toBeLessThan(20);
+  });
+
+  it('stops at the first part that is not clean', async () => {
+    let seen = 0;
+    const zip = craftZip([entry('a', { descriptor: 32 }), entry('b', { descriptor: 32 })]);
+    const reason = await check(Buffer.concat([before, zip, after]), {
+      onFragment: () => {
+        seen += 1;
+        return Promise.resolve(false);
+      },
+    });
+    expect([reason, seen]).toEqual([null, 1]);
+  });
+
+  it('does not read the same bytes again and again', async () => {
+    // Des en-têtes de suite, dont les noms couvrent les suivants : tous mènent aux mêmes données.
+    const content = randomBytes(LIMIT - 1);
+    const model = craftZip([{ name: '', content }], { without: 'table' });
+    const headers = Array.from({ length: 90 }, (_, i) => {
+      const head = Buffer.from(model.subarray(0, 30));
+      head.writeUInt16LE((89 - i) * 30, 26);
+      return head;
+    });
+    let opened = 0;
+    const reason = await check(Buffer.concat([before, ...headers, model.subarray(30), after]), {
+      onFragment: () => Promise.resolve(true),
+      onOpen: () => {
+        opened += 1;
+      },
+    });
+    expect(reason).toBe('limits');
+    expect(opened).toBeLessThan(90);
+  });
+
+  it('keeps a bounded amount of broken entries, however well they were compressed', async () => {
+    const content = Buffer.alloc(3 * 2 ** 20);
+    const broken = Array.from({ length: 12 }, (_, i) =>
+      entry(String(i), { content, local: { size: 7 } }),
+    );
+    let given = 0;
+    const reason = await check(Buffer.concat([before, craftZip(broken, { without: 'table' })]), {
+      maxEntryBytes: 2 ** 30,
+      onFragment: ({ size }) => {
+        given += size;
+        return Promise.resolve(true);
+      },
+    });
+    expect(reason).toBe('limits');
+    expect(given).toBeLessThanOrEqual(16 * 2 ** 20);
+  });
+
+  it('never asks for an empty range', async () => {
+    const empty = { name: '', content: Buffer.alloc(0), method: 0, local: { size: 4 } };
+    const lone = craftZip([empty], { without: 'table' });
+    for (const bytes of [Buffer.concat([before, lone]), Buffer.concat([before, lone, after])]) {
+      const asked: number[] = [];
+      const reason = await check(bytes, {
+        onFragment: () => Promise.resolve(true),
+        onOpen: (length) => asked.push(length),
+      });
+      expect(reason).toBeNull();
+      expect(Math.min(...asked)).toBeGreaterThan(0);
+    }
   });
 
   it('hands over the beginning of an entry cut in the middle', async () => {
@@ -305,9 +400,8 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
     const zip = craftZip([{ name: 'a', content: random }, entry('b')]);
     const { reason, kept } = await fragments(torn(zip, 1200));
     expect(reason).toBeNull();
-    expect(kept).toHaveLength(1);
-    expect(kept[0]?.length).toBeGreaterThan(1000);
-    expect(kept[0]?.slice(0, 1000)).toBe(random.toString('latin1', 0, 1000));
+    expect(kept.length).toBeGreaterThan(0);
+    for (const part of kept) expect(part.slice(0, 1000)).toBe(random.toString('latin1', 0, 1000));
   });
 
   it('looks at every entry, even far from the end and out of any table', async () => {
@@ -343,27 +437,32 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
 
   it('follows the positions counted from the start of the document as well', async () => {
     const start = before.length;
-    const bad = entry('b', { flags: 1 });
+    // Des entrées saines, dont seule la ligne de table ment : la suivre est le seul moyen de le voir.
+    const lying = (at: number) => entry('b', { central: { at, crc: 3 } });
+    const place = start + entryBytes + 512;
+    expect(await check(torn(craftZip([entry('a'), lying(entryBytes + 1)]), entryBytes))).toBeNull();
     // L'entrée, atteinte depuis le début du document.
-    const absolute = craftZip([entry('a'), { ...bad, central: { at: start + entryBytes + 512 } }]);
-    expect(await check(torn(absolute, entryBytes))).toBe('encrypted');
+    expect(await check(torn(craftZip([entry('a'), lying(place)]), entryBytes))).toBe('limits');
     // La table elle-même, dont la taille annoncée est fausse.
-    const placed = { ...bad, central: { at: start + entryBytes + 512 } };
-    const zip = craftZip([entry('a'), placed], {
+    const zip = craftZip([entry('a'), lying(place)], {
       tableAt: start + 2 * entryBytes + 512,
       tableBytes: 7,
     });
-    expect(await check(torn(zip, entryBytes))).toBe('encrypted');
+    expect(await check(torn(zip, entryBytes))).toBe('limits');
     expect(await check(torn(craftZip(three, { tableBytes: 7 }), entryBytes))).toBeNull();
   });
 
   it('gives up on too many entries', async () => {
-    const many = Array.from({ length: 5000 }, (_, i) => ({
-      name: String(i),
-      content: Buffer.from('a'),
-      method: 0,
-    }));
-    expect(await check(torn(craftZip(many), 32))).toBe('limits');
+    const many = (length: number) =>
+      craftZip(
+        Array.from({ length }, (_, i) => ({
+          name: String(i),
+          content: Buffer.from('a'),
+          method: 0,
+        })),
+      );
+    expect(await check(Buffer.concat([before, many(6000)]))).toBeNull();
+    expect(await check(Buffer.concat([before, many(10_001)]))).toBe('limits');
   });
 
   it('tells the macros of what it reads there', async () => {

@@ -9,21 +9,62 @@ const packed = deflateRawSync(content);
 
 describe('inflateWhatCan (D-126)', () => {
   it('rend le contenu entier, sans ce qui suit', () => {
-    expect(inflateWhatCan(packed, MAX)?.equals(content)).toBe(true);
-    expect(inflateWhatCan(Buffer.concat([packed, randomBytes(900)]), MAX)?.equals(content)).toBe(
-      true,
-    );
+    expect(inflateWhatCan(packed, MAX)).toEqual([content]);
+    expect(inflateWhatCan(Buffer.concat([packed, randomBytes(900)]), MAX)).toEqual([content]);
   });
 
   it('rend le début d’un contenu coupé, au plus près de la coupure', () => {
-    for (const at of [1, 40, 3000, packed.length - 1]) {
-      const kept = inflateWhatCan(packed.subarray(0, at), MAX);
-      expect(kept && content.subarray(0, kept.length).equals(kept)).toBe(true);
+    for (const at of [40, 3000, packed.length - 1]) {
+      const [longest, exact] = inflateWhatCan(packed.subarray(0, at), MAX) ?? [];
+      const node = inflateRawSync(packed.subarray(0, at), { finishFlush: constants.Z_SYNC_FLUSH });
+      expect(longest?.subarray(0, node.length)).toEqual(node);
+      expect(content.subarray(0, exact?.length)).toEqual(exact ?? longest);
     }
     // Un bloc de type interdit : tout ce qui le précède est rendu.
     const start = deflateRawSync(content, { finishFlush: constants.Z_SYNC_FLUSH });
-    const broken = inflateWhatCan(Buffer.concat([start, Buffer.alloc(600, 0xff)]), MAX);
-    expect(broken?.equals(content)).toBe(true);
+    expect(inflateWhatCan(Buffer.concat([start, Buffer.alloc(600, 0xff)]), MAX)).toEqual([content]);
+  });
+
+  /** Bits d'un bloc à codes fixes ; `code` : du poids fort au poids faible. */
+  type Part = [value: number, count: number, code?: 'code'];
+  const fixed = (...parts: Part[]): Buffer => {
+    const bits: number[] = [];
+    for (const [value, count, code] of [[1, 1], [1, 2], ...parts] as Part[]) {
+      for (let i = 0; i < count; i += 1) {
+        bits.push((value >> (code === undefined ? i : count - 1 - i)) & 1);
+      }
+    }
+    const bytes = Buffer.alloc(Math.ceil(bits.length / 8));
+    bits.forEach((bit, i) => {
+      bytes[i >> 3] = (bytes[i >> 3] ?? 0) | (bit << (i & 7));
+    });
+    return bytes;
+  };
+  const letter = (c: string): Part => [0x30 + c.charCodeAt(0), 8, 'code'];
+  const end: Part = [0, 7, 'code'];
+  const read = (bytes: Buffer) =>
+    inflateWhatCan(bytes, MAX)?.map((part) => part.toString('latin1'));
+
+  it('continue après une copie d’avant le début, comme unzip, et rend aussi ce qui la précède', () => {
+    // Longueur 3 (code 257), distance 2, après une seule lettre.
+    const bytes = fixed(letter('A'), [1, 7, 'code'], [1, 5, 'code'], letter('B'), end);
+    expect(() => inflateRawSync(bytes)).toThrow('too far back');
+    expect(read(bytes)).toEqual(['A\0A\0B', 'A']);
+  });
+
+  it('lit une longueur de 3 aux codes 286 et 287, comme 7-Zip', () => {
+    for (const code of [0xc6, 0xc7]) {
+      const bytes = fixed(letter('A'), [code, 8, 'code'], [0, 5, 'code'], letter('B'), end);
+      expect(() => inflateRawSync(bytes)).toThrow();
+      expect(read(bytes)).toEqual(['AAAAB', 'A']);
+    }
+  });
+
+  it('finit le dernier symbole par des bits à 1, comme 7-Zip', () => {
+    // 255 s'écrit par neuf bits à 1 : les données s'arrêtent après le cinquième.
+    const [longest, exact] = read(fixed(letter('A'), [31, 5])) ?? [];
+    expect(longest?.startsWith('A\u00ff')).toBe(true);
+    expect(exact).toBe('A');
   });
 
   it('lit comme Node des contenus de toutes sortes, quel que soit le niveau', () => {
@@ -37,8 +78,8 @@ describe('inflateWhatCan (D-126)', () => {
     for (const sample of samples) {
       for (const level of [0, 1, 6, 9]) {
         for (const strategy of [constants.Z_DEFAULT_STRATEGY, constants.Z_FIXED]) {
-          const read = inflateWhatCan(deflateRawSync(sample, { level, strategy }), MAX);
-          expect(read?.equals(sample)).toBe(true);
+          const packedSample = deflateRawSync(sample, { level, strategy });
+          expect(inflateWhatCan(packedSample, MAX)).toEqual([sample]);
         }
       }
     }
@@ -84,13 +125,13 @@ describe('inflateWhatCan (D-126)', () => {
       bytes[i >> 3] = (bytes[i >> 3] ?? 0) | (bit << (i & 7));
     });
     expect(() => inflateRawSync(bytes)).toThrow('invalid distances set');
-    expect(inflateWhatCan(bytes, MAX)?.toString()).toBe('ABA');
+    expect(read(bytes)).toEqual(['ABA']);
   });
 
   it('ne rend rien de ce qui n’est pas compressé, et renonce au-delà de la limite', () => {
-    expect(inflateWhatCan(Buffer.alloc(100, 0xff), MAX)?.length).toBe(0);
-    expect(inflateWhatCan(Buffer.alloc(0), MAX)?.length).toBe(0);
+    expect(read(Buffer.alloc(100, 0xff))).toEqual(['']);
+    expect(read(Buffer.alloc(0))).toEqual(['']);
     expect(inflateWhatCan(deflateRawSync(Buffer.alloc(MAX + 1)), MAX)).toBeNull();
-    expect(inflateWhatCan(deflateRawSync(Buffer.alloc(MAX)), MAX)?.length).toBe(MAX);
+    expect(inflateWhatCan(deflateRawSync(Buffer.alloc(MAX)), MAX)?.[0]?.length).toBe(MAX);
   });
 });

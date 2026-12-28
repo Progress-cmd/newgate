@@ -16,8 +16,7 @@ import type { ScanReason } from '../domain/scan.ts';
 import { classify, type Verdict } from '../domain/verdict.ts';
 import { BLOB_RESCAN, BLOB_STORED, blobScanSchema } from '../events.ts';
 import type { Scanner } from '../infra/clamav/clamd.ts';
-import { storedZip } from '../infra/stored-zip.ts';
-import { type ReadAgainHooks, readAgain } from '../infra/zip-check.ts';
+import { type Fragment, type ReadAgainHooks, readAgain } from '../infra/zip-check.ts';
 import { BlobNotFoundError, blobKey, type BlobStorage } from '../infra/s3/blob-storage.ts';
 
 /** Voie du worker, de même forme que `Lane` de `@newgate/worker` (le module ne dépend pas de l'appli). */
@@ -127,6 +126,20 @@ function verified(
   };
 }
 
+function streamOf(parts: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> {
+  const iterator = parts[Symbol.asyncIterator]();
+  return new ReadableStream({
+    async pull(controller) {
+      const next = await iterator.next();
+      if (next.done === true) controller.close();
+      else controller.enqueue(next.value);
+    },
+    async cancel() {
+      await iterator.return?.();
+    },
+  });
+}
+
 export function createDriveScanHandlers(deps: {
   db: ModuleDatabase;
   storage: BlobStorage;
@@ -220,32 +233,25 @@ export function createDriveScanHandlers(deps: {
         { maxEntryBytes: CLAMD_MAX_FILE_BYTES, maxTotalBytes: CLAMD_MAX_SCAN_BYTES },
         hooks,
       );
-    } catch {
+    } catch (error) {
       if (whole.some((checked) => checked.mismatch())) {
         integrityAlert(blob.blobId);
         throw new ScanFailedError('integrity');
       }
+      if (error instanceof ScanFailedError) throw error;
       throw new ScanFailedError('second-read');
     }
   }
 
-  /**
-   * Fait lire à clamd, réunis dans un ZIP, les morceaux d'un ancien document Office qu'il n'a pas lus seul (D-126). Son
-   * verdict vaut pour le document.
-   */
-  async function scanFragments(
+  /** Fait lire à clamd un morceau d'un ancien document Office qu'il n'a pas lu seul (D-126). */
+  async function scanFragment(
     blobId: string,
-    fragments: readonly Buffer[],
-    leaseEnd: number,
+    fragment: Fragment,
+    signal: AbortSignal,
   ): Promise<Verdict> {
-    if (fragments.length === 0) return { status: 'clean' };
-    const zip = storedZip(fragments);
-    const left = Math.max(1, leaseEnd - VERDICT_MARGIN_MS - Date.now());
-    const result = await scanner.scan(
-      new Blob([new Uint8Array(zip)]).stream(),
-      zip.length,
-      AbortSignal.timeout(Math.min(left, scanTimeoutMs(zip.length))),
-    );
+    const stream = streamOf(await fragment.open());
+    const limit = AbortSignal.timeout(scanTimeoutMs(fragment.size));
+    const result = await scanner.scan(stream, fragment.size, AbortSignal.any([signal, limit]));
     if (result.kind === 'error') {
       logger.warn({ blobId, code: result.code }, 'analyse sans verdict');
       throw new ScanFailedError(result.code);
@@ -309,26 +315,27 @@ export function createDriveScanHandlers(deps: {
       locked = checked.locked();
       if (verdict.status === 'clean') {
         const left = Math.max(1, leaseEnd - VERDICT_MARGIN_MS - Date.now());
+        const signal = AbortSignal.timeout(left);
         let seen = checked.macros();
-        const fragments: Buffer[] = [];
+        /** Celui des morceaux d'un ancien document vaut pour le document. */
+        const parts: { verdict: Verdict } = { verdict };
         const reason = await secondRead(
           blobKey(tenant, blobId),
           { blobId, size, sha256: row.sha256 },
           checked.head(),
-          AbortSignal.timeout(left),
+          signal,
           {
             onMacros: () => {
               seen = true;
             },
-            onFragment: (bytes) => {
-              fragments.push(bytes);
+            onFragment: async (fragment) => {
+              parts.verdict = await scanFragment(blobId, fragment, signal);
+              return parts.verdict.status === 'clean';
             },
           },
         );
         verdict =
-          reason === null
-            ? await scanFragments(blobId, fragments, leaseEnd)
-            : { status: 'unscannable', reason, signature: null };
+          reason === null ? parts.verdict : { status: 'unscannable', reason, signature: null };
         if (verdict.status === 'clean') {
           media = sniffMedia(checked.head());
           macros = seen;

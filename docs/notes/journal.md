@@ -13,6 +13,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 **Appris**
 - Une première règle, qui suivait la table des archives comme `unzip`, passait tous ses tests. L'essai au hasard contre de vrais logiciels l'a démentie en une minute : 7-Zip suit les en-têtes, pas la table. Toute règle sur « ce qu'un logiciel saurait ouvrir » s'essaie contre plusieurs logiciels.
 - zlib, 7-Zip et ClamAV ne s'arrêtent pas au même endroit dans un contenu abîmé.
+- La première relecture indépendante a refusé cette PR, à raison : contenus tronqués sans le dire, mémoire sans borne (650 octets en faisaient occuper 346 Mio). Réécrite plus simplement : une entrée entière est vérifiée puis envoyée en flux à ClamAV, une entrée coupée passe par un lecteur tolérant à petites bornes, le reste est refusé.
+- Le lecteur recopiait à chaque entrée tout ce qu'il avait reçu d'avance : 400 petites entrées dans 40 Mio prenaient 7,7 s, 0,3 s maintenant. Les documents ordinaires y gagnent aussi.
 
 **Reste**
 - Une archive loin de la fin d'une photo, d'un PDF ou d'un programme n'est toujours pas regardée (R12). Le même procédé la couvrirait ; à mesurer d'abord sur les gros contenants (images disque, sauvegardes), qu'il ne faut pas refuser à tort.

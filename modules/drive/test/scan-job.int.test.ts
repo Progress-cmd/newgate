@@ -425,7 +425,8 @@ describe('verdicts avec le vrai clamd', () => {
         scan_status: 'clean',
         read_through: true,
       });
-      expect(scanner.results).toEqual([{ kind: 'ok' }, { kind: 'ok' }]);
+      // Le document, puis l'entrée coupée telle que deux logiciels la liraient.
+      expect(scanner.results).toEqual([{ kind: 'ok' }, { kind: 'ok' }, { kind: 'ok' }]);
     });
 
     it('est infecté si un morceau l’est, même quand clamd ne voit rien dans le document', async () => {
