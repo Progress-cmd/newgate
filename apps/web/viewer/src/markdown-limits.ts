@@ -1,6 +1,9 @@
 // Des fichiers Markdown écrits exprès, ou très longs, occuperaient l'analyseur des minutes durant, et la page avec lui
 // (origine opaque : pas de fil séparé). Il abandonne alors, et la page garde le texte brut (D-127).
 
+/** Au-delà, la mise en forme bloquerait la page trop longtemps : le texte brut seul. */
+export const MAX_FORMATTED_BYTES = 500_000;
+
 /** Événements d'un même paragraphe : au-delà, l'analyseur les reparcourt à chaque signe et ne rend plus la main. */
 const MAX_EVENTS = 20_000;
 /** Étoiles, soulignés ou tildes à la suite : l'analyseur les apparie deux par deux, sans rendre la main. */

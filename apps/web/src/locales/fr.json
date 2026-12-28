@@ -404,6 +404,24 @@
       "expired": "Votre session a pris fin et votre texte n'est pas enregistré. Téléchargez-le avant de vous reconnecter.",
       "reconnect": "Se reconnecter",
       "notText": "Ce fichier n'est pas un texte que l'éditeur peut ouvrir.",
+      "format": {
+        "tools": "Mise en forme",
+        "bold": "Gras",
+        "italic": "Italique",
+        "heading": "Titre",
+        "list": "Liste",
+        "task": "Case à cocher",
+        "link": "Lien"
+      },
+      "preview": {
+        "tabs": "Affichage",
+        "write": "Écrire",
+        "show": "Aperçu",
+        "title": "Aperçu de {{name}}",
+        "opening": "Ouverture de l'aperçu…",
+        "lost": "L'aperçu ne répond pas. Votre texte n'est pas touché.",
+        "retry": "Rouvrir l'aperçu"
+      },
       "phrases": {
         "find": "Rechercher",
         "replace": "Remplacer par",

@@ -2,9 +2,10 @@
 // assouplir la CSP. Le texte y reste du texte : rien n'en est interprété.
 import { defaultKeymap, history, historyKeymap, redo, undo } from '@codemirror/commands';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
-import { Compartment, EditorState } from '@codemirror/state';
+import { Compartment, EditorState, Prec } from '@codemirror/state';
 import { EditorView, highlightSpecialChars, keymap, lineNumbers } from '@codemirror/view';
 import type { TextFormat } from '../../lib/api.ts';
+import { formatMarkdown, type MarkdownFormat } from './markdown-commands.ts';
 
 export interface TextViewOptions {
   text: string;
@@ -13,6 +14,8 @@ export interface TextViewOptions {
   /** Textes de CodeMirror, de l'anglais vers la langue de la page. */
   phrases: Record<string, string>;
   readOnly: boolean;
+  /** Couleurs, touches et boutons du Markdown. */
+  markdown?: boolean;
   onEdit: () => void;
 }
 
@@ -21,6 +24,8 @@ export interface TextView {
   read: () => string;
   /** À la place de la sélection, comme une frappe. */
   insert: (text: string) => void;
+  /** Bouton de mise en forme d'un Markdown. */
+  format: (format: MarkdownFormat) => void;
   undo: () => void;
   redo: () => void;
   search: () => void;
@@ -97,10 +102,25 @@ const writing = (readOnly: boolean) => [
   EditorView.contentAttributes.of(readOnly ? { tabindex: '0', 'aria-readonly': 'true' } : {}),
 ];
 
+/** Vrai même en lecture seule : la touche est à nous. */
+function applyFormat(view: EditorView, format: MarkdownFormat): boolean {
+  if (!view.state.readOnly) view.dispatch(formatMarkdown(view.state, format));
+  return true;
+}
+
+// Avant les touches de CodeMirror : Ctrl+I y élargit la sélection.
+const markdownKeys = Prec.highest(
+  keymap.of([
+    { key: 'Mod-b', run: (view) => applyFormat(view, 'bold') },
+    { key: 'Mod-i', run: (view) => applyFormat(view, 'italic') },
+  ]),
+);
+
 export function createTextView(options: TextViewOptions): TextView {
   const element = document.createElement('div');
   const root = element.attachShadow({ mode: 'open' });
   const access = new Compartment();
+  const language = new Compartment();
   const view = new EditorView({
     root,
     parent: root,
@@ -119,11 +139,22 @@ export function createTextView(options: TextViewOptions): TextView {
           if (update.docChanged) options.onEdit();
         }),
         EditorState.phrases.of(options.phrases),
+        options.markdown === true ? markdownKeys : [],
+        language.of([]),
         access.of(writing(options.readOnly)),
         theme,
       ],
     }),
   });
+  let destroyed = false;
+  if (options.markdown === true) {
+    void import('./markdown-language.ts').then(
+      ({ markdownSupport }) => {
+        if (!destroyed) view.dispatch({ effects: language.reconfigure(markdownSupport) });
+      },
+      () => undefined, // Sans couleurs, le texte s'écrit pareil.
+    );
+  }
   return {
     element,
     read: () => view.state.doc.toString(),
@@ -131,6 +162,7 @@ export function createTextView(options: TextViewOptions): TextView {
       if (view.state.readOnly) return;
       view.dispatch(view.state.replaceSelection(text), { userEvent: 'input' });
     },
+    format: (format) => void applyFormat(view, format),
     undo: () => void undo(view),
     redo: () => void redo(view),
     search: () => void openSearchPanel(view),
@@ -143,6 +175,7 @@ export function createTextView(options: TextViewOptions): TextView {
       }
     },
     destroy() {
+      destroyed = true;
       view.destroy();
       element.remove();
     },

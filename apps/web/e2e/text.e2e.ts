@@ -1,52 +1,9 @@
 // Éditeur de texte (D-129) contre la vraie pile de dev : écrire, retrouver son texte, et ne jamais effacer celui
 // de quelqu'un d'autre. La CSP stricte est vérifiée sur chaque page (fixtures.ts).
-import type { Page } from '@playwright/test';
-import {
-  ALICE,
-  CAROL,
-  expect,
-  expectUsableScreen,
-  login,
-  newItem,
-  openSection,
-  signInApart,
-  test,
-} from './fixtures.ts';
+import { CAROL, expect, expectUsableScreen, openSection, signInApart, test } from './fixtures.ts';
+import { create, field, heading, openFolder, rowAction, state, trash } from './text-support.ts';
 
 const VERDICT = { timeout: 90_000 };
-
-const heading = (page: Page, name: string) =>
-  page.getByRole('heading', { level: 1, name, exact: true });
-const field = (page: Page, name: string) => page.getByRole('textbox', { name: `Texte de ${name}` });
-const state = (page: Page) => page.locator('[data-text-state]');
-
-async function create(page: Page, kind: string, title: string, name: string): Promise<void> {
-  await newItem(page, kind);
-  const dialog = page.getByRole('dialog', { name: title });
-  await dialog.getByRole('textbox', { name: 'Nom' }).fill(name);
-  await dialog.getByRole('textbox', { name: 'Nom' }).press('Enter');
-}
-
-async function openFolder(page: Page, name: string): Promise<void> {
-  await login(page, ALICE);
-  await page.goto('/drive');
-  await expect(heading(page, 'Mes fichiers')).toBeVisible();
-  await create(page, 'Dossier', 'Nouveau dossier', name);
-  await page.getByRole('link', { name, exact: true }).click();
-  await expect(heading(page, name)).toBeVisible();
-}
-
-async function rowAction(page: Page, name: string, action: string): Promise<void> {
-  await page.getByRole('button', { name: `Actions pour ${name}`, exact: true }).click();
-  await page.getByRole('menuitem', { name: action, exact: true }).click();
-}
-
-/** Les comptes de démonstration sont partagés : rien ne reste. */
-async function trash(page: Page, folder: string): Promise<void> {
-  await page.goto('/drive');
-  await rowAction(page, folder, 'Mettre à la corbeille');
-  await expect(page.getByRole('link', { name: folder, exact: true })).toBeHidden();
-}
 
 test('a new text is written, saved by itself, found again, and keeps one version', async ({
   page,

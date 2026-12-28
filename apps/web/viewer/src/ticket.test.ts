@@ -17,12 +17,20 @@ describe('readFragment', () => {
       lang: 'fr',
       page: 1,
       markdown: false,
+      live: false,
     });
     expect(at(`#t=${TICKET}&md=1`).markdown).toBe(true);
     expect(location.hash).toBe('');
     expect(location.href).not.toContain(TICKET);
     expect(location.pathname).toBe('/v/pdf.html');
     expect(history.length).toBe(before);
+  });
+
+  it('follows a text only when no file is asked for (D-129)', () => {
+    expect(at('#live=1&lang=fr')).toMatchObject({ ticket: null, live: true });
+    expect(at('#live=2').live).toBe(false);
+    expect(at(`#t=${TICKET}&live=1`)).toMatchObject({ ticket: TICKET, live: false });
+    expect(at('#t=faux&live=1')).toMatchObject({ ticket: null, live: false });
   });
 
   it.each([

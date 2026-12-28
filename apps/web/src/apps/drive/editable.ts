@@ -15,6 +15,9 @@ export function extensionOf(name: string): string {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
 }
 
+/** Reconnu au nom : rien d'autre ne distingue un Markdown d'un texte. */
+export const isMarkdown = (name: string) => /\.(md|markdown|mdown|mkd)$/i.test(name);
+
 export const hasEditableFormat = (name: string) => EDITABLE_EXTENSIONS.includes(extensionOf(name));
 
 /**
