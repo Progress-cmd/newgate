@@ -317,7 +317,7 @@ describe('text page', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     openPage({
       saveDriveText: vi.fn(() => Promise.reject(refusal(409, 'text-changed'))),
-      startDriveUpload: vi.fn(() => Promise.reject(refusal(409, 'quota-exceeded'))),
+      startDriveUpload: vi.fn(() => Promise.reject(refusal(507, 'quota-exceeded'))),
     });
     await state(t.state.saved);
     await type('!');
@@ -382,6 +382,182 @@ describe('text page', () => {
       expireSession();
     });
     expect(await button(fr.landing.signIn)).toBeTruthy();
+  });
+
+  it('says that the space is full, rather than blaming the server', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    openPage({ saveDriveText: vi.fn(() => Promise.reject(refusal(507, 'quota-exceeded'))) });
+    await state(t.state.saved);
+    await type('!');
+    await act(() => vi.advanceTimersByTimeAsync(SAVE_DELAY_MS));
+    expect(await screen.findByText(new RegExp(fr.problems['quota-exceeded']))).toBeTruthy();
+    expect(screen.queryByText(t.offline)).toBeNull();
+  });
+
+  it('keeps the warning in place while it tries again and while one types', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    openPage({ saveDriveText: vi.fn(() => Promise.reject(refusal(0, 'network'))) });
+    await state(t.state.saved);
+    await type('!');
+    await act(() => vi.advanceTimersByTimeAsync(SAVE_DELAY_MS));
+    const warning = await screen.findByText(t.offline);
+    await type('?');
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    // Le même élément : un lecteur d'écran ne le relit pas.
+    expect(warning.isConnected).toBe(true);
+  });
+
+  it('freezes a text whose file does not open for writing, and says why', async () => {
+    openPage({
+      beginDriveText: vi.fn(() => Promise.reject(refusal(413, 'file-too-large'))),
+    });
+    await screen.findByText(/^Ce fichier dépasse/);
+    expect((await field()).getAttribute('aria-readonly')).toBe('true');
+  });
+
+  it('writes nothing more once it leaves, while the next page loads', async () => {
+    openPage();
+    await state(t.state.saved);
+    const left = await field();
+    fireEvent.click(screen.getByRole('link', { name: office.backLabel }));
+    await screen.findByRole('heading', { name: 'Projets' });
+    expect(left.getAttribute('aria-readonly')).toBe('true');
+  });
+
+  it('saves what slipped in when it is taken away without a question', async () => {
+    const saveDriveText = vi.fn<ApiClient['saveDriveText']>(() =>
+      Promise.resolve({ contentId: 'c1' }),
+    );
+    const { api, unmount } = openPage({ saveDriveText });
+    await state(t.state.saved);
+    await type('!');
+    unmount();
+    await waitFor(() => {
+      expect(api.endDriveText).toHaveBeenCalledTimes(1);
+    });
+    expect(saveDriveText.mock.calls[0]?.[2].text).toBe('bonjour!');
+  });
+
+  it('saves nothing that one chose to drop', async () => {
+    const saveDriveText = vi.fn<ApiClient['saveDriveText']>(() =>
+      Promise.reject(refusal(0, 'network')),
+    );
+    const { api } = openPage({ saveDriveText });
+    await state(t.state.saved);
+    await type('!');
+    await userEvent.click(screen.getByRole('link', { name: office.backLabel }));
+    await userEvent.click(await button(office.leave));
+    await waitFor(() => {
+      expect(api.endDriveText).toHaveBeenCalledTimes(1);
+    });
+    expect(saveDriveText).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves by itself once the text is saved while it asks', async () => {
+    const saveDriveText = vi
+      .fn<ApiClient['saveDriveText']>()
+      .mockRejectedValueOnce(refusal(0, 'network'))
+      .mockResolvedValue({ contentId: 'c1' });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    openPage({ saveDriveText });
+    await state(t.state.saved);
+    await type('!');
+    fireEvent.click(screen.getByRole('link', { name: office.backLabel }));
+    await screen.findByRole('dialog', { name: office.leaveTitle });
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    await screen.findByRole('heading', { name: 'Projets' });
+  });
+
+  it('saves when the page goes to the background', async () => {
+    const { api } = openPage();
+    await state(t.state.saved);
+    await type('!');
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => {
+      expect(api.saveDriveText).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('lets the browser ask before closing an unsaved text, and saves it meanwhile', async () => {
+    const { api } = openPage();
+    await state(t.state.saved);
+    expect(fireEvent(window, new Event('beforeunload', { cancelable: true }))).toBe(true);
+    await type('!');
+    expect(fireEvent(window, new Event('beforeunload', { cancelable: true }))).toBe(false);
+    fireEvent(window, new Event('pagehide'));
+    expect(api.endDriveText).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(api.saveDriveText).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('reads the file again when the browser brings back a page it had put aside', async () => {
+    const { api } = openPage();
+    await state(t.state.saved);
+    fireEvent(window, new Event('pagehide'));
+    fireEvent(window, Object.assign(new Event('pageshow'), { persisted: true }));
+    await waitFor(() => {
+      expect(api.readDriveText).toHaveBeenCalledTimes(2);
+    });
+    await state(t.state.saved);
+    expect(api.beginDriveText).toHaveBeenCalledTimes(2);
+  });
+
+  it('writes nothing more while the copy leaves', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    openPage(
+      { saveDriveText: vi.fn(() => Promise.reject(refusal(409, 'text-changed'))) },
+      () => new Promise(() => undefined),
+    );
+    await state(t.state.saved);
+    await type('!');
+    await act(() => vi.advanceTimersByTimeAsync(SAVE_DELAY_MS));
+    fireEvent.click(await button(t.copyBeside));
+    await button(t.copying);
+    expect((await field()).getAttribute('aria-readonly')).toBe('true');
+  });
+
+  it('shortens the name of a copy that would be too long', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const long = `${'n'.repeat(250)}.txt`;
+    const startDriveUpload = vi.fn<ApiClient['startDriveUpload']>(() =>
+      Promise.resolve({ uploadId: 'u1', expiresAt: '' }),
+    );
+    openPage(
+      {
+        getDriveNode: vi.fn<ApiClient['getDriveNode']>(() => Promise.resolve(file({ name: long }))),
+        saveDriveText: vi.fn(() => Promise.reject(refusal(409, 'text-changed'))),
+        startDriveUpload,
+      },
+      () => Promise.resolve(),
+    );
+    await state(t.state.saved);
+    await type('!');
+    await act(() => vi.advanceTimersByTimeAsync(SAVE_DELAY_MS));
+    fireEvent.click(await button(t.copyBeside));
+    await waitFor(() => {
+      expect(startDriveUpload).toHaveBeenCalled();
+    });
+    const name = startDriveUpload.mock.calls[0]?.[0].name ?? '';
+    expect(name).toMatch(/ \(copie du .+\)\.txt$/);
+    expect(name.length).toBeLessThanOrEqual(255);
+  });
+
+  it('tells a reader who is writing, and nobody that an untouched text is not saved', async () => {
+    const heldBy = { me: false, name: 'Carol Acme' };
+    const reader = openPage({
+      readDriveText: () => Promise.resolve(content({ canWrite: false, heldBy })),
+    });
+    expect(await screen.findByText(/^Carol Acme modifie ce fichier/)).toBeTruthy();
+    reader.unmount();
+    openPage({
+      beginDriveText: vi.fn(() =>
+        Promise.reject(refusal(409, 'text-in-use', { holder: 'Carol Acme' })),
+      ),
+    });
+    await button(t.tryAgain);
+    expect(document.querySelector('[data-text-state]')).toBeNull();
   });
 
   it.each([

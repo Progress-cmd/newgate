@@ -1024,6 +1024,8 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     text?: boolean;
     /** La requête survit à la page qui l'envoie. */
     keepalive?: boolean;
+    /** Au-delà, la requête est abandonnée comme si le réseau manquait. */
+    timeoutMs?: number;
   }
 
   async function send(call: Call, token: string | undefined): Promise<Response> {
@@ -1041,6 +1043,7 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         credentials: 'omit',
         ...(call.keepalive === true ? { keepalive: true } : {}),
         ...(body === undefined ? {} : { body }),
+        ...(call.timeoutMs === undefined ? {} : { signal: AbortSignal.timeout(call.timeoutMs) }),
       });
     } catch {
       throw new ApiError(0, '/problems/network');
@@ -1260,7 +1263,13 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       ),
     saveDriveText: (nodeId, session, input) =>
       call(
-        { method: 'PUT', path: `/drive/nodes/${id(nodeId)}/text`, body: { session, ...input } },
+        {
+          method: 'PUT',
+          path: `/drive/nodes/${id(nodeId)}/text`,
+          body: { session, ...input },
+          // Sans fin, elle bloquerait les enregistrements suivants. 2 Mio passent en deux minutes à 150 kbit/s.
+          timeoutMs: 120_000,
+        },
         contentIdSchema,
       ),
     endDriveText: (nodeId, session) =>

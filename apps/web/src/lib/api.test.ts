@@ -156,6 +156,15 @@ describe('drive editor calls', () => {
     ).toEqual(['POST', `${path}/session/end`, { session: 's1' }]);
   });
 
+  it('gives up a text save that never ends', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(json(200, { contentId: 'c2' })),
+    );
+    const api = createApiClient({ auth: fakeAuth(), fetch, onUnauthenticated: vi.fn() });
+    await api.saveDriveText(NODE, 's1', { contentId: 'c1', text: 'a', format: FORMAT });
+    expect(fetch.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+  });
+
   it('ends a text session even while the page goes away', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(() =>
       Promise.resolve(new Response(null, { status: 204 })),

@@ -1,7 +1,7 @@
 // Page de l'éditeur de texte (D-129) : le champ, ce qu'il en est de l'enregistrement, et quoi faire quand il ne peut
 // pas se faire. Le texte tapé reste à l'écran tant qu'il peut se perdre.
 import { Button, Dialog, Icon, type IconName, useAnnounce } from '@newgate/ui';
-import { useBlocker } from '@tanstack/react-router';
+import { useBlocker, useRouterState } from '@tanstack/react-router';
 import type { TFunction } from 'i18next';
 import {
   useCallback,
@@ -133,9 +133,11 @@ function phrases(t: TFunction): Record<string, string> {
 /** « notes (copie du 2026-12-28 19.43.25).txt » : à la seconde près, aucun autre fichier ne porte ce nom. */
 function copyName(t: TFunction, name: string): string {
   const date = new Date().toLocaleString('sv-SE').replaceAll(':', '.');
+  // 255 caractères au plus pour le nom entier.
   const dot = name.lastIndexOf('.');
   const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
-  return `${t('drive.text.copyName', { name: stem, date })}${extension}`;
+  const short = Array.from(stem).slice(0, 100).join('');
+  return `${t('drive.text.copyName', { name: short, date })}${Array.from(extension).slice(0, 20).join('')}`;
 }
 
 function TextEditor({
@@ -183,10 +185,13 @@ function TextEditor({
     });
     return { view: textView, session: textSession };
   });
-  const { phase, problem } = useSyncExternalStore(session.subscribe, session.getState);
+  const { phase, problem, stalled } = useSyncExternalStore(session.subscribe, session.getState);
   const signedOut = appSession.status === 'anonymous';
   const [notes, setNotes] = useState(() => [
     ...(resumed.note === undefined ? [] : [resumed.note]),
+    ...(!content.canWrite && content.heldBy !== null && !content.heldBy.me
+      ? [t('drive.text.readerHeld', { name: content.heldBy.name })]
+      : []),
     ...(writable && content.convertedFrom !== null
       ? [t('drive.text.converted', { encoding: ENCODINGS[content.convertedFrom] })]
       : []),
@@ -195,11 +200,22 @@ function TextEditor({
   const [versions, setVersions] = useState(false);
   const [saving, setSaving] = useState(false);
   const [reopening, setReopening] = useState(false);
+  // Enregistré, la page suivante se charge : ce qui serait tapé ici n'irait nulle part.
+  const [departing, setDeparting] = useState(false);
+  const idle = useRouterState({ select: (router) => router.status === 'idle' });
+  const [wasIdle, setWasIdle] = useState(idle);
+  if (idle !== wasIdle) {
+    setWasIdle(idle);
+    // Toujours là une fois le chargement fini : il a échoué.
+    if (idle) setDeparting(false);
+  }
   const [copy, setCopy] = useState<'idle' | 'busy' | 'failed'>('idle');
 
   // Le mode strict de React démonte et remonte aussitôt : la séance n'est rendue que si la page part vraiment.
   const parting = useRef<ReturnType<typeof setTimeout>>(undefined);
   const started = useRef(false);
+  /** Le texte non enregistré est à jeter : la personne l'a choisi, ou il est dans une copie. */
+  const dropped = useRef(false);
   const start = useEffectEvent(() => {
     if (started.current) return;
     started.current = true;
@@ -212,15 +228,19 @@ function TextEditor({
     start();
     return () => {
       parting.current = setTimeout(() => {
-        session.abandon();
-        view.destroy();
+        // Tapé après l'enregistrement du départ, sans que la question ait été posée : enregistré quand même.
+        const last = session.mayLose() && !dropped.current ? session.saveNow() : Promise.resolve();
+        void last.finally(() => {
+          session.abandon();
+          view.destroy();
+        });
       });
     };
   }, [session, view]);
 
   // Rien ne sert d'écrire ce qui ne s'enregistrera pas ; un texte refusé, lui, peut être raccourci.
   const frozen =
-    !writable || signedOut || copy === 'busy' || (problem !== null && problem.kind !== 'refused');
+    !writable || signedOut || departing || (problem !== null && problem.kind !== 'refused');
   useEffect(() => {
     view.setReadOnly(frozen);
   }, [view, frozen]);
@@ -281,18 +301,25 @@ function TextEditor({
 
   // Le routeur garde cette fonction : identité stable.
   const shouldBlockFn = useCallback(async () => {
-    if (!session.mayLose()) return false;
+    if (!session.mayLose()) {
+      setDeparting(true);
+      return false;
+    }
     setSaving(true);
     await Promise.race([
       session.saveNow(),
       new Promise((resolve) => setTimeout(resolve, LEAVE_WAIT_MS)),
     ]);
     setSaving(false);
-    return session.mayLose();
+    const blocked = session.mayLose();
+    setDeparting(!blocked);
+    return blocked;
   }, [session]);
   const blocker = useBlocker({ shouldBlockFn, enableBeforeUnload: false, withResolver: true });
   const leaving = blocker.status === 'blocked' || reopening;
   const leave = () => {
+    if (session.mayLose()) dropped.current = true;
+    setDeparting(true);
     if (blocker.status === 'blocked') blocker.proceed();
     else onReopen({ take: changed });
   };
@@ -334,6 +361,7 @@ function TextEditor({
         done = await sent((await api.getDriveRoot()).nodeId);
       }
       if (done) {
+        dropped.current = true;
         const note = t(where, { name: target });
         announce(note);
         onReopen({ take: changed, note });
@@ -389,7 +417,7 @@ function TextEditor({
       );
     }
     if (problem === null) {
-      if (phase !== 'failed') return null;
+      if (!stalled) return null;
       return (
         <Notice key="offline" text={t('drive.text.offline')} onFocusLost={focusText}>
           <Button variant="secondary" className={COMPACT} onClick={() => void save()}>
@@ -407,6 +435,24 @@ function TextEditor({
             key="taken"
             text={t(unsaved ? 'drive.text.takenUnsaved' : 'drive.text.taken', { name: who })}
             onFocusLost={focusText}
+          >
+            {keep}
+            <Button variant="secondary" className={COMPACT} onClick={reopen}>
+              {t('drive.text.tryAgain')}
+            </Button>
+          </Notice>
+        );
+      }
+      case 'closed': {
+        const { error } = problem;
+        return (
+          <Notice
+            key="closed"
+            text={
+              error instanceof ApiError && error.type === '/problems/file-too-large'
+                ? t('drive.office.tooLarge', { limit: formatBytes(MAX_TEXT_BYTES, i18n.language) })
+                : problemMessage(t, error)
+            }
           >
             {keep}
             <Button variant="secondary" className={COMPACT} onClick={reopen}>
@@ -455,11 +501,7 @@ function TextEditor({
             onFocusLost={focusText}
           >
             {!tooLarge && (
-              <Button
-                variant="secondary"
-                className={COMPACT}
-                onClick={() => void (unsaved ? save() : session.takeOver())}
-              >
+              <Button variant="secondary" className={COMPACT} onClick={() => void save()}>
                 {t('drive.office.retrySave')}
               </Button>
             )}
@@ -508,7 +550,8 @@ function TextEditor({
           )}
           <Tool icon="search" label={t('drive.text.search')} onClick={view.search} />
         </div>
-        {writable && (
+        {/* Rien de tapé, rien à enregistrer : le message dit déjà pourquoi on ne peut que lire. */}
+        {writable && (problem === null || unsaved) && (
           <p
             data-text-state=""
             className={`px-2 text-sm ${phase === 'failed' ? 'font-medium text-danger-text' : 'text-muted'}`}

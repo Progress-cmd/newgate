@@ -378,6 +378,7 @@
         "failed": "Not saved"
       },
       "reader": "You can read this file, but not edit it.",
+      "readerHeld": "{{name}} is editing this file: what you read may still change.",
       "damaged": "Part of this file is unreadable. It opens read-only, to avoid any further damage.",
       "converted": "This file uses an old encoding ({{encoding}}). The first save will turn it into UTF-8; the original will stay in the versions.",
       "lineEndings": "This file mixes several kinds of line endings. The first save will make them all the same.",

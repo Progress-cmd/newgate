@@ -26,19 +26,21 @@ export interface TextServer {
 /**
  * Ce qui empêche d'enregistrer. `changed` : le fichier a un autre contenu ; `taken` : quelqu'un d'autre écrit ;
  * `elsewhere` : la même personne, ailleurs ; `gone` : plus de fichier, ou plus de droit ; `refused` : ce texte-là ne
- * passe pas (taille, espace), le suivant peut-être.
+ * passe pas (taille, espace), le suivant peut-être ; `closed` : ce fichier ne s'ouvre pas pour écrire.
  */
 export type TextProblem =
   | { kind: 'changed' }
   | { kind: 'taken'; holder: string }
   | { kind: 'elsewhere' }
   | { kind: 'gone' }
-  | { kind: 'refused'; error: unknown };
+  | { kind: 'refused'; error: unknown }
+  | { kind: 'closed'; error: unknown };
 
 export interface TextState {
   phase: 'opening' | 'saved' | 'unsaved' | 'saving' | 'failed';
-  /** Nul avec `failed` : le serveur n'a pas répondu, un nouvel essai est prévu. */
   problem: TextProblem | null;
+  /** Le serveur n'a pas répondu, ou pas pu ; vrai jusqu'au prochain enregistrement réussi, nouveaux essais compris. */
+  stalled: boolean;
 }
 
 export interface TextSession {
@@ -57,14 +59,22 @@ export interface TextSession {
   abandon: () => void;
 }
 
+/** Plus de place : attendre n'y change rien, quel que soit le statut (507, 429 ou 409). */
+const FULL = new Set([
+  '/problems/quota-exceeded',
+  '/problems/daily-upload-limit',
+  '/problems/too-many-items',
+]);
+
 /** Le serveur n'a peut-être pas reçu, ou pas pu : le même enregistrement peut réussir plus tard. */
 const isPassing = (error: unknown): boolean =>
   !(error instanceof ApiError) ||
-  error.status === 0 ||
-  error.status === 401 ||
-  error.status === 408 ||
-  error.status === 429 ||
-  error.status >= 500;
+  (!FULL.has(error.type) &&
+    (error.status === 0 ||
+      error.status === 401 ||
+      error.status === 408 ||
+      error.status === 429 ||
+      error.status >= 500));
 
 function problemOf(error: unknown): TextProblem {
   if (error instanceof ApiError) {
@@ -88,7 +98,7 @@ export function createTextSession(options: {
   const { server, read } = options;
   const { format } = options.base;
   let { contentId } = options.base;
-  let state: TextState = { phase: 'opening', problem: null };
+  let state: TextState = { phase: 'opening', problem: null, stalled: false };
   const listeners = new Set<() => void>();
 
   let session: string | null = null;
@@ -97,6 +107,7 @@ export function createTextSession(options: {
   /** Un enregistrement est resté sans réponse : le serveur l'a peut-être fait. */
   let uncertain = false;
   let failures = 0;
+  let beginning: Promise<boolean> | null = null;
   let lastKey = 0;
   let lastHeld = 0;
   let unsavedSince: number | null = null;
@@ -108,7 +119,13 @@ export function createTextSession(options: {
   const set = (next: Partial<TextState>) => {
     if (closed) return;
     const merged = { ...state, ...next };
-    if (merged.phase === state.phase && merged.problem === state.problem) return;
+    if (
+      merged.phase === state.phase &&
+      merged.problem === state.problem &&
+      merged.stalled === state.stalled
+    ) {
+      return;
+    }
     state = merged;
     for (const listener of listeners) listener();
   };
@@ -122,11 +139,23 @@ export function createTextSession(options: {
     clearTimeout(saveTimer);
     if (!closed) saveTimer = setTimeout(() => void run(), delay);
   };
-  const fail = (problem: TextProblem | null) => {
-    set({ phase: dirty || problem !== null ? 'failed' : 'saved', problem });
+  const fail = (problem: TextProblem) => {
+    unsavedSince = null;
+    set({ phase: 'failed', problem, stalled: false });
+  };
+  /** Sans réponse utile : un nouvel essai est prévu, et lui seul ; les frappes n'en ajoutent pas. */
+  const stall = (error: unknown) => {
+    unsavedSince = null;
+    set({ phase: 'failed', problem: null, stalled: true });
+    const wait = RETRY_MS[Math.min(failures, RETRY_MS.length - 1)] ?? 30_000;
+    failures += 1;
+    const asked = error instanceof ApiError ? (error.retryAfter ?? 0) * 1000 : 0;
+    plan(Math.max(wait, asked));
   };
 
+  /** Prend la main ; faux si le contenu n'est plus celui de l'écran. Rejette si le serveur refuse. */
   async function begin(take: boolean): Promise<boolean> {
+    lastHeld = Date.now();
     const begun = await server.begin(take);
     if (closed) {
       void server.end(begun.session).catch(() => undefined);
@@ -141,33 +170,51 @@ export function createTextSession(options: {
     return true;
   }
 
+  /** Une seule demande à la fois : deux se refuseraient l'une l'autre. */
+  const begun = (take = false): Promise<boolean> =>
+    (beginning ??= begin(take).finally(() => {
+      beginning = null;
+    }));
+
+  const beginProblem = (error: unknown): TextProblem => {
+    const problem = problemOf(error);
+    return problem.kind === 'refused' ? { kind: 'closed', error } : problem;
+  };
+
   /** Vrai si le texte envoyé est enregistré. */
-  async function saveOnce(renewed = false): Promise<boolean> {
-    if (session === null) return false;
+  async function saveOnce(again = false): Promise<boolean> {
     set({ phase: 'saving' });
+    if (session === null) {
+      try {
+        if (!(await begun())) return false;
+      } catch (error) {
+        if (isClosed()) return false;
+        if (isPassing(error)) stall(error);
+        else fail(beginProblem(error));
+        return false;
+      }
+    }
+    const held = session;
+    if (held === null) return false;
     dirty = false;
     try {
-      const saved = await server.save(session, { contentId, text: read(), format });
+      const saved = await server.save(held, { contentId, text: read(), format });
       ({ contentId } = saved);
       uncertain = false;
       failures = 0;
       lastHeld = Date.now();
       unsavedSince = isDirty() ? Date.now() : null;
-      set({ phase: isDirty() ? 'unsaved' : 'saved', problem: null });
+      set({ phase: isDirty() ? 'unsaved' : 'saved', problem: null, stalled: false });
       return true;
     } catch (error) {
       dirty = true;
-      if (closed) return false;
+      if (isClosed()) return false;
       if (isPassing(error)) {
         uncertain = true;
-        fail(null);
-        const wait = RETRY_MS[Math.min(failures, RETRY_MS.length - 1)] ?? 30_000;
-        failures += 1;
-        const asked = error instanceof ApiError ? (error.retryAfter ?? 0) * 1000 : 0;
-        plan(Math.max(wait, asked));
+        stall(error);
         return false;
       }
-      if (error instanceof ApiError && !renewed) {
+      if (error instanceof ApiError && !again) {
         const written = error.type === '/problems/text-changed' ? error.details.written : undefined;
         if (written !== undefined && written !== contentId) {
           // Notre enregistrement était passé, seule sa réponse s'est perdue.
@@ -176,15 +223,8 @@ export function createTextSession(options: {
         }
         // Séance échue, ou fermée par une restauration : une autre dira si le fichier est toujours là.
         if (error.status === 404) {
-          try {
-            return (await begin(false)) && (await saveOnce(true));
-          } catch (refusal) {
-            if (isPassing(refusal)) {
-              fail(null);
-              plan(RETRY_MS[0] ?? 5_000);
-            } else fail(problemOf(refusal));
-            return false;
-          }
+          if (session === held) session = null;
+          return saveOnce(true);
         }
       }
       fail(problemOf(error));
@@ -209,11 +249,16 @@ export function createTextSession(options: {
   }
 
   async function hold(): Promise<void> {
-    if (session === null || blocked() || closed || isRunning()) return;
+    if (blocked() || closed || isRunning()) return;
+    const held = session;
     const known = contentId;
     lastHeld = Date.now();
     try {
-      const { contentId: current } = await server.renew(session);
+      if (held === null) {
+        await reopen();
+        return;
+      }
+      const { contentId: current } = await server.renew(held);
       // Un enregistrement parti ou passé entre-temps explique la différence.
       const explained = current === contentId || known !== contentId || uncertain;
       if (!explained && !isRunning()) fail({ kind: 'changed' });
@@ -224,11 +269,17 @@ export function createTextSession(options: {
         fail(problem);
         return;
       }
-      try {
-        await begin(false);
-      } catch (refusal) {
-        if (!isPassing(refusal)) fail(problemOf(refusal));
-      }
+      if (session === held) session = null;
+      await reopen();
+    }
+  }
+
+  /** Demande la main, sans rien dire d'une panne passagère : le prochain enregistrement la redemande. */
+  async function reopen(): Promise<void> {
+    try {
+      await begun();
+    } catch (refusal) {
+      if (!isPassing(refusal) && !isClosed()) fail(beginProblem(refusal));
     }
   }
 
@@ -243,11 +294,20 @@ export function createTextSession(options: {
 
   async function open(take: boolean): Promise<void> {
     try {
-      if (!(await begin(take))) return;
-      set({ phase: dirty ? 'unsaved' : 'saved', problem: null });
+      if (!(await begun(take)) || isRunning()) return;
+      set({ phase: dirty ? 'unsaved' : 'saved', problem: null, stalled: false });
     } catch (error) {
-      fail(problemOf(error));
+      if (isClosed()) return;
+      if (!isPassing(error)) {
+        fail(beginProblem(error));
+        return;
+      }
+      // Rien de tapé, rien à perdre : la main se redemande à la première frappe.
+      lastHeld = 0;
+      if (isRunning()) return;
+      set({ phase: dirty ? 'unsaved' : 'saved', problem: null });
     }
+    if (dirty) plan(SAVE_DELAY_MS);
   }
 
   return {
@@ -272,10 +332,10 @@ export function createTextSession(options: {
       dirty = true;
       unsavedSince ??= now;
       if (blocked()) return;
-      if (state.phase !== 'saving' && state.phase !== 'opening') {
-        set({ phase: 'unsaved', problem: null });
-      }
       if (now - lastHeld > 1.5 * RENEW_MS) void hold();
+      // En panne, le nouvel essai est déjà prévu : l'avancer à chaque touche enverrait tout le texte à chaque touche.
+      if (state.stalled) return;
+      if (state.phase === 'saved') set({ phase: 'unsaved' });
       plan(Math.min(SAVE_DELAY_MS, Math.max(0, unsavedSince + SAVE_MAX_WAIT_MS - now)));
     },
     async saveNow() {
@@ -284,6 +344,7 @@ export function createTextSession(options: {
     },
     async takeOver() {
       if (closed) return;
+      await beginning?.catch(() => false);
       await open(true);
       if (state.problem === null && dirty) await run();
     },

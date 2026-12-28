@@ -378,6 +378,7 @@
         "failed": "Pas enregistré"
       },
       "reader": "Vous pouvez lire ce fichier, pas le modifier.",
+      "readerHeld": "{{name}} modifie ce fichier : ce que vous lisez peut encore changer.",
       "damaged": "Une partie de ce fichier est illisible. Il s'ouvre en lecture seule, pour ne rien abîmer de plus.",
       "converted": "Ce fichier utilise un ancien encodage ({{encoding}}). Au premier enregistrement, il passera en UTF-8 ; l'original restera dans les versions.",
       "lineEndings": "Ce fichier mélange plusieurs sortes de fins de ligne. Au premier enregistrement, elles seront toutes pareilles.",

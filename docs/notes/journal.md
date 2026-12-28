@@ -12,6 +12,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 **Appris**
 - Un robot qui tape sans aucune pause perd des retours à la ligne sur Chrome Android simulé. À 20 ms entre deux touches, plus rien ne manque : mesurer avant d'y voir un défaut.
+- La relecture indépendante a trouvé deux pertes de texte que 1 320 tests ne voyaient pas : une ouverture ratée une seule fois, après quoi rien ne s'enregistrait plus, et des mots tapés pendant que la page suivante se chargeait. Les essais partaient tous d'une ouverture réussie, et finissaient tous au clic sur « Retour ». Essayer aussi ce qui précède et ce qui suit.
+- Un espace plein répond 507 et un volume du jour atteint 429 : juger une panne passagère au seul statut faisait dire « le serveur ne répond pas ».
 - Déposer un fichier du même nom ne crée pas de version : c'est refusé. Un texte ne change donc « ailleurs » que par une autre séance ou une restauration.
 
 **Reste**

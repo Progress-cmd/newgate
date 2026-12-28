@@ -309,4 +309,127 @@ describe('holding the file', () => {
     await seconds(600);
     expect(f.server.save).toHaveBeenCalledTimes(calls);
   });
+
+  it.each([
+    ['network', 0],
+    ['unavailable', 503],
+    ['rate-limited', 429],
+  ])('saves what was typed although the opening failed once: %s', async (slug, status) => {
+    const f = setup();
+    f.server.begin.mockRejectedValueOnce(refusal(status, slug));
+    await f.session.start();
+    f.type('a');
+    await seconds(40);
+    expect(f.stored()).toBe('a');
+    expect(f.state()).toEqual({ phase: 'saved', problem: null, stalled: false });
+  });
+
+  it('saves what was typed during an opening that lasts', async () => {
+    const f = setup();
+    let answer: (value: { session: string; contentId: string }) => void = () => undefined;
+    f.server.begin.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    void f.session.start();
+    f.type('a');
+    await seconds(20);
+    expect(f.server.begin).toHaveBeenCalledTimes(1);
+    answer({ session: 's1', contentId: 'c0' });
+    await seconds(5);
+    expect(f.stored()).toBe('a');
+  });
+
+  it('says that a file will not open for writing, instead of waiting for a shorter text', async () => {
+    const f = setup({ begin: refusal(413, 'file-too-large') });
+    await f.session.start();
+    expect(f.state().problem?.kind).toBe('closed');
+    f.type('a');
+    await seconds(60);
+    expect(f.server.begin).toHaveBeenCalledTimes(1);
+    expect(f.session.mayLose()).toBe(true);
+  });
+
+  it('does not send the text at each key while saving fails, nor before the time asked', async () => {
+    const f = setup();
+    await f.session.start();
+    f.server.save.mockRejectedValue(new ApiError(429, '/problems/rate-limited', 60));
+    f.type('a');
+    await seconds(5);
+    expect(f.state()).toEqual({ phase: 'failed', problem: null, stalled: true });
+    for (let n = 0; n < 250; n++) {
+      f.type(`a${String(n)}`);
+      expect(f.state().phase).toBe('failed');
+      await seconds(0.2);
+    }
+    expect(f.server.save).toHaveBeenCalledTimes(1);
+    await seconds(11);
+    expect(f.server.save).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not send a refused text at each key either', async () => {
+    const f = setup();
+    await f.session.start();
+    f.server.save.mockRejectedValue(refusal(413, 'file-too-large'));
+    f.type('a');
+    await seconds(40);
+    for (let n = 0; n < 100; n++) {
+      f.type(`a${String(n)}`);
+      await seconds(0.2);
+    }
+    expect(f.server.save).toHaveBeenCalledTimes(1);
+    expect(f.state().problem?.kind).toBe('refused');
+    await seconds(5);
+    expect(f.server.save).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [507, 'quota-exceeded'],
+    [429, 'daily-upload-limit'],
+    [409, 'too-many-items'],
+  ])('tells a full space from a silent server: %i %s', async (status, slug) => {
+    const f = setup();
+    await f.session.start();
+    f.server.save.mockRejectedValue(refusal(status, slug));
+    f.type('a');
+    await seconds(5);
+    expect(f.state().problem?.kind).toBe('refused');
+  });
+
+  it('asks for one session only when a renewal and a save both find it over', async () => {
+    const f = setup();
+    await f.session.start();
+    f.server.renew.mockRejectedValueOnce(refusal(404, 'not-found'));
+    f.server.save.mockRejectedValueOnce(refusal(404, 'not-found'));
+    let answer: (value: { session: string; contentId: string }) => void = () => undefined;
+    f.server.begin.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    await seconds(29);
+    f.type('a');
+    await seconds(1);
+    const saved = f.session.saveNow();
+    await seconds(0);
+    expect(f.server.begin).toHaveBeenCalledTimes(2);
+    answer({ session: 's2', contentId: 'c0' });
+    expect(await saved).toBe(true);
+    expect(f.stored()).toBe('a');
+  });
+
+  it('does not take its own save, whose answer was lost, for the work of someone else', async () => {
+    const f = setup();
+    await f.session.start();
+    f.server.save.mockImplementationOnce(() => {
+      f.foreign();
+      return Promise.reject(refusal(0, 'network'));
+    });
+    f.server.save.mockRejectedValue(refusal(0, 'network'));
+    f.type('a');
+    await seconds(65);
+    expect(f.server.renew).toHaveBeenCalled();
+    expect(f.state().problem).toBeNull();
+  });
+
+  it('gives back a session obtained after the page is gone', async () => {
+    const f = setup();
+    const opening = f.session.start();
+    f.session.abandon();
+    await opening;
+    expect(f.server.end).toHaveBeenCalledExactlyOnceWith('s1');
+  });
 });
