@@ -7,7 +7,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 ## 2026-12-28 — Session 42 : à plusieurs dans le même document
 
 **Fait**
-- PR D du partage (D-128, à valider par Francis) : `core` relaie la connexion de l'éditeur et coupe tout de suite la personne qui perd son droit. Parcours permanents avec deux personnes et le vrai Collabora.
+- PR D du partage (D-128) : `core` relaie la connexion de l'éditeur et coupe tout de suite la personne qui perd son droit. Parcours permanents avec deux personnes et le vrai Collabora.
 - PR #98 (vieux `.ppt`) et #99 (aperçu des textes) mises en service.
 
 **Appris**
