@@ -12,6 +12,7 @@
 #   Éditeur Office (D-85), les deux ci-dessous avec NEWGATE_APP_ORIGIN, ou aucune :
 #   NEWGATE_OFFICE_ORIGIN   son origine, pour la CSP
 #   NEWGATE_OFFICE_UPSTREAM Collabora sur le réseau interne (hôte:port), servi sur le port 8081
+#   NEWGATE_OFFICE_RELAY_UPSTREAM core (hôte:port), qui relaie la WebSocket de l'éditeur
 #   NEWGATE_OIDC_CLIENT_ID  client public de l'interface (défaut : newgate-web)
 #   NEWGATE_SOURCE_URL      dépôt du code source (AGPL §13), https:// ou vide
 # Chaque valeur est validée par un motif strict avant d'être écrite : aucune ne peut injecter une
@@ -48,6 +49,7 @@ source_url="${NEWGATE_SOURCE_URL:-}"
 content="${NEWGATE_CONTENT_ORIGIN:-}"
 office="${NEWGATE_OFFICE_ORIGIN:-}"
 office_upstream="${NEWGATE_OFFICE_UPSTREAM:-}"
+office_relay="${NEWGATE_OFFICE_RELAY_UPSTREAM:-}"
 app="${NEWGATE_APP_ORIGIN:-}"
 webmail="${NEWGATE_WEBMAIL:-false}"
 
@@ -78,11 +80,13 @@ true | false) ;;
 *) fail NEWGATE_WEBMAIL 'true, false ou vide attendu' ;;
 esac
 caddyfile=/etc/caddy/Caddyfile
-if [ -n "$office$office_upstream" ]; then
+if [ -n "$office$office_upstream$office_relay" ]; then
 	matches "$office" "https://${HOST}" ||
 		fail NEWGATE_OFFICE_ORIGIN 'origine https:// stricte attendue avec un éditeur'
 	matches "$office_upstream" '[a-z0-9]([a-z0-9.-]*[a-z0-9])?:[0-9]{1,5}' ||
 		fail NEWGATE_OFFICE_UPSTREAM 'hôte:port attendu avec un éditeur'
+	matches "$office_relay" '[a-z0-9]([a-z0-9.-]*[a-z0-9])?:[0-9]{1,5}' ||
+		fail NEWGATE_OFFICE_RELAY_UPSTREAM 'hôte:port de core attendu avec un éditeur'
 	[ -n "$app" ] ||
 		fail NEWGATE_APP_ORIGIN 'origine https:// stricte attendue avec un éditeur'
 	caddyfile=/etc/caddy/office.Caddyfile

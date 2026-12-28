@@ -11,6 +11,9 @@ import {
   registerContactsRoutes,
 } from '@newgate/module-contacts';
 import {
+  type EditorRelay,
+  type EditorRelayLimits,
+  registerEditorRelay,
   createDriveModule,
   createOfficeDiscovery,
   createOfficeModule,
@@ -353,15 +356,22 @@ export function registerContentRoutes(
   }
 }
 
-/** Hôte WOPI, à la racine et hors de l'API : jamais publié (D-85). */
+/** Hôte WOPI, jamais publié (D-85), et connexion de l'éditeur (D-128) : à la racine, hors de l'API. */
 export function registerOfficeRoutes(
   app: AnyFastifyInstance,
   modules: CoreModules,
   transfers: TransferGate,
   limits?: Partial<WopiLimits>,
-): void {
-  if (modules.office === undefined || modules.identity === undefined) return;
+  relayLimits?: Partial<EditorRelayLimits>,
+): EditorRelay | null {
+  if (modules.office === undefined || modules.identity === undefined) return null;
   const { api, discovery, config } = modules.office;
+  const relay = registerEditorRelay(app, {
+    office: api,
+    editorUrl: config.internalUrl,
+    wopiUrl: config.wopiUrl,
+    ...(relayLimits === undefined ? {} : { limits: relayLimits }),
+  });
   registerWopiRoutes(app, {
     office: api,
     discovery,
@@ -371,4 +381,5 @@ export function registerOfficeRoutes(
     transfers,
     ...(limits === undefined ? {} : { limits }),
   });
+  return relay;
 }

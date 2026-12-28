@@ -20,7 +20,7 @@ export default defineConfig({
       {
         name: 'office-chromium',
         use: { ...devices['Desktop Chrome'] },
-        testMatch: 'office.e2e.ts',
+        testMatch: ['office.e2e.ts', 'office-duo.e2e.ts'],
         grepInvert: /@phone/,
       },
       {

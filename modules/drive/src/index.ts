@@ -69,6 +69,12 @@ export {
 export { EDITABLE_FORMATS, type EditableFormats, MAX_EDITABLE_BYTES } from './domain/office.ts';
 export { type DocumentKind } from './office/templates.ts';
 export {
+  type EditorRelay,
+  type EditorRelayLimits,
+  isEditorSocket,
+  registerEditorRelay,
+} from './http/editor-relay.ts';
+export {
   createOfficeDiscovery,
   type OfficeDiscovery,
   OfficeDiscoveryError,

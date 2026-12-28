@@ -30,6 +30,7 @@ const OFFICE_ENV = {
   NEWGATE_APP_ORIGIN: 'https://app.example.org',
   NEWGATE_OFFICE_ORIGIN: 'https://office.example.org',
   NEWGATE_OFFICE_UPSTREAM: 'newgate-collabora:9980',
+  NEWGATE_OFFICE_RELAY_UPSTREAM: 'newgate-core:3000',
 };
 
 /** Lance le script avec un faux `caddy` qui enregistre NEWGATE_CSP et ses arguments. */
@@ -240,6 +241,9 @@ describe('web entrypoint', () => {
     ['NEWGATE_APP_ORIGIN', 'http://app.example.org'],
     ['NEWGATE_OFFICE_UPSTREAM', 'http://newgate-collabora:9980'],
     ['NEWGATE_OFFICE_UPSTREAM', 'newgate-collabora'],
+    ['NEWGATE_OFFICE_RELAY_UPSTREAM', undefined],
+    ['NEWGATE_OFFICE_RELAY_UPSTREAM', 'http://newgate-core:3000'],
+    ['NEWGATE_OFFICE_RELAY_UPSTREAM', 'newgate-core:3000\nbogus'],
     ['NEWGATE_OFFICE_UPSTREAM', 'newgate-collabora:9980 other:80'],
     // Une ligne valable ne rachète pas les autres : Caddy lirait la seconde comme une directive.
     ['NEWGATE_OFFICE_UPSTREAM', 'newgate-collabora:9980\nbogus'],

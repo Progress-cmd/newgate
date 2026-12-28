@@ -808,6 +808,7 @@ describe('office editor (D-84, D-85)', () => {
       NEWGATE_APP_ORIGIN: 'https://newgate.example.org',
       NEWGATE_OFFICE_ORIGIN: 'https://newgate-office.example.org',
       NEWGATE_OFFICE_UPSTREAM: 'newgate-collabora:9980',
+      NEWGATE_OFFICE_RELAY_UPSTREAM: 'newgate-core:3000',
     });
     for (const [name, s] of Object.entries(office.compose.services)) {
       expect(Object.keys(s.depends_on ?? {}), name).not.toContain('collabora');

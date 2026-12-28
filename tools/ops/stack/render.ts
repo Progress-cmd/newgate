@@ -143,7 +143,8 @@ const KEYCLOAK_URL = `http://${internalHost('keycloak')}:8080`;
 
 /** Collabora et core, vus l'un de l'autre sur le réseau office. */
 const COLLABORA_ADDRESS = `${internalHost('collabora')}:9980`;
-const WOPI_URL = `http://${internalHost('core')}:3000`;
+const CORE_ADDRESS = `${internalHost('core')}:3000`;
+const WOPI_URL = `http://${CORE_ADDRESS}`;
 
 /** clamd, vu du worker sur le réseau scan (D-88, D-89) : TCP, jamais exposé. */
 const CLAMD_URL = `tcp://${internalHost('clamd')}:3310`;
@@ -531,6 +532,7 @@ function composeOf(instance: Instance, release: Release) {
             : {
                 NEWGATE_OFFICE_ORIGIN: office,
                 NEWGATE_OFFICE_UPSTREAM: COLLABORA_ADDRESS,
+                NEWGATE_OFFICE_RELAY_UPSTREAM: CORE_ADDRESS,
               }),
           // Caddy écrit ses données et sa configuration : dans /tmp, le reste étant en lecture seule.
           XDG_DATA_HOME: '/tmp/caddy',

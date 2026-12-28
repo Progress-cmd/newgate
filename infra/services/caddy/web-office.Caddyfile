@@ -31,5 +31,5 @@ import Caddyfile
 		}
 	}
 
-	import allowlist.caddy {$NEWGATE_OFFICE_UPSTREAM} {$NEWGATE_APP_ORIGIN}
+	import allowlist.caddy {$NEWGATE_OFFICE_UPSTREAM} {$NEWGATE_APP_ORIGIN} {$NEWGATE_OFFICE_RELAY_UPSTREAM}
 }

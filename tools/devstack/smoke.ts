@@ -653,7 +653,7 @@ const officeChecks: Check[] = [
     },
   },
   {
-    // Chemins, méthodes et corps refusés, page et fichiers servis, WebSocket ouverte (101).
+    // Chemins, méthodes et corps refusés, page et fichiers servis, WebSocket confiée à core.
     name: 'caddy: office host serves only the editor and its WebSocket (D-85)',
     run: async () => {
       const target = {
@@ -663,7 +663,9 @@ const officeChecks: Check[] = [
       const wrong: string[] = [];
       for (const probe of officeProbes(await officeVersion(), publicUrl('office', ''))) {
         const status = await sendOfficeProbe(httpsRequest, target, probe);
-        if (status !== probe.expect) {
+        // core tourne à part (pnpm dev:core) : absent, Caddy répond 502 à sa place.
+        const answered = status === probe.expect || (probe.expect === 403 && status === 502);
+        if (!answered) {
           const { method, path, expect } = probe;
           wrong.push(`${method} ${path} → ${String(status)} (attendu ${String(expect)})`);
         }

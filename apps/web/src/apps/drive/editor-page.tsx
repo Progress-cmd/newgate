@@ -25,7 +25,7 @@ import { Landing } from '../../shell/landing.tsx';
 import { MAIN_ID } from '../../shell/page-layout.tsx';
 import { useDocumentTitle } from '../../shell/use-document-title.ts';
 import { extensionOf, hasEditableFormat, MAX_EDITABLE_BYTES } from './editable.ts';
-import { createEditorSession, isTouchScreen } from './editor-session.ts';
+import { createEditorSession, isCutOff, isTouchScreen } from './editor-session.ts';
 import { useDriveNode } from './queries.ts';
 import { useScanPolling } from './scan-status.tsx';
 import { startDownload } from './start-download.ts';
@@ -562,6 +562,8 @@ function Editor({
       labels: {
         exit: exitLabel,
         refused: t('drive.office.refused', { product: t('product.name') }),
+        withdrawn: t('drive.office.withdrawn'),
+        reduced: t('drive.office.reduced'),
       },
       frame: () =>
         document.querySelector<HTMLIFrameElement>(`iframe[name="${frameName}"]`)?.contentWindow ??
@@ -637,7 +639,8 @@ function Editor({
   // L'état a changé pendant la question : enregistré, on part ; interrompu, l'alerte doit être lue.
   const settled = useEffectEvent(() => {
     if (editor.mayLose()) return;
-    if (editor.getState().interrupted) stay();
+    const { interrupted, alert } = editor.getState();
+    if (interrupted || isCutOff(alert)) stay();
     else leave();
   });
   useEffect(() => {
@@ -704,6 +707,19 @@ function Editor({
   const copyProblem = state.copy === 'failed' ? t('drive.office.copyFailed') : undefined;
 
   const refusal = () => {
+    if (state.alert === 'withdrawn' || state.alert === 'reduced') {
+      return (
+        <Notice
+          key={state.alert}
+          text={t(`drive.office.${state.alert}`)}
+          {...(state.unsaved ? { help: [t('drive.office.withdrawnHelp')] } : {})}
+        >
+          <Button variant="secondary" className={COMPACT} onClick={reopen}>
+            {t(state.alert === 'reduced' ? 'drive.office.reopenReading' : 'drive.office.reopen')}
+          </Button>
+        </Notice>
+      );
+    }
     if (state.alert === 'expired') {
       return (
         <Notice

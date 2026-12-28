@@ -649,6 +649,23 @@ describe('unsaved work', () => {
     expect(screen.queryByText(t.expired)).toBeNull();
   });
 
+  it.each([
+    ['AccessRevoked', 'withdrawn', 'reopen'],
+    ['AccessDowngraded', 'reduced', 'reopenReading'],
+  ] as const)('says what is left when a right is taken back (%s)', async (Reason, text, action) => {
+    const { say, user } = await refused();
+    say('Session_Closed', { Reason });
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(t[text]);
+    expect(alert.textContent).toContain(t.withdrawnHelp);
+    // Plus de copie : l'éditeur est coupé du document.
+    expect(within(alert).queryByRole('button', { name: t.copy })).toBeNull();
+    await user.click(within(alert).getByRole('button', { name: t[action] }));
+    await waitFor(() => {
+      expect(posted).toHaveLength(2);
+    });
+  });
+
   it('offers no copy when the access ends with everything stored', async () => {
     const { load, say } = await (openPage(), editor());
     load();
@@ -742,6 +759,8 @@ describe('unsaved work', () => {
     const words = sent.find((m) => m.MessageId === 'Error_Messages')?.Values.list;
     expect(words).toEqual([
       { type: 'saveprecondition', msg: t.refused.replace('{{product}}', 'NewGate') },
+      { type: 'accessrevoked', msg: t.withdrawn },
+      { type: 'accessdowngraded', msg: t.reduced },
     ]);
     expect(t.refused).toContain('{{product}}');
     const button = sent.find((m) => m.MessageId === 'Insert_Button')?.Values.label;

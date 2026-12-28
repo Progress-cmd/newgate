@@ -3,6 +3,9 @@ import {
   createTransferGate,
   DEFAULT_DRIVE_LIMITS,
   type DriveLimits,
+  type EditorRelay,
+  type EditorRelayLimits,
+  isEditorSocket,
   PREVIEW_CORS_HEADERS,
   PREVIEW_PATH,
   redactDownloadTicket,
@@ -38,6 +41,7 @@ export interface CoreLimits {
   perIpPerMinute: number;
   drive?: Partial<DriveLimits>;
   wopi?: Partial<WopiLimits>;
+  editorRelay?: Partial<EditorRelayLimits>;
 }
 
 export const DEFAULT_CORE_LIMITS: CoreLimits = { perIpPerMinute: 1200 };
@@ -66,6 +70,12 @@ export async function buildCoreApp(opts: {
     // Un téléversement peut durer des heures : pas de délai global de requête (Node : 5 min par
     // défaut). Les clients trop lents sont coupés par le débit minimal du drive (D-51).
     requestTimeout: 0,
+    // Seule la connexion de l'éditeur change de protocole (D-128) ; sans ce tri, un `Upgrade` posé sur une
+    // autre demande la laisserait sans réponse.
+    http: {
+      shouldUpgradeCallback: (request) =>
+        opts.modules.office !== undefined && isEditorSocket(request),
+    },
     // Journal des requêtes écrit ci-dessous, sans ticket dans l'URL (D-46, D-77).
     logController: new LogController({ disableRequestLogging: true }),
   });
@@ -86,6 +96,7 @@ export async function buildCoreApp(opts: {
   // Par IP, sur toutes les requêtes (avant l'authentification), sauf les sondes de santé.
   await registerRateLimit(app, { perIpPerMinute: limits.perIpPerMinute });
 
+  let relay: EditorRelay | null = null;
   app.addHook('onResponse', async (request, reply) => {
     request.log.info(
       {
@@ -98,6 +109,8 @@ export async function buildCoreApp(opts: {
       },
       'requête traitée',
     );
+    // Partage, groupe, déplacement : un droit a pu être retiré, l'éditeur ouvert doit le savoir (D-128).
+    if (request.method !== 'GET' && request.url.startsWith('/api/')) relay?.recheck();
   });
 
   await app.register(fastifySwagger, {
@@ -129,7 +142,7 @@ export async function buildCoreApp(opts: {
   );
 
   registerContentRoutes(app, opts.modules, transfers, limits.drive);
-  registerOfficeRoutes(app, opts.modules, transfers, limits.wopi);
+  relay = registerOfficeRoutes(app, opts.modules, transfers, limits.wopi, limits.editorRelay);
 
   const probe = { config: { rateLimit: false }, schema: { hide: true } } as const;
   app.get('/health/live', probe, () => ({ status: 'ok' }));

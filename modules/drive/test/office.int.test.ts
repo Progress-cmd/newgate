@@ -437,6 +437,42 @@ describe('resolving a token', () => {
   });
 });
 
+describe('staying in an open document', () => {
+  it('ends with the right or the account, not with the token nor with the trash', async () => {
+    const { t, actor, root, nodeId, s } = await document();
+    const readOnly = { ...s, canWrite: false };
+    const stay = async () => [await office.mayStay(s), await office.mayStay(readOnly)];
+    expect(await stay()).toEqual([true, true]);
+
+    // Le texte ouvert peut encore être copié : l'enregistrement, lui, est refusé ailleurs.
+    await rows(`delete from drive.edit_tokens where tenant_id = $1`, [t]);
+    expect(await stay()).toEqual([true, true]);
+    await f.drive.trash(t, actor, nodeId);
+    expect(await stay()).toEqual([true, true]);
+    await f.drive.restore(t, actor, nodeId);
+
+    f.disabled.add(actor.userId);
+    expect(await stay()).toEqual([false, false]);
+    f.disabled.delete(actor.userId);
+
+    const tuple = (relation: 'owner' | 'viewer') => ({
+      object: { type: 'drive_node', id: root },
+      relation,
+      subject: { type: 'user', id: actor.userId },
+    });
+    await f.authz.deleteRelations(t, [tuple('owner')]);
+    expect(await stay()).toEqual([false, false]);
+    // Réduit à la lecture : l'éditeur ouvert en écriture se ferme, celui du lecteur reste.
+    await f.authz.writeRelations(t, [tuple('viewer')]);
+    expect(await stay()).toEqual([false, true]);
+    await f.authz.writeRelations(t, [tuple('owner')]);
+
+    await f.drive.trash(t, actor, nodeId);
+    await f.drive.emptyTrash(t, actor);
+    expect(await stay()).toEqual([false, false]);
+  });
+});
+
 describe('reading a content that is being replaced', () => {
   /** Stockage où un enregistrement efface le contenu juste avant chacune des `times` premières lectures. */
   async function racing(times: number) {
