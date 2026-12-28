@@ -479,6 +479,21 @@ test('alice sorts her mail: search, folder, batch, undo and keyboard', async ({ 
   await page.getByRole('button', { name: 'Tous', exact: true }).click();
   await expect(inFolder.getByRole('listitem')).toHaveCount(2);
 
+  // Les filtres, sans un mot : le suivi de ce dossier, reçu cette semaine ; puis un de moins.
+  await page.getByRole('button', { name: 'Filtres', exact: true }).click();
+  const filters = page.getByRole('dialog', { name: 'Filtrer la recherche' });
+  await filters.getByLabel('Reçu').selectOption({ label: 'Ces 7 derniers jours' });
+  await filters.getByLabel('Dossier').selectOption({ label: folder });
+  await filters.getByRole('checkbox', { name: 'Suivis' }).check();
+  await expectUsableScreen(page);
+  await filters.getByRole('button', { name: 'Voir les résultats' }).click();
+  await expect(results.getByRole('listitem')).toHaveCount(1);
+  await expectUsableScreen(page);
+  await page.getByRole('button', { name: 'Retirer le filtre : Suivis' }).click();
+  await expect(results.getByRole('listitem')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Tout effacer' }).click();
+  await expect(inFolder.getByRole('listitem')).toHaveCount(2);
+
   // Un dossier plein ne se supprime pas ; vidé au clavier, si.
   const deleteFolder = async () => {
     await openFolders();

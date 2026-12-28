@@ -4,6 +4,20 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-28 — Session 47 : filtres de recherche dans Mail
+
+**Fait**
+- Étape 2 des filtres (D-130) : expéditeur, destinataire, période, dossier, non lus, suivis et pièce jointe, tous cumulables, avec ou sans mot. Ce qui sert aux deux applis est dans `apps/web/src/shell/filters.ts` et `search-filters.tsx`.
+- PR des filtres de Fichiers fusionnée (#105). Éditeur de texte et Markdown (PR B et C) en service sur l'instance.
+
+**Appris**
+- Stalwart cherche une personne par mot entier et distingue les accents : « chloe » ne trouve pas « Chloé ». Même chose pour le texte.
+- `pnpm dev:mail:addresses` arrête Stalwart et ne le relance pas si le plan échoue. `pnpm dev:infra` le remet en route.
+
+**Reste**
+- Une mise en service pour les deux PR des filtres.
+- Pile de dev : l'adresse d'Alice y est tenue par un ancien compte Stalwart ; les parcours de Mail n'y passent plus. La CI part d'une pile neuve.
+
 ## 2026-12-28 — Session 46 : filtres de recherche dans Fichiers
 
 **Fait**
