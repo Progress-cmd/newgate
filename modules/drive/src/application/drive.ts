@@ -1,3 +1,4 @@
+import type { Permission } from '@newgate/module-authz';
 import {
   DatabaseQueryError,
   newId,
@@ -25,7 +26,13 @@ import {
   UploadNotPendingError,
   ViewTimeoutError,
 } from '../domain/errors.ts';
-import { FILE_TYPES, type FileType, fileTypeOf } from '../domain/file-type.ts';
+import {
+  FILE_TYPES,
+  type FileType,
+  fileTypeOf,
+  SEARCH_TYPES,
+  type SearchType,
+} from '../domain/file-type.ts';
 import { normalizeName, withCopySuffix } from '../domain/names.ts';
 import { isPreviewKind, type PreviewKind, previewKind } from '../domain/preview.ts';
 import { parseRange } from '../domain/range.ts';
@@ -165,13 +172,24 @@ export interface DriveApi extends ArchiveApi, ArchiveJobsApi {
     opts: DriveListOptions,
   ): Promise<DrivePage>;
   /**
-   * Éléments de l'arbre de l'acteur dont le nom contient chaque mot de `q`, sans casse ni accents (D-102).
-   * Comme les récents et les favoris : rien de ce qu'un dossier à la corbeille masque.
+   * Éléments de l'acteur, ou partagés avec lui, qui remplissent chaque critère (D-102, D-130) ; un au moins. `q` : le nom
+   * contient chaque mot, sans casse ni accents. `since` compris, `before` non : instants ISO de la modification.
+   * `within` : sous ce dossier, `NotFoundError` s'il ne lui est pas ouvert. Rien de ce qu'un dossier à la corbeille
+   * masque.
    */
   search(
     tenantId: TenantId,
     actor: DriveActor,
-    opts: { q: string; type?: FileType; cursor?: string; limit: number },
+    opts: {
+      q?: string;
+      type?: SearchType;
+      since?: string;
+      before?: string;
+      owner?: string;
+      within?: string;
+      cursor?: string;
+      limit: number;
+    },
   ): Promise<DrivePageWithPaths>;
   /** Derniers fichiers modifiés de l'arbre de l'acteur, 50 au plus ; `next` toujours nul. */
   listRecent(
@@ -392,6 +410,8 @@ export const MAX_SHARES = 100;
 
 /** Éléments partagés avec une personne, au plus, lus par « Partagés avec moi ». */
 const MAX_SHARED_OBJECTS = 1000;
+/** Éléments dont authz dit les droits, au plus, en une question. */
+const MAX_ASKED = 1000;
 
 /** Longueur d'un curseur : il porte un nom, 255 idéogrammes au plus (765 octets, 1 020 en base64). */
 export const MAX_CURSOR_LENGTH = 2048;
@@ -407,16 +427,33 @@ const listSchema = pageSchema.extend({
   order: z.enum(['asc', 'desc']).default('asc'),
   type: z.enum(FILE_TYPES).optional(),
 });
-const searchSchema = pageSchema.extend({
-  q: z.string().transform((q, ctx) => {
-    const words = searchWords(q);
-    if (words !== null) return words;
-    // Sans la valeur reçue : le texte cherché ne va jamais dans une erreur.
-    ctx.addIssue({ code: 'custom', message: 'texte cherché refusé' });
-    return z.NEVER;
-  }),
-  type: z.enum(FILE_TYPES).optional(),
-});
+/** Un instant, en UTC : Postgres ne lit ni l'an 0, ni un décalage de plus de 15:59. */
+const instant = z.iso
+  .datetime({ offset: true })
+  .transform((value) => new Date(value))
+  .refine((at) => at.getUTCFullYear() >= 1 && at.getUTCFullYear() <= 9999)
+  .transform((at) => at.toISOString());
+const searchSchema = pageSchema
+  .extend({
+    q: z
+      .string()
+      .transform((q, ctx) => {
+        const words = searchWords(q);
+        if (words !== null) return words;
+        // Sans la valeur reçue : le texte cherché ne va jamais dans une erreur.
+        ctx.addIssue({ code: 'custom', message: 'texte cherché refusé' });
+        return z.NEVER;
+      })
+      .optional(),
+    type: z.enum(SEARCH_TYPES).optional(),
+    since: instant.optional(),
+    before: instant.optional(),
+    owner: z.union([z.enum(['me', 'others']), z.uuid()]).optional(),
+    within: z.string().optional(),
+  })
+  .refine((o) => [o.q, o.type, o.since, o.before, o.owner, o.within].some((v) => v !== undefined), {
+    error: 'rien à chercher',
+  });
 const recentSchema = z.object({ limit: z.number().int().min(1).max(50) }).strict();
 const pathsSchema = z.array(z.string().min(1).max(8192)).min(1).max(500);
 const patchSchema = z
@@ -523,15 +560,20 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
 
   /**
    * Les nœuds tels que l'acteur les voit : analyse du contenu courant, aperçu, favoris et droits, une requête pour tous
-   * à chaque fois. `inherited` : ce que leur dossier lui donne déjà ; le propriétaire de l'arbre a tout.
+   * à chaque fois. `inherited` : ce que leur dossier, ou celui de chacun, lui donne déjà ; le propriétaire de l'arbre a
+   * tout.
    */
   async function toNodes(
     tx: TenantDb,
     tenantId: TenantId,
     rows: readonly NodeRow[],
     { userId }: DriveActor,
-    inherited: DriveAccessLevel | null,
+    inherited: DriveAccessLevel | null | ReadonlyMap<string, DriveAccessLevel>,
   ): Promise<DriveNode[]> {
+    const above = (nodeId: string) =>
+      typeof inherited === 'object' && inherited !== null
+        ? (inherited.get(nodeId) ?? null)
+        : inherited;
     const ids = rows.map((r) => r.nodeId);
     const found = await scans.scansOfNodes(
       tx,
@@ -559,7 +601,9 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
           : null;
       // Sans droit trouvé (retiré à l'instant), le moins possible.
       const level =
-        r.ownerId === userId ? 'owner' : (strongest(inherited, held.get(r.nodeId)) ?? 'viewer');
+        r.ownerId === userId
+          ? 'owner'
+          : (strongest(above(r.nodeId), held.get(r.nodeId)) ?? 'viewer');
       return {
         nodeId: r.nodeId,
         kind: r.kind,
@@ -706,6 +750,49 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
   }
 
   /**
+   * Les nœuds avec leur chemin, chez soi comme chez les autres. Chez un autre, rien n'est nommé au-dessus du plus haut
+   * élément ouvert à l'acteur (D-122), et un accès retiré à l'instant retire le nœud.
+   */
+  async function withPaths(
+    tx: TenantDb,
+    tenantId: TenantId,
+    rows: readonly NodeRow[],
+    actor: DriveActor,
+  ): Promise<DriveNodeWithPath[]> {
+    const paths = await browse.paths(tx, rows);
+    const pathOf = (nodeId: string) => paths.get(nodeId) ?? [];
+    const others = rows.filter((r) => r.ownerId !== actor.userId);
+    const asked = [
+      ...new Set(others.flatMap((r) => [r.nodeId, ...pathOf(r.nodeId).map((p) => p.nodeId)])),
+    ];
+    const held = new Map<string, Permission>();
+    for (let i = 0; i < asked.length; i += MAX_ASKED) {
+      const part = await authz.permissionsOn(tenantId, {
+        subject: { type: 'user', id: actor.userId },
+        objects: asked.slice(i, i + MAX_ASKED).map((nodeId) => ({ type: DRIVE_NODE, id: nodeId })),
+      });
+      for (const [nodeId, permission] of part) held.set(nodeId, permission);
+    }
+    const inherited = new Map<string, DriveAccessLevel>();
+    const seen = new Map<string, browse.PathStep[]>();
+    for (const { nodeId } of others) {
+      const path = pathOf(nodeId);
+      const top = path.findIndex((step) => held.has(step.nodeId));
+      let access = strongest(null, held.get(nodeId));
+      for (const step of path) access = strongest(access, held.get(step.nodeId));
+      if (access === null) continue;
+      inherited.set(nodeId, access);
+      seen.set(nodeId, top < 0 ? [] : path.slice(top));
+    }
+    const visible = rows.filter((r) => r.ownerId === actor.userId || inherited.has(r.nodeId));
+    const nodes = await toNodes(tx, tenantId, visible, actor, inherited);
+    return nodes.map((n) => {
+      const path = seen.get(n.nodeId) ?? pathOf(n.nodeId);
+      return { ...n, parentId: path.length === 0 ? null : n.parentId, path };
+    });
+  }
+
+  /**
    * Vue de tout l'arbre de l'acteur, avec le chemin de chaque élément. Bornée à sa propre racine : ce qu'on lui a
    * partagé n'y entre pas (D-122), seulement dans `listShared`.
    */
@@ -722,9 +809,7 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
       const root = await repo.rootOfOwner(tx, userId);
       if (root === null) return { items: [], next: null };
       const { items, next } = cut(await read(tx, root.nodeId, userId), limit, BY_NAME);
-      const paths = await browse.paths(tx, items);
-      const nodes = await toNodes(tx, id, items, { userId }, 'owner');
-      return { items: nodes.map((n) => ({ ...n, path: paths.get(n.nodeId) ?? [] })), next };
+      return { items: await withPaths(tx, id, items, { userId }), next };
     });
   }
 
@@ -813,11 +898,62 @@ export function createDriveFiles(deps: DriveDeps, origin: BlobOrigin): DriveApi 
     },
 
     async search(tenantId, actor, opts) {
-      const { q: words, cursor, limit, type } = searchSchema.parse(opts);
+      const id = parseTenantId(tenantId);
+      const a = parseActor(actor);
+      const {
+        q: words = [],
+        cursor,
+        limit,
+        type,
+        since,
+        before,
+        owner,
+        within,
+      } = searchSchema.parse(opts);
       const after = decodePosition(BY_NAME, cursor);
-      return view(tenantId, actor, limit, (tx, rootId) =>
-        browse.search(tx, rootId, words, { after, limit: limit + 1, type }),
-      );
+      const mine = owner === 'me' || owner === a.userId;
+      const sharedIds =
+        within !== undefined || mine
+          ? []
+          : await authz.listObjects(id, {
+              subject: { type: 'user', id: a.userId },
+              permission: 'viewer',
+              objectType: DRIVE_NODE,
+              limit: MAX_SHARED_OBJECTS,
+            });
+      return onSqlState('57014', new ViewTimeoutError(), id, async (tx) => {
+        await browse.boundView(tx);
+        let scope: browse.SearchScope;
+        if (within !== undefined) {
+          // Qui voit un dossier voit ce qu'il contient ; tout autre dossier est introuvable.
+          if (head(await authorize(tx, id, a, within, 'viewer')).kind === 'file') {
+            throw new NotFoundError();
+          }
+          scope = { within };
+        } else {
+          const root = owner === undefined || mine ? await repo.rootOfOwner(tx, a.userId) : null;
+          scope = { rootId: root?.nodeId ?? null, sharedIds };
+        }
+        const rows = await browse.search(
+          tx,
+          a.userId,
+          scope,
+          {
+            words,
+            since,
+            before,
+            owner:
+              owner === undefined
+                ? undefined
+                : owner === 'others'
+                  ? { id: a.userId, not: true }
+                  : { id: mine ? a.userId : owner, not: false },
+          },
+          { after, limit: limit + 1, type },
+        );
+        const { items, next } = cut(rows, limit, BY_NAME);
+        return { items: await withPaths(tx, id, items, a), next };
+      });
     },
 
     async listRecent(tenantId, actor, opts) {

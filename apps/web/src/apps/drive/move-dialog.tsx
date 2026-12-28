@@ -1,11 +1,10 @@
-import { Alert, Button, Dialog, Spinner } from '@newgate/ui';
-import { useQuery } from '@tanstack/react-query';
-import { useEffect, useId, useRef, useState } from 'react';
+import { Alert, Button, Dialog } from '@newgate/ui';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DriveNode } from '../../lib/api.ts';
 import { problemMessage } from '../../lib/problems.ts';
-import { useServices } from '../../lib/services.ts';
-import { driveKeys, useDriveNode } from './queries.ts';
+import { FolderPicker } from './folder-picker.tsx';
+import { useDriveNode } from './queries.ts';
 
 export interface MoveDialogProps {
   /** Un ou plusieurs éléments. */
@@ -60,24 +59,10 @@ function Picker({
   setBusy: (busy: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const { api } = useServices();
   const [folderId, setFolderId] = useState(start);
   const [error, setError] = useState<unknown>(null);
   const whyId = useId();
   const folder = useDriveNode(folderId);
-  const folders = useQuery({
-    queryKey: driveKeys.picker(folderId),
-    queryFn: async () => {
-      const found: DriveNode[] = [];
-      let cursor: string | undefined;
-      do {
-        const page = await api.listDriveChildren(folderId, cursor);
-        found.push(...page.items.filter((n) => n.kind === 'folder'));
-        cursor = page.next ?? undefined;
-      } while (cursor !== undefined);
-      return found;
-    },
-  });
   const name = (n: { name: string; kind?: string }) => (n.name === '' ? t('drive.root') : n.name);
   const current = folder.data === undefined ? '' : name(folder.data);
   const same = nodes.every((n) => n.parentId === folderId);
@@ -85,13 +70,6 @@ function Picker({
   const refused = same || readOnly;
   // Un dossier n'entre pas dans lui-même : ceux qu'on déplace ne s'ouvrent pas.
   const moving = new Set(nodes.map((n) => n.nodeId));
-  const open = folders.data?.filter((f) => !moving.has(f.nodeId)) ?? [];
-  // Le bouton « Ouvrir X » disparaît avec la liste : le focus va au nom du dossier ouvert.
-  const currentLine = useRef<HTMLParagraphElement>(null);
-  const navigated = useRef(false);
-  useEffect(() => {
-    if (navigated.current && folder.data?.nodeId === folderId) currentLine.current?.focus();
-  }, [folderId, folder.data]);
 
   const move = async () => {
     if (refused || busy || folder.data === undefined) return;
@@ -106,48 +84,7 @@ function Picker({
 
   return (
     <div className="flex flex-col gap-4">
-      <p
-        ref={currentLine}
-        tabIndex={-1}
-        className="font-medium outline-none [overflow-wrap:anywhere]"
-      >
-        {t('drive.dialog.current', { name: current })}
-      </p>
-      {folder.data?.parentId != null && (
-        <div>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              if (folder.data?.parentId == null) return;
-              navigated.current = true;
-              setFolderId(folder.data.parentId);
-            }}
-          >
-            {t('drive.dialog.up')}
-          </Button>
-        </div>
-      )}
-      {folders.data === undefined ? (
-        <Spinner label={t('app.loading')} />
-      ) : (
-        <ul className="flex max-h-64 flex-col gap-1 overflow-y-auto">
-          {open.map((f) => (
-            <li key={f.nodeId}>
-              <Button
-                variant="ghost"
-                className="w-full justify-start [overflow-wrap:anywhere]"
-                onClick={() => {
-                  navigated.current = true;
-                  setFolderId(f.nodeId);
-                }}
-              >
-                {t('drive.dialog.open', { name: f.name })}
-              </Button>
-            </li>
-          ))}
-          {open.length === 0 && <li className="text-muted">{t('drive.dialog.noFolders')}</li>}
-        </ul>
-      )}
+      <FolderPicker folderId={folderId} onOpen={setFolderId} hidden={moving} />
       {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
       {refused && (
         <p id={whyId} className="text-sm text-muted">

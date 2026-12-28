@@ -35,7 +35,7 @@ import { DetailsPanel, type PathStep } from './details-panel.tsx';
 import { useDrivePage } from './drive-context.ts';
 import { MoveDialog } from './move-dialog.tsx';
 import { NameDialog } from '../../shell/name-dialog.tsx';
-import { type NodeActionId, openTarget, selectionActions } from './node-actions.ts';
+import { type NodeActionId, openTarget, organizable, selectionActions } from './node-actions.ts';
 import { NodeGrid } from './node-grid.tsx';
 import { NodeList } from './node-list.tsx';
 import { plainName, protectedName } from './protectable.ts';
@@ -103,6 +103,8 @@ export interface NodeBrowserProps {
   showSharing?: boolean;
   /** Dossiers du fil d'Ariane, où l'on peut déposer. */
   crumbs?: readonly PathStep[];
+  /** Sous le titre, au-dessus de la liste et de la barre de sélection. */
+  below?: ReactNode;
   filter?: { value: FileType | undefined; onChange: (value: FileType | undefined) => void };
   sort?: Sort;
 }
@@ -121,6 +123,7 @@ export function NodeBrowser({
   within = 'owner',
   showSharing = false,
   crumbs = [],
+  below,
   filter,
   sort,
 }: NodeBrowserProps) {
@@ -517,9 +520,10 @@ export function NodeBrowser({
     const step = crumbs.find((c) => c.nodeId === id) ?? nodeOf(id);
     return step === undefined ? '' : stepName(step);
   };
+  const movable = (node: DriveNode) => organized && organizable(node, can);
   const drag = useDragToFolder({
     files: true,
-    grab: (id) => (organized ? around(id) : NO_NODES),
+    grab: (id) => (around(id).every(movable) ? around(id) : NO_NODES),
     // Ni dans lui-même, ni dans son propre contenu, ni là où tout est déjà.
     accepts: (targets, folderId) => {
       const folder = nodeOf(folderId);
@@ -527,8 +531,14 @@ export function NodeBrowser({
         folderId,
         ...(folder === undefined ? [] : pathOf(folder).map((p) => p.nodeId)),
       ]);
+      // Une recherche mêle ses dossiers et ceux des autres : rien ne passe des uns aux autres.
+      const sameOwner = targets.every(
+        (n) => folder === undefined || n.owner?.id === folder.owner?.id,
+      );
       return (
-        targets.every((n) => !line.has(n.nodeId)) && targets.some((n) => n.parentId !== folderId)
+        sameOwner &&
+        targets.every((n) => !line.has(n.nodeId)) &&
+        targets.some((n) => n.parentId !== folderId)
       );
     },
     label: (n) => t('drive.details.many', { count: n }),
@@ -558,7 +568,13 @@ export function NodeBrowser({
     setMenu({ nodes: around(id), from: id, at: { x, y, width, height }, align: 'end' });
   });
   const targetOf = useStable((node: DriveNode) => openTarget(node, can));
-  const whereOf = (node: DriveNode) => pathOf(node).map(stepName).join(' › ');
+  const whereOf = (node: DriveNode) => {
+    const steps = pathOf(node).map(stepName);
+    // Chez un autre, le chemin commence à ce qui est partagé.
+    return node.owner === null
+      ? steps.join(' › ')
+      : `${[t('drive.sharing.title'), ...steps].join(' › ')} · ${node.owner.name}`;
+  };
 
   const nodeAt = (target: EventTarget) =>
     target instanceof Element
@@ -592,7 +608,7 @@ export function NodeBrowser({
     ...(showPath ? { whereOf } : {}),
     menuFor: menu !== null && menu.align === 'end' ? menu.from : null,
     dropOn: drag.over,
-    draggable: finePointer && organized,
+    draggable: (node: DriveNode) => finePointer && movable(node),
     showSharing,
     onCheck,
     onStar,
@@ -692,6 +708,7 @@ export function NodeBrowser({
         </div>
 
         {note !== undefined && <p className="-mt-2 text-sm text-muted">{note}</p>}
+        {below}
         {instead ?? (
           <>
             {count > 0 ? (

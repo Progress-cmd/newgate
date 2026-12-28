@@ -5,12 +5,10 @@ import { useTranslation } from 'react-i18next';
 import { ApiError, type FileType } from '../../lib/api.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { usePreference } from '../../lib/use-preference.ts';
+import { SHARED } from './folder-picker.tsx';
 import { NodeBrowser } from './node-browser.tsx';
 import { useDriveChildren, useDriveNode, useListing } from './queries.ts';
 import { parseSort } from './sort.ts';
-
-/** Vue « Partagés avec moi », dans l'adresse et dans le fil d'Ariane. */
-const SHARED = 'shared';
 
 /** Contenu d'un dossier, trié et filtré par le serveur, avec son fil d'Ariane. */
 export function FolderView({ folderId }: { folderId: string }) {

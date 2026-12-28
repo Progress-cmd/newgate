@@ -25,6 +25,10 @@ export const FILE_TYPES = [
 ] as const;
 export type FileType = (typeof FILE_TYPES)[number];
 
+/** Ce qu'une recherche peut demander (D-130) : un type de fichier, ou les dossiers. */
+export const SEARCH_TYPES = [...FILE_TYPES, 'folder'] as const;
+export type SearchType = (typeof SEARCH_TYPES)[number];
+
 const BY_EXTENSION: ReadonlyMap<string, FileType> = new Map(
   Object.entries(EXTENSIONS).flatMap(([type, list]) =>
     list.map((ext) => [ext, type as FileType] as const),

@@ -1,9 +1,11 @@
 // Vues qui rassemblent des éléments de plusieurs dossiers (D-102) : récents, favoris, recherche.
 import { useAnnounce } from '@newgate/ui';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { DriveNode, FileType } from '../../lib/api.ts';
+import type { DriveNode } from '../../lib/api.ts';
 import type { PathStep } from './details-panel.tsx';
+import { ChosenFilters } from './chosen-filters.tsx';
+import { countFilters, type SearchFilters, searchOptions } from './filters.ts';
 import { NodeBrowser } from './node-browser.tsx';
 import {
   useDriveFavorites,
@@ -67,15 +69,27 @@ export function FavoritesView() {
   );
 }
 
-export function SearchView({ q }: { q: string }) {
+export function SearchView({
+  q,
+  filters,
+  onFilters,
+}: {
+  q: string;
+  filters: SearchFilters;
+  onFilters: (filters: SearchFilters) => void;
+}) {
   const { t } = useTranslation();
   const announce = useAnnounce();
-  const [type, setType] = useState<FileType>();
+  const filtered = countFilters(filters) > 0;
   const tooMany = q.split(/\s+/).length > MAX_SEARCH_WORDS;
-  const search = useDriveSearch(tooMany ? '' : q, type);
+  const nothing = q === '' && !filtered;
+  const search = useDriveSearch(q, searchOptions(filters, new Date()), !tooMany && !nothing);
   const listing = useListing(search);
   const title = q === '' ? t('drive.search.empty') : t('drive.search.title', { q });
-  const none = t('drive.search.none', { q });
+  const none =
+    q === ''
+      ? t('drive.search.noneAny')
+      : t(filtered ? 'drive.search.noneFiltered' : 'drive.search.none', { q });
 
   // Nombre de résultats, dit une fois la recherche faite ; jamais celui d'une recherche précédente.
   const ready = search.data !== undefined && !search.isPlaceholderData && !search.isFetching;
@@ -83,7 +97,7 @@ export function SearchView({ q }: { q: string }) {
   const more = listing.hasNextPage;
   // Une relecture ne redit rien : elle couvrirait l'annonce de l'action qui vient d'être faite.
   const said = useRef<string | null>(null);
-  const asked = `${type ?? ''} ${q}`;
+  const asked = JSON.stringify([q, filters]);
   useEffect(() => {
     if (!ready || said.current === asked) return;
     said.current = asked;
@@ -99,7 +113,8 @@ export function SearchView({ q }: { q: string }) {
   return (
     <NodeBrowser
       title={title}
-      {...(q === '' || tooMany
+      below={filtered && <ChosenFilters filters={filters} onChange={onFilters} />}
+      {...(nothing || tooMany
         ? {
             instead: (
               <p role={tooMany ? 'status' : undefined} className="py-6 text-muted">
@@ -115,7 +130,6 @@ export function SearchView({ q }: { q: string }) {
       empty={none}
       pathOf={pathOf}
       showPath
-      filter={{ value: type, onChange: setType }}
     />
   );
 }

@@ -2,6 +2,7 @@
 import { newId, type TenantId } from '@newgate/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  createDriveModule,
   type DriveActor,
   FileInUseError,
   MAX_SHARES,
@@ -926,11 +927,172 @@ describe('shared with me', () => {
     await hidden(f.drive.getNode(w.t, w.bob, w.plan));
   });
 
-  it('keeps search, recent files and favourites to one’s own tree', async () => {
+  describe('search (D-130)', () => {
+    type Query = Omit<Parameters<typeof f.drive.search>[2], 'limit'>;
+    const search = async (w: World, who: DriveActor, q: Query) =>
+      (await f.drive.search(w.t, who, { limit: 50, ...q })).items;
+    const names = async (w: World, who: DriveActor, q: Query) =>
+      (await search(w, who, q)).map((n) => n.name);
+
+    it('finds what a shared folder holds, at any depth, and nothing beside it', async () => {
+      const w = await world();
+      expect(await names(w, w.bob, { q: 't' })).toEqual([]);
+      await share(w, w.projet, w.bob, 'editor');
+      expect(await names(w, w.bob, { q: 't' })).toEqual(['projet', 'note.txt', 'plan.txt']);
+      expect(await names(w, w.bob, { q: 'autre' })).toEqual([]);
+      expect(await names(w, w.bob, { q: 'secret' })).toEqual([]);
+      expect(await names(w, w.carol, { q: 't' })).toEqual([]);
+      // Les siens d'abord cherchés, puis ceux des autres : une seule liste.
+      const mine = (await f.drive.getRoot(w.t, w.bob)).nodeId;
+      await f.drive.createFolder(w.t, w.bob, mine, 'notes à moi');
+      expect(await names(w, w.bob, { q: 'note' })).toEqual(['notes à moi', 'note.txt']);
+    });
+
+    it('never names what is above the share, and says what may be done', async () => {
+      const w = await world();
+      await share(w, w.projet, w.bob, 'editor');
+      const [note] = await search(w, w.bob, { q: 'note' });
+      expect(note).toMatchObject({ access: 'editor', ownerId: w.alice.userId, parentId: w.sous });
+      expect(note?.path.map((p) => p.name)).toEqual(['projet', 'sous']);
+      const [projet] = await search(w, w.bob, { q: 'projet' });
+      expect(projet).toMatchObject({ access: 'editor', parentId: null, path: [] });
+      await share(w, w.plan, w.carol);
+      const [plan] = await search(w, w.carol, { q: 'plan' });
+      expect(plan).toMatchObject({ access: 'viewer', parentId: null, path: [] });
+      expect(JSON.stringify([note, projet, plan])).not.toContain('secret');
+      expect(JSON.stringify([note, projet, plan])).not.toContain(w.secret);
+      // Comme la fiche de chacun.
+      expect(note).toEqual(await f.drive.getNode(w.t, w.bob, w.note));
+    });
+
+    it('gives the strongest of the accesses, wherever they come from', async () => {
+      const w = await world();
+      await share(w, w.projet, w.bob);
+      await share(w, w.sous, w.bob, 'editor');
+      const [note] = await search(w, w.bob, { q: 'note' });
+      expect(note).toMatchObject({ access: 'editor' });
+      expect(note?.path.map((p) => p.name)).toEqual(['projet', 'sous']);
+      expect((await search(w, w.bob, { q: 'plan' }))[0]).toMatchObject({ access: 'viewer' });
+    });
+
+    it('forgets a share taken back, and what the trash hides', async () => {
+      const w = await world();
+      await share(w, w.projet, w.bob);
+      await f.drive.trash(w.t, w.alice, w.sous);
+      expect(await names(w, w.bob, { q: 't' })).toEqual(['projet', 'plan.txt']);
+      await f.drive.restore(w.t, w.alice, w.sous);
+      expect(await names(w, w.bob, { q: 'note' })).toEqual(['note.txt']);
+      await f.drive.trash(w.t, w.alice, w.secret);
+      expect(await names(w, w.bob, { q: 't' })).toEqual([]);
+      await f.drive.restore(w.t, w.alice, w.secret);
+      await f.drive.unshare(w.t, w.alice, w.projet, person(w.bob.userId));
+      expect(await names(w, w.bob, { q: 't' })).toEqual([]);
+    });
+
+    it('checks each result again: a share taken back while searching shows nothing', async () => {
+      const w = await world();
+      await share(w, w.projet, w.bob);
+      const late = createDriveModule({
+        ...f.deps,
+        authz: {
+          ...f.authz,
+          // Le partage est retiré juste après la liste de ce qui est ouvert.
+          listObjects: async (...args) => {
+            const open = await f.authz.listObjects(...args);
+            await f.drive.unshare(w.t, w.alice, w.projet, person(w.bob.userId));
+            return open;
+          },
+        },
+      });
+      expect(await names(w, w.bob, { q: 'note' })).toEqual(['note.txt']);
+      expect(await late.search(w.t, w.bob, { q: 't', limit: 50 })).toMatchObject({ items: [] });
+    });
+
+    it('finds what a group is given, until one leaves it', async () => {
+      const w = await world();
+      const group = newId();
+      f.groups.add(group);
+      const member = {
+        object: { type: 'group', id: group },
+        relation: 'member',
+        subject: person(w.bob.userId),
+      } as const;
+      await f.authz.writeRelations(w.t, [member]);
+      const subject = { type: 'group', id: group } as const;
+      await f.drive.share(w.t, w.alice, w.projet, { subject, permission: 'viewer' });
+      // Donné aussi à Bob en personne : trouvé une seule fois.
+      await share(w, w.sous, w.bob);
+      expect(await names(w, w.bob, { type: 'text' })).toEqual(['note.txt', 'plan.txt']);
+      expect(await names(w, w.carol, { type: 'text' })).toEqual([]);
+      await f.authz.deleteRelations(w.t, [member]);
+      expect(await names(w, w.bob, { type: 'text' })).toEqual(['note.txt']);
+    });
+
+    it('keeps to one owner, or to the others, or to oneself', async () => {
+      const w = await world();
+      await share(w, w.plan, w.bob);
+      const mine = (await f.drive.getRoot(w.t, w.bob)).nodeId;
+      await f.drive.createFolder(w.t, w.bob, mine, 'plans');
+      expect(await names(w, w.bob, { q: 'plan' })).toEqual(['plans', 'plan.txt']);
+      expect(await names(w, w.bob, { q: 'plan', owner: 'me' })).toEqual(['plans']);
+      expect(await names(w, w.bob, { q: 'plan', owner: 'others' })).toEqual(['plan.txt']);
+      expect(await names(w, w.bob, { owner: w.alice.userId })).toEqual(['plan.txt']);
+      expect(await names(w, w.bob, { owner: w.bob.userId })).toEqual(['plans']);
+      // Demander les fichiers de quelqu'un ne montre que ce qu'il a partagé.
+      expect(await names(w, w.bob, { owner: w.carol.userId })).toEqual([]);
+      expect(await names(w, w.carol, { owner: w.alice.userId })).toEqual([]);
+    });
+
+    it('looks inside a folder one may open, and refuses any other the same way', async () => {
+      const w = await world();
+      await share(w, w.projet, w.bob);
+      expect(await names(w, w.bob, { q: 't', within: w.projet })).toEqual(['note.txt', 'plan.txt']);
+      expect(await names(w, w.bob, { within: w.sous })).toEqual(['note.txt']);
+      expect(await names(w, w.alice, { within: w.secret, type: 'folder' })).toEqual([
+        'projet',
+        'sous',
+      ]);
+      expect(await names(w, w.bob, { within: w.projet, owner: 'me' })).toEqual([]);
+      await hidden(search(w, w.bob, { q: 'autre', within: w.secret }));
+      await hidden(search(w, w.bob, { q: 'a', within: newId() }));
+      await hidden(search(w, w.bob, { q: 'a', within: 'x' }));
+      await hidden(search(w, w.bob, { q: 'a', within: w.plan }));
+      await f.drive.trash(w.t, w.alice, w.sous);
+      await hidden(search(w, w.alice, { q: 'a', within: w.sous }));
+    });
+
+    it('stays within one tenant', async () => {
+      const w = await world();
+      const other = await f.tenant();
+      await share(w, w.projet, w.bob);
+      expect((await f.drive.search(other.t, w.bob, { q: 'plan', limit: 9 })).items).toEqual([]);
+      await hidden(f.drive.search(other.t, w.bob, { q: 'plan', within: w.projet, limit: 9 }));
+    });
+
+    it('pages through one’s own files and those of others together', async () => {
+      const w = await world();
+      await share(w, w.projet, w.bob);
+      const mine = (await f.drive.getRoot(w.t, w.bob)).nodeId;
+      for (const name of ['a t', 'z t']) await f.drive.createFolder(w.t, w.bob, mine, name);
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const page: Awaited<ReturnType<typeof f.drive.search>> = await f.drive.search(w.t, w.bob, {
+          q: 't',
+          limit: 2,
+          ...(cursor === null ? {} : { cursor }),
+        });
+        seen.push(...page.items.map((n) => n.name));
+        cursor = page.next;
+      } while (cursor !== null && seen.length < 20);
+      expect(seen).toEqual(['a t', 'projet', 'z t', 'note.txt', 'plan.txt']);
+    });
+  });
+
+  it('keeps recent files and favourites to one’s own tree', async () => {
     const w = await world();
     await share(w, w.projet, w.bob);
     await f.drive.getRoot(w.t, w.bob);
-    expect((await f.drive.search(w.t, w.bob, { q: 'plan', limit: 10 })).items).toEqual([]);
     expect((await f.drive.listRecent(w.t, w.bob, { limit: 10 })).items).toEqual([]);
     // Un favori que la vue ne montrerait pas compterait dans le plafond sans pouvoir être retrouvé.
     await hidden(f.drive.setFavorite(w.t, w.bob, w.plan, true));

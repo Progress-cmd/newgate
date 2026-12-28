@@ -5,7 +5,7 @@ import { AUTHZ_MIGRATIONS_DIR } from '@newgate/module-authz';
 import { newId, parseTenantId, type TenantDb } from '@newgate/platform';
 import { type ModuleTestDatabase, startModuleTestDatabase } from '@newgate/platform/testing';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DRIVE_MIGRATIONS_DIR } from '../src/index.ts';
 import { recent, search } from '../src/infra/browse.ts';
 import {
@@ -21,6 +21,7 @@ const FOLDERS = 20_000;
 const TIMEOUT_MS = 6_000;
 const t = parseTenantId(newId());
 const [root, otherRoot, top] = [newId(), newId(), newId()];
+const owner = newId();
 
 let mdb: ModuleTestDatabase;
 beforeAll(async () => {
@@ -32,7 +33,6 @@ beforeAll(async () => {
   });
   // Sans quoi les statistiques pourraient arriver au milieu du test.
   await mdb.env.superuser.query('alter table drive.nodes set (autovacuum_enabled = false)');
-  const owner = newId();
   await mdb.open('drive').withTenant(t, async (tx) => {
     await insertRoot(tx, t, root, owner);
     await insertRoot(tx, t, otherRoot, newId());
@@ -72,11 +72,46 @@ describe('a large tree without statistics', () => {
     expect((await move(root)).rootId).toBe(root);
   });
 
+  it('is searched by the person it is shared with, and from one of its folders (D-130)', async () => {
+    const page = { after: null, limit: 5 };
+    const words = { words: ['d1'] };
+    const bob = newId();
+    const scopes = [{ rootId: otherRoot, sharedIds: [top] }, { within: top }];
+    for (const scope of scopes) {
+      expect(await bounded((tx) => search(tx, bob, scope, words, page))).toHaveLength(5);
+      expect(await bounded((tx) => search(tx, bob, scope, { words: ['zz'] }, page))).toEqual([]);
+    }
+  });
+
+  it('is read once by its owner, whose rights name their own root (D-130)', async () => {
+    const page = { after: null, limit: 5 };
+    const sharedIds = [root, top];
+    const asked = await bounded(async (tx) => {
+      const execute = vi.spyOn(tx, 'execute');
+      const found = await search(tx, owner, { rootId: root, sharedIds }, { words: ['d1'] }, page);
+      expect(found).toHaveLength(5);
+      return JSON.stringify(execute.mock.calls);
+    });
+    // La descente dossier par dossier ne sert qu'à ce que d'autres partagent : 0,5 s de plus pour 100 000 dossiers.
+    expect(asked).toContain('strpos');
+    expect(asked).not.toContain('recursive down');
+  });
+
   it('is hidden once in the trash', async () => {
     const page = { after: null, limit: 5 };
-    expect(await bounded((tx) => search(tx, root, ['d1'], page))).toHaveLength(5);
+    expect(
+      await bounded((tx) =>
+        search(tx, owner, { rootId: root, sharedIds: [] }, { words: ['d1'] }, page),
+      ),
+    ).toHaveLength(5);
     await bounded((tx) => markTrashed(tx, top, newId()));
-    expect(await bounded((tx) => search(tx, root, ['d1'], page))).toEqual([]);
+    expect(
+      await bounded((tx) =>
+        search(tx, owner, { rootId: root, sharedIds: [] }, { words: ['d1'] }, page),
+      ),
+    ).toEqual([]);
+    const shared = { rootId: null, sharedIds: [top] };
+    expect(await bounded((tx) => search(tx, newId(), shared, { words: ['d1'] }, page))).toEqual([]);
     expect(await bounded((tx) => recent(tx, root, 5))).toEqual([]);
   });
 });

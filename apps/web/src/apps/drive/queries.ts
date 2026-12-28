@@ -7,7 +7,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { useMemo } from 'react';
-import type { ArchiveJob, DriveListOptions, DriveNode, FileType } from '../../lib/api.ts';
+import type { ArchiveJob, DriveListOptions, DriveNode, DriveSearchOptions } from '../../lib/api.ts';
 import { useServices } from '../../lib/services.ts';
 
 export const driveKeys = {
@@ -16,7 +16,7 @@ export const driveKeys = {
   node: (id: string) => ['drive', 'node', id] as const,
   children: (id: string, options: DriveListOptions = {}) =>
     ['drive', 'children', id, options] as const,
-  search: (q: string, type: FileType | undefined) => ['drive', 'search', q, type ?? ''] as const,
+  search: (q: string, options: DriveSearchOptions) => ['drive', 'search', q, options] as const,
   shared: ['drive', 'shared'] as const,
   shares: (id: string) => ['drive', 'shares', id] as const,
   recent: ['drive', 'recent'] as const,
@@ -58,15 +58,16 @@ export function useDriveChildren(id: string, options: DriveListOptions) {
   });
 }
 
-/** Résultats d'une recherche ; ceux du texte précédent restent affichés le temps de recevoir les nouveaux. */
-export function useDriveSearch(q: string, type: FileType | undefined) {
+/** Résultats d'une recherche, d'un mot ou d'un filtre au moins ; ceux de la précédente restent affichés le temps de recevoir les nouveaux. */
+export function useDriveSearch(q: string, options: DriveSearchOptions, enabled: boolean) {
   const { api } = useServices();
   return useInfiniteQuery({
     ...pages,
-    queryKey: driveKeys.search(q, type),
-    queryFn: ({ pageParam }) => api.searchDrive(q, { type, cursor: pageParam }),
+    queryKey: driveKeys.search(q, options),
+    queryFn: ({ pageParam }) =>
+      api.searchDrive(q, { ...options, ...(pageParam === undefined ? {} : { cursor: pageParam }) }),
     placeholderData: keepPreviousData,
-    enabled: q !== '',
+    enabled,
   });
 }
 

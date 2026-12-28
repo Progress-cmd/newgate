@@ -16,6 +16,7 @@ import { useSelection } from '../../lib/use-selection.ts';
 const restoreButton = (id: string) =>
   document.querySelector<HTMLElement>(`[data-restore="${CSS.escape(id)}"]`);
 const ignore = () => undefined;
+const never = () => false;
 const opensNothing = () => null;
 
 /** Corbeille : restaurer un ou plusieurs éléments, vider après confirmation. */
@@ -174,7 +175,7 @@ export function TrashView() {
           targetOf={opensNothing}
           menuFor={null}
           dropOn={null}
-          draggable={false}
+          draggable={never}
           onCheck={onCheck}
           onStar={ignore}
           onMenu={ignore}

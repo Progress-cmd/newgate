@@ -26,6 +26,7 @@ export function MemberField({
   onValue,
   helpId,
   announce,
+  peopleOnly = false,
   ...props
 }: Omit<ComponentProps<'input'>, 'value' | 'onChange'> & {
   value: MemberChoice;
@@ -34,6 +35,8 @@ export function MemberField({
   helpId: string;
   /** Dit le nombre de réponses, dans la fenêtre qui contient le champ. */
   announce: (message: string) => void;
+  /** Sans les groupes. */
+  peopleOnly?: boolean;
 }) {
   const { t } = useTranslation();
   const { api } = useServices();
@@ -50,8 +53,8 @@ export function MemberField({
     };
   }, [wanted]);
   const search = useQuery({
-    queryKey: ['members', query],
-    queryFn: () => api.searchMembers(query),
+    queryKey: ['members', query, peopleOnly],
+    queryFn: () => (peopleOnly ? api.searchMembers(query, 'user') : api.searchMembers(query)),
     enabled: query !== '',
     retry: false,
     staleTime: 60_000,

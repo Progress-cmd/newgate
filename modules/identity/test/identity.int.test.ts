@@ -83,6 +83,10 @@ describe('identity', () => {
       ['group', group.groupId],
       ['user', zoe.userId],
     ]);
+    // Les groupes ne prennent pas la place des personnes.
+    expect(
+      (await identity.searchDirectory(t, { q: 'zo', limit: 1, type: 'user' })).map((e) => e.id),
+    ).toEqual([zoe.userId]);
     expect(await find('')).toHaveLength(3);
     expect(await find('100%_')).toEqual([]);
     expect(await identity.searchDirectory(t, { q: '', limit: 1 })).toHaveLength(1);

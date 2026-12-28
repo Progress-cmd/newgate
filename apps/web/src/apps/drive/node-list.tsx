@@ -22,7 +22,8 @@ export interface NodeViewProps extends NodeHandlers {
   menuFor: string | null;
   /** Dossier survolé par un glissement. */
   dropOn: string | null;
-  draggable: boolean;
+  /** Vrai si l'élément peut se glisser dans un dossier. */
+  draggable: (node: DriveNode) => boolean;
   /** Dit qui partage chaque élément et pour quoi, au lieu de sa taille. */
   showSharing?: boolean;
 }
@@ -147,7 +148,7 @@ export function NodeList({
             where={whereOf?.(node)}
             menuOpen={menuFor === node.nodeId}
             dropHere={dropOn === node.nodeId}
-            draggable={draggable}
+            draggable={draggable(node)}
             onCheck={handlers.onCheck}
             onStar={handlers.onStar}
             onMenu={handlers.onMenu}

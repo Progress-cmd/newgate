@@ -1,6 +1,6 @@
 // Partage entre deux personnes d'un même espace (D-122, D-123), contre la vraie pile de dev : donner un accès, l'ouvrir
 // de l'autre côté, copier, passer en modification, retirer.
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import {
   ALICE,
   CAROL,
@@ -32,6 +32,16 @@ async function rowAction(page: Page, name: string, action: string): Promise<void
 
 const heading = (page: Page, name: string) =>
   page.getByRole('heading', { level: 1, name, exact: true });
+
+/** Choisit « Partagé avec moi », complète, puis lance la recherche (D-130). */
+async function filterShared(page: Page, more: (dialog: Locator) => Promise<void>): Promise<void> {
+  await page.getByRole('button', { name: /^Filtres/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Filtrer la recherche' });
+  await dialog.getByLabel('Propriétaire').selectOption({ label: 'Partagé avec moi' });
+  await more(dialog);
+  await dialog.getByRole('button', { name: 'Voir les résultats' }).click();
+  await expect(dialog).toBeHidden();
+}
 
 test('alice shares a folder with carol, who opens, copies, edits, then loses it', async ({
   page,
@@ -102,6 +112,22 @@ test('alice shares a folder with carol, who opens, copies, edits, then loses it'
   await carol.reload();
   await expect(carol.getByText('Partagé par Alice Acme · Modification')).toBeVisible();
   await newFolder(carol, 'De Carol');
+
+  // --- Chercher sans un mot : le texte, dans ce dossier et ce qu'il contient.
+  await filterShared(carol, async (filters) => {
+    await filters.getByLabel('Type').selectOption({ label: 'Textes' });
+    await filters.getByRole('button', { name: 'Choisir un dossier' }).click();
+    await filters.getByRole('button', { name: `Chercher dans « ${folder} »` }).click();
+    await expectUsableScreen(carol);
+  });
+  const chosen = carol.getByRole('group', { name: 'Filtres choisis' });
+  await expect(chosen).toContainText(`Dans « ${folder} »`);
+  await expect(carol.getByRole('rowheader')).toHaveCount(1);
+  await expect(carol.getByRole('rowheader')).toContainText('note.txt');
+  await expect(carol.getByRole('rowheader')).toContainText(`Partagés avec moi › ${folder}`);
+  await expectUsableScreen(carol);
+  await chosen.getByRole('button', { name: 'Tout effacer' }).click();
+  await expect(heading(carol, folder)).toBeVisible();
   await dialog.getByRole('button', { name: 'Fermer' }).click();
   await page.getByRole('link', { name: folder, exact: true }).click();
   await expect(page.getByRole('link', { name: 'De Carol', exact: true })).toBeVisible();
@@ -115,6 +141,11 @@ test('alice shares a folder with carol, who opens, copies, edits, then loses it'
   await expect(
     carol.getByText("Ce dossier n'existe pas ou vous n'y avez pas accès."),
   ).toBeVisible();
+  await carol.goto('/drive');
+  await filterShared(carol, () => Promise.resolve());
+  await expect(carol.getByRole('group', { name: 'Filtres choisis' })).toBeVisible();
+  await expect(carol.getByRole('main').getByRole('progressbar')).toHaveCount(0);
+  await expect(carol.getByRole('main')).not.toContainText(folder);
   await carol.goto('/drive');
   await carol.getByRole('link', { name: folder, exact: true }).click();
   await expect(carol.getByRole('link', { name: 'Photos', exact: true })).toBeVisible();

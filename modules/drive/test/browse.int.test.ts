@@ -278,6 +278,47 @@ describe('search', () => {
     expect(await views()).toEqual([[], [], []]);
   });
 
+  it('filters by type, by date and by both, with or without a text (D-130)', async () => {
+    const me: DriveActor = { userId: newId() };
+    const root = (await drive.getRoot(A, me)).nodeId;
+    const box = await folder(me, root, 'Boîte');
+    await file(box, 'vieux.pdf', { at: '2026-01-10T00:00:00Z' });
+    await file(box, 'neuf.pdf', { at: '2026-03-10T12:00:00Z' });
+    await file(root, 'neuf.md', { at: '2026-03-10T12:00:00Z' });
+    const names = async (opts: Omit<Parameters<DriveApi['search']>[2], 'limit'>) =>
+      (await drive.search(A, me, { ...opts, limit: 50 })).items.map((n) => n.name);
+    expect(await names({ type: 'pdf' })).toEqual(['neuf.pdf', 'vieux.pdf']);
+    expect(await names({ type: 'text' })).toEqual(['neuf.md']);
+    expect(await names({ type: 'folder' })).toEqual(['Boîte']);
+    const march = { since: '2026-03-01T00:00:00+01:00', before: '2026-04-01T00:00:00+02:00' };
+    expect(await names({ q: 'eu', ...march })).toEqual(['neuf.md', 'neuf.pdf']);
+    expect(await names({ type: 'pdf', before: '2026-02-01T00:00:00Z' })).toEqual(['vieux.pdf']);
+    // Un décalage que Postgres ne lit pas (15:59 au plus) : l'instant, lui, est bon.
+    expect(await names({ type: 'pdf', since: '2026-03-01T00:00:00+23:00' })).toEqual(['neuf.pdf']);
+    // Le début est compris, la fin non.
+    const at = '2026-03-10T12:00:00Z';
+    expect(await names({ type: 'pdf', since: at })).toEqual(['neuf.pdf']);
+    expect(await names({ type: 'pdf', before: at })).toEqual(['vieux.pdf']);
+  });
+
+  it('refuses to search for nothing, and dates or owners that are none', async () => {
+    const me: DriveActor = { userId: newId() };
+    for (const opts of [
+      {},
+      { since: 'hier' },
+      { before: '2026-01-01' },
+      { since: '2026-02-30T00:00:00Z' },
+      { since: '0000-01-01T00:00:00Z' },
+      { before: '9999-12-31T23:59:59-01:00' },
+      { owner: 'alice' },
+    ]) {
+      await expect(
+        drive.search(A, me, { ...opts, limit: 5 }),
+        JSON.stringify(opts),
+      ).rejects.toThrow(ZodError);
+    }
+  });
+
   it('pages through namesakes, in search and in favorites', async () => {
     const { me, root } = await someone();
     const ids: string[] = [];

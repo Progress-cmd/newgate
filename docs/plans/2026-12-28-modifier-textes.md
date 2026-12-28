@@ -64,6 +64,6 @@ Aucun droit nouveau : « Modification » permet déjà de remplacer le contenu d
 |---|---|---|
 | A | Lire, enregistrer, créer un texte : routes, main sur le fichier, versions, encodages. **Fusionnée le 2026-12-28 (#101)** | Non |
 | B | Éditeur, « Modifier », « Nouveau », enregistrement automatique, conflits, téléphone. **Fusionnée le 2026-12-28 (#103)** | Oui |
-| C | Markdown : résultat à côté, boutons, couleurs. **Écrite le 2026-12-28** | Oui |
+| C | Markdown : résultat à côté, boutons, couleurs. **Fusionnée le 2026-12-28 (#104)** | Oui |
 
 Chaque PR finit par une relecture indépendante. Les captures (ordinateur et téléphone) sont relues par l'agent (D-116).

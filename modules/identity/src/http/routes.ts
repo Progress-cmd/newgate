@@ -146,6 +146,7 @@ export function registerIdentityRoutes(
               .max(100)
               .regex(/^[^\p{Cs}\0]*$/u)
               .default(''),
+            type: z.enum(['user', 'group']).optional(),
           })
           .strict(),
         response: {
@@ -166,7 +167,7 @@ export function registerIdentityRoutes(
       const { tenantId } = requireAuth(request);
       const { user } = await resolveAccount(request, { identity, tenancy });
       const found = await identity.searchDirectory(tenantId, {
-        q: request.query.q,
+        ...request.query,
         limit: DIRECTORY_PAGE + 1,
       });
       return { items: found.filter((m) => m.id !== user.userId).slice(0, DIRECTORY_PAGE) };

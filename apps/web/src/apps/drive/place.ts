@@ -1,4 +1,6 @@
 // Où l'on est dans Fichiers : lu dans le chemin de la page.
+import { filtersOf, type SearchFilters } from './filters.ts';
+
 export type Place =
   | { kind: 'root' }
   | { kind: 'folder'; folderId: string }
@@ -24,19 +26,21 @@ export function placeOf(pathname: string): Place {
 }
 
 /**
- * Texte cherché, gardé dans l'état de l'historique et non dans l'adresse : elle passerait par les journaux du
+ * Texte cherché et filtres (D-130), gardés dans l'état de l'historique et non dans l'adresse : elle passerait par les journaux du
  * serveur mandataire. `from` : la page d'avant la recherche est l'entrée précédente de l'historique.
  */
 export interface SearchState {
   q: string;
+  filters: SearchFilters;
   from: boolean;
 }
 
 export function searchStateOf(state: unknown): SearchState {
   const found = (state as { driveSearch?: unknown } | undefined)?.driveSearch;
-  const { q, from } = (typeof found === 'object' && found !== null ? found : {}) as {
+  const { q, filters, from } = (typeof found === 'object' && found !== null ? found : {}) as {
     q?: unknown;
+    filters?: unknown;
     from?: unknown;
   };
-  return { q: typeof q === 'string' ? q : '', from: from === true };
+  return { q: typeof q === 'string' ? q : '', filters: filtersOf(filters), from: from === true };
 }

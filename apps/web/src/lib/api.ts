@@ -31,6 +31,20 @@ export const FILE_TYPES = [
   'other',
 ] as const;
 export type FileType = (typeof FILE_TYPES)[number];
+/** Ce qu'une recherche peut demander (D-130) : un type de fichier, ou les dossiers. */
+export const SEARCH_TYPES = [...FILE_TYPES, 'folder'] as const;
+export interface DriveSearchOptions {
+  type?: (typeof SEARCH_TYPES)[number];
+  /** Modifié depuis cet instant, compris. */
+  since?: string;
+  /** Modifié avant cet instant. */
+  before?: string;
+  /** `me`, `others`, ou une personne. */
+  owner?: string;
+  /** Sous ce dossier. */
+  within?: string;
+  cursor?: string;
+}
 const personSchema = z.object({ id: z.string(), name: z.string() });
 export const driveNodeSchema = z.object({
   nodeId: z.uuid(),
@@ -738,10 +752,8 @@ export interface ApiClient {
     cursor?: string,
     options?: DriveListOptions,
   ) => Promise<DrivePage>;
-  searchDrive: (
-    q: string,
-    options?: { type?: FileType | undefined; cursor?: string | undefined },
-  ) => Promise<DrivePathPage>;
+  /** `q` peut être vide si un filtre au moins est donné. */
+  searchDrive: (q: string, options?: DriveSearchOptions) => Promise<DrivePathPage>;
   listDriveRecent: () => Promise<DrivePathPage>;
   listDriveFavorites: (cursor?: string) => Promise<DrivePathPage>;
   setDriveFavorite: (nodeId: string, favorite: boolean) => Promise<void>;
@@ -757,7 +769,7 @@ export interface ApiClient {
   ) => Promise<void>;
   unshareDriveNode: (nodeId: string, subject: ShareSubject) => Promise<void>;
   /** Membres et groupes de son espace dont le nom ou l'adresse contient ce texte, sans soi-même. */
-  searchMembers: (q: string) => Promise<Member[]>;
+  searchMembers: (q: string, type?: Member['type']) => Promise<Member[]>;
   createDriveFolder: (parentId: string, name: string) => Promise<DriveNode>;
   ensureDriveFolders: (
     parentId: string,
@@ -1110,7 +1122,7 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     listDriveChildren: (folderId, cursor, options) =>
       get(`/drive/nodes/${id(folderId)}/children${query({ ...options, cursor })}`, drivePageSchema),
     searchDrive: (q, options) =>
-      get(`/drive/search${query({ q, ...options })}`, drivePathPageSchema),
+      get(`/drive/search${query({ ...(q === '' ? {} : { q }), ...options })}`, drivePathPageSchema),
     listDriveRecent: () => get('/drive/recent', drivePathPageSchema),
     listDriveFavorites: (cursor) =>
       get(`/drive/favorites${query({ cursor })}`, drivePathPageSchema),
@@ -1144,8 +1156,9 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         },
         z.undefined(),
       ),
-    searchMembers: async (q) =>
-      (await get(`/members${query({ q })}`, z.object({ items: z.array(memberSchema) }))).items,
+    searchMembers: async (q, type) =>
+      (await get(`/members${query({ q, type })}`, z.object({ items: z.array(memberSchema) })))
+        .items,
     createDriveFolder: (parentId, name) =>
       call({ method: 'POST', path: '/drive/folders', body: { parentId, name } }, driveNodeSchema),
     ensureDriveFolders: async (parentId, paths) =>

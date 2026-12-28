@@ -2,7 +2,7 @@
 // une transaction withTenant (RLS).
 import type { TenantDb, TenantId } from '@newgate/platform';
 import { type SQL, sql } from 'drizzle-orm';
-import { extensionsOf, type FileType } from '../domain/file-type.ts';
+import { extensionsOf, type SearchType } from '../domain/file-type.ts';
 import { MAX_DEPTH } from '../domain/tree.ts';
 import { COLUMNS, many, type NodeRow } from './repository.ts';
 
@@ -61,7 +61,7 @@ function sorted(
   sort: Sort,
   at: Position | null,
   limit: number,
-  type: FileType | undefined,
+  type: SearchType | undefined,
   from: SQL = sql`drive.nodes`,
 ): Promise<NodeRow[]> {
   const order = keys(sort, at);
@@ -91,7 +91,8 @@ const list = (values: readonly string[]): SQL =>
   );
 
 /** Même extension que `extensionOf` : après le dernier point, s'il n'est pas le premier caractère. */
-function ofType(type: FileType): SQL {
+function ofType(type: SearchType): SQL {
+  if (type === 'folder') return sql`kind = 'folder'`;
   const { extensions, excluded } = extensionsOf(type);
   return sql`kind = 'file' and coalesce(substring(name_key from '.[.]([^.]*)$'), '')
     ${excluded ? sql`not in` : sql`in`} (${list(extensions)})`;
@@ -128,7 +129,7 @@ async function visibleIn(tx: TenantDb, rootId: string): Promise<SQL> {
 export interface PageOf {
   after: Position | null;
   limit: number;
-  type?: FileType | undefined;
+  type?: SearchType | undefined;
 }
 
 /** Enfants vivants d'un dossier. */
@@ -142,24 +143,96 @@ export const children = (
 
 const BY_NAME: Sort = { key: 'name', desc: false };
 
-/** Éléments dont le nom contient chaque mot (`searchWords`). `strpos` : aucun caractère n'est un joker. */
+/** Ce qu'une recherche peut parcourir, déjà autorisé pour l'acteur. */
+export type SearchScope =
+  /** Ces dossiers, sans ce qui est à la corbeille. */
+  | { within: string }
+  /** Son arbre, s'il en a un et le demande, et ce que d'autres ont partagé avec lui. */
+  | { rootId: string | null; sharedIds: readonly string[] };
+
+export interface SearchFilter {
+  /** Le nom contient chacun d'eux (`searchWords`). `strpos` : aucun caractère n'est un joker. */
+  words: readonly string[];
+  /** Modifié à cet instant ou après, et avant celui-ci. */
+  since?: string | undefined;
+  before?: string | undefined;
+  owner?: { id: string; not: boolean } | undefined;
+}
+
+const array = (ids: readonly string[]): SQL => sql`${`{${ids.join(',')}}`}::uuid[]`;
+
+/**
+ * Les dossiers vivants parmi `ids` et tous ceux qu'ils contiennent. La corbeille arrête la descente, sans filtrer
+ * `trashed_at is null` dans la requête récursive : voir large-tree.int.test.ts.
+ */
+async function foldersUnder(tx: TenantDb, ids: readonly string[]): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    with recursive down(id, dead) as (
+      select node_id, trashed_at is not null from drive.nodes
+       where node_id = any(${array(ids)}) and kind <> 'file'
+      union
+      select n.node_id, n.trashed_at is not null
+        from down d join drive.nodes n on n.parent_id = d.id
+       where not d.dead and n.kind = 'folder'
+    )
+    select id from down where not dead`);
+  return rows.map((r) => r.id);
+}
+
+/** Parmi ces éléments, ceux qui ne sont pas à l'utilisateur. */
+async function ofOthers(tx: TenantDb, userId: string, ids: readonly string[]): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    select node_id as id from drive.nodes
+     where node_id = any(${array(ids)}) and owner_id <> ${userId}::uuid`);
+  return rows.map((r) => r.id);
+}
+
+/** Lu en deux fois, une par origine : ensemble, Postgres lirait tous les fichiers de l'espace. */
 export const search = async (
   tx: TenantDb,
-  rootId: string,
-  words: readonly string[],
+  userId: string,
+  scope: SearchScope,
+  { words, since, before, owner }: SearchFilter,
   page: PageOf,
-): Promise<NodeRow[]> =>
-  sorted(
-    tx,
-    sql`${await visibleIn(tx, rootId)} and ${sql.join(
-      words.map((w) => sql`strpos(search_key, ${w}) > 0`),
-      sql` and `,
-    )}`,
-    BY_NAME,
-    page.after,
-    page.limit,
-    page.type,
+): Promise<NodeRow[]> => {
+  const matches = [
+    sql`kind <> 'root'`,
+    ...words.map((w) => sql`strpos(search_key, ${w}) > 0`),
+    ...(since === undefined ? [] : [sql`updated_at >= ${since}::timestamptz`]),
+    ...(before === undefined ? [] : [sql`updated_at < ${before}::timestamptz`]),
+    ...(owner === undefined
+      ? []
+      : [sql`owner_id ${owner.not ? sql`<>` : sql`=`} ${owner.id}::uuid`]),
+  ];
+  const among = (where: SQL) =>
+    sorted(
+      tx,
+      sql.join([where, ...matches], sql` and `),
+      BY_NAME,
+      page.after,
+      page.limit,
+      page.type,
+    );
+  if ('within' in scope) {
+    return among(sql`parent_id = any(${array(await foldersUnder(tx, [scope.within]))})`);
+  }
+  const { rootId, sharedIds } = scope;
+  const own = rootId === null ? [] : await among(await visibleIn(tx, rootId));
+  // Sa propre racine lui est ouverte aussi : la parcourir une seconde fois prendrait 0,5 s pour 100 000 dossiers.
+  const tops = await liveTops(tx, await ofOthers(tx, userId, sharedIds));
+  if (tops.length === 0) return own;
+  const folders = await foldersUnder(tx, tops);
+  const others = await among(
+    sql`owner_id <> ${userId}::uuid
+      and (node_id = any(${array(tops)}) or parent_id = any(${array(folders)}))`,
   );
+  if (own.length === 0 || others.length === 0) return [...own, ...others];
+  // L'ordre des noms est celui de Postgres : lui seul sait mêler les deux listes.
+  const ids = [...own, ...others].map((r) => r.nodeId);
+  return sorted(tx, sql`node_id = any(${array(ids)})`, BY_NAME, null, page.limit, undefined);
+};
 
 /**
  * Lus à partir des favoris, chacun par sa clé (`offset 0` l'impose) : sans statistiques, Postgres parcourt sinon tous
@@ -183,18 +256,10 @@ export const favorites = async (
           where f.user_id = ${userId}::uuid) nodes`,
   );
 
-/**
- * Ceux de ces éléments qui ne sont pas à l'utilisateur, vivants comme tous leurs ancêtres, et dont aucun ancêtre n'est
- * lui-même dans la liste : ce qu'on lui a partagé, sans ce qu'un dossier partagé contient déjà.
- */
-export const shared = async (
-  tx: TenantDb,
-  userId: string,
-  nodeIds: readonly string[],
-  page: PageOf,
-): Promise<NodeRow[]> => {
+/** Ceux de ces éléments dont aucun ancêtre n'est à la corbeille, ni lui-même dans la liste. */
+async function liveTops(tx: TenantDb, nodeIds: readonly string[]): Promise<string[]> {
   if (nodeIds.length === 0) return [];
-  const ids = sql`${`{${nodeIds.join(',')}}`}::uuid[]`;
+  const ids = array(nodeIds);
   const { rows } = await tx.execute<{ id: string }>(sql`
     with recursive up(id, above, lvl) as (
       select node_id, parent_id, 1 from drive.nodes where node_id = any(${ids})
@@ -206,10 +271,21 @@ export const shared = async (
     select distinct up.id from up join drive.nodes n on n.node_id = up.above
      where n.trashed_at is not null or up.above = any(${ids})`);
   const hidden = new Set(rows.map((r) => r.id));
-  const tops = nodeIds.filter((id) => !hidden.has(id));
+  return nodeIds.filter((id) => !hidden.has(id));
+}
+
+/** Parmi ces éléments, ce que d'autres ont partagé avec l'utilisateur, sans ce qu'un dossier partagé contient déjà. */
+export const shared = async (
+  tx: TenantDb,
+  userId: string,
+  nodeIds: readonly string[],
+  page: PageOf,
+): Promise<NodeRow[]> => {
+  const tops = await liveTops(tx, nodeIds);
+  if (tops.length === 0) return [];
   return sorted(
     tx,
-    sql`node_id = any(${`{${tops.join(',')}}`}::uuid[]) and owner_id <> ${userId}::uuid
+    sql`node_id = any(${array(tops)}) and owner_id <> ${userId}::uuid
       and kind <> 'root'`,
     BY_NAME,
     page.after,
