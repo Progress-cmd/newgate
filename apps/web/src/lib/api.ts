@@ -930,7 +930,14 @@ export interface ApiClient {
   listMessages: (options: {
     mailboxId?: string;
     q?: string;
-    filter?: MessageFilter;
+    /** Ils se cumulent, comme tout le reste. */
+    filters?: readonly MessageFilter[];
+    /** Expéditeur, ou destinataire (À, Cc et Cci) : un mot entier, une adresse ou un domaine. */
+    from?: string;
+    to?: string;
+    /** Reçu depuis cet instant, compris, et avant celui-ci. */
+    since?: string;
+    before?: string;
     /** Une ligne par échange : un dossier entier, sans recherche ni filtre. */
     grouped?: true;
     cursor?: string;
@@ -1432,11 +1439,14 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       ),
     deleteMailbox: (mailboxId) =>
       call({ method: 'DELETE', path: `/email/mailboxes/${id(mailboxId)}` }, z.undefined()),
-    listMessages: ({ mailboxId, q, filter, grouped, cursor }) => {
+    listMessages: ({ mailboxId, filters = [], grouped, cursor, ...wanted }) => {
       const params = new URLSearchParams();
       if (mailboxId !== undefined) params.set('mailbox', mailboxId);
-      if (q !== undefined) params.set('q', q);
-      if (filter !== undefined) params.set('filter', filter);
+      for (const key of ['q', 'from', 'to', 'since', 'before'] as const) {
+        const value = wanted[key];
+        if (value !== undefined) params.set(key, value);
+      }
+      for (const filter of filters) params.append('filter', filter);
       if (grouped === true) params.set('grouped', 'true');
       if (cursor !== undefined) params.set('cursor', cursor);
       return get(`/email/messages?${params.toString()}`, messagePageSchema);

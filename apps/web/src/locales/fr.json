@@ -1402,7 +1402,8 @@
       "none": "Aucun message ne correspond à cette recherche.",
       "count_one": "{{count}} résultat",
       "count_other": "{{count}} résultats",
-      "countMore": "Plus de {{count}} résultats"
+      "countMore": "Plus de {{count}} résultats",
+      "nonePeople": "Aucun message ne correspond. Un nom se cherche en entier, avec ses accents."
     },
     "filter": {
       "label": "Filtrer les messages",
@@ -1410,7 +1411,18 @@
       "unread": "Non lus",
       "flagged": "Suivis",
       "attachment": "Avec pièce jointe",
-      "none": "Aucun message de ce dossier ne correspond à ce filtre."
+      "none": "Aucun message de ce dossier ne correspond à ces filtres."
+    },
+    "filters": {
+      "sender": "De",
+      "recipient": "À",
+      "peopleHelp": "Un nom ou un mot entier, avec ses accents, une adresse ou un domaine. Vos contacts sont proposés pendant la frappe.",
+      "received": "Reçu",
+      "everywhere": "Partout, sauf corbeille et indésirables",
+      "only": "Seulement les messages",
+      "senderIs": "De : {{name}}",
+      "recipientIs": "À : {{name}}",
+      "oneFolder": "Dans un dossier"
     },
     "folder": {
       "new": "Nouveau dossier",

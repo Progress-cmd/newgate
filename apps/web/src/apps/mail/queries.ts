@@ -16,7 +16,7 @@ import type {
   MailSpace,
   MailAbsence,
   MailSignature,
-  MessageFilter,
+  ApiClient,
   MessagePage,
   MessageSummary,
 } from '../../lib/api.ts';
@@ -30,13 +30,7 @@ import { useStable } from '../../lib/use-stable.ts';
 const REFRESH_MS = 60_000;
 
 /** Ce que la liste montre. */
-export interface Listing {
-  mailboxId?: string;
-  q?: string;
-  filter?: MessageFilter;
-  /** Une ligne par échange. */
-  grouped?: true;
-}
+export type Listing = Omit<Parameters<ApiClient['listMessages']>[0], 'cursor'>;
 
 const mailKeys = {
   boxes: ['mail', 'boxes'] as const,

@@ -1402,7 +1402,8 @@
       "none": "No message matches this search.",
       "count_one": "{{count}} result",
       "count_other": "{{count}} results",
-      "countMore": "More than {{count}} results"
+      "countMore": "More than {{count}} results",
+      "nonePeople": "No message matches. A name is searched whole, with its accents."
     },
     "filter": {
       "label": "Filter messages",
@@ -1410,7 +1411,18 @@
       "unread": "Unread",
       "flagged": "Followed",
       "attachment": "With attachment",
-      "none": "No message in this folder matches this filter."
+      "none": "No message in this folder matches these filters."
+    },
+    "filters": {
+      "sender": "From",
+      "recipient": "To",
+      "peopleHelp": "A whole name or word, with its accents, an address or a domain. Your contacts are suggested as you type.",
+      "received": "Received",
+      "everywhere": "Everywhere except trash and junk",
+      "only": "Only messages",
+      "senderIs": "From: {{name}}",
+      "recipientIs": "To: {{name}}",
+      "oneFolder": "In one folder"
     },
     "folder": {
       "new": "New folder",

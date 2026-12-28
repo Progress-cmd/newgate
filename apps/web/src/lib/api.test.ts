@@ -210,6 +210,19 @@ describe('drive browsing calls', () => {
     );
   });
 
+  it('searches the mail by several filters at once', async () => {
+    expect(
+      await sent((api) =>
+        api.listMessages({
+          filters: ['unread', 'attachment'],
+          ...{ from: 'Chloé', to: 'asso.test', since: '2026-12-01T00:00:00.000Z' },
+        }),
+      ),
+    ).toBe(
+      'GET /api/v1/email/messages?from=Chlo%C3%A9&to=asso.test&since=2026-12-01T00%3A00%3A00.000Z&filter=unread&filter=attachment',
+    );
+  });
+
   it('shares, lists who has access, and takes it back', async () => {
     const empty = () => new Response(null, { status: 204 });
     const someone = { type: 'group', id: '0193a000-0000-7000-8000-000000000003' } as const;
