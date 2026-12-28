@@ -19,7 +19,10 @@
 
 ## Étape 2 : Mail
 
-Expéditeur, destinataire, période, dossier, pièce jointe, non lus, suivis ; ils se combinent, alors qu'un seul est possible aujourd'hui.
+- **De** et **À** (copies comprises) : un nom ou un mot entier avec ses accents, une adresse ou un domaine. Les contacts sont proposés pendant la frappe ; en choisir un cherche son adresse exacte.
+- **Reçu** : les mêmes périodes que dans Fichiers.
+- **Dossier** : un seul, Corbeille et Indésirables possibles ; sinon partout sauf ces deux-là.
+- **Seulement** : non lus, suivis, avec pièce jointe. Ils se cumulent, dans un dossier aussi.
 
 ## Pas prévu
 
@@ -40,7 +43,7 @@ La seconde ligne parcourt les sous-dossiers un à un. La coupure à 5 secondes (
 
 | PR | Contenu |
 |---|---|
-| 1 | Fichiers : serveur et écran. **Écrite le 2026-12-28** |
-| 2 | Mail |
+| 1 | Fichiers : serveur et écran. **Fusionnée (#105)** |
+| 2 | Mail : serveur et écran. **Écrite le 2026-12-28** |
 
 Chacune finit par une relecture indépendante, avec des essais sur ordinateur et téléphone.

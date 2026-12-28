@@ -15,7 +15,7 @@ import { axeViolations } from '../../test-support.tsx';
 import { CHLOE, type fakeDrive, live, openDrive } from './fake-drive.ts';
 
 const t = fr.drive;
-const f = t.filters;
+const f = { ...fr.common.filters, ...t.filters };
 
 beforeAll(async () => {
   await import('./pages.tsx');

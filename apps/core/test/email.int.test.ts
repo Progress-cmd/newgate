@@ -226,7 +226,17 @@ describe('email routes', () => {
     await g.call(alice, 'DELETE', `/email/messages/${lost}`);
     expect((await g.call(alice, 'DELETE', url)).status).toBe(204);
     // Ni dossier ni texte cherché : la liste de quoi ?
-    for (const query of ['', '?filter=unread', '?q=%20', `?q=${'x'.repeat(201)}`, '?q=a%00b']) {
+    for (const query of [
+      '',
+      '?filter=lu',
+      '?from=%20',
+      '?to=a%0Ab',
+      '?since=hier',
+      '?since=0000-01-01T00:00:00Z',
+      '?q=%20',
+      `?q=${'x'.repeat(201)}`,
+      '?q=a%00b',
+    ]) {
       expect((await g.call(alice, 'GET', `/email/messages${query}`)).status, query).toBe(400);
     }
     expect(
@@ -276,6 +286,8 @@ describe('email routes', () => {
     // Une recherche et un filtre rendent des messages.
     for (const query of [
       `?mailbox=${inbox}&grouped=true&filter=unread`,
+      `?mailbox=${inbox}&grouped=true&from=x`,
+      `?mailbox=${inbox}&grouped=true&since=2026-01-01T00:00:00Z`,
       `?mailbox=${inbox}&grouped=true&q=x`,
       '?grouped=true&q=x',
       `?mailbox=${inbox}&grouped=oui`,
@@ -341,14 +353,58 @@ describe('email routes', () => {
     expect(g.logLines.join('')).not.toContain(title);
   });
 
+  it('filters without a word, by several filters at once (D-130)', async () => {
+    const get = async (query: string) => g.call(alice, 'GET', `/email/messages?${query}`);
+    for (const query of [
+      'filter=unread',
+      'filter=unread&filter=flagged&filter=attachment',
+      'from=personne-de-ce-nom&to=x&since=2026-01-01T00:00:00%2B01:00&before=2026-02-01T00:00:00Z',
+    ]) {
+      expect((await get(query)).status, query).toBe(200);
+    }
+    expect((await get('from=personne-de-ce-nom')).json.items).toEqual([]);
+    expect(g.logLines.join('')).not.toContain('personne-de-ce-nom');
+  });
+
   it('limits the searches of a user, not the reading of a folder', async () => {
     const inbox = await mailboxId(carol, 'inbox');
     const statuses = new Set<number>();
     for (let i = 0; i <= EMAIL_SEARCHES_PER_MINUTE; i++) {
-      statuses.add((await g.call(carol, 'GET', '/email/messages?q=x')).status);
+      statuses.add(
+        (await g.call(carol, 'GET', `/email/messages?${i % 2 === 0 ? 'q' : 'from'}=x`)).status,
+      );
     }
     expect([...statuses]).toEqual([200, 429]);
-    expect((await g.call(carol, 'GET', `/email/messages?mailbox=${inbox}`)).status).toBe(200);
+    const status = async (query: string) =>
+      (await g.call(carol, 'GET', `/email/messages?${query}`)).status;
+    // Un mot ou une personne se cherchent sur tout le texte, même dans un seul dossier.
+    for (const query of ['q=x', 'from=x', 'to=x']) {
+      expect(await status(`mailbox=${inbox}&${query}`), query).toBe(429);
+    }
+    expect(await status('filter=unread')).toBe(429);
+    expect(await status(`mailbox=${inbox}`)).toBe(200);
+    expect(await status(`mailbox=${inbox}&filter=unread`)).toBe(200);
+  });
+
+  it('reads a date with its offset (D-130)', async () => {
+    const { json } = await g.call(alice, 'POST', '/email/drafts', { json: { subject: 'heure' } });
+    const drafts = await mailboxId(alice, 'drafts');
+    // L'heure écrite à 12 h de l'UTC : lue sans son décalage, elle tomberait de l'autre côté.
+    const written = (minutes: number, offset: '-12:00' | '+12:00') => {
+      const shift = offset === '-12:00' ? -720 : 720;
+      const wall = new Date(Date.now() + (minutes + shift) * 60_000).toISOString().slice(0, 19);
+      return encodeURIComponent(wall + offset);
+    };
+    const found = async (query: string) => {
+      const { json: page } = await g.call(
+        alice,
+        'GET',
+        `/email/messages?mailbox=${drafts}&${query}`,
+      );
+      return (page.items as { id: string }[]).some(({ id }) => id === json.id);
+    };
+    expect(await found(`since=${written(-60, '+12:00')}`)).toBe(true);
+    expect(await found(`since=${written(60, '-12:00')}`)).toBe(false);
   });
 
   it('destroys a message only when asked to, and tells one already sent', async () => {

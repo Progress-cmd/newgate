@@ -55,18 +55,25 @@ export function RecipientField({
   className,
   onKeyDown,
   onBlur,
+  single = false,
+  announce: say,
   ...props
 }: Omit<ComponentProps<'input'>, 'value' | 'onChange'> & {
   value: string;
   onValue: (value: string) => void;
+  /** Une seule personne : la choisir met son adresse seule dans le champ. */
+  single?: boolean;
+  /** Dans une fenêtre : ce qui y est dit, la page derrière ne l'étant pas. */
+  announce?: (message: string) => void;
 }) {
   const { t } = useTranslation();
-  const announce = useAnnounce();
+  const announcePage = useAnnounce();
+  const announce = say ?? announcePage;
   const listId = useId();
   const [focused, setFocused] = useState(false);
   /** Texte pour lequel la liste a été refermée. */
   const [dismissed, setDismissed] = useState<string | null>(null);
-  const { before, typed } = pending(value);
+  const { before, typed } = single ? { before: '', typed: value.trim() } : pending(value);
   const found = useSuggestions(focused && props.readOnly !== true ? typed : '');
   const shown = dismissed === typed ? [] : found;
   const [active, setActive] = useState(-1);
@@ -84,6 +91,10 @@ export function RecipientField({
   }, [key]);
 
   const choose = (address: MailAddress) => {
+    if (single) {
+      onValue(address.email);
+      return;
+    }
     const start = before === '' ? '' : `${before.trimEnd()} `;
     onValue(`${start}${formatAddresses([address])}, `);
   };

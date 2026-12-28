@@ -175,6 +175,31 @@
     "dialog": {
       "name": "Nom",
       "cancel": "Annuler"
+    },
+    "filters": {
+      "button": "Filtres",
+      "buttonCount_one": "Filtres, {{count}} choisi",
+      "buttonCount_other": "Filtres, {{count}} choisis",
+      "title": "Filtrer la recherche",
+      "anyTime": "À tout moment",
+      "week": "Ces 7 derniers jours",
+      "month": "Ces 30 derniers jours",
+      "year": "Cette année",
+      "dates": "Entre deux dates",
+      "from": "Du",
+      "to": "Au",
+      "within": "Dossier",
+      "apply": "Voir les résultats",
+      "active": "Filtres choisis",
+      "clear": "Tout effacer",
+      "remove": "Retirer le filtre : {{name}}",
+      "noDate": "Choisissez au moins une date.",
+      "badDates": "La fin est avant le début.",
+      "wrongDate": "Cette date est incomplète ou impossible.",
+      "between": "Du {{from}} au {{to}}",
+      "since": "Depuis le {{from}}",
+      "until": "Jusqu'au {{to}}",
+      "inFolder": "Dans « {{name}} »"
     }
   },
   "drive": {
@@ -581,22 +606,10 @@
       "folder": "Dossiers"
     },
     "filters": {
-      "button": "Filtres",
-      "buttonCount_one": "Filtres, {{count}} choisi",
-      "buttonCount_other": "Filtres, {{count}} choisis",
-      "title": "Filtrer la recherche",
       "type": "Type",
       "when": "Modifié",
       "owner": "Propriétaire",
-      "within": "Dossier",
       "any": "Tous",
-      "anyTime": "À tout moment",
-      "week": "Ces 7 derniers jours",
-      "month": "Ces 30 derniers jours",
-      "year": "Cette année",
-      "dates": "Entre deux dates",
-      "from": "Du",
-      "to": "Au",
       "anyOwner": "Tout le monde",
       "me": "Moi",
       "others": "Partagé avec moi",
@@ -606,20 +619,9 @@
       "chooseFolder": "Choisir un dossier",
       "anyFolder": "Chercher partout",
       "here": "Chercher dans « {{name}} »",
-      "apply": "Voir les résultats",
-      "active": "Filtres choisis",
-      "clear": "Tout effacer",
-      "remove": "Retirer le filtre : {{name}}",
-      "noDate": "Choisissez au moins une date.",
-      "badDates": "La fin est avant le début.",
       "noPerson": "Choisissez une personne dans la liste.",
-      "between": "Du {{from}} au {{to}}",
-      "since": "Depuis le {{from}}",
-      "until": "Jusqu'au {{to}}",
       "ownerIs": "Propriétaire : {{name}}",
-      "mine": "À moi",
-      "inFolder": "Dans « {{name}} »",
-      "wrongDate": "Cette date est incomplète ou impossible."
+      "mine": "À moi"
     },
     "view": {
       "label": "Affichage",
@@ -1400,7 +1402,8 @@
       "none": "Aucun message ne correspond à cette recherche.",
       "count_one": "{{count}} résultat",
       "count_other": "{{count}} résultats",
-      "countMore": "Plus de {{count}} résultats"
+      "countMore": "Plus de {{count}} résultats",
+      "nonePeople": "Aucun message ne correspond. Un nom se cherche en entier, avec ses accents."
     },
     "filter": {
       "label": "Filtrer les messages",
@@ -1408,7 +1411,18 @@
       "unread": "Non lus",
       "flagged": "Suivis",
       "attachment": "Avec pièce jointe",
-      "none": "Aucun message de ce dossier ne correspond à ce filtre."
+      "none": "Aucun message de ce dossier ne correspond à ces filtres."
+    },
+    "filters": {
+      "sender": "De",
+      "recipient": "À",
+      "peopleHelp": "Un nom ou un mot entier, avec ses accents, une adresse ou un domaine. Vos contacts sont proposés pendant la frappe.",
+      "received": "Reçu",
+      "everywhere": "Partout, sauf corbeille et indésirables",
+      "only": "Seulement les messages",
+      "senderIs": "De : {{name}}",
+      "recipientIs": "À : {{name}}",
+      "oneFolder": "Dans un dossier"
     },
     "folder": {
       "new": "Nouveau dossier",

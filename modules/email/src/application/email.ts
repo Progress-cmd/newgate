@@ -150,8 +150,15 @@ export interface EmailApi extends InvitationsApi {
     q: {
       mailboxId?: string;
       cursor?: string;
-      q?: string;
-      filter?: MessageFilter;
+      /** Ces critères se cumulent (D-130) ; `q` cherche dans tout le message. */
+      q?: string | undefined;
+      filters?: readonly MessageFilter[] | undefined;
+      /** Mots entiers d'un nom, adresse ou domaine ; `to` : destinataire, copie ou copie cachée. */
+      from?: string | undefined;
+      to?: string | undefined;
+      /** Reçu à cet instant ou après, et avant celui-ci (ISO, UTC). */
+      since?: string | undefined;
+      before?: string | undefined;
       /** Une ligne par échange (D-108) : un dossier entier, sauf Corbeille, Indésirables et Brouillons. */
       grouped?: boolean;
     },
@@ -255,20 +262,21 @@ const LIGHT_PROPERTIES = ['id', 'mailboxIds', 'attachments'];
 /** Dossiers toujours listés message par message : on y agit sur chacun, et l'échange les écarte. */
 const UNGROUPED: readonly string[] = ['trash', 'junk', 'drafts'];
 
+type Criteria = Omit<Parameters<EmailApi['listMessages']>[1], 'mailboxId' | 'cursor' | 'grouped'>;
+
 /** Ce que l'on liste ; un curseur ne vaut que pour la liste qui l'a rendu. */
-const listKey = (wanted: {
-  mailboxId?: string;
-  q?: string;
-  filter?: MessageFilter;
-  grouped: boolean;
-}) =>
+const listKey = (mailboxId: string | undefined, wanted: Criteria, grouped: boolean) =>
   createHash('sha256')
     .update(
       JSON.stringify([
-        wanted.mailboxId ?? null,
+        mailboxId ?? null,
         wanted.q ?? null,
-        wanted.filter ?? null,
-        ...(wanted.grouped ? ['grouped'] : []),
+        [...(wanted.filters ?? [])].sort(),
+        wanted.from ?? null,
+        wanted.to ?? null,
+        wanted.since ?? null,
+        wanted.before ?? null,
+        ...(grouped ? ['grouped'] : []),
       ]),
     )
     .digest('base64url')
@@ -304,6 +312,16 @@ const FILTERS: Readonly<Record<MessageFilter, Args>> = {
   flagged: { hasKeyword: '$flagged' },
   attachment: { hasAttachment: true },
 };
+
+/** Conditions JMAP d'une recherche, à remplir toutes. */
+const conditionsOf = ({ q, filters = [], from, to, since, before }: Criteria): Args[] => [
+  ...(q === undefined ? [] : [{ text: q }]),
+  ...[...new Set(filters)].map((filter) => FILTERS[filter]),
+  ...(from === undefined ? [] : [{ from }]),
+  ...(to === undefined ? [] : [{ operator: 'OR', conditions: [{ to }, { cc: to }, { bcc: to }] }]),
+  ...(since === undefined ? [] : [{ after: since }]),
+  ...(before === undefined ? [] : [{ before }]),
+];
 
 /** Dossier créé par l'utilisateur ; un dossier standard ne se renomme ni ne se supprime. */
 function ownMailbox(boxes: readonly JmapMailbox[], id: string): JmapMailbox {
@@ -1055,13 +1073,9 @@ export function createEmailModule(deps: {
         .catch(() => undefined);
     },
 
-    async listMessages(ctx, { mailboxId, cursor, q, filter, grouped = false }) {
-      const key = listKey({
-        grouped,
-        ...(mailboxId === undefined ? {} : { mailboxId }),
-        ...(q === undefined ? {} : { q }),
-        ...(filter === undefined ? {} : { filter }),
-      });
+    async listMessages(ctx, { mailboxId, cursor, grouped = false, ...criteria }) {
+      const wanted = conditionsOf(criteria);
+      const key = listKey(mailboxId, criteria, grouped);
       const from = cursor === undefined ? null : decodeCursor(cursor, key);
       if (mailboxId !== undefined && !messageId.safeParse(mailboxId).success) {
         throw new NotFoundError();
@@ -1069,11 +1083,7 @@ export function createEmailModule(deps: {
       const boxes = mailboxId === undefined || grouped ? await readMailboxes(ctx) : [];
       const role = boxes.find((box) => box.id === mailboxId)?.role ?? '';
       const collapsed =
-        grouped &&
-        mailboxId !== undefined &&
-        q === undefined &&
-        filter === undefined &&
-        !UNGROUPED.includes(role);
+        grouped && mailboxId !== undefined && wanted.length === 0 && !UNGROUPED.includes(role);
       const conditions: Args[] = [
         mailboxId === undefined
           ? {
@@ -1082,8 +1092,7 @@ export function createEmailModule(deps: {
                 .map((box) => box.id),
             }
           : { inMailbox: mailboxId },
-        ...(q === undefined ? [] : [{ text: q }]),
-        ...(filter === undefined ? [] : [FILTERS[filter]]),
+        ...wanted,
       ];
       const properties = collapsed ? [...SUMMARY_PROPERTIES, 'threadId'] : SUMMARY_PROPERTIES;
       const page = (start: Args, opts = { summaries: true }, more: readonly Args[] = []) => {

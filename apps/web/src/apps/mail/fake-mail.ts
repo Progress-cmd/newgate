@@ -258,8 +258,11 @@ export function fakeMail(count = 5) {
       }),
     ),
     listMessages: vi.fn(
-      ({ mailboxId, q, filter, grouped }: Parameters<ApiClient['listMessages']>[0]) =>
+      ({ mailboxId, q, grouped, ...wanted }: Parameters<ApiClient['listMessages']>[0]) =>
         later(() => {
+          const { filters = [], from, to, since = '', before = '9999' } = wanted;
+          const about = (people: MessageSummary['from'], text: string | undefined) =>
+            text === undefined || people.some((p) => `${p.name ?? ''} ${p.email}`.includes(text));
           const list = [...messages.values()]
             .filter((m) =>
               mailboxId === undefined
@@ -267,9 +270,11 @@ export function fakeMail(count = 5) {
                 : m.mailboxIds.includes(mailboxId),
             )
             .filter((m) => q === undefined || `${m.subject} ${m.text}`.includes(q))
-            .filter((m) => filter !== 'unread' || !m.seen)
-            .filter((m) => filter !== 'flagged' || m.flagged)
-            .filter((m) => filter !== 'attachment' || m.hasAttachment)
+            .filter((m) => about(m.from, from) && about(m.to, to))
+            .filter((m) => m.receivedAt >= since && m.receivedAt < before)
+            .filter((m) => !filters.includes('unread') || !m.seen)
+            .filter((m) => !filters.includes('flagged') || m.flagged)
+            .filter((m) => !filters.includes('attachment') || m.hasAttachment)
             .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
           const items: ListedMessage[] =
             grouped === true &&

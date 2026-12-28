@@ -35,10 +35,10 @@ import { useMedia } from '../../lib/use-media.ts';
 import { useSelection } from '../../lib/use-selection.ts';
 import { useStable } from '../../lib/use-stable.ts';
 import { ConfirmDialog } from '../../shell/confirm-dialog.tsx';
-import { HistorySearch } from '../../shell/history-search.tsx';
 import { usePageActions } from '../../shell/page-actions.tsx';
 import { type BarAction, SelectionBar } from '../../shell/selection-bar.tsx';
 import { MailLayout } from './mail-layout.tsx';
+import { ChosenMailFilters, MailSearch, type Search } from './mail-search.tsx';
 import { AbsenceBanner } from './absence.tsx';
 import { RedirectBanner } from './redirect-banner.tsx';
 import { SpaceBanner } from './space-banner.tsx';
@@ -46,7 +46,15 @@ import { ConversationPane } from './conversation-pane.tsx';
 import { MessagePane, type Opened, type PaneProps } from './message-pane.tsx';
 import { MessageRow } from './message-rows.tsx';
 import { MoveDialog } from './move-dialog.tsx';
-import { type MailView, placeOf, SEARCH, viewOf } from './place.ts';
+import {
+  chosenKeys,
+  listOptions,
+  type MailView,
+  placeOf,
+  SEARCH,
+  viewOf,
+  withoutFilter,
+} from './place.ts';
 import { filed, shownIn } from './filing.ts';
 import { type Group, groupOf, lineId, type Target } from './groups.ts';
 import { mailboxName, useMailboxes, useMessageList, useRefreshMail } from './queries.ts';
@@ -57,7 +65,6 @@ import { useMailKeys } from './use-mail-keys.ts';
 /** L'étoile d'un échange : l'un de ses messages est suivi. */
 const isFollowed = (group: Group) => group.some((m) => m.flagged);
 
-const MAX_SEARCH_LENGTH = 200;
 /** Assez large pour la liste et le message côte à côte. */
 const WIDE = '(width >= 64rem)';
 
@@ -91,29 +98,33 @@ export function MailPage({ user }: { user: AuthUser }) {
   const location: unknown = useLocation();
   const { pathname, state } = location as { pathname: string; state: unknown };
   const place = placeOf(pathname);
-  const { q, filter, back } = viewOf(state);
-  const view = useMemo<MailView>(() => ({ q, filter, back }), [q, filter, back]);
+  // Ouvrir un message change l'état de la page, pas ce que montre la liste : ses lignes ne se refont pas.
+  const kept = JSON.stringify(viewOf(state));
+  const view = useMemo(() => JSON.parse(kept) as MailView, [kept]);
+  const { q, filters, back } = view;
+  const filtered = chosenKeys(filters).length > 0;
 
   const boxes = useMailboxes();
   const all = useMemo(() => boxes.data ?? [], [boxes.data]);
-  const box = place.search
-    ? undefined
-    : all.find((b) =>
-        place.mailboxId === undefined ? b.role === 'inbox' : b.id === place.mailboxId,
-      );
-  const current = place.search ? undefined : (place.mailboxId ?? box?.id);
+  /** Dossier regardé : celui de la page, ou le seul où l'on cherche. */
+  const wanted = place.search ? filters.within : place.mailboxId;
+  const box =
+    place.search && wanted === undefined
+      ? undefined
+      : all.find((b) => (wanted === undefined ? b.role === 'inbox' : b.id === wanted));
+  const current = wanted ?? box?.id;
   const folder = place.search ? SEARCH : (current ?? '');
   const [grouping, setGrouping] = usePreference('mail.grouped');
   /** La recherche et les filtres rendent des messages ; core, ceux de la Corbeille un par un aussi. */
-  const grouped = grouping === 'on' && !place.search && filter === null;
+  const grouped = grouping === 'on' && !place.search && !filtered;
   const { list, items } = useMessageList(
     {
       ...(current === undefined ? {} : { mailboxId: current }),
-      ...(place.search ? { q } : {}),
-      ...(filter === null ? {} : { filter }),
+      ...(place.search && q !== '' ? { q } : {}),
+      ...listOptions(filters, new Date()),
       ...(grouped ? { grouped: true } : {}),
     },
-    place.search ? q !== '' : current !== undefined,
+    place.search ? q !== '' || filtered : current !== undefined,
   );
   const ids = useMemo(() => items.map((m) => m.id), [items]);
   const selection = useSelection(ids);
@@ -223,6 +234,8 @@ export function MailPage({ user }: { user: AuthUser }) {
     const closed = before.current;
     before.current = opened;
     if (opened !== undefined || closed === undefined || isWriting()) return;
+    // Un filtre retiré ferme aussi le message : le focus est déjà au filtre voisin.
+    if (document.activeElement?.matches('[data-filter], [data-filters]') === true) return;
     const row = listed.current?.querySelector<HTMLElement>(`[data-node="${lineBefore(closed)}"] a`);
     (row ?? document.querySelector<HTMLElement>('h1'))?.focus();
   }, [opened]);
@@ -507,16 +520,20 @@ export function MailPage({ user }: { user: AuthUser }) {
     await refresh();
   };
 
+  const noResult =
+    filters.from === undefined && filters.to === undefined
+      ? 'mail.search.none'
+      : 'mail.search.nonePeople';
   // Le nombre de résultats est dit une fois par recherche.
   const said = useRef('');
   const sayResults = useEffectEvent(() => {
-    const key = `${q}\n${filter ?? ''}`;
+    const key = JSON.stringify([q, filters]);
     if (!place.search || said.current === key) return;
     said.current = key;
     const count = items.length;
     announce(
       count === 0
-        ? t('mail.search.none')
+        ? t(noResult)
         : list.hasNextPage
           ? t('mail.search.countMore', { count })
           : t('mail.search.count', { count }),
@@ -525,14 +542,41 @@ export function MailPage({ user }: { user: AuthUser }) {
   const known = list.data !== undefined;
   useEffect(() => {
     if (known) sayResults();
-  }, [known, q, filter]);
+  }, [known, q, filters]);
 
-  const loading = list.isPending && !boxes.isError && !(place.search && q === '');
+  const loading = list.isPending && !boxes.isError && !(place.search && q === '' && !filtered);
   const someSelected = selected.size > 0 && selected.size < items.length;
   const selectAll = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (selectAll.current !== null) selectAll.current.indeterminate = someSelected;
   }, [someSelected]);
+
+  const search: Search = (changed) => {
+    // Une nouvelle recherche ne garde pas les filtres rapides du dossier d'où elle part.
+    const next = { ...(place.search ? { q, filters } : { q: '', filters: {} }), ...changed };
+    if (next.q !== '' || chosenKeys(next.filters).length > 0) {
+      void navigate({
+        to: '/mail/$mailboxId',
+        params: { mailboxId: SEARCH },
+        state: { mailView: { ...next, back: place.search ? back : folder } },
+        replace: place.search,
+      });
+    } else if (place.search) {
+      void navigate(
+        back === null || back === ''
+          ? { to: '/mail', replace: true }
+          : { to: '/mail/$mailboxId', params: { mailboxId: back }, replace: true },
+      );
+    } else if (filtered) {
+      // Filtres rapides du dossier, tous décochés dans la fenêtre.
+      void navigate({
+        to: '/mail/$mailboxId',
+        params: { mailboxId: folder },
+        state: { mailView: { ...view, filters: {} } },
+        replace: true,
+      });
+    }
+  };
 
   return (
     <MailLayout
@@ -547,30 +591,17 @@ export function MailPage({ user }: { user: AuthUser }) {
             ? t('mail.search.title')
             : name
       }
-      current={current}
+      current={place.search ? undefined : current}
       drag={drag}
       search={
-        <HistorySearch
+        <MailSearch
           key="search"
-          label={t('mail.search.label')}
-          maxLength={MAX_SEARCH_LENGTH}
           pathname={place.search ? SEARCH : (place.mailboxId ?? '')}
           q={place.search ? q : ''}
-          onSearch={(text) => {
-            void navigate({
-              to: '/mail/$mailboxId',
-              params: { mailboxId: SEARCH },
-              state: { mailView: { q: text, filter: null, back: place.search ? back : folder } },
-              replace: place.search,
-            });
-          }}
-          onClear={() => {
-            void navigate(
-              back === null || back === ''
-                ? { to: '/mail', replace: true }
-                : { to: '/mail/$mailboxId', params: { mailboxId: back }, replace: true },
-            );
-          }}
+          filters={filters}
+          searching={place.search}
+          boxes={all}
+          onSearch={search}
         />
       }
     >
@@ -597,7 +628,7 @@ export function MailPage({ user }: { user: AuthUser }) {
               {name}
             </PageHeading>
             <div className="flex flex-wrap gap-2">
-              {(role === 'trash' || role === 'junk') && items.length > 0 && (
+              {!place.search && (role === 'trash' || role === 'junk') && items.length > 0 && (
                 <Button
                   variant="secondary"
                   onClick={() => {
@@ -638,44 +669,57 @@ export function MailPage({ user }: { user: AuthUser }) {
               </button>
             </div>
           </div>
-          {place.search && <p className="text-sm text-muted">{t('mail.search.scope')}</p>}
-          {(role === 'trash' || role === 'junk') && (
+          {place.search && filters.within === undefined && (
+            <p className="text-sm text-muted">{t('mail.search.scope')}</p>
+          )}
+          {!place.search && (role === 'trash' || role === 'junk') && (
             <p className="text-sm text-muted">{t('mail.list.purged')}</p>
           )}
           <Notice key={`notice ${folder}`} />
           {page.alerts}
-          <div role="group" aria-label={t('mail.filter.label')} className="flex flex-wrap gap-2">
-            {([null, ...MESSAGE_FILTERS] as const).map((f) => (
-              <button
-                key={f ?? 'all'}
-                type="button"
-                aria-pressed={filter === f}
-                className="min-h-8 rounded-full border border-border px-3 text-sm hover:bg-surface aria-pressed:border-accent aria-pressed:bg-tint aria-pressed:font-semibold aria-pressed:text-accent pointer-coarse:min-h-11"
-                onClick={() => {
-                  if (filter === f) return;
-                  void navigate({
-                    to: '/mail/$mailboxId',
-                    params: { mailboxId: folder },
-                    state: { mailView: { ...view, filter: f } },
-                    replace: true,
-                  });
-                }}
-              >
-                {t(`mail.filter.${f ?? 'all'}`)}
-              </button>
-            ))}
-          </div>
+          {place.search ? (
+            filtered && <ChosenMailFilters filters={filters} boxes={all} onSearch={search} />
+          ) : (
+            <div role="group" aria-label={t('mail.filter.label')} className="flex flex-wrap gap-2">
+              {([null, ...MESSAGE_FILTERS] as const).map((f) => {
+                const on = f === null ? !filtered : filters[f] === true;
+                return (
+                  <button
+                    key={f ?? 'all'}
+                    type="button"
+                    aria-pressed={on}
+                    className="min-h-8 rounded-full border border-border px-3 text-sm hover:bg-surface aria-pressed:border-accent aria-pressed:bg-tint aria-pressed:font-semibold aria-pressed:text-accent pointer-coarse:min-h-11"
+                    onClick={() => {
+                      if (f === null && on) return;
+                      void navigate({
+                        to: '/mail/$mailboxId',
+                        params: { mailboxId: folder },
+                        state: {
+                          mailView: {
+                            ...view,
+                            filters:
+                              f === null
+                                ? {}
+                                : on
+                                  ? withoutFilter(filters, f)
+                                  : { ...filters, [f]: true },
+                          },
+                        },
+                        replace: true,
+                      });
+                    }}
+                  >
+                    {t(`mail.filter.${f ?? 'all'}`)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {list.isError && <Alert tone="error">{problemMessage(t, list.error)}</Alert>}
           {loading && <Loading queries={[boxes, list]} />}
           {known && items.length === 0 && (
             <p className="text-muted">
-              {t(
-                place.search
-                  ? 'mail.search.none'
-                  : filter === null
-                    ? 'mail.list.empty'
-                    : 'mail.filter.none',
-              )}
+              {t(place.search ? noResult : filtered ? 'mail.filter.none' : 'mail.list.empty')}
             </p>
           )}
           {items.length > 0 && (

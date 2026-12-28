@@ -111,7 +111,7 @@ describe('mail: one row per exchange', () => {
     await user.click(screen.getByRole('button', { name: t.filter.unread }));
     await waitFor(() => {
       expect(mail.api.listMessages).toHaveBeenLastCalledWith({
-        ...{ mailboxId: 'inbox', filter: 'unread' },
+        ...{ mailboxId: 'inbox', filters: ['unread'] },
       });
     });
     await user.type(screen.getByRole('searchbox', { name: t.search.label }), 'Terrasse');

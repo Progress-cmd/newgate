@@ -394,7 +394,7 @@ describe('recherche, filtres et suivi', () => {
       await append(reader, 'inbox', rawMessage([`Subject: n${String(i)}`]), {}, at);
     }
     const paged = createEmailModule({ mail: f.mail, ...CONTENT, pageSize: 3 });
-    const query = { mailboxId, filter: 'unread' } as const;
+    const query = { mailboxId, filters: ['unread'] } as const;
     const first = await paged.listMessages(reader, query);
     expect(first.items.map((m) => m.subject)).toEqual(['n7', 'n6', 'n5']);
     for (const { id } of first.items) await email.updateMessage(reader, id, { seen: true });
@@ -407,6 +407,15 @@ describe('recherche, filtres et suivi', () => {
     await expect(
       paged.listMessages(reader, { mailboxId, cursor: first.next ?? '' }),
     ).rejects.toMatchObject({ name: 'InvalidCursorError' });
+    for (const other of [
+      ...[{ q: 'x' }, { from: 'x' }, { to: 'x' }],
+      ...[{ since: '2020-01-01T00:00:00Z' }, { before: '2030-01-01T00:00:00Z' }],
+    ]) {
+      await expect(
+        paged.listMessages(reader, { ...query, ...other, cursor: first.next ?? '' }),
+        JSON.stringify(other),
+      ).rejects.toMatchObject({ name: 'InvalidCursorError' });
+    }
   });
 
   it('finds French words, whatever their ending', async () => {
@@ -452,6 +461,54 @@ describe('recherche, filtres et suivi', () => {
     });
   });
 
+  it('finds by sender, by recipient and by date, together (D-130)', async () => {
+    const reader = context('Chercheuse');
+    const add = (subject: string, headers: string[], at: string, role = 'inbox') =>
+      append(reader, role, rawMessage([`Subject: ${subject}`, ...headers]), {}, at);
+    const bobby = 'Bob Ferrand <bob.ferrand@un.test>';
+    await add(
+      'a',
+      ['From: Chloé Dupont <c.dupont@loin.test>', `To: ${bobby}`],
+      '2026-03-01T10:00:00Z',
+    );
+    await add(
+      'b',
+      ['From: Zed <zed@autre.test>', 'To: x@un.test', `Cc: ${bobby}`],
+      '2026-03-02T10:00:00Z',
+    );
+    await add(
+      'c',
+      ['From: Dupont <info@pres.test>', `Bcc: ${bobby}`],
+      '2026-03-03T10:00:00Z',
+      'archive',
+    );
+    await add(
+      'd',
+      ['From: Dupont <info@pres.test>', `To: ${bobby}`],
+      '2026-03-03T10:00:00Z',
+      'trash',
+    );
+    const mailboxId = await inboxOf(reader);
+    // Un nom, une adresse, un domaine ; un destinataire en copie, même cachée.
+    await eventually(async () => {
+      expect(await subjects(reader, { from: 'dupont' })).toEqual(['a', 'c']);
+      expect(await subjects(reader, { to: 'ferrand' })).toEqual(['a', 'b', 'c']);
+    });
+    expect(await subjects(reader, { from: 'chloé' })).toEqual(['a']);
+    // Stalwart garde les accents et les mots entiers : l'écran le dit, et propose les contacts.
+    expect(await subjects(reader, { from: 'chloe' })).toEqual([]);
+    expect(await subjects(reader, { from: 'dup' })).toEqual([]);
+    expect(await subjects(reader, { from: 'c.dupont@loin.test' })).toEqual(['a']);
+    expect(await subjects(reader, { from: 'pres.test' })).toEqual(['c']);
+    expect(await subjects(reader, { from: 'ferrand' })).toEqual([]);
+    expect(await subjects(reader, { from: 'dupont', to: 'ferrand', mailboxId })).toEqual(['a']);
+    // Le début est compris, la fin non.
+    const second = '2026-03-02T10:00:00Z';
+    expect(await subjects(reader, { since: second })).toEqual(['b', 'c']);
+    expect(await subjects(reader, { before: second })).toEqual(['a']);
+    expect(await subjects(reader, { to: 'ferrand', since: second, mailboxId })).toEqual(['b']);
+  });
+
   it('keeps only unread, followed or attached messages', async () => {
     const reader = context('Trieuse');
     const mailboxId = await inboxOf(reader);
@@ -471,11 +528,16 @@ describe('recherche, filtres et suivi', () => {
     );
     await email.updateMessage(reader, followed, { flagged: true });
     expect((await email.getMessage(reader, followed)).flagged).toBe(true);
-    expect(await subjects(reader, { mailboxId, filter: 'unread' })).toEqual(['non lu']);
-    expect(await subjects(reader, { mailboxId, filter: 'flagged' })).toEqual(['suivi']);
-    expect(await subjects(reader, { mailboxId, filter: 'attachment' })).toEqual(['pièce']);
+    expect(await subjects(reader, { mailboxId, filters: ['unread'] })).toEqual(['non lu']);
+    expect(await subjects(reader, { mailboxId, filters: ['flagged'] })).toEqual(['suivi']);
+    expect(await subjects(reader, { mailboxId, filters: ['attachment'] })).toEqual(['pièce']);
+    // Ensemble, chacun compte ; et sans dossier, partout.
+    expect(await subjects(reader, { mailboxId, filters: ['unread', 'flagged'] })).toEqual([]);
+    await email.updateMessage(reader, followed, { seen: false });
+    expect(await subjects(reader, { filters: ['flagged', 'unread'] })).toEqual(['suivi']);
+    expect(await subjects(reader, { filters: ['unread'] })).toEqual(['non lu', 'suivi']);
     await email.updateMessage(reader, followed, { flagged: false });
-    expect(await subjects(reader, { mailboxId, filter: 'flagged' })).toEqual([]);
+    expect(await subjects(reader, { mailboxId, filters: ['flagged'] })).toEqual([]);
   });
 });
 

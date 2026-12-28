@@ -27,6 +27,7 @@ import type { UploadItem } from '../../lib/upload.ts';
 import { useStable } from '../../lib/use-stable.ts';
 import { usePageActions } from '../../shell/page-actions.tsx';
 import { HistorySearch } from '../../shell/history-search.tsx';
+import { FilterButton } from '../../shell/search-filters.tsx';
 import { ShellLayout } from '../../shell/shell-layout.tsx';
 import { ArchiveJobsPanel } from './archive-jobs.tsx';
 import { DrivePageContext, type DrivePageTools } from './drive-context.ts';
@@ -458,8 +459,6 @@ function DriveSearch({
 }: ReturnType<typeof useSearchPlace> & { pathname: string; start: string | undefined }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const count = countFilters(filters);
-  const label = count === 0 ? t('drive.filters.button') : t('drive.filters.buttonCount', { count });
   return (
     <div className="flex items-center gap-2">
       <div className="min-w-0 flex-1">
@@ -476,25 +475,12 @@ function DriveSearch({
           }}
         />
       </div>
-      <button
-        type="button"
-        data-filters=""
-        aria-label={label}
-        title={label}
-        aria-haspopup="dialog"
-        className="relative inline-flex h-10 min-w-10 shrink-0 items-center justify-center gap-2 rounded-md border border-border bg-bg px-2 text-text hover:bg-surface pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-        onClick={() => {
+      <FilterButton
+        count={countFilters(filters)}
+        onOpen={() => {
           setOpen(true);
         }}
-      >
-        <Icon name="filter" size={18} />
-        <span className="max-lg:hidden">{t('drive.filters.button')}</span>
-        {count > 0 && (
-          <span className="inline-flex size-5 items-center justify-center rounded-full bg-accent text-sm font-semibold text-accent-text">
-            {count}
-          </span>
-        )}
-      </button>
+      />
       {open && (
         <FilterDialog
           filters={filters}
