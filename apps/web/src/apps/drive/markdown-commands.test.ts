@@ -4,11 +4,11 @@ import { formatMarkdown, type MarkdownFormat } from './markdown-commands.ts';
 
 /** Le texte et sa sélection, `⟦` et `⟧` pour ses bords, `|` pour un curseur seul. */
 function parse(marked: string): EditorState {
-  const cursor = marked.indexOf('|');
+  const cursor = marked.includes('⟦') ? -1 : marked.indexOf('|');
   const from = cursor >= 0 ? cursor : marked.indexOf('⟦');
   const to = cursor >= 0 ? cursor : marked.indexOf('⟧') - 1;
   return EditorState.create({
-    doc: marked.replace(/[|⟦⟧]/g, ''),
+    doc: marked.replace(cursor >= 0 ? '|' : /[⟦⟧]/g, ''),
     selection: EditorSelection.single(from, to),
   });
 }
@@ -61,6 +61,45 @@ describe('markdown commands (D-129)', () => {
     expect(apply('bold', '- **⟦un**\n- **deux⟧**')).toBe('- ⟦un\n- deux⟧');
   });
 
+  it.each<[MarkdownFormat, string, string]>([
+    // Deux passages marqués aux bords ne sont pas une seule paire.
+    ['bold', '⟦**un** et **deux**⟧', '**⟦un et deux⟧**'],
+    ['italic', '⟦*un* et *deux*⟧', '*⟦un et deux⟧*'],
+    ['italic', '⟦**un** et **deux**⟧', '*⟦**un** et **deux**⟧*'],
+    ['bold', '⟦**Nom** : Léa 😀⟧', '**⟦Nom : Léa 😀⟧**'],
+    // À cheval sur un passage déjà marqué : il s'étend.
+    ['bold', '**un ⟦deux** trois⟧', '**un ⟦deux trois⟧**'],
+    // Dans un passage de plusieurs mots : tout le passage.
+    ['bold', '**un m|ot là**', 'un m|ot là'],
+    ['bold', '**un ⟦mot⟧ là**', 'un ⟦mot⟧ là'],
+  ])('reads which signs go together: %s on %s', (format, before, after) => {
+    expect(apply(format, before)).toBe(after);
+  });
+
+  it.each<[MarkdownFormat, string, string]>([
+    ['bold', '**du sel|**', '**du sel**|'],
+    ['bold', '**sel|** et', '**sel**| et'],
+    ['italic', '*du sel|*', '*du sel*|'],
+    // Une espace avant de finir : dedans, elle empêcherait le gras.
+    ['bold', '**du sel |**', '**du sel** |'],
+    ['bold', '**un** mot |**deux**', '**un** mot **|****deux**'],
+  ])('leaves the %s that was being typed: %s', (format, before, after) => {
+    expect(apply(format, before)).toBe(after);
+  });
+
+  it('keeps quotes and tables whole', () => {
+    expect(apply('bold', '⟦> un\n> deux⟧')).toBe('> **⟦un**\n> **deux⟧**');
+    expect(apply('heading', '> Été|')).toBe('> # Été|');
+    expect(apply('list', '> un|')).toBe('> - un|');
+    expect(apply('bold', '⟦| a | b |\n| - | - |⟧')).toBe('⟦| a | b |\n| - | - |⟧');
+    expect(apply('bold', '| ⟦a⟧ | b |')).toBe('| **⟦a⟧** | b |');
+  });
+
+  it('takes a selection of blanks for a place to type', () => {
+    expect(apply('bold', 'un⟦  ⟧')).toBe('un  **|**');
+    expect(apply('bold', '⟦\n\n⟧')).toBe('\n\n**|**');
+  });
+
   it('turns a line into a title, smaller at each press, then back into text', () => {
     expect(apply('heading', 'Été|')).toBe('# Été|');
     expect(apply('heading', '# Été|')).toBe('## Été|');
@@ -93,6 +132,19 @@ describe('markdown commands (D-129)', () => {
     expect(apply('link', 'voir ⟦le site⟧ ici')).toBe('voir [le site](⟦https://⟧) ici');
     expect(apply('link', 'voir ⟦https://example.org/a⟧')).toBe('voir [|](https://example.org/a)');
     expect(apply('link', 'voir |')).toBe('voir [|](https://)');
+  });
+
+  it.each([
+    ['voir [le site](⟦https://⟧) ici', 'voir ⟦le site⟧ ici'],
+    ['voir [le s|ite](https://example.org/a) ici', 'voir ⟦le site⟧ ici'],
+    ['voir [|](https://example.org/a)', 'voir ⟦https://example.org/a⟧'],
+    ['voir [|](https://)', 'voir |'],
+  ])('undoes the link it is in: %s', (before, after) => {
+    expect(apply('link', before)).toBe(after);
+  });
+
+  it('leaves an image alone', () => {
+    expect(apply('link', '![p|lan](a.png)')).toBe('![p[|](https://)lan](a.png)');
   });
 
   it('keeps the line endings and the signs of a text as they are', () => {

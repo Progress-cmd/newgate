@@ -1,3 +1,4 @@
+import { EditorView } from '@codemirror/view';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTextView, encodeText, type TextViewOptions } from './text-view.ts';
 
@@ -125,6 +126,25 @@ describe('encodeText', () => {
       view.format('bold');
       press(content, 'b');
       expect(view.read()).toBe('mot');
+    });
+
+    it('writes no tag that was not typed', async () => {
+      const { view, root, content } = show({ text: '# a\n', markdown: true });
+      await vi.waitFor(() => {
+        expect(root.querySelector('.cm-line span')).not.toBeNull();
+      });
+      const editor = EditorView.findFromDOM(content);
+      const at = view.read().length;
+      editor?.dispatch({ changes: { from: at, insert: '<div' }, selection: { anchor: at + 4 } });
+      const handled = editor?.state
+        .facet(EditorView.inputHandler)
+        .some((handler) =>
+          handler(editor, at + 4, at + 4, '>', () =>
+            editor.state.update(editor.state.replaceSelection('>')),
+          ),
+        );
+      expect(handled).toBe(false);
+      expect(view.read()).toBe('# a\n<div');
     });
 
     it('leaves those keys alone in any other text', () => {

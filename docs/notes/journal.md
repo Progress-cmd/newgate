@@ -12,6 +12,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 **Appris**
 - Chrome Android simulé dessine un cadre de l'origine de contenu 2,6 fois trop étroit : défaut de la simulation, déjà noté dans `playwright.config.ts`. Un parcours qui regarde dans ce cadre va dans les projets `*-viewer`.
 - Mettre en forme 100 Ko prend environ 0,4 s. Dans un autre processus, la frappe ne le sent pas (22 ms au pire) ; dans le même, elle s'arrêterait. D'où l'attente d'une pause pour les textes lourds.
+- La relecture indépendante a retiré les contrôles de sécurité du cadre : tous les tests restaient verts, car le message piégé partait avant que la page soit prête. Un test de refus commence par un cas accepté.
 
 **Reste**
 - Une seule mise en service pour les PR B et C.

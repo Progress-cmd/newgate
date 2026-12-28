@@ -16,8 +16,7 @@ export function extensionOf(name: string): string {
 }
 
 /** Reconnu au nom : rien d'autre ne distingue un Markdown d'un texte. */
-export const isMarkdown = (name: string) =>
-  ['md', 'markdown', 'mdown', 'mkd'].includes(extensionOf(name));
+export const isMarkdown = (name: string) => /\.(md|markdown|mdown|mkd)$/i.test(name);
 
 export const hasEditableFormat = (name: string) => EDITABLE_EXTENSIONS.includes(extensionOf(name));
 

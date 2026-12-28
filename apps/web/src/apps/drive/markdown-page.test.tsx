@@ -198,6 +198,18 @@ describe('page of a Markdown file (D-129)', () => {
     expect([write.tabIndex, preview.tabIndex]).toEqual([0, -1]);
   });
 
+  it('never leaves the keyboard nowhere, the text hidden behind its tab', async () => {
+    wide = false;
+    openPage({ text: { mixedLineEndings: true } });
+    await theFrame();
+    const preview = screen.getByRole('tab', { name: t.preview.show });
+    await userEvent.click(preview);
+    await userEvent.click(screen.getByRole('button', { name: fr.drive.office.understood }));
+    await waitFor(() => {
+      expect(document.activeElement).toBe(preview);
+    });
+  });
+
   it('says when the preview does not answer, the text still being written, and tries again', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     openPage();
@@ -208,6 +220,7 @@ describe('page of a Markdown file (D-129)', () => {
     expect(screen.queryByText(t.preview.lost)).toBeNull();
     const next = await listen();
     expect(next.frame).not.toBe(frame);
+    expect(document.activeElement).toBe(next.frame);
     say('live', next.target);
     expect(next.post).toHaveBeenCalledTimes(1);
   });

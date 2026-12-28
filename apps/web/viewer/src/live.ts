@@ -7,18 +7,19 @@ import type { TextKey } from './texts.ts';
 
 /** Moins que pour un fichier : l'appli et la page peuvent partager leur fil, et la frappe attendrait avec elle. */
 const MAX_MS = 1000;
-/** Un texte abandonné pour sa durée n'est retenté que raccourci d'un dixième, ou après ce délai. */
-const RETRY_MS = 30_000;
+/**
+ * Un texte abandonné pour sa durée n'est retenté que raccourci d'un dixième, ou une fois après ce délai sans frappe :
+ * l'ordinateur était peut-être occupé.
+ */
+export const RETRY_MS = 10_000;
 
 export function followText(win: Window, page: Page): void {
   const doc = win.document;
   const formatted = byId(doc, 'formatted');
   const note = byId(doc, 'raw-only');
   let format: ((source: string) => boolean) | undefined;
-  let latest = '';
-  /** Un texte est arrivé avant l'analyseur. */
-  let asked = false;
-  let abandoned = { length: Infinity, at: 0 };
+  let abandoned = Infinity;
+  let again: ReturnType<typeof setTimeout> | undefined;
   let said: TextKey | null = null;
 
   const say = (key: TextKey | null) => {
@@ -33,29 +34,31 @@ export function followText(win: Window, page: Page): void {
   };
   const attempt = (text: string): boolean => {
     if (text.length > MAX_FORMATTED_BYTES) return false;
+    if (text.length > abandoned * 0.9) return false;
     const start = performance.now();
-    if (text.length > abandoned.length * 0.9 && start < abandoned.at + RETRY_MS) return false;
     const done = format?.(text) === true;
-    const end = performance.now();
-    abandoned = { length: !done && end - start >= MAX_MS ? text.length : Infinity, at: end };
+    abandoned = !done && performance.now() - start >= MAX_MS ? text.length : Infinity;
     return done;
   };
-  const show = () => {
+  const show = (latest: string) => {
     const done = attempt(latest);
     page.ready('');
     say(latest.trim() === '' ? 'liveEmpty' : done ? null : 'liveTooHeavy');
-    page.send('shown');
   };
+  const receive = (text: string) => {
+    clearTimeout(again);
+    show(text);
+    page.send('shown');
+    if (abandoned === Infinity) return;
+    again = setTimeout(() => {
+      abandoned = Infinity;
+      show(text);
+    }, RETRY_MS);
+  };
+  page.signal.addEventListener('abort', () => {
+    clearTimeout(again);
+  });
 
-  listenForTexts(
-    win,
-    (text) => {
-      latest = text;
-      asked = true;
-      if (format !== undefined) show();
-    },
-    page.signal,
-  );
   win.addEventListener(
     'keydown',
     (event) => {
@@ -68,12 +71,13 @@ export function followText(win: Window, page: Page): void {
   );
   import('./markdown.tsx').then(
     ({ markdownWriter }) => {
+      if (page.signal.aborted) return;
       format = markdownWriter(formatted, page.text, MAX_MS);
-      if (asked && !page.signal.aborted) show();
+      listenForTexts(win, receive, page.signal);
+      page.send('live');
     },
     () => {
       page.fail('load');
     },
   );
-  page.send('live');
 }

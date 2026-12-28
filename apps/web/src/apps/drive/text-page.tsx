@@ -435,7 +435,11 @@ function TextEditor({
     </>
   );
   const focusText = () => {
-    queueMicrotask(view.focus);
+    queueMicrotask(() => {
+      // Caché derrière l'aperçu, le texte ne peut pas prendre le focus : son onglet le garde.
+      if (writing) view.focus();
+      else document.getElementById(`${ids}-tab-${tab}`)?.focus();
+    });
   };
 
   const obstacle = () => {

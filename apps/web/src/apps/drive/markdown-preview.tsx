@@ -32,7 +32,7 @@ export function MarkdownPreview({
   useEffect(() => {
     window.addEventListener('message', onMessage);
     // Destinataire « * » : le cadre est d'origine opaque, aucune autre ne le désigne. La CSP de l'appli (`frame-src`)
-    // le retient sur l'origine de contenu.
+    // ne le laisse aller que vers nos propres origines.
     feed.attach((text) => {
       frame.current?.contentWindow?.postMessage({ source: 'newgate-app', type: 'text', text }, '*');
     });
@@ -44,6 +44,11 @@ export function MarkdownPreview({
   useEffect(() => {
     feed.setActive(active);
   }, [feed, active]);
+
+  useEffect(() => {
+    // Le bouton qui l'a rouvert vient de disparaître.
+    if (attempt > 1) frame.current?.focus();
+  }, [attempt]);
 
   return (
     <div className="relative flex h-full flex-col">

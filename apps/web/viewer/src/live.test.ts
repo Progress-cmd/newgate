@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { APP_ORIGIN, byId, mountPage, press } from './test-support.ts';
+import { RETRY_MS } from './live.ts';
+import { openPage } from './page.ts';
+import { APP_ORIGIN, byId, mountPage, press, TICKET } from './test-support.ts';
 import { MAX_FORMATTED_BYTES, startTextViewer } from './text.ts';
 
 const LIVE = '#live=1&lang=fr';
@@ -17,10 +19,28 @@ describe('live preview of a text being written (D-129)', () => {
     vi.clearAllMocks();
   });
 
-  function open(opts: Parameters<typeof mountPage>[1] = {}) {
+  function start(opts: Parameters<typeof mountPage>[1] = {}) {
     const mounted = mountPage('text', { hash: LIVE, ...opts });
     stop = startTextViewer(window);
     return mounted;
+  }
+  async function open() {
+    const mounted = start();
+    await vi.waitFor(() => {
+      expect(mounted.sent()).toEqual([{ source: 'newgate-viewer', type: 'live' }]);
+    });
+    return mounted;
+  }
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 60));
+  /** Un texte admis d'abord : la page est prête, et le piège serait mis en forme s'il passait. */
+  async function refuses(send: () => void) {
+    const { sent } = await open();
+    say(text('vrai'));
+    await shown(sent, 1);
+    send();
+    await pause();
+    expect(formatted().textContent).toBe('vrai');
+    await shown(sent, 1);
   }
   function say(data: unknown, from: { origin?: string; source?: unknown } = {}) {
     const event = new MessageEvent('message', { data, origin: from.origin ?? APP_ORIGIN });
@@ -36,8 +56,7 @@ describe('live preview of a text being written (D-129)', () => {
   const formatted = () => byId('formatted');
 
   it('says it listens, to the app alone, then formats each text it is given', async () => {
-    const { sent, postMessage } = open();
-    expect(sent()).toEqual([{ source: 'newgate-viewer', type: 'live' }]);
+    const { sent, postMessage } = await open();
     say(text('# Un'));
     await shown(sent, 1);
     expect(formatted().querySelector('h1')?.textContent).toBe('Un');
@@ -52,7 +71,7 @@ describe('live preview of a text being written (D-129)', () => {
   });
 
   it('keeps what did not change in place, so that the reading does not jump', async () => {
-    const { sent } = open();
+    const { sent } = await open();
     say(text('# Titre\n\nun'));
     await shown(sent, 1);
     const title = formatted().querySelector('h1');
@@ -63,7 +82,7 @@ describe('live preview of a text being written (D-129)', () => {
   });
 
   it('keeps the rules of a file: no HTML, no image, no other link', async () => {
-    const { sent } = open();
+    const { sent } = await open();
     say(text('<b>x</b> ![a](https://example.org/a.png) [b](javascript:alert(1))'));
     await shown(sent, 1);
     expect(formatted().querySelector('b, img, a, script')).toBeNull();
@@ -75,11 +94,9 @@ describe('live preview of a text being written (D-129)', () => {
     ['another window of the app', { source: {} }],
     ['no window at all', { source: null }],
   ])('ignores a text sent by %s', async (_name, from) => {
-    const { sent } = open();
-    say(text('piège'), from);
-    say(text('vrai'));
-    await shown(sent, 1);
-    expect(formatted().textContent).toBe('vrai');
+    await refuses(() => {
+      say(text('piège'), from);
+    });
   });
 
   it.each([
@@ -90,30 +107,46 @@ describe('live preview of a text being written (D-129)', () => {
     ['another kind of message', { source: 'newgate-app', type: 'run', text: 'a' }],
     ['a message of another tool', { source: 'extension', type: 'text', text: 'a' }],
   ])('ignores %s', async (_name, data) => {
-    const { sent } = open();
-    say(data);
-    say(text('vrai'));
-    await shown(sent, 1);
-    expect(formatted().textContent).toBe('vrai');
+    await refuses(() => {
+      say(data);
+    });
   });
 
-  it('listens to nobody when it was opened to show a file', () => {
-    mountPage('text', { hash: '#lang=fr' });
-    stop = startTextViewer(window);
-    say(text('piège'));
-    expect(formatted().textContent).toBe('');
-  });
+  it.each(['#lang=fr', `#t=${TICKET}&lang=fr&live=1`])(
+    'listens to nobody when it was opened to show a file: %s',
+    async (hash) => {
+      request.mockImplementation(() => new Promise(() => undefined));
+      const { sent } = start({ hash });
+      say(text('piège'));
+      await pause();
+      say(text('piège'));
+      await pause();
+      expect(formatted().textContent).toBe('');
+      expect(sent().filter(({ type }) => type === 'live' || type === 'shown')).toEqual([]);
+    },
+  );
 
   it('listens to nobody without the address of the app', async () => {
-    const { sent } = open({ appOrigin: '__NEWGATE_APP_ORIGIN__' });
+    const { sent } = start({ appOrigin: '__NEWGATE_APP_ORIGIN__' });
+    await pause();
     say(text('piège'), { origin: '__NEWGATE_APP_ORIGIN__' });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await pause();
     expect(formatted().textContent).toBe('');
     expect(sent()).toEqual([]);
   });
 
+  it('is only for the page of texts: an image or a PDF without a ticket fails', () => {
+    for (const page of ['image', 'pdf'] as const) {
+      const { sent } = mountPage(page, { hash: LIVE });
+      const opened = openPage(window, { title: 'titleText' });
+      expect(opened?.live).toBe(false);
+      expect(sent()).toEqual([{ source: 'newgate-viewer', type: 'error', code: 'load' }]);
+      opened?.close();
+    }
+  });
+
   it('says why nothing shows, then formats again as soon as it can', async () => {
-    const { sent } = open();
+    const { sent } = await open();
     const note = byId('raw-only');
     say(text(' \n'));
     await shown(sent, 1);
@@ -137,7 +170,7 @@ describe('live preview of a text being written (D-129)', () => {
   });
 
   it('does not keep trying a text it gave up on for its time, until it is shorter', async () => {
-    const { sent } = open();
+    const { sent } = await open();
     say(text('court'));
     await shown(sent, 1);
     const clock = vi.spyOn(performance, 'now');
@@ -153,21 +186,37 @@ describe('live preview of a text being written (D-129)', () => {
     say(text(`# Long\n\n${'mot '.repeat(50)}`));
     await shown(sent, 4);
     expect(formatted().hidden).toBe(false);
-    // Et au bout d'un moment : l'ordinateur était peut-être occupé.
-    clock.mockImplementation(() => (now += 600));
-    say(text(`# Long\n\n${'mot '.repeat(100)}`));
-    await shown(sent, 5);
-    expect(formatted().hidden).toBe(true);
-    now += 60_000;
-    clock.mockImplementation(() => now);
-    say(text(`# Long\n\n${'mot '.repeat(100)}`));
-    await shown(sent, 6);
-    expect(formatted().hidden).toBe(false);
     clock.mockRestore();
   });
 
-  it('asks the app for nothing with the keys, nor the browser to save the page', () => {
-    const { sent } = open();
+  it('tries once more by itself, after a pause: the computer may have been busy', async () => {
+    const { sent } = await open();
+    say(text('court'));
+    await shown(sent, 1);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 600));
+    try {
+      const long = `# Long\n\n${'mot '.repeat(100)}`;
+      say(text(long));
+      expect(formatted().hidden).toBe(true);
+      clock.mockImplementation(() => now);
+      vi.advanceTimersByTime(RETRY_MS - 1);
+      // Encore une frappe : l'attente repart.
+      say(text(`${long}a`));
+      vi.advanceTimersByTime(RETRY_MS - 1);
+      expect(formatted().hidden).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(formatted().hidden).toBe(false);
+      expect(formatted().querySelector('h1')?.textContent).toBe('Long');
+    } finally {
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('asks the app for nothing with the keys, nor the browser to save the page', async () => {
+    const { sent } = await open();
     press('ArrowRight');
     press('Escape');
     expect(press('s', { ctrlKey: true })).toBe(false);
