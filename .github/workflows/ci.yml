@@ -49,8 +49,16 @@ jobs:
       fail-fast: false
       matrix:
         part: [chromium, firefox, webkit, iphone, phone-viewer]
+        # Chaque morceau n'installe que ses navigateurs : les paquets des trois pèsent 222 Mo, et leur miroir est parfois
+        # lent. Un test compare cette liste aux projets de `playwright.config.ts`.
+        include:
+          - { part: chromium, browsers: chromium }
+          - { part: firefox, browsers: chromium firefox }
+          - { part: webkit, browsers: webkit }
+          - { part: iphone, browsers: webkit }
+          - { part: phone-viewer, browsers: chromium }
     runs-on: ubuntu-24.04
-    # Une douzaine de minutes d'habitude ; les paquets des navigateurs (222 Mo) en ont pris plus de 25 un jour de miroir lent.
+    # Une douzaine de minutes d'habitude.
     timeout-minutes: 60
     permissions:
       contents: read
@@ -74,9 +82,11 @@ jobs:
       # `infected`, `clean` ou `unscannable`. Il lit `clamd` et le rôle `ngw_drive` de la pile de dev
       # (variables de tools/devstack/dev-env.ts). Prêt quand il journalise son démarrage.
       - run: pnpm dev:worker:up
-      # Figée une heure le 2026-12-25 : mieux vaut échouer et relancer.
+      # Figée une heure le 2026-12-25, une demi-heure le 2026-12-28 : mieux vaut échouer et relancer.
       - run: pnpm e2e:install
-        timeout-minutes: 30
+        timeout-minutes: 20
+        env:
+          E2E_BROWSERS: ${{ matrix.browsers }}
       - run: pnpm e2e
         env:
           E2E_PART: ${{ matrix.part }}

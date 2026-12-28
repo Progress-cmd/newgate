@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { E2E_PARTS, OFFICE_PARTS } from '../../apps/web/e2e/parts.ts';
 import { ROOT } from '../devstack/dev-env.ts';
@@ -207,7 +207,10 @@ describe('repository workflows', () => {
     needs?: string[];
     permissions?: Record<string, string>;
     'timeout-minutes'?: number;
-    strategy?: { 'fail-fast'?: boolean; matrix?: { part?: string[] } };
+    strategy?: {
+      'fail-fast'?: boolean;
+      matrix?: { part?: string[]; include?: Record<string, string>[] };
+    };
     steps: { run?: string; env?: Record<string, string>; 'timeout-minutes'?: number }[];
   }
   const jobs = () =>
@@ -255,6 +258,34 @@ describe('repository workflows', () => {
       expect(run?.env).toEqual({ [variable]: '${{ matrix.part }}' });
     },
   );
+
+  it('installs in each e2e part the browsers of its projects, and no other', async () => {
+    const part = jobs()['e2e-part'];
+    const install = part?.steps.find((step) => step.run === 'pnpm e2e:install');
+    expect(install?.env).toEqual({ E2E_BROWSERS: '${{ matrix.browsers }}' });
+    const told = Object.fromEntries(
+      (part?.strategy?.matrix?.include ?? []).map((line) => [line.part ?? '', line.browsers]),
+    );
+    const wanted: Record<string, string> = {};
+    vi.stubEnv('CI', 'true');
+    try {
+      for (const name of Object.keys(E2E_PARTS)) {
+        vi.stubEnv('E2E_PART', name);
+        vi.resetModules();
+        const loaded: unknown = await import('../../apps/web/playwright.config.ts');
+        const { default: config } = loaded as {
+          default: { projects?: { use?: { browserName?: string; defaultBrowserType?: string } }[] };
+        };
+        const browsers = (config.projects ?? []).map(
+          ({ use }) => use?.browserName ?? use?.defaultBrowserType,
+        );
+        wanted[name] = [...new Set(browsers)].sort().join(' ');
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(told).toEqual(wanted);
+  });
 
   it.each([
     ['success', 0],
