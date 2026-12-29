@@ -4,6 +4,20 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-29 — Session 51 : une seule date d'une série
+
+**Fait**
+- Agenda (D-134, deuxième des quatre PR) : changer, déplacer ou supprimer une seule date d'une série ; une date changée à part ne fige plus la série.
+- Partage de fichiers : un changement d'accès demandé pendant que le précédent finissait était perdu sans rien dire ; il passe maintenant juste après.
+
+**Appris**
+- Une réponse « modifié » de Stalwart ne prouve rien : un rappel propre à une date est accepté puis ignoré. Relire ce qui a été écrit, à chaque nouvelle forme d'écriture.
+- Les exceptions d'une série sont rangées sous leur heure d'origine : changer l'heure de la série sans y toucher aurait fait revenir les dates supprimées.
+
+**Reste**
+- Mise en service de D-133, puis essai sur un vrai téléphone (`docs/compat/agenda-contacts.md`).
+- PR 3 : fiches de contact complètes. PR 4 : contacts reliés au mail et à l'agenda.
+
 ## 2026-12-29 — Session 50 : l'agenda au quotidien
 
 **Fait**
