@@ -2,7 +2,7 @@
 // la fiche gardée n'est pas écrite.
 import { type MailContext, NotFoundError } from '@newgate/module-mail';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ContactChangedError, createContactsModule } from '../src/index.ts';
+import { ContactChangedError, ContactTooLargeError, createContactsModule } from '../src/index.ts';
 import { type ContactsFixture, startContactsFixture } from './support.ts';
 
 let f: ContactsFixture;
@@ -101,6 +101,22 @@ describe('merging contacts', () => {
       ContactChangedError,
     );
     expect((await f.contacts.getContact(ctx, b)).note).toBe('Du téléphone');
+  });
+
+  it('refuses cards too full to compare', async () => {
+    const ctx = f.user();
+    const emails = (from: number) =>
+      Array.from({ length: 600 }, (_, i) => `EMAIL:a${String(from + i)}@example.org\r\n`).join('');
+    const vcf = [0, 600]
+      .map(
+        (from) =>
+          `BEGIN:VCARD\r\nVERSION:3.0\r\nUID:u${String(from)}\r\nFN:Jean Dupont\r\n${emails(from)}END:VCARD\r\n`,
+      )
+      .join('');
+    await f.contacts.importVcf(ctx, new TextEncoder().encode(vcf));
+    const ids = (await list(ctx)).map((c) => c.id);
+    expect(ids).toHaveLength(2);
+    await expect(f.contacts.previewMerge(ctx, ids)).rejects.toBeInstanceOf(ContactTooLargeError);
   });
 
   it('never merges a card with itself', async () => {

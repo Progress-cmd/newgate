@@ -43,6 +43,9 @@ export const LIST_PROPERTIES = [
   'vCard',
 ];
 
+/** Ce qu'il faut pour ranger une fiche, et reconnaître celle qui est elle-même un groupe. */
+export const LABELS = ['id', 'kind', 'vCard', 'keywords'];
+
 export interface ContactsGateway {
   addressBooks(ctx: MailContext): Promise<JsAddressBook[]>;
   /** Cartes par identifiant (toutes leurs propriétés si `properties` est absent). */
@@ -56,6 +59,8 @@ export interface ContactsGateway {
    * demande ; celles qui n'existent pas manquent.
    */
   snapshots(ctx: MailContext, ids: string[]): Promise<{ cards: JsCard[]; state: string }>;
+  /** Les groupes de 500 cartes au plus, rien d'autre, avec l'état du compte. */
+  labels(ctx: MailContext, ids: string[]): Promise<{ cards: JsCard[]; state: string }>;
   /** Écrit si rien n'a changé depuis cet état ; sinon `null`, et rien n'est écrit. */
   setUnchanged(ctx: MailContext, state: string, args: Args): Promise<Args | null>;
   set(ctx: MailContext, args: Args, opts?: JmapCallOptions): Promise<Args>;
@@ -137,6 +142,12 @@ export function createContactsGateway(mail: Pick<MailApi, 'jmap'>): ContactsGate
         return [vCard == null ? card : { ...card, vCard }];
       });
       return { cards, state: String(state) };
+    },
+
+    async labels(ctx, ids) {
+      const responses = await call(ctx, [['ContactCard/get', { ids, properties: LABELS }, 'g']]);
+      const { list, state } = responseOf(responses, 0, 'ContactCard/get');
+      return { cards: list as JsCard[], state: String(state) };
     },
 
     async setUnchanged(ctx, state, args) {

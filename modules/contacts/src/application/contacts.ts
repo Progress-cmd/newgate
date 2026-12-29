@@ -32,7 +32,7 @@ import {
   photoType,
   UnreadablePhotoError,
 } from '../domain/photo.ts';
-import { createContactsGateway, LIST_PROPERTIES } from '../infra/stalwart/contacts-jmap.ts';
+import { createContactsGateway, LABELS, LIST_PROPERTIES } from '../infra/stalwart/contacts-jmap.ts';
 import { createContactsImporter, type ImportResult } from './import.ts';
 
 export const CONTACTS_MODULE = 'contacts';
@@ -47,6 +47,9 @@ const SET_CHUNK = 500;
 
 /** Essais au plus d'une modification, quand le carnet change entre la lecture et l'écriture. */
 const UPDATE_TURNS = 5;
+/** Lignes des fiches d'une fusion : chacune est comparée à toutes les autres. */
+const MERGED_LINES = 1000;
+const isTable = (value: unknown): value is object => typeof value === 'object' && value !== null;
 
 /** La fiche a changé ailleurs depuis que la personne l'a ouverte. */
 export class ContactChangedError extends Error {
@@ -219,30 +222,44 @@ export function createContactsModule(deps: {
 
   /** Fiches lues pour ranger : rien de plus que leurs groupes. */
   const labelled = async (ctx: MailContext) =>
-    (await gateway.allCards(ctx, MAX_LISTED, ['id', 'kind', 'vCard', 'keywords'])).filter(
-      (card) => !isGroup(card),
-    );
+    (await gateway.allCards(ctx, MAX_LISTED, LABELS)).filter((card) => !isGroup(card));
 
-  /** Écrit les correctifs non vides, par lots. Une fiche supprimée entre-temps est ignorée. */
-  async function regroup(
+  /** Ces fiches, si aucune n'a changé entre la lecture et l'écriture ; sinon, tout se relit. */
+  async function regroupChunk(
     ctx: MailContext,
-    cards: readonly JsCard[],
+    ids: string[],
     change: { add?: string; remove?: string },
-  ) {
-    const patches = cards
-      .map((card) => [card.id, memberPatch(card, change)] as const)
-      .filter(([, patch]) => Object.keys(patch).length > 0);
-    let changed = 0;
-    for (let from = 0; from < patches.length; from += SET_CHUNK) {
-      const result = await gateway.set(ctx, {
-        update: Object.fromEntries(patches.slice(from, from + SET_CHUNK)),
+  ): Promise<number> {
+    for (let turn = 0; turn < UPDATE_TURNS; turn += 1) {
+      const { cards, state } = await gateway.labels(ctx, ids);
+      const patches = cards
+        .filter((card) => !isGroup(card))
+        .map((card) => [card.id, memberPatch(card, change)] as const)
+        .filter(([, patch]) => Object.keys(patch).length > 0);
+      if (patches.length === 0) return 0;
+      const result = await gateway.setUnchanged(ctx, state, {
+        update: Object.fromEntries(patches),
       });
-      changed += Object.keys((result.updated as object | null | undefined) ?? {}).length;
+      if (result === null) continue;
       const refused = Object.values(
         (result.notUpdated as Record<string, { type: string }> | null | undefined) ?? {},
       ).find(({ type }) => type !== 'notFound');
       if (refused?.type === 'tooLarge') throw new ContactTooLargeError();
       if (refused !== undefined) throw refusedWrite(refused.type, 'groupe refusé');
+      return Object.keys((result.updated as object | null | undefined) ?? {}).length;
+    }
+    throw new StalwartUnavailableError('carnet sans cesse modifié');
+  }
+
+  /** Range par lots. Une fiche supprimée entre-temps est ignorée. */
+  async function regroup(
+    ctx: MailContext,
+    ids: readonly string[],
+    change: { add?: string; remove?: string },
+  ) {
+    let changed = 0;
+    for (let from = 0; from < ids.length; from += SET_CHUNK) {
+      changed += await regroupChunk(ctx, ids.slice(from, from + SET_CHUNK), change);
     }
     return { changed };
   }
@@ -250,7 +267,7 @@ export function createContactsModule(deps: {
   async function membersOf(ctx: MailContext, group: string) {
     const members = (await labelled(ctx)).filter((card) => groupsOf(card).includes(group));
     if (members.length === 0) throw new NotFoundError();
-    return members;
+    return members.map((card) => card.id);
   }
 
   /** Fiches à fusionner, toutes présentes. */
@@ -262,6 +279,10 @@ export function createContactsModule(deps: {
     if (kept === undefined || !distinct || cards.length !== ids.length || cards.some(isGroup)) {
       throw new NotFoundError();
     }
+    const lines = cards
+      .flatMap((card) => Object.values(card))
+      .reduce<number>((n, value) => n + (isTable(value) ? Object.keys(value).length : 0), 0);
+    if (lines > MERGED_LINES) throw new ContactTooLargeError();
     return { kept, others, state, version: versionOf(cards) };
   }
 
@@ -350,16 +371,7 @@ export function createContactsModule(deps: {
     },
 
     async setMembers(ctx, group, ids, member) {
-      const cards = await gateway.cards(
-        ctx,
-        [...new Set(ids)],
-        ['id', 'kind', 'vCard', 'keywords'],
-      );
-      return regroup(
-        ctx,
-        cards.filter((card) => !isGroup(card)),
-        member ? { add: group } : { remove: group },
-      );
+      return regroup(ctx, [...new Set(ids)], member ? { add: group } : { remove: group });
     },
 
     async renameGroup(ctx, name, newName) {

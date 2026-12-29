@@ -2,6 +2,7 @@
 // qu'écrivent aussi les téléphones.
 import { type MailContext, NotFoundError } from '@newgate/module-mail';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createContactsModule } from '../src/index.ts';
 import { type ContactsFixture, startContactsFixture } from './support.ts';
 
 let f: ContactsFixture;
@@ -86,6 +87,28 @@ describe('contact groups', () => {
     // Même nom : rien à faire, et surtout rien à perdre.
     expect(await f.contacts.renameGroup(ctx, 'Amis', 'Amis')).toEqual({ changed: 0 });
     expect(await groupsOf(ctx, c)).toEqual(['Amis']);
+  });
+
+  it('keeps the label a phone writes at the same moment', async () => {
+    const ctx = f.user();
+    const id = await add(ctx, 'Léa');
+    let raced = false;
+    const slow = createContactsModule({
+      mail: {
+        ...f.mail,
+        jmap: async (...args: Parameters<typeof f.mail.jmap>) => {
+          const [name] = args[3][0] as [string];
+          // Le téléphone écrit entre la lecture et l'écriture.
+          if (name === 'ContactCard/set' && !raced) {
+            raced = true;
+            await f.contacts.updateContact(ctx, id, { groups: ['Famille'] });
+          }
+          return f.mail.jmap(...args);
+        },
+      },
+    });
+    expect(await slow.setMembers(ctx, 'Chorale', [id], true)).toEqual({ changed: 1 });
+    expect(await groupsOf(ctx, id)).toEqual(['Chorale', 'Famille']);
   });
 
   it('changes a group of more than 500 contacts', async () => {
