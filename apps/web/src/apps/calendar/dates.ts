@@ -110,6 +110,10 @@ export function shiftDays(occurrence: Occurrence, days: number): Times {
   return { start: text(start.add({ days })), end: text(end.add({ days })) };
 }
 
+/** Ce qui s'écrit pour ne changer que cette occurrence : l'événement, ou une seule date de sa série. */
+export const idOf = (occurrence: Occurrence): string =>
+  occurrence.recurring ? occurrence.occurrenceId : occurrence.eventId;
+
 /**
  * Heures de l'affichage dites dans le fuseau de l'événement, qui le garde. Une heure que le passage à l'heure d'été
  * saute est refusée, comme dans le formulaire : la décaler changerait la durée sans le dire.

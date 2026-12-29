@@ -36,7 +36,12 @@ import {
 } from '../application/import.ts';
 import { INVITATION_MAX_BYTES, InvitationNotApplicableError } from '../application/invitations.ts';
 import { ANSWERS, INVITATION_METHODS, INVITATION_STATES } from '../domain/invitation.ts';
-import { eventChanges, eventInput, ReadOnlyRecurrenceError } from '../domain/event.ts';
+import {
+  eventChanges,
+  eventInput,
+  ChangedDatesError,
+  ReadOnlyRecurrenceError,
+} from '../domain/event.ts';
 import { FREQUENCIES, WEEKDAYS } from '../domain/recurrence.ts';
 import {
   EndBeforeStartError,
@@ -63,6 +68,9 @@ function toProblem(error: unknown): unknown {
   if (error instanceof MailboxFullError) return problem(507, 'mailbox-full', 'Boîte pleine');
   if (error instanceof ReadOnlyRecurrenceError) {
     return problem(409, 'read-only-recurrence', 'Dates de la série en lecture seule');
+  }
+  if (error instanceof ChangedDatesError) {
+    return problem(409, 'changed-dates', 'Des dates de la série ont été changées une à une');
   }
   if (error instanceof DuplicateCalendarError) {
     return problem(409, 'duplicate-calendar', 'Agenda déjà présent');
@@ -164,6 +172,7 @@ const eventView = z.object({
   location: z.string().nullable(),
   description: z.string().nullable(),
   recurring: z.boolean(),
+  single: z.boolean().describe('Une seule date d’une série'),
   recurrence: recurrenceView,
   fixedDates: z.boolean(),
   alerts: z.array(z.number().int()).describe('Rappels, en minutes avant le début'),
@@ -419,7 +428,7 @@ export function registerCalendarRoutes(
       schema: {
         tags,
         operationId: 'getEvent',
-        summary: 'Événement, dans son propre fuseau',
+        summary: 'Événement, série ou une de ses dates, dans son propre fuseau',
         params: z.object({ id }),
         response: { 200: eventView },
       },
@@ -456,7 +465,8 @@ export function registerCalendarRoutes(
       schema: {
         tags,
         operationId: 'updateEvent',
-        summary: 'Modifier un événement (seules les propriétés changées sont écrites)',
+        summary:
+          'Modifier un événement, une série ou une de ses dates (seules les propriétés changées sont écrites)',
         params: z.object({ id }),
         body: eventChanges,
         response: { 200: eventView },
@@ -475,7 +485,7 @@ export function registerCalendarRoutes(
       schema: {
         tags,
         operationId: 'deleteEvent',
-        summary: 'Supprimer un événement',
+        summary: 'Supprimer un événement, une série ou une de ses dates',
         params: z.object({ id }),
       },
     },

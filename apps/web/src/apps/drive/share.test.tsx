@@ -142,6 +142,73 @@ describe('sharing one’s own files', () => {
     expect(document.activeElement).toBe(await field());
   });
 
+  it('makes a change asked for while the previous one is still running, right after it', async () => {
+    const user = userEvent.setup();
+    const { api, photos } = openDrive('/drive', false, {
+      fill: ({ shares, photos }) => {
+        photos.shared = true;
+        shares.set(photos.nodeId, [
+          { subject: CHLOE, permission: 'viewer', from: null },
+          { subject: FAMILY, permission: 'viewer', from: null },
+        ]);
+      },
+    });
+    await choose(user, 'Photos', t.share);
+    const access = async (name: string) =>
+      within(await people()).findByRole('combobox', { name: `Accès de ${name}` });
+    let finish = () => {};
+    vi.mocked(api.shareDriveNode).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await user.selectOptions(await access('Chloé Martin'), ['editor']);
+    await user.selectOptions(await access(FAMILY.name), ['editor']);
+    expect(api.shareDriveNode).toHaveBeenCalledTimes(1);
+    finish();
+    await waitFor(() => {
+      expect(api.shareDriveNode).toHaveBeenLastCalledWith(
+        photos.nodeId,
+        { type: 'group', id: FAMILY.id },
+        'editor',
+      );
+    });
+  });
+
+  it('still says why a change was refused once the next one is done', async () => {
+    const user = userEvent.setup();
+    const { api } = openDrive('/drive', false, {
+      fill: ({ shares, photos }) => {
+        photos.shared = true;
+        shares.set(photos.nodeId, [
+          { subject: CHLOE, permission: 'viewer', from: null },
+          { subject: FAMILY, permission: 'viewer', from: null },
+        ]);
+      },
+    });
+    await choose(user, 'Photos', t.share);
+    const access = async (name: string) =>
+      within(await people()).findByRole('combobox', { name: `Accès de ${name}` });
+    let refuse = () => {};
+    vi.mocked(api.shareDriveNode).mockImplementationOnce(
+      () =>
+        new Promise<void>((_, reject) => {
+          refuse = () => {
+            reject(new ApiError(409, '/problems/share-limit'));
+          };
+        }),
+    );
+    await user.selectOptions(await access('Chloé Martin'), ['editor']);
+    await user.selectOptions(await access(FAMILY.name), ['editor']);
+    refuse();
+    await waitFor(async () => {
+      expect(await said()).toBe(`${FAMILY.name} : Modification.`);
+    });
+    expect(api.shareDriveNode).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText(fr.problems['share-limit'])).toBeTruthy();
+  });
+
   it('asks to choose in the list, says when nobody matches, and why the server refuses', async () => {
     const user = userEvent.setup();
     const { api } = openDrive();

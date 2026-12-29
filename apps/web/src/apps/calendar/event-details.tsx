@@ -5,7 +5,7 @@ import type { CalendarEvent, Occurrence } from '../../lib/api.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import type { PageActions } from '../../shell/page-actions.tsx';
-import { whenLabel } from './dates.ts';
+import { idOf, whenLabel } from './dates.ts';
 import { useAlertText, useRepeatText } from './labels.ts';
 import { useEvent, useRefreshCalendar } from './queries.ts';
 
@@ -32,39 +32,46 @@ export function EventDetails({
   onCopy: (event: CalendarEvent) => void;
   /** Ouvert depuis une recherche : va au jour de l'événement. */
   onShow?: (() => void) | undefined;
-  onDeleted: () => void;
+  /** `single` : une seule date d'une série. */
+  onDeleted: (single: boolean) => void;
 }) {
   const { t, i18n } = useTranslation();
   const { api } = useServices();
   const refresh = useRefreshCalendar();
   const repeatText = useRepeatText();
   const alertText = useAlertText();
-  const event = useEvent(occurrence.eventId);
-  const [confirming, setConfirming] = useState(false);
+  const event = useEvent(idOf(occurrence));
+  const series = useEvent(occurrence.eventId);
+  /** Une date d'une série ; la recherche rend la série elle-même. */
+  const single = idOf(occurrence) !== occurrence.eventId;
+  /** Ce qui reste à confirmer, ou à dire pour cette date ou toute la série. */
+  const [asking, setAsking] = useState<'edit' | 'delete' | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   /** L'élément d'origine n'est plus à l'écran : supprimé, ou recherche quittée. */
   const gone = useRef(false);
   // Le bouton qui avait le focus disparaît à chaque bascule : le focus suit (WCAG 2.4.3).
   const confirmButton = useRef<HTMLButtonElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
-  const toggled = useRef(false);
+  const asked = useRef<'edit' | 'delete' | null>(null);
   useEffect(() => {
-    if (!toggled.current) return;
-    (confirming ? confirmButton : deleteButton).current?.focus();
-  }, [confirming]);
-  const toggle = (value: boolean) => {
-    toggled.current = true;
-    setConfirming(value);
+    if (asked.current === null) return;
+    const origin = asked.current === 'edit' ? editButton : deleteButton;
+    (asking === null ? origin : confirmButton).current?.focus();
+  }, [asking]);
+  const ask = (what: 'edit' | 'delete') => {
+    asked.current = what;
+    setAsking(what);
   };
 
-  const remove = async () => {
+  const remove = async (id: string) => {
     setBusy(true);
     try {
-      await exclusive(() => api.deleteEvent(occurrence.eventId));
+      await exclusive(() => api.deleteEvent(id));
       gone.current = true;
       await refresh();
-      onDeleted();
+      onDeleted(id !== occurrence.eventId);
       onClose();
     } catch (caught) {
       setError(caught);
@@ -73,6 +80,9 @@ export function EventDetails({
   };
 
   const data = event.data;
+  const whole = series.data;
+  const ready = data !== undefined && whole !== undefined;
+  const failure = event.error ?? series.error;
   return (
     <Dialog
       open
@@ -139,57 +149,76 @@ export function EventDetails({
             {t('calendar.details.show')}
           </Button>
         )}
-        {event.isPending && <Spinner label={t('app.loading')} />}
-        {event.isError && <Alert tone="error">{problemMessage(t, event.error)}</Alert>}
-        {data?.recurring === true && (
+        {!ready && failure === null && <Spinner label={t('app.loading')} />}
+        {failure !== null && <Alert tone="error">{problemMessage(t, failure)}</Alert>}
+        {whole?.recurring === true && (
           <Alert tone="info">
-            {data.recurrence === null
+            {whole.recurrence === null
               ? t('calendar.details.series')
-              : `${repeatText(data.recurrence)}.`}
+              : `${repeatText(whole.recurrence)}.`}
           </Alert>
         )}
         {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
-        {confirming ? (
+        {asking !== null && ready ? (
           <div className="flex flex-col gap-3">
             <p>
               {t(
-                data?.recurring === true
-                  ? 'calendar.details.confirmDeleteSeries'
-                  : 'calendar.details.confirmDelete',
-                { title: occurrence.title },
+                !single
+                  ? whole.recurring
+                    ? 'calendar.details.confirmDeleteSeries'
+                    : 'calendar.details.confirmDelete'
+                  : asking === 'edit'
+                    ? 'calendar.details.whichEdit'
+                    : 'calendar.details.whichDelete',
+                { title: whole.title },
               )}
             </p>
             <div className="flex flex-wrap justify-end gap-2">
               <Button
                 variant="secondary"
                 onClick={() => {
-                  toggle(false);
+                  setAsking(null);
                 }}
               >
                 {t('calendar.details.cancel')}
               </Button>
+              {single && (
+                <Button
+                  variant={asking === 'edit' ? 'secondary' : 'danger'}
+                  disabled={busy}
+                  onClick={() => {
+                    if (asking === 'edit') onEdit(whole);
+                    else void remove(occurrence.eventId);
+                  }}
+                >
+                  {t('calendar.details.wholeSeries')}
+                </Button>
+              )}
               <Button
                 ref={confirmButton}
-                variant="danger"
+                variant={asking === 'edit' ? 'primary' : 'danger'}
                 disabled={busy}
-                onClick={() => void remove()}
+                onClick={() => {
+                  if (asking === 'edit') onEdit(data);
+                  else void remove(idOf(occurrence));
+                }}
               >
-                {t('calendar.details.confirm')}
+                {t(single ? 'calendar.details.thisDate' : 'calendar.details.confirm')}
               </Button>
             </div>
           </div>
         ) : (
           <div className="flex flex-wrap justify-end gap-2">
-            {data !== undefined && (
+            {ready && (
               <>
                 <Button
                   ref={deleteButton}
                   variant="secondary"
                   onClick={() => {
-                    toggle(true);
+                    ask('delete');
                   }}
                 >
-                  {t(data.recurring ? 'calendar.details.deleteSeries' : 'calendar.details.delete')}
+                  {t('calendar.details.delete')}
                 </Button>
                 <Button
                   variant="secondary"
@@ -200,12 +229,14 @@ export function EventDetails({
                   {t('calendar.details.duplicate')}
                 </Button>
                 <Button
+                  ref={editButton}
                   variant="secondary"
                   onClick={() => {
-                    onEdit(data);
+                    if (single) ask('edit');
+                    else onEdit(data);
                   }}
                 >
-                  {t(data.recurring ? 'calendar.details.editSeries' : 'calendar.details.edit')}
+                  {t('calendar.details.edit')}
                 </Button>
               </>
             )}

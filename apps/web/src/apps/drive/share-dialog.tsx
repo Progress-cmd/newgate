@@ -62,11 +62,17 @@ function Sharing({ node, onClose }: { node: DriveNode; onClose: () => void }) {
   }, []);
   const ids = { field: useId(), nobody: useId(), help: useId(), error: useId(), list: useId() };
 
-  /** Un geste à la fois ; vrai s'il a réussi. */
-  const attempt = async (action: () => Promise<void>, said: string): Promise<boolean> => {
-    if (busy) return false;
-    setBusy(true);
+  const turn = useRef<Promise<unknown>>(Promise.resolve());
+  /** Un geste à la fois, chacun après le précédent : aucun n'est perdu. Vrai s'il a réussi. */
+  const attempt = (action: () => Promise<void>, said: string): Promise<boolean> => {
+    // Ici, pas au début de chaque geste : le refus du précédent resterait sinon invisible.
     setProblem(null);
+    const mine = turn.current.then(() => run(action, said));
+    turn.current = mine;
+    return mine;
+  };
+  const run = async (action: () => Promise<void>, said: string): Promise<boolean> => {
+    setBusy(true);
     try {
       await action();
       announce(said);
@@ -82,6 +88,8 @@ function Sharing({ node, onClose }: { node: DriveNode; onClose: () => void }) {
   };
 
   const give = async () => {
+    // Le bouton se dit désactivé : un double clic ne partage pas deux fois.
+    if (busy) return;
     const { member } = choice;
     if (member === null) {
       setProblem({ choose: true });

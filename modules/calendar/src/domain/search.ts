@@ -66,10 +66,17 @@ const latest = (dates: readonly string[]) => dates.reduce((a, b) => (a > b ? a :
 /** Dernier jour possible d'une série, sans la déplier ; `null` : sans fin, ou inconnu. */
 function lastDay(js: JsEvent): string | null {
   const start = (js.start ?? '1970-01-01').slice(0, 10);
-  // Dates ajoutées une à une (RDATE).
-  const added = Object.entries(js.recurrenceOverrides ?? {})
-    .filter(([, change]) => (change as { excluded?: unknown } | null)?.excluded !== true)
-    .map(([date]) => date.slice(0, 10));
+  // Dates ajoutées (RDATE) ou déplacées une à une.
+  const added = Object.entries(
+    (js.recurrenceOverrides ?? {}) as Record<
+      string,
+      { excluded?: unknown; start?: unknown } | null
+    >,
+  )
+    .filter(([, change]) => change?.excluded !== true)
+    .map(([date, change]) =>
+      (typeof change?.start === 'string' ? change.start : date).slice(0, 10),
+    );
   if (js.recurrenceRules != null) return null;
   const rule = js.recurrenceRule as Record<string, unknown> | null | undefined;
   if (rule == null) return latest([start, ...added]);

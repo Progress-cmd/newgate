@@ -2,6 +2,7 @@ import { Alert, Button, DateTimeField, Dialog } from '@newgate/ui';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  ApiError,
   type CalendarEvent,
   type CalendarInfo,
   type EventChanges,
@@ -144,7 +145,10 @@ const sameTiming = (a: Fields, b: Fields) =>
   a.endDate === b.endDate &&
   (a.allDay || (a.startTime === b.startTime && a.endTime === b.endTime));
 
-/** Création et modification d'un événement ; une série change en entier (D-103). */
+const isChangedDates = (error: unknown) =>
+  error instanceof ApiError && error.type === '/problems/changed-dates';
+
+/** Création et modification d'un événement, d'une série entière ou d'une seule de ses dates (D-134). */
 export function EventForm({
   mode,
   calendars,
@@ -194,9 +198,15 @@ export function EventForm({
   /** Série dont les dates viennent d'un autre logiciel : seuls ses textes changent ici. */
   const fixedDates = mode.kind === 'edit' && mode.event.fixedDates;
   const series = mode.kind === 'edit' && mode.event.recurring;
+  /** Une seule date : sa répétition, ses rappels et sa forme restent ceux de la série. */
+  const single = mode.kind === 'edit' && mode.event.single;
+  /** Le serveur demande avant d'effacer les dates changées une à une. */
+  const resetting = isChangedDates(error);
   const endErrorId = useId();
   const eventZone = mode.kind === 'create' ? timeZone : (mode.event.timeZone ?? timeZone);
   const set = (patch: Partial<Fields>) => {
+    // Un autre changement ne les efface peut-être plus.
+    setError((now: unknown) => (isChangedDates(now) ? null : now));
     setFields((f) => ({ ...f, ...patch }));
   };
 
@@ -245,6 +255,7 @@ export function EventForm({
         const before = readRepeat(initial.repeat, initial.startDate);
         if (JSON.stringify(repeat) !== JSON.stringify(before)) changes.recurrence = recurrence;
         if (fields.alerts.join() !== initial.alerts.join()) changes.alerts = [...fields.alerts];
+        if (resetting) changes.resetDates = true;
         if (Object.keys(changes).length > 0) {
           await exclusive(() => api.updateEvent(mode.event.id, changes));
         }
@@ -262,7 +273,13 @@ export function EventForm({
   return (
     <Dialog
       open
-      title={t(mode.kind === 'edit' ? 'calendar.form.editTitle' : 'calendar.form.createTitle')}
+      title={t(
+        single
+          ? 'calendar.form.editDateTitle'
+          : mode.kind === 'edit'
+            ? 'calendar.form.editTitle'
+            : 'calendar.form.createTitle',
+      )}
       onClose={onClose}
       returnFocusTo={returnFocusTo}
     >
@@ -303,28 +320,36 @@ export function EventForm({
         </div>
         {series && (
           <Alert tone="info">
-            {t(fixedDates ? 'calendar.form.fixedDates' : 'calendar.form.wholeSeries')}
+            {t(
+              single
+                ? 'calendar.form.oneDate'
+                : fixedDates
+                  ? 'calendar.form.fixedDates'
+                  : 'calendar.form.wholeSeries',
+            )}
           </Alert>
         )}
         {!fixedDates && (
           <>
-            <div className="flex items-center gap-2">
-              <input
-                id={ids.allDay}
-                type="checkbox"
-                className="size-5"
-                checked={fields.allDay}
-                onChange={(e) => {
-                  const allDay = e.target.checked;
-                  // Un clic par erreur, repris aussitôt, rend les rappels d'avant.
-                  const back = toggled?.to === fields.alerts ? toggled.from : null;
-                  const alerts = back ?? convertAlerts(fields.alerts, allDay);
-                  setToggled({ from: fields.alerts, to: alerts });
-                  set({ allDay, alerts });
-                }}
-              />
-              <label htmlFor={ids.allDay}>{t('calendar.form.allDay')}</label>
-            </div>
+            {!single && (
+              <div className="flex items-center gap-2">
+                <input
+                  id={ids.allDay}
+                  type="checkbox"
+                  className="size-5"
+                  checked={fields.allDay}
+                  onChange={(e) => {
+                    const allDay = e.target.checked;
+                    // Un clic par erreur, repris aussitôt, rend les rappels d'avant.
+                    const back = toggled?.to === fields.alerts ? toggled.from : null;
+                    const alerts = back ?? convertAlerts(fields.alerts, allDay);
+                    setToggled({ from: fields.alerts, to: alerts });
+                    set({ allDay, alerts });
+                  }}
+                />
+                <label htmlFor={ids.allDay}>{t('calendar.form.allDay')}</label>
+              </div>
+            )}
             <DateTimeField
               legend={t('calendar.form.start')}
               dateLabel={t('calendar.form.date')}
@@ -358,17 +383,19 @@ export function EventForm({
                 <Alert tone="error">{t('calendar.form.endBeforeStart')}</Alert>
               </div>
             )}
-            <RepeatFields
-              value={fields.repeat}
-              start={fields.startDate}
-              problem={wrongRepeat?.problem ?? null}
-              problemField={repeatFields}
-              className={input}
-              onChange={(patch) => {
-                setWrongRepeat(null);
-                set({ repeat: { ...fields.repeat, ...patch } });
-              }}
-            />
+            {!single && (
+              <RepeatFields
+                value={fields.repeat}
+                start={fields.startDate}
+                problem={wrongRepeat?.problem ?? null}
+                problemField={repeatFields}
+                className={input}
+                onChange={(patch) => {
+                  setWrongRepeat(null);
+                  set({ repeat: { ...fields.repeat, ...patch } });
+                }}
+              />
+            )}
             {!fields.allDay && eventZone !== timeZone && (
               <p className="text-sm text-muted">
                 {t('calendar.form.timeZone', { timeZone: eventZone })}
@@ -376,16 +403,18 @@ export function EventForm({
             )}
           </>
         )}
-        <AlertFields
-          alerts={fields.alerts}
-          allDay={fields.allDay}
-          others={mode.kind === 'create' ? 0 : mode.event.otherAlerts}
-          copied={mode.kind === 'copy'}
-          className={input}
-          onChange={(alerts) => {
-            set({ alerts });
-          }}
-        />
+        {!single && (
+          <AlertFields
+            alerts={fields.alerts}
+            allDay={fields.allDay}
+            others={mode.kind === 'create' ? 0 : mode.event.otherAlerts}
+            copied={mode.kind === 'copy'}
+            className={input}
+            onChange={(alerts) => {
+              set({ alerts });
+            }}
+          />
+        )}
         {mode.kind !== 'edit' && calendars.length > 1 && (
           <div className="flex flex-col gap-1">
             <label htmlFor={calendarId} className="font-medium">
@@ -442,7 +471,7 @@ export function EventForm({
             {t('calendar.form.cancel')}
           </Button>
           <Button type="submit" disabled={busy}>
-            {t('calendar.form.save')}
+            {t(resetting ? 'calendar.form.saveAnyway' : 'calendar.form.save')}
           </Button>
         </div>
       </form>

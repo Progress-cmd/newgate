@@ -35,12 +35,22 @@ Tests : `modules/calendar/src/domain/recurrence.test.ts` et `alerts.test.ts` (fo
 | `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY` par semaine | Lus et écrits |
 | `BYMONTHDAY`, `BYMONTH` ou `BYDAY` qui redisent la date du début | Lus comme la répétition simple |
 | `WKST` | Gardé pour une semaine sur deux ou plus, où il change les dates |
-| `BYDAY=1TU` (« le premier mardi »), jour du début absent de la règle, `FREQ=YEARLY;BYMONTHDAY` sans `BYMONTH` (deux sens selon la norme), `BYSETPOS`, date changée ou retirée | Série figée : titre, lieu, description et rappels seulement |
+| `BYDAY=1TU` (« le premier mardi »), jour du début absent de la règle, `FREQ=YEARLY;BYMONTHDAY` sans `BYMONTH` (deux sens selon la norme), `BYSETPOS` | Série figée : titre, lieu, description et rappels seulement ; une date seule se change (D-134) |
 | `TRIGGER` avant ou après le début, en minutes entières | Lu et écrit |
 | `TRIGGER` à heure fixe, `RELATED=END`, `ACTION:EMAIL` | Annoncé, gardé tel quel |
 | Marque d'Apple « pas de rappel d'office » (alerte de 1976) | Gardée, pas annoncée |
 
-À essayer sur un vrai téléphone : un rappel posé dans NewGate y sonne ; un rappel posé sur le téléphone se voit et se retire dans NewGate ; une série « toutes les 2 semaines, lundi et jeudi » tombe aux mêmes dates des deux côtés.
+### Une seule date d'une série (D-134)
+
+| Fait dans NewGate | Écrit en iCalendar |
+| --- | --- |
+| Date modifiée ou déplacée | `VEVENT` à part, avec `RECURRENCE-ID` ; `X-*` et alarmes gardés |
+| Date supprimée | `EXDATE` |
+| Heure de la série changée | `RECURRENCE-ID` et `EXDATE` décalés avec elle |
+
+À essayer sur un vrai téléphone : une date déplacée puis une date supprimée dans NewGate s'y retrouvent ; une date supprimée sur le téléphone disparaît de NewGate ; après un changement d'heure de la série, elles restent comme elles étaient.
+
+À essayer sur un vrai téléphone, pour les rappels et les répétitions : un rappel posé dans NewGate y sonne ; un rappel posé sur le téléphone se voit et se retire dans NewGate ; une série « toutes les 2 semaines, lundi et jeudi » tombe aux mêmes dates des deux côtés.
 
 ## Agenda téléchargé (D-117)
 

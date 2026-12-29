@@ -46,6 +46,8 @@ export interface CalendarGateway {
   calendars(ctx: MailContext): Promise<JsCalendar[]>;
   /** Événements par identifiant (toutes leurs propriétés si `properties` est absent). */
   events(ctx: MailContext, ids: string[], properties?: string[]): Promise<JsEvent[]>;
+  /** Un événement, ses exceptions avec ce que d'autres logiciels y ont mis, et l'état à rendre à `set`. */
+  snapshot(ctx: MailContext, id: string): Promise<{ event: JsEvent | undefined; state: string }>;
   /** Occurrences d'une fenêtre (heures locales du fuseau donné), récurrences dépliées par Stalwart. */
   occurrences(
     ctx: MailContext,
@@ -59,6 +61,8 @@ export interface CalendarGateway {
   search(ctx: MailContext, limit: number): AsyncIterable<JsEvent[]>;
   findByUid(ctx: MailContext, uid: string): Promise<string | undefined>;
   set(ctx: MailContext, args: Args, opts?: JmapCallOptions): Promise<Args>;
+  /** Écrit si rien n'a changé depuis cet état ; sinon `null`, et rien n'est écrit. */
+  setUnchanged(ctx: MailContext, state: string, args: Args): Promise<Args | null>;
   /** Objets JSCalendar d'un blob iCalendar ; `null` s'il n'est pas lisible (notParsable). */
   parse(ctx: MailContext, blobId: string, opts?: JmapCallOptions): Promise<Args[] | null>;
 }
@@ -92,6 +96,22 @@ export function createCalendarGateway(mail: Pick<MailApi, 'jmap'>): CalendarGate
     },
 
     events,
+
+    async snapshot(ctx, id) {
+      const responses = await call(ctx, [
+        ['CalendarEvent/get', { ids: [id] }, 'g'],
+        // `iCalendar` n'est rendu que sur demande (fait 63).
+        ['CalendarEvent/get', { ids: [id], properties: ['recurrenceOverrides', 'iCalendar'] }, 'o'],
+      ]);
+      const [whole, dates] = [0, 1].map((i) => responseOf(responses, i, 'CalendarEvent/get'));
+      const [event] = (whole?.list ?? []) as JsEvent[];
+      const [{ recurrenceOverrides = null } = {}] = (dates?.list ?? []) as Partial<JsEvent>[];
+      return {
+        event: event === undefined ? undefined : { ...event, recurrenceOverrides },
+        // Le plus ancien des deux : une écriture entre-temps se verra.
+        state: String(whole?.state),
+      };
+    },
 
     async *search(ctx, limit) {
       const responses = await call(ctx, [
@@ -151,6 +171,15 @@ export function createCalendarGateway(mail: Pick<MailApi, 'jmap'>): CalendarGate
         [['CalendarEvent/set', { ...args, sendSchedulingMessages: false }, 's']],
         opts,
       );
+      return responseOf(responses, 0, 'CalendarEvent/set');
+    },
+
+    async setUnchanged(ctx, state, args) {
+      const responses = await call(ctx, [
+        ['CalendarEvent/set', { ...args, ifInState: state, sendSchedulingMessages: false }, 's'],
+      ]);
+      const [name, error] = responses[0] as [string, { type?: unknown }];
+      if (name === 'error' && error.type === 'stateMismatch') return null;
       return responseOf(responses, 0, 'CalendarEvent/set');
     },
 

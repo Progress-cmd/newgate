@@ -8,7 +8,6 @@ import {
   StalwartUnavailableError,
 } from '@newgate/module-mail';
 import {
-  assertWhole,
   type EventChanges,
   type EventInput,
   type EventView,
@@ -41,6 +40,9 @@ const MAX_COMPARED = 10_000_000;
 const MAX_READS = 40;
 /** Événements comparés sans rendre la main : `core` répond aux autres entre-temps. */
 const COMPARED_AT_ONCE = 25;
+
+/** Essais au plus d'une modification, quand l'agenda change entre la lecture et l'écriture. */
+const UPDATE_TURNS = 5;
 
 /** Agendas par compte au plus : la liste est lue entière à chaque page (D-103). */
 export const MAX_CALENDARS = 50;
@@ -104,7 +106,9 @@ export interface CalendarApi extends CalendarImporter, CalendarInvitations {
   getEvent(ctx: MailContext, id: string): Promise<EventView>;
   /** `created: false` : un événement de même `uid` existait déjà, il est rendu tel quel. */
   createEvent(ctx: MailContext, input: EventInput): Promise<{ event: EventView; created: boolean }>;
+  /** Par l'identifiant d'une occurrence, cette date seulement ; par celui de la série, toute la série (D-134). */
   updateEvent(ctx: MailContext, id: string, changes: EventChanges): Promise<EventView>;
+  /** Même choix : une date, ou toute la série. */
   deleteEvent(ctx: MailContext, id: string): Promise<void>;
 }
 
@@ -213,8 +217,7 @@ export function createCalendarModule(deps: {
   }
 
   async function deleteEvent(ctx: MailContext, id: string): Promise<void> {
-    const js = await load(ctx, id);
-    assertWhole(js);
+    await load(ctx, id);
     const result = await gateway.set(ctx, { destroy: [id] });
     const refused = (result.notDestroyed as Record<string, { type: string }> | null)?.[id];
     if (refused?.type === 'notFound') throw new NotFoundError();
@@ -305,10 +308,16 @@ export function createCalendarModule(deps: {
     },
 
     async updateEvent(ctx, id, changes) {
-      const js = await load(ctx, id);
-      const patch = eventPatch(js, changes);
-      if (Object.keys(patch).length === 0) return toEventView(js);
-      const result = await gateway.set(ctx, { update: { [id]: patch } });
+      // Le téléphone écrit aussi : les dates d'une série changée ici partent toujours de ce qui vient d'être lu.
+      let result: Record<string, unknown> | null = null;
+      for (let turn = 0; result === null; turn += 1) {
+        if (turn === UPDATE_TURNS) throw new StalwartUnavailableError('agenda sans cesse modifié');
+        const { event, state } = await gateway.snapshot(ctx, id);
+        if (event === undefined) throw new NotFoundError();
+        const patch = eventPatch(event, changes);
+        if (Object.keys(patch).length === 0) return toEventView(event);
+        result = await gateway.setUnchanged(ctx, state, { update: { [id]: patch } });
+      }
       const refused = (result.notUpdated as Record<string, { type: string }> | null)?.[id];
       if (refused?.type === 'notFound') throw new NotFoundError();
       if (refused !== undefined) throw refusedWrite(refused.type, 'modification refusée');

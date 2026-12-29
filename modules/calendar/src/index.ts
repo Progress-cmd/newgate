@@ -21,6 +21,7 @@ export {
   type EventInput,
   type EventView,
   type Occurrence,
+  ChangedDatesError,
   ReadOnlyRecurrenceError,
 } from './domain/event.ts';
 export { type Recurrence, type Weekday } from './domain/recurrence.ts';

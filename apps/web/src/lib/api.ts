@@ -347,7 +347,9 @@ export const calendarEventSchema = z.object({
   location: z.string().nullable(),
   description: z.string().nullable(),
   recurring: z.boolean(),
-  /** Nulle aussi pour une règle que NewGate ne sait pas écrire. */
+  /** Une seule date d'une série. */
+  single: z.boolean(),
+  /** Nulle aussi pour une date d'une série, ou une règle que NewGate ne sait pas écrire. */
   recurrence: recurrenceSchema.nullable(),
   /** Les dates et la répétition se changent depuis un autre logiciel. */
   fixedDates: z.boolean(),
@@ -412,6 +414,8 @@ export type EventChanges = Partial<
     description: string | null;
     recurrence: Recurrence | null;
     alerts: number[];
+    /** Les dates changées ou supprimées une à une reviennent à la règle, s'il le faut. */
+    resetDates: true;
   }
 >;
 export const importResultSchema = z.object({

@@ -50,6 +50,7 @@ const DENTIST_EVENT: CalendarEvent = {
   location: 'Cabinet du Dr Martin',
   description: '<script>alert("x")</script><img src=x onerror=alert(1)>',
   recurring: false,
+  single: false,
   recurrence: null,
   fixedDates: false,
   alerts: [],
@@ -331,7 +332,7 @@ describe('calendar: events', () => {
     expect(dialog.querySelector('script, img')).toBeNull();
   });
 
-  it('changes only the text of a series created elsewhere, and deletes it whole', async () => {
+  it('changes only the text of a series created elsewhere', async () => {
     const user = userEvent.setup();
     const { api } = openCalendar('/calendar?view=week&date=2026-12-08', [
       occurrence({
@@ -345,10 +346,8 @@ describe('calendar: events', () => {
     await user.click(await screen.findByRole('button', { name: /Réunion hebdo/ }));
     let dialog = await screen.findByRole('dialog', { name: 'Réunion hebdo' });
     expect(await within(dialog).findByText(fr.calendar.details.series)).toBeTruthy();
-    await user.click(within(dialog).getByRole('button', { name: 'Supprimer la série' }));
-    expect(within(dialog).getByText(/toute la série « Réunion hebdo »/)).toBeTruthy();
-    await user.click(within(dialog).getByRole('button', { name: 'Annuler' }));
-    await user.click(within(dialog).getByRole('button', { name: 'Modifier la série' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Modifier' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Toute la série' }));
     dialog = await screen.findByRole('dialog', { name: "Modifier l'événement" });
     expect(within(dialog).getByText(fr.calendar.form.fixedDates)).toBeTruthy();
     expect(within(dialog).queryByRole('group', { name: 'Début' })).toBeNull();
@@ -525,17 +524,24 @@ async function newEvent(user: UserEvent, title: string) {
   return { api, dialog, save, sent };
 }
 
-/** Ouvre le détail d'une occurrence, puis son formulaire. */
+/** Identifiant de la date ouverte, distinct de celui de sa série. */
+const ONE = DENTIST.occurrenceId;
+
+/** Ouvre le détail d'une occurrence, puis son formulaire ; celui de toute la série si c'en est une. */
 async function openEvent(user: UserEvent, event: Partial<CalendarEvent>) {
   const whole = { ...DENTIST_EVENT, ...event };
   const calendar = openCalendar('/calendar?view=week&date=2026-12-08', [
     { ...DENTIST, title: whole.title, recurring: whole.recurring, timeZone: whole.timeZone },
   ]);
   calendar.events.set('ev1', whole);
+  calendar.events.set(ONE, { ...whole, id: ONE, single: true, recurrence: null });
   await user.click(await screen.findByRole('button', { name: new RegExp(whole.title) }));
   const details = await screen.findByRole('dialog', { name: whole.title });
   const edit = async () => {
     await user.click(await within(details).findByRole('button', { name: /^Modifier/ }));
+    if (whole.recurring) {
+      await user.click(within(details).getByRole('button', { name: 'Toute la série' }));
+    }
     return screen.findByRole('dialog', { name: "Modifier l'événement" });
   };
   return { ...calendar, details, edit };
@@ -646,6 +652,100 @@ describe('calendar: recurrence form', () => {
         },
       });
     });
+  });
+});
+
+describe('calendar: one date of a series', () => {
+  const series = { recurring: true, recurrence: WEEKLY as CalendarEvent['recurrence'] };
+
+  it('asks which one to change, and changes this date only', async () => {
+    const user = userEvent.setup();
+    const { api, details } = await openEvent(user, series);
+    expect(await within(details).findByText('Toutes les semaines.')).toBeTruthy();
+    const edit = within(details).getByRole('button', { name: 'Modifier' });
+    await user.click(edit);
+    const one = within(details).getByRole('button', { name: 'Cette date' });
+    expect(document.activeElement).toBe(one);
+    expect(await axeViolations()).toEqual([]);
+    await user.click(within(details).getByRole('button', { name: 'Annuler' }));
+    expect(document.activeElement).toBe(within(details).getByRole('button', { name: 'Modifier' }));
+    await user.click(within(details).getByRole('button', { name: 'Modifier' }));
+    await user.click(within(details).getByRole('button', { name: 'Cette date' }));
+    const form = await screen.findByRole('dialog', { name: 'Modifier cette date' });
+    expect(within(form).getByText(fr.calendar.form.oneDate)).toBeTruthy();
+    // Répétition, rappels et journée entière sont ceux de la série.
+    expect(within(form).queryByLabelText('Répétition')).toBeNull();
+    expect(within(form).queryByRole('button', { name: 'Ajouter un rappel' })).toBeNull();
+    expect(within(form).queryByLabelText('Journée entière')).toBeNull();
+    fireEvent.change(
+      within(within(form).getByRole('group', { name: 'Fin' })).getByLabelText('Heure'),
+      { target: { value: '12:00' } },
+    );
+    await user.click(within(form).getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => {
+      expect(api.updateEvent).toHaveBeenCalledWith(ONE, {
+        start: '2026-12-08T10:00',
+        end: '2026-12-08T12:00',
+        allDay: false,
+        timeZone: 'Europe/Paris',
+      });
+    });
+  });
+
+  it('shows what this date alone says', async () => {
+    const user = userEvent.setup();
+    const { api, events } = openCalendar('/calendar?view=week&date=2026-12-08', [
+      { ...DENTIST, recurring: true },
+    ]);
+    events.set('ev1', { ...DENTIST_EVENT, ...series });
+    events.set(ONE, { ...DENTIST_EVENT, id: ONE, single: true, location: 'Ailleurs' });
+    await user.click(await screen.findByRole('button', { name: /Dentiste/ }));
+    expect(await screen.findByText('Ailleurs')).toBeTruthy();
+    expect(screen.queryByText('Cabinet du Dr Martin')).toBeNull();
+    expect(api.getEvent).toHaveBeenCalledWith(ONE);
+  });
+
+  it.each([
+    ['Cette date', ONE, 'Date supprimée.'],
+    ['Toute la série', 'ev1', 'Événement supprimé.'],
+  ])('deletes « %s »', async (choice, id, said) => {
+    const user = userEvent.setup();
+    const { api, details } = await openEvent(user, series);
+    await user.click(await within(details).findByRole('button', { name: 'Supprimer' }));
+    expect(within(details).getByText(/y compris les dates passées/)).toBeTruthy();
+    expect(api.deleteEvent).not.toHaveBeenCalled();
+    await user.click(within(details).getByRole('button', { name: choice }));
+    await waitFor(() => {
+      expect(api.deleteEvent).toHaveBeenCalledWith(id);
+    });
+    expect(await screen.findByText(said)).toBeTruthy();
+  });
+
+  it('asks before putting changed dates back in line with the series', async () => {
+    const user = userEvent.setup();
+    const { api, refuse, edit } = await openEvent(user, series);
+    refuse(new ApiError(409, '/problems/changed-dates'));
+    const form = await edit();
+    await user.selectOptions(within(form).getByLabelText('Répétition'), 'daily');
+    await user.click(within(form).getByRole('button', { name: 'Enregistrer' }));
+    expect(await within(form).findByText(fr.problems['changed-dates'])).toBeTruthy();
+    // Un autre changement : la question se pose de nouveau.
+    await user.type(within(form).getByLabelText('Lieu'), ' 2');
+    expect(within(form).queryByText(fr.problems['changed-dates'])).toBeNull();
+    await user.click(within(form).getByRole('button', { name: 'Enregistrer' }));
+    await user.click(await within(form).findByRole('button', { name: 'Enregistrer quand même' }));
+    await waitFor(() => {
+      expect(api.updateEvent).toHaveBeenLastCalledWith(
+        'ev1',
+        expect.objectContaining({ location: 'Cabinet du Dr Martin 2', resetDates: true }),
+      );
+    });
+    expect(api.updateEvent).toHaveBeenCalledTimes(3);
+    expect(api.updateEvent).toHaveBeenNthCalledWith(
+      2,
+      'ev1',
+      expect.not.objectContaining({ resetDates: true }),
+    );
   });
 });
 
@@ -1115,15 +1215,36 @@ describe('calendar: mouse', () => {
     expect(chip.getAttribute('draggable')).toBe('false');
   });
 
-  it('never moves a series, nor anything by touch', async () => {
+  it('moves one date of a series, and says so', async () => {
+    const user = userEvent.setup();
     const { api } = openCalendar('/calendar?view=week&date=2026-12-08', [
-      { ...DENTIST, recurring: true },
+      { ...DENTIST, recurring: true, timeZone: VIEWER_TZ },
+    ]);
+    const chip = await screen.findByRole('button', { name: /Dentiste/ });
+    layOut();
+    drag(chip, [150, 610], [150, 730]);
+    await waitFor(() => {
+      expect(api.updateEvent).toHaveBeenCalledWith(DENTIST.occurrenceId, {
+        start: '2026-12-08T12:00:00',
+        end: '2026-12-08T13:00:00',
+      });
+    });
+    expect(await screen.findByText(/« Dentiste », cette date seulement :/)).toBeTruthy();
+    await user.click(await screen.findByRole('button', { name: fr.common.undo.action }));
+    await waitFor(() => {
+      expect(api.updateEvent).toHaveBeenLastCalledWith(DENTIST.occurrenceId, {
+        start: '2026-12-08T10:00:00',
+        end: '2026-12-08T11:00:00',
+      });
+    });
+  });
+
+  it('moves nothing by touch', async () => {
+    const { api } = openCalendar('/calendar?view=week&date=2026-12-08', [
       occurrence({ title: 'Libre', start: '2026-12-10T10:00:00', end: '2026-12-10T11:00:00' }),
     ]);
-    const series = await screen.findByRole('button', { name: /Dentiste/ });
+    const free = await screen.findByRole('button', { name: /Libre/ });
     layOut();
-    drag(series, [150, 610], [150, 730]);
-    const free = screen.getByRole('button', { name: /Libre/ });
     fireEvent.pointerDown(free, { clientX: 350, clientY: 610, button: 0, pointerType: 'touch' });
     fireEvent.pointerMove(free, { clientX: 350, clientY: 730, pointerType: 'touch' });
     fireEvent.pointerUp(free, { clientX: 350, clientY: 730, pointerType: 'touch' });

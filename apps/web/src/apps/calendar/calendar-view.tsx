@@ -16,6 +16,7 @@ import { CalendarDialog } from './calendar-dialog.tsx';
 import { CalendarList } from './calendar-list.tsx';
 import {
   firstDayOfWeek,
+  idOf,
   inEventZone,
   minuteOfDay,
   parseDate,
@@ -130,7 +131,7 @@ export function CalendarView({ user }: { user: AuthUser }) {
     known.pending += 1;
     saved.current.set(key, known);
     const write = async (to: Times) => {
-      await api.updateEvent(occurrence.eventId, inEventZone(occurrence, to, timeZone));
+      await api.updateEvent(idOf(occurrence), inEventZone(occurrence, to, timeZone));
       await refresh();
     };
     page.report(null);
@@ -143,7 +144,7 @@ export function CalendarView({ user }: { user: AuthUser }) {
         return { start, end };
       });
       page.notify(
-        t('calendar.moved', {
+        t(occurrence.recurring ? 'calendar.movedDate' : 'calendar.moved', {
           title: occurrence.title,
           when: whenLabel({ ...occurrence, ...times }, locale),
         }),
@@ -391,8 +392,8 @@ export function CalendarView({ user }: { user: AuthUser }) {
           onClose={() => {
             setOpened(null);
           }}
-          onDeleted={() => {
-            announce(t('calendar.announce.deleted'));
+          onDeleted={(single) => {
+            announce(t(single ? 'calendar.announce.dateDeleted' : 'calendar.announce.deleted'));
           }}
           onShow={
             searching

@@ -181,6 +181,43 @@ describe('calendar routes', () => {
     }
   });
 
+  it('changes and deletes one date of a series, never that of someone else (D-134)', async () => {
+    const series = await weeklySeries(alice);
+    const dates = async () => {
+      const res = await g.call(
+        alice,
+        'GET',
+        '/calendar/occurrences?from=2027-01-01&to=2027-01-27&timeZone=Europe/Paris',
+      );
+      const items = res.json.items as { eventId: string; occurrenceId: string; start: string }[];
+      return items.filter((o) => o.eventId === series);
+    };
+    const [first, second] = await dates();
+    const path = `/calendar/events/${first?.occurrenceId ?? ''}`;
+    for (const other of [bob, carol]) {
+      expect((await g.call(other, 'GET', path)).status).toBe(404);
+      expect((await g.call(other, 'PATCH', path, { json: { title: 'volé' } })).status).toBe(404);
+      expect((await g.call(other, 'DELETE', path)).status).toBe(404);
+    }
+    const one = await g.call(alice, 'PATCH', path, { json: { title: 'Cette fois' } });
+    expect([one.status, one.json.title, one.json.single]).toEqual([200, 'Cette fois', true]);
+    const alerts = await g.call(alice, 'PATCH', path, { json: { alerts: [5] } });
+    expect([alerts.status, alerts.json.type]).toEqual([409, '/problems/read-only-recurrence']);
+    const before = (await dates()).length;
+    const gone = `/calendar/events/${second?.occurrenceId ?? ''}`;
+    expect((await g.call(alice, 'DELETE', gone)).status).toBe(204);
+    expect((await g.call(alice, 'DELETE', gone)).status).toBe(404);
+    expect(await dates()).toHaveLength(before - 1);
+
+    const whole = `/calendar/events/${series}`;
+    const daily = { recurrence: { frequency: 'daily', until: null } };
+    const asked = await g.call(alice, 'PATCH', whole, { json: daily });
+    expect([asked.status, asked.json.type]).toEqual([409, '/problems/changed-dates']);
+    const reset = await g.call(alice, 'PATCH', whole, { json: { ...daily, resetDates: true } });
+    expect(reset.status).toBe(200);
+    expect((await g.call(alice, 'DELETE', whole)).status).toBe(204);
+  });
+
   it('creates and changes calendars, refuses twins and unwritable names', async () => {
     const travail = { name: 'Travail', color: '#1f5fbf' };
     const made = await g.call(alice, 'POST', '/calendar/calendars', { json: travail });
