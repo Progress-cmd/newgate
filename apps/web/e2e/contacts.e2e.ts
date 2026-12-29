@@ -2,6 +2,7 @@
 // accents, modification, suppression annulée puis faite, import du .vcf Android du corpus, cloisonnement (Bob : 404).
 import { join } from 'node:path';
 import { ALICE, BOB, expect, expectUsableScreen, login, openApp, test } from './fixtures.ts';
+import { largeImage } from '../../../tools/compat/viewer/build.ts';
 
 const ANDROID_VCF = join(import.meta.dirname, '../../../tools/compat/contacts/android.vcf');
 
@@ -90,8 +91,9 @@ test('alice fills a complete card: photo, addresses, birthday and website', asyn
   const family = `Roux ${info.project.name} ${String(Date.now())}`;
   await login(page, ALICE);
   await openApp(page, 'Contacts');
-  // Une vraie image, plus large que haute, que le navigateur recadre et réduit.
-  const picture = await page.screenshot();
+  // Une vraie image, plus large que haute, que le navigateur recadre et réduit. Pas une capture de la page :
+  // sur WebKit, Playwright y pose un style que la CSP refuse.
+  const picture = largeImage(1600, 900);
   await page.getByRole('button', { name: 'Nouveau contact' }).click();
   const form = page.getByRole('dialog', { name: 'Nouveau contact' });
   await form.getByLabel('Prénom').fill('Léa');
