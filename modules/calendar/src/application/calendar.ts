@@ -8,7 +8,6 @@ import {
   StalwartUnavailableError,
 } from '@newgate/module-mail';
 import {
-  assertWhole,
   type EventChanges,
   type EventInput,
   type EventView,
@@ -104,7 +103,9 @@ export interface CalendarApi extends CalendarImporter, CalendarInvitations {
   getEvent(ctx: MailContext, id: string): Promise<EventView>;
   /** `created: false` : un événement de même `uid` existait déjà, il est rendu tel quel. */
   createEvent(ctx: MailContext, input: EventInput): Promise<{ event: EventView; created: boolean }>;
+  /** Par l'identifiant d'une occurrence, cette date seulement ; par celui de la série, toute la série (D-134). */
   updateEvent(ctx: MailContext, id: string, changes: EventChanges): Promise<EventView>;
+  /** Même choix : une date, ou toute la série. */
   deleteEvent(ctx: MailContext, id: string): Promise<void>;
 }
 
@@ -213,8 +214,7 @@ export function createCalendarModule(deps: {
   }
 
   async function deleteEvent(ctx: MailContext, id: string): Promise<void> {
-    const js = await load(ctx, id);
-    assertWhole(js);
+    await load(ctx, id);
     const result = await gateway.set(ctx, { destroy: [id] });
     const refused = (result.notDestroyed as Record<string, { type: string }> | null)?.[id];
     if (refused?.type === 'notFound') throw new NotFoundError();
@@ -307,6 +307,13 @@ export function createCalendarModule(deps: {
     async updateEvent(ctx, id, changes) {
       const js = await load(ctx, id);
       const patch = eventPatch(js, changes);
+      if (patch.recurrenceOverrides != null) {
+        // Récrites sous une autre heure : avec ce que d'autres logiciels y ont mis, rendu sur demande seulement.
+        const [whole] = await gateway.events(ctx, [id], ['recurrenceOverrides', 'iCalendar']);
+        if (whole === undefined) throw new NotFoundError();
+        const { recurrenceOverrides = null } = whole;
+        Object.assign(patch, eventPatch({ ...js, recurrenceOverrides }, changes));
+      }
       if (Object.keys(patch).length === 0) return toEventView(js);
       const result = await gateway.set(ctx, { update: { [id]: patch } });
       const refused = (result.notUpdated as Record<string, { type: string }> | null)?.[id];

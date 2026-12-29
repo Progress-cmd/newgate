@@ -10,6 +10,7 @@ import {
 import { newId, parseTenantId } from '@newgate/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  ChangedDatesError,
   EndBeforeStartError,
   InvalidTimeZoneError,
   InvalidWindowError,
@@ -256,33 +257,159 @@ describe('calendar recurrences', () => {
     expect(weekly.every((o) => o.recurring)).toBe(true);
   });
 
-  it('changes the text of a series written elsewhere, not its dates nor one instance (D-103)', async () => {
+  it('changes the hours of a series written elsewhere without losing its changed dates', async () => {
     const ctx = user();
     await importIcs(ctx, corpus('google.ics'));
     const window = { from: '2027-01-04', to: '2027-01-26', timeZone: 'Europe/Paris' };
-    const before = (await f.calendar.listOccurrences(ctx, window)).items;
-    const first = before.find((o) => o.title.startsWith('Réunion'));
-    if (first === undefined) throw new Error('aucune occurrence');
-    expect(await f.calendar.getEvent(ctx, first.eventId)).toMatchObject({
-      recurring: true,
-      fixedDates: true,
+    const meetings = async () =>
+      (await f.calendar.listOccurrences(ctx, window)).items.filter((o) =>
+        o.title.startsWith('Réunion'),
+      );
+    const id = (await meetings())[0]?.eventId ?? '';
+    await f.calendar.updateEvent(ctx, id, { start: '2027-01-04T08:00', location: 'Salle 9' });
+    // La date déplacée garde son heure, la date supprimée ne revient pas.
+    expect((await meetings()).map((o) => o.start)).toEqual([
+      '2027-01-04T08:00:00',
+      '2027-01-11T10:00:00',
+      '2027-01-25T08:00:00',
+    ]);
+    const daily = { recurrence: { frequency: 'daily', until: null } } as const;
+    await expect(f.calendar.updateEvent(ctx, id, daily)).rejects.toBeInstanceOf(ChangedDatesError);
+    await f.calendar.updateEvent(ctx, id, { ...daily, resetDates: true });
+    expect(await meetings()).toHaveLength(22);
+    await f.calendar.deleteEvent(ctx, id);
+    expect(await meetings()).toEqual([]);
+  });
+
+  it('changes and deletes one date of a series, as other clients read it', async () => {
+    const ctx = user();
+    const lines = (over: string[]) => [
+      'BEGIN:VEVENT',
+      'UID:une-date@example.org',
+      'DTSTAMP:20261229T000000Z',
+      ...over,
+      'BEGIN:VALARM',
+      'ACTION:AUDIO',
+      'TRIGGER:-PT15M',
+      'END:VALARM',
+      'END:VEVENT',
+    ];
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Example//FR',
+      ...lines([
+        'DTSTART;TZID=Europe/Paris:20270106T090000',
+        'DTEND;TZID=Europe/Paris:20270106T100000',
+        // « Le premier mercredi » : une règle que NewGate ne sait pas récrire.
+        'RRULE:FREQ=WEEKLY;BYMONTH=1,2',
+        'SUMMARY:Cours',
+        'X-FOO:serie',
+      ]),
+      ...lines([
+        'RECURRENCE-ID;TZID=Europe/Paris:20270113T090000',
+        'DTSTART;TZID=Europe/Paris:20270114T110000',
+        'DTEND;TZID=Europe/Paris:20270114T120000',
+        'SUMMARY:Cours déplacé',
+        'X-FOO:date',
+      ]),
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n');
+    const path = await calPath(ctx, 'une-date.ics');
+    expect((await dav(ctx, 'PUT', path, ics)).status).toBe(201);
+    const window = { from: '2027-01-04', to: '2027-02-01', timeZone: 'Europe/Paris' };
+    const dates = async () => (await f.calendar.listOccurrences(ctx, window)).items;
+    const [first, second, third, fourth] = await dates();
+    if (!first || !second || !third || !fourth) throw new Error('occurrences absentes');
+
+    expect(await f.calendar.getEvent(ctx, second.occurrenceId)).toMatchObject({
+      single: true,
+      title: 'Cours déplacé',
+      fixedDates: false,
+      start: '2027-01-14T11:00:00',
     });
+    await f.calendar.updateEvent(ctx, second.occurrenceId, { title: 'Cours à distance' });
+    const changed = await f.calendar.updateEvent(ctx, third.occurrenceId, {
+      start: '2027-01-21T14:00',
+      end: '2027-01-21T14:30',
+      location: 'Salle Été',
+      description: 'Apporter le livre',
+    });
+    expect(changed).toMatchObject({
+      id: third.occurrenceId,
+      start: '2027-01-21T14:00:00',
+      end: '2027-01-21T14:30:00',
+      location: 'Salle Été',
+    });
+    await f.calendar.deleteEvent(ctx, fourth.occurrenceId);
+    await f.calendar.deleteEvent(ctx, first.occurrenceId);
+    expect((await dates()).map((o) => [o.title, o.start])).toEqual([
+      ['Cours à distance', '2027-01-14T11:00:00'],
+      ['Cours', '2027-01-21T14:00:00'],
+    ]);
+    for (const action of [
+      f.calendar.deleteEvent(ctx, fourth.occurrenceId),
+      f.calendar.updateEvent(ctx, fourth.occurrenceId, { title: 'x' }),
+    ]) {
+      await expect(action).rejects.toBeInstanceOf(NotFoundError);
+    }
     await expect(
-      f.calendar.updateEvent(ctx, first.eventId, { end: '2027-01-04T12:00' }),
+      f.calendar.updateEvent(ctx, third.occurrenceId, { alerts: [5] }),
     ).rejects.toBeInstanceOf(ReadOnlyRecurrenceError);
-    expect(first.occurrenceId).not.toBe(first.eventId);
-    await expect(
-      f.calendar.updateEvent(ctx, first.occurrenceId, { title: 'x' }),
-    ).rejects.toBeInstanceOf(ReadOnlyRecurrenceError);
-    await expect(f.calendar.deleteEvent(ctx, first.occurrenceId)).rejects.toBeInstanceOf(
-      ReadOnlyRecurrenceError,
-    );
-    await f.calendar.updateEvent(ctx, first.eventId, { location: 'Salle 9' });
-    const after = (await f.calendar.listOccurrences(ctx, window)).items;
-    expect(after.map((o) => o.start)).toEqual(before.map((o) => o.start));
-    await f.calendar.deleteEvent(ctx, first.eventId);
-    const left = (await f.calendar.listOccurrences(ctx, window)).items;
-    expect(left.some((o) => o.eventId === first.eventId)).toBe(false);
+
+    const { text } = await dav(ctx, 'GET', path);
+    const parts = text.split('BEGIN:VEVENT').slice(1);
+    const part = (start: string) => parts.find((p) => p.includes(start)) ?? 'absent';
+    for (const gone of ['20270106T090000', '20270127T090000']) {
+      expect(part('RRULE')).toMatch(new RegExp(`EXDATE;TZID=Europe/Paris:.*${gone}`));
+    }
+    expect(part('RRULE')).toContain('SUMMARY:Cours\r\n');
+    expect(part('RECURRENCE-ID;TZID=Europe/Paris:20270113T090000')).toContain('X-FOO:date');
+    const own = part('RECURRENCE-ID;TZID=Europe/Paris:20270120T090000');
+    expect(own).toContain('DTSTART;TZID=Europe/Paris:20270121T140000');
+    expect(own).toContain('Salle Été');
+    expect(own).toContain('ACTION:AUDIO');
+  });
+
+  it('keeps what it does not know of a changed date when the series changes hours', async () => {
+    const ctx = user();
+    const path = await calPath(ctx, 'inconnu.ics');
+    const vevent = (...own: string[]) => [
+      'BEGIN:VEVENT',
+      'UID:inconnu@example.org',
+      'DTSTAMP:20261229T000000Z',
+      ...own,
+      'END:VEVENT',
+    ];
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Example//FR',
+      ...vevent('DTSTART:20270106T090000Z', 'DURATION:PT1H', 'RRULE:FREQ=WEEKLY', 'SUMMARY:Cours'),
+      ...vevent(
+        'RECURRENCE-ID:20270113T090000Z',
+        'DTSTART:20270114T110000Z',
+        'DURATION:PT1H',
+        'SUMMARY:Cours déplacé',
+        'X-FOO:date',
+      ),
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n');
+    expect((await dav(ctx, 'PUT', path, ics)).status).toBe(201);
+    const { items } = await f.calendar.listOccurrences(ctx, {
+      from: '2027-01-04',
+      to: '2027-01-12',
+      timeZone: 'UTC',
+    });
+    await f.calendar.updateEvent(ctx, items[0]?.eventId ?? '', {
+      start: '2027-01-06T08:00',
+      end: '2027-01-06T09:00',
+    });
+    const { text } = await dav(ctx, 'GET', path);
+    expect(text).toMatch(/RECURRENCE-ID[^\r\n]*20270113T080000/);
+    expect(text).toContain('X-FOO:date');
   });
 
   it('repeats an event across the time change, its last day included, as other clients read it', async () => {

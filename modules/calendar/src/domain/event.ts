@@ -31,11 +31,19 @@ import {
   validTimeZone,
 } from './time.ts';
 
-/** Ce qui ne se change pas ici : une seule occurrence, ou les dates d'une série écrite ailleurs (D-103). */
+/** Ce qui ne se change pas ici : les dates d'une série écrite ailleurs, ou ce qu'une date tient de sa série (D-134). */
 export class ReadOnlyRecurrenceError extends Error {
   constructor() {
     super('Cette partie de la série est en lecture seule');
     this.name = 'ReadOnlyRecurrenceError';
+  }
+}
+
+/** Ce changement effacerait les dates changées ou supprimées une à une : à confirmer (`resetDates`). */
+export class ChangedDatesError extends Error {
+  constructor() {
+    super('Des dates de la série ont été changées une à une');
+    this.name = 'ChangedDatesError';
   }
 }
 
@@ -139,6 +147,8 @@ export const eventChanges = z
     description: fields.description,
     recurrence: recurrenceChange.nullable(),
     alerts: alertInput,
+    /** Les dates changées ou supprimées une à une reviennent à la règle, s'il le faut. */
+    resetDates: z.boolean(),
   })
   .partial()
   .strict();
@@ -203,11 +213,12 @@ function recurrenceOf(js: JsEvent): Recurrence | null {
 
 const nonEmpty = (v: unknown) => v != null && (typeof v !== 'object' || Object.keys(v).length > 0);
 
-/** Série dont les dates ne se changent pas ici : règle plus riche, ou occurrences déplacées ou retirées. */
-const hasFixedDates = (js: JsEvent) =>
-  isRecurring(js) && (recurrenceOf(js) === null || nonEmpty(js.recurrenceOverrides));
-
+/** Une date d'une série, lue par son propre identifiant. */
 const isInstance = (js: JsEvent) => js.baseEventId != null || js.recurrenceId != null;
+
+/** Série dont NewGate ne sait pas écrire la règle : ses dates ne se changent pas ici. */
+const hasFixedDates = (js: JsEvent) =>
+  isRecurring(js) && !isInstance(js) && recurrenceOf(js) === null;
 
 /** Création : propriétés JSCalendar d'un nouvel événement. */
 export function toJsEvent(input: EventInput): Record<string, unknown> {
@@ -318,7 +329,9 @@ export interface EventView extends AlertsView {
   location: string | null;
   description: string | null;
   recurring: boolean;
-  /** `null` pour un événement seul, ou une règle que NewGate ne sait pas écrire. */
+  /** Une seule date d'une série. */
+  single: boolean;
+  /** `null` pour un événement seul, une date d'une série, ou une règle que NewGate ne sait pas écrire. */
   recurrence: Recurrence | null;
   /** Les dates et la répétition se changent depuis un autre logiciel. */
   fixedDates: boolean;
@@ -341,6 +354,7 @@ export function toEventView(js: JsEvent): EventView {
     location: location === undefined ? null : (js.locations?.[location]?.name ?? null),
     description: js.description ?? null,
     recurring: isRecurring(js),
+    single: isInstance(js),
     recurrence: recurrenceOf(js),
     fixedDates: hasFixedDates(js),
     ...alertsOf(js),
@@ -376,9 +390,56 @@ export function toOccurrence(js: JsEvent, viewerTimeZone: string): Occurrence {
   };
 }
 
-/** Une série se supprime entière ; une seule de ses occurrences, pas encore (D-103). */
-export function assertWhole(js: JsEvent): void {
-  if (isInstance(js)) throw new ReadOnlyRecurrenceError();
+/** Une date tient de sa série sa répétition, ses rappels et sa forme (journée entière ou non). */
+function assertOwn(view: EventView, changes: EventChanges): void {
+  const { recurrence: rule, alerts, allDay } = changes;
+  const kept =
+    rule === undefined &&
+    (allDay ?? view.allDay) === view.allDay &&
+    // Stalwart ignore sans le dire le rappel d'une seule date (fait 63).
+    (alerts === undefined || [...alerts].sort((a, b) => a - b).join() === view.alerts.join());
+  if (!kept) throw new ReadOnlyRecurrenceError();
+}
+
+/** La nouvelle règle passe par toutes les dates que l'ancienne a avant sa propre fin. */
+function goesThrough(before: Recurrence, after: Recurrence | null): boolean {
+  if (after === null) return false;
+  const endless = (rule: Recurrence): Recurrence => ({ ...rule, count: null, until: null });
+  if (!sameRule(endless(before), endless(after))) return false;
+  return after.count === null || (before.count !== null && after.count >= before.count);
+}
+
+/**
+ * Dates changées une à une, quand celles de la série changent. Elles sont rangées sous leur date et leur heure
+ * d'origine : non décalées avec la série, une date supprimée reviendrait et une date déplacée doublerait (fait 63).
+ */
+function movedOverrides(
+  js: JsEvent,
+  view: EventView,
+  next: { start: string; allDay: boolean; rule: Recurrence | null },
+  reset: boolean,
+): Record<string, unknown> {
+  const overrides = Object.entries(js.recurrenceOverrides ?? {});
+  if (overrides.length === 0 || view.recurrence === null) return {};
+  const [day, hour] = [view.start.slice(0, 10), (js.start ?? '').slice(10)];
+  const followed =
+    next.start.slice(0, 10) === day &&
+    next.allDay === view.allDay &&
+    goesThrough(view.recurrence, next.rule);
+  if (!followed) {
+    if (!reset) throw new ChangedDatesError();
+    return { recurrenceOverrides: null };
+  }
+  const until = next.rule?.until ?? null;
+  const kept = overrides
+    .filter(([date]) => until === null || date.slice(0, 10) <= until)
+    .map(([date, change]): [string, unknown] => [
+      date.endsWith(hour) ? `${date.slice(0, 10)}${next.start.slice(10)}` : date,
+      change,
+    ]);
+  const same = kept.length === overrides.length && next.start.slice(10) === hour;
+  if (same) return {};
+  return { recurrenceOverrides: kept.length === 0 ? null : Object.fromEntries(kept) };
 }
 
 /**
@@ -386,8 +447,8 @@ export function assertWhole(js: JsEvent): void {
  * jamais réécrits (D-58).
  */
 export function eventPatch(js: JsEvent, changes: EventChanges): Record<string, unknown> {
-  assertWhole(js);
   const view = toEventView(js);
+  if (isInstance(js)) assertOwn(view, changes);
   const patch: Record<string, unknown> = {};
   if (changes.title !== undefined && changes.title !== view.title) patch.title = changes.title;
   if (changes.description !== undefined) {
@@ -441,6 +502,13 @@ export function eventPatch(js: JsEvent, changes: EventChanges): Record<string, u
   if (!same || (rule !== null && Object.keys(dates).length > 0)) {
     dates.recurrenceRule = rule === null ? null : ruleToJs(rule, next.start, allDay);
   }
-  if (Object.keys(dates).length > 0 && view.fixedDates) throw new ReadOnlyRecurrenceError();
-  return { ...patch, ...dates };
+  if (Object.keys(dates).length === 0) return patch;
+  if (view.fixedDates) throw new ReadOnlyRecurrenceError();
+  const overrides = movedOverrides(
+    js,
+    view,
+    { start: next.start, allDay, rule },
+    changes.resetDates === true,
+  );
+  return { ...patch, ...dates, ...overrides };
 }
