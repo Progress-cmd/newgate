@@ -26,6 +26,20 @@ Points relevés par ce client :
 - Stalwart renvoie `/.well-known/caldav` vers `/dav/cal`, **sans barre finale**. La liste blanche du proxy accepte donc aussi `/dav/cal`, `/dav/card` et `/dav/pal` exactement. Sinon, la découverte échoue (404) chez tout client qui suit la redirection.
 - Ce qui est créé par l'API (JMAP) porte un nom de ressource sans extension (`…/default/sU8yi9N0Nv`). Les RFC 4791 et 6352 laissent ce nom libre, et DAVx⁵ comme Thunderbird ne regardent pas l'extension. En revanche, `tsdav` filtre par défaut sur `.ics` : le test lui passe un `urlFilter` neutre.
 
+## Fiches de contact complètes (D-135)
+
+| Cas | Attendu |
+| --- | --- |
+| Photo ajoutée dans le web | `PHOTO` dans la fiche, en vCard 4.0 comme en 3.0 ; l'ancienne ne reste pas |
+| Photo venue d'un téléphone (JPEG, PNG, GIF, WebP) | Affichée. Un autre format (HEIC) est gardé, sans être affiché |
+| Photo par adresse (`PHOTO;VALUE=uri`) | Jamais chargée ; la fiche le dit ; remplaçable |
+| Anniversaire sans année | `BDAY:--0412` (4.0) ou `--04-12` (3.0). Une fiche d'iPhone garde `X-APPLE-OMIT-YEAR=1604` tant qu'aucune année n'est donnée |
+| Plusieurs adresses, avec complément | Une `ADR` chacune. La boîte postale n'est pas montrée, mais gardée |
+| `ROLE`, étiquettes, services d'une organisation | Pas montrés, gardés |
+| Export `.vcf` | Tous les champs affichés, sauf la photo |
+
+Reste à vérifier sur un vrai téléphone, dans les deux sens : la photo, et l'anniversaire sans année.
+
 ## Rappels et répétitions (D-133)
 
 Tests : `modules/calendar/src/domain/recurrence.test.ts` et `alerts.test.ts` (formes), `modules/calendar/test/calendar.int.test.ts` (aller-retour par CalDAV).

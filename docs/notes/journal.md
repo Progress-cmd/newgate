@@ -4,6 +4,20 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-29 — Session 52 : fiches de contact complètes
+
+**Fait**
+- Contacts (D-135, troisième des quatre PR) : photo, anniversaire, plusieurs adresses postales, fonction, surnom, sites web.
+- Deux défauts anciens corrigés : retirer la première de plusieurs lignes décalait les étiquettes des suivantes (e-mails, téléphones) ; deux lignes ajoutées ensemble pouvaient recevoir la même clé, et la première était perdue.
+
+**Appris**
+- Sonder Stalwart avant d'écrire a évité trois pièges : l'année 1604 d'Apple, le type de l'ancienne photo qui reste sur la nouvelle, et la limite de 512 Kio par fiche (fait 64).
+- Le port 5173 peut être pris par un autre projet : Playwright réutilise alors le mauvais site, et les tests échouent à la connexion sans dire pourquoi.
+
+**Reste**
+- Essai sur un vrai téléphone (`docs/compat/agenda-contacts.md`) : photo et anniversaire sans année, dans les deux sens.
+- PR 4 : contacts reliés au mail et à l'agenda. Une photo dans la liste, si elle manque à l'usage.
+
 ## 2026-12-29 — Session 51 : une seule date d'une série
 
 **Fait**
