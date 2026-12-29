@@ -312,7 +312,7 @@ test('alice changes one date of a series, deletes another, then puts them all ba
   await editSeries();
   await series.getByLabel('Toutes les … semaines').fill('2');
   await series.getByRole('button', { name: 'Enregistrer' }).click();
-  await expect(series.getByText(/changées ou supprimées une à une/)).toBeVisible();
+  await expect(series.getByText(/changées, ajoutées ou supprimées une à une/)).toBeVisible();
   await expectUsableScreen(page);
   await series.getByRole('button', { name: 'Enregistrer quand même' }).click();
   await expect(series).toBeHidden();

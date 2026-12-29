@@ -98,7 +98,7 @@
     "nonexistent-local-time": "Cette heure n'existe pas ce jour-là (passage à l'heure d'été). Choisissez une autre heure.",
     "invalid-time-zone": "Ce fuseau horaire n'est pas reconnu.",
     "read-only-recurrence": "Les dates de cette série se changent dans le logiciel qui l'a créée, ou depuis votre téléphone.",
-    "changed-dates": "Des dates de cette série ont été changées ou supprimées une à une. Ce changement les remettra comme les autres.",
+    "changed-dates": "Des dates de cette série ont été changées, ajoutées ou supprimées une à une. Ce nouveau réglage effacera tout ou partie de ces changements.",
     "invalid-window": "Cette période est trop longue pour être affichée.",
     "import-too-large": "Ce fichier est trop volumineux (10 Mo et 5 000 éléments au plus).",
     "malformed-file": "Ce fichier est illisible ou abîmé : rien n'a été importé.",

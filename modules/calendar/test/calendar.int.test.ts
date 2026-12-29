@@ -301,7 +301,7 @@ describe('calendar recurrences', () => {
       ...lines([
         'DTSTART;TZID=Europe/Paris:20270106T090000',
         'DTEND;TZID=Europe/Paris:20270106T100000',
-        // « Le premier mercredi » : une règle que NewGate ne sait pas récrire.
+        // Le mercredi, en janvier et février : une règle que NewGate ne sait pas récrire.
         'RRULE:FREQ=WEEKLY;BYMONTH=1,2',
         'SUMMARY:Cours',
         'X-FOO:serie',
@@ -370,6 +370,51 @@ describe('calendar recurrences', () => {
     expect(own).toContain('DTSTART;TZID=Europe/Paris:20270121T140000');
     expect(own).toContain('Salle Été');
     expect(own).toContain('ACTION:AUDIO');
+  });
+
+  it('keeps a date added after the end, and the length of a moved one, when the series changes hours', async () => {
+    const ctx = user();
+    const vevent = (...own: string[]) => [
+      'BEGIN:VEVENT',
+      'UID:ajoutee@example.org',
+      'DTSTAMP:20261229T000000Z',
+      ...own,
+      'END:VEVENT',
+    ];
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Example//FR',
+      ...vevent(
+        'DTSTART:20270104T100000Z',
+        'DURATION:PT1H',
+        'RRULE:FREQ=WEEKLY;UNTIL=20270125T235959Z',
+        'RDATE:20270210T100000Z',
+        'SUMMARY:Cours',
+      ),
+      ...vevent(
+        'RECURRENCE-ID:20270111T100000Z',
+        'DTSTART:20270111T150000Z',
+        'DURATION:PT1H',
+        'SUMMARY:Cours',
+      ),
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n');
+    expect((await dav(ctx, 'PUT', await calPath(ctx, 'ajoutee.ics'), ics)).status).toBe(201);
+    const window = { from: '2027-01-04', to: '2027-02-20', timeZone: 'UTC' };
+    const dates = async () => (await f.calendar.listOccurrences(ctx, window)).items;
+    await f.calendar.updateEvent(ctx, (await dates())[0]?.eventId ?? '', {
+      start: '2027-01-04T09:00',
+      end: '2027-01-04T11:00',
+    });
+    expect((await dates()).map((o) => [o.start, o.end])).toEqual([
+      ['2027-01-04T09:00:00', '2027-01-04T11:00:00'],
+      ['2027-01-11T15:00:00', '2027-01-11T16:00:00'],
+      ['2027-01-18T09:00:00', '2027-01-18T11:00:00'],
+      ['2027-01-25T09:00:00', '2027-01-25T11:00:00'],
+      ['2027-02-10T09:00:00', '2027-02-10T11:00:00'],
+    ]);
   });
 
   it('keeps what it does not know of a changed date when the series changes hours', async () => {

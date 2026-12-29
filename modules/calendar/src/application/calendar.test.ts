@@ -1,5 +1,5 @@
 import { newId, parseTenantId } from '@newgate/platform';
-import { StalwartResponseTooLargeError } from '@newgate/module-mail';
+import { StalwartResponseTooLargeError, StalwartUnavailableError } from '@newgate/module-mail';
 import { describe, expect, it } from 'vitest';
 import { createCalendarModule } from './calendar.ts';
 
@@ -37,6 +37,61 @@ function fake(
 }
 const ctx = { tenantId: parseTenantId(newId()), userId: newId() };
 const search = (query: string) => ({ query, timeZone: 'UTC' });
+
+describe('changing a series while a phone writes', () => {
+  /** Faux Stalwart : le téléphone supprime une date juste avant la première écriture. */
+  const series = (always = false) => {
+    let state = 1;
+    let gone: Record<string, unknown> | null = null;
+    const written: Record<string, unknown>[] = [];
+    const jmap = (_ctx: unknown, _scope: string, _using: string[], calls: unknown[]) => {
+      const methodResponses = (calls as [string, Record<string, unknown>][]).map(([name, args]) => {
+        if (name === 'CalendarEvent/get') {
+          const js = {
+            id: 'e',
+            title: 'Cours',
+            start: '2027-01-04T10:00:00',
+            duration: 'PT1H',
+            timeZone: 'Europe/Paris',
+            recurrenceRule: { frequency: 'weekly' },
+            recurrenceOverrides: gone,
+          };
+          return [name, { state: String(state), list: [js] }];
+        }
+        if (always || state === 1) {
+          state += 1;
+          gone = { '2027-01-11T10:00:00': { excluded: true } };
+        }
+        if (args.ifInState !== String(state)) return ['error', { type: 'stateMismatch' }];
+        written.push((args.update as Record<string, Record<string, unknown>>).e ?? {});
+        return [name, { updated: { e: null } }];
+      });
+      return Promise.resolve({ methodResponses });
+    };
+    return { calendar: createCalendarModule({ mail: { jmap } as unknown as Deps }), written };
+  };
+  const later = { start: '2027-01-04T09:00', end: '2027-01-04T10:00' };
+
+  it('starts again from what the phone wrote', async () => {
+    const { calendar, written } = series();
+    await calendar.updateEvent(ctx, 'e', later);
+    expect(written).toEqual([
+      {
+        start: '2027-01-04T09:00:00',
+        recurrenceRule: { '@type': 'RecurrenceRule', frequency: 'weekly' },
+        recurrenceOverrides: { '2027-01-11T09:00:00': { excluded: true } },
+      },
+    ]);
+  });
+
+  it('gives up without writing when the calendar never stops changing', async () => {
+    const { calendar, written } = series(true);
+    await expect(calendar.updateEvent(ctx, 'e', later)).rejects.toBeInstanceOf(
+      StalwartUnavailableError,
+    );
+    expect(written).toEqual([]);
+  });
+});
 
 describe('bounds of a search', () => {
   it('stops at ten million characters, and lets the server answer others meanwhile', async () => {

@@ -41,6 +41,9 @@ const MAX_READS = 40;
 /** Événements comparés sans rendre la main : `core` répond aux autres entre-temps. */
 const COMPARED_AT_ONCE = 25;
 
+/** Essais au plus d'une modification, quand l'agenda change entre la lecture et l'écriture. */
+const UPDATE_TURNS = 5;
+
 /** Agendas par compte au plus : la liste est lue entière à chaque page (D-103). */
 export const MAX_CALENDARS = 50;
 
@@ -305,17 +308,16 @@ export function createCalendarModule(deps: {
     },
 
     async updateEvent(ctx, id, changes) {
-      const js = await load(ctx, id);
-      const patch = eventPatch(js, changes);
-      if (patch.recurrenceOverrides != null) {
-        // Récrites sous une autre heure : avec ce que d'autres logiciels y ont mis, rendu sur demande seulement.
-        const [whole] = await gateway.events(ctx, [id], ['recurrenceOverrides', 'iCalendar']);
-        if (whole === undefined) throw new NotFoundError();
-        const { recurrenceOverrides = null } = whole;
-        Object.assign(patch, eventPatch({ ...js, recurrenceOverrides }, changes));
+      // Le téléphone écrit aussi : les dates d'une série changée ici partent toujours de ce qui vient d'être lu.
+      let result: Record<string, unknown> | null = null;
+      for (let turn = 0; result === null; turn += 1) {
+        if (turn === UPDATE_TURNS) throw new StalwartUnavailableError('agenda sans cesse modifié');
+        const { event, state } = await gateway.snapshot(ctx, id);
+        if (event === undefined) throw new NotFoundError();
+        const patch = eventPatch(event, changes);
+        if (Object.keys(patch).length === 0) return toEventView(event);
+        result = await gateway.setUnchanged(ctx, state, { update: { [id]: patch } });
       }
-      if (Object.keys(patch).length === 0) return toEventView(js);
-      const result = await gateway.set(ctx, { update: { [id]: patch } });
       const refused = (result.notUpdated as Record<string, { type: string }> | null)?.[id];
       if (refused?.type === 'notFound') throw new NotFoundError();
       if (refused !== undefined) throw refusedWrite(refused.type, 'modification refusée');

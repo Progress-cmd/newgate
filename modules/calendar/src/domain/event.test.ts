@@ -422,6 +422,17 @@ describe('event patch', () => {
       });
     });
 
+    it('keeps the time zone of its series, even a floating one', () => {
+      const floating = { ...one, timeZone: null };
+      expect(
+        eventPatch(floating, {
+          start: '2027-04-04T12:00',
+          end: '2027-04-04T13:00',
+          timeZone: 'Europe/Paris',
+        }),
+      ).toEqual({ start: '2027-04-04T12:00:00' });
+    });
+
     it('leaves to the series what one date cannot have', () => {
       for (const changes of [
         { recurrence: null },
@@ -455,20 +466,57 @@ describe('event patch', () => {
         recurrenceRule: expect.objectContaining({ until: '2027-06-30T23:59:59' }) as unknown,
         recurrenceOverrides: {
           '2027-04-04T09:00:00': { excluded: true },
-          '2027-04-11T09:00:00': moved,
+          // Sa durée était celle de la série : elle la garde.
+          '2027-04-11T09:00:00': { ...moved, duration: 'PT1H' },
           '2027-04-14T18:00:00': {},
         },
       });
-      expect(eventPatch(series, { end: '2027-03-28T12:00' })).not.toHaveProperty(
+      expect(eventPatch(series, { end: '2027-03-28T12:00' })).toMatchObject({
+        recurrenceOverrides: {
+          ...recurrenceOverrides,
+          '2027-04-11T10:00:00': { ...moved, duration: 'PT1H' },
+        },
+      });
+    });
+
+    it('asks when two dates of the same day would become one', () => {
+      expect(() =>
+        eventPatch(
+          stored({
+            ...weekly,
+            recurrenceOverrides: {
+              '2027-04-11T10:00:00': { excluded: true },
+              '2027-04-11T18:00:00': {},
+            },
+          }),
+          { start: '2027-03-28T18:00', end: '2027-03-28T19:00' },
+        ),
+      ).toThrow(ChangedDatesError);
+    });
+
+    it('keeps a date added after the end of the series', () => {
+      const added = { ...recurrenceOverrides, '2027-07-14T10:00:00': {} };
+      const late = stored({ ...weekly, recurrenceOverrides: added });
+      expect(
+        eventPatch(late, { start: '2027-03-28T09:00', end: '2027-03-28T10:00' }),
+      ).toHaveProperty(['recurrenceOverrides', '2027-07-14T09:00:00']);
+      expect(eventPatch(late, { recurrence: { ...rule, until: '2027-07-04' } })).not.toHaveProperty(
         'recurrenceOverrides',
       );
     });
 
-    it('keeps those before a new end, and all of them when the series goes on for longer', () => {
-      expect(eventPatch(series, { recurrence: { ...rule, until: '2027-04-10' } })).toMatchObject({
+    it('keeps those before a new end, asks before losing others, and keeps all when it goes on for longer', () => {
+      const early = { recurrence: { ...rule, until: '2027-04-10' } };
+      expect(() => eventPatch(series, early)).toThrow(ChangedDatesError);
+      expect(eventPatch(series, { ...early, resetDates: true })).toMatchObject({
         recurrenceOverrides: { '2027-04-04T10:00:00': { excluded: true } },
       });
-      expect(eventPatch(series, { recurrence: { ...rule, until: '2027-04-01' } })).toMatchObject({
+      // Une date déjà supprimée n'est pas une perte.
+      const gone = stored({
+        ...weekly,
+        recurrenceOverrides: { '2027-04-04T10:00:00': { excluded: true } },
+      });
+      expect(eventPatch(gone, { recurrence: { ...rule, until: '2027-04-01' } })).toMatchObject({
         recurrenceOverrides: null,
       });
       for (const until of ['2027-05-30', '2027-12-31', null]) {

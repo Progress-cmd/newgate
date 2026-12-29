@@ -98,7 +98,7 @@
     "nonexistent-local-time": "This time does not exist on that day (daylight saving time change). Choose another time.",
     "invalid-time-zone": "This time zone is not recognized.",
     "read-only-recurrence": "Change the dates of this series in the app that created it, or from your phone.",
-    "changed-dates": "Some dates of this series were changed or deleted one by one. This change will put them back like the others.",
+    "changed-dates": "Some dates of this series were changed, added or deleted one by one. This new setting will erase some or all of these changes.",
     "invalid-window": "This period is too long to be shown.",
     "import-too-large": "This file is too large (10 MB and 5,000 items at most).",
     "malformed-file": "This file is unreadable or damaged: nothing was imported.",

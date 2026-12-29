@@ -409,6 +409,8 @@ function goesThrough(before: Recurrence, after: Recurrence | null): boolean {
   return after.count === null || (before.count !== null && after.count >= before.count);
 }
 
+type Override = Record<string, unknown> | null;
+
 /**
  * Dates changées une à une, quand celles de la série changent. Elles sont rangées sous leur date et leur heure
  * d'origine : non décalées avec la série, une date supprimée reviendrait et une date déplacée doublerait (fait 63).
@@ -416,30 +418,42 @@ function goesThrough(before: Recurrence, after: Recurrence | null): boolean {
 function movedOverrides(
   js: JsEvent,
   view: EventView,
-  next: { start: string; allDay: boolean; rule: Recurrence | null },
+  next: { start: string; duration: string; allDay: boolean; rule: Recurrence | null },
   reset: boolean,
 ): Record<string, unknown> {
-  const overrides = Object.entries(js.recurrenceOverrides ?? {});
+  const overrides = Object.entries((js.recurrenceOverrides ?? {}) as Record<string, Override>);
   if (overrides.length === 0 || view.recurrence === null) return {};
-  const [day, hour] = [view.start.slice(0, 10), (js.start ?? '').slice(10)];
-  const followed =
-    next.start.slice(0, 10) === day &&
-    next.allDay === view.allDay &&
-    goesThrough(view.recurrence, next.rule);
-  if (!followed) {
+  const dropAll = () => {
     if (!reset) throw new ChangedDatesError();
     return { recurrenceOverrides: null };
-  }
+  };
+  const followed =
+    next.start.slice(0, 10) === view.start.slice(0, 10) &&
+    next.allDay === view.allDay &&
+    goesThrough(view.recurrence, next.rule);
+  if (!followed) return dropAll();
+
+  // Une fin rapprochée retire ce qui la suit. Sinon, une date ajoutée après la fin (RDATE) reste.
+  const before = view.recurrence.until;
   const until = next.rule?.until ?? null;
-  const kept = overrides
-    .filter(([date]) => until === null || date.slice(0, 10) <= until)
-    .map(([date, change]): [string, unknown] => [
-      date.endsWith(hour) ? `${date.slice(0, 10)}${next.start.slice(10)}` : date,
-      change,
-    ]);
-  const same = kept.length === overrides.length && next.start.slice(10) === hour;
-  if (same) return {};
-  return { recurrenceOverrides: kept.length === 0 ? null : Object.fromEntries(kept) };
+  const end = until !== null && (before === null || until < before) ? until : null;
+  const kept = overrides.filter(([date]) => end === null || date.slice(0, 10) <= end);
+  const lost = overrides.filter((one) => !kept.includes(one));
+  if (!reset && lost.some(([, change]) => change?.excluded !== true)) throw new ChangedDatesError();
+
+  const hour = (js.start ?? '').slice(10);
+  const duration = js.duration ?? 'PT0S';
+  const sameHours = next.start.slice(10) === hour && next.duration === duration;
+  if (sameHours && lost.length === 0) return {};
+  const moved = kept.map(([date, change]): [string, Override] => [
+    date.endsWith(hour) ? `${date.slice(0, 10)}${next.start.slice(10)}` : date,
+    // Stalwart ne garde pas la durée d'une date déplacée quand c'est celle de la série.
+    change?.start !== undefined && next.duration !== duration ? { duration, ...change } : change,
+  ]);
+  const byDate = Object.fromEntries(moved);
+  // Deux dates du même jour tomberaient à la même heure.
+  if (Object.keys(byDate).length < moved.length) return dropAll();
+  return { recurrenceOverrides: moved.length === 0 ? null : byDate };
 }
 
 /**
@@ -484,7 +498,8 @@ export function eventPatch(js: JsEvent, changes: EventChanges): Record<string, u
     start,
     end: changes.end ?? view.end,
     allDay,
-    timeZone: allDay ? null : (changes.timeZone ?? view.timeZone),
+    // Une date reste dans le fuseau de sa série, même sans fuseau.
+    timeZone: allDay ? null : ((view.single ? undefined : changes.timeZone) ?? view.timeZone),
   });
   // Fuseau inconnu, lu comme une heure flottante : il reste celui de l'événement tant qu'on n'en donne pas.
   if (!allDay && next.timeZone === null) next.timeZone = js.timeZone ?? null;
@@ -507,7 +522,7 @@ export function eventPatch(js: JsEvent, changes: EventChanges): Record<string, u
   const overrides = movedOverrides(
     js,
     view,
-    { start: next.start, allDay, rule },
+    { start: next.start, duration: next.duration, allDay, rule },
     changes.resetDates === true,
   );
   return { ...patch, ...dates, ...overrides };

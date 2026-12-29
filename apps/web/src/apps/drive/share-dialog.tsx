@@ -65,13 +65,14 @@ function Sharing({ node, onClose }: { node: DriveNode; onClose: () => void }) {
   const turn = useRef<Promise<unknown>>(Promise.resolve());
   /** Un geste à la fois, chacun après le précédent : aucun n'est perdu. Vrai s'il a réussi. */
   const attempt = (action: () => Promise<void>, said: string): Promise<boolean> => {
+    // Ici, pas au début de chaque geste : le refus du précédent resterait sinon invisible.
+    setProblem(null);
     const mine = turn.current.then(() => run(action, said));
     turn.current = mine;
     return mine;
   };
   const run = async (action: () => Promise<void>, said: string): Promise<boolean> => {
     setBusy(true);
-    setProblem(null);
     try {
       await action();
       announce(said);

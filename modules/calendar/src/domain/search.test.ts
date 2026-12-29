@@ -89,6 +89,16 @@ describe('event search', () => {
     expect([past('2020-03-01'), past('2020-03-10')]).toEqual([false, true]);
   });
 
+  it('is not over before a date moved later', () => {
+    const js = event('x', '2027-01-04T09:00:00', {
+      recurrenceRule: { frequency: 'weekly', until: '2027-01-11T23:59:59' },
+      recurrenceOverrides: { '2027-01-11T09:00:00': { start: '2027-02-20T09:00:00' } },
+    });
+    expect(searchResults([js], 'Europe/Paris', new Date('2027-02-10T12:00:00Z'), 1)[0]?.past).toBe(
+      false,
+    );
+  });
+
   it('keeps the first results only', () => {
     const now = new Date('2027-01-10T12:00:00Z');
     const events = ['2027-01-09', '2027-02-01', '2020-01-01', '2027-01-20'].map((day) =>
