@@ -15,12 +15,14 @@ import {
 import { scanPassword } from '@newgate/platform/testing';
 import { type ClamdTestServer, eicar, MARKER_BYTES, startClamdTestServer } from '@newgate/testing';
 import { sql } from 'drizzle-orm';
+import { deflateRawSync } from 'node:zlib';
 import officeCrypto from 'officecrypto-tool';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createClamdScanner, type ClamdResult, type Scanner } from '../src/infra/clamav/clamd.ts';
 import { BLOB_RESCAN, BLOB_STORED, blobKey, type BlobStorage } from '../src/index.ts';
 import { createDriveScanHandlers } from '../src/jobs/scan-blob.ts';
-import { blindSpots, buried, craftZip, tarHead } from './crafted-zip.ts';
+import { craftTar, mistaken } from './crafted-tar.ts';
+import { blindSpots, buried, craftZip } from './crafted-zip.ts';
 import { BUCKET, type DriveFixture, startDriveFixture, uploadFile } from './support.ts';
 
 let f: DriveFixture;
@@ -391,12 +393,40 @@ describe('verdicts avec le vrai clamd', () => {
     }
   });
 
+  it('ce que clamd prend pour un tar ou un disque n’est jamais sain (D-132)', async () => {
+    const witness = Buffer.concat([Buffer.alloc(300, 'newgate '), MARKER_BYTES()]);
+    for (const [name, bytes] of Object.entries(mistaken(witness, deflateRawSync(witness)))) {
+      const scanner = spy(liveScanner());
+      const d = await deposit(bytes, 'archive');
+      await handlerOf({ scanner }).run(d.t, d.blobId, 1);
+      expect(scanner.results, name).toEqual([{ kind: 'ok' }]);
+      expect(await stateOf(d.t, d.blobId), name).toMatchObject({
+        scan_status: 'unscannable',
+        scan_reason: 'limits',
+        read_through: false,
+      });
+    }
+  });
+
+  it('l’en-tête étendu d’un tar, que clamd saute, lui est donné (D-132)', async () => {
+    const scanner = spy(liveScanner());
+    const file = { content: Buffer.from('bonjour') };
+    const d = await deposit(craftTar([{ type: 'x', content: MARKER_BYTES() }, file]), 'a.tar');
+    await handlerOf({ scanner }).run(d.t, d.blobId, 1);
+    expect(scanner.results[0]).toEqual({ kind: 'ok' });
+    expect(await stateOf(d.t, d.blobId)).toMatchObject({
+      scan_status: 'infected',
+      scan_signature: 'NewGate.Test.Marker.UNOFFICIAL',
+    });
+  });
+
   it('une image disque ou un tar dont les archives sont lisibles est sain', async () => {
     const zip = craftZip([{ content: Buffer.from('bonjour') }]);
-    for (const start of [Buffer.alloc(512), tarHead()]) {
-      const d = await deposit(
-        Buffer.concat([start, Buffer.alloc(512), zip, Buffer.alloc(1024), zip]),
-      );
+    for (const bytes of [
+      Buffer.concat([Buffer.alloc(1024), zip, Buffer.alloc(1024), zip]),
+      craftTar([{ content: zip }, { name: 'b', content: zip }]),
+    ]) {
+      const d = await deposit(bytes);
       await handlerOf().run(d.t, d.blobId, 1);
       expect(await stateOf(d.t, d.blobId)).toMatchObject({
         scan_status: 'clean',

@@ -880,7 +880,13 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
       'ancien genre de fichier': craftTar([{ ...file, type: '\0' }]),
       'marque de GNU': craftTar([{ ...file, fields: [[257, 'ustar  \0']] }]),
       'champs sans zéros devant': craftTar([
-        { ...file, fields: [[100, '   644 \0'], [108, '\0'.repeat(16)]] },
+        {
+          ...file,
+          fields: [
+            [100, '   644 \0'],
+            [108, '\0'.repeat(16)],
+          ],
+        },
       ]),
       'numéro en binaire': craftTar([{ ...file, fields: [[108, '\x80\0\0\0\x01\x02\x03\x04']] }]),
       'nom de cent caractères': craftTar([{ ...file, name: 'n'.repeat(100) }]),
@@ -913,7 +919,7 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
       'lien qui reprend après un octet nul': one({ fields: [[157, 'a\0b']] }),
       'champ numérique illisible': one({ fields: [[100, 'mode']] }),
       'taille illisible': one({ size: 'x'.repeat(12) }),
-      'taille coupée': one({ size: '0000\0000001\0' }),
+      'taille coupée': one({ size: '0000\x000000001' }),
       'taille en binaire': one({ size: '\x80\0\0\0\0\0\0\0\0\0\x11\x30' }),
       'taille absente': one({ size: '\0'.repeat(12) }),
       'entrée trop grosse': one({ content: Buffer.alloc(LIMIT) }),
@@ -927,7 +933,10 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
       'en-tête étendu énorme': craftTar([{ type: 'x', content: Buffer.alloc(2 ** 20 + 1, 48) }]),
     };
     for (const [name, bytes] of Object.entries(tars)) {
-      expect([name, await check(bytes, { maxEntryBytes: name.includes('énorme') ? 2 ** 24 : LIMIT })]).toEqual([name, 'limits']);
+      expect([
+        name,
+        await check(bytes, { maxEntryBytes: name.includes('énorme') ? 2 ** 24 : LIMIT }),
+      ]).toEqual([name, 'limits']);
     }
     const many = (count: number) => craftTar(Array<CraftedTarEntry>(count).fill({}));
     expect(await check(many(10_000))).toBeNull();
@@ -935,7 +944,20 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
   });
 
   it('refuses a tar whose first name is the start of another format', async () => {
-    const starts = ['MZ', 'BZh9', 'Rar!', '%PDF-1.4', '{\\rtf1', 'MSCF', 'begin 644 a', 'From: a', 'X-Autre: a', 'From a', '\x60\xea', '\xca\xfe\xba\xbe'];
+    const starts = [
+      'MZ',
+      'BZh9',
+      'Rar!',
+      '%PDF-1.4',
+      '{\\rtf1',
+      'MSCF',
+      'begin 644 a',
+      'From: a',
+      'X-Autre: a',
+      'From a',
+      '\x60\xea',
+      '\xca\xfe\xba\xbe',
+    ];
     for (const name of starts) {
       expect([name, await check(craftTar([{ ...file, name }]))]).toEqual([name, 'limits']);
       // Plus loin, un nom n'est qu'un nom.
@@ -954,6 +976,8 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
     // Un lecteur de PDF accepte un document qui commence un peu plus loin.
     expect(await check(craftTar([pax('9 a=%PDF-1.4'), file]))).toBe('limits');
     // Mis bout à bout, ils tromperaient encore l'antivirus.
-    expect(await check(craftTar([pax('n'.repeat(200)), pax(`${'n'.repeat(57)}ustar`)]))).toBe('limits');
+    expect(await check(craftTar([pax('n'.repeat(200)), pax(`${'n'.repeat(57)}ustar`)]))).toBe(
+      'limits',
+    );
   });
 });
