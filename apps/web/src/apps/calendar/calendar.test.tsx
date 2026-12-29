@@ -741,7 +741,11 @@ describe('calendar: one date of a series', () => {
       );
     });
     expect(api.updateEvent).toHaveBeenCalledTimes(3);
-    expect(vi.mocked(api.updateEvent!).mock.calls[1]?.[1]).not.toHaveProperty('resetDates');
+    expect(api.updateEvent).toHaveBeenNthCalledWith(
+      2,
+      'ev1',
+      expect.not.objectContaining({ resetDates: true }),
+    );
   });
 });
 
