@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   cardPatch,
+  contactChanges,
   contactInput,
   isGroup,
+  photoPatch,
   type JsCard,
   matches,
   sortContacts,
@@ -49,8 +51,8 @@ describe('contact view', () => {
       id: 'b',
       addressBookId: 'b',
       name: { given: 'Zoé', family: 'Martin', full: 'Zoé Martin' },
-      emails: [{ type: 'work', value: 'zoe@example.org' }],
-      phones: [{ type: 'mobile', value: '06 98 76 54 32' }],
+      emails: [{ key: 'k1', type: 'work', value: 'zoe@example.org' }],
+      phones: [{ key: 'k1', type: 'mobile', value: '06 98 76 54 32' }],
       addresses: [
         {
           key: 'k1',
@@ -148,7 +150,7 @@ describe('contact writes', () => {
     expect(() =>
       contactInput.parse({
         name: { full: 'x' },
-        emails: Array.from({ length: 21 }, () => ({ type: 'home', value: 'a@b.c' })),
+        emails: Array.from({ length: 101 }, () => ({ type: 'home', value: 'a@b.c' })),
         phones: [],
       }),
     ).toThrow();
@@ -287,7 +289,14 @@ describe('complete cards', () => {
       birthday: '1985-04-12',
       addresses: [
         { key: 'k1', type: 'home', street: '1 rue A', locality: 'Lyon' },
-        { key: 'k2', type: 'work', extra: 'Bât. C', street: '2 rue B', locality: 'Paris' },
+        {
+          key: 'k2',
+          type: 'work',
+          box: 'BP 2',
+          extra: 'Bât. C',
+          street: '2 rue B',
+          locality: 'Paris',
+        },
       ],
     });
   });
@@ -440,7 +449,7 @@ describe('complete cards', () => {
   it('keeps an address that shows nothing', () => {
     const card: JsCard = {
       id: 'p',
-      addresses: { k1: { components: [{ kind: 'postOfficeBox', value: 'BP 2' }] } },
+      addresses: { k1: { components: [{ kind: 'floor', value: '3' }] } },
     };
     expect(toContactView(card).addresses).toEqual([]);
     expect(cardPatch(card, { addresses: [] })).toEqual({});
@@ -472,5 +481,139 @@ describe('complete cards', () => {
       expect.objectContaining({ number: '2' }),
       expect.objectContaining({ number: '3' }),
     ]);
+  });
+
+  it('removes one line and corrects the next one without mixing their labels', () => {
+    const card: JsCard = {
+      id: 'k',
+      emails: {
+        k1: { address: 'a@x.org', label: 'Asso' },
+        k2: { address: 'b@x.org', label: 'Bureau' },
+      },
+      phones: {
+        k1: { number: '1', features: { mobile: true }, label: 'Perso' },
+        k2: { number: '1', contexts: { work: true }, features: { voice: true }, label: 'Bureau' },
+      },
+      links: { k1: { uri: 'https://a.org', label: 'A' }, k2: { uri: 'https://b.org', label: 'B' } },
+    };
+    expect(
+      cardPatch(card, {
+        emails: [{ key: 'k2', type: 'other', value: 'b2@x.org' }],
+        phones: [{ key: 'k2', type: 'work', value: '1' }],
+        websites: ['https://b2.org'],
+      }),
+    ).toEqual({
+      'emails/k1': null,
+      'emails/k2/address': 'b2@x.org',
+      'phones/k1': null,
+      // Un site n'a pas de clé : mieux vaut une étiquette perdue qu'une étiquette fausse.
+      'links/k1': null,
+      'links/k2': null,
+      'links/l1': { uri: 'https://b2.org' },
+    });
+  });
+
+  it('adds a new line instead of giving it the entry of a removed one', () => {
+    const card: JsCard = { id: 'k', emails: { k1: { address: 'a@x.org', label: 'Asso' } } };
+    expect(
+      Object.keys(cardPatch(card, { emails: [{ type: 'home', value: 'new@x.org' }] })),
+    ).toEqual(['emails/k1/address', 'emails/k1/contexts']);
+    expect(
+      cardPatch(
+        { id: 'k', emails: { k1: { address: 'a@x.org' }, k2: { address: 'b@x.org' } } },
+        {
+          emails: [
+            { key: 'k2', type: 'other', value: 'b@x.org' },
+            { type: 'other', value: 'new@x.org' },
+          ],
+        },
+      ),
+    ).toEqual({ 'emails/k1': null, 'emails/e2': { address: 'new@x.org' } });
+  });
+
+  it('accepts back what another software wrote: street on two lines, short e-mail, long lists', () => {
+    const card: JsCard = {
+      id: 'k',
+      emails: { k1: { address: 'a' } },
+      addresses: { k1: { components: [{ kind: 'name', value: '12 rue A\nBât. B' }] } },
+    };
+    const { emails, addresses } = toContactView(card);
+    expect(contactChanges.safeParse({ emails, addresses }).success).toBe(true);
+    const many = Array.from({ length: 40 }, () => ({ type: 'other', value: '1'.repeat(150) }));
+    expect(contactChanges.safeParse({ phones: many }).success).toBe(true);
+  });
+
+  it('leaves one photo only, and keeps a logo', () => {
+    const card: JsCard = {
+      id: 'k',
+      media: {
+        k1: { kind: 'photo', blobId: 'a' },
+        k2: { kind: 'photo', blobId: 'b' },
+        k3: { kind: 'logo', blobId: 'c' },
+      },
+    };
+    expect(photoPatch(card, { blobId: 'n', mediaType: 'image/png' })).toEqual({
+      media: {
+        k3: { kind: 'logo', blobId: 'c' },
+        m1: { kind: 'photo', blobId: 'n', mediaType: 'image/png' },
+      },
+    });
+    expect(photoPatch(card, null)).toEqual({ media: { k3: { kind: 'logo', blobId: 'c' } } });
+  });
+
+  it('drops the ready-made label and the map point of an address that changed', () => {
+    const card: JsCard = {
+      id: 'k',
+      addresses: {
+        k1: {
+          full: '1 rue A, Lyon',
+          coordinates: 'geo:45.7,4.8',
+          components: [{ kind: 'locality', value: 'Lyon' }],
+        },
+      },
+    };
+    expect(
+      cardPatch(card, { addresses: [{ key: 'k1', type: 'other', locality: 'Metz' }] }),
+    ).toEqual({
+      'addresses/k1/components': [{ kind: 'locality', value: 'Metz' }],
+      'addresses/k1/full': null,
+      'addresses/k1/coordinates': null,
+    });
+    expect(cardPatch(card, { addresses: [{ key: 'k1', type: 'home', locality: 'Lyon' }] })).toEqual(
+      {
+        'addresses/k1/contexts': { private: true },
+      },
+    );
+  });
+
+  it('keeps the hidden parts of an address whose shown fields were emptied', () => {
+    const card: JsCard = {
+      id: 'k',
+      addresses: {
+        k1: {
+          components: [
+            { kind: 'floor', value: '3' },
+            { kind: 'locality', value: 'Lyon' },
+          ],
+        },
+        k2: { components: [{ kind: 'locality', value: 'Metz' }] },
+      },
+    };
+    expect(
+      cardPatch(card, {
+        addresses: [
+          { key: 'k1', type: 'other' },
+          { key: 'k2', type: 'other' },
+        ],
+      }),
+    ).toEqual({
+      'addresses/k1/components': [{ kind: 'floor', value: '3' }],
+      'addresses/k2': null,
+    });
+  });
+
+  it('leaves a nickname with a comma alone when it did not change', () => {
+    const card: JsCard = { id: 'k', nicknames: { k1: { name: 'Jim, Jr' } } };
+    expect(cardPatch(card, { nickname: 'Jim, Jr' })).toEqual({});
   });
 });

@@ -48,6 +48,10 @@ export interface ContactsGateway {
   cards(ctx: MailContext, ids: string[], properties?: string[]): Promise<JsCard[]>;
   /** Toutes les cartes du compte, au plus `limit`. */
   allCards(ctx: MailContext, limit: number, properties: string[]): Promise<JsCard[]>;
+  /** Une carte, avec l'état du compte au moment de la lecture. */
+  snapshot(ctx: MailContext, id: string): Promise<{ card: JsCard | undefined; state: string }>;
+  /** Écrit si rien n'a changé depuis cet état ; sinon `null`, et rien n'est écrit. */
+  setUnchanged(ctx: MailContext, state: string, args: Args): Promise<Args | null>;
   set(ctx: MailContext, args: Args, opts?: JmapCallOptions): Promise<Args>;
   /** Cartes JSContact d'un blob vCard ; `null` s'il n'est pas lisible (notParsable). */
   parse(ctx: MailContext, blobId: string, opts?: JmapCallOptions): Promise<Args[] | null>;
@@ -105,6 +109,19 @@ export function createContactsGateway(mail: Pick<MailApi, 'jmap'>): ContactsGate
       const responses = await call(ctx, [['ContactCard/query', { limit }, 'q']]);
       const ids = responseOf(responses, 0, 'ContactCard/query').ids as string[];
       return cards(ctx, ids, properties);
+    },
+
+    async snapshot(ctx, id) {
+      const responses = await call(ctx, [['ContactCard/get', { ids: [id] }, 'g']]);
+      const { list, state } = responseOf(responses, 0, 'ContactCard/get');
+      return { card: (list as JsCard[])[0], state: String(state) };
+    },
+
+    async setUnchanged(ctx, state, args) {
+      const responses = await call(ctx, [['ContactCard/set', { ...args, ifInState: state }, 's']]);
+      const [name, error] = responses[0] as [string, { type?: unknown }];
+      if (name === 'error' && error.type === 'stateMismatch') return null;
+      return responseOf(responses, 0, 'ContactCard/set');
     },
 
     async set(ctx, args, opts) {

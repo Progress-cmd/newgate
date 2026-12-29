@@ -53,6 +53,8 @@ export type EmailType = (typeof EMAIL_TYPES)[number];
 export type PhoneType = (typeof PHONE_TYPES)[number];
 
 export interface Address {
+  /** Boîte postale. */
+  box?: string | undefined;
   /** Complément : appartement, bâtiment, étage. */
   extra?: string | undefined;
   street?: string | undefined;
@@ -69,12 +71,21 @@ export interface ContactAddress extends Address {
   type: AddressType;
 }
 
+/** Ligne d'une liste. `key` désigne son entrée dans la fiche : à renvoyer telle quelle. */
+interface Line<T> {
+  key?: string | undefined;
+  type: T;
+  value: string;
+}
+
 export interface ContactView {
   id: string;
+  /** Contenu lu, à renvoyer en modifiant pour ne pas écraser ce qui a changé ailleurs. */
+  version?: string;
   addressBookId: string;
   name: { given?: string; family?: string; full: string };
-  emails: { type: EmailType; value: string }[];
-  phones: { type: PhoneType; value: string }[];
+  emails: Line<EmailType>[];
+  phones: Line<PhoneType>[];
   addresses: ContactAddress[];
   /** Surnoms, séparés par une virgule. */
   nickname?: string;
@@ -93,6 +104,7 @@ export interface ContactView {
 
 /** Composants d'adresse que l'API expose, dans l'ordre d'écriture. */
 const ADDRESS_KINDS = [
+  ['box', 'postOfficeBox'],
   ['extra', 'apartment'],
   ['street', 'name'],
   ['locality', 'locality'],
@@ -114,30 +126,41 @@ const text = (max: number) =>
     .regex(/^(?:[^\p{Cc}]|[\n\r\t])*$/u);
 const jmapId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
+// Limites larges : le formulaire renvoie la liste entière, avec des lignes venues d'autres logiciels
+// (rue sur deux lignes, adresse incomplète). Stalwart borne la fiche à 512 Kio.
+const MAX_LINES = 100;
+const key = z.string().min(1).max(255).optional();
+
 const nameSchema = z
-  .object({ given: line(200).optional(), family: line(200).optional(), full: line(400).optional() })
+  .object({
+    given: line(1000).optional(),
+    family: line(1000).optional(),
+    full: line(2000).optional(),
+  })
   .strict();
 const emailsSchema = z
-  .array(z.object({ type: z.enum(EMAIL_TYPES), value: line(320).min(3) }).strict())
-  .max(20);
+  .array(z.object({ key, type: z.enum(EMAIL_TYPES), value: line(1000).min(1) }).strict())
+  .max(MAX_LINES);
 const phonesSchema = z
-  .array(z.object({ type: z.enum(PHONE_TYPES), value: line(64).min(1) }).strict())
-  .max(20);
+  .array(z.object({ key, type: z.enum(PHONE_TYPES), value: line(1000).min(1) }).strict())
+  .max(MAX_LINES);
+const part = text(1000).optional();
 const addressSchema = z
   .object({
-    key: z.string().min(1).max(255).optional(),
+    key,
     type: z.enum(ADDRESS_TYPES),
-    extra: line(200).optional(),
-    street: line(500).optional(),
-    locality: line(200).optional(),
-    region: line(200).optional(),
-    postcode: line(32).optional(),
-    country: line(200).optional(),
+    box: part,
+    extra: part,
+    street: part,
+    locality: part,
+    region: part,
+    postcode: part,
+    country: part,
   })
   .strict();
 
-const addressesSchema = z.array(addressSchema).max(20);
-const websitesSchema = z.array(line(2000).min(1)).max(20);
+const addressesSchema = z.array(addressSchema).max(MAX_LINES);
+const websitesSchema = z.array(line(4000).min(1)).max(MAX_LINES);
 
 /** Année d'Apple pour un anniversaire sans année (`X-APPLE-OMIT-YEAR=1604`). */
 const NO_YEAR = 1604;
@@ -173,12 +196,12 @@ export const contactInput = z
     emails: emailsSchema.default([]),
     phones: phonesSchema.default([]),
     addresses: addressesSchema.default([]),
-    nickname: line(200).nullable().optional(),
-    title: line(200).nullable().optional(),
+    nickname: line(2000).nullable().optional(),
+    title: line(1000).nullable().optional(),
     websites: websitesSchema.default([]),
     birthday: birthdaySchema.nullable().optional(),
-    organization: line(200).nullable().optional(),
-    note: text(10_000).nullable().optional(),
+    organization: line(1000).nullable().optional(),
+    note: text(100_000).nullable().optional(),
   })
   .strict();
 export type ContactInput = z.input<typeof contactInput>;
@@ -190,12 +213,13 @@ export const contactChanges = z
     emails: emailsSchema,
     phones: phonesSchema,
     addresses: addressesSchema,
-    nickname: line(200).nullable(),
-    title: line(200).nullable(),
+    nickname: line(2000).nullable(),
+    title: line(1000).nullable(),
     websites: websitesSchema,
     birthday: birthdaySchema.nullable(),
-    organization: line(200).nullable(),
-    note: text(10_000).nullable(),
+    organization: line(1000).nullable(),
+    note: text(100_000).nullable(),
+    version: z.string().max(64),
   })
   .partial()
   .strict();
@@ -271,6 +295,8 @@ const shownEntries = <T>(
   shown: (value: T) => boolean,
 ): [string, T][] => Object.entries(map ?? {}).filter(([, value]) => shown(value));
 
+const emailsOf = (card: JsCard) => shownEntries(card.emails, (e) => e.address !== undefined);
+const phonesOf = (card: JsCard) => shownEntries(card.phones, (p) => p.number !== undefined);
 const nicknamesOf = (card: JsCard) => shownEntries(card.nicknames, (n) => (n.name ?? '') !== '');
 /** `ROLE` (ce que la personne fait) reste à part : la vue ne montre que `TITLE`. */
 const titleOf = (card: JsCard) =>
@@ -335,12 +361,12 @@ export function toContactView(card: JsCard): ContactView {
       ...(family === undefined ? {} : { family }),
       full,
     },
-    emails: Object.values(card.emails ?? {}).flatMap((e) =>
-      e.address === undefined ? [] : [{ type: emailType(e.contexts), value: e.address }],
-    ),
-    phones: Object.values(card.phones ?? {}).flatMap((p) =>
-      p.number === undefined ? [] : [{ type: phoneType(p), value: p.number }],
-    ),
+    emails: emailsOf(card).map(([key, e]) => ({
+      key,
+      type: emailType(e.contexts),
+      value: e.address ?? '',
+    })),
+    phones: phonesOf(card).map(([key, p]) => ({ key, type: phoneType(p), value: p.number ?? '' })),
     addresses: addressesOf(card).map(([key, a]) => ({
       key,
       type: emailType(a.contexts),
@@ -474,21 +500,30 @@ function freshKeys(map: Record<string, unknown> | undefined, prefix: string) {
 }
 
 /**
- * Associe les lignes voulues aux entrées existantes : d'abord celles de même valeur, puis les autres
- * dans l'ordre. Retirer une ligne ne décale donc pas les étiquettes des suivantes.
+ * Associe les lignes voulues aux entrées de la fiche : par leur clé, sinon par leur valeur. Sans
+ * aucune clé, les lignes restantes se suivent dans l'ordre, sauf si une ligne a été retirée : on ne
+ * saurait plus laquelle, et une étiquette perdue vaut mieux qu'une étiquette fausse.
  */
 function align<T, V>(
   entries: readonly [string, T][],
   next: readonly V[],
   same: (entry: T, value: V) => boolean,
+  keyOf: (value: V) => string | undefined = () => undefined,
 ): { pairs: ([string, T] | undefined)[]; gone: string[] } {
   const left = [...entries];
-  const pairs = next.map((value) => {
-    const index = left.findIndex(([, entry]) => same(entry, value));
+  const take = (found: (entry: [string, T]) => boolean) => {
+    const index = left.findIndex(found);
     return index === -1 ? undefined : left.splice(index, 1)[0];
+  };
+  const byKey = next.map((value) => {
+    const wanted = keyOf(value);
+    return wanted === undefined ? undefined : take(([key]) => key === wanted);
   });
+  const byValue = byKey.map((pair, i) => pair ?? take(([, entry]) => same(entry, next[i] as V)));
+  const inOrder =
+    next.length >= entries.length && next.every((value) => keyOf(value) === undefined);
   return {
-    pairs: pairs.map((pair) => pair ?? left.shift()),
+    pairs: inOrder ? byValue.map((pair) => pair ?? left.shift()) : byValue,
     gone: left.map(([key]) => key),
   };
 }
@@ -551,9 +586,10 @@ export function cardPatch(card: JsCard, changes: ContactChanges): Record<string,
 
   if (changes.emails !== undefined) {
     const { pairs, gone } = align(
-      shownEntries(card.emails, (e) => e.address !== undefined),
+      emailsOf(card),
       changes.emails,
       (entry, email) => entry.address === email.value,
+      (email) => email.key,
     );
     const fresh = freshKeys(card.emails, 'e');
     changes.emails.forEach((email, i) => {
@@ -573,9 +609,10 @@ export function cardPatch(card: JsCard, changes: ContactChanges): Record<string,
 
   if (changes.phones !== undefined) {
     const { pairs, gone } = align(
-      shownEntries(card.phones, (p) => p.number !== undefined),
+      phonesOf(card),
       changes.phones,
       (entry, phone) => entry.number === phone.value,
+      (phone) => phone.key,
     );
     const fresh = freshKeys(card.phones, 'p');
     changes.phones.forEach((phone, i) => {
@@ -598,12 +635,17 @@ export function cardPatch(card: JsCard, changes: ContactChanges): Record<string,
   if (changes.addresses !== undefined) {
     const left = new Map(addressesOf(card));
     const fresh = freshKeys(card.addresses, 'a');
-    changes.addresses.filter(isFilled).forEach((address, i) => {
+    changes.addresses.forEach((address, i) => {
       const existing = address.key === undefined ? undefined : left.get(address.key);
       if (address.key === undefined || existing === undefined) {
+        if (!isFilled(address)) return;
         patch[`addresses/${fresh(i + 1)}`] = addressEntry(address);
         return;
       }
+      const managed = new Set<string>(ADDRESS_KINDS.map(([, kind]) => kind));
+      const kept = (existing.components ?? []).filter((c) => !managed.has(c.kind));
+      // Vidée : elle part, sauf s'il en reste une partie que l'API ne montre pas.
+      if (!isFilled(address) && kept.length === 0) return;
       left.delete(address.key);
       const path = `addresses/${pointer(address.key)}`;
       if (emailType(existing.contexts) !== address.type) {
@@ -613,10 +655,12 @@ export function cardPatch(card: JsCard, changes: ContactChanges): Record<string,
       if (
         JSON.stringify(next) !== JSON.stringify(addressComponents(addressOf(existing.components)))
       ) {
-        // Les composants non exposés (boîte postale…) sont gardés en tête.
-        const managed = new Set<string>(ADDRESS_KINDS.map(([, kind]) => kind));
-        const kept = (existing.components ?? []).filter((c) => !managed.has(c.kind));
+        // Les composants non exposés (étage, quartier…) sont gardés en tête.
         patch[`${path}/components`] = [...kept, ...next];
+        // L'étiquette toute faite et le point sur la carte décrivaient l'ancienne adresse.
+        for (const stale of ['full', 'coordinates']) {
+          if (existing[stale] !== undefined) patch[`${path}/${stale}`] = null;
+        }
       }
     });
     for (const key of left.keys()) patch[`addresses/${pointer(key)}`] = null;
@@ -628,7 +672,10 @@ export function cardPatch(card: JsCard, changes: ContactChanges): Record<string,
       prefix: 'n',
       property: 'name',
       entries: nicknamesOf(card),
-      next: changes.nickname === undefined ? undefined : splitNicknames(changes.nickname ?? ''),
+      next:
+        changes.nickname === undefined || changes.nickname === (view.nickname ?? null)
+          ? undefined
+          : splitNicknames(changes.nickname ?? ''),
     },
     {
       table: 'links',
@@ -718,16 +765,18 @@ export function cardPatch(card: JsCard, changes: ContactChanges): Record<string,
   return patch;
 }
 
-/** Remplace ou retire la photo. L'entrée est neuve : le type de l'ancienne image ne reste pas. */
+/** Remplace ou retire les photos. L'entrée est neuve : le type de l'ancienne image ne reste pas. */
 export function photoPatch(
   card: JsCard,
   photo: { blobId: string; mediaType: string } | null,
 ): Record<string, unknown> {
   const current = photoOf(card);
   if (photo === null && current === undefined) return {};
-  const media: Record<string, unknown> = { ...card.media };
+  // Une fiche peut porter plusieurs photos : l'ancienne ne doit pas réapparaître.
+  const media: Record<string, unknown> = Object.fromEntries(
+    Object.entries(card.media ?? {}).filter(([, m]) => m.kind !== 'photo'),
+  );
   const key = freshKeys(card.media, 'm')(1);
-  if (current !== undefined) Reflect.deleteProperty(media, current.key);
   if (photo !== null) media[key] = { kind: 'photo', ...photo };
   return { media: Object.keys(media).length === 0 ? null : media };
 }

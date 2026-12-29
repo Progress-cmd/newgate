@@ -23,7 +23,12 @@ import {
 import type { FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z, ZodError } from 'zod';
-import { type ContactsApi, InvalidCursorError } from '../application/contacts.ts';
+import {
+  ContactChangedError,
+  type ContactsApi,
+  ContactTooLargeError,
+  InvalidCursorError,
+} from '../application/contacts.ts';
 import {
   IMPORT_MAX_BYTES,
   ImportTooLargeError,
@@ -61,6 +66,10 @@ function toProblem(error: unknown): unknown {
       'Fichier trop volumineux (10 Mio et 5 000 contacts au plus)',
     );
   }
+  if (error instanceof ContactChangedError)
+    return problem(409, 'contact-changed', 'Fiche changée ailleurs depuis sa lecture');
+  if (error instanceof ContactTooLargeError)
+    return problem(413, 'contact-too-large', 'Fiche trop lourde (512 Kio, photo comprise)');
   if (error instanceof PhotoTooLargeError)
     return problem(413, 'photo-too-large', 'Photo trop lourde (256 Kio au plus)');
   if (error instanceof UnreadablePhotoError)
@@ -86,14 +95,20 @@ const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const addressBook = z.object({ id: z.string(), name: z.string(), isDefault: z.boolean() });
 const contact = z.object({
   id: z.string(),
+  version: z.string().optional(),
   addressBookId: z.string(),
   name: z.object({ given: z.string().optional(), family: z.string().optional(), full: z.string() }),
-  emails: z.array(z.object({ type: z.enum(EMAIL_TYPES), value: z.string() })),
-  phones: z.array(z.object({ type: z.enum(PHONE_TYPES), value: z.string() })),
+  emails: z.array(
+    z.object({ key: z.string().optional(), type: z.enum(EMAIL_TYPES), value: z.string() }),
+  ),
+  phones: z.array(
+    z.object({ key: z.string().optional(), type: z.enum(PHONE_TYPES), value: z.string() }),
+  ),
   addresses: z.array(
     z.object({
       key: z.string().optional(),
       type: z.enum(ADDRESS_TYPES),
+      box: z.string().optional(),
       extra: z.string().optional(),
       street: z.string().optional(),
       locality: z.string().optional(),

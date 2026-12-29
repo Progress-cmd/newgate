@@ -4,7 +4,13 @@
 import { MailboxFullError, type MailContext, NotFoundError } from '@newgate/module-mail';
 import { newId, parseTenantId } from '@newgate/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PHOTO_MAX_BYTES, PhotoTooLargeError, UnreadablePhotoError } from '../src/index.ts';
+import {
+  ContactChangedError,
+  ContactTooLargeError,
+  PHOTO_MAX_BYTES,
+  PhotoTooLargeError,
+  UnreadablePhotoError,
+} from '../src/index.ts';
 import { type ContactsFixture, corpus, FULL_TENANT, startContactsFixture } from './support.ts';
 
 let f: ContactsFixture;
@@ -96,8 +102,8 @@ describe('contacts', () => {
       emails: [{ type: 'work', value: 'helene@example.org' }],
       phones: [{ type: 'mobile', value: '+33 6 12 34 56 78' }],
     });
-    expect(updated.emails).toEqual([{ type: 'work', value: 'helene@example.org' }]);
-    expect(updated.phones).toEqual([{ type: 'mobile', value: '+33 6 12 34 56 78' }]);
+    expect(updated.emails).toMatchObject([{ type: 'work', value: 'helene@example.org' }]);
+    expect(updated.phones).toMatchObject([{ type: 'mobile', value: '+33 6 12 34 56 78' }]);
   });
 
   it('finds Hélène Durand with « helene » and « dur », and sorts with Intl.Collator', async () => {
@@ -228,7 +234,55 @@ describe('contacts', () => {
     expect(updated.nickname).toBeUndefined();
     expect(updated.addresses).toEqual([{ ...home, locality: 'Metz' }]);
     const { items } = await f.contacts.listContacts(ctx, { limit: 10, locale: 'fr' });
-    expect(items).toEqual([updated]);
+    // La liste ne porte pas la version : elle ne sert qu'à modifier.
+    const { version, ...shown } = updated;
+    expect(version).toBeDefined();
+    expect(items).toEqual([shown]);
+  });
+
+  it('refuses to overwrite a card changed elsewhere since it was read', async () => {
+    const ctx = f.user();
+    const read = await f.contacts.createContact(ctx, {
+      name: { given: 'Léa' },
+      emails: [{ type: 'home', value: 'a@example.org' }],
+    });
+    expect((await f.contacts.getContact(ctx, read.id)).version).toBe(read.version);
+    // Un autre contact qui change ne gêne pas.
+    await f.contacts.createContact(ctx, { name: { given: 'Autre' } });
+    const phone = await f.contacts.updateContact(ctx, read.id, { note: 'écrit ailleurs' });
+    expect(phone.version).not.toBe(read.version);
+    const late = { title: 'Directrice', version: read.version };
+    await expect(f.contacts.updateContact(ctx, read.id, late)).rejects.toBeInstanceOf(
+      ContactChangedError,
+    );
+    const after = await f.contacts.updateContact(ctx, read.id, {
+      ...late,
+      version: phone.version,
+    });
+    expect(after).toMatchObject({ title: 'Directrice', note: 'écrit ailleurs' });
+  });
+
+  it('keeps two changes made at the same time', async () => {
+    const ctx = f.user();
+    const { id } = await f.contacts.createContact(ctx, { name: { given: 'Léa' } });
+    await Promise.all([
+      f.contacts.updateContact(ctx, id, { title: 'Directrice' }),
+      f.contacts.updateContact(ctx, id, { note: 'n' }),
+      f.contacts.setPhoto(ctx, id, PNG),
+    ]);
+    const after = await f.contacts.getContact(ctx, id);
+    expect(after).toMatchObject({ title: 'Directrice', note: 'n' });
+    expect(after.photo).toBeDefined();
+  });
+
+  it('says that a card is too heavy when a text no longer fits', async () => {
+    const ctx = f.user();
+    const heavy = `BEGIN:VCARD\r\nVERSION:3.0\r\nUID:pleine\r\nN:Pleine;;;;\r\nFN:Pleine\r\nX-DATA:${'a'.repeat(520_000)}\r\nEND:VCARD\r\n`;
+    expect((await dav(ctx, 'PUT', `${await bookPath(ctx)}pleine.vcf`, heavy)).status).toBe(201);
+    const { items } = await f.contacts.listContacts(ctx, { limit: 10, locale: 'fr' });
+    await expect(
+      f.contacts.updateContact(ctx, items[0]?.id ?? '', { note: 'n'.repeat(9000) }),
+    ).rejects.toBeInstanceOf(ContactTooLargeError);
   });
 
   it('puts, reads, replaces and removes a photo', async () => {

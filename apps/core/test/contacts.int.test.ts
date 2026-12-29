@@ -57,12 +57,16 @@ describe('contacts routes', () => {
     });
 
     const found = await g.call(alice, 'GET', '/contacts?query=helene%20dur&limit=10');
-    expect(found.json).toEqual({ items: [created.json], next: null });
+    const { version, ...shown } = created.json;
+    expect(version).toEqual(expect.any(String));
+    expect(found.json).toEqual({ items: [shown], next: null });
 
     const patched = await g.call(alice, 'PATCH', `/contacts/${id}`, {
       json: { organization: 'Mairie de Lyon' },
     });
     expect(patched.json.organization).toBe('Mairie de Lyon');
+    const late = await g.call(alice, 'PATCH', `/contacts/${id}`, { json: { note: 'x', version } });
+    expect([late.status, late.json.type]).toEqual([409, '/problems/contact-changed']);
     expect((await g.call(alice, 'GET', `/contacts/${id}`)).json).toEqual(patched.json);
 
     expect((await g.call(alice, 'DELETE', `/contacts/${id}`)).status).toBe(204);
