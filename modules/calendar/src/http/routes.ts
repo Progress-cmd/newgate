@@ -36,14 +36,14 @@ import {
 } from '../application/import.ts';
 import { INVITATION_MAX_BYTES, InvitationNotApplicableError } from '../application/invitations.ts';
 import { ANSWERS, INVITATION_METHODS, INVITATION_STATES } from '../domain/invitation.ts';
+import { eventChanges, eventInput, ReadOnlyRecurrenceError } from '../domain/event.ts';
+import { FREQUENCIES, WEEKDAYS } from '../domain/recurrence.ts';
 import {
   EndBeforeStartError,
-  eventChanges,
-  eventInput,
-  FREQUENCIES,
-  ReadOnlyRecurrenceError,
-} from '../domain/event.ts';
-import { InvalidTimeZoneError, NonexistentLocalTimeError, validTimeZone } from '../domain/time.ts';
+  InvalidTimeZoneError,
+  NonexistentLocalTimeError,
+  validTimeZone,
+} from '../domain/time.ts';
 
 /** Écritures par utilisateur et par minute (D-51, contraintes globales du plan 2.1). */
 export const CALENDAR_WRITES_PER_MINUTE = 300;
@@ -51,6 +51,8 @@ export const CALENDAR_WRITES_PER_MINUTE = 300;
 export const CALENDAR_IMPORTS_PER_HOUR = 10;
 /** Exports par utilisateur et par heure : chacun lit un agenda entier. */
 export const CALENDAR_EXPORTS_PER_HOUR = 30;
+/** Recherches par utilisateur et par minute : chacune lit tous les événements (D-133). */
+export const CALENDAR_SEARCHES_PER_MINUTE = 120;
 /** Invitations lues ou appliquées par utilisateur et par minute (D-110) : chacune passe par l'analyseur. */
 export const CALENDAR_INVITATIONS_PER_MINUTE = 120;
 
@@ -135,6 +137,20 @@ const occurrence = z.object({
   timeZone: z.string().nullable(),
   recurring: z.boolean(),
 });
+const recurrenceView = z
+  .object({
+    frequency: z.enum(FREQUENCIES),
+    interval: z.number().int(),
+    weekdays: z.array(z.enum(WEEKDAYS)),
+    count: z.number().int().nullable(),
+    until: z.string().nullable(),
+  })
+  .nullable();
+const foundEvent = occurrence.extend({
+  location: z.string().nullable(),
+  recurrence: recurrenceView,
+  past: z.boolean(),
+});
 const eventView = z.object({
   id: z.string(),
   calendarId: z.string(),
@@ -147,8 +163,10 @@ const eventView = z.object({
   location: z.string().nullable(),
   description: z.string().nullable(),
   recurring: z.boolean(),
-  recurrence: z.object({ frequency: z.enum(FREQUENCIES), until: z.string().nullable() }).nullable(),
+  recurrence: recurrenceView,
   fixedDates: z.boolean(),
+  alerts: z.array(z.number().int()).describe('Rappels, en minutes avant le début'),
+  otherAlerts: z.number().int().describe('Rappels d’un autre logiciel, gardés tels quels'),
 });
 const calendarInput = z
   .object({
@@ -368,6 +386,29 @@ export function registerCalendarRoutes(
             : { calendarIds: typeof calendarId === 'string' ? [calendarId] : calendarId }),
         }),
       );
+    },
+  );
+
+  api.get(
+    '/calendar/events',
+    {
+      preHandler: userRateLimit(app, {
+        name: 'calendar-searches',
+        perMinute: CALENDAR_SEARCHES_PER_MINUTE,
+      }),
+      schema: {
+        tags,
+        operationId: 'searchEvents',
+        summary: 'Chercher un événement par son titre, son lieu ou sa description',
+        querystring: z
+          .object({ query: z.string().trim().min(1).max(200), timeZone: z.string().max(64) })
+          .strict(),
+        response: { 200: z.object({ items: z.array(foundEvent), truncated: z.boolean() }) },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return run(() => calendar.searchEvents(ctx, request.query));
     },
   );
 

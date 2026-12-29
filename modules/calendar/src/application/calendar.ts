@@ -18,6 +18,7 @@ import {
   toOccurrence,
 } from '../domain/event.ts';
 import { mergeCalendars } from '../domain/export.ts';
+import { type FoundEvent, matchesEvent, searchResults } from '../domain/search.ts';
 import { LOCAL_DATE, LOCAL_DATE_TIME, localToUtc, validTimeZone } from '../domain/time.ts';
 import { createCalendarGateway } from '../infra/stalwart/calendar-jmap.ts';
 import { type CalendarImporter, createCalendarImporter } from './import.ts';
@@ -29,6 +30,10 @@ export const CALENDAR_MODULE = 'calendar';
 export const MAX_WINDOW_DAYS = 62;
 /** Occurrences rendues au plus par fenêtre (`maxObjectsInGet` de Stalwart) ; au-delà, `truncated`. */
 export const MAX_OCCURRENCES = 500;
+
+/** Événements lus au plus par une recherche, les plus récents ; et trouvés au plus (D-133). */
+const MAX_SEARCHED = 5000;
+export const MAX_FOUND = 100;
 
 /** Agendas par compte au plus : la liste est lue entière à chaque page (D-103). */
 export const MAX_CALENDARS = 50;
@@ -84,6 +89,11 @@ export interface CalendarApi extends CalendarImporter, CalendarInvitations {
     ctx: MailContext,
     query: OccurrenceQuery,
   ): Promise<{ items: Occurrence[]; truncated: boolean }>;
+  /** Une série compte une fois ; `truncated` : tout n'a pas été lu, ou pas été rendu. */
+  searchEvents(
+    ctx: MailContext,
+    query: { query: string; timeZone: string },
+  ): Promise<{ items: FoundEvent[]; truncated: boolean }>;
   getEvent(ctx: MailContext, id: string): Promise<EventView>;
   /** `created: false` : un événement de même `uid` existait déjà, il est rendu tel quel. */
   createEvent(ctx: MailContext, input: EventInput): Promise<{ event: EventView; created: boolean }>;
@@ -215,6 +225,16 @@ export function createCalendarModule(deps: {
     importIcs: (ctx, body, calendarId) => importer.importIcs(ctx, body, calendarId),
 
     listOccurrences,
+
+    async searchEvents(ctx, { query, timeZone }) {
+      const zone = validTimeZone(timeZone);
+      const events = await gateway.all(ctx, MAX_SEARCHED);
+      const found = events.filter((js) => matchesEvent(js, query));
+      return {
+        items: searchResults(found, zone, new Date(), MAX_FOUND),
+        truncated: events.length >= MAX_SEARCHED || found.length > MAX_FOUND,
+      };
+    },
 
     getEvent,
 

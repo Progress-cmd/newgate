@@ -13,6 +13,7 @@ import {
   EndBeforeStartError,
   InvalidTimeZoneError,
   InvalidWindowError,
+  MAX_FOUND,
   MAX_OCCURRENCES,
   NonexistentLocalTimeError,
   ReadOnlyRecurrenceError,
@@ -291,13 +292,19 @@ describe('calendar recurrences', () => {
       event({
         start: '2027-03-21T10:00',
         end: '2027-03-21T11:00',
-        recurrence: { frequency: 'weekly', until: '2027-04-04' },
+        recurrence: {
+          frequency: 'weekly',
+          interval: 1,
+          weekdays: [],
+          count: null,
+          until: '2027-04-04',
+        },
       }),
     );
     expect(created).toMatchObject({
       recurring: true,
       fixedDates: false,
-      recurrence: { frequency: 'weekly', until: '2027-04-04' },
+      recurrence: { frequency: 'weekly', weekdays: ['su'], until: '2027-04-04' },
     });
     const starts = async () =>
       (
@@ -330,7 +337,13 @@ describe('calendar recurrences', () => {
         start: '2027-06-01',
         end: '2027-06-02',
         allDay: true,
-        recurrence: { frequency: 'daily', until: '2027-06-03' },
+        recurrence: {
+          frequency: 'daily',
+          interval: 1,
+          weekdays: [],
+          count: null,
+          until: '2027-06-03',
+        },
       }),
     );
     const { items } = await f.calendar.listOccurrences(ctx, {
@@ -365,6 +378,138 @@ describe('calendar recurrences', () => {
     ]);
     // La réunion du lundi 9 h à Paris tombe le lundi à 21 h à Auckland, encore en 2030.
     expect(items.find((o) => !o.allDay)).toMatchObject({ start: '2030-03-04T21:00:00' });
+  });
+});
+
+describe('calendar reminders and richer series (D-133)', () => {
+  it('writes reminders and rules that other clients read, and keeps the reminders of a phone', async () => {
+    const ctx = user();
+    const { event: created } = await f.calendar.createEvent(ctx, {
+      ...event(),
+      recurrence: {
+        frequency: 'weekly',
+        interval: 2,
+        weekdays: ['su', 'we'],
+        count: 5,
+        until: null,
+      },
+      alerts: [10, 1440],
+    });
+    expect(created).toMatchObject({ alerts: [10, 1440], otherAlerts: 0, fixedDates: false });
+    const { items } = await f.calendar.listOccurrences(ctx, {
+      from: '2027-03-20',
+      to: '2027-05-20',
+      timeZone: 'Europe/Paris',
+    });
+    // Semaines du lundi : le dimanche 28 mars finit la sienne, la suivante commence le 5 avril.
+    expect(items.map((o) => o.start.slice(0, 10))).toEqual([
+      '2027-03-28',
+      '2027-04-07',
+      '2027-04-11',
+      '2027-04-21',
+      '2027-04-25',
+    ]);
+    const report = `<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"/></c:filter></c:calendar-query>`;
+    const read = async () => (await dav(ctx, 'REPORT', await calPath(ctx, ''), report)).text;
+    const ics = await read();
+    expect(ics).toMatch(/RRULE:(?=.*FREQ=WEEKLY)(?=.*INTERVAL=2)(?=.*COUNT=5)(?=.*BYDAY=WE,SU)/);
+    expect(ics).toContain('TRIGGER:-PT10M');
+    expect(ics).toContain('TRIGGER:-P1D');
+
+    const path = await calPath(ctx, 'phone.ics');
+    const alarm = (...lines: string[]) => ['BEGIN:VALARM', ...lines, 'END:VALARM'];
+    const put = await dav(
+      ctx,
+      'PUT',
+      path,
+      [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//test//FR',
+        'BEGIN:VEVENT',
+        'UID:phone@test',
+        'DTSTAMP:20270101T000000Z',
+        'DTSTART:20270601T090000Z',
+        'DTEND:20270601T100000Z',
+        'SUMMARY:Téléphone',
+        ...alarm('ACTION:DISPLAY', 'DESCRIPTION:Un', 'TRIGGER:-PT15M', 'X-TEST:gardé'),
+        ...alarm('ACTION:DISPLAY', 'DESCRIPTION:Deux', 'TRIGGER;RELATED=END:-PT5M'),
+        ...alarm('ACTION:AUDIO', 'TRIGGER:-PT30M'),
+        'END:VEVENT',
+        'END:VCALENDAR',
+        '',
+      ].join('\r\n'),
+    );
+    expect(put.status).toBe(201);
+    const [found] = (
+      await f.calendar.searchEvents(ctx, { query: 'telephone', timeZone: 'Europe/Paris' })
+    ).items;
+    const id = found?.eventId ?? '';
+    expect(await f.calendar.getEvent(ctx, id)).toMatchObject({ alerts: [15, 30], otherAlerts: 1 });
+    const changed = await f.calendar.updateEvent(ctx, id, { alerts: [15, 60] });
+    expect(changed).toMatchObject({ alerts: [15, 60], otherAlerts: 1 });
+    const after = (await dav(ctx, 'GET', path)).text;
+    expect(after).toContain('X-TEST:gardé');
+    expect(after).toMatch(/TRIGGER;RELATED=END:-PT5M/);
+    expect(after).toContain('TRIGGER:-PT1H');
+    expect(after).not.toContain('ACTION:AUDIO');
+  });
+});
+
+describe('calendar search (D-133)', () => {
+  it('finds an event by part of a word, once per series, and only in one’s own calendar', async () => {
+    const [ctx, other] = [user(), user()];
+    await f.calendar.createEvent(ctx, {
+      ...event({ title: 'Réunion d’équipe', location: 'Salle Été' }),
+      recurrence: { frequency: 'daily', interval: 1, weekdays: [], count: null, until: null },
+    });
+    await f.calendar.createEvent(ctx, event({ title: 'Dentiste', description: 'Réunir la carte' }));
+    await f.calendar.createEvent(other, event({ title: 'Réunion secrète' }));
+    const search = (query: string) =>
+      f.calendar.searchEvents(ctx, { query, timeZone: 'America/New_York' });
+    const { items, truncated } = await search('reuni');
+    expect(truncated).toBe(false);
+    expect(items.map((e) => e.title).sort()).toEqual(['Dentiste', 'Réunion d’équipe']);
+    expect((await search('ete equipe')).items).toMatchObject([
+      { start: '2027-03-28T04:00:00', location: 'Salle Été', recurring: true, past: false },
+    ]);
+    expect((await search('secrète')).items).toEqual([]);
+    await expect(
+      f.calendar.searchEvents(ctx, { query: 'x', timeZone: 'Mars/Base' }),
+    ).rejects.toBeInstanceOf(InvalidTimeZoneError);
+  });
+
+  it('reads long descriptions in smaller parts instead of failing', async () => {
+    const ctx = user();
+    const [calendar] = await f.calendar.listCalendars(ctx);
+    const description = 'é'.repeat(9_000);
+    for (let batch = 0; batch < 4; batch += 1) {
+      const create = Object.fromEntries(
+        Array.from({ length: 100 }, (_, i) => [
+          `e${String(i)}`,
+          {
+            '@type': 'Event',
+            title: `Long ${String(batch * 100 + i)}`,
+            start: '2027-01-05T09:00:00',
+            duration: 'PT1H',
+            timeZone: 'UTC',
+            description,
+            calendarIds: { [calendar?.id ?? '']: true },
+          },
+        ]),
+      );
+      await f.mail.jmap(
+        ctx,
+        'calendars',
+        ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:calendars'],
+        [['CalendarEvent/set', { create }, 's']],
+      );
+    }
+    const { items } = await f.calendar.searchEvents(ctx, { query: 'long', timeZone: 'UTC' });
+    expect(items).toHaveLength(MAX_FOUND);
+    expect(
+      (await f.calendar.searchEvents(ctx, { query: 'long 399', timeZone: 'UTC' })).items,
+    ).toHaveLength(1);
   });
 });
 

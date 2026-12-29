@@ -5,6 +5,7 @@ import {
   type JmapCallOptions,
   type MailApi,
   type MailContext,
+  StalwartResponseTooLargeError,
   StalwartUnavailableError,
 } from '@newgate/module-mail';
 import type { JsEvent } from '../../domain/event.ts';
@@ -36,6 +37,11 @@ export const OCCURRENCE_PROPERTIES = [
   'recurrenceOverrides',
 ];
 
+/** Propriétés lues pour chercher un événement et le montrer. */
+const SEARCH_PROPERTIES = [...OCCURRENCE_PROPERTIES, 'locations', 'description'];
+/** Objets d'une lecture au plus (`maxObjectsInGet` de Stalwart). */
+const GET_CHUNK = 500;
+
 export interface CalendarGateway {
   calendars(ctx: MailContext): Promise<JsCalendar[]>;
   /** Événements par identifiant (toutes leurs propriétés si `properties` est absent). */
@@ -46,6 +52,8 @@ export interface CalendarGateway {
     window: { after: string; before: string; timeZone: string },
     limit: number,
   ): Promise<JsEvent[]>;
+  /** Tous les événements, chaque série une fois, le début le plus tardif d'abord. */
+  all(ctx: MailContext, limit: number): Promise<JsEvent[]>;
   findByUid(ctx: MailContext, uid: string): Promise<string | undefined>;
   set(ctx: MailContext, args: Args, opts?: JmapCallOptions): Promise<Args>;
   /** Objets JSCalendar d'un blob iCalendar ; `null` s'il n'est pas lisible (notParsable). */
@@ -65,6 +73,27 @@ export function createCalendarGateway(mail: Pick<MailApi, 'jmap'>): CalendarGate
   const call = async (ctx: MailContext, calls: unknown[], opts?: JmapCallOptions) =>
     (await mail.jmap(ctx, 'calendars', USING, calls, opts)).methodResponses;
 
+  async function events(ctx: MailContext, ids: string[], properties?: string[]) {
+    const responses = await call(ctx, [
+      ['CalendarEvent/get', { ids, ...(properties === undefined ? {} : { properties }) }, 'g'],
+    ]);
+    return responseOf(responses, 0, 'CalendarEvent/get').list as JsEvent[];
+  }
+
+  /** De longues descriptions peuvent dépasser la taille d'une réponse : le lot est alors lu en deux. */
+  async function searchable(ctx: MailContext, ids: string[]): Promise<JsEvent[]> {
+    try {
+      return await events(ctx, ids, SEARCH_PROPERTIES);
+    } catch (error) {
+      if (!(error instanceof StalwartResponseTooLargeError) || ids.length === 1) throw error;
+      const half = Math.ceil(ids.length / 2);
+      return [
+        ...(await searchable(ctx, ids.slice(0, half))),
+        ...(await searchable(ctx, ids.slice(half))),
+      ];
+    }
+  }
+
   return {
     async calendars(ctx) {
       const responses = await call(ctx, [
@@ -73,11 +102,18 @@ export function createCalendarGateway(mail: Pick<MailApi, 'jmap'>): CalendarGate
       return responseOf(responses, 0, 'Calendar/get').list as JsCalendar[];
     },
 
-    async events(ctx, ids, properties) {
+    events,
+
+    async all(ctx, limit) {
       const responses = await call(ctx, [
-        ['CalendarEvent/get', { ids, ...(properties === undefined ? {} : { properties }) }, 'g'],
+        ['CalendarEvent/query', { sort: [{ property: 'start', isAscending: false }], limit }, 'q'],
       ]);
-      return responseOf(responses, 0, 'CalendarEvent/get').list as JsEvent[];
+      const ids = responseOf(responses, 0, 'CalendarEvent/query').ids as string[];
+      const list: JsEvent[] = [];
+      for (let i = 0; i < ids.length; i += GET_CHUNK) {
+        list.push(...(await searchable(ctx, ids.slice(i, i + GET_CHUNK))));
+      }
+      return list;
     },
 
     async occurrences(ctx, window, limit) {

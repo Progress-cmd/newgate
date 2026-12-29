@@ -9,6 +9,14 @@ export class InvalidTimeZoneError extends Error {
   }
 }
 
+/** Fin avant le début, ou égale. */
+export class EndBeforeStartError extends Error {
+  constructor() {
+    super('La fin doit suivre le début');
+    this.name = 'EndBeforeStartError';
+  }
+}
+
 /** Heure sautée au passage à l'heure d'été : elle n'existe pas dans ce fuseau. */
 export class NonexistentLocalTimeError extends Error {
   constructor() {
@@ -162,3 +170,6 @@ export function formatDuration({ days, ms }: Duration): string {
   if (days === 0 && time === '') return 'PT0S';
   return `P${days > 0 ? `${String(days)}D` : ''}${time === '' ? '' : `T${time}`}`;
 }
+
+/** Clé de chemin JMAP (JSON Pointer, RFC 6901). */
+export const pointer = (key: string) => key.replaceAll('~', '~0').replaceAll('/', '~1');

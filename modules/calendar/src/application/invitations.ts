@@ -7,13 +7,8 @@ import {
   StalwartResponseTooLargeError,
   refusedWrite,
 } from '@newgate/module-mail';
-import {
-  type JsEvent,
-  type Occurrence,
-  type Recurrence,
-  toEventView,
-  toOccurrence,
-} from '../domain/event.ts';
+import { type JsEvent, type Occurrence, toEventView, toOccurrence } from '../domain/event.ts';
+import type { Recurrence } from '../domain/recurrence.ts';
 import {
   answeredPeople,
   answerOf,

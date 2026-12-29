@@ -119,6 +119,18 @@ describe('calendar routes', () => {
       [meeting({ timeZone: 'Mars/Olympus' }), 422, 'invalid-time-zone'],
       [meeting({ allDay: true }), 400, 'validation-failed'],
       [meeting({ title: 'x'.repeat(501) }), 400, 'validation-failed'],
+      [meeting({ alerts: [0.5] }), 400, 'validation-failed'],
+      [
+        meeting({ recurrence: { frequency: 'daily', count: 3, until: '2027-05-01' } }),
+        400,
+        'validation-failed',
+      ],
+      // Le début est un dimanche.
+      [
+        meeting({ recurrence: { frequency: 'weekly', weekdays: ['mo'], until: null } }),
+        400,
+        'bad-request',
+      ],
     ];
     for (const [json, status, slug] of cases) {
       const res = await g.call(alice, 'POST', '/calendar/events', { json });
@@ -126,6 +138,14 @@ describe('calendar routes', () => {
         status,
         `/problems/${slug}`,
       ]);
+    }
+    for (const query of [
+      'query=&timeZone=UTC',
+      'query=a',
+      `query=${'x'.repeat(201)}&timeZone=UTC`,
+    ]) {
+      const res = await g.call(alice, 'GET', `/calendar/events?${query}`);
+      expect([res.status, res.json.type], query).toEqual([400, '/problems/validation-failed']);
     }
     const window = await g.call(
       alice,
@@ -149,7 +169,7 @@ describe('calendar routes', () => {
     expect([moved.status, moved.json.start]).toEqual([200, '2027-01-04T10:00:00']);
     expect((await g.call(alice, 'DELETE', `/calendar/events/${simple}`)).status).toBe(204);
 
-    const rich = await weeklySeries(alice, { interval: 2 });
+    const rich = await weeklySeries(alice, { byMonth: ['1'] });
     const text = await g.call(alice, 'PATCH', `/calendar/events/${rich}`, { json: { title: 'x' } });
     expect([text.status, text.json.title, text.json.fixedDates]).toEqual([200, 'x', true]);
     for (const json of [
@@ -202,17 +222,26 @@ describe('calendar routes', () => {
         '/calendar/occurrences?from=2027-03-28&to=2027-03-29&timeZone=Europe/Paris',
       );
       expect(list.json.items).toEqual([]);
+      const search = await g.call(
+        other,
+        'GET',
+        '/calendar/events?query=reunion&timeZone=Europe/Paris',
+      );
+      expect([search.status, search.json]).toEqual([200, { items: [], truncated: false }]);
       const target = await g.call(other, 'POST', '/calendar/events', {
         json: meeting({ calendarId: 'zz' }),
       });
       expect(target.status).toBe(404);
     }
     expect((await g.call(alice, 'GET', `/calendar/events/${id}`)).json.title).toBe('Réunion');
+    const own = await g.call(alice, 'GET', '/calendar/events?query=reunion&timeZone=UTC');
+    expect(own.json.items).toContainEqual(expect.objectContaining({ eventId: id }));
   });
 
   it('refuses every route without a token and writes nothing of the event to the logs', async () => {
     for (const [method, url] of [
       ['GET', '/calendar/calendars'],
+      ['GET', '/calendar/events?query=a&timeZone=UTC'],
       ['POST', '/calendar/calendars'],
       ['PATCH', '/calendar/calendars/b'],
       ['GET', '/calendar/calendars/b/export'],
