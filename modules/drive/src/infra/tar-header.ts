@@ -128,7 +128,8 @@ export function isTarExtra(kind: TarHeader['kind'], data: Buffer): boolean {
       /^([1-9]\d{0,6}) ([^=\n]+)=/.exec(data.toString('latin1', at, at + 512)) ?? [];
     const end = at + Number(digits);
     // Une taille redéfinie : les autres logiciels la suivent, pas ClamAV.
-    if (digits === undefined || key === undefined || key === 'size' || end > data.length) return false;
+    if (digits === undefined || key === undefined || key === 'size' || end > data.length)
+      return false;
     if (end <= at + `${digits} ${key}=`.length || data[end - 1] !== 10) return false;
     at = end;
   }
