@@ -7,10 +7,11 @@ import {
   blindSpots,
   type CraftedEntry,
   craftZip,
+  zip64End,
   zip64Extra,
   zip64Values,
 } from '../../test/crafted-zip.ts';
-import { type Fragment, readAgain } from './zip-check.ts';
+import { createZipFinder, type Fragment, readAgain } from './zip-check.ts';
 
 const LIMIT = 64 * 1024;
 const text = Buffer.from('un contenu ordinaire, '.repeat(200));
@@ -28,22 +29,47 @@ const chunked = (bytes: Uint8Array, size: number): ReadableStream<Uint8Array> =>
 interface CheckOptions {
   chunk?: number;
   maxEntryBytes?: number;
-  onFragment?: (fragment: Fragment) => Promise<boolean>;
+  /** Par défaut, tout est dit sain. Null : personne pour analyser. */
+  onFragment?: ((fragment: Fragment) => Promise<boolean>) | null;
   onOpen?: (bytes: number) => void;
 }
+const marksOf = (bytes: Uint8Array, chunk = 65_536) => {
+  const finder = createZipFinder();
+  for (let at = 0; at < bytes.length; at += chunk) finder.push(bytes.subarray(at, at + chunk));
+  return finder.marks();
+};
 const check = (bytes: Uint8Array, opts: CheckOptions = {}) =>
   readAgain(
     {
       head: bytes.subarray(0, 8),
       size: bytes.length,
+      marks: marksOf(bytes, opts.chunk),
       open: ({ start, end }) => {
         opts.onOpen?.(end - start + 1);
         return Promise.resolve(chunked(bytes.subarray(start, end + 1), opts.chunk ?? 65_536));
       },
     },
     { maxEntryBytes: opts.maxEntryBytes ?? LIMIT, maxTotalBytes: 100 * LIMIT },
-    opts.onFragment === undefined ? {} : { onFragment: opts.onFragment },
+    opts.onFragment === null
+      ? {}
+      : { onFragment: opts.onFragment ?? (() => Promise.resolve(true)) },
   );
+
+/** Ce que l'antivirus doit lire à part, avec le verdict. */
+const fragments = async (bytes: Buffer) => {
+  const kept: string[] = [];
+  const reason = await check(bytes, {
+    onFragment: async (fragment) => {
+      const parts: Uint8Array[] = [];
+      for await (const part of await fragment.open()) parts.push(part);
+      const content = Buffer.concat(parts);
+      expect(content.length).toBe(fragment.size);
+      kept.push(content.toString('latin1'));
+      return true;
+    },
+  });
+  return { reason, kept };
+};
 
 describe('readAgain (D-122)', () => {
   const ordinary: Record<string, Buffer> = {
@@ -125,14 +151,19 @@ describe('readAgain (D-122)', () => {
     expect(await check(Buffer.concat([program, zip, Buffer.alloc(1024)]))).toBeNull();
     expect(await check(Buffer.concat([program, zip]))).toBeNull();
     expect(await check(Buffer.concat([program, zip, zip]))).toBeNull();
-    // Derrière certains contenus, l'antivirus ne cherche pas d'archive : seuls ceux vérifiés sont admis.
-    expect(await check(Buffer.concat([Buffer.alloc(300), zip]))).toBe('limits');
-    // Ni d'entrée dont les tailles viennent après elle ; à l'intérieur, l'archive est extraite, donc lue.
-    const late = craftZip([{ content: text, descriptor: 32 }]);
-    expect(await check(Buffer.concat([program, late]))).toBe('limits');
-    expect(await check(Buffer.concat([program, craftZip([{ content: late }])]))).toBeNull();
+    expect(await check(Buffer.concat([Buffer.alloc(300), zip]))).toBeNull();
+    // Personne pour en faire analyser les entrées : refusé.
+    expect(await check(Buffer.concat([program, zip]), { onFragment: null })).toBe('limits');
     // À l'intérieur d'un ZIP, on ne peut pas revenir la lire.
     expect(await check(craftZip([{ content: Buffer.concat([program, zip]) }]))).toBe('limits');
+    // Même si la place annoncée de sa table est fausse, ou si les fins sont trop nombreuses pour être regardées.
+    const lying = craftZip([{ content: text }], { tableBytes: 7 });
+    expect(await check(craftZip([{ content: Buffer.concat([program, lying]) }]))).toBe('limits');
+    const end = Buffer.concat([Buffer.from('PK\u0005\u0006'), Buffer.alloc(18, 255)]);
+    const ends = (count: number) =>
+      craftZip([{ content: Buffer.concat([program, ...Array<Buffer>(count).fill(end)]) }]);
+    expect(await check(ends(64))).toBeNull();
+    expect(await check(ends(65))).toBe('limits');
     // La signature seule, au hasard d'une photo ou d'une vidéo, ne compte pas.
     const photo = Buffer.concat([
       Buffer.alloc(500, 7),
@@ -140,6 +171,21 @@ describe('readAgain (D-122)', () => {
       Buffer.alloc(90, 7),
     ]);
     expect(await check(photo)).toBeNull();
+  });
+
+  it('refuses an archive that the antivirus takes for something else', async () => {
+    // Il regarde d'abord des signatures à place fixe : un nom d'entrée peut les porter.
+    for (const [at, sign] of [
+      [257, 'ustar'],
+      [512, 'EFI PART'],
+    ] as const) {
+      const zip = craftZip([{ name: 'n'.repeat(at - 30) + sign, content: text }]);
+      expect([sign, await check(zip)]).toEqual([sign, 'limits']);
+      expect([sign, await check(craftZip([{ content: zip }]))]).toEqual([sign, 'limits']);
+      expect(
+        await check(craftZip([{ name: `${'n'.repeat(at - 29)}${sign}`, content: text }])),
+      ).toBeNull();
+    }
   });
 
   it('refuses an end that some software would find elsewhere', async () => {
@@ -182,6 +228,7 @@ describe('readAgain (D-122)', () => {
           {
             head: bytes.subarray(0, 8),
             size: bytes.length,
+            marks: marksOf(bytes),
             open: () => Promise.resolve(failing(i + 1)),
           },
           { maxEntryBytes: LIMIT, maxTotalBytes: LIMIT },
@@ -227,7 +274,6 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
   it('admits an archive whose table leads to nothing, or to whole entries', async () => {
     // Coupée entre deux entrées, dans une entrée que la table n'atteint plus, dans la table.
     const table = craftZip(three, { without: 'table' }).length;
-    const onFragment = () => Promise.resolve(true);
     for (const cut of [
       entryBytes,
       entryBytes + 60,
@@ -237,43 +283,26 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
       table + 60,
     ]) {
       for (const chunk of [1, 65_536]) {
-        expect([cut, await check(torn(craftZip(three), cut), { chunk, onFragment })]).toEqual([
-          cut,
-          null,
-        ]);
+        expect([cut, await check(torn(craftZip(three), cut), { chunk })]).toEqual([cut, null]);
       }
     }
   });
 
-  it('refuses it behind any other content', async () => {
-    for (const start of ['MZ', '%PDF-1.4']) {
+  it('admits it behind any other content as well (D-131)', async () => {
+    for (const start of ['MZ', '%PDF-1.4', 'SQLite format 3\0']) {
       const other = Buffer.concat([Buffer.from(start), before.subarray(8)]);
-      expect(await check(torn(craftZip(three), entryBytes, other))).toBe('limits');
+      const bytes = torn(craftZip(three), entryBytes, other);
+      expect([start, await check(bytes)]).toEqual([start, null]);
     }
   });
 
-  /** Ce que l'antivirus doit lire à part, avec le verdict. */
-  const fragments = async (bytes: Buffer) => {
-    const kept: string[] = [];
-    const reason = await check(bytes, {
-      onFragment: async (fragment) => {
-        const parts: Uint8Array[] = [];
-        for await (const part of await fragment.open()) parts.push(part);
-        const content = Buffer.concat(parts);
-        expect(content.length).toBe(fragment.size);
-        kept.push(content.toString('latin1'));
-        return true;
-      },
-    });
-    return { reason, kept };
-  };
   const whole = text.toString('latin1');
   // La table d'une archive coupée après sa première entrée : tout ce qui suit a glissé avec elle.
   const last = (more: Partial<CraftedEntry>) =>
     fragments(torn(craftZip([entry('a'), entry('b', more)]), entryBytes));
 
   it('refuses an entry that software would open and that nobody can read here', async () => {
-    expect(await last({})).toEqual({ reason: null, kept: [] });
+    expect((await last({})).reason).toBeNull();
     const refused: [Partial<CraftedEntry>, string][] = [
       [{ flags: 1 }, 'encrypted'],
       [{ flags: 64 }, 'limits'],
@@ -291,14 +320,13 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
       expect([more, (await last(more)).reason]).toEqual([more, reason]);
   });
 
-  it('hands over whole entries whose sizes come after them: the antivirus skips them', async () => {
-    expect(await last({ descriptor: 32 })).toEqual({ reason: null, kept: [whole] });
-    expect(await last({ descriptor: 32, method: 0 })).toEqual({ reason: null, kept: [whole] });
+  it('hands over whole entries, whether their sizes come before or after them', async () => {
+    for (const more of [{}, { descriptor: 32 }, { descriptor: 32, method: 0 }] as const) {
+      expect([more, await last(more)]).toEqual([more, { reason: null, kept: [whole, whole] }]);
+    }
     const lone = craftZip([entry('a', { descriptor: 32 })], { without: 'table' });
     const bytes = Buffer.concat([before, lone, after]);
     expect(await fragments(bytes)).toEqual({ reason: null, kept: [whole] });
-    // Personne pour les faire analyser : refusé.
-    expect(await check(bytes)).toBe('limits');
     // Coupée en plus : chaque logiciel l'arrêterait ailleurs.
     expect((await fragments(torn(lone, 50))).reason).toBe('limits');
   });
@@ -362,11 +390,7 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
           return true;
         },
       });
-      expect([more, reason, given]).toEqual([
-        more,
-        null,
-        more === kinds[0] ? 0 : 400 * text.length,
-      ]);
+      expect([more, reason, given]).toEqual([more, null, 400 * text.length]);
       expect(opened).toBeLessThan(20);
     }
   });
@@ -375,17 +399,17 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
     const content = Buffer.from(randomBytes(LIMIT / 4).toString('hex'));
     const late: CraftedEntry = { name: 'a', content, descriptor: 32 };
     const bytes = Buffer.concat([before, craftZip([late], { without: 'table' }), after]);
-    // Après la recherche des en-têtes (1re demande), l'entrée elle-même.
     const spoiled = (spoil: (part: Buffer) => Buffer) => {
       let asked = 0;
       return readAgain(
         {
           head: bytes.subarray(0, 8),
           size: bytes.length,
+          marks: marksOf(bytes),
           open: ({ start, end }) => {
             asked += 1;
             const part = Buffer.from(bytes.subarray(start, end + 1));
-            return Promise.resolve(chunked(asked === 2 ? spoil(part) : part, 1000));
+            return Promise.resolve(chunked(asked === 1 ? spoil(part) : part, 1000));
           },
         },
         { maxEntryBytes: LIMIT, maxTotalBytes: 100 * LIMIT },
@@ -405,6 +429,7 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
       {
         head: bytes.subarray(0, 8),
         size: bytes.length,
+        marks: marksOf(bytes),
         open: ({ start, end }) => Promise.resolve(chunked(bytes.subarray(start, end + 1), 65_536)),
       },
       { maxEntryBytes: 2 ** 30, maxTotalBytes: 2 ** 30 },
@@ -443,7 +468,6 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
     });
     let opened = 0;
     const reason = await check(Buffer.concat([before, ...headers, model.subarray(30), after]), {
-      onFragment: () => Promise.resolve(true),
       onOpen: () => {
         opened += 1;
       },
@@ -475,7 +499,6 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
     for (const bytes of [Buffer.concat([before, lone]), Buffer.concat([before, lone, after])]) {
       const asked: number[] = [];
       const reason = await check(bytes, {
-        onFragment: () => Promise.resolve(true),
         onOpen: (length) => asked.push(length),
       });
       expect(reason).toBeNull();
@@ -488,8 +511,10 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
     const zip = craftZip([{ name: 'a', content: random }, entry('b')]);
     const { reason, kept } = await fragments(torn(zip, 1200));
     expect(reason).toBeNull();
-    expect(kept.length).toBeGreaterThan(0);
-    for (const part of kept) expect(part.slice(0, 1000)).toBe(random.toString('latin1', 0, 1000));
+    // La seconde entrée est entière ; le reste vient de la première.
+    const cut = kept.filter((part) => part !== whole);
+    expect(cut.length).toBeGreaterThan(0);
+    for (const part of cut) expect(part.slice(0, 1000)).toBe(random.toString('latin1', 0, 1000));
   });
 
   it('looks at every entry, even far from the end and out of any table', async () => {
@@ -501,8 +526,8 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
           Buffer.alloc(300_000, 5),
         ]),
       );
-    expect(await far({})).toEqual({ reason: null, kept: [] });
-    expect(await far({ descriptor: 32 })).toEqual({ reason: null, kept: [whole] });
+    expect(await far({})).toEqual({ reason: null, kept: [whole, whole] });
+    expect(await far({ descriptor: 32 })).toEqual({ reason: null, kept: [whole, whole] });
     expect((await far({ flags: 1 })).reason).toBe('encrypted');
   });
 
@@ -563,11 +588,16 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
     const open = ({ start, end }: { start: number; end: number }) =>
       Promise.resolve(chunked(bytes.subarray(start, end + 1), 100));
     const limits = { maxEntryBytes: LIMIT, maxTotalBytes: 100 * LIMIT };
-    const read = readAgain({ head: bytes.subarray(0, 8), size: bytes.length, open }, limits, {
-      onMacros: () => {
-        seen = true;
+    const read = readAgain(
+      { head: bytes.subarray(0, 8), size: bytes.length, marks: marksOf(bytes), open },
+      limits,
+      {
+        onFragment: () => Promise.resolve(true),
+        onMacros: () => {
+          seen = true;
+        },
       },
-    });
+    );
     expect([await read, seen]).toEqual([null, true]);
   });
 });
@@ -584,6 +614,7 @@ describe('macros vues pendant la seconde lecture (D-125)', () => {
       {
         head: bytes.subarray(0, 8),
         size: bytes.length,
+        marks: marksOf(bytes),
         open: ({ start, end }) => Promise.resolve(chunked(bytes.subarray(start, end + 1), 100)),
       },
       { maxEntryBytes: LIMIT, maxTotalBytes: 100 * LIMIT },
@@ -634,5 +665,189 @@ describe('macros vues pendant la seconde lecture (D-125)', () => {
     ['un document ordinaire', craftZip([{ name: 'word/document.xml', content: text }]), false],
   ])('%s', async (_name, bytes, expected) => {
     expect(await macros(bytes)).toBe(expected);
+  });
+});
+
+describe('createZipFinder', () => {
+  it('finds every place once, in order, wherever the chunks are cut', () => {
+    const mark = Buffer.from('PK\u0003\u0004');
+    const bytes = Buffer.concat([
+      mark,
+      Buffer.from('PKPK\u0003'),
+      mark,
+      mark,
+      Buffer.from('PK\u0005\u0006PK'),
+    ]);
+    for (let chunk = 1; chunk <= bytes.length; chunk += 1) {
+      expect([chunk, marksOf(bytes, chunk)]).toEqual([chunk, { headers: [0, 9, 13], ends: [17] }]);
+    }
+  });
+
+  it('gives up on too many of them', () => {
+    const mark = Buffer.from('PK\u0003\u0004');
+    expect(marksOf(Buffer.concat(Array<Buffer>(10_000).fill(mark)))?.headers).toHaveLength(10_000);
+    expect(marksOf(Buffer.concat(Array<Buffer>(10_001).fill(mark)))).toBeNull();
+  });
+});
+
+describe('archive cachée dans un contenu qui n’en est pas une (D-131)', () => {
+  const photo = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(3000, 7)]);
+  const program = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(3000, 7)]);
+  // Plus loin de la fin que ce que regarde un logiciel qui cherche une table.
+  const far = Buffer.alloc(300_000, 5);
+  const whole = text.toString('latin1');
+  const entry = (more: Partial<CraftedEntry> = {}): CraftedEntry => ({ content: text, ...more });
+  const hidden = (more: Partial<CraftedEntry>, start = photo) =>
+    fragments(Buffer.concat([start, craftZip([entry(more)]), far]));
+
+  it('hands over every entry the antivirus skips, however far from the end', async () => {
+    expect(await hidden({ descriptor: 32 })).toEqual({ reason: null, kept: [whole] });
+    expect(await hidden({})).toEqual({ reason: null, kept: [whole] });
+    // Derrière un programme aussi : ClamAV ne le lit que s'il ne le prend pas pour autre chose (un tar).
+    expect(await hidden({ descriptor: 32 }, program)).toEqual({ reason: null, kept: [whole] });
+    expect(await hidden({}, program)).toEqual({ reason: null, kept: [whole] });
+    const cut = craftZip([entry({ content: Buffer.from(randomBytes(2000).toString('hex')) })]);
+    const torn = Buffer.concat([photo, cut.subarray(0, 1200), far]);
+    const { reason, kept } = await fragments(torn);
+    expect(reason).toBeNull();
+    expect(kept.length).toBeGreaterThan(0);
+  });
+
+  it('refuses what software would open and nobody can read here', async () => {
+    const refused: [Partial<CraftedEntry>, string][] = [
+      [{ flags: 1 }, 'encrypted'],
+      // 7-Zip et `unzip` déchiffrent malgré un indicateur inconnu.
+      [{ flags: 0x8001 }, 'encrypted'],
+      [{ method: 14 }, 'limits'],
+      [{ name: '', method: 14 }, 'limits'],
+      [{ name: 'a\u0001b', method: 14 }, 'limits'],
+      [
+        { local: { packed: 0xffffffff, size: 0xffffffff, extra: zip64Extra(text.length, 9) } },
+        'limits',
+      ],
+    ];
+    for (const [more, reason] of refused)
+      expect([more, (await hidden(more)).reason]).toEqual([more, reason]);
+  });
+
+  it('refuses an end told in zip64, wherever it is', async () => {
+    const zip = craftZip([entry()], { beforeEnd: zip64End(1, 51, 0) });
+    expect((await fragments(Buffer.concat([photo, zip, far]))).reason).toBe('limits');
+  });
+
+  it('admits an archive kept whole in a disk image or another archive', async () => {
+    const zip = craftZip([entry(), entry({ name: 'b', descriptor: 32 })]);
+    const image = Buffer.concat([Buffer.alloc(1024), zip, Buffer.alloc(1024), zip, far]);
+    expect(await fragments(image)).toEqual({ reason: null, kept: [whole, whole, whole, whole] });
+  });
+
+  /** Un en-tête tel que le code d'un programme en contient par hasard : la signature, puis n'importe quoi. */
+  const chance = (name: string, extra?: Uint8Array) =>
+    craftZip([{ name, content: text, method: 14, flags: 1, ...(extra && { local: { extra } }) }], {
+      without: 'table',
+    });
+  /** Une extension dont le seul champ déborde de la place qui reste. */
+  const overflowing = (length: number) =>
+    Buffer.concat([Buffer.from([7, 7, 255, 255]), Buffer.alloc(length - 4, 7)]);
+
+  it('ignores a signature met by chance, that no software takes for an entry', async () => {
+    // Un octet nul dans le nom : 7-Zip passe son chemin.
+    expect(await fragments(Buffer.concat([program, chance('a\0b'), far]))).toEqual({
+      reason: null,
+      kept: [],
+    });
+    // Des zéros derrière une autre signature ne font pas une entrée d'où partir.
+    const zeros = Buffer.concat([Buffer.from('PK\u0003\u0004'), Buffer.alloc(600)]);
+    const both = Buffer.concat([program, zeros, chance('a\0b'), far]);
+    expect(await fragments(both)).toEqual({ reason: null, kept: [] });
+    // Au bout du nom, il les admet, autant qu'il y en a.
+    for (const name of ['ab\0', 'ab\0\0', '\0\0\0']) {
+      const bytes = Buffer.concat([program, chance(name), far]);
+      expect([name, (await fragments(bytes)).reason]).toEqual([name, 'encrypted']);
+    }
+  });
+
+  it('ignores one whose extra field runs over, as 7-Zip does', async () => {
+    const lone = async (header: Buffer) =>
+      (await fragments(Buffer.concat([program, header, far]))).reason;
+    expect(await lone(chance('', overflowing(4)))).toBeNull();
+    expect(await lone(chance('a', overflowing(517)))).toBeNull();
+    // Peu de place perdue, et un nom : 7-Zip y voit une entrée abîmée.
+    expect(await lone(chance('a', overflowing(516)))).toBe('encrypted');
+    // Bien formée, ou avec un reste trop court pour un champ : une entrée comme une autre.
+    expect(await lone(chance('', Buffer.from([7, 7, 2, 0, 1, 1])))).toBe('encrypted');
+    expect(await lone(chance('', Buffer.from([7, 7, 2])))).toBe('encrypted');
+  });
+
+  it('spends nothing on headers whose method does not exist', async () => {
+    // Un fichier qui ne fait que citer la signature, avec du texte derrière : autant de noms de 8 Kio.
+    const line = Buffer.from('PK\u0003\u0004'.padEnd(64, ' '));
+    const list = Buffer.concat([Buffer.from('# '), ...Array<Buffer>(600).fill(line)]);
+    expect(await fragments(list)).toEqual({ reason: null, kept: [] });
+  });
+
+  it('takes nothing for chance as soon as there is an entry, or a table', async () => {
+    // Parti d'une autre entrée, 7-Zip ne regarde plus d'aussi près : il la suit, ou remonte par la table.
+    const trap = chance('a\0b');
+    const lone = (more: Partial<CraftedEntry>) => craftZip([entry(more)], { without: 'table' });
+    const inside = Buffer.concat([text, trap, text]);
+    const behind: Record<string, Buffer> = {
+      entière: Buffer.concat([lone({}), trap]),
+      'tailles tardives': Buffer.concat([lone({ descriptor: 32 }), trap]),
+      abîmée: Buffer.concat([lone({ local: { size: 3 } }), trap]),
+      'méthode inconnue': Buffer.concat([lone({ method: 50 }), trap]),
+      'dans ses données': lone({ content: inside, method: 0, descriptor: 32 }),
+      'bien plus loin': Buffer.concat([lone({}), far, trap]),
+      'avant elle': Buffer.concat([trap, far, lone({})]),
+      'table seule': craftZip([{ name: 'a\0b', content: text, method: 14 }]),
+      'table qui mène ailleurs': craftZip([
+        { name: 'a\0b', content: text, method: 14, central: { at: 9 } },
+      ]),
+      'table écartée de sa fin': craftZip([{ name: 'a\0b', content: text, method: 14 }, entry()], {
+        beforeEnd: Buffer.alloc(50),
+      }),
+    };
+    for (const [name, bytes] of Object.entries(behind)) {
+      for (const rest of [Buffer.alloc(0), far]) {
+        const { reason } = await fragments(Buffer.concat([program, bytes, rest]));
+        expect([name, reason]).toEqual([name, 'limits']);
+      }
+    }
+  });
+
+  it('follows a table from every end that leads to it', async () => {
+    // Une fausse fin, placée avant, mène à la même table en comptant d'ailleurs.
+    const lying = entry({ local: { method: 50 } });
+    const tableAt = craftZip([lying], { without: 'table' }).length;
+    const zip = craftZip([lying]);
+    const lure = Buffer.alloc(22);
+    lure.write('PK\u0005\u0006', 'latin1');
+    lure.writeUInt32LE(photo.length + lure.length + tableAt, 16);
+    expect((await fragments(Buffer.concat([photo, zip]))).reason).toBe('limits');
+    expect((await fragments(Buffer.concat([photo, lure, zip]))).reason).toBe('limits');
+  });
+
+  it('refuses a table that leads out of the content', async () => {
+    // `unzip` relit alors ce qu'il avait en mémoire, et peut y trouver une entrée que rien n'annonce.
+    const zip = craftZip([entry({ local: { method: 21 }, central: { at: 2 ** 32 - 80 } })]);
+    expect((await fragments(Buffer.concat([photo, zip]))).reason).toBe('limits');
+  });
+
+  it('asks the storage little, however many tables there are', async () => {
+    const end = craftZip([]);
+    const table = craftZip([entry()], { without: 'end' });
+    const asked = async (bytes: Buffer) => {
+      let count = 0;
+      await check(bytes, { onOpen: () => (count += 1) });
+      return count;
+    };
+    expect(await asked(Buffer.concat([photo, ...Array<Buffer>(9_999).fill(end)]))).toBeLessThan(10);
+    // Toutes vers la même table.
+    const ends = Array.from({ length: 1500 }, (_, i) => {
+      const one = Buffer.from(end);
+      one.writeUInt32LE(51 + i * end.length, 12);
+      return one;
+    });
+    expect(await asked(Buffer.concat([photo, table, ...ends]))).toBeLessThan(10);
   });
 });

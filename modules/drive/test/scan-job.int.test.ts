@@ -20,7 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createClamdScanner, type ClamdResult, type Scanner } from '../src/infra/clamav/clamd.ts';
 import { BLOB_RESCAN, BLOB_STORED, blobKey, type BlobStorage } from '../src/index.ts';
 import { createDriveScanHandlers } from '../src/jobs/scan-blob.ts';
-import { blindSpots, craftZip } from './crafted-zip.ts';
+import { blindSpots, buried, craftZip, tarHead } from './crafted-zip.ts';
 import { BUCKET, type DriveFixture, startDriveFixture, uploadFile } from './support.ts';
 
 let f: DriveFixture;
@@ -372,6 +372,35 @@ describe('verdicts avec le vrai clamd', () => {
         scan_reason: 'limits',
         scan_signature: null,
         read_through: false,
+      });
+    }
+  });
+
+  it('ce que clamd ne lit pas de lui-même lui est donné, où que ce soit (D-131)', async () => {
+    const witness = Buffer.concat([Buffer.alloc(300, 'newgate '), MARKER_BYTES()]);
+    for (const [name, bytes] of Object.entries(buried(witness))) {
+      const scanner = spy(liveScanner());
+      const d = await deposit(bytes, 'photo.jpg');
+      await handlerOf({ scanner }).run(d.t, d.blobId, 1);
+      expect(scanner.results[0], name).toEqual({ kind: 'ok' });
+      expect(await stateOf(d.t, d.blobId), name).toMatchObject({
+        scan_status: 'infected',
+        scan_signature: 'NewGate.Test.Marker.UNOFFICIAL',
+        read_through: false,
+      });
+    }
+  });
+
+  it('une image disque ou un tar dont les archives sont lisibles est sain', async () => {
+    const zip = craftZip([{ content: Buffer.from('bonjour') }]);
+    for (const start of [Buffer.alloc(512), tarHead()]) {
+      const d = await deposit(
+        Buffer.concat([start, Buffer.alloc(512), zip, Buffer.alloc(1024), zip]),
+      );
+      await handlerOf().run(d.t, d.blobId, 1);
+      expect(await stateOf(d.t, d.blobId)).toMatchObject({
+        scan_status: 'clean',
+        read_through: true,
       });
     }
   });

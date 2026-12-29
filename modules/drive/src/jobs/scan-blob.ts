@@ -16,7 +16,13 @@ import type { ScanReason } from '../domain/scan.ts';
 import { classify, type Verdict } from '../domain/verdict.ts';
 import { BLOB_RESCAN, BLOB_STORED, blobScanSchema } from '../events.ts';
 import type { Scanner } from '../infra/clamav/clamd.ts';
-import { type Fragment, type ReadAgainHooks, readAgain } from '../infra/zip-check.ts';
+import {
+  createZipFinder,
+  type Fragment,
+  type ReadAgainHooks,
+  readAgain,
+  type ZipMarks,
+} from '../infra/zip-check.ts';
 import { BlobNotFoundError, blobKey, type BlobStorage } from '../infra/s3/blob-storage.ts';
 
 /** Voie du worker, de même forme que `Lane` de `@newgate/worker` (le module ne dépend pas de l'appli). */
@@ -77,7 +83,8 @@ type BlobRow = {
 /**
  * Flux de l'objet, vérifié au passage : à la fin, la taille et le SHA-256 calculés doivent égaler ceux de `blobs`,
  * sinon le flux échoue **avant** sa fermeture et le client clamd n'envoie jamais la fin d'INSTREAM. Garde aussi les
- * premiers octets (type, dimensions), et reconnaît un document protégé par mot de passe (D-115) ou un ancien format à macros (D-125).
+ * premiers octets (type, dimensions), et reconnaît un document protégé par mot de passe (D-115) ou un ancien format à macros
+ * (D-125), et relève les places où une archive peut commencer (D-131).
  */
 function verified(
   source: ReadableStream<Uint8Array>,
@@ -87,12 +94,14 @@ function verified(
   head: () => Uint8Array;
   locked: () => boolean;
   macros: () => boolean;
+  marks: () => ZipMarks | null;
   /** Vrai si la taille ou l'empreinte lues diffèrent de `blobs`. */
   mismatch: () => boolean;
 } {
   let mismatched = false;
   const finder = createLockFinder();
   const macros = createMacroFinder();
+  const archives = createZipFinder();
   const hash = createHash('sha256');
   const head = Buffer.alloc(Math.min(expected.size, JPEG_SCAN_LIMIT));
   let seen = 0;
@@ -106,6 +115,7 @@ function verified(
       hash.update(chunk);
       finder.push(chunk);
       macros.push(chunk);
+      archives.push(chunk);
       const at = seen - chunk.length;
       if (at < head.length) head.set(chunk.subarray(0, head.length - at), at);
       controller.enqueue(chunk);
@@ -122,6 +132,7 @@ function verified(
     stream: source.pipeThrough(check),
     locked: finder.locked,
     macros: macros.found,
+    marks: archives.marks,
     head: () => head.subarray(0, Math.min(seen, head.length)),
   };
 }
@@ -211,7 +222,7 @@ export function createDriveScanHandlers(deps: {
   async function secondRead(
     key: string,
     blob: { blobId: string; size: number; sha256: Buffer },
-    head: Uint8Array,
+    first: Pick<ReturnType<typeof verified>, 'head' | 'marks'>,
     signal: AbortSignal,
     hooks: ReadAgainHooks,
   ): Promise<ScanReason | null> {
@@ -220,7 +231,8 @@ export function createDriveScanHandlers(deps: {
     try {
       return await readAgain(
         {
-          head,
+          head: first.head(),
+          marks: first.marks(),
           size: blob.size,
           open: async (range) => {
             const all = range.start === 0 && range.end === blob.size - 1;
@@ -243,7 +255,7 @@ export function createDriveScanHandlers(deps: {
     }
   }
 
-  /** Fait lire à clamd un morceau d'un ancien document Office qu'il n'a pas lu seul (D-126). */
+  /** Fait lire à clamd un morceau du contenu qu'il n'a pas lu de lui-même (D-126, D-131). */
   async function scanFragment(
     blobId: string,
     fragment: Fragment,
@@ -317,12 +329,12 @@ export function createDriveScanHandlers(deps: {
         const left = Math.max(1, leaseEnd - VERDICT_MARGIN_MS - Date.now());
         const signal = AbortSignal.timeout(left);
         let seen = checked.macros();
-        /** Celui des morceaux d'un ancien document vaut pour le document. */
+        /** Celui des morceaux vaut pour le contenu. */
         const parts: { verdict: Verdict } = { verdict };
         const reason = await secondRead(
           blobKey(tenant, blobId),
           { blobId, size, sha256: row.sha256 },
-          checked.head(),
+          checked,
           signal,
           {
             onMacros: () => {
