@@ -84,6 +84,70 @@ test('alice manages a contact; bob cannot open it', async ({ page, browser }, in
   await expect(page.getByText('Aucun contact ne correspond à cette recherche.')).toBeVisible();
 });
 
+test('alice fills a complete card: photo, addresses, birthday and website', async ({
+  page,
+}, info) => {
+  const family = `Roux ${info.project.name} ${String(Date.now())}`;
+  await login(page, ALICE);
+  await openApp(page, 'Contacts');
+  // Une vraie image, plus large que haute, que le navigateur recadre et réduit.
+  const picture = await page.screenshot();
+  await page.getByRole('button', { name: 'Nouveau contact' }).click();
+  const form = page.getByRole('dialog', { name: 'Nouveau contact' });
+  await form.getByLabel('Prénom').fill('Léa');
+  await form.getByLabel('Nom', { exact: true }).fill(family);
+  await form
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: picture });
+  await expect(form.getByRole('button', { name: 'Changer la photo' })).toBeVisible();
+  await expect(form.locator('img')).toHaveJSProperty('naturalWidth', 512);
+  await form.getByRole('button', { name: 'Ajouter une adresse postale' }).click();
+  await form.getByRole('group', { name: 'Adresse 1' }).getByLabel('Ville').fill('Lyon');
+  await form.getByRole('button', { name: 'Ajouter une adresse postale' }).click();
+  const second = form.getByRole('group', { name: 'Adresse 2' });
+  await second.getByLabel("Type de l'adresse 2").selectOption('Travail');
+  await second.getByLabel('Rue').fill('2 rue B');
+  await form.getByLabel('Jour').fill('29');
+  await form.getByLabel('Mois').selectOption('février');
+  await form.getByLabel('Fonction').fill('Directrice');
+  await form.getByRole('button', { name: 'Ajouter un site web' }).click();
+  await form.getByLabel('Site web 1', { exact: true }).fill('lea.example.org');
+  await expectUsableScreen(page);
+  await form.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(form).toBeHidden();
+
+  await page.getByRole('searchbox', { name: 'Rechercher un contact' }).fill(family);
+  await page.getByRole('link', { name: new RegExp(family) }).click();
+  await expect(page.getByRole('heading', { level: 1, name: `Léa ${family}` })).toBeVisible();
+  // La photo revient du serveur, sous une forme que la CSP de la page accepte.
+  const photo = page.locator('main img[src^="data:image/jpeg"]');
+  await expect(photo).toHaveJSProperty('naturalWidth', 512);
+  await expect(photo).toHaveJSProperty('naturalHeight', 512);
+  await expect(page.getByText('29 février')).toBeVisible();
+  await expect(page.getByText('Directrice')).toBeVisible();
+  await expect(page.getByText('2 rue B', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: /lea\.example\.org/ })).toHaveAttribute(
+    'href',
+    'https://lea.example.org',
+  );
+  await expectUsableScreen(page);
+
+  await page.getByRole('button', { name: 'Modifier' }).click();
+  const edit = page.getByRole('dialog', { name: 'Modifier le contact' });
+  await edit.getByRole('button', { name: "Retirer l'adresse 1" }).click();
+  await edit.getByRole('button', { name: 'Retirer la photo' }).click();
+  await edit.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(edit).toBeHidden();
+  await expect(photo).toHaveCount(0);
+  await expect(page.getByText('Lyon')).toHaveCount(0);
+  await expect(page.getByText('2 rue B', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Supprimer' }).click();
+  const deleted = page.waitForResponse((r) => r.request().method() === 'DELETE');
+  await page.getByRole('button', { name: 'Fermer la notification' }).click();
+  expect((await deleted).status()).toBe(204);
+});
+
 test('alice imports the Android export, accents included', async ({ page }) => {
   await login(page, ALICE);
   await page.goto('/contacts');
