@@ -1,6 +1,6 @@
 // Gestionnaire d'analyse (D-89) : vrai clamd (signatures de test), vrai S3, vraie base, connecté en `ngw_drive`.
 import { randomBytes, randomUUID } from 'node:crypto';
-import { crc32, deflateSync } from 'node:zlib';
+import { crc32, deflateRawSync, deflateSync } from 'node:zlib';
 import { readFile } from 'node:fs/promises';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { PDFDocument } from '@cantoo/pdf-lib';
@@ -15,13 +15,12 @@ import {
 import { scanPassword } from '@newgate/platform/testing';
 import { type ClamdTestServer, eicar, MARKER_BYTES, startClamdTestServer } from '@newgate/testing';
 import { sql } from 'drizzle-orm';
-import { deflateRawSync } from 'node:zlib';
 import officeCrypto from 'officecrypto-tool';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createClamdScanner, type ClamdResult, type Scanner } from '../src/infra/clamav/clamd.ts';
 import { BLOB_RESCAN, BLOB_STORED, blobKey, type BlobStorage } from '../src/index.ts';
 import { createDriveScanHandlers } from '../src/jobs/scan-blob.ts';
-import { craftTar, mistaken } from './crafted-tar.ts';
+import { craftGzip, craftTar, mistaken } from './crafted-tar.ts';
 import { blindSpots, buried, craftZip } from './crafted-zip.ts';
 import { BUCKET, type DriveFixture, startDriveFixture, uploadFile } from './support.ts';
 
@@ -411,7 +410,9 @@ describe('verdicts avec le vrai clamd', () => {
   it('l’en-tête étendu d’un tar, que clamd saute, lui est donné (D-132)', async () => {
     const scanner = spy(liveScanner());
     const file = { content: Buffer.from('bonjour') };
-    const d = await deposit(craftTar([{ type: 'x', content: MARKER_BYTES() }, file]), 'a.tar');
+    // Compressé : dans les octets bruts, clamd le verrait.
+    const hidden = craftGzip('a', deflateRawSync(MARKER_BYTES()));
+    const d = await deposit(craftTar([{ type: 'x', content: hidden }, file]), 'a.tar');
     await handlerOf({ scanner }).run(d.t, d.blobId, 1);
     expect(scanner.results[0]).toEqual({ kind: 'ok' });
     expect(await stateOf(d.t, d.blobId)).toMatchObject({

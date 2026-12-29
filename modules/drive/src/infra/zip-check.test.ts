@@ -890,6 +890,7 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
       ]),
       'numéro en binaire': craftTar([{ ...file, fields: [[108, '\x80\0\0\0\x01\x02\x03\x04']] }]),
       'nom de cent caractères': craftTar([{ ...file, name: 'n'.repeat(100) }]),
+      'nom à deux-points': craftTar([{ ...file, name: '03f0:002a' }]),
       'nom accentué': craftTar([{ ...file, name: '\xc3\xa9t\xc3\xa9.txt' }]),
       liens: craftTar([file, { type: '1', fields: [[157, 'a.txt']] }, { type: '2' }]),
       'nom long': craftTar([long, file]),

@@ -40,7 +40,7 @@ const OTHER_STARTS = [
   ...['\xce\xfa\xed\xfe', '\xcf\xfa\xed\xfe', '\xfd7zXZ'],
 ];
 /** Première ligne d'un mail : un champ et ses deux-points, ou le « From » d'une boîte mbox. */
-const MAIL_START = /^(>?From |[\w-]+:)/;
+const MAIL_START = /^(>?From |[A-Za-z][\w-]*:)/;
 
 export function startsLikeAnother(head: Uint8Array): boolean {
   const start = Buffer.from(head.subarray(0, 100)).toString('latin1');
