@@ -1,19 +1,21 @@
 import { Alert, Button, DateTimeField, Dialog } from '@newgate/ui';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   type CalendarEvent,
   type CalendarInfo,
   type EventChanges,
   type EventTiming,
-  FREQUENCIES,
-  type Recurrence,
+  type Occurrence,
 } from '../../lib/api.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import type { PageActions } from '../../shell/page-actions.tsx';
-import { timesOf } from './dates.ts';
+import { AlertFields, convertAlerts } from './alert-fields.tsx';
+import { inEventZone, timesOf } from './dates.ts';
 import { useRefreshCalendar } from './queries.ts';
+import { choiceOf, readRepeat, type RepeatChoice, type RepeatProblem } from './repeat.ts';
+import { RepeatFields } from './repeat-fields.tsx';
 import { type PlainDate, Temporal } from './temporal.ts';
 
 export type EventFormMode =
@@ -23,6 +25,8 @@ export type EventFormMode =
       slot?: { start: number; end: number } | undefined;
       calendarId?: string | undefined;
     }
+  /** Un nouvel événement qui reprend celui-ci, à la date ouverte. */
+  | { kind: 'copy'; event: CalendarEvent; occurrence: Occurrence }
   | { kind: 'edit'; event: CalendarEvent };
 
 interface Fields {
@@ -36,15 +40,19 @@ interface Fields {
   location: string;
   description: string;
   calendarId: string;
-  frequency: Recurrence['frequency'] | 'never';
-  /** Dernier jour d'une série ; vide : sans fin. */
-  until: string;
+  repeat: RepeatChoice;
+  /** Rappels, en minutes avant le début. */
+  alerts: readonly number[];
 }
 
 const TITLE_MAX = 500;
 const DESCRIPTION_MAX = 10_000;
 
-function initialFields(mode: EventFormMode, calendars: readonly CalendarInfo[]): Fields {
+function initialFields(
+  mode: EventFormMode,
+  calendars: readonly CalendarInfo[],
+  timeZone: string,
+): Fields {
   if (mode.kind === 'create') {
     const date = mode.date.toString();
     const calendar =
@@ -62,19 +70,27 @@ function initialFields(mode: EventFormMode, calendars: readonly CalendarInfo[]):
       location: '',
       description: '',
       calendarId: calendar?.id ?? '',
-      frequency: 'never',
-      until: '',
+      repeat: choiceOf(null, date),
+      alerts: [],
     };
   }
-  const { event } = mode;
+  const event =
+    mode.kind === 'edit'
+      ? mode.event
+      : {
+          ...mode.event,
+          // Une copie est un événement de plus, pas une seconde série.
+          recurrence: null,
+          ...inEventZone(mode.occurrence, mode.occurrence, timeZone),
+        };
   const common = {
     title: event.title,
     allDay: event.allDay,
     location: event.location ?? '',
     description: event.description ?? '',
     calendarId: event.calendarId,
-    frequency: event.recurrence?.frequency ?? ('never' as const),
-    until: event.recurrence?.until ?? '',
+    repeat: choiceOf(event.recurrence, event.start.slice(0, 10)),
+    alerts: event.alerts,
   };
   if (event.allDay) {
     const last = Temporal.PlainDate.from(event.end).subtract({ days: 1 });
@@ -125,11 +141,6 @@ const sameTiming = (a: Fields, b: Fields) =>
   a.endDate === b.endDate &&
   (a.allDay || (a.startTime === b.startTime && a.endTime === b.endTime));
 
-const recurrenceOf = (f: Fields): Recurrence | null =>
-  f.frequency === 'never'
-    ? null
-    : { frequency: f.frequency, until: f.until === '' ? null : f.until };
-
 /** Création et modification d'un événement ; une série change en entier (D-103). */
 export function EventForm({
   mode,
@@ -154,13 +165,15 @@ export function EventForm({
   const { t } = useTranslation();
   const { api } = useServices();
   const refresh = useRefreshCalendar();
-  const [initial] = useState(() => initialFields(mode, calendars));
+  const [initial] = useState(() => initialFields(mode, calendars, timeZone));
   const [fields, setFields] = useState(initial);
   const [uid] = useState(() => crypto.randomUUID());
-  const [invalidUntil, setInvalidUntil] = useState<'untilInvalid' | 'untilBeforeStart' | null>(
-    null,
-  );
-  const untilInput = useRef<HTMLInputElement>(null);
+  const [wrongRepeat, setWrongRepeat] = useState<{ problem: RepeatProblem } | null>(null);
+  const repeatFields = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (wrongRepeat === null) return;
+    repeatFields.current?.querySelector<HTMLElement>('[aria-invalid]')?.focus();
+  }, [wrongRepeat]);
   const [invalidEnd, setInvalidEnd] = useState(false);
   const [missingTitle, setMissingTitle] = useState(false);
   const titleInput = useRef<HTMLInputElement>(null);
@@ -170,12 +183,11 @@ export function EventForm({
   const [busy, setBusy] = useState(false);
   const ids = { title: useId(), allDay: useId(), location: useId(), description: useId() };
   const calendarId = useId();
-  const repeatId = useId();
   /** Série dont les dates viennent d'un autre logiciel : seuls ses textes changent ici. */
   const fixedDates = mode.kind === 'edit' && mode.event.fixedDates;
   const series = mode.kind === 'edit' && mode.event.recurring;
   const endErrorId = useId();
-  const eventZone = mode.kind === 'edit' ? (mode.event.timeZone ?? timeZone) : timeZone;
+  const eventZone = mode.kind === 'create' ? timeZone : (mode.event.timeZone ?? timeZone);
   const set = (patch: Partial<Fields>) => {
     setFields((f) => ({ ...f, ...patch }));
   };
@@ -193,21 +205,16 @@ export function EventForm({
       return;
     }
     setInvalidEnd(false);
-    // Une date incomplète ou impossible se lit comme un champ vide, donc « sans fin ».
-    if (untilInput.current?.validity.badInput === true) {
-      setInvalidUntil('untilInvalid');
+    const repeat = readRepeat(fields.repeat, fields.startDate);
+    if ('problem' in repeat) {
+      setWrongRepeat(repeat);
       return;
     }
-    const recurrence = recurrenceOf(fields);
-    // Les dates s'écrivent AAAA-MM-JJ : leur ordre est celui du texte.
-    if (recurrence?.until != null && recurrence.until < fields.startDate) {
-      setInvalidUntil('untilBeforeStart');
-      return;
-    }
-    setInvalidUntil(null);
+    const { recurrence } = repeat;
+    setWrongRepeat(null);
     setBusy(true);
     try {
-      if (mode.kind === 'create') {
+      if (mode.kind !== 'edit') {
         const input = {
           calendarId: fields.calendarId,
           title: fields.title,
@@ -215,6 +222,7 @@ export function EventForm({
           ...(fields.location.trim() === '' ? {} : { location: fields.location }),
           ...(fields.description.trim() === '' ? {} : { description: fields.description }),
           ...(recurrence === null ? {} : { recurrence }),
+          ...(fields.alerts.length === 0 ? {} : { alerts: [...fields.alerts] }),
           uid,
         };
         await exclusive(() => api.createEvent(input));
@@ -226,9 +234,9 @@ export function EventForm({
           changes.description = fields.description || null;
         }
         if (!sameTiming(fields, initial)) Object.assign(changes, timing);
-        if (fields.frequency !== initial.frequency || fields.until !== initial.until) {
-          changes.recurrence = recurrence;
-        }
+        const before = readRepeat(initial.repeat, initial.startDate);
+        if (JSON.stringify(repeat) !== JSON.stringify(before)) changes.recurrence = recurrence;
+        if (fields.alerts.join() !== initial.alerts.join()) changes.alerts = [...fields.alerts];
         if (Object.keys(changes).length > 0) {
           await exclusive(() => api.updateEvent(mode.event.id, changes));
         }
@@ -246,7 +254,7 @@ export function EventForm({
   return (
     <Dialog
       open
-      title={mode.kind === 'create' ? t('calendar.form.createTitle') : t('calendar.form.editTitle')}
+      title={t(mode.kind === 'edit' ? 'calendar.form.editTitle' : 'calendar.form.createTitle')}
       onClose={onClose}
       returnFocusTo={returnFocusTo}
     >
@@ -299,7 +307,8 @@ export function EventForm({
                 className="size-5"
                 checked={fields.allDay}
                 onChange={(e) => {
-                  set({ allDay: e.target.checked });
+                  const allDay = e.target.checked;
+                  set({ allDay, alerts: convertAlerts(fields.alerts, allDay) });
                 }}
               />
               <label htmlFor={ids.allDay}>{t('calendar.form.allDay')}</label>
@@ -337,58 +346,16 @@ export function EventForm({
                 <Alert tone="error">{t('calendar.form.endBeforeStart')}</Alert>
               </div>
             )}
-            <div className="flex flex-wrap gap-4">
-              <div className="flex flex-col gap-1">
-                <label htmlFor={`${repeatId}-frequency`} className="font-medium">
-                  {t('calendar.form.repeat')}
-                </label>
-                <select
-                  id={`${repeatId}-frequency`}
-                  value={fields.frequency}
-                  className={input}
-                  onChange={(e) => {
-                    set({ frequency: e.target.value as Fields['frequency'] });
-                  }}
-                >
-                  {(['never', ...FREQUENCIES] as const).map((frequency) => (
-                    <option key={frequency} value={frequency}>
-                      {t(`calendar.repeat.${frequency}`)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {fields.frequency !== 'never' && (
-                <div className="flex flex-col gap-1">
-                  <label htmlFor={`${repeatId}-until`} className="font-medium">
-                    {t('calendar.form.until')}
-                  </label>
-                  <input
-                    ref={untilInput}
-                    id={`${repeatId}-until`}
-                    type="date"
-                    min={fields.startDate}
-                    value={fields.until}
-                    aria-invalid={invalidUntil === null ? undefined : true}
-                    aria-describedby={`${repeatId}-help${invalidUntil === null ? '' : ` ${repeatId}-error`}`}
-                    className={input}
-                    onChange={(e) => {
-                      set({ until: e.target.value });
-                    }}
-                  />
-                  <p id={`${repeatId}-help`} className="text-sm text-muted">
-                    {t('calendar.form.untilHelp')}
-                  </p>
-                </div>
-              )}
-            </div>
-            {fields.frequency === 'monthly' && Number(fields.startDate.slice(8, 10)) > 28 && (
-              <p className="text-sm text-muted">{t('calendar.form.shortMonths')}</p>
-            )}
-            {invalidUntil !== null && (
-              <div id={`${repeatId}-error`}>
-                <Alert tone="error">{t(`calendar.form.${invalidUntil}`)}</Alert>
-              </div>
-            )}
+            <RepeatFields
+              value={fields.repeat}
+              start={fields.startDate}
+              problem={wrongRepeat?.problem ?? null}
+              problemField={repeatFields}
+              className={input}
+              onChange={(patch) => {
+                set({ repeat: { ...fields.repeat, ...patch } });
+              }}
+            />
             {!fields.allDay && eventZone !== timeZone && (
               <p className="text-sm text-muted">
                 {t('calendar.form.timeZone', { timeZone: eventZone })}
@@ -396,7 +363,16 @@ export function EventForm({
             )}
           </>
         )}
-        {mode.kind === 'create' && calendars.length > 1 && (
+        <AlertFields
+          alerts={fields.alerts}
+          allDay={fields.allDay}
+          others={mode.kind === 'edit' ? mode.event.otherAlerts : 0}
+          className={input}
+          onChange={(alerts) => {
+            set({ alerts });
+          }}
+        />
+        {mode.kind !== 'edit' && calendars.length > 1 && (
           <div className="flex flex-col gap-1">
             <label htmlFor={calendarId} className="font-medium">
               {t('calendar.form.calendar')}

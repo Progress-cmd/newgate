@@ -8,6 +8,7 @@ export const calendarKeys = {
   calendars: ['calendar', 'calendars'] as const,
   occurrences: (from: string, to: string, timeZone: string) =>
     ['calendar', 'occurrences', from, to, timeZone] as const,
+  search: (query: string, timeZone: string) => ['calendar', 'search', query, timeZone] as const,
   event: (id: string) => ['calendar', 'event', id] as const,
 };
 
@@ -21,6 +22,17 @@ export function useOccurrences(window: { from: string; to: string; timeZone: str
   return useQuery({
     queryKey: calendarKeys.occurrences(window.from, window.to, window.timeZone),
     queryFn: () => api.listOccurrences(window),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** Recherche ; vide, elle ne demande rien. */
+export function useEventSearch(query: string, timeZone: string) {
+  const { api } = useServices();
+  return useQuery({
+    queryKey: calendarKeys.search(query, timeZone),
+    queryFn: () => api.searchEvents({ query, timeZone }),
+    enabled: query !== '',
     placeholderData: (previous) => previous,
   });
 }

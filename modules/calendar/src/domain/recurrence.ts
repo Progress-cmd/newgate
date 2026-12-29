@@ -105,8 +105,10 @@ export function readRule(
   const known = FREQUENCIES.find((f) => f === frequency);
   const every = interval ?? 1;
   const times = count ?? null;
-  if (known === undefined || typeof every !== 'number') return null;
-  if (times !== null && (typeof times !== 'number' || until != null)) return null;
+  if (known === undefined || typeof every !== 'number' || every > INTERVAL_MAX) return null;
+  if (times !== null && (typeof times !== 'number' || times > COUNT_MAX || until != null)) {
+    return null;
+  }
   if (Object.entries(rest).some(([key, v]) => key !== '@type' && v != null)) return null;
   // Les téléphones redisent le jour et le mois du début : c'est la répétition simple.
   const dated = known === 'monthly' || known === 'yearly';

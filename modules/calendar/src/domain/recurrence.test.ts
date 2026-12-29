@@ -102,6 +102,8 @@ describe('recurrence rule', () => {
       { frequency: 'weekly', until: '2027-06-30T08:00:00' },
       { frequency: 'weekly', bySetPosition: [1] },
       { frequency: 'hourly' },
+      { frequency: 'daily', interval: 100 },
+      { frequency: 'daily', count: 1000 },
       // Dimanche et mardi : une semaine sur deux ne désigne pas les mêmes dates selon son premier jour.
       {
         frequency: 'weekly',

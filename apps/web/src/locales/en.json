@@ -918,10 +918,13 @@
       "cancel": "Cancel",
       "close": "Close",
       "calendar": "Calendar",
-      "until": ", until {{date}}",
       "editSeries": "Edit series",
       "deleteSeries": "Delete series",
-      "confirmDeleteSeries": "Delete the whole series “{{title}}”, including past dates?"
+      "confirmDeleteSeries": "Delete the whole series “{{title}}”, including past dates?",
+      "alerts": "Reminders",
+      "duplicate": "Duplicate",
+      "show": "Show in calendar",
+      "first": "First date"
     },
     "form": {
       "createTitle": "New event",
@@ -942,13 +945,34 @@
       "titleRequired": "Required.",
       "titleMissing": "Enter a title.",
       "repeat": "Repeat",
-      "until": "Until",
-      "untilHelp": "Including this day. Empty: no end.",
       "untilBeforeStart": "The repetition must end after the start.",
       "untilInvalid": "This date does not exist or is incomplete.",
       "shortMonths": "Months without this day are skipped.",
       "wholeSeries": "The whole series changes, including past dates.",
-      "fixedDates": "Only the title, location and description can be changed here, for the whole series. Change its dates in the app that created it."
+      "fixedDates": "Only the title, location, description and reminders can be changed here, for the whole series. Change its dates in the app that created it.",
+      "interval": {
+        "daily": "Every … days",
+        "weekly": "Every … weeks",
+        "monthly": "Every … months",
+        "yearly": "Every … years"
+      },
+      "weekdays": "Days",
+      "weekdaysHelp": "The day of the start is always one of them.",
+      "ends": "Ends",
+      "endsOn": {
+        "never": "Never",
+        "until": "After a date",
+        "count": "After a number of times"
+      },
+      "until": "Last day",
+      "count": "Number of times",
+      "intervalInvalid": "Enter a number from 1 to 99.",
+      "countInvalid": "Enter a number from 1 to 999.",
+      "alerts": "Reminders",
+      "alert": "Reminder {{n}}",
+      "addAlert": "Add a reminder",
+      "removeAlert": "Remove reminder {{n}}",
+      "alertsHelp": "They ring on your phone or in the app that syncs this calendar, not in NewGate yet."
     },
     "import": {
       "open": "Import",
@@ -1016,6 +1040,48 @@
       "weekly": "Every week",
       "monthly": "Every month",
       "yearly": "Every year"
+    },
+    "rule": {
+      "every": {
+        "daily": "Every {{n}} days",
+        "weekly": "Every {{n}} weeks",
+        "monthly": "Every {{n}} months",
+        "yearly": "Every {{n}} years"
+      },
+      "until": "until {{date}}",
+      "times_one": "{{count}} time",
+      "times_other": "{{count}} times"
+    },
+    "alert": {
+      "start": "At the start",
+      "minutes_one": "{{count}} minute before",
+      "minutes_other": "{{count}} minutes before",
+      "hours_one": "{{count}} hour before",
+      "hours_other": "{{count}} hours before",
+      "days_one": "{{count}} day before",
+      "days_other": "{{count}} days before",
+      "weeks_one": "{{count}} week before",
+      "weeks_other": "{{count}} weeks before",
+      "after_one": "{{count}} minute after the start",
+      "after_other": "{{count}} minutes after the start",
+      "sameDay": "On the day at {{time}}",
+      "eve": "The day before at {{time}}",
+      "daysBefore": "{{n}} days before at {{time}}",
+      "daysAfter_one": "The day after at {{time}}",
+      "daysAfter_other": "{{count}} days after at {{time}}",
+      "others_one": "{{count}} other reminder, set in another app.",
+      "others_other": "{{count}} other reminders, set in another app."
+    },
+    "search": {
+      "label": "Search events",
+      "results": "Search results",
+      "coming": "Upcoming",
+      "past": "Past",
+      "since": "Since {{date}}",
+      "none": "No event matches this search.",
+      "found_one": "{{count}} event found",
+      "found_other": "{{count}} events found",
+      "truncated": "Not all results are shown. Refine your search."
     }
   },
   "sync": {
@@ -1685,7 +1751,6 @@
       "retry": "Try again",
       "untitled": "Untitled event",
       "recurring": "Repeats",
-      "until": "{{rule}}, until {{date}}",
       "organizer": "Organized by",
       "sender": "This message comes from {{address}}, not from the organizer.",
       "conflict": "Already booked: “{{title}}”, {{time}}",
