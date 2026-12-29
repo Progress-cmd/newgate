@@ -19,7 +19,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Le PC a redémarré et `/tmp` a été vidé, avec du travail non enregistré. Dans une copie de travail placée là, faire un commit à chaque étape.
 
 **Reste**
-- Mise en service, après l'accord de Francis sur D-131.
+- Mise en service.
+- Un gzip dont le nom interne porte « ustar » trompe ClamAV de la même façon : petite PR à suivre.
 - Ensuite : agenda et contacts, à enrichir.
 
 ## 2026-12-28 — Session 47 : filtres de recherche dans Mail
