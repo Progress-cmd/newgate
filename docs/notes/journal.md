@@ -4,6 +4,24 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-29 — Session 48 : archives cachées dans une photo ou un PDF
+
+**Fait**
+- Antivirus (D-131) : chaque entrée d'archive est relue, où qu'elle soit dans un fichier qui n'est pas un ZIP, et donnée à part à ClamAV s'il la saute. Les places sont relevées pendant la première lecture : une photo ou une vidéo n'est pas relue en entier.
+- Un ZIP que ClamAV prenait pour un tar, à cause d'un nom d'entrée, passait sans être lu. Trou ancien, trouvé en suivant la relecture indépendante ; fermé.
+- Filtres de Fichiers et de Mail en service sur l'instance.
+
+**Appris**
+- Essayer au hasard contre les vrais logiciels a trouvé ce que le raisonnement avait manqué : 7-Zip remonte, par une table placée loin de la fin, à une entrée qu'il avait d'abord écartée.
+- La relecture indépendante a percé cinq fois la première version, dont l'exception faite aux signatures de hasard. Une règle simple et large (rien n'est du hasard dès qu'il y a une vraie entrée) a mieux tenu que des cas particuliers.
+- Un essai au hasard ne prouve rien s'il ne retrouve pas les trous connus : le lancer aussi sur l'ancienne version.
+- Mesurer les refus sur de vrais fichiers avant de croire une règle : la première version refusait Chromium.
+- Le PC a redémarré et `/tmp` a été vidé, avec du travail non enregistré. Dans une copie de travail placée là, faire un commit à chaque étape.
+
+**Reste**
+- Mise en service, après l'accord de Francis sur D-131.
+- Ensuite : agenda et contacts, à enrichir.
+
 ## 2026-12-28 — Session 47 : filtres de recherche dans Mail
 
 **Fait**

@@ -152,7 +152,7 @@ export function zip64End(count: number, tableBytes: number, tableAt: number): Bu
 }
 
 /** Premier bloc d'un tar, réduit à ce qui le fait reconnaître. */
-function tarHead(): Buffer {
+export function tarHead(): Buffer {
   const head = Buffer.alloc(512);
   head.write('ustar', 257);
   return head;
@@ -219,6 +219,8 @@ export function blindSpots(witness: Uint8Array, limit: number): Record<string, B
       tableAt: 0xffffffff,
       beforeEnd: zip64End(1, lineBytes, lateTableAt),
     }),
+    'prise pour un tar': craftZip([{ name: `${'n'.repeat(227)}ustar`, content: witness }]),
+    'prise pour un disque': craftZip([{ name: `${'n'.repeat(482)}EFI PART`, content: witness }]),
     'archive dans le commentaire': craftZip([harmless], { comment: wide }),
     'fin zip64 mensongère': craftZip([harmless], { beforeEnd: zip64End(7, 7, 7) }),
     'taille de table fausse': craftZip([harmless], { tableBytes: 7 }),
@@ -226,24 +228,6 @@ export function blindSpots(witness: Uint8Array, limit: number): Record<string, B
       Buffer.from('bonjour bonjour\n'),
       wide,
       Buffer.from('x'),
-    ]),
-    'tailles tardives derrière un programme': Buffer.concat([
-      Buffer.from('MZ'),
-      Buffer.alloc(100),
-      craftZip([late]),
-    ]),
-    'archive ordinaire derrière un gzip': Buffer.concat([
-      gzipSync(Buffer.from('a')),
-      craftZip([{ content: witness }]),
-    ]),
-    'archive ordinaire derrière un tar': Buffer.concat([
-      tarHead(),
-      Buffer.alloc(1024),
-      craftZip([{ content: witness }]),
-    ]),
-    'archive ordinaire derrière un mp3': Buffer.concat([
-      Buffer.from('ID3\u0003\0\0\0\0\0\0'),
-      craftZip([{ content: witness }]),
     ]),
     'faux programme': Buffer.concat([Buffer.from('MZ'), Buffer.alloc(100), wide]),
     'sans fin de table': craftZip([{ content: witness }], { without: 'end' }),
@@ -259,5 +243,33 @@ export function blindSpots(witness: Uint8Array, limit: number): Record<string, B
       { content: craftZip([{ content: oversized }]) },
     ]),
     'précédée d’autres octets, zip64': Buffer.concat([Buffer.from('bonjour bonjour\n'), wide]),
+  };
+}
+
+/**
+ * Ce que ClamAV déclare sain sans l'avoir lu, et qu'il reconnaît une fois l'entrée donnée à part (D-131) : `witness`
+ * est le contenu caché, dans une archive loin de la fin d'un autre contenu.
+ */
+export function buried(witness: Uint8Array): Record<string, Buffer> {
+  const late = craftZip([{ content: witness, descriptor: 32 }]);
+  const ordinary = craftZip([{ content: witness }]);
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0]);
+  const filler = Buffer.alloc(4096, 7);
+  const far = Buffer.alloc(300_000, 5);
+  const inside = (start: Uint8Array, zip: Buffer) => Buffer.concat([start, filler, zip, far]);
+  return {
+    'tailles tardives dans une photo': inside(jpeg, late),
+    'tailles tardives dans un PDF': inside(Buffer.from('%PDF-1.4\n'), late),
+    'tailles tardives dans un programme': inside(Buffer.from('MZ'), late),
+    'tailles tardives dans un texte': inside(Buffer.from('bonjour bonjour\n'), late),
+    'archive ordinaire derrière un gzip': inside(gzipSync(Buffer.from('a')), ordinary),
+    'archive ordinaire derrière un tar': inside(tarHead(), ordinary),
+    'archive ordinaire derrière un mp3': inside(Buffer.from('ID3\u0003\0\0\0\0\0\0'), ordinary),
+    'archive ordinaire dans un programme que clamd prend pour un tar': (() => {
+      const bytes = inside(Buffer.from('MZ'), ordinary);
+      bytes.write('ustar', 257);
+      return bytes;
+    })(),
+    'tailles tardives, au bout d’un programme': Buffer.concat([Buffer.from('MZ'), filler, late]),
   };
 }
