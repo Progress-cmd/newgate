@@ -1407,6 +1407,10 @@
       "grouped": "Group conversations",
       "followed": "Followed"
     },
+    "sender": {
+      "add": "Add to contacts",
+      "open": "Open contact card"
+    },
     "message": {
       "back": "Back to “{{name}}”",
       "backToResults": "Back to results",

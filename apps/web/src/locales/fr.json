@@ -1407,6 +1407,10 @@
       "grouped": "Regrouper les conversations",
       "followed": "Suivi"
     },
+    "sender": {
+      "add": "Ajouter aux contacts",
+      "open": "Voir la fiche du contact"
+    },
     "message": {
       "back": "Retour à « {{name}} »",
       "backToResults": "Retour aux résultats",

@@ -125,6 +125,7 @@ async function twinsOf(
 
 export function ContactForm({
   contact: opened,
+  start,
   addressBookId,
   gone = NONE,
   onClose,
@@ -132,6 +133,8 @@ export function ContactForm({
 }: {
   /** `null` : nouveau contact. */
   contact: Contact | null;
+  /** Nouveau contact : ce qui est déjà connu, à corriger au besoin. */
+  start?: { given: string; family: string; email: string };
   addressBookId: string | undefined;
   /** Fiches supprimées à l'écran, que le serveur a encore. */
   gone?: ReadonlySet<string>;
@@ -147,7 +150,16 @@ export function ContactForm({
     contact: opened,
     initial: initialFields(opened),
   }));
-  const [fields, setFields] = useState(initial);
+  const [fields, setFields] = useState<Fields>(() =>
+    start === undefined
+      ? initial
+      : {
+          ...initial,
+          given: start.given,
+          family: start.family,
+          emails: [{ type: 'other', value: start.email }],
+        },
+  );
   const [missingName, setMissingName] = useState(false);
   const [badBirthday, setBadBirthday] = useState<'day' | 'year' | null>(null);
   /** Photo choisie, ou retirée (`null`) ; rien ne part avant « Enregistrer ». */
