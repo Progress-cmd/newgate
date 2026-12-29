@@ -905,6 +905,13 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
       'fin longue': craftTar([file], Buffer.alloc(20 * 512)),
       'dans un tar': craftTar([{ content: craftTar([file]) }]),
       'avec un zip': craftTar([{ content: craftZip([file]) }, file]),
+      // Des outils anciens comptent les octets avec leur signe : 512 de moins pour deux lettres accentuées.
+      'somme signée': (() => {
+        const tar = craftTar([{ ...file, name: '\xc3\xa9' }]);
+        const sum = Number.parseInt(tar.toString('latin1', 148, 154), 8) - 512;
+        tar.write(sum.toString(8).padStart(6, '0'), 148);
+        return tar;
+      })(),
     };
     for (const [name, bytes] of Object.entries(tars)) {
       for (const chunk of [100, 65_536]) {
@@ -933,6 +940,8 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
       'fichier à trous': one({ type: 'S' }),
       'genre inconnu': one({ type: 'Z' }),
       'dossier avec une taille': one({ type: '5' }),
+      'dossier avec une taille, sans données': craftTar([{ type: '5', size: '00000001000\x00' }]),
+      'marque sans fin': one({ fields: [[262, 'x']] }),
       'données coupées': craftTar([file]).subarray(0, 1024),
       'en-tête coupé': craftTar([file], Buffer.from('a')),
       'bloc incomplet': one({ padding: 7 }),
@@ -943,6 +952,10 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
       'attributs qui débordent': craftTar([
         { type: 'x', content: Buffer.from('9 a=bcd\n9 a=b\n') },
       ]),
+      'attribut plus long que les données': craftTar([
+        { type: 'x', content: Buffer.from('99 a=b\n') },
+      ]),
+      'attribut sans retour à la ligne': craftTar([{ type: 'x', content: Buffer.from('7 a=bcd') }]),
       'attributs sans longueur': craftTar([{ type: 'x', content: Buffer.from('a=bcd\n') }]),
       'attributs suivis d’autre chose': craftTar([
         { type: 'g', content: Buffer.from('8 a=bcd\n\0\0') },
@@ -956,9 +969,23 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
         await check(bytes, { maxEntryBytes: name.includes('énorme') ? 2 ** 24 : LIMIT }),
       ]).toEqual([name, 'limits']);
     }
+    const nested = (depth: number): Buffer =>
+      depth === 0 ? craftTar([file]) : craftTar([{ content: nested(depth - 1) }]);
+    expect(await check(nested(8), { maxEntryBytes: 2 ** 24 })).toBeNull();
+    expect(await check(nested(9), { maxEntryBytes: 2 ** 24 })).toBe('limits');
     const many = (count: number) => craftTar(Array<CraftedTarEntry>(count).fill({}));
     expect(await check(many(10_000))).toBeNull();
     expect(await check(many(10_001))).toBe('limits');
+  });
+
+  it('reads on their own the archives hidden in the files of a tar', async () => {
+    const program = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(700, 7), craftZip([file])]);
+    for (const tar of [
+      craftTar([{ content: program }]),
+      craftTar([{ content: craftTar([{ content: program }]) }]),
+    ]) {
+      expect(await fragments(tar)).toEqual({ reason: null, kept: [text.toString('latin1')] });
+    }
   });
 
   it('refuses a tar whose first name is the start of another format', async () => {
