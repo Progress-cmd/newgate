@@ -972,7 +972,14 @@
       "alert": "Rappel {{n}}",
       "addAlert": "Ajouter un rappel",
       "removeAlert": "Retirer le rappel {{n}}",
-      "alertsHelp": "Ils sonnent sur votre téléphone ou dans le logiciel qui synchronise cet agenda, pas encore dans NewGate."
+      "alertsHelp": "Ils sonnent sur votre téléphone ou dans le logiciel qui synchronise cet agenda, pas encore dans NewGate.",
+      "unit": {
+        "never": "Jamais",
+        "daily": "Par jour",
+        "weekly": "Par semaine",
+        "monthly": "Par mois",
+        "yearly": "Par an"
+      }
     },
     "import": {
       "open": "Importer",
@@ -1035,7 +1042,6 @@
       }
     },
     "repeat": {
-      "never": "Jamais",
       "daily": "Tous les jours",
       "weekly": "Toutes les semaines",
       "monthly": "Tous les mois",
@@ -1049,8 +1055,8 @@
         "yearly": "Tous les {{n}} ans"
       },
       "until": "jusqu’au {{date}}",
-      "times_one": "{{count}} fois",
-      "times_other": "{{count}} fois"
+      "times_one": "{{count}}\u00a0fois",
+      "times_other": "{{count}}\u00a0fois"
     },
     "alert": {
       "start": "Au début",
@@ -1077,7 +1083,7 @@
       "results": "Résultats de la recherche",
       "coming": "À venir",
       "past": "Passés",
-      "since": "Depuis le {{date}}",
+      "since": "À partir du {{date}}",
       "none": "Aucun événement ne correspond à cette recherche.",
       "found_one": "{{count}} événement trouvé",
       "found_other": "{{count}} événements trouvés",

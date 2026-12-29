@@ -972,7 +972,14 @@
       "alert": "Reminder {{n}}",
       "addAlert": "Add a reminder",
       "removeAlert": "Remove reminder {{n}}",
-      "alertsHelp": "They ring on your phone or in the app that syncs this calendar, not in NewGate yet."
+      "alertsHelp": "They ring on your phone or in the app that syncs this calendar, not in NewGate yet.",
+      "unit": {
+        "never": "Never",
+        "daily": "By day",
+        "weekly": "By week",
+        "monthly": "By month",
+        "yearly": "By year"
+      }
     },
     "import": {
       "open": "Import",
@@ -1035,7 +1042,6 @@
       }
     },
     "repeat": {
-      "never": "Never",
       "daily": "Every day",
       "weekly": "Every week",
       "monthly": "Every month",
@@ -1077,7 +1083,7 @@
       "results": "Search results",
       "coming": "Upcoming",
       "past": "Past",
-      "since": "Since {{date}}",
+      "since": "From {{date}}",
       "none": "No event matches this search.",
       "found_one": "{{count}} event found",
       "found_other": "{{count}} events found",

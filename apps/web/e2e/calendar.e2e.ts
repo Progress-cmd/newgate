@@ -195,10 +195,10 @@ test('alice imports the Google export and sees the series, its exception and its
   await expect(meeting('lundi 25 janvier 2027')).toHaveCount(1);
   await expectUsableScreen(page);
 
-  // Une série venue d'ailleurs : ses textes se changent ici, pas ses dates.
+  // Une série dont une date a été changée ailleurs : ses textes se changent ici, pas ses dates.
   await meeting('lundi 4 janvier 2027').click();
   const details = page.getByRole('dialog', { name: 'Réunion d’équipe' });
-  await expect(details.getByText(/fait partie d'une série/)).toBeVisible();
+  await expect(details.getByText('Toutes les semaines.')).toBeVisible();
   await details.getByRole('button', { name: 'Modifier la série' }).click();
   const edit = page.getByRole('dialog', { name: "Modifier l'événement" });
   await expect(
@@ -218,8 +218,9 @@ test('alice repeats an event, changes the whole series, then deletes it', async 
   await page.getByRole('button', { name: 'Nouvel événement' }).click();
   const form = page.getByRole('dialog', { name: 'Nouvel événement' });
   await form.getByLabel('Titre').fill(title);
-  await form.getByLabel('Répétition').selectOption({ label: 'Toutes les semaines' });
-  await form.getByLabel('Jusqu’au').fill('2027-03-30');
+  await form.getByLabel('Répétition').selectOption({ label: 'Par semaine' });
+  await form.getByLabel('S’arrête').selectOption('until');
+  await form.getByLabel('Dernier jour').fill('2027-03-30');
   await expectUsableScreen(page);
   await form.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(form).toBeHidden();
@@ -232,7 +233,7 @@ test('alice repeats an event, changes the whole series, then deletes it', async 
   await expect(details).toContainText('Toutes les semaines, jusqu’au mardi 30 mars 2027.');
   await details.getByRole('button', { name: 'Modifier la série' }).click();
   const edit = page.getByRole('dialog', { name: "Modifier l'événement" });
-  await edit.getByLabel('Jusqu’au').fill('2027-03-16');
+  await edit.getByLabel('Dernier jour').fill('2027-03-16');
   await edit.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(edit).toBeHidden();
   await expect(chips).toHaveCount(2);

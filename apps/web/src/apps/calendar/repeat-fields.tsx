@@ -61,7 +61,7 @@ export function RepeatFields({
           >
             {(['never', ...FREQUENCIES] as const).map((one) => (
               <option key={one} value={one}>
-                {t(`calendar.repeat.${one}`)}
+                {t(`calendar.form.unit.${one}`)}
               </option>
             ))}
           </select>

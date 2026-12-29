@@ -760,7 +760,7 @@ describe('calendar: search', () => {
     expect(within(coming).getByRole('button', { name: /Dentiste.*Cabinet/ })).toBeTruthy();
     const past = screen.getByRole('region', { name: 'Passés' });
     expect(within(past).getByRole('button').textContent).toMatch(
-      /Depuis le mardi 9 janvier 2024.*Toutes les semaines, jusqu’au mardi 5 mars 2024/,
+      /À partir du mardi 9 janvier 2024.*Toutes les semaines, jusqu’au mardi 5 mars 2024/,
     );
     expect(screen.getByText('2 événements trouvés')).toBeTruthy();
     expect(api.searchEvents).toHaveBeenLastCalledWith({ query: 'dent', timeZone: VIEWER_TZ });
