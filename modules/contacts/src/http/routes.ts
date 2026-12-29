@@ -39,6 +39,8 @@ import {
   contactChanges,
   contactInput,
   EMAIL_TYPES,
+  groupName,
+  newGroupName,
   PHONE_TYPES,
 } from '../domain/card.ts';
 import { PHOTO_MAX_BYTES, PhotoTooLargeError, UnreadablePhotoError } from '../domain/photo.ts';
@@ -120,6 +122,7 @@ const contact = z.object({
   nickname: z.string().optional(),
   title: z.string().optional(),
   websites: z.array(z.string()),
+  groups: z.array(z.string()),
   birthday: z.string().optional(),
   photo: z.string().optional(),
   remotePhoto: z.literal(true).optional(),
@@ -131,6 +134,8 @@ const importResult = z.object({
   skipped: z.number().int(),
   failed: z.array(z.object({ uid: z.string().optional(), reason: z.string() })),
 });
+
+const regrouped = z.object({ changed: z.number().int() });
 
 /** Langue du tri : la première de `Accept-Language` que Intl connaît, sinon le français. */
 function localeOf(request: FastifyRequest): string {
@@ -203,6 +208,7 @@ export function registerContactsRoutes(
           .object({
             query: z.string().max(200).optional(),
             addressBookId: id.optional(),
+            group: groupName.optional(),
             cursor: z.string().max(64).optional(),
             limit: z.coerce.number().int().min(1).max(500).default(100),
           })
@@ -212,16 +218,99 @@ export function registerContactsRoutes(
     },
     async (request) => {
       const ctx = await who(request);
-      const { query, addressBookId, cursor, limit } = request.query;
+      const { query, addressBookId, group, cursor, limit } = request.query;
       return run(() =>
         contacts.listContacts(ctx, {
           limit,
           locale: localeOf(request),
           ...(query === undefined ? {} : { query }),
           ...(addressBookId === undefined ? {} : { addressBookId }),
+          ...(group === undefined ? {} : { group }),
           ...(cursor === undefined ? {} : { cursor }),
         }),
       );
+    },
+  );
+
+  api.get(
+    '/contact-groups',
+    {
+      schema: {
+        tags,
+        operationId: 'listContactGroups',
+        summary: 'Groupes de contacts, avec leur nombre de fiches',
+        response: {
+          200: z.object({
+            items: z.array(z.object({ name: z.string(), count: z.number().int() })),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return { items: await run(() => contacts.listGroups(ctx, localeOf(request))) };
+    },
+  );
+
+  api.post(
+    '/contact-groups/members',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'setContactGroupMembers',
+        summary: 'Mettre des contacts dans un groupe, ou les en sortir',
+        body: z
+          .object({
+            name: groupName,
+            contactIds: z.array(id).min(1).max(500),
+            member: z.boolean(),
+          })
+          .strict(),
+        response: { 200: regrouped },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      const { name, contactIds, member } = request.body;
+      return run(() => contacts.setMembers(ctx, name, contactIds, member));
+    },
+  );
+
+  api.patch(
+    '/contact-groups',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'renameContactGroup',
+        summary: 'Renommer un groupe ; vers un nom déjà pris, les deux sont réunis',
+        body: z.object({ name: groupName, newName: newGroupName }).strict(),
+        response: { 200: regrouped },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      const { name, newName } = request.body;
+      return run(() => contacts.renameGroup(ctx, name, newName));
+    },
+  );
+
+  api.delete(
+    '/contact-groups',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'removeContactGroup',
+        summary: 'Retirer un groupe ; ses contacts restent',
+        querystring: z.object({ name: groupName }).strict(),
+      },
+    },
+    async (request, reply) => {
+      const ctx = await who(request);
+      await run(() => contacts.removeGroup(ctx, request.query.name));
+      return reply.status(204).send();
     },
   );
 

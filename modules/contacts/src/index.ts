@@ -3,6 +3,7 @@
 export {
   type AddressBookView,
   CONTACTS_MODULE,
+  type ContactGroup,
   type ContactQuery,
   ContactChangedError,
   type ContactsApi,

@@ -13,9 +13,11 @@ import {
   type ContactInput,
   type ContactView,
   cardPatch,
+  groupsOf,
   isGroup,
   type JsCard,
   matches,
+  memberPatch,
   photoOf,
   photoPatch,
   sortContacts,
@@ -38,6 +40,9 @@ export const MAX_LISTED = 5000;
 
 /** Au plus ce qu'une fiche peut contenir chez Stalwart. */
 const STORED_PHOTO_MAX_BYTES = 512 * 1024;
+
+/** Fiches écrites par appel : `maxObjectsInSet` de Stalwart. */
+const SET_CHUNK = 500;
 
 /** Essais au plus d'une modification, quand le carnet change entre la lecture et l'écriture. */
 const UPDATE_TURNS = 5;
@@ -81,10 +86,17 @@ export interface AddressBookView {
   isDefault: boolean;
 }
 
+export interface ContactGroup {
+  name: string;
+  count: number;
+}
+
 export interface ContactQuery {
   query?: string;
   /** Un seul carnet ; tous si absent. */
   addressBookId?: string;
+  /** Un seul groupe, par son nom exact. */
+  group?: string;
   cursor?: string;
   limit: number;
   /** Langue du tri (Intl.Collator). */
@@ -107,6 +119,19 @@ export interface ContactsApi {
   setPhoto(ctx: MailContext, id: string, bytes: Uint8Array): Promise<ContactView>;
   removePhoto(ctx: MailContext, id: string): Promise<ContactView>;
   importVcf(ctx: MailContext, body: Uint8Array, addressBookId?: string): Promise<ImportResult>;
+  /** Groupes que portent les fiches, triés selon la langue. Un groupe vide n'existe pas. */
+  listGroups(ctx: MailContext, locale: string): Promise<ContactGroup[]>;
+  /** Met des contacts dans un groupe, ou les en sort ; un identifiant inconnu est ignoré. */
+  setMembers(
+    ctx: MailContext,
+    group: string,
+    ids: readonly string[],
+    member: boolean,
+  ): Promise<{ changed: number }>;
+  /** Vers un nom déjà pris, les deux groupes n'en font plus qu'un. NotFoundError si personne n'y est. */
+  renameGroup(ctx: MailContext, name: string, newName: string): Promise<{ changed: number }>;
+  /** Retire le groupe des fiches, qui restent. */
+  removeGroup(ctx: MailContext, name: string): Promise<{ changed: number }>;
 }
 
 const encodeCursor = (offset: number) => Buffer.from(`o:${String(offset)}`).toString('base64url');
@@ -163,7 +188,76 @@ export function createContactsModule(deps: {
     throw new StalwartUnavailableError('carnet sans cesse modifié');
   }
 
+  /** Fiches lues pour ranger : rien de plus que leurs groupes. */
+  const labelled = async (ctx: MailContext) =>
+    (await gateway.allCards(ctx, MAX_LISTED, ['id', 'kind', 'vCard', 'keywords'])).filter(
+      (card) => !isGroup(card),
+    );
+
+  /** Écrit les correctifs non vides, par lots. Une fiche supprimée entre-temps est ignorée. */
+  async function regroup(
+    ctx: MailContext,
+    cards: readonly JsCard[],
+    change: { add?: string; remove?: string },
+  ) {
+    const patches = cards
+      .map((card) => [card.id, memberPatch(card, change)] as const)
+      .filter(([, patch]) => Object.keys(patch).length > 0);
+    let changed = 0;
+    for (let from = 0; from < patches.length; from += SET_CHUNK) {
+      const result = await gateway.set(ctx, {
+        update: Object.fromEntries(patches.slice(from, from + SET_CHUNK)),
+      });
+      changed += Object.keys((result.updated as object | null | undefined) ?? {}).length;
+      const refused = Object.values(
+        (result.notUpdated as Record<string, { type: string }> | null | undefined) ?? {},
+      ).find(({ type }) => type !== 'notFound');
+      if (refused?.type === 'tooLarge') throw new ContactTooLargeError();
+      if (refused !== undefined) throw refusedWrite(refused.type, 'groupe refusé');
+    }
+    return { changed };
+  }
+
+  async function membersOf(ctx: MailContext, group: string) {
+    const members = (await labelled(ctx)).filter((card) => groupsOf(card).includes(group));
+    if (members.length === 0) throw new NotFoundError();
+    return members;
+  }
+
   return {
+    async listGroups(ctx, locale) {
+      const counts = new Map<string, number>();
+      for (const card of await labelled(ctx)) {
+        for (const name of groupsOf(card)) counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
+      const collator = new Intl.Collator(locale);
+      return [...counts]
+        .map(([name, count]) => ({ name, count }))
+        .sort((a, b) => collator.compare(a.name, b.name) || (a.name < b.name ? -1 : 1));
+    },
+
+    async setMembers(ctx, group, ids, member) {
+      const cards = await gateway.cards(
+        ctx,
+        [...new Set(ids)],
+        ['id', 'kind', 'vCard', 'keywords'],
+      );
+      return regroup(
+        ctx,
+        cards.filter((card) => !isGroup(card)),
+        member ? { add: group } : { remove: group },
+      );
+    },
+
+    async renameGroup(ctx, name, newName) {
+      const members = await membersOf(ctx, name);
+      return name === newName
+        ? { changed: 0 }
+        : regroup(ctx, members, { remove: name, add: newName });
+    },
+
+    removeGroup: async (ctx, name) => regroup(ctx, await membersOf(ctx, name), { remove: name }),
+
     async listAddressBooks(ctx) {
       return (await gateway.addressBooks(ctx)).map((b) => ({
         id: b.id,
@@ -181,6 +275,7 @@ export function createContactsModule(deps: {
         .filter(
           (c) => q.addressBookId === undefined || c.addressBookIds?.[q.addressBookId] === true,
         )
+        .filter((c) => q.group === undefined || groupsOf(c).includes(q.group))
         .map(toContactView);
       const found =
         q.query === undefined || q.query.trim() === ''

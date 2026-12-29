@@ -64,6 +64,7 @@ describe('contact view', () => {
         },
       ],
       websites: [],
+      groups: [],
       photo: 'x',
       organization: 'Acme',
       note: 'Voisine',

@@ -144,6 +144,48 @@ describe('contacts routes', () => {
     expect((await sendVcf(dora, 'PK\u0003\u0004', 'application/zip')).status).toBe(415);
   });
 
+  it('lists, fills, renames and removes a group, each person seeing only their own', async () => {
+    const created = await g.call(carol, 'POST', '/contacts', {
+      json: { ...helene, groups: ['Famille'] },
+    });
+    const id = created.json.id as string;
+    expect(created.json.groups).toEqual(['Famille']);
+    const members = await g.call(carol, 'POST', '/contact-groups/members', {
+      json: { name: 'Chorale', contactIds: [id], member: true },
+    });
+    expect([members.status, members.json]).toEqual([200, { changed: 1 }]);
+    const renamed = await g.call(carol, 'PATCH', '/contact-groups', {
+      json: { name: 'Famille', newName: 'Proches' },
+    });
+    expect([renamed.status, renamed.json]).toEqual([200, { changed: 1 }]);
+    expect((await g.call(carol, 'GET', '/contact-groups')).json).toEqual({
+      items: [
+        { name: 'Chorale', count: 1 },
+        { name: 'Proches', count: 1 },
+      ],
+    });
+    const listed = await g.call(carol, 'GET', '/contacts?group=Proches');
+    expect((listed.json.items as { id: string }[]).map((c) => c.id)).toEqual([id]);
+    for (const who of [alice, bob]) {
+      expect((await g.call(who, 'GET', '/contact-groups')).json).toEqual({ items: [] });
+      const stolen = await g.call(who, 'POST', '/contact-groups/members', {
+        json: { name: 'Pris', contactIds: [id], member: true },
+      });
+      expect(stolen.json).toEqual({ changed: 0 });
+      expect((await g.call(who, 'DELETE', '/contact-groups?name=Proches')).status).toBe(404);
+    }
+    expect((await g.call(carol, 'DELETE', '/contact-groups?name=Proches')).status).toBe(204);
+    expect((await g.call(carol, 'GET', `/contacts/${id}`)).json.groups).toEqual(['Chorale']);
+    for (const json of [
+      { name: '', contactIds: [id], member: true },
+      { name: 'X', contactIds: [], member: true },
+      { name: 'a\nb', contactIds: [id], member: true },
+    ]) {
+      expect((await g.call(carol, 'POST', '/contact-groups/members', { json })).status).toBe(400);
+    }
+    await g.call(carol, 'DELETE', `/contacts/${id}`);
+  });
+
   it('answers 404 to Bob and Carol on every route for a contact of Alice', async () => {
     const created = await g.call(alice, 'POST', '/contacts', { json: helene });
     const id = created.json.id as string;
@@ -170,6 +212,10 @@ describe('contacts routes', () => {
       ['PATCH', '/contacts/b'],
       ['DELETE', '/contacts/b'],
       ['POST', '/contacts/imports'],
+      ['GET', '/contact-groups'],
+      ['PATCH', '/contact-groups'],
+      ['DELETE', '/contact-groups'],
+      ['POST', '/contact-groups/members'],
     ] as const) {
       expect((await g.call(null, method, url)).status).toBe(401);
     }

@@ -40,6 +40,7 @@ export interface JsCard {
   media?: Record<string, { kind?: string; blobId?: string; uri?: string; [k: string]: unknown }>;
   organizations?: Record<string, { name?: string; [k: string]: unknown }>;
   notes?: Record<string, { note?: string; [k: string]: unknown }>;
+  keywords?: Record<string, boolean>;
   addressBookIds?: Record<string, boolean>;
   vCard?: { properties?: unknown[][] };
   [key: string]: unknown;
@@ -92,6 +93,8 @@ export interface ContactView {
   /** Fonction (« Directrice »). */
   title?: string;
   websites: string[];
+  /** Groupes : les étiquettes `CATEGORIES` de la fiche, celles qu'écrivent aussi les téléphones. */
+  groups: string[];
   /** `1985-04-12`, ou `--04-12` sans l'année. */
   birthday?: string;
   /** Version de la photo gardée dans la fiche : elle change avec son contenu. */
@@ -162,6 +165,12 @@ const addressSchema = z
 const addressesSchema = z.array(addressSchema).max(MAX_LINES);
 const websitesSchema = z.array(line(4000).min(1)).max(MAX_LINES);
 
+const groupsSchema = z.array(line(1000).min(1)).max(MAX_LINES);
+/** Nom d'un groupe existant : large, il peut venir d'ailleurs. */
+export const groupName = line(1000).min(1);
+/** Nom donné ici à un groupe. */
+export const newGroupName = line(100).min(1);
+
 /** Année d'Apple pour un anniversaire sans année (`X-APPLE-OMIT-YEAR=1604`). */
 const NO_YEAR = 1604;
 
@@ -199,6 +208,7 @@ export const contactInput = z
     nickname: line(2000).nullable().optional(),
     title: line(1000).nullable().optional(),
     websites: websitesSchema.default([]),
+    groups: groupsSchema.default([]),
     birthday: birthdaySchema.nullable().optional(),
     organization: line(1000).nullable().optional(),
     note: text(100_000).nullable().optional(),
@@ -216,6 +226,7 @@ export const contactChanges = z
     nickname: line(2000).nullable(),
     title: line(1000).nullable(),
     websites: websitesSchema,
+    groups: groupsSchema,
     birthday: birthdaySchema.nullable(),
     organization: line(1000).nullable(),
     note: text(100_000).nullable(),
@@ -307,6 +318,9 @@ const addressesOf = (card: JsCard) =>
   shownEntries(card.addresses, (a) => Object.keys(addressOf(a.components)).length > 0);
 const birthOf = (card: JsCard) => shownEntries(card.anniversaries, (a) => a.kind === 'birth')[0];
 
+export const groupsOf = (card: JsCard) =>
+  shownEntries(card.keywords, (on) => on).map(([name]) => name);
+
 /** Photo d'une fiche : son entrée, et son contenu s'il est dans la fiche. */
 export function photoOf(card: JsCard): { key: string; blobId?: string } | undefined {
   const photo = shownEntries(card.media, (m) => m.kind === 'photo')[0];
@@ -373,6 +387,7 @@ export function toContactView(card: JsCard): ContactView {
       ...addressOf(a.components),
     })),
     websites: linksOf(card).map(([, l]) => l.uri ?? ''),
+    groups: groupsOf(card),
   };
   const nicknames = nicknamesOf(card).map(([, n]) => n.name ?? '');
   if (nicknames.length > 0) view.nickname = nicknames.join(', ');
@@ -438,6 +453,9 @@ const partialDate = (birthday: string) => ({
 const keyed = <T>(prefix: string, values: readonly T[]) =>
   Object.fromEntries(values.map((value, i) => [`${prefix}${String(i + 1)}`, value]));
 
+const labels = (groups: readonly string[]) =>
+  Object.fromEntries(groups.map((name) => [name, true]));
+
 /** Création : carte JSContact (N par les composants, FN par `full`). */
 export function toJsCard(input: ContactInput): Record<string, unknown> {
   const { given, family } = input.name;
@@ -471,6 +489,7 @@ export function toJsCard(input: ContactInput): Record<string, unknown> {
   for (const [property, entries] of Object.entries(lists)) {
     if (Object.keys(entries).length > 0) card[property] = entries;
   }
+  if (input.groups !== undefined && input.groups.length > 0) card.keywords = labels(input.groups);
   if (input.title != null && input.title !== '') {
     card.titles = { t1: { name: input.title, kind: 'title' } };
   }
@@ -486,6 +505,21 @@ export function toJsCard(input: ContactInput): Record<string, unknown> {
 
 /** Clé de chemin JMAP (JSON Pointer, RFC 6901). */
 const pointer = (key: string) => key.replaceAll('~', '~0').replaceAll('/', '~1');
+
+/** Correctif qui met la fiche dans un groupe ou l'en sort ; vide si elle y est déjà, ou n'y est pas. */
+export function memberPatch(
+  card: JsCard,
+  change: { add?: string; remove?: string },
+): Record<string, unknown> {
+  const { add, remove } = change;
+  // Un chemin sous une propriété absente serait refusé : elle est alors écrite entière.
+  if (card.keywords == null) return add === undefined ? {} : { keywords: labels([add]) };
+  const groups = groupsOf(card);
+  const patch: Record<string, unknown> = {};
+  if (remove !== undefined && groups.includes(remove)) patch[`keywords/${pointer(remove)}`] = null;
+  if (add !== undefined && !groups.includes(add)) patch[`keywords/${pointer(add)}`] = true;
+  return patch;
+}
 
 /** Clés libres `<prefix><n>` d'une table, jamais deux fois la même. */
 function freshKeys(map: Record<string, unknown> | undefined, prefix: string) {
@@ -630,6 +664,14 @@ export function cardPatch(card: JsCard, changes: ContactChanges): Record<string,
       }
     });
     for (const key of gone) patch[`phones/${pointer(key)}`] = null;
+  }
+
+  if (changes.groups !== undefined) {
+    const next = new Set(changes.groups);
+    const before = new Set(groupsOf(card));
+    if (next.size !== before.size || [...next].some((name) => !before.has(name))) {
+      patch.keywords = next.size === 0 ? null : labels([...next]);
+    }
   }
 
   if (changes.addresses !== undefined) {

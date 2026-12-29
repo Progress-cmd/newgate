@@ -38,6 +38,7 @@ export const LIST_PROPERTIES = [
   'links',
   'anniversaries',
   'media',
+  'keywords',
   'addressBookIds',
   'vCard',
 ];
