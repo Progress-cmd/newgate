@@ -178,7 +178,7 @@ describe('sharing one’s own files', () => {
 
   it('still says why a change was refused once the next one is done', async () => {
     const user = userEvent.setup();
-    const { api, photos } = openDrive('/drive', false, {
+    const { api } = openDrive('/drive', false, {
       fill: ({ shares, photos }) => {
         photos.shared = true;
         shares.set(photos.nodeId, [
