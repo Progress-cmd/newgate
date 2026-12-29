@@ -51,12 +51,18 @@ describe('contact view', () => {
       name: { given: 'Zoé', family: 'Martin', full: 'Zoé Martin' },
       emails: [{ type: 'work', value: 'zoe@example.org' }],
       phones: [{ type: 'mobile', value: '06 98 76 54 32' }],
-      address: {
-        street: '12 rue de l’Église',
-        locality: 'Lyon',
-        postcode: '69002',
-        country: 'France',
-      },
+      addresses: [
+        {
+          key: 'k1',
+          type: 'home',
+          street: '12 rue de l’Église',
+          locality: 'Lyon',
+          postcode: '69002',
+          country: 'France',
+        },
+      ],
+      websites: [],
+      photo: expect.stringMatching(/^[0-9a-f]{16}$/) as string,
       organization: 'Acme',
       note: 'Voisine',
     });
@@ -203,12 +209,16 @@ describe('contact writes', () => {
   it('patches the address, the organization and the note in place', () => {
     expect(
       cardPatch(zoe, {
-        address: {
-          street: '3 place Bellecour',
-          locality: 'Lyon',
-          postcode: '69002',
-          country: 'France',
-        },
+        addresses: [
+          {
+            key: 'k1',
+            type: 'home',
+            street: '3 place Bellecour',
+            locality: 'Lyon',
+            postcode: '69002',
+            country: 'France',
+          },
+        ],
         organization: 'Globex',
         note: null,
       }),
@@ -222,5 +232,245 @@ describe('contact writes', () => {
       'organizations/o1/name': 'Globex',
       'notes/n1': null,
     });
+  });
+});
+
+/** Fiche complète, telle que Stalwart la rend (fait 64). */
+const lea: JsCard = {
+  id: 'l',
+  name: { full: 'Léa Roux', components: [] },
+  nicknames: { k1: { name: 'Lé' }, k2: { name: 'Lélé', contexts: { work: true } } },
+  titles: {
+    k1: { name: 'Cheffe', kind: 'role', organizationId: 'k1' },
+    k2: { name: 'Directrice', kind: 'title' },
+  },
+  organizations: { k1: { name: 'Acme', units: [{ name: 'Ventes' }] } },
+  links: {
+    k1: { uri: 'https://a.example.org' },
+    k2: { uri: 'https://b.example.org', label: 'Blog' },
+    k3: { uri: 'https://c.example.org', kind: 'contact' },
+  },
+  anniversaries: {
+    k1: { kind: 'wedding', date: { '@type': 'PartialDate', year: 2010, month: 6, day: 5 } },
+    k2: { kind: 'birth', date: { '@type': 'PartialDate', year: 1985, month: 4, day: 12 } },
+  },
+  addresses: {
+    k1: {
+      contexts: { private: true },
+      components: [
+        { kind: 'name', value: '1 rue A' },
+        { kind: 'locality', value: 'Lyon' },
+      ],
+    },
+    k2: {
+      contexts: { work: true },
+      components: [
+        { kind: 'postOfficeBox', value: 'BP 2' },
+        { kind: 'apartment', value: 'Bât. C' },
+        { kind: 'name', value: '2 rue B' },
+        { kind: 'locality', value: 'Paris' },
+      ],
+    },
+  },
+};
+const birth = (date: Record<string, unknown>): JsCard => ({
+  id: 'b',
+  anniversaries: { k1: { kind: 'birth', date } },
+});
+
+describe('complete cards', () => {
+  it('reads nicknames, the title, websites, every address and the birthday', () => {
+    expect(toContactView(lea)).toMatchObject({
+      nickname: 'Lé, Lélé',
+      title: 'Directrice',
+      websites: ['https://a.example.org', 'https://b.example.org'],
+      birthday: '1985-04-12',
+      addresses: [
+        { key: 'k1', type: 'home', street: '1 rue A', locality: 'Lyon' },
+        { key: 'k2', type: 'work', extra: 'Bât. C', street: '2 rue B', locality: 'Paris' },
+      ],
+    });
+  });
+
+  it('reads a birthday without a year, Apple’s year 1604 and a timestamp', () => {
+    const read = (date: Record<string, unknown>) => toContactView(birth(date)).birthday;
+    expect(read({ '@type': 'PartialDate', month: 4, day: 2 })).toBe('--04-02');
+    expect(read({ '@type': 'PartialDate', year: 1604, month: 4, day: 2 })).toBe('--04-02');
+    expect(read({ '@type': 'Timestamp', utc: '1985-04-12T00:00:00Z' })).toBe('1985-04-12');
+    expect(read({ '@type': 'PartialDate', year: 1985 })).toBeUndefined();
+    // Une date impossible, venue d'ailleurs, n'est pas montrée.
+    expect(read({ '@type': 'PartialDate', month: 2, day: 31 })).toBeUndefined();
+  });
+
+  it('tells a stored photo from a remote one, and never gives the remote address', () => {
+    const remote = toContactView({
+      id: 'r',
+      media: { k1: { kind: 'photo', uri: 'https://pist.example.org/p.png' } },
+    });
+    expect(remote).toMatchObject({ remotePhoto: true });
+    expect(remote.photo).toBeUndefined();
+    expect(JSON.stringify(remote)).not.toContain('pist.example.org');
+    const logo = toContactView({ id: 'g', media: { k1: { kind: 'logo', blobId: 'x' } } });
+    expect(logo.photo).toBeUndefined();
+  });
+
+  it('finds a contact by nickname and by title', () => {
+    expect(matches(toContactView(lea), 'lele')).toBe(true);
+    expect(matches(toContactView(lea), 'directrice')).toBe(true);
+  });
+
+  it('writes a new card with every field', () => {
+    const input = contactInput.parse({
+      name: { given: 'Léa' },
+      nickname: 'Lé, Lélé',
+      title: 'Directrice',
+      websites: ['https://a.example.org'],
+      birthday: '--02-29',
+      addresses: [
+        { type: 'home', street: '1 rue A' },
+        { type: 'other', locality: 'Nice' },
+      ],
+    });
+    expect(toJsCard(input)).toMatchObject({
+      nicknames: { n1: { name: 'Lé' }, n2: { name: 'Lélé' } },
+      titles: { t1: { name: 'Directrice', kind: 'title' } },
+      links: { l1: { uri: 'https://a.example.org' } },
+      anniversaries: {
+        b1: { kind: 'birth', date: { '@type': 'PartialDate', month: 2, day: 29 } },
+      },
+      addresses: {
+        a1: { contexts: { private: true }, components: [{ kind: 'name', value: '1 rue A' }] },
+        a2: { components: [{ kind: 'locality', value: 'Nice' }] },
+      },
+    });
+  });
+
+  it('refuses impossible birthdays', () => {
+    for (const birthday of ['1985-02-29', '--02-30', '--13-01', '0000-01-01', '12/04/1985', '']) {
+      expect(contactInput.safeParse({ name: { given: 'x' }, birthday }).success, birthday).toBe(
+        false,
+      );
+    }
+    expect(contactInput.safeParse({ name: { given: 'x' }, birthday: '1984-02-29' }).success).toBe(
+      true,
+    );
+  });
+
+  it('writes nothing when nothing changed', () => {
+    const view = toContactView(lea);
+    expect(
+      cardPatch(lea, {
+        nickname: view.nickname ?? null,
+        title: view.title ?? null,
+        websites: view.websites,
+        birthday: view.birthday ?? null,
+        addresses: view.addresses,
+      }),
+    ).toEqual({});
+  });
+
+  it('changes each field in place', () => {
+    expect(
+      cardPatch(lea, {
+        nickname: 'Lé, Lola',
+        title: 'Présidente',
+        birthday: '--04-13',
+        websites: ['https://a.example.org', 'https://z.example.org'],
+      }),
+    ).toEqual({
+      'nicknames/k2/name': 'Lola',
+      'titles/k2/name': 'Présidente',
+      'anniversaries/k2/date': { '@type': 'PartialDate', month: 4, day: 13 },
+      'links/k2/uri': 'https://z.example.org',
+    });
+    expect(cardPatch(lea, { nickname: null, title: null, birthday: null, websites: [] })).toEqual({
+      'nicknames/k1': null,
+      'nicknames/k2': null,
+      'titles/k2': null,
+      'anniversaries/k2': null,
+      'links/k1': null,
+      'links/k2': null,
+    });
+  });
+
+  it('keeps Apple’s way of leaving out the year, and drops it when a year comes', () => {
+    const apple = birth({ '@type': 'PartialDate', year: 1604, month: 4, day: 12 });
+    expect(cardPatch(apple, { birthday: '--04-13' })).toEqual({
+      'anniversaries/k1/date': { '@type': 'PartialDate', year: 1604, month: 4, day: 13 },
+    });
+    // `X-APPLE-OMIT-YEAR` tient à l'entrée : elle est remplacée entière.
+    expect(cardPatch(apple, { birthday: '1990-04-12' })).toEqual({
+      'anniversaries/k1': null,
+      'anniversaries/b1': {
+        kind: 'birth',
+        date: { '@type': 'PartialDate', year: 1990, month: 4, day: 12 },
+      },
+    });
+  });
+
+  it('removes one address without moving the hidden parts of the others', () => {
+    const [, work] = toContactView(lea).addresses;
+    expect(cardPatch(lea, { addresses: work === undefined ? [] : [work] })).toEqual({
+      'addresses/k1': null,
+    });
+    expect(cardPatch(lea, { addresses: [{ ...work, type: 'other', locality: 'Metz' }] })).toEqual({
+      'addresses/k1': null,
+      'addresses/k2/contexts': null,
+      'addresses/k2/components': [
+        { kind: 'postOfficeBox', value: 'BP 2' },
+        { kind: 'apartment', value: 'Bât. C' },
+        { kind: 'name', value: '2 rue B' },
+        { kind: 'locality', value: 'Metz' },
+      ],
+    });
+  });
+
+  it('adds an address, and ignores an unknown or repeated key', () => {
+    const addresses = toContactView(lea).addresses;
+    const patch = cardPatch(lea, {
+      addresses: [
+        ...addresses,
+        { key: 'k2', type: 'home', locality: 'Nice' },
+        { key: 'zz', type: 'home', locality: 'Brest' },
+      ],
+    });
+    expect(Object.keys(patch)).toEqual(['addresses/a3', 'addresses/a4']);
+  });
+
+  it('keeps an address that shows nothing', () => {
+    const card: JsCard = {
+      id: 'p',
+      addresses: { k1: { components: [{ kind: 'postOfficeBox', value: 'BP 2' }] } },
+    };
+    expect(toContactView(card).addresses).toEqual([]);
+    expect(cardPatch(card, { addresses: [] })).toEqual({});
+  });
+
+  it('removes the first e-mail or phone without moving the labels of the next ones', () => {
+    const card: JsCard = {
+      id: 'e',
+      emails: { k1: { address: 'a@x.org' }, k2: { address: 'b@x.org', label: 'Asso' } },
+      phones: {
+        k1: { number: '1', features: { mobile: true } },
+        k2: { number: '2', features: { mobile: true }, pref: 1 },
+      },
+    };
+    expect(
+      cardPatch(card, {
+        emails: [{ type: 'other', value: 'b@x.org' }],
+        phones: [{ type: 'mobile', value: '2' }],
+      }),
+    ).toEqual({ 'emails/k1': null, 'phones/k1': null });
+  });
+
+  it('gives two added lines two different keys', () => {
+    const card: JsCard = { id: 'f', phones: { p2: { number: '1', features: { voice: true } } } };
+    const patch = cardPatch(card, {
+      phones: ['1', '2', '3'].map((value) => ({ type: 'other' as const, value })),
+    });
+    expect(Object.values(patch)).toEqual([
+      expect.objectContaining({ number: '2' }),
+      expect.objectContaining({ number: '3' }),
+    ]);
   });
 });

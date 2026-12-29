@@ -1,5 +1,6 @@
 // Contacts : format de l'API NewGate, correspondance avec JSContact (Stalwart, RFC 9553), recherche
 // sans accents et correctif minimal (D-58). Le numéro de téléphone est gardé tel que saisi.
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 /** Carte JSContact telle que Stalwart la rend (propriétés inconnues gardées telles quelles). */
@@ -24,8 +25,20 @@ export interface JsCard {
   >;
   addresses?: Record<
     string,
-    { components?: { kind: string; value: string }[]; [k: string]: unknown }
+    {
+      components?: { kind: string; value: string }[];
+      contexts?: Record<string, boolean>;
+      [k: string]: unknown;
+    }
   >;
+  nicknames?: Record<string, { name?: string; [k: string]: unknown }>;
+  titles?: Record<string, { name?: string; kind?: string; [k: string]: unknown }>;
+  links?: Record<string, { uri?: string; kind?: string; [k: string]: unknown }>;
+  anniversaries?: Record<
+    string,
+    { kind?: string; date?: Record<string, unknown>; [k: string]: unknown }
+  >;
+  media?: Record<string, { kind?: string; blobId?: string; uri?: string; [k: string]: unknown }>;
   organizations?: Record<string, { name?: string; [k: string]: unknown }>;
   notes?: Record<string, { note?: string; [k: string]: unknown }>;
   addressBookIds?: Record<string, boolean>;
@@ -35,15 +48,26 @@ export interface JsCard {
 
 export const EMAIL_TYPES = ['home', 'work', 'other'] as const;
 export const PHONE_TYPES = ['mobile', 'home', 'work', 'fax', 'other'] as const;
+export const ADDRESS_TYPES = ['home', 'work', 'other'] as const;
+export type AddressType = (typeof ADDRESS_TYPES)[number];
 export type EmailType = (typeof EMAIL_TYPES)[number];
 export type PhoneType = (typeof PHONE_TYPES)[number];
 
 export interface Address {
+  /** Complément : appartement, bâtiment, étage. */
+  extra?: string | undefined;
   street?: string | undefined;
   locality?: string | undefined;
   region?: string | undefined;
   postcode?: string | undefined;
   country?: string | undefined;
+}
+
+/** Une des adresses d'une fiche. */
+export interface ContactAddress extends Address {
+  /** Entrée de la fiche : à renvoyer telle quelle, pour garder ce que l'API ne montre pas. */
+  key?: string | undefined;
+  type: AddressType;
 }
 
 export interface ContactView {
@@ -52,13 +76,25 @@ export interface ContactView {
   name: { given?: string; family?: string; full: string };
   emails: { type: EmailType; value: string }[];
   phones: { type: PhoneType; value: string }[];
-  address?: Address;
+  addresses: ContactAddress[];
+  /** Surnoms, séparés par une virgule. */
+  nickname?: string;
+  /** Fonction (« Directrice »). */
+  title?: string;
+  websites: string[];
+  /** `1985-04-12`, ou `--04-12` sans l'année. */
+  birthday?: string;
+  /** Version de la photo gardée dans la fiche : elle change avec son contenu. */
+  photo?: string;
+  /** La photo n'est qu'une adresse sur un autre site : jamais chargée (pistage). */
+  remotePhoto?: true;
   organization?: string;
   note?: string;
 }
 
 /** Composants d'adresse que l'API expose, dans l'ordre d'écriture. */
 const ADDRESS_KINDS = [
+  ['extra', 'apartment'],
   ['street', 'name'],
   ['locality', 'locality'],
   ['region', 'region'],
@@ -90,6 +126,9 @@ const phonesSchema = z
   .max(20);
 const addressSchema = z
   .object({
+    key: z.string().min(1).max(255).optional(),
+    type: z.enum(ADDRESS_TYPES),
+    extra: line(200).optional(),
     street: line(500).optional(),
     locality: line(200).optional(),
     region: line(200).optional(),
@@ -97,6 +136,29 @@ const addressSchema = z
     country: line(200).optional(),
   })
   .strict();
+
+const addressesSchema = z.array(addressSchema).max(20);
+const websitesSchema = z.array(line(2000).min(1)).max(20);
+
+/** Année d'Apple pour un anniversaire sans année (`X-APPLE-OMIT-YEAR=1604`). */
+const NO_YEAR = 1604;
+
+/** `AAAA-MM-JJ` ou `--MM-JJ` si le jour existe (le 29 février sans année existe). */
+function parseBirthday(value: string): { year?: number; month: number; day: number } | undefined {
+  const match = /^(\d{4}|-)-(\d{2})-(\d{2})$/.exec(value);
+  if (match === null) return undefined;
+  const year = match[1] === '-' ? undefined : Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year === 0 || month < 1 || month > 12 || day < 1) return undefined;
+  const last = new Date(0);
+  // `setUTCFullYear` : une année à deux chiffres reste ce qu'elle est.
+  last.setUTCFullYear(year ?? 2000, month, 0);
+  if (day > last.getUTCDate()) return undefined;
+  return { ...(year === undefined ? {} : { year }), month, day };
+}
+
+const birthdaySchema = z.string().refine((v) => parseBirthday(v) !== undefined, 'birthday');
 
 const hasName = (n: {
   given?: string | undefined;
@@ -111,12 +173,16 @@ export const contactInput = z
     name: nameSchema.refine(hasName, 'name'),
     emails: emailsSchema.default([]),
     phones: phonesSchema.default([]),
-    address: addressSchema.nullable().optional(),
+    addresses: addressesSchema.default([]),
+    nickname: line(200).nullable().optional(),
+    title: line(200).nullable().optional(),
+    websites: websitesSchema.default([]),
+    birthday: birthdaySchema.nullable().optional(),
     organization: line(200).nullable().optional(),
     note: text(10_000).nullable().optional(),
   })
   .strict();
-export type ContactInput = z.infer<typeof contactInput>;
+export type ContactInput = z.input<typeof contactInput>;
 
 /** Corps de `PATCH /contacts/{id}` : seuls les champs présents changent ; `name` se fusionne. */
 export const contactChanges = z
@@ -124,7 +190,11 @@ export const contactChanges = z
     name: nameSchema,
     emails: emailsSchema,
     phones: phonesSchema,
-    address: addressSchema.nullable(),
+    addresses: addressesSchema,
+    nickname: line(200).nullable(),
+    title: line(200).nullable(),
+    websites: websitesSchema,
+    birthday: birthdaySchema.nullable(),
     organization: line(200).nullable(),
     note: text(10_000).nullable(),
   })
@@ -153,7 +223,7 @@ function phoneType(p: { contexts?: Record<string, boolean>; features?: Record<st
   return 'other';
 }
 
-const emailContexts = (type: EmailType) =>
+const emailContexts = (type: EmailType | AddressType) =>
   type === 'work' ? { work: true } : type === 'home' ? { private: true } : null;
 
 function phoneShape(type: PhoneType): {
@@ -196,6 +266,52 @@ function addressComponents(address: Address): { kind: string; value: string }[] 
   });
 }
 
+/** Entrées d'une table que la vue montre : les autres ne sont jamais réécrites ni retirées. */
+const shownEntries = <T>(
+  map: Record<string, T> | null | undefined,
+  shown: (value: T) => boolean,
+): [string, T][] => Object.entries(map ?? {}).filter(([, value]) => shown(value));
+
+const nicknamesOf = (card: JsCard) => shownEntries(card.nicknames, (n) => (n.name ?? '') !== '');
+/** `ROLE` (ce que la personne fait) reste à part : la vue ne montre que `TITLE`. */
+const titleOf = (card: JsCard) =>
+  shownEntries(card.titles, (t) => t.kind !== 'role' && (t.name ?? '') !== '')[0];
+const linksOf = (card: JsCard) =>
+  shownEntries(card.links, (l) => l.kind === undefined && (l.uri ?? '') !== '');
+const addressesOf = (card: JsCard) =>
+  shownEntries(card.addresses, (a) => Object.keys(addressOf(a.components)).length > 0);
+const birthOf = (card: JsCard) => shownEntries(card.anniversaries, (a) => a.kind === 'birth')[0];
+
+/** Photo d'une fiche : son entrée, et son contenu s'il est dans la fiche. */
+export function photoOf(card: JsCard): { key: string; blobId?: string } | undefined {
+  const photo = shownEntries(card.media, (m) => m.kind === 'photo')[0];
+  if (photo === undefined) return undefined;
+  const [key, { blobId }] = photo;
+  return { key, ...(blobId === undefined ? {} : { blobId }) };
+}
+
+const splitNicknames = (value: string) =>
+  value
+    .split(',')
+    .map((name) => name.trim())
+    .filter((name) => name !== '');
+
+const two = (n: number) => String(n).padStart(2, '0');
+
+function birthdayOf(card: JsCard): string | undefined {
+  const date = birthOf(card)?.[1].date;
+  if (date === undefined) return undefined;
+  if (typeof date.utc === 'string') {
+    const day = date.utc.slice(0, 10);
+    return parseBirthday(day) === undefined ? undefined : day;
+  }
+  const { year, month, day } = date;
+  if (typeof month !== 'number' || typeof day !== 'number') return undefined;
+  const start = typeof year === 'number' && year !== NO_YEAR ? String(year).padStart(4, '0') : '-';
+  const text = `${start}-${two(month)}-${two(day)}`;
+  return parseBirthday(text) === undefined ? undefined : text;
+}
+
 /** Groupe (vCard 4 `KIND:group` ou Apple `X-ADDRESSBOOKSERVER-KIND:group`) : jamais listé. */
 export function isGroup(card: JsCard): boolean {
   if (card.kind === 'group') return true;
@@ -210,7 +326,6 @@ export function toContactView(card: JsCard): ContactView {
   const given = componentOf(card, 'given');
   const family = componentOf(card, 'surname');
   const full = card.name?.full ?? joinName(given, family);
-  const address = first(card.addresses);
   const organization = first(card.organizations)?.[1].name;
   const note = first(card.notes)?.[1].note;
   const view: ContactView = {
@@ -227,11 +342,23 @@ export function toContactView(card: JsCard): ContactView {
     phones: Object.values(card.phones ?? {}).flatMap((p) =>
       p.number === undefined ? [] : [{ type: phoneType(p), value: p.number }],
     ),
+    addresses: addressesOf(card).map(([key, a]) => ({
+      key,
+      type: emailType(a.contexts),
+      ...addressOf(a.components),
+    })),
+    websites: linksOf(card).map(([, l]) => l.uri ?? ''),
   };
-  if (address !== undefined) {
-    const parsed = addressOf(address[1].components);
-    if (Object.keys(parsed).length > 0) view.address = parsed;
-  }
+  const nicknames = nicknamesOf(card).map(([, n]) => n.name ?? '');
+  if (nicknames.length > 0) view.nickname = nicknames.join(', ');
+  const title = titleOf(card)?.[1].name;
+  if (title !== undefined) view.title = title;
+  const birthday = birthdayOf(card);
+  if (birthday !== undefined) view.birthday = birthday;
+  const photo = photoOf(card);
+  if (photo?.blobId !== undefined) {
+    view.photo = createHash('sha256').update(photo.blobId).digest('hex').slice(0, 16);
+  } else if (photo !== undefined) view.remotePhoto = true;
   if (organization !== undefined && organization !== '') view.organization = organization;
   if (note !== undefined && note !== '') view.note = note;
   return view;
@@ -240,13 +367,15 @@ export function toContactView(card: JsCard): ContactView {
 /** Texte comparable : minuscules, sans accents. */
 const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
-/** Chaque mot de la recherche apparaît dans le nom, un e-mail, un numéro ou l'organisation. */
+/** Chaque mot apparaît dans le nom, le surnom, la fonction, un e-mail, un numéro ou l'organisation. */
 export function matches(view: ContactView, query: string): boolean {
   const haystack = fold(
     [
       view.name.full,
       view.name.given ?? '',
       view.name.family ?? '',
+      view.nickname ?? '',
+      view.title ?? '',
       view.organization ?? '',
       ...view.emails.map((e) => e.value),
       ...view.phones.map((p) => p.value),
@@ -267,6 +396,23 @@ export function sortContacts(views: ContactView[], locale: string): ContactView[
   );
 }
 
+const emailEntry = (e: ContactView['emails'][number]) =>
+  withoutNull({ address: e.value, contexts: emailContexts(e.type) });
+const phoneEntry = (p: ContactView['phones'][number]) =>
+  withoutNull({ number: p.value, ...phoneShape(p.type) });
+const addressEntry = (a: ContactAddress) =>
+  withoutNull({ components: addressComponents(a), contexts: emailContexts(a.type) });
+const isFilled = (a: ContactAddress) => addressComponents(a).length > 0;
+
+const partialDate = (birthday: string) => ({
+  '@type': 'PartialDate',
+  ...parseBirthday(birthday),
+});
+
+/** Table JSContact à clés `<prefix>1`, `<prefix>2`… */
+const keyed = <T>(prefix: string, values: readonly T[]) =>
+  Object.fromEntries(values.map((value, i) => [`${prefix}${String(i + 1)}`, value]));
+
 /** Création : carte JSContact (N par les composants, FN par `full`). */
 export function toJsCard(input: ContactInput): Record<string, unknown> {
   const { given, family } = input.name;
@@ -284,25 +430,27 @@ export function toJsCard(input: ContactInput): Record<string, unknown> {
     kind: 'individual',
     name: { full, components, isOrdered: true },
   };
-  if (input.emails.length > 0) {
-    card.emails = Object.fromEntries(
-      input.emails.map((e, i) => [
-        `e${String(i + 1)}`,
-        withoutNull({ address: e.value, contexts: emailContexts(e.type) }),
-      ]),
-    );
+  const lists: Record<string, Record<string, unknown>> = {
+    emails: keyed('e', (input.emails ?? []).map(emailEntry)),
+    phones: keyed('p', (input.phones ?? []).map(phoneEntry)),
+    addresses: keyed('a', (input.addresses ?? []).filter(isFilled).map(addressEntry)),
+    nicknames: keyed(
+      'n',
+      splitNicknames(input.nickname ?? '').map((name) => ({ name })),
+    ),
+    links: keyed(
+      'l',
+      (input.websites ?? []).map((uri) => ({ uri })),
+    ),
+  };
+  for (const [property, entries] of Object.entries(lists)) {
+    if (Object.keys(entries).length > 0) card[property] = entries;
   }
-  if (input.phones.length > 0) {
-    card.phones = Object.fromEntries(
-      input.phones.map((p, i) => [
-        `p${String(i + 1)}`,
-        withoutNull({ number: p.value, ...phoneShape(p.type) }),
-      ]),
-    );
+  if (input.title != null && input.title !== '') {
+    card.titles = { t1: { name: input.title, kind: 'title' } };
   }
-  if (input.address != null) {
-    const components = addressComponents(input.address);
-    if (components.length > 0) card.addresses = { a1: { components } };
+  if (input.birthday != null) {
+    card.anniversaries = { b1: { kind: 'birth', date: partialDate(input.birthday) } };
   }
   if (input.organization != null && input.organization !== '') {
     card.organizations = { o1: { name: input.organization } };
@@ -314,17 +462,38 @@ export function toJsCard(input: ContactInput): Record<string, unknown> {
 /** Clé de chemin JMAP (JSON Pointer, RFC 6901). */
 const pointer = (key: string) => key.replaceAll('~', '~0').replaceAll('/', '~1');
 
-/** Clé libre `<prefix><n>` dans une table. */
-function freshKey(map: Record<string, unknown> | undefined, prefix: string, from: number): string {
-  let n = from;
-  while (map?.[`${prefix}${String(n)}`] !== undefined) n += 1;
-  return `${prefix}${String(n)}`;
+/** Clés libres `<prefix><n>` d'une table, jamais deux fois la même. */
+function freshKeys(map: Record<string, unknown> | undefined, prefix: string) {
+  const used = new Set(Object.keys(map ?? {}));
+  return (from: number): string => {
+    let n = from;
+    while (used.has(`${prefix}${String(n)}`)) n += 1;
+    const key = `${prefix}${String(n)}`;
+    used.add(key);
+    return key;
+  };
 }
 
 /**
- * Correctif JMAP limité aux champs modifiés : photo, anniversaire, `X-*` et composants de nom non
- * exposés ne sont jamais réécrits (D-58).
+ * Associe les lignes voulues aux entrées existantes : d'abord celles de même valeur, puis les autres
+ * dans l'ordre. Retirer une ligne ne décale donc pas les étiquettes des suivantes.
  */
+function align<T, V>(
+  entries: readonly [string, T][],
+  next: readonly V[],
+  same: (entry: T, value: V) => boolean,
+): { pairs: ([string, T] | undefined)[]; gone: string[] } {
+  const left = [...entries];
+  const pairs = next.map((value) => {
+    const index = left.findIndex(([, entry]) => same(entry, value));
+    return index === -1 ? undefined : left.splice(index, 1)[0];
+  });
+  return {
+    pairs: pairs.map((pair) => pair ?? left.shift()),
+    gone: left.map(([key]) => key),
+  };
+}
+
 /**
  * JMAP refuse un chemin sous une propriété absente (`phones/p1` sans `phones`) : la propriété est
  * alors écrite entière, avec les seules entrées du correctif.
@@ -345,6 +514,10 @@ function wholeWhenMissing(
   if (Object.keys(whole).length > 0) patch[property] = whole;
 }
 
+/**
+ * Correctif JMAP limité aux champs modifiés : photo, `X-*`, étiquettes et composants non exposés ne
+ * sont jamais réécrits (D-58).
+ */
 export function cardPatch(card: JsCard, changes: ContactChanges): Record<string, unknown> {
   const view = toContactView(card);
   const patch: Record<string, unknown> = {};
@@ -378,14 +551,16 @@ export function cardPatch(card: JsCard, changes: ContactChanges): Record<string,
   }
 
   if (changes.emails !== undefined) {
-    const entries = Object.entries(card.emails ?? {});
+    const { pairs, gone } = align(
+      shownEntries(card.emails, (e) => e.address !== undefined),
+      changes.emails,
+      (entry, email) => entry.address === email.value,
+    );
+    const fresh = freshKeys(card.emails, 'e');
     changes.emails.forEach((email, i) => {
-      const existing = entries[i];
+      const existing = pairs[i];
       if (existing === undefined) {
-        patch[`emails/${freshKey(card.emails, 'e', i + 1)}`] = withoutNull({
-          address: email.value,
-          contexts: emailContexts(email.type),
-        });
+        patch[`emails/${fresh(i + 1)}`] = emailEntry(email);
         return;
       }
       const [key, value] = existing;
@@ -394,19 +569,20 @@ export function cardPatch(card: JsCard, changes: ContactChanges): Record<string,
         patch[`emails/${pointer(key)}/contexts`] = emailContexts(email.type);
       }
     });
-    for (const [key] of entries.slice(changes.emails.length))
-      patch[`emails/${pointer(key)}`] = null;
+    for (const key of gone) patch[`emails/${pointer(key)}`] = null;
   }
 
   if (changes.phones !== undefined) {
-    const entries = Object.entries(card.phones ?? {});
+    const { pairs, gone } = align(
+      shownEntries(card.phones, (p) => p.number !== undefined),
+      changes.phones,
+      (entry, phone) => entry.number === phone.value,
+    );
+    const fresh = freshKeys(card.phones, 'p');
     changes.phones.forEach((phone, i) => {
-      const existing = entries[i];
+      const existing = pairs[i];
       if (existing === undefined) {
-        patch[`phones/${freshKey(card.phones, 'p', i + 1)}`] = withoutNull({
-          number: phone.value,
-          ...phoneShape(phone.type),
-        });
+        patch[`phones/${fresh(i + 1)}`] = phoneEntry(phone);
         return;
       }
       const [key, value] = existing;
@@ -417,29 +593,112 @@ export function cardPatch(card: JsCard, changes: ContactChanges): Record<string,
         patch[`phones/${pointer(key)}/features`] = shape.features;
       }
     });
-    for (const [key] of entries.slice(changes.phones.length))
-      patch[`phones/${pointer(key)}`] = null;
+    for (const key of gone) patch[`phones/${pointer(key)}`] = null;
   }
-  wholeWhenMissing(patch, 'name', card.name);
-  wholeWhenMissing(patch, 'emails', card.emails);
-  wholeWhenMissing(patch, 'phones', card.phones);
 
-  if (changes.address !== undefined) {
-    const existing = first(card.addresses);
-    const next = changes.address === null ? [] : addressComponents(changes.address);
-    const current = addressComponents(view.address ?? {});
-    if (JSON.stringify(next) !== JSON.stringify(current)) {
-      if (existing === undefined) {
-        if (next.length > 0) patch.addresses = { a1: { components: next } };
-      } else if (next.length === 0) {
-        patch[`addresses/${pointer(existing[0])}`] = null;
-      } else {
-        // Les composants non exposés (appartement, boîte postale…) sont gardés en tête.
+  if (changes.addresses !== undefined) {
+    const left = new Map(addressesOf(card));
+    const fresh = freshKeys(card.addresses, 'a');
+    changes.addresses.filter(isFilled).forEach((address, i) => {
+      const existing = address.key === undefined ? undefined : left.get(address.key);
+      if (address.key === undefined || existing === undefined) {
+        patch[`addresses/${fresh(i + 1)}`] = addressEntry(address);
+        return;
+      }
+      left.delete(address.key);
+      const path = `addresses/${pointer(address.key)}`;
+      if (emailType(existing.contexts) !== address.type) {
+        patch[`${path}/contexts`] = emailContexts(address.type);
+      }
+      const next = addressComponents(address);
+      if (
+        JSON.stringify(next) !== JSON.stringify(addressComponents(addressOf(existing.components)))
+      ) {
+        // Les composants non exposés (boîte postale…) sont gardés en tête.
         const managed = new Set<string>(ADDRESS_KINDS.map(([, kind]) => kind));
-        const kept = (existing[1].components ?? []).filter((c) => !managed.has(c.kind));
-        patch[`addresses/${pointer(existing[0])}/components`] = [...kept, ...next];
+        const kept = (existing.components ?? []).filter((c) => !managed.has(c.kind));
+        patch[`${path}/components`] = [...kept, ...next];
+      }
+    });
+    for (const key of left.keys()) patch[`addresses/${pointer(key)}`] = null;
+  }
+
+  for (const { table, prefix, property, entries, next } of [
+    {
+      table: 'nicknames',
+      prefix: 'n',
+      property: 'name',
+      entries: nicknamesOf(card),
+      next: changes.nickname === undefined ? undefined : splitNicknames(changes.nickname ?? ''),
+    },
+    {
+      table: 'links',
+      prefix: 'l',
+      property: 'uri',
+      entries: linksOf(card),
+      next: changes.websites,
+    },
+  ] as const) {
+    if (next === undefined) continue;
+    const { pairs, gone } = align<Record<string, unknown>, string>(
+      entries,
+      next,
+      (entry, value) => entry[property] === value,
+    );
+    const fresh = freshKeys(card[table], prefix);
+    next.forEach((value, i) => {
+      const existing = pairs[i];
+      if (existing === undefined) patch[`${table}/${fresh(i + 1)}`] = { [property]: value };
+      else if (existing[1][property] !== value) {
+        patch[`${table}/${pointer(existing[0])}/${property}`] = value;
+      }
+    });
+    for (const key of gone) patch[`${table}/${pointer(key)}`] = null;
+  }
+
+  if (changes.title !== undefined && (changes.title ?? '') !== (view.title ?? '')) {
+    const existing = titleOf(card);
+    const next = changes.title ?? '';
+    if (existing === undefined) {
+      patch[`titles/${freshKeys(card.titles, 't')(1)}`] = { name: next, kind: 'title' };
+    } else if (next === '') patch[`titles/${pointer(existing[0])}`] = null;
+    else patch[`titles/${pointer(existing[0])}/name`] = next;
+  }
+
+  if (changes.birthday !== undefined && changes.birthday !== (view.birthday ?? null)) {
+    const existing = birthOf(card);
+    const entry = (birthday: string) => ({ kind: 'birth', date: partialDate(birthday) });
+    const fresh = freshKeys(card.anniversaries, 'b');
+    if (existing === undefined) {
+      if (changes.birthday !== null) {
+        patch[`anniversaries/${fresh(1)}`] = entry(changes.birthday);
+      }
+    } else {
+      const path = `anniversaries/${pointer(existing[0])}`;
+      const apple = existing[1].date?.year === NO_YEAR;
+      if (changes.birthday === null) patch[path] = null;
+      else if (!apple) patch[`${path}/date`] = partialDate(changes.birthday);
+      else if (changes.birthday.startsWith('--')) {
+        patch[`${path}/date`] = { ...partialDate(changes.birthday), year: NO_YEAR };
+      } else {
+        // `X-APPLE-OMIT-YEAR` tient à l'entrée : elle est remplacée entière.
+        patch[path] = null;
+        patch[`anniversaries/${fresh(1)}`] = entry(changes.birthday);
       }
     }
+  }
+
+  for (const table of [
+    'name',
+    'emails',
+    'phones',
+    'addresses',
+    'nicknames',
+    'links',
+    'titles',
+    'anniversaries',
+  ] as const) {
+    wholeWhenMissing(patch, table, card[table]);
   }
 
   for (const [field, table, prop, prefix] of [
