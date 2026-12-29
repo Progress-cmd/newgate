@@ -6,6 +6,7 @@ import { crc32, createInflateRaw } from 'node:zlib';
 import { createEntryNames, createMacroFinder } from '../domain/macros.ts';
 import type { ScanReason } from '../domain/scan.ts';
 import { inflateWhatCan } from './partial-inflate.ts';
+import { readTarExtra, readTarHeader, TAR_BLOCK, tarKind } from './tar-header.ts';
 
 export interface ReadThroughLimits {
   /** Taille d'un membre à partir de laquelle l'antivirus le saute (`MaxFileSize`). */
@@ -47,6 +48,10 @@ const MAX_BROKEN_TOTAL = 16 * 2 ** 20;
 const MAX_BROKEN_ENTRIES = 1000;
 /** Lu d'avance pour de petites entrées voisines, plutôt qu'une demande au stockage pour chacune. */
 const BLOCK_BYTES = 2 ** 20;
+/** Un nom long ou des attributs, dans un tar : gardés en mémoire. */
+const MAX_EXTRA_BYTES = 2 ** 20;
+/** En-têtes de tous les tar d'un contenu, dossiers et attributs compris. */
+const MAX_TAR_HEADERS = 100_000;
 
 const signed = (signature: number): Buffer => {
   const bytes = Buffer.alloc(4);
@@ -76,17 +81,28 @@ function looksLikeArchive(head: Uint8Array): boolean {
 }
 
 /**
- * Signatures que ClamAV regarde à place fixe, avant celle du ZIP : un nom d'entrée qui en porte une lui fait prendre
- * l'archive pour un tar ou un disque, et il n'en lit rien (relevé dans la version 1.4.7 et ses signatures officielles).
+ * Signatures que ClamAV regarde à place fixe, avec celle du tar, avant celles du début (relevé dans la version 1.4.7 et ses signatures
+ * officielles) : un ZIP, un gzip ou un mail qui en porte une passe pour un tar, un disque ou un document coréen, et il
+ * n'en lit rien (D-131, D-132).
  */
-const OTHER_SIGNS: readonly (readonly [number, string])[] = [
-  [257, 'ustar'],
+const OTHER_SIGNS = [
   [512, 'EFI PART'],
-];
-const SIGNS_BYTES = 520;
+  [4, '\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'],
+] as const;
+/** Ce qu'il faut du début d'un contenu pour les voir. */
+export const SIGNS_BYTES = 520;
 
-function isTakenForOther(start: Buffer): boolean {
-  return OTHER_SIGNS.some(([at, sign]) => start.subarray(at).toString('latin1').startsWith(sign));
+/**
+ * Ce que ClamAV croit lire. Un disque ou un document coréen n'est jamais admis : il n'en lit que des morceaux. Un tar
+ * l'est s'il se lit en entier, et si rien ne le fait passer pour autre chose.
+ */
+function takenFor(start: Uint8Array): 'marked' | 'old' | 'other' | null {
+  const bytes = Buffer.from(start.buffer, start.byteOffset, Math.min(start.length, SIGNS_BYTES));
+  const has = ([at, sign]: readonly [number, string]): boolean =>
+    bytes.toString('latin1', at, at + sign.length) === sign;
+  if (OTHER_SIGNS.some(has)) return 'other';
+  const kind = tarKind(bytes);
+  return kind === 'lure' || (kind !== null && looksLikeArchive(bytes)) ? 'other' : kind;
 }
 
 /**
@@ -339,30 +355,89 @@ class Reader {
   readonly #limits: ReadThroughLimits;
   #total = 0;
   #entries = 0;
+  #headers = 0;
   readonly #onMacros: () => void;
+  readonly #zipsElsewhere: boolean;
 
-  constructor(limits: ReadThroughLimits, onMacros: () => void) {
+  /** `zipsElsewhere` : les ZIP rangés dans un tar sont relus par ailleurs (`RawContent`). */
+  constructor(limits: ReadThroughLimits, onMacros: () => void, zipsElsewhere = false) {
     this.#limits = limits;
     this.#onMacros = onMacros;
+    this.#zipsElsewhere = zipsElsewhere;
   }
 
-  /** Lit un contenu jusqu'au bout ; lève NotReadError si c'est un ZIP qui ne se lit pas en entier. */
+  /** Lit un contenu jusqu'au bout ; lève NotReadError si c'est un ZIP ou un tar qui ne se lit pas en entier. */
   async content(source: AsyncIterable<Uint8Array>, depth: number): Promise<void> {
     const bytes = new Bytes(source);
     try {
       const start = await bytes.upTo(SIGNS_BYTES);
       bytes.back(start);
-      if (looksLikeArchive(start)) {
-        if (depth > MAX_NESTING || isTakenForOther(start)) throw new NotReadError();
-        await this.#archive(bytes, depth);
-      } else await this.#other(bytes);
+      const taken = takenFor(start);
+      if (taken === 'other') throw new NotReadError();
+      const isZip = looksLikeArchive(start) && !this.#zipsElsewhere;
+      if ((isZip || taken !== null) && depth > MAX_NESTING) throw new NotReadError();
+      if (taken !== null) await this.#tar(bytes, depth, taken === 'marked');
+      else if (isZip) await this.#archive(bytes, depth);
+      else await this.#other(bytes);
     } finally {
       await bytes.close();
     }
   }
 
+  /** Un tar, de son premier octet à son dernier, comme ClamAV le lit. */
+  async #tar(bytes: Bytes, depth: number, marked: boolean): Promise<void> {
+    let block = await bytes.upTo(TAR_BLOCK);
+    /** Taille de l'entrée suivante, redite par un attribut (npm) : les autres logiciels la suivent, pas ClamAV. */
+    let told: number | undefined;
+    // Des logiciels s'arrêtent sans bloc de fin.
+    for (; block.length > 0; block = await bytes.upTo(TAR_BLOCK)) {
+      this.#headers += 1;
+      if (this.#headers > MAX_TAR_HEADERS) throw new NotReadError();
+      const header = block.length === TAR_BLOCK ? readTarHeader(block, marked) : null;
+      if (header === null) throw new NotReadError();
+      const { kind, size } = header;
+      if (kind === 'end') break;
+      if (kind === 'file' || kind === 'empty') {
+        if (told !== undefined && told !== size) throw new NotReadError();
+        told = undefined;
+      }
+      if (kind === 'empty') continue;
+      if (kind === 'file') await this.#tarFile(bytes, size, depth);
+      else {
+        if (size > MAX_EXTRA_BYTES) throw new NotReadError();
+        const extra = readTarExtra(kind, await bytes.exactly(size));
+        if (extra === null || (told !== undefined && extra.size !== undefined)) {
+          throw new NotReadError();
+        }
+        told ??= extra.size;
+      }
+      const padding = await bytes.exactly((TAR_BLOCK - (size % TAR_BLOCK)) % TAR_BLOCK);
+      if (padding.some((byte) => byte !== 0)) throw new NotReadError();
+    }
+    for (let part = await bytes.some(); part !== null; part = await bytes.some()) {
+      if (part.some((byte) => byte !== 0)) throw new NotReadError();
+    }
+  }
+
+  async #tarFile(bytes: Bytes, size: number, depth: number): Promise<void> {
+    this.#entries += 1;
+    this.#total += size;
+    if (
+      this.#entries > MAX_ENTRIES ||
+      size >= this.#limits.maxEntryBytes ||
+      this.#total > this.#limits.maxTotalBytes
+    ) {
+      throw new NotReadError();
+    }
+    await this.content(stored(bytes, size), depth + 1);
+  }
+
   /** Autre contenu, dans une archive : un ZIP accroché à sa fin ne peut pas être relu, il faudrait revenir en arrière. */
   async #other(bytes: Bytes): Promise<void> {
+    if (this.#zipsElsewhere) {
+      while ((await bytes.some()) !== null);
+      return;
+    }
     const parts: Buffer[] = [];
     let kept = 0;
     for (let part = await bytes.some(); part !== null; part = await bytes.some()) {
@@ -544,7 +619,7 @@ function matchLine(line: TableLine, entry: Entry | undefined): void {
 
 /** Un contenu à relire, dans l'ordre et par morceaux. */
 export interface Readable {
-  /** Ses premiers octets (huit suffisent). */
+  /** Ses premiers octets, `SIGNS_BYTES` au moins s'il en a autant. */
   head: Uint8Array;
   size: number;
   /** Où un ZIP peut s'y trouver (`createZipFinder`), ou null si c'est à trop d'endroits. */
@@ -972,15 +1047,20 @@ export async function readAgain(
   hooks: ReadAgainHooks = {},
 ): Promise<ScanReason | null> {
   if (source.size === 0) return null;
-  const reader = new Reader(limits, () => hooks.onMacros?.());
+  const newReader = (zipsElsewhere = false) =>
+    new Reader(limits, () => hooks.onMacros?.(), zipsElsewhere);
+  const whole = () => source.open({ start: 0, end: source.size - 1 });
   try {
+    const taken = takenFor(source.head);
+    if (taken === 'other') throw new NotReadError();
+    const reader = newReader();
     if (looksLikeArchive(source.head)) {
-      await reader.content(await source.open({ start: 0, end: source.size - 1 }), 0);
+      await reader.content(await whole(), 0);
       return null;
     }
-    const raw = new RawContent(source, reader, limits, hooks);
     if (source.marks === null) throw new NotReadError();
-    await raw.read(source.marks);
+    if (taken !== null) await newReader(true).content(await whole(), 0);
+    await new RawContent(source, reader, limits, hooks).read(source.marks);
     return null;
   } catch (error) {
     if (error instanceof StoppedError) return null;

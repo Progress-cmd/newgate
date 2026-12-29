@@ -1,6 +1,6 @@
 // Gestionnaire d'analyse (D-89) : vrai clamd (signatures de test), vrai S3, vraie base, connecté en `ngw_drive`.
 import { randomBytes, randomUUID } from 'node:crypto';
-import { crc32, deflateSync } from 'node:zlib';
+import { crc32, deflateRawSync, deflateSync } from 'node:zlib';
 import { readFile } from 'node:fs/promises';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { PDFDocument } from '@cantoo/pdf-lib';
@@ -20,7 +20,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createClamdScanner, type ClamdResult, type Scanner } from '../src/infra/clamav/clamd.ts';
 import { BLOB_RESCAN, BLOB_STORED, blobKey, type BlobStorage } from '../src/index.ts';
 import { createDriveScanHandlers } from '../src/jobs/scan-blob.ts';
-import { blindSpots, buried, craftZip, tarHead } from './crafted-zip.ts';
+import { craftTar, misread, mistaken } from './crafted-tar.ts';
+import { blindSpots, buried, craftZip } from './crafted-zip.ts';
 import { BUCKET, type DriveFixture, startDriveFixture, uploadFile } from './support.ts';
 
 let f: DriveFixture;
@@ -391,12 +392,30 @@ describe('verdicts avec le vrai clamd', () => {
     }
   });
 
+  it('ce que clamd prend pour un tar ou un disque n’est jamais sain (D-132)', async () => {
+    const witness = Buffer.concat([Buffer.alloc(300, 'newgate '), MARKER_BYTES()]);
+    const packed = deflateRawSync(witness);
+    const all = { ...mistaken(witness, packed), ...misread(packed) };
+    for (const [name, bytes] of Object.entries(all)) {
+      const scanner = spy(liveScanner());
+      const d = await deposit(bytes, 'archive');
+      await handlerOf({ scanner }).run(d.t, d.blobId, 1);
+      expect(scanner.results, name).toEqual([{ kind: 'ok' }]);
+      expect(await stateOf(d.t, d.blobId), name).toMatchObject({
+        scan_status: 'unscannable',
+        scan_reason: 'limits',
+        read_through: false,
+      });
+    }
+  });
+
   it('une image disque ou un tar dont les archives sont lisibles est sain', async () => {
     const zip = craftZip([{ content: Buffer.from('bonjour') }]);
-    for (const start of [Buffer.alloc(512), tarHead()]) {
-      const d = await deposit(
-        Buffer.concat([start, Buffer.alloc(512), zip, Buffer.alloc(1024), zip]),
-      );
+    for (const bytes of [
+      Buffer.concat([Buffer.alloc(1024), zip, Buffer.alloc(1024), zip]),
+      craftTar([{ content: zip }, { name: 'b', content: zip }]),
+    ]) {
+      const d = await deposit(bytes);
       await handlerOf().run(d.t, d.blobId, 1);
       expect(await stateOf(d.t, d.blobId)).toMatchObject({
         scan_status: 'clean',

@@ -151,13 +151,6 @@ export function zip64End(count: number, tableBytes: number, tableAt: number): Bu
   return block;
 }
 
-/** Premier bloc d'un tar, réduit à ce qui le fait reconnaître. */
-export function tarHead(): Buffer {
-  const head = Buffer.alloc(512);
-  head.write('ustar', 257);
-  return head;
-}
-
 /**
  * Ce que ClamAV déclare sain sans l'avoir lu (mesuré avec clamd 1.4.7). `witness` est le contenu caché, `limit` la
  * taille à partir de laquelle un membre est trop gros.
@@ -263,13 +256,7 @@ export function buried(witness: Uint8Array): Record<string, Buffer> {
     'tailles tardives dans un programme': inside(Buffer.from('MZ'), late),
     'tailles tardives dans un texte': inside(Buffer.from('bonjour bonjour\n'), late),
     'archive ordinaire derrière un gzip': inside(gzipSync(Buffer.from('a')), ordinary),
-    'archive ordinaire derrière un tar': inside(tarHead(), ordinary),
     'archive ordinaire derrière un mp3': inside(Buffer.from('ID3\u0003\0\0\0\0\0\0'), ordinary),
-    'archive ordinaire dans un programme que clamd prend pour un tar': (() => {
-      const bytes = inside(Buffer.from('MZ'), ordinary);
-      bytes.write('ustar', 257);
-      return bytes;
-    })(),
     'tailles tardives, au bout d’un programme': Buffer.concat([Buffer.from('MZ'), filler, late]),
   };
 }

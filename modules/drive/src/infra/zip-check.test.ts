@@ -11,6 +11,14 @@ import {
   zip64Extra,
   zip64Values,
 } from '../../test/crafted-zip.ts';
+import {
+  attribute,
+  craftGzip,
+  misread,
+  craftTar,
+  type CraftedTarEntry,
+  mistaken,
+} from '../../test/crafted-tar.ts';
 import { createZipFinder, type Fragment, readAgain } from './zip-check.ts';
 
 const LIMIT = 64 * 1024;
@@ -41,7 +49,7 @@ const marksOf = (bytes: Uint8Array, chunk = 65_536) => {
 const check = (bytes: Uint8Array, opts: CheckOptions = {}) =>
   readAgain(
     {
-      head: bytes.subarray(0, 8),
+      head: bytes.subarray(0, 520),
       size: bytes.length,
       marks: marksOf(bytes, opts.chunk),
       open: ({ start, end }) => {
@@ -226,7 +234,7 @@ describe('readAgain (D-122)', () => {
       Array.from({ length: bytes.length - 1 }, (_, i) =>
         readAgain(
           {
-            head: bytes.subarray(0, 8),
+            head: bytes.subarray(0, 520),
             size: bytes.length,
             marks: marksOf(bytes),
             open: () => Promise.resolve(failing(i + 1)),
@@ -403,7 +411,7 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
       let asked = 0;
       return readAgain(
         {
-          head: bytes.subarray(0, 8),
+          head: bytes.subarray(0, 520),
           size: bytes.length,
           marks: marksOf(bytes),
           open: ({ start, end }) => {
@@ -427,7 +435,7 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
     const bytes = Buffer.concat([before, craftZip([late], { without: 'table' }), after]);
     const read = readAgain(
       {
-        head: bytes.subarray(0, 8),
+        head: bytes.subarray(0, 520),
         size: bytes.length,
         marks: marksOf(bytes),
         open: ({ start, end }) => Promise.resolve(chunked(bytes.subarray(start, end + 1), 65_536)),
@@ -589,7 +597,7 @@ describe('archive morcelée dans un ancien document Office (D-126)', () => {
       Promise.resolve(chunked(bytes.subarray(start, end + 1), 100));
     const limits = { maxEntryBytes: LIMIT, maxTotalBytes: 100 * LIMIT };
     const read = readAgain(
-      { head: bytes.subarray(0, 8), size: bytes.length, marks: marksOf(bytes), open },
+      { head: bytes.subarray(0, 520), size: bytes.length, marks: marksOf(bytes), open },
       limits,
       {
         onFragment: () => Promise.resolve(true),
@@ -612,7 +620,7 @@ describe('macros vues pendant la seconde lecture (D-125)', () => {
     let seen = false;
     const reason = await readAgain(
       {
-        head: bytes.subarray(0, 8),
+        head: bytes.subarray(0, 520),
         size: bytes.length,
         marks: marksOf(bytes),
         open: ({ start, end }) => Promise.resolve(chunked(bytes.subarray(start, end + 1), 100)),
@@ -849,5 +857,192 @@ describe('archive cachée dans un contenu qui n’en est pas une (D-131)', () =>
       return one;
     });
     expect(await asked(Buffer.concat([photo, table, ...ends]))).toBeLessThan(10);
+  });
+});
+
+describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (D-132)', () => {
+  const file = { content: text };
+
+  it('refuses what is not what the antivirus takes it for, wherever it is', async () => {
+    for (const [name, bytes] of Object.entries({
+      ...mistaken(text, deflateRawSync(text)),
+      ...misread(deflateRawSync(text)),
+    })) {
+      for (const chunk of [100, 65_536]) {
+        expect([name, await check(bytes, { chunk })]).toEqual([name, 'limits']);
+      }
+      const inZip = craftZip([{ content: bytes }]);
+      expect([name, await check(inZip)]).toEqual([name, 'limits']);
+      const inTar = craftTar([file, { content: bytes }]);
+      expect([name, await check(inTar)]).toEqual([name, 'limits']);
+    }
+    // La même chose, un octet plus loin, ne trompe personne.
+    const packed = deflateRawSync(text);
+    expect(await check(craftGzip(`${'n'.repeat(248)}ustar`, packed))).toBeNull();
+    expect(await check(craftGzip(`${'n'.repeat(503)}EFI PART`, packed))).toBeNull();
+  });
+
+  it('accepts a tar read to its last byte', async () => {
+    const long = { name: '././@LongLink', type: 'L', content: Buffer.from(`${'d/'.repeat(80)}\0`) };
+    const pax = attribute('mtime', '1700000000');
+    const tars: Record<string, Buffer> = {
+      ordinaire: craftTar([{ name: 'd/', type: '5' }, file, { name: 'vide' }, file]),
+      'ancien genre de fichier': craftTar([{ ...file, type: '\0' }]),
+      'marque de GNU': craftTar([{ ...file, fields: [[257, 'ustar  \0']] }]),
+      'champs sans zéros devant': craftTar([
+        {
+          ...file,
+          fields: [
+            [100, '   644 \0'],
+            [108, '\0'.repeat(16)],
+          ],
+        },
+      ]),
+      'numéro en binaire': craftTar([{ ...file, fields: [[108, '\x80\0\0\0\x01\x02\x03\x04']] }]),
+      'nom de cent caractères': craftTar([{ ...file, name: 'n'.repeat(100) }]),
+      'ancien tar': craftTar([{ ...file, fields: [[257, '\0'.repeat(8)]] }]),
+      'taille redite par un attribut': craftTar([
+        attribute('size', String(text.length)),
+        file,
+        file,
+      ]),
+      'octet de contrôle dans un nom': craftTar([file, { ...file, name: 'Icon\r' }]),
+      'nom à deux-points': craftTar([{ ...file, name: '03f0:002a' }]),
+      'nom accentué': craftTar([{ ...file, name: '\xc3\xa9t\xc3\xa9.txt' }]),
+      liens: craftTar([file, { type: '1', fields: [[157, 'a.txt']] }, { type: '2' }]),
+      'nom long': craftTar([long, file]),
+      'en-tête étendu': craftTar([{ ...pax, type: 'g' }, pax, file]),
+      'sans fin': craftTar([file], Buffer.alloc(0)),
+      'fin longue': craftTar([file], Buffer.alloc(20 * 512)),
+      'dans un tar': craftTar([{ content: craftTar([file]) }]),
+      'avec un zip': craftTar([{ content: craftZip([file]) }, file]),
+      // Des outils anciens comptent les octets avec leur signe : 512 de moins pour deux lettres accentuées.
+      'somme signée': (() => {
+        const tar = craftTar([{ ...file, name: '\xc3\xa9' }]);
+        const sum = Number.parseInt(tar.toString('latin1', 148, 154), 8) - 512;
+        tar.write(sum.toString(8).padStart(6, '0'), 148);
+        return tar;
+      })(),
+    };
+    for (const [name, bytes] of Object.entries(tars)) {
+      for (const chunk of [100, 65_536]) {
+        expect([name, await check(bytes, { chunk })]).toEqual([name, null]);
+      }
+      expect([name, await check(craftZip([{ content: bytes }]))]).toEqual([name, null]);
+    }
+  });
+
+  it('refuses a tar that is not read to its last byte', async () => {
+    const one = (entry: CraftedTarEntry) => craftTar([{ ...file, ...entry }]);
+    const tars: Record<string, Buffer> = {
+      'somme fausse': one({ broken: [[0, 'b']] }),
+      'seconde somme fausse': craftTar([file, { ...file, broken: [[0, 'b']] }]),
+      'seconde marque absente': craftTar([file, { ...file, fields: [[257, 'autre']] }]),
+      'sans nom': one({ name: '' }),
+      'octet de contrôle dans le premier nom': one({ name: 'a\x01b' }),
+      'fin de PDF dans l’en-tête': one({ fields: [[345, '%PDF-1.4']] }),
+      'taille différente redite par un attribut': craftTar([attribute('size', '512'), file]),
+      'taille redite deux fois': craftTar([
+        attribute('size', String(text.length)),
+        attribute('size', String(text.length)),
+        file,
+      ]),
+      'taille redite pour toutes les entrées': craftTar([
+        attribute('size', String(text.length), 'g'),
+        file,
+      ]),
+      'attribut de fichier à trous': craftTar([attribute('SCHILY.realsize', '9'), file]),
+      'nom qui reprend après un octet nul': one({ name: 'a\0b' }),
+      'lien qui reprend après un octet nul': one({ fields: [[157, 'a\0b']] }),
+      'champ numérique illisible': one({ fields: [[100, 'mode']] }),
+      'taille illisible': one({ size: 'x'.repeat(12) }),
+      'taille coupée': one({ size: '0000\x000000001' }),
+      'taille en binaire': one({ size: '\x80\0\0\0\0\0\0\0\0\0\x11\x30' }),
+      'taille absente': one({ size: '\0'.repeat(12) }),
+      'entrée trop grosse': one({ content: Buffer.alloc(LIMIT) }),
+      'fichier à trous': one({ type: 'S' }),
+      'genre inconnu': one({ type: 'Z' }),
+      'dossier avec une taille': one({ type: '5' }),
+      'dossier avec une taille, sans données': craftTar([{ type: '5', size: '00000001000\x00' }]),
+      'marque sans fin': one({ fields: [[262, 'x']] }),
+      'données coupées': craftTar([file]).subarray(0, 1024),
+      'en-tête coupé': craftTar([file], Buffer.from('a')),
+      'bloc incomplet': one({ padding: 7 }),
+      'entrée après la fin': Buffer.concat([craftTar([file]), craftTar([file])]),
+      // 7-Zip y retrouverait l'entrée (mesuré avec la version 26).
+      'entrée dans un nom long': craftTar([{ type: 'K', content: craftTar([file]) }]),
+      'nom long qui reprend': craftTar([{ type: 'L', content: Buffer.from('a\x00b\x00') }]),
+      'attributs qui débordent': craftTar([
+        { type: 'x', content: Buffer.from('9 a=bcd\n9 a=b\n') },
+      ]),
+      'attribut plus long que les données': craftTar([
+        { type: 'x', content: Buffer.from('99 a=b\n') },
+      ]),
+      'attribut sans retour à la ligne': craftTar([{ type: 'x', content: Buffer.from('7 a=bcd') }]),
+      'attributs sans longueur': craftTar([{ type: 'x', content: Buffer.from('a=bcd\n') }]),
+      'attributs suivis d’autre chose': craftTar([
+        { type: 'g', content: Buffer.from('8 a=bcd\n\0\0') },
+      ]),
+      'en-tête étendu énorme': craftTar([attribute('a', 'n'.repeat(2 ** 20))]),
+    };
+    for (const [name, bytes] of Object.entries(tars)) {
+      expect([
+        name,
+        await check(bytes, { maxEntryBytes: name.includes('énorme') ? 2 ** 24 : LIMIT }),
+      ]).toEqual([name, 'limits']);
+    }
+    const nested = (depth: number): Buffer =>
+      depth === 0 ? craftTar([file]) : craftTar([{ content: nested(depth - 1) }]);
+    expect(await check(nested(8), { maxEntryBytes: 2 ** 24 })).toBeNull();
+    expect(await check(nested(9), { maxEntryBytes: 2 ** 24 })).toBe('limits');
+    const folders = (count: number) =>
+      craftTar(Array<CraftedTarEntry>(count).fill({ name: 'd/', type: '5' }));
+    expect(await check(folders(99_999))).toBeNull();
+    expect(await check(folders(100_001))).toBe('limits');
+    const many = (count: number) => craftTar(Array<CraftedTarEntry>(count).fill({}));
+    expect(await check(many(10_000))).toBeNull();
+    expect(await check(many(10_001))).toBe('limits');
+  });
+
+  it('reads on their own the archives hidden in the files of a tar', async () => {
+    const program = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(700, 7), craftZip([file])]);
+    for (const tar of [
+      craftTar([{ content: program }]),
+      craftTar([{ content: craftTar([{ content: program }]) }]),
+    ]) {
+      expect(await fragments(tar)).toEqual({ reason: null, kept: [text.toString('latin1')] });
+    }
+  });
+
+  it('refuses a tar whose first name is the start of another format', async () => {
+    const starts = [
+      'MZ',
+      'BZh9',
+      'Rar!',
+      '%PDF-1.4',
+      '{\\rtf1',
+      'MSCF',
+      'begin 644 a',
+      'From: a',
+      'X-Autre: a',
+      'From a',
+      '\x60\xea',
+      '\xca\xfe\xba\xbe',
+    ];
+    for (const name of starts) {
+      expect([name, await check(craftTar([{ ...file, name }]))]).toEqual([name, 'limits']);
+      // Plus loin, un nom n'est qu'un nom, sauf si des logiciels cherchent ce début partout.
+      if (['Rar!', '%PDF-1.4', 'MSCF'].includes(name)) continue;
+      expect([name, await check(craftTar([file, { ...file, name }]))]).toEqual([name, null]);
+    }
+  });
+
+  it('refuses, in what the antivirus skips, the start of a format looked for further on', async () => {
+    for (const sign of ['%PDF-1.4', 'Rar!', '7z\xbc\xaf', 'MSCF']) {
+      const name = { type: 'L', content: Buffer.from(`${sign}\0`, 'latin1') };
+      for (const extra of [attribute('a', sign), name]) {
+        expect([sign, await check(craftTar([extra, file]))]).toEqual([sign, 'limits']);
+      }
+    }
   });
 });
