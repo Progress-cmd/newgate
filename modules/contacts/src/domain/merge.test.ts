@@ -36,6 +36,49 @@ describe('duplicates', () => {
     ]);
   });
 
+  it('reads a number however it is written, letters included', () => {
+    for (const [one, two, same] of [
+      ['+33 (0)6 12 34 56 78', '0612345678', true],
+      ['tel:+33612345678', '06 12 34 56 78', true],
+      ['0033612345678', '+33612345678', true],
+      ['1-800-FLOWERS', '1-800-CONTACTS', false],
+      ['1-800-FLOWERS', '1-800-flowers', true],
+    ] as const) {
+      const pair = [card('1', 'Léa D.', phone(one)), card('2', 'Léa', phone(two))];
+      expect(found(...pair), `${one} ${two}`).toHaveLength(same ? 1 : 0);
+    }
+  });
+
+  it('proposes to keep a card that has a name', () => {
+    const [set] = duplicatesOf(
+      [
+        card('1', '', { ...email('a@example.org'), ...phone('1') }),
+        card('2', 'Léa', email('a@example.org')),
+      ].map(toContactView),
+      'fr',
+    );
+    expect(set?.contacts[0]?.id).toBe('2');
+  });
+
+  it('stays quick on a whole company behind one number', () => {
+    const colleagues = Array.from({ length: 5000 }, (_, i) =>
+      toContactView(card(String(i), `Prénom${String(i)} Nom${String(i)}`, phone('01 23 45 67 89'))),
+    );
+    const repeated = toContactView(
+      card('r', 'Léa D.', {
+        phones: Object.fromEntries(
+          Array.from({ length: 4000 }, (_, i) => [`p${String(i)}`, { number: '01 23 45 67 89' }]),
+        ),
+      }),
+    );
+    const start = performance.now();
+    expect(duplicatesOf([...colleagues, repeated, { ...repeated, id: 'r2' }], 'fr')).toHaveLength(
+      1,
+    );
+    // Près de 90 s avant, `core` bloqué pour tout le monde.
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+
   it('finds the same phone, national or international, only between names that share a word', () => {
     expect(
       found(
@@ -194,5 +237,133 @@ describe('merge', () => {
     expect(dropped).toEqual([]);
     // Les mêmes, eux, ne se doublent pas.
     expect(mergeCards(card('1', 'A', one), [card('2', 'A', one)]).patch).toEqual({});
+  });
+
+  const pair = (one: Partial<JsCard>, two: Partial<JsCard>) =>
+    mergeCards(card('1', 'Léa Durand', one), [card('2', 'Léa Durand', two)]);
+
+  it('takes the name of another card when the kept one has none', () => {
+    const name = { full: 'Léa Durand', components: [{ kind: 'given', value: 'Léa' }] };
+    const { patch, merged, dropped } = mergeCards(card('1', '', email('a@example.org')), [
+      card('2', '', { name }),
+      card('3', 'Autre'),
+    ]);
+    expect(patch).toEqual({ name });
+    expect(toContactView(merged).name.full).toBe('Léa Durand');
+    expect(dropped).toEqual([{ field: 'name', value: 'Autre' }]);
+  });
+
+  it('completes a name, and tells the part it cannot take', () => {
+    const parts = (...values: [string, string][]) => ({
+      name: { full: 'Léa Durand', components: values.map(([kind, value]) => ({ kind, value })) },
+    });
+    const rich = parts(['given', 'Léa'], ['surname', 'Durand'], ['title', 'Dr']);
+    expect(pair({}, rich).patch).toEqual({ name: rich.name });
+    const told = pair(parts(['given', 'Léa'], ['surname', 'Durand']), rich);
+    expect(told.patch).toEqual({});
+    expect(told.dropped).toEqual([{ field: 'name', value: 'Léa Durand Dr' }]);
+  });
+
+  it('keeps the department, and tells every other company and job', () => {
+    const orgs = (...list: unknown[]) =>
+      ({
+        organizations: Object.fromEntries(list.map((o, i) => [`k${String(i)}`, o])),
+      }) as Partial<JsCard>;
+    const compta = { name: 'Acme', units: [{ name: 'Compta' }] };
+    expect(pair(orgs({ name: 'Acme' }), orgs(compta)).patch).toEqual({
+      'organizations/k0': compta,
+    });
+    const achats = { name: 'ACME', units: [{ name: 'Achats' }] };
+    expect(pair(orgs(compta), orgs(achats)).patch).toEqual({ 'organizations/o1': achats });
+    expect(
+      pair(orgs({ name: 'Acme' }), orgs({ name: 'Acme' }, { name: 'Globex' })).dropped,
+    ).toEqual([{ field: 'organization', value: 'Globex' }]);
+    // Rien à garder de préférence : tout vient.
+    expect(pair({}, orgs({ name: 'Acme' }, { name: 'Globex' })).dropped).toEqual([]);
+    const titles = (...names: string[]) => ({
+      titles: Object.fromEntries(names.map((name, i) => [`k${String(i)}`, { name }])),
+    });
+    expect(pair(titles('Chef'), titles('Chef', 'Trésorier')).dropped).toEqual([
+      { field: 'title', value: 'Trésorier' },
+    ]);
+  });
+
+  it('completes a birthday piece by piece, and tells one it cannot join', () => {
+    const born = (date: Record<string, unknown>) => ({
+      anniversaries: { k: { kind: 'birth', date: { '@type': 'PartialDate', ...date } } },
+    });
+    const whole = { year: 1985, month: 4, day: 12 };
+    for (const [one, two] of [
+      [{ year: 1985 }, whole],
+      [{ month: 4, day: 12 }, { year: 1985 }],
+      [
+        { year: 1604, month: 4, day: 12 },
+        { year: 1985, month: 4 },
+      ],
+    ] as const) {
+      const { merged, dropped } = pair(born(one), born(two));
+      expect(toContactView(merged).birthday).toBe('1985-04-12');
+      expect(dropped).toEqual([]);
+    }
+    expect(pair(born(whole), born({ year: 1985 }))).toMatchObject({ patch: {}, dropped: [] });
+    expect(pair(born(whole), born({ year: 1990 })).dropped).toEqual([{ field: 'details' }]);
+  });
+
+  it('completes a line both cards have, without touching what it says', () => {
+    const { patch } = pair(
+      { emails: { k: { address: 'a@example.org' } } },
+      { emails: { z: { address: 'A@example.org', contexts: { work: true }, label: 'Bureau' } } },
+    );
+    expect(patch).toEqual({
+      'emails/k': { address: 'a@example.org', contexts: { work: true }, label: 'Bureau' },
+    });
+  });
+
+  it('keeps apart what only looks the same', () => {
+    const at = (number: string) => ({
+      addresses: {
+        k: {
+          components: [
+            { kind: 'number', value: number },
+            { kind: 'name', value: 'rue A' },
+          ],
+        },
+      },
+    });
+    expect(pair(at('12'), at('14')).patch).toEqual({ 'addresses/a1': at('14').addresses.k });
+    expect(pair(at('12'), at('12')).patch).toEqual({});
+    const note = (text: string) => ({ notes: { n: { note: text } } });
+    expect(pair(note('code 1234'), note('123')).patch).toEqual({
+      'notes/n/note': 'code 1234\n\n123',
+    });
+    expect(pair(note('Voisine\n\n123'), note('123')).patch).toEqual({});
+    const remote = (uri: string) => ({ media: { m: { kind: 'photo', uri } } });
+    expect(pair(remote('https://a.test/1'), remote('https://a.test/2')).dropped).toEqual([
+      { field: 'photo' },
+    ]);
+  });
+
+  it('carries what it knows how to carry, and tells that the rest is lost', () => {
+    const speakToAs = { grammaticalGender: 'feminine' };
+    expect(pair({}, { speakToAs })).toMatchObject({ patch: { speakToAs }, dropped: [] });
+    expect(pair({ speakToAs: { grammaticalGender: 'neuter' } }, { speakToAs }).dropped).toEqual([
+      { field: 'details' },
+    ]);
+    expect(pair({}, { localizations: { jp: {} } }).dropped).toEqual([{ field: 'details' }]);
+    // Ce que Stalwart pose lui-même ne compte pas.
+    expect(pair({}, { version: '1.0', '@type': 'Card', updated: 'x' }).dropped).toEqual([]);
+  });
+
+  it('never turns a person into a company, nor mixes the lines of three cards', () => {
+    const lines = (...properties: unknown[][]) => ({ vCard: { properties } });
+    const company = lines(['x-abshowas', {}, 'unknown', 'COMPANY']);
+    expect(pair({}, company).patch).toEqual({});
+    const item = (value: string) => lines(['x-b', { group: 'item1' }, 'unknown', value]);
+    const { merged } = mergeCards(card('1', 'A'), [
+      card('2', 'A', item('Mariage')),
+      card('3', 'A', item('École')),
+    ]);
+    const groups = merged.vCard?.properties?.map((l) => (l[1] as { group: string }).group);
+    expect(new Set(groups).size).toBe(2);
   });
 });

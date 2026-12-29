@@ -172,7 +172,7 @@ export const groupName = line(1000).min(1);
 export const newGroupName = line(100).min(1);
 
 /** Année d'Apple pour un anniversaire sans année (`X-APPLE-OMIT-YEAR=1604`). */
-const NO_YEAR = 1604;
+export const NO_YEAR = 1604;
 
 /** `AAAA-MM-JJ` ou `--MM-JJ` si le jour existe (le 29 février sans année existe). */
 function parseBirthday(value: string): { year?: number; month: number; day: number } | undefined {
