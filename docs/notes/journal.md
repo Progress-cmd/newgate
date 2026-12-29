@@ -13,7 +13,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 **Appris**
 - Mesurer la famille avant de corriger le cas : parti du `.gz`, l'essai a montré que les mails et une troisième marque étaient touchés aussi.
 - Effacer la marque pour faire relire le contenu semblait plus simple ; mais placée dans des données compressées, l'effacer les abîme, et rien n'est mieux lu. Refuser ce qui n'est pas exactement ce qu'il prétend tient mieux.
-- L'essai au hasard a encore trouvé un trou que la lecture du code n'avait pas montré (7-Zip et les noms longs).
+- L'essai au hasard a trouvé un trou que la lecture du code n'avait pas montré (7-Zip et les noms longs) ; la relecture indépendante en a trouvé cinq familles que l'essai ne pouvait pas voir, sur des tar bien formés. Les deux sont nécessaires.
+- L'essai doit ouvrir les mêmes possibilités que le format : il ne fabriquait que des tar portant « ustar ».
 
 **Reste**
 - Mise en service.
