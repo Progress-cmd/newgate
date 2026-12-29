@@ -117,6 +117,13 @@ export interface ContactQuery {
   locale: string;
 }
 
+export interface ContactBirthday {
+  contactId: string;
+  name: string;
+  /** `1985-04-12`, ou `--04-12` sans l'année. */
+  birthday: string;
+}
+
 export interface ContactsApi {
   listAddressBooks(ctx: MailContext): Promise<AddressBookView[]>;
   listContacts(
@@ -146,6 +153,8 @@ export interface ContactsApi {
   renameGroup(ctx: MailContext, name: string, newName: string): Promise<{ changed: number }>;
   /** Retire le groupe des fiches, qui restent. */
   removeGroup(ctx: MailContext, name: string): Promise<{ changed: number }>;
+  /** Contacts dont l'anniversaire est connu, dans l'ordre de l'année. */
+  listBirthdays(ctx: MailContext): Promise<ContactBirthday[]>;
   /** Fiches qui semblent être la même personne : `MAX_DUPLICATES` séries au plus, et leur nombre total. */
   listDuplicates(ctx: MailContext, locale: string): Promise<{ items: Duplicates[]; total: number }>;
   /** Résultat d'une fusion, sans rien écrire. La première fiche est celle qui reste. */
@@ -280,6 +289,17 @@ export function createContactsModule(deps: {
   }
 
   return {
+    async listBirthdays(ctx) {
+      const cards = await gateway.allCards(ctx, MAX_LISTED, LIST_PROPERTIES);
+      return cards
+        .filter((c) => !isGroup(c))
+        .map(toContactView)
+        .flatMap(({ id, name, birthday }) =>
+          birthday === undefined ? [] : [{ contactId: id, name: name.full, birthday }],
+        )
+        .sort((a, b) => a.birthday.slice(-5).localeCompare(b.birthday.slice(-5)));
+    },
+
     async listDuplicates(ctx, locale) {
       const cards = await gateway.allCards(ctx, MAX_LISTED, LIST_PROPERTIES);
       const sets = duplicatesOf(cards.filter((c) => !isGroup(c)).map(toContactView), locale);

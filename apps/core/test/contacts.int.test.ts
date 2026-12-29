@@ -231,6 +231,19 @@ describe('contacts routes', () => {
     await g.call(carol, 'DELETE', `/contacts/${contactIds[0] ?? ''}`);
   });
 
+  it('gives the birthdays of one’s own contacts only, and nothing else of the card', async () => {
+    const { json } = await g.call(carol, 'POST', '/contacts', {
+      json: { ...helene, birthday: '1985-04-12' },
+    });
+    expect((await g.call(carol, 'GET', '/contact-birthdays')).json).toEqual({
+      items: [{ contactId: json.id, name: 'Hélène Durand', birthday: '1985-04-12' }],
+    });
+    for (const other of [alice, bob]) {
+      expect((await g.call(other, 'GET', '/contact-birthdays')).json).toEqual({ items: [] });
+    }
+    await g.call(carol, 'DELETE', `/contacts/${json.id as string}`);
+  });
+
   it('answers 404 to Bob and Carol on every route for a contact of Alice', async () => {
     const created = await g.call(alice, 'POST', '/contacts', { json: helene });
     const id = created.json.id as string;
@@ -262,6 +275,7 @@ describe('contacts routes', () => {
       ['DELETE', '/contact-groups'],
       ['POST', '/contact-groups/members'],
       ['GET', '/contact-duplicates'],
+      ['GET', '/contact-birthdays'],
       ['POST', '/contact-merges/preview'],
       ['POST', '/contact-merges'],
     ] as const) {

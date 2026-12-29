@@ -380,6 +380,30 @@ describe('contacts', () => {
   });
 });
 
+describe('birthdays', () => {
+  it('lists who has one, year known or not, and nobody else’s', async () => {
+    const ctx = f.user();
+    const people = [
+      ['Zoé', '1985-04-12'],
+      ['Ana', '--02-29'],
+      ['Paul', undefined],
+    ] as const;
+    const ids = new Map<string, string>();
+    for (const [given, birthday] of people) {
+      const { id } = await f.contacts.createContact(ctx, {
+        name: { given },
+        ...(birthday === undefined ? {} : { birthday }),
+      });
+      ids.set(given, id);
+    }
+    expect(await f.contacts.listBirthdays(ctx)).toEqual([
+      { contactId: ids.get('Ana'), name: 'Ana', birthday: '--02-29' },
+      { contactId: ids.get('Zoé'), name: 'Zoé', birthday: '1985-04-12' },
+    ]);
+    expect(await f.contacts.listBirthdays(f.user())).toEqual([]);
+  });
+});
+
 describe('contacts isolation', () => {
   it('answers NotFoundError to Bob (other tenant) and Carol (same tenant) for Alice’s contact', async () => {
     const alice = f.user();

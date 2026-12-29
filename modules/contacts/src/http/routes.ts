@@ -240,6 +240,33 @@ export function registerContactsRoutes(
   );
 
   api.get(
+    '/contact-birthdays',
+    {
+      schema: {
+        tags,
+        operationId: 'listContactBirthdays',
+        summary: 'Anniversaires des contacts, pour l’agenda',
+        response: {
+          200: z.object({
+            items: z.array(
+              z.object({
+                contactId: z.string(),
+                name: z.string(),
+                /** `1985-04-12`, ou `--04-12` sans l'année. */
+                birthday: z.string(),
+              }),
+            ),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return run(async () => ({ items: await contacts.listBirthdays(ctx) }));
+    },
+  );
+
+  api.get(
     '/contact-duplicates',
     {
       schema: {

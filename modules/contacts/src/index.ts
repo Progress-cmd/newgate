@@ -2,6 +2,7 @@
 // module mail (D-57, D-58, D-64). Aucune table en 2.1.
 export {
   type AddressBookView,
+  type ContactBirthday,
   CONTACTS_MODULE,
   type ContactGroup,
   type ContactQuery,
