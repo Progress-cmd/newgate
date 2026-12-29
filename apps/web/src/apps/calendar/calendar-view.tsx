@@ -12,6 +12,8 @@ import { ImportDialog } from '../../shell/import-dialog.tsx';
 import { usePageActions } from '../../shell/page-actions.tsx';
 import { SearchField } from '../../shell/search-field.tsx';
 import { ShellLayout } from '../../shell/shell-layout.tsx';
+import { BirthdayDetails } from './birthday-details.tsx';
+import { BIRTHDAYS, BIRTHDAYS_COLOR, birthdayOccurrence, birthdaysIn } from './birthdays.ts';
 import { CalendarDialog } from './calendar-dialog.tsx';
 import { CalendarList } from './calendar-list.tsx';
 import {
@@ -35,6 +37,7 @@ import { ListView } from './list-view.tsx';
 import { MiniMonth } from './mini-month.tsx';
 import { MonthView } from './month-view.tsx';
 import {
+  useBirthdays,
   useCalendars,
   useOccurrences,
   useRefreshCalendar,
@@ -120,6 +123,19 @@ export function CalendarView({ user }: { user: AuthUser }) {
         .map((o) => ({ ...o, ...moved.get(o.occurrenceId) })),
     [occurrences.data, hidden, moved],
   );
+  const birthdays = useBirthdays(!hidden.has(BIRTHDAYS));
+  const all = [
+    ...(hidden.has(BIRTHDAYS) ? [] : birthdaysIn(birthdays.data ?? [], range)).map((one) => {
+      const { name } = one.contact;
+      return birthdayOccurrence(
+        one,
+        one.age === null
+          ? t('calendar.birthdays.event', { name })
+          : t('calendar.birthdays.eventAge', { name, count: one.age }),
+      );
+    }),
+    ...shown,
+  ];
   /** Heures connues du serveur des événements en cours de déplacement : celles où ramène l'annulation. */
   const saved = useRef(new Map<string, { times: Times; pending: number }>());
   const move = async (occurrence: Occurrence, times: Times) => {
@@ -190,10 +206,13 @@ export function CalendarView({ user }: { user: AuthUser }) {
     // Sans ceux qui n'existent plus.
     preferences.hideCalendars(
       sub,
-      [...next].filter((one) => calendars.data?.some((c) => c.id === one)),
+      [...next].filter((one) => one === BIRTHDAYS || calendars.data?.some((c) => c.id === one)),
     );
   };
   const calendarOf = (calendarId: string) => {
+    if (calendarId === BIRTHDAYS) {
+      return { color: BIRTHDAYS_COLOR, name: t('calendar.birthdays.title') };
+    }
     const calendar = calendars.data?.find((c) => c.id === calendarId);
     return { color: calendar?.color ?? null, name: calendar?.name };
   };
@@ -201,7 +220,7 @@ export function CalendarView({ user }: { user: AuthUser }) {
     range,
     label,
     today,
-    occurrences: shown,
+    occurrences: all,
     onCreate: create,
     onMove: (occurrence: Occurrence, times: Times) => void move(occurrence, times),
     calendarOf,
@@ -353,11 +372,14 @@ export function CalendarView({ user }: { user: AuthUser }) {
               <Alert tone="error">{problemMessage(t, occurrences.error)}</Alert>
             )}
             {calendars.isError && <Alert tone="error">{problemMessage(t, calendars.error)}</Alert>}
+            {birthdays.isError && !hidden.has(BIRTHDAYS) && (
+              <Alert tone="info">{t('calendar.birthdays.failed')}</Alert>
+            )}
             {occurrences.data?.truncated === true && (
               <Alert tone="info">{t('calendar.truncated')}</Alert>
             )}
             {occurrences.isPending && <Spinner label={t('app.loading')} />}
-            {occurrences.data !== undefined && shown.length === 0 && (
+            {occurrences.data !== undefined && all.length === 0 && (
               <p className="text-muted">{t('calendar.empty')}</p>
             )}
             {view === 'month' && <MonthView {...viewProps} />}
@@ -383,7 +405,16 @@ export function CalendarView({ user }: { user: AuthUser }) {
           }}
         />
       )}
-      {opened !== null && (
+      {opened?.calendarId === BIRTHDAYS && (
+        <BirthdayDetails
+          occurrence={opened}
+          birthday={birthdays.data?.find((b) => b.contactId === opened.eventId)?.birthday}
+          onClose={() => {
+            setOpened(null);
+          }}
+        />
+      )}
+      {opened !== null && opened.calendarId !== BIRTHDAYS && (
         <EventDetails
           occurrence={opened}
           exclusive={page.exclusive}

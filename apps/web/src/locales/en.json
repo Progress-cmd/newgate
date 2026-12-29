@@ -1030,6 +1030,15 @@
       "previous": "Previous month",
       "next": "Next month"
     },
+    "birthdays": {
+      "title": "Birthdays",
+      "event": "{{name}}, birthday",
+      "eventAge_one": "{{name}}, birthday ({{count}} year old)",
+      "eventAge_other": "{{name}}, birthday ({{count}} years old)",
+      "born": "Date of birth",
+      "open": "Open the card",
+      "failed": "The birthdays of your contacts could not be read. The rest of the calendar is up to date."
+    },
     "calendars": {
       "title": "Calendars",
       "create": "New calendar",

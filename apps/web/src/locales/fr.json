@@ -1030,6 +1030,15 @@
       "previous": "Mois précédent",
       "next": "Mois suivant"
     },
+    "birthdays": {
+      "title": "Anniversaires",
+      "event": "{{name}}, anniversaire",
+      "eventAge_one": "{{name}}, anniversaire ({{count}} an)",
+      "eventAge_other": "{{name}}, anniversaire ({{count}} ans)",
+      "born": "Date de naissance",
+      "open": "Ouvrir la fiche",
+      "failed": "Les anniversaires de vos contacts n'ont pas pu être lus. Le reste de l'agenda est à jour."
+    },
     "calendars": {
       "title": "Agendas",
       "create": "Nouvel agenda",

@@ -481,6 +481,14 @@ export interface ContactGroup {
   name: string;
   count: number;
 }
+const contactBirthdaySchema = z.object({
+  contactId: z.string(),
+  name: z.string(),
+  /** `1985-04-12`, ou `--04-12` sans l'année. */
+  birthday: z.string(),
+});
+export type ContactBirthday = z.infer<typeof contactBirthdaySchema>;
+const contactBirthdaysSchema = z.object({ items: z.array(contactBirthdaySchema) });
 const contactDuplicatesSchema = z.object({
   items: z.array(
     z.object({
@@ -985,6 +993,7 @@ export interface ApiClient {
   /** Vers un nom déjà pris, les deux groupes sont réunis. */
   renameContactGroup: (name: string, newName: string) => Promise<{ changed: number }>;
   removeContactGroup: (name: string) => Promise<void>;
+  listContactBirthdays: () => Promise<ContactBirthday[]>;
   listContactDuplicates: () => Promise<ContactDuplicates>;
   /** N'écrit rien. La première fiche est celle qui reste ; 20 au plus. */
   previewContactMerge: (contactIds: string[]) => Promise<MergePreview>;
@@ -1480,6 +1489,8 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         { method: 'DELETE', path: `/contact-groups?${new URLSearchParams({ name }).toString()}` },
         z.undefined(),
       ),
+    listContactBirthdays: async () =>
+      (await get('/contact-birthdays', contactBirthdaysSchema)).items,
     listContactDuplicates: () => get('/contact-duplicates', contactDuplicatesSchema),
     previewContactMerge: (contactIds) =>
       call(

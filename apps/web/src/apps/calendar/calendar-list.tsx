@@ -1,6 +1,7 @@
 import { Icon, VisuallyHidden } from '@newgate/ui';
 import { useTranslation } from 'react-i18next';
 import type { CalendarInfo } from '../../lib/api.ts';
+import { BIRTHDAYS, BIRTHDAYS_COLOR } from './birthdays.ts';
 
 /** Agendas de la barre latérale : les montrer ou les cacher, les nommer, les colorer. */
 export function CalendarList({
@@ -61,6 +62,20 @@ export function CalendarList({
             </button>
           </li>
         ))}
+        <li className="flex items-center rounded-md hover:bg-surface">
+          <label className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-3 px-2 pointer-coarse:min-h-11">
+            <input
+              type="checkbox"
+              className="size-5 shrink-0"
+              style={{ accentColor: BIRTHDAYS_COLOR }}
+              checked={!hidden.has(BIRTHDAYS)}
+              onChange={() => {
+                onToggle(BIRTHDAYS);
+              }}
+            />
+            {t('calendar.birthdays.title')}
+          </label>
+        </li>
       </ul>
     </section>
   );

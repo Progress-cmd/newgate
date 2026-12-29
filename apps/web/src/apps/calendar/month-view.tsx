@@ -2,6 +2,7 @@ import { cx, MonthGrid } from '@newgate/ui';
 import type { DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Occurrence } from '../../lib/api.ts';
+import { BIRTHDAYS } from './birthdays.ts';
 import {
   coversDay,
   daysOf,
@@ -33,8 +34,12 @@ export interface ViewProps {
   onMove: (occurrence: Occurrence, times: Times) => void;
 }
 
-/** Un événement sans durée, écrit ailleurs, ne se déplace pas : l'API demande une fin après le début. */
-export const isMovable = (occurrence: Occurrence) => occurrence.start !== occurrence.end;
+/**
+ * Un événement sans durée, écrit ailleurs, ne se déplace pas : l'API demande une fin après le début.
+ * Un anniversaire non plus : il est dans la fiche du contact.
+ */
+export const isMovable = (occurrence: Occurrence) =>
+  occurrence.start !== occurrence.end && occurrence.calendarId !== BIRTHDAYS;
 
 export function MonthView({
   range,

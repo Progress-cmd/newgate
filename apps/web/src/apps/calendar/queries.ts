@@ -9,6 +9,8 @@ export const calendarKeys = {
   occurrences: (from: string, to: string, timeZone: string) =>
     ['calendar', 'occurrences', from, to, timeZone] as const,
   search: (query: string, timeZone: string) => ['calendar', 'search', query, timeZone] as const,
+  /** Dans la famille des contacts : une fiche changée les relit, un événement déplacé non. */
+  birthdays: ['contacts', 'birthdays'] as const,
   event: (id: string) => ['calendar', 'event', id] as const,
 };
 
@@ -23,6 +25,16 @@ export function useOccurrences(window: { from: string; to: string; timeZone: str
     queryKey: calendarKeys.occurrences(window.from, window.to, window.timeZone),
     queryFn: () => api.listOccurrences(window),
     placeholderData: (previous) => previous,
+  });
+}
+
+/** Masqués, ils ne sont pas demandés. */
+export function useBirthdays(shown: boolean) {
+  const { api } = useServices();
+  return useQuery({
+    queryKey: calendarKeys.birthdays,
+    queryFn: () => api.listContactBirthdays(),
+    enabled: shown,
   });
 }
 
@@ -55,6 +67,7 @@ export function useRefreshOnVisible(): void {
     const onChange = () => {
       if (document.visibilityState === 'visible') {
         void queryClient.invalidateQueries({ queryKey: calendarKeys.all });
+        void queryClient.invalidateQueries({ queryKey: calendarKeys.birthdays });
       }
     };
     document.addEventListener('visibilitychange', onChange);
