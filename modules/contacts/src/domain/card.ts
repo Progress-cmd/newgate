@@ -718,3 +718,17 @@ export function cardPatch(card: JsCard, changes: ContactChanges): Record<string,
   }
   return patch;
 }
+
+/** Remplace ou retire la photo. L'entrée est neuve : le type de l'ancienne image ne reste pas. */
+export function photoPatch(
+  card: JsCard,
+  photo: { blobId: string; mediaType: string } | null,
+): Record<string, unknown> {
+  const current = photoOf(card);
+  if (photo === null && current === undefined) return {};
+  const media: Record<string, unknown> = { ...card.media };
+  const key = freshKeys(card.media, 'm')(1);
+  if (current !== undefined) Reflect.deleteProperty(media, current.key);
+  if (photo !== null) media[key] = { kind: 'photo', ...photo };
+  return { media: Object.keys(media).length === 0 ? null : media };
+}

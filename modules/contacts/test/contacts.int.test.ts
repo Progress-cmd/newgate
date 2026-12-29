@@ -4,6 +4,7 @@
 import { MailboxFullError, type MailContext, NotFoundError } from '@newgate/module-mail';
 import { newId, parseTenantId } from '@newgate/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PHOTO_MAX_BYTES, PhotoTooLargeError, UnreadablePhotoError } from '../src/index.ts';
 import { type ContactsFixture, corpus, FULL_TENANT, startContactsFixture } from './support.ts';
 
 let f: ContactsFixture;
@@ -47,6 +48,15 @@ async function cardsOverDav(ctx: MailContext): Promise<string[]> {
     .filter((href) => href !== collection && href.startsWith(collection));
   return Promise.all(hrefs.map(async (href) => (await dav(ctx, 'GET', href)).text));
 }
+
+const PNG = new Uint8Array(
+  Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    'base64',
+  ),
+);
+/** En-tête JPEG suivi d'octets quelconques : le contenu n'est jamais décodé par le serveur. */
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 2, 3]);
 
 const unfold = (vcard: string) => vcard.replace(/\r?\n[ \t]/g, '').split(/\r?\n/);
 
@@ -180,6 +190,105 @@ describe('contacts', () => {
     expect(lines.some((l) => /07 00 00 00 00/.test(l))).toBe(true);
   });
 
+  it('keeps every field of a complete card between the web and a phone', async () => {
+    const ctx = f.user();
+    const created = await f.contacts.createContact(ctx, {
+      name: { given: 'Léa', family: 'Roux' },
+      nickname: 'Lé, Lélé',
+      title: 'Directrice',
+      websites: ['https://a.example.org'],
+      birthday: '--02-29',
+      addresses: [
+        { type: 'home', extra: 'Bât. C', street: '1 rue A', locality: 'Lyon' },
+        { type: 'work', street: '2 rue B', locality: 'Paris' },
+      ],
+    });
+    expect(created).toMatchObject({
+      nickname: 'Lé, Lélé',
+      title: 'Directrice',
+      websites: ['https://a.example.org'],
+      birthday: '--02-29',
+      addresses: [
+        { type: 'home', extra: 'Bât. C', street: '1 rue A', locality: 'Lyon' },
+        { type: 'work', street: '2 rue B', locality: 'Paris' },
+      ],
+    });
+    const lines = unfold((await cardsOverDav(ctx))[0] ?? '');
+    expect(lines.some((l) => /^BDAY[:;].*--0229$/.test(l))).toBe(true);
+    expect(lines.some((l) => /^TITLE[:;].*:Directrice$/.test(l))).toBe(true);
+    expect(lines.filter((l) => /^ADR[:;]/.test(l))).toHaveLength(2);
+
+    const [home] = created.addresses;
+    const updated = await f.contacts.updateContact(ctx, created.id, {
+      birthday: '1988-02-29',
+      nickname: null,
+      addresses: home === undefined ? [] : [{ ...home, locality: 'Metz' }],
+    });
+    expect(updated.birthday).toBe('1988-02-29');
+    expect(updated.nickname).toBeUndefined();
+    expect(updated.addresses).toEqual([{ ...home, locality: 'Metz' }]);
+    const { items } = await f.contacts.listContacts(ctx, { limit: 10, locale: 'fr' });
+    expect(items).toEqual([updated]);
+  });
+
+  it('puts, reads, replaces and removes a photo', async () => {
+    const ctx = f.user();
+    const { id } = await f.contacts.createContact(ctx, { name: { given: 'Léa' }, note: 'x' });
+    await expect(f.contacts.readPhoto(ctx, id)).rejects.toBeInstanceOf(NotFoundError);
+    const png = await f.contacts.setPhoto(ctx, id, PNG);
+    expect(png.photo).toMatch(/^[0-9a-f]{16}$/);
+    expect(await f.contacts.readPhoto(ctx, id)).toEqual({ type: 'image/png', bytes: PNG });
+    const jpeg = await f.contacts.setPhoto(ctx, id, JPEG);
+    expect(jpeg.photo).not.toBe(png.photo);
+    expect(await f.contacts.readPhoto(ctx, id)).toEqual({ type: 'image/jpeg', bytes: JPEG });
+    const photos = unfold((await cardsOverDav(ctx))[0] ?? '').filter((l) => l.startsWith('PHOTO'));
+    expect(photos).toHaveLength(1);
+    // Le type de l'ancienne photo ne reste pas sur la nouvelle.
+    expect(photos[0]).not.toMatch(/png/i);
+    const removed = await f.contacts.removePhoto(ctx, id);
+    expect(removed.photo).toBeUndefined();
+    expect(removed.note).toBe('x');
+    expect((await f.contacts.removePhoto(ctx, id)).photo).toBeUndefined();
+  });
+
+  it('refuses a photo that is too big or not a picture', async () => {
+    const ctx = f.user();
+    const { id } = await f.contacts.createContact(ctx, { name: { given: 'Léa' } });
+    const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>');
+    await expect(f.contacts.setPhoto(ctx, id, svg)).rejects.toBeInstanceOf(UnreadablePhotoError);
+    const big = new Uint8Array(PHOTO_MAX_BYTES + 1);
+    big.set(JPEG);
+    await expect(f.contacts.setPhoto(ctx, id, big)).rejects.toBeInstanceOf(PhotoTooLargeError);
+    const largest = big.slice(0, PHOTO_MAX_BYTES);
+    expect((await f.contacts.setPhoto(ctx, id, largest)).photo).toBeDefined();
+  });
+
+  it('says that a card already too heavy cannot take a photo', async () => {
+    const ctx = f.user();
+    const heavy = `BEGIN:VCARD\r\nVERSION:3.0\r\nUID:lourde\r\nN:Lourde;;;;\r\nFN:Lourde\r\nX-DATA:${'a'.repeat(400_000)}\r\nEND:VCARD\r\n`;
+    expect((await dav(ctx, 'PUT', `${await bookPath(ctx)}lourde.vcf`, heavy)).status).toBe(201);
+    const { items } = await f.contacts.listContacts(ctx, { limit: 10, locale: 'fr' });
+    const photo = new Uint8Array(PHOTO_MAX_BYTES);
+    photo.set(JPEG);
+    await expect(f.contacts.setPhoto(ctx, items[0]?.id ?? '', photo)).rejects.toBeInstanceOf(
+      PhotoTooLargeError,
+    );
+  });
+
+  it('never fetches a photo that is only an address, and lets it be replaced', async () => {
+    const ctx = f.user();
+    const card =
+      'BEGIN:VCARD\r\nVERSION:3.0\r\nUID:loin\r\nN:Loin;;;;\r\nFN:Loin\r\nPHOTO;VALUE=uri:https://pist.example.org/p.png\r\nEND:VCARD\r\n';
+    expect((await dav(ctx, 'PUT', `${await bookPath(ctx)}loin.vcf`, card)).status).toBe(201);
+    const [contact] = (await f.contacts.listContacts(ctx, { limit: 10, locale: 'fr' })).items;
+    expect(contact).toMatchObject({ remotePhoto: true });
+    const id = contact?.id ?? '';
+    await expect(f.contacts.readPhoto(ctx, id)).rejects.toBeInstanceOf(NotFoundError);
+    const after = await f.contacts.setPhoto(ctx, id, PNG);
+    expect(after.remotePhoto).toBeUndefined();
+    expect(after.photo).toBeDefined();
+  });
+
   it('does not list groups (KIND:group, X-ADDRESSBOOKSERVER-KIND:group) as contacts', async () => {
     const ctx = f.user();
     await f.contacts.importVcf(ctx, bytes(corpus('icloud.vcf')));
@@ -225,11 +334,19 @@ describe('contacts isolation', () => {
       emails: [],
       phones: [],
     });
+    await f.contacts.setPhoto(alice, created.id, PNG);
     for (const other of [f.user(parseTenantId(newId())), f.user()]) {
       await expect(f.contacts.getContact(other, created.id)).rejects.toBeInstanceOf(NotFoundError);
       await expect(
         f.contacts.updateContact(other, created.id, { note: 'volé' }),
       ).rejects.toBeInstanceOf(NotFoundError);
+      for (const refused of [
+        () => f.contacts.readPhoto(other, created.id),
+        () => f.contacts.setPhoto(other, created.id, PNG),
+        () => f.contacts.removePhoto(other, created.id),
+      ]) {
+        await expect(refused()).rejects.toBeInstanceOf(NotFoundError);
+      }
       await expect(f.contacts.deleteContact(other, created.id)).rejects.toBeInstanceOf(
         NotFoundError,
       );

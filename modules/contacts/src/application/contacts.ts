@@ -13,17 +13,30 @@ import {
   type ContactView,
   cardPatch,
   isGroup,
+  type JsCard,
   matches,
+  photoOf,
+  photoPatch,
   sortContacts,
   toContactView,
   toJsCard,
 } from '../domain/card.ts';
+import {
+  PHOTO_MAX_BYTES,
+  PhotoTooLargeError,
+  type PhotoType,
+  photoType,
+  UnreadablePhotoError,
+} from '../domain/photo.ts';
 import { createContactsGateway, LIST_PROPERTIES } from '../infra/stalwart/contacts-jmap.ts';
 import { createContactsImporter, type ImportResult } from './import.ts';
 
 export const CONTACTS_MODULE = 'contacts';
 /** Cartes lues au plus pour lister et chercher. */
 export const MAX_LISTED = 5000;
+
+/** Au plus ce qu'une fiche peut contenir chez Stalwart. */
+const STORED_PHOTO_MAX_BYTES = 512 * 1024;
 
 /** Curseur illisible. */
 export class InvalidCursorError extends Error {
@@ -59,6 +72,11 @@ export interface ContactsApi {
   createContact(ctx: MailContext, input: ContactInput): Promise<ContactView>;
   updateContact(ctx: MailContext, id: string, changes: ContactChanges): Promise<ContactView>;
   deleteContact(ctx: MailContext, id: string): Promise<void>;
+  /** Photo gardée dans la fiche ; NotFoundError sans photo, ou si elle n'est qu'une adresse. */
+  readPhoto(ctx: MailContext, id: string): Promise<{ type: PhotoType; bytes: Uint8Array }>;
+  /** JPEG ou PNG, d'au plus `PHOTO_MAX_BYTES`. */
+  setPhoto(ctx: MailContext, id: string, bytes: Uint8Array): Promise<ContactView>;
+  removePhoto(ctx: MailContext, id: string): Promise<ContactView>;
   importVcf(ctx: MailContext, body: Uint8Array, addressBookId?: string): Promise<ImportResult>;
 }
 
@@ -71,7 +89,7 @@ function decodeCursor(cursor: string): number {
 }
 
 export function createContactsModule(deps: {
-  mail: Pick<MailApi, 'jmap' | 'uploadBlob'>;
+  mail: Pick<MailApi, 'jmap' | 'uploadBlob' | 'downloadBlob'>;
 }): ContactsApi {
   const gateway = createContactsGateway(deps.mail);
   const importer = createContactsImporter(deps);
@@ -85,6 +103,18 @@ export function createContactsModule(deps: {
 
   async function getContact(ctx: MailContext, id: string) {
     return toContactView(await load(ctx, id));
+  }
+
+  async function write(ctx: MailContext, card: JsCard, patch: Record<string, unknown>) {
+    if (Object.keys(patch).length === 0) return toContactView(card);
+    const result = await gateway.set(ctx, { update: { [card.id]: patch } });
+    const refused = (result.notUpdated as Record<string, { type: string }> | null | undefined)?.[
+      card.id
+    ];
+    if (refused?.type === 'notFound') throw new NotFoundError();
+    if (refused?.type === 'tooLarge' && patch.media !== undefined) throw new PhotoTooLargeError();
+    if (refused !== undefined) throw refusedWrite(refused.type, 'modification refusée');
+    return getContact(ctx, card.id);
   }
 
   return {
@@ -140,15 +170,45 @@ export function createContactsModule(deps: {
 
     async updateContact(ctx, id, changes) {
       const card = await load(ctx, id);
-      const patch = cardPatch(card, changes);
-      if (Object.keys(patch).length === 0) return toContactView(card);
-      const result = await gateway.set(ctx, { update: { [id]: patch } });
-      const refused = (result.notUpdated as Record<string, { type: string }> | null | undefined)?.[
-        id
-      ];
-      if (refused?.type === 'notFound') throw new NotFoundError();
-      if (refused !== undefined) throw refusedWrite(refused.type, 'modification refusée');
-      return getContact(ctx, id);
+      return write(ctx, card, cardPatch(card, changes));
+    },
+
+    async readPhoto(ctx, id) {
+      const blobId = photoOf(await load(ctx, id))?.blobId;
+      if (blobId === undefined) throw new NotFoundError();
+      const { body } = await deps.mail.downloadBlob(ctx, 'contacts', blobId);
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for await (const chunk of body) {
+        size += chunk.length;
+        if (size > STORED_PHOTO_MAX_BYTES) throw new NotFoundError();
+        chunks.push(chunk);
+      }
+      const bytes = new Uint8Array(Buffer.concat(chunks));
+      const type = photoType(bytes);
+      // Un format que le navigateur n'affiche pas (HEIC, SVG…) reste dans la fiche, sans être servi.
+      if (type === undefined) throw new NotFoundError();
+      return { type, bytes };
+    },
+
+    async setPhoto(ctx, id, bytes) {
+      if (bytes.length > PHOTO_MAX_BYTES) throw new PhotoTooLargeError();
+      const type = photoType(bytes);
+      if (type !== 'image/jpeg' && type !== 'image/png') throw new UnreadablePhotoError();
+      const card = await load(ctx, id);
+      const { blobId } = await deps.mail.uploadBlob(
+        ctx,
+        'contacts',
+        new Blob([Buffer.from(bytes)]).stream(),
+        type,
+        PHOTO_MAX_BYTES,
+      );
+      return write(ctx, card, photoPatch(card, { blobId, mediaType: type }));
+    },
+
+    async removePhoto(ctx, id) {
+      const card = await load(ctx, id);
+      return write(ctx, card, photoPatch(card, null));
     },
 
     async deleteContact(ctx, id) {

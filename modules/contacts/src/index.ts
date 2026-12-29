@@ -25,6 +25,7 @@ export {
   type ContactInput,
   type ContactView,
 } from './domain/card.ts';
+export { PHOTO_MAX_BYTES, PhotoTooLargeError, UnreadablePhotoError } from './domain/photo.ts';
 export {
   CONTACTS_IMPORTS_PER_HOUR,
   CONTACTS_WRITES_PER_MINUTE,

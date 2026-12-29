@@ -23,7 +23,7 @@ export interface JsAddressBook {
   isDefault?: boolean;
 }
 
-/** Propriétés lues pour lister et chercher (ni photo ni anniversaire). */
+/** Propriétés lues pour lister, chercher et exporter ; `media` ne rend que la référence de la photo. */
 export const LIST_PROPERTIES = [
   'id',
   'kind',
@@ -33,6 +33,11 @@ export const LIST_PROPERTIES = [
   'addresses',
   'organizations',
   'notes',
+  'nicknames',
+  'titles',
+  'links',
+  'anniversaries',
+  'media',
   'addressBookIds',
   'vCard',
 ];
