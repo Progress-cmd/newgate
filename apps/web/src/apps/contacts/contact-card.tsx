@@ -6,6 +6,7 @@ import type { Contact } from '../../lib/api.ts';
 import { isWriting } from '../../lib/is-typing.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
+import { addressLines } from './address.ts';
 import { Avatar } from './avatar.tsx';
 import { formatBirthday } from './birthday.ts';
 import { ContactForm } from './contact-form.tsx';
@@ -17,17 +18,6 @@ const mailtoHref = (email: string) => `mailto:${encodeURIComponent(email).replac
 
 /** Seule une adresse web s'ouvre : `javascript:` ou `file:` restent du texte. */
 const isWebsite = (value: string) => /^https?:\/\//i.test(value) && URL.canParse(value);
-
-function addressLines(address: Contact['addresses'][number]): string[] {
-  return [
-    address.box,
-    address.extra,
-    address.street,
-    [address.postcode, address.locality].filter(Boolean).join(' '),
-    address.region,
-    address.country,
-  ].filter((line): line is string => line !== undefined && line !== '');
-}
 
 /** Fiche d'un contact, à côté de la liste ou à sa place : tout est du texte, aucune ressource distante. */
 export function ContactCard({

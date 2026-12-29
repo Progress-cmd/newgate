@@ -32,6 +32,7 @@ import { SelectionBar } from '../../shell/selection-bar.tsx';
 import { ShellLayout } from '../../shell/shell-layout.tsx';
 import { ContactCard } from './contact-card.tsx';
 import { ContactForm } from './contact-form.tsx';
+import { DuplicatesDialog, MERGED_MAX } from './duplicates.tsx';
 import { GroupActions, GroupsDialog } from './groups.tsx';
 import { isFromList, letterOf } from './place.ts';
 import {
@@ -100,6 +101,8 @@ export function ContactsPage({ user }: { user: AuthUser }) {
   const page = usePageActions('contacts');
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
+  /** Doublons cherchés partout (`all`), ou fiches cochées à fusionner. */
+  const [merging, setMerging] = useState<'all' | readonly Contact[] | null>(null);
   const [grouping, setGrouping] = useState<readonly Contact[] | null>(null);
   const target = book ?? (books.data?.find((b) => b.isDefault) ?? books.data?.[0])?.id;
 
@@ -309,15 +312,25 @@ export function ContactsPage({ user }: { user: AuthUser }) {
               {group ?? t('contacts.title')}
             </Title>
             {group === null && (
-              <Button
-                variant="secondary"
-                aria-label={t('contacts.import.title')}
-                onClick={() => {
-                  setImporting(true);
-                }}
-              >
-                {t('contacts.import.open')}
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setMerging('all');
+                  }}
+                >
+                  {t('contacts.duplicates.open')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  aria-label={t('contacts.import.title')}
+                  onClick={() => {
+                    setImporting(true);
+                  }}
+                >
+                  {t('contacts.import.open')}
+                </Button>
+              </div>
             )}
           </div>
           {group !== null && (
@@ -358,11 +371,15 @@ export function ContactsPage({ user }: { user: AuthUser }) {
               count={selected.size}
               actions={[
                 { id: 'groups', label: t('contacts.groups.edit'), icon: 'people' },
+                ...(chosen.length > 1 && chosen.length <= MERGED_MAX
+                  ? [{ id: 'merge', label: t('contacts.duplicates.merge'), icon: 'copy' as const }]
+                  : []),
                 { id: 'export', label: t('contacts.export'), icon: 'download' },
                 { id: 'delete', label: t('contacts.card.delete'), icon: 'trash' },
               ]}
               onAction={(action) => {
                 if (action === 'groups') setGrouping(chosen);
+                else if (action === 'merge') setMerging(chosen);
                 else if (action === 'export') exportAll(chosen);
                 else remove(chosen);
               }}
@@ -506,6 +523,29 @@ export function ContactsPage({ user }: { user: AuthUser }) {
           }}
           onSaved={() => {
             announce(t('contacts.announce.saved'));
+          }}
+        />
+      )}
+      {merging !== null && (
+        <DuplicatesDialog
+          chosen={merging === 'all' ? null : merging}
+          gone={hidden}
+          // Après les suppressions en attente : la fiche gardée ne doit pas en être une.
+          merge={(ids, version) => page.exclusive(() => api.mergeContacts(ids, version))}
+          onMerged={(kept, removed) => {
+            selection.clear();
+            if (opened !== undefined && removed.includes(opened)) {
+              void navigate({
+                to: '/contacts/$contactId',
+                params: { contactId: kept.id },
+                state: { contactFromList: fromList },
+                replace: true,
+              });
+            }
+            announce(t('contacts.duplicates.done'));
+          }}
+          onClose={() => {
+            setMerging(null);
           }}
         />
       )}

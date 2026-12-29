@@ -1314,6 +1314,38 @@
       "photoAdded": "Photo ajoutée.",
       "photoRemoved": "Photo retirée."
     },
+    "duplicates": {
+      "open": "Doublons",
+      "title": "Doublons",
+      "none": "Aucun doublon trouvé.",
+      "intro": "Ces fiches semblent être la même personne. Rien n'est fusionné sans que vous voyiez le résultat.",
+      "more": "Les {{shown}} premières séries sur {{total}} : les suivantes viendront à mesure.",
+      "reasons": {
+        "email": "même adresse e-mail",
+        "phone": "même numéro de téléphone",
+        "name": "même nom"
+      },
+      "compare": "Comparer",
+      "compareNamed": "Comparer les fiches de {{name}}",
+      "mergeTitle": "Fusionner des fiches",
+      "keep": "Fiche à garder",
+      "include": "Inclure {{name}}",
+      "includeShort": "Inclure",
+      "result": "Résultat",
+      "droppedTitle": "Ne sera pas gardé :",
+      "dropped": {
+        "name": "le nom « {{value}} »",
+        "organization": "l'organisation « {{value}} »",
+        "title": "la fonction « {{value}} »",
+        "birthday": "l'anniversaire du {{value}}",
+        "photo": "la photo de l'autre fiche"
+      },
+      "warning": "Les autres fiches seront supprimées, aussi sur vos appareils synchronisés. C'est définitif.",
+      "merge": "Fusionner",
+      "back": "Retour",
+      "done": "Fiches fusionnées.",
+      "changed": "Une de ces fiches vient de changer ailleurs. Voici le nouveau résultat : vérifiez-le avant de fusionner."
+    },
     "sidebar": "Carnets et groupes",
     "groups": {
       "short": {

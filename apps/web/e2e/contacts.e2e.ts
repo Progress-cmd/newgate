@@ -231,6 +231,60 @@ test('alice files contacts in a group, renames it, writes to it and removes it',
   expect((await deleted).status()).toBe(204);
 });
 
+test('alice sees what a merge gives, then merges two cards of the same person', async ({
+  page,
+}, info) => {
+  const stamp = `${info.project.name} ${String(Date.now())}`;
+  const email = `lea.${String(Date.now())}@example.org`;
+  await login(page, ALICE);
+  await openApp(page, 'Contacts');
+  for (const [given, phone] of [
+    ['Léa', '06 12 34 56 78'],
+    ['Léana', ''],
+  ] as const) {
+    await page.getByRole('button', { name: 'Nouveau contact' }).click();
+    const form = page.getByRole('dialog', { name: 'Nouveau contact' });
+    await form.getByLabel('Prénom').fill(given);
+    await form.getByLabel('Nom', { exact: true }).fill(stamp);
+    await form.getByRole('button', { name: 'Ajouter une adresse e-mail' }).click();
+    await form.getByLabel('Adresse e-mail 1', { exact: true }).fill(email);
+    if (phone !== '') {
+      await form.getByRole('button', { name: 'Ajouter un numéro' }).click();
+      await form.getByLabel('Numéro 1', { exact: true }).fill(phone);
+    }
+    await form.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(form).toBeHidden();
+  }
+
+  await page.getByRole('button', { name: 'Doublons' }).click();
+  const found = page.getByRole('dialog', { name: 'Doublons' });
+  const set = found.getByRole('listitem').filter({ hasText: `Léana ${stamp}` });
+  await expect(set.first()).toContainText('même adresse e-mail');
+  await expectUsableScreen(page);
+  await set.getByRole('button', { name: /^Comparer/ }).click();
+
+  const merge = page.getByRole('dialog', { name: 'Fusionner des fiches' });
+  await merge.getByRole('radio', { name: `Léana ${stamp}` }).check();
+  const result = merge.getByRole('region', { name: 'Résultat' });
+  await expect(result).toContainText(`Léana ${stamp}`);
+  await expect(result).toContainText('06 12 34 56 78');
+  await expect(merge.getByText(`le nom « Léa ${stamp} »`)).toBeVisible();
+  await expectUsableScreen(page);
+  await merge.getByRole('button', { name: 'Fusionner' }).click();
+  await expect(found).toBeVisible();
+  await expect(found.getByText(stamp)).toHaveCount(0);
+  await found.getByRole('button', { name: 'Fermer' }).last().click();
+
+  await page.getByRole('searchbox', { name: 'Rechercher un contact' }).fill(stamp);
+  const list = page.getByRole('list', { name: 'Liste des contacts' });
+  await expect(list.getByRole('link')).toHaveCount(1);
+  await page
+    .getByRole('checkbox', { name: `Sélectionner « Léana ${stamp} »` })
+    .check({ force: true });
+  await page.getByRole('button', { name: 'Supprimer' }).click();
+  await expect(list.getByRole('link')).toHaveCount(0);
+});
+
 test('alice imports the Android export, accents included', async ({ page }) => {
   await login(page, ALICE);
   await page.goto('/contacts');

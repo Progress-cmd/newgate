@@ -481,6 +481,28 @@ export interface ContactGroup {
   name: string;
   count: number;
 }
+const contactDuplicatesSchema = z.object({
+  items: z.array(
+    z.object({
+      reasons: z.array(z.enum(['email', 'phone', 'name'])),
+      contacts: z.array(contactSchema),
+    }),
+  ),
+  total: z.number(),
+});
+export type ContactDuplicates = z.infer<typeof contactDuplicatesSchema>;
+const mergePreviewSchema = z.object({
+  contact: contactSchema,
+  /** Ce que la fiche gardée a déjà, et ne peut avoir qu'une fois. */
+  dropped: z.array(
+    z.object({
+      field: z.enum(['name', 'organization', 'title', 'birthday', 'photo']),
+      value: z.string().optional(),
+    }),
+  ),
+  version: z.string(),
+});
+export type MergePreview = z.infer<typeof mergePreviewSchema>;
 const regroupedSchema = z.object({ changed: z.number() });
 export interface ContactFields {
   name: { given?: string; family?: string; full?: string };
@@ -963,6 +985,11 @@ export interface ApiClient {
   /** Vers un nom déjà pris, les deux groupes sont réunis. */
   renameContactGroup: (name: string, newName: string) => Promise<{ changed: number }>;
   removeContactGroup: (name: string) => Promise<void>;
+  listContactDuplicates: () => Promise<ContactDuplicates>;
+  /** N'écrit rien. La première fiche est celle qui reste ; 20 au plus. */
+  previewContactMerge: (contactIds: string[]) => Promise<MergePreview>;
+  /** 409 `contact-changed` si une fiche n'est plus celle de l'aperçu. */
+  mergeContacts: (contactIds: string[], version: string) => Promise<Contact>;
   /** Photo gardée dans la fiche, en adresse `data:`. */
   readContactPhoto: (contactId: string) => Promise<string>;
   setContactPhoto: (contactId: string, photo: Blob) => Promise<Contact>;
@@ -1452,6 +1479,17 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       call(
         { method: 'DELETE', path: `/contact-groups?${new URLSearchParams({ name }).toString()}` },
         z.undefined(),
+      ),
+    listContactDuplicates: () => get('/contact-duplicates', contactDuplicatesSchema),
+    previewContactMerge: (contactIds) =>
+      call(
+        { method: 'POST', path: '/contact-merges/preview', body: { contactIds } },
+        mergePreviewSchema,
+      ),
+    mergeContacts: (contactIds, version) =>
+      call(
+        { method: 'POST', path: '/contact-merges', body: { contactIds, version } },
+        contactSchema,
       ),
     readContactPhoto: async (contactId) =>
       (

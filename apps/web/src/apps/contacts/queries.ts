@@ -26,6 +26,16 @@ export function useContactGroups() {
   return useQuery({ queryKey: contactKeys.groups, queryFn: () => api.listContactGroups() });
 }
 
+/** Lus à chaque ouverture : le carnet a pu changer sur un autre appareil. */
+export function useContactDuplicates() {
+  const { api } = useServices();
+  return useQuery({
+    queryKey: ['contacts', 'duplicates'],
+    queryFn: () => api.listContactDuplicates(),
+    staleTime: 0,
+  });
+}
+
 export function useContactList(query: string, book: string | null, group: string | null) {
   const { api } = useServices();
   return useInfiniteQuery({
