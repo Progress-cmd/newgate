@@ -20,7 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createClamdScanner, type ClamdResult, type Scanner } from '../src/infra/clamav/clamd.ts';
 import { BLOB_RESCAN, BLOB_STORED, blobKey, type BlobStorage } from '../src/index.ts';
 import { createDriveScanHandlers } from '../src/jobs/scan-blob.ts';
-import { craftTar, mistaken } from './crafted-tar.ts';
+import { craftTar, misread, mistaken } from './crafted-tar.ts';
 import { blindSpots, buried, craftZip } from './crafted-zip.ts';
 import { BUCKET, type DriveFixture, startDriveFixture, uploadFile } from './support.ts';
 
@@ -394,7 +394,9 @@ describe('verdicts avec le vrai clamd', () => {
 
   it('ce que clamd prend pour un tar ou un disque n’est jamais sain (D-132)', async () => {
     const witness = Buffer.concat([Buffer.alloc(300, 'newgate '), MARKER_BYTES()]);
-    for (const [name, bytes] of Object.entries(mistaken(witness, deflateRawSync(witness)))) {
+    const packed = deflateRawSync(witness);
+    const all = { ...mistaken(witness, packed), ...misread(packed) };
+    for (const [name, bytes] of Object.entries(all)) {
       const scanner = spy(liveScanner());
       const d = await deposit(bytes, 'archive');
       await handlerOf({ scanner }).run(d.t, d.blobId, 1);

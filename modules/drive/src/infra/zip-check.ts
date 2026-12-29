@@ -6,7 +6,7 @@ import { crc32, createInflateRaw } from 'node:zlib';
 import { createEntryNames, createMacroFinder } from '../domain/macros.ts';
 import type { ScanReason } from '../domain/scan.ts';
 import { inflateWhatCan } from './partial-inflate.ts';
-import { isTarExtra, readTarHeader, startsLikeAnother, TAR_BLOCK } from './tar-header.ts';
+import { readTarExtra, readTarHeader, TAR_BLOCK, tarKind } from './tar-header.ts';
 
 export interface ReadThroughLimits {
   /** Taille d'un membre à partir de laquelle l'antivirus le saute (`MaxFileSize`). */
@@ -50,6 +50,8 @@ const MAX_BROKEN_ENTRIES = 1000;
 const BLOCK_BYTES = 2 ** 20;
 /** Un nom long ou des attributs, dans un tar : gardés en mémoire. */
 const MAX_EXTRA_BYTES = 2 ** 20;
+/** En-têtes de tous les tar d'un contenu, dossiers et attributs compris. */
+const MAX_TAR_HEADERS = 100_000;
 
 const signed = (signature: number): Buffer => {
   const bytes = Buffer.alloc(4);
@@ -79,11 +81,10 @@ function looksLikeArchive(head: Uint8Array): boolean {
 }
 
 /**
- * Signatures que ClamAV regarde à place fixe, avant celles du début (relevé dans la version 1.4.7 et ses signatures
+ * Signatures que ClamAV regarde à place fixe, avec celle du tar, avant celles du début (relevé dans la version 1.4.7 et ses signatures
  * officielles) : un ZIP, un gzip ou un mail qui en porte une passe pour un tar, un disque ou un document coréen, et il
  * n'en lit rien (D-131, D-132).
  */
-const TAR_SIGN = [257, 'ustar'] as const;
 const OTHER_SIGNS = [
   [512, 'EFI PART'],
   [4, '\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'],
@@ -95,13 +96,13 @@ export const SIGNS_BYTES = 520;
  * Ce que ClamAV croit lire. Un disque ou un document coréen n'est jamais admis : il n'en lit que des morceaux. Un tar
  * l'est s'il se lit en entier, et si rien ne le fait passer pour autre chose.
  */
-function takenFor(start: Uint8Array): 'tar' | 'other' | null {
+function takenFor(start: Uint8Array): 'marked' | 'old' | 'other' | null {
   const bytes = Buffer.from(start.buffer, start.byteOffset, Math.min(start.length, SIGNS_BYTES));
   const has = ([at, sign]: readonly [number, string]): boolean =>
     bytes.toString('latin1', at, at + sign.length) === sign;
   if (OTHER_SIGNS.some(has)) return 'other';
-  if (!has(TAR_SIGN)) return null;
-  return looksLikeArchive(bytes) || startsLikeAnother(bytes) ? 'other' : 'tar';
+  const kind = tarKind(bytes);
+  return kind === 'lure' || (kind !== null && looksLikeArchive(bytes)) ? 'other' : kind;
 }
 
 /**
@@ -354,6 +355,7 @@ class Reader {
   readonly #limits: ReadThroughLimits;
   #total = 0;
   #entries = 0;
+  #headers = 0;
   readonly #onMacros: () => void;
   readonly #zipsElsewhere: boolean;
 
@@ -373,8 +375,8 @@ class Reader {
       const taken = takenFor(start);
       if (taken === 'other') throw new NotReadError();
       const isZip = looksLikeArchive(start) && !this.#zipsElsewhere;
-      if ((isZip || taken === 'tar') && depth > MAX_NESTING) throw new NotReadError();
-      if (taken === 'tar') await this.#tar(bytes, depth);
+      if ((isZip || taken !== null) && depth > MAX_NESTING) throw new NotReadError();
+      if (taken !== null) await this.#tar(bytes, depth, taken === 'marked');
       else if (isZip) await this.#archive(bytes, depth);
       else await this.#other(bytes);
     } finally {
@@ -383,18 +385,31 @@ class Reader {
   }
 
   /** Un tar, de son premier octet à son dernier, comme ClamAV le lit. */
-  async #tar(bytes: Bytes, depth: number): Promise<void> {
+  async #tar(bytes: Bytes, depth: number, marked: boolean): Promise<void> {
     let block = await bytes.upTo(TAR_BLOCK);
+    /** Taille de l'entrée suivante, redite par un attribut (npm) : les autres logiciels la suivent, pas ClamAV. */
+    let told: number | undefined;
     // Des logiciels s'arrêtent sans bloc de fin.
     for (; block.length > 0; block = await bytes.upTo(TAR_BLOCK)) {
-      const header = block.length === TAR_BLOCK ? readTarHeader(block) : null;
+      this.#headers += 1;
+      if (this.#headers > MAX_TAR_HEADERS) throw new NotReadError();
+      const header = block.length === TAR_BLOCK ? readTarHeader(block, marked) : null;
       if (header === null) throw new NotReadError();
-      if (header.kind === 'end') break;
-      if (header.kind === 'empty') continue;
-      const { size } = header;
-      if (header.kind === 'file') await this.#tarFile(bytes, size, depth);
-      else if (size > MAX_EXTRA_BYTES || !isTarExtra(header.kind, await bytes.exactly(size))) {
-        throw new NotReadError();
+      const { kind, size } = header;
+      if (kind === 'end') break;
+      if (kind === 'file' || kind === 'empty') {
+        if (told !== undefined && told !== size) throw new NotReadError();
+        told = undefined;
+      }
+      if (kind === 'empty') continue;
+      if (kind === 'file') await this.#tarFile(bytes, size, depth);
+      else {
+        if (size > MAX_EXTRA_BYTES) throw new NotReadError();
+        const extra = readTarExtra(kind, await bytes.exactly(size));
+        if (extra === null || (told !== undefined && extra.size !== undefined)) {
+          throw new NotReadError();
+        }
+        told ??= extra.size;
       }
       const padding = await bytes.exactly((TAR_BLOCK - (size % TAR_BLOCK)) % TAR_BLOCK);
       if (padding.some((byte) => byte !== 0)) throw new NotReadError();
@@ -1044,7 +1059,7 @@ export async function readAgain(
       return null;
     }
     if (source.marks === null) throw new NotReadError();
-    if (taken === 'tar') await newReader(true).content(await whole(), 0);
+    if (taken !== null) await newReader(true).content(await whole(), 0);
     await new RawContent(source, reader, limits, hooks).read(source.marks);
     return null;
   } catch (error) {

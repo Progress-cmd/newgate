@@ -11,6 +11,8 @@ export interface CraftedTarEntry {
   broken?: readonly (readonly [number, string])[];
   /** Octet qui complète le dernier bloc. */
   padding?: number;
+  /** Somme de contrôle comptée avec le signe des octets, comme d'anciens outils. */
+  signedSum?: boolean;
 }
 
 const octal = (value: number, digits: number): string => value.toString(8).padStart(digits, '0');
@@ -26,13 +28,9 @@ export function tarEntry(entry: CraftedTarEntry = {}): Buffer {
   head.write('ustar\u000000', 257);
   for (const [at, value] of entry.fields ?? []) head.write(value, at, 'latin1');
   head.write(' '.repeat(8), 148);
-  head.write(
-    `${octal(
-      head.reduce((sum, byte) => sum + byte, 0),
-      6,
-    )}\0 `,
-    148,
-  );
+  const signed = (byte: number) => (entry.signedSum === true && byte > 127 ? byte - 256 : byte);
+  const total = head.reduce((sum, byte) => sum + signed(byte), 0);
+  head.write(`${octal(total, 6)}\0 `, 148);
   for (const [at, value] of entry.broken ?? []) head.write(value, at, 'latin1');
   const padding = Buffer.alloc((512 - (content.length % 512)) % 512, entry.padding ?? 0);
   return Buffer.concat([head, content, padding]);
@@ -107,5 +105,52 @@ export function mistaken(witness: Uint8Array, packed: Uint8Array): Record<string
     ),
     'tar dont une entrée sans données en a': craftTar([{ ...hidden, type: '5' }]),
     'tar dont l’en-tête étendu est vide': craftTar([{ type: 'x' }, hidden]),
+  };
+}
+
+/** Sans la marque « ustar », comme les tar d'avant 1988. */
+const OLD = [[257, '\0'.repeat(8)]] as const;
+
+/** Des tar bien formés, que des logiciels ouvrent et que ClamAV lit de travers ou pas du tout (mesuré de même). */
+export function misread(packed: Uint8Array): Record<string, Buffer> {
+  const content = craftGzip('a', packed);
+  const hidden = { name: 't.gz', content };
+  const named = (name: string, fields: CraftedTarEntry['fields'] = []) =>
+    craftTar([{ name, content: Buffer.from('rien'), fields }, hidden]);
+  const block = Buffer.concat([Buffer.from('rien'), Buffer.alloc(508)]);
+  const map = Buffer.alloc(512);
+  map.write(`1\n0\n${String(content.length)}\n`);
+  const sparse = Object.entries({
+    major: '1',
+    minor: '0',
+    name: 't.gz',
+    realsize: String(content.length),
+  }).map(([key, value]) => attribute(`GNU.sparse.${key}`, value).content ?? map);
+  return {
+    'premier nom : TIFF': named('MM-rapport'),
+    'premier nom : TIFF, autre sens': named('II*'),
+    'premier nom : GIF': named('GIF'),
+    'premier nom : PostScript': named('%!PS-Adobe-3'),
+    'premier nom : SQLite': named('SQLite format 3'),
+    'fichier à trous': craftTar([
+      { type: 'x', content: Buffer.concat(sparse) },
+      { name: 't', content: Buffer.concat([map, content]) },
+    ]),
+    'taille redéfinie derrière un blanc': craftTar([
+      attribute(' size', '512'),
+      { content: Buffer.concat([block, craftTar([hidden])]) },
+    ]),
+    'dossier d’ancien genre avec des données': craftTar([
+      { name: 'd/', type: '\0', content: craftTar([{ ...hidden, name: 'MM.gz', fields: OLD }]) },
+    ]),
+    'ancien tar, en-tête étendu vide': craftTar([
+      { type: 'x', fields: OLD },
+      { ...hidden, fields: OLD },
+    ]),
+    'ancien tar, premier nom : TIFF': named('MM-rapport', OLD),
+    'ancien tar, somme signée': craftTar([
+      { name: '\xc3\xa9', content: Buffer.from('rien'), fields: OLD, signedSum: true },
+      { ...hidden, fields: OLD },
+    ]),
   };
 }

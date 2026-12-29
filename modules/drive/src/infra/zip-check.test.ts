@@ -14,6 +14,7 @@ import {
 import {
   attribute,
   craftGzip,
+  misread,
   craftTar,
   type CraftedTarEntry,
   mistaken,
@@ -863,7 +864,10 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
   const file = { content: text };
 
   it('refuses what is not what the antivirus takes it for, wherever it is', async () => {
-    for (const [name, bytes] of Object.entries(mistaken(text, deflateRawSync(text)))) {
+    for (const [name, bytes] of Object.entries({
+      ...mistaken(text, deflateRawSync(text)),
+      ...misread(deflateRawSync(text)),
+    })) {
       for (const chunk of [100, 65_536]) {
         expect([name, await check(bytes, { chunk })]).toEqual([name, 'limits']);
       }
@@ -896,6 +900,13 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
       ]),
       'numéro en binaire': craftTar([{ ...file, fields: [[108, '\x80\0\0\0\x01\x02\x03\x04']] }]),
       'nom de cent caractères': craftTar([{ ...file, name: 'n'.repeat(100) }]),
+      'ancien tar': craftTar([{ ...file, fields: [[257, '\0'.repeat(8)]] }]),
+      'taille redite par un attribut': craftTar([
+        attribute('size', String(text.length)),
+        file,
+        file,
+      ]),
+      'octet de contrôle dans un nom': craftTar([file, { ...file, name: 'Icon\r' }]),
       'nom à deux-points': craftTar([{ ...file, name: '03f0:002a' }]),
       'nom accentué': craftTar([{ ...file, name: '\xc3\xa9t\xc3\xa9.txt' }]),
       liens: craftTar([file, { type: '1', fields: [[157, 'a.txt']] }, { type: '2' }]),
@@ -928,7 +939,19 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
       'seconde somme fausse': craftTar([file, { ...file, broken: [[0, 'b']] }]),
       'seconde marque absente': craftTar([file, { ...file, fields: [[257, 'autre']] }]),
       'sans nom': one({ name: '' }),
-      'octet de contrôle dans le nom': one({ name: 'a\x01b' }),
+      'octet de contrôle dans le premier nom': one({ name: 'a\x01b' }),
+      'fin de PDF dans l’en-tête': one({ fields: [[345, '%PDF-1.4']] }),
+      'taille différente redite par un attribut': craftTar([attribute('size', '512'), file]),
+      'taille redite deux fois': craftTar([
+        attribute('size', String(text.length)),
+        attribute('size', String(text.length)),
+        file,
+      ]),
+      'taille redite pour toutes les entrées': craftTar([
+        attribute('size', String(text.length), 'g'),
+        file,
+      ]),
+      'attribut de fichier à trous': craftTar([attribute('SCHILY.realsize', '9'), file]),
       'nom qui reprend après un octet nul': one({ name: 'a\0b' }),
       'lien qui reprend après un octet nul': one({ fields: [[157, 'a\0b']] }),
       'champ numérique illisible': one({ fields: [[100, 'mode']] }),
@@ -960,7 +983,6 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
       'attributs suivis d’autre chose': craftTar([
         { type: 'g', content: Buffer.from('8 a=bcd\n\0\0') },
       ]),
-      'taille redéfinie': craftTar([attribute('size', '512')]),
       'en-tête étendu énorme': craftTar([attribute('a', 'n'.repeat(2 ** 20))]),
     };
     for (const [name, bytes] of Object.entries(tars)) {
@@ -973,6 +995,10 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
       depth === 0 ? craftTar([file]) : craftTar([{ content: nested(depth - 1) }]);
     expect(await check(nested(8), { maxEntryBytes: 2 ** 24 })).toBeNull();
     expect(await check(nested(9), { maxEntryBytes: 2 ** 24 })).toBe('limits');
+    const folders = (count: number) =>
+      craftTar(Array<CraftedTarEntry>(count).fill({ name: 'd/', type: '5' }));
+    expect(await check(folders(99_999))).toBeNull();
+    expect(await check(folders(100_001))).toBe('limits');
     const many = (count: number) => craftTar(Array<CraftedTarEntry>(count).fill({}));
     expect(await check(many(10_000))).toBeNull();
     expect(await check(many(10_001))).toBe('limits');
@@ -1005,7 +1031,8 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
     ];
     for (const name of starts) {
       expect([name, await check(craftTar([{ ...file, name }]))]).toEqual([name, 'limits']);
-      // Plus loin, un nom n'est qu'un nom.
+      // Plus loin, un nom n'est qu'un nom, sauf si des logiciels cherchent ce début partout.
+      if (['Rar!', '%PDF-1.4', 'MSCF'].includes(name)) continue;
       expect([name, await check(craftTar([file, { ...file, name }]))]).toEqual([name, null]);
     }
   });
