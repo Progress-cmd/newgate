@@ -5,8 +5,10 @@ import { alertInput, alertsOf, alertsPatch, alertsToJs, type AlertsView } from '
 import {
   canonical,
   follow,
+  merged,
   readRule,
   recurrence,
+  recurrenceChange,
   type Recurrence,
   ruleToJs,
   sameRule,
@@ -135,7 +137,7 @@ export const eventChanges = z
     timeZone: fields.timeZone,
     location: fields.location,
     description: fields.description,
-    recurrence: recurrence.nullable(),
+    recurrence: recurrenceChange.nullable(),
     alerts: alertInput,
   })
   .partial()
@@ -409,10 +411,8 @@ export function eventPatch(js: JsEvent, changes: EventChanges): Record<string, u
   );
   const start = changes.start ?? view.start;
   const asked = changes.recurrence;
-  const rule =
-    asked === undefined
-      ? view.recurrence && follow(view.recurrence, view.start, start)
-      : asked && canonical(asked, start);
+  const followed = view.recurrence && follow(view.recurrence, view.start, start);
+  const rule = asked === undefined ? followed : asked && canonical(merged(asked, followed), start);
   const same = sameRule(rule, view.recurrence);
   if (view.fixedDates && asked !== undefined && !(same && view.recurrence)) {
     throw new ReadOnlyRecurrenceError();

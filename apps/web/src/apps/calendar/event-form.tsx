@@ -7,12 +7,13 @@ import {
   type EventChanges,
   type EventTiming,
   type Occurrence,
+  WEEKDAYS,
 } from '../../lib/api.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import type { PageActions } from '../../shell/page-actions.tsx';
 import { AlertFields, convertAlerts } from './alert-fields.tsx';
-import { inEventZone, timesOf } from './dates.ts';
+import { firstDayOfWeek, inEventZone, timesOf } from './dates.ts';
 import { useRefreshCalendar } from './queries.ts';
 import { choiceOf, readRepeat, type RepeatChoice, type RepeatProblem } from './repeat.ts';
 import { RepeatFields } from './repeat-fields.tsx';
@@ -52,7 +53,9 @@ function initialFields(
   mode: EventFormMode,
   calendars: readonly CalendarInfo[],
   timeZone: string,
+  locale: string,
 ): Fields {
+  const firstDay = WEEKDAYS[firstDayOfWeek(locale) - 1] ?? 'mo';
   if (mode.kind === 'create') {
     const date = mode.date.toString();
     const calendar =
@@ -70,7 +73,7 @@ function initialFields(
       location: '',
       description: '',
       calendarId: calendar?.id ?? '',
-      repeat: choiceOf(null, date),
+      repeat: choiceOf(null, date, firstDay),
       alerts: [],
     };
   }
@@ -89,7 +92,7 @@ function initialFields(
     location: event.location ?? '',
     description: event.description ?? '',
     calendarId: event.calendarId,
-    repeat: choiceOf(event.recurrence, event.start.slice(0, 10)),
+    repeat: choiceOf(event.recurrence, event.start.slice(0, 10), firstDay),
     alerts: event.alerts,
   };
   if (event.allDay) {
@@ -162,10 +165,10 @@ export function EventForm({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { api } = useServices();
   const refresh = useRefreshCalendar();
-  const [initial] = useState(() => initialFields(mode, calendars, timeZone));
+  const [initial] = useState(() => initialFields(mode, calendars, timeZone, i18n.language));
   const [fields, setFields] = useState(initial);
   const [uid] = useState(() => crypto.randomUUID());
   const [wrongRepeat, setWrongRepeat] = useState<{ problem: RepeatProblem } | null>(null);
@@ -180,6 +183,11 @@ export function EventForm({
   const titleHelpId = useId();
   const titleErrorId = useId();
   const [error, setError] = useState<unknown>(null);
+  /** Rappels avant et après la dernière bascule de « Journée entière ». */
+  const [toggled, setToggled] = useState<{
+    from: readonly number[];
+    to: readonly number[];
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const ids = { title: useId(), allDay: useId(), location: useId(), description: useId() };
   const calendarId = useId();
@@ -308,7 +316,11 @@ export function EventForm({
                 checked={fields.allDay}
                 onChange={(e) => {
                   const allDay = e.target.checked;
-                  set({ allDay, alerts: convertAlerts(fields.alerts, allDay) });
+                  // Un clic par erreur, repris aussitôt, rend les rappels d'avant.
+                  const back = toggled?.to === fields.alerts ? toggled.from : null;
+                  const alerts = back ?? convertAlerts(fields.alerts, allDay);
+                  setToggled({ from: fields.alerts, to: alerts });
+                  set({ allDay, alerts });
                 }}
               />
               <label htmlFor={ids.allDay}>{t('calendar.form.allDay')}</label>
@@ -353,6 +365,7 @@ export function EventForm({
               problemField={repeatFields}
               className={input}
               onChange={(patch) => {
+                setWrongRepeat(null);
                 set({ repeat: { ...fields.repeat, ...patch } });
               }}
             />
@@ -366,7 +379,8 @@ export function EventForm({
         <AlertFields
           alerts={fields.alerts}
           allDay={fields.allDay}
-          others={mode.kind === 'edit' ? mode.event.otherAlerts : 0}
+          others={mode.kind === 'create' ? 0 : mode.event.otherAlerts}
+          copied={mode.kind === 'copy'}
           className={input}
           onChange={(alerts) => {
             set({ alerts });

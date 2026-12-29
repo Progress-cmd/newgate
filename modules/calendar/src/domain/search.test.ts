@@ -21,6 +21,9 @@ describe('event search', () => {
     for (const q of ['reun', 'RENTREE ete', 'zoom', 'ordre  salle', ' ']) {
       expect(matchesEvent(js, q), q).toBe(true);
     }
+    const phone = event('Réunion d’équipe', '2027-01-05T09:00:00', { description: 'Œuvre' });
+    for (const q of ["d'équipe", 'oeuvre', 'd’equipe'])
+      expect(matchesEvent(phone, q), q).toBe(true);
     for (const q of ['réunions', 'rentrée hiver']) expect(matchesEvent(js, q), q).toBe(false);
   });
 
@@ -54,6 +57,36 @@ describe('event search', () => {
       ['série finie', true],
       ['ancien', true],
     ]);
+  });
+
+  it('never calls a series past while it may go on', () => {
+    const rule = (start: string, recurrenceRule: object, now: string) =>
+      searchResults(
+        [event('x', `${start}T09:00:00`, { recurrenceRule })],
+        'Europe/Paris',
+        new Date(`${now}T12:00:00Z`),
+        1,
+      )[0]?.past;
+    const days = ['mo', 'tu', 'we', 'th', 'fr'].map((day) => ({ day }));
+    const monthly = { frequency: 'monthly', count: 12 };
+    expect(rule('2027-01-04', { frequency: 'daily', byDay: days, count: 100 }, '2027-02-01')).toBe(
+      false,
+    );
+    expect(rule('2027-01-29', { ...monthly, byDay: days, bySetPosition: [-1] }, '2027-06-01')).toBe(
+      false,
+    );
+    expect(rule('2027-01-31', monthly, '2028-03-01')).toBe(false);
+    expect(rule('2024-02-29', { frequency: 'yearly', count: 3 }, '2028-01-01')).toBe(false);
+    expect(rule('2027-01-05', monthly, '2028-03-01')).toBe(true);
+  });
+
+  it('ends a series of chosen dates with the last one', () => {
+    const js = event('x', '2020-01-05T09:00:00', {
+      recurrenceOverrides: { '2020-03-05T09:00:00': {}, '2020-04-05T09:00:00': { excluded: true } },
+    });
+    const past = (now: string) =>
+      searchResults([js], 'Europe/Paris', new Date(`${now}T12:00:00Z`), 1)[0]?.past;
+    expect([past('2020-03-01'), past('2020-03-10')]).toEqual([false, true]);
   });
 
   it('keeps the first results only', () => {

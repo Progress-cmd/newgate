@@ -33,8 +33,9 @@ Tests : `modules/calendar/src/domain/recurrence.test.ts` et `alerts.test.ts` (fo
 | Cas | Ce que fait NewGate |
 |---|---|
 | `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY` par semaine | Lus et écrits |
-| `BYMONTHDAY`, `BYMONTH` ou `BYDAY` qui redisent la date du début ; `WKST` sans effet | Lus comme la répétition simple |
-| `BYDAY=1TU` (« le premier mardi »), jour du début absent de la règle, `BYSETPOS`, date changée ou retirée | Série figée : titre, lieu, description et rappels seulement |
+| `BYMONTHDAY`, `BYMONTH` ou `BYDAY` qui redisent la date du début | Lus comme la répétition simple |
+| `WKST` | Gardé pour une semaine sur deux ou plus, où il change les dates |
+| `BYDAY=1TU` (« le premier mardi »), jour du début absent de la règle, `FREQ=YEARLY;BYMONTHDAY` sans `BYMONTH` (deux sens selon la norme), `BYSETPOS`, date changée ou retirée | Série figée : titre, lieu, description et rappels seulement |
 | `TRIGGER` avant ou après le début, en minutes entières | Lu et écrit |
 | `TRIGGER` à heure fixe, `RELATED=END`, `ACTION:EMAIL` | Annoncé, gardé tel quel |
 | Marque d'Apple « pas de rappel d'office » (alerte de 1976) | Gardée, pas annoncée |

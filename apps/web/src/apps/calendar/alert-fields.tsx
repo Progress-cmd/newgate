@@ -24,12 +24,15 @@ export function AlertFields({
   alerts,
   allDay,
   others,
+  copied,
   className,
   onChange,
 }: {
   alerts: readonly number[];
   allDay: boolean;
   others: number;
+  /** Une copie ne reprend pas ceux d'un autre logiciel. */
+  copied: boolean;
   /** Aspect des champs du formulaire. */
   className: string;
   onChange: (alerts: number[]) => void;
@@ -41,6 +44,7 @@ export function AlertFields({
   const addButton = useRef<HTMLButtonElement>(null);
   const presets = allDay ? WHOLE_DAY : TIMED;
   const usual = allDay ? [900, -540, 2340, 9540] : [10, 60, 1440, ...TIMED];
+  const next = usual.find((m) => !alerts.includes(m));
   // Une ligne ajoutée prend le focus ; retirée, elle le rend à sa voisine (WCAG 2.4.3).
   const focus = useRef<number | null>(null);
   useEffect(() => {
@@ -90,16 +94,18 @@ export function AlertFields({
         );
       })}
       {others > 0 && (
-        <p className="text-sm text-muted">{t('calendar.alert.others', { count: others })}</p>
+        <p className="text-sm text-muted">
+          {t(copied ? 'calendar.alert.notCopied' : 'calendar.alert.others', { count: others })}
+        </p>
       )}
-      {alerts.length < MAX && (
+      {alerts.length < MAX && next !== undefined && (
         <Button
           ref={addButton}
           variant="secondary"
           className="self-start"
           onClick={() => {
             focus.current = alerts.length;
-            onChange([...alerts, usual.find((m) => !alerts.includes(m)) ?? 0]);
+            onChange([...alerts, next]);
           }}
         >
           <Icon name="plus" />

@@ -1055,8 +1055,8 @@
         "yearly": "Tous les {{n}} ans"
       },
       "until": "jusqu’au {{date}}",
-      "times_one": "{{count}}\u00a0fois",
-      "times_other": "{{count}}\u00a0fois"
+      "times_one": "{{count}} fois",
+      "times_other": "{{count}} fois"
     },
     "alert": {
       "start": "Au début",
@@ -1076,7 +1076,9 @@
       "daysAfter_one": "Le lendemain à {{time}}",
       "daysAfter_other": "{{count}} jours après à {{time}}",
       "others_one": "{{count}} autre rappel, réglé dans un autre logiciel.",
-      "others_other": "{{count}} autres rappels, réglés dans un autre logiciel."
+      "others_other": "{{count}} autres rappels, réglés dans un autre logiciel.",
+      "notCopied_one": "{{count}} rappel réglé dans un autre logiciel n’est pas repris.",
+      "notCopied_other": "{{count}} rappels réglés dans un autre logiciel ne sont pas repris."
     },
     "search": {
       "label": "Chercher un événement",

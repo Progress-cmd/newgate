@@ -10,6 +10,7 @@ export interface RepeatChoice {
   interval: string;
   /** Jours choisis en plus de celui du début. */
   others: readonly Weekday[];
+  firstDay: Weekday;
   ends: (typeof ENDS)[number];
   until: string;
   count: string;
@@ -22,12 +23,18 @@ export function weekdayOf(date: string): Weekday | undefined {
   return day === undefined ? undefined : WEEKDAYS[day - 1];
 }
 
-export function choiceOf(recurrence: CalendarEvent['recurrence'], start: string): RepeatChoice {
+/** `firstDay` : celui de la langue, tant que la règle n'en dépend pas encore. */
+export function choiceOf(
+  recurrence: CalendarEvent['recurrence'],
+  start: string,
+  firstDay: Weekday,
+): RepeatChoice {
   const { count = null, until = null } = recurrence ?? {};
   return {
     frequency: recurrence?.frequency ?? 'never',
     interval: String(recurrence?.interval ?? 1),
     others: (recurrence?.weekdays ?? []).filter((day) => day !== weekdayOf(start)),
+    firstDay: recurrence !== null && recurrence.interval > 1 ? recurrence.firstDay : firstDay,
     ends: count !== null ? 'count' : until !== null ? 'until' : 'never',
     until: until ?? '',
     count: String(count ?? 10),
@@ -59,5 +66,6 @@ export function readRepeat(
     frequency === 'weekly'
       ? WEEKDAYS.filter((day) => day === first || choice.others.includes(day))
       : [];
-  return { recurrence: { frequency, interval, weekdays, count, until } };
+  const firstDay = frequency === 'weekly' ? choice.firstDay : 'mo';
+  return { recurrence: { frequency, interval, weekdays, firstDay, count, until } };
 }

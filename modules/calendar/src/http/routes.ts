@@ -52,7 +52,7 @@ export const CALENDAR_IMPORTS_PER_HOUR = 10;
 /** Exports par utilisateur et par heure : chacun lit un agenda entier. */
 export const CALENDAR_EXPORTS_PER_HOUR = 30;
 /** Recherches par utilisateur et par minute : chacune lit tous les événements (D-133). */
-export const CALENDAR_SEARCHES_PER_MINUTE = 120;
+export const CALENDAR_SEARCHES_PER_MINUTE = 60;
 /** Invitations lues ou appliquées par utilisateur et par minute (D-110) : chacune passe par l'analyseur. */
 export const CALENDAR_INVITATIONS_PER_MINUTE = 120;
 
@@ -142,6 +142,7 @@ const recurrenceView = z
     frequency: z.enum(FREQUENCIES),
     interval: z.number().int(),
     weekdays: z.array(z.enum(WEEKDAYS)),
+    firstDay: z.enum(WEEKDAYS),
     count: z.number().int().nullable(),
     until: z.string().nullable(),
   })

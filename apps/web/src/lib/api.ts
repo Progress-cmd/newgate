@@ -319,6 +319,8 @@ const recurrenceSchema = z.object({
   interval: z.number().int(),
   /** Répétition par semaine : ses jours, celui du début compris. */
   weekdays: z.array(z.enum(WEEKDAYS)),
+  /** Premier jour de la semaine : il compte pour une semaine sur deux ou plus. */
+  firstDay: z.enum(WEEKDAYS),
   /** Nombre de fois ; jamais avec `until`. */
   count: z.number().int().nullable(),
   /** Dernier jour, inclus. */

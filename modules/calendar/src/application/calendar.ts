@@ -1,4 +1,5 @@
 // Cas d'usage de l'agenda (D-58, D-65) : Stalwart est la source de vérité, aucun cache ni table.
+import { setImmediate } from 'node:timers/promises';
 import {
   type MailApi,
   type MailContext,
@@ -12,13 +13,14 @@ import {
   type EventInput,
   type EventView,
   eventPatch,
+  type JsEvent,
   type Occurrence,
   toEventView,
   toJsEvent,
   toOccurrence,
 } from '../domain/event.ts';
 import { mergeCalendars } from '../domain/export.ts';
-import { type FoundEvent, matchesEvent, searchResults } from '../domain/search.ts';
+import { type FoundEvent, matchesEvent, searchedText, searchResults } from '../domain/search.ts';
 import { LOCAL_DATE, LOCAL_DATE_TIME, localToUtc, validTimeZone } from '../domain/time.ts';
 import { createCalendarGateway } from '../infra/stalwart/calendar-jmap.ts';
 import { type CalendarImporter, createCalendarImporter } from './import.ts';
@@ -34,6 +36,11 @@ export const MAX_OCCURRENCES = 500;
 /** Événements lus au plus par une recherche, les plus récents ; et trouvés au plus (D-133). */
 const MAX_SEARCHED = 5000;
 export const MAX_FOUND = 100;
+/** Texte comparé et lectures faites au plus par une recherche. */
+const MAX_COMPARED = 10_000_000;
+const MAX_READS = 40;
+/** Événements comparés sans rendre la main : `core` répond aux autres entre-temps. */
+const COMPARED_AT_ONCE = 25;
 
 /** Agendas par compte au plus : la liste est lue entière à chaque page (D-103). */
 export const MAX_CALENDARS = 50;
@@ -181,6 +188,30 @@ export function createCalendarModule(deps: {
     return { items, truncated: found.length >= MAX_OCCURRENCES };
   }
 
+  const searches = new Map<string, Promise<void>>();
+
+  /** `whole` : tout a été comparé. */
+  async function findEvents(
+    ctx: MailContext,
+    query: string,
+  ): Promise<{ found: JsEvent[]; whole: boolean }> {
+    const found: JsEvent[] = [];
+    let [seen, compared, reads] = [0, 0, 0];
+    for await (const batch of gateway.search(ctx, MAX_SEARCHED)) {
+      reads += 1;
+      for (const [i, js] of batch.entries()) {
+        if (i % COMPARED_AT_ONCE === 0) await setImmediate();
+        compared += searchedText(js).length;
+        if (compared > MAX_COMPARED) return { found, whole: false };
+        // La description ne sert plus : ne pas la garder pour chaque résultat.
+        if (matchesEvent(js, query)) found.push({ ...js, description: null });
+      }
+      seen += batch.length;
+      if (reads >= MAX_READS) return { found, whole: false };
+    }
+    return { found, whole: seen < MAX_SEARCHED };
+  }
+
   async function deleteEvent(ctx: MailContext, id: string): Promise<void> {
     const js = await load(ctx, id);
     assertWhole(js);
@@ -228,12 +259,23 @@ export function createCalendarModule(deps: {
 
     async searchEvents(ctx, { query, timeZone }) {
       const zone = validTimeZone(timeZone);
-      const events = await gateway.all(ctx, MAX_SEARCHED);
-      const found = events.filter((js) => matchesEvent(js, query));
-      return {
-        items: searchResults(found, zone, new Date(), MAX_FOUND),
-        truncated: events.length >= MAX_SEARCHED || found.length > MAX_FOUND,
-      };
+      // L'une après l'autre pour une même personne : ses frappes ne se cumulent pas.
+      const before = searches.get(ctx.userId) ?? Promise.resolve();
+      const mine = before.then(() => findEvents(ctx, query));
+      const settled = mine.then(
+        () => undefined,
+        () => undefined,
+      );
+      searches.set(ctx.userId, settled);
+      try {
+        const { found, whole } = await mine;
+        return {
+          items: searchResults(found, zone, new Date(), MAX_FOUND),
+          truncated: !whole || found.length > MAX_FOUND,
+        };
+      } finally {
+        if (searches.get(ctx.userId) === settled) searches.delete(ctx.userId);
+      }
     },
 
     getEvent,

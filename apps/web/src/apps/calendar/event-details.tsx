@@ -43,7 +43,8 @@ export function EventDetails({
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const deleted = useRef(false);
+  /** L'élément d'origine n'est plus à l'écran : supprimé, ou recherche quittée. */
+  const gone = useRef(false);
   // Le bouton qui avait le focus disparaît à chaque bascule : le focus suit (WCAG 2.4.3).
   const confirmButton = useRef<HTMLButtonElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
@@ -61,7 +62,7 @@ export function EventDetails({
     setBusy(true);
     try {
       await exclusive(() => api.deleteEvent(occurrence.eventId));
-      deleted.current = true;
+      gone.current = true;
       await refresh();
       onDeleted();
       onClose();
@@ -77,7 +78,7 @@ export function EventDetails({
       open
       title={occurrence.title}
       onClose={onClose}
-      returnFocusTo={() => (deleted.current ? returnFocusTo() : null)}
+      returnFocusTo={() => (gone.current ? returnFocusTo() : null)}
     >
       <div className="flex flex-col gap-4">
         <dl className="flex flex-col gap-2">
@@ -127,7 +128,14 @@ export function EventDetails({
           )}
         </dl>
         {onShow !== undefined && (
-          <Button variant="secondary" className="self-start" onClick={onShow}>
+          <Button
+            variant="secondary"
+            className="self-start"
+            onClick={() => {
+              gone.current = true;
+              onShow();
+            }}
+          >
             {t('calendar.details.show')}
           </Button>
         )}

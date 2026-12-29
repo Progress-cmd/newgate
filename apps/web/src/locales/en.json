@@ -1076,7 +1076,9 @@
       "daysAfter_one": "The day after at {{time}}",
       "daysAfter_other": "{{count}} days after at {{time}}",
       "others_one": "{{count}} other reminder, set in another app.",
-      "others_other": "{{count}} other reminders, set in another app."
+      "others_other": "{{count}} other reminders, set in another app.",
+      "notCopied_one": "{{count}} reminder set in another app is not copied.",
+      "notCopied_other": "{{count}} reminders set in another app are not copied."
     },
     "search": {
       "label": "Search events",

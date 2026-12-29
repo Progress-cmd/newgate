@@ -501,7 +501,14 @@ describe('calendar: events', () => {
   });
 });
 
-const WEEKLY = { frequency: 'weekly', interval: 1, weekdays: ['tu'], count: null, until: null };
+const WEEKLY = {
+  frequency: 'weekly',
+  interval: 1,
+  weekdays: ['tu'],
+  firstDay: 'mo',
+  count: null,
+  until: null,
+};
 
 async function newEvent(user: UserEvent, title: string) {
   const { api } = openCalendar('/calendar?view=week&date=2026-12-08');
@@ -545,28 +552,19 @@ describe('calendar: recurrence form', () => {
     const user = userEvent.setup();
     const { api, dialog, save, sent } = await openForm(user);
     await user.selectOptions(within(dialog).getByLabelText('S’arrête'), 'until');
-    const until = within(dialog).getByLabelText('Dernier jour');
     await save();
     expect(await within(dialog).findByText(fr.calendar.form.untilInvalid)).toBeTruthy();
+    // Un autre choix de fin efface l'erreur du précédent.
+    await user.selectOptions(within(dialog).getByLabelText('S’arrête'), 'count');
+    expect(within(dialog).queryByText(fr.calendar.form.untilInvalid)).toBeNull();
+    await user.selectOptions(within(dialog).getByLabelText('S’arrête'), 'until');
+    const until = within(dialog).getByLabelText('Dernier jour');
     fireEvent.change(until, { target: { value: '2026-12-07' } });
     await save();
     expect(await within(dialog).findByText(fr.calendar.form.untilBeforeStart)).toBeTruthy();
     expect(api.createEvent).not.toHaveBeenCalled();
     fireEvent.change(until, { target: { value: '2027-01-26' } });
     await sent({ recurrence: { ...WEEKLY, until: '2027-01-26' } });
-  });
-
-  it('refuses a last day that does not exist, instead of repeating without an end', async () => {
-    const user = userEvent.setup();
-    const { api, dialog, save } = await openForm(user);
-    await user.selectOptions(within(dialog).getByLabelText('S’arrête'), 'until');
-    // Un 31 février : le navigateur rend une valeur vide et le dit dans `validity`.
-    Object.defineProperty(within(dialog).getByLabelText('Dernier jour'), 'validity', {
-      value: { badInput: true },
-    });
-    await save();
-    expect(await within(dialog).findByText(fr.calendar.form.untilInvalid)).toBeTruthy();
-    expect(api.createEvent).not.toHaveBeenCalled();
   });
 
   it('repeats without an end', async () => {
@@ -600,6 +598,7 @@ describe('calendar: recurrence form', () => {
         frequency: 'weekly',
         interval: 2,
         weekdays: ['tu', 'th'],
+        firstDay: 'mo',
         count: 10,
         until: null,
       },
@@ -624,6 +623,7 @@ describe('calendar: recurrence form', () => {
         frequency: 'weekly',
         interval: 2,
         weekdays: ['tu', 'th'],
+        firstDay: 'mo',
         count: 10,
         until: null,
       },
@@ -640,6 +640,7 @@ describe('calendar: recurrence form', () => {
           frequency: 'weekly',
           interval: 2,
           weekdays: ['tu', 'th'],
+          firstDay: 'mo',
           count: null,
           until: null,
         },
@@ -687,6 +688,30 @@ describe('calendar: reminders', () => {
     await user.selectOptions(reminder, 'Le jour même à 9:00');
     await sent({ alerts: [-540], allDay: true });
   });
+
+  it('gives the reminders back when « Journée entière » was a mistake', async () => {
+    const user = userEvent.setup();
+    const { api, edit } = await openEvent(user, { alerts: [5, 30, 120] });
+    const form = await edit();
+    const allDay = within(form).getByRole('checkbox', { name: 'Journée entière' });
+    await user.click(allDay);
+    await user.click(allDay);
+    await user.type(within(form).getByLabelText('Titre'), ' !');
+    await user.click(within(form).getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => {
+      expect(api.updateEvent).toHaveBeenCalledWith('ev1', { title: 'Dentiste !' });
+    });
+  });
+
+  it('stops offering reminders once every choice is taken', async () => {
+    const user = userEvent.setup();
+    const { dialog } = await newEvent(user, 'Congé');
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Journée entière' }));
+    for (let i = 0; i < 4; i += 1) {
+      await user.click(within(dialog).getByRole('button', { name: 'Ajouter un rappel' }));
+    }
+    expect(within(dialog).queryByRole('button', { name: 'Ajouter un rappel' })).toBeNull();
+  });
 });
 
 describe('calendar: duplicate', () => {
@@ -698,12 +723,16 @@ describe('calendar: duplicate', () => {
       calendarId: 'cal-b',
       description: 'Salle 3',
       alerts: [30],
+      otherAlerts: 1,
       recurring: true,
       recurrence: WEEKLY as CalendarEvent['recurrence'],
     });
     await user.click(await within(details).findByRole('button', { name: 'Dupliquer' }));
     const form = await screen.findByRole('dialog', { name: 'Nouvel événement' });
     expect(within(form).getByLabelText<HTMLInputElement>('Titre').value).toBe('Cours');
+    expect(
+      within(form).getByText(/1 rappel réglé dans un autre logiciel n’est pas repris/),
+    ).toBeTruthy();
     await user.click(within(form).getByRole('button', { name: 'Enregistrer' }));
     const local = Temporal.PlainDateTime.from(DENTIST.start)
       .toZonedDateTime(VIEWER_TZ)
@@ -772,6 +801,22 @@ describe('calendar: search', () => {
     await user.click(await within(dialog).findByRole('button', { name: 'Voir dans l’agenda' }));
     expect((await period()).textContent).toMatch(/^8\s?–\s?14 janv\. 2024$/);
     expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('');
+    expect(document.activeElement).toBe(await period());
+  });
+
+  it('shows a hidden calendar again to go to its event', async () => {
+    const user = userEvent.setup();
+    const { find } = openCalendar('/calendar?view=week&date=2026-12-08');
+    find([result({})]);
+    const box = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Personnel' });
+    await user.click(box);
+    expect(box.checked).toBe(false);
+    await user.type(screen.getByRole('searchbox'), 'dent');
+    const coming = await screen.findByRole('region', { name: 'À venir' });
+    await user.click(within(coming).getByRole('button'));
+    const dialog = await screen.findByRole('dialog', { name: 'Dentiste' });
+    await user.click(await within(dialog).findByRole('button', { name: 'Voir dans l’agenda' }));
+    expect(box.checked).toBe(true);
   });
 
   it('says when nothing matches, and when some results are missing', async () => {

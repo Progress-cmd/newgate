@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canonical, follow, readRule, recurrence, ruleToJs } from './recurrence.ts';
+import { canonical, follow, readRule, recurrence, ruleToJs, sameRule } from './recurrence.ts';
 import { EndBeforeStartError } from './time.ts';
 
 // Le 5 janvier 2027 est un mardi.
@@ -8,6 +8,7 @@ const rule = (over: Record<string, unknown> = {}) => ({
   frequency: 'weekly' as const,
   interval: 1,
   weekdays: ['tu' as const],
+  firstDay: 'mo' as const,
   count: null,
   until: null,
   ...over,
@@ -21,6 +22,7 @@ describe('recurrence input', () => {
       frequency: 'daily',
       interval: 1,
       weekdays: [],
+      firstDay: 'mo',
       count: null,
       until: null,
     });
@@ -79,7 +81,7 @@ describe('recurrence rule', () => {
   it('reads the rules phones write for the same thing', () => {
     expect(
       read({ frequency: 'weekly', interval: 2, firstDayOfWeek: 'su', byDay: [{ day: 'tu' }] }),
-    ).toEqual(rule({ interval: 2 }));
+    ).toEqual(rule({ interval: 2, firstDay: 'su' }));
     expect(read({ frequency: 'monthly', byMonthDay: [5] })).toEqual(
       rule({ frequency: 'monthly', weekdays: [] }),
     );
@@ -95,6 +97,8 @@ describe('recurrence rule', () => {
       { frequency: 'monthly', byMonthDay: [5, 20] },
       { frequency: 'yearly', byMonthDay: [5], byMonth: ['2'] },
       { frequency: 'monthly', byMonth: ['1'] },
+      // Le 5 de chaque mois pour RFC 5545, le 5 janvier pour RFC 8984.
+      { frequency: 'yearly', byMonthDay: [5] },
       { frequency: 'daily', byDay: [{ day: 'tu' }] },
       // Le jour du début n'est pas dans la règle : chaque logiciel l'entend à sa façon.
       { frequency: 'weekly', byDay: [{ day: 'mo' }, { day: 'th' }] },
@@ -104,19 +108,32 @@ describe('recurrence rule', () => {
       { frequency: 'hourly' },
       { frequency: 'daily', interval: 100 },
       { frequency: 'daily', count: 1000 },
-      // Dimanche et mardi : une semaine sur deux ne désigne pas les mêmes dates selon son premier jour.
-      {
-        frequency: 'weekly',
-        interval: 2,
-        firstDayOfWeek: 'su',
-        byDay: [{ day: 'tu' }, { day: 'su' }],
-      },
     ]) {
       expect(read(js), JSON.stringify(js)).toBeNull();
     }
-    expect(
-      read({ frequency: 'weekly', firstDayOfWeek: 'su', byDay: [{ day: 'tu' }, { day: 'su' }] }),
-    ).toEqual(rule({ weekdays: ['tu', 'su'] }));
+  });
+});
+
+describe('first day of the week', () => {
+  // Dimanche et mardi, une semaine sur deux : les dates changent selon le jour où commence la semaine.
+  it('is kept when it decides the dates', () => {
+    const js = {
+      '@type': 'RecurrenceRule',
+      frequency: 'weekly',
+      interval: 2,
+      firstDayOfWeek: 'su',
+      byDay: [{ day: 'tu' }, { day: 'su' }],
+    };
+    const own = rule({ interval: 2, weekdays: ['tu', 'su'], firstDay: 'su' });
+    expect(read(js)).toEqual(own);
+    expect(ruleToJs(own, START, false)).toEqual(js);
+    expect(sameRule(own, { ...own, firstDay: 'mo' })).toBe(false);
+  });
+
+  it('is not written, nor compared, every week', () => {
+    const own = rule({ firstDay: 'su' });
+    expect(ruleToJs(own, START, false)).not.toHaveProperty('firstDayOfWeek');
+    expect(sameRule(own, rule())).toBe(true);
   });
 });
 

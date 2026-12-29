@@ -52,8 +52,11 @@ export interface CalendarGateway {
     window: { after: string; before: string; timeZone: string },
     limit: number,
   ): Promise<JsEvent[]>;
-  /** Tous les événements, chaque série une fois, le début le plus tardif d'abord. */
-  all(ctx: MailContext, limit: number): Promise<JsEvent[]>;
+  /**
+   * Tous les événements par lots, chaque série une fois, le début le plus tardif d'abord. Un lot trop gros pour une
+   * réponse est relu en deux ; un lot vide compte cette lecture perdue.
+   */
+  search(ctx: MailContext, limit: number): AsyncIterable<JsEvent[]>;
   findByUid(ctx: MailContext, uid: string): Promise<string | undefined>;
   set(ctx: MailContext, args: Args, opts?: JmapCallOptions): Promise<Args>;
   /** Objets JSCalendar d'un blob iCalendar ; `null` s'il n'est pas lisible (notParsable). */
@@ -80,20 +83,6 @@ export function createCalendarGateway(mail: Pick<MailApi, 'jmap'>): CalendarGate
     return responseOf(responses, 0, 'CalendarEvent/get').list as JsEvent[];
   }
 
-  /** De longues descriptions peuvent dépasser la taille d'une réponse : le lot est alors lu en deux. */
-  async function searchable(ctx: MailContext, ids: string[]): Promise<JsEvent[]> {
-    try {
-      return await events(ctx, ids, SEARCH_PROPERTIES);
-    } catch (error) {
-      if (!(error instanceof StalwartResponseTooLargeError) || ids.length === 1) throw error;
-      const half = Math.ceil(ids.length / 2);
-      return [
-        ...(await searchable(ctx, ids.slice(0, half))),
-        ...(await searchable(ctx, ids.slice(half))),
-      ];
-    }
-  }
-
   return {
     async calendars(ctx) {
       const responses = await call(ctx, [
@@ -104,16 +93,24 @@ export function createCalendarGateway(mail: Pick<MailApi, 'jmap'>): CalendarGate
 
     events,
 
-    async all(ctx, limit) {
+    async *search(ctx, limit) {
       const responses = await call(ctx, [
         ['CalendarEvent/query', { sort: [{ property: 'start', isAscending: false }], limit }, 'q'],
       ]);
       const ids = responseOf(responses, 0, 'CalendarEvent/query').ids as string[];
-      const list: JsEvent[] = [];
-      for (let i = 0; i < ids.length; i += GET_CHUNK) {
-        list.push(...(await searchable(ctx, ids.slice(i, i + GET_CHUNK))));
+      const left: string[][] = [];
+      for (let i = 0; i < ids.length; i += GET_CHUNK) left.push(ids.slice(i, i + GET_CHUNK));
+      for (let chunk = left.shift(); chunk !== undefined; chunk = left.shift()) {
+        try {
+          yield await events(ctx, chunk, SEARCH_PROPERTIES);
+        } catch (error) {
+          if (!(error instanceof StalwartResponseTooLargeError)) throw error;
+          const half = Math.ceil(chunk.length / 2);
+          // Un seul événement trop gros à lui seul est passé.
+          if (chunk.length > 1) left.unshift(chunk.slice(0, half), chunk.slice(half));
+          yield [];
+        }
       }
-      return list;
     },
 
     async occurrences(ctx, window, limit) {

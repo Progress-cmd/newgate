@@ -296,6 +296,7 @@ describe('calendar recurrences', () => {
           frequency: 'weekly',
           interval: 1,
           weekdays: [],
+          firstDay: 'mo',
           count: null,
           until: '2027-04-04',
         },
@@ -341,6 +342,7 @@ describe('calendar recurrences', () => {
           frequency: 'daily',
           interval: 1,
           weekdays: [],
+          firstDay: 'mo',
           count: null,
           until: '2027-06-03',
         },
@@ -390,6 +392,7 @@ describe('calendar reminders and richer series (D-133)', () => {
         frequency: 'weekly',
         interval: 2,
         weekdays: ['su', 'we'],
+        firstDay: 'mo',
         count: 5,
         until: null,
       },
@@ -461,7 +464,14 @@ describe('calendar search (D-133)', () => {
     const [ctx, other] = [user(), user()];
     await f.calendar.createEvent(ctx, {
       ...event({ title: 'Réunion d’équipe', location: 'Salle Été' }),
-      recurrence: { frequency: 'daily', interval: 1, weekdays: [], count: null, until: null },
+      recurrence: {
+        frequency: 'daily',
+        interval: 1,
+        weekdays: [],
+        firstDay: 'mo',
+        count: null,
+        until: null,
+      },
     });
     await f.calendar.createEvent(ctx, event({ title: 'Dentiste', description: 'Réunir la carte' }));
     await f.calendar.createEvent(other, event({ title: 'Réunion secrète' }));

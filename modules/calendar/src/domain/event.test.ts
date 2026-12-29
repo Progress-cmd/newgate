@@ -15,6 +15,7 @@ const every = (frequency: Recurrence['frequency'], over: Partial<Recurrence> = {
   frequency,
   interval: 1,
   weekdays: [],
+  firstDay: 'mo',
   count: null,
   until: null,
   ...over,
@@ -341,6 +342,21 @@ describe('event patch', () => {
     expect(() => eventPatch(twice, { recurrence: { ...now, weekdays: ['we'] } })).toThrow(
       RangeError,
     );
+  });
+
+  it('keeps what an older page does not send', () => {
+    expect(
+      eventPatch(twice, { recurrence: { frequency: 'weekly', until: '2027-06-30' } }),
+    ).toMatchObject({
+      recurrenceRule: {
+        interval: 2,
+        byDay: [{ day: 'we' }, { day: 'su' }],
+        until: '2027-06-30T23:59:59',
+      },
+    });
+    expect(eventPatch(twice, { recurrence: { frequency: 'daily', until: null } })).toEqual({
+      recurrenceRule: { '@type': 'RecurrenceRule', frequency: 'daily' },
+    });
   });
 
   it('takes the day of the start along when the series moves', () => {

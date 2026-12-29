@@ -4,13 +4,27 @@ import { isRecurring, type JsEvent, type Occurrence, toEventView, toOccurrence }
 import type { Recurrence } from './recurrence.ts';
 import { addDays, utcToLocal } from './time.ts';
 
-/** Texte comparable : minuscules, sans accents. */
-const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+/** Texte comparable : minuscules, sans accents, apostrophes et ligatures comme on les tape. */
+const fold = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replaceAll('’', "'")
+    .replaceAll('œ', 'oe')
+    .replaceAll('æ', 'ae');
+
+/** Texte où l'on cherche : titre, lieux, description. */
+export const searchedText = (js: JsEvent): string =>
+  [
+    js.title ?? '',
+    ...Object.values(js.locations ?? {}).map((l) => l.name ?? ''),
+    js.description ?? '',
+  ].join('\n');
 
 /** Chaque mot apparaît dans le titre, un lieu ou la description. */
 export function matchesEvent(js: JsEvent, query: string): boolean {
-  const places = Object.values(js.locations ?? {}).map((l) => l.name ?? '');
-  const text = fold([js.title ?? '', ...places, js.description ?? ''].join('\n'));
+  const text = fold(searchedText(js));
   return fold(query)
     .split(/\s+/)
     .every((word) => text.includes(word));
@@ -23,19 +37,50 @@ export interface FoundEvent extends Occurrence {
   past: boolean;
 }
 
-/** Durée d'un tour au plus, en jours. */
-const TURN: Record<string, number> = { daily: 1, weekly: 7, monthly: 31, yearly: 366 };
+/** Jours entre deux dates d'une règle, au plus ; `null` : règle trop riche pour le dire. */
+function longestTurn(rule: Record<string, unknown>, start: string): number | null {
+  const day = Number(start.slice(8, 10));
+  const byDay = Array.isArray(rule.byDay) ? rule.byDay.length : 0;
+  const { bySetPosition, byMonth, byMonthDay } = rule;
+  switch (rule.frequency) {
+    case 'daily':
+      return byDay > 0 || byMonth != null || byMonthDay != null ? null : 1;
+    case 'weekly':
+      return bySetPosition != null || byMonth != null ? null : 7 / Math.max(1, byDay);
+    case 'monthly':
+      // Un mois qui n'a pas ce jour est sauté, jamais deux de suite.
+      if (byDay > 0 || byMonth != null || byMonthDay != null) return null;
+      if (day <= 28) return 31;
+      return (rule.interval ?? 1) === 1 ? 62 : null;
+    case 'yearly':
+      if (byDay > 0 || byMonthDay != null) return null;
+      // Huit ans séparent parfois deux 29 février (1896 et 1904, 2096 et 2104).
+      return start.slice(5, 10) === '02-29' ? 8 * 366 : 366;
+    default:
+      return null;
+  }
+}
 
-/** Dernier jour possible d'une série, sans la déplier ; `null` : sans fin, ou règle inconnue. */
+const latest = (dates: readonly string[]) => dates.reduce((a, b) => (a > b ? a : b), '');
+
+/** Dernier jour possible d'une série, sans la déplier ; `null` : sans fin, ou inconnu. */
 function lastDay(js: JsEvent): string | null {
+  const start = (js.start ?? '1970-01-01').slice(0, 10);
+  // Dates ajoutées une à une (RDATE).
+  const added = Object.entries(js.recurrenceOverrides ?? {})
+    .filter(([, change]) => (change as { excluded?: unknown } | null)?.excluded !== true)
+    .map(([date]) => date.slice(0, 10));
+  if (js.recurrenceRules != null) return null;
   const rule = js.recurrenceRule as Record<string, unknown> | null | undefined;
-  if (typeof rule?.until === 'string') return rule.until.slice(0, 10);
-  const turn = TURN[String(rule?.frequency)];
-  if (typeof rule?.count !== 'number' || turn === undefined) return null;
+  if (rule == null) return latest([start, ...added]);
+  if (typeof rule.until === 'string') return latest([rule.until.slice(0, 10), ...added]);
+  if (typeof rule.count !== 'number') return null;
+  const turn = longestTurn(rule, start);
+  if (turn === null) return null;
   const every = typeof rule.interval === 'number' ? rule.interval : 1;
-  const each = Array.isArray(rule.byDay) ? Math.max(1, rule.byDay.length) : 1;
-  const days = Math.min(Math.ceil(rule.count / each) * every * turn, 366_000);
-  return addDays((js.start ?? '1970-01-01').slice(0, 10), days);
+  // Une semaine de plus : la première peut être entamée.
+  const days = Math.min(Math.ceil(rule.count * turn) * every + 7, 366_000);
+  return latest([addDays(start, days), ...added]);
 }
 
 /** Ce qui vient d'abord, le plus proche en tête ; puis le passé, le plus récent en tête. */

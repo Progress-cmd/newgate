@@ -10,23 +10,63 @@ export type Weekday = (typeof WEEKDAYS)[number];
 export const INTERVAL_MAX = 99;
 export const COUNT_MAX = 999;
 
-/** `interval`, `weekdays` et `count` ont une valeur d'office : une page ouverte avant D-133 ne les envoie pas. */
+const fields = {
+  frequency: z.enum(FREQUENCIES),
+  /** Toutes les `interval` semaines (jours, mois, ans). */
+  interval: z.int().min(1).max(INTERVAL_MAX),
+  /** Jours d'une répétition par semaine, celui du début compris ; vide : lui seul. */
+  weekdays: z.array(z.enum(WEEKDAYS)).max(7),
+  /** Premier jour de la semaine : il change les dates d'une semaine sur deux ou plus. */
+  firstDay: z.enum(WEEKDAYS),
+  /** Nombre de fois, la première comprise. */
+  count: z.int().min(1).max(COUNT_MAX).nullable(),
+  /** Dernier jour, compris. */
+  until: z.string().regex(LOCAL_DATE).nullable(),
+};
+type Shape = {
+  frequency: string;
+  weekdays?: unknown[] | undefined;
+  count?: number | null | undefined;
+  until: string | null;
+};
+const oneEnd = (r: Shape) => r.count == null || r.until === null;
+const daysOfWeeks = (r: Shape) => r.frequency === 'weekly' || (r.weekdays ?? []).length === 0;
+
+/** Une page ouverte avant D-133 n'envoie que `frequency` et `until`. */
 export const recurrence = z
   .object({
-    frequency: z.enum(FREQUENCIES),
-    /** Toutes les `interval` semaines (jours, mois, ans). */
-    interval: z.int().min(1).max(INTERVAL_MAX).default(1),
-    /** Jours d'une répétition par semaine, celui du début compris ; vide : lui seul. */
-    weekdays: z.array(z.enum(WEEKDAYS)).max(7).default([]),
-    /** Nombre de fois, la première comprise. */
-    count: z.int().min(1).max(COUNT_MAX).nullable().default(null),
-    /** Dernier jour, compris. */
-    until: z.string().regex(LOCAL_DATE).nullable(),
+    ...fields,
+    interval: fields.interval.default(1),
+    weekdays: fields.weekdays.default([]),
+    firstDay: fields.firstDay.default('mo'),
+    count: fields.count.default(null),
   })
   .strict()
-  .refine((r) => r.count === null || r.until === null)
-  .refine((r) => r.frequency === 'weekly' || r.weekdays.length === 0);
+  .refine(oneEnd)
+  .refine(daysOfWeeks);
 export type Recurrence = z.output<typeof recurrence>;
+
+/** Modification : ce que la page n'envoie pas garde sa valeur (`merged`). */
+export const recurrenceChange = z
+  .object(fields)
+  .partial({ interval: true, weekdays: true, firstDay: true, count: true })
+  .strict()
+  .refine(oneEnd)
+  .refine(daysOfWeeks);
+export type RecurrenceChange = z.output<typeof recurrenceChange>;
+
+export function merged(asked: RecurrenceChange, current: Recurrence | null): Recurrence {
+  const { frequency, until } = asked;
+  const kept = current?.frequency === frequency ? current : null;
+  return {
+    frequency,
+    until,
+    interval: asked.interval ?? kept?.interval ?? 1,
+    weekdays: asked.weekdays ?? kept?.weekdays ?? [],
+    firstDay: asked.firstDay ?? kept?.firstDay ?? 'mo',
+    count: asked.count !== undefined ? asked.count : until === null ? (kept?.count ?? null) : null,
+  };
+}
 
 // Le 5 janvier 1970 est un lundi.
 const dayIndex = (local: string) => ((daysBetween('1970-01-05', local.slice(0, 10)) % 7) + 7) % 7;
@@ -56,6 +96,7 @@ export const sameRule = (a: Recurrence | null, b: Recurrence | null) =>
     b !== null &&
     a.frequency === b.frequency &&
     a.interval === b.interval &&
+    (a.interval === 1 || a.firstDay === b.firstDay) &&
     a.count === b.count &&
     a.until === b.until &&
     a.weekdays.join() === b.weekdays.join());
@@ -66,12 +107,14 @@ export function ruleToJs(
   start: string,
   allDay: boolean,
 ): Record<string, unknown> {
-  const { frequency, interval, weekdays, count, until } = rule;
+  const { frequency, interval, weekdays, firstDay, count, until } = rule;
   if (until !== null && daysBetween(start.slice(0, 10), until) < 0) throw new EndBeforeStartError();
   return {
     '@type': 'RecurrenceRule',
     frequency,
     ...(interval === 1 ? {} : { interval }),
+    // Celui de JSCalendar, d'office : lundi.
+    ...(interval === 1 || firstDay === 'mo' ? {} : { firstDayOfWeek: firstDay }),
     ...(weekdays.length > 1 ? { byDay: weekdays.map((day) => ({ day })) } : {}),
     ...(count === null ? {} : { count }),
     ...(until === null ? {} : { until: `${until}T${allDay ? '00:00:00' : '23:59:59'}` }),
@@ -110,23 +153,22 @@ export function readRule(
     return null;
   }
   if (Object.entries(rest).some(([key, v]) => key !== '@type' && v != null)) return null;
-  // Les téléphones redisent le jour et le mois du début : c'est la répétition simple.
-  const dated = known === 'monthly' || known === 'yearly';
+  // Les téléphones redisent le jour et le mois du début : c'est la répétition simple. Un jour sans mois, dans une
+  // règle annuelle, veut dire « chaque mois » pour RFC 5545 et « ce mois-là » pour RFC 8984 : on n'y touche pas.
+  const dated = known === 'monthly' || (known === 'yearly' && byMonth != null);
   if (byMonthDay != null && !(dated && only(byMonthDay, Number(start.slice(8, 10))))) return null;
   if (byMonth != null && !(known === 'yearly' && only(byMonth, Number(start.slice(5, 7))))) {
     return null;
   }
   let weekdays: Weekday[] = [];
+  let firstDay: Weekday = 'mo';
   if (known === 'weekly') {
     const days = daysIn(byDay, start);
     if (days === null) return null;
     weekdays = days;
-    // Une semaine sur deux ou plus : son premier jour compte s'il sépare les jours choisis.
-    const first = WEEKDAYS.findIndex((d) => d === (firstDayOfWeek ?? 'mo'));
-    const after = days.filter((d) => WEEKDAYS.indexOf(d) >= first).length;
-    if (every > 1 && after > 0 && after < days.length) return null;
+    firstDay = WEEKDAYS.find((d) => d === firstDayOfWeek) ?? 'mo';
   } else if (byDay != null) return null;
-  const rule = { frequency: known, interval: every, weekdays, count: times };
+  const rule = { frequency: known, interval: every, weekdays, firstDay, count: times };
   if (until == null) return { ...rule, until: null };
   // Une fin en cours de journée peut exclure l'occurrence de ce jour : elle ne se dit pas en « jusqu'au ».
   if (typeof until !== 'string' || !LOCAL_DATE_TIME.test(until)) return null;

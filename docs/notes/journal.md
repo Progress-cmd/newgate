@@ -14,6 +14,8 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Les téléphones écrivent la répétition la plus simple de façon détournée (`BYMONTHDAY`, `WKST`) : la reconnaître rend modifiables des séries qui paraissaient figées.
 - Convertir l'heure de chaque événement coûte bien plus que le chercher : trier d'abord, convertir seulement ce qui est montré (1,3 s, puis 0,4 s).
 
+- La relecture indépendante a trouvé ce que mes tests confirmaient à tort : des séries en cours rangées dans le passé, un premier jour de semaine perdu, et une recherche qui pouvait figer `core` sur de très longs textes. Mesurer aussi le pire contenu, pas seulement le plus courant.
+
 **Reste**
 - Essai sur un vrai téléphone (`docs/compat/agenda-contacts.md`).
 - PR 2 : changer ou supprimer une seule date d'une série. PR 3 : fiches de contact complètes. PR 4 : contacts reliés au mail et à l'agenda.

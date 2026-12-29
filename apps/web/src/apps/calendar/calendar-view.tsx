@@ -182,6 +182,16 @@ export function CalendarView({ user }: { user: AuthUser }) {
       search: { view: next.view ?? view, date: (next.date ?? date).toString() },
     });
   };
+  const toggle = (id: string) => {
+    const next = new Set(hidden);
+    if (!next.delete(id)) next.add(id);
+    setHidden(next);
+    // Sans ceux qui n'existent plus.
+    preferences.hideCalendars(
+      sub,
+      [...next].filter((one) => calendars.data?.some((c) => c.id === one)),
+    );
+  };
   const calendarOf = (calendarId: string) => {
     const calendar = calendars.data?.find((c) => c.id === calendarId);
     return { color: calendar?.color ?? null, name: calendar?.name };
@@ -238,16 +248,7 @@ export function CalendarView({ user }: { user: AuthUser }) {
               <CalendarList
                 calendars={calendars.data}
                 hidden={hidden}
-                onToggle={(id) => {
-                  const next = new Set(hidden);
-                  if (!next.delete(id)) next.add(id);
-                  setHidden(next);
-                  // Sans ceux qui n'existent plus.
-                  preferences.hideCalendars(
-                    sub,
-                    [...next].filter((one) => calendars.data.some((c) => c.id === one)),
-                  );
-                }}
+                onToggle={toggle}
                 onEdit={setNaming}
                 onCreate={() => {
                   setNaming(null);
@@ -397,6 +398,8 @@ export function CalendarView({ user }: { user: AuthUser }) {
             searching
               ? () => {
                   setOpened(null);
+                  // Masqué, son agenda ne montrerait pas l'événement.
+                  if (hidden.has(opened.calendarId)) toggle(opened.calendarId);
                   go({ date: spanOf(opened).start.toPlainDate() });
                 }
               : undefined
