@@ -134,6 +134,14 @@ test('alice fills a complete card: photo, addresses, birthday and website', asyn
   );
   await expectUsableScreen(page);
 
+  // Née un 29 février : l'agenda la montre le 28 en 2027, et ramène à sa fiche.
+  await page.goto('/calendar?view=day&date=2027-02-28');
+  await page.getByRole('button', { name: `Léa ${family}, anniversaire` }).click();
+  const birthday = page.getByRole('dialog', { name: `Léa ${family}, anniversaire` });
+  await expectUsableScreen(page);
+  await birthday.getByRole('link', { name: 'Ouvrir la fiche' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: `Léa ${family}` })).toBeVisible();
+
   await page.getByRole('button', { name: 'Modifier' }).click();
   const edit = page.getByRole('dialog', { name: 'Modifier le contact' });
   await edit.getByRole('button', { name: "Retirer l'adresse 1" }).click();

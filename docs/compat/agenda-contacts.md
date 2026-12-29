@@ -42,6 +42,20 @@ Points relevés par ce client :
 
 Reste à vérifier sur un vrai téléphone, dans les deux sens : la photo, et l'anniversaire sans année. À essayer aussi : l'import d'un export `.vcf` avec un anniversaire sans année (`BDAY:--04-12`, hors norme 3.0) dans Google et Outlook.
 
+## Groupes, doublons et anniversaires (D-136)
+
+Tests : `modules/contacts/test/groups.int.test.ts` et `merge.int.test.ts`, `modules/contacts/src/domain/merge.test.ts`, `apps/web/src/apps/calendar/birthdays.test.ts`.
+
+| Cas | Attendu |
+| --- | --- |
+| Contact mis dans un groupe | `CATEGORIES` dans sa fiche, relu en CardDAV ; l'inverse aussi |
+| Groupe fait sur un iPhone (fiche `X-ADDRESSBOOKSERVER-KIND:group`) ou en vCard 4 (`KIND:group`) | Pas montré, gardé tel quel |
+| Fusion de fiches | Une seule fiche reste, avec les e-mails, numéros, adresses, groupes, notes et lignes `X-…` des autres. Les autres disparaissent aussi des appareils |
+| Fiche changée sur le téléphone entre l'aperçu et la fusion | Rien n'est supprimé : `409 /problems/contact-changed` |
+| Anniversaire d'un contact | Montré dans l'agenda du web seulement. Le téléphone affiche les siens à partir de ses contacts |
+
+Reste à vérifier sur un vrai téléphone : un groupe créé dans le web, puis une fusion.
+
 ## Rappels et répétitions (D-133)
 
 Tests : `modules/calendar/src/domain/recurrence.test.ts` et `alerts.test.ts` (formes), `modules/calendar/test/calendar.int.test.ts` (aller-retour par CalDAV).
