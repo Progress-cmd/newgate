@@ -230,9 +230,11 @@ function MergeForm({
               <Face contact={contact} />
               <span className="min-w-0 [overflow-wrap:anywhere]">
                 <bdi className="font-medium">{contact.name.full}</bdi>
-                <bdi className="block text-sm text-muted">
-                  {[...contact.emails, ...contact.phones].map(({ value }) => value).join(', ')}
-                </bdi>
+                {[...contact.emails, ...contact.phones].map(({ value }, i) => (
+                  <bdi key={i} className="block text-sm text-muted">
+                    {value}
+                  </bdi>
+                ))}
               </span>
             </label>
             {contacts.length > 2 && (

@@ -236,10 +236,12 @@ test('alice sees what a merge gives, then merges two cards of the same person', 
 }, info) => {
   const stamp = `${info.project.name} ${String(Date.now())}`;
   const email = `lea.${String(Date.now())}@example.org`;
+  // Propre à cet essai : un numéro commun à deux « Léa » suffirait à les rapprocher.
+  const number = `06${String(Date.now()).slice(-8)}`;
   await login(page, ALICE);
   await openApp(page, 'Contacts');
   for (const [given, phone] of [
-    ['Léa', '06 12 34 56 78'],
+    ['Léa', number],
     ['Léana', ''],
   ] as const) {
     await page.getByRole('button', { name: 'Nouveau contact' }).click();
@@ -253,6 +255,8 @@ test('alice sees what a merge gives, then merges two cards of the same person', 
       await form.getByLabel('Numéro 1', { exact: true }).fill(phone);
     }
     await form.getByRole('button', { name: 'Enregistrer' }).click();
+    // La seconde fiche a l'adresse de la première : l'écran prévient, sans empêcher.
+    if (phone === '') await form.getByRole('button', { name: 'Enregistrer quand même' }).click();
     await expect(form).toBeHidden();
   }
 
@@ -267,7 +271,7 @@ test('alice sees what a merge gives, then merges two cards of the same person', 
   await merge.getByRole('radio', { name: `Léana ${stamp}` }).check();
   const result = merge.getByRole('region', { name: 'Résultat' });
   await expect(result).toContainText(`Léana ${stamp}`);
-  await expect(result).toContainText('06 12 34 56 78');
+  await expect(result).toContainText(number);
   await expect(merge.getByText(`le nom « Léa ${stamp} »`)).toBeVisible();
   await expectUsableScreen(page);
   await merge.getByRole('button', { name: 'Fusionner' }).click();
@@ -282,7 +286,9 @@ test('alice sees what a merge gives, then merges two cards of the same person', 
     .getByRole('checkbox', { name: `Sélectionner « Léana ${stamp} »` })
     .check({ force: true });
   await page.getByRole('button', { name: 'Supprimer' }).click();
-  await expect(list.getByRole('link')).toHaveCount(0);
+  const deleted = page.waitForResponse((r) => r.request().method() === 'DELETE');
+  await page.getByRole('button', { name: 'Fermer la notification' }).click();
+  expect((await deleted).status()).toBe(204);
 });
 
 test('alice imports the Android export, accents included', async ({ page }) => {
