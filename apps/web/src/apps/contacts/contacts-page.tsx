@@ -14,6 +14,7 @@ import { useServices } from '../../lib/services.ts';
 import { useListKeys } from '../../lib/use-list-keys.ts';
 import { useMedia } from '../../lib/use-media.ts';
 import { useSelection } from '../../lib/use-selection.ts';
+import { useSettled } from '../../lib/use-settled.ts';
 import { initials } from '../../shell/account-menu.tsx';
 import { ImportDialog } from '../../shell/import-dialog.tsx';
 import { usePageActions } from '../../shell/page-actions.tsx';
@@ -26,8 +27,6 @@ import { isFromList, letterOf } from './place.ts';
 import { useAddressBooks, useContactList, useRefreshContacts } from './queries.ts';
 import { downloadVcf } from './vcard.ts';
 
-/** Attente après la frappe avant de chercher. */
-const SEARCH_DELAY_MS = 250;
 const WIDE = '(width >= 64rem)';
 const NONE: ReadonlySet<string> = new Set();
 
@@ -68,15 +67,7 @@ export function ContactsPage({ user }: { user: AuthUser }) {
   const fromList = isFromList(state);
 
   const [typed, setTyped] = useState('');
-  const [query, setQuery] = useState('');
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setQuery(typed.trim());
-    }, SEARCH_DELAY_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [typed]);
+  const query = useSettled(typed.trim());
   const books = useAddressBooks();
   const [book, setBook] = useState<string | null>(null);
   const contacts = useContactList(query, book);

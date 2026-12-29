@@ -1,10 +1,23 @@
 // Événements : saisie de l'API NewGate, correspondance avec JSCalendar (Stalwart) et correctif
 // minimal (D-58, D-65). L'API expose `{ allDay, start, end, timeZone }` avec une fin exclusive.
 import { z } from 'zod';
+import { alertInput, alertsOf, alertsPatch, alertsToJs, type AlertsView } from './alerts.ts';
+import {
+  canonical,
+  follow,
+  merged,
+  readRule,
+  recurrence,
+  recurrenceChange,
+  type Recurrence,
+  ruleToJs,
+  sameRule,
+} from './recurrence.ts';
 import {
   addDays,
   type Duration,
   daysBetween,
+  EndBeforeStartError,
   formatDuration,
   InvalidTimeZoneError,
   LOCAL_DATE,
@@ -12,18 +25,11 @@ import {
   localToUtc,
   NonexistentLocalTimeError,
   parseDuration,
+  pointer,
   shiftLocal,
   utcToLocal,
   validTimeZone,
 } from './time.ts';
-
-/** Fin avant le début, ou égale. */
-export class EndBeforeStartError extends Error {
-  constructor() {
-    super('La fin doit suivre le début');
-    this.name = 'EndBeforeStartError';
-  }
-}
 
 /** Ce qui ne se change pas ici : une seule occurrence, ou les dates d'une série écrite ailleurs (D-103). */
 export class ReadOnlyRecurrenceError extends Error {
@@ -46,6 +52,7 @@ export interface JsEvent {
   showWithoutTime?: boolean;
   calendarIds?: Record<string, boolean>;
   locations?: Record<string, { name?: string; [key: string]: unknown }> | null;
+  alerts?: unknown;
   recurrenceRule?: unknown;
   recurrenceRules?: unknown;
   recurrenceOverrides?: Record<string, unknown> | null;
@@ -84,14 +91,6 @@ const fields = {
   description: text(DESCRIPTION_MAX).nullable(),
 };
 
-export const FREQUENCIES = ['daily', 'weekly', 'monthly', 'yearly'] as const;
-
-/** Répétition simple : tous les jours, semaines, mois ou ans, jusqu'à un jour inclus ou sans fin (D-103). */
-const recurrence = z
-  .object({ frequency: z.enum(FREQUENCIES), until: localDate.nullable() })
-  .strict();
-export type Recurrence = z.infer<typeof recurrence>;
-
 /** Dates pour une journée entière, heures locales sinon. */
 function timingShape(
   v: { allDay?: boolean | undefined; start?: string | undefined; end?: string | undefined },
@@ -118,6 +117,7 @@ export const eventInput = z
     location: fields.location.optional(),
     description: fields.description.optional(),
     recurrence: recurrence.nullable().optional(),
+    alerts: alertInput.optional(),
     uid: z
       .string()
       .regex(/^[\x21-\x7e]{1,255}$/)
@@ -137,7 +137,8 @@ export const eventChanges = z
     timeZone: fields.timeZone,
     location: fields.location,
     description: fields.description,
-    recurrence: recurrence.nullable(),
+    recurrence: recurrenceChange.nullable(),
+    alerts: alertInput,
   })
   .partial()
   .strict();
@@ -193,31 +194,11 @@ function timingToJs(t: Timing): JsTiming {
   };
 }
 
-/** Règle JSCalendar ; `until` est une heure locale de l'événement, le dernier jour compris. */
-function ruleToJs(rule: Recurrence, start: string, allDay: boolean): Record<string, unknown> {
-  if (rule.until !== null && daysBetween(start.slice(0, 10), rule.until) < 0) {
-    throw new EndBeforeStartError();
-  }
-  return {
-    '@type': 'RecurrenceRule',
-    frequency: rule.frequency,
-    ...(rule.until === null ? {} : { until: `${rule.until}T${allDay ? '00:00:00' : '23:59:59'}` }),
-  };
-}
-
-/** Répétition simple d'un événement ; `null` s'il n'en a pas, ou si sa règle dit autre chose. */
+/** Répétition d'un événement ; `null` s'il n'en a pas, ou si NewGate ne sait pas écrire sa règle. */
 function recurrenceOf(js: JsEvent): Recurrence | null {
   const rule = js.recurrenceRule as Record<string, unknown> | null | undefined;
-  if (rule == null || js.recurrenceRules != null) return null;
-  const { frequency, until, interval, ...rest } = rule;
-  const known = FREQUENCIES.find((f) => f === frequency);
-  if (known === undefined || (interval !== undefined && interval !== 1)) return null;
-  if (Object.entries(rest).some(([key, v]) => key !== '@type' && v != null)) return null;
-  if (until == null) return { frequency: known, until: null };
-  // Une fin en cours de journée peut exclure l'occurrence de ce jour : elle ne se dit pas en « jusqu'au ».
-  if (typeof until !== 'string' || !LOCAL_DATE_TIME.test(until)) return null;
-  const last = js.showWithoutTime === true || until.slice(11) >= (js.start ?? '').slice(11);
-  return last ? { frequency: known, until: until.slice(0, 10) } : null;
+  if (rule == null || js.recurrenceRules != null || js.start === undefined) return null;
+  return readRule(rule, js.start, js.showWithoutTime === true);
 }
 
 const nonEmpty = (v: unknown) => v != null && (typeof v !== 'object' || Object.keys(v).length > 0);
@@ -242,7 +223,16 @@ export function toJsEvent(input: EventInput): Record<string, unknown> {
     ...timing,
     ...(input.recurrence == null
       ? {}
-      : { recurrenceRule: ruleToJs(input.recurrence, timing.start, input.allDay) }),
+      : {
+          recurrenceRule: ruleToJs(
+            canonical(input.recurrence, timing.start),
+            timing.start,
+            input.allDay,
+          ),
+        }),
+    ...(input.alerts === undefined || input.alerts.length === 0
+      ? {}
+      : { alerts: alertsToJs(input.alerts) }),
     ...(input.uid === undefined ? {} : { uid: input.uid }),
     ...(input.location == null || input.location === ''
       ? {}
@@ -316,7 +306,7 @@ const local = (value: string | number, zone: string) =>
 const firstKey = (map: Record<string, unknown> | null | undefined) =>
   map == null ? undefined : Object.keys(map)[0];
 
-export interface EventView {
+export interface EventView extends AlertsView {
   id: string;
   calendarId: string;
   uid: string;
@@ -328,7 +318,7 @@ export interface EventView {
   location: string | null;
   description: string | null;
   recurring: boolean;
-  /** Répétition simple ; `null` pour un événement seul, ou une règle que NewGate ne sait pas écrire. */
+  /** `null` pour un événement seul, ou une règle que NewGate ne sait pas écrire. */
   recurrence: Recurrence | null;
   /** Les dates et la répétition se changent depuis un autre logiciel. */
   fixedDates: boolean;
@@ -353,6 +343,7 @@ export function toEventView(js: JsEvent): EventView {
     recurring: isRecurring(js),
     recurrence: recurrenceOf(js),
     fixedDates: hasFixedDates(js),
+    ...alertsOf(js),
   };
 }
 
@@ -385,9 +376,6 @@ export function toOccurrence(js: JsEvent, viewerTimeZone: string): Occurrence {
   };
 }
 
-/** Clé de chemin JMAP (JSON Pointer, RFC 6901). */
-const pointer = (key: string) => key.replaceAll('~', '~0').replaceAll('/', '~1');
-
 /** Une série se supprime entière ; une seule de ses occurrences, pas encore (D-103). */
 export function assertWhole(js: JsEvent): void {
   if (isInstance(js)) throw new ReadOnlyRecurrenceError();
@@ -417,20 +405,22 @@ export function eventPatch(js: JsEvent, changes: EventChanges): Record<string, u
       }
     }
   }
+  if (changes.alerts !== undefined) Object.assign(patch, alertsPatch(js, changes.alerts));
   const timingChanged = (['start', 'end', 'allDay', 'timeZone'] as const).some(
     (key) => changes[key] !== undefined,
   );
-  const sameRule =
-    changes.recurrence === undefined ||
-    (changes.recurrence?.frequency === view.recurrence?.frequency &&
-      changes.recurrence?.until === view.recurrence?.until);
-  if (view.fixedDates && changes.recurrence !== undefined && !(sameRule && view.recurrence)) {
+  const start = changes.start ?? view.start;
+  const asked = changes.recurrence;
+  const followed = view.recurrence && follow(view.recurrence, view.start, start);
+  const rule = asked === undefined ? followed : asked && canonical(merged(asked, followed), start);
+  const same = sameRule(rule, view.recurrence);
+  if (view.fixedDates && asked !== undefined && !(same && view.recurrence)) {
     throw new ReadOnlyRecurrenceError();
   }
-  if (!timingChanged && sameRule) return patch;
+  if (!timingChanged && same) return patch;
   const allDay = changes.allDay ?? view.allDay;
   const next = timingToJs({
-    start: changes.start ?? view.start,
+    start,
     end: changes.end ?? view.end,
     allDay,
     timeZone: allDay ? null : (changes.timeZone ?? view.timeZone),
@@ -448,8 +438,7 @@ export function eventPatch(js: JsEvent, changes: EventChanges): Record<string, u
     if (next[key] !== current[key]) dates[key] = next[key];
   }
   // La fin d'une série suit la forme de ses dates : récrite quand elles changent.
-  const rule = changes.recurrence === undefined ? view.recurrence : changes.recurrence;
-  if (!sameRule || (rule !== null && Object.keys(dates).length > 0)) {
+  if (!same || (rule !== null && Object.keys(dates).length > 0)) {
     dates.recurrenceRule = rule === null ? null : ruleToJs(rule, next.start, allDay);
   }
   if (Object.keys(dates).length > 0 && view.fixedDates) throw new ReadOnlyRecurrenceError();

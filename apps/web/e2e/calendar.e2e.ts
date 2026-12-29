@@ -88,6 +88,64 @@ test('alice creates, edits and deletes an appointment on a Tuesday', async ({ pa
   await expect(chip).toHaveCount(0);
 });
 
+test('alice repeats an event every two weeks with a reminder, finds it, then copies one date', async ({
+  page,
+}, info) => {
+  const title = `Répétition ${info.project.name} ${String(Date.now())}`;
+  await login(page, ALICE);
+  // Mardi 2 mars 2027.
+  await openCalendar(page, 'view=month&date=2027-03-02');
+  await page.getByRole('button', { name: 'Nouvel événement' }).click();
+  const form = page.getByRole('dialog', { name: 'Nouvel événement' });
+  await form.getByLabel('Titre').fill(title);
+  await form.getByRole('group', { name: 'Début' }).getByLabel('Date').fill('2027-03-02');
+  await form.getByRole('group', { name: 'Fin' }).getByLabel('Date').fill('2027-03-02');
+  await form.getByLabel('Répétition').selectOption('weekly');
+  await form.getByLabel('Toutes les … semaines').fill('2');
+  await form.getByRole('checkbox', { name: 'jeudi' }).check();
+  await form.getByLabel('S’arrête').selectOption('count');
+  await form.getByLabel('Nombre de fois').fill('3');
+  await form.getByRole('button', { name: 'Ajouter un rappel' }).click();
+  await expectUsableScreen(page);
+  await form.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(form).toBeHidden();
+  for (const day of ['mardi 2', 'jeudi 4', 'mardi 16']) {
+    await expect(
+      dayCell(page, `${day} mars 2027`).getByRole('button', { name: new RegExp(title) }),
+    ).toHaveCount(1);
+  }
+  await expect(page.getByRole('button', { name: new RegExp(title) })).toHaveCount(3);
+
+  await page
+    .getByRole('searchbox', { name: 'Chercher un événement' })
+    .fill(title.replace('Répétition', 'repet'));
+  const found = page.getByRole('main').getByRole('button', { name: new RegExp(title) });
+  await expect(found).toHaveCount(1);
+  await expect(found).toContainText('Toutes les 2 semaines, mardi et jeudi, 3 fois');
+  await expectUsableScreen(page);
+  await found.click();
+  const details = page.getByRole('dialog', { name: title });
+  await expect(details).toContainText('10 minutes avant');
+  await expectUsableScreen(page);
+  await details.getByRole('button', { name: 'Dupliquer' }).click();
+  await form.getByLabel('Titre').fill(`${title} bis`);
+  await form.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(form).toBeHidden();
+  await expect(found).toHaveCount(2);
+
+  for (const [name, action] of [
+    [`${title} bis`, 'Supprimer'],
+    [title, 'Supprimer la série'],
+  ] as const) {
+    await found.filter({ hasText: name }).first().click();
+    const dialog = page.getByRole('dialog', { name, exact: true });
+    await dialog.getByRole('button', { name: action }).click();
+    await dialog.getByRole('button', { name: 'Oui, supprimer' }).click();
+    await expect(dialog).toBeHidden();
+  }
+  await expect(found).toHaveCount(0);
+});
+
 test('a whole day stays on its date in every time zone', async ({ page }, info) => {
   const title = `Congé ${info.project.name} ${String(Date.now())}`;
   await login(page, ALICE);
@@ -137,13 +195,15 @@ test('alice imports the Google export and sees the series, its exception and its
   await expect(meeting('lundi 25 janvier 2027')).toHaveCount(1);
   await expectUsableScreen(page);
 
-  // Une série venue d'ailleurs : ses textes se changent ici, pas ses dates.
+  // Une série dont une date a été changée ailleurs : ses textes se changent ici, pas ses dates.
   await meeting('lundi 4 janvier 2027').click();
   const details = page.getByRole('dialog', { name: 'Réunion d’équipe' });
-  await expect(details.getByText(/fait partie d'une série/)).toBeVisible();
+  await expect(details.getByText('Toutes les semaines.')).toBeVisible();
   await details.getByRole('button', { name: 'Modifier la série' }).click();
   const edit = page.getByRole('dialog', { name: "Modifier l'événement" });
-  await expect(edit.getByText(/^Seuls le titre, le lieu et la description/)).toBeVisible();
+  await expect(
+    edit.getByText(/^Seuls le titre, le lieu, la description et les rappels/),
+  ).toBeVisible();
   await expect(edit.getByLabel('Répétition')).toHaveCount(0);
   await expectUsableScreen(page);
 });
@@ -158,8 +218,9 @@ test('alice repeats an event, changes the whole series, then deletes it', async 
   await page.getByRole('button', { name: 'Nouvel événement' }).click();
   const form = page.getByRole('dialog', { name: 'Nouvel événement' });
   await form.getByLabel('Titre').fill(title);
-  await form.getByLabel('Répétition').selectOption({ label: 'Toutes les semaines' });
-  await form.getByLabel('Jusqu’au').fill('2027-03-30');
+  await form.getByLabel('Répétition').selectOption({ label: 'Par semaine' });
+  await form.getByLabel('S’arrête').selectOption('until');
+  await form.getByLabel('Dernier jour').fill('2027-03-30');
   await expectUsableScreen(page);
   await form.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(form).toBeHidden();
@@ -172,7 +233,7 @@ test('alice repeats an event, changes the whole series, then deletes it', async 
   await expect(details).toContainText('Toutes les semaines, jusqu’au mardi 30 mars 2027.');
   await details.getByRole('button', { name: 'Modifier la série' }).click();
   const edit = page.getByRole('dialog', { name: "Modifier l'événement" });
-  await edit.getByLabel('Jusqu’au').fill('2027-03-16');
+  await edit.getByLabel('Dernier jour').fill('2027-03-16');
   await edit.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(edit).toBeHidden();
   await expect(chips).toHaveCount(2);

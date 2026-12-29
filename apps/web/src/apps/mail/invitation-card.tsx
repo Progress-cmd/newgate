@@ -11,9 +11,9 @@ import {
 } from '../../lib/api.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
-import { fullDate, spanOf, timeOfDay, viewerTimeZone, whenLabel } from '../calendar/dates.ts';
+import { spanOf, timeOfDay, viewerTimeZone, whenLabel } from '../calendar/dates.ts';
+import { useRepeatText } from '../calendar/labels.ts';
 import { useCalendars, useRefreshCalendar } from '../calendar/queries.ts';
-import { Temporal } from '../calendar/temporal.ts';
 import { useInvitation, useRefreshInvitations } from './queries.ts';
 
 const ANSWERS = [
@@ -43,14 +43,11 @@ function choicesOf(read: Read): 'answer' | 'add' | 'remove' | 'none' {
 }
 
 function useRepeatLabel() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
+  const repeatText = useRepeatText();
   return ({ recurring, recurrence }: InvitationView) => {
     if (!recurring) return null;
-    if (recurrence === null) return t('mail.invitation.recurring');
-    const rule = t(`calendar.repeat.${recurrence.frequency}`);
-    if (recurrence.until === null) return rule;
-    const date = fullDate(i18n.language).format(Temporal.PlainDate.from(recurrence.until));
-    return t('mail.invitation.until', { rule, date });
+    return recurrence === null ? t('mail.invitation.recurring') : repeatText(recurrence);
   };
 }
 

@@ -310,11 +310,30 @@ const occurrencePageSchema = z.object({
   truncated: z.boolean(),
 });
 export const FREQUENCIES = ['daily', 'weekly', 'monthly', 'yearly'] as const;
-export interface Recurrence {
-  frequency: (typeof FREQUENCIES)[number];
-  /** Dernier jour, inclus ; nul : sans fin. */
-  until: string | null;
-}
+/** Du lundi au dimanche. */
+export const WEEKDAYS = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'] as const;
+export type Weekday = (typeof WEEKDAYS)[number];
+const recurrenceSchema = z.object({
+  frequency: z.enum(FREQUENCIES),
+  /** Toutes les `interval` semaines (jours, mois, ans). */
+  interval: z.number().int(),
+  /** Répétition par semaine : ses jours, celui du début compris. */
+  weekdays: z.array(z.enum(WEEKDAYS)),
+  /** Premier jour de la semaine : il compte pour une semaine sur deux ou plus. */
+  firstDay: z.enum(WEEKDAYS),
+  /** Nombre de fois ; jamais avec `until`. */
+  count: z.number().int().nullable(),
+  /** Dernier jour, inclus. */
+  until: z.string().nullable(),
+});
+export type Recurrence = z.infer<typeof recurrenceSchema>;
+/** Événement trouvé par une recherche : une série y est une fois, à sa première date. */
+const foundEventSchema = occurrenceSchema.extend({
+  location: z.string().nullable(),
+  recurrence: recurrenceSchema.nullable(),
+  past: z.boolean(),
+});
+export type FoundEvent = z.infer<typeof foundEventSchema>;
 export const calendarEventSchema = z.object({
   id: z.string(),
   calendarId: z.string(),
@@ -328,10 +347,14 @@ export const calendarEventSchema = z.object({
   location: z.string().nullable(),
   description: z.string().nullable(),
   recurring: z.boolean(),
-  /** Répétition simple ; nulle aussi pour une règle que NewGate ne sait pas écrire. */
-  recurrence: z.object({ frequency: z.enum(FREQUENCIES), until: z.string().nullable() }).nullable(),
+  /** Nulle aussi pour une règle que NewGate ne sait pas écrire. */
+  recurrence: recurrenceSchema.nullable(),
   /** Les dates et la répétition se changent depuis un autre logiciel. */
   fixedDates: z.boolean(),
+  /** Rappels, en minutes avant le début ; négatives : après. */
+  alerts: z.array(z.number().int()),
+  /** Rappels qu'un autre logiciel a réglés autrement : gardés, jamais changés ici. */
+  otherAlerts: z.number().int(),
 });
 export type CalendarEvent = z.infer<typeof calendarEventSchema>;
 const ANSWERS = ['accepted', 'tentative', 'declined'] as const;
@@ -378,6 +401,7 @@ export interface NewEvent extends EventTiming {
   location?: string;
   description?: string;
   recurrence?: Recurrence;
+  alerts?: number[];
   /** Clé d'idempotence : un double envoi ne crée qu'un événement. */
   uid?: string;
 }
@@ -387,6 +411,7 @@ export type EventChanges = Partial<
     location: string | null;
     description: string | null;
     recurrence: Recurrence | null;
+    alerts: number[];
   }
 >;
 export const importResultSchema = z.object({
@@ -858,6 +883,10 @@ export interface ApiClient {
     to: string;
     timeZone: string;
   }) => Promise<{ items: Occurrence[]; truncated: boolean }>;
+  searchEvents: (options: {
+    query: string;
+    timeZone: string;
+  }) => Promise<{ items: FoundEvent[]; truncated: boolean }>;
   getEvent: (eventId: string) => Promise<CalendarEvent>;
   createEvent: (input: NewEvent) => Promise<CalendarEvent>;
   updateEvent: (eventId: string, changes: EventChanges) => Promise<CalendarEvent>;
@@ -1312,6 +1341,11 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       call(
         { method: 'PATCH', path: `/calendar/calendars/${id(calendarId)}`, body: changes },
         calendarInfoSchema,
+      ),
+    searchEvents: (options) =>
+      get(
+        `/calendar/events?${new URLSearchParams(options).toString()}`,
+        z.object({ items: z.array(foundEventSchema), truncated: z.boolean() }),
       ),
     getEvent: (eventId) => get(`/calendar/events/${id(eventId)}`, calendarEventSchema),
     createEvent: (input) =>

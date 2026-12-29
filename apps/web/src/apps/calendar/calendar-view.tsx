@@ -7,8 +7,10 @@ import type { CalendarEvent, CalendarInfo, Occurrence } from '../../lib/api.ts';
 import { useOnline } from '../../lib/online.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
+import { useSettled } from '../../lib/use-settled.ts';
 import { ImportDialog } from '../../shell/import-dialog.tsx';
 import { usePageActions } from '../../shell/page-actions.tsx';
+import { SearchField } from '../../shell/search-field.tsx';
 import { ShellLayout } from '../../shell/shell-layout.tsx';
 import { CalendarDialog } from './calendar-dialog.tsx';
 import { CalendarList } from './calendar-list.tsx';
@@ -20,6 +22,7 @@ import {
   periodLabel,
   rangeOf,
   shift,
+  spanOf,
   type Times,
   today as todayIn,
   viewerTimeZone,
@@ -38,6 +41,7 @@ import {
 } from './queries.ts';
 import { CALENDAR_VIEWS, type CalendarSearch, type CalendarViewName } from './search.ts';
 import type { PlainDate } from './temporal.ts';
+import { SearchResults } from './search-results.tsx';
 import { TimeView } from './time-view.tsx';
 
 /** Sous 640 px de large, la vue jour par défaut (une seule colonne lisible). */
@@ -88,10 +92,15 @@ export function CalendarView({ user }: { user: AuthUser }) {
   const online = useOnline();
   const announce = useAnnounce();
   const heading = useRef<HTMLHeadingElement>(null);
-  const focusPeriod = () => heading.current;
+  /** Pendant une recherche, la période n'est pas à l'écran. */
+  const focusPeriod = () => heading.current ?? document.querySelector<HTMLElement>('h1');
 
   const [opened, setOpened] = useState<Occurrence | null>(null);
   const [form, setForm] = useState<EventFormMode | null>(null);
+  const [typed, setTyped] = useState('');
+  const query = useSettled(typed.trim());
+  /** Dès la première lettre ; le champ vidé rend aussitôt l'agenda. */
+  const searching = typed.trim() !== '';
   const [importing, setImporting] = useState(false);
   /** Agenda à nommer ; nul : un nouveau. */
   const [naming, setNaming] = useState<CalendarInfo | null | undefined>(undefined);
@@ -167,10 +176,21 @@ export function CalendarView({ user }: { user: AuthUser }) {
   };
 
   const go = (next: { view?: CalendarViewName; date?: PlainDate }) => {
+    setTyped('');
     void navigate({
       to: '/calendar',
       search: { view: next.view ?? view, date: (next.date ?? date).toString() },
     });
+  };
+  const toggle = (id: string) => {
+    const next = new Set(hidden);
+    if (!next.delete(id)) next.add(id);
+    setHidden(next);
+    // Sans ceux qui n'existent plus.
+    preferences.hideCalendars(
+      sub,
+      [...next].filter((one) => calendars.data?.some((c) => c.id === one)),
+    );
   };
   const calendarOf = (calendarId: string) => {
     const calendar = calendars.data?.find((c) => c.id === calendarId);
@@ -194,6 +214,14 @@ export function CalendarView({ user }: { user: AuthUser }) {
     <ShellLayout
       user={user}
       title={t('calendar.title')}
+      search={
+        <SearchField
+          label={t('calendar.search.label')}
+          value={typed}
+          maxLength={200}
+          onChange={setTyped}
+        />
+      }
       sidebar={{
         label: t('calendar.sidebar'),
         action: (
@@ -220,16 +248,7 @@ export function CalendarView({ user }: { user: AuthUser }) {
               <CalendarList
                 calendars={calendars.data}
                 hidden={hidden}
-                onToggle={(id) => {
-                  const next = new Set(hidden);
-                  if (!next.delete(id)) next.add(id);
-                  setHidden(next);
-                  // Sans ceux qui n'existent plus.
-                  preferences.hideCalendars(
-                    sub,
-                    [...next].filter((one) => calendars.data.some((c) => c.id === one)),
-                  );
-                }}
+                onToggle={toggle}
                 onEdit={setNaming}
                 onCreate={() => {
                   setNaming(null);
@@ -255,83 +274,98 @@ export function CalendarView({ user }: { user: AuthUser }) {
             {t('calendar.import.open')}
           </Button>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 max-sm:gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              className="px-3"
-              onClick={() => {
-                go({ date: shift(view, date, -1) });
-              }}
-            >
-              <span aria-hidden="true" className="rtl:-scale-x-100">
-                ‹
-              </span>
-              <VisuallyHidden>{t('calendar.previous')}</VisuallyHidden>
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                go({ date: todayIn(timeZone) });
-              }}
-            >
-              {t('calendar.today')}
-            </Button>
-            <Button
-              variant="secondary"
-              className="px-3"
-              onClick={() => {
-                go({ date: shift(view, date, 1) });
-              }}
-            >
-              <span aria-hidden="true" className="rtl:-scale-x-100">
-                ›
-              </span>
-              <VisuallyHidden>{t('calendar.next')}</VisuallyHidden>
-            </Button>
-          </div>
-          <div
-            role="group"
-            aria-label={t('calendar.views.label')}
-            className="flex flex-wrap gap-1 max-sm:w-full"
-          >
-            {CALENDAR_VIEWS.map((name) => (
-              <Button
-                key={name}
-                variant={name === view ? 'primary' : 'ghost'}
-                aria-pressed={name === view}
-                className="px-3 max-sm:flex-1"
-                onClick={() => {
-                  go({ view: name });
-                }}
-              >
-                {t(`calendar.views.${name}`)}
-              </Button>
-            ))}
-          </div>
-        </div>
-        <h2
-          ref={heading}
-          tabIndex={-1}
-          aria-live="polite"
-          className="text-lg font-medium outline-none first-letter:uppercase"
-        >
-          {label}
-        </h2>
         {page.alerts}
         {!online && <Alert tone="info">{t('calendar.offline')}</Alert>}
-        {occurrences.isError && <Alert tone="error">{problemMessage(t, occurrences.error)}</Alert>}
-        {calendars.isError && <Alert tone="error">{problemMessage(t, calendars.error)}</Alert>}
-        {occurrences.data?.truncated === true && (
-          <Alert tone="info">{t('calendar.truncated')}</Alert>
+        {searching ? (
+          <SearchResults
+            query={query}
+            timeZone={timeZone}
+            calendarOf={calendarOf}
+            onOpen={setOpened}
+          />
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2 max-sm:gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="secondary"
+                  className="px-3"
+                  onClick={() => {
+                    go({ date: shift(view, date, -1) });
+                  }}
+                >
+                  <span aria-hidden="true" className="rtl:-scale-x-100">
+                    ‹
+                  </span>
+                  <VisuallyHidden>{t('calendar.previous')}</VisuallyHidden>
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    go({ date: todayIn(timeZone) });
+                  }}
+                >
+                  {t('calendar.today')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  className="px-3"
+                  onClick={() => {
+                    go({ date: shift(view, date, 1) });
+                  }}
+                >
+                  <span aria-hidden="true" className="rtl:-scale-x-100">
+                    ›
+                  </span>
+                  <VisuallyHidden>{t('calendar.next')}</VisuallyHidden>
+                </Button>
+              </div>
+              <div
+                role="group"
+                aria-label={t('calendar.views.label')}
+                className="flex flex-wrap gap-1 max-sm:w-full"
+              >
+                {CALENDAR_VIEWS.map((name) => (
+                  <Button
+                    key={name}
+                    variant={name === view ? 'primary' : 'ghost'}
+                    aria-pressed={name === view}
+                    className="px-3 max-sm:flex-1"
+                    onClick={() => {
+                      go({ view: name });
+                    }}
+                  >
+                    {t(`calendar.views.${name}`)}
+                  </Button>
+                ))}
+              </div>
+            </div>
+            <h2
+              ref={heading}
+              tabIndex={-1}
+              aria-live="polite"
+              className="text-lg font-medium outline-none first-letter:uppercase"
+            >
+              {label}
+            </h2>
+            {occurrences.isError && (
+              <Alert tone="error">{problemMessage(t, occurrences.error)}</Alert>
+            )}
+            {calendars.isError && <Alert tone="error">{problemMessage(t, calendars.error)}</Alert>}
+            {occurrences.data?.truncated === true && (
+              <Alert tone="info">{t('calendar.truncated')}</Alert>
+            )}
+            {occurrences.isPending && <Spinner label={t('app.loading')} />}
+            {occurrences.data !== undefined && shown.length === 0 && (
+              <p className="text-muted">{t('calendar.empty')}</p>
+            )}
+            {view === 'month' && <MonthView {...viewProps} />}
+            {view === 'list' && <ListView {...viewProps} />}
+            {(view === 'week' || view === 'day') && (
+              <TimeView {...viewProps} nowMinute={nowMinute} />
+            )}
+          </>
         )}
-        {occurrences.isPending && <Spinner label={t('app.loading')} />}
-        {occurrences.data !== undefined && shown.length === 0 && (
-          <p className="text-muted">{t('calendar.empty')}</p>
-        )}
-        {view === 'month' && <MonthView {...viewProps} />}
-        {view === 'list' && <ListView {...viewProps} />}
-        {(view === 'week' || view === 'day') && <TimeView {...viewProps} nowMinute={nowMinute} />}
       </div>
       {page.toast}
       {naming !== undefined && (
@@ -359,6 +393,20 @@ export function CalendarView({ user }: { user: AuthUser }) {
           }}
           onDeleted={() => {
             announce(t('calendar.announce.deleted'));
+          }}
+          onShow={
+            searching
+              ? () => {
+                  setOpened(null);
+                  // Masqué, son agenda ne montrerait pas l'événement.
+                  if (hidden.has(opened.calendarId)) toggle(opened.calendarId);
+                  go({ date: spanOf(opened).start.toPlainDate() });
+                }
+              : undefined
+          }
+          onCopy={(event: CalendarEvent) => {
+            setOpened(null);
+            setForm({ kind: 'copy', event, occurrence: opened });
           }}
           onEdit={(event: CalendarEvent) => {
             setOpened(null);

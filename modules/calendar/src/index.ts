@@ -8,23 +8,28 @@ export {
   createCalendarModule,
   InvalidWindowError,
   MAX_CALENDARS,
+  MAX_FOUND,
   MAX_OCCURRENCES,
   MAX_WINDOW_DAYS,
   type OccurrenceQuery,
   TooManyCalendarsError,
 } from './application/calendar.ts';
 export {
-  EndBeforeStartError,
   eventChanges,
   type EventChanges,
   eventInput,
   type EventInput,
   type EventView,
   type Occurrence,
-  type Recurrence,
   ReadOnlyRecurrenceError,
 } from './domain/event.ts';
-export { InvalidTimeZoneError, NonexistentLocalTimeError } from './domain/time.ts';
+export { type Recurrence, type Weekday } from './domain/recurrence.ts';
+export { type FoundEvent } from './domain/search.ts';
+export {
+  EndBeforeStartError,
+  InvalidTimeZoneError,
+  NonexistentLocalTimeError,
+} from './domain/time.ts';
 export {
   CALENDAR_EXPORTS_PER_HOUR,
   CALENDAR_IMPORTS_PER_HOUR,

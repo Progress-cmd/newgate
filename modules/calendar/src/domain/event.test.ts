@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  EndBeforeStartError,
   eventInput,
   eventPatch,
   ReadOnlyRecurrenceError,
@@ -9,7 +8,18 @@ import {
   toOccurrence,
   type JsEvent,
 } from './event.ts';
-import { InvalidTimeZoneError, NonexistentLocalTimeError } from './time.ts';
+import type { Recurrence } from './recurrence.ts';
+import { EndBeforeStartError, InvalidTimeZoneError, NonexistentLocalTimeError } from './time.ts';
+
+const every = (frequency: Recurrence['frequency'], over: Partial<Recurrence> = {}): Recurrence => ({
+  frequency,
+  interval: 1,
+  weekdays: [],
+  firstDay: 'mo',
+  count: null,
+  until: null,
+  ...over,
+});
 
 const timed = (start: string, end: string, timeZone = 'Europe/Paris') =>
   eventInput.parse({ title: 'Réunion', start, end, allDay: false, timeZone });
@@ -54,6 +64,26 @@ describe('event input', () => {
   it('measures the duration in exact time across a time change', () => {
     // 28 mars 2027 : de 1 h à 4 h à Paris ne dure que deux heures.
     expect(toJsEvent(timed('2027-03-28T01:00', '2027-03-28T04:00')).duration).toBe('PT2H');
+  });
+
+  it('writes the repetition and the reminders of a new event', () => {
+    const input = eventInput.parse({
+      title: 'Réunion',
+      start: '2027-03-28T10:00',
+      end: '2027-03-28T11:00',
+      allDay: false,
+      timeZone: 'Europe/Paris',
+      recurrence: { frequency: 'weekly', weekdays: ['su', 'we'], until: null },
+      alerts: [10],
+    });
+    expect(toJsEvent(input)).toMatchObject({
+      recurrenceRule: { frequency: 'weekly', byDay: [{ day: 'we' }, { day: 'su' }] },
+      alerts: { n1: { trigger: { offset: '-PT10M' } } },
+    });
+    expect(toJsEvent({ ...input, alerts: [] })).not.toHaveProperty('alerts');
+    expect(() =>
+      toJsEvent({ ...input, recurrence: every('weekly', { weekdays: ['mo'] }) }),
+    ).toThrow(RangeError);
   });
 
   it('refuses an end before the start, or equal to it', () => {
@@ -251,16 +281,16 @@ describe('event patch', () => {
   });
 
   it('writes, changes and removes a simple recurrence', () => {
-    expect(eventPatch(js, { recurrence: { frequency: 'daily', until: null } })).toEqual({
+    expect(eventPatch(js, { recurrence: every('daily') })).toEqual({
       recurrenceRule: { '@type': 'RecurrenceRule', frequency: 'daily' },
     });
-    expect(
-      eventPatch(weekly, { recurrence: { frequency: 'weekly', until: '2027-06-30' } }),
-    ).toEqual({});
+    expect(eventPatch(weekly, { recurrence: every('weekly', { until: '2027-06-30' }) })).toEqual(
+      {},
+    );
     expect(eventPatch(weekly, { recurrence: null })).toEqual({ recurrenceRule: null });
-    expect(() =>
-      eventPatch(js, { recurrence: { frequency: 'daily', until: '2027-03-27' } }),
-    ).toThrow(EndBeforeStartError);
+    expect(() => eventPatch(js, { recurrence: every('daily', { until: '2027-03-27' }) })).toThrow(
+      EndBeforeStartError,
+    );
   });
 
   it('moves a whole simple series, and keeps its last day in the shape of its dates', () => {
@@ -275,8 +305,7 @@ describe('event patch', () => {
   it('changes the text of a series written elsewhere, never its dates', () => {
     const series = [
       stored({ ...js, recurrenceRule: { frequency: 'weekly', byDay: [{ day: 'mo' }] } }),
-      stored({ ...js, recurrenceRule: { frequency: 'weekly', interval: 2 } }),
-      stored({ ...js, recurrenceRule: { frequency: 'weekly', count: 3 } }),
+      stored({ ...js, recurrenceRule: { frequency: 'monthly', byMonthDay: [1, 15] } }),
       stored({ ...weekly, recurrenceOverrides: { '2027-04-04T10:00:00': { excluded: true } } }),
       // Fin le 30 juin à 8 h : l'occurrence de 10 h ce jour-là n'a pas lieu.
       stored({ ...js, recurrenceRule: { frequency: 'weekly', until: '2027-06-30T08:00:00' } }),
@@ -286,10 +315,72 @@ describe('event patch', () => {
       expect(eventPatch(one, { title: 'x' })).toEqual({ title: 'x' });
       expect(eventPatch(one, { start: js.start })).toEqual({});
       expect(() => eventPatch(one, { start: '2027-03-28T09:00' })).toThrow(ReadOnlyRecurrenceError);
-      expect(() => eventPatch(one, { recurrence: { frequency: 'yearly', until: null } })).toThrow(
+      expect(() => eventPatch(one, { recurrence: every('yearly') })).toThrow(
         ReadOnlyRecurrenceError,
       );
     }
+  });
+
+  // Le 28 mars 2027 est un dimanche.
+  const twice = stored({
+    ...js,
+    recurrenceRule: {
+      frequency: 'weekly',
+      interval: 2,
+      byDay: [{ day: 'we' }, { day: 'su' }],
+      count: 10,
+    },
+  });
+
+  it('changes the days, the interval and the end of a richer series', () => {
+    const now = every('weekly', { interval: 2, weekdays: ['we', 'su'], count: 10 });
+    expect(toEventView(twice)).toMatchObject({ recurrence: now, fixedDates: false });
+    expect(eventPatch(twice, { recurrence: { ...now, weekdays: ['su', 'we'] } })).toEqual({});
+    expect(eventPatch(twice, { recurrence: { ...now, weekdays: [], interval: 1 } })).toEqual({
+      recurrenceRule: { '@type': 'RecurrenceRule', frequency: 'weekly', count: 10 },
+    });
+    expect(() => eventPatch(twice, { recurrence: { ...now, weekdays: ['we'] } })).toThrow(
+      RangeError,
+    );
+  });
+
+  it('keeps what an older page does not send', () => {
+    expect(
+      eventPatch(twice, { recurrence: { frequency: 'weekly', until: '2027-06-30' } }),
+    ).toMatchObject({
+      recurrenceRule: {
+        interval: 2,
+        byDay: [{ day: 'we' }, { day: 'su' }],
+        until: '2027-06-30T23:59:59',
+      },
+    });
+    expect(eventPatch(twice, { recurrence: { frequency: 'daily', until: null } })).toEqual({
+      recurrenceRule: { '@type': 'RecurrenceRule', frequency: 'daily' },
+    });
+  });
+
+  it('takes the day of the start along when the series moves', () => {
+    expect(eventPatch(twice, { start: '2027-03-29T10:00', end: '2027-03-29T11:00' })).toEqual({
+      start: '2027-03-29T10:00:00',
+      recurrenceRule: {
+        '@type': 'RecurrenceRule',
+        frequency: 'weekly',
+        interval: 2,
+        byDay: [{ day: 'mo' }, { day: 'we' }],
+        count: 10,
+      },
+    });
+  });
+
+  it('changes the reminders of any event, even of a series written elsewhere', () => {
+    const rich = stored({
+      ...js,
+      recurrenceRule: { frequency: 'monthly', byMonthDay: [1, 15] },
+      alerts: { k1: { trigger: { offset: '-PT10M' } } },
+    });
+    expect(toEventView(rich)).toMatchObject({ alerts: [10], otherAlerts: 0 });
+    expect(eventPatch(rich, { alerts: [] })).toEqual({ 'alerts/k1': null });
+    expect(eventPatch(rich, { alerts: [10] })).toEqual({});
   });
 
   it('refuses any change to one instance of a series', () => {

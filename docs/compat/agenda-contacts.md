@@ -26,6 +26,22 @@ Points relevés par ce client :
 - Stalwart renvoie `/.well-known/caldav` vers `/dav/cal`, **sans barre finale**. La liste blanche du proxy accepte donc aussi `/dav/cal`, `/dav/card` et `/dav/pal` exactement. Sinon, la découverte échoue (404) chez tout client qui suit la redirection.
 - Ce qui est créé par l'API (JMAP) porte un nom de ressource sans extension (`…/default/sU8yi9N0Nv`). Les RFC 4791 et 6352 laissent ce nom libre, et DAVx⁵ comme Thunderbird ne regardent pas l'extension. En revanche, `tsdav` filtre par défaut sur `.ics` : le test lui passe un `urlFilter` neutre.
 
+## Rappels et répétitions (D-133)
+
+Tests : `modules/calendar/src/domain/recurrence.test.ts` et `alerts.test.ts` (formes), `modules/calendar/test/calendar.int.test.ts` (aller-retour par CalDAV).
+
+| Cas | Ce que fait NewGate |
+|---|---|
+| `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY` par semaine | Lus et écrits |
+| `BYMONTHDAY`, `BYMONTH` ou `BYDAY` qui redisent la date du début | Lus comme la répétition simple |
+| `WKST` | Gardé pour une semaine sur deux ou plus, où il change les dates |
+| `BYDAY=1TU` (« le premier mardi »), jour du début absent de la règle, `FREQ=YEARLY;BYMONTHDAY` sans `BYMONTH` (deux sens selon la norme), `BYSETPOS`, date changée ou retirée | Série figée : titre, lieu, description et rappels seulement |
+| `TRIGGER` avant ou après le début, en minutes entières | Lu et écrit |
+| `TRIGGER` à heure fixe, `RELATED=END`, `ACTION:EMAIL` | Annoncé, gardé tel quel |
+| Marque d'Apple « pas de rappel d'office » (alerte de 1976) | Gardée, pas annoncée |
+
+À essayer sur un vrai téléphone : un rappel posé dans NewGate y sonne ; un rappel posé sur le téléphone se voit et se retire dans NewGate ; une série « toutes les 2 semaines, lundi et jeudi » tombe aux mêmes dates des deux côtés.
+
 ## Agenda téléchargé (D-117)
 
 Un seul fichier par agenda, chaque fuseau décrit une fois. `modules/calendar/test/calendar.int.test.ts` réimporte dans un autre compte les agendas du corpus (Google, Outlook, Thunderbird, Apple) : chaque événement revient à l'identique. À essayer à la main : l'import du fichier dans Google Agenda, Outlook et Apple Calendrier.

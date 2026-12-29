@@ -298,7 +298,14 @@ describe('applyInvitation', () => {
     const daily = corpus().replace('SEQUENCE:0', 'RRULE:FREQ=DAILY\r\nSEQUENCE:0');
     expect(await read(ctx, daily)).toMatchObject({
       recurring: true,
-      recurrence: { frequency: 'daily', until: null },
+      recurrence: {
+        frequency: 'daily',
+        interval: 1,
+        weekdays: [],
+        firstDay: 'mo',
+        count: null,
+        until: null,
+      },
     });
   });
 

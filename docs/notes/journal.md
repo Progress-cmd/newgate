@@ -4,6 +4,22 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-29 — Session 50 : l'agenda au quotidien
+
+**Fait**
+- Mise en service de D-132.
+- Agenda (D-133, première des quatre PR de l'agenda et des contacts) : rappels, répétitions plus riches, recherche, duplication d'un événement.
+
+**Appris**
+- Les téléphones écrivent la répétition la plus simple de façon détournée (`BYMONTHDAY`, `WKST`) : la reconnaître rend modifiables des séries qui paraissaient figées.
+- Convertir l'heure de chaque événement coûte bien plus que le chercher : trier d'abord, convertir seulement ce qui est montré (1,3 s, puis 0,4 s).
+
+- La relecture indépendante a trouvé ce que mes tests confirmaient à tort : des séries en cours rangées dans le passé, un premier jour de semaine perdu, et une recherche qui pouvait figer `core` sur de très longs textes. Mesurer aussi le pire contenu, pas seulement le plus courant.
+
+**Reste**
+- Essai sur un vrai téléphone (`docs/compat/agenda-contacts.md`).
+- PR 2 : changer ou supprimer une seule date d'une série. PR 3 : fiches de contact complètes. PR 4 : contacts reliés au mail et à l'agenda.
+
 ## 2026-12-29 — Session 49 : contenus pris pour un tar ou un disque
 
 **Fait**

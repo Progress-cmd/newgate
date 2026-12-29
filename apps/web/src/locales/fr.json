@@ -918,10 +918,13 @@
       "cancel": "Annuler",
       "close": "Fermer",
       "calendar": "Agenda",
-      "until": ", jusqu’au {{date}}",
       "editSeries": "Modifier la série",
       "deleteSeries": "Supprimer la série",
-      "confirmDeleteSeries": "Supprimer toute la série « {{title}} », y compris les dates passées ?"
+      "confirmDeleteSeries": "Supprimer toute la série « {{title}} », y compris les dates passées ?",
+      "alerts": "Rappels",
+      "duplicate": "Dupliquer",
+      "show": "Voir dans l’agenda",
+      "first": "Première date"
     },
     "form": {
       "createTitle": "Nouvel événement",
@@ -942,13 +945,41 @@
       "titleRequired": "Obligatoire.",
       "titleMissing": "Indiquez un titre.",
       "repeat": "Répétition",
-      "until": "Jusqu’au",
-      "untilHelp": "Ce jour compris. Vide : sans fin.",
       "untilBeforeStart": "La répétition doit finir après le début.",
       "untilInvalid": "Cette date n’existe pas ou est incomplète.",
       "shortMonths": "Les mois qui n’ont pas ce jour sont sautés.",
       "wholeSeries": "Toute la série change, y compris les dates passées.",
-      "fixedDates": "Seuls le titre, le lieu et la description se changent ici, pour toute la série. Ses dates se changent dans le logiciel qui l’a créée."
+      "fixedDates": "Seuls le titre, le lieu, la description et les rappels se changent ici, pour toute la série. Ses dates se changent dans le logiciel qui l’a créée.",
+      "interval": {
+        "daily": "Tous les … jours",
+        "weekly": "Toutes les … semaines",
+        "monthly": "Tous les … mois",
+        "yearly": "Tous les … ans"
+      },
+      "weekdays": "Jours",
+      "weekdaysHelp": "Le jour du début en fait toujours partie.",
+      "ends": "S’arrête",
+      "endsOn": {
+        "never": "Jamais",
+        "until": "Après une date",
+        "count": "Après un nombre de fois"
+      },
+      "until": "Dernier jour",
+      "count": "Nombre de fois",
+      "intervalInvalid": "Indiquez un nombre de 1 à 99.",
+      "countInvalid": "Indiquez un nombre de 1 à 999.",
+      "alerts": "Rappels",
+      "alert": "Rappel {{n}}",
+      "addAlert": "Ajouter un rappel",
+      "removeAlert": "Retirer le rappel {{n}}",
+      "alertsHelp": "Ils sonnent sur votre téléphone ou dans le logiciel qui synchronise cet agenda, pas encore dans NewGate.",
+      "unit": {
+        "never": "Jamais",
+        "daily": "Par jour",
+        "weekly": "Par semaine",
+        "monthly": "Par mois",
+        "yearly": "Par an"
+      }
     },
     "import": {
       "open": "Importer",
@@ -1011,11 +1042,54 @@
       }
     },
     "repeat": {
-      "never": "Jamais",
       "daily": "Tous les jours",
       "weekly": "Toutes les semaines",
       "monthly": "Tous les mois",
       "yearly": "Tous les ans"
+    },
+    "rule": {
+      "every": {
+        "daily": "Tous les {{n}} jours",
+        "weekly": "Toutes les {{n}} semaines",
+        "monthly": "Tous les {{n}} mois",
+        "yearly": "Tous les {{n}} ans"
+      },
+      "until": "jusqu’au {{date}}",
+      "times_one": "{{count}} fois",
+      "times_other": "{{count}} fois"
+    },
+    "alert": {
+      "start": "Au début",
+      "minutes_one": "{{count}} minute avant",
+      "minutes_other": "{{count}} minutes avant",
+      "hours_one": "{{count}} heure avant",
+      "hours_other": "{{count}} heures avant",
+      "days_one": "{{count}} jour avant",
+      "days_other": "{{count}} jours avant",
+      "weeks_one": "{{count}} semaine avant",
+      "weeks_other": "{{count}} semaines avant",
+      "after_one": "{{count}} minute après le début",
+      "after_other": "{{count}} minutes après le début",
+      "sameDay": "Le jour même à {{time}}",
+      "eve": "La veille à {{time}}",
+      "daysBefore": "{{n}} jours avant à {{time}}",
+      "daysAfter_one": "Le lendemain à {{time}}",
+      "daysAfter_other": "{{count}} jours après à {{time}}",
+      "others_one": "{{count}} autre rappel, réglé dans un autre logiciel.",
+      "others_other": "{{count}} autres rappels, réglés dans un autre logiciel.",
+      "notCopied_one": "{{count}} rappel réglé dans un autre logiciel n’est pas repris.",
+      "notCopied_other": "{{count}} rappels réglés dans un autre logiciel ne sont pas repris."
+    },
+    "search": {
+      "label": "Chercher un événement",
+      "results": "Résultats de la recherche",
+      "coming": "À venir",
+      "past": "Passés",
+      "since": "À partir du {{date}}",
+      "none": "Aucun événement ne correspond à cette recherche.",
+      "found_one": "{{count}} événement trouvé",
+      "found_other": "{{count}} événements trouvés",
+      "truncated": "Tous les résultats ne sont pas affichés. Précisez la recherche."
     }
   },
   "sync": {
@@ -1685,7 +1759,6 @@
       "retry": "Réessayer",
       "untitled": "Événement sans titre",
       "recurring": "Se répète",
-      "until": "{{rule}}, jusqu'au {{date}}",
       "organizer": "Organisé par",
       "sender": "Ce message vient de {{address}}, pas de l'organisateur.",
       "conflict": "Déjà pris : « {{title}} », {{time}}",

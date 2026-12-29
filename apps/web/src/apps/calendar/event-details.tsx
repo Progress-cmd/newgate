@@ -5,9 +5,9 @@ import type { CalendarEvent, Occurrence } from '../../lib/api.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
 import type { PageActions } from '../../shell/page-actions.tsx';
-import { fullDate, whenLabel } from './dates.ts';
+import { whenLabel } from './dates.ts';
+import { useAlertText, useRepeatText } from './labels.ts';
 import { useEvent, useRefreshCalendar } from './queries.ts';
-import { Temporal } from './temporal.ts';
 
 /** Détail d'une occurrence : texte seulement (titre, lieu, description), jamais de balisage. */
 export function EventDetails({
@@ -17,6 +17,8 @@ export function EventDetails({
   returnFocusTo,
   onClose,
   onEdit,
+  onCopy,
+  onShow,
   onDeleted,
 }: {
   occurrence: Occurrence;
@@ -27,16 +29,22 @@ export function EventDetails({
   returnFocusTo: () => HTMLElement | null;
   onClose: () => void;
   onEdit: (event: CalendarEvent) => void;
+  onCopy: (event: CalendarEvent) => void;
+  /** Ouvert depuis une recherche : va au jour de l'événement. */
+  onShow?: (() => void) | undefined;
   onDeleted: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const { api } = useServices();
   const refresh = useRefreshCalendar();
+  const repeatText = useRepeatText();
+  const alertText = useAlertText();
   const event = useEvent(occurrence.eventId);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const deleted = useRef(false);
+  /** L'élément d'origine n'est plus à l'écran : supprimé, ou recherche quittée. */
+  const gone = useRef(false);
   // Le bouton qui avait le focus disparaît à chaque bascule : le focus suit (WCAG 2.4.3).
   const confirmButton = useRef<HTMLButtonElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
@@ -54,7 +62,7 @@ export function EventDetails({
     setBusy(true);
     try {
       await exclusive(() => api.deleteEvent(occurrence.eventId));
-      deleted.current = true;
+      gone.current = true;
       await refresh();
       onDeleted();
       onClose();
@@ -70,12 +78,19 @@ export function EventDetails({
       open
       title={occurrence.title}
       onClose={onClose}
-      returnFocusTo={() => (deleted.current ? returnFocusTo() : null)}
+      returnFocusTo={() => (gone.current ? returnFocusTo() : null)}
     >
       <div className="flex flex-col gap-4">
         <dl className="flex flex-col gap-2">
           <div>
-            <dt className="text-sm text-muted">{t('calendar.details.when')}</dt>
+            <dt className="text-sm text-muted">
+              {t(
+                // La recherche rend une série à sa première date.
+                onShow !== undefined && occurrence.recurring
+                  ? 'calendar.details.first'
+                  : 'calendar.details.when',
+              )}
+            </dt>
             <dd>{whenLabel(occurrence, i18n.language)}</dd>
           </div>
           {calendarName !== undefined && (
@@ -90,6 +105,19 @@ export function EventDetails({
               <dd className="break-words">{data.location}</dd>
             </div>
           )}
+          {data !== undefined && data.alerts.length + data.otherAlerts > 0 && (
+            <div>
+              <dt className="text-sm text-muted">{t('calendar.details.alerts')}</dt>
+              {data.alerts.map((minutes) => (
+                <dd key={minutes}>{alertText(minutes, data.allDay)}</dd>
+              ))}
+              {data.otherAlerts > 0 && (
+                <dd className="text-sm text-muted">
+                  {t('calendar.alert.others', { count: data.otherAlerts })}
+                </dd>
+              )}
+            </div>
+          )}
           {data?.description != null && (
             <div>
               <dt className="text-sm text-muted">{t('calendar.details.description')}</dt>
@@ -99,21 +127,25 @@ export function EventDetails({
             </div>
           )}
         </dl>
+        {onShow !== undefined && (
+          <Button
+            variant="secondary"
+            className="self-start"
+            onClick={() => {
+              gone.current = true;
+              onShow();
+            }}
+          >
+            {t('calendar.details.show')}
+          </Button>
+        )}
         {event.isPending && <Spinner label={t('app.loading')} />}
         {event.isError && <Alert tone="error">{problemMessage(t, event.error)}</Alert>}
         {data?.recurring === true && (
           <Alert tone="info">
             {data.recurrence === null
               ? t('calendar.details.series')
-              : `${t(`calendar.repeat.${data.recurrence.frequency}`)}${
-                  data.recurrence.until === null
-                    ? ''
-                    : t('calendar.details.until', {
-                        date: fullDate(i18n.language).format(
-                          Temporal.PlainDate.from(data.recurrence.until),
-                        ),
-                      })
-                }.`}
+              : `${repeatText(data.recurrence)}.`}
           </Alert>
         )}
         {error !== null && <Alert tone="error">{problemMessage(t, error)}</Alert>}
@@ -158,6 +190,14 @@ export function EventDetails({
                   }}
                 >
                   {t(data.recurring ? 'calendar.details.deleteSeries' : 'calendar.details.delete')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    onCopy(data);
+                  }}
+                >
+                  {t('calendar.details.duplicate')}
                 </Button>
                 <Button
                   variant="secondary"
