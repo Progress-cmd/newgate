@@ -1030,6 +1030,15 @@
       "previous": "Previous month",
       "next": "Next month"
     },
+    "birthdays": {
+      "title": "Birthdays",
+      "event": "{{name}}, birthday",
+      "eventAge_one": "{{name}}, birthday ({{count}} year old)",
+      "eventAge_other": "{{name}}, birthday ({{count}} years old)",
+      "born": "Date of birth",
+      "open": "Open the card",
+      "failed": "The birthdays of your contacts could not be read. The rest of the calendar is up to date."
+    },
     "calendars": {
       "title": "Calendars",
       "create": "New calendar",
@@ -1314,6 +1323,67 @@
       "photoAdded": "Photo added.",
       "photoRemoved": "Photo removed."
     },
+    "duplicates": {
+      "open": "Duplicates",
+      "title": "Duplicates",
+      "none": "No duplicates found.",
+      "intro": "These cards look like the same person. Nothing is merged before you see the result.",
+      "more": "The first {{shown}} sets out of {{total}}: the others will follow as you go.",
+      "cut": "The first {{shown}} cards out of {{total}}.",
+      "reasons": {
+        "email": "same e-mail address",
+        "phone": "same phone number",
+        "name": "same name"
+      },
+      "compare": "Compare",
+      "compareNamed": "Compare the cards of {{name}}",
+      "mergeTitle": "Merge cards",
+      "keep": "Card to keep",
+      "include": "Include {{name}}",
+      "includeShort": "Include",
+      "result": "Result",
+      "droppedTitle": "Will not be kept:",
+      "dropped": {
+        "name": "the name “{{value}}”",
+        "organization": "the organization “{{value}}”",
+        "title": "the job title “{{value}}”",
+        "birthday": "the birthday on {{value}}",
+        "photo": "the photo of the other card",
+        "details": "details that NewGate does not show"
+      },
+      "warning": "The other cards will be deleted, also on your synced devices. This cannot be undone.",
+      "merge": "Merge",
+      "back": "Back",
+      "done": "Cards merged.",
+      "changed": "One of these cards has just changed elsewhere. Here is the new result: check it before merging."
+    },
+    "sidebar": "Address books and groups",
+    "groups": {
+      "short": {
+        "write": "Write",
+        "rename": "Rename",
+        "remove": "Remove"
+      },
+      "title": "Groups",
+      "edit": "Groups of the selected contacts",
+      "new": "New group",
+      "write": "Write to the group",
+      "rename": "Rename group",
+      "remove": "Remove group",
+      "removeTitle": "Remove the group “{{name}}”?",
+      "removeText": "Its contacts stay in your address book.",
+      "joinTitle": "Merge the two groups?",
+      "joinText": "The group “{{to}}” already exists. The contacts of “{{name}}” will join it, and this cannot be undone.",
+      "join": "Merge",
+      "saved": "Groups saved.",
+      "renamed": "Group renamed.",
+      "removed": "Group removed.",
+      "empty": "Nobody is in this group.",
+      "tooMany": "This group has {{count}} addresses, and a message can have at most 100 recipients.",
+      "noAddress": "No contact in this group has an e-mail address.",
+      "skipped_one": "{{count}} contact in “{{name}}” has no e-mail address and is not among the recipients.",
+      "skipped_other": "{{count}} contacts in “{{name}}” have no e-mail address and are not among the recipients."
+    },
     "announce": {
       "saved": "Contact saved."
     },
@@ -1406,6 +1476,10 @@
       "view": "List display",
       "grouped": "Group conversations",
       "followed": "Followed"
+    },
+    "sender": {
+      "add": "Add to contacts",
+      "open": "Open contact card"
     },
     "message": {
       "back": "Back to “{{name}}”",

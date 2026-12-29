@@ -62,7 +62,7 @@ interface Loaded {
   simplified?: boolean;
 }
 
-async function load(api: ApiClient, search: ComposeSearch, to?: MailAddress): Promise<Loaded> {
+async function load(api: ApiClient, search: ComposeSearch, to: MailAddress[]): Promise<Loaded> {
   const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
   if (search.draft !== undefined) {
     const { from, html, simplified, ...draft } = await api.getDraft(search.draft);
@@ -75,7 +75,7 @@ async function load(api: ApiClient, search: ComposeSearch, to?: MailAddress): Pr
   if (search.forward !== undefined) {
     return { draft: await api.prepareForward(search.forward, { timeZone }) };
   }
-  return { draft: to === undefined ? EMPTY : { ...EMPTY, to: [to] } };
+  return { draft: { ...EMPTY, to } };
 }
 
 /** Accord de la rédaction en cours avant de la quitter. */
@@ -108,8 +108,8 @@ export function Composer({
 }: {
   user: AuthUser;
   initial: ComposeSearch;
-  /** Destinataire déjà connu d'un nouveau message. */
-  to?: MailAddress | undefined;
+  /** Destinataires déjà connus d'un nouveau message. */
+  to: MailAddress[];
   onDraftSaved: (draftId: string) => void;
   /** Abandon de cette rédaction pour un nouveau message. */
   onNew: () => void;
@@ -120,12 +120,12 @@ export function Composer({
   const signatures = useSignatures();
   // Figé au montage : l'URL change ensuite avec chaque version du brouillon.
   const [source] = useState(initial);
-  const [recipient] = useState(to);
+  const [recipients] = useState(to);
   const loaded = useQuery({
-    queryKey: ['mail', 'compose', source, recipient],
+    queryKey: ['mail', 'compose', source, recipients],
     queryFn: async () => {
       // L'éditeur arrive avec le contenu : le focus le trouve en place.
-      const [content, Editor] = await Promise.all([load(api, source, recipient), loadEditor()]);
+      const [content, Editor] = await Promise.all([load(api, source, recipients), loadEditor()]);
       return { ...content, Editor };
     },
     staleTime: Infinity,

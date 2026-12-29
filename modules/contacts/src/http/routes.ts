@@ -28,6 +28,7 @@ import {
   type ContactsApi,
   ContactTooLargeError,
   InvalidCursorError,
+  MAX_MERGED,
 } from '../application/contacts.ts';
 import {
   IMPORT_MAX_BYTES,
@@ -39,8 +40,11 @@ import {
   contactChanges,
   contactInput,
   EMAIL_TYPES,
+  groupName,
+  newGroupName,
   PHONE_TYPES,
 } from '../domain/card.ts';
+import { DROPPED_FIELDS, DUPLICATE_REASONS } from '../domain/merge.ts';
 import { PHOTO_MAX_BYTES, PhotoTooLargeError, UnreadablePhotoError } from '../domain/photo.ts';
 
 /** Écritures par utilisateur et par minute (D-51, contraintes globales du plan 2.1). */
@@ -120,6 +124,7 @@ const contact = z.object({
   nickname: z.string().optional(),
   title: z.string().optional(),
   websites: z.array(z.string()),
+  groups: z.array(z.string()),
   birthday: z.string().optional(),
   photo: z.string().optional(),
   remotePhoto: z.literal(true).optional(),
@@ -131,6 +136,13 @@ const importResult = z.object({
   skipped: z.number().int(),
   failed: z.array(z.object({ uid: z.string().optional(), reason: z.string() })),
 });
+
+const mergedIds = z
+  .array(id)
+  .min(2)
+  .max(MAX_MERGED)
+  .refine((ids) => new Set(ids).size === ids.length, 'ids');
+const regrouped = z.object({ changed: z.number().int() });
 
 /** Langue du tri : la première de `Accept-Language` que Intl connaît, sinon le français. */
 function localeOf(request: FastifyRequest): string {
@@ -203,6 +215,7 @@ export function registerContactsRoutes(
           .object({
             query: z.string().max(200).optional(),
             addressBookId: id.optional(),
+            group: groupName.optional(),
             cursor: z.string().max(64).optional(),
             limit: z.coerce.number().int().min(1).max(500).default(100),
           })
@@ -212,16 +225,196 @@ export function registerContactsRoutes(
     },
     async (request) => {
       const ctx = await who(request);
-      const { query, addressBookId, cursor, limit } = request.query;
+      const { query, addressBookId, group, cursor, limit } = request.query;
       return run(() =>
         contacts.listContacts(ctx, {
           limit,
           locale: localeOf(request),
           ...(query === undefined ? {} : { query }),
           ...(addressBookId === undefined ? {} : { addressBookId }),
+          ...(group === undefined ? {} : { group }),
           ...(cursor === undefined ? {} : { cursor }),
         }),
       );
+    },
+  );
+
+  api.get(
+    '/contact-birthdays',
+    {
+      schema: {
+        tags,
+        operationId: 'listContactBirthdays',
+        summary: 'Anniversaires des contacts, pour l’agenda',
+        response: {
+          200: z.object({
+            items: z.array(
+              z.object({
+                contactId: z.string(),
+                name: z.string(),
+                /** `1985-04-12`, ou `--04-12` sans l'année. */
+                birthday: z.string(),
+              }),
+            ),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return run(async () => ({ items: await contacts.listBirthdays(ctx) }));
+    },
+  );
+
+  api.get(
+    '/contact-duplicates',
+    {
+      schema: {
+        tags,
+        operationId: 'listContactDuplicates',
+        summary: 'Fiches qui semblent être la même personne',
+        response: {
+          200: z.object({
+            items: z.array(
+              z.object({
+                reasons: z.array(z.enum(DUPLICATE_REASONS)),
+                contacts: z.array(contact),
+              }),
+            ),
+            total: z.number().int(),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return run(() => contacts.listDuplicates(ctx, localeOf(request)));
+    },
+  );
+
+  api.post(
+    '/contact-merges/preview',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'previewContactMerge',
+        summary: 'Résultat d’une fusion, sans rien écrire ; la première fiche reste',
+        body: z.object({ contactIds: mergedIds }).strict(),
+        response: {
+          200: z.object({
+            contact,
+            dropped: z.array(
+              z.object({ field: z.enum(DROPPED_FIELDS), value: z.string().optional() }),
+            ),
+            version: z.string(),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return run(() => contacts.previewMerge(ctx, request.body.contactIds));
+    },
+  );
+
+  api.post(
+    '/contact-merges',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'mergeContacts',
+        summary: 'Fusionner des fiches : la première reçoit le reste, les autres sont supprimées',
+        body: z.object({ contactIds: mergedIds, version: z.string().max(64) }).strict(),
+        response: { 200: contact },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return run(() => contacts.mergeContacts(ctx, request.body.contactIds, request.body.version));
+    },
+  );
+
+  api.get(
+    '/contact-groups',
+    {
+      schema: {
+        tags,
+        operationId: 'listContactGroups',
+        summary: 'Groupes de contacts, avec leur nombre de fiches',
+        response: {
+          200: z.object({
+            items: z.array(z.object({ name: z.string(), count: z.number().int() })),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return { items: await run(() => contacts.listGroups(ctx, localeOf(request))) };
+    },
+  );
+
+  api.post(
+    '/contact-groups/members',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'setContactGroupMembers',
+        summary: 'Mettre des contacts dans un groupe, ou les en sortir',
+        body: z
+          .object({
+            name: groupName,
+            contactIds: z.array(id).min(1).max(500),
+            member: z.boolean(),
+          })
+          .strict(),
+        response: { 200: regrouped },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      const { name, contactIds, member } = request.body;
+      return run(() => contacts.setMembers(ctx, name, contactIds, member));
+    },
+  );
+
+  api.patch(
+    '/contact-groups',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'renameContactGroup',
+        summary: 'Renommer un groupe ; vers un nom déjà pris, les deux sont réunis',
+        body: z.object({ name: groupName, newName: newGroupName }).strict(),
+        response: { 200: regrouped },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      const { name, newName } = request.body;
+      return run(() => contacts.renameGroup(ctx, name, newName));
+    },
+  );
+
+  api.delete(
+    '/contact-groups',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'removeContactGroup',
+        summary: 'Retirer un groupe ; ses contacts restent',
+        querystring: z.object({ name: groupName }).strict(),
+      },
+    },
+    async (request, reply) => {
+      const ctx = await who(request);
+      await run(() => contacts.removeGroup(ctx, request.query.name));
+      return reply.status(204).send();
     },
   );
 

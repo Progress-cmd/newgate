@@ -6,6 +6,7 @@ import type { Contact } from '../../lib/api.ts';
 import { isWriting } from '../../lib/is-typing.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
+import { addressLines } from './address.ts';
 import { Avatar } from './avatar.tsx';
 import { formatBirthday } from './birthday.ts';
 import { ContactForm } from './contact-form.tsx';
@@ -17,17 +18,6 @@ const mailtoHref = (email: string) => `mailto:${encodeURIComponent(email).replac
 
 /** Seule une adresse web s'ouvre : `javascript:` ou `file:` restent du texte. */
 const isWebsite = (value: string) => /^https?:\/\//i.test(value) && URL.canParse(value);
-
-function addressLines(address: Contact['addresses'][number]): string[] {
-  return [
-    address.box,
-    address.extra,
-    address.street,
-    [address.postcode, address.locality].filter(Boolean).join(' '),
-    address.region,
-    address.country,
-  ].filter((line): line is string => line !== undefined && line !== '');
-}
 
 /** Fiche d'un contact, à côté de la liste ou à sa place : tout est du texte, aucune ressource distante. */
 export function ContactCard({
@@ -167,7 +157,7 @@ export function ContactCard({
                       // L'adresse passe par l'état de l'historique, pas par celle de la page.
                       <Link
                         to="/mail/compose"
-                        state={{ mailTo: { name: data.name.full, email: email.value } }}
+                        state={{ mailTo: [{ name: data.name.full, email: email.value }] }}
                         className={emailLink}
                       >
                         {email.value}
@@ -233,6 +223,19 @@ export function ContactCard({
                     <dd className="break-words">{data[field]}</dd>
                   </div>
                 ),
+            )}
+            {data.groups.length > 0 && (
+              <div>
+                <dt className="text-sm text-muted max-sm:mb-1">{t('contacts.groups.title')}</dt>
+                {data.groups.map((group) => (
+                  <dd
+                    key={group}
+                    className="me-2 mb-1 inline-block max-w-full rounded-full bg-tint px-3 py-1 text-sm [overflow-wrap:anywhere]"
+                  >
+                    {group}
+                  </dd>
+                ))}
+              </div>
             )}
             {data.birthday !== undefined && (
               <div>

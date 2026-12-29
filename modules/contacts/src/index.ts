@@ -2,14 +2,19 @@
 // module mail (D-57, D-58, D-64). Aucune table en 2.1.
 export {
   type AddressBookView,
+  type ContactBirthday,
   CONTACTS_MODULE,
+  type ContactGroup,
   type ContactQuery,
   ContactChangedError,
   type ContactsApi,
   ContactTooLargeError,
   createContactsModule,
   InvalidCursorError,
+  MAX_DUPLICATES,
   MAX_LISTED,
+  MAX_MERGED,
+  type MergePreview,
 } from './application/contacts.ts';
 export {
   createContactsImporter,

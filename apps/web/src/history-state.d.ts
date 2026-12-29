@@ -10,8 +10,8 @@ declare module '@tanstack/react-router' {
     mailView?: MailView;
     /** Message ouvert depuis la liste : le fermer revient en arrière, sans allonger l'historique. */
     mailFromList?: boolean;
-    /** Destinataire d'un nouveau message, donné par Contacts : son adresse ne passe pas par celle de la page. */
-    mailTo?: { name: string; email: string };
+    /** Destinataires d'un nouveau message, donnés par Contacts : leurs adresses ne passent pas par celle de la page. */
+    mailTo?: { name: string; email: string }[];
     /** Fiche ouverte depuis la liste : la fermer revient en arrière, sans allonger l'historique. */
     contactFromList?: boolean;
   }

@@ -134,6 +134,14 @@ test('alice fills a complete card: photo, addresses, birthday and website', asyn
   );
   await expectUsableScreen(page);
 
+  // Née un 29 février : l'agenda la montre le 28 en 2027, et ramène à sa fiche.
+  await page.goto('/calendar?view=day&date=2027-02-28');
+  await page.getByRole('button', { name: `Léa ${family}, anniversaire` }).click();
+  const birthday = page.getByRole('dialog', { name: `Léa ${family}, anniversaire` });
+  await expectUsableScreen(page);
+  await birthday.getByRole('link', { name: 'Ouvrir la fiche' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: `Léa ${family}` })).toBeVisible();
+
   await page.getByRole('button', { name: 'Modifier' }).click();
   const edit = page.getByRole('dialog', { name: 'Modifier le contact' });
   await edit.getByRole('button', { name: "Retirer l'adresse 1" }).click();
@@ -144,6 +152,147 @@ test('alice fills a complete card: photo, addresses, birthday and website', asyn
   await expect(page.getByText('Lyon')).toHaveCount(0);
   await expect(page.getByText('2 rue B', { exact: true })).toBeVisible();
 
+  await page.getByRole('button', { name: 'Supprimer' }).click();
+  const deleted = page.waitForResponse((r) => r.request().method() === 'DELETE');
+  await page.getByRole('button', { name: 'Fermer la notification' }).click();
+  expect((await deleted).status()).toBe(204);
+});
+
+test('alice files contacts in a group, renames it, writes to it and removes it', async ({
+  page,
+}, info) => {
+  const stamp = `${info.project.name} ${String(Date.now())}`;
+  const group = `Chorale ${stamp}`;
+  const renamed = `Choeur ${stamp}`;
+  await login(page, ALICE);
+  await openApp(page, 'Contacts');
+  for (const [given, inGroup] of [
+    ['Ana', true],
+    ['Bilal', false],
+  ] as const) {
+    await page.getByRole('button', { name: 'Nouveau contact' }).click();
+    const form = page.getByRole('dialog', { name: 'Nouveau contact' });
+    await form.getByLabel('Prénom').fill(given);
+    await form.getByLabel('Nom', { exact: true }).fill(stamp);
+    await form.getByRole('button', { name: 'Ajouter une adresse e-mail' }).click();
+    await form
+      .getByLabel('Adresse e-mail 1', { exact: true })
+      .fill(`${given.toLowerCase()}.${String(Date.now())}@example.org`);
+    if (inGroup) await form.getByLabel('Nouveau groupe').fill(group);
+    await expectUsableScreen(page);
+    await form.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(form).toBeHidden();
+  }
+
+  // Le second contact rejoint le groupe depuis la sélection.
+  await page.getByRole('searchbox', { name: 'Rechercher un contact' }).fill(`Bilal ${stamp}`);
+  await page
+    .getByRole('checkbox', { name: `Sélectionner « Bilal ${stamp} »` })
+    .check({ force: true });
+  await page.getByRole('button', { name: 'Groupes des contacts choisis' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Groupes des contacts choisis' });
+  await dialog.getByRole('checkbox', { name: group }).check();
+  await expectUsableScreen(page);
+  await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: 'Tout désélectionner' }).click();
+  await page.getByRole('searchbox', { name: 'Rechercher un contact' }).fill('');
+
+  const menu = page.getByRole('button', { name: 'Carnets et groupes' });
+  const openGroup = async (name: string) => {
+    if (await menu.isVisible()) await menu.click();
+    await page.getByRole('list', { name: 'Groupes' }).getByRole('button', { name }).click();
+    await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+  };
+  await openGroup(group);
+  const list = page.getByRole('list', { name: 'Liste des contacts' });
+  await expect(list.getByRole('link')).toHaveCount(2);
+  await expectUsableScreen(page);
+
+  await page.getByRole('button', { name: 'Renommer le groupe' }).click();
+  await page.getByRole('dialog').getByRole('textbox').fill(renamed);
+  await page.getByRole('dialog').getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: renamed })).toBeVisible();
+  await expect(list.getByRole('link')).toHaveCount(2);
+
+  await page.getByRole('button', { name: 'Écrire au groupe' }).click();
+  const to = page.getByRole('combobox', { name: 'À', exact: true });
+  await expect(to).toHaveValue(/Ana .*@example\.org.*Bilal .*@example\.org/);
+  await page.goto('/contacts');
+  await expect(page.getByRole('heading', { level: 1, name: 'Contacts' })).toBeVisible();
+
+  await openGroup(renamed);
+  await page.getByRole('button', { name: 'Retirer le groupe' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Retirer le groupe' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Contacts' })).toBeVisible();
+  await page.getByRole('searchbox', { name: 'Rechercher un contact' }).fill(stamp);
+  await expect(list.getByRole('link')).toHaveCount(2);
+
+  for (const given of ['Ana', 'Bilal']) {
+    await page
+      .getByRole('checkbox', { name: `Sélectionner « ${given} ${stamp} »` })
+      .check({ force: true });
+  }
+  await page.getByRole('button', { name: 'Supprimer' }).click();
+  const deleted = page.waitForResponse((r) => r.request().method() === 'DELETE');
+  await page.getByRole('button', { name: 'Fermer la notification' }).click();
+  expect((await deleted).status()).toBe(204);
+});
+
+test('alice sees what a merge gives, then merges two cards of the same person', async ({
+  page,
+}, info) => {
+  const stamp = `${info.project.name} ${String(Date.now())}`;
+  const email = `lea.${String(Date.now())}@example.org`;
+  // Propre à cet essai : un numéro commun à deux « Léa » suffirait à les rapprocher.
+  const number = `06${String(Date.now()).slice(-8)}`;
+  await login(page, ALICE);
+  await openApp(page, 'Contacts');
+  for (const [given, phone] of [
+    ['Léa', number],
+    ['Léana', ''],
+  ] as const) {
+    await page.getByRole('button', { name: 'Nouveau contact' }).click();
+    const form = page.getByRole('dialog', { name: 'Nouveau contact' });
+    await form.getByLabel('Prénom').fill(given);
+    await form.getByLabel('Nom', { exact: true }).fill(stamp);
+    await form.getByRole('button', { name: 'Ajouter une adresse e-mail' }).click();
+    await form.getByLabel('Adresse e-mail 1', { exact: true }).fill(email);
+    if (phone !== '') {
+      await form.getByRole('button', { name: 'Ajouter un numéro' }).click();
+      await form.getByLabel('Numéro 1', { exact: true }).fill(phone);
+    }
+    await form.getByRole('button', { name: 'Enregistrer' }).click();
+    // La seconde fiche a l'adresse de la première : l'écran prévient, sans empêcher.
+    if (phone === '') await form.getByRole('button', { name: 'Enregistrer quand même' }).click();
+    await expect(form).toBeHidden();
+  }
+
+  await page.getByRole('button', { name: 'Doublons' }).click();
+  const found = page.getByRole('dialog', { name: 'Doublons' });
+  const set = found.getByRole('listitem').filter({ hasText: `Léana ${stamp}` });
+  await expect(set.first()).toContainText('même adresse e-mail');
+  await expectUsableScreen(page);
+  await set.getByRole('button', { name: /^Comparer/ }).click();
+
+  const merge = page.getByRole('dialog', { name: 'Fusionner des fiches' });
+  await merge.getByRole('radio', { name: `Léana ${stamp}` }).check();
+  const result = merge.getByRole('region', { name: 'Résultat' });
+  await expect(result).toContainText(`Léana ${stamp}`);
+  await expect(result).toContainText(number);
+  await expect(merge.getByText(`le nom « Léa ${stamp} »`)).toBeVisible();
+  await expectUsableScreen(page);
+  await merge.getByRole('button', { name: 'Fusionner' }).click();
+  await expect(found).toBeVisible();
+  await expect(found.getByText(stamp)).toHaveCount(0);
+  await found.getByRole('button', { name: 'Fermer' }).last().click();
+
+  await page.getByRole('searchbox', { name: 'Rechercher un contact' }).fill(stamp);
+  const list = page.getByRole('list', { name: 'Liste des contacts' });
+  await expect(list.getByRole('link')).toHaveCount(1);
+  await page
+    .getByRole('checkbox', { name: `Sélectionner « Léana ${stamp} »` })
+    .check({ force: true });
   await page.getByRole('button', { name: 'Supprimer' }).click();
   const deleted = page.waitForResponse((r) => r.request().method() === 'DELETE');
   await page.getByRole('button', { name: 'Fermer la notification' }).click();

@@ -1030,6 +1030,15 @@
       "previous": "Mois précédent",
       "next": "Mois suivant"
     },
+    "birthdays": {
+      "title": "Anniversaires",
+      "event": "{{name}}, anniversaire",
+      "eventAge_one": "{{name}}, anniversaire ({{count}} an)",
+      "eventAge_other": "{{name}}, anniversaire ({{count}} ans)",
+      "born": "Date de naissance",
+      "open": "Ouvrir la fiche",
+      "failed": "Les anniversaires de vos contacts n'ont pas pu être lus. Le reste de l'agenda est à jour."
+    },
     "calendars": {
       "title": "Agendas",
       "create": "Nouvel agenda",
@@ -1314,6 +1323,67 @@
       "photoAdded": "Photo ajoutée.",
       "photoRemoved": "Photo retirée."
     },
+    "duplicates": {
+      "open": "Doublons",
+      "title": "Doublons",
+      "none": "Aucun doublon trouvé.",
+      "intro": "Ces fiches semblent être la même personne. Rien n'est fusionné sans que vous voyiez le résultat.",
+      "more": "Les {{shown}} premières séries sur {{total}} : les suivantes viendront à mesure.",
+      "cut": "Les {{shown}} premières fiches sur {{total}}.",
+      "reasons": {
+        "email": "même adresse e-mail",
+        "phone": "même numéro de téléphone",
+        "name": "même nom"
+      },
+      "compare": "Comparer",
+      "compareNamed": "Comparer les fiches de {{name}}",
+      "mergeTitle": "Fusionner des fiches",
+      "keep": "Fiche à garder",
+      "include": "Inclure {{name}}",
+      "includeShort": "Inclure",
+      "result": "Résultat",
+      "droppedTitle": "Ne sera pas gardé :",
+      "dropped": {
+        "name": "le nom « {{value}} »",
+        "organization": "l'organisation « {{value}} »",
+        "title": "la fonction « {{value}} »",
+        "birthday": "l'anniversaire du {{value}}",
+        "photo": "la photo de l'autre fiche",
+        "details": "des détails que NewGate n'affiche pas"
+      },
+      "warning": "Les autres fiches seront supprimées, aussi sur vos appareils synchronisés. C'est définitif.",
+      "merge": "Fusionner",
+      "back": "Retour",
+      "done": "Fiches fusionnées.",
+      "changed": "Une de ces fiches vient de changer ailleurs. Voici le nouveau résultat : vérifiez-le avant de fusionner."
+    },
+    "sidebar": "Carnets et groupes",
+    "groups": {
+      "short": {
+        "write": "Écrire",
+        "rename": "Renommer",
+        "remove": "Retirer"
+      },
+      "title": "Groupes",
+      "edit": "Groupes des contacts choisis",
+      "new": "Nouveau groupe",
+      "write": "Écrire au groupe",
+      "rename": "Renommer le groupe",
+      "remove": "Retirer le groupe",
+      "removeTitle": "Retirer le groupe « {{name}} » ?",
+      "removeText": "Ses contacts restent dans votre carnet.",
+      "joinTitle": "Réunir les deux groupes ?",
+      "joinText": "Le groupe « {{to}} » existe déjà. Les contacts de « {{name}} » le rejoindront, sans retour en arrière.",
+      "join": "Réunir",
+      "saved": "Groupes enregistrés.",
+      "renamed": "Groupe renommé.",
+      "removed": "Groupe retiré.",
+      "empty": "Personne dans ce groupe.",
+      "tooMany": "Ce groupe compte {{count}} adresses, et un message a 100 destinataires au plus.",
+      "noAddress": "Aucun contact de ce groupe n'a d'adresse e-mail.",
+      "skipped_one": "{{count}} contact de « {{name}} » n'a pas d'adresse e-mail : il n'est pas parmi les destinataires.",
+      "skipped_other": "{{count}} contacts de « {{name}} » n'ont pas d'adresse e-mail : ils ne sont pas parmi les destinataires."
+    },
     "announce": {
       "saved": "Contact enregistré."
     },
@@ -1406,6 +1476,10 @@
       "view": "Affichage de la liste",
       "grouped": "Regrouper les conversations",
       "followed": "Suivi"
+    },
+    "sender": {
+      "add": "Ajouter aux contacts",
+      "open": "Voir la fiche du contact"
     },
     "message": {
       "back": "Retour à « {{name}} »",

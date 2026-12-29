@@ -24,6 +24,7 @@ const HELENE: Contact = {
     },
   ],
   websites: [],
+  groups: [],
   organization: '<b>Durand & fils</b>',
   note: '<script>alert(1)</script>',
 };

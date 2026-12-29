@@ -160,6 +160,7 @@ describe('mail: search filters (D-130)', () => {
         phones: [],
         addresses: [],
         websites: [],
+        groups: [],
         name: { full: 'Zoé Martin' },
       },
       emails: [{ value: email, type: 'home' }],

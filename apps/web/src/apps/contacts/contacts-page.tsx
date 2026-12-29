@@ -1,6 +1,15 @@
 // Page de l'appli Contacts : la liste par lettre et la fiche ouverte. Côte à côte dès 1024 px, un écran à la fois
 // en dessous. Elle reste en place d'une fiche à l'autre, avec sa recherche et sa sélection.
-import { Alert, Button, cx, Icon, Spinner, useAnnounce, VisuallyHidden } from '@newgate/ui';
+import {
+  Alert,
+  Button,
+  cx,
+  Icon,
+  type IconName,
+  Spinner,
+  useAnnounce,
+  VisuallyHidden,
+} from '@newgate/ui';
 import { Link, useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -23,8 +32,15 @@ import { SelectionBar } from '../../shell/selection-bar.tsx';
 import { ShellLayout } from '../../shell/shell-layout.tsx';
 import { ContactCard } from './contact-card.tsx';
 import { ContactForm } from './contact-form.tsx';
+import { DuplicatesDialog, MERGED_MAX } from './duplicates.tsx';
+import { GroupActions, GroupsDialog } from './groups.tsx';
 import { isFromList, letterOf } from './place.ts';
-import { useAddressBooks, useContactList, useRefreshContacts } from './queries.ts';
+import {
+  useAddressBooks,
+  useContactGroups,
+  useContactList,
+  useRefreshContacts,
+} from './queries.ts';
 import { downloadVcf } from './vcard.ts';
 
 const WIDE = '(width >= 64rem)';
@@ -70,7 +86,10 @@ export function ContactsPage({ user }: { user: AuthUser }) {
   const query = useSettled(typed.trim());
   const books = useAddressBooks();
   const [book, setBook] = useState<string | null>(null);
-  const contacts = useContactList(query, book);
+  const groups = useContactGroups();
+  /** Un seul filtre à la fois : un carnet, ou un groupe. */
+  const [group, setGroup] = useState<string | null>(null);
+  const contacts = useContactList(query, book, group);
   const items = useMemo(
     () =>
       (contacts.data?.pages.flatMap((page) => page.items) ?? []).filter((c) => !hidden.has(c.id)),
@@ -82,6 +101,9 @@ export function ContactsPage({ user }: { user: AuthUser }) {
   const page = usePageActions('contacts');
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
+  /** Doublons cherchés partout (`all`), ou fiches cochées à fusionner. */
+  const [merging, setMerging] = useState<'all' | readonly Contact[] | null>(null);
+  const [grouping, setGrouping] = useState<readonly Contact[] | null>(null);
   const target = book ?? (books.data?.find((b) => b.isDefault) ?? books.data?.[0])?.id;
 
   // --- La fiche ouverte
@@ -187,22 +209,39 @@ export function ContactsPage({ user }: { user: AuthUser }) {
     if (selected.size > 0) announce(t('common.selection.count', { count: selected.size }));
   }, [selected, announce, t]);
 
-  const bookButton = (value: string | null, name: string) => (
-    <li key={value ?? ''}>
+  const filterButton = (
+    key: string,
+    icon: IconName,
+    name: string,
+    pressed: boolean,
+    onPress: () => void,
+    count?: number,
+  ) => (
+    <li key={key}>
       <button
         type="button"
         data-closes-drawer=""
-        aria-pressed={book === value}
+        aria-pressed={pressed}
         className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 py-2 text-start hover:bg-surface aria-pressed:bg-tint aria-pressed:font-semibold aria-pressed:text-accent"
-        onClick={() => {
-          setBook(value);
-        }}
+        onClick={onPress}
       >
-        <Icon name={value === null ? 'people' : 'folder'} />
-        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{name}</span>
+        <Icon name={icon} />
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{name}</span>{' '}
+        {count !== undefined && <span className="text-sm font-normal text-muted">{count}</span>}
       </button>
     </li>
   );
+  const bookButton = (value: string | null, name: string) =>
+    filterButton(
+      value ?? '',
+      value === null ? 'people' : 'folder',
+      name,
+      group === null && book === value,
+      () => {
+        setGroup(null);
+        setBook(value);
+      },
+    );
   const Title = opened === undefined ? 'h1' : 'h2';
 
   return (
@@ -211,7 +250,7 @@ export function ContactsPage({ user }: { user: AuthUser }) {
       title={card !== null && card.id === opened ? card.name.full : t('contacts.title')}
       search={<SearchField label={t('contacts.search')} value={typed} onChange={setTyped} />}
       sidebar={{
-        label: t('contacts.books'),
+        label: t('contacts.sidebar'),
         // Sur une fiche ouverte, le bouton flottant couvrirait son texte.
         actionOnlyWide: opened !== undefined,
         action: (
@@ -226,11 +265,35 @@ export function ContactsPage({ user }: { user: AuthUser }) {
           </Button>
         ),
         content: (
-          <ul aria-label={t('contacts.books')} className="flex flex-col gap-1">
-            {bookButton(null, t('contacts.all'))}
-            {/* Un seul carnet : le nommer n'apprend rien. */}
-            {(books.data?.length ?? 0) > 1 && books.data?.map((b) => bookButton(b.id, b.name))}
-          </ul>
+          <>
+            <ul aria-label={t('contacts.books')} className="flex flex-col gap-1">
+              {bookButton(null, t('contacts.all'))}
+              {/* Un seul carnet : le nommer n'apprend rien. */}
+              {(books.data?.length ?? 0) > 1 && books.data?.map((b) => bookButton(b.id, b.name))}
+            </ul>
+            {(groups.data?.length ?? 0) > 0 && (
+              <>
+                <h2 className="mt-4 px-3 pb-1 text-sm font-semibold text-muted">
+                  {t('contacts.groups.title')}
+                </h2>
+                <ul aria-label={t('contacts.groups.title')} className="flex flex-col gap-1">
+                  {groups.data?.map(({ name, count }) =>
+                    filterButton(
+                      name,
+                      'people',
+                      name,
+                      group === name,
+                      () => {
+                        setBook(null);
+                        setGroup(name);
+                      },
+                      count,
+                    ),
+                  )}
+                </ul>
+              </>
+            )}
+          </>
         ),
       }}
     >
@@ -242,19 +305,51 @@ export function ContactsPage({ user }: { user: AuthUser }) {
           className={cx('flex min-w-0 flex-col gap-3 max-sm:gap-4', alone && 'hidden')}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <Title tabIndex={-1} className="text-xl font-semibold outline-none">
-              {t('contacts.title')}
-            </Title>
-            <Button
-              variant="secondary"
-              aria-label={t('contacts.import.title')}
-              onClick={() => {
-                setImporting(true);
-              }}
+            <Title
+              tabIndex={-1}
+              className="min-w-0 text-xl font-semibold outline-none [overflow-wrap:anywhere]"
             >
-              {t('contacts.import.open')}
-            </Button>
+              {group ?? t('contacts.title')}
+            </Title>
+            {group === null && (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setMerging('all');
+                  }}
+                >
+                  {t('contacts.duplicates.open')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  aria-label={t('contacts.import.title')}
+                  onClick={() => {
+                    setImporting(true);
+                  }}
+                >
+                  {t('contacts.import.open')}
+                </Button>
+              </div>
+            )}
           </div>
+          {group !== null && (
+            <GroupActions
+              key={group}
+              group={group}
+              gone={hidden}
+              onRenamed={(name) => {
+                vacated.current = -1;
+                setGroup(name);
+                announce(t('contacts.groups.renamed'));
+              }}
+              onRemoved={() => {
+                vacated.current = -1;
+                setGroup(null);
+                announce(t('contacts.groups.removed'));
+              }}
+            />
+          )}
           {!online && <Alert tone="info">{t('contacts.offline')}</Alert>}
           {contacts.isError && <Alert tone="error">{problemMessage(t, contacts.error)}</Alert>}
           {contacts.isPending && <Spinner label={t('app.loading')} />}
@@ -264,10 +359,12 @@ export function ContactsPage({ user }: { user: AuthUser }) {
               (items.length === 0
                 ? !contacts.hasNextPage && (
                     <p className="text-muted">
-                      {query === '' ? t('contacts.empty') : t('contacts.noMatch')}
+                      {query !== ''
+                        ? t('contacts.noMatch')
+                        : t(group === null ? 'contacts.empty' : 'contacts.groups.empty')}
                     </p>
                   )
-                : (query !== '' || book !== null) && (
+                : (query !== '' || book !== null || group !== null) && (
                     <VisuallyHidden>{t('contacts.found', { count: items.length })}</VisuallyHidden>
                   ))}
           </div>
@@ -275,11 +372,17 @@ export function ContactsPage({ user }: { user: AuthUser }) {
             <SelectionBar
               count={selected.size}
               actions={[
+                { id: 'groups', label: t('contacts.groups.edit'), icon: 'people' },
+                ...(chosen.length > 1 && chosen.length <= MERGED_MAX
+                  ? [{ id: 'merge', label: t('contacts.duplicates.merge'), icon: 'copy' as const }]
+                  : []),
                 { id: 'export', label: t('contacts.export'), icon: 'download' },
                 { id: 'delete', label: t('contacts.card.delete'), icon: 'trash' },
               ]}
               onAction={(action) => {
-                if (action === 'export') exportAll(chosen);
+                if (action === 'groups') setGrouping(chosen);
+                else if (action === 'merge') setMerging(chosen);
+                else if (action === 'export') exportAll(chosen);
                 else remove(chosen);
               }}
               onClear={() => {
@@ -414,6 +517,7 @@ export function ContactsPage({ user }: { user: AuthUser }) {
       {creating && (
         <ContactForm
           contact={null}
+          group={group ?? undefined}
           addressBookId={target}
           gone={hidden}
           onClose={() => {
@@ -421,6 +525,42 @@ export function ContactsPage({ user }: { user: AuthUser }) {
           }}
           onSaved={() => {
             announce(t('contacts.announce.saved'));
+          }}
+        />
+      )}
+      {merging !== null && (
+        <DuplicatesDialog
+          chosen={merging === 'all' ? null : merging}
+          gone={hidden}
+          // Après les suppressions en attente : la fiche gardée ne doit pas en être une.
+          merge={(ids, version) => page.exclusive(() => api.mergeContacts(ids, version))}
+          onMerged={(kept, removed) => {
+            // La barre de sélection, d'où l'on vient, va disparaître.
+            if (merging !== 'all') vacated.current = items.findIndex((c) => c.id === kept.id);
+            selection.clear();
+            if (opened !== undefined && removed.includes(opened)) {
+              void navigate({
+                to: '/contacts/$contactId',
+                params: { contactId: kept.id },
+                state: { contactFromList: fromList },
+                replace: true,
+              });
+            }
+            announce(t('contacts.duplicates.done'));
+          }}
+          onClose={() => {
+            setMerging(null);
+          }}
+        />
+      )}
+      {grouping !== null && (
+        <GroupsDialog
+          contacts={grouping}
+          onClose={() => {
+            setGrouping(null);
+          }}
+          onSaved={() => {
+            announce(t('contacts.groups.saved'));
           }}
         />
       )}

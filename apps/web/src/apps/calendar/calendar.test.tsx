@@ -64,6 +64,7 @@ function fakeCalendar(occurrences: Occurrence[] = [DENTIST], truncated = false) 
   const events = new Map<string, CalendarEvent>([['ev1', DENTIST_EVENT]]);
   const api: Partial<ApiClient> = {
     listCalendars: vi.fn(() => Promise.resolve(CALENDARS)),
+    listContactBirthdays: vi.fn<ApiClient['listContactBirthdays']>(() => Promise.resolve([])),
     listOccurrences: vi.fn(() => Promise.resolve({ items: occurrences, truncated })),
     searchEvents: vi.fn(() => Promise.resolve({ items: found, truncated: false })),
     getEvent: vi.fn((id: string) =>
@@ -1362,5 +1363,82 @@ describe('calendar: import', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Importer' }));
     expect(await within(dialog).findByText(/décompressez/)).toBeTruthy();
     expect(api.importCalendar).not.toHaveBeenCalled();
+  });
+});
+
+describe('birthdays of the contacts', () => {
+  const LEA = { contactId: 'c7', name: 'Léa Durand', birthday: '1985-12-08' };
+  const TITLE = 'Léa Durand, anniversaire (41 ans)';
+  const open = (path: string, setup?: (api: Partial<ApiClient>) => void) => {
+    const { api } = fakeCalendar();
+    api.listContactBirthdays = vi.fn(() => Promise.resolve([LEA]));
+    setup?.(api);
+    const storage = memoryStorage();
+    renderApp({ path, api, preferences: createPreferences(storage) });
+    return { api, storage, user: userEvent.setup() };
+  };
+  const chip = () => screen.findByRole('button', { name: /^Léa Durand, anniversaire \(41 ans\)/ });
+
+  it.each(['month', 'week', 'day', 'list'])('shows them in the %s view', async (view) => {
+    open(`/calendar?view=${view}&date=2026-12-08`);
+    // Lu avec le nom de son agenda : la couleur ne suffit pas.
+    expect((await chip()).textContent).toContain('Anniversaires');
+  });
+
+  it('opens a card that only reads, with the way to the contact', async () => {
+    const { user } = open('/calendar?view=month&date=2026-12-08');
+    await user.click(await chip());
+    const dialog = within(await screen.findByRole('dialog', { name: TITLE }));
+    expect(dialog.getByText('mardi 8 décembre 2026')).toBeTruthy();
+    expect(dialog.getByText('8 décembre 1985')).toBeTruthy();
+    expect(dialog.getByRole('link', { name: 'Ouvrir la fiche' }).getAttribute('href')).toBe(
+      '/contacts/c7',
+    );
+    for (const name of ['Modifier', 'Supprimer', 'Dupliquer']) {
+      expect(dialog.queryByRole('button', { name })).toBeNull();
+    }
+    expect(await axeViolations()).toEqual([]);
+    await user.click(dialog.getByRole('button', { name: 'Fermer' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('never moves', async () => {
+    open('/calendar?view=month&date=2026-12-08');
+    expect((await chip()).getAttribute('draggable')).toBe('false');
+  });
+
+  it('hides them like a calendar, and remembers it', async () => {
+    const { user, storage } = open('/calendar?view=month&date=2026-12-08');
+    await chip();
+    await user.click(screen.getByRole('checkbox', { name: 'Anniversaires' }));
+    expect(screen.queryByText(TITLE)).toBeNull();
+    expect(createPreferences(storage).hiddenCalendars('kc-alice')).toEqual([':birthdays']);
+    // Ni renommer ni recolorer : ce n'est pas un agenda enregistré.
+    expect(
+      screen.queryByRole('button', { name: /Modifier l.agenda « Anniversaires »/ }),
+    ).toBeNull();
+  });
+
+  it('does not read the contacts while they are hidden', async () => {
+    const storage = memoryStorage();
+    createPreferences(storage).hideCalendars('kc-alice', [':birthdays']);
+    const { api } = fakeCalendar();
+    renderApp({
+      path: '/calendar?view=month&date=2026-12-08',
+      api,
+      preferences: createPreferences(storage),
+    });
+    expect(await screen.findByRole('button', { name: /Dentiste/ })).toBeTruthy();
+    expect(api.listContactBirthdays).not.toHaveBeenCalled();
+  });
+
+  it('keeps the calendar usable when the contacts cannot be read', async () => {
+    open('/calendar?view=month&date=2026-12-08', (api) => {
+      api.listContactBirthdays = () => Promise.reject(new ApiError(503, '/problems/unavailable'));
+    });
+    expect(
+      await screen.findByText(fr.calendar.birthdays.failed, {}, { timeout: 8000 }),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Dentiste/ })).toBeTruthy();
   });
 });

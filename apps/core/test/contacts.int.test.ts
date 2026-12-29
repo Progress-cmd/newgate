@@ -144,6 +144,106 @@ describe('contacts routes', () => {
     expect((await sendVcf(dora, 'PK\u0003\u0004', 'application/zip')).status).toBe(415);
   });
 
+  it('lists, fills, renames and removes a group, each person seeing only their own', async () => {
+    const created = await g.call(carol, 'POST', '/contacts', {
+      json: { ...helene, groups: ['Famille'] },
+    });
+    const id = created.json.id as string;
+    expect(created.json.groups).toEqual(['Famille']);
+    const members = await g.call(carol, 'POST', '/contact-groups/members', {
+      json: { name: 'Chorale', contactIds: [id], member: true },
+    });
+    expect([members.status, members.json]).toEqual([200, { changed: 1 }]);
+    const renamed = await g.call(carol, 'PATCH', '/contact-groups', {
+      json: { name: 'Famille', newName: 'Proches' },
+    });
+    expect([renamed.status, renamed.json]).toEqual([200, { changed: 1 }]);
+    expect((await g.call(carol, 'GET', '/contact-groups')).json).toEqual({
+      items: [
+        { name: 'Chorale', count: 1 },
+        { name: 'Proches', count: 1 },
+      ],
+    });
+    const listed = await g.call(carol, 'GET', '/contacts?group=Proches');
+    expect((listed.json.items as { id: string }[]).map((c) => c.id)).toEqual([id]);
+    for (const who of [alice, bob]) {
+      expect((await g.call(who, 'GET', '/contact-groups')).json).toEqual({ items: [] });
+      const stolen = await g.call(who, 'POST', '/contact-groups/members', {
+        json: { name: 'Pris', contactIds: [id], member: true },
+      });
+      expect(stolen.json).toEqual({ changed: 0 });
+      expect((await g.call(who, 'DELETE', '/contact-groups?name=Proches')).status).toBe(404);
+    }
+    expect((await g.call(carol, 'DELETE', '/contact-groups?name=Proches')).status).toBe(204);
+    expect((await g.call(carol, 'GET', `/contacts/${id}`)).json.groups).toEqual(['Chorale']);
+    for (const json of [
+      { name: '', contactIds: [id], member: true },
+      { name: 'X', contactIds: [], member: true },
+      { name: 'a\nb', contactIds: [id], member: true },
+    ]) {
+      expect((await g.call(carol, 'POST', '/contact-groups/members', { json })).status).toBe(400);
+    }
+    await g.call(carol, 'DELETE', `/contacts/${id}`);
+  });
+
+  it('finds, previews and merges duplicates, never with a card of someone else', async () => {
+    const one = await g.call(carol, 'POST', '/contacts', { json: helene });
+    const two = await g.call(carol, 'POST', '/contacts', {
+      json: { ...helene, phones: [], organization: 'Mairie' },
+    });
+    const contactIds = [one.json.id as string, two.json.id as string];
+    const found = await g.call(carol, 'GET', '/contact-duplicates');
+    expect(found.json).toMatchObject({ total: 1, items: [{ reasons: ['email', 'name'] }] });
+    const preview = await g.call(carol, 'POST', '/contact-merges/preview', {
+      json: { contactIds },
+    });
+    expect(preview.json).toMatchObject({ contact: { organization: 'Mairie' }, dropped: [] });
+    const version = preview.json.version as string;
+
+    for (const who of [alice, bob]) {
+      const mine = await g.call(who, 'POST', '/contacts', { json: { name: { full: 'À moi' } } });
+      const mixed = [mine.json.id as string, contactIds[0] ?? ''];
+      // Un identifiant ne vaut que dans son propre carnet : au pire, il y désigne une autre fiche.
+      if (mixed[0] !== mixed[1]) {
+        const stolen = await g.call(who, 'POST', '/contact-merges/preview', {
+          json: { contactIds: mixed },
+        });
+        expect(JSON.stringify(stolen.json)).not.toContain('Mairie');
+      }
+      await g.call(who, 'DELETE', `/contacts/${mine.json.id as string}`);
+    }
+
+    const late = await g.call(carol, 'POST', '/contact-merges', {
+      json: { contactIds, version: 'autre' },
+    });
+    expect([late.status, late.json.type]).toEqual([409, '/problems/contact-changed']);
+    for (const ids of [[contactIds[0]], [contactIds[0], contactIds[0]]]) {
+      const bad = await g.call(carol, 'POST', '/contact-merges', {
+        json: { contactIds: ids, version },
+      });
+      expect(bad.status).toBe(400);
+    }
+    const merged = await g.call(carol, 'POST', '/contact-merges', {
+      json: { contactIds, version },
+    });
+    expect([merged.status, merged.json.id]).toEqual([200, contactIds[0]]);
+    expect((await g.call(carol, 'GET', `/contacts/${contactIds[1] ?? ''}`)).status).toBe(404);
+    await g.call(carol, 'DELETE', `/contacts/${contactIds[0] ?? ''}`);
+  });
+
+  it('gives the birthdays of one’s own contacts only, and nothing else of the card', async () => {
+    const { json } = await g.call(carol, 'POST', '/contacts', {
+      json: { ...helene, birthday: '1985-04-12' },
+    });
+    expect((await g.call(carol, 'GET', '/contact-birthdays')).json).toEqual({
+      items: [{ contactId: json.id, name: 'Hélène Durand', birthday: '1985-04-12' }],
+    });
+    for (const other of [alice, bob]) {
+      expect((await g.call(other, 'GET', '/contact-birthdays')).json).toEqual({ items: [] });
+    }
+    await g.call(carol, 'DELETE', `/contacts/${json.id as string}`);
+  });
+
   it('answers 404 to Bob and Carol on every route for a contact of Alice', async () => {
     const created = await g.call(alice, 'POST', '/contacts', { json: helene });
     const id = created.json.id as string;
@@ -170,6 +270,14 @@ describe('contacts routes', () => {
       ['PATCH', '/contacts/b'],
       ['DELETE', '/contacts/b'],
       ['POST', '/contacts/imports'],
+      ['GET', '/contact-groups'],
+      ['PATCH', '/contact-groups'],
+      ['DELETE', '/contact-groups'],
+      ['POST', '/contact-groups/members'],
+      ['GET', '/contact-duplicates'],
+      ['GET', '/contact-birthdays'],
+      ['POST', '/contact-merges/preview'],
+      ['POST', '/contact-merges'],
     ] as const) {
       expect((await g.call(null, method, url)).status).toBe(401);
     }

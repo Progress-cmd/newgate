@@ -35,6 +35,7 @@ import { type MailView, SEARCH } from './place.ts';
 import { filed, shownIn } from './filing.ts';
 import { mailboxName, useMarkShown, useMessage, useRefreshCounts } from './queries.ts';
 import { Loading } from './screen.tsx';
+import { SenderContact } from './sender-contact.tsx';
 import type { Group } from './groups.ts';
 import { useKeyHint } from './use-mail-keys.ts';
 
@@ -82,8 +83,9 @@ function Headers({
       {rows.map(([key, list]) => (
         <div key={key} className="contents">
           <dt className="text-muted">{t(`mail.message.${key}`)}</dt>
-          <dd>
+          <dd className="flex min-w-0 flex-wrap items-center gap-x-4">
             <People list={list} />
+            {key === 'from' && <SenderContact message={message} boxes={boxes} />}
           </dd>
         </div>
       ))}

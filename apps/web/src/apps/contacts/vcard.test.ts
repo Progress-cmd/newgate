@@ -8,6 +8,7 @@ const HELENE: Contact = {
   name: { given: 'Hélène', family: 'Durand; fils', full: 'Hélène Durand' },
   emails: [{ type: 'work', value: 'helene@example.org' }],
   phones: [{ type: 'mobile', value: '+33 6 12 34 56 78' }],
+  groups: [],
   nickname: 'Lélé, Ln',
   title: 'Directrice',
   websites: ['https://a.example.org/?a=1,2'],

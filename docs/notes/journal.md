@@ -4,6 +4,23 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-29 — Session 53 : contacts reliés au mail et à l'agenda
+
+**Fait**
+- Mise en service de D-135.
+- Contacts (D-136, dernière des quatre PR) : ajouter l'expéditeur d'un message, groupes, fusion des doublons, anniversaires dans l'agenda.
+
+**Appris**
+- La relecture indépendante a trouvé des pertes silencieuses à la fusion (nom absent, service, date incomplète), une recherche de doublons qui pouvait bloquer `core` 90 s, et une étiquette effacée si le téléphone écrivait au même moment. Mes tests ne prenaient que des fiches bien remplies : essayer aussi les fiches vides, partielles et le pire volume.
+- Les agendas masqués sont relus par une liste fermée de valeurs : une valeur nouvelle, refusée, faisait oublier toutes les autres. Le test de l'écran l'a trouvé.
+- Casser le code exprès (six endroits) a montré un trou dans des tests écrits en même temps que lui.
+- `/tmp` est en mémoire vive et vidé au redémarrage : commiter à chaque étape. Les suites lourdes passent par `tools/limits/run.ts`, une à la fois : lancées ensemble, elles ont pris la mémoire du PC et fait échouer deux tests sans raison.
+
+**Reste**
+- Essai sur un vrai téléphone : groupes et fusion (`docs/compat/agenda-contacts.md`).
+- « Écrire » à un groupe met tout le monde dans « À » : à revoir si Francis préfère la copie cachée.
+- Un doublon écarté revient à chaque recherche : ajouter « ce n'est pas un doublon » si cela gêne.
+
 ## 2026-12-29 — Session 52 : fiches de contact complètes
 
 **Fait**
