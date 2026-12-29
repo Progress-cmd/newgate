@@ -281,27 +281,33 @@ export function GroupActions({
     <>
       <div role="group" aria-label={group} className="flex flex-wrap gap-2">
         {config.webmail && (
-          <Button disabled={busy} onClick={() => void write()}>
-            {t('contacts.groups.write')}
+          <Button
+            aria-label={t('contacts.groups.write')}
+            disabled={busy}
+            onClick={() => void write()}
+          >
+            {t('contacts.groups.short.write')}
           </Button>
         )}
         <Button
           variant="secondary"
+          aria-label={t('contacts.groups.rename')}
           disabled={busy}
           onClick={() => {
             setAsking('rename');
           }}
         >
-          {t('contacts.groups.rename')}
+          {t('contacts.groups.short.rename')}
         </Button>
         <Button
           variant="secondary"
+          aria-label={t('contacts.groups.remove')}
           disabled={busy}
           onClick={() => {
             setAsking('remove');
           }}
         >
-          {t('contacts.groups.remove')}
+          {t('contacts.groups.short.remove')}
         </Button>
       </div>
       {problem !== null && <Alert tone="error">{problem}</Alert>}

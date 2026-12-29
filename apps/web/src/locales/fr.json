@@ -1314,7 +1314,13 @@
       "photoAdded": "Photo ajoutée.",
       "photoRemoved": "Photo retirée."
     },
+    "sidebar": "Carnets et groupes",
     "groups": {
+      "short": {
+        "write": "Écrire",
+        "rename": "Renommer",
+        "remove": "Retirer"
+      },
       "title": "Groupes",
       "edit": "Groupes des contacts choisis",
       "new": "Nouveau groupe",

@@ -1314,7 +1314,13 @@
       "photoAdded": "Photo added.",
       "photoRemoved": "Photo removed."
     },
+    "sidebar": "Address books and groups",
     "groups": {
+      "short": {
+        "write": "Write",
+        "rename": "Rename",
+        "remove": "Remove"
+      },
       "title": "Groups",
       "edit": "Groups of the selected contacts",
       "new": "New group",

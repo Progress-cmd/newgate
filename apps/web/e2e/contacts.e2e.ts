@@ -150,6 +150,87 @@ test('alice fills a complete card: photo, addresses, birthday and website', asyn
   expect((await deleted).status()).toBe(204);
 });
 
+test('alice files contacts in a group, renames it, writes to it and removes it', async ({
+  page,
+}, info) => {
+  const stamp = `${info.project.name} ${String(Date.now())}`;
+  const group = `Chorale ${stamp}`;
+  const renamed = `Choeur ${stamp}`;
+  await login(page, ALICE);
+  await openApp(page, 'Contacts');
+  for (const [given, inGroup] of [
+    ['Ana', true],
+    ['Bilal', false],
+  ] as const) {
+    await page.getByRole('button', { name: 'Nouveau contact' }).click();
+    const form = page.getByRole('dialog', { name: 'Nouveau contact' });
+    await form.getByLabel('Prénom').fill(given);
+    await form.getByLabel('Nom', { exact: true }).fill(stamp);
+    await form.getByRole('button', { name: 'Ajouter une adresse e-mail' }).click();
+    await form
+      .getByLabel('Adresse e-mail 1', { exact: true })
+      .fill(`${given.toLowerCase()}.${String(Date.now())}@example.org`);
+    if (inGroup) await form.getByLabel('Nouveau groupe').fill(group);
+    await expectUsableScreen(page);
+    await form.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(form).toBeHidden();
+  }
+
+  // Le second contact rejoint le groupe depuis la sélection.
+  await page.getByRole('searchbox', { name: 'Rechercher un contact' }).fill(`Bilal ${stamp}`);
+  await page
+    .getByRole('checkbox', { name: `Sélectionner « Bilal ${stamp} »` })
+    .check({ force: true });
+  await page.getByRole('button', { name: 'Groupes des contacts choisis' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Groupes des contacts choisis' });
+  await dialog.getByRole('checkbox', { name: group }).check();
+  await expectUsableScreen(page);
+  await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: 'Tout désélectionner' }).click();
+  await page.getByRole('searchbox', { name: 'Rechercher un contact' }).fill('');
+
+  const menu = page.getByRole('button', { name: 'Carnets et groupes' });
+  const openGroup = async (name: string) => {
+    if (await menu.isVisible()) await menu.click();
+    await page.getByRole('list', { name: 'Groupes' }).getByRole('button', { name }).click();
+    await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+  };
+  await openGroup(group);
+  const list = page.getByRole('list', { name: 'Liste des contacts' });
+  await expect(list.getByRole('link')).toHaveCount(2);
+  await expectUsableScreen(page);
+
+  await page.getByRole('button', { name: 'Renommer le groupe' }).click();
+  await page.getByRole('dialog').getByRole('textbox').fill(renamed);
+  await page.getByRole('dialog').getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: renamed })).toBeVisible();
+  await expect(list.getByRole('link')).toHaveCount(2);
+
+  await page.getByRole('button', { name: 'Écrire au groupe' }).click();
+  const to = page.getByRole('combobox', { name: 'À', exact: true });
+  await expect(to).toHaveValue(/Ana .*@example\.org.*Bilal .*@example\.org/);
+  await page.goto('/contacts');
+  await expect(page.getByRole('heading', { level: 1, name: 'Contacts' })).toBeVisible();
+
+  await openGroup(renamed);
+  await page.getByRole('button', { name: 'Retirer le groupe' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Retirer le groupe' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Contacts' })).toBeVisible();
+  await page.getByRole('searchbox', { name: 'Rechercher un contact' }).fill(stamp);
+  await expect(list.getByRole('link')).toHaveCount(2);
+
+  for (const given of ['Ana', 'Bilal']) {
+    await page
+      .getByRole('checkbox', { name: `Sélectionner « ${given} ${stamp} »` })
+      .check({ force: true });
+  }
+  await page.getByRole('button', { name: 'Supprimer' }).click();
+  const deleted = page.waitForResponse((r) => r.request().method() === 'DELETE');
+  await page.getByRole('button', { name: 'Fermer la notification' }).click();
+  expect((await deleted).status()).toBe(204);
+});
+
 test('alice imports the Android export, accents included', async ({ page }) => {
   await login(page, ALICE);
   await page.goto('/contacts');

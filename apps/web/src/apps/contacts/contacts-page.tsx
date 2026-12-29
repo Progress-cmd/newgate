@@ -247,7 +247,7 @@ export function ContactsPage({ user }: { user: AuthUser }) {
       title={card !== null && card.id === opened ? card.name.full : t('contacts.title')}
       search={<SearchField label={t('contacts.search')} value={typed} onChange={setTyped} />}
       sidebar={{
-        label: t('contacts.books'),
+        label: t('contacts.sidebar'),
         // Sur une fiche ouverte, le bouton flottant couvrirait son texte.
         actionOnlyWide: opened !== undefined,
         action: (
@@ -308,15 +308,17 @@ export function ContactsPage({ user }: { user: AuthUser }) {
             >
               {group ?? t('contacts.title')}
             </Title>
-            <Button
-              variant="secondary"
-              aria-label={t('contacts.import.title')}
-              onClick={() => {
-                setImporting(true);
-              }}
-            >
-              {t('contacts.import.open')}
-            </Button>
+            {group === null && (
+              <Button
+                variant="secondary"
+                aria-label={t('contacts.import.title')}
+                onClick={() => {
+                  setImporting(true);
+                }}
+              >
+                {t('contacts.import.open')}
+              </Button>
+            )}
           </div>
           {group !== null && (
             <GroupActions
