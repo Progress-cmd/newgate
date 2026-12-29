@@ -281,7 +281,7 @@ function phoneShape(type: PhoneType): {
 const withoutNull = (o: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null));
 
-function addressOf(components: { kind: string; value: string }[] | undefined): Address {
+export function addressOf(components: { kind: string; value: string }[] | undefined): Address {
   const address: Address = {};
   for (const [field, kind] of ADDRESS_KINDS) {
     const value = components
@@ -306,17 +306,18 @@ const shownEntries = <T>(
   shown: (value: T) => boolean,
 ): [string, T][] => Object.entries(map ?? {}).filter(([, value]) => shown(value));
 
-const emailsOf = (card: JsCard) => shownEntries(card.emails, (e) => e.address !== undefined);
-const phonesOf = (card: JsCard) => shownEntries(card.phones, (p) => p.number !== undefined);
+export const emailsOf = (card: JsCard) => shownEntries(card.emails, (e) => e.address !== undefined);
+export const phonesOf = (card: JsCard) => shownEntries(card.phones, (p) => p.number !== undefined);
 const nicknamesOf = (card: JsCard) => shownEntries(card.nicknames, (n) => (n.name ?? '') !== '');
 /** `ROLE` (ce que la personne fait) reste à part : la vue ne montre que `TITLE`. */
-const titleOf = (card: JsCard) =>
+export const titleOf = (card: JsCard) =>
   shownEntries(card.titles, (t) => t.kind !== 'role' && (t.name ?? '') !== '')[0];
 const linksOf = (card: JsCard) =>
   shownEntries(card.links, (l) => l.kind === undefined && (l.uri ?? '') !== '');
 const addressesOf = (card: JsCard) =>
   shownEntries(card.addresses, (a) => Object.keys(addressOf(a.components)).length > 0);
-const birthOf = (card: JsCard) => shownEntries(card.anniversaries, (a) => a.kind === 'birth')[0];
+export const birthOf = (card: JsCard) =>
+  shownEntries(card.anniversaries, (a) => a.kind === 'birth')[0];
 
 export const groupsOf = (card: JsCard) =>
   shownEntries(card.keywords, (on) => on).map(([name]) => name);
@@ -337,7 +338,7 @@ const splitNicknames = (value: string) =>
 
 const two = (n: number) => String(n).padStart(2, '0');
 
-function birthdayOf(card: JsCard): string | undefined {
+export function birthdayOf(card: JsCard): string | undefined {
   const date = birthOf(card)?.[1].date;
   if (date === undefined) return undefined;
   if (typeof date.utc === 'string') {
@@ -405,7 +406,7 @@ export function toContactView(card: JsCard): ContactView {
 }
 
 /** Texte comparable : minuscules, sans accents. */
-const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+export const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 /** Chaque mot apparaît dans le nom, le surnom, la fonction, un e-mail, un numéro ou l'organisation. */
 export function matches(view: ContactView, query: string): boolean {
@@ -444,7 +445,7 @@ const addressEntry = (a: ContactAddress) =>
   withoutNull({ components: addressComponents(a), contexts: emailContexts(a.type) });
 const isFilled = (a: ContactAddress) => addressComponents(a).length > 0;
 
-const partialDate = (birthday: string) => ({
+export const partialDate = (birthday: string) => ({
   '@type': 'PartialDate',
   ...parseBirthday(birthday),
 });
@@ -504,7 +505,7 @@ export function toJsCard(input: ContactInput): Record<string, unknown> {
 }
 
 /** Clé de chemin JMAP (JSON Pointer, RFC 6901). */
-const pointer = (key: string) => key.replaceAll('~', '~0').replaceAll('/', '~1');
+export const pointer = (key: string) => key.replaceAll('~', '~0').replaceAll('/', '~1');
 
 /** Correctif qui met la fiche dans un groupe ou l'en sort ; vide si elle y est déjà, ou n'y est pas. */
 export function memberPatch(
@@ -522,7 +523,7 @@ export function memberPatch(
 }
 
 /** Clés libres `<prefix><n>` d'une table, jamais deux fois la même. */
-function freshKeys(map: Record<string, unknown> | undefined, prefix: string) {
+export function freshKeys(map: Record<string, unknown> | undefined, prefix: string) {
   const used = new Set(Object.keys(map ?? {}));
   return (from: number): string => {
     let n = from;

@@ -28,6 +28,7 @@ import {
   type ContactsApi,
   ContactTooLargeError,
   InvalidCursorError,
+  MAX_MERGED,
 } from '../application/contacts.ts';
 import {
   IMPORT_MAX_BYTES,
@@ -43,6 +44,7 @@ import {
   newGroupName,
   PHONE_TYPES,
 } from '../domain/card.ts';
+import { DROPPED_FIELDS, DUPLICATE_REASONS } from '../domain/merge.ts';
 import { PHOTO_MAX_BYTES, PhotoTooLargeError, UnreadablePhotoError } from '../domain/photo.ts';
 
 /** Écritures par utilisateur et par minute (D-51, contraintes globales du plan 2.1). */
@@ -135,6 +137,11 @@ const importResult = z.object({
   failed: z.array(z.object({ uid: z.string().optional(), reason: z.string() })),
 });
 
+const mergedIds = z
+  .array(id)
+  .min(2)
+  .max(MAX_MERGED)
+  .refine((ids) => new Set(ids).size === ids.length, 'ids');
 const regrouped = z.object({ changed: z.number().int() });
 
 /** Langue du tri : la première de `Accept-Language` que Intl connaît, sinon le français. */
@@ -229,6 +236,76 @@ export function registerContactsRoutes(
           ...(cursor === undefined ? {} : { cursor }),
         }),
       );
+    },
+  );
+
+  api.get(
+    '/contact-duplicates',
+    {
+      schema: {
+        tags,
+        operationId: 'listContactDuplicates',
+        summary: 'Fiches qui semblent être la même personne',
+        response: {
+          200: z.object({
+            items: z.array(
+              z.object({
+                reasons: z.array(z.enum(DUPLICATE_REASONS)),
+                contacts: z.array(contact),
+              }),
+            ),
+            total: z.number().int(),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return run(() => contacts.listDuplicates(ctx, localeOf(request)));
+    },
+  );
+
+  api.post(
+    '/contact-merges/preview',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'previewContactMerge',
+        summary: 'Résultat d’une fusion, sans rien écrire ; la première fiche reste',
+        body: z.object({ contactIds: mergedIds }).strict(),
+        response: {
+          200: z.object({
+            contact,
+            dropped: z.array(
+              z.object({ field: z.enum(DROPPED_FIELDS), value: z.string().optional() }),
+            ),
+            version: z.string(),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return run(() => contacts.previewMerge(ctx, request.body.contactIds));
+    },
+  );
+
+  api.post(
+    '/contact-merges',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'mergeContacts',
+        summary: 'Fusionner des fiches : la première reçoit le reste, les autres sont supprimées',
+        body: z.object({ contactIds: mergedIds, version: z.string().max(64) }).strict(),
+        response: { 200: contact },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return run(() => contacts.mergeContacts(ctx, request.body.contactIds, request.body.version));
     },
   );
 

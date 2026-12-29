@@ -10,7 +10,10 @@ export {
   ContactTooLargeError,
   createContactsModule,
   InvalidCursorError,
+  MAX_DUPLICATES,
   MAX_LISTED,
+  MAX_MERGED,
+  type MergePreview,
 } from './application/contacts.ts';
 export {
   createContactsImporter,

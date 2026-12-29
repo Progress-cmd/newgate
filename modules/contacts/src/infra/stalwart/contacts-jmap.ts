@@ -51,6 +51,11 @@ export interface ContactsGateway {
   allCards(ctx: MailContext, limit: number, properties: string[]): Promise<JsCard[]>;
   /** Une carte, avec l'état du compte au moment de la lecture. */
   snapshot(ctx: MailContext, id: string): Promise<{ card: JsCard | undefined; state: string }>;
+  /**
+   * Des cartes entières, dans l'ordre demandé, avec leurs lignes `X-…`, que Stalwart ne rend que si on les
+   * demande ; celles qui n'existent pas manquent.
+   */
+  snapshots(ctx: MailContext, ids: string[]): Promise<{ cards: JsCard[]; state: string }>;
   /** Écrit si rien n'a changé depuis cet état ; sinon `null`, et rien n'est écrit. */
   setUnchanged(ctx: MailContext, state: string, args: Args): Promise<Args | null>;
   set(ctx: MailContext, args: Args, opts?: JmapCallOptions): Promise<Args>;
@@ -116,6 +121,22 @@ export function createContactsGateway(mail: Pick<MailApi, 'jmap'>): ContactsGate
       const responses = await call(ctx, [['ContactCard/get', { ids: [id] }, 'g']]);
       const { list, state } = responseOf(responses, 0, 'ContactCard/get');
       return { card: (list as JsCard[])[0], state: String(state) };
+    },
+
+    async snapshots(ctx, ids) {
+      const responses = await call(ctx, [
+        ['ContactCard/get', { ids }, 'g'],
+        ['ContactCard/get', { ids, properties: ['id', 'vCard'] }, 'v'],
+      ]);
+      const { list, state } = responseOf(responses, 0, 'ContactCard/get');
+      const hidden = responseOf(responses, 1, 'ContactCard/get').list as JsCard[];
+      const cards = ids.flatMap((id) => {
+        const card = (list as JsCard[]).find((one) => one.id === id);
+        if (card === undefined) return [];
+        const vCard = hidden.find((one) => one.id === id)?.vCard;
+        return [vCard == null ? card : { ...card, vCard }];
+      });
+      return { cards, state: String(state) };
     },
 
     async setUnchanged(ctx, state, args) {
