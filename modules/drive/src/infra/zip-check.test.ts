@@ -11,7 +11,13 @@ import {
   zip64Extra,
   zip64Values,
 } from '../../test/crafted-zip.ts';
-import { craftGzip, craftTar, type CraftedTarEntry, mistaken } from '../../test/crafted-tar.ts';
+import {
+  attribute,
+  craftGzip,
+  craftTar,
+  type CraftedTarEntry,
+  mistaken,
+} from '../../test/crafted-tar.ts';
 import { createZipFinder, type Fragment, readAgain } from './zip-check.ts';
 
 const LIMIT = 64 * 1024;
@@ -874,7 +880,7 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
 
   it('accepts a tar read to its last byte', async () => {
     const long = { name: '././@LongLink', type: 'L', content: Buffer.from(`${'d/'.repeat(80)}\0`) };
-    const pax = { type: 'x', content: Buffer.from('19 mtime=1700000000\n') };
+    const pax = attribute('mtime', '1700000000');
     const tars: Record<string, Buffer> = {
       ordinaire: craftTar([{ name: 'd/', type: '5' }, file, { name: 'vide' }, file]),
       'ancien genre de fichier': craftTar([{ ...file, type: '\0' }]),
@@ -931,7 +937,18 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
       'en-tête coupé': craftTar([file], Buffer.from('a')),
       'bloc incomplet': one({ padding: 7 }),
       'entrée après la fin': Buffer.concat([craftTar([file]), craftTar([file])]),
-      'en-tête étendu énorme': craftTar([{ type: 'x', content: Buffer.alloc(2 ** 20 + 1, 48) }]),
+      // 7-Zip y retrouverait l'entrée (mesuré avec la version 26).
+      'entrée dans un nom long': craftTar([{ type: 'K', content: craftTar([file]) }]),
+      'nom long qui reprend': craftTar([{ type: 'L', content: Buffer.from('a\x00b\x00') }]),
+      'attributs qui débordent': craftTar([
+        { type: 'x', content: Buffer.from('9 a=bcd\n9 a=b\n') },
+      ]),
+      'attributs sans longueur': craftTar([{ type: 'x', content: Buffer.from('a=bcd\n') }]),
+      'attributs suivis d’autre chose': craftTar([
+        { type: 'g', content: Buffer.from('8 a=bcd\n\0\0') },
+      ]),
+      'taille redéfinie': craftTar([attribute('size', '512')]),
+      'en-tête étendu énorme': craftTar([attribute('a', 'n'.repeat(2 ** 20))]),
     };
     for (const [name, bytes] of Object.entries(tars)) {
       expect([
@@ -966,19 +983,12 @@ describe('readAgain, contenus que l’antivirus prend pour un tar ou un disque (
     }
   });
 
-  it('has the antivirus read the headers that it skips in a tar', async () => {
-    const pax = (value: string) => ({ type: 'x', content: Buffer.from(value) });
-    const tar = craftTar([pax('un'), file, pax('deux'), file]);
-    expect(await fragments(tar)).toEqual({ reason: null, kept: ['undeux'] });
-    const inZip = craftZip([{ content: tar }]);
-    expect(await fragments(inZip)).toEqual({ reason: null, kept: ['undeux'] });
-    expect(await fragments(craftTar([file]))).toEqual({ reason: null, kept: [] });
-    expect(await check(tar, { onFragment: null })).toBe('limits');
-    // Un lecteur de PDF accepte un document qui commence un peu plus loin.
-    expect(await check(craftTar([pax('9 a=%PDF-1.4'), file]))).toBe('limits');
-    // Mis bout à bout, ils tromperaient encore l'antivirus.
-    expect(await check(craftTar([pax('n'.repeat(200)), pax(`${'n'.repeat(57)}ustar`)]))).toBe(
-      'limits',
-    );
+  it('refuses, in what the antivirus skips, the start of a format looked for further on', async () => {
+    for (const sign of ['%PDF-1.4', 'Rar!', '7z\xbc\xaf', 'MSCF']) {
+      const name = { type: 'L', content: Buffer.from(`${sign}\0`, 'latin1') };
+      for (const extra of [attribute('a', sign), name]) {
+        expect([sign, await check(craftTar([extra, file]))]).toEqual([sign, 'limits']);
+      }
+    }
   });
 });

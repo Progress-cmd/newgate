@@ -20,7 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createClamdScanner, type ClamdResult, type Scanner } from '../src/infra/clamav/clamd.ts';
 import { BLOB_RESCAN, BLOB_STORED, blobKey, type BlobStorage } from '../src/index.ts';
 import { createDriveScanHandlers } from '../src/jobs/scan-blob.ts';
-import { craftGzip, craftTar, mistaken } from './crafted-tar.ts';
+import { craftTar, mistaken } from './crafted-tar.ts';
 import { blindSpots, buried, craftZip } from './crafted-zip.ts';
 import { BUCKET, type DriveFixture, startDriveFixture, uploadFile } from './support.ts';
 
@@ -405,20 +405,6 @@ describe('verdicts avec le vrai clamd', () => {
         read_through: false,
       });
     }
-  });
-
-  it('l’en-tête étendu d’un tar, que clamd saute, lui est donné (D-132)', async () => {
-    const scanner = spy(liveScanner());
-    const file = { content: Buffer.from('bonjour') };
-    // Compressé : dans les octets bruts, clamd le verrait.
-    const hidden = craftGzip('a', deflateRawSync(MARKER_BYTES()));
-    const d = await deposit(craftTar([{ type: 'x', content: hidden }, file]), 'a.tar');
-    await handlerOf({ scanner }).run(d.t, d.blobId, 1);
-    expect(scanner.results[0]).toEqual({ kind: 'ok' });
-    expect(await stateOf(d.t, d.blobId)).toMatchObject({
-      scan_status: 'infected',
-      scan_signature: 'NewGate.Test.Marker.UNOFFICIAL',
-    });
   });
 
   it('une image disque ou un tar dont les archives sont lisibles est sain', async () => {

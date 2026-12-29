@@ -6,7 +6,7 @@ import { crc32, createInflateRaw } from 'node:zlib';
 import { createEntryNames, createMacroFinder } from '../domain/macros.ts';
 import type { ScanReason } from '../domain/scan.ts';
 import { inflateWhatCan } from './partial-inflate.ts';
-import { readTarHeader, startsLikeAnother, TAR_BLOCK } from './tar-header.ts';
+import { isTarExtra, readTarHeader, startsLikeAnother, TAR_BLOCK } from './tar-header.ts';
 
 export interface ReadThroughLimits {
   /** Taille d'un membre à partir de laquelle l'antivirus le saute (`MaxFileSize`). */
@@ -48,8 +48,8 @@ const MAX_BROKEN_TOTAL = 16 * 2 ** 20;
 const MAX_BROKEN_ENTRIES = 1000;
 /** Lu d'avance pour de petites entrées voisines, plutôt qu'une demande au stockage pour chacune. */
 const BLOCK_BYTES = 2 ** 20;
-/** En-têtes étendus de tous les tar d'un contenu, gardés en mémoire pour l'antivirus. */
-const MAX_APART_BYTES = 2 ** 20;
+/** Un nom long ou des attributs, dans un tar : gardés en mémoire. */
+const MAX_EXTRA_BYTES = 2 ** 20;
 
 const signed = (signature: number): Buffer => {
   const bytes = Buffer.alloc(4);
@@ -356,22 +356,12 @@ class Reader {
   #entries = 0;
   readonly #onMacros: () => void;
   readonly #zipsElsewhere: boolean;
-  readonly #apart: Buffer[] = [];
-  #apartBytes = 0;
 
   /** `zipsElsewhere` : les ZIP rangés dans un tar sont relus par ailleurs (`RawContent`). */
   constructor(limits: ReadThroughLimits, onMacros: () => void, zipsElsewhere = false) {
     this.#limits = limits;
     this.#onMacros = onMacros;
     this.#zipsElsewhere = zipsElsewhere;
-  }
-
-  /** Les en-têtes étendus des tar lus, mis bout à bout : l'antivirus les saute. */
-  apart(): Buffer {
-    const bytes = Buffer.concat(this.#apart);
-    // Un lecteur de PDF accepte un document qui commence un peu plus loin ; et le tout ne doit tromper personne.
-    if (takenFor(bytes) !== null || bytes.includes('%PDF-')) throw new NotReadError();
-    return bytes;
   }
 
   /** Lit un contenu jusqu'au bout ; lève NotReadError si c'est un ZIP ou un tar qui ne se lit pas en entier. */
@@ -402,8 +392,10 @@ class Reader {
       if (header.kind === 'end') break;
       if (header.kind === 'empty') continue;
       const { size } = header;
-      if (header.kind === 'apart') await this.#keepApart(bytes, size);
-      else await this.#tarFile(bytes, size, depth);
+      if (header.kind === 'file') await this.#tarFile(bytes, size, depth);
+      else if (size > MAX_EXTRA_BYTES || !isTarExtra(header.kind, await bytes.exactly(size))) {
+        throw new NotReadError();
+      }
       const padding = await bytes.exactly((TAR_BLOCK - (size % TAR_BLOCK)) % TAR_BLOCK);
       if (padding.some((byte) => byte !== 0)) throw new NotReadError();
     }
@@ -423,16 +415,6 @@ class Reader {
       throw new NotReadError();
     }
     await this.content(stored(bytes, size), depth + 1);
-  }
-
-  async #keepApart(bytes: Bytes, size: number): Promise<void> {
-    this.#apartBytes += size;
-    if (this.#apartBytes > MAX_APART_BYTES) throw new NotReadError();
-    const data = await bytes.exactly(size);
-    // Une taille redéfinie : les autres logiciels la suivent, pas l'antivirus.
-    if (/(^|\n)\d+ size=/.test(data.toString('latin1'))) throw new NotReadError();
-    // Copie : une tranche garderait tout le morceau lu.
-    this.#apart.push(Buffer.from(data));
   }
 
   /** Autre contenu, dans une archive : un ZIP accroché à sa fin ne peut pas être relu, il faudrait revenir en arrière. */
@@ -774,12 +756,6 @@ export interface ReadAgainHooks {
 /** Un morceau n'est pas sain : la lecture s'arrête là. */
 class StoppedError extends Error {}
 
-async function give(fragment: Fragment, hooks: ReadAgainHooks): Promise<void> {
-  if (fragment.size === 0) return;
-  if (hooks.onFragment === undefined) throw new NotReadError();
-  if (!(await hooks.onFragment(fragment))) throw new StoppedError();
-}
-
 /**
  * Contenu qui n'est pas un ZIP, et qui peut en porter : programme, image disque, archive d'un autre genre, ancien
  * document Office dont les secteurs sont dans le désordre (D-126), ou photo à laquelle on en a accroché un (D-131).
@@ -867,6 +843,12 @@ class RawContent {
     if (this.#left < 0) throw new NotReadError();
   }
 
+  async #give(fragment: Fragment): Promise<void> {
+    if (fragment.size === 0) return;
+    if (this.#hooks.onFragment === undefined) throw new NotReadError();
+    if (!(await this.#hooks.onFragment(fragment))) throw new StoppedError();
+  }
+
   /**
    * Une entrée entière. L'antivirus en lit certaines de lui-même, mais pas derrière tout contenu, ni quand les tailles
    * viennent après les données : elles lui sont toutes données.
@@ -878,7 +860,7 @@ class RawContent {
     }
     if (size === 0) return;
     this.#spend(packed);
-    const fragment: Fragment = {
+    await this.#give({
       size,
       open: async () => {
         const part =
@@ -887,8 +869,7 @@ class RawContent {
             : inMemory(await this.#read(data, packed));
         return unchanged(method === STORE ? part : inflatedPart(part), crc);
       },
-    };
-    await give(fragment, this.#hooks);
+    });
   }
 
   async #read(start: number, length: number): Promise<Buffer> {
@@ -955,7 +936,7 @@ class RawContent {
       macros.push(bytes);
       if (macros.found()) this.#hooks.onMacros?.();
       await this.#reader.content(inMemory(bytes), 1);
-      await give({ size: bytes.length, open: () => Promise.resolve(inMemory(bytes)) }, this.#hooks);
+      await this.#give({ size: bytes.length, open: () => Promise.resolve(inMemory(bytes)) });
     }
   }
 
@@ -1054,28 +1035,17 @@ export async function readAgain(
   const newReader = (zipsElsewhere = false) =>
     new Reader(limits, () => hooks.onMacros?.(), zipsElsewhere);
   const whole = () => source.open({ start: 0, end: source.size - 1 });
-  const giveApart = async (reader: Reader): Promise<void> => {
-    const bytes = reader.apart();
-    await give({ size: bytes.length, open: () => Promise.resolve(inMemory(bytes)) }, hooks);
-  };
   try {
     const taken = takenFor(source.head);
     if (taken === 'other') throw new NotReadError();
     const reader = newReader();
     if (looksLikeArchive(source.head)) {
       await reader.content(await whole(), 0);
-      await giveApart(reader);
       return null;
     }
     if (source.marks === null) throw new NotReadError();
-    if (taken === 'tar') {
-      const tar = newReader(true);
-      await tar.content(await whole(), 0);
-      await giveApart(tar);
-    }
+    if (taken === 'tar') await newReader(true).content(await whole(), 0);
     await new RawContent(source, reader, limits, hooks).read(source.marks);
-    // Un tar compressé dans une archive accrochée là.
-    await giveApart(reader);
     return null;
   } catch (error) {
     if (error instanceof StoppedError) return null;

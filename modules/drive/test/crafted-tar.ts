@@ -46,6 +46,14 @@ export function craftTar(
   return Buffer.concat([...entries.map(tarEntry), end]);
 }
 
+/** En-tête étendu à un attribut. */
+export function attribute(key: string, value: string, type = 'x'): CraftedTarEntry {
+  const line = ` ${key}=${value}\n`;
+  let length = line.length;
+  while (String(length).length + line.length !== length) length += 1;
+  return { type, content: Buffer.from(String(length) + line, 'latin1') };
+}
+
 /** Un gzip dont le nom interne est donné : `packed` est le contenu déjà compressé, sans en-tête. */
 export function craftGzip(name: string, packed: Uint8Array): Buffer {
   return Buffer.concat([

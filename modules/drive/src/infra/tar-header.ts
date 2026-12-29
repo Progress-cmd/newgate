@@ -51,18 +51,25 @@ export function startsLikeAnother(head: Uint8Array): boolean {
  * - `end` : bloc vide ;
  * - `file` : ClamAV en lit le contenu ;
  * - `empty` : dossier, lien, périphérique ; ClamAV passe à l'en-tête suivant sans regarder la taille ;
- * - `apart` : nom long ou attributs, dont ClamAV saute les données.
+ * - `name` et `attributes` : nom long et en-tête étendu de l'entrée suivante, dont ClamAV saute les données.
  */
 export interface TarHeader {
-  kind: 'end' | 'file' | 'empty' | 'apart';
+  kind: 'end' | 'file' | 'empty' | 'name' | 'attributes';
   size: number;
 }
 
 const KINDS: readonly (readonly [string, TarHeader['kind']])[] = [
   ['0\x007', 'file'],
   ['123456', 'empty'],
-  ['xgLK', 'apart'],
+  ['LK', 'name'],
+  ['xg', 'attributes'],
 ];
+
+/** Aucun octet de contrôle, puis des octets nuls jusqu'au bout. */
+function isText(value: string): boolean {
+  // eslint-disable-next-line no-control-regex -- justement.
+  return /^[^\x00-\x1f\x7f]*\0*$/.test(value);
+}
 
 /** Nombre en octal, entouré au plus d'espaces devant et d'espaces ou d'octets nuls derrière. */
 function octal(field: string): number | null {
@@ -75,8 +82,7 @@ export function readTarHeader(block: Buffer): TarHeader | null {
   if (block.every((byte) => byte === 0)) return { kind: 'end', size: 0 };
   const field = (from: number, to: number): string => block.toString('latin1', from, to);
   if (block[0] === 0 || !/^ustar[ \0]/.test(field(257, 263))) return null;
-  // eslint-disable-next-line no-control-regex -- justement : aucun octet de contrôle, puis des octets nuls.
-  if (!TEXTS.every(([from, to]) => /^[^\x00-\x1f\x7f]*\0*$/.test(field(from, to)))) return null;
+  if (!TEXTS.every(([from, to]) => isText(field(from, to)))) return null;
   const isNumber = ([from, to]: readonly [number, number]): boolean => {
     // Vide, ou en binaire quand l'octal ne suffit pas : ces champs-là, ClamAV ne les lit pas.
     const value = field(from, to);
@@ -98,6 +104,33 @@ export function readTarHeader(block: Buffer): TarHeader | null {
   const size = octal(field(124, 136));
   if (kind === undefined || size === null) return null;
   // Une taille sans données, ou l'inverse : ClamAV et les autres logiciels ne chercheraient pas la suite au même endroit.
-  if ((kind === 'empty' && size !== 0) || (kind === 'apart' && size === 0)) return null;
+  if (
+    (kind === 'empty' && size !== 0) ||
+    (size === 0 && (kind === 'name' || kind === 'attributes'))
+  )
+    return null;
   return { kind, size };
+}
+
+/** Débuts de formats que des logiciels cherchent plus loin que le premier octet. */
+const FAR_STARTS = ['%PDF-', 'Rar!', '7z\xbc\xaf', 'MSCF'];
+
+/**
+ * Les données d'un nom long ou d'attributs, que ClamAV saute : rien d'autre que ce qu'elles doivent être. 7-Zip, devant
+ * un nom long qui n'en est pas un, y cherche des entrées (mesuré avec la version 26).
+ */
+export function isTarExtra(kind: TarHeader['kind'], data: Buffer): boolean {
+  if (FAR_STARTS.some((sign) => data.includes(sign, 0, 'latin1'))) return false;
+  if (kind === 'name') return isText(data.toString('latin1'));
+  // Suite de « longueur clé=valeur », la longueur comptant toute la ligne.
+  for (let at = 0; at < data.length;) {
+    const [, digits, key] =
+      /^([1-9]\d{0,6}) ([^=\n]+)=/.exec(data.toString('latin1', at, at + 512)) ?? [];
+    const end = at + Number(digits);
+    // Une taille redéfinie : les autres logiciels la suivent, pas ClamAV.
+    if (digits === undefined || key === undefined || key === 'size' || end > data.length) return false;
+    if (end <= at + `${digits} ${key}=`.length || data[end - 1] !== 10) return false;
+    at = end;
+  }
+  return true;
 }
