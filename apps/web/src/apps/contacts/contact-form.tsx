@@ -196,6 +196,9 @@ export function ContactForm({
     document.getElementById(target)?.focus();
   }, [fields]);
 
+  const isClosed = () => !open.current;
+
+  /** Photo du dernier choix, une fois prête. */
   const lastPhoto = async () => {
     for (;;) {
       const turn = chosen.current;
@@ -229,11 +232,11 @@ export function ContactForm({
       setBusy(false);
       return;
     }
-    if (!open.current) return;
+    if (isClosed()) return;
     try {
       if (contact === null) {
         const found = twins.length > 0 ? [] : await twinsOf(api, next.emails, gone);
-        if (!open.current) return;
+        if (isClosed()) return;
         if (found.length > 0) {
           setTwins(found);
           setBusy(false);
