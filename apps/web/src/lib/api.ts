@@ -428,7 +428,13 @@ export type ImportResult = z.infer<typeof importResultSchema>;
 /** Contrats des contacts (modules/contacts/src/http/routes.ts). */
 export const EMAIL_TYPES = ['home', 'work', 'other'] as const;
 export const PHONE_TYPES = ['mobile', 'home', 'work', 'fax', 'other'] as const;
+export const ADDRESS_TYPES = ['home', 'work', 'other'] as const;
 const addressSchema = z.object({
+  /** Entrée de la fiche, à renvoyer telle quelle. */
+  key: z.string().optional(),
+  type: z.enum(ADDRESS_TYPES),
+  box: z.string().optional(),
+  extra: z.string().optional(),
   street: z.string().optional(),
   locality: z.string().optional(),
   region: z.string().optional(),
@@ -438,11 +444,27 @@ const addressSchema = z.object({
 export type ContactAddress = z.infer<typeof addressSchema>;
 export const contactSchema = z.object({
   id: z.string(),
+  /** Contenu lu, à renvoyer en modifiant ; absent des listes. */
+  version: z.string().optional(),
   addressBookId: z.string(),
   name: z.object({ given: z.string().optional(), family: z.string().optional(), full: z.string() }),
-  emails: z.array(z.object({ type: z.enum(EMAIL_TYPES), value: z.string() })),
-  phones: z.array(z.object({ type: z.enum(PHONE_TYPES), value: z.string() })),
-  address: addressSchema.optional(),
+  emails: z.array(
+    z.object({ key: z.string().optional(), type: z.enum(EMAIL_TYPES), value: z.string() }),
+  ),
+  phones: z.array(
+    z.object({ key: z.string().optional(), type: z.enum(PHONE_TYPES), value: z.string() }),
+  ),
+  // Une réponse d'un serveur qui n'a pas encore ces champs reste lisible.
+  addresses: z.array(addressSchema).default([]),
+  nickname: z.string().optional(),
+  title: z.string().optional(),
+  websites: z.array(z.string()).default([]),
+  /** `1985-04-12`, ou `--04-12` sans l'année. */
+  birthday: z.string().optional(),
+  /** Version de la photo : elle change avec son contenu. */
+  photo: z.string().optional(),
+  /** La photo n'est qu'une adresse sur un autre site : jamais chargée. */
+  remotePhoto: z.literal(true).optional(),
   organization: z.string().optional(),
   note: z.string().optional(),
 });
@@ -458,7 +480,11 @@ export interface ContactFields {
   name: { given?: string; family?: string; full?: string };
   emails: Contact['emails'];
   phones: Contact['phones'];
-  address: ContactAddress | null;
+  addresses: ContactAddress[];
+  nickname: string | null;
+  title: string | null;
+  websites: string[];
+  birthday: string | null;
   organization: string | null;
   note: string | null;
 }
@@ -466,7 +492,7 @@ export type NewContact = Partial<ContactFields> & {
   name: ContactFields['name'];
   addressBookId?: string;
 };
-export type ContactChanges = Partial<ContactFields>;
+export type ContactChanges = Partial<ContactFields> & { version?: string };
 
 /** Contrats des mots de passe d'application (modules/mail/src/http/routes.ts). */
 export const appPasswordProfileSchema = z.enum(['dav', 'mail']);
@@ -917,6 +943,10 @@ export interface ApiClient {
   createContact: (input: NewContact) => Promise<Contact>;
   updateContact: (contactId: string, changes: ContactChanges) => Promise<Contact>;
   deleteContact: (contactId: string) => Promise<void>;
+  /** Photo gardée dans la fiche, en adresse `data:`. */
+  readContactPhoto: (contactId: string) => Promise<string>;
+  setContactPhoto: (contactId: string, photo: Blob) => Promise<Contact>;
+  removeContactPhoto: (contactId: string) => Promise<Contact>;
   /** Corps envoyé tel quel (`text/vcard`), jamais lu par l'interface. */
   importContacts: (file: Blob, addressBookId?: string) => Promise<ImportResult>;
   listAppPasswords: () => Promise<AppPassword[]>;
@@ -1383,6 +1413,24 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
         { method: 'DELETE', path: `/contacts/${id(contactId)}`, keepalive: true },
         z.undefined(),
       ),
+    readContactPhoto: async (contactId) =>
+      (
+        await get(
+          `/contacts/${id(contactId)}/photo`,
+          z.object({ url: z.string().regex(/^data:image\/(?:jpeg|png|gif|webp);base64,/) }),
+        )
+      ).url,
+    setContactPhoto: (contactId, photo) =>
+      call(
+        {
+          method: 'PUT',
+          path: `/contacts/${id(contactId)}/photo`,
+          raw: { type: 'image/jpeg', body: photo },
+        },
+        contactSchema,
+      ),
+    removeContactPhoto: (contactId) =>
+      call({ method: 'DELETE', path: `/contacts/${id(contactId)}/photo` }, contactSchema),
     importContacts: (file, addressBookId) =>
       call(
         {

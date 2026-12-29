@@ -43,12 +43,14 @@ describe('contacts import: corpus', () => {
         { type: 'mobile', value: '+33 6 12 34 56 78' },
         { type: 'home', value: '04 78 00 00 00' },
       ],
-      address: {
-        street: '12 rue de l’Église',
-        locality: 'Lyon',
-        postcode: '69002',
-        country: 'France',
-      },
+      addresses: [
+        {
+          street: '12 rue de l’Église',
+          locality: 'Lyon',
+          postcode: '69002',
+          country: 'France',
+        },
+      ],
     });
   });
 

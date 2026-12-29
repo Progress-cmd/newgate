@@ -6,16 +6,22 @@ import type { Contact } from '../../lib/api.ts';
 import { isWriting } from '../../lib/is-typing.ts';
 import { problemMessage } from '../../lib/problems.ts';
 import { useServices } from '../../lib/services.ts';
-import { initials } from '../../shell/account-menu.tsx';
+import { Avatar } from './avatar.tsx';
+import { formatBirthday } from './birthday.ts';
 import { ContactForm } from './contact-form.tsx';
 import { telHref } from './phone.ts';
-import { useContact } from './queries.ts';
+import { useContact, useContactPhoto } from './queries.ts';
 
 /** Une adresse importée ne doit pas ajouter de champs au message (`?bcc=`). */
 const mailtoHref = (email: string) => `mailto:${encodeURIComponent(email).replaceAll('%40', '@')}`;
 
-function addressLines(address: NonNullable<Contact['address']>): string[] {
+/** Seule une adresse web s'ouvre : `javascript:` ou `file:` restent du texte. */
+const isWebsite = (value: string) => /^https?:\/\//i.test(value) && URL.canParse(value);
+
+function addressLines(address: Contact['addresses'][number]): string[] {
   return [
+    address.box,
+    address.extra,
     address.street,
     [address.postcode, address.locality].filter(Boolean).join(' '),
     address.region,
@@ -41,10 +47,11 @@ export function ContactCard({
   onDelete: (contact: Contact) => void;
   onExport: (contact: Contact) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { config } = useServices();
   const announce = useAnnounce();
   const contact = useContact(contactId);
+  const photo = useContactPhoto(contact.data);
   const [editing, setEditing] = useState(false);
   const data = contact.data;
 
@@ -106,12 +113,7 @@ export function ContactCard({
       {data !== undefined && (
         <>
           <div className="flex items-center gap-4">
-            <span
-              aria-hidden="true"
-              className="grid size-16 shrink-0 place-items-center rounded-full bg-tint text-xl font-semibold text-accent"
-            >
-              {initials(data.name.full)}
-            </span>
+            <Avatar name={data.name.full} photo={photo.url} />
             <h1
               ref={heading}
               tabIndex={-1}
@@ -149,6 +151,12 @@ export function ContactCard({
               {t('contacts.card.delete')}
             </Button>
           </div>
+          {data.remotePhoto === true && (
+            <p className="text-sm text-muted">{t('contacts.card.remotePhoto')}</p>
+          )}
+          {photo.failed && (
+            <p className="text-sm text-muted">{t('contacts.card.photoUnavailable')}</p>
+          )}
           <dl className="flex flex-col gap-4 max-sm:gap-6 max-sm:pt-2">
             {data.emails.length > 0 && (
               <div>
@@ -196,20 +204,62 @@ export function ContactCard({
                 ))}
               </div>
             )}
-            {data.address !== undefined && addressLines(data.address).length > 0 && (
+            {data.addresses.length > 0 && (
               <div>
                 <dt className="text-sm text-muted max-sm:mb-1">{t('contacts.card.address')}</dt>
-                <dd className="break-words whitespace-pre-line">
-                  {addressLines(data.address).join('\n')}
-                </dd>
+                {data.addresses.map((address, i) => {
+                  const lines = addressLines(address);
+                  return (
+                    <dd key={address.key ?? i} className="flex flex-wrap items-center gap-x-2 py-1">
+                      <span className="min-w-0 break-words whitespace-pre-line">
+                        {lines.join('\n')}
+                      </span>
+                      <span className="text-sm text-muted">
+                        {t(`contacts.addressTypes.${address.type}`)}
+                      </span>
+                      {copyButton(lines.join(', '))}
+                    </dd>
+                  );
+                })}
               </div>
             )}
-            {data.organization !== undefined && (
+            {(['nickname', 'organization', 'title'] as const).map(
+              (field) =>
+                data[field] !== undefined && (
+                  <div key={field}>
+                    <dt className="text-sm text-muted max-sm:mb-1">
+                      {t(`contacts.card.${field}`)}
+                    </dt>
+                    <dd className="break-words">{data[field]}</dd>
+                  </div>
+                ),
+            )}
+            {data.birthday !== undefined && (
               <div>
-                <dt className="text-sm text-muted max-sm:mb-1">
-                  {t('contacts.card.organization')}
-                </dt>
-                <dd className="break-words">{data.organization}</dd>
+                <dt className="text-sm text-muted max-sm:mb-1">{t('contacts.card.birthday')}</dt>
+                <dd>{formatBirthday(data.birthday, i18n.language)}</dd>
+              </div>
+            )}
+            {data.websites.length > 0 && (
+              <div>
+                <dt className="text-sm text-muted max-sm:mb-1">{t('contacts.card.websites')}</dt>
+                {data.websites.map((site, i) => (
+                  <dd key={i} className="py-1">
+                    {isWebsite(site) ? (
+                      <a
+                        href={site}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={emailLink}
+                      >
+                        {site}
+                        <VisuallyHidden> {t('contacts.card.newTab')}</VisuallyHidden>
+                      </a>
+                    ) : (
+                      <span className="break-all">{site}</span>
+                    )}
+                  </dd>
+                ))}
               </div>
             )}
             {data.note !== undefined && (

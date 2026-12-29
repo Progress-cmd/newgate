@@ -1,5 +1,6 @@
 // Cas d'usage des contacts (D-58) : Stalwart est la source de vérité, aucun cache ni table. La
 // recherche et le tri se font dans core (sans accents, Intl.Collator) : Stalwart ne trie pas par nom.
+import { createHash } from 'node:crypto';
 import {
   type MailApi,
   type MailContext,
@@ -13,17 +14,58 @@ import {
   type ContactView,
   cardPatch,
   isGroup,
+  type JsCard,
   matches,
+  photoOf,
+  photoPatch,
   sortContacts,
   toContactView,
   toJsCard,
 } from '../domain/card.ts';
+import {
+  PHOTO_MAX_BYTES,
+  PhotoTooLargeError,
+  type PhotoType,
+  photoType,
+  UnreadablePhotoError,
+} from '../domain/photo.ts';
 import { createContactsGateway, LIST_PROPERTIES } from '../infra/stalwart/contacts-jmap.ts';
 import { createContactsImporter, type ImportResult } from './import.ts';
 
 export const CONTACTS_MODULE = 'contacts';
 /** Cartes lues au plus pour lister et chercher. */
 export const MAX_LISTED = 5000;
+
+/** Au plus ce qu'une fiche peut contenir chez Stalwart. */
+const STORED_PHOTO_MAX_BYTES = 512 * 1024;
+
+/** Essais au plus d'une modification, quand le carnet change entre la lecture et l'écriture. */
+const UPDATE_TURNS = 5;
+
+/** La fiche a changé ailleurs depuis que la personne l'a ouverte. */
+export class ContactChangedError extends Error {
+  constructor() {
+    super('Fiche changée ailleurs');
+    this.name = 'ContactChangedError';
+  }
+}
+
+/** La fiche dépasserait la taille que Stalwart accepte (512 Kio, photo comprise). */
+export class ContactTooLargeError extends Error {
+  constructor() {
+    super('Fiche trop lourde');
+    this.name = 'ContactTooLargeError';
+  }
+}
+
+const versionOf = (card: JsCard) =>
+  createHash('sha256').update(JSON.stringify(card)).digest('base64url').slice(0, 22);
+
+/** Fiche à modifier : la vue, avec la version de ce qui a été lu. */
+const readView = (card: JsCard): ContactView => ({
+  ...toContactView(card),
+  version: versionOf(card),
+});
 
 /** Curseur illisible. */
 export class InvalidCursorError extends Error {
@@ -59,6 +101,11 @@ export interface ContactsApi {
   createContact(ctx: MailContext, input: ContactInput): Promise<ContactView>;
   updateContact(ctx: MailContext, id: string, changes: ContactChanges): Promise<ContactView>;
   deleteContact(ctx: MailContext, id: string): Promise<void>;
+  /** Photo gardée dans la fiche ; NotFoundError sans photo, ou si elle n'est qu'une adresse. */
+  readPhoto(ctx: MailContext, id: string): Promise<{ type: PhotoType; bytes: Uint8Array }>;
+  /** JPEG ou PNG, d'au plus `PHOTO_MAX_BYTES`. */
+  setPhoto(ctx: MailContext, id: string, bytes: Uint8Array): Promise<ContactView>;
+  removePhoto(ctx: MailContext, id: string): Promise<ContactView>;
   importVcf(ctx: MailContext, body: Uint8Array, addressBookId?: string): Promise<ImportResult>;
 }
 
@@ -71,7 +118,7 @@ function decodeCursor(cursor: string): number {
 }
 
 export function createContactsModule(deps: {
-  mail: Pick<MailApi, 'jmap' | 'uploadBlob'>;
+  mail: Pick<MailApi, 'jmap' | 'uploadBlob' | 'downloadBlob'>;
 }): ContactsApi {
   const gateway = createContactsGateway(deps.mail);
   const importer = createContactsImporter(deps);
@@ -84,7 +131,36 @@ export function createContactsModule(deps: {
   }
 
   async function getContact(ctx: MailContext, id: string) {
-    return toContactView(await load(ctx, id));
+    return readView(await load(ctx, id));
+  }
+
+  /**
+   * Écrit le correctif calculé sur la fiche qui vient d'être lue, et recommence si le carnet a changé
+   * entre les deux : le téléphone écrit aussi.
+   */
+  async function write(
+    ctx: MailContext,
+    id: string,
+    patchOf: (card: JsCard) => Record<string, unknown>,
+  ) {
+    for (let turn = 0; turn < UPDATE_TURNS; turn += 1) {
+      const { card, state } = await gateway.snapshot(ctx, id);
+      if (card === undefined || isGroup(card)) throw new NotFoundError();
+      const patch = patchOf(card);
+      if (Object.keys(patch).length === 0) return readView(card);
+      const result = await gateway.setUnchanged(ctx, state, { update: { [id]: patch } });
+      if (result === null) continue;
+      const refused = (result.notUpdated as Record<string, { type: string }> | null | undefined)?.[
+        id
+      ];
+      if (refused?.type === 'notFound') throw new NotFoundError();
+      if (refused?.type === 'tooLarge') {
+        throw patch.media === undefined ? new ContactTooLargeError() : new PhotoTooLargeError();
+      }
+      if (refused !== undefined) throw refusedWrite(refused.type, 'modification refusée');
+      return getContact(ctx, id);
+    }
+    throw new StalwartUnavailableError('carnet sans cesse modifié');
   }
 
   return {
@@ -133,23 +209,54 @@ export function createContactsModule(deps: {
       const created = (result.created as Record<string, { id: string }> | null | undefined)?.c;
       if (created === undefined) {
         const refused = result.notCreated as Record<string, { type: string }> | null | undefined;
+        if (refused?.c?.type === 'tooLarge') throw new ContactTooLargeError();
         throw refusedWrite(refused?.c?.type, 'contact refusé');
       }
       return getContact(ctx, created.id);
     },
 
     async updateContact(ctx, id, changes) {
-      const card = await load(ctx, id);
-      const patch = cardPatch(card, changes);
-      if (Object.keys(patch).length === 0) return toContactView(card);
-      const result = await gateway.set(ctx, { update: { [id]: patch } });
-      const refused = (result.notUpdated as Record<string, { type: string }> | null | undefined)?.[
-        id
-      ];
-      if (refused?.type === 'notFound') throw new NotFoundError();
-      if (refused !== undefined) throw refusedWrite(refused.type, 'modification refusée');
-      return getContact(ctx, id);
+      const { version, ...fields } = changes;
+      return write(ctx, id, (card) => {
+        if (version !== undefined && version !== versionOf(card)) throw new ContactChangedError();
+        return cardPatch(card, fields);
+      });
     },
+
+    async readPhoto(ctx, id) {
+      const blobId = photoOf(await load(ctx, id))?.blobId;
+      if (blobId === undefined) throw new NotFoundError();
+      const { body } = await deps.mail.downloadBlob(ctx, 'contacts', blobId);
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for await (const chunk of body) {
+        size += chunk.length;
+        if (size > STORED_PHOTO_MAX_BYTES) throw new NotFoundError();
+        chunks.push(chunk);
+      }
+      const bytes = new Uint8Array(Buffer.concat(chunks));
+      const type = photoType(bytes);
+      // Un format que le navigateur n'affiche pas (HEIC, SVG…) reste dans la fiche, sans être servi.
+      if (type === undefined) throw new NotFoundError();
+      return { type, bytes };
+    },
+
+    async setPhoto(ctx, id, bytes) {
+      if (bytes.length > PHOTO_MAX_BYTES) throw new PhotoTooLargeError();
+      const type = photoType(bytes);
+      if (type !== 'image/jpeg' && type !== 'image/png') throw new UnreadablePhotoError();
+      await load(ctx, id);
+      const { blobId } = await deps.mail.uploadBlob(
+        ctx,
+        'contacts',
+        new Blob([Buffer.from(bytes)]).stream(),
+        type,
+        PHOTO_MAX_BYTES,
+      );
+      return write(ctx, id, (card) => photoPatch(card, { blobId, mediaType: type }));
+    },
+
+    removePhoto: (ctx, id) => write(ctx, id, (card) => photoPatch(card, null)),
 
     async deleteContact(ctx, id) {
       await load(ctx, id);

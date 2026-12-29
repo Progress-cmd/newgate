@@ -1,5 +1,6 @@
 // Requêtes des contacts (TanStack Query) : pages de 200, recherche, fiche, carnets.
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { Contact } from '../../lib/api.ts';
 import { useServices } from '../../lib/services.ts';
 
 /** Contacts par page : 2 000 contacts s'ouvrent vite, la suite à la demande (US-2.1.7). */
@@ -37,6 +38,23 @@ export function useContactList(query: string, book: string | null) {
 export function useContact(id: string) {
   const { api } = useServices();
   return useQuery({ queryKey: contactKeys.contact(id), queryFn: () => api.getContact(id) });
+}
+
+/** Photo d'une fiche ; sa clé porte la version : une photo changée ailleurs est relue. */
+export function useContactPhoto(contact: Contact | null | undefined): {
+  url: string | undefined;
+  failed: boolean;
+} {
+  const { api } = useServices();
+  const version = contact?.photo;
+  const id = contact?.id ?? '';
+  const photo = useQuery({
+    queryKey: ['contact-photo', id, version],
+    queryFn: () => api.readContactPhoto(id),
+    enabled: version !== undefined,
+    staleTime: Infinity,
+  });
+  return { url: photo.data, failed: photo.isError };
 }
 
 export function useRefreshContacts(): () => Promise<void> {

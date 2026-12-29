@@ -4,7 +4,9 @@ export {
   type AddressBookView,
   CONTACTS_MODULE,
   type ContactQuery,
+  ContactChangedError,
   type ContactsApi,
+  ContactTooLargeError,
   createContactsModule,
   InvalidCursorError,
   MAX_LISTED,
@@ -25,6 +27,7 @@ export {
   type ContactInput,
   type ContactView,
 } from './domain/card.ts';
+export { PHOTO_MAX_BYTES, PhotoTooLargeError, UnreadablePhotoError } from './domain/photo.ts';
 export {
   CONTACTS_IMPORTS_PER_HOUR,
   CONTACTS_WRITES_PER_MINUTE,

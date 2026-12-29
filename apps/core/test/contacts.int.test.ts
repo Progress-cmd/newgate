@@ -57,16 +57,55 @@ describe('contacts routes', () => {
     });
 
     const found = await g.call(alice, 'GET', '/contacts?query=helene%20dur&limit=10');
-    expect(found.json).toEqual({ items: [created.json], next: null });
+    const { version, ...shown } = created.json;
+    expect(version).toEqual(expect.any(String));
+    expect(found.json).toEqual({ items: [shown], next: null });
 
     const patched = await g.call(alice, 'PATCH', `/contacts/${id}`, {
       json: { organization: 'Mairie de Lyon' },
     });
     expect(patched.json.organization).toBe('Mairie de Lyon');
+    const late = await g.call(alice, 'PATCH', `/contacts/${id}`, { json: { note: 'x', version } });
+    expect([late.status, late.json.type]).toEqual([409, '/problems/contact-changed']);
     expect((await g.call(alice, 'GET', `/contacts/${id}`)).json).toEqual(patched.json);
 
     expect((await g.call(alice, 'DELETE', `/contacts/${id}`)).status).toBe(204);
     expect((await g.call(alice, 'GET', `/contacts/${id}`)).status).toBe(404);
+  });
+
+  it('serves a photo as data, and refuses what is not one', async () => {
+    const created = await g.call(alice, 'POST', '/contacts', { json: helene });
+    const id = created.json.id as string;
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    const send = async (who: Who, body: Buffer, type: string) => {
+      const res = await g.app.inject({
+        method: 'PUT',
+        url: `/api/v1/contacts/${id}/photo`,
+        headers: { authorization: `Bearer ${await g.token(who)}`, 'content-type': type },
+        payload: body,
+      });
+      return { status: res.statusCode, json: JSON.parse(res.body) as Record<string, unknown> };
+    };
+    const put = await send(alice, jpeg, 'image/jpeg');
+    expect(put.status).toBe(200);
+    expect(put.json.photo).toEqual(expect.any(String));
+    expect((await g.call(alice, 'GET', `/contacts/${id}/photo`)).json).toEqual({
+      url: `data:image/jpeg;base64,${jpeg.toString('base64')}`,
+    });
+    expect((await send(alice, Buffer.from('<svg/>'), 'image/png')).json.type).toBe(
+      '/problems/unreadable-photo',
+    );
+    expect((await send(alice, Buffer.from('<svg/>'), 'image/svg+xml')).status).toBe(415);
+    const big = await send(alice, Buffer.alloc(300 * 1024, jpeg), 'image/jpeg');
+    expect(big.status).toBe(413);
+    for (const who of [bob, carol]) {
+      expect((await g.call(who, 'GET', `/contacts/${id}/photo`)).status).toBe(404);
+      expect((await g.call(who, 'DELETE', `/contacts/${id}/photo`)).status).toBe(404);
+      expect((await send(who, jpeg, 'image/jpeg')).status).toBe(404);
+    }
+    const removed = await g.call(alice, 'DELETE', `/contacts/${id}/photo`);
+    expect([removed.status, removed.json.photo]).toEqual([200, undefined]);
+    await g.call(alice, 'DELETE', `/contacts/${id}`);
   });
 
   it('refuses a contact without a name, a bad cursor and an unknown address book', async () => {

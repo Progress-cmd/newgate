@@ -23,13 +23,25 @@ import {
 import type { FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z, ZodError } from 'zod';
-import { type ContactsApi, InvalidCursorError } from '../application/contacts.ts';
+import {
+  ContactChangedError,
+  type ContactsApi,
+  ContactTooLargeError,
+  InvalidCursorError,
+} from '../application/contacts.ts';
 import {
   IMPORT_MAX_BYTES,
   ImportTooLargeError,
   MalformedImportError,
 } from '../application/import.ts';
-import { contactChanges, contactInput, EMAIL_TYPES, PHONE_TYPES } from '../domain/card.ts';
+import {
+  ADDRESS_TYPES,
+  contactChanges,
+  contactInput,
+  EMAIL_TYPES,
+  PHONE_TYPES,
+} from '../domain/card.ts';
+import { PHOTO_MAX_BYTES, PhotoTooLargeError, UnreadablePhotoError } from '../domain/photo.ts';
 
 /** Écritures par utilisateur et par minute (D-51, contraintes globales du plan 2.1). */
 export const CONTACTS_WRITES_PER_MINUTE = 300;
@@ -54,6 +66,14 @@ function toProblem(error: unknown): unknown {
       'Fichier trop volumineux (10 Mio et 5 000 contacts au plus)',
     );
   }
+  if (error instanceof ContactChangedError)
+    return problem(409, 'contact-changed', 'Fiche changée ailleurs depuis sa lecture');
+  if (error instanceof ContactTooLargeError)
+    return problem(413, 'contact-too-large', 'Fiche trop lourde (512 Kio, photo comprise)');
+  if (error instanceof PhotoTooLargeError)
+    return problem(413, 'photo-too-large', 'Photo trop lourde (256 Kio au plus)');
+  if (error instanceof UnreadablePhotoError)
+    return problem(422, 'unreadable-photo', 'Photo illisible (JPEG ou PNG)');
   if (error instanceof MalformedImportError)
     return problem(422, 'malformed-file', 'Fichier illisible');
   if (error instanceof AccountDisabledError || error instanceof AccountConflictError) {
@@ -75,19 +95,34 @@ const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const addressBook = z.object({ id: z.string(), name: z.string(), isDefault: z.boolean() });
 const contact = z.object({
   id: z.string(),
+  version: z.string().optional(),
   addressBookId: z.string(),
   name: z.object({ given: z.string().optional(), family: z.string().optional(), full: z.string() }),
-  emails: z.array(z.object({ type: z.enum(EMAIL_TYPES), value: z.string() })),
-  phones: z.array(z.object({ type: z.enum(PHONE_TYPES), value: z.string() })),
-  address: z
-    .object({
+  emails: z.array(
+    z.object({ key: z.string().optional(), type: z.enum(EMAIL_TYPES), value: z.string() }),
+  ),
+  phones: z.array(
+    z.object({ key: z.string().optional(), type: z.enum(PHONE_TYPES), value: z.string() }),
+  ),
+  addresses: z.array(
+    z.object({
+      key: z.string().optional(),
+      type: z.enum(ADDRESS_TYPES),
+      box: z.string().optional(),
+      extra: z.string().optional(),
       street: z.string().optional(),
       locality: z.string().optional(),
       region: z.string().optional(),
       postcode: z.string().optional(),
       country: z.string().optional(),
-    })
-    .optional(),
+    }),
+  ),
+  nickname: z.string().optional(),
+  title: z.string().optional(),
+  websites: z.array(z.string()),
+  birthday: z.string().optional(),
+  photo: z.string().optional(),
+  remotePhoto: z.literal(true).optional(),
   organization: z.string().optional(),
   note: z.string().optional(),
 });
@@ -233,7 +268,7 @@ export function registerContactsRoutes(
       schema: {
         tags,
         operationId: 'updateContact',
-        summary: 'Modifier un contact (photo, anniversaire et X-* gardés)',
+        summary: 'Modifier un contact (photo, étiquettes et X-* gardés)',
         params: z.object({ id }),
         body: contactChanges,
         response: { 200: contact },
@@ -262,6 +297,81 @@ export function registerContactsRoutes(
       return reply.status(204).send();
     },
   );
+
+  api.get(
+    '/contacts/:id/photo',
+    {
+      schema: {
+        tags,
+        operationId: 'getContactPhoto',
+        summary:
+          'Photo gardée dans la fiche, en données (jamais un fichier servi sur cette origine)',
+        params: z.object({ id }),
+        response: { 200: z.object({ url: z.string() }) },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      const { type, bytes } = await run(() => contacts.readPhoto(ctx, request.params.id));
+      return { url: `data:${type};base64,${Buffer.from(bytes).toString('base64')}` };
+    },
+  );
+
+  api.delete(
+    '/contacts/:id/photo',
+    {
+      preHandler: writes,
+      schema: {
+        tags,
+        operationId: 'removeContactPhoto',
+        summary: 'Retirer la photo',
+        params: z.object({ id }),
+        response: { 200: contact },
+      },
+    },
+    async (request) => {
+      const ctx = await who(request);
+      return run(() => contacts.removePhoto(ctx, request.params.id));
+    },
+  );
+
+  // Seule route des contacts à corps image : l'analyseur n'existe que dans ce contexte.
+  app.register((scope, _opts, done) => {
+    scope.addContentTypeParser(
+      ['image/jpeg', 'image/png'],
+      { parseAs: 'buffer', bodyLimit: PHOTO_MAX_BYTES },
+      (_request, body, next) => {
+        next(null, body);
+      },
+    );
+    scope.withTypeProvider<ZodTypeProvider>().put(
+      '/contacts/:id/photo',
+      {
+        preHandler: writes,
+        bodyLimit: PHOTO_MAX_BYTES,
+        schema: {
+          tags,
+          operationId: 'setContactPhoto',
+          summary: 'Ajouter ou remplacer la photo (JPEG ou PNG, 256 Kio au plus)',
+          params: z.object({ id }),
+          response: { 200: contact },
+        },
+      },
+      async (request) => {
+        const ctx = await who(request);
+        if (!Buffer.isBuffer(request.body)) {
+          throw new ProblemError({
+            status: 415,
+            slug: 'unsupported-media-type',
+            title: 'Type de contenu non pris en charge',
+          });
+        }
+        const body = new Uint8Array(request.body);
+        return run(() => contacts.setPhoto(ctx, request.params.id, body));
+      },
+    );
+    done();
+  });
 
   // Seule route des contacts à corps vCard : l'analyseur n'existe que dans ce contexte (415 ailleurs).
   app.register((scope, _opts, done) => {
