@@ -30,7 +30,8 @@ const HIDDEN_KEY = 'ng.pref.calendar.hidden';
 /** Une seule personne : les identifiants de Stalwart se répètent d'un compte à l'autre. */
 const hiddenSchema = z.object({
   user: z.string(),
-  calendars: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)).max(50),
+  /** Un identifiant de Stalwart, ou les anniversaires des contacts (`BIRTHDAYS`). */
+  calendars: z.array(z.string().regex(/^(?::birthdays|[A-Za-z0-9_-]{1,64})$/)).max(50),
 });
 
 const keyOf = (name: PreferenceName) => `ng.pref.${name}`;
