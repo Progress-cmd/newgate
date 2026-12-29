@@ -149,7 +149,9 @@
     "not-protectable": "Ce format de fichier ne peut pas porter de mot de passe. Protégez-le dans une archive ZIP.",
     "unknown-member": "Cette personne ou ce groupe ne fait plus partie de votre espace.",
     "share-limit": "Cet élément est déjà partagé avec 100 personnes ou groupes. Partagez-le plutôt avec un groupe.",
-    "move-out-of-share": "Un élément partagé ne peut ni sortir de son dossier partagé, ni y entrer. Copiez-le plutôt."
+    "move-out-of-share": "Un élément partagé ne peut ni sortir de son dossier partagé, ni y entrer. Copiez-le plutôt.",
+    "photo-too-large": "La photo est trop lourde pour cette fiche. Choisissez-en une plus légère.",
+    "unreadable-photo": "Cette image est illisible. Choisissez une photo JPEG ou PNG."
   },
   "common": {
     "file": {
@@ -1224,7 +1226,13 @@
       "fax": "Fax",
       "other": "Autre"
     },
+    "addressTypes": {
+      "home": "Domicile",
+      "work": "Travail",
+      "other": "Autre"
+    },
     "address": {
+      "extra": "Complément (bâtiment, étage…)",
       "street": "Rue",
       "postcode": "Code postal",
       "locality": "Ville",
@@ -1246,7 +1254,13 @@
       "copyNamed": "Copier {{value}}",
       "copied": "Copié.",
       "notCopied": "La copie n'a pas marché.",
-      "close": "Fermer la fiche"
+      "close": "Fermer la fiche",
+      "nickname": "Surnom",
+      "title": "Fonction",
+      "websites": "Site web",
+      "newTab": "(nouvel onglet)",
+      "birthday": "Anniversaire",
+      "remotePhoto": "La photo de cette fiche est hébergée sur un autre site : NewGate ne la charge pas, car ce site saurait que vous l'avez ouverte."
     },
     "form": {
       "createTitle": "Nouveau contact",
@@ -1264,13 +1278,34 @@
       "phoneType": "Type du numéro {{n}}",
       "addPhone": "Ajouter un numéro",
       "removePhone": "Retirer le numéro {{n}}",
-      "address": "Adresse postale",
       "organization": "Organisation",
       "note": "Note",
       "save": "Enregistrer",
       "cancel": "Annuler",
       "twin": "L’adresse {{email}} est déjà dans la fiche de « {{name}} ».",
-      "saveAnyway": "Enregistrer quand même"
+      "saveAnyway": "Enregistrer quand même",
+      "nickname": "Surnom",
+      "title": "Fonction",
+      "photo": "Photo",
+      "addPhoto": "Ajouter une photo",
+      "changePhoto": "Changer la photo",
+      "removePhoto": "Retirer la photo",
+      "photoUnreadable": "Cette image est illisible. Choisissez une photo JPEG ou PNG.",
+      "addresses": "Adresses postales",
+      "addressN": "Adresse {{n}}",
+      "addressType": "Type de l'adresse {{n}}",
+      "addAddress": "Ajouter une adresse postale",
+      "removeAddress": "Retirer l'adresse {{n}}",
+      "birthday": "Anniversaire",
+      "day": "Jour",
+      "month": "Mois",
+      "noMonth": "Choisir",
+      "year": "Année (facultative)",
+      "badBirthday": "Cette date n'existe pas, ou il lui manque le jour ou le mois.",
+      "websites": "Sites web",
+      "website": "Site web {{n}}",
+      "addWebsite": "Ajouter un site web",
+      "removeWebsite": "Retirer le site web {{n}}"
     },
     "announce": {
       "saved": "Contact enregistré."

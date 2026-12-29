@@ -149,7 +149,9 @@
     "not-protectable": "This file format cannot carry a password. Protect it in a ZIP archive.",
     "unknown-member": "This person or group is no longer part of your workspace.",
     "share-limit": "This item is already shared with 100 people or groups. Share it with a group instead.",
-    "move-out-of-share": "A shared item can neither leave its shared folder nor enter one. Copy it instead."
+    "move-out-of-share": "A shared item can neither leave its shared folder nor enter one. Copy it instead.",
+    "photo-too-large": "The photo is too large for this contact. Choose a smaller one.",
+    "unreadable-photo": "This picture cannot be read. Choose a JPEG or PNG photo."
   },
   "common": {
     "file": {
@@ -1224,7 +1226,13 @@
       "fax": "Fax",
       "other": "Other"
     },
+    "addressTypes": {
+      "home": "Home",
+      "work": "Work",
+      "other": "Other"
+    },
     "address": {
+      "extra": "Extra line (building, floor…)",
       "street": "Street",
       "postcode": "Postal code",
       "locality": "City",
@@ -1246,7 +1254,13 @@
       "copyNamed": "Copy {{value}}",
       "copied": "Copied.",
       "notCopied": "Could not copy.",
-      "close": "Close contact"
+      "close": "Close contact",
+      "nickname": "Nickname",
+      "title": "Job title",
+      "websites": "Website",
+      "newTab": "(new tab)",
+      "birthday": "Birthday",
+      "remotePhoto": "This contact's photo is hosted on another site: NewGate does not load it, because that site would know you opened it."
     },
     "form": {
       "createTitle": "New contact",
@@ -1264,13 +1278,34 @@
       "phoneType": "Type of number {{n}}",
       "addPhone": "Add a number",
       "removePhone": "Remove number {{n}}",
-      "address": "Postal address",
       "organization": "Organization",
       "note": "Note",
       "save": "Save",
       "cancel": "Cancel",
       "twin": "{{email}} is already in the details of “{{name}}”.",
-      "saveAnyway": "Save anyway"
+      "saveAnyway": "Save anyway",
+      "nickname": "Nickname",
+      "title": "Job title",
+      "photo": "Photo",
+      "addPhoto": "Add a photo",
+      "changePhoto": "Change photo",
+      "removePhoto": "Remove photo",
+      "photoUnreadable": "This picture cannot be read. Choose a JPEG or PNG photo.",
+      "addresses": "Postal addresses",
+      "addressN": "Address {{n}}",
+      "addressType": "Type of address {{n}}",
+      "addAddress": "Add a postal address",
+      "removeAddress": "Remove address {{n}}",
+      "birthday": "Birthday",
+      "day": "Day",
+      "month": "Month",
+      "noMonth": "Choose",
+      "year": "Year (optional)",
+      "badBirthday": "This date does not exist, or its day or month is missing.",
+      "websites": "Websites",
+      "website": "Website {{n}}",
+      "addWebsite": "Add a website",
+      "removeWebsite": "Remove website {{n}}"
     },
     "announce": {
       "saved": "Contact saved."

@@ -154,7 +154,14 @@ describe('mail: search filters (D-130)', () => {
     const { user, mail } = await open();
     const email = 'zoe@autre.test';
     mail.contacts.push({
-      ...{ id: 'c1', addressBookId: 'b1', phones: [], name: { full: 'Zoé Martin' } },
+      ...{
+        id: 'c1',
+        addressBookId: 'b1',
+        phones: [],
+        addresses: [],
+        websites: [],
+        name: { full: 'Zoé Martin' },
+      },
       emails: [{ value: email, type: 'home' }],
     });
     const form = await dialog(user);

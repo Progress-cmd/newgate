@@ -525,6 +525,8 @@ describe('mail: recipients from the contacts', () => {
     id: name,
     addressBookId: 'b1',
     phones: [],
+    addresses: [],
+    websites: [],
     name: { full: name },
     emails: emails.map((value) => ({ value, type: 'home' as const })),
   });

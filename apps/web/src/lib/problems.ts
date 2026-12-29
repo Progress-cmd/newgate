@@ -51,6 +51,8 @@ const KNOWN = [
   'export-too-large',
   'invalid-window',
   'import-too-large',
+  'photo-too-large',
+  'unreadable-photo',
   'malformed-file',
   'unsupported-media-type',
   'app-password-limit',

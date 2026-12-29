@@ -5,6 +5,7 @@ import { downloadText } from '../../lib/download.ts';
 
 const EMAIL = { home: 'INTERNET,HOME', work: 'INTERNET,WORK', other: 'INTERNET' } as const;
 const PHONE = { mobile: 'CELL', home: 'HOME', work: 'WORK', fax: 'FAX', other: 'VOICE' } as const;
+const ADDRESS = { home: ';TYPE=HOME', work: ';TYPE=WORK', other: '' } as const;
 /** Octets par ligne, hors fin de ligne (RFC 2426). */
 const LINE = 75;
 
@@ -33,7 +34,14 @@ function fold(line: string): string {
   return `${out}\r\n`;
 }
 
-function cardOf({ name, emails, phones, address, organization, note }: Contact): string {
+/** Une adresse web garde ses virgules : seul ce qui casserait la ligne est retiré. */
+const uri = (value: string) =>
+  // eslint-disable-next-line no-control-regex -- idem.
+  value.replace(/[\u0000-\u001f\u007f]/g, '');
+
+function cardOf(contact: Contact): string {
+  const { name, emails, phones, addresses, nickname, title, websites, birthday } = contact;
+  const { organization, note } = contact;
   return [
     'BEGIN:VCARD',
     'VERSION:3.0',
@@ -41,20 +49,22 @@ function cardOf({ name, emails, phones, address, organization, note }: Contact):
     `FN:${escape(name.full)}`,
     ...emails.map((e) => `EMAIL;TYPE=${EMAIL[e.type]}:${escape(e.value)}`),
     ...phones.map((p) => `TEL;TYPE=${PHONE[p.type]}:${escape(p.value)}`),
-    ...(address === undefined
+    ...addresses.map((a) => {
+      const parts = [a.extra, a.street, a.locality, a.region, a.postcode, a.country];
+      return `ADR${ADDRESS[a.type]}:;${parts.map((part) => escape(part ?? '')).join(';')}`;
+    }),
+    ...(nickname === undefined
       ? []
       : [
-          `ADR:;;${[
-            address.street,
-            address.locality,
-            address.region,
-            address.postcode,
-            address.country,
-          ]
-            .map((part) => escape(part ?? ''))
-            .join(';')}`,
+          `NICKNAME:${nickname
+            .split(',')
+            .map((n) => escape(n.trim()))
+            .join(',')}`,
         ]),
     ...(organization === undefined ? [] : [`ORG:${escape(organization)}`]),
+    ...(title === undefined ? [] : [`TITLE:${escape(title)}`]),
+    ...(birthday === undefined ? [] : [`BDAY:${birthday}`]),
+    ...websites.map((site) => `URL:${uri(site)}`),
     ...(note === undefined ? [] : [`NOTE:${escape(note)}`]),
     'END:VCARD',
   ]
