@@ -8,7 +8,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 **Fait**
 - Archives cachées (D-131) en service sur l'instance.
-- Antivirus (D-132, proposée) : un `.gz` ou un mail enregistré qui porte la marque d'un tar ou d'un disque n'est plus dit sain. Un vrai tar est relu jusqu'au bout.
+- Antivirus (D-132) : un `.gz` ou un mail enregistré qui porte la marque d'un tar ou d'un disque n'est plus dit sain. Un vrai tar est relu jusqu'au bout.
 
 **Appris**
 - Mesurer la famille avant de corriger le cas : parti du `.gz`, l'essai a montré que les mails et une troisième marque étaient touchés aussi.
