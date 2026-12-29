@@ -62,7 +62,7 @@ describe('contact view', () => {
         },
       ],
       websites: [],
-      photo: expect.stringMatching(/^[0-9a-f]{16}$/) as string,
+      photo: 'x',
       organization: 'Acme',
       note: 'Voisine',
     });

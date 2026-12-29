@@ -1,6 +1,5 @@
 // Contacts : format de l'API NewGate, correspondance avec JSContact (Stalwart, RFC 9553), recherche
 // sans accents et correctif minimal (D-58). Le numéro de téléphone est gardé tel que saisi.
-import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 /** Carte JSContact telle que Stalwart la rend (propriétés inconnues gardées telles quelles). */
@@ -223,7 +222,7 @@ function phoneType(p: { contexts?: Record<string, boolean>; features?: Record<st
   return 'other';
 }
 
-const emailContexts = (type: EmailType | AddressType) =>
+const emailContexts = (type: AddressType) =>
   type === 'work' ? { work: true } : type === 'home' ? { private: true } : null;
 
 function phoneShape(type: PhoneType): {
@@ -357,7 +356,7 @@ export function toContactView(card: JsCard): ContactView {
   if (birthday !== undefined) view.birthday = birthday;
   const photo = photoOf(card);
   if (photo?.blobId !== undefined) {
-    view.photo = createHash('sha256').update(photo.blobId).digest('hex').slice(0, 16);
+    view.photo = photo.blobId;
   } else if (photo !== undefined) view.remotePhoto = true;
   if (organization !== undefined && organization !== '') view.organization = organization;
   if (note !== undefined && note !== '') view.note = note;
