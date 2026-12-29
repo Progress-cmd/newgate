@@ -9,7 +9,9 @@ export const PAGE_SIZE = 200;
 export const contactKeys = {
   all: ['contacts'] as const,
   books: ['contacts', 'books'] as const,
-  list: (query: string, book: string | null) => ['contacts', 'list', query, book] as const,
+  groups: ['contacts', 'groups'] as const,
+  list: (query: string, book: string | null, group: string | null) =>
+    ['contacts', 'list', query, book, group] as const,
   contact: (id: string) => ['contacts', 'contact', id] as const,
 };
 
@@ -18,15 +20,22 @@ export function useAddressBooks() {
   return useQuery({ queryKey: contactKeys.books, queryFn: () => api.listAddressBooks() });
 }
 
-export function useContactList(query: string, book: string | null) {
+/** Groupes que portent les fiches, avec leur nombre. */
+export function useContactGroups() {
+  const { api } = useServices();
+  return useQuery({ queryKey: contactKeys.groups, queryFn: () => api.listContactGroups() });
+}
+
+export function useContactList(query: string, book: string | null, group: string | null) {
   const { api } = useServices();
   return useInfiniteQuery({
-    queryKey: contactKeys.list(query, book),
+    queryKey: contactKeys.list(query, book, group),
     queryFn: ({ pageParam }) =>
       api.listContacts({
         limit: PAGE_SIZE,
         ...(query === '' ? {} : { query }),
         ...(book === null ? {} : { addressBookId: book }),
+        ...(group === null ? {} : { group }),
         ...(pageParam === undefined ? {} : { cursor: pageParam }),
       }),
     initialPageParam: undefined as string | undefined,

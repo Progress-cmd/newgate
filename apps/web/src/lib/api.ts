@@ -459,6 +459,7 @@ export const contactSchema = z.object({
   nickname: z.string().optional(),
   title: z.string().optional(),
   websites: z.array(z.string()).default([]),
+  groups: z.array(z.string()).default([]),
   /** `1985-04-12`, ou `--04-12` sans l'année. */
   birthday: z.string().optional(),
   /** Version de la photo : elle change avec son contenu. */
@@ -476,6 +477,11 @@ export const addressBookSchema = z.object({
   isDefault: z.boolean(),
 });
 export type AddressBook = z.infer<typeof addressBookSchema>;
+export interface ContactGroup {
+  name: string;
+  count: number;
+}
+const regroupedSchema = z.object({ changed: z.number() });
 export interface ContactFields {
   name: { given?: string; family?: string; full?: string };
   emails: Contact['emails'];
@@ -484,6 +490,7 @@ export interface ContactFields {
   nickname: string | null;
   title: string | null;
   websites: string[];
+  groups: string[];
   birthday: string | null;
   organization: string | null;
   note: string | null;
@@ -935,6 +942,8 @@ export interface ApiClient {
   listAddressBooks: () => Promise<AddressBook[]>;
   listContacts: (options: {
     addressBookId?: string;
+    /** Nom exact d'un groupe. */
+    group?: string;
     query?: string;
     cursor?: string;
     limit?: number;
@@ -943,6 +952,17 @@ export interface ApiClient {
   createContact: (input: NewContact) => Promise<Contact>;
   updateContact: (contactId: string, changes: ContactChanges) => Promise<Contact>;
   deleteContact: (contactId: string) => Promise<void>;
+  /** Groupes des fiches ; un groupe vide n'existe pas. */
+  listContactGroups: () => Promise<ContactGroup[]>;
+  /** 500 contacts au plus. */
+  setContactGroupMembers: (
+    name: string,
+    contactIds: string[],
+    member: boolean,
+  ) => Promise<{ changed: number }>;
+  /** Vers un nom déjà pris, les deux groupes sont réunis. */
+  renameContactGroup: (name: string, newName: string) => Promise<{ changed: number }>;
+  removeContactGroup: (name: string) => Promise<void>;
   /** Photo gardée dans la fiche, en adresse `data:`. */
   readContactPhoto: (contactId: string) => Promise<string>;
   setContactPhoto: (contactId: string, photo: Blob) => Promise<Contact>;
@@ -1393,10 +1413,11 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       call({ method: 'DELETE', path: `/calendar/events/${id(eventId)}` }, z.undefined()),
     listAddressBooks: async () =>
       (await get('/contacts/address-books', z.object({ items: z.array(addressBookSchema) }))).items,
-    listContacts: ({ query, addressBookId, cursor, limit }) => {
+    listContacts: ({ query, addressBookId, group, cursor, limit }) => {
       const params = new URLSearchParams();
       if (query !== undefined && query !== '') params.set('query', query);
       if (addressBookId !== undefined) params.set('addressBookId', addressBookId);
+      if (group !== undefined) params.set('group', group);
       if (cursor !== undefined) params.set('cursor', cursor);
       if (limit !== undefined) params.set('limit', String(limit));
       const search = params.toString();
@@ -1411,6 +1432,25 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       call(
         // Elle peut partir en quittant la page (annulation différée).
         { method: 'DELETE', path: `/contacts/${id(contactId)}`, keepalive: true },
+        z.undefined(),
+      ),
+    listContactGroups: async () =>
+      (
+        await get(
+          '/contact-groups',
+          z.object({ items: z.array(z.object({ name: z.string(), count: z.number() })) }),
+        )
+      ).items,
+    setContactGroupMembers: (name, contactIds, member) =>
+      call(
+        { method: 'POST', path: '/contact-groups/members', body: { name, contactIds, member } },
+        regroupedSchema,
+      ),
+    renameContactGroup: (name, newName) =>
+      call({ method: 'PATCH', path: '/contact-groups', body: { name, newName } }, regroupedSchema),
+    removeContactGroup: (name) =>
+      call(
+        { method: 'DELETE', path: `/contact-groups?${new URLSearchParams({ name }).toString()}` },
         z.undefined(),
       ),
     readContactPhoto: async (contactId) =>

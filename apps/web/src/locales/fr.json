@@ -1314,6 +1314,27 @@
       "photoAdded": "Photo ajoutée.",
       "photoRemoved": "Photo retirée."
     },
+    "groups": {
+      "title": "Groupes",
+      "edit": "Groupes des contacts choisis",
+      "new": "Nouveau groupe",
+      "write": "Écrire au groupe",
+      "rename": "Renommer le groupe",
+      "remove": "Retirer le groupe",
+      "removeTitle": "Retirer le groupe « {{name}} » ?",
+      "removeText": "Ses contacts restent dans votre carnet.",
+      "joinTitle": "Réunir les deux groupes ?",
+      "joinText": "Le groupe « {{to}} » existe déjà. Les contacts de « {{name}} » le rejoindront, sans retour en arrière.",
+      "join": "Réunir",
+      "saved": "Groupes enregistrés.",
+      "renamed": "Groupe renommé.",
+      "removed": "Groupe retiré.",
+      "empty": "Personne dans ce groupe.",
+      "tooMany": "Ce groupe compte {{count}} adresses, et un message a 100 destinataires au plus.",
+      "noAddress": "Aucun contact de ce groupe n'a d'adresse e-mail.",
+      "skipped_one": "{{count}} contact de « {{name}} » n'a pas d'adresse e-mail : il n'est pas parmi les destinataires.",
+      "skipped_other": "{{count}} contacts de « {{name}} » n'ont pas d'adresse e-mail : ils ne sont pas parmi les destinataires."
+    },
     "announce": {
       "saved": "Contact enregistré."
     },

@@ -15,7 +15,8 @@ import { useServices } from '../../lib/services.ts';
 import { Avatar } from './avatar.tsx';
 import { type BirthdayFields, birthdayFields, birthdayValue, monthNames } from './birthday.ts';
 import { type SquarePhoto, squarePhoto } from './photo.ts';
-import { useContactPhoto, useRefreshContacts } from './queries.ts';
+import { GroupFields, groupNamed } from './groups.tsx';
+import { useContactGroups, useContactPhoto, useRefreshContacts } from './queries.ts';
 
 const ADDRESS_FIELDS = [
   'box',
@@ -36,6 +37,8 @@ interface Fields {
   nickname: string;
   title: string;
   websites: string[];
+  groups: string[];
+  newGroup: string;
   birthday: BirthdayFields;
   organization: string;
   note: string;
@@ -53,6 +56,8 @@ function initialFields(contact: Contact | null): Fields {
     nickname: contact?.nickname ?? '',
     title: contact?.title ?? '',
     websites: contact?.websites ?? [],
+    groups: contact?.groups ?? [],
+    newGroup: '',
     birthday: birthdayFields(contact?.birthday),
     organization: contact?.organization ?? '',
     note: contact?.note ?? '',
@@ -72,7 +77,8 @@ const website = (value: string) =>
   /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`;
 
 /** Valeurs à écrire : lignes vides retirées, champs vides absents. */
-function normalize(f: Fields, before: Fields) {
+function normalize(f: Fields, before: Fields, known: readonly string[]) {
+  const added = groupNamed(f.newGroup, known);
   return {
     name: {
       ...(f.given.trim() === '' ? {} : { given: f.given.trim() }),
@@ -88,6 +94,7 @@ function normalize(f: Fields, before: Fields) {
       .filter((site) => site.trim() !== '')
       // Une valeur venue d'ailleurs n'est pas récrite sans que la personne y touche.
       .map((site) => (before.websites.includes(site) ? site : website(site.trim()))),
+    groups: added === '' || f.groups.includes(added) ? f.groups : [...f.groups, added],
     birthday: birthdayValue(f.birthday) ?? null,
     organization: f.organization.trim() === '' ? null : f.organization,
     note: f.note.trim() === '' ? null : f.note,
@@ -126,6 +133,7 @@ async function twinsOf(
 export function ContactForm({
   contact: opened,
   start,
+  group,
   addressBookId,
   gone = NONE,
   onClose,
@@ -135,6 +143,8 @@ export function ContactForm({
   contact: Contact | null;
   /** Nouveau contact : ce qui est déjà connu, à corriger au besoin. */
   start?: { given: string; family: string; email: string };
+  /** Nouveau contact : le groupe affiché, où il ira. */
+  group?: string | undefined;
   addressBookId: string | undefined;
   /** Fiches supprimées à l'écran, que le serveur a encore. */
   gone?: ReadonlySet<string>;
@@ -150,16 +160,25 @@ export function ContactForm({
     contact: opened,
     initial: initialFields(opened),
   }));
-  const [fields, setFields] = useState<Fields>(() =>
-    start === undefined
-      ? initial
+  const [fields, setFields] = useState<Fields>(() => ({
+    ...initial,
+    ...(start === undefined
+      ? {}
       : {
-          ...initial,
           given: start.given,
           family: start.family,
           emails: [{ type: 'other', value: start.email }],
-        },
-  );
+        }),
+    ...(group === undefined ? {} : { groups: [group] }),
+  }));
+  const groups = useContactGroups();
+  const groupNames = [
+    ...new Set([
+      ...(groups.data ?? []).map(({ name }) => name),
+      ...initial.groups,
+      ...fields.groups,
+    ]),
+  ];
   const [missingName, setMissingName] = useState(false);
   const [badBirthday, setBadBirthday] = useState<'day' | 'year' | null>(null);
   /** Photo choisie, ou retirée (`null`) ; rien ne part avant « Enregistrer ». */
@@ -235,7 +254,7 @@ export function ContactForm({
     setBadBirthday(null);
     setError(null);
     setBusy(true);
-    const next = normalize(fields, initial);
+    const next = normalize(fields, initial, groupNames);
     let picture: SquarePhoto | null | undefined;
     try {
       picture = await lastPhoto();
@@ -264,6 +283,7 @@ export function ContactForm({
           phones: next.phones,
           ...(next.addresses.length === 0 ? {} : { addresses: next.addresses }),
           ...(next.websites.length === 0 ? {} : { websites: next.websites }),
+          ...(next.groups.length === 0 ? {} : { groups: next.groups }),
           ...(next.nickname === null ? {} : { nickname: next.nickname }),
           ...(next.title === null ? {} : { title: next.title }),
           ...(next.birthday === null ? {} : { birthday: next.birthday }),
@@ -271,7 +291,7 @@ export function ContactForm({
           ...(next.note === null ? {} : { note: next.note }),
         });
       } else {
-        const before = normalize(initial, initial);
+        const before = normalize(initial, initial, groupNames);
         const changes: ContactChanges = {};
         const version = contact.version === undefined ? {} : { version: contact.version };
         if (fields.given !== initial.given || fields.family !== initial.family) {
@@ -284,6 +304,7 @@ export function ContactForm({
           'nickname',
           'title',
           'websites',
+          'groups',
           'birthday',
           'organization',
           'note',
@@ -826,6 +847,22 @@ export function ContactForm({
           >
             {t('contacts.form.addWebsite')}
           </Button>
+        </fieldset>
+        <fieldset className="min-w-0">
+          <legend className="mb-2 font-medium">{t('contacts.groups.title')}</legend>
+          <GroupFields
+            names={groupNames}
+            markOf={(name) => fields.groups.includes(name)}
+            onMark={(name, on) => {
+              set({
+                groups: on ? [...fields.groups, name] : fields.groups.filter((g) => g !== name),
+              });
+            }}
+            typed={fields.newGroup}
+            onTyped={(newGroup) => {
+              set({ newGroup });
+            }}
+          />
         </fieldset>
         <div className="flex flex-col gap-1">
           <label htmlFor={id('note')} className="font-medium">

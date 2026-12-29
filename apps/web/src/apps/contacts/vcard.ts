@@ -42,7 +42,7 @@ const uri = (value: string) =>
 
 function cardOf(contact: Contact): string {
   const { name, emails, phones, addresses, nickname, title, websites, birthday } = contact;
-  const { organization, note } = contact;
+  const { organization, note, groups } = contact;
   return [
     'BEGIN:VCARD',
     'VERSION:3.0',
@@ -66,6 +66,7 @@ function cardOf(contact: Contact): string {
     ...(title === undefined ? [] : [`TITLE:${escape(title)}`]),
     ...(birthday === undefined ? [] : [`BDAY:${birthday}`]),
     ...websites.map((site) => `URL:${uri(site)}`),
+    ...(groups.length === 0 ? [] : [`CATEGORIES:${groups.map(escape).join(',')}`]),
     ...(note === undefined ? [] : [`NOTE:${escape(note)}`]),
     'END:VCARD',
   ]

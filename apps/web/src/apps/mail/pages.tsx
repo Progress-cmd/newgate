@@ -21,12 +21,15 @@ export function ImportPage() {
   return <RequireSession>{(user) => <ImportContent user={user} />}</RequireSession>;
 }
 
-/** Destinataire laissé par Contacts dans l'état de l'historique. */
-function recipientOf(state: unknown): MailAddress | undefined {
-  const to = (state as { mailTo?: { name?: unknown; email?: unknown } } | null)?.mailTo;
-  return typeof to?.name === 'string' && typeof to.email === 'string'
-    ? { name: to.name, email: to.email }
-    : undefined;
+/** Destinataires laissés par Contacts dans l'état de l'historique. */
+function recipientsOf(state: unknown): MailAddress[] {
+  const to = (state as { mailTo?: unknown } | null)?.mailTo;
+  if (!Array.isArray(to)) return [];
+  return (to as ({ name?: unknown; email?: unknown } | null)[]).flatMap((one) =>
+    typeof one?.name === 'string' && typeof one.email === 'string'
+      ? [{ name: one.name, email: one.email }]
+      : [],
+  );
 }
 
 export function ComposePage() {
@@ -54,7 +57,7 @@ export function ComposePage() {
           user={user}
           initial={search}
           // « Nouveau message » repart de rien, même avant que l'historique ait suivi.
-          to={fresh === 0 ? recipientOf(location.state) : undefined}
+          to={fresh === 0 ? recipientsOf(location.state) : []}
           onDraftSaved={followDraft}
           onNew={() => {
             setFresh((n) => n + 1);

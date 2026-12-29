@@ -23,6 +23,7 @@ const card = (over: Partial<Contact> = {}): Contact => ({
   phones: [],
   addresses: [],
   websites: [],
+  groups: [],
   ...over,
 });
 

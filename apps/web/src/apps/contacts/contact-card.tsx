@@ -167,7 +167,7 @@ export function ContactCard({
                       // L'adresse passe par l'état de l'historique, pas par celle de la page.
                       <Link
                         to="/mail/compose"
-                        state={{ mailTo: { name: data.name.full, email: email.value } }}
+                        state={{ mailTo: [{ name: data.name.full, email: email.value }] }}
                         className={emailLink}
                       >
                         {email.value}
@@ -233,6 +233,19 @@ export function ContactCard({
                     <dd className="break-words">{data[field]}</dd>
                   </div>
                 ),
+            )}
+            {data.groups.length > 0 && (
+              <div>
+                <dt className="text-sm text-muted max-sm:mb-1">{t('contacts.groups.title')}</dt>
+                {data.groups.map((group) => (
+                  <dd
+                    key={group}
+                    className="me-2 mb-1 inline-block max-w-full rounded-full bg-tint px-3 py-1 text-sm [overflow-wrap:anywhere]"
+                  >
+                    {group}
+                  </dd>
+                ))}
+              </div>
             )}
             {data.birthday !== undefined && (
               <div>

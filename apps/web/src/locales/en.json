@@ -1314,6 +1314,27 @@
       "photoAdded": "Photo added.",
       "photoRemoved": "Photo removed."
     },
+    "groups": {
+      "title": "Groups",
+      "edit": "Groups of the selected contacts",
+      "new": "New group",
+      "write": "Write to the group",
+      "rename": "Rename group",
+      "remove": "Remove group",
+      "removeTitle": "Remove the group “{{name}}”?",
+      "removeText": "Its contacts stay in your address book.",
+      "joinTitle": "Merge the two groups?",
+      "joinText": "The group “{{to}}” already exists. The contacts of “{{name}}” will join it, and this cannot be undone.",
+      "join": "Merge",
+      "saved": "Groups saved.",
+      "renamed": "Group renamed.",
+      "removed": "Group removed.",
+      "empty": "Nobody is in this group.",
+      "tooMany": "This group has {{count}} addresses, and a message can have at most 100 recipients.",
+      "noAddress": "No contact in this group has an e-mail address.",
+      "skipped_one": "{{count}} contact in “{{name}}” has no e-mail address and is not among the recipients.",
+      "skipped_other": "{{count}} contacts in “{{name}}” have no e-mail address and are not among the recipients."
+    },
     "announce": {
       "saved": "Contact saved."
     },

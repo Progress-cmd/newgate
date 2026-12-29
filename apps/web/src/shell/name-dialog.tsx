@@ -15,6 +15,7 @@ export interface NameDialogProps {
   onClose: () => void;
   /** Aide sous le champ. */
   help?: string;
+  maxLength?: number;
   returnFocusTo?: () => HTMLElement | null | undefined;
 }
 
@@ -42,6 +43,7 @@ function NameForm({
   onSubmit,
   onClose,
   help,
+  maxLength,
   busy,
   setBusy,
 }: NameDialogProps & { busy: boolean; setBusy: (busy: boolean) => void }) {
@@ -78,6 +80,7 @@ function NameForm({
           data-autofocus={select === 'stem' ? 'select-stem' : select === 'all' ? 'select-all' : ''}
           value={value}
           required
+          maxLength={maxLength}
           // Un nom fait d'espaces n'en est pas un.
           pattern=".*\S.*"
           autoComplete="off"
