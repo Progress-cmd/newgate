@@ -51,6 +51,8 @@ Tests : `modules/contacts/test/groups.int.test.ts` et `merge.int.test.ts`, `modu
 | Contact mis dans un groupe | `CATEGORIES` dans sa fiche, relu en CardDAV ; l'inverse aussi |
 | Groupe fait sur un iPhone (fiche `X-ADDRESSBOOKSERVER-KIND:group`) ou en vCard 4 (`KIND:group`) | Pas montré, gardé tel quel |
 | Fusion de fiches | Une seule fiche reste, avec les e-mails, numéros, adresses, groupes, notes et lignes `X-…` des autres. Les autres disparaissent aussi des appareils |
+| Lignes écartées par une fusion | `X-PHONETIC-*` (prononciation d'un nom qui n'est pas gardé) et `X-ABSHOWAS` (une personne deviendrait une société) |
+| Numéros reconnus comme le même | `06 12…`, `+33 6 12…`, `+33 (0)6 12…`, `0033 6 12…`, `tel:+33612…`. Un numéro écrit en lettres (`1-800-FLOWERS`) ne se compare qu'à lui-même |
 | Fiche changée sur le téléphone entre l'aperçu et la fusion | Rien n'est supprimé : `409 /problems/contact-changed` |
 | Anniversaire d'un contact | Montré dans l'agenda du web seulement. Le téléphone affiche les siens à partir de ses contacts |
 

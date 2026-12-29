@@ -35,6 +35,8 @@ export function DuplicatesDialog({
   const { t } = useTranslation();
   const [compared, setCompared] = useState(chosen);
   const [busy, setBusy] = useState(false);
+  /** Fiches fusionnées, que la liste relue n'aura plus. */
+  const [removed, setRemoved] = useState<readonly string[]>([]);
   const back =
     chosen === null
       ? () => {
@@ -51,16 +53,21 @@ export function DuplicatesDialog({
       onClose={compared === null ? onClose : back}
     >
       {compared === null ? (
-        <DuplicateList gone={gone} onCompare={setCompared} onClose={onClose} />
+        <DuplicateList
+          gone={new Set([...gone, ...removed])}
+          onCompare={setCompared}
+          onClose={onClose}
+        />
       ) : (
         <MergeForm
           contacts={compared}
           busy={busy}
           setBusy={setBusy}
           merge={merge}
-          onMerged={(kept, removed) => {
+          onMerged={(kept, merged) => {
+            setRemoved((before) => [...before, ...merged]);
             back();
-            onMerged(kept, removed);
+            onMerged(kept, merged);
           }}
           onBack={back}
         />
@@ -83,7 +90,7 @@ function DuplicateList({
   const sets = (found.data?.items ?? [])
     .map(({ reasons, contacts }) => ({
       reasons,
-      contacts: contacts.filter((c) => !gone.has(c.id)).slice(0, MERGED_MAX),
+      contacts: contacts.filter((c) => !gone.has(c.id)),
     }))
     .filter(({ contacts }) => contacts.length > 1);
   return (
@@ -103,7 +110,8 @@ function DuplicateList({
       )}
       {sets.length > 0 && (
         <ul aria-label={t('contacts.duplicates.title')} className="flex flex-col gap-3">
-          {sets.map(({ reasons, contacts }) => {
+          {sets.map(({ reasons, contacts: all }) => {
+            const contacts = all.slice(0, MERGED_MAX);
             const [first] = contacts;
             return (
               <li
@@ -121,6 +129,11 @@ function DuplicateList({
                   <p className="text-sm text-muted first-letter:uppercase">
                     {reasons.map((r) => t(`contacts.duplicates.reasons.${r}`)).join(', ')}
                   </p>
+                  {all.length > contacts.length && (
+                    <p className="text-sm text-muted">
+                      {t('contacts.duplicates.cut', { shown: contacts.length, total: all.length })}
+                    </p>
+                  )}
                 </div>
                 <Button
                   variant="secondary"
@@ -265,7 +278,7 @@ function MergeForm({
       {others.length > 0 && preview.isError && (
         <Alert tone="error">{problemMessage(t, preview.error)}</Alert>
       )}
-      {ready !== undefined && <Result preview={ready} />}
+      {ready !== undefined && <Result preview={ready} contacts={contacts} />}
       {error !== null && <Alert tone="error">{error}</Alert>}
       <p className="text-sm text-muted">{t('contacts.duplicates.warning')}</p>
       <div className="flex flex-wrap justify-end gap-2">
@@ -285,8 +298,17 @@ function Face({ contact }: { contact: Contact }) {
   return <Avatar small name={contact.name.full} photo={photo.url} />;
 }
 
-function Result({ preview: { contact, dropped } }: { preview: MergePreview }) {
+function Result({
+  preview: { contact, dropped },
+  contacts,
+}: {
+  preview: MergePreview;
+  contacts: readonly Contact[];
+}) {
   const { t, i18n } = useTranslation();
+  /** La photo se lit encore dans la fiche d'où elle vient. */
+  const pictured =
+    contact.photo === undefined ? undefined : contacts.find((c) => c.photo === contact.photo);
   const day = (value: string | undefined) =>
     value === undefined ? undefined : formatBirthday(value, i18n.language);
   const rows: [string, (string | undefined)[]][] = [
@@ -308,9 +330,12 @@ function Result({ preview: { contact, dropped } }: { preview: MergePreview }) {
         className="flex flex-col gap-2 rounded-md bg-surface p-3"
       >
         <h3 className="text-sm text-muted">{t('contacts.duplicates.result')}</h3>
-        <p className="font-semibold [overflow-wrap:anywhere]">
-          <bdi>{contact.name.full}</bdi>
-        </p>
+        <div className="flex items-center gap-3">
+          {pictured !== undefined && <Face contact={pictured} />}
+          <p className="min-w-0 font-semibold [overflow-wrap:anywhere]">
+            <bdi>{contact.name.full}</bdi>
+          </p>
+        </div>
         <dl className="flex flex-col gap-2">
           {rows.map(([label, values]) => {
             const shown = values.filter((v) => v !== undefined && v !== '');

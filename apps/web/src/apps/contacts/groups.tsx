@@ -245,6 +245,8 @@ export function GroupActions({
       await task();
     } catch (caught) {
       setProblem(problemMessage(t, caught));
+      // Un grand groupe s'écrit par lots : une partie a pu l'être.
+      void refresh();
     } finally {
       setBusy(false);
     }

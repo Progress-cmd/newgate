@@ -29,7 +29,7 @@ export function senderName(name: string | null): { given: string; family: string
     : { given: text.slice(0, space), family: text.slice(space + 1) };
 }
 
-/** Rien pour ses propres messages, les indésirables, ni un expéditeur que rien ne prouve. */
+/** Rien pour un message envoyé ou indésirable, ni si la vérification de l'expéditeur a échoué. */
 const offered = (message: MailMessage, boxes: readonly Mailbox[]) =>
   !message.draft &&
   message.senderVerified !== false &&

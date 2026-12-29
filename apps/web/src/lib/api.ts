@@ -504,7 +504,7 @@ const mergePreviewSchema = z.object({
   /** Ce que la fiche gardée a déjà, et ne peut avoir qu'une fois. */
   dropped: z.array(
     z.object({
-      field: z.enum(['name', 'organization', 'title', 'birthday', 'photo']),
+      field: z.enum(['name', 'organization', 'title', 'birthday', 'photo', 'details']),
       value: z.string().optional(),
     }),
   ),

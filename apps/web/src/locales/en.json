@@ -1329,6 +1329,7 @@
       "none": "No duplicates found.",
       "intro": "These cards look like the same person. Nothing is merged before you see the result.",
       "more": "The first {{shown}} sets out of {{total}}: the others will follow as you go.",
+      "cut": "The first {{shown}} cards out of {{total}}.",
       "reasons": {
         "email": "same e-mail address",
         "phone": "same phone number",
@@ -1347,7 +1348,8 @@
         "organization": "the organization “{{value}}”",
         "title": "the job title “{{value}}”",
         "birthday": "the birthday on {{value}}",
-        "photo": "the photo of the other card"
+        "photo": "the photo of the other card",
+        "details": "details that NewGate does not show"
       },
       "warning": "The other cards will be deleted, also on your synced devices. This cannot be undone.",
       "merge": "Merge",

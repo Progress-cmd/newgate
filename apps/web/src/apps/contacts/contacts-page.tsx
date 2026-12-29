@@ -339,10 +339,12 @@ export function ContactsPage({ user }: { user: AuthUser }) {
               group={group}
               gone={hidden}
               onRenamed={(name) => {
+                vacated.current = -1;
                 setGroup(name);
                 announce(t('contacts.groups.renamed'));
               }}
               onRemoved={() => {
+                vacated.current = -1;
                 setGroup(null);
                 announce(t('contacts.groups.removed'));
               }}
@@ -533,6 +535,8 @@ export function ContactsPage({ user }: { user: AuthUser }) {
           // Après les suppressions en attente : la fiche gardée ne doit pas en être une.
           merge={(ids, version) => page.exclusive(() => api.mergeContacts(ids, version))}
           onMerged={(kept, removed) => {
+            // La barre de sélection, d'où l'on vient, va disparaître.
+            if (merging !== 'all') vacated.current = items.findIndex((c) => c.id === kept.id);
             selection.clear();
             if (opened !== undefined && removed.includes(opened)) {
               void navigate({

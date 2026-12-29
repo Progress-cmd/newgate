@@ -1329,6 +1329,7 @@
       "none": "Aucun doublon trouvé.",
       "intro": "Ces fiches semblent être la même personne. Rien n'est fusionné sans que vous voyiez le résultat.",
       "more": "Les {{shown}} premières séries sur {{total}} : les suivantes viendront à mesure.",
+      "cut": "Les {{shown}} premières fiches sur {{total}}.",
       "reasons": {
         "email": "même adresse e-mail",
         "phone": "même numéro de téléphone",
@@ -1347,7 +1348,8 @@
         "organization": "l'organisation « {{value}} »",
         "title": "la fonction « {{value}} »",
         "birthday": "l'anniversaire du {{value}}",
-        "photo": "la photo de l'autre fiche"
+        "photo": "la photo de l'autre fiche",
+        "details": "des détails que NewGate n'affiche pas"
       },
       "warning": "Les autres fiches seront supprimées, aussi sur vos appareils synchronisés. C'est définitif.",
       "merge": "Fusionner",

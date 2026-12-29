@@ -191,6 +191,8 @@ describe('contacts: groups', () => {
     await waitFor(() => {
       expect(names()).toEqual(['Ana', 'Bob']);
     });
+    // Le bouton utilisé n'existe plus : le focus va au titre de la page.
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
   });
 
   it('asks before joining two groups', async () => {
@@ -221,6 +223,8 @@ describe('contacts: groups', () => {
       expect(names()).toEqual(['Ana', 'Bob', 'Cléo']);
     });
     expect(api.removeContactGroup).toHaveBeenCalledWith('Chorale');
+    // Le bouton utilisé n'existe plus : le focus va au titre de la page.
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
     expect(within(await groups()).queryByRole('button', { name: /Chorale/ })).toBeNull();
   });
 

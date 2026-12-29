@@ -135,6 +135,40 @@ describe('contacts: duplicates', () => {
     expect(api.readContactPhoto).toHaveBeenCalledTimes(2);
   });
 
+  it('shows in the result the photo that will stay, and says what no field shows', async () => {
+    const people = [person('1', 'Léa Durand'), person('2', 'Léa D.', { photo: 'p2' })];
+    const { user, api } = open(people, '/contacts', [{ field: 'details' }]);
+    api.previewContactMerge.mockImplementation(() =>
+      Promise.resolve({
+        contact: { ...person('1', 'Léa Durand'), photo: 'p2' },
+        dropped: [{ field: 'details' as const }],
+        version: 'v',
+      }),
+    );
+    const merge = await compare(user);
+    await waitFor(() => {
+      expect(merge.getByRole('region', { name: t.result }).querySelector('img')).not.toBeNull();
+    });
+    expect(merge.getByText(t.dropped.details)).toBeTruthy();
+  });
+
+  it('says that a long set is compared twenty at a time', async () => {
+    const { user } = open(
+      Array.from({ length: 22 }, (_, i) => person(`p${String(i)}`, `Léa ${String(i)}`)),
+    );
+    await user.click(await screen.findByRole('button', { name: t.open }));
+    expect(await screen.findByText('Les 20 premières fiches sur 22.')).toBeTruthy();
+  });
+
+  it('no longer offers a set just merged while the list is read again', async () => {
+    const { user, api } = open();
+    const merge = await compare(user);
+    api.listContactDuplicates.mockReturnValue(new Promise(() => undefined));
+    await user.click(await merge.findByRole('button', { name: t.merge }));
+    const list = await dialog(t.title);
+    expect(list.queryByRole('button', { name: /^Comparer/ })).toBeNull();
+  });
+
   it('leaves out a card that is someone else', async () => {
     const { user, api } = open([
       person('1', 'Léa Durand'),
@@ -166,6 +200,8 @@ describe('contacts: duplicates', () => {
     expect(api.mergeContacts).toHaveBeenCalledWith(['1', '2'], 'v-1-2');
     expect(await screen.findByRole('heading', { level: 1, name: 'Léa Durand' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: t.merge })).toBeNull();
+    // La barre de sélection a disparu : le focus reste dans la page.
+    expect(document.activeElement).not.toBe(document.body);
   });
 
   it('offers to merge only from two contacts', async () => {
