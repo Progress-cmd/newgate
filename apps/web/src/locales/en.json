@@ -151,7 +151,9 @@
     "share-limit": "This item is already shared with 100 people or groups. Share it with a group instead.",
     "move-out-of-share": "A shared item can neither leave its shared folder nor enter one. Copy it instead.",
     "photo-too-large": "The photo is too large for this contact. Choose a smaller one.",
-    "unreadable-photo": "This picture cannot be read. Choose a JPEG or PNG photo."
+    "unreadable-photo": "This picture cannot be read. Choose a JPEG or PNG photo.",
+    "contact-changed": "This contact changed elsewhere, for example on your phone. Nothing was overwritten: close this form, then open it again to redo your changes.",
+    "contact-too-large": "This contact is too large. Remove or replace its photo, then try again."
   },
   "common": {
     "file": {
@@ -1232,6 +1234,7 @@
       "other": "Other"
     },
     "address": {
+      "box": "PO box",
       "extra": "Extra line (building, floor…)",
       "street": "Street",
       "postcode": "Postal code",
@@ -1260,7 +1263,8 @@
       "websites": "Website",
       "newTab": "(new tab)",
       "birthday": "Birthday",
-      "remotePhoto": "This contact's photo is hosted on another site: NewGate does not load it, because that site would know you opened it."
+      "remotePhoto": "This contact's photo is hosted on another site: NewGate does not load it, because that site would know you opened it.",
+      "photoUnavailable": "The photo cannot be shown here. It stays in the contact."
     },
     "form": {
       "createTitle": "New contact",
@@ -1305,7 +1309,10 @@
       "websites": "Websites",
       "website": "Website {{n}}",
       "addWebsite": "Add a website",
-      "removeWebsite": "Remove website {{n}}"
+      "removeWebsite": "Remove website {{n}}",
+      "badYear": "Write the year with four digits, or leave it empty.",
+      "photoAdded": "Photo added.",
+      "photoRemoved": "Photo removed."
     },
     "announce": {
       "saved": "Contact saved."

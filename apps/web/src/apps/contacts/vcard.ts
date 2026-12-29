@@ -1,4 +1,5 @@
-// Export de contacts en vCard 3.0, le format que Google, Outlook, Android et iOS importent tous. Il porte ce que la
+// Export de contacts en vCard 3.0, le format le plus répandu. Un anniversaire sans année y est écrit `--MM-JJ`,
+// comme le fait Android : la norme 3.0 ne prévoit rien pour ce cas. Il porte ce que la
 // fiche montre ; la photo et les champs que NewGate n'affiche pas n'y sont pas.
 import type { Contact } from '../../lib/api.ts';
 import { downloadText } from '../../lib/download.ts';
@@ -50,8 +51,8 @@ function cardOf(contact: Contact): string {
     ...emails.map((e) => `EMAIL;TYPE=${EMAIL[e.type]}:${escape(e.value)}`),
     ...phones.map((p) => `TEL;TYPE=${PHONE[p.type]}:${escape(p.value)}`),
     ...addresses.map((a) => {
-      const parts = [a.extra, a.street, a.locality, a.region, a.postcode, a.country];
-      return `ADR${ADDRESS[a.type]}:;${parts.map((part) => escape(part ?? '')).join(';')}`;
+      const parts = [a.box, a.extra, a.street, a.locality, a.region, a.postcode, a.country];
+      return `ADR${ADDRESS[a.type]}:${parts.map((part) => escape(part ?? '')).join(';')}`;
     }),
     ...(nickname === undefined
       ? []

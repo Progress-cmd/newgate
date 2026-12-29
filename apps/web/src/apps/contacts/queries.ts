@@ -41,16 +41,20 @@ export function useContact(id: string) {
 }
 
 /** Photo d'une fiche ; sa clé porte la version : une photo changée ailleurs est relue. */
-export function useContactPhoto(contact: Contact | null | undefined): string | undefined {
+export function useContactPhoto(contact: Contact | null | undefined): {
+  url: string | undefined;
+  failed: boolean;
+} {
   const { api } = useServices();
   const version = contact?.photo;
   const id = contact?.id ?? '';
-  return useQuery({
+  const photo = useQuery({
     queryKey: ['contact-photo', id, version],
     queryFn: () => api.readContactPhoto(id),
     enabled: version !== undefined,
     staleTime: Infinity,
-  }).data;
+  });
+  return { url: photo.data, failed: photo.isError };
 }
 
 export function useRefreshContacts(): () => Promise<void> {

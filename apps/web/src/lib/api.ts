@@ -433,6 +433,7 @@ const addressSchema = z.object({
   /** Entrée de la fiche, à renvoyer telle quelle. */
   key: z.string().optional(),
   type: z.enum(ADDRESS_TYPES),
+  box: z.string().optional(),
   extra: z.string().optional(),
   street: z.string().optional(),
   locality: z.string().optional(),
@@ -443,10 +444,16 @@ const addressSchema = z.object({
 export type ContactAddress = z.infer<typeof addressSchema>;
 export const contactSchema = z.object({
   id: z.string(),
+  /** Contenu lu, à renvoyer en modifiant ; absent des listes. */
+  version: z.string().optional(),
   addressBookId: z.string(),
   name: z.object({ given: z.string().optional(), family: z.string().optional(), full: z.string() }),
-  emails: z.array(z.object({ type: z.enum(EMAIL_TYPES), value: z.string() })),
-  phones: z.array(z.object({ type: z.enum(PHONE_TYPES), value: z.string() })),
+  emails: z.array(
+    z.object({ key: z.string().optional(), type: z.enum(EMAIL_TYPES), value: z.string() }),
+  ),
+  phones: z.array(
+    z.object({ key: z.string().optional(), type: z.enum(PHONE_TYPES), value: z.string() }),
+  ),
   // Une réponse d'un serveur qui n'a pas encore ces champs reste lisible.
   addresses: z.array(addressSchema).default([]),
   nickname: z.string().optional(),
@@ -485,7 +492,7 @@ export type NewContact = Partial<ContactFields> & {
   name: ContactFields['name'];
   addressBookId?: string;
 };
-export type ContactChanges = Partial<ContactFields>;
+export type ContactChanges = Partial<ContactFields> & { version?: string };
 
 /** Contrats des mots de passe d'application (modules/mail/src/http/routes.ts). */
 export const appPasswordProfileSchema = z.enum(['dav', 'mail']);

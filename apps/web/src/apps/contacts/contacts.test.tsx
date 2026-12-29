@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { ApiError, type ApiClient, type Contact } from '../../lib/api.ts';
 import fr from '../../locales/fr.json';
+import { squarePhoto } from './photo.ts';
 import { letterOf } from './place.ts';
 import { axeViolations, CONFIG, renderApp } from '../../test-support.tsx';
 
@@ -409,6 +410,108 @@ describe('contacts: complete card', () => {
     const form = await edit(user);
     await user.upload(picker(), new File(['x'], 'note.txt', { type: 'text/plain' }));
     expect(await form.findByText(/Cette image est illisible/)).toBeTruthy();
+  });
+
+  it('waits for the photo being prepared, and keeps the last one chosen', async () => {
+    const user = userEvent.setup();
+    const api = await open(HELENE);
+    const form = await edit(user);
+    const ready: ((photo: typeof NEW_PHOTO) => void)[] = [];
+    const slow = () => new Promise<typeof NEW_PHOTO>((resolve) => ready.push(resolve));
+    vi.mocked(squarePhoto).mockImplementationOnce(slow).mockImplementationOnce(slow);
+    const last = { ...NEW_PHOTO, blob: new Blob(['dernière']) };
+    await user.upload(picker(), new File(['1'], 'un.jpg', { type: 'image/jpeg' }));
+    await user.upload(picker(), new File(['2'], 'deux.jpg', { type: 'image/jpeg' }));
+    await user.click(form.getByRole('button', { name: 'Enregistrer' }));
+    expect(api.setContactPhoto).not.toHaveBeenCalled();
+    ready[1]?.(last);
+    ready[0]?.(NEW_PHOTO);
+    await waitFor(() => {
+      expect(api.setContactPhoto).toHaveBeenCalledTimes(1);
+    });
+    expect(api.setContactPhoto).toHaveBeenCalledWith('c1', last.blob);
+  });
+
+  it('keeps the focus when the photo goes, and says it', async () => {
+    const user = userEvent.setup();
+    await open(FULL);
+    const form = await edit(user);
+    await user.click(await form.findByRole('button', { name: 'Retirer la photo' }));
+    expect(document.activeElement).toBe(form.getByRole('button', { name: 'Ajouter une photo' }));
+    expect(await screen.findByText('Photo retirée.')).toBeTruthy();
+  });
+
+  it('says that a photo could not be shown', async () => {
+    const { api } = fakeContacts();
+    api.getContact = vi.fn(() => Promise.resolve(FULL));
+    api.readContactPhoto = vi.fn(() => Promise.reject(new ApiError(404, '/problems/not-found')));
+    renderApp({ path: '/contacts/c1', api, config: { ...CONFIG, webmail: true } });
+    expect(await screen.findByText(/photo ne peut pas être affichée/)).toBeTruthy();
+  });
+
+  it('refuses to overwrite what changed elsewhere, and says what to do', async () => {
+    const user = userEvent.setup();
+    const api = await open({ ...HELENE, version: 'lu' });
+    vi.mocked(api.updateContact ?? vi.fn()).mockRejectedValueOnce(
+      new ApiError(409, '/problems/contact-changed'),
+    );
+    const form = await edit(user);
+    await user.type(form.getByLabelText('Fonction'), 'Directrice');
+    await user.click(form.getByRole('button', { name: 'Enregistrer' }));
+    expect(await form.findByText(/a changé ailleurs/)).toBeTruthy();
+    expect(api.updateContact).toHaveBeenCalledWith('c1', { title: 'Directrice', version: 'lu' });
+  });
+
+  it('keeps a street on two lines, and shows a post box only where there is one', async () => {
+    const user = userEvent.setup();
+    const [home] = HELENE.addresses;
+    if (home === undefined) throw new Error('adresse absente');
+    const api = await open({
+      ...HELENE,
+      addresses: [
+        { ...home, street: '1 rue A\nBât. B', box: 'BP 2' },
+        { ...home, key: 'k2' },
+      ],
+    });
+    expect(screen.getByText(/BP 2 1 rue A Bât. B/)).toBeTruthy();
+    const form = await edit(user);
+    expect(form.getAllByLabelText('Boîte postale')).toHaveLength(1);
+    const [street] = form.getAllByLabelText<HTMLTextAreaElement>('Rue');
+    expect(street?.value).toBe('1 rue A\nBât. B');
+    await user.type(form.getAllByLabelText('Ville')[1] ?? document.body, ' 2');
+    await user.click(form.getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => {
+      expect(api.updateContact).toHaveBeenCalledWith('c1', {
+        addresses: [
+          { ...home, street: '1 rue A\nBât. B', box: 'BP 2' },
+          { ...home, key: 'k2', locality: 'Paris 2' },
+        ],
+      });
+    });
+  });
+
+  it('completes a website with a port, and asks for the four digits of a year', async () => {
+    const user = userEvent.setup();
+    const api = await open(HELENE);
+    const form = await edit(user);
+    await user.click(form.getByRole('button', { name: 'Ajouter un site web' }));
+    await user.type(form.getByLabelText('Site web 1'), 'example.org:8080');
+    await user.type(form.getByLabelText('Jour'), '12');
+    await user.selectOptions(form.getByLabelText('Mois'), 'avril');
+    const year = form.getByLabelText('Année (facultative)');
+    await user.type(year, '85');
+    await user.click(form.getByRole('button', { name: 'Enregistrer' }));
+    expect(form.getByText("Écrivez l'année en quatre chiffres, ou laissez-la vide.")).toBeTruthy();
+    expect(document.activeElement).toBe(year);
+    expect(year.getAttribute('aria-invalid')).toBe('true');
+    await user.clear(year);
+    await user.click(form.getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => {
+      expect(api.updateContact).toHaveBeenCalledWith('c1', {
+        birthday: '--04-12',
+        websites: ['https://example.org:8080'],
+      });
+    });
   });
 
   it('removes the photo only once saved', async () => {

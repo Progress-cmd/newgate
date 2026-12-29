@@ -52,6 +52,8 @@ const KNOWN = [
   'invalid-window',
   'import-too-large',
   'photo-too-large',
+  'contact-changed',
+  'contact-too-large',
   'unreadable-photo',
   'malformed-file',
   'unsupported-media-type',

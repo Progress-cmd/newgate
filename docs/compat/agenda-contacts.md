@@ -34,11 +34,13 @@ Points relevés par ce client :
 | Photo venue d'un téléphone (JPEG, PNG, GIF, WebP) | Affichée. Un autre format (HEIC) est gardé, sans être affiché |
 | Photo par adresse (`PHOTO;VALUE=uri`) | Jamais chargée ; la fiche le dit ; remplaçable |
 | Anniversaire sans année | `BDAY:--0412` (4.0) ou `--04-12` (3.0). Une fiche d'iPhone garde `X-APPLE-OMIT-YEAR=1604` tant qu'aucune année n'est donnée |
-| Plusieurs adresses, avec complément | Une `ADR` chacune. La boîte postale n'est pas montrée, mais gardée |
+| Plusieurs adresses, avec complément | Une `ADR` chacune. Une rue sur plusieurs lignes les garde. La boîte postale s'affiche si l'adresse en a une. `LABEL` et le point sur la carte partent quand l'adresse change |
+| Fiche changée sur le téléphone pendant une modification dans le web | Rien n'est écrasé : `409 /problems/contact-changed` |
+| Fiche de plus de 512 Kio, photo comprise | `413 /problems/contact-too-large`, avec un message clair |
 | `ROLE`, étiquettes, services d'une organisation | Pas montrés, gardés |
 | Export `.vcf` | Tous les champs affichés, sauf la photo |
 
-Reste à vérifier sur un vrai téléphone, dans les deux sens : la photo, et l'anniversaire sans année.
+Reste à vérifier sur un vrai téléphone, dans les deux sens : la photo, et l'anniversaire sans année. À essayer aussi : l'import d'un export `.vcf` avec un anniversaire sans année (`BDAY:--04-12`, hors norme 3.0) dans Google et Outlook.
 
 ## Rappels et répétitions (D-133)
 

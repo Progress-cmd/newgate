@@ -20,6 +20,7 @@ const isWebsite = (value: string) => /^https?:\/\//i.test(value) && URL.canParse
 
 function addressLines(address: Contact['addresses'][number]): string[] {
   return [
+    address.box,
     address.extra,
     address.street,
     [address.postcode, address.locality].filter(Boolean).join(' '),
@@ -112,7 +113,7 @@ export function ContactCard({
       {data !== undefined && (
         <>
           <div className="flex items-center gap-4">
-            <Avatar name={data.name.full} photo={photo} />
+            <Avatar name={data.name.full} photo={photo.url} />
             <h1
               ref={heading}
               tabIndex={-1}
@@ -152,6 +153,9 @@ export function ContactCard({
           </div>
           {data.remotePhoto === true && (
             <p className="text-sm text-muted">{t('contacts.card.remotePhoto')}</p>
+          )}
+          {photo.failed && (
+            <p className="text-sm text-muted">{t('contacts.card.photoUnavailable')}</p>
           )}
           <dl className="flex flex-col gap-4 max-sm:gap-6 max-sm:pt-2">
             {data.emails.length > 0 && (

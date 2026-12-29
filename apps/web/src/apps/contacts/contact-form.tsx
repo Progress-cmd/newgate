@@ -1,4 +1,4 @@
-import { Alert, Button, Dialog, Icon, VisuallyHidden } from '@newgate/ui';
+import { Alert, Button, Dialog, Icon, useAnnounce, VisuallyHidden } from '@newgate/ui';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -17,7 +17,15 @@ import { type BirthdayFields, birthdayFields, birthdayValue, monthNames } from '
 import { type SquarePhoto, squarePhoto } from './photo.ts';
 import { useContactPhoto, useRefreshContacts } from './queries.ts';
 
-const ADDRESS_FIELDS = ['extra', 'street', 'postcode', 'locality', 'region', 'country'] as const;
+const ADDRESS_FIELDS = [
+  'box',
+  'extra',
+  'street',
+  'postcode',
+  'locality',
+  'region',
+  'country',
+] as const;
 
 interface Fields {
   given: string;
@@ -51,16 +59,17 @@ function initialFields(contact: Contact | null): Fields {
   };
 }
 
-/** Adresse sans ses champs vides ; rien s'il n'en reste aucun. */
+/** Adresse sans ses champs vides. */
 function filled({ key, type, ...fields }: ContactAddress): ContactAddress[] {
   const kept = Object.entries(fields).filter(([, value]) => (value ?? '').trim() !== '');
-  if (kept.length === 0) return [];
+  // Vidée mais connue du serveur : lui sait s'il en reste une partie à garder.
+  if (kept.length === 0 && key === undefined) return [];
   return [{ ...(key === undefined ? {} : { key }), type, ...Object.fromEntries(kept) }];
 }
 
 /** « example.org » devient une adresse web ; une adresse complète reste telle quelle. */
 const website = (value: string) =>
-  /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : `https://${value}`;
+  /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`;
 
 /** Valeurs à écrire : lignes vides retirées, champs vides absents. */
 function normalize(f: Fields, before: Fields) {
@@ -132,6 +141,7 @@ export function ContactForm({
   const { t, i18n } = useTranslation();
   const { api } = useServices();
   const refresh = useRefreshContacts();
+  const announce = useAnnounce();
   // La fiche enregistrée sert de nouveau départ : si seule sa photo est refusée, rien n'est créé deux fois.
   const [{ contact, initial }, setBase] = useState(() => ({
     contact: opened,
@@ -139,18 +149,22 @@ export function ContactForm({
   }));
   const [fields, setFields] = useState(initial);
   const [missingName, setMissingName] = useState(false);
-  const [badBirthday, setBadBirthday] = useState(false);
+  const [badBirthday, setBadBirthday] = useState<'day' | 'year' | null>(null);
   /** Photo choisie, ou retirée (`null`) ; rien ne part avant « Enregistrer ». */
   const [photo, setPhoto] = useState<SquarePhoto | null | undefined>(undefined);
+  /** Dernier choix, peut-être encore en préparation : l'enregistrement l'attend. */
+  const chosen = useRef<Promise<SquarePhoto | null | undefined>>(Promise.resolve(undefined));
   const [unreadable, setUnreadable] = useState(false);
   const stored = useContactPhoto(contact);
-  const shownPhoto = photo === undefined ? stored : photo?.url;
+  const shownPhoto = photo === undefined ? stored.url : photo?.url;
   const hasPhoto =
     photo === undefined
       ? contact?.photo !== undefined || contact?.remotePhoto === true
       : photo !== null;
   const photoInput = useRef<HTMLInputElement>(null);
+  const photoButton = `${useId()}-photo`;
   const dayInput = useRef<HTMLInputElement>(null);
+  const yearInput = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   /** Fiches qui portent déjà une des adresses : on prévient une fois, sans empêcher. */
@@ -182,6 +196,14 @@ export function ContactForm({
     document.getElementById(target)?.focus();
   }, [fields]);
 
+  const lastPhoto = async () => {
+    for (;;) {
+      const turn = chosen.current;
+      const ready = await turn;
+      if (chosen.current === turn) return ready;
+    }
+  };
+
   const save = async () => {
     if (fields.given.trim() === '' && fields.family.trim() === '') {
       setMissingName(true);
@@ -190,14 +212,24 @@ export function ContactForm({
     }
     setMissingName(false);
     if (birthdayValue(fields.birthday) === undefined) {
-      setBadBirthday(true);
-      dayInput.current?.focus();
+      const year = !/^(\d{4})?$/.test(fields.birthday.year.trim());
+      setBadBirthday(year ? 'year' : 'day');
+      (year ? yearInput : dayInput).current?.focus();
       return;
     }
-    setBadBirthday(false);
+    setBadBirthday(null);
     setError(null);
     setBusy(true);
     const next = normalize(fields, initial);
+    let picture: SquarePhoto | null | undefined;
+    try {
+      picture = await lastPhoto();
+    } catch {
+      // Illisible : le message est déjà à l'écran, rien ne part sans que la personne l'ait vu.
+      setBusy(false);
+      return;
+    }
+    if (!open.current) return;
     try {
       if (contact === null) {
         const found = twins.length > 0 ? [] : await twinsOf(api, next.emails, gone);
@@ -226,6 +258,7 @@ export function ContactForm({
       } else {
         const before = normalize(initial, initial);
         const changes: ContactChanges = {};
+        const version = contact.version === undefined ? {} : { version: contact.version };
         if (fields.given !== initial.given || fields.family !== initial.family) {
           changes.name = next.name;
         }
@@ -245,16 +278,16 @@ export function ContactForm({
         saved =
           Object.keys(changes).length === 0
             ? contact
-            : await api.updateContact(contact.id, changes);
+            : await api.updateContact(contact.id, { ...changes, ...version });
       }
-      if (photo !== undefined) {
+      if (picture !== undefined) {
         const fresh = initialFields(saved);
         setBase({ contact: saved, initial: fresh });
         setFields(fresh);
         try {
-          saved = await (photo === null
+          saved = await (picture === null
             ? api.removeContactPhoto(saved.id)
-            : api.setContactPhoto(saved.id, photo.blob));
+            : api.setContactPhoto(saved.id, picture.blob));
         } catch (caught) {
           // La fiche, elle, est enregistrée : la liste doit la montrer.
           await refresh();
@@ -271,12 +304,31 @@ export function ContactForm({
   };
 
   const choosePhoto = async (file: File) => {
+    const before = photo;
+    const turn = squarePhoto(file);
+    chosen.current = turn;
     setUnreadable(false);
     try {
-      setPhoto(await squarePhoto(file));
+      const ready = await turn;
+      // Une autre photo a été choisie pendant la préparation : seule la dernière compte.
+      if (chosen.current !== turn) return;
+      setPhoto(ready);
+      announce(t('contacts.form.photoAdded'));
     } catch {
+      if (chosen.current !== turn) return;
+      chosen.current = Promise.resolve(before);
       setUnreadable(true);
     }
+  };
+
+  const removePhoto = () => {
+    // Une photo seulement choisie s'oublie ; celle de la fiche se retire à l'enregistrement.
+    const next = contact?.photo === undefined && contact?.remotePhoto !== true ? undefined : null;
+    chosen.current = Promise.resolve(next);
+    setPhoto(next);
+    announce(t('contacts.form.photoRemoved'));
+    // Le bouton « Retirer » disparaît.
+    document.getElementById(photoButton)?.focus();
   };
 
   const input = 'w-full min-w-0 rounded-md border border-border bg-bg px-3 py-2 text-text';
@@ -337,19 +389,11 @@ export function ContactForm({
               if (file !== undefined) void choosePhoto(file);
             }}
           />
-          <Button variant="secondary" onClick={() => photoInput.current?.click()}>
+          <Button id={photoButton} variant="secondary" onClick={() => photoInput.current?.click()}>
             {t(hasPhoto ? 'contacts.form.changePhoto' : 'contacts.form.addPhoto')}
           </Button>
           {hasPhoto && (
-            <Button
-              variant="ghost"
-              onClick={() => {
-                // Une photo seulement choisie s'oublie ; celle de la fiche se retire à l'enregistrement.
-                setPhoto(
-                  contact?.photo === undefined && contact?.remotePhoto !== true ? undefined : null,
-                );
-              }}
-            >
+            <Button variant="ghost" onClick={removePhoto}>
               {t('contacts.form.removePhoto')}
             </Button>
           )}
@@ -579,20 +623,44 @@ export function ContactForm({
                     <VisuallyHidden>{t('contacts.form.removeAddress', { n })}</VisuallyHidden>
                   </Button>
                 </div>
-                {ADDRESS_FIELDS.map((key) => (
+                {ADDRESS_FIELDS.filter(
+                  // Rare : proposée seulement si l'adresse en a une.
+                  (key) =>
+                    key !== 'box' ||
+                    initial.addresses.some((a) => a.key === address.key && a.box !== undefined),
+                ).map((key) => (
                   <div
                     key={key}
                     className={key === 'street' || key === 'extra' ? 'sm:col-span-2' : undefined}
                   >
-                    {text(
-                      `${key}-${n}`,
-                      t(`contacts.address.${key}`),
-                      address[key] ?? '',
-                      (value) => {
-                        update({ [key]: value });
-                      },
-                      'text',
-                      key === 'street' ? 500 : key === 'postcode' ? 32 : 200,
+                    {key === 'street' || key === 'extra' ? (
+                      // Plusieurs lignes : d'autres logiciels en écrivent, il ne faut pas les coller.
+                      <div className="flex min-w-0 flex-col gap-1">
+                        <label htmlFor={id(`${key}-${n}`)} className="font-medium">
+                          {t(`contacts.address.${key}`)}
+                        </label>
+                        <textarea
+                          id={id(`${key}-${n}`)}
+                          rows={(address[key] ?? '').split('\n').length}
+                          value={address[key] ?? ''}
+                          maxLength={1000}
+                          className={`${input} resize-none`}
+                          onChange={(e) => {
+                            update({ [key]: e.target.value });
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      text(
+                        `${key}-${n}`,
+                        t(`contacts.address.${key}`),
+                        address[key] ?? '',
+                        (value) => {
+                          update({ [key]: value });
+                        },
+                        'text',
+                        1000,
+                      )
                     )}
                   </div>
                 ))}
@@ -625,8 +693,8 @@ export function ContactForm({
                 inputMode="numeric"
                 maxLength={2}
                 value={fields.birthday.day}
-                aria-invalid={badBirthday ? true : undefined}
-                aria-describedby={badBirthday ? id('birthday-error') : undefined}
+                aria-invalid={badBirthday === 'day' ? true : undefined}
+                aria-describedby={badBirthday === 'day' ? id('birthday-error') : undefined}
                 className={input}
                 onChange={(e) => {
                   set({ birthday: { ...fields.birthday, day: e.target.value } });
@@ -658,6 +726,9 @@ export function ContactForm({
                 {t('contacts.form.year')}
               </label>
               <input
+                ref={yearInput}
+                aria-invalid={badBirthday === 'year' ? true : undefined}
+                aria-describedby={badBirthday === 'year' ? id('birthday-error') : undefined}
                 id={id('year')}
                 inputMode="numeric"
                 maxLength={4}
@@ -669,9 +740,11 @@ export function ContactForm({
               />
             </div>
           </div>
-          {badBirthday && (
+          {badBirthday !== null && (
             <div id={id('birthday-error')} className="mt-2">
-              <Alert tone="error">{t('contacts.form.badBirthday')}</Alert>
+              <Alert tone="error">
+                {t(badBirthday === 'year' ? 'contacts.form.badYear' : 'contacts.form.badBirthday')}
+              </Alert>
             </div>
           )}
         </fieldset>

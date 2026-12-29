@@ -151,7 +151,9 @@
     "share-limit": "Cet élément est déjà partagé avec 100 personnes ou groupes. Partagez-le plutôt avec un groupe.",
     "move-out-of-share": "Un élément partagé ne peut ni sortir de son dossier partagé, ni y entrer. Copiez-le plutôt.",
     "photo-too-large": "La photo est trop lourde pour cette fiche. Choisissez-en une plus légère.",
-    "unreadable-photo": "Cette image est illisible. Choisissez une photo JPEG ou PNG."
+    "unreadable-photo": "Cette image est illisible. Choisissez une photo JPEG ou PNG.",
+    "contact-changed": "Cette fiche a changé ailleurs, par exemple sur votre téléphone. Rien n'a été écrasé : fermez ce formulaire, puis rouvrez-le pour refaire vos changements.",
+    "contact-too-large": "Cette fiche est trop lourde. Retirez ou remplacez sa photo, puis réessayez."
   },
   "common": {
     "file": {
@@ -1232,6 +1234,7 @@
       "other": "Autre"
     },
     "address": {
+      "box": "Boîte postale",
       "extra": "Complément (bâtiment, étage…)",
       "street": "Rue",
       "postcode": "Code postal",
@@ -1260,7 +1263,8 @@
       "websites": "Site web",
       "newTab": "(nouvel onglet)",
       "birthday": "Anniversaire",
-      "remotePhoto": "La photo de cette fiche est hébergée sur un autre site : NewGate ne la charge pas, car ce site saurait que vous l'avez ouverte."
+      "remotePhoto": "La photo de cette fiche est hébergée sur un autre site : NewGate ne la charge pas, car ce site saurait que vous l'avez ouverte.",
+      "photoUnavailable": "La photo ne peut pas être affichée ici. Elle reste dans la fiche."
     },
     "form": {
       "createTitle": "Nouveau contact",
@@ -1305,7 +1309,10 @@
       "websites": "Sites web",
       "website": "Site web {{n}}",
       "addWebsite": "Ajouter un site web",
-      "removeWebsite": "Retirer le site web {{n}}"
+      "removeWebsite": "Retirer le site web {{n}}",
+      "badYear": "Écrivez l'année en quatre chiffres, ou laissez-la vide.",
+      "photoAdded": "Photo ajoutée.",
+      "photoRemoved": "Photo retirée."
     },
     "announce": {
       "saved": "Contact enregistré."
