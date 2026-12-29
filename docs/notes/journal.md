@@ -4,6 +4,21 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 
 ---
 
+## 2026-12-29 — Session 49 : contenus pris pour un tar ou un disque
+
+**Fait**
+- Archives cachées (D-131) en service sur l'instance.
+- Antivirus (D-132, proposée) : un `.gz` ou un mail enregistré qui porte la marque d'un tar ou d'un disque n'est plus dit sain. Un vrai tar est relu jusqu'au bout.
+
+**Appris**
+- Mesurer la famille avant de corriger le cas : parti du `.gz`, l'essai a montré que les mails et une troisième marque étaient touchés aussi.
+- Effacer la marque pour faire relire le contenu semblait plus simple ; mais placée dans des données compressées, l'effacer les abîme, et rien n'est mieux lu. Refuser ce qui n'est pas exactement ce qu'il prétend tient mieux.
+- L'essai au hasard a encore trouvé un trou que la lecture du code n'avait pas montré (7-Zip et les noms longs).
+
+**Reste**
+- Mise en service.
+- Ensuite : agenda et contacts, à enrichir.
+
 ## 2026-12-29 — Session 48 : archives cachées dans une photo ou un PDF
 
 **Fait**
@@ -19,9 +34,7 @@ Mémoire de travail entre les sessions. **Ajouter une entrée à la fin de chaqu
 - Le PC a redémarré et `/tmp` a été vidé, avec du travail non enregistré. Dans une copie de travail placée là, faire un commit à chaque étape.
 
 **Reste**
-- Mise en service.
-- Un gzip dont le nom interne porte « ustar » trompe ClamAV de la même façon : petite PR à suivre.
-- Ensuite : agenda et contacts, à enrichir.
+- Un gzip dont le nom interne porte « ustar » trompe ClamAV de la même façon : petite PR à suivre (session 49).
 
 ## 2026-12-28 — Session 47 : filtres de recherche dans Mail
 
