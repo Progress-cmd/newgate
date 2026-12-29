@@ -157,7 +157,7 @@ describe('sharing one’s own files', () => {
     const access = async (name: string) =>
       within(await people()).findByRole('combobox', { name: `Accès de ${name}` });
     let finish = () => {};
-    api.shareDriveNode.mockImplementationOnce(
+    vi.mocked(api.shareDriveNode).mockImplementationOnce(
       () =>
         new Promise<void>((resolve) => {
           finish = resolve;

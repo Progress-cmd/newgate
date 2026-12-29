@@ -98,6 +98,7 @@
     "nonexistent-local-time": "This time does not exist on that day (daylight saving time change). Choose another time.",
     "invalid-time-zone": "This time zone is not recognized.",
     "read-only-recurrence": "Change the dates of this series in the app that created it, or from your phone.",
+    "changed-dates": "Some dates of this series were changed or deleted one by one. This change will put them back like the others.",
     "invalid-window": "This period is too long to be shown.",
     "import-too-large": "This file is too large (10 MB and 5,000 items at most).",
     "malformed-file": "This file is unreadable or damaged: nothing was imported.",
@@ -918,13 +919,15 @@
       "cancel": "Cancel",
       "close": "Close",
       "calendar": "Calendar",
-      "editSeries": "Edit series",
-      "deleteSeries": "Delete series",
-      "confirmDeleteSeries": "Delete the whole series “{{title}}”, including past dates?",
       "alerts": "Reminders",
       "duplicate": "Duplicate",
       "show": "Show in calendar",
-      "first": "First date"
+      "first": "First date",
+      "confirmDeleteSeries": "Delete the whole series “{{title}}”, including past dates?",
+      "whichEdit": "Edit only this date, or the whole series “{{title}}”?",
+      "whichDelete": "Delete only this date, or the whole series “{{title}}”, including past dates?",
+      "thisDate": "This date",
+      "wholeSeries": "Whole series"
     },
     "form": {
       "createTitle": "New event",
@@ -979,7 +982,10 @@
         "weekly": "By week",
         "monthly": "By month",
         "yearly": "By year"
-      }
+      },
+      "editDateTitle": "Edit this date",
+      "oneDate": "Only this date changes. The repetition and the reminders stay those of the series.",
+      "saveAnyway": "Save anyway"
     },
     "import": {
       "open": "Import",
@@ -1009,10 +1015,12 @@
     "offline": "You are offline: the calendar shown may not be up to date.",
     "announce": {
       "saved": "Event saved.",
-      "deleted": "Event deleted."
+      "deleted": "Event deleted.",
+      "dateDeleted": "Date deleted."
     },
     "sidebar": "Month and calendars",
     "moved": "“{{title}}”: {{when}}.",
+    "movedDate": "“{{title}}”, this date only: {{when}}.",
     "mini": {
       "label": "Go to a day",
       "previous": "Previous month",

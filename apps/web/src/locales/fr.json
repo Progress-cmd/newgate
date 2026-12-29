@@ -98,6 +98,7 @@
     "nonexistent-local-time": "Cette heure n'existe pas ce jour-là (passage à l'heure d'été). Choisissez une autre heure.",
     "invalid-time-zone": "Ce fuseau horaire n'est pas reconnu.",
     "read-only-recurrence": "Les dates de cette série se changent dans le logiciel qui l'a créée, ou depuis votre téléphone.",
+    "changed-dates": "Des dates de cette série ont été changées ou supprimées une à une. Ce changement les remettra comme les autres.",
     "invalid-window": "Cette période est trop longue pour être affichée.",
     "import-too-large": "Ce fichier est trop volumineux (10 Mo et 5 000 éléments au plus).",
     "malformed-file": "Ce fichier est illisible ou abîmé : rien n'a été importé.",
@@ -918,13 +919,15 @@
       "cancel": "Annuler",
       "close": "Fermer",
       "calendar": "Agenda",
-      "editSeries": "Modifier la série",
-      "deleteSeries": "Supprimer la série",
-      "confirmDeleteSeries": "Supprimer toute la série « {{title}} », y compris les dates passées ?",
       "alerts": "Rappels",
       "duplicate": "Dupliquer",
       "show": "Voir dans l’agenda",
-      "first": "Première date"
+      "first": "Première date",
+      "confirmDeleteSeries": "Supprimer toute la série « {{title}} », y compris les dates passées ?",
+      "whichEdit": "Modifier seulement cette date, ou toute la série « {{title}} » ?",
+      "whichDelete": "Supprimer seulement cette date, ou toute la série « {{title}} », y compris les dates passées ?",
+      "thisDate": "Cette date",
+      "wholeSeries": "Toute la série"
     },
     "form": {
       "createTitle": "Nouvel événement",
@@ -979,7 +982,10 @@
         "weekly": "Par semaine",
         "monthly": "Par mois",
         "yearly": "Par an"
-      }
+      },
+      "editDateTitle": "Modifier cette date",
+      "oneDate": "Seule cette date change. La répétition et les rappels restent ceux de la série.",
+      "saveAnyway": "Enregistrer quand même"
     },
     "import": {
       "open": "Importer",
@@ -1009,10 +1015,12 @@
     "offline": "Vous êtes hors ligne : l'agenda affiché peut ne pas être à jour.",
     "announce": {
       "saved": "Événement enregistré.",
-      "deleted": "Événement supprimé."
+      "deleted": "Événement supprimé.",
+      "dateDeleted": "Date supprimée."
     },
     "sidebar": "Mois et agendas",
     "moved": "« {{title}} » : {{when}}.",
+    "movedDate": "« {{title}} », cette date seulement : {{when}}.",
     "mini": {
       "label": "Aller à un jour",
       "previous": "Mois précédent",

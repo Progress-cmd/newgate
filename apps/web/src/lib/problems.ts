@@ -44,6 +44,7 @@ const KNOWN = [
   'nonexistent-local-time',
   'invalid-time-zone',
   'read-only-recurrence',
+  'changed-dates',
   'too-many-calendars',
   'duplicate-calendar',
   'ambiguous-calendar',

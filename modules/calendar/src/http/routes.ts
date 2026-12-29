@@ -36,7 +36,12 @@ import {
 } from '../application/import.ts';
 import { INVITATION_MAX_BYTES, InvitationNotApplicableError } from '../application/invitations.ts';
 import { ANSWERS, INVITATION_METHODS, INVITATION_STATES } from '../domain/invitation.ts';
-import { eventChanges, eventInput, ChangedDatesError, ReadOnlyRecurrenceError } from '../domain/event.ts';
+import {
+  eventChanges,
+  eventInput,
+  ChangedDatesError,
+  ReadOnlyRecurrenceError,
+} from '../domain/event.ts';
 import { FREQUENCIES, WEEKDAYS } from '../domain/recurrence.ts';
 import {
   EndBeforeStartError,
