@@ -40,7 +40,7 @@ RUN cargo build --locked --release --no-default-features
 
 # Règles antispam publiées (F24, D-78) : archive de la release épinglée par étiquette et empreinte,
 # licences (MIT ou Apache-2.0) du même commit. Stalwart les lit en file:// : aucune requête sortante.
-FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS spamrules
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS spamrules
 ARG SPAM_RULES_TAG
 ARG SPAM_RULES_COMMIT
 ARG SPAM_RULES_GZ_SHA256
@@ -58,7 +58,7 @@ RUN curl -fsSL --proto '=https' -o /tmp/rules.json.gz "https://github.com/stalwa
     echo "${SPAM_RULES_GZ_SHA256}  /tmp/rules.json.gz" | sha256sum -c - && \
     gunzip -c /tmp/rules.json.gz > /src/spam-filter-rules.json
 
-FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 RUN export DEBIAN_FRONTEND=noninteractive && \
     apt-get update && \
     apt-get install -yq --no-install-recommends ca-certificates curl && \
